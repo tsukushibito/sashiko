@@ -167,6 +167,7 @@ struct App {
     first_present: Option<Instant>,
     intervals: Vec<[f64; 2]>,
     graph_timings: Vec<[f64; 4]>,
+    graph_draws: Vec<usize>,
     profile: bool,
     result: PipelineResult<()>,
 }
@@ -271,6 +272,7 @@ impl ApplicationHandler for App {
                         && let sashiko_renderer::core::GpuTiming::Available { elapsed: gpu, .. } =
                             sample.gpu
                     {
+                        self.graph_draws.push(sample.raster_draws);
                         self.graph_timings.push([
                             elapsed,
                             gpu.as_secs_f64() * 1000.,
@@ -401,6 +403,11 @@ fn execute(
         } else {
             Vec::new()
         },
+        graph_draws: if profile {
+            Vec::with_capacity(65536)
+        } else {
+            Vec::new()
+        },
         intervals: if report.is_some() {
             Vec::with_capacity(65536)
         } else {
@@ -438,7 +445,8 @@ fn execute(
         let report = serde_json::json!({"extent":[1920,1080],"vsync":false,"extent_checked_at_draw":true,"lap_seconds":duration,
             "first_present_seconds":app.first_present.unwrap().duration_since(app.startup).as_secs_f64(),
             "presented_seconds_and_interval_ms":app.intervals,"profile_enabled":app.profile,
-            "graph_samples_seconds_gpu_record_other_cpu_ms":app.graph_timings});
+            "graph_samples_seconds_gpu_record_other_cpu_ms":app.graph_timings,
+            "profiled_graph_raster_draws":app.graph_draws});
         #[cfg(feature = "scene-stream-metrics")]
         let report = {
             let mut r = report;

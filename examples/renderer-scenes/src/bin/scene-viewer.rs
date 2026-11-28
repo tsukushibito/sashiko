@@ -190,6 +190,40 @@ fn main() -> PipelineResult<()> {
         rest => (std::ffi::OsStr::new("vulkan"), rest),
     };
     BACKEND.set(select_backend(api)?).expect("single startup");
+    if let [package, view, flag, recipe, rest @ ..] = args
+        && (flag == "--edit-lighting" || flag == "--preview-lighting")
+    {
+        let export = flag == "--preview-lighting";
+        if rest.len() != usize::from(export) {
+            return Err(
+                "expected --edit-lighting recipe.json or --preview-lighting recipe.json output.png"
+                    .into(),
+            );
+        }
+        let viewer = std::env::current_exe()?;
+        let cook = viewer.with_file_name(format!(
+            "sashiko-asset-cook{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut process = std::process::Command::new("python");
+        process
+            .arg("-c")
+            .arg(include_str!("../../../../tools/editor/lighting.py"))
+            .arg(&viewer)
+            .arg(cook)
+            .arg(package)
+            .arg(recipe)
+            .arg(view)
+            .arg("--api")
+            .arg(api);
+        if export {
+            process.arg("--output").arg(&rest[0]);
+        }
+        if !process.status()?.success() {
+            return Err("lighting authoring tool failed".into());
+        }
+        return Ok(());
+    }
     match args {
         #[cfg(feature = "scene-film")]
         [package, view, flag, samples, rect, png] if flag == "--coverage" => {
@@ -263,7 +297,7 @@ fn main() -> PipelineResult<()> {
             None,
         ),
         _ => Err(
-            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
+            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
                 .into(),
         ),
     }

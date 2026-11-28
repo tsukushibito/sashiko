@@ -1,0 +1,133 @@
+#[path = "support/project.rs"]
+#[allow(dead_code)]
+mod project;
+use project::{Project, Result};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn cook(cwd: &Path, args: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+        .current_dir(cwd)
+        .args(args)
+        .output()?)
+}
+fn success(o: Output) -> Vec<u8> {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    o.stdout
+}
+
+fn middle_irradiance(dir: &Path, scene: &Value) -> Result<f32> {
+    let file = dir
+        .join("objects")
+        .join(scene["baked"]["pages"][0]["hash"].as_str().unwrap());
+    let bytes = fs::read(file)?;
+    let number = |texel: usize, component: usize| {
+        let at = texel * 16 + component * 4;
+        f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    };
+    let data = number(0, 2) as usize;
+    let origin = number(1, 0) as usize;
+    let pitch = number(1, 1) as usize;
+    let x = number(2, 0) as usize / 2;
+    let y = number(2, 1) as usize / 2;
+    Ok(number(data + origin + y * pitch + x, 0))
+}
+
+#[test]
+fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -> Result {
+    let Project(ref d) = Project::new()?;
+    let pos = [[-2f32, 0., -2.], [-2., 0., 2.], [2., 0., 2.], [2., 0., -2.]];
+    let mut buffer = Vec::new();
+    for p in pos {
+        buffer.extend(p.into_iter().flat_map(f32::to_le_bytes));
+    }
+    for _ in 0..4 {
+        buffer.extend([0f32, 1., 0.].into_iter().flat_map(f32::to_le_bytes));
+    }
+    buffer.extend([0u16, 1, 2, 0, 2, 3].into_iter().flat_map(u16::to_le_bytes));
+    fs::write(d.join("geometry.bin"), &buffer)?;
+    let gltf = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+       "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0}]}],
+       "materials":[{"pbrMetallicRoughness":{"metallicFactor":0.0}}],
+       "buffers":[{"uri":"geometry.bin","byteLength":108}],
+       "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":48},{"buffer":0,"byteOffset":96,"byteLength":12}],
+       "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-2,0,-2],"max":[2,0,2]},
+       {"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}]});
+    fs::write(d.join("floor.gltf"), serde_json::to_vec(&gltf)?)?;
+    let mut recipe = json!({"views":{"top":{"position":[0,5,0],"forward":[0,-1,0],"up":[0,0,-1],"vertical_fov_degrees":60,"mirror_x":false}},
+       "sun_direction":[0,1,0],"sun_color":[1,1,1],"sun_lux":6,"sky_color":[1,1,1],"shadow_resolution":16,"shadow_distance":10});
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["scene", "floor.gltf", "recipe.json", "out"])?);
+    let estimate = |d: &Path| -> Result<Value> {
+        Ok(serde_json::from_slice(&success(cook(
+            d,
+            &["preview-lighting", "out", "recipe.json"],
+        )?))?)
+    };
+    let before = estimate(d)?;
+    assert_eq!(before["entries"][0]["method"], "lightmap");
+    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,
+        "volumes":[{"name":"near","min":[-2,-1,-2],"max":[0,1,0],"multiplier":2},
+                   {"name":"detail","min":[-1.4,-1,-1.4],"max":[-0.6,1,-0.6],"multiplier":3}]});
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let quality = estimate(d)?;
+    let entries = quality["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|v| v["method"] == "lightmap"));
+    assert_eq!(entries.iter().filter(|v| v["multiplier"] == 3.).count(), 1);
+    assert_eq!(entries.iter().filter(|v| v["multiplier"] == 1.).count(), 3);
+    success(cook(d, &["scene", "floor.gltf", "recipe.json", "out"])?);
+    let output = d.join("out/scene.json");
+    let original = fs::read(&output)?;
+    let scene: Value = serde_json::from_slice(&original)?;
+    let open_sky = middle_irradiance(&d.join("out"), &scene)?;
+    assert!(open_sky > 0.);
+    assert_eq!(scene["placements"].as_array().unwrap().len(), 4);
+    assert!(
+        scene["placements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["lightmap"].is_u64())
+    );
+    assert_eq!(quality, estimate(d)?);
+    recipe["lighting_bake"]["surface_budget_bytes"] = json!(1);
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let fail = cook(d, &["bake-lighting", "out", "recipe.json"])?;
+    assert!(!fail.status.success());
+    assert!(String::from_utf8_lossy(&fail.stderr).contains("budget"));
+    assert_eq!(fs::read(&output)?, original);
+    recipe["lighting_bake"] = json!({});
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["bake-lighting", "out", "recipe.json"])?);
+    assert_eq!(estimate(d)?, before);
+    let final_scene: Value = serde_json::from_slice(&fs::read(output)?)?;
+    assert_eq!(final_scene["placements"].as_array().unwrap().len(), 1);
+
+    // A black ceiling above the quality volume still participates in transport.
+    let mut blocked = gltf.clone();
+    blocked["materials"].as_array_mut().unwrap().push(json!({"doubleSided":true,"pbrMetallicRoughness":{"baseColorFactor":[0,0,0,1],"metallicFactor":0}}));
+    let mut ceiling = gltf["meshes"][0].clone();
+    ceiling["primitives"][0]["material"] = json!(1);
+    blocked["meshes"].as_array_mut().unwrap().push(ceiling);
+    blocked["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"mesh":1,"translation":[0,0.25,0],"scale":[2,-1,-2]}));
+    blocked["scenes"][0]["nodes"] = json!([0, 1]);
+    fs::write(d.join("blocked.gltf"), serde_json::to_vec(&blocked)?)?;
+    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,"probe_primitives":[1],
+        "volumes":[{"name":"near","min":[-1.8,-0.1,-1.8],"max":[-0.2,0.1,-0.2],"multiplier":3}]});
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(
+        d,
+        &["scene", "blocked.gltf", "recipe.json", "blocked"],
+    )?);
+    let blocked = serde_json::from_slice(&fs::read(d.join("blocked/scene.json"))?)?;
+    assert!(middle_irradiance(&d.join("blocked"), &blocked)? < open_sky * 0.5);
+    Ok(())
+}

@@ -1,0 +1,504 @@
+{
+  "before": {
+    "placements": 5328,
+    "lightmaps": 670,
+    "pages": 2,
+    "page_bytes": 29245440,
+    "probe_bytes": 7895124,
+    "baked_index": "076c35daf4e6d1c2cb5cfe20941c0d8a1a3db359da91849277d29cfad1da49f9",
+    "vulkan": {
+      "fps": 84.43430509526482,
+      "frame_ms": [
+        11.450900000003372,
+        14.687564999999125,
+        17.53156300000072,
+        23.86239999999873
+      ],
+      "gpu_ms": [
+        11.221856,
+        13.8191808,
+        16.28666623999999,
+        22.67808
+      ],
+      "raster_draws": [
+        8343.0,
+        9637.0,
+        9929.0,
+        10041.0
+      ]
+    },
+    "d3d12": {
+      "fps": 79.9462467718576,
+      "frame_ms": [
+        12.592800000000182,
+        16.128199999999993,
+        19.899647999994553,
+        32.73089999999712
+      ],
+      "gpu_ms": [
+        12.529152,
+        15.221811200000001,
+        18.818631680000006,
+        31.702016
+      ],
+      "raster_draws": [
+        8268.0,
+        9621.3,
+        9921.240000000002,
+        10041.0
+      ]
+    }
+  },
+  "scene": {
+    "placements": 5328,
+    "lightmaps": 2005,
+    "pages": 1,
+    "page_bytes": 27590656,
+    "probe_bytes": 7818900,
+    "baked_index": "f17d7fbd7eae432ffe37472d9d3f3adb3f247cc864bca8c8b1f3f71867bbbbee",
+    "methods": {
+      "probe": 3323,
+      "lightmap": 2005
+    },
+    "tiles": 0,
+    "vulkan": {
+      "fps": 84.35859085782677,
+      "frame_ms": [
+        11.378900000000414,
+        14.640684999998395,
+        17.37305500000183,
+        24.535499999998933
+      ],
+      "gpu_ms": [
+        10.446048,
+        13.17344,
+        15.325171199999977,
+        23.074592000000003
+      ],
+      "raster_draws": [
+        8375.0,
+        9637.0,
+        9933.199999999999,
+        10043.0
+      ]
+    },
+    "d3d12": {
+      "fps": 83.26649088266771,
+      "frame_ms": [
+        11.948400000001413,
+        15.17551999999824,
+        20.412808000001228,
+        31.743800000000988
+      ],
+      "gpu_ms": [
+        11.82208,
+        14.3826944,
+        18.038784,
+        31.094784
+      ],
+      "raster_draws": [
+        8291.0,
+        9623.0,
+        9923.2,
+        10043.0
+      ]
+    }
+  },
+  "quality": {
+    "placements": 5363,
+    "lightmaps": 2040,
+    "pages": 2,
+    "page_bytes": 41959424,
+    "probe_bytes": 7803828,
+    "baked_index": "8d0d08851840e443439652382fc63ee5ce9df797779d8d6fae6df4d4f4e009b4",
+    "methods": {
+      "probe": 3323,
+      "lightmap": 2040
+    },
+    "tiles": 36,
+    "vulkan": {
+      "fps": 86.26306188480716,
+      "frame_ms": [
+        11.2047000000004,
+        14.636039999999891,
+        17.830303999998943,
+        25.88219999999808
+      ],
+      "gpu_ms": [
+        11.080304000000002,
+        13.6741136,
+        15.76092,
+        22.975360000000002
+      ],
+      "raster_draws": [
+        8106.0,
+        9412.0,
+        9708.52,
+        9816.0
+      ]
+    },
+    "d3d12": {
+      "fps": 82.64962200655651,
+      "frame_ms": [
+        12.217400000000822,
+        15.977200000002512,
+        20.983230999998103,
+        32.96539999999837
+      ],
+      "gpu_ms": [
+        12.156927999999999,
+        15.0028288,
+        18.30162431999997,
+        32.320512
+      ],
+      "raster_draws": [
+        8032.0,
+        9396.2,
+        9696.88,
+        9816.0
+      ]
+    }
+  },
+  "views": {
+    "b": {
+      "vulkan": {
+        "peak_depth_delta": 4.76837158203125e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.4571654771090535,
+        "visible_quality_tiles": 15
+      },
+      "d3d12": {
+        "peak_depth_delta": 4.76837158203125e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.4575361689814815,
+        "visible_quality_tiles": 15
+      }
+    },
+    "c": {
+      "vulkan": {
+        "peak_depth_delta": 1.7881393432617188e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.46650559413580245,
+        "visible_quality_tiles": 13
+      },
+      "d3d12": {
+        "peak_depth_delta": 1.7881393432617188e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.46655317644032923,
+        "visible_quality_tiles": 13
+      }
+    },
+    "d": {
+      "vulkan": {
+        "peak_depth_delta": 2.384185791015625e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.4459400720164609,
+        "visible_quality_tiles": 14
+      },
+      "d3d12": {
+        "peak_depth_delta": 2.384185791015625e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.44575102880658435,
+        "visible_quality_tiles": 14
+      }
+    },
+    "e": {
+      "vulkan": {
+        "peak_depth_delta": 1.1920928955078125e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.8577017425411523,
+        "visible_quality_tiles": 12
+      },
+      "d3d12": {
+        "peak_depth_delta": 1.1920928955078125e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.8574345743312757,
+        "visible_quality_tiles": 12
+      }
+    },
+    "f": {
+      "vulkan": {
+        "peak_depth_delta": 4.172325134277344e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.23297968106995884,
+        "visible_quality_tiles": 11
+      },
+      "d3d12": {
+        "peak_depth_delta": 4.172325134277344e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.23315200617283952,
+        "visible_quality_tiles": 11
+      }
+    },
+    "g": {
+      "vulkan": {
+        "peak_depth_delta": 2.980232238769531e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.2276392103909465,
+        "visible_quality_tiles": 11
+      },
+      "d3d12": {
+        "peak_depth_delta": 2.980232238769531e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.2279365997942387,
+        "visible_quality_tiles": 11
+      }
+    },
+    "h": {
+      "vulkan": {
+        "peak_depth_delta": 1.7881393432617188e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.13987991898148147,
+        "visible_quality_tiles": 15
+      },
+      "d3d12": {
+        "peak_depth_delta": 1.7881393432617188e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.13992316100823046,
+        "visible_quality_tiles": 15
+      }
+    },
+    "i": {
+      "vulkan": {
+        "peak_depth_delta": 2.980232238769531e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.20412438914609055,
+        "visible_quality_tiles": 13
+      },
+      "d3d12": {
+        "peak_depth_delta": 2.980232238769531e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.20436149691358024,
+        "visible_quality_tiles": 13
+      }
+    },
+    "j": {
+      "vulkan": {
+        "peak_depth_delta": 6.556510925292969e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.43326999742798356,
+        "visible_quality_tiles": 14
+      },
+      "d3d12": {
+        "peak_depth_delta": 6.556510925292969e-07,
+        "sky_mask_changed_pixels": 0,
+        "rgb_mae_255": 0.43331838348765433,
+        "visible_quality_tiles": 14
+      }
+    }
+  },
+  "hill_linear_Y": {
+    "UE5": {
+      "A": 0.5168653268867225,
+      "B": 0.5858153975272179
+    },
+    "before": {
+      "A": 0.38667039555437266,
+      "B": 0.2889666431983248
+    },
+    "vulkan-full": {
+      "A": 0.42811539094220297,
+      "B": 0.3396772057887395
+    },
+    "vulkan-black": {
+      "A": 0.38667039555437266,
+      "B": 0.2889666431983248
+    },
+    "d3d12-full": {
+      "A": 0.4281166406333894,
+      "B": 0.3396775862878259
+    },
+    "d3d12-black": {
+      "A": 0.38667172121838533,
+      "B": 0.28896702753288583
+    }
+  },
+  "route_before_vs_after": {
+    "b": {
+      "change": 1.5340554269547324,
+      "api": 0.011242444701646091
+    },
+    "c": {
+      "change": 1.5790586419753085,
+      "api": 0.009600694444444445
+    },
+    "d": {
+      "change": 1.3745867091049382,
+      "api": 0.00645801183127572
+    },
+    "e": {
+      "change": 2.6993023405349796,
+      "api": 0.005404610339506173
+    },
+    "f": {
+      "change": 1.3908031121399176,
+      "api": 0.00806664737654321
+    },
+    "g": {
+      "change": 1.9691558963477367,
+      "api": 0.006736754115226337
+    },
+    "h": {
+      "change": 1.4353105709876544,
+      "api": 0.007419463734567902
+    },
+    "i": {
+      "change": 1.4455465534979424,
+      "api": 0.007604970421810699
+    },
+    "j": {
+      "change": 1.6586541923868312,
+      "api": 0.008744534465020576
+    }
+  },
+  "bake_seconds": {
+    "full": 59.2822053,
+    "quality": 93.2367799
+  },
+  "quantiles": "p50,p95,p99,max. Warmed 30-60 s route; raster draws across all passes.",
+  "memory": {
+    "scene-vulkan": {
+      "peak_process_dedicated_bytes_sampled": 2448637952,
+      "peak_working_set_bytes": 4615413760
+    },
+    "scene-d3d12": {
+      "peak_process_dedicated_bytes_sampled": 1861873664,
+      "peak_working_set_bytes": 1733693440
+    },
+    "quality-vulkan": {
+      "peak_process_dedicated_bytes_sampled": 2209554432,
+      "peak_working_set_bytes": 4504465408
+    },
+    "quality-d3d12": {
+      "peak_process_dedicated_bytes_sampled": 1835323392,
+      "peak_working_set_bytes": 1859932160
+    },
+    "before-vulkan": {
+      "peak_process_dedicated_bytes_sampled": 2363142144,
+      "peak_working_set_bytes": 3959853056
+    },
+    "before-d3d12": {
+      "peak_process_dedicated_bytes_sampled": 2156367872,
+      "peak_working_set_bytes": 1811480576
+    }
+  },
+  "memory_method": "Peak process working set and sampled per-process dedicated GPU memory every 0.5 s, including initialization and two 30-second laps",
+  "full_recipe": {
+    "lighting_bake": {
+      "terrain_primitives": [
+        53,
+        108,
+        109
+      ],
+      "probe_primitives": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107
+      ]
+    }
+  },
+  "quality_volumes": [
+    {
+      "multiplier": 2,
+      "name": "Walk",
+      "min": [
+        -4,
+        2,
+        -6
+      ],
+      "max": [
+        6,
+        10,
+        9
+      ]
+    }
+  ]
+}

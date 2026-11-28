@@ -7,6 +7,7 @@ mod gltf;
 mod image;
 mod image_update;
 mod inputs;
+mod lighting;
 mod pbrt;
 mod retention;
 mod scene;
@@ -225,6 +226,9 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         _ => (args, None),
     };
     match args {
+        [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
+            lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;
+        }
         [cmd] if cmd == "setup" => setup::install()?,
         [cmd, source] if cmd == "dev" => development::serve(Path::new(source))?,
         [cmd, source] if cmd == "repair" => development::repair(Path::new(source))?,
@@ -239,7 +243,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>]".into()),
+        _ => return Err("usage: sashiko-asset-cook setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
     }
     Ok(())
 }

@@ -242,7 +242,7 @@ pub struct InfiniteSky {
     pub scale: f32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Scattering {
     Diffuse,
     Conductor,
@@ -251,7 +251,7 @@ pub enum Scattering {
     Dielectric,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Surface {
     pub scattering: Scattering,
     pub reflectance: [f32; 3],

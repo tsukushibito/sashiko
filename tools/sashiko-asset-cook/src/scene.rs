@@ -28,6 +28,7 @@ pub(super) fn cook(
     directory: &Path,
     policy: Option<crate::texture::TexturePolicy>,
 ) -> Result<(), Error> {
+    let _lock = store::lock(&directory.join("scene-cook.lock"))?;
     #[derive(serde::Deserialize)]
     struct Recipe {
         #[serde(flatten)]
@@ -40,6 +41,7 @@ pub(super) fn cook(
         texture_policy: crate::texture::TexturePolicy,
         #[serde(default)]
         diffuse_policy: crate::diffuse::Policy,
+        lighting_bake: Option<crate::lighting::Settings>,
         #[serde(default)]
         pbrt: crate::pbrt::Options,
     }
@@ -165,6 +167,11 @@ pub(super) fn cook(
             }
             scene.backdrop = Some(sky);
         }
+    }
+    if let Some(policy) = recipe.lighting_bake {
+        let original = serde_json::to_vec(&scene)?;
+        crate::lighting::run(directory, &mut scene, &policy, false)?;
+        return crate::lighting::publish(directory, &scene, &original);
     }
     scene.validate()?;
     store::publish(&directory.join("scene.json"), &serde_json::to_vec(&scene)?)?;

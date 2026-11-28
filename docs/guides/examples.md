@@ -84,6 +84,35 @@ $viewer = "target/release/scene-viewer.exe"
 
 NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証と成果物](../verification/current.md#namaqualand)
 
+<a id="lighting-bake-volumes"></a>
+
+### ライトマップを全面ベイクし、必要な場所の密度を上げる
+
+シーンのクックレシピに `"lighting_bake": {}` を指定すると、全配置が対象になる。Namaqualand の `prepare.py` は既定でこれを設定し、地形・岩をライトマップ、植生を照度プローブに割り当てる。独自の元設定は `--settings <設定.json>` で渡せる。汎用の設定では不透明面がライトマップ、アルファマスク・ブレンド面がプローブ受光になる。動かす不透明物は `probe_primitives`、地形は `terrain_primitives` に元プリミティブ番号を指定できる。ベイクには静的に配置した形状を用いる。
+
+歩行エリアだけを高精細にする例を示す。座標とタイル幅はワールド空間のメートル、Y が上。重複する範囲では最大倍率を使う。既定密度は 16 texel/m、地形のタイル幅は 16 m。地形では交差するタイル、岩などでは交差する配置全体の解像度が上がる。
+
+```json
+{
+  "lighting_bake": {
+    "texels_per_metre": 16,
+    "tile_metres": 16,
+    "volumes": [{"name": "Walk", "min": [-4, 2, -6], "max": [6, 10, 9], "multiplier": 2}]
+  }
+}
+```
+
+```powershell
+$cook = "target/release/sashiko-asset-cook.exe"
+$viewer = "target/release/scene-viewer.exe"
+& $cook preview-lighting "$task/package" "$task/recipe.json"
+& $viewer "$task/package" vista --edit-lighting "$task/recipe.json"
+& $viewer "$task/package" vista --preview-lighting "$task/recipe.json" "$task/lighting-preview.png"
+& $cook bake-lighting "$task/package" "$task/recipe.json"
+```
+
+エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。再ベイク用に作業パッケージの `lighting-inputs/` と元のオブジェクトを保持する。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
+
 ### 近距離の影を比較する
 
 比較用パッケージには、4分割・各1024²、距離60 m、分割係数0.86のCSM、670配置のライトマップ、拡散照度プローブと27個の反射プローブを使う。上でcookした通常LODのパッケージから共通のメッシュとテクスチャを再利用し、ベイク済みデータとカメラを検証用ZIPから復元する。復元先は新しいディレクトリを指定する。ネイティブ1080pの歩行用はFXAA有効、静止画用は4K描画・2×2サンプルの線形平均用にLODの画素しきい値を2倍にしている。

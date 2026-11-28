@@ -147,6 +147,7 @@ impl WorkProfile {
             started,
             recording: None,
             metrics: SubmissionMetrics {
+                raster_draws: 0,
                 cpu_prepare: Duration::ZERO,
                 cpu_record: Duration::ZERO,
                 cpu_submit: Duration::ZERO,

@@ -1801,6 +1801,7 @@ impl VulkanRuntime {
                 lease,
                 profile_started.expect("profiling enabled"),
                 Arc::clone(&work.result.cpu_pending),
+                graph.recorded_draw_count(),
             )
         });
         let cpu_pending = work

@@ -1008,8 +1008,16 @@ impl FrameWork {
     pub(super) fn poison_recording(&mut self) {
         self.phase = Phase::Poisoned;
     }
-    pub(super) fn begin_profile(&mut self, started: Option<Instant>) {
-        self.profile = started.map(super::metrics::WorkProfile::new);
+    pub(super) fn begin_profile(
+        &mut self,
+        started: Option<Instant>,
+        graph: &crate::graph::CompiledGraph,
+    ) {
+        self.profile = started.map(|start| {
+            let mut profile = super::metrics::WorkProfile::new(start);
+            profile.metrics.raster_draws = graph.recorded_draw_count();
+            profile
+        });
     }
     pub(super) fn begin_recording_metrics(&mut self) {
         if let Some(profile) = &mut self.profile {

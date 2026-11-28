@@ -40,6 +40,7 @@ def main():
     parser.add_argument("directory", type=Path, help="task directory containing gltf/section.gltf")
     parser.add_argument("panorama", type=Path)
     parser.add_argument("meshoptimizer", type=Path, help="installed meshoptimizer 0.23.0 directory")
+    parser.add_argument("--settings", type=Path, help="source scene settings, including optional lighting_bake.volumes")
     parser.add_argument("--ue-comparison", action="store_true",
                         help="use UE5.8-style EON direct diffuse for the comparison package")
     args = parser.parse_args()
@@ -47,10 +48,25 @@ def main():
     subprocess.run(["node", str(Path(__file__).with_name("reduce.mjs")), str(args.directory / "gltf"),
                     str(args.meshoptimizer.resolve())], check=True)
     sky_size = write_sky(args.panorama, args.directory / "sky.rgba16f")
-    recipe = json.loads((repo / "assets/namaqualand/section-settings.json").read_text())
+    recipe = json.loads((args.settings or repo / "assets/namaqualand/section-settings.json").read_text())
     if args.ue_comparison:
         recipe["diffuse_policy"] = {"default": "eon"}
     gltf = json.loads((args.directory / "gltf/section.gltf").read_bytes())
+    # The scene cooker assigns one primitive ID to each first-seen mesh/slot pair.
+    # Classify receivers by authored material across the whole exported section.
+    slots = {}
+    for node in gltf["nodes"]:
+        mesh = node["mesh"]
+        for slot, primitive in enumerate(gltf["meshes"][mesh]["primitives"]):
+            slots.setdefault((mesh, slot), gltf["materials"][primitive["material"]]["name"])
+    ground = {"landscape_main", "landscape_background", "damp_sand"}
+    static = ("namaqualand_boulder", "namaqualand_rock", "namaqualand_cliff", "namaqualand_stone")
+    recipe["lighting_bake"] = {
+        "terrain_primitives": [i for i, name in enumerate(slots.values()) if name in ground],
+        "probe_primitives": [i for i, name in enumerate(slots.values())
+                             if name not in ground and name != "cliff_side" and not name.startswith(static)],
+        **recipe.get("lighting_bake", {}),
+    }
     thresholds = {}
     for index, material in enumerate(gltf["materials"]):
         name = material["name"]

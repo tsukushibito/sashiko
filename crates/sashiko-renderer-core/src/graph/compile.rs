@@ -23,6 +23,17 @@ impl std::fmt::Debug for CompiledGraph {
     }
 }
 impl CompiledGraph {
+    #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+    pub(crate) fn recorded_draw_count(&self) -> usize {
+        let data = self.data();
+        data.order
+            .iter()
+            .map(|&pass| match &data.passes[pass].operation {
+                super::Operation::Raster { draws, .. } => draws.len(),
+                _ => 0,
+            })
+            .sum()
+    }
     pub(crate) fn data(&self) -> &GraphStorage {
         self.slot.data()
     }

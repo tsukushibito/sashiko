@@ -540,7 +540,7 @@ pub(super) fn prepare(
         )
     });
     let mut work = pool.acquire(needs_result)?;
-    work.begin_profile(started);
+    work.begin_profile(started, graph);
     work.set_graph(graph.graph_id());
     let capacity = work.capacity();
     let slot = work.slot_mut();

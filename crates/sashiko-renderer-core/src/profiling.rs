@@ -22,6 +22,8 @@ pub enum GpuTiming {
 /// Optional CPU phases and the GPU Graph interval. Build/compile are caller work.
 #[derive(Clone, Copy, Debug)]
 pub struct SubmissionMetrics {
+    /// Raster draws in the submitted Graph after pass culling.
+    pub raster_draws: usize,
     /// Resource and command planning within the explicitly prepared working set.
     pub cpu_prepare: Duration,
     /// Command recording, including its begin/end calls.

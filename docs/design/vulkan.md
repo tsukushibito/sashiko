@@ -920,6 +920,8 @@ driver内の関数帰属を確認したことにはならない。CPU/QPC/Tracy�
 
 ### Graphの任意計測
 
+任意計測の `SubmissionMetrics::raster_draws` は、その提出で実行する Raster パスの draw 件数をコンパイル済み Graph から数える。Vulkan と D3D12 で同じ定義を使用する。
+
 `set_profiling(true)`を明示した投入だけ、CPU prepare・record・submit・retireと
 同一queue上のGraph全体のGPU timestampを採取する。buildとcompileは利用側で測る。
 既定は無効で、通常submitにquery pool作成やCPU各phaseのtimerを追加しない。

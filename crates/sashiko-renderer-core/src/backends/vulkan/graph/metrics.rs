@@ -468,6 +468,7 @@ impl WorkProfile {
         lease: TimestampLease,
         started: Instant,
         cpu_pending: Arc<Mutex<[Duration; 2]>>,
+        raster_draws: usize,
     ) -> Self {
         Self {
             lease: Some(lease),
@@ -475,6 +476,7 @@ impl WorkProfile {
             started,
             retire_started: None,
             result: SubmissionMetrics {
+                raster_draws,
                 cpu_prepare: started.elapsed(),
                 cpu_record: Duration::ZERO,
                 cpu_submit: Duration::ZERO,

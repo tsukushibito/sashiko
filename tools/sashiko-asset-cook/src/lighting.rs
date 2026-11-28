@@ -1,0 +1,469 @@
+mod charts;
+mod gutters;
+mod materials;
+mod tiles;
+use crate::{Error, scene::object};
+use glam::{Vec2, Vec3};
+use sashiko_asset::{
+    BlobRef, Digest, MeshBlob, ObjectStore,
+    scene::{SceneBake, ScenePackage},
+};
+use sashiko_lighting_bake::{
+    BakeBackend, BakeScene, LightmapVertex, ProbeSettings, ReflectionPlacementMethod,
+    ReflectionPlacementSettings, StaticReceiver, SurfaceLayout, Triangle,
+};
+use sashiko_renderer::{
+    material::AlphaMode,
+    pbr::{ReflectionProbeDesc, ReflectionProbes, SurfaceLightmapIndex, Transform},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::Path,
+    sync::Arc,
+};
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Settings {
+    volumes: Vec<Volume>,
+    texels_per_metre: Option<f32>,
+    tile_metres: Option<f32>,
+    surface_budget_bytes: Option<u64>,
+    terrain_primitives: Vec<usize>,
+    probe_primitives: Vec<usize>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Volume {
+    name: String,
+    min: [f32; 3],
+    max: [f32; 3],
+    multiplier: f32,
+}
+impl Volume {
+    fn touches(&self, min: Vec3, max: Vec3) -> bool {
+        (0..3).all(|i| {
+            if min[i] == max[i] {
+                self.min[i] <= min[i] && min[i] <= self.max[i]
+            } else {
+                self.min[i] < max[i] && min[i] < self.max[i]
+            }
+        })
+    }
+}
+#[derive(Serialize)]
+struct Entry {
+    placement: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terrain_tile: Option<[i32; 2]>,
+    min: [f32; 3],
+    max: [f32; 3],
+    method: &'static str,
+    multiplier: f32,
+    extent: [u32; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issue: Option<String>,
+}
+impl Settings {
+    fn validate(&self, primitives: usize) -> Result<(), Error> {
+        let mut names = HashSet::new();
+        if !self.texels_per_metre.unwrap_or(16.).is_finite()
+            || self.texels_per_metre.unwrap_or(16.) <= 0.
+            || !self.tile_metres.unwrap_or(16.).is_finite()
+            || self.tile_metres.unwrap_or(16.) <= 0.
+        {
+            return Err("lightmap density and tile size must be finite and positive".into());
+        }
+        for v in &self.volumes {
+            if v.name.trim().is_empty()
+                || !names.insert(&v.name)
+                || !(v.multiplier.is_finite() && v.multiplier >= 1.)
+                || !(0..3)
+                    .all(|i| v.min[i].is_finite() && v.max[i].is_finite() && v.min[i] < v.max[i])
+            {
+                return Err(format!("invalid quality volume {:?}", v.name).into());
+            }
+        }
+        if self
+            .terrain_primitives
+            .iter()
+            .chain(&self.probe_primitives)
+            .any(|&i| i >= primitives)
+        {
+            return Err("lighting policy references unknown primitive".into());
+        }
+        Ok(())
+    }
+}
+pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct Recipe {
+        #[serde(default)]
+        lighting_bake: Settings,
+    }
+    let settings: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
+    let manifest = dir.join("scene.json");
+    let _lock = (!preview)
+        .then(|| crate::store::lock(&dir.join("scene-cook.lock")))
+        .transpose()?;
+    let published = fs::read(&manifest)?;
+    let original =
+        crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
+    let mut scene: ScenePackage = serde_json::from_slice(&original)?;
+    scene.validate()?;
+    run(dir, &mut scene, &settings.lighting_bake, preview)?;
+    if !preview {
+        scene.validate()?;
+        publish(dir, &scene, &original)?;
+    }
+    Ok(())
+}
+
+fn source_record(dir: &Path, output: &[u8]) -> std::path::PathBuf {
+    dir.join("lighting-inputs")
+        .join(format!("{}.json", Digest::of(output)))
+}
+pub(crate) fn publish(dir: &Path, scene: &ScenePackage, original: &[u8]) -> Result<(), Error> {
+    scene.validate()?;
+    let output = serde_json::to_vec(scene)?;
+    crate::store::publish(&source_record(dir, &output), original)?;
+    crate::store::publish(&dir.join("scene.json"), &output)?;
+    Ok(())
+}
+
+type MeshCache = HashMap<Digest, Arc<MeshBlob>>;
+fn mesh(
+    store: &ObjectStore,
+    cache: &mut MeshCache,
+    reference: BlobRef,
+) -> Result<Arc<MeshBlob>, Error> {
+    if let Some(blob) = cache.get(&reference.hash) {
+        return Ok(Arc::clone(blob));
+    }
+    let blob = Arc::new(MeshBlob::decode(&store.load(&reference)?)?);
+    cache.insert(reference.hash, Arc::clone(&blob));
+    Ok(blob)
+}
+fn transform(columns: [[f32; 4]; 4]) -> Result<Transform, Error> {
+    Ok(Transform::new(std::array::from_fn(|i| {
+        columns.map(|c| c[i])
+    }))?)
+}
+fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points.fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    )
+}
+
+pub(crate) fn run(
+    dir: &Path,
+    scene: &mut ScenePackage,
+    settings: &Settings,
+    preview: bool,
+) -> Result<(), Error> {
+    settings.validate(scene.primitives.len())?;
+    if scene.streaming.is_some() {
+        return Err("bake the source package before generating streaming LODs".into());
+    }
+    let store = ObjectStore::new(dir);
+    let mut meshes = MeshCache::new();
+    let (terrain, tile_groups) =
+        tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
+    let tile_cells: HashMap<_, _> = tile_groups
+        .iter()
+        .map(|(&(_, x, z), &id)| (id, [x, z]))
+        .collect();
+    let generated = charts::prepare(scene, &terrain, settings, dir, &store, &mut meshes, preview)?;
+    let lods: HashMap<_, _> = scene
+        .mesh_lods
+        .iter()
+        .map(|l| (l.source.hash, l.reduced))
+        .collect();
+    let mut entries = Vec::new();
+    let mut receivers = Vec::new();
+    let mut triangles = Vec::new();
+    let mut uv_objects = BTreeMap::new();
+    let mut uv_cache = HashMap::new();
+    let mut factors = Vec::new();
+    for p in &scene.primitives {
+        factors.push(store.load(&p.material)?.material()?.factors)
+    }
+    for (id, p) in scene.placements.iter_mut().enumerate() {
+        let prim = &scene.primitives[p.primitive];
+        let source = mesh(&store, &mut meshes, prim.mesh)?;
+        let reduced = lods.get(&prim.mesh.hash).copied().unwrap_or(prim.mesh);
+        let low = mesh(&store, &mut meshes, reduced)?;
+        let t = transform(p.transform)?;
+        let winding = if t.mirrored() { [0, 2, 1] } else { [0, 1, 2] };
+        let (min, max) = bounds(
+            source
+                .vertices
+                .iter()
+                .map(|v| Vec3::from(t.transform_point(v.position))),
+        );
+        let scale = settings
+            .volumes
+            .iter()
+            .filter(|v| v.touches(min, max))
+            .map(|v| v.multiplier)
+            .fold(1., f32::max);
+        let f = factors[p.primitive];
+        let surface =
+            f.alpha_mode == AlphaMode::Opaque && !settings.probe_primitives.contains(&p.primitive);
+        if !preview && f.alpha_mode != AlphaMode::Blend {
+            triangles.extend(low.indices.as_chunks::<3>().0.iter().map(|i| {
+                let v = winding.map(|j| low.vertices[i[j] as usize]);
+                Triangle {
+                    positions: v.map(|v| t.transform_point(v.position)),
+                    uv: v.map(|v| v.uv),
+                    material: p.primitive,
+                }
+            }));
+        }
+        let mut extent = [0, 0];
+        let mut issue = None;
+        p.lightmap = None;
+        if surface {
+            let ground = terrain.contains(&p.primitive);
+            let span = max - min;
+            let mut size = [span.x, span.y, span.z];
+            size.sort_by(|a, b| b.total_cmp(a));
+            let density = settings.texels_per_metre.unwrap_or(16.) * scale;
+            extent = if ground {
+                [span.x, span.z]
+            } else {
+                [size[0], size[1]]
+            }
+            .map(|m| (m * density).ceil().max(4.) as u32);
+            if let Some(chart) = generated.get(&prim.mesh.hash) {
+                extent = extent.map(|n| n.max(chart.minimum));
+            }
+            if extent.iter().any(|&n| n > 2046) {
+                return Err(format!(
+                    "placement {id} needs {extent:?} texels; reduce density or tile the receiver"
+                )
+                .into());
+            }
+            let key = (prim.mesh.hash, reduced.hash);
+            if let std::collections::hash_map::Entry::Vacant(v) = uv_cache.entry(key) {
+                let coords = |vertex: &sashiko_asset::MeshVertex| {
+                    if ground {
+                        Vec2::new(vertex.position[0], vertex.position[2])
+                    } else {
+                        Vec2::from(vertex.uv)
+                    }
+                };
+                let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+                for vert in source.vertices.iter().chain(&low.vertices) {
+                    lo = lo.min(coords(vert));
+                    hi = hi.max(coords(vert));
+                }
+                // A collapsed axis maps to zero. The face test below names the
+                // affected placement and LOD, including in an authoring preview.
+                let span = (hi - lo).max(Vec2::splat(f32::MIN_POSITIVE));
+                let mut coordinates = HashMap::new();
+                for (reference, m) in [(reduced, &low), (prim.mesh, &source)] {
+                    if coordinates.contains_key(&reference.hash) {
+                        continue;
+                    }
+                    let uv: Vec<_> = if let Some(chart) = generated.get(&reference.hash) {
+                        chart.uv.clone()
+                    } else {
+                        m.vertices
+                            .iter()
+                            .map(|v| ((coords(v) - lo) / span).to_array())
+                            .collect()
+                    };
+                    if !preview {
+                        let bytes: Vec<_> =
+                            uv.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+                        let record = object(dir, &bytes)?;
+                        if uv_objects
+                            .insert(reference.hash, record)
+                            .is_some_and(|old| old != record)
+                        {
+                            return Err(format!(
+                                "inconsistent shared lightmap chart at placement {id}"
+                            )
+                            .into());
+                        }
+                    }
+                    coordinates.insert(reference.hash, uv);
+                }
+                v.insert(coordinates);
+            }
+            let mut vertices = Vec::new();
+            let mut indices = Vec::new();
+            for (level, (reference, m)) in [(prim.mesh, &source), (reduced, &low)]
+                .into_iter()
+                .enumerate()
+            {
+                if level == 1 && reduced == prim.mesh {
+                    break;
+                }
+                let uv = &uv_cache[&key][&reference.hash];
+                let offset = u32::try_from(vertices.len())?;
+                for face in m.indices.as_chunks::<3>().0 {
+                    for i in winding {
+                        indices.push(
+                            face[i]
+                                .checked_add(offset)
+                                .ok_or("LOD vertex count exceeds u32")?,
+                        );
+                    }
+                }
+                vertices.extend(m.vertices.iter().zip(uv).map(|(v, &lightmap_uv)| {
+                    LightmapVertex {
+                        position: t.transform_point(v.position),
+                        normal: Vec3::from(t.transform_normal(v.normal))
+                            .normalize_or_zero()
+                            .to_array(),
+                        material_uv: v.uv,
+                        lightmap_uv,
+                    }
+                }));
+                if let Some(face) = m.indices.as_chunks::<3>().0.iter().position(|face| {
+                    let v = face.map(|i| &vertices[offset as usize + i as usize]);
+                    let [a, b, c] = v.map(|v| Vec2::from(v.lightmap_uv).as_dvec2());
+                    if (b - a).perp_dot(c - a) != 0. {
+                        return false;
+                    }
+                    let [a, b, c] = v.map(|v| Vec3::from(v.position));
+                    (b - a).cross(c - a).length_squared().is_normal()
+                }) {
+                    issue = Some(format!(
+                        "placement {id}, LOD {level}, face {face} has no lightmap coverage"
+                    ));
+                    if !preview {
+                        return Err(issue.take().unwrap().into());
+                    }
+                }
+            }
+            receivers.push(StaticReceiver {
+                placement: u32::try_from(id)?,
+                vertices,
+                indices,
+                extent,
+                material: p.primitive,
+                double_sided: f.double_sided,
+            });
+            p.lightmap = Some(u32::try_from(id)?);
+        }
+        entries.push(Entry {
+            placement: id,
+            terrain_tile: tile_cells.get(&id).copied(),
+            min: min.to_array(),
+            max: max.to_array(),
+            extent,
+            multiplier: scale,
+            method: if issue.is_some() {
+                "missing"
+            } else if surface {
+                "lightmap"
+            } else {
+                "probe"
+            },
+            issue,
+        });
+    }
+    let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?;
+    let cost = layout.resident_bytes();
+    let report = serde_json::json!({"surface_bytes":cost,"surface_pages":layout.gpu_page_count(),"entries":entries,"volumes":settings.volumes,"budget_bytes":settings.surface_budget_bytes});
+    if preview {
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    if settings.surface_budget_bytes.is_some_and(|b| cost > b) {
+        return Err(format!(
+            "lighting needs {cost} bytes; configured surface budget {}",
+            settings.surface_budget_bytes.unwrap()
+        )
+        .into());
+    }
+    eprintln!(
+        "{} transport triangles, {} lightmaps, {cost} bytes",
+        triangles.len(),
+        receivers.len()
+    );
+    let (materials, textures) = materials::materials(scene, &store)?;
+    let mut world = BakeScene::new(triangles, materials, textures)?;
+    let light = materials::sky(scene, &store, &mut world)?;
+    let mut data = Vec::new();
+    world
+        .bake_probes(
+            [light],
+            ProbeSettings {
+                spacing: 1.5,
+                max_depth: 5,
+                rays_per_probe: 96,
+                ..Default::default()
+            },
+        )?
+        .write(&mut data)?;
+    let diffuse = object(dir, &data)?;
+    let probe_hash = Sha256::digest(&data).into();
+    data.clear();
+    let probes = if let Some(b) = &scene.baked {
+        ReflectionProbes::from_bytes(&store.load(&b.reflections)?)?
+            .probes()
+            .to_vec()
+    } else {
+        world.place_reflection_probes(ReflectionPlacementSettings {
+            method: ReflectionPlacementMethod::Remedy,
+            ..Default::default()
+        })?
+    };
+    let probes = if probes.is_empty() {
+        let (lo, hi) = bounds(
+            entries
+                .iter()
+                .flat_map(|e| [Vec3::from(e.min), Vec3::from(e.max)]),
+        );
+        vec![ReflectionProbeDesc {
+            min: (lo - Vec3::ONE).to_array(),
+            max: (hi + Vec3::ONE).to_array(),
+            position: ((lo + hi) * 0.5).to_array(),
+            blend_distance: 1.,
+        }]
+    } else {
+        probes
+    };
+    world
+        .bake_reflection_probes(&probes, [light])?
+        .write(&mut data)?;
+    let reflections = object(dir, &data)?;
+    let mut images = Vec::new();
+    let bake = world.prepare_surface_bake([light], BakeBackend::Auto, 64)?;
+    eprintln!("Surface bake backend: {:?}", bake.execution().method);
+    layout.bake_gpu_pages(
+        bake,
+        &(0..layout.gpu_page_count()).collect::<Vec<_>>(),
+        |_, record, bytes| {
+            images.push((record, bytes));
+            Ok(())
+        },
+    )?;
+    gutters::stitch(&mut images, &tile_groups, &entries)?;
+    let mut pages = Vec::new();
+    let mut records = Vec::new();
+    for (record, bytes) in images {
+        pages.push(object(dir, &bytes)?);
+        records.push(record);
+    }
+    let index = object(
+        dir,
+        &SurfaceLightmapIndex::new(1, records, probe_hash)?.to_bytes(),
+    )?;
+    scene.baked = Some(SceneBake {
+        index,
+        pages,
+        diffuse,
+        reflections,
+        mesh_uvs: uv_objects,
+    });
+    Ok(())
+}
