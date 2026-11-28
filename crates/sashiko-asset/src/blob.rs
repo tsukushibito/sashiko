@@ -127,25 +127,58 @@ impl MeshBlob {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u32)]
+pub enum ImageBlobFormat {
+    Rgba8 = 0,
+    Rgba8Srgb = 1,
+    Bc5 = 2,
+    Bc1 = 3,
+    Bc1Srgb = 4,
+    Bc3 = 5,
+    Bc3Srgb = 6,
+}
+
+impl ImageBlobFormat {
+    pub fn is_srgb(self) -> bool {
+        matches!(self, Self::Rgba8Srgb | Self::Bc1Srgb | Self::Bc3Srgb)
+    }
+
+    pub fn level_bytes(self, width: u32, height: u32) -> Option<u64> {
+        let (w, h, bytes) = match self {
+            Self::Bc1 | Self::Bc1Srgb => (width.div_ceil(4), height.div_ceil(4), 8),
+            Self::Bc3 | Self::Bc3Srgb | Self::Bc5 => (width.div_ceil(4), height.div_ceil(4), 16),
+            Self::Rgba8 | Self::Rgba8Srgb => (width, height, 4),
+        };
+        (u64::from(w) * u64::from(h)).checked_mul(bytes)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageBlob {
     pub width: u32,
     pub height: u32,
     pub mip_levels: u32,
-    pub srgb: bool,
-    /// Tightly packed RGBA8 levels, largest first.
+    pub format: ImageBlobFormat,
+    /// Tightly packed levels in the stored format, largest first.
     pub pixels: Vec<u8>,
 }
 
-fn check_image(width: u32, height: u32, levels: u32, size: usize) -> io::Result<()> {
+fn check_image(
+    width: u32,
+    height: u32,
+    levels: u32,
+    format: ImageBlobFormat,
+    size: usize,
+) -> io::Result<()> {
     if width == 0 || height == 0 || levels == 0 || levels > width.max(height).ilog2() + 1 {
         return Err(invalid("invalid image extent or mip count"));
     }
     let mut expected = 0_u64;
     for mip in 0..levels {
-        let pixels = u64::from((width >> mip).max(1)) * u64::from((height >> mip).max(1));
-        expected = pixels
-            .checked_mul(4)
+        expected = format
+            .level_bytes((width >> mip).max(1), (height >> mip).max(1))
             .and_then(|n| expected.checked_add(n))
             .ok_or_else(|| invalid("image size overflow"))?;
     }
@@ -157,14 +190,15 @@ fn check_image(width: u32, height: u32, levels: u32, size: usize) -> io::Result<
 
 impl ImageBlob {
     pub fn encode(&self) -> io::Result<Vec<u8>> {
-        check_image(self.width, self.height, self.mip_levels, self.pixels.len())?;
-        let mut out = IMAGE.to_vec();
-        for v in [
+        check_image(
             self.width,
             self.height,
             self.mip_levels,
-            u32::from(self.srgb),
-        ] {
+            self.format,
+            self.pixels.len(),
+        )?;
+        let mut out = IMAGE.to_vec();
+        for v in [self.width, self.height, self.mip_levels, self.format as u32] {
             out.extend(v.to_le_bytes());
         }
         out.extend_from_slice(&self.pixels);
@@ -177,17 +211,22 @@ impl ImageBlob {
         let width = word(&mut data)?;
         let height = word(&mut data)?;
         let mip_levels = word(&mut data)?;
-        let srgb = match word(&mut data)? {
-            0 => false,
-            1 => true,
+        let format = match word(&mut data)? {
+            0 => ImageBlobFormat::Rgba8,
+            1 => ImageBlobFormat::Rgba8Srgb,
+            2 => ImageBlobFormat::Bc5,
+            3 => ImageBlobFormat::Bc1,
+            4 => ImageBlobFormat::Bc1Srgb,
+            5 => ImageBlobFormat::Bc3,
+            6 => ImageBlobFormat::Bc3Srgb,
             _ => return Err(invalid("unsupported image format")),
         };
-        check_image(width, height, mip_levels, data.len())?;
+        check_image(width, height, mip_levels, format, data.len())?;
         Ok(Self {
             width,
             height,
             mip_levels,
-            srgb,
+            format,
             pixels: data.to_vec(),
         })
     }

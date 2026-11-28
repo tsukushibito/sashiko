@@ -16,7 +16,8 @@ fn cooked_material_preserves_bistro_maps_and_sampler_settings() -> project::Resu
     let normal = store.load(primitive.images[1].as_ref().unwrap()).unwrap();
     let color = color.image().unwrap();
     let normal = normal.image().unwrap();
-    assert!(color.srgb && !normal.srgb);
+    assert_eq!(color.format, sashiko_asset::ImageBlobFormat::Rgba8Srgb);
+    assert_eq!(normal.format, sashiko_asset::ImageBlobFormat::Rgba8);
     assert_eq!(
         color.pixels[..16],
         [

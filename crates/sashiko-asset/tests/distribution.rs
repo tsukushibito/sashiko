@@ -15,7 +15,7 @@ fn image(value: u8) -> ImageBlob {
         width: 1,
         height: 1,
         mip_levels: 1,
-        srgb: true,
+        format: sashiko_asset::ImageBlobFormat::Rgba8Srgb,
         pixels: vec![value; 4],
     }
 }

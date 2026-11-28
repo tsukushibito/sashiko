@@ -307,6 +307,14 @@ RTX 3060でUE5 D3D12とSashiko Vulkanを同じ9視点から3840×2160で撮影�
 
 ![左から修正前UE5、修正後UE5、修正後Sashiko。上段は視点b、下段は視点hの切り出し](namaqualand-contact.jpg)
 
+<a id="namaqualand-texture-cook"></a>
+
+### 標準glTFクッカーのPC用材質テクスチャ
+
+Namaqualandの元glTFと同じレシピで5,328配置を再クックした。既定のPC設定では重複を除く89画像の内訳が、BC1 sRGB 21枚、BC3 sRGB 10枚、線形BC1（ORM）29枚、線形BC5（法線）29枚。全mipの画像ペイロード合計は非圧縮 **842.67 MiB**、圧縮 **145.33 MiB**（82.75%減）。環境マップやメッシュを含むパッケージ全体のサイズ、ドライバによる実割り当て量はこの数字に含まない。
+
+RTX 3060、`rock` 視点の1920×1080静止画でRGBA8参照と比較した。表示RGBの成分別絶対差はVulkan・D3D12とも平均2.09、99パーセンタイル12階調／255。圧縮版のVulkanとD3D12の差は平均0.007階調。512 px以下のmipから開始するストリーミング版も両APIで詳細化が落ち着くまで描画し、同じ視点を読み戻した。[プロジェクトの既定値、ターゲット設定と画像ごとの指定](../design/asset-pipeline.md#gltf材質テクスチャのクック設定)
+
 <a id="namaqualand-tangents"></a>
 
 ### glTFの生成接線とNamaqualandの岩肌・地面

@@ -26,6 +26,11 @@ impl Project {
         };
         let project = Self(root);
         copy_directory(&fixture().join("source"), &project.0.join("source"))?;
+        // Byte-exact reference fixtures exercise the uncompressed target.
+        fs::write(
+            project.0.join("source/texture-policy.json"),
+            br#"{"default":"rgba8"}"#,
+        )?;
         Ok(project)
     }
 

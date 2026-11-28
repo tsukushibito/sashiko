@@ -53,6 +53,24 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省略時は glTF の UV を MikkTSpace に渡し、得た各コーナーの w を反転して glTF の法線マップの +Y に合わせる。ノード変換をメッシュへ焼く場合はその後で負の行列式を反映する。実行時の従接線は `cross(N, T) * w`。既存の glTF パッケージは元データから再クックする。変換キャッシュとプレビューのキーはクッカー実行ファイルのハッシュを含む。[実形状・明示接線・鏡像UVによる検証](../verification/current.md#namaqualand-tangents)
 
+### glTF材質テクスチャのクック設定
+
+標準glTFクッカーのPC既定値は `auto`。不透明なベースカラーと発光にはBC1 sRGB、アルファ値を持つ画像にはBC3 sRGBを選ぶ。ORMは同じ基準で線形BC1またはBC3を使う。法線は線形BC5にし、材質にXY復号を記録する。法線専用mipを作り、正規化したXYZからXYを保存し、シェーダーで正のZを復元する。非圧縮の法線はRGBA8のXYZを使う。HDR環境・ライトマップ・プローブ・PBRTはそれぞれ既存の専用経路を使う。
+
+装備カタログの入力ルートに `texture-policy.json` を置くと `cook`・`dev`・`repair`・`release` に適用される。シーンにはレシピの `texture_policy` に同じJSONオブジェクトを書く。`cook` と `scene` ではコマンド末尾の `--texture-policy <ファイル>` でターゲットの設定全体を選べる。画質の基準やBC非対応のターゲットには `{"default":"rgba8"}` を使う。
+
+```json
+{
+  "default": "auto",
+  "roles": { "normal": "bc5", "orm": "bc1" },
+  "images": { "terrain/detail-normal.png": "rgba8" }
+}
+```
+
+優先順は画像、用途、既定値。用途は `base_color`、`emissive`、`normal`、`orm`。外部画像は入力ルート（sceneでは元glTFのディレクトリ）からの相対パスを `/` で区切り、埋め込み画像は `model.gltf#image:0` の形で指定する。法線には `auto`・`bc5`・`rgba8`、他の用途には `auto`・`bc1`・`bc3`・`rgba8` を選べる。明示したBC1に非不透明な画素があればクック時にエラーとなる。BC1で独立したORM各成分の誤差が目立つ資産は個別にRGBA8を指定できる。
+
+`RIMAG001` の形式値0と1は従来の線形／sRGB RGBA8。新しい形式値は2がBC5、3・4が線形／sRGB BC1、5・6が線形／sRGB BC3。mipごとに4×4ブロックへ切り上げたサイズで検査・転送・ストリーミング予約を行う。[Namaqualandでの実測](../verification/current.md#namaqualand-texture-cook)
+
 ### ID、版、依存の粒度
 
 - **永続参照。** セーブやシーンは型付きの `AssetId` を記録する。ゲームに公開するサブアセットも再インポートをまたぐ ID を持つ。改名は ID を維持し、意図した複製には新 ID を割り当てる。DCC ツールで要素の順序や名前が変わり対応が曖昧になった場合は、元の参照と候補を制作者に示す。削除済み ID は再利用せず、置換やセーブ移行はゲームが明示する。

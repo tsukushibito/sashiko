@@ -124,7 +124,24 @@ pub struct StreamImage {
     pub width: u32,
     pub height: u32,
     pub levels: u32,
-    pub srgb: bool,
+    #[serde(alias = "srgb", deserialize_with = "stream_image_format")]
+    pub format: crate::ImageBlobFormat,
+}
+
+fn stream_image_format<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::ImageBlobFormat, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Format(crate::ImageBlobFormat),
+        Legacy(bool),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Format(format) => format,
+        Stored::Legacy(true) => crate::ImageBlobFormat::Rgba8Srgb,
+        Stored::Legacy(false) => crate::ImageBlobFormat::Rgba8,
+    })
 }
 
 impl StreamReservation {
@@ -150,12 +167,14 @@ impl StreamReservation {
                 return false;
             }
             for level in 0..img.levels {
-                let pixels = u64::from((img.width >> level).max(1))
-                    * u64::from((img.height >> level).max(1));
-                if pixels > room / 4 {
+                let Some(left) = img
+                    .format
+                    .level_bytes((img.width >> level).max(1), (img.height >> level).max(1))
+                    .and_then(|n| room.checked_sub(n))
+                else {
                     return false;
-                }
-                room -= pixels * 4;
+                };
+                room = left;
             }
         }
         true
@@ -250,6 +269,8 @@ pub struct Surface {
 pub enum SceneProfile {
     #[serde(rename = "pbr-rgba8-rgba16f")]
     PbrRgba8Rgba16f,
+    #[serde(rename = "pbr-bc-rgba16f")]
+    PbrBcRgba16f,
 }
 
 /// Tightly packed linear RGBA16F maps, in irradiance, reflection and BRDF order.

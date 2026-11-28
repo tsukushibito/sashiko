@@ -22,7 +22,12 @@ struct ReducedGltf {
     material_min_pixels: HashMap<usize, f32>,
 }
 
-pub(super) fn cook(source: &Path, settings: &Path, directory: &Path) -> Result<(), Error> {
+pub(super) fn cook(
+    source: &Path,
+    settings: &Path,
+    directory: &Path,
+    policy: Option<crate::texture::TexturePolicy>,
+) -> Result<(), Error> {
     #[derive(serde::Deserialize)]
     struct Recipe {
         #[serde(flatten)]
@@ -31,6 +36,8 @@ pub(super) fn cook(source: &Path, settings: &Path, directory: &Path) -> Result<(
         attribution: Option<sashiko_asset::scene::Attribution>,
         backdrop: Option<EnvironmentImage<std::path::PathBuf>>,
         reduced_gltf: Option<ReducedGltf>,
+        #[serde(default)]
+        texture_policy: crate::texture::TexturePolicy,
         #[serde(default)]
         pbrt: crate::pbrt::Options,
     }
@@ -98,7 +105,12 @@ pub(super) fn cook(source: &Path, settings: &Path, directory: &Path) -> Result<(
     {
         crate::pbrt::cook(&source, directory, recipe.pbrt, &mut scene)?;
     } else {
-        let src = Source::open(&source, source.parent().ok_or("missing source directory")?)?;
+        let texture_policy = policy.unwrap_or(recipe.texture_policy);
+        let src = Source::open(
+            &source,
+            source.parent().ok_or("missing source directory")?,
+            &texture_policy,
+        )?;
         let alternate = recipe
             .reduced_gltf
             .map(|lod| -> Result<_, Error> {
@@ -117,6 +129,7 @@ pub(super) fn cook(source: &Path, settings: &Path, directory: &Path) -> Result<(
                     Source::open(
                         &path,
                         path.parent().ok_or("missing reduced source directory")?,
+                        &texture_policy,
                     )?,
                     lod,
                 ))
@@ -188,7 +201,12 @@ fn cook_gltf(
                         let reference = match textures.entry((index, role)) {
                             std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                             std::collections::hash_map::Entry::Vacant(e) => {
-                                *e.insert(object(directory, &src.cook_image(index, role)?)?)
+                                let bytes = src.cook_image(index, role)?;
+                                if role.codec != crate::texture::Codec::Rgba8 {
+                                    scene.profile =
+                                        sashiko_asset::scene::SceneProfile::PbrBcRgba16f;
+                                }
+                                *e.insert(object(directory, &bytes)?)
                             }
                         };
                         images[slot] = Some(reference);

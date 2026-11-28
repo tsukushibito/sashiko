@@ -22,11 +22,6 @@ use png::{ColorType, Decoder, Transformations};
 use sashiko_asset::ImageBlob;
 use std::{error::Error, io::Cursor, ops::Range};
 
-pub(super) fn cook(bytes: &[u8], role: ImageRole) -> Result<Vec<u8>, Box<dyn Error>> {
-    let image = decode(bytes)?;
-    cook_rgba(image.width, image.height, image.rgba, role)
-}
-
 pub(crate) struct Decoded {
     pub width: u32,
     pub height: u32,
@@ -106,7 +101,7 @@ pub(crate) fn cook_rgba(
     rgba: Vec<u8>,
     role: ImageRole,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-    pyramid(width, height, rgba, role, false)
+    Ok(pyramid(width, height, rgba, role, false).encode()?)
 }
 
 pub(crate) fn cook_cutout(
@@ -114,21 +109,25 @@ pub(crate) fn cook_cutout(
     height: u32,
     rgba: Vec<u8>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-    pyramid(width, height, rgba, ImageRole::Color, true)
+    Ok(pyramid(width, height, rgba, ImageRole::Color, true).encode()?)
 }
 
-fn pyramid(
+pub(super) fn pyramid(
     width: u32,
     height: u32,
     rgba: Vec<u8>,
     role: ImageRole,
     cutout: bool,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> ImageBlob {
     let mut blob = ImageBlob {
         width,
         height,
         mip_levels: 1,
-        srgb: matches!(role, ImageRole::Color),
+        format: if role == ImageRole::Color {
+            sashiko_asset::ImageBlobFormat::Rgba8Srgb
+        } else {
+            sashiko_asset::ImageBlobFormat::Rgba8
+        },
         pixels: rgba,
     };
     let (mut w, mut h) = (width as usize, height as usize);
@@ -160,7 +159,7 @@ fn pyramid(
             rest = tail;
         }
     }
-    Ok(blob.encode()?)
+    blob
 }
 
 /// Choose the nearest representable covered texel count. Prefer no change
@@ -323,10 +322,11 @@ mod tests {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&[0, 0, 255, 255]).unwrap();
         writer.finish().unwrap();
-        let encoded = cook(&png, ImageRole::Color).unwrap();
+        let image = decode(&png).unwrap();
+        let encoded = cook_rgba(image.width, image.height, image.rgba, ImageRole::Color).unwrap();
         let image = ImageBlob::decode(&encoded).unwrap();
         assert_eq!(image.mip_levels, 2);
-        assert!(image.srgb);
+        assert!(image.format.is_srgb());
         assert_eq!(
             image.pixels,
             [0, 0, 0, 0, 255, 255, 255, 255, 188, 188, 188, 128]

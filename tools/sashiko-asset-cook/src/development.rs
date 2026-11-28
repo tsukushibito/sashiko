@@ -148,11 +148,11 @@ fn build_snapshot(root: &Path, snapshot: &Snapshot, converter: Digest) -> Result
             .map(|(path, _)| path.clone())
             .collect();
         snapshot.materialize_subset(&scratch.0, &affected)?;
-        return cook_into(&scratch.0, root, root, base.assets);
+        return cook_into(&scratch.0, root, root, base.assets, None);
     }
     let scratch = Scratch::new(root)?;
     let manifest = snapshot.materialize(&scratch.0)?;
-    let report = cook_into(&scratch.0, root, root, BTreeMap::new())?;
+    let report = cook_into(&scratch.0, root, root, BTreeMap::new(), None)?;
     if snapshot.key == snapshot.clean_key {
         let checksum = Digest::of(&serde_json::to_vec(&(
             base_key,
@@ -263,7 +263,13 @@ pub(super) fn repair(source: &Path) -> Result<(), Error> {
     let snapshot = Snapshot::capture(source)?;
     let scratch = Scratch::new(&project.root)?;
     snapshot.materialize(&scratch.0)?;
-    let report = cook_into(&scratch.0, &project.root, &project.root, BTreeMap::new())?;
+    let report = cook_into(
+        &scratch.0,
+        &project.root,
+        &project.root,
+        BTreeMap::new(),
+        None,
+    )?;
     if report.generation != selected {
         return Err(format!("current sources produce {}, restore the inputs for selected generation {selected} to repair it", report.generation).into());
     }

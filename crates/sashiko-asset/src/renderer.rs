@@ -46,19 +46,35 @@ impl MeshBlob {
     }
 }
 
+impl crate::ImageBlobFormat {
+    pub(crate) fn descriptor(self, width: u32, height: u32, levels: u32) -> ImageDesc {
+        let mut desc = ImageDesc::rgba8(width, height);
+        use sashiko_renderer::core::ImageFormat;
+        desc.format = match self {
+            Self::Bc1 => ImageFormat::Bc1RgbaUnorm,
+            Self::Bc1Srgb => ImageFormat::Bc1RgbaSrgb,
+            Self::Bc3 => ImageFormat::Bc3RgbaUnorm,
+            Self::Bc3Srgb => ImageFormat::Bc3RgbaSrgb,
+            Self::Rgba8 => ImageFormat::Rgba8Unorm,
+            Self::Rgba8Srgb => ImageFormat::Rgba8Srgb,
+            Self::Bc5 => ImageFormat::Bc5RgUnorm,
+        };
+        desc.mip_levels = levels;
+        desc
+    }
+}
+
 impl ImageBlob {
     /// Check the stored transfer function against the material channel at load time.
     pub fn texture_desc(&self, slot: MaterialSlot) -> io::Result<ImageDesc> {
-        if self.srgb != slot.is_srgb() {
-            return Err(invalid("image color space does not match material slot"));
+        if self.format.is_srgb() != slot.is_srgb()
+            || (self.format == crate::ImageBlobFormat::Bc5 && slot != MaterialSlot::Normal)
+        {
+            return Err(invalid("image format does not match material slot"));
         }
-        let mut desc = if self.srgb {
-            ImageDesc::rgba8_srgb(self.width, self.height)
-        } else {
-            ImageDesc::rgba8(self.width, self.height)
-        };
-        desc.mip_levels = self.mip_levels;
-        Ok(desc)
+        Ok(self
+            .format
+            .descriptor(self.width, self.height, self.mip_levels))
     }
 }
 

@@ -52,7 +52,7 @@ fn relative(path: &str) -> Result<&Path, Error> {
     Ok(path)
 }
 
-fn normalized(source: &Path, dependency: &Path) -> Result<PathBuf, Error> {
+pub(super) fn normalized(source: &Path, dependency: &Path) -> Result<PathBuf, Error> {
     let mut path = source
         .parent()
         .ok_or("missing asset directory")?
@@ -257,12 +257,16 @@ impl Snapshot {
             models
                 .iter()
                 .flat_map(|p| [p.clone(), crate::sidecar(p)])
+                .chain(std::iter::once(PathBuf::from(crate::texture::POLICY_FILE)))
                 .collect()
         });
         let mut files = self.files(roots.as_ref())?;
         let mut blobs = BlobReader::new(&self.source)?;
         for (name, input) in &files {
-            if crate::is_gltf(name) || crate::sidecar_source(name).is_some() {
+            if crate::is_gltf(name)
+                || crate::sidecar_source(name).is_some()
+                || name == Path::new(crate::texture::POLICY_FILE)
+            {
                 self.copy_input(name, input, destination, &mut blobs)?;
             }
         }
@@ -277,6 +281,7 @@ impl Snapshot {
                 .collect();
             &all_models
         };
+        let policy = crate::texture::TexturePolicy::load(destination)?;
         let mut manifest = Manifest::default();
         let mut needed = BTreeMap::new();
         for name in models {
@@ -285,7 +290,7 @@ impl Snapshot {
             let mut inputs = BTreeSet::from([name.clone(), sidecar]);
             let model = fs::read(destination.join(name))
                 .map_err(|e| format!("asset {id} ({}): {e}", name.display()))?;
-            for (path, usage) in gltf::external_uses(&model)
+            for (path, usage) in gltf::external_uses(&model, &policy, name)
                 .map_err(|e| format!("asset {id} ({}): {e}", name.display()))?
             {
                 let path = normalized(name, &path)?;
@@ -586,7 +591,7 @@ fn conflict_error(source: &Path, conflicts: &BTreeSet<PathBuf>) -> Error {
                 .collect();
             let mut paths = vec![model.to_owned(), sidecar];
             for bytes in versions(source, model) {
-                if let Ok(deps) = gltf::external_uses(&bytes) {
+                if let Ok(deps) = gltf::external_uses(&bytes, &Default::default(), model) {
                     paths.extend(deps.iter().filter_map(|(p, _)| normalized(model, p).ok()));
                 }
             }

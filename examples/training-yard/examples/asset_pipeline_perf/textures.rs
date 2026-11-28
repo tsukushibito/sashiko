@@ -35,7 +35,7 @@ fn files(root: &Path) -> Result<Vec<BlobRef>> {
                 width: size,
                 height: size,
                 mip_levels: 1,
-                srgb: false,
+                format: sashiko_asset::ImageBlobFormat::Rgba8,
                 pixels: pixel.repeat((size * size) as usize),
             }
             .encode()?;

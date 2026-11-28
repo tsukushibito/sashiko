@@ -91,8 +91,11 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 ```powershell
 $ref = "build/tasks/sashiko-ya35.7"
 git lfs pull --include="assets/verification/namaqualand-near-csm-evidence.zip"
-python tools/namaqualand/restore_near_csm.py "$task/package" "$ref/restored-walk"
-python tools/namaqualand/restore_near_csm.py "$task/package" "$ref/restored-stills" --mode scene
+# 既存の影ベンチマークが参照する非圧縮の画像オブジェクトを再生成する。
+'{"default":"rgba8"}' | Set-Content -Encoding ascii "$task/reference-textures.json"
+target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$task/reference-package" --texture-policy "$task/reference-textures.json"
+python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-walk"
+python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-stills" --mode scene
 cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
 target/release/scene-viewer.exe --api vulkan "$ref/restored-walk" rock --walk-route assets/namaqualand/walk.json
 target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "$ref/flowers-4k.png"
@@ -144,7 +147,7 @@ Sashikoの生成先には新しいディレクトリを指定する。入力は�
 
 ```powershell
 $fixed = "build/tasks/sashiko-2064"
-target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$fixed/recooked"
+target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$fixed/recooked" --texture-policy "$task/reference-textures.json"
 git lfs pull --include="assets/verification/namaqualand-tangent-evidence.zip"
 Expand-Archive assets/verification/namaqualand-tangent-evidence.zip "$fixed/evidence"
 python "$fixed/evidence/rebind.py" $aligned "$fixed/recooked" "$fixed/aligned"

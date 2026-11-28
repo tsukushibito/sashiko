@@ -132,21 +132,30 @@ def cook(source, dest, resident, transfer, slots, mip_limit, route_path):
         key = ref["hash"]
         if key not in coarse:
             raw = read_object(source, ref, b"RIMAG001")
-            w, h, levels, srgb = struct.unpack_from("<4I", raw, 8)
+            w, h, levels, fmt = struct.unpack_from("<4I", raw, 8)
+            formats = ("rgba8", "rgba8_srgb", "bc5", "bc1", "bc1_srgb", "bc3", "bc3_srgb")
+            if fmt >= len(formats):
+                raise ValueError(f"unsupported image format {fmt}")
+
+            def level_size(w, h):
+                if fmt < 2:
+                    return w * h * 4
+                return ((w + 3) // 4) * ((h + 3) // 4) * (8 if fmt in (3, 4) else 16)
+
             tw, th, tl, size = w, h, levels, len(raw) - 24
             while tl > 0 and size > transfer:
-                size -= tw * th * 4
+                size -= level_size(tw, th)
                 tw, th, tl = max(tw // 2, 1), max(th // 2, 1), tl - 1
             image_classes[key] = (
-                (dict(width=tw, height=th, levels=tl, srgb=bool(srgb)), size)
+                (dict(width=tw, height=th, levels=tl, format=formats[fmt]), size)
                 if tl
                 else None
             )
             offset = 24
             while levels > 1 and max(w, h) > mip_limit:
-                offset += w * h * 4
+                offset += level_size(w, h)
                 w, h, levels = max(w // 2, 1), max(h // 2, 1), levels - 1
-            data = raw[:8] + struct.pack("<4I", w, h, levels, srgb) + raw[offset:]
+            data = raw[:8] + struct.pack("<4I", w, h, levels, fmt) + raw[offset:]
             digest = hashlib.sha256(data).hexdigest()
             if digest != key and not (store / digest).exists():
                 (store / digest).write_bytes(data)

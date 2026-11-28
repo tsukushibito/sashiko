@@ -12,6 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use crate::texture::{ImageRecipe, TexturePolicy};
 mod geometry;
 mod material;
 
@@ -34,7 +35,7 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    pub(crate) fn open(path: &Path, source_root: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path, source_root: &Path, policy: &TexturePolicy) -> Result<Self> {
         let bytes = fs::read(path)?;
         let gltf = gltf::Gltf::from_slice(&bytes)?;
         let document = gltf.document;
@@ -80,7 +81,8 @@ impl Source {
             }
         }
 
-        let parts = scene_parts(&document)?;
+        let model = path.canonicalize()?;
+        let parts = scene_parts(&document, policy, model.strip_prefix(source_root)?)?;
         let selected = selected_images(&parts);
         let mut images = Vec::new();
         for image in document.images() {
@@ -156,7 +158,7 @@ impl Source {
         self.parts[i].material.cook()
     }
 
-    pub(crate) fn images(&self, i: usize) -> [Option<(usize, ImageRole)>; 4] {
+    pub(crate) fn images(&self, i: usize) -> [Option<(usize, ImageRecipe)>; 4] {
         self.parts[i].material.images
     }
 
@@ -167,16 +169,12 @@ impl Source {
             .ok_or_else(|| format!("missing image {i}").into())
     }
 
-    pub(crate) fn cook_image(&self, i: usize, role: ImageRole) -> Result<Vec<u8>> {
-        cook_image_bytes(self.image_inputs(i)?, role)
+    pub(crate) fn cook_image(&self, i: usize, recipe: ImageRecipe) -> Result<Vec<u8>> {
+        recipe.cook(self.image_inputs(i)?)
     }
 }
 
-pub(super) fn cook_image_bytes(bytes: &[u8], role: ImageRole) -> Result<Vec<u8>> {
-    crate::image::cook(bytes, role)
-}
-
-fn scene_parts(document: &Document) -> Result<Vec<Part>> {
+fn scene_parts(document: &Document, policy: &TexturePolicy, model: &Path) -> Result<Vec<Part>> {
     let scene = document
         .default_scene()
         .or_else(|| document.scenes().next())
@@ -218,7 +216,7 @@ fn scene_parts(document: &Document) -> Result<Vec<Part>> {
                         .into());
                     }
                 }
-                let material = material::SourceMaterial::read(primitive.material())?;
+                let material = material::SourceMaterial::read(primitive.material(), policy, model)?;
                 parts.push(Part {
                     mesh: mesh.index(),
                     primitive: primitive.index(),
@@ -251,11 +249,15 @@ pub(super) enum ExternalUse {
     Image {
         primitive: usize,
         slot: usize,
-        role: ImageRole,
+        role: ImageRecipe,
     },
 }
 
-pub(super) fn external_uses(bytes: &[u8]) -> Result<Vec<(PathBuf, ExternalUse)>> {
+pub(super) fn external_uses(
+    bytes: &[u8],
+    policy: &TexturePolicy,
+    model: &Path,
+) -> Result<Vec<(PathBuf, ExternalUse)>> {
     let document = gltf::Gltf::from_slice(bytes)?.document;
     let mut uses = Vec::new();
     for buffer in document.buffers() {
@@ -264,7 +266,7 @@ pub(super) fn external_uses(bytes: &[u8]) -> Result<Vec<(PathBuf, ExternalUse)>>
         }
     }
     let images: Vec<_> = document.images().collect();
-    for (primitive, part) in scene_parts(&document)?.iter().enumerate() {
+    for (primitive, part) in scene_parts(&document, policy, model)?.iter().enumerate() {
         for (slot, selection) in part.material.images.iter().enumerate() {
             if let Some((index, role)) = selection
                 && let gltf::image::Source::Uri { uri, .. } = images[*index].source()
@@ -283,7 +285,7 @@ pub(super) fn external_uses(bytes: &[u8]) -> Result<Vec<(PathBuf, ExternalUse)>>
     Ok(uses)
 }
 
-fn decode_uri(uri: &str) -> Result<std::path::PathBuf> {
+pub(super) fn decode_uri(uri: &str) -> Result<std::path::PathBuf> {
     // External relative files only. Resolve escaped UTF-8 before checking the path.
     let mut bytes = uri.bytes();
     let mut decoded = Vec::new();
@@ -335,7 +337,11 @@ mod tests {
     fn comparison_equipment_preserves_mikk_uvs_and_mirrored_basis() -> Result<()> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/training-yard/assets/equipment/source/comparison.gltf");
-        let mut source = Source::open(&path, &path.parent().unwrap().canonicalize()?)?;
+        let mut source = Source::open(
+            &path,
+            &path.parent().unwrap().canonicalize()?,
+            &TexturePolicy::default(),
+        )?;
         let mesh = MeshBlob::decode(&source.cook_mesh(0)?)?;
         // Indexed triangle corners from tools/bistro/cook.py cook_primitive with
         // the pinned MikkTSpace generator and an identity model transform. Compare

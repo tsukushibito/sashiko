@@ -1,15 +1,20 @@
 use super::{ImageRole, Result};
+use crate::texture::{Codec, ImageRecipe, TexturePolicy};
 use sashiko_asset::{MaterialBlob, MaterialSlot, Sampler};
 use sashiko_renderer::{material::AlphaMode, pbr::MaterialFactors};
 
 pub(super) struct SourceMaterial {
     factors: MaterialFactors,
     samplers: [Option<Sampler>; 4],
-    pub(super) images: [Option<(usize, ImageRole)>; 4],
+    pub(super) images: [Option<(usize, ImageRecipe)>; 4],
 }
 
 impl SourceMaterial {
-    pub(super) fn read(source: gltf::Material<'_>) -> Result<Self> {
+    pub(super) fn read(
+        source: gltf::Material<'_>,
+        policy: &TexturePolicy,
+        model: &std::path::Path,
+    ) -> Result<Self> {
         let pbr = source.pbr_metallic_roughness();
         let normal = source.normal_texture();
         let occlusion = source.occlusion_texture();
@@ -22,7 +27,7 @@ impl SourceMaterial {
             return Err(format!("material {:?}: occlusion and metallicRoughness must use a shared packed ORM texture and UV set", source.index()).into());
         }
         // When glTF has metallicRoughness but no occlusion input, R is unspecified.
-        let factors = MaterialFactors {
+        let mut factors = MaterialFactors {
             base_color: pbr.base_color_factor(),
             emissive_nits: source.emissive_factor(),
             normal_scale: normal.as_ref().map_or(1., |n| n.scale()),
@@ -79,7 +84,11 @@ impl SourceMaterial {
                     min_filter: sampler.min_filter().map(|f| f.as_gl_enum()),
                     mag_filter: sampler.mag_filter().map(|f| f.as_gl_enum()),
                 });
-                images[slot.index()] = Some((texture.source().index(), role));
+                let recipe = policy.select(model, texture.source(), slot, role)?;
+                if recipe.codec == Codec::Bc5 {
+                    factors.normal_encoding = sashiko_renderer::pbr::NormalEncoding::Xy;
+                }
+                images[slot.index()] = Some((texture.source().index(), recipe));
             }
         }
         Ok(Self {
@@ -91,12 +100,13 @@ impl SourceMaterial {
 
     pub(super) fn inputs(&self) -> Result<Vec<u8>> {
         // Normalized semantic inputs exclude image identity and pixel contents.
-        // Rebinding an image only changes the catalog unless the sampler also changes.
+        // Rebinding can change the sampler or the shader normal decoding mode.
         let f = self.factors;
         Ok(serde_json::to_vec(&(
             f.base_color,
             f.emissive_nits,
             f.normal_scale,
+            f.normal_encoding as u32,
             f.metallic,
             f.roughness,
             f.occlusion_strength,

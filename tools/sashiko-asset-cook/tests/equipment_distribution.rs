@@ -231,3 +231,55 @@ fn rename_preserves_save_id_and_edit_rebuilds_only_shared_paint() -> Result {
     Generation::open(package)?.equipment(&AssetId::from_u128(1))?;
     Ok(())
 }
+#[test]
+fn target_policy_selects_image_storage_and_matching_normal_encoding() -> Result {
+    use sashiko_asset::ImageBlobFormat::{Bc1Srgb, Bc3Srgb, Bc5, Rgba8, Rgba8Srgb};
+    use sashiko_renderer::pbr::NormalEncoding;
+    let project = Project::new()?;
+    let policy = project.0.join("source/texture-policy.json");
+    fs::remove_file(&policy)?;
+    let inspect = || -> Result<(Vec<sashiko_asset::ImageBlobFormat>, NormalEncoding)> {
+        project.report()?;
+        let dist = project.0.join("dist");
+        let assets = Generation::open(&dist)?;
+        let store = ObjectStore::new(&dist);
+        let part = &assets.equipment(&AssetId::from_u128(5))?.primitives[0];
+        let formats = part
+            .images
+            .iter()
+            .flatten()
+            .map(|r| Ok(store.load(r)?.image()?.format))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let opaque = &assets.equipment(&AssetId::from_u128(1))?.primitives[0];
+        assert_eq!(
+            store
+                .load(opaque.images[3].as_ref().unwrap())?
+                .image()?
+                .format,
+            Bc1Srgb
+        );
+        Ok((
+            formats,
+            store
+                .load(&part.material)?
+                .material()?
+                .factors
+                .normal_encoding,
+        ))
+    };
+    assert_eq!(
+        inspect()?,
+        (vec![Bc3Srgb, Bc5, Bc3Srgb], NormalEncoding::Xy)
+    );
+    fs::write(
+        &policy,
+        br#"{"roles":{"base_color":"rgba8"},"images":{"normal.png":"rgba8"}}"#,
+    )?;
+    assert_eq!(
+        inspect()?,
+        (vec![Rgba8Srgb, Rgba8, Bc3Srgb], NormalEncoding::Xyz)
+    );
+    fs::write(&policy, br#"{"images":{"cutout.png":"bc1"}}"#)?;
+    assert!(!project.cook()?.status.success());
+    Ok(())
+}

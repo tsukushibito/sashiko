@@ -11,6 +11,7 @@ mod retention;
 mod scene;
 mod setup;
 mod store;
+mod texture;
 
 use cache::{Cache, Report};
 use sashiko_asset::{AssetId, Catalog, Digest, Equipment, Primitive};
@@ -22,7 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 type Error = Box<dyn StdError>;
-const PROFILE: &str = "pbr-rgba8-v1";
+const PROFILE: &str = "pbr-textures-v2";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +43,7 @@ fn read_sidecar(path: &Path) -> Result<Sidecar, Error> {
     let bytes = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let meta: Sidecar = serde_json::from_slice(&bytes)
         .map_err(|e| format!("invalid sidecar {}: {e}", path.display()))?;
-    if meta.schema != 1 || meta.profile != PROFILE {
+    if meta.schema != 1 || !matches!(meta.profile.as_str(), PROFILE | "pbr-rgba8-v1") {
         return Err(format!(
             "unsupported sidecar schema {} or profile {:?} at {}",
             meta.schema,
@@ -129,9 +130,10 @@ fn cook_equipment(
     id: AssetId,
     path: &Path,
     source_root: &Path,
+    policy: &texture::TexturePolicy,
     cache: &mut Cache<'_>,
 ) -> Result<Equipment, Error> {
-    let src = gltf::Source::open(path, source_root)?;
+    let src = gltf::Source::open(path, source_root, policy)?;
     if src.len() == 0 {
         return Err("equipment has no triangle primitives".into());
     }
@@ -147,7 +149,7 @@ fn cook_equipment(
                 images[slot] = Some(cache.convert(
                     id,
                     "image",
-                    role.name(),
+                    &role.key(),
                     src.image_inputs(index)?,
                     || src.cook_image(index, role),
                 )?);
@@ -162,8 +164,13 @@ fn cook_equipment(
     Ok(Equipment { primitives })
 }
 
-fn cook(source: &Path, output: &Path, cache_dir: &Path) -> Result<Report, Error> {
-    let report = cook_catalog(source, output, cache_dir)?;
+fn cook(
+    source: &Path,
+    output: &Path,
+    cache_dir: &Path,
+    policy: Option<texture::TexturePolicy>,
+) -> Result<Report, Error> {
+    let report = cook_into(source, output, cache_dir, BTreeMap::new(), policy)?;
     let document = format!("{}\n", report.generation);
     let current = output.join("current");
     if store::read_if_present(&current)?.as_deref() != Some(document.as_bytes()) {
@@ -172,22 +179,23 @@ fn cook(source: &Path, output: &Path, cache_dir: &Path) -> Result<Report, Error>
     Ok(report)
 }
 
-fn cook_catalog(source: &Path, output: &Path, cache_dir: &Path) -> Result<Report, Error> {
-    cook_into(source, output, cache_dir, BTreeMap::new())
-}
-
 fn cook_into(
     source: &Path,
     output: &Path,
     cache_dir: &Path,
     mut assets: BTreeMap<AssetId, Equipment>,
+    policy: Option<texture::TexturePolicy>,
 ) -> Result<Report, Error> {
     let mut sources = BTreeMap::new();
     let source = source.canonicalize()?;
     discover(&source, &mut sources)?;
     let mut cache = Cache::new(cache_dir, output)?;
+    let policy = match policy {
+        Some(p) => p,
+        None => texture::TexturePolicy::load(&source)?,
+    };
     for (id, path) in sources {
-        let asset = cook_equipment(id, &path, &source, &mut cache)
+        let asset = cook_equipment(id, &path, &source, &policy, &mut cache)
             .map_err(|e| format!("cooking {id} ({}): {e}", path.display()))?;
         assets.insert(id, asset);
     }
@@ -205,6 +213,15 @@ fn publish_catalog(output: &Path, cache: Cache<'_>, catalog: Catalog) -> Result<
 }
 
 fn run(args: &[OsString]) -> Result<(), Error> {
+    let (args, policy) = match args {
+        [cmd, .., flag, file]
+            if (cmd == "cook" || cmd == "scene") && flag == "--texture-policy" =>
+        {
+            let policy = serde_json::from_slice(&fs::read(file)?)?;
+            (&args[..args.len() - 2], Some(policy))
+        }
+        _ => (args, None),
+    };
     match args {
         [cmd] if cmd == "setup" => setup::install()?,
         [cmd, source] if cmd == "dev" => development::serve(Path::new(source))?,
@@ -214,13 +231,13 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, source, opt] if cmd == "release" && opt == "--apply" => development::release(Path::new(source), true)?,
         [cmd, source] if cmd == "import" => println!("{}", import(Path::new(source))?),
         [cmd, source, settings, directory] if cmd == "scene" => {
-            scene::cook(Path::new(source), Path::new(settings), Path::new(directory))?;
+            scene::cook(Path::new(source), Path::new(settings), Path::new(directory), policy)?;
         }
         [cmd, source, output, opt, cache] if cmd == "cook" && opt == "--cache" => {
-            let report = cook(Path::new(source), Path::new(output), Path::new(cache))?;
+            let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> | scene <source.gltf> <settings.json> <output>".into()),
+        _ => return Err("usage: sashiko-asset-cook setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>]".into()),
     }
     Ok(())
 }
@@ -292,7 +309,9 @@ mod tests {
         fs::write(&path, b"{}")?;
         import(&path)?;
         fs::remove_file(&path)?;
-        let error = cook(&sources, &output, &tmp.0.join("cache")).err().unwrap();
+        let error = cook(&sources, &output, &tmp.0.join("cache"), None)
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("missing source"));
         assert_eq!(fs::read(output.join("current"))?, b"previous-generation");
         Ok(())

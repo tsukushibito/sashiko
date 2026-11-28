@@ -9,7 +9,7 @@ mod store;
 #[cfg(feature = "renderer")]
 pub use renderer::{MaterialBlob, Sampler};
 
-pub use blob::{ImageBlob, MeshBlob, MeshVertex};
+pub use blob::{ImageBlob, ImageBlobFormat, MeshBlob, MeshVertex};
 pub use catalog::{
     AssetId, BlobRef, Catalog, Digest, Equipment, Generation, MaterialSlot, Primitive,
 };

@@ -105,7 +105,13 @@ pub(super) fn pack(
             }
             let obj = store.load(&reference)?;
             let blob = obj.image()?;
-            if blob.srgb != srgb {
+            if blob.format
+                != if srgb {
+                    sashiko_asset::ImageBlobFormat::Rgba8Srgb
+                } else {
+                    sashiko_asset::ImageBlobFormat::Rgba8
+                }
+            {
                 return Err("incorrect transfer function for film material texture".into());
             }
             let at = offset(&bytes)?;

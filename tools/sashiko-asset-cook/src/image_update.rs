@@ -1,10 +1,5 @@
 //! Reverse bindings for edits to existing PNG files in a clean catalog.
-use crate::{
-    Error,
-    cache::Cache,
-    gltf::{self, ExternalUse, ImageRole},
-    inputs::Snapshot,
-};
+use crate::{Error, cache::Cache, gltf::ExternalUse, inputs::Snapshot, texture::ImageRecipe};
 use sashiko_asset::{AssetId, Catalog};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,7 +18,7 @@ pub(super) struct Manifest {
 #[derive(Debug, Serialize, Deserialize)]
 enum Usage {
     Buffer,
-    Images(BTreeMap<ImageRole, Vec<Binding>>),
+    Images(Vec<(ImageRecipe, Vec<Binding>)>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,9 +48,16 @@ impl Manifest {
                 if let Usage::Images(roles) = self
                     .images
                     .entry(path.to_owned())
-                    .or_insert_with(|| Usage::Images(BTreeMap::new()))
+                    .or_insert_with(|| Usage::Images(Vec::new()))
                 {
-                    roles.entry(role).or_default().push(Binding {
+                    let index = roles
+                        .iter()
+                        .position(|(recipe, _)| *recipe == role)
+                        .unwrap_or_else(|| {
+                            roles.push((role, Vec::new()));
+                            roles.len() - 1
+                        });
+                    roles[index].1.push(Binding {
                         asset,
                         primitive,
                         slot,
@@ -77,10 +79,10 @@ impl Manifest {
                 None => continue, // Unreferenced file in the source tree.
                 Some(Usage::Buffer) => return Ok(false),
                 Some(Usage::Images(roles)) => {
-                    if roles.values().any(Vec::is_empty) {
+                    if roles.iter().any(|(_, bindings)| bindings.is_empty()) {
                         return Ok(false);
                     }
-                    for binding in roles.values().flatten() {
+                    for binding in roles.iter().flat_map(|(_, bindings)| bindings) {
                         if catalog
                             .assets
                             .get(&binding.asset)
@@ -101,12 +103,10 @@ impl Manifest {
                 continue;
             };
             let bytes = snapshot.edited_image(path)?;
-            for (&role, bindings) in roles {
+            for (role, bindings) in roles {
                 let id = bindings[0].asset;
                 let reference = cache
-                    .convert(id, "image", role.name(), &bytes, || {
-                        gltf::cook_image_bytes(&bytes, role)
-                    })
+                    .convert(id, "image", &role.key(), &bytes, || role.cook(&bytes))
                     .map_err(|e| format!("asset {id} ({}): {e}", path.display()))?;
                 for binding in bindings {
                     // All destinations were checked above before applying any edits.

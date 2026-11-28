@@ -268,6 +268,10 @@ fn png_only_updates_match_full_cook_for_lfs_twins_and_buffer_inputs() -> Result 
     )?;
     let lfs = root.join("test-lfs");
     git(root, &["config", "lfs.storage", lfs.to_str().unwrap()])?;
+    fs::write(
+        source.join("texture-policy.json"),
+        br#"{"default":"auto","images":{"twin.png":"rgba8"}}"#,
+    )?;
     fs::copy(source.join("paint.png"), source.join("twin.png"))?;
     let spare = source.join("spare.gltf");
     fs::write(

@@ -200,11 +200,11 @@ fn fitting_mips(image: &ImageBlob, budget: u64) -> Option<ImageBlob> {
                 width,
                 height,
                 mip_levels: levels,
-                srgb: image.srgb,
+                format: image.format,
                 pixels: image.pixels[offset..].to_vec(),
             });
         }
-        offset += width as usize * height as usize * 4;
+        offset += usize::try_from(image.format.level_bytes(width, height)?).ok()?;
         width = (width / 2).max(1);
         height = (height / 2).max(1);
     }
@@ -284,15 +284,7 @@ impl Stream {
                 .reservation
                 .images
                 .into_iter()
-                .map(|img| {
-                    let mut desc = if img.srgb {
-                        ImageDesc::rgba8_srgb(img.width, img.height)
-                    } else {
-                        ImageDesc::rgba8(img.width, img.height)
-                    };
-                    desc.mip_levels = img.levels;
-                    desc
-                })
+                .map(|img| img.format.descriptor(img.width, img.height, img.levels))
                 .collect(),
             samplers: Vec::new(),
             change: None,
@@ -832,7 +824,7 @@ mod tests {
                 width: 8,
                 height: 2,
                 levels: 4,
-                srgb: true,
+                format: crate::ImageBlobFormat::Rgba8Srgb,
             }],
         };
         assert!(plan.fits(156, 1));
@@ -843,18 +835,34 @@ mod tests {
     }
 
     #[test]
+    fn block_compressed_tail_keeps_whole_blocks_below_four_texels() {
+        let image = ImageBlob {
+            width: 9,
+            height: 5,
+            mip_levels: 4,
+            format: crate::ImageBlobFormat::Bc5,
+            pixels: (0..144).collect(),
+        };
+        let tail = fitting_mips(&image, 48).unwrap();
+        assert_eq!((tail.width, tail.height, tail.mip_levels), (4, 2, 3));
+        assert_eq!(tail.pixels, image.pixels[96..]);
+        assert_eq!(tail.format, image.format);
+        assert!(fitting_mips(&image, 15).is_none());
+    }
+
+    #[test]
     fn transfer_budget_selects_complete_rectangular_mip_suffix() {
         let image = ImageBlob {
             width: 8,
             height: 2,
             mip_levels: 4,
-            srgb: true,
+            format: crate::ImageBlobFormat::Rgba8Srgb,
             pixels: (0..92).collect(),
         };
         let tail = fitting_mips(&image, 28).unwrap();
         assert_eq!((tail.width, tail.height, tail.mip_levels), (4, 1, 3));
         assert_eq!(tail.pixels, image.pixels[64..]);
-        assert!(tail.srgb);
+        assert_eq!(tail.format, crate::ImageBlobFormat::Rgba8Srgb);
         assert_eq!(fitting_mips(&image, 92).unwrap(), image);
         assert!(fitting_mips(&image, 3).is_none());
     }
