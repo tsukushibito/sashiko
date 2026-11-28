@@ -100,6 +100,7 @@ mod cpu {
             let settings = Settings {
                 technique,
                 view,
+                placement: Placement::Diffuse(sashiko_renderer::pbr::DiffuseModel::Eon),
                 ..Settings::new(samples)
             };
             let triangle = Triangle::for_view(false, settings.placement, settings.view).unwrap();
