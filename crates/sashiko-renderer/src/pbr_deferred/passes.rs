@@ -30,6 +30,12 @@ const RECONSTRUCTION: BufferDesc = BufferDesc {
     size: DEFERRED_RECONSTRUCTION_BYTES as u64,
 };
 
+/// Per-frame material targets in the order of the geometry shader outputs.
+pub const fn plane_descriptors(width: u32, height: u32) -> [ImageDesc; PLANES.len()] {
+    let hdr = ImageDesc::rgba16_float(width, height);
+    [hdr, hdr, hdr, ImageDesc::rgba8(width, height)]
+}
+
 /// Targets and shader inputs for G-buffer raster and full-screen lighting.
 pub struct Inputs {
     /// A 1×, single-mip, single-layer RGBA16F image.
@@ -159,10 +165,11 @@ pub fn append(
         ));
     }
     let reconstruction_bytes = inverse_bytes(scene.view_projection)?;
-    let base = graph.image(PLANES[0], desc)?;
-    let normals = graph.image(PLANES[1], desc)?;
-    let emissive = graph.image(PLANES[2], desc)?;
-    let diffuse = graph.image(PLANES[3], ImageDesc::rgba8(desc.width, desc.height))?;
+    let formats = plane_descriptors(desc.width, desc.height);
+    let base = graph.image(PLANES[0], formats[0])?;
+    let normals = graph.image(PLANES[1], formats[1])?;
+    let emissive = graph.image(PLANES[2], formats[2])?;
+    let diffuse = graph.image(PLANES[3], formats[3])?;
     let views = [
         graph.image_view(base, 0, 0)?,
         graph.image_view(normals, 0, 0)?,

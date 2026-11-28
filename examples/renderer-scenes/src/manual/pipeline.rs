@@ -139,7 +139,9 @@ impl Budget {
             add(desc, options.inflight);
         }
         if options.pipeline == PipelineMode::Deferred {
-            add(hdr, options.inflight * deferred::PLANES.len());
+            for desc in deferred::plane_descriptors(hdr.width, hdr.height) {
+                add(desc, options.inflight);
+            }
         }
         if options.sample_count == SampleCount::X4 {
             add(hdr.with_sample_count(SampleCount::X4), options.inflight);
@@ -1727,8 +1729,18 @@ mod tests {
         options.sample_count = SampleCount::X1;
         options.pipeline = PipelineMode::Deferred;
         let deferred = Budget::new(&scene, &environment, &options).unwrap();
-        assert_eq!(deferred.physical_resources - four.physical_resources, 16);
-        assert_eq!(deferred.graph.resources - four.graph.resources, 4);
+        assert_eq!(deferred.physical_resources - four.physical_resources, 20);
+        assert_eq!(deferred.graph.resources - four.graph.resources, 5);
+        let target = ImageDesc::rgba8(options.width, options.height);
+        let count = |budget: &Budget| {
+            budget
+                .images
+                .iter()
+                .filter(|(desc, _)| *desc == target)
+                .map(|(_, n)| *n)
+                .sum::<usize>()
+        };
+        assert_eq!(count(&deferred) - count(&four), options.inflight);
         assert_eq!(deferred.graph.upload_bytes - four.graph.upload_bytes, 64);
     }
 

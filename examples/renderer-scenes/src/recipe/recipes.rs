@@ -271,7 +271,9 @@ impl Reference {
         }
         let is_deferred = options.pipeline == PipelineMode::Deferred;
         if is_deferred {
-            preparation.reserve_image(hdr, deferred::PLANES.len())?;
+            for desc in deferred::plane_descriptors(hdr.width, hdr.height) {
+                preparation.reserve_image(desc, 1)?;
+            }
             targets += deferred::PLANES.len();
         }
 
