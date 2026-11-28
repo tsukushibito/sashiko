@@ -118,11 +118,20 @@ pub(super) fn cook(
         .ok_or("missing NORMAL")?
         .map(|p| unit(Vec3::from(p), "normal"))
         .collect::<Result<_>>()?;
-    let uvs: Vec<_> = reader
-        .read_tex_coords(0)
-        .ok_or("missing TEXCOORD_0")?
-        .into_f32()
-        .collect();
+    let material = primitive.material();
+    let pbr = material.pbr_metallic_roughness();
+    let uvs = match reader.read_tex_coords(0) {
+        Some(coords) => coords.into_f32().collect(),
+        None if pbr.base_color_texture().is_none()
+            && pbr.metallic_roughness_texture().is_none()
+            && material.normal_texture().is_none()
+            && material.occlusion_texture().is_none()
+            && material.emissive_texture().is_none() =>
+        {
+            vec![[0.; 2]; positions.len()]
+        }
+        None => return Err("textured primitive is missing TEXCOORD_0".into()),
+    };
     let tangents = reader
         .read_tangents()
         .map_or(Tangents::GenerateGltf, |values| {

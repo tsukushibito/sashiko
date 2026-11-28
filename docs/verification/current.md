@@ -1,9 +1,78 @@
 # 現行実装の検証状況
 
-最終確認日は2026-11-28。以下の比較元と実行範囲は各記録に従う。実行手順は[開発ガイド](../guides/development.md)、
+最終確認日は2026-11-29。以下の比較元と実行範囲は各記録に従う。実行手順は[開発ガイド](../guides/development.md)、
 現在の契約は[RenderGraph](../design/rendergraph.md)と[Vulkan設計](../design/vulkan.md)、
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
+
+## 拡散反射モデルの比較
+
+2026-11-29、RTX 3060、ドライバー610.88。モデルと粗さの選択方法は[標準PBR材質の設計](../design/asset-pipeline.md#標準pbr材質の直接拡散反射)に記載した。
+
+### Namaqualandの日向の地面
+
+接地を合わせた視点b、3840×2160、太陽6 lx。直接光の線形RGBからベースカラーを黒にした同じフレームを引き、GGXの鏡面成分を分離した。材質のモデルIDだけを切り替え、露出、太陽、法線、圧縮テクスチャ、VSMは固定した。UE5.8の同じ視点の既存SceneColorを使用した。220×190画素の線形Rec.709輝度の平均を示す。[静止画](diffuse/ground.png)・[両APIの誤差](diffuse/ground.json)
+
+| 方式 | Vulkan平均Y | UE5通常UVに対する平均差 | UE5高精度UVに対する画素別MAE |
+| --- | ---: | ---: | ---: |
+| UE5.8 | 0.21351 | 基準 | 高精度UVでの平均Yは0.21357 |
+| Lambert | 0.15781 | −26.09% | 0.05604 |
+| Burley 2012 | 0.19210 | −10.03% | 0.02987 |
+| Chan 2018 | 0.21198 | −0.72% | 0.02149 |
+| EON | 0.21118 | −1.09% | 0.01086 |
+
+平均の一致度はChanが最良。UV精度を揃えたときの画素ごとの誤差はEONが最小で、UE5比較用にはEONを採用した。通常UVのUE5ではEONの画素別MAEが0.08416あり、同じ平均の明るさでも地表模様にはずれが残る。
+
+### 実装の数値確認とGPU時間
+
+独立したNumPy倍精度計算と65×65の中央画素を比較。検証平面は照度3 lx、カメラから3 m、鏡面粗さ0.45、拡散粗さ0.82。入射と視線を法線から0°、斜入射の反対方位、78°の同方位に振った。半球積分は白い誘電体で方向と粗さを掃引した。拡散成分の最大反射率はLambert 0.960、Burley 1.345、Chan 1.043、EON 0.960。BurleyとChanでは条件によって拡散単独で入射エネルギーを超える。[GPU対FP64](diffuse/oracle.json)
+
+矩形光源は受光面に平行な3配置、2粗さ、非Lambertの3方式を112×112点のGauss積分と比較した。小領域を2²・4²・8²・16²と増やしたとき、最大RGB相対誤差はそれぞれ6.77%、1.14%、0.29%、0.07%。これを根拠に直接光の標準設定を4²とした。[矩形光源の誤差](diffuse/rectangle.json)
+
+Khronosの2シーンを同じ視点・白色平行光でクックし、2 API × 2描画経路 × 4方式の32枚を比較した。Forward/Vulkanに対する全画面の平均絶対RGB差は最大0.000059、最大画素差は0.375。次表はMetalRoughSpheresのGPU Graph時間。640×384、ウォームアップ5回後の12回の中央値、線形画像の読み戻しコマンドを含む。個々のBRDF命令だけにかかった時間やゲームのFPSを求める測定ではない。[全サンプル](diffuse/captures.json)・[球の比較](diffuse/MetalRoughSpheres.png)・[法線の比較](diffuse/CompareNormal.png)
+
+| GPU時間（µs） | Vulkan Forward | Vulkan Deferred | D3D12 Forward | D3D12 Deferred |
+| --- | ---: | ---: | ---: | ---: |
+| Lambert | 415 | 296 | 415 | 311 |
+| Burley | 418 | 296 | 433 | 311 |
+| Chan | 421 | 297 | 425 | 311 |
+| EON | 416 | 297 | 421 | 313 |
+
+MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）。CompareNormalはEric Chadwick / DGG（2024、CC0、glTFロゴはKhronos Group）。上の比較画像はSashikoで照明・撮影したもの。CompareNormalのJPEG法線画像は復号した画素をPNGに格納してクックした。[MetalRoughSpheres配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres)・[CompareNormal配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CompareNormal)
+
+
+### MERLの実測BRDFとの一致度
+
+100材質すべてを照明・視線の極角2°から82°（8°刻み）、相対方位0°から180°（15°刻み）でサンプルし、相反関係で重複する方向を除いた。MERL公式リーダーの平方根による半角索引、最近傍セル、RGBスケールを使用した。角度ブロックを決定的に分割し、各材質684方向でフィット、別の174方向で評価した。鏡面GGXのRGB F0・粗さをまずLambertと同時推定し、以降は全方式で固定した。この推定手順はLambertに有利になり得る。各方式に許す変数は拡散RGBと、角度応答を持つ方式の拡散粗さ。観測値は拡散と鏡面の合計であり、布の繊維・金属の複雑な反射も残差に入る。
+
+表は各材質についてRGB全チャネル・未学習角度のRMSEを取り、材質間で中央値にしたもの。対数の変換は `ln(1+BRDF/0.01)`。線形RMSEは強い鏡面反射の外れに敏感で、対数RMSEは暗部を含む角度応答に重みを置く。[材質別CSV](diffuse/fits.csv)・[集計JSON](diffuse/summary.json)
+
+| 方式 | 100材質 線形RMSE（sr⁻¹） | 100材質 対数RMSE | 布・ゴム・ラテックス・樹脂の4材質 対数RMSE |
+| --- | ---: | ---: | ---: |
+| Lambert | 0.25156 | 0.16410 | 0.11278 |
+| Burley 2012 | 0.25157 | 0.15506 | 0.10977 |
+| Chan 2018 | 0.25135 | 0.16234 | 0.12043 |
+| EON | 0.25156 | 0.16433 | 0.11283 |
+
+今回の当てはめではBurleyの対数誤差、Chanの線形誤差が最小。方式を選ぶときは用途と材質別の残差を確認する。代表材質ごとに左端が実測、続く4球が同条件の近似。下段は視線40°での入射角スイープ。[布](diffuse/beige-fabric.png)・[ゴム](diffuse/blue-rubber.png)・[ラテックス](diffuse/green-latex.png)・[樹脂](diffuse/gray-plastic.png)
+
+実測データはMatusik, Pfister, Brand, McMillan, *A Data-Driven Reflectance Model*, ACM TOG 2003。MERL 2003/2007/2023。上記の実測由来の図とフィット値をCC BY-SA 4.0で提供する。[MERL公開版v1](https://zenodo.org/records/8101681)・[ライセンス](https://creativecommons.org/licenses/by-sa/4.0/)
+
+### 再実行
+
+Python 3.11、NumPy 1.26.4、SciPy 1.15.3、Pillow 11.1.0を使用。上の配布元からMetalRoughSpheres.glbとCompareNormal.glbを入力ディレクトリに、MERL公式のBRDFDatabase.zipをローカルに置く。以下はWindowsのリポジトリルートでの例。packageの各カメラは `diffuse-meter API PACKAGE VIEW WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES]` で再撮影できる。
+
+```powershell
+cargo build --release -p sashiko-asset-cook
+cargo build --release -p renderer-scenes --features diffuse-meter,d3d12 --bin diffuse-meter
+$d = 'build/tasks/sashiko-zsjs'
+$bins = @('--cooker','target/release/sashiko-asset-cook.exe','--meter','target/release/diffuse-meter.exe')
+python tools/diffuse/capture.py $d "$d/public" @bins
+python tools/diffuse/oracle.py "$d/oracle" @bins
+python tools/diffuse/rectangle.py "$d/rectangle.json"
+python tools/diffuse/merl.py "$d/BRDFDatabase.zip" "$d/merl"
+```
+
 
 <a id="namaqualand"></a>
 

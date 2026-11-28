@@ -257,7 +257,10 @@ impl Snapshot {
             models
                 .iter()
                 .flat_map(|p| [p.clone(), crate::sidecar(p)])
-                .chain(std::iter::once(PathBuf::from(crate::texture::POLICY_FILE)))
+                .chain([
+                    PathBuf::from(crate::texture::POLICY_FILE),
+                    PathBuf::from(crate::diffuse::POLICY_FILE),
+                ])
                 .collect()
         });
         let mut files = self.files(roots.as_ref())?;
@@ -266,6 +269,7 @@ impl Snapshot {
             if crate::is_gltf(name)
                 || crate::sidecar_source(name).is_some()
                 || name == Path::new(crate::texture::POLICY_FILE)
+                || name == Path::new(crate::diffuse::POLICY_FILE)
             {
                 self.copy_input(name, input, destination, &mut blobs)?;
             }

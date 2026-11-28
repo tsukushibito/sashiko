@@ -66,6 +66,8 @@ struct Surface_0
      emissive_0 : vec3<f32>,
      metallic_0 : f32,
      roughness_0 : f32,
+     diffuse_model_0 : u32,
+     diffuse_roughness_0 : f32,
      occlusion_0 : f32,
 };
 
@@ -122,7 +124,7 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
         discard;
     }
     var _S10 : vec3<f32> = vec3<f32>(0.0f);
-    var _S11 : Surface_0 = Surface_0( _S10, _S10, _S10, _S10, 0.0f, 0.0f, 0.0f );
+    var _S11 : Surface_0 = Surface_0( _S10, _S10, _S10, _S10, 0.0f, 0.0f, u32(0), 0.0f, 0.0f );
     var result_0 : MaterialSample_0;
     result_0.surface_0 = _S11;
     result_0.output_alpha_0 = 0.0f;

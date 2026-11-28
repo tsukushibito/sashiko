@@ -40,7 +40,7 @@ float rect_cosine_integral(float3 corners[4], float4 m) {
 }
 
 float3 rect_radiance(LocalLight light, float3 position, float3 n, float3 v,
-                     float3 f0, float3 diffuse_color, float roughness) {
+                     float3 f0, float3 diffuse_color, float roughness, uint diffuse_model, float diffuse_roughness) {
     float3 u = light.half_width_range.xyz, h = light.half_height;
     float3 d = light.position_radius.xyz-position;
     if (dot(cross(u,h),d) >= 0) return 0;
@@ -70,6 +70,25 @@ float3 rect_radiance(LocalLight light, float3 position, float3 n, float3 v,
     float2 amplitude = lerp(lerp(a0,a1,f.x),lerp(a2,a3,f.x),f.y);
     float diffuse = rect_cosine_integral(corners,float4(1,0,0,1));
     float specular = rect_cosine_integral(corners,m);
+    float3 integrated = diffuse_color * (1.0 - f0) * diffuse;
+    if (diffuse_model != 0u && diffuse > 0.0) {
+        integrated = 0.0;
+        // Integrate each patch with its exact clipped, cosine-weighted solid angle.
+        const int count = 4;
+        [loop] for (int y=0; y<count; ++y) {
+            [loop] for (int x=0; x<count; ++x) {
+                float3 center = d + ((2.0*x+1.0)/count-1.0)*u + ((2.0*y+1.0)/count-1.0)*h;
+                float3 du = u/count, dv = h/count;
+                float3 patch[4] = {mul(basis,center-du-dv),mul(basis,center+du-dv),
+                                   mul(basis,center+du+dv),mul(basis,center-du+dv)};
+                float weight = rect_cosine_integral(patch,float4(1,0,0,1));
+                float3 l = unit_or(center,n), half_vector = unit_or(l+v,n);
+                float vh = saturate(dot(v,half_vector));
+                integrated += weight * diffuse_response(diffuse_model, diffuse_roughness,
+                    diffuse_color, f0, saturate(dot(n,l)), nv, saturate(dot(n,half_vector)), vh, pow(1-vh,5.0));
+            }
+        }
+    }
     return light.color_intensity.rgb * window * window *
-        (diffuse_color*(1-f0)*diffuse + (f0*amplitude.x + (1-f0)*amplitude.y)*specular);
+        (integrated + (f0*amplitude.x + (1-f0)*amplitude.y)*specular);
 }

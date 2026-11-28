@@ -45,6 +45,7 @@ impl SourceMaterial {
             double_sided: source.double_sided(),
             ..Default::default()
         };
+        policy.diffuse.apply(model, source.index(), &mut factors);
         if factors
             .emissive_nits
             .iter()
@@ -107,6 +108,8 @@ impl SourceMaterial {
             f.emissive_nits,
             f.normal_scale,
             f.normal_encoding as u32,
+            f.diffuse_model as u32,
+            f.diffuse_roughness,
             f.metallic,
             f.roughness,
             f.occlusion_strength,

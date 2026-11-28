@@ -155,7 +155,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 f0 = brdf_inputs.f0;
     float3 diffuse_color = brdf_inputs.diffuse_color;
     float roughness = surface.roughness;
-    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness);
+    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness, surface.diffuse_model, surface.diffuse_roughness);
     float environment_strength = max(camera.environment.x, 0.0);
     float3 indirect = 0.0;
     [branch]

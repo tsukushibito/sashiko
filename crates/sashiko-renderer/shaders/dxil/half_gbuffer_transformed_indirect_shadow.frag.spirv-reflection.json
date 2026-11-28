@@ -6,7 +6,7 @@
         }
     ],
     "types" : {
-        "_15" : {
+        "_16" : {
             "name" : "type.ConstantBuffer.MaterialData",
             "members" : [
                 {
@@ -31,7 +31,7 @@
                 }
             ]
         },
-        "_27" : {
+        "_28" : {
             "name" : "type.ConstantBuffer.CameraData",
             "members" : [
                 {
@@ -153,6 +153,11 @@
             "type" : "vec4",
             "name" : "out.var.SV_Target2",
             "location" : 2
+        },
+        {
+            "type" : "vec4",
+            "name" : "out.var.SV_Target3",
+            "location" : 3
         }
     ],
     "separate_images" : [
@@ -227,14 +232,14 @@
     ],
     "ubos" : [
         {
-            "type" : "_15",
+            "type" : "_16",
             "name" : "type.ConstantBuffer.MaterialData",
             "block_size" : 64,
             "set" : 0,
             "binding" : 1
         },
         {
-            "type" : "_27",
+            "type" : "_28",
             "name" : "type.ConstantBuffer.CameraData",
             "block_size" : 464,
             "set" : 0,

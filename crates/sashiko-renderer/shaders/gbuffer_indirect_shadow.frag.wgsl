@@ -97,6 +97,8 @@ struct Surface_0
      emissive_0 : vec3<f32>,
      metallic_0 : f32,
      roughness_0 : f32,
+     diffuse_model_0 : u32,
+     diffuse_roughness_0 : f32,
      occlusion_0 : f32,
 };
 
@@ -168,6 +170,16 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
     var orm_0 : vec3<f32> = (textureSampleGrad((orm_image_0), (orm_sampler_0), (texcoord_0), (dx_0), (dy_0))).xyz;
     result_0.surface_0.metallic_0 = clamp(material_0.metallic_roughness_occlusion_cutoff_0.x * orm_0.z, 0.0f, 1.0f);
     result_0.surface_0.roughness_0 = clamp(material_0.metallic_roughness_occlusion_cutoff_0.y * orm_0.y, 0.0f, 1.0f);
+    result_0.surface_0.diffuse_model_0 = ((material_0.flags_0.w) & (u32(3)));
+    if((((material_0.flags_0.w) & (u32(4)))) != u32(0))
+    {
+        _S6 = f32(((material_0.flags_0.w) >> (u32(8)))) / 65535.0f;
+    }
+    else
+    {
+        _S6 = result_0.surface_0.roughness_0;
+    }
+    result_0.surface_0.diffuse_roughness_0 = _S6;
     result_0.surface_0.occlusion_0 = mix(1.0f, orm_0.x, clamp(material_0.metallic_roughness_occlusion_cutoff_0.z, 0.0f, 1.0f));
     const _S7 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 1.0f);
     var n_0 : vec3<f32> = unit_or_0(world_normal_0, _S7);
@@ -534,6 +546,7 @@ struct GBuffer_0
     @location(0) base_metallic_0 : vec4<f32>,
     @location(1) normal_roughness_0 : vec4<f32>,
     @location(2) emissive_occlusion_0 : vec4<f32>,
+    @location(3) diffuse_parameters_0 : vec4<f32>,
 };
 
 struct pixelInput_0
@@ -556,5 +569,7 @@ fn main( _S61 : pixelInput_0, @builtin(position) pixel_2 : vec4<f32>, @builtin(f
     result_2.base_metallic_0 = vec4<f32>(surface_1.base_color_0, surface_1.metallic_0);
     result_2.normal_roughness_0 = vec4<f32>(oct_encode_0(surface_1.normal_0), surface_1.roughness_0, pack_geometric_normal_0(surface_1.geometric_normal_0));
     result_2.emissive_occlusion_0 = vec4<f32>(min(surface_1.emissive_0, vec3<f32>(65504.0f)), surface_1.occlusion_0);
+    var r_0 : u32 = u32(round(saturate(surface_1.diffuse_roughness_0) * 65535.0f));
+    result_2.diffuse_parameters_0 = vec4<f32>(f32(surface_1.diffuse_model_0), f32((r_0 & (u32(255)))), f32((r_0 >> (u32(8)))), 0.0f) / vec4<f32>(255.0f);
     return result_2;
 }

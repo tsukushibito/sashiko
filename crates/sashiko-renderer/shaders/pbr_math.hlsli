@@ -2,6 +2,7 @@
 #define BISTRO_PBR_MATH_HLSLI
 
 static const float PI = 3.14159265358979323846;
+#include "diffuse_brdf.hlsli"
 
 float3 unit_or(float3 value, float3 fallback) {
     float squared = dot(value, value);
@@ -9,7 +10,8 @@ float3 unit_or(float3 value, float3 fallback) {
 }
 
 float3 evaluate_brdf(
-    float nl, float nv, float nh, float vh, float3 f0, float3 diffuse_color, float roughness
+    float nl, float nv, float nh, float vh, float3 f0, float3 diffuse_color, float roughness,
+    uint diffuse_model, float diffuse_roughness
 ) {
     // Isotropic GGX with correlated Smith visibility and Schlick Fresnel.
     // The positive alpha floor regularizes the ideal roughness-zero singularity;
@@ -24,6 +26,9 @@ float3 evaluate_brdf(
     float schlick = pow(clamp(1.0 - vh, 0.0, 1.0), 5.0);
     float3 fresnel = f0 + (1.0 - f0) * schlick;
     float3 diffuse = (1.0 - fresnel) * diffuse_color / PI;
+    if (diffuse_model != 0u)
+        diffuse = diffuse_response(diffuse_model, diffuse_roughness, diffuse_color, f0,
+            saturate(nl), saturate(nv), saturate(nh), saturate(vh), schlick) / PI;
     float3 specular = fresnel * distribution * visibility;
     return diffuse + specular;
 }

@@ -8,6 +8,7 @@ default-run = "renderer-scenes"
 description = "Reference scene applications for Bistro, Sponza and Landscape"
 
 [features]
+diffuse-meter = ["vulkan", "sashiko-asset/renderer"]
 landscape = ["vulkan", "dep:gltf", "dep:png"]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
 scene-film = ["scene-viewer", "sashiko-lighting-bake/film"]
@@ -29,6 +30,11 @@ tracy = ["sashiko-renderer/tracy", "dep:tracy-client"]
 name = "scene-viewer"
 path = "src/bin/scene-viewer.rs"
 required-features = ["scene-viewer"]
+
+[[bin]]
+name = "diffuse-meter"
+path = "src/bin/diffuse-meter.rs"
+required-features = ["diffuse-meter"]
 
 [[bin]]
 name = "landscape"

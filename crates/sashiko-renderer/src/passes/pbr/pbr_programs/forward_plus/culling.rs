@@ -117,7 +117,13 @@ impl LocalLightLayout {
         for (record, light) in bytes[64..].as_chunks_mut::<64>().0.iter_mut().zip(lights) {
             let mut words = [0.; 16];
             match *light {
-                LocalLight::Point(point) => {
+                LocalLight::Point(point)
+                | LocalLight::Spot(crate::pbr::SpotLight { source: point, .. }) => {
+                    if let LocalLight::Spot(spot) = *light {
+                        words[8..11].copy_from_slice(&spot.direction);
+                        words[11] = -1.;
+                        words[12..14].copy_from_slice(&spot.cosines);
+                    }
                     words[..3].copy_from_slice(&point.position());
                     words[3] = point.range();
                     words[4..7].copy_from_slice(&point.rgb_candela());

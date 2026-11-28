@@ -177,7 +177,17 @@ impl DisplayScene {
         extent: [u32; 2],
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
-        Self::open(directory, view, extent, None)?.prepare_headless(backend)
+        Self::headless_with_technique(directory, view, extent, backend, Default::default())
+    }
+
+    pub fn headless_with_technique(
+        directory: &Path,
+        view: &str,
+        extent: [u32; 2],
+        backend: sashiko_renderer::core::runtime::RuntimeConfig,
+        technique: sashiko_renderer::pipeline::Technique,
+    ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
+        Self::open(directory, view, extent, None)?.prepare_headless(backend, technique)
     }
 
     /// Prepare a fixed set of camera samples. The selected meshes and casters
@@ -196,19 +206,21 @@ impl DisplayScene {
         }
         let mut scene = Self::open(directory, view, first.extent, Some(samples))?;
         scene.camera = *first;
-        scene.prepare_headless(backend)
+        scene.prepare_headless(backend, Default::default())
     }
 
     fn prepare_headless(
         mut self,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
+        technique: sashiko_renderer::pipeline::Technique,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
         let frames =
             std::num::NonZeroUsize::new(if self.stream.is_some() { 2 } else { 1 }).unwrap();
-        let mut renderer = sashiko_renderer::Renderer::headless_configured(
+        let mut renderer = sashiko_renderer::Renderer::headless_with_technique(
             backend,
             self.camera,
             self.config(),
+            technique,
             self.assets(),
             frames,
             |_| Ok(()),

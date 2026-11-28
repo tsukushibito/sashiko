@@ -9,7 +9,12 @@ use sashiko_renderer_core::program::{BindingType, fullscreen_triangle_shaders};
 pub const DEFERRED_RECONSTRUCTION_BYTES: usize = 64;
 
 pub(in crate::passes::pbr) static GBUFFER: RasterProgramDescriptor = RasterProgramDescriptor {
-    color_outputs: &[ImageFormat::Rgba16Float; 3],
+    color_outputs: &[
+        ImageFormat::Rgba16Float,
+        ImageFormat::Rgba16Float,
+        ImageFormat::Rgba16Float,
+        ImageFormat::Rgba8Unorm,
+    ],
     bindings: &[
         CAMERA,
         MATERIAL,
@@ -81,6 +86,7 @@ static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
             ..sampler(3, 4)
         },
         super::REFLECTION_METADATA,
+        image(1, 5),
     ],
     binding_bytes: &[
         CAMERA_BYTES as u64,
@@ -101,6 +107,7 @@ static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
         0,
         0,
         crate::pbr::ReflectionProbes::METADATA_BYTES as u64,
+        0,
     ],
     sampling_pairs: &[
         pair(1, 0, 4),
@@ -128,17 +135,17 @@ static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
 
 static LOCAL_LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
     bindings: &{
-        let mut slots = [image(0, 2); 20];
+        let mut slots = [image(0, 2); 21];
         let mut i = 0;
         while i < LIGHTING.bindings.len() {
             slots[i] = LIGHTING.bindings[i];
             i += 1;
         }
-        slots[19] = image(3, 5);
+        slots[20] = image(3, 5);
         slots
     },
     binding_bytes: &{
-        let mut bytes = [0; 20];
+        let mut bytes = [0; 21];
         bytes[17] = super::REFLECTION_METADATA.min_size;
         bytes[0] = CAMERA_BYTES as u64;
         bytes[1] = DEFERRED_RECONSTRUCTION_BYTES as u64;

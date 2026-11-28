@@ -131,6 +131,8 @@ struct Surface_0
      emissive_0 : vec3<f32>,
      metallic_0 : f32,
      roughness_0 : f32,
+     diffuse_model_0 : u32,
+     diffuse_roughness_0 : f32,
      occlusion_0 : f32,
 };
 
@@ -202,6 +204,16 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
     var orm_0 : vec3<f32> = (textureSampleGrad((orm_image_0), (orm_sampler_0), (texcoord_0), (dx_0), (dy_0))).xyz;
     result_0.surface_0.metallic_0 = clamp(material_0.metallic_roughness_occlusion_cutoff_0.x * orm_0.z, 0.0f, 1.0f);
     result_0.surface_0.roughness_0 = clamp(material_0.metallic_roughness_occlusion_cutoff_0.y * orm_0.y, 0.0f, 1.0f);
+    result_0.surface_0.diffuse_model_0 = ((material_0.flags_0.w) & (u32(3)));
+    if((((material_0.flags_0.w) & (u32(4)))) != u32(0))
+    {
+        _S6 = f32(((material_0.flags_0.w) >> (u32(8)))) / 65535.0f;
+    }
+    else
+    {
+        _S6 = result_0.surface_0.roughness_0;
+    }
+    result_0.surface_0.diffuse_roughness_0 = _S6;
     result_0.surface_0.occlusion_0 = mix(1.0f, orm_0.x, clamp(material_0.metallic_roughness_occlusion_cutoff_0.z, 0.0f, 1.0f));
     const _S7 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 1.0f);
     var n_0 : vec3<f32> = unit_or_0(world_normal_0, _S7);
@@ -702,37 +714,77 @@ fn probe_irradiance_0( position_1 : vec3<f32>,  n_3 : vec3<f32>,  blend_1 : f32)
     return _S77;
 }
 
-fn evaluate_brdf_0( nl_0 : f32,  nv_0 : f32,  nh_0 : f32,  vh_0 : f32,  f0_1 : vec3<f32>,  diffuse_color_1 : vec3<f32>,  roughness_1 : f32) -> vec3<f32>
+fn diffuse_response_0( model_0 : u32,  rough_0 : f32,  albedo_0 : vec3<f32>,  f0_1 : vec3<f32>,  nl_0 : f32,  nv_0 : f32,  nh_0 : f32,  vh_0 : f32,  fresnel_weight_0 : f32) -> vec3<f32>
 {
-    var _S78 : f32 = max(roughness_1 * roughness_1, 0.00100000004749745f);
-    var a2_0 : f32 = _S78 * _S78;
-    var denominator_0 : f32 = nh_0 * nh_0 * (a2_0 - 1.0f) + 1.0f;
-    var _S79 : f32 = 1.0f - a2_0;
-    var _S80 : vec3<f32> = vec3<f32>(1.0f);
-    var fresnel_0 : vec3<f32> = f0_1 + (_S80 - f0_1) * vec3<f32>(pow(clamp(1.0f - vh_0, 0.0f, 1.0f), 5.0f));
-    return (_S80 - fresnel_0) * diffuse_color_1 / vec3<f32>(3.14159274101257324f) + fresnel_0 * vec3<f32>((a2_0 / max(3.14159274101257324f * denominator_0 * denominator_0, 9.999999960041972e-13f))) * vec3<f32>((0.5f / max(nv_0 * sqrt(a2_0 + _S79 * nl_0 * nl_0) + nl_0 * sqrt(a2_0 + _S79 * nv_0 * nv_0), 9.99999997475242708e-07f)));
+    var _S78 : vec3<f32> = vec3<f32>(1.0f);
+    var _S79 : vec3<f32> = _S78 - f0_1;
+    var transmission_0 : vec3<f32> = _S79 * vec3<f32>((1.0f - fresnel_weight_0));
+    if(model_0 == u32(1))
+    {
+        var edge_0 : f32 = 2.0f * rough_0 * vh_0 * vh_0 - 0.5f;
+        return albedo_0 * _S79 * vec3<f32>((1.0f + edge_0 * pow(1.0f - nl_0, 5.0f))) * vec3<f32>((1.0f + edge_0 * pow(1.0f - nv_0, 5.0f)));
+    }
+    if(model_0 == u32(2))
+    {
+        var g_0 : f32 = saturate(log2(2.0f / max(pow(rough_0, 4.0f), 9.99999993922529029e-09f) - 1.0f) / 18.0f);
+        return albedo_0 * (_S79 / vec3<f32>(0.95999997854232788f)) * vec3<f32>(min(3.14159274101257324f, mix(vh_0 + fresnel_weight_0, (1.0f - 0.75f * pow(1.0f - nv_0, 5.0f)) * (1.0f - 0.75f * pow(1.0f - nl_0, 5.0f)), saturate(2.20000004768371582f * g_0 - 0.5f)) + ((34.5f * g_0 - 59.0f) * g_0 + 24.5f) * vh_0 * exp2(- max(73.1999969482421875f * g_0 - 21.20000076293945312f, 8.89999961853027344f) * sqrt(nh_0))));
+    }
+    if(model_0 == u32(3))
+    {
+        var r_0 : f32 = 0.40000000596046448f * rough_0;
+        var rho_0 : vec3<f32> = albedo_0 * (_S78 + vec3<f32>(0.18946799635887146f) * (_S78 - albedo_0) * vec3<f32>(r_0));
+        var s_1 : f32 = 2.0f * vh_0 * vh_0 - 1.0f - nv_0 * nl_0;
+        var a_1 : f32 = 1.0f - r_0 * 0.22347790002822876f;
+        return transmission_0 * rho_0 * (vec3<f32>((a_1 * (1.0f + r_0 * max(s_1 / max(max(nv_0, nl_0), 9.99999997475242708e-07f), s_1)))) + rho_0 * vec3<f32>((1.0f - a_1 * (1.0f + r_0 * 0.26204800605773926f * (1.0f - nv_0)))));
+    }
+    return transmission_0 * albedo_0;
+}
+
+fn evaluate_brdf_0( nl_1 : f32,  nv_1 : f32,  nh_1 : f32,  vh_1 : f32,  f0_2 : vec3<f32>,  diffuse_color_1 : vec3<f32>,  roughness_1 : f32,  diffuse_model_1 : u32,  diffuse_roughness_1 : f32) -> vec3<f32>
+{
+    var _S80 : f32 = max(roughness_1 * roughness_1, 0.00100000004749745f);
+    var a2_0 : f32 = _S80 * _S80;
+    var denominator_0 : f32 = nh_1 * nh_1 * (a2_0 - 1.0f) + 1.0f;
+    var distribution_0 : f32 = a2_0 / max(3.14159274101257324f * denominator_0 * denominator_0, 9.999999960041972e-13f);
+    var _S81 : f32 = 1.0f - a2_0;
+    var visibility_1 : f32 = 0.5f / max(nv_1 * sqrt(a2_0 + _S81 * nl_1 * nl_1) + nl_1 * sqrt(a2_0 + _S81 * nv_1 * nv_1), 9.99999997475242708e-07f);
+    var schlick_0 : f32 = pow(clamp(1.0f - vh_1, 0.0f, 1.0f), 5.0f);
+    var _S82 : vec3<f32> = vec3<f32>(1.0f);
+    var fresnel_0 : vec3<f32> = f0_2 + (_S82 - f0_2) * vec3<f32>(schlick_0);
+    var _S83 : vec3<f32> = vec3<f32>(3.14159274101257324f);
+    var _S84 : vec3<f32> = (_S82 - fresnel_0) * diffuse_color_1 / _S83;
+    var diffuse_0 : vec3<f32>;
+    if(diffuse_model_1 != u32(0))
+    {
+        diffuse_0 = diffuse_response_0(diffuse_model_1, diffuse_roughness_1, diffuse_color_1, f0_2, saturate(nl_1), saturate(nv_1), saturate(nh_1), saturate(vh_1), schlick_0) / _S83;
+    }
+    else
+    {
+        diffuse_0 = _S84;
+    }
+    return diffuse_0 + fresnel_0 * vec3<f32>(distribution_0) * vec3<f32>(visibility_1);
 }
 
 fn environment_uv_0( direction_0 : vec3<f32>) -> vec2<f32>
 {
     var c_0 : f32 = cos(camera_0.environment_0.y);
-    var s_1 : f32 = sin(camera_0.environment_0.y);
-    var _S81 : f32 = direction_0.x;
-    var _S82 : f32 = direction_0.z;
-    var _S83 : f32 = c_0 * _S81 - s_1 * _S82;
-    var _S84 : f32 = direction_0.y;
-    var _S85 : f32 = s_1 * _S81 + c_0 * _S82;
-    var _S86 : vec2<f32> = vec2<f32>(_S83, _S85);
+    var s_2 : f32 = sin(camera_0.environment_0.y);
+    var _S85 : f32 = direction_0.x;
+    var _S86 : f32 = direction_0.z;
+    var _S87 : f32 = c_0 * _S85 - s_2 * _S86;
+    var _S88 : f32 = direction_0.y;
+    var _S89 : f32 = s_2 * _S85 + c_0 * _S86;
+    var _S90 : vec2<f32> = vec2<f32>(_S87, _S89);
     var u_0 : f32;
-    if((dot(_S86, _S86)) > 9.99999968265522539e-21f)
+    if((dot(_S90, _S90)) > 9.99999968265522539e-21f)
     {
-        u_0 = fract(0.5f + atan2(_S85, _S83) / 6.28318548202514648f);
+        u_0 = fract(0.5f + atan2(_S89, _S87) / 6.28318548202514648f);
     }
     else
     {
         u_0 = 0.5f;
     }
-    return vec2<f32>(u_0, acos(clamp(_S84, -1.0f, 1.0f)) / 3.14159274101257324f);
+    return vec2<f32>(u_0, acos(clamp(_S88, -1.0f, 1.0f)) / 3.14159274101257324f);
 }
 
 fn texture_size_0( image_0 : texture_2d<f32>) -> vec2<f32>
@@ -746,32 +798,32 @@ fn texture_size_0( image_0 : texture_2d<f32>) -> vec2<f32>
 
 fn isinf_0( x_2 : f32) -> bool
 {
-    var _S87 : u32 = (bitcast<u32>((x_2)));
-    var _S88 : u32 = (_S87 & (u32(8388607)));
-    var _S89 : bool;
-    if(((((_S87 >> (u32(23)))) & (u32(255)))) == u32(255))
+    var _S91 : u32 = (bitcast<u32>((x_2)));
+    var _S92 : u32 = (_S91 & (u32(8388607)));
+    var _S93 : bool;
+    if(((((_S91 >> (u32(23)))) & (u32(255)))) == u32(255))
     {
-        _S89 = _S88 == u32(0);
+        _S93 = _S92 == u32(0);
     }
     else
     {
-        _S89 = false;
+        _S93 = false;
     }
-    return _S89;
+    return _S93;
 }
 
 fn isfinite_0( x_3 : f32) -> bool
 {
-    var _S90 : bool;
+    var _S94 : bool;
     if(isinf_0(x_3))
     {
-        _S90 = true;
+        _S94 = true;
     }
     else
     {
-        _S90 = isnan_0(x_3);
+        _S94 = isnan_0(x_3);
     }
-    return !_S90;
+    return !_S94;
 }
 
 fn isfinite_1( x_4 : vec3<f32>) -> vec3<bool>
@@ -796,77 +848,77 @@ fn isfinite_1( x_4 : vec3<f32>) -> vec3<bool>
 fn probe_level_0( uv_1 : vec2<f32>,  level_0 : u32,  first_row_0 : u32,  atlas_height_0 : f32) -> vec3<f32>
 {
     var rows_0 : u32 = (u32(64) >> (level_0));
-    var _S91 : u32;
+    var _S95 : u32;
     if(level_0 == u32(6))
     {
-        _S91 = u32(128);
+        _S95 = u32(128);
     }
     else
     {
-        _S91 = u32(128) - u32(2) * rows_0;
+        _S95 = u32(128) - u32(2) * rows_0;
     }
-    var _S92 : f32 = f32(rows_0);
-    return (textureSampleLevel((reflection_probes_0), (environment_sampler_0), (vec2<f32>(uv_1.x, (f32(first_row_0 + _S91) + clamp(uv_1.y * _S92, 0.5f, _S92 - 0.5f)) / atlas_height_0)), (0.0f))).xyz;
+    var _S96 : f32 = f32(rows_0);
+    return (textureSampleLevel((reflection_probes_0), (environment_sampler_0), (vec2<f32>(uv_1.x, (f32(first_row_0 + _S95) + clamp(uv_1.y * _S96, 0.5f, _S96 - 0.5f)) / atlas_height_0)), (0.0f))).xyz;
 }
 
 fn probe_specular_0( row_0 : u32,  ray_0 : vec3<f32>,  roughness_2 : f32,  blend_2 : f32,  height_1 : f32,  single_0 : bool) -> vec3<f32>
 {
-    var _S93 : vec2<f32> = ray_0.xz;
-    var _S94 : f32;
-    if((dot(_S93, _S93)) > 9.99999968265522539e-21f)
+    var _S97 : vec2<f32> = ray_0.xz;
+    var _S98 : f32;
+    if((dot(_S97, _S97)) > 9.99999968265522539e-21f)
     {
-        _S94 = 0.5f + atan2(ray_0.z, ray_0.x) / 6.28318548202514648f;
+        _S98 = 0.5f + atan2(ray_0.z, ray_0.x) / 6.28318548202514648f;
     }
     else
     {
-        _S94 = 0.5f;
+        _S98 = 0.5f;
     }
-    var uv_2 : vec2<f32> = vec2<f32>(_S94, acos(clamp(ray_0.y, -1.0f, 1.0f)) / 3.14159274101257324f);
+    var uv_2 : vec2<f32> = vec2<f32>(_S98, acos(clamp(ray_0.y, -1.0f, 1.0f)) / 3.14159274101257324f);
     var lod_0 : f32 = saturate(roughness_2) * 6.0f;
-    var a_1 : u32 = u32(lod_0);
-    var _S95 : u32 = min(a_1 + u32(1), u32(6));
-    var _S96 : bool;
+    var a_2 : u32 = u32(lod_0);
+    var _S99 : u32 = min(a_2 + u32(1), u32(6));
+    var _S100 : bool;
     if(!single_0)
     {
-        _S96 = blend_2 == 1.0f;
+        _S100 = blend_2 == 1.0f;
     }
     else
     {
-        _S96 = false;
+        _S100 = false;
     }
-    var _S97 : u32;
-    if(_S96)
+    var _S101 : u32;
+    if(_S100)
     {
-        _S97 = row_0 + u32(132);
+        _S101 = row_0 + u32(132);
     }
     else
     {
-        _S97 = row_0;
+        _S101 = row_0;
     }
-    var _S98 : vec3<f32> = vec3<f32>(fract(lod_0));
-    var day_0 : vec3<f32> = mix(probe_level_0(uv_2, a_1, _S97, height_1), probe_level_0(uv_2, _S95, _S97, height_1), _S98);
+    var _S102 : vec3<f32> = vec3<f32>(fract(lod_0));
+    var day_0 : vec3<f32> = mix(probe_level_0(uv_2, a_2, _S101, height_1), probe_level_0(uv_2, _S99, _S101, height_1), _S102);
     if(single_0)
     {
-        _S96 = true;
+        _S100 = true;
     }
     else
     {
-        _S96 = blend_2 == 0.0f;
+        _S100 = blend_2 == 0.0f;
     }
-    if(_S96)
+    if(_S100)
     {
-        _S96 = true;
+        _S100 = true;
     }
     else
     {
-        _S96 = blend_2 == 1.0f;
+        _S100 = blend_2 == 1.0f;
     }
-    if(_S96)
+    if(_S100)
     {
         return day_0;
     }
-    var _S99 : u32 = _S97 + u32(132);
-    return mix(day_0, mix(probe_level_0(uv_2, a_1, _S99, height_1), probe_level_0(uv_2, _S95, _S99, height_1), _S98), vec3<f32>(blend_2));
+    var _S103 : u32 = _S101 + u32(132);
+    return mix(day_0, mix(probe_level_0(uv_2, a_2, _S103, height_1), probe_level_0(uv_2, _S99, _S103, height_1), _S102), vec3<f32>(blend_2));
 }
 
 fn local_specular_0( world_0 : vec3<f32>,  reflected_0 : vec3<f32>,  roughness_3 : f32,  global_0 : vec3<f32>,  parameter_0 : f32,  weights_2 : ptr<function, vec3<f32>>) -> vec3<f32>
@@ -874,9 +926,9 @@ fn local_specular_0( world_0 : vec3<f32>,  reflected_0 : vec3<f32>,  roughness_3
     var width_1 : u32;
     var height_2 : u32;
     {var dim = textureDimensions((reflection_probes_0));((width_1)) = dim.x;((height_2)) = dim.y;};
-    var _S100 : vec3<f32> = vec3<f32>(0.0f);
-    (*weights_2) = _S100;
-    var _S101 : f32 = saturate(parameter_0 - floor(parameter_0 * 0.5f) * 2.0f);
+    var _S104 : vec3<f32> = vec3<f32>(0.0f);
+    (*weights_2) = _S104;
+    var _S105 : f32 = saturate(parameter_0 - floor(parameter_0 * 0.5f) * 2.0f);
     var single_1 : bool = (ReflectionMetadata_0.scenario_count_0) == u32(1);
     var rows_1 : u32;
     if(single_1)
@@ -890,8 +942,8 @@ fn local_specular_0( world_0 : vec3<f32>,  reflected_0 : vec3<f32>,  roughness_3
     var count_1 : u32;
     if(width_1 == u32(128))
     {
-        var _S102 : u32 = height_2 / rows_1;
-        count_1 = min(min(_S102, ReflectionMetadata_0.probe_count_0), u32(32));
+        var _S106 : u32 = height_2 / rows_1;
+        count_1 = min(min(_S106, ReflectionMetadata_0.probe_count_0), u32(32));
     }
     else
     {
@@ -906,26 +958,26 @@ fn local_specular_0( world_0 : vec3<f32>,  reflected_0 : vec3<f32>,  roughness_3
     {
         candidates_0 = ((u32(1) << (count_1))) - u32(1);
     }
-    var _S103 : bool;
+    var _S107 : bool;
     if(count_1 > u32(4))
     {
-        _S103 = (ReflectionMetadata_0.grid_scale_0.x) > 0.0f;
+        _S107 = (ReflectionMetadata_0.grid_scale_0.x) > 0.0f;
     }
     else
     {
-        _S103 = false;
+        _S107 = false;
     }
-    if(_S103)
+    if(_S107)
     {
         var coord_1 : vec3<f32> = (world_0 - ReflectionMetadata_0.grid_origin_0) * ReflectionMetadata_0.grid_scale_0;
         if((all((isfinite_1(coord_1)))))
         {
-            var _S104 : vec3<u32> = vec3<u32>(clamp(coord_1, _S100, vec3<f32>(3.0f)));
-            var index_2 : u32 = _S104.x + u32(4) * _S104.y + u32(16) * _S104.z;
+            var _S108 : vec3<u32> = vec3<u32>(clamp(coord_1, _S104, vec3<f32>(3.0f)));
+            var index_2 : u32 = _S108.x + u32(4) * _S108.y + u32(16) * _S108.z;
             candidates_0 = (candidates_0 & ((ReflectionMetadata_0.candidate_masks_0[(index_2 >> (u32(2)))][(index_2 & (u32(3)))])));
         }
     }
-    var radiance_0 : vec3<f32> = _S100;
+    var radiance_0 : vec3<f32> = _S104;
     var total_0 : f32 = 0.0f;
     for(;;)
     {
@@ -939,40 +991,40 @@ fn local_specular_0( world_0 : vec3<f32>,  reflected_0 : vec3<f32>,  roughness_3
         var i_3 : u32 = firstTrailingBit(candidates_0);
         var candidates_1 : u32 = (candidates_0 & ((candidates_0 - u32(1))));
         var row_1 : u32 = i_3 * rows_1;
-        var _S105 : u32 = u32(3) * i_3;
-        var capture_0 : vec4<f32> = ReflectionMetadata_0.probe_records_0[_S105];
-        var _S106 : vec3<f32> = world_0 - ReflectionMetadata_0.probe_records_0[_S105 + u32(1)].xyz;
-        var _S107 : vec3<f32> = ReflectionMetadata_0.probe_records_0[_S105 + u32(2)].xyz - world_0;
-        var inside_0 : vec3<f32> = min(_S106, _S107);
-        var _S108 : f32 = min(inside_0.x, min(inside_0.y, inside_0.z));
-        if(_S108 > 0.0f)
+        var _S109 : u32 = u32(3) * i_3;
+        var capture_0 : vec4<f32> = ReflectionMetadata_0.probe_records_0[_S109];
+        var _S110 : vec3<f32> = world_0 - ReflectionMetadata_0.probe_records_0[_S109 + u32(1)].xyz;
+        var _S111 : vec3<f32> = ReflectionMetadata_0.probe_records_0[_S109 + u32(2)].xyz - world_0;
+        var inside_0 : vec3<f32> = min(_S110, _S111);
+        var _S112 : f32 = min(inside_0.x, min(inside_0.y, inside_0.z));
+        if(_S112 > 0.0f)
         {
-            _S103 = (capture_0.w) > 0.0f;
+            _S107 = (capture_0.w) > 0.0f;
         }
         else
         {
-            _S103 = false;
+            _S107 = false;
         }
-        if(!_S103)
+        if(!_S107)
         {
             candidates_0 = candidates_1;
             continue;
         }
-        var w_0 : f32 = saturate(_S108 / capture_0.w);
-        var t_1 : vec3<f32> = mix(_S106, _S107, step(_S100, reflected_0)) / max(abs(reflected_0), vec3<f32>(9.99999968265522539e-21f));
-        var radiance_1 : vec3<f32> = radiance_0 + vec3<f32>(w_0) * probe_specular_0(row_1, unit_or_0(world_0 - capture_0.xyz + vec3<f32>(min(t_1.x, min(t_1.y, t_1.z))) * reflected_0, reflected_0), roughness_3, _S101, f32(height_2), single_1);
+        var w_0 : f32 = saturate(_S112 / capture_0.w);
+        var t_1 : vec3<f32> = mix(_S110, _S111, step(_S104, reflected_0)) / max(abs(reflected_0), vec3<f32>(9.99999968265522539e-21f));
+        var radiance_1 : vec3<f32> = radiance_0 + vec3<f32>(w_0) * probe_specular_0(row_1, unit_or_0(world_0 - capture_0.xyz + vec3<f32>(min(t_1.x, min(t_1.y, t_1.z))) * reflected_0, reflected_0), roughness_3, _S105, f32(height_2), single_1);
         var total_1 : f32 = total_0 + w_0;
         (*weights_2)[i_3 % u32(2)] = (*weights_2)[i_3 % u32(2)] + w_0;
         candidates_0 = candidates_1;
         radiance_0 = radiance_1;
         total_0 = total_1;
     }
-    var _S109 : f32 = max(1.0f, total_0);
-    var _S110 : vec2<f32> = (*weights_2).xy / vec2<f32>(_S109);
-    (*weights_2).x = _S110.x;
-    (*weights_2).y = _S110.y;
+    var _S113 : f32 = max(1.0f, total_0);
+    var _S114 : vec2<f32> = (*weights_2).xy / vec2<f32>(_S113);
+    (*weights_2).x = _S114.x;
+    (*weights_2).y = _S114.y;
     (*weights_2)[i32(2)] = saturate(1.0f - total_0);
-    return radiance_0 / vec3<f32>(_S109) + vec3<f32>((*weights_2).z) * global_0;
+    return radiance_0 / vec3<f32>(_S113) + vec3<f32>((*weights_2).z) * global_0;
 }
 
 fn virtual_receiver_level_0( distance_0 : f32) -> u32
@@ -980,16 +1032,16 @@ fn virtual_receiver_level_0( distance_0 : f32) -> u32
     var level_1 : u32 = u32(0);
     for(;;)
     {
-        var _S111 : bool;
+        var _S115 : bool;
         if(level_1 < u32(7))
         {
-            _S111 = distance_0 >= (1.27999997138977051f * f32((u32(1) << (level_1))));
+            _S115 = distance_0 >= (1.27999997138977051f * f32((u32(1) << (level_1))));
         }
         else
         {
-            _S111 = false;
+            _S115 = false;
         }
-        if(_S111)
+        if(_S115)
         {
         }
         else
@@ -1013,9 +1065,9 @@ fn virtual_page_texel_0( light_uv_0 : vec2<f32>,  level_3 : u32,  origin_1 : vec
 
 fn virtual_page_entry_0( level_4 : u32,  page_0 : vec2<u32>) -> u32
 {
-    var _S112 : u32 = page_0.x;
-    var _S113 : vec3<i32> = vec3<i32>(i32(_S112 / u32(4)), i32(level_4 * u32(128) + page_0.y), i32(0));
-    return u32((textureLoad((shadow_image1_0), ((_S113)).xy, ((_S113)).z))[_S112 % u32(4)]);
+    var _S116 : u32 = page_0.x;
+    var _S117 : vec3<i32> = vec3<i32>(i32(_S116 / u32(4)), i32(level_4 * u32(128) + page_0.y), i32(0));
+    return u32((textureLoad((shadow_image1_0), ((_S117)).xy, ((_S117)).z))[_S116 % u32(4)]);
 }
 
 fn virtual_tile_origin_0( slot_1 : u32) -> vec2<u32>
@@ -1027,16 +1079,16 @@ fn virtual_address_0( light_uv_1 : vec2<f32>,  level_5 : u32,  atlas_texel_0 : p
 {
     (*atlas_texel_0) = vec2<f32>(vec2<i32>(i32(0)));
     var texel_0 : vec2<f32> = virtual_page_texel_0(light_uv_1, level_5, virtual_origin_0(level_5));
-    var _S114 : bool;
+    var _S118 : bool;
     if(!(all((texel_0 >= vec2<f32>(0.0f)))))
     {
-        _S114 = true;
+        _S118 = true;
     }
     else
     {
-        _S114 = !(all((texel_0 < vec2<f32>(16384.0f))));
+        _S118 = !(all((texel_0 < vec2<f32>(16384.0f))));
     }
-    if(_S114)
+    if(_S118)
     {
         return false;
     }
@@ -1044,13 +1096,13 @@ fn virtual_address_0( light_uv_1 : vec2<f32>,  level_5 : u32,  atlas_texel_0 : p
     var entry_0 : u32 = virtual_page_entry_0(level_5, page_1);
     if(entry_0 == u32(0))
     {
-        _S114 = true;
+        _S118 = true;
     }
     else
     {
-        _S114 = entry_0 > u32(961);
+        _S118 = entry_0 > u32(961);
     }
-    if(_S114)
+    if(_S118)
     {
         return false;
     }
@@ -1070,22 +1122,22 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
     {
         return 1.0f;
     }
-    var _S115 : vec3<f32> = axis_x_0.xyz;
-    var _S116 : vec2<f32> = vec2<f32>(dot(_S115, world_1), dot(axis_y_0, world_1));
-    var _S117 : vec2<f32> = vec2<f32>(dot(_S115, normal_1), dot(axis_y_0, normal_1));
-    var _S118 : f32 = 1.0f - saturate(dot(normal_1, cross(_S115, axis_y_0)));
-    var _S119 : f32 = dot(depth_plane_0.xyz, normal_1);
+    var _S119 : vec3<f32> = axis_x_0.xyz;
+    var _S120 : vec2<f32> = vec2<f32>(dot(_S119, world_1), dot(axis_y_0, world_1));
+    var _S121 : vec2<f32> = vec2<f32>(dot(_S119, normal_1), dot(axis_y_0, normal_1));
+    var _S122 : f32 = 1.0f - saturate(dot(normal_1, cross(_S119, axis_y_0)));
+    var _S123 : f32 = dot(depth_plane_0.xyz, normal_1);
     var depth_2 : f32 = dot(vec4<f32>(world_1, 1.0f), depth_plane_0);
-    var _S120 : bool;
+    var _S124 : bool;
     if(depth_2 >= 0.0f)
     {
-        _S120 = depth_2 <= 1.0f;
+        _S124 = depth_2 <= 1.0f;
     }
     else
     {
-        _S120 = false;
+        _S124 = false;
     }
-    if(!_S120)
+    if(!_S124)
     {
         return 1.0f;
     }
@@ -1100,15 +1152,15 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
             break;
         }
         var pitch_1 : f32 = f32((u32(1) << (level_6))) / 3200.0f;
-        var offset_0 : f32 = pitch_1 * shadow_bias_1.z * _S118;
+        var offset_0 : f32 = pitch_1 * shadow_bias_1.z * _S122;
         var center_address_0 : vec2<f32>;
-        var _S121 : bool = virtual_address_0(_S116 + _S117 * vec2<f32>(offset_0), level_6, &(center_address_0));
-        if(!_S121)
+        var _S125 : bool = virtual_address_0(_S120 + _S121 * vec2<f32>(offset_0), level_6, &(center_address_0));
+        if(!_S125)
         {
             level_6 = level_6 + u32(1);
             continue;
         }
-        var _S122 : f32 = depth_2 + _S119 * offset_0 - pitch_1 * shadow_bias_1.w * (shadow_bias_1.x + _S118 * shadow_bias_1.y);
+        var _S126 : f32 = depth_2 + _S123 * offset_0 - pitch_1 * shadow_bias_1.w * (shadow_bias_1.x + _S122 * shadow_bias_1.y);
         var y_0 : i32 = i32(-1);
         var visible_0 : f32 = 0.0f;
         for(;;)
@@ -1130,7 +1182,7 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
                 {
                     break;
                 }
-                var visible_1 : f32 = visible_0 + virtual_compare_0((center_address_0 + vec2<f32>(f32(x_5), f32(y_0))) / vec2<f32>(4096.0f), _S122);
+                var visible_1 : f32 = visible_0 + virtual_compare_0((center_address_0 + vec2<f32>(f32(x_5), f32(y_0))) / vec2<f32>(4096.0f), _S126);
                 x_5 = x_5 + i32(1);
                 visible_0 = visible_1;
             }
@@ -1144,47 +1196,47 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
 fn shadow_depth_0( cascade_0 : u32,  uv_4 : vec2<f32>) -> f32
 {
     var size_2 : vec2<u32>;
-    var _S123 : bool = cascade_0 == u32(0);
-    if(_S123)
+    var _S127 : bool = cascade_0 == u32(0);
+    if(_S127)
     {
-        var _S124 : u32 = size_2[i32(0)];
-        var _S125 : u32 = size_2[i32(1)];
-        {var dim = textureDimensions((shadow_image0_0));((_S124)) = dim.x;((_S125)) = dim.y;};
-        size_2[i32(0)] = _S124;
-        size_2[i32(1)] = _S125;
+        var _S128 : u32 = size_2[i32(0)];
+        var _S129 : u32 = size_2[i32(1)];
+        {var dim = textureDimensions((shadow_image0_0));((_S128)) = dim.x;((_S129)) = dim.y;};
+        size_2[i32(0)] = _S128;
+        size_2[i32(1)] = _S129;
     }
     else
     {
         if(cascade_0 == u32(1))
         {
-            var _S126 : u32 = size_2[i32(0)];
-            var _S127 : u32 = size_2[i32(1)];
-            {var dim = textureDimensions((shadow_image1_0));((_S126)) = dim.x;((_S127)) = dim.y;};
-            size_2[i32(0)] = _S126;
-            size_2[i32(1)] = _S127;
+            var _S130 : u32 = size_2[i32(0)];
+            var _S131 : u32 = size_2[i32(1)];
+            {var dim = textureDimensions((shadow_image1_0));((_S130)) = dim.x;((_S131)) = dim.y;};
+            size_2[i32(0)] = _S130;
+            size_2[i32(1)] = _S131;
         }
         else
         {
             if(cascade_0 == u32(2))
             {
-                var _S128 : u32 = size_2[i32(0)];
-                var _S129 : u32 = size_2[i32(1)];
-                {var dim = textureDimensions((shadow_image2_0));((_S128)) = dim.x;((_S129)) = dim.y;};
-                size_2[i32(0)] = _S128;
-                size_2[i32(1)] = _S129;
+                var _S132 : u32 = size_2[i32(0)];
+                var _S133 : u32 = size_2[i32(1)];
+                {var dim = textureDimensions((shadow_image2_0));((_S132)) = dim.x;((_S133)) = dim.y;};
+                size_2[i32(0)] = _S132;
+                size_2[i32(1)] = _S133;
             }
             else
             {
-                var _S130 : u32 = size_2[i32(0)];
-                var _S131 : u32 = size_2[i32(1)];
-                {var dim = textureDimensions((shadow_image3_0));((_S130)) = dim.x;((_S131)) = dim.y;};
-                size_2[i32(0)] = _S130;
-                size_2[i32(1)] = _S131;
+                var _S134 : u32 = size_2[i32(0)];
+                var _S135 : u32 = size_2[i32(1)];
+                {var dim = textureDimensions((shadow_image3_0));((_S134)) = dim.x;((_S135)) = dim.y;};
+                size_2[i32(0)] = _S134;
+                size_2[i32(1)] = _S135;
             }
         }
     }
     var texel_1 : vec3<i32> = vec3<i32>(vec2<i32>(min(vec2<u32>(saturate(uv_4) * vec2<f32>(size_2)), size_2 - vec2<u32>(u32(1)))), i32(0));
-    if(_S123)
+    if(_S127)
     {
         return (textureLoad((shadow_image0_0), ((texel_1)).xy, ((texel_1)).z));
     }
@@ -1201,57 +1253,57 @@ fn shadow_depth_0( cascade_0 : u32,  uv_4 : vec2<f32>) -> f32
 
 fn cascade_visibility_0( cascade_1 : u32,  position_2 : vec3<f32>,  geometric_normal_1 : vec3<f32>,  light_0 : vec3<f32>) -> f32
 {
-    var _S132 : u32 = min(cascade_1, u32(3));
+    var _S136 : u32 = min(cascade_1, u32(3));
     var slope_0 : f32 = 1.0f - max(dot(geometric_normal_1, light_0), 0.0f);
-    var texel_world_0 : f32 = camera_0.shadow_texel_world_0[_S132];
-    var clip_0 : vec4<f32> = (((mat4x4<f32>(camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(0)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(0)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(0)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(0)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(1)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(1)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(1)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(1)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(2)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(2)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(2)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(2)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(3)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(3)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(3)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S132].data_0[i32(3)][i32(3)])) * (vec4<f32>(position_2 + geometric_normal_1 * vec3<f32>((camera_0.shadow_texel_world_0[_S132] * camera_0.shadow_bias_0.z * slope_0)), 1.0f))));
-    var _S133 : f32 = clip_0.w;
-    if(!(_S133 > 9.99999968265522539e-21f))
+    var texel_world_0 : f32 = camera_0.shadow_texel_world_0[_S136];
+    var clip_0 : vec4<f32> = (((mat4x4<f32>(camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(0)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(0)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(0)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(0)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(1)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(1)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(1)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(1)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(2)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(2)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(2)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(2)][i32(3)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(3)][i32(0)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(3)][i32(1)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(3)][i32(2)], camera_0.shadow_view_projection_0.data_1[_S136].data_0[i32(3)][i32(3)])) * (vec4<f32>(position_2 + geometric_normal_1 * vec3<f32>((camera_0.shadow_texel_world_0[_S136] * camera_0.shadow_bias_0.z * slope_0)), 1.0f))));
+    var _S137 : f32 = clip_0.w;
+    if(!(_S137 > 9.99999968265522539e-21f))
     {
         return 1.0f;
     }
-    var ndc_0 : vec3<f32> = clip_0.xyz / vec3<f32>(_S133);
-    var _S134 : vec2<f32> = vec2<f32>(0.5f);
-    var uv_5 : vec2<f32> = ndc_0.xy * _S134 + _S134;
-    var _S135 : vec2<f32> = vec2<f32>(0.0f);
-    var _S136 : bool;
-    if((any((uv_5 < _S135))))
+    var ndc_0 : vec3<f32> = clip_0.xyz / vec3<f32>(_S137);
+    var _S138 : vec2<f32> = vec2<f32>(0.5f);
+    var uv_5 : vec2<f32> = ndc_0.xy * _S138 + _S138;
+    var _S139 : vec2<f32> = vec2<f32>(0.0f);
+    var _S140 : bool;
+    if((any((uv_5 < _S139))))
     {
-        _S136 = true;
+        _S140 = true;
     }
     else
     {
-        _S136 = (any((uv_5 > vec2<f32>(1.0f))));
+        _S140 = (any((uv_5 > vec2<f32>(1.0f))));
     }
-    if(_S136)
+    if(_S140)
     {
-        _S136 = true;
+        _S140 = true;
     }
     else
     {
-        _S136 = (ndc_0.z) < 0.0f;
+        _S140 = (ndc_0.z) < 0.0f;
     }
-    if(_S136)
+    if(_S140)
     {
-        _S136 = true;
+        _S140 = true;
     }
     else
     {
-        _S136 = (ndc_0.z) > 1.0f;
+        _S140 = (ndc_0.z) > 1.0f;
     }
-    if(_S136)
+    if(_S140)
     {
         return 1.0f;
     }
-    var _S137 : f32 = ndc_0.z - texel_world_0 * camera_0.shadow_depth_scale_0[_S132] * (camera_0.shadow_bias_0.x + camera_0.shadow_bias_0.y * slope_0);
+    var _S141 : f32 = ndc_0.z - texel_world_0 * camera_0.shadow_depth_scale_0[_S136] * (camera_0.shadow_bias_0.x + camera_0.shadow_bias_0.y * slope_0);
     var extent_0 : vec2<u32>;
-    var _S138 : u32 = extent_0[i32(0)];
-    var _S139 : u32 = extent_0[i32(1)];
-    {var dim = textureDimensions((shadow_image0_0));((_S138)) = dim.x;((_S139)) = dim.y;};
-    extent_0[i32(0)] = _S138;
-    extent_0[i32(1)] = _S139;
-    var _S140 : vec2<f32> = vec2<f32>(1.0f);
-    var _S141 : vec2<f32> = _S140 / vec2<f32>(extent_0);
+    var _S142 : u32 = extent_0[i32(0)];
+    var _S143 : u32 = extent_0[i32(1)];
+    {var dim = textureDimensions((shadow_image0_0));((_S142)) = dim.x;((_S143)) = dim.y;};
+    extent_0[i32(0)] = _S142;
+    extent_0[i32(1)] = _S143;
+    var _S144 : vec2<f32> = vec2<f32>(1.0f);
+    var _S145 : vec2<f32> = _S144 / vec2<f32>(extent_0);
     var y_1 : i32 = i32(-1);
     var visible_2 : f32 = 0.0f;
     for(;;)
@@ -1273,23 +1325,23 @@ fn cascade_visibility_0( cascade_1 : u32,  position_2 : vec3<f32>,  geometric_no
             {
                 break;
             }
-            var tap_0 : vec2<f32> = uv_5 + vec2<f32>(f32(x_6), f32(y_1)) * _S141;
-            if((any((tap_0 < _S135))))
+            var tap_0 : vec2<f32> = uv_5 + vec2<f32>(f32(x_6), f32(y_1)) * _S145;
+            if((any((tap_0 < _S139))))
             {
-                _S136 = true;
+                _S140 = true;
             }
             else
             {
-                _S136 = (any((tap_0 > _S140)));
+                _S140 = (any((tap_0 > _S144)));
             }
             var visible_3 : f32;
-            if(_S136)
+            if(_S140)
             {
                 visible_3 = visible_2 + 1.0f;
             }
             else
             {
-                if(_S137 <= (shadow_depth_0(_S132, tap_0)))
+                if(_S141 <= (shadow_depth_0(_S136, tap_0)))
                 {
                     visible_3 = 1.0f;
                 }
@@ -1313,30 +1365,30 @@ fn sun_visibility_0( position_3 : vec3<f32>,  geometric_normal_2 : vec3<f32>,  l
     {
         return 1.0f;
     }
-    var _S142 : bool;
+    var _S146 : bool;
     if((camera_0.shadow_splits_0.w) < 0.0f)
     {
         var atlas_size_0 : vec2<u32>;
-        var _S143 : u32 = atlas_size_0[i32(0)];
-        var _S144 : u32 = atlas_size_0[i32(1)];
-        {var dim = textureDimensions((shadow_image0_0));((_S143)) = dim.x;((_S144)) = dim.y;};
-        atlas_size_0[i32(0)] = _S143;
-        atlas_size_0[i32(1)] = _S144;
+        var _S147 : u32 = atlas_size_0[i32(0)];
+        var _S148 : u32 = atlas_size_0[i32(1)];
+        {var dim = textureDimensions((shadow_image0_0));((_S147)) = dim.x;((_S148)) = dim.y;};
+        atlas_size_0[i32(0)] = _S147;
+        atlas_size_0[i32(1)] = _S148;
         var table_size_0 : vec2<u32>;
-        var _S145 : u32 = table_size_0[i32(0)];
-        var _S146 : u32 = table_size_0[i32(1)];
-        {var dim = textureDimensions((shadow_image1_0));((_S145)) = dim.x;((_S146)) = dim.y;};
-        table_size_0[i32(0)] = _S145;
-        table_size_0[i32(1)] = _S146;
+        var _S149 : u32 = table_size_0[i32(0)];
+        var _S150 : u32 = table_size_0[i32(1)];
+        {var dim = textureDimensions((shadow_image1_0));((_S149)) = dim.x;((_S150)) = dim.y;};
+        table_size_0[i32(0)] = _S149;
+        table_size_0[i32(1)] = _S150;
         if((any((atlas_size_0 != vec2<u32>(u32(4096))))))
         {
-            _S142 = true;
+            _S146 = true;
         }
         else
         {
-            _S142 = (any((table_size_0 != vec2<u32>(u32(32), u32(1024)))));
+            _S146 = (any((table_size_0 != vec2<u32>(u32(32), u32(1024)))));
         }
-        if(_S142)
+        if(_S146)
         {
             return 1.0f;
         }
@@ -1345,13 +1397,13 @@ fn sun_visibility_0( position_3 : vec3<f32>,  geometric_normal_2 : vec3<f32>,  l
     var distance_2 : f32 = dot(position_3 - camera_0.eye_0.xyz, camera_0.camera_forward_blend_0.xyz);
     if(distance_2 < (camera_0.eye_0.w))
     {
-        _S142 = true;
+        _S146 = true;
     }
     else
     {
-        _S142 = distance_2 > (camera_0.shadow_splits_0.w);
+        _S146 = distance_2 > (camera_0.shadow_splits_0.w);
     }
-    if(_S142)
+    if(_S146)
     {
         return 1.0f;
     }
@@ -1388,8 +1440,8 @@ fn sun_visibility_0( position_3 : vec3<f32>,  geometric_normal_2 : vec3<f32>,  l
     {
         start_2 = camera_0.shadow_splits_0[max(cascade_2, u32(1)) - u32(1)];
     }
-    var _S147 : f32 = max((camera_0.shadow_splits_0[cascade_2] - start_2) * clamp(camera_0.camera_forward_blend_0.w, 0.0f, 1.0f), 9.99999997475242708e-07f);
-    var weight_3 : f32 = clamp((distance_2 - (camera_0.shadow_splits_0[cascade_2] - _S147)) / _S147, 0.0f, 1.0f);
+    var _S151 : f32 = max((camera_0.shadow_splits_0[cascade_2] - start_2) * clamp(camera_0.camera_forward_blend_0.w, 0.0f, 1.0f), 9.99999997475242708e-07f);
+    var weight_3 : f32 = clamp((distance_2 - (camera_0.shadow_splits_0[cascade_2] - _S151)) / _S151, 0.0f, 1.0f);
     var visible_5 : f32;
     if(weight_3 > 0.0f)
     {
@@ -1412,16 +1464,16 @@ fn sun_visibility_0( position_3 : vec3<f32>,  geometric_normal_2 : vec3<f32>,  l
 
 fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_inputs_0 : BrdfInputs_0) -> vec3<f32>
 {
-    var _S148 : u32 = baked_debug_0();
+    var _S152 : u32 = baked_debug_0();
     var irradiance_1 : vec3<f32>;
-    if(_S148 > u32(0))
+    if(_S152 > u32(0))
     {
         if((surface_2.occlusion_0) == 0.0f)
         {
             return surface_2.emissive_0;
         }
         var value_6 : vec3<f32> = probe_irradiance_0(position_4, surface_2.normal_0, baked_blend_0());
-        if(_S148 == u32(1))
+        if(_S152 == u32(1))
         {
             irradiance_1 = value_6 / vec3<f32>(3.14159274101257324f);
         }
@@ -1433,42 +1485,42 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
     }
     var l_0 : vec3<f32> = unit_or_0(camera_0.light_direction_0.xyz, surface_2.normal_0);
     var h_0 : vec3<f32> = unit_or_0(brdf_inputs_0.view_0 + l_0, surface_2.normal_0);
-    var _S149 : f32 = max(dot(surface_2.normal_0, l_0), 0.0f);
-    var _S150 : f32 = max(dot(surface_2.normal_0, brdf_inputs_0.view_0), 0.0f);
-    var direct_brdf_0 : vec3<f32> = evaluate_brdf_0(_S149, _S150, max(dot(surface_2.normal_0, h_0), 0.0f), max(dot(brdf_inputs_0.view_0, h_0), 0.0f), brdf_inputs_0.f0_0, brdf_inputs_0.diffuse_color_0, surface_2.roughness_0);
-    var _S151 : f32 = max(camera_0.environment_0.x, 0.0f);
-    var _S152 : vec3<f32> = vec3<f32>(0.0f);
-    var _S153 : bool;
-    if(_S151 > 0.0f)
+    var _S153 : f32 = max(dot(surface_2.normal_0, l_0), 0.0f);
+    var _S154 : f32 = max(dot(surface_2.normal_0, brdf_inputs_0.view_0), 0.0f);
+    var direct_brdf_0 : vec3<f32> = evaluate_brdf_0(_S153, _S154, max(dot(surface_2.normal_0, h_0), 0.0f), max(dot(brdf_inputs_0.view_0, h_0), 0.0f), brdf_inputs_0.f0_0, brdf_inputs_0.diffuse_color_0, surface_2.roughness_0, surface_2.diffuse_model_0, surface_2.diffuse_roughness_0);
+    var _S155 : f32 = max(camera_0.environment_0.x, 0.0f);
+    var _S156 : vec3<f32> = vec3<f32>(0.0f);
+    var _S157 : bool;
+    if(_S155 > 0.0f)
     {
-        _S153 = true;
+        _S157 = true;
     }
     else
     {
-        _S153 = (camera_0.shadow_bias_0.w) >= 1.0f;
+        _S157 = (camera_0.shadow_bias_0.w) >= 1.0f;
     }
-    if(_S153)
+    if(_S157)
     {
-        _S153 = true;
+        _S157 = true;
     }
     else
     {
-        _S153 = (abs(camera_0.environment_0.w)) >= 2.0f;
+        _S157 = (abs(camera_0.environment_0.w)) >= 2.0f;
     }
     var indirect_0 : vec3<f32>;
     var shadow_visibility_0 : f32;
-    if(_S153)
+    if(_S157)
     {
         if((camera_0.shadow_bias_0.w) >= 1.0f)
         {
             if((surface_2.occlusion_0) > 0.0f)
             {
-                var _S154 : vec3<f32> = probe_irradiance_0(position_4, surface_2.normal_0, baked_blend_0());
-                irradiance_1 = _S154;
+                var _S158 : vec3<f32> = probe_irradiance_0(position_4, surface_2.normal_0, baked_blend_0());
+                irradiance_1 = _S158;
             }
             else
             {
-                irradiance_1 = _S152;
+                irradiance_1 = _S156;
             }
         }
         else
@@ -1478,24 +1530,24 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
         var reflected_1 : vec3<f32> = reflect((vec3<f32>(0) - brdf_inputs_0.view_0), surface_2.normal_0);
         var prefiltered_0 : vec3<f32> = (textureSampleLevel((reflection_image_0), (environment_sampler_0), (environment_uv_0(reflected_1)), (surface_2.roughness_0 * max(camera_0.environment_0.z, 0.0f)))).xyz;
         var lut_size_0 : vec2<f32> = texture_size_0(brdf_image_0);
-        var _S155 : vec2<f32> = vec2<f32>(0.5f);
-        var brdf_0 : vec2<f32> = (textureSampleLevel((brdf_image_0), (environment_sampler_0), (clamp(vec2<f32>(_S150, surface_2.roughness_0), _S155 / lut_size_0, vec2<f32>(1.0f) - _S155 / lut_size_0)), (0.0f))).xy;
+        var _S159 : vec2<f32> = vec2<f32>(0.5f);
+        var brdf_0 : vec2<f32> = (textureSampleLevel((brdf_image_0), (environment_sampler_0), (clamp(vec2<f32>(_S154, surface_2.roughness_0), _S159 / lut_size_0, vec2<f32>(1.0f) - _S159 / lut_size_0)), (0.0f))).xy;
         var indirect_diffuse_0 : vec3<f32> = irradiance_1 * brdf_inputs_0.diffuse_color_0 / vec3<f32>(3.14159274101257324f) * vec3<f32>(surface_2.occlusion_0);
         var split_sum_0 : vec3<f32> = brdf_inputs_0.f0_0 * vec3<f32>(brdf_0.x) + vec3<f32>(brdf_0.y);
         var indirect_specular_0 : vec3<f32> = prefiltered_0 * split_sum_0;
         if((camera_0.shadow_bias_0.w) >= 1.0f)
         {
-            irradiance_1 = indirect_diffuse_0 + indirect_specular_0 * vec3<f32>(_S151);
+            irradiance_1 = indirect_diffuse_0 + indirect_specular_0 * vec3<f32>(_S155);
         }
         else
         {
-            irradiance_1 = (indirect_diffuse_0 + indirect_specular_0) * vec3<f32>(_S151);
+            irradiance_1 = (indirect_diffuse_0 + indirect_specular_0) * vec3<f32>(_S155);
         }
         var probe_parameter_0 : f32 = abs(camera_0.environment_0.w);
         if(probe_parameter_0 >= 2.0f)
         {
             var weights_3 : vec3<f32>;
-            var radiance_2 : vec3<f32> = local_specular_0(position_4, reflected_1, surface_2.roughness_0, prefiltered_0 * vec3<f32>(_S151), probe_parameter_0, &(weights_3));
+            var radiance_2 : vec3<f32> = local_specular_0(position_4, reflected_1, surface_2.roughness_0, prefiltered_0 * vec3<f32>(_S155), probe_parameter_0, &(weights_3));
             if(probe_parameter_0 >= 6.0f)
             {
                 return radiance_2;
@@ -1512,7 +1564,7 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
                 }
                 else
                 {
-                    shadow_visibility_0 = _S151;
+                    shadow_visibility_0 = _S155;
                 }
                 indirect_0 = indirect_diffuse_0 * vec3<f32>(shadow_visibility_0) + radiance_2 * split_sum_0;
             }
@@ -1528,9 +1580,9 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
     }
     else
     {
-        indirect_0 = _S152;
+        indirect_0 = _S156;
     }
-    if(_S149 != 0.0f)
+    if(_S153 != 0.0f)
     {
         shadow_visibility_0 = sun_visibility_0(position_4, surface_2.geometric_normal_0, l_0);
     }
@@ -1538,52 +1590,52 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
     {
         shadow_visibility_0 = 1.0f;
     }
-    return direct_brdf_0 * camera_0.light_color_0.xyz * vec3<f32>(_S149) * vec3<f32>(shadow_visibility_0) + indirect_0 + surface_2.emissive_0;
+    return direct_brdf_0 * camera_0.light_color_0.xyz * vec3<f32>(_S153) * vec3<f32>(shadow_visibility_0) + indirect_0 + surface_2.emissive_0;
 }
 
 fn local_light_region_0( size_3 : ptr<function, vec2<u32>>,  origin_2 : ptr<function, vec2<u32>>)
 {
-    var _S156 : u32 = (*size_3)[i32(0)];
-    var _S157 : u32 = (*size_3)[i32(1)];
-    {var dim = textureDimensions((local_lights_0));((_S156)) = dim.x;((_S157)) = dim.y;};
-    (*size_3)[i32(0)] = _S156;
-    (*size_3)[i32(1)] = _S157;
+    var _S160 : u32 = (*size_3)[i32(0)];
+    var _S161 : u32 = (*size_3)[i32(1)];
+    {var dim = textureDimensions((local_lights_0));((_S160)) = dim.x;((_S161)) = dim.y;};
+    (*size_3)[i32(0)] = _S160;
+    (*size_3)[i32(1)] = _S161;
     (*origin_2) = vec2<u32>(u32(0));
     return;
 }
 
 fn local_light_region_1( size_4 : ptr<function, vec2<u32>>,  origin_3 : ptr<function, vec2<u32>>)
 {
-    var _S158 : u32 = (*size_4)[i32(0)];
-    var _S159 : u32 = (*size_4)[i32(1)];
-    {var dim = textureDimensions((local_lights_0));((_S158)) = dim.x;((_S159)) = dim.y;};
-    (*size_4)[i32(0)] = _S158;
-    (*size_4)[i32(1)] = _S159;
+    var _S162 : u32 = (*size_4)[i32(0)];
+    var _S163 : u32 = (*size_4)[i32(1)];
+    {var dim = textureDimensions((local_lights_0));((_S162)) = dim.x;((_S163)) = dim.y;};
+    (*size_4)[i32(0)] = _S162;
+    (*size_4)[i32(1)] = _S163;
     (*origin_3) = vec2<u32>(u32(0));
     return;
 }
 
 fn header_component_0( value_7 : f32) -> u32
 {
-    var _S160 : bool;
+    var _S164 : bool;
     if(value_7 >= 0.0f)
     {
-        _S160 = value_7 <= 65535.0f;
+        _S164 = value_7 <= 65535.0f;
     }
     else
     {
-        _S160 = false;
+        _S164 = false;
     }
-    var _S161 : u32;
-    if(_S160)
+    var _S165 : u32;
+    if(_S164)
     {
-        _S161 = u32(value_7);
+        _S165 = u32(value_7);
     }
     else
     {
-        _S161 = u32(0);
+        _S165 = u32(0);
     }
-    return _S161;
+    return _S165;
 }
 
 fn local_light_header_0() -> vec4<u32>
@@ -1591,8 +1643,8 @@ fn local_light_header_0() -> vec4<u32>
     var size_5 : vec2<u32>;
     var origin_4 : vec2<u32>;
     local_light_region_0(&(size_5), &(origin_4));
-    var _S162 : vec3<i32> = vec3<i32>(vec2<i32>(origin_4), i32(0));
-    var fields_0 : vec4<f32> = (textureLoad((local_lights_0), ((_S162)).xy, ((_S162)).z));
+    var _S166 : vec3<i32> = vec3<i32>(vec2<i32>(origin_4), i32(0));
+    var fields_0 : vec4<f32> = (textureLoad((local_lights_0), ((_S166)).xy, ((_S166)).z));
     return vec4<u32>(header_component_0(fields_0.x), header_component_0(fields_0.y), header_component_0(fields_0.z), header_component_0(fields_0.w));
 }
 
@@ -1612,31 +1664,31 @@ fn local_light_extent_0() -> vec2<u32>
 
 fn mask_byte_0( value_8 : f32) -> u32
 {
-    var _S163 : bool;
+    var _S167 : bool;
     if(value_8 >= 0.0f)
     {
-        _S163 = value_8 <= 255.0f;
+        _S167 = value_8 <= 255.0f;
     }
     else
     {
-        _S163 = false;
+        _S167 = false;
     }
-    var _S164 : f32;
-    if(_S163)
+    var _S168 : f32;
+    if(_S167)
     {
-        _S164 = value_8;
+        _S168 = value_8;
     }
     else
     {
-        _S164 = 0.0f;
+        _S168 = 0.0f;
     }
-    return u32(_S164);
+    return u32(_S168);
 }
 
 fn read_tile_mask_0( texel_2 : vec2<u32>) -> u32
 {
-    var _S165 : vec3<i32> = vec3<i32>(vec2<i32>(texel_2), i32(0));
-    var bytes_0 : vec4<f32> = (textureLoad((tile_masks_0), ((_S165)).xy, ((_S165)).z));
+    var _S169 : vec3<i32> = vec3<i32>(vec2<i32>(texel_2), i32(0));
+    var bytes_0 : vec4<f32> = (textureLoad((tile_masks_0), ((_S169)).xy, ((_S169)).z));
     return ((((((mask_byte_0(bytes_0.x)) | ((((mask_byte_0(bytes_0.y)) << (u32(8))))))) | ((((mask_byte_0(bytes_0.z)) << (u32(16))))))) | ((((mask_byte_0(bytes_0.w)) << (u32(24))))));
 }
 
@@ -1654,24 +1706,24 @@ fn load_local_light_0( index_3 : u32) -> LocalLight_0
     var size_7 : vec2<u32>;
     var origin_6 : vec2<u32>;
     local_light_region_1(&(size_7), &(origin_6));
-    var _S166 : u32 = max(size_7.x / u32(4), u32(1));
+    var _S170 : u32 = max(size_7.x / u32(4), u32(1));
     var slot_2 : u32 = index_3 + u32(1);
-    var _S167 : vec2<u32> = origin_6;
-    var _S168 : u32 = slot_2 % _S166;
-    var _S169 : u32 = u32(4) * _S168;
-    var _S170 : u32 = slot_2 / _S166;
-    var texel_3 : vec2<u32> = _S167 + vec2<u32>(_S169, _S170);
+    var _S171 : vec2<u32> = origin_6;
+    var _S172 : u32 = slot_2 % _S170;
+    var _S173 : u32 = u32(4) * _S172;
+    var _S174 : u32 = slot_2 / _S170;
+    var texel_3 : vec2<u32> = _S171 + vec2<u32>(_S173, _S174);
     var light_2 : LocalLight_0;
-    var _S171 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3), i32(0));
-    light_2.position_radius_0 = (textureLoad((local_lights_0), ((_S171)).xy, ((_S171)).z));
-    var _S172 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(1), u32(0))), i32(0));
-    light_2.color_intensity_0 = (textureLoad((local_lights_0), ((_S172)).xy, ((_S172)).z));
-    var _S173 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(2), u32(0))), i32(0));
-    light_2.half_width_range_0 = (textureLoad((local_lights_0), ((_S173)).xy, ((_S173)).z));
-    var _S174 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(3), u32(0))), i32(0));
-    var edge_0 : vec4<f32> = (textureLoad((local_lights_0), ((_S174)).xy, ((_S174)).z));
-    light_2.half_height_0 = edge_0.xyz;
-    light_2.shadow_slot_0 = edge_0.w;
+    var _S175 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3), i32(0));
+    light_2.position_radius_0 = (textureLoad((local_lights_0), ((_S175)).xy, ((_S175)).z));
+    var _S176 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(1), u32(0))), i32(0));
+    light_2.color_intensity_0 = (textureLoad((local_lights_0), ((_S176)).xy, ((_S176)).z));
+    var _S177 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(2), u32(0))), i32(0));
+    light_2.half_width_range_0 = (textureLoad((local_lights_0), ((_S177)).xy, ((_S177)).z));
+    var _S178 : vec3<i32> = vec3<i32>(vec2<i32>(texel_3 + vec2<u32>(u32(3), u32(0))), i32(0));
+    var edge_1 : vec4<f32> = (textureLoad((local_lights_0), ((_S178)).xy, ((_S178)).z));
+    light_2.half_height_0 = edge_1.xyz;
+    light_2.shadow_slot_0 = edge_1.w;
     return light_2;
 }
 
@@ -1707,13 +1759,13 @@ fn rect_cosine_integral_0( corners_0 : array<vec3<f32>, i32(4)>,  m_0 : vec4<f32
 {
     var count_2 : u32;
     var clipped_0 : array<vec3<f32>, i32(6)>;
-    var _S175 : f32 = m_0.x;
-    var _S176 : f32 = corners_0[i32(3)].x;
-    var _S177 : f32 = m_0.z;
-    var _S178 : f32 = corners_0[i32(3)].z;
-    var _S179 : f32 = m_0.y;
-    var _S180 : f32 = m_0.w;
-    var previous_0 : vec3<f32> = vec3<f32>(_S175 * _S176 + _S177 * _S178, corners_0[i32(3)].y, _S179 * _S176 + _S180 * _S178);
+    var _S179 : f32 = m_0.x;
+    var _S180 : f32 = corners_0[i32(3)].x;
+    var _S181 : f32 = m_0.z;
+    var _S182 : f32 = corners_0[i32(3)].z;
+    var _S183 : f32 = m_0.y;
+    var _S184 : f32 = m_0.w;
+    var previous_0 : vec3<f32> = vec3<f32>(_S179 * _S180 + _S181 * _S182, corners_0[i32(3)].y, _S183 * _S180 + _S184 * _S182);
     var i_5 : u32 = u32(0);
     var count_3 : u32 = u32(0);
     for(;;)
@@ -1725,27 +1777,27 @@ fn rect_cosine_integral_0( corners_0 : array<vec3<f32>, i32(4)>,  m_0 : vec4<f32
         {
             break;
         }
-        var _S181 : f32 = corners_0[i_5].x;
-        var _S182 : f32 = corners_0[i_5].z;
-        var _S183 : f32 = _S179 * _S181 + _S180 * _S182;
-        var p_1 : vec3<f32> = vec3<f32>(_S175 * _S181 + _S177 * _S182, corners_0[i_5].y, _S183);
-        var _S184 : bool = _S183 > 0.0f;
-        var _S185 : f32 = previous_0.z;
-        if(_S184 != (_S185 > 0.0f))
+        var _S185 : f32 = corners_0[i_5].x;
+        var _S186 : f32 = corners_0[i_5].z;
+        var _S187 : f32 = _S183 * _S185 + _S184 * _S186;
+        var p_1 : vec3<f32> = vec3<f32>(_S179 * _S185 + _S181 * _S186, corners_0[i_5].y, _S187);
+        var _S188 : bool = _S187 > 0.0f;
+        var _S189 : f32 = previous_0.z;
+        if(_S188 != (_S189 > 0.0f))
         {
-            var _S186 : u32 = count_3 + u32(1);
-            clipped_0[count_3] = unit_or_0(mix(previous_0, p_1, vec3<f32>((_S185 / (_S185 - _S183)))), vec3<f32>(vec3<i32>(i32(0))));
-            count_2 = _S186;
+            var _S190 : u32 = count_3 + u32(1);
+            clipped_0[count_3] = unit_or_0(mix(previous_0, p_1, vec3<f32>((_S189 / (_S189 - _S187)))), vec3<f32>(vec3<i32>(i32(0))));
+            count_2 = _S190;
         }
         else
         {
             count_2 = count_3;
         }
-        if(_S184)
+        if(_S188)
         {
-            var _S187 : u32 = count_2 + u32(1);
+            var _S191 : u32 = count_2 + u32(1);
             clipped_0[count_2] = unit_or_0(p_1, vec3<f32>(vec3<i32>(i32(0))));
-            count_3 = _S187;
+            count_3 = _S191;
         }
         else
         {
@@ -1759,7 +1811,7 @@ fn rect_cosine_integral_0( corners_0 : array<vec3<f32>, i32(4)>,  m_0 : vec4<f32
     {
         return 0.0f;
     }
-    var a_2 : vec3<f32> = clipped_0[count_3 - u32(1)];
+    var a_3 : vec3<f32> = clipped_0[count_3 - u32(1)];
     count_2 = u32(0);
     var sum_2 : f32 = 0.0f;
     for(;;)
@@ -1772,18 +1824,18 @@ fn rect_cosine_integral_0( corners_0 : array<vec3<f32>, i32(4)>,  m_0 : vec4<f32
             break;
         }
         var b_1 : vec3<f32> = clipped_0[count_2];
-        var axis_0 : vec3<f32> = cross(a_2, clipped_0[count_2]);
+        var axis_0 : vec3<f32> = cross(a_3, clipped_0[count_2]);
         var sine_0 : f32 = length(axis_0);
-        var sum_3 : f32 = sum_2 + axis_0.z * atan2(sine_0, clamp(dot(a_2, clipped_0[count_2]), -1.0f, 1.0f)) / max(sine_0, 9.999999960041972e-13f);
+        var sum_3 : f32 = sum_2 + axis_0.z * atan2(sine_0, clamp(dot(a_3, clipped_0[count_2]), -1.0f, 1.0f)) / max(sine_0, 9.999999960041972e-13f);
         var j_0 : u32 = count_2 + u32(1);
-        a_2 = b_1;
+        a_3 = b_1;
         count_2 = j_0;
         sum_2 = sum_3;
     }
     return saturate(abs(sum_2) / 6.28318548202514648f);
 }
 
-fn rect_radiance_0( light_3 : LocalLight_0,  position_5 : vec3<f32>,  n_4 : vec3<f32>,  v_0 : vec3<f32>,  f0_2 : vec3<f32>,  diffuse_color_2 : vec3<f32>,  roughness_4 : f32) -> vec3<f32>
+fn rect_radiance_0( light_3 : LocalLight_0,  position_5 : vec3<f32>,  n_4 : vec3<f32>,  v_0 : vec3<f32>,  f0_3 : vec3<f32>,  diffuse_color_2 : vec3<f32>,  roughness_4 : f32,  diffuse_model_2 : u32,  diffuse_roughness_2 : f32) -> vec3<f32>
 {
     var u_1 : vec3<f32> = light_3.half_width_range_0.xyz;
     var d_0 : vec3<f32> = light_3.position_radius_0.xyz - position_5;
@@ -1799,8 +1851,8 @@ fn rect_radiance_0( light_3 : LocalLight_0,  position_5 : vec3<f32>,  n_4 : vec3
         return vec3<f32>(vec3<i32>(i32(0)));
     }
     var window_0 : f32 = 1.0f - radial_0 * radial_0;
-    var _S188 : f32 = dot(n_4, v_0);
-    var nv_1 : f32 = saturate(_S188);
+    var _S192 : f32 = dot(n_4, v_0);
+    var nv_2 : f32 = saturate(_S192);
     var axis_1 : vec3<f32>;
     if((abs(n_4.z)) < 0.89999997615814209f)
     {
@@ -1810,12 +1862,12 @@ fn rect_radiance_0( light_3 : LocalLight_0,  position_5 : vec3<f32>,  n_4 : vec3
     {
         axis_1 = vec3<f32>(0.0f, 1.0f, 0.0f);
     }
-    var t_2 : vec3<f32> = unit_or_0(v_0 - n_4 * vec3<f32>(_S188), normalize(cross(axis_1, n_4)));
+    var t_2 : vec3<f32> = unit_or_0(v_0 - n_4 * vec3<f32>(_S192), normalize(cross(axis_1, n_4)));
     var basis_0 : mat3x3<f32> = mat3x3<f32>(t_2, cross(n_4, t_2), n_4);
-    var _S189 : vec3<f32> = d_0 - u_1;
-    var _S190 : vec3<f32> = d_0 + u_1;
-    var corners_1 : array<vec3<f32>, i32(4)> = array<vec3<f32>, i32(4)>( (((_S189 - light_3.half_height_0) * (basis_0))), (((_S190 - light_3.half_height_0) * (basis_0))), (((_S190 + light_3.half_height_0) * (basis_0))), (((_S189 + light_3.half_height_0) * (basis_0))) );
-    var uv_6 : vec2<f32> = vec2<f32>(saturate(roughness_4), sqrt(1.0f - nv_1)) * vec2<f32>(31.0f);
+    var _S193 : vec3<f32> = d_0 - u_1;
+    var _S194 : vec3<f32> = d_0 + u_1;
+    var corners_1 : array<vec3<f32>, i32(4)> = array<vec3<f32>, i32(4)>( (((_S193 - light_3.half_height_0) * (basis_0))), (((_S194 - light_3.half_height_0) * (basis_0))), (((_S194 + light_3.half_height_0) * (basis_0))), (((_S193 + light_3.half_height_0) * (basis_0))) );
+    var uv_6 : vec2<f32> = vec2<f32>(saturate(roughness_4), sqrt(1.0f - nv_2)) * vec2<f32>(31.0f);
     var cell_0 : vec2<u32> = min(vec2<u32>(uv_6), vec2<u32>(u32(30)));
     var f_2 : vec2<f32> = uv_6 - vec2<f32>(cell_0);
     var index_5 : u32 = cell_0.y * u32(32) + cell_0.x;
@@ -1831,47 +1883,106 @@ fn rect_radiance_0( light_3 : LocalLight_0,  position_5 : vec3<f32>,  n_4 : vec3
     var m3_0 : vec4<f32>;
     var a3_0 : vec2<f32>;
     ltc_coefficients_0(index_5 + u32(33), &(m3_0), &(a3_0));
-    var _S191 : f32 = f_2.x;
-    var _S192 : vec4<f32> = vec4<f32>(_S191);
-    var _S193 : f32 = f_2.y;
-    var _S194 : vec2<f32> = vec2<f32>(_S191);
-    var amplitude_1 : vec2<f32> = mix(mix(a0_0, a1_0, _S194), mix(a2_1, a3_0, _S194), vec2<f32>(_S193));
-    var _S195 : vec3<f32> = vec3<f32>(window_0);
-    var _S196 : vec3<f32> = vec3<f32>(1.0f) - f0_2;
-    return light_3.color_intensity_0.xyz * _S195 * _S195 * (diffuse_color_2 * _S196 * vec3<f32>(rect_cosine_integral_0(corners_1, vec4<f32>(1.0f, 0.0f, 0.0f, 1.0f))) + (f0_2 * vec3<f32>(amplitude_1.x) + _S196 * vec3<f32>(amplitude_1.y)) * vec3<f32>(rect_cosine_integral_0(corners_1, mix(mix(m0_0, m1_0, _S192), mix(m2_0, m3_0, _S192), vec4<f32>(_S193)))));
+    var _S195 : f32 = f_2.x;
+    var _S196 : vec4<f32> = vec4<f32>(_S195);
+    var _S197 : f32 = f_2.y;
+    var _S198 : vec2<f32> = vec2<f32>(_S195);
+    var amplitude_1 : vec2<f32> = mix(mix(a0_0, a1_0, _S198), mix(a2_1, a3_0, _S198), vec2<f32>(_S197));
+    const _S199 : vec4<f32> = vec4<f32>(1.0f, 0.0f, 0.0f, 1.0f);
+    var diffuse_1 : f32 = rect_cosine_integral_0(corners_1, _S199);
+    var specular_0 : f32 = rect_cosine_integral_0(corners_1, mix(mix(m0_0, m1_0, _S196), mix(m2_0, m3_0, _S196), vec4<f32>(_S197)));
+    var _S200 : vec3<f32> = vec3<f32>(1.0f) - f0_3;
+    var _S201 : vec3<f32> = diffuse_color_2 * _S200 * vec3<f32>(diffuse_1);
+    var _S202 : bool;
+    if(diffuse_model_2 != u32(0))
+    {
+        _S202 = diffuse_1 > 0.0f;
+    }
+    else
+    {
+        _S202 = false;
+    }
+    var integrated_0 : vec3<f32>;
+    if(_S202)
+    {
+        var _S203 : vec3<f32> = vec3<f32>(0.0f);
+        var y_2 : i32 = i32(0);
+        integrated_0 = _S203;
+        for(;;)
+        {
+            if(y_2 < i32(4))
+            {
+            }
+            else
+            {
+                break;
+            }
+            var x_7 : i32 = i32(0);
+            for(;;)
+            {
+                if(x_7 < i32(4))
+                {
+                }
+                else
+                {
+                    break;
+                }
+                var center_0 : vec3<f32> = d_0 + vec3<f32>(((2.0f * f32(x_7) + 1.0f) / 4.0f - 1.0f)) * u_1 + vec3<f32>(((2.0f * f32(y_2) + 1.0f) / 4.0f - 1.0f)) * light_3.half_height_0;
+                var _S204 : vec3<f32> = vec3<f32>(4.0f);
+                var du_0 : vec3<f32> = u_1 / _S204;
+                var dv_0 : vec3<f32> = light_3.half_height_0 / _S204;
+                var _S205 : vec3<f32> = center_0 - du_0;
+                var _S206 : vec3<f32> = center_0 + du_0;
+                var patch_0 : array<vec3<f32>, i32(4)> = array<vec3<f32>, i32(4)>( (((_S205 - dv_0) * (basis_0))), (((_S206 - dv_0) * (basis_0))), (((_S206 + dv_0) * (basis_0))), (((_S205 + dv_0) * (basis_0))) );
+                var l_1 : vec3<f32> = unit_or_0(center_0, n_4);
+                var half_vector_0 : vec3<f32> = unit_or_0(l_1 + v_0, n_4);
+                var vh_2 : f32 = saturate(dot(v_0, half_vector_0));
+                var integrated_1 : vec3<f32> = integrated_0 + vec3<f32>(rect_cosine_integral_0(patch_0, _S199)) * diffuse_response_0(diffuse_model_2, diffuse_roughness_2, diffuse_color_2, f0_3, saturate(dot(n_4, l_1)), nv_2, saturate(dot(n_4, half_vector_0)), vh_2, pow(1.0f - vh_2, 5.0f));
+                x_7 = x_7 + i32(1);
+                integrated_0 = integrated_1;
+            }
+            y_2 = y_2 + i32(1);
+        }
+    }
+    else
+    {
+        integrated_0 = _S201;
+    }
+    var _S207 : vec3<f32> = vec3<f32>(window_0);
+    return light_3.color_intensity_0.xyz * _S207 * _S207 * (integrated_0 + (f0_3 * vec3<f32>(amplitude_1.x) + _S200 * vec3<f32>(amplitude_1.y)) * vec3<f32>(specular_0));
 }
 
 fn rect_face_0( p_2 : vec3<f32>) -> u32
 {
-    var a_3 : vec3<f32> = abs(p_2);
-    var _S197 : f32 = a_3.x;
-    var _S198 : f32 = a_3.y;
-    if((p_2.z) >= (max(_S197, _S198)))
+    var a_4 : vec3<f32> = abs(p_2);
+    var _S208 : f32 = a_4.x;
+    var _S209 : f32 = a_4.y;
+    if((p_2.z) >= (max(_S208, _S209)))
     {
         return u32(0);
     }
-    var _S199 : i32;
-    if(_S197 >= _S198)
+    var _S210 : i32;
+    if(_S208 >= _S209)
     {
         if((p_2.x) >= 0.0f)
         {
-            _S199 = i32(1);
+            _S210 = i32(1);
         }
         else
         {
-            _S199 = i32(2);
+            _S210 = i32(2);
         }
-        return u32(_S199);
+        return u32(_S210);
     }
     if((p_2.y) >= 0.0f)
     {
-        _S199 = i32(3);
+        _S210 = i32(3);
     }
     else
     {
-        _S199 = i32(4);
+        _S210 = i32(4);
     }
-    return u32(_S199);
+    return u32(_S210);
 }
 
 fn face_coords_0( face_0 : u32,  p_3 : vec3<f32>) -> vec3<f32>
@@ -1923,111 +2034,112 @@ fn rect_visibility_0( light_4 : LocalLight_0,  position_6 : vec3<f32>) -> f32
     {var dim = textureDimensions((rect_shadow_atlas_0));((width_2)) = dim.x;((height_3)) = dim.y;};
     var columns_0 : u32 = width_2 / u32(512);
     var slots_0 : u32 = columns_0 * (height_3 / u32(512)) / u32(5);
-    var _S200 : bool;
+    var _S211 : bool;
     if((light_4.shadow_slot_0) >= 1.0f)
     {
-        _S200 = (light_4.shadow_slot_0) <= f32(slots_0);
+        _S211 = (light_4.shadow_slot_0) <= f32(slots_0);
     }
     else
     {
-        _S200 = false;
+        _S211 = false;
     }
-    if(!_S200)
+    if(!_S211)
     {
         return 1.0f;
     }
-    var _S201 : u32 = (u32(light_4.shadow_slot_0) - u32(1)) * u32(5);
+    var _S212 : u32 = (u32(light_4.shadow_slot_0) - u32(1)) * u32(5);
     var u_2 : vec3<f32> = normalize(light_4.half_width_range_0.xyz);
     var v_1 : vec3<f32> = normalize(light_4.half_height_0);
     var delta_2 : vec3<f32> = position_6 - light_4.position_radius_0.xyz;
-    var _S202 : f32 = dot(delta_2, cross(u_2, v_1));
-    var p_5 : vec3<f32> = vec3<f32>(dot(delta_2, u_2), dot(delta_2, v_1), _S202);
+    var _S213 : f32 = dot(delta_2, cross(u_2, v_1));
+    var p_5 : vec3<f32> = vec3<f32>(dot(delta_2, u_2), dot(delta_2, v_1), _S213);
     var face_2 : u32 = rect_face_0(p_5);
     var q_0 : vec3<f32> = face_coords_0(face_2, p_5);
     var far_z_0 : f32 = light_4.position_radius_0.w;
-    var _S203 : f32 = min(0.00999999977648258f, far_z_0 * 0.00009999999747379f);
-    var _S204 : f32 = q_0.z;
-    if(_S204 <= _S203)
+    var _S214 : f32 = min(0.00999999977648258f, far_z_0 * 0.00009999999747379f);
+    var _S215 : f32 = q_0.z;
+    if(_S215 <= _S214)
     {
-        _S200 = true;
+        _S211 = true;
     }
     else
     {
-        _S200 = _S202 <= 0.0f;
+        _S211 = _S213 <= 0.0f;
     }
-    if(_S200)
+    if(_S211)
     {
         return 1.0f;
     }
-    var _S205 : vec2<f32> = q_0.xy / vec2<f32>(_S204);
-    var y_2 : i32 = i32(-1);
-    var visibility_1 : f32 = 0.0f;
+    var _S216 : vec2<f32> = q_0.xy / vec2<f32>(_S215);
+    var y_3 : i32 = i32(-1);
+    var visibility_2 : f32 = 0.0f;
     for(;;)
     {
-        if(y_2 <= i32(1))
+        if(y_3 <= i32(1))
         {
         }
         else
         {
             break;
         }
-        var x_7 : i32 = i32(-1);
+        var x_8 : i32 = i32(-1);
         for(;;)
         {
-            if(x_7 <= i32(1))
+            if(x_8 <= i32(1))
             {
             }
             else
             {
                 break;
             }
-            var ray_1 : vec3<f32> = from_face_0(face_2, vec3<f32>(_S205 + vec2<f32>(f32(x_7), f32(y_2)) * vec2<f32>(0.00390625f), 1.0f));
+            var ray_1 : vec3<f32> = from_face_0(face_2, vec3<f32>(_S216 + vec2<f32>(f32(x_8), f32(y_3)) * vec2<f32>(0.00390625f), 1.0f));
             var tap_face_0 : u32 = rect_face_0(ray_1);
             var tap_1 : vec3<f32> = face_coords_0(tap_face_0, ray_1);
-            var _S206 : vec2<f32> = vec2<f32>(0.5f);
-            var pixel_0 : vec2<u32> = min(vec2<u32>(saturate(tap_1.xy / vec2<f32>(tap_1.z) * _S206 + _S206) * vec2<f32>(512.0f)), vec2<u32>(u32(511)));
-            var tile_0 : u32 = _S201 + tap_face_0;
-            var _S207 : u32 = tile_0 % columns_0;
-            var _S208 : u32 = tile_0 / columns_0;
-            var _S209 : vec3<i32> = vec3<i32>(vec2<i32>(pixel_0 + vec2<u32>(_S207, _S208) * vec2<u32>(u32(512))), i32(0));
-            var _S210 : i32;
-            if((far_z_0 / (far_z_0 - _S203) * (1.0f - _S203 / max(_S203, face_coords_0(tap_face_0, p_5).z * 0.99609375f))) <= (textureLoad((rect_shadow_atlas_0), ((_S209)).xy, ((_S209)).z).x))
+            var _S217 : vec2<f32> = vec2<f32>(0.5f);
+            var pixel_0 : vec2<u32> = min(vec2<u32>(saturate(tap_1.xy / vec2<f32>(tap_1.z) * _S217 + _S217) * vec2<f32>(512.0f)), vec2<u32>(u32(511)));
+            var tile_0 : u32 = _S212 + tap_face_0;
+            var _S218 : u32 = tile_0 % columns_0;
+            var _S219 : u32 = tile_0 / columns_0;
+            var _S220 : vec3<i32> = vec3<i32>(vec2<i32>(pixel_0 + vec2<u32>(_S218, _S219) * vec2<u32>(u32(512))), i32(0));
+            var _S221 : i32;
+            if((far_z_0 / (far_z_0 - _S214) * (1.0f - _S214 / max(_S214, face_coords_0(tap_face_0, p_5).z * 0.99609375f))) <= (textureLoad((rect_shadow_atlas_0), ((_S220)).xy, ((_S220)).z).x))
             {
-                _S210 = i32(1);
+                _S221 = i32(1);
             }
             else
             {
-                _S210 = i32(0);
+                _S221 = i32(0);
             }
-            var visibility_2 : f32 = visibility_1 + f32(_S210);
-            x_7 = x_7 + i32(1);
-            visibility_1 = visibility_2;
+            var visibility_3 : f32 = visibility_2 + f32(_S221);
+            x_8 = x_8 + i32(1);
+            visibility_2 = visibility_3;
         }
-        y_2 = y_2 + i32(1);
+        y_3 = y_3 + i32(1);
     }
-    return visibility_1 / 9.0f;
+    return visibility_2 / 9.0f;
 }
 
-fn evaluate_local_light_0( index_6 : u32,  position_7 : vec3<f32>,  n_5 : vec3<f32>,  v_2 : vec3<f32>,  f0_3 : vec3<f32>,  diffuse_color_3 : vec3<f32>,  roughness_5 : f32) -> vec3<f32>
+fn evaluate_local_light_0( index_6 : u32,  position_7 : vec3<f32>,  n_5 : vec3<f32>,  v_2 : vec3<f32>,  f0_4 : vec3<f32>,  diffuse_color_3 : vec3<f32>,  roughness_5 : f32,  diffuse_model_3 : u32,  diffuse_roughness_3 : f32) -> vec3<f32>
 {
     var light_5 : LocalLight_0 = load_local_light_0(index_6);
-    var _S211 : bool;
-    if((light_5.half_width_range_0.w) > 0.0f)
+    var _S222 : f32 = light_5.half_width_range_0.w;
+    var _S223 : bool;
+    if(_S222 > 0.0f)
     {
-        var direct_0 : vec3<f32> = rect_radiance_0(light_5, position_7, n_5, v_2, f0_3, diffuse_color_3, roughness_5);
+        var direct_0 : vec3<f32> = rect_radiance_0(light_5, position_7, n_5, v_2, f0_4, diffuse_color_3, roughness_5, diffuse_model_3, diffuse_roughness_3);
         if((light_5.shadow_slot_0) > 0.0f)
         {
-            _S211 = (any((direct_0 > vec3<f32>(0.0f))));
+            _S223 = (any((direct_0 > vec3<f32>(0.0f))));
         }
         else
         {
-            _S211 = false;
+            _S223 = false;
         }
         var direct_1 : vec3<f32>;
-        if(_S211)
+        if(_S223)
         {
-            var _S212 : f32 = rect_visibility_0(light_5, position_7);
-            direct_1 = direct_0 * vec3<f32>(_S212);
+            var _S224 : f32 = rect_visibility_0(light_5, position_7);
+            direct_1 = direct_0 * vec3<f32>(_S224);
         }
         else
         {
@@ -2040,44 +2152,55 @@ fn evaluate_local_light_0( index_6 : u32,  position_7 : vec3<f32>,  n_5 : vec3<f
     var radius_0 : f32 = light_5.position_radius_0.w;
     if(!(radius_0 > 0.0f))
     {
-        _S211 = true;
+        _S223 = true;
     }
     else
     {
-        _S211 = !(squared_distance_0 < (radius_0 * radius_0));
+        _S223 = !(squared_distance_0 < (radius_0 * radius_0));
     }
-    if(_S211)
+    if(_S223)
     {
         return vec3<f32>(0.0f);
     }
-    var l_1 : vec3<f32> = unit_or_0(delta_3, n_5);
-    var _S213 : f32 = max(dot(n_5, l_1), 0.0f);
-    if(!(_S213 > 0.0f))
+    var l_2 : vec3<f32> = unit_or_0(delta_3, n_5);
+    var _S225 : f32 = max(dot(n_5, l_2), 0.0f);
+    if(!(_S225 > 0.0f))
     {
         return vec3<f32>(0.0f);
     }
-    var h_1 : vec3<f32> = unit_or_0(v_2 + l_1, n_5);
+    var h_1 : vec3<f32> = unit_or_0(v_2 + l_2, n_5);
+    var direct_brdf_1 : vec3<f32> = evaluate_brdf_0(_S225, max(dot(n_5, v_2), 0.0f), max(dot(n_5, h_1), 0.0f), max(dot(v_2, h_1), 0.0f), f0_4, diffuse_color_3, roughness_5, diffuse_model_3, diffuse_roughness_3);
     var radial_1 : f32 = squared_distance_0 / (radius_0 * radius_0);
-    var _S214 : f32 = max(1.0f - radial_1 * radial_1, 0.0f);
-    return evaluate_brdf_0(_S213, max(dot(n_5, v_2), 0.0f), max(dot(n_5, h_1), 0.0f), max(dot(v_2, h_1), 0.0f), f0_3, diffuse_color_3, roughness_5) * (max(light_5.color_intensity_0.xyz, vec3<f32>(0.0f)) * vec3<f32>(max(light_5.color_intensity_0.w, 0.0f))) * vec3<f32>(_S213) * vec3<f32>((_S214 * _S214 / max(squared_distance_0, 0.00999999977648258f)));
+    var _S226 : f32 = max(1.0f - radial_1 * radial_1, 0.0f);
+    var attenuation_0 : f32 = _S226 * _S226 / max(squared_distance_0, 0.00999999977648258f);
+    var attenuation_1 : f32;
+    if(_S222 < 0.0f)
+    {
+        attenuation_1 = attenuation_0 * smoothstep(light_5.half_height_0.y, light_5.half_height_0.x, dot((vec3<f32>(0) - l_2), light_5.half_width_range_0.xyz));
+    }
+    else
+    {
+        attenuation_1 = attenuation_0;
+    }
+    return direct_brdf_1 * (max(light_5.color_intensity_0.xyz, vec3<f32>(0.0f)) * vec3<f32>(max(light_5.color_intensity_0.w, 0.0f))) * vec3<f32>(_S225) * vec3<f32>(attenuation_1);
 }
 
-fn local_light_radiance_0( pixel_center_0 : vec2<f32>,  position_8 : vec3<f32>,  n_6 : vec3<f32>,  v_3 : vec3<f32>,  f0_4 : vec3<f32>,  diffuse_color_4 : vec3<f32>,  roughness_6 : f32) -> vec3<f32>
+fn local_light_radiance_0( pixel_center_0 : vec2<f32>,  position_8 : vec3<f32>,  n_6 : vec3<f32>,  v_3 : vec3<f32>,  f0_5 : vec3<f32>,  diffuse_color_4 : vec3<f32>,  roughness_6 : f32,  diffuse_model_4 : u32,  diffuse_roughness_4 : f32) -> vec3<f32>
 {
-    var _S215 : u32 = local_light_count_0();
+    var _S227 : u32 = local_light_count_0();
     var result_4 : vec3<f32> = vec3<f32>(0.0f);
     var extent_1 : vec2<u32> = local_light_extent_0();
     var tile_xy_0 : vec2<u32> = vec2<u32>(clamp(pixel_center_0, vec2<f32>(0.0f), vec2<f32>(extent_1 - vec2<u32>(u32(1))))) / vec2<u32>(u32(16));
     var dimensions_0 : vec2<u32>;
-    var _S216 : u32 = dimensions_0[i32(0)];
-    var _S217 : u32 = dimensions_0[i32(1)];
-    {var dim = textureDimensions((tile_masks_0));((_S216)) = dim.x;((_S217)) = dim.y;};
-    dimensions_0[i32(0)] = _S216;
-    dimensions_0[i32(1)] = _S217;
+    var _S228 : u32 = dimensions_0[i32(0)];
+    var _S229 : u32 = dimensions_0[i32(1)];
+    {var dim = textureDimensions((tile_masks_0));((_S228)) = dim.x;((_S229)) = dim.y;};
+    dimensions_0[i32(0)] = _S228;
+    dimensions_0[i32(1)] = _S229;
     var words_0 : u32 = dimensions_0.x / ((extent_1.x + u32(16) - u32(1)) / u32(16));
-    var _S218 : u32 = tile_xy_0.y;
-    var texel_4 : vec2<u32> = vec2<u32>(tile_xy_0.x * words_0, _S218);
-    if(_S218 >= (dimensions_0.y))
+    var _S230 : u32 = tile_xy_0.y;
+    var texel_4 : vec2<u32> = vec2<u32>(tile_xy_0.x * words_0, _S230);
+    if(_S230 >= (dimensions_0.y))
     {
         return result_4;
     }
@@ -2085,7 +2208,7 @@ fn local_light_radiance_0( pixel_center_0 : vec2<f32>,  position_8 : vec3<f32>, 
     var result_5 : vec3<f32> = result_4;
     for(;;)
     {
-        if(half_index_0 < (min(words_0, (_S215 + u32(31)) / u32(32))))
+        if(half_index_0 < (min(words_0, (_S227 + u32(31)) / u32(32))))
         {
         }
         else
@@ -2105,10 +2228,10 @@ fn local_light_radiance_0( pixel_center_0 : vec2<f32>,  position_8 : vec3<f32>, 
             }
             var index_7 : u32 = half_index_0 * u32(32) + firstTrailingBit(mask_0);
             var mask_1 : u32 = (mask_0 & ((mask_0 - u32(1))));
-            if(index_7 < _S215)
+            if(index_7 < _S227)
             {
-                var _S219 : vec3<f32> = evaluate_local_light_0(index_7, position_8, n_6, v_3, f0_4, diffuse_color_4, roughness_6);
-                result_6 = result_6 + _S219;
+                var _S231 : vec3<f32> = evaluate_local_light_0(index_7, position_8, n_6, v_3, f0_5, diffuse_color_4, roughness_6, diffuse_model_4, diffuse_roughness_4);
+                result_6 = result_6 + _S231;
             }
             mask_0 = mask_1;
         }
@@ -2134,33 +2257,33 @@ struct pixelInput_0
 };
 
 @fragment
-fn main( _S220 : pixelInput_0, @builtin(position) pixel_1 : vec4<f32>, @builtin(front_facing) front_facing_1 : bool) -> pixelOutput_0
+fn main( _S232 : pixelInput_0, @builtin(position) pixel_1 : vec4<f32>, @builtin(front_facing) front_facing_1 : bool) -> pixelOutput_0
 {
-    var sampled_0 : MaterialSample_0 = sample_material_0(_S220.world_normal_1, _S220.world_tangent_1, _S220.texcoord_1, front_facing_1);
+    var sampled_0 : MaterialSample_0 = sample_material_0(_S232.world_normal_1, _S232.world_tangent_1, _S232.texcoord_1, front_facing_1);
     var surface_3 : Surface_0 = sampled_0.surface_0;
-    apply_lightmap_0(&(surface_3), _S220.lightmap_slot_0, front_facing_1, _S220.lightmap_uv_0);
-    var brdf_1 : BrdfInputs_0 = make_brdf_inputs_0(_S220.world_position_0, surface_3);
-    var color_0 : vec3<f32> = evaluate_lighting_0(_S220.world_position_0, surface_3, brdf_1);
+    apply_lightmap_0(&(surface_3), _S232.lightmap_slot_0, front_facing_1, _S232.lightmap_uv_0);
+    var brdf_1 : BrdfInputs_0 = make_brdf_inputs_0(_S232.world_position_0, surface_3);
+    var color_0 : vec3<f32> = evaluate_lighting_0(_S232.world_position_0, surface_3, brdf_1);
     var pixel_center_1 : vec2<f32> = pixel_1.xy;
-    var _S221 : bool;
+    var _S233 : bool;
     if((baked_debug_0()) == u32(0))
     {
-        _S221 = (abs(camera_0.environment_0.w)) < 4.0f;
+        _S233 = (abs(camera_0.environment_0.w)) < 4.0f;
     }
     else
     {
-        _S221 = false;
+        _S233 = false;
     }
     var color_1 : vec3<f32>;
-    if(_S221)
+    if(_S233)
     {
-        var _S222 : vec3<f32> = local_light_radiance_0(pixel_center_1, _S220.world_position_0, surface_3.normal_0, brdf_1.view_0, brdf_1.f0_0, brdf_1.diffuse_color_0, surface_3.roughness_0);
-        color_1 = color_0 + _S222;
+        var _S234 : vec3<f32> = local_light_radiance_0(pixel_center_1, _S232.world_position_0, surface_3.normal_0, brdf_1.view_0, brdf_1.f0_0, brdf_1.diffuse_color_0, surface_3.roughness_0, surface_3.diffuse_model_0, surface_3.diffuse_roughness_0);
+        color_1 = color_0 + _S234;
     }
     else
     {
         color_1 = color_0;
     }
-    var _S223 : pixelOutput_0 = pixelOutput_0( vec4<f32>(clamp(color_1, vec3<f32>(0.0f), vec3<f32>(65504.0f)), sampled_0.output_alpha_0) );
-    return _S223;
+    var _S235 : pixelOutput_0 = pixelOutput_0( vec4<f32>(clamp(color_1, vec3<f32>(0.0f), vec3<f32>(65504.0f)), sampled_0.output_alpha_0) );
+    return _S235;
 }

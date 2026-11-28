@@ -86,6 +86,11 @@ impl Triangle {
         let indices = if baked_mirror { [0, 2, 1] } else { [0, 1, 2] };
         let material = MaterialFactors {
             base_color: [0.75, 0.015, 0.009, 1.0],
+            #[cfg(test)]
+            diffuse_model: match placement {
+                Placement::Diffuse(model) => model,
+                _ => Default::default(),
+            },
             emissive_nits: [if glowing { 2.0 } else { 0.0 }, 0.0, 0.0],
             #[cfg(test)]
             alpha_mode: if matches!(view, ViewFixture::LeftHandedPerspective { .. }) {
@@ -192,6 +197,8 @@ fn hdr_desc() -> ImageDesc {
 pub enum Placement {
     Single,
     #[cfg(test)]
+    Diffuse(sashiko_renderer::pbr::DiffuseModel),
+    #[cfg(test)]
     SampleMaps {
         base: sashiko_renderer_core::program::SamplerDescriptor,
         emission: sashiko_renderer_core::program::SamplerDescriptor,
@@ -216,7 +223,7 @@ impl Placement {
         match self {
             Self::Single => false,
             #[cfg(test)]
-            Self::SampleMaps { .. } => false,
+            Self::SampleMaps { .. } | Self::Diffuse(_) => false,
             #[cfg(test)]
             Self::Tilted(exponent) => exponent.is_some(),
             #[cfg(test)]
@@ -508,7 +515,7 @@ pub fn build_graph(
     let draws = match placement {
         Placement::Single => &single[..],
         #[cfg(test)]
-        Placement::SampleMaps { .. } => &single[..],
+        Placement::SampleMaps { .. } | Placement::Diffuse(_) => &single[..],
         #[cfg(test)]
         Placement::Individual => &test_draws[..],
         #[cfg(test)]

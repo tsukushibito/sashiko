@@ -6,7 +6,7 @@ pub(crate) mod indirect_shadow;
 pub use indirect_shadow::ShadowTileStats;
 pub use indirect_shadow::{IndirectShadowMode, ShadowCapsule, ShadowProxy};
 mod lights;
-pub use lights::{LocalLight, PointLight, RectLight, photometric_rgb};
+pub use lights::{LocalLight, PointLight, RectLight, SpotLight, photometric_rgb};
 mod defaults;
 pub(crate) mod draw;
 mod history;
@@ -41,7 +41,9 @@ pub use history::ShadowHistoryError;
 pub(crate) use history::{MapFrame, MapHistory, MapUpdates};
 pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
 pub use instances::Transform;
-pub use material::{MaterialFactors, MaterialUniform, NormalEncoding, ResidentMaterialUniform};
+pub use material::{
+    DiffuseModel, MaterialFactors, MaterialUniform, NormalEncoding, ResidentMaterialUniform,
+};
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
 pub use vertex::PbrVertex;

@@ -64,7 +64,7 @@ const SCENE_LINEAR: &str = "scene display linear";
 
 #[derive(Clone, Copy)]
 enum FrameDestination {
-    Capture,
+    Capture(Technique),
     #[cfg(all(
         windows,
         feature = "presentation",
@@ -81,9 +81,21 @@ enum FrameDestination {
 }
 
 impl FrameDestination {
+    fn technique(self) -> Technique {
+        match self {
+            Self::Capture(technique) => technique,
+            #[cfg(all(
+                windows,
+                feature = "presentation",
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            _ => Technique::Forward,
+        }
+    }
+
     fn encoding(self, fxaa: bool) -> SdrOutput {
         match self {
-            Self::Capture => SdrOutput::capture(fxaa),
+            Self::Capture(_) => SdrOutput::capture(fxaa),
             #[cfg(all(
                 windows,
                 feature = "presentation",
@@ -106,6 +118,7 @@ pub struct Renderer {
     config: StandardConfig,
     drawing: SceneRenderer,
     captures: Box<[CaptureSlot]>,
+    capture_metrics: Option<sashiko_renderer_core::profiling::SubmissionMetrics>,
     camera: CameraView,
     scene_extent: Option<[u32; 2]>,
     working_set: Preparation,
@@ -141,7 +154,7 @@ impl Renderer {
             ..camera
         };
         config.extent = scene.extent;
-        let mut group = CameraGroup::standard(scene, Technique::Forward, config);
+        let mut group = CameraGroup::standard(scene, destination.technique(), config);
         group.output = None;
         let mut setup = RendererSetup::new(group);
         setup.frames_in_flight = frames_in_flight;
@@ -154,7 +167,7 @@ impl Renderer {
         let [w, h] = camera.extent;
         let target = ImageDesc::rgba8(w, h);
         let readback_size =
-            if config.film_output && matches!(destination, FrameDestination::Capture) {
+            if config.film_output && matches!(destination, FrameDestination::Capture(_)) {
                 ImageDesc::rgba16_float(w, h)
             } else {
                 target
@@ -207,7 +220,7 @@ impl Renderer {
             pass.draws(&encoding.pipeline().program, 1)
         })?;
         match destination {
-            FrameDestination::Capture => plan.reserve_readback(READBACK, readback_size)?,
+            FrameDestination::Capture(_) => plan.reserve_readback(READBACK, readback_size)?,
             // Each outstanding present may still lease its source after the render
             // submission completes. The next Graph needs its own writable output.
             #[cfg(all(
@@ -264,7 +277,27 @@ impl Renderer {
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
-        let destination = FrameDestination::Capture;
+        Self::headless_with_technique(
+            backend,
+            camera,
+            config,
+            Technique::Forward,
+            assets,
+            frames_in_flight,
+            configure,
+        )
+    }
+
+    pub fn headless_with_technique(
+        backend: RuntimeConfig,
+        camera: CameraView,
+        config: StandardConfig,
+        technique: Technique,
+        assets: SceneAssets<'_>,
+        frames_in_flight: NonZeroUsize,
+        configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
+    ) -> PipelineResult<Self> {
+        let destination = FrameDestination::Capture(technique);
         let mut plan = Self::prepare(camera, config, None, assets, destination, frames_in_flight)?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
@@ -272,6 +305,7 @@ impl Renderer {
         Ok(Self {
             config,
             drawing,
+            capture_metrics: None,
             captures: (0..frames_in_flight.get())
                 .map(|_| CaptureSlot::default())
                 .collect(),
@@ -521,7 +555,7 @@ impl Renderer {
             },
             output_extent: self.camera.extent,
             film_capture: self.config.film_output
-                && matches!(self.destination, FrameDestination::Capture),
+                && matches!(self.destination, FrameDestination::Capture(_)),
             linear: None,
             #[cfg(feature = "window-capture")]
             depth: None,
@@ -557,6 +591,19 @@ impl Renderer {
         Ok(pending)
     }
 
+    /// Enable native Graph timestamps on subsequent headless submissions.
+    pub fn set_capture_profiling(&mut self, enabled: bool) -> PipelineResult<()> {
+        self.drawing.runtime().set_profiling(enabled)?;
+        Ok(())
+    }
+
+    /// Metrics for the most recently completed capture, when profiling was enabled.
+    pub fn last_capture_metrics(
+        &self,
+    ) -> Option<sashiko_renderer_core::profiling::SubmissionMetrics> {
+        self.capture_metrics
+    }
+
     pub fn read_capture(
         &mut self,
         capture: &Capture,
@@ -587,6 +634,7 @@ impl Renderer {
         // The runtime has transferred this completion, even if reading it fails.
         capture.consumed.store(true, Ordering::Relaxed);
         slot.frame = None;
+        self.capture_metrics = result.metrics().copied();
         result.readback_into(capture.pixels, bytes)?;
         Ok(true)
     }

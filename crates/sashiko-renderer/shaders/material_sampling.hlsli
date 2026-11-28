@@ -84,6 +84,9 @@ MaterialSample sample_material(
     float3 orm = orm_image.SampleGrad(orm_sampler, texcoord, dx, dy).rgb;
     result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
     result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
+    result.surface.diffuse_model = material.flags.w & 3u;
+    result.surface.diffuse_roughness = (material.flags.w & 4u) != 0u
+        ? float(material.flags.w >> 8u) / 65535.0 : result.surface.roughness;
     result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     // Even with bounded vertex coefficients, anisotropic transforms can

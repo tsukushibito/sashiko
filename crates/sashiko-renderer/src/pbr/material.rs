@@ -30,6 +30,17 @@ pub enum NormalEncoding {
     XyDirectX = 2,
 }
 
+/// Direct diffuse lobe. Indirect diffuse uses preintegrated irradiance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DiffuseModel {
+    #[default]
+    Lambert,
+    Burley2012,
+    Chan2018,
+    Eon,
+}
+
 /// Material constants encoded at asset creation or update. Pass them to
 /// [`super::MaterialUniform::upload`] before using the material in a recipe.
 /// The default is a white dielectric with unit normal and AO strengths.
@@ -41,6 +52,9 @@ pub struct MaterialFactors {
     pub normal_scale: f32,
     pub metallic: f32,
     pub roughness: f32,
+    pub diffuse_model: DiffuseModel,
+    /// None follows the per-pixel, texture-modulated specular roughness.
+    pub diffuse_roughness: Option<f32>,
     pub occlusion_strength: f32,
     pub alpha_cutoff: f32,
     pub alpha_mode: AlphaMode,
@@ -56,6 +70,8 @@ impl Default for MaterialFactors {
             normal_scale: 1.0,
             metallic: 0.0,
             roughness: 1.0,
+            diffuse_model: DiffuseModel::Lambert,
+            diffuse_roughness: None,
             occlusion_strength: 1.0,
             alpha_cutoff: 0.5,
             alpha_mode: AlphaMode::Opaque,
@@ -82,12 +98,20 @@ impl MaterialFactors {
             _ => return Err(GraphError::invalid_input("invalid PBR material alpha mode")),
         };
         let floats = |index: usize| f32::from_le_bytes(block[index]);
+        let diffuse = u32::from_le_bytes(block[15]);
         let factors = MaterialFactors {
             base_color: std::array::from_fn(floats),
             emissive_nits: std::array::from_fn(|index| floats(4 + index)),
             normal_scale: floats(7),
             metallic: floats(8),
             roughness: floats(9),
+            diffuse_model: match diffuse & 3 {
+                0 => DiffuseModel::Lambert,
+                1 => DiffuseModel::Burley2012,
+                2 => DiffuseModel::Chan2018,
+                _ => DiffuseModel::Eon,
+            },
+            diffuse_roughness: (diffuse & 4 != 0).then(|| (diffuse >> 8) as f32 / 65535.),
             occlusion_strength: floats(10),
             alpha_cutoff: floats(11),
             alpha_mode,
@@ -113,6 +137,7 @@ impl MaterialFactors {
             .base_color
             .into_iter()
             .chain([self.metallic, self.roughness, self.occlusion_strength])
+            .chain(self.diffuse_roughness)
             .any(|value| !(0.0..=1.0).contains(&value))
             || self
                 .emissive_nits
@@ -146,7 +171,10 @@ impl MaterialFactors {
                 mode,
                 u32::from(self.double_sided),
                 self.normal_encoding as u32,
-                0,
+                self.diffuse_model as u32
+                    | self
+                        .diffuse_roughness
+                        .map_or(0, |r| 4 | (((r * 65535.).round() as u32) << 8)),
             ]
             .map(u32::to_le_bytes),
         );
@@ -344,6 +372,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diffuse_policy_roundtrips_and_rejects_reserved_bits() {
+        for model in [
+            DiffuseModel::Lambert,
+            DiffuseModel::Burley2012,
+            DiffuseModel::Chan2018,
+            DiffuseModel::Eon,
+        ] {
+            for roughness in [None, Some(0.), Some(0.314), Some(1.)] {
+                let material = MaterialFactors {
+                    diffuse_model: model,
+                    diffuse_roughness: roughness,
+                    ..Default::default()
+                };
+                let mut bytes = material.encode().unwrap();
+                let decoded = MaterialFactors::decode(&bytes).unwrap();
+                assert_eq!(decoded.diffuse_model, model);
+                assert_eq!(roughness.is_some(), decoded.diffuse_roughness.is_some());
+                assert!(
+                    (roughness.unwrap_or(0.) - decoded.diffuse_roughness.unwrap_or(0.)).abs()
+                        <= 0.5 / 65535.
+                );
+                bytes[63] |= 1;
+                assert!(MaterialFactors::decode(&bytes).is_err());
+            }
+        }
+        assert!(
+            MaterialFactors {
+                diffuse_roughness: Some(1.1),
+                ..Default::default()
+            }
+            .encode()
+            .is_err()
+        );
+    }
+
+    #[test]
     fn material_packing_matches_float_and_flag_slots() {
         let values = MaterialFactors {
             base_color: [0.1, 0.2, 0.3, 0.4],
@@ -356,6 +420,7 @@ mod tests {
             alpha_mode: AlphaMode::Mask,
             double_sided: true,
             normal_encoding: NormalEncoding::XyDirectX,
+            ..Default::default()
         };
         let bytes = values.encode().unwrap();
         assert_eq!(

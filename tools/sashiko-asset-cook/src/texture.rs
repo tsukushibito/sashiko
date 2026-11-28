@@ -24,6 +24,8 @@ pub(crate) enum Codec {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct TexturePolicy {
+    #[serde(skip)]
+    pub diffuse: crate::diffuse::Policy,
     default: Codec,
     roles: BTreeMap<MaterialSlot, Codec>,
     images: BTreeMap<String, Codec>,

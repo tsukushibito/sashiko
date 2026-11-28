@@ -27,6 +27,7 @@ struct GBuffer {
     float4 base_metallic : SV_Target0;
     float4 normal_roughness : SV_Target1;
     float4 emissive_occlusion : SV_Target2;
+    float4 diffuse_parameters : SV_Target3;
 };
 
 GBuffer main(PixelInput input) {
@@ -51,5 +52,7 @@ GBuffer main(PixelInput input) {
     result.normal_roughness = float4(
         oct_encode(surface.normal), surface.roughness, pack_geometric_normal(surface.geometric_normal));
     result.emissive_occlusion = float4(min(surface.emissive, 65504.0), surface.occlusion);
+    uint r = uint(round(saturate(surface.diffuse_roughness)*65535.0));
+    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, 0) / 255.0;
     return result;
 }

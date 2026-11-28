@@ -215,6 +215,12 @@
             "name" : "depth_image",
             "set" : 1,
             "binding" : 3
+        },
+        {
+            "type" : "texture2D",
+            "name" : "diffuse_parameters_image",
+            "set" : 1,
+            "binding" : 5
         }
     ],
     "separate_samplers" : [

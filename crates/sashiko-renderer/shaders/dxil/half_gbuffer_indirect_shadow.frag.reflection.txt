@@ -20,8 +20,9 @@
 ; SV_Target                0   xyzw        0   TARGET   float   xyzw
 ; SV_Target                1   xyzw        1   TARGET   float   xyzw
 ; SV_Target                2   xyzw        2   TARGET   float   xyzw
+; SV_Target                3   xyzw        3   TARGET   float   xyzw
 ;
-; shader hash: d6531d437f717a056a3d9eddcafd4dca
+; shader hash: e69123eeec72cb37c0036ec94875070c
 ;
 ; Pipeline Runtime Information:
 ;
@@ -33,10 +34,10 @@
 ; MaximumExpectedWaveLaneCount: 4294967295
 ; UsesViewID: false
 ; SigInputElements: 8
-; SigOutputElements: 3
+; SigOutputElements: 4
 ; SigPatchConstOrPrimElements: 0
 ; SigInputVectors: 6
-; SigOutputVectors[0]: 3
+; SigOutputVectors[0]: 4
 ; SigOutputVectors[1]: 0
 ; SigOutputVectors[2]: 0
 ; SigOutputVectors[3]: 0
@@ -63,6 +64,7 @@
 ; SV_Target                0
 ; SV_Target                1
 ; SV_Target                2
+; SV_Target                3
 ;
 ; Buffer Definitions:
 ;
@@ -137,7 +139,7 @@
 ;
 ; ViewId state:
 ;
-; Number of inputs: 24, outputs: 12
+; Number of inputs: 24, outputs: 16
 ; Outputs dependent on ViewId: {  }
 ; Inputs contributing to computation of Outputs:
 ;   output 0 depends on inputs: { 12, 13 }
@@ -152,4 +154,6 @@
 ;   output 9 depends on inputs: { 0, 1, 2, 4, 5, 6, 12, 13, 14, 15, 16, 17, 20, 21, 22 }
 ;   output 10 depends on inputs: { 0, 1, 2, 4, 5, 6, 12, 13, 14, 15, 16, 17, 20, 21, 22 }
 ;   output 11 depends on inputs: { 12, 13, 16 }
+;   output 13 depends on inputs: { 12, 13 }
+;   output 14 depends on inputs: { 12, 13 }
 ;

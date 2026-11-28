@@ -88,7 +88,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn normalize(vector: [f32; 3], message: &'static str) -> Result<[f32; 3], GraphError> {
+pub(super) fn normalize(vector: [f32; 3], message: &'static str) -> Result<[f32; 3], GraphError> {
     let length = dot(vector, vector).sqrt();
     if !length.is_finite() || length < 1e-8 {
         return Err(GraphError::invalid_input(message));

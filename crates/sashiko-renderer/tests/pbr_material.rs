@@ -6,7 +6,7 @@ fn cooked_material_rejects_invalid_modes_factors_and_padding() {
     let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
     let mut graph = pool.begin().unwrap();
     let encoded = MaterialFactors::default().encode().unwrap();
-    for (offset, invalid) in [(28, f32::NAN.to_bits()), (48, 3), (52, 2), (60, 1)] {
+    for (offset, invalid) in [(28, f32::NAN.to_bits()), (48, 3), (52, 2), (60, 8)] {
         let mut bytes = encoded;
         bytes[offset..offset + 4].copy_from_slice(&invalid.to_le_bytes());
         assert_eq!(

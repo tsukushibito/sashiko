@@ -628,7 +628,7 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 - Forwardは各画素で局所光源を順に評価する。Forward+は16×16画素のタイルごとに候補を絞る。
   タイル数の上限は65,536で、タイルごとのマスク容量は準備した局所光源数に応じて増える。
   DeferredはG-buffer照明と後段の半透明合成で局所光源を評価する。独自Programを渡す `prepare_with_programs` のForward ABIでは `max_local_lights` を0にする。
-- `pbr_deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AOとD32深度を保持する。
+- `pbr_deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AO、RGBA8の拡散モデル／拡散粗さとD32深度を保持する。
   照明後に、アプリが並べた半透明描画をHDRに合成する。
 - 標準の3方式では、`SceneLimits::max_transforms`を正の値にするとモデル空間の`Draw::Instanced`と
   `Draw::TransformedIndirect`を利用できる。通常のIndexedとIndirectはワールド空間のまま使える。

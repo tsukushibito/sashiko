@@ -164,9 +164,41 @@ impl RectLight {
     }
 }
 
+/// A finite cone with a smooth penumbra. The point emitter sets peak candela.
+#[derive(Clone, Copy, Debug)]
+pub struct SpotLight {
+    pub(crate) source: PointLight,
+    pub(crate) direction: [f32; 3],
+    pub(crate) cosines: [f32; 2],
+}
+impl SpotLight {
+    pub fn new(
+        source: PointLight,
+        direction: [f32; 3],
+        inner: f32,
+        outer: f32,
+    ) -> Result<Self, GraphError> {
+        let axis = super::view::normalize(direction, "invalid spot direction")?;
+        if !(0.0..=std::f32::consts::FRAC_PI_2).contains(&outer)
+            || !(0.0..outer).contains(&inner)
+            || inner.cos() <= outer.cos()
+        {
+            return Err(GraphError::invalid_input(
+                "invalid spot half angles in radians",
+            ));
+        }
+        Ok(Self {
+            source,
+            direction: axis,
+            cosines: [inner.cos(), outer.cos()],
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum LocalLight {
     Point(PointLight),
+    Spot(SpotLight),
     Rect(RectLight),
     /// Evaluate direct visibility from the emission centre with a shadow map.
     ShadowedRect(RectLight),

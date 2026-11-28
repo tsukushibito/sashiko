@@ -39,6 +39,8 @@ pub(super) fn cook(
         #[serde(default)]
         texture_policy: crate::texture::TexturePolicy,
         #[serde(default)]
+        diffuse_policy: crate::diffuse::Policy,
+        #[serde(default)]
         pbrt: crate::pbrt::Options,
     }
     let recipe: Recipe = serde_json::from_slice(&fs::read(settings)?)?;
@@ -105,7 +107,8 @@ pub(super) fn cook(
     {
         crate::pbrt::cook(&source, directory, recipe.pbrt, &mut scene)?;
     } else {
-        let texture_policy = policy.unwrap_or(recipe.texture_policy);
+        let mut texture_policy = policy.unwrap_or(recipe.texture_policy);
+        texture_policy.diffuse = recipe.diffuse_policy;
         let src = Source::open(
             &source,
             source.parent().ok_or("missing source directory")?,

@@ -12,7 +12,7 @@
 ; -------------------- ----- ------ -------- -------- ------- ------
 ; SV_Target                0   xyzw        0   TARGET   float   xyzw
 ;
-; shader hash: 89e11612a89e688996514a5d6abb3e68
+; shader hash: 9c37c49093a3d315cb2378443722206a
 ;
 ; Pipeline Runtime Information:
 ;
@@ -128,6 +128,7 @@
 ; normal_roughness_image            texture     f32          2d      T9      t1,space1     1
 ; emissive_occlusion_image          texture     f32          2d     T10      t2,space1     1
 ; depth_image                       texture     f32          2d     T11      t3,space1     1
+; diffuse_parameters_image          texture     f32          2d     T12      t5,space1     1
 ;
 ;
 ; ViewId state:

@@ -40,12 +40,16 @@ def main():
     parser.add_argument("directory", type=Path, help="task directory containing gltf/section.gltf")
     parser.add_argument("panorama", type=Path)
     parser.add_argument("meshoptimizer", type=Path, help="installed meshoptimizer 0.23.0 directory")
+    parser.add_argument("--ue-comparison", action="store_true",
+                        help="use UE5.8-style EON direct diffuse for the comparison package")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     subprocess.run(["node", str(Path(__file__).with_name("reduce.mjs")), str(args.directory / "gltf"),
                     str(args.meshoptimizer.resolve())], check=True)
     sky_size = write_sky(args.panorama, args.directory / "sky.rgba16f")
     recipe = json.loads((repo / "assets/namaqualand/section-settings.json").read_text())
+    if args.ue_comparison:
+        recipe["diffuse_policy"] = {"default": "eon"}
     gltf = json.loads((args.directory / "gltf/section.gltf").read_bytes())
     thresholds = {}
     for index, material in enumerate(gltf["materials"]):

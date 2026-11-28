@@ -308,6 +308,87 @@ mod gpu {
         compare_point_and_sun(Api::D3D12);
     }
 
+    fn diffuse_local_emitters(api: Api) {
+        use sashiko_renderer::pbr::{DiffuseModel, PointLight, RectLight, SpotLight};
+        let point = PointLight::from_candela([1.2, 0., 1.], 20., [1.; 3], 3.).unwrap();
+        let spot = |axis| LocalLight::Spot(SpotLight::new(point, axis, 0.35, 0.5).unwrap());
+        let rect = RectLight::from_lumens(
+            [1.2, 0., 1.],
+            [0.25, 0., 0.],
+            [0., -0.2, 0.],
+            [1.; 3],
+            10.,
+            20.,
+        )
+        .unwrap();
+        let lights: &[&[LocalLight]] = &[
+            &[],
+            &[LocalLight::Point(point)],
+            &[spot([-1.2, 0., -1.])],
+            &[spot([1., 0., 0.])],
+            &[LocalLight::Rect(rect)],
+        ];
+        let [w, h] = super::scene::EXTENT;
+        let center = ((h / 2 * w + w / 2) * 4) as usize;
+        let mut observed = Vec::new();
+        for model in [
+            DiffuseModel::Lambert,
+            DiffuseModel::Burley2012,
+            DiffuseModel::Chan2018,
+            DiffuseModel::Eon,
+        ] {
+            let mut baseline: Option<Vec<u8>> = None;
+            for technique in [
+                Technique::Forward,
+                Technique::ForwardPlus,
+                Technique::Deferred,
+            ] {
+                let frames = render(
+                    api,
+                    Settings {
+                        sun_lux: 0.,
+                        placement: Placement::Diffuse(model),
+                        technique,
+                        frame_lights: lights,
+                        ..Settings::new(SampleCount::X1)
+                    },
+                    false,
+                    Bloom::Off,
+                    &[],
+                )
+                .unwrap();
+                let red: Vec<_> = frames.iter().map(|f| f.output.sdr[center]).collect();
+                assert!(red[1] > red[0] && red[4] > red[0], "{red:?}");
+                assert!(red[2].abs_diff(red[1]) <= 1 && red[3] == red[0], "{red:?}");
+                if let Some(reference) = &baseline {
+                    assert!(
+                        reference.iter().zip(&red).all(|(a, b)| a.abs_diff(*b) <= 2),
+                        "{model:?} {technique:?} {reference:?} {red:?}"
+                    );
+                } else {
+                    observed.push((red[1], red[4]));
+                    baseline = Some(red);
+                }
+            }
+        }
+        assert!(observed[1..].iter().any(|x| x.0 != observed[0].0));
+        assert!(observed[1..].iter().any(|x| x.1 != observed[0].1));
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    #[ignore = "requires a hardware Vulkan adapter"]
+    fn vulkan_diffuse_local_emitters() {
+        diffuse_local_emitters(Api::Vulkan);
+    }
+
+    #[cfg(all(windows, feature = "d3d12"))]
+    #[test]
+    #[ignore = "requires a hardware D3D12 adapter"]
+    fn d3d12_diffuse_local_emitters() {
+        diffuse_local_emitters(Api::D3D12);
+    }
+
     fn moving_rectangle_blocker(api: Api) {
         let rect = sashiko_renderer::pbr::RectLight::from_lumens(
             [1.5, 0., 1.5],

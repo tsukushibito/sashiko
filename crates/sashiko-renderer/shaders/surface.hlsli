@@ -8,6 +8,8 @@ struct Surface {
     float3 emissive;
     float metallic;
     float roughness;
+    uint diffuse_model;
+    float diffuse_roughness;
     float occlusion;
 };
 

@@ -14,10 +14,11 @@ use sashiko_renderer_core::{
 };
 
 /// Names of the transient G-buffer material planes.
-pub const PLANES: [&str; 3] = [
+pub const PLANES: [&str; 4] = [
     "G-buffer base color and metallic",
     "G-buffer normals and roughness",
     "G-buffer emissive and AO",
+    "G-buffer diffuse model and roughness",
 ];
 
 const GBUFFER_SAMPLER: SamplerDescriptor = SamplerDescriptor::NearestClamp;
@@ -45,7 +46,7 @@ pub struct Inputs {
     pub local_lights: Option<(ImageView, ImageView)>,
 }
 
-/// The typed RGBA16F material planes and their single-sample D32 depth.
+/// Material planes and their single-sample D32 depth.
 #[derive(Clone, Copy, Debug)]
 pub struct GBuffer {
     /// Linear base RGB and metallic.
@@ -54,6 +55,8 @@ pub struct GBuffer {
     pub normals_roughness: ImageHandle,
     /// Linear emissive RGB and ambient occlusion.
     pub emissive_ao: ImageHandle,
+    /// RGBA8 UNORM containing model ID and the two effective roughness bytes.
+    pub diffuse_parameters: ImageHandle,
     pub depth: ImageHandle,
 }
 
@@ -73,7 +76,7 @@ pub(super) fn reserve_passes(
     let frames = preparation.frames_in_flight().get();
     let planes = PLANES.len();
     let plane_count = frames
-        .checked_mul(planes)
+        .checked_mul(planes - 1)
         .ok_or_else(|| GraphError::invalid_input("Deferred G-buffer reservation overflow"))?;
     let lighting = if point_lights {
         crate::passes::pbr::deferred::deferred_local_lighting_program()
@@ -117,6 +120,10 @@ pub(super) fn reserve_passes(
                     desc: ImageDesc::rgba16_float(width, height),
                     count: plane_count,
                 },
+                ResourceClass::Image {
+                    desc: ImageDesc::rgba8(width, height),
+                    count: frames,
+                },
                 ResourceClass::Buffer {
                     desc: RECONSTRUCTION,
                     count: frames,
@@ -155,10 +162,12 @@ pub fn append(
     let base = graph.image(PLANES[0], desc)?;
     let normals = graph.image(PLANES[1], desc)?;
     let emissive = graph.image(PLANES[2], desc)?;
+    let diffuse = graph.image(PLANES[3], ImageDesc::rgba8(desc.width, desc.height))?;
     let views = [
         graph.image_view(base, 0, 0)?,
         graph.image_view(normals, 0, 0)?,
         graph.image_view(emissive, 0, 0)?,
+        graph.image_view(diffuse, 0, 0)?,
     ];
     let colors = views.map(|view| Attachment {
         view,
@@ -195,12 +204,13 @@ pub fn append(
             resource: BindingResource::Sampler(GBUFFER_SAMPLER),
         },
     ];
-    let mut bindings = [inverse; 20];
+    let mut bindings = [inverse; 21];
     bindings[..gbuffer.len()].copy_from_slice(&gbuffer);
     bindings[gbuffer.len()..18].copy_from_slice(&scene.lighting);
+    bindings[18] = sample(5, views[3]);
     let program = if let Some((lights, atlas)) = scene.local_lights {
-        bindings[19] = crate::passes::pbr::forward_plus::atlas_binding(atlas);
-        bindings[18] = crate::passes::pbr::forward_plus::light_binding(lights);
+        bindings[20] = crate::passes::pbr::forward_plus::atlas_binding(atlas);
+        bindings[19] = crate::passes::pbr::forward_plus::light_binding(lights);
         crate::passes::pbr::deferred::deferred_local_lighting_program()
     } else {
         deferred_lighting_program()
@@ -228,6 +238,7 @@ pub fn append(
         base_color_metallic: base,
         normals_roughness: normals,
         emissive_ao: emissive,
+        diffuse_parameters: diffuse,
         depth: scene.depth.image(),
     })
 }

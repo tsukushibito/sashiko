@@ -199,3 +199,29 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 | 配布・部分失敗からの復帰 | 更新を途中で中断し旧世代で起動、再開後に新世代へ移行する。任意パック欠落、非対応形式、旧世代への巻き戻しを検査し、転送量と復元用の空き容量を記録する。 |
 
 これらは受け入れ条件である。対象パイプラインの実測値は実装後に[現在の検証状況](../verification/current.md)へ記録する。
+
+## 標準PBR材質の直接拡散反射
+
+プロジェクトの既定値はアセットルートの `diffuse-policy.json`、単一シーンの既定値はシーンレシピの `diffuse_policy` オブジェクトで指定する。キーはモデルの相対パス（区切りは `/`）とglTFの材質インデックス。シーンレシピでは各入力glTFの親フォルダが基準となる。例えば、次の設定は通常の材質にEONを使い、岩の2番の材質にBurleyを使う。
+
+```json
+{
+  "default": "eon",
+  "materials": {
+    "props/rocks.glb#material:2": { "model": "burley2012", "roughness": 0.8 }
+  }
+}
+```
+
+| 設定値 | 直接光の応答 |
+| --- | --- |
+| `lambert`（既定） | 定数の拡散ローブに既存のSchlick透過率を掛ける。以前のクック済み材質もこの指定になる |
+| `burley2012` | Disneyの入射・出射角に依存する拡散ローブと誘電体の `1−F0`。粗い面で逆反射が強まる |
+| `chan2018` | 誘電体微小面の近似。F0=0.04を基準に色をスケールし、逆反射を含むローブを1 sr⁻¹に制限する |
+| `eon` | UE5.8のEON近似。知覚的粗さを0～0.4に写し、単一・多重散乱と色補正を適用する |
+
+`roughness` は0～1の拡散専用値で、省略すると各ピクセルでテクスチャと係数から求めた粗さを使う。鏡面反射は全方式で同じGGX。太陽・点・スポット・片面矩形光源に対応する。矩形のLambertは従来の解析積分、他の3方式は4×4小領域に分けた余弦重み付き立体角による積分を使う。環境の拡散照度・ライトマップは従来の照度×拡散色/πを使う。ベイク済み照度から入射方向ごとの拡散ローブは復元できない。
+
+Rustでは `MaterialFactors::{diffuse_model,diffuse_roughness}` を設定する。材質の64バイトABIの末尾の32ビットのbit 0–1がモデル、bit 2が粗さ指定の有無、bit 8–23がUNORM16粗さ。予約ビットは0とし、クック・材質取り込み時に検査する。描画時のヒープ確保や新規パイプラインを方式別に必要としない。Deferredでは既存のRGBA16F 3枚にモデルと実効粗さ用のRGBA8を1枚追加する。追加の論理ストレージは4 B/画素、書き込みと読み出しの合計は全画面で8 B/画素（4Kで66.4 MB/フレーム）。実際のVRAM帯域はタイル化・圧縮・可視率に依存する。
+
+Namaqualandでは `tools/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/current.md#拡散反射モデルの比較)

@@ -34,7 +34,7 @@ pub struct Prepared {
     pub(crate) common: PreparedScene,
 }
 
-/// Prepare a 1× Deferred scene with a three-plane RGBA16F G-buffer and D32
+/// Prepare a 1× Deferred scene with three RGBA16F material planes, RGBA8 diffuse parameters and D32
 /// depth. Opaque and alpha-mask draws contribute material data. Transparent
 /// draws retain caller order in a later Forward pass.
 pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphError> {

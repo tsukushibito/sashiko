@@ -577,7 +577,7 @@ resizeではGraphと表示の利用者が返却された時点で、登録済み
 FXAAは独立に`--aa-off`で無効化できる。4×のoffscreen captureはresolve済みHDR/SDRと指定した
 1×の影マップを出力する。4×のカメラ深度はreadback対象外で、`depth_coverage_pixels`は`null`となる。
 
-`--pipeline deferred --msaa 1`では不透明・MASKを3枚のRGBA16FとD32へ描画し、
+`--pipeline deferred --msaa 1`では不透明・MASKを3枚のRGBA16F、拡散パラメータのRGBA8とD32へ描画し、
 深度と逆ビュー投影行列から位置を復元して共通のPBR照明を評価する。半透明はそのHDRと深度を読み込み、
 奥から手前にForwardで合成する。Deferredにも同じBloom、露出、Neutral、FXAA、表示が続く。
 オフスクリーンとWindow reportの`pipeline`で経路を確認できる。

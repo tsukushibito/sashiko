@@ -11,6 +11,7 @@ Texture2D<float4> base_metallic_image : register(t0, space1);
 Texture2D<float4> normal_roughness_image : register(t1, space1);
 Texture2D<float4> emissive_occlusion_image : register(t2, space1);
 Texture2D<float4> depth_image : register(t3, space1);
+Texture2D<float4> diffuse_parameters_image : register(t5, space1);
 SamplerState gbuffer_sampler : register(s4, space1);
 
 float4 main(float4 pixel : SV_Position) : SV_Target0 {
@@ -43,10 +44,13 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     surface.metallic = clamp(base.a, 0.0, 1.0);
     surface.roughness = clamp(normal.z, 0.0, 1.0);
     surface.occlusion = clamp(emitted.a, 0.0, 1.0);
+    uint3 diffuse = uint3(round(diffuse_parameters_image.Load(int3(uint2(pixel.xy),0)).rgb*255.0));
+    surface.diffuse_model = diffuse.x;
+    surface.diffuse_roughness = float(diffuse.y + (diffuse.z << 8u))/65535.0;
     BrdfInputs brdf = make_brdf_inputs(position, surface);
     float3 color = evaluate_lighting(position, surface, brdf);
 #ifdef BISTRO_LOCAL_LIGHTS
-    if (baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness);
+    if (baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
     return float4(clamp(color, 0.0, 65504.0), 1.0);
 }

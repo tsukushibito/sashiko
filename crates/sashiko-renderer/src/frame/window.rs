@@ -147,6 +147,7 @@ impl WindowRenderer {
             renderer: Renderer {
                 config,
                 drawing,
+                capture_metrics: None,
                 captures: Default::default(),
                 camera,
                 scene_extent: None,

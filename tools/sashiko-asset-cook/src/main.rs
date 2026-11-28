@@ -1,6 +1,7 @@
 //! Offline import, conversion, and atomic catalog publication for static equipment.
 mod cache;
 mod development;
+mod diffuse;
 mod geometry;
 mod gltf;
 mod image;
@@ -190,10 +191,11 @@ fn cook_into(
     let source = source.canonicalize()?;
     discover(&source, &mut sources)?;
     let mut cache = Cache::new(cache_dir, output)?;
-    let policy = match policy {
+    let mut policy = match policy {
         Some(p) => p,
         None => texture::TexturePolicy::load(&source)?,
     };
+    policy.diffuse = diffuse::Policy::load(&source)?;
     for (id, path) in sources {
         let asset = cook_equipment(id, &path, &source, &policy, &mut cache)
             .map_err(|e| format!("cooking {id} ({}): {e}", path.display()))?;

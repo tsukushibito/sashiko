@@ -20,11 +20,11 @@ uint read_tile_mask(uint2 texel) {
 #endif
 
 float3 evaluate_local_light(
-    uint index, float3 position, float3 n, float3 v, float3 f0, float3 diffuse_color, float roughness
+    uint index, float3 position, float3 n, float3 v, float3 f0, float3 diffuse_color, float roughness, uint diffuse_model, float diffuse_roughness
 ) {
     LocalLight light = load_local_light(index);
     if (light.half_width_range.w > 0.0) {
-        float3 direct = rect_radiance(light, position, n, v, f0, diffuse_color, roughness);
+        float3 direct = rect_radiance(light, position, n, v, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
         if (light.shadow_slot > 0 && any(direct > 0)) direct *= rect_visibility(light, position);
         return direct;
     }
@@ -39,16 +39,18 @@ float3 evaluate_local_light(
     float nv = max(dot(n, v), 0.0);
     float nh = max(dot(n, h), 0.0);
     float vh = max(dot(v, h), 0.0);
-    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness);
+    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
     float radial = squared_distance / (radius * radius);
     float window = max(1.0 - radial * radial, 0.0);
     float attenuation = window * window / max(squared_distance, 0.01);
+    if (light.half_width_range.w < 0.0)
+        attenuation *= smoothstep(light.half_height.y, light.half_height.x, dot(-l,light.half_width_range.xyz));
     float3 energy = max(light.color_intensity.rgb, 0.0) * max(light.color_intensity.w, 0.0);
     return direct_brdf * energy * nl * attenuation;
 }
 
 float3 local_light_radiance(
-    float2 pixel_center, float3 position, float3 n, float3 v, float3 f0, float3 diffuse_color, float roughness
+    float2 pixel_center, float3 position, float3 n, float3 v, float3 f0, float3 diffuse_color, float roughness, uint diffuse_model, float diffuse_roughness
 ) {
     uint light_count = local_light_count();
     float3 result = 0.0;
@@ -70,13 +72,13 @@ float3 local_light_radiance(
             uint index = half_index * 32u + (uint)firstbitlow(mask);
             mask &= mask - 1u;
             if (index < light_count) {
-                result += evaluate_local_light(index, position, n, v, f0, diffuse_color, roughness);
+                result += evaluate_local_light(index, position, n, v, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
             }
         }
     }
 #else
     for (uint index = 0u; index < light_count; ++index) {
-        result += evaluate_local_light(index, position, n, v, f0, diffuse_color, roughness);
+        result += evaluate_local_light(index, position, n, v, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
     }
 #endif
     return result;
