@@ -12,6 +12,7 @@ use std::{
 fn cook(cwd: &Path, args: &[&str]) -> Result<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
         .current_dir(cwd)
+        .env("SASHIKO_BAKE_BACKEND", "cpu")
         .args(args)
         .output()?)
 }

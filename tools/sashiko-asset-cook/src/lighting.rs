@@ -390,6 +390,15 @@ pub(crate) fn run(
         receivers.len()
     );
     let (materials, textures) = materials::materials(scene, &store)?;
+    // Workspace feature unification may build additional backends in the bake
+    // library. Select acceleration only when requested by the cooker or host.
+    let backend = match std::env::var("SASHIKO_BAKE_BACKEND").as_deref() {
+        Ok("cpu") => BakeBackend::Cpu,
+        Ok("auto") => BakeBackend::Auto,
+        Err(std::env::VarError::NotPresent) if cfg!(feature = "bake-vulkan") => BakeBackend::Auto,
+        Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
+        _ => return Err("SASHIKO_BAKE_BACKEND must be cpu or auto".into()),
+    };
     let mut world = BakeScene::new(triangles, materials, textures)?;
     let light = materials::sky(scene, &store, &mut world)?;
     let mut data = Vec::new();
@@ -397,6 +406,7 @@ pub(crate) fn run(
         .bake_probes(
             [light],
             ProbeSettings {
+                backend,
                 spacing: 1.5,
                 max_depth: 5,
                 rays_per_probe: 96,
@@ -437,7 +447,7 @@ pub(crate) fn run(
         .write(&mut data)?;
     let reflections = object(dir, &data)?;
     let mut images = Vec::new();
-    let bake = world.prepare_surface_bake([light], BakeBackend::Auto, 64)?;
+    let bake = world.prepare_surface_bake([light], backend, 64)?;
     eprintln!("Surface bake backend: {:?}", bake.execution().method);
     layout.bake_gpu_pages(
         bake,
