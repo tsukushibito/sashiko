@@ -2,6 +2,7 @@
 #[allow(dead_code)]
 mod project;
 use project::{Project, Result};
+use sashiko_renderer::pbr::{BakedLighting, ProbeShOrder};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -71,7 +72,12 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     };
     let before = estimate(d)?;
     assert_eq!(before["entries"][0]["method"], "lightmap");
+    assert_eq!(
+        before["irradiance_probes"],
+        json!({"spacing_metres":0.75, "max_depth":5, "sh_order":"l2"})
+    );
     recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,
+        "irradiance_probes":{"sh_order":"l1","spacing_metres":1.5},
         "volumes":[{"name":"near","min":[-2,-1,-2],"max":[0,1,0],"multiplier":2},
                    {"name":"detail","min":[-1.4,-1,-1.4],"max":[-0.6,1,-0.6],"multiplier":3}]});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
@@ -85,6 +91,12 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     let output = d.join("out/scene.json");
     let original = fs::read(&output)?;
     let scene: Value = serde_json::from_slice(&original)?;
+    let probe_order = |scene: &Value| -> Result<ProbeShOrder> {
+        let hash = scene["baked"]["diffuse"]["hash"].as_str().unwrap();
+        Ok(BakedLighting::from_bytes(&fs::read(d.join("out/objects").join(hash))?)?.sh_order())
+    };
+    assert_eq!(probe_order(&scene)?, ProbeShOrder::L1);
+    assert_eq!(quality["irradiance_probes"]["max_depth"], 5);
     let open_sky = middle_irradiance(&d.join("out"), &scene)?;
     assert!(open_sky > 0.);
     assert_eq!(scene["placements"].as_array().unwrap().len(), 4);
@@ -102,11 +114,31 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     assert!(!fail.status.success());
     assert!(String::from_utf8_lossy(&fail.stderr).contains("budget"));
     assert_eq!(fs::read(&output)?, original);
+    for invalid in [
+        json!({"spacing_metres":0}),
+        json!({"max_depth":11}),
+        json!({"sh_order":"l3"}),
+    ] {
+        recipe["lighting_bake"] = json!({"irradiance_probes":invalid});
+        fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+        assert!(
+            !cook(d, &["preview-lighting", "out", "recipe.json"])?
+                .status
+                .success()
+        );
+        assert!(
+            !cook(d, &["bake-lighting", "out", "recipe.json"])?
+                .status
+                .success()
+        );
+        assert_eq!(fs::read(&output)?, original);
+    }
     recipe["lighting_bake"] = json!({});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(d, &["bake-lighting", "out", "recipe.json"])?);
     assert_eq!(estimate(d)?, before);
     let final_scene: Value = serde_json::from_slice(&fs::read(output)?)?;
+    assert_eq!(probe_order(&final_scene)?, ProbeShOrder::L2);
     assert_eq!(final_scene["placements"].as_array().unwrap().len(), 1);
 
     // A black ceiling above the quality volume still participates in transport.

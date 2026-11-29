@@ -9,12 +9,12 @@ use sashiko_asset::{
     scene::{SceneBake, ScenePackage},
 };
 use sashiko_lighting_bake::{
-    BakeBackend, BakeScene, LightmapVertex, ProbeSettings, ReflectionPlacementMethod,
+    BakeBackend, BakeScene, LightmapVertex, ProbeSettings, ProbeShOrder, ReflectionPlacementMethod,
     ReflectionPlacementSettings, StaticReceiver, SurfaceLayout, Triangle,
 };
 use sashiko_renderer::{
     material::AlphaMode,
-    pbr::{ReflectionProbeDesc, ReflectionProbes, SurfaceLightmapIndex, Transform},
+    pbr::{BakedLighting, ReflectionProbeDesc, ReflectionProbes, SurfaceLightmapIndex, Transform},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -28,6 +28,7 @@ use std::{
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
+    irradiance_probes: IrradianceProbes,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
     tile_metres: Option<f32>,
@@ -35,6 +36,33 @@ pub(crate) struct Settings {
     terrain_primitives: Vec<usize>,
     probe_primitives: Vec<usize>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct IrradianceProbes {
+    spacing_metres: f32,
+    max_depth: u8,
+    #[serde(with = "RecipeShOrder")]
+    sh_order: ProbeShOrder,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "ProbeShOrder", rename_all = "lowercase")]
+enum RecipeShOrder {
+    L1,
+    L2,
+}
+
+impl Default for IrradianceProbes {
+    fn default() -> Self {
+        Self {
+            spacing_metres: 0.75,
+            max_depth: 5,
+            sh_order: ProbeShOrder::L2,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Volume {
@@ -69,6 +97,17 @@ struct Entry {
 }
 impl Settings {
     fn validate(&self, primitives: usize) -> Result<(), Error> {
+        let probes = &self.irradiance_probes;
+        if !probes.spacing_metres.is_normal() || probes.spacing_metres <= 0. {
+            return Err("irradiance_probes.spacing_metres must be a positive normal number".into());
+        }
+        if usize::from(probes.max_depth) > BakedLighting::MAX_DEPTH {
+            return Err(format!(
+                "irradiance_probes.max_depth exceeds {}",
+                BakedLighting::MAX_DEPTH
+            )
+            .into());
+        }
         let mut names = HashSet::new();
         if !self.texels_per_metre.unwrap_or(16.).is_finite()
             || self.texels_per_metre.unwrap_or(16.) <= 0.
@@ -391,8 +430,12 @@ pub(crate) fn run(
     }
     let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?;
     let cost = layout.resident_bytes();
-    let report = serde_json::json!({"surface_bytes":cost,"surface_pages":layout.gpu_page_count(),"entries":entries,"volumes":settings.volumes,"budget_bytes":settings.surface_budget_bytes});
     if preview {
+        let report = serde_json::json!({
+            "surface_bytes": cost, "surface_pages": layout.gpu_page_count(),
+            "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
+            "irradiance_probes": settings.irradiance_probes,
+        });
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
     }
@@ -426,10 +469,10 @@ pub(crate) fn run(
             [light],
             ProbeSettings {
                 backend,
-                spacing: 0.75,
-                max_depth: 5,
+                spacing: settings.irradiance_probes.spacing_metres,
+                max_depth: settings.irradiance_probes.max_depth,
                 rays_per_probe: 256,
-                sh_order: sashiko_lighting_bake::ProbeShOrder::L2,
+                sh_order: settings.irradiance_probes.sh_order,
             },
         )?
         .write(&mut data)?;
