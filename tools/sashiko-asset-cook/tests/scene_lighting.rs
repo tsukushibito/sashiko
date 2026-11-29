@@ -2,7 +2,7 @@
 #[allow(dead_code)]
 mod project;
 use project::{Project, Result};
-use sashiko_renderer::pbr::{BakedLighting, ProbeShOrder};
+use sashiko_renderer::pbr::{BakedLighting, ProbeShOrder, ReflectionProbes};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -78,10 +78,12 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     );
     recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,
         "irradiance_probes":{"sh_order":"l1","spacing_metres":1.5},
+        "reflection_probes":{"method":"supported","spacing_metres":2,"max_probes":1,"repair":true},
         "volumes":[{"name":"near","min":[-2,-1,-2],"max":[0,1,0],"multiplier":2},
                    {"name":"detail","min":[-1.4,-1,-1.4],"max":[-0.6,1,-0.6],"multiplier":3}]});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     let quality = estimate(d)?;
+    assert_eq!(quality["reflection_probes"]["max_probes"], 1);
     let entries = quality["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 4);
     assert!(entries.iter().all(|v| v["method"] == "lightmap"));
@@ -95,6 +97,10 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         let hash = scene["baked"]["diffuse"]["hash"].as_str().unwrap();
         Ok(BakedLighting::from_bytes(&fs::read(d.join("out/objects").join(hash))?)?.sh_order())
     };
+    let reflections = scene["baked"]["reflections"]["hash"].as_str().unwrap();
+    let atlas = ReflectionProbes::from_bytes(&fs::read(d.join("out/objects").join(reflections))?)?;
+    assert_eq!(atlas.probes().len(), 1);
+    assert_eq!(atlas.probes()[0].position[1], 1.5);
     assert_eq!(probe_order(&scene)?, ProbeShOrder::L1);
     assert_eq!(quality["irradiance_probes"]["max_depth"], 5);
     let open_sky = middle_irradiance(&d.join("out"), &scene)?;

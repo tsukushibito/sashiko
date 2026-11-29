@@ -3,6 +3,8 @@ use super::ReflectionPlacementSettings;
 use crate::{BakeError, BakeScene, ReflectionProbeDesc, Vec3, dot, sub};
 use std::collections::HashMap;
 
+mod supported;
+
 type Cell = [i32; 3];
 type Point = [f64; 3];
 const EMPTY: u32 = u32::MAX;
@@ -59,9 +61,17 @@ impl Grid {
     }
 
     fn nearby_patches(&self, [x, y, z]: Cell, radius: i32) -> impl Iterator<Item = u32> + '_ {
-        (z - radius..=z + radius)
-            .flat_map(move |k| (y - radius..=y + radius).map(move |j| (j, k)))
-            .flat_map(move |(j, k)| (x - radius..=x + radius).map(move |i| [i, j, k]))
+        self.patches_in(
+            [x - radius, y - radius, z - radius],
+            [x + radius, y + radius, z + radius],
+        )
+    }
+
+    fn patches_in(&self, lo: Cell, hi: Cell) -> impl Iterator<Item = u32> + '_ {
+        let range = |i: usize| lo[i].max(0)..=hi[i].min(self.dims[i] - 1);
+        let [xs, ys, zs] = [0, 1, 2].map(range);
+        zs.flat_map(move |z| ys.clone().map(move |y| (y, z)))
+            .flat_map(move |(y, z)| xs.clone().map(move |x| [x, y, z]))
             .filter_map(|cell| self.cells.get(&cell))
             .flatten()
             .copied()
@@ -385,18 +395,19 @@ fn mark_covered(covered: &mut [f64], candidate: &Candidate) {
 fn fit_visible_faces(
     scene: &BakeScene,
     grid: &Grid,
-    candidate: &Candidate,
+    cell: Cell,
+    initial: ReflectionProbeDesc,
 ) -> Result<ReflectionProbeDesc, BakeError> {
-    let mut probe = candidate.probe;
+    let mut probe = initial;
     let spacing = grid.spacing as f32;
     let margin = spacing.min(probe.blend_distance);
     // The axial reach is RADIUS cells plus padding. One extra cell of
     // expansion and the partial end cells fit within this neighborhood.
-    for id in grid.nearby_patches(candidate.cell, RADIUS + 2) {
+    for id in grid.nearby_patches(cell, RADIUS + 2) {
         let patch = &grid.patches[id as usize];
         let target = grid.world(patch.centroid);
         let gap = (0..3)
-            .map(|k| (candidate.probe.min[k] - target[k]).max(target[k] - candidate.probe.max[k]))
+            .map(|k| (initial.min[k] - target[k]).max(target[k] - initial.max[k]))
             .fold(f32::NEG_INFINITY, f32::max);
         if gap <= -margin || gap > spacing {
             continue;
@@ -425,6 +436,9 @@ pub(super) fn place(
 ) -> Result<Vec<ReflectionProbeDesc>, BakeError> {
     let mut grid = Grid::new(settings, lo, hi)?;
     grid.voxelize(scene);
+    if settings.method == super::ReflectionPlacementMethod::Supported {
+        return supported::place(scene, grid, settings);
+    }
     let mut neighbors = Vec::new();
     for &cell in grid.cells.keys() {
         for axis in 0..3 {
@@ -498,7 +512,7 @@ pub(super) fn place(
         .map(|i| {
             let c = &candidates[i];
             if refined && bounds_multiple_axes(c.blocked) {
-                fit_visible_faces(scene, &grid, c)
+                fit_visible_faces(scene, &grid, c.cell, c.probe)
             } else {
                 Ok(c.probe)
             }
@@ -550,7 +564,7 @@ mod tests {
             blocked: 0b11_11_11,
             coverage: vec![],
         };
-        let fitted = fit_visible_faces(&scene, &grid, &candidate).unwrap();
+        let fitted = fit_visible_faces(&scene, &grid, candidate.cell, candidate.probe).unwrap();
         assert!((fitted.max[0] - fitted.blend_distance - 1.96).abs() < 1e-5);
         assert!(fitted.max[0] < 2.10);
     }

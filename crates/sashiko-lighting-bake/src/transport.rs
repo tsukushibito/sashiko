@@ -16,6 +16,13 @@ pub struct SkyMap {
     pub yaw_radians: f32,
 }
 
+impl SkyMap {
+    /// Index of the sky texture in the owning bake scene, for bake provenance.
+    pub fn texture_index(self) -> usize {
+        self.texture
+    }
+}
+
 /// Supply one lighting condition directly, or an array of equally spaced lighting keyframes.
 pub trait LightingScenarios<const N: usize> {
     fn scenarios(self) -> [Lighting; N];

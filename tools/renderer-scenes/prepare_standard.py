@@ -131,7 +131,11 @@ def prepare(name, work, sponza, cook):
     recipe_path = work / "recipe.json"
     recipe_path.write_text(json.dumps(recipe, indent=2), encoding="utf8")
     bake = work / "bake.json"
-    bake.write_text(json.dumps({"lighting_bake": {"texels_per_metre": 4}}), encoding="utf8")
+    bake.write_text(json.dumps({"lighting_bake": {
+        "texels_per_metre": 4,
+        "reflection_probes": {"method": "supported", "spacing_metres": 4 if bistro else 2,
+                              "max_probes": 32 if bistro else 22, "repair": True},
+    }}, indent=2), encoding="utf8")
     package = work / "scene"
     with tempfile.TemporaryDirectory(dir=work) as staging:
         directory = Path(staging)

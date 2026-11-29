@@ -80,7 +80,7 @@ pub(super) fn record<const N: usize>(
     let lights: Vec<_> = lights.iter().map(|l| json!({
         "sky_nits":l.sky_rgb_nits, "sun_rgb_lux":l.sun.rgb_lux(),
         "sun_direction":l.sun.direction(),
-        "environment":l.environment.map(|v| json!({"texture":v.texture,"yaw":v.yaw_radians})),
+        "environment":l.environment.map(|v| json!({"texture":v.texture_index(),"yaw":v.yaw_radians})),
     })).collect();
     let common = json!({
         "schema":1, "scene_lighting_identity":identity,"lighting":lights,"host":host(),

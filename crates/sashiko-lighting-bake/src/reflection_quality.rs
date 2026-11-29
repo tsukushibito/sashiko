@@ -1,6 +1,7 @@
 //! Bounded, offline radiometric check of box-projected reflection placements.
 use crate::{
-    BakeError, BakeScene, Lighting, ReflectionProbeDesc, ReflectionReceiver, Vec3, dot,
+    BakeError, BakeScene, Lighting, ReflectionPlacementMethod, ReflectionPlacementSettings,
+    ReflectionProbeDesc, ReflectionReceiver, Vec3, dot,
     reflections::{direction, filter, parallel_fill, sample},
     sub, unit,
 };
@@ -223,19 +224,22 @@ fn improvement(sites: &[Site], before: &[f32], after: &[f32]) -> Result<f64, Pla
 impl BakeScene {
     /// Audit and conservatively repair one probe in a generated layout. A training
     /// sweep is followed by one independent acceptance test. Supply the lighting
-    /// of the intended bake and the voxel spacing used to generate the layout.
+    /// and placement settings used to generate the layout.
     pub fn repair_reflection_placement(
         &self,
         probes: &mut [ReflectionProbeDesc],
-        spacing: f32,
+        settings: ReflectionPlacementSettings<'_>,
         light: Lighting,
     ) -> Result<PlacementQuality, BakeError> {
+        settings.validate()?;
+        let spacing = settings.spacing;
+        let restrict = |candidate: &mut ReflectionProbeDesc| {
+            if settings.method == ReflectionPlacementMethod::Supported {
+                self.clip_reflection_slabs(candidate);
+            }
+        };
         light.validate(self)?;
-        if probes.len() > ReflectionProbes::MAX_COUNT
-            || !spacing.is_normal()
-            || spacing <= 0.
-            || !(spacing * 5.).is_finite()
-        {
+        if probes.len() > ReflectionProbes::MAX_COUNT || !(spacing * 5.).is_finite() {
             return Err(BakeError("invalid reflection repair budget or spacing"));
         }
         for probe in probes.iter() {
@@ -285,6 +289,7 @@ impl BakeScene {
                             &mut candidate.min
                         };
                         face[axis] += spacing * delta;
+                        restrict(&mut candidate);
                         if candidate.validate().is_err() {
                             continue;
                         }
@@ -319,6 +324,7 @@ impl BakeScene {
                 let fraction = (spacing * 0.5 / dot(delta, delta).sqrt()).min(0.5);
                 candidate.position =
                     std::array::from_fn(|k| candidate.position[k] + fraction * delta[k]);
+                restrict(&mut candidate);
                 if candidate.validate().is_err() {
                     continue;
                 }
@@ -433,7 +439,14 @@ mod tests {
         let mut probes = [room_probe()];
         probes[0].max[1] = 1.9;
         let report = scene
-            .repair_reflection_placement(&mut probes, 2., light)
+            .repair_reflection_placement(
+                &mut probes,
+                ReflectionPlacementSettings {
+                    spacing: 2.,
+                    ..Default::default()
+                },
+                light,
+            )
             .unwrap();
         assert_eq!(report.changed_probe, Some(0));
         assert!(!report.moved_capture);
@@ -442,7 +455,14 @@ mod tests {
         assert_eq!(report.after.samples, SITES_PER_PROBE);
         let original = probes[0];
         let second = scene
-            .repair_reflection_placement(&mut probes, 2., light)
+            .repair_reflection_placement(
+                &mut probes,
+                ReflectionPlacementSettings {
+                    spacing: 2.,
+                    ..Default::default()
+                },
+                light,
+            )
             .unwrap();
         assert_eq!(second.changed_probe, None);
         assert_eq!(second.after.mean_rgb_error, 0.);
@@ -471,14 +491,28 @@ mod tests {
         let light = Lighting::uniform_sky([1.; 3]);
         let mut probes = [room_probe()];
         let quality = scene
-            .repair_reflection_placement(&mut probes, 1., light)
+            .repair_reflection_placement(
+                &mut probes,
+                ReflectionPlacementSettings {
+                    spacing: 1.,
+                    ..Default::default()
+                },
+                light,
+            )
             .unwrap();
         assert_eq!(quality.after.samples, 0);
         assert!(quality.after.worst_position.is_none());
         assert_eq!(quality.candidates_tested, 0);
         assert!(
             scene
-                .repair_reflection_placement(&mut probes, f32::NAN, light)
+                .repair_reflection_placement(
+                    &mut probes,
+                    ReflectionPlacementSettings {
+                        spacing: f32::NAN,
+                        ..Default::default()
+                    },
+                    light
+                )
                 .is_err()
         );
     }

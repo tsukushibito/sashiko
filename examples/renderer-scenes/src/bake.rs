@@ -317,7 +317,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Error> {
                 placement_method = Some(match args.next().as_deref() {
                     Some("floor") => ReflectionPlacementMethod::Floor,
                     Some("remedy") => ReflectionPlacementMethod::Remedy,
-                    _ => return Err("expected placement method floor or remedy".into()),
+                    Some("supported") => ReflectionPlacementMethod::Supported,
+                    _ => return Err("expected placement method floor, remedy or supported".into()),
                 });
             }
             "--max-probes" => {
@@ -361,7 +362,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Error> {
                     "renderer-scenes-bake (--fixture | --manifest FILE) --output FILE [--look lumberyard-day|o3de-atrium] [--day-only | --endpoints-only] [--ibl-manifest FILE] [--spacing METRES] [--max-depth N] [--probe-sh l1|l2] [--samples N] [--backend auto|vulkan|vulkan-rt|vulkan-software|d3d12|cpu] [--estimate] [--benchmark-seed N --day-only] [--lightmap-texels N] [--place-reflection-probes METRES | --reflection-probes LAYOUT.json [--reflection-format bc6h|rgba32f] | --reflection-reference RECEIVERS.json | --diffuse-reference RECEIVERS.json | --probe-sh-reference POSITIONS.json [--probe-ray-output FILE]]"
                 );
                 println!(
-                    "Placement options: --placement-method floor|remedy --max-probes N (1..32) [--repair-placement (daylight quality report on stdout)]"
+                    "Placement options: --placement-method floor|remedy|supported --max-probes N (1..32) [--repair-placement (daylight quality report on stdout)]"
                 );
                 println!(
                     "--probe-sh-reference also accepts --probe-ray-output FILE: little-endian f32 triples; one direction per sample, then one RGB radiance per probe and sample."
@@ -575,7 +576,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Error> {
     if let Some(settings) = placement {
         let mut probes = bake.place_reflection_probes(settings)?;
         let started = std::time::Instant::now();
-        let quality = bake.repair_reflection_placement(&mut probes, settings.spacing, lights[0])?;
+        let quality = bake.repair_reflection_placement(&mut probes, settings, lights[0])?;
         let seconds = started.elapsed().as_secs_f64();
         let metrics = |m: sashiko_lighting_bake::QualityMetrics| {
             serde_json::json!({

@@ -10,15 +10,19 @@ pub enum ReflectionPlacementMethod {
     Floor,
     /// Rank empty voxels by newly covered, visible surface area and distance.
     Remedy,
+    /// Rank captures above walkable supports by their blended influence on visible surfaces.
+    Supported,
 }
 
 /// Offline placement on a Y-up scene in metres.
 #[derive(Clone, Copy, Debug)]
-pub struct ReflectionPlacementSettings {
+pub struct ReflectionPlacementSettings<'a> {
+    /// Observer positions used to prioritize visible surfaces in supported placement.
+    pub observers: &'a [Vec3],
     pub method: ReflectionPlacementMethod,
-    /// Atlas budget. Floor reports overflow; Remedy selects up to this many.
+    /// Atlas budget. Floor reports overflow. Remedy and Supported select up to this many.
     pub max_probes: usize,
-    /// Floor column spacing or Remedy voxel width in metres.
+    /// Column spacing for Floor or voxel width for the budgeted methods, in metres.
     pub spacing: f32,
     /// Height of the capture above an upward-facing support surface.
     pub capture_height: f32,
@@ -29,9 +33,10 @@ pub struct ReflectionPlacementSettings {
     pub bounds: Option<(Vec3, Vec3)>,
 }
 
-impl Default for ReflectionPlacementSettings {
+impl Default for ReflectionPlacementSettings<'_> {
     fn default() -> Self {
         Self {
+            observers: &[],
             method: ReflectionPlacementMethod::Floor,
             max_probes: ReflectionProbes::MAX_COUNT,
             spacing: 8.,
@@ -42,14 +47,8 @@ impl Default for ReflectionPlacementSettings {
     }
 }
 
-impl BakeScene {
-    /// Suggest editable box-projected probes using static scene geometry.
-    /// Uses the bake BVH and material alpha tests. Empty or unsupported areas yield
-    /// an empty list. All placement and visibility work happens offline.
-    pub fn place_reflection_probes(
-        &self,
-        settings: ReflectionPlacementSettings,
-    ) -> Result<Vec<ReflectionProbeDesc>, BakeError> {
+impl ReflectionPlacementSettings<'_> {
+    pub fn validate(self) -> Result<(), BakeError> {
         let ReflectionPlacementSettings {
             spacing,
             capture_height,
@@ -57,7 +56,11 @@ impl BakeScene {
             bounds,
             method,
             max_probes,
-        } = settings;
+            observers,
+        } = self;
+        if observers.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(BakeError("invalid reflection placement observer"));
+        }
         if !(1..=ReflectionProbes::MAX_COUNT).contains(&max_probes) {
             return Err(BakeError(
                 "reflection probe budget must be between 1 and 32",
@@ -66,7 +69,7 @@ impl BakeScene {
         if ![spacing, blend_distance]
             .into_iter()
             .all(|v| v.is_normal() && v > 0.)
-            || (method == ReflectionPlacementMethod::Floor
+            || (method != ReflectionPlacementMethod::Remedy
                 && !(capture_height.is_normal() && capture_height > 0.))
         {
             return Err(BakeError(
@@ -78,10 +81,68 @@ impl BakeScene {
         }) {
             return Err(BakeError("invalid reflection placement bounds"));
         }
+        Ok(())
+    }
+}
+
+impl BakeScene {
+    /// Keep the inward fade on the captured side of a thin floor or ceiling.
+    /// An entry followed by a back-facing exit establishes its thickness.
+    pub(crate) fn clip_reflection_slabs(&self, probe: &mut ReflectionProbeDesc) {
+        for sign in [-1., 1.] {
+            let mut origin = probe.position;
+            let ray = [0., sign, 0.];
+            let face = if sign < 0. {
+                &mut probe.min[1]
+            } else {
+                &mut probe.max[1]
+            };
+            let Some(entry) = self.trace(origin, ray, (*face - origin[1]).abs()) else {
+                continue;
+            };
+            if entry.backface {
+                continue;
+            }
+            let surface = origin[1] + sign * entry.distance;
+            origin[1] = if sign < 0. {
+                surface.next_down()
+            } else {
+                surface.next_up()
+            };
+            let Some(exit) = self.trace(origin, ray, (*face - surface).abs() * 2.) else {
+                continue;
+            };
+            if !exit.backface {
+                continue;
+            }
+            let mid = (exit.distance + (origin[1] - surface).abs()) * 0.5;
+            let limit = surface + sign * mid;
+            if sign * (*face - limit) > 0. {
+                *face = limit;
+                probe.blend_distance = probe.blend_distance.min(mid);
+            }
+        }
+    }
+
+    /// Suggest editable box-projected probes using static scene geometry.
+    /// Uses the bake BVH and material alpha tests. Empty or unsupported areas yield
+    /// an empty list. All placement and visibility work happens offline.
+    pub fn place_reflection_probes(
+        &self,
+        settings: ReflectionPlacementSettings,
+    ) -> Result<Vec<ReflectionProbeDesc>, BakeError> {
+        settings.validate()?;
+        let ReflectionPlacementSettings {
+            method,
+            bounds,
+            spacing,
+            capture_height,
+            ..
+        } = settings;
         let Some(root) = self.bvh.0.first() else {
             return Ok(Vec::new());
         };
-        if method == ReflectionPlacementMethod::Remedy {
+        if method != ReflectionPlacementMethod::Floor {
             return remedy::place(self, settings, root.lo, root.hi);
         }
         let (lo, hi) = bounds.unwrap_or((root.lo, root.hi));
@@ -242,6 +303,62 @@ mod tests {
 
     fn floor(y: f32) -> [Triangle; 2] {
         quad([[-4., y, -2.], [-4., y, 2.], [4., y, 2.], [4., y, -2.]], 0)
+    }
+
+    #[test]
+    fn influence_stops_inside_a_thin_slab_from_either_side() {
+        let mut slab = floor(3.).to_vec();
+        for tri in &mut slab {
+            tri.positions.swap(1, 2);
+        }
+        slab.extend(floor(3.2));
+        let scene = BakeScene::new(slab, vec![Material::default()], vec![]).unwrap();
+        for height in [1.5, 4.7] {
+            let mut probe = ReflectionProbeDesc {
+                position: [0., height, 0.],
+                min: [-2., 0., -2.],
+                max: [2., 6., 2.],
+                blend_distance: 0.5,
+            };
+            scene.clip_reflection_slabs(&mut probe);
+            let face = if height < 3. {
+                probe.max[1]
+            } else {
+                probe.min[1]
+            };
+            assert!((face - 3.1).abs() < 1e-5);
+            assert!((probe.blend_distance - 0.1).abs() < 1e-5);
+            let clipped = probe;
+            scene.clip_reflection_slabs(&mut probe);
+            assert_eq!(probe, clipped);
+        }
+    }
+
+    #[test]
+    fn supported_captures_reach_the_observed_floor_without_crossing_levels() {
+        let mut triangles = floor(0.).to_vec();
+        triangles.extend(floor(4.));
+        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        for floor_y in [0., 4.] {
+            let eye = [[0.1, floor_y + 1.6, 0.1]];
+            let settings = ReflectionPlacementSettings {
+                observers: &eye,
+                method: ReflectionPlacementMethod::Supported,
+                spacing: 2.,
+                max_probes: 1,
+                ..Default::default()
+            };
+            let probes = scene.place_reflection_probes(settings).unwrap();
+            assert_eq!(probes, scene.place_reflection_probes(settings).unwrap());
+            assert_eq!(probes.len(), 1);
+            let p = probes[0];
+            assert!((p.position[1] - floor_y - settings.capture_height).abs() < 1e-4);
+            assert!(p.min[1] + p.blend_distance <= floor_y + 1e-4);
+            assert!(p.min[0] < eye[0][0] && p.max[0] > eye[0][0]);
+            if floor_y > 0. {
+                assert!(p.min[1] > 0.);
+            }
+        }
     }
 
     #[test]

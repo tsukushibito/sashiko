@@ -36,6 +36,8 @@ $viewer = "target/release/scene-viewer.exe"
 
 レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外し、Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
+Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・上限 32 個、Sponza は 2 m・22 個とし、両方で品質検査を有効にしている。
+
 <a id="namaqualand"></a>
 
 ## Namaqualand の岩場と花畑を歩く
@@ -121,6 +123,16 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 ### ライトマップを全面ベイクし、必要な場所の密度を上げる
 
 シーンのクックレシピに `"lighting_bake": {}` を指定すると、全配置が対象になる。Namaqualand の `prepare.py` は既定でこれを設定し、地形・岩をライトマップ、植生を照度プローブに割り当てる。独自の元設定は `--settings <設定.json>` で渡せる。汎用の設定では不透明面がライトマップ、アルファマスク・ブレンド面がプローブ受光になる。動かす不透明物は `probe_primitives`、地形は `terrain_primitives` に元プリミティブ番号を指定できる。ベイクには静的に配置した形状を用いる。
+
+**反射プローブの配置**は `lighting_bake.reflection_probes` で設定する。歩行できる建築シーンの設定例を示す。
+
+```json
+{"lighting_bake":{"reflection_probes":{"method":"supported","spacing_metres":2,"max_probes":22,"repair":true}}}
+```
+
+`supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` の範囲は 1～32。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
+
+`floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると自動配置を再計算する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 

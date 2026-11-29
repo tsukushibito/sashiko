@@ -29,12 +29,61 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     irradiance_probes: IrradianceProbes,
+    reflection_probes: Option<ReflectionPlacement>,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
     tile_metres: Option<f32>,
     surface_budget_bytes: Option<u64>,
     terrain_primitives: Vec<usize>,
     probe_primitives: Vec<usize>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct ReflectionPlacement {
+    #[serde(with = "RecipePlacementMethod")]
+    method: ReflectionPlacementMethod,
+    spacing_metres: f32,
+    max_probes: usize,
+    capture_height_metres: f32,
+    blend_distance_metres: f32,
+    repair: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "ReflectionPlacementMethod", rename_all = "lowercase")]
+enum RecipePlacementMethod {
+    Floor,
+    Remedy,
+    Supported,
+}
+
+impl Default for ReflectionPlacement {
+    fn default() -> Self {
+        let defaults = ReflectionPlacementSettings::default();
+        Self {
+            method: ReflectionPlacementMethod::Remedy,
+            spacing_metres: defaults.spacing,
+            max_probes: defaults.max_probes,
+            capture_height_metres: defaults.capture_height,
+            blend_distance_metres: defaults.blend_distance,
+            repair: false,
+        }
+    }
+}
+
+impl ReflectionPlacement {
+    fn settings<'a>(&self, observers: &'a [[f32; 3]]) -> ReflectionPlacementSettings<'a> {
+        ReflectionPlacementSettings {
+            observers,
+            method: self.method,
+            spacing: self.spacing_metres,
+            max_probes: self.max_probes,
+            capture_height: self.capture_height_metres,
+            blend_distance: self.blend_distance_metres,
+            bounds: None,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -97,6 +146,9 @@ struct Entry {
 }
 impl Settings {
     fn validate(&self, primitives: usize) -> Result<(), Error> {
+        if let Some(placement) = &self.reflection_probes {
+            placement.settings(&[]).validate()?;
+        }
         let probes = &self.irradiance_probes;
         if !probes.spacing_metres.is_normal() || probes.spacing_metres <= 0. {
             return Err("irradiance_probes.spacing_metres must be a positive normal number".into());
@@ -441,6 +493,7 @@ pub(crate) fn run(
             "surface_bytes": cost, "surface_pages": layout.gpu_page_count(),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
+            "reflection_probes": settings.reflection_probes,
         });
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
@@ -485,15 +538,34 @@ pub(crate) fn run(
     let diffuse = object(dir, &data)?;
     let probe_hash = Sha256::digest(&data).into();
     data.clear();
-    let probes = if let Some(b) = &scene.baked {
+    let probes = if let Some(b) = scene
+        .baked
+        .as_ref()
+        .filter(|_| settings.reflection_probes.is_none())
+    {
         ReflectionProbes::from_bytes(&store.load(&b.reflections)?)?
             .probes()
             .to_vec()
     } else {
-        world.place_reflection_probes(ReflectionPlacementSettings {
-            method: ReflectionPlacementMethod::Remedy,
-            ..Default::default()
-        })?
+        let defaults = ReflectionPlacement::default();
+        let policy = settings.reflection_probes.as_ref().unwrap_or(&defaults);
+        let observers: Vec<_> = scene.settings.views.values().map(|v| v.position).collect();
+        let placement = policy.settings(&observers);
+        let mut probes = world.place_reflection_probes(placement)?;
+        if probes.is_empty() && policy.method == ReflectionPlacementMethod::Supported {
+            return Err("no supported reflection captures; check spacing and capture height, or use remedy for scenes without floors".into());
+        }
+        if policy.repair && !probes.is_empty() {
+            let quality = world.repair_reflection_placement(&mut probes, placement, light)?;
+            eprintln!(
+                "Reflection placement: {} captures, {:?}, held-out mean RGB error {:.5} -> {:.5}",
+                probes.len(),
+                quality.decision,
+                quality.before.mean_rgb_error,
+                quality.after.mean_rgb_error
+            );
+        }
+        probes
     };
     let probes = if probes.is_empty() {
         let (lo, hi) = bounds(
