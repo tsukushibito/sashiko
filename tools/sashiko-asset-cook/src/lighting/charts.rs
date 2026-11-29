@@ -1,4 +1,5 @@
 use super::*;
+mod metric;
 
 #[derive(PartialEq)]
 pub(super) struct Repair {
@@ -215,6 +216,7 @@ pub(super) fn prepare(
         .iter()
         .map(|l| (l.source.hash, (l.reduced, l.min_pixels)))
         .collect();
+    let metric_scales = metric::scales(scene, config, store, cache)?;
     for (i, p) in scene.primitives.iter_mut().enumerate() {
         if !placed.contains(&i)
             || config.probe_primitives.contains(&i)
@@ -224,6 +226,7 @@ pub(super) fn prepare(
         }
         let original = p.mesh;
         let terrain = ground.contains(&i);
+        let scale = metric_scales.get(&original.hash).copied();
         if let Some(&r) = replaced.get(&(original.hash, terrain)) {
             p.mesh = r;
             continue;
@@ -233,30 +236,36 @@ pub(super) fn prepare(
             .get(&original.hash)
             .map(|(r, _)| mesh(store, cache, *r))
             .transpose()?;
-        let mut high_plan = plan(&high, terrain);
-        let mut low_plan = low.as_ref().map(|m| plan(m, terrain));
-        if !high_plan.needs_repair() && !low_plan.as_ref().is_some_and(ChartPlan::needs_repair) {
-            replaced.insert((original.hash, terrain), original);
-            continue;
-        }
-        let ((m, chart), reduced) = loop {
-            let base = high_plan.cells;
-            let count = base + low_plan.as_ref().map_or(0, |p| p.cells);
-            let side = u32::try_from(count.isqrt() + usize::from(count.isqrt().pow(2) != count))?;
-            if side > 2046 / 8 {
-                return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} chart cells)").into());
+        let ((m, chart), reduced) = if let Some(scale) = scale {
+            metric::pack(&high, low.as_deref(), scale)?
+        } else {
+            let mut high_plan = plan(&high, terrain);
+            let mut low_plan = low.as_ref().map(|m| plan(m, terrain));
+            if !high_plan.needs_repair() && !low_plan.as_ref().is_some_and(ChartPlan::needs_repair)
+            {
+                replaced.insert((original.hash, terrain), original);
+                continue;
             }
-            let full = atlas(&high, &high_plan, 0, side)?;
-            let mut retry = high_plan.isolate_collapsed(&full.0, &full.1);
-            let reduced = if let Some((alt, layout)) = low.as_ref().zip(low_plan.as_mut()) {
-                let result = atlas(alt, layout, base, side)?;
-                retry |= layout.isolate_collapsed(&result.0, &result.1);
-                Some(result)
-            } else {
-                None
-            };
-            if !retry {
-                break (full, reduced);
+            loop {
+                let base = high_plan.cells;
+                let count = base + low_plan.as_ref().map_or(0, |p| p.cells);
+                let side =
+                    u32::try_from(count.isqrt() + usize::from(count.isqrt().pow(2) != count))?;
+                if side > 2046 / 8 {
+                    return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} chart cells)").into());
+                }
+                let full = atlas(&high, &high_plan, 0, side)?;
+                let mut retry = high_plan.isolate_collapsed(&full.0, &full.1);
+                let reduced = if let Some((alt, layout)) = low.as_ref().zip(low_plan.as_mut()) {
+                    let result = atlas(alt, layout, base, side)?;
+                    retry |= layout.isolate_collapsed(&result.0, &result.1);
+                    Some(result)
+                } else {
+                    None
+                };
+                if !retry {
+                    break (full, reduced);
+                }
             }
         };
         let r = tiles::save_mesh(m, dir, cache, preview)?;

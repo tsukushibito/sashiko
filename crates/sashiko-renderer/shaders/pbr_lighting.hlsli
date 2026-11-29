@@ -191,7 +191,19 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
                 prefiltered * environment_strength, probe_parameter, weights);
             if (probe_parameter >= 6.0) return radiance;
             if (probe_parameter >= 4.0) return weights;
-            if (weights.z < 1.0) {
+            if (surface.lightmapped_reflection) {
+                // Broad GGX lobes approach a cosine convolution in the split-sum
+                // prefilter. Limit excess displaced-probe/sky energy using
+                // irradiance measured at this receiver. Retain sharp reflections.
+                float mix = smoothstep(0.25, 0.80, roughness) * lerp(sqrt(roughness), 1.0, nv);
+                float3 sky = prefiltered * environment_strength;
+                float3 local = max(0.0, radiance - weights.z * sky);
+                // A visible local capture already contains occlusion. Preserve
+                // more of its directional contrast than the unobstructed sky's.
+                radiance = weights.z * lerp(sky, min(sky, surface.emissive), mix)
+                    + lerp(local, min(local, (1.0 - weights.z) * surface.emissive), 0.5 * mix);
+            }
+            if (weights.z < 1.0 || surface.lightmapped_reflection) {
                 indirect = indirect_diffuse * (camera.shadow_bias.w >= 1.0 ? 1.0 : environment_strength)
                     + radiance * split_sum;
             }
@@ -201,5 +213,6 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     // zero. Shadow sampling uses explicit LOD, so this branch needs no gradients.
     float shadow_visibility = 1.0;
     if (nl != 0.0) { shadow_visibility = sun_visibility(position, surface.geometric_normal, l); }
-    return direct_brdf * camera.light_color.rgb * nl * shadow_visibility + indirect + surface.emissive;
+    float3 emitted = surface.lightmapped_reflection ? surface.emissive * diffuse_color : surface.emissive;
+    return direct_brdf * camera.light_color.rgb * nl * shadow_visibility + indirect + emitted;
 }

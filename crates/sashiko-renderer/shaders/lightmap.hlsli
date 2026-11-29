@@ -104,6 +104,7 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv
 #endif
 #endif
 ) {
+    s.lightmapped_reflection = false;
     if (baked_debug() > 0u) { s.occlusion = 1.0; s.emissive = 0.0; }
     if (slot == 0u || camera.shadow_bias.w == 0.0) return;
     uint2 dims;
@@ -133,7 +134,15 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv
     irradiance *= indirect_visibility(position, s.geometric_normal, pixel.xy);
 #endif
 #endif
-    if (baked_debug() == 0u)
+    // With no material emission or AO to preserve, the existing HDR RGB
+    // channels can carry the uncolored incident light through the G-buffer.
+#ifdef MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION
+    s.lightmapped_reflection = MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION &&
+        header.w == 1.0 && baked_debug() == 0u && abs(camera.environment.w) >= 2.0 && s.roughness > 0.25;
+#endif
+    if (s.lightmapped_reflection)
+        s.emissive = irradiance / PI;
+    else if (baked_debug() == 0u)
         s.emissive += irradiance * s.base_color * (1.0 - s.metallic) * s.occlusion / PI;
     else
         s.emissive = baked_debug() == 1u ? irradiance / PI : float3(0.9, 0.3, 0.04);

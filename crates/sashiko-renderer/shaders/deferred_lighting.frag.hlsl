@@ -45,7 +45,8 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     surface.metallic = clamp(base.a, 0.0, 1.0);
     surface.roughness = clamp(normal.z, 0.0, 1.0);
     surface.occlusion = clamp(emitted.a, 0.0, 1.0);
-    uint3 diffuse = uint3(round(diffuse_parameters_image.Load(int3(uint2(pixel.xy),0)).rgb*255.0));
+    uint4 diffuse = uint4(round(diffuse_parameters_image.Load(int3(uint2(pixel.xy),0))*255.0));
+    surface.lightmapped_reflection = diffuse.w == 127u;
     surface.diffuse_model = diffuse.x;
     surface.diffuse_roughness = float(diffuse.y + (diffuse.z << 8u))/65535.0;
     BrdfInputs brdf = make_brdf_inputs(position, surface);

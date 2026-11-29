@@ -139,7 +139,7 @@ impl SurfacePageRecord {
         if integer(0)? != self.placements.len()
             || integer(1)? != self.scenarios
             || integer(2)? != start
-            || integer(3)? != 0
+            || integer(3)? > 1
         {
             return Err(invalid());
         }
@@ -373,6 +373,18 @@ mod tests {
                 .load([2], None, |_| panic!("invalid page ID"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn rough_reflection_page_flag_must_be_binary() {
+        let (_, mut bytes) = page(4, 1.);
+        for flag in [0.0_f32, 1., 2., f32::NAN] {
+            bytes[12..16].copy_from_slice(&flag.to_le_bytes());
+            assert_eq!(
+                SurfacePageRecord::from_texels(1, [5, 4], vec![4], &bytes).is_ok(),
+                flag == 0. || flag == 1.
+            );
+        }
     }
 
     #[test]

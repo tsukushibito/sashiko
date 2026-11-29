@@ -43,6 +43,10 @@ SamplerState normal_sampler : register(s5, space1);
 SamplerState orm_sampler : register(s6, space1);
 SamplerState emissive_sampler : register(s7, space1);
 
+// Test uniform factors so a partially emissive texture or AO mask cannot
+// switch the indirect reflection model at adjacent texels.
+#define MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION (material.metallic_roughness_occlusion_cutoff.z == 0.0 && all(material.emissive_normal_scale.rgb == 0.0))
+
 struct MaterialSample {
     Surface surface;
     float output_alpha;

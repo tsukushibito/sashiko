@@ -30,6 +30,7 @@ use std::{
 pub(crate) struct Settings {
     irradiance_probes: IrradianceProbes,
     reflection_probes: Option<ReflectionPlacement>,
+    rough_reflection_lightmaps: bool,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
     rays_per_texel: Option<std::num::NonZeroU32>,
@@ -124,6 +125,8 @@ struct Volume {
     min: [f32; 3],
     max: [f32; 3],
     multiplier: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    metric_charts: bool,
 }
 impl Volume {
     fn touches(&self, min: Vec3, max: Vec3) -> bool {
@@ -500,7 +503,8 @@ pub(crate) fn run(
             issue,
         });
     }
-    let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?;
+    let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
+        .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
     let cost = layout.resident_bytes();
     if preview {
         let report = serde_json::json!({
@@ -508,6 +512,7 @@ pub(crate) fn run(
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,
+            "rough_reflection_lightmaps": settings.rough_reflection_lightmaps,
             "rays_per_texel": settings.surface_rays(),
         });
         println!("{}", serde_json::to_string(&report)?);

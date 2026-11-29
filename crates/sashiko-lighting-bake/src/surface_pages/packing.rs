@@ -217,6 +217,7 @@ fn candidate<'a>(
         .collect();
     regions.sort_by_key(|(_, r)| r.page);
     Some(SurfaceLayout {
+        rough_reflection_lightmaps: false,
         gpu_pages,
         receivers,
         regions,

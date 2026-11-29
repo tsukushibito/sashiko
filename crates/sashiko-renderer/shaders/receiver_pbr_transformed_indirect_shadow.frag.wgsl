@@ -134,6 +134,7 @@ struct Surface_0
      diffuse_model_0 : u32,
      diffuse_roughness_0 : f32,
      occlusion_0 : f32,
+     lightmapped_reflection_0 : bool,
 };
 
 struct MaterialSample_0
@@ -189,7 +190,7 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
         discard;
     }
     var _S12 : vec3<f32> = vec3<f32>(0.0f);
-    var _S13 : Surface_0 = Surface_0( _S12, _S12, _S12, _S12, 0.0f, 0.0f, u32(0), 0.0f, 0.0f );
+    var _S13 : Surface_0 = Surface_0( _S12, _S12, _S12, _S12, 0.0f, 0.0f, u32(0), 0.0f, 0.0f, false );
     var result_0 : MaterialSample_0;
     result_0.surface_0 = _S13;
     result_0.output_alpha_0 = 0.0f;

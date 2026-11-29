@@ -36,7 +36,7 @@ def save_recipe(path, volumes, previous):
         temp.unlink(missing_ok=True)
 
 
-def validated(name, lo, hi, multiplier):
+def validated(name, lo, hi, multiplier, metric_charts=False):
     if (
         not name.strip()
         or not all(math.isfinite(v) for v in [*lo, *hi, multiplier])
@@ -46,7 +46,10 @@ def validated(name, lo, hi, multiplier):
         raise ValueError(
             "Use a name, ordered finite XYZ bounds, and a density multiplier >= 1."
         )
-    return dict(name=name.strip(), min=lo, max=hi, multiplier=multiplier)
+    box = dict(name=name.strip(), min=lo, max=hi, multiplier=multiplier)
+    if metric_charts:
+        box["metric_charts"] = True
+    return box
 
 
 def report(args, recipe):
@@ -193,6 +196,10 @@ def editor(args, capture):
         ttk.Entry(controls, width=14 if col == 1 else 8, textvariable=var).grid(
             row=1, column=col
         )
+    metric_charts = tk.BooleanVar()
+    ttk.Checkbutton(controls, text="World-scale UV charts", variable=metric_charts).grid(
+        row=1, column=9
+    )
     volumes = []
     previous = []
     dirty = False
@@ -224,6 +231,7 @@ def editor(args, capture):
             [float(f.get()) for f in fields[1:4]],
             [float(f.get()) for f in fields[4:7]],
             float(fields[7].get()),
+            metric_charts.get(),
         )
         if any(
             v["name"] == box["name"]
@@ -247,6 +255,7 @@ def editor(args, capture):
             selection.insert("end", v["name"])
 
     def fill(v):
+        metric_charts.set(v.get("metric_charts", False))
         for f, x in zip(fields, [v["name"], *v["min"], *v["max"], v["multiplier"]]):
             f.set(str(x))
 
@@ -291,7 +300,9 @@ def editor(args, capture):
             v["max"][axis] += delta
             if not resize:
                 v["min"][axis] += delta
-        volumes[i] = validated(v["name"], v["min"], v["max"], v["multiplier"])
+        volumes[i] = validated(
+            v["name"], v["min"], v["max"], v["multiplier"], v.get("metric_charts", False)
+        )
         dirty = True
         fill(volumes[i])
         render()

@@ -137,13 +137,24 @@ def prepare(name, work, sponza, cook):
     recipe_path = work / "recipe.json"
     recipe_path.write_text(json.dumps(recipe, indent=2), encoding="utf8")
     bake = work / "bake.json"
-    bake.write_text(json.dumps({"lighting_bake": {
+    lighting_bake = {
         "texels_per_metre": 4,
         "rays_per_texel": 124 if bistro else 128,
         "reflection_probes": {"method": "supported", "spacing_metres": 4 if bistro else 2,
                               "max_probes": 96 if bistro else 22, "resident_probes": 32,
                               "blended_probes": 4, "repair": True},
-    }}, indent=2), encoding="utf8")
+    }
+    if bistro:
+        lighting_bake["rough_reflection_lightmaps"] = True
+        lighting_bake["volumes"] = [
+            dict(name="Arcade stonework", min=[22.4, 4.75, 25.8], max=[23.9, 8.3, 27.35]),
+            dict(name="Cafe awning", min=[-3.6, 4.6, -1.4], max=[-3.0, 5.1, -0.8]),
+            dict(name="Cafe frontage", min=[-1.5, 5.8, -8.0], max=[-1.0, 6.4, -7.4]),
+            dict(name="Sheltered seating", min=[13.2, 1.7, 6.7], max=[13.7, 2.2, 7.2]),
+        ]
+        for volume in lighting_bake["volumes"]:
+            volume.update(multiplier=1.0, metric_charts=True)
+    bake.write_text(json.dumps({"lighting_bake": lighting_bake}, indent=2), encoding="utf8")
     package = work / "scene"
     with tempfile.TemporaryDirectory(dir=work) as staging:
         directory = Path(staging)

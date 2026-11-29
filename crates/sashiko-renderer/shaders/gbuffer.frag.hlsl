@@ -53,6 +53,6 @@ GBuffer main(PixelInput input) {
         oct_encode(surface.normal), surface.roughness, pack_geometric_normal(surface.geometric_normal));
     result.emissive_occlusion = float4(min(surface.emissive, 65504.0), surface.occlusion);
     uint r = uint(round(saturate(surface.diffuse_roughness)*65535.0));
-    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, 0) / 255.0;
+    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, surface.lightmapped_reflection ? 127u : 0u) / 255.0;
     return result;
 }

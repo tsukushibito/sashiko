@@ -11,6 +11,8 @@ struct Surface {
     uint diffuse_model;
     float diffuse_roughness;
     float occlusion;
+    // In this mode emissive carries the receiver's indirect irradiance / pi.
+    bool lightmapped_reflection;
 };
 
 #endif

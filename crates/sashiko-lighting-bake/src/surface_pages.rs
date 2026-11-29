@@ -105,6 +105,7 @@ pub struct SurfaceRegion {
 }
 
 pub struct SurfaceLayout<'a> {
+    rough_reflection_lightmaps: bool,
     receivers: &'a [StaticReceiver],
     regions: Vec<(usize, SurfaceRegion)>,
     pages: Vec<[u32; 2]>,
@@ -145,6 +146,7 @@ impl GpuPageLayout {
     fn begin_image<const N: usize>(
         &self,
         pages: &[[u32; 2]],
+        rough_reflections: bool,
     ) -> Result<([u32; 2], Vec<u8>), Box<dyn Error>> {
         let header = 1 + self.charts.len() * 2;
         if header > 1 << 24 {
@@ -165,7 +167,12 @@ impl GpuPageLayout {
         let mut write = |words: [u32; 4]| {
             image.extend(words.into_iter().flat_map(|v| (v as f32).to_le_bytes()));
         };
-        write([self.charts.len() as u32, N as u32, header as u32, 0]);
+        write([
+            self.charts.len() as u32,
+            N as u32,
+            header as u32,
+            u32::from(rough_reflections),
+        ]);
         for (front, back) in &self.charts {
             write([
                 front.origin[1] * fw + front.origin[0],
@@ -227,6 +234,13 @@ impl<'a> SurfaceLayout<'a> {
 
     pub fn page_limit(&self) -> u32 {
         self.page_limit
+    }
+
+    /// Allow the renderer to use local surface irradiance when mixing rough
+    /// reflections from displaced captures and the sky.
+    pub fn with_rough_reflection_lightmaps(mut self, enabled: bool) -> Self {
+        self.rough_reflection_lightmaps = enabled;
+        self
     }
     /// Total RGBA32F payload across all independent GPU pages.
     pub fn resident_bytes(&self) -> u64 {
@@ -315,7 +329,8 @@ impl<'a> SurfaceLayout<'a> {
         }
         for &index in selected {
             let gpu = &self.gpu_pages[index];
-            let (extent, mut image) = gpu.begin_image::<N>(&self.pages)?;
+            let (extent, mut image) =
+                gpu.begin_image::<N>(&self.pages, self.rough_reflection_lightmaps)?;
             for page in gpu.front..=gpu.back {
                 let PageSamples { lookup, values } =
                     self.trace_page(&mut bake, page, &mut benchmark)?;
@@ -652,7 +667,9 @@ mod tests {
             .vertices
             .iter_mut()
             .for_each(|v| v.lightmap_uv = [0.; 2]);
-        let layout = SurfaceLayout::new(&receivers, 8, 1, None).unwrap();
+        let layout = SurfaceLayout::new(&receivers, 8, 1, None)
+            .unwrap()
+            .with_rough_reflection_lightmaps(true);
         assert_eq!(layout.pages().len(), 3);
         assert_eq!(layout.gpu_page_count(), 2);
         let mut pages = Vec::new();
@@ -671,7 +688,7 @@ mod tests {
             .collect();
         assert_eq!(
             &words[..12],
-            &[1., 1., 3., 0., 9., 8., 73., 8., 6., 6., 0., 0.]
+            &[1., 1., 3., 1., 9., 8., 73., 8., 6., 6., 0., 0.]
         );
         assert!(words[12..].iter().any(|x| *x > 0.));
         assert!(
