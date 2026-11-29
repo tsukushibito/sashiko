@@ -2290,6 +2290,7 @@ dependencies = [
 name = "sashiko-renderer"
 version = "0.1.0"
 dependencies = [
+ "half",
  "raw-window-handle",
  "sashiko-example-support",
  "sashiko-jobs",
@@ -2297,6 +2298,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tracy-client",
+ "web-time",
  "winit",
 ]
 

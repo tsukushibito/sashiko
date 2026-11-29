@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $shaders = @(
-    'film_composite.frag',
+    'exposure_meter.comp', 'exposure_adapt.frag', 'display_curve.frag', 'display_agx.frag', 'film_composite.frag',
     'pbr_lightmap_transformed.vert', 'pbr_lightmap_transformed_small.vert', 'gbuffer_lightmap_transformed.vert', 'gbuffer_lightmap_transformed_small.vert',
     'pbr_lightmap.vert', 'gbuffer_lightmap.vert', 'pick.vert', 'pick.frag', 'selection_outline.frag',
     'pbr.vert', 'pbr.frag', 'toon.frag', 'canvas.frag', 'canvas_fill.frag', 'shadow.vert', 'shadow.frag', 'bloom_extract_downsample.comp',
@@ -25,6 +25,7 @@ $variants = foreach ($name in $shaders) {
     $shaderSource = $name
     $defines = @()
     switch -CaseSensitive ($name) {
+        'display_agx.frag' { $shaderSource = 'display_curve.frag'; $defines = @('AGX=1') }
         'skin_compare_vertex.vert' { $shaderSource = 'skin_compare.vert'; $defines = @('SKIN_IN_VERTEX=1') }
         'bloom_extract_downsample.comp' { $shaderSource = 'bloom_downsample.comp'; $defines = @('BLOOM_EXTRACT=1') }
         'pbr_all_lights.frag' { $shaderSource = 'pbr.frag'; $defines = @('BISTRO_LOCAL_LIGHTS=1') }
@@ -47,7 +48,7 @@ $variants = foreach ($name in $shaders) {
         'gbuffer_transformed.frag' { $shaderSource = 'gbuffer.frag'; $defines = @('BISTRO_TRANSFORMED_DIRECTIONS=1') }
         'shadow_transformed.frag' { $shaderSource = 'shadow.frag'; $defines = @('BISTRO_TRANSFORMED_DIRECTIONS=1') }
     }
-    $hasInline = $name -cin @('pbr_lightmap.vert','gbuffer_lightmap.vert','shadow.vert', 'pbr_instancing.vert', 'pick.vert','film_composite.frag') -or
+    $hasInline = $name -cin @('pbr_lightmap.vert','gbuffer_lightmap.vert','shadow.vert', 'pbr_instancing.vert', 'pick.vert','film_composite.frag','exposure_adapt.frag','display_curve.frag','display_agx.frag') -or
         ($stage -ceq 'vert' -and $name.Contains('_transformed'))
     @{
         Name = $name

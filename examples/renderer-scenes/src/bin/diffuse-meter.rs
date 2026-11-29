@@ -6,8 +6,8 @@ use sashiko_renderer::core::{
 use std::{path::Path, time::Duration};
 fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
     let args: Vec<_> = std::env::args().collect();
-    if !(8..=9).contains(&args.len()) {
-        return Err("usage: diffuse-meter vulkan|d3d12 PACKAGE VIEW WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES]".into());
+    if !(8..=10).contains(&args.len()) {
+        return Err("usage: diffuse-meter vulkan|d3d12 PACKAGE VIEW WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]".into());
     }
     let api = match args[1].as_str() {
         "vulkan" => RuntimeConfig::Vulkan(VulkanConfig {
@@ -29,13 +29,24 @@ fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
         .map(|s| s.parse::<usize>())
         .transpose()?
         .unwrap_or(0);
-    let (mut scene, mut renderer) = DisplayScene::headless_with_technique(
-        Path::new(&args[2]),
-        &args[3],
-        extent,
-        api,
-        technique,
-    )?;
+    let (mut scene, mut renderer) = if let Some(recipe) = args.get(9) {
+        DisplayScene::headless_display(
+            Path::new(&args[2]),
+            &args[3],
+            extent,
+            api,
+            technique,
+            Some(Path::new(recipe)),
+        )?
+    } else {
+        DisplayScene::headless_with_technique(
+            Path::new(&args[2]),
+            &args[3],
+            extent,
+            api,
+            technique,
+        )?
+    };
     let pose = scene.settings.views[&args[3]];
     scene.select_lods(&pose, extent[1]);
     let mut bytes = vec![0; (extent[0] as usize) * (extent[1] as usize) * 8];

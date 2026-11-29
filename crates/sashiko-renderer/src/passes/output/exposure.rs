@@ -1,0 +1,284 @@
+//! Camera display processing. Scene-linear film measurements bypass these passes.
+use super::{programs, *};
+use crate::pipeline::{PipelineResult, PreparedSetup, SceneRenderer};
+use sashiko_renderer_core::{
+    graph::ImportImage,
+    runtime::{FrameSubmission, ManagedImage, Runtime},
+};
+use web_time::Instant;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToneCurve {
+    #[default]
+    /// Khronos PBR Neutral, with linear Rec.709 input and output.
+    Neutral,
+    /// Blender 4.5 Base sRGB, with no additional look. Supply SceneAssets::agx_lut.
+    AgX,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ExposureMode {
+    #[default]
+    Auto,
+    /// Display gain in stops relative to unity, before compensation.
+    Fixed(f32),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CameraDisplay {
+    pub curve: ToneCurve,
+    pub mode: ExposureMode,
+    pub compensation_ev: f32,
+}
+impl CameraDisplay {
+    pub fn validate(self) -> Result<(), GraphError> {
+        let valid = |ev: f32| ev.is_finite() && (-24.0..=24.0).contains(&ev);
+        if !valid(self.compensation_ev) || matches!(self.mode,ExposureMode::Fixed(ev) if !valid(ev))
+        {
+            return Err(GraphError::invalid_input(
+                "camera display EV outside [-24,24]",
+            ));
+        }
+        Ok(())
+    }
+}
+
+const METER: &str = "exposure histogram";
+const ADAPT: &str = "camera adaptation";
+const HISTORY: &str = "previous camera exposure";
+const OUTPUT: &str = "camera display";
+pub(crate) const FILM: &str = "unmapped camera film";
+const AGX_DIGEST: [u8; 32] = [
+    207, 8, 70, 92, 37, 165, 1, 153, 230, 65, 83, 143, 144, 44, 47, 206, 143, 133, 44, 246, 67, 16,
+    125, 215, 84, 67, 146, 178, 198, 209, 129, 49,
+];
+const LUT: &str = "AgX Base sRGB";
+fn scalar() -> ImageDesc {
+    ImageDesc::rgba16_float(1, 1)
+}
+fn lut_desc() -> ImageDesc {
+    ImageDesc::rgba16_float(57 * 57, 57)
+}
+
+pub(crate) fn prepare(
+    plan: &mut PreparedSetup<'_>,
+    extent: [u32; 2],
+    film: bool,
+    settings: CameraDisplay,
+) -> PipelineResult<()> {
+    settings.validate()?;
+    if settings.curve == ToneCurve::AgX {
+        plan.reserve_texture(LUT, lut_desc())?;
+    }
+    let p = plan.preparation_mut();
+    if film {
+        p.reserve_transient_image(FILM, ImageDesc::rgba16_float(extent[0], extent[1]))?;
+    }
+    if settings.curve == ToneCurve::AgX {
+        p.add_graph_requirements(GraphRequirements::imports(LUT, 1, 1)?)?;
+    }
+    // Reserve both modes so changing camera policy never allocates during play.
+    p.reserve_transient_image(METER, scalar())?;
+    p.reserve_dispatch(METER, &programs::meter())?;
+    p.reserve_transient_image(ADAPT, scalar())?;
+    p.reserve_image(scalar(), 2)?;
+    p.add_graph_requirements(GraphRequirements::imports(HISTORY, 1, 1)?)?;
+    p.add_graph_requirements(GraphRequirements::imports(ADAPT, 1, 1)?)?;
+    p.reserve_raster_pass(ADAPT, SampleCount::X1, |pass| {
+        pass.attachment()?;
+        pass.draws(&programs::adapt(), 1)
+    })?;
+    let curve = match settings.curve {
+        ToneCurve::Neutral => programs::display_neutral(),
+        ToneCurve::AgX => programs::display_agx(),
+    };
+    p.reserve_raster_pass(OUTPUT, SampleCount::X1, |pass| {
+        pass.attachment()?;
+        pass.draws(&curve, 1)
+    })?;
+    Ok(())
+}
+
+pub(crate) struct Eye {
+    pub settings: CameraDisplay,
+    images: [Option<ImportImage>; 2],
+    last: usize,
+    pub cut: bool,
+    pub locked: bool,
+    clock: Option<Instant>,
+    lut: Option<ManagedImage>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Update {
+    pub image: ImageHandle,
+    slot: usize,
+    now: Instant,
+}
+impl Eye {
+    pub fn new(
+        scene: &mut SceneRenderer,
+        settings: CameraDisplay,
+        agx_lut: Option<&[u8]>,
+    ) -> PipelineResult<Self> {
+        let lut = if settings.curve == ToneCurve::AgX {
+            let bytes = agx_lut.ok_or("AgX requires the cooked Blender 4.5 Base sRGB LUT")?;
+            use sha2::{Digest, Sha256};
+            if Sha256::digest(bytes)[..] != AGX_DIGEST {
+                return Err("AgX LUT does not match Blender 4.5 Base sRGB".into());
+            }
+            let (_, pool, rt) = scene.parts_mut();
+            let (id, image) = rt.upload_texture(pool, LUT, lut_desc(), bytes)?;
+            while rt
+                .wait_for_frame(id, std::time::Duration::from_secs(1))?
+                .is_none()
+            {}
+            Some(image)
+        } else {
+            None
+        };
+        Ok(Self {
+            settings,
+            images: [None, None],
+            last: 0,
+            cut: true,
+            locked: false,
+            clock: None,
+            lut,
+        })
+    }
+    pub fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
+        for entry in &mut self.images {
+            if let Some(image) = entry {
+                rt.delete(image.key())?;
+                *entry = None;
+            }
+        }
+        self.lut.take();
+        Ok(())
+    }
+    pub fn accept(&mut self, submission: &FrameSubmission, update: Update) -> PipelineResult<()> {
+        self.images[update.slot] = Some(submission.export_image(update.image)?);
+        self.last = update.slot;
+        self.clock = Some(update.now);
+        self.cut = false;
+        Ok(())
+    }
+    pub fn draw(
+        &self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        target: ImageHandle,
+        scale: f32,
+        delta: Option<f32>,
+    ) -> Result<Option<Update>, GraphError> {
+        let mut update = None;
+        let (gain, adapted) = match self.settings.mode {
+            ExposureMode::Fixed(ev) => (scale * (ev + self.settings.compensation_ev).exp2(), hdr),
+            ExposureMode::Auto => {
+                let now = Instant::now();
+                let meter = g.image(METER, scalar())?;
+                g.dispatch(
+                    METER,
+                    &programs::meter(),
+                    &[binding(g, hdr, 0, 0)?, binding(g, meter, 1, 0)?],
+                )?;
+                let slot = 1 - self.last;
+                let previous = if let Some(p) = &self.images[self.last] {
+                    g.import_image(HISTORY, p)?
+                } else {
+                    meter
+                };
+                let destination = if let Some(p) = &self.images[slot] {
+                    g.import_image(ADAPT, p)?
+                } else {
+                    g.image(ADAPT, scalar())?
+                };
+                let dt = delta.unwrap_or_else(|| {
+                    self.clock
+                        .map_or(0., |t| now.duration_since(t).as_secs_f32())
+                });
+                let reset = if self.clock.is_none() {
+                    2u32
+                } else {
+                    u32::from(self.cut && !self.locked)
+                };
+                raster(
+                    g,
+                    ADAPT,
+                    destination,
+                    &programs::adapt(),
+                    &[binding(g, meter, 0, 0)?, binding(g, previous, 0, 1)?],
+                    &[
+                        dt.to_bits(),
+                        reset,
+                        u32::from(self.locked),
+                        self.settings.compensation_ev.to_bits(),
+                    ],
+                )?;
+                g.export_image(destination)?;
+                update = Some(Update {
+                    image: destination,
+                    slot,
+                    now,
+                });
+                (scale, destination)
+            }
+        };
+        let constants = [gain.to_bits(), u32::from(update.is_some())];
+        let source = binding(g, hdr, 0, 0)?;
+        let exposure = binding(g, adapted, 0, 1)?;
+        if let Some(lut) = &self.lut {
+            let lut = g.import_image(LUT, lut.snapshot())?;
+            raster(
+                g,
+                OUTPUT,
+                target,
+                &programs::display_agx(),
+                &[source, exposure, binding(g, lut, 0, 2)?],
+                &constants,
+            )?;
+        } else {
+            raster(
+                g,
+                OUTPUT,
+                target,
+                &programs::display_neutral(),
+                &[source, exposure],
+                &constants,
+            )?;
+        }
+        Ok(update)
+    }
+}
+fn binding(g: &Graph, image: ImageHandle, group: u32, binding: u32) -> Result<Binding, GraphError> {
+    Ok(Binding {
+        group,
+        binding,
+        resource: BindingResource::ImageView(g.image_view(image, 0, 0)?),
+    })
+}
+fn raster(
+    g: &mut Graph,
+    name: &str,
+    target: ImageHandle,
+    program: &ManagedRasterProgram,
+    bindings: &[Binding],
+    words: &[u32],
+) -> Result<(), GraphError> {
+    let color = g.image_view(target, 0, 0)?;
+    let constants = RasterConstants::new(words)?;
+    g.raster(
+        name,
+        RasterAttachments {
+            colors: &[Attachment {
+                view: color,
+                load: LoadOp::Clear([0., 0., 0., 1.]),
+                store: StoreOp::Store,
+            }],
+            depth: None,
+            color_resolves: &[],
+        },
+        |p| p.draw_fullscreen(program, bindings, constants),
+    )?;
+    Ok(())
+}

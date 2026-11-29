@@ -136,6 +136,8 @@ pub struct StandardConfig {
     pub fxaa: bool,
     /// Prepare the equal-area sky and physical film output pass for the standard frame API.
     pub film_output: bool,
+    /// Display processing. Windows default to automatic exposure, headless views to reference output.
+    pub display: Option<crate::passes::output::CameraDisplay>,
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
     pub shadows: Option<ShadowSettings>,
@@ -148,6 +150,7 @@ impl StandardConfig {
         Self {
             virtual_shadows: false,
             film_output: false,
+            display: None,
             fxaa: false,
             extent,
             clear_color: [0., 0., 0., 1.],

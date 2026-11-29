@@ -1,0 +1,53 @@
+{
+    "entryPoints" : [
+        {
+            "name" : "main",
+            "mode" : "frag"
+        }
+    ],
+    "types" : {
+        "_8" : {
+            "name" : "type.ConstantBuffer.Display",
+            "members" : [
+                {
+                    "name" : "scale",
+                    "type" : "float",
+                    "offset" : 0
+                },
+                {
+                    "name" : "automatic",
+                    "type" : "uint",
+                    "offset" : 4
+                }
+            ]
+        }
+    },
+    "outputs" : [
+        {
+            "type" : "vec4",
+            "name" : "out.var.SV_Target0",
+            "location" : 0
+        }
+    ],
+    "separate_images" : [
+        {
+            "type" : "texture2D",
+            "name" : "scene",
+            "set" : 0,
+            "binding" : 0
+        },
+        {
+            "type" : "texture2D",
+            "name" : "adapted",
+            "set" : 0,
+            "binding" : 1
+        }
+    ],
+    "push_constants" : [
+        {
+            "type" : "_8",
+            "name" : "params",
+            "push_constant" : true
+        }
+    ]
+}

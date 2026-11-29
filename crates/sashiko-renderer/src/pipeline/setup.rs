@@ -34,6 +34,8 @@ pub struct SceneAssets<'a> {
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
     pub(crate) lights: &'a [LocalLight],
+    /// Packed Blender 4.5 AgX Base sRGB, supplied when that display curve is selected.
+    pub agx_lut: Option<&'a [u8]>,
 }
 impl<'a> SceneAssets<'a> {
     pub fn new(
@@ -50,6 +52,7 @@ impl<'a> SceneAssets<'a> {
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
             lights: &[],
+            agx_lut: None,
         }
     }
     /// Reserve additional draw and material registrations for streamed replacements.
@@ -100,6 +103,7 @@ impl<'a> SceneAssets<'a> {
             extra_meshes: Cow::Borrowed(&self.extra_meshes),
             extra_materials: Cow::Borrowed(&self.extra_materials),
             lights: self.lights,
+            agx_lut: self.agx_lut,
         }
     }
     fn input(&self) -> SceneInput<'_> {

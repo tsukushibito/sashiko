@@ -21,6 +21,18 @@ use std::{
 };
 
 mod streaming;
+use sashiko_renderer::passes::output::{CameraDisplay, ExposureMode, ToneCurve};
+
+/// Project display recipe. An absent fixed EV enables histogram metering.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DisplayRecipe {
+    curve: Option<String>,
+    fixed_ev: Option<f32>,
+    #[serde(rename = "capture")]
+    _capture: Option<serde::de::IgnoredAny>,
+    compensation_ev: f32,
+}
 
 impl PerspectiveView {
     pub fn camera(&self, extent: [u32; 2], clip: [f32; 2]) -> PipelineResult<CameraView> {
@@ -69,6 +81,8 @@ impl PerspectiveView {
 
 /// CPU-side draw registrations and device image owners for a cooked scene.
 pub struct DisplayScene {
+    pub display: Option<CameraDisplay>,
+    agx_lut: Option<Vec<u8>>,
     bake: Option<(
         sashiko_renderer::pbr::SurfaceLightmaps,
         sashiko_renderer::pbr::ReflectionProbes,
@@ -160,6 +174,7 @@ impl DisplayScene {
         let mut config = sashiko_renderer::pipeline::StandardConfig::new(self.camera.extent);
         let [r, g, b] = self.settings.sky_color;
         config.film_output = self.film.is_some();
+        config.display = self.display;
         config.fxaa = self.settings.fxaa;
         config.clear_color = if config.film_output {
             [0.; 4]
@@ -169,6 +184,55 @@ impl DisplayScene {
         config.shadows = self.settings.direct_shadows();
         config.virtual_shadows = self.settings.virtual_shadows;
         config
+    }
+
+    fn configure_display(&mut self, directory: &Path, recipe: Option<&Path>) -> PipelineResult<()> {
+        let default_path = directory.join("display.json");
+        let path = recipe.unwrap_or(&default_path);
+        let recipe: DisplayRecipe = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && recipe.is_none() => {
+                DisplayRecipe::default()
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let curve = match recipe.curve.as_deref().unwrap_or("neutral") {
+            "neutral" => ToneCurve::Neutral,
+            "agx" => ToneCurve::AgX,
+            _ => return Err("expected neutral or agx display curve".into()),
+        };
+        let settings = CameraDisplay {
+            curve,
+            mode: recipe
+                .fixed_ev
+                .map_or(ExposureMode::Auto, ExposureMode::Fixed),
+            compensation_ev: recipe.compensation_ev,
+        };
+        settings.validate()?;
+        if curve == ToneCurve::AgX {
+            let lut_path = path.with_file_name("agx-base.rgba16f");
+            self.agx_lut = Some(match std::fs::read(lut_path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::read(directory.join("agx-base.rgba16f"))?
+                }
+                result => result?,
+            });
+        }
+        self.display = Some(settings);
+        Ok(())
+    }
+    /// Headless capture of the game display, with the same project recipe as the window.
+    pub fn headless_display(
+        directory: &Path,
+        view: &str,
+        extent: [u32; 2],
+        backend: sashiko_renderer::core::runtime::RuntimeConfig,
+        technique: sashiko_renderer::pipeline::Technique,
+        recipe: Option<&Path>,
+    ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
+        let mut scene = Self::open(directory, view, extent, None)?;
+        scene.configure_display(directory, recipe)?;
+        scene.prepare_headless(backend, technique)
     }
 
     pub fn headless(
@@ -225,6 +289,7 @@ impl DisplayScene {
             frames,
             |_| Ok(()),
         )?;
+        self.agx_lut = None;
         self.upload_materials(&mut renderer)?;
         if let Some((surfaces, reflections)) = self.bake.take() {
             self.lighting = Some(renderer.load_surface_lighting(&surfaces, Some(&reflections))?);
@@ -242,6 +307,7 @@ impl DisplayScene {
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
     ) -> PipelineResult<(Self, sashiko_renderer::WindowRenderer)> {
         let mut scene = Self::open(directory, view, extent, None)?;
+        scene.configure_display(directory, None)?;
         let frames = if scene.settings.virtual_shadows || scene.stream.is_some() {
             std::num::NonZeroUsize::new(2).unwrap()
         } else {
@@ -256,6 +322,7 @@ impl DisplayScene {
             frames,
             |_| Ok(()),
         )?;
+        scene.agx_lut = None;
         scene.upload_materials(&mut renderer)?;
         if let Some((surfaces, reflections)) = scene.bake.take() {
             scene.lighting = Some(renderer.load_surface_lighting(&surfaces, Some(&reflections))?);
@@ -482,6 +549,8 @@ impl DisplayScene {
         Ok(Self {
             bake,
             lighting: None,
+            display: None,
+            agx_lut: None,
             store,
             stream,
             meshes,
@@ -509,6 +578,7 @@ impl DisplayScene {
 
     pub fn assets(&mut self) -> SceneAssets<'_> {
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        assets.agx_lut = self.agx_lut.as_deref();
         if let Some(stream) = &self.stream {
             assets.reserve_streaming_slots(stream.slots());
             stream.preload_live(&mut assets);

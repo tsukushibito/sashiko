@@ -30,6 +30,8 @@ pub struct WindowRenderer {
 #[cfg(feature = "window-capture")]
 struct CaptureBuffer {
     plane: super::CapturePlane,
+    exposure: Option<super::DisplayExposure>,
+    exposure_readback: Option<super::ExposureReadback>,
     bytes: Vec<u8>,
     pending: Option<(
         FrameId,
@@ -127,6 +129,9 @@ impl WindowRenderer {
             &mut sashiko_renderer_core::capacity::Preparation,
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
     ) -> PipelineResult<Self> {
+        let agx_lut = assets.agx_lut;
+        let mut config = config;
+        config.display.get_or_insert_with(Default::default);
         let presentation = sashiko_renderer_core::PresentationConfig::default();
         let destination = FrameDestination::Window(presentation);
         let mut plan =
@@ -141,13 +146,19 @@ impl WindowRenderer {
             presentation,
         )?;
         let working_set = Renderer::base_working_set(&plan)?;
-        let drawing = plan.begin_with_runtime(runtime)?.wait()?;
+        let mut drawing = plan.begin_with_runtime(runtime)?.wait()?;
+        let eye = config
+            .display
+            .map(|s| crate::passes::output::exposure::Eye::new(&mut drawing, s, agx_lut))
+            .transpose()?;
         Ok(Self {
             presenter,
             renderer: Renderer {
                 config,
                 drawing,
+                eye,
                 capture_metrics: None,
+                capture_exposure: None,
                 captures: Default::default(),
                 camera,
                 scene_extent: None,
@@ -308,6 +319,11 @@ impl WindowRenderer {
                     .bytes
                     .get_mut(..size)
                     .ok_or("window capture exceeded preparation")?;
+                buffer.exposure = buffer
+                    .exposure_readback
+                    .take()
+                    .map(|e| e.resolve(&mut result))
+                    .transpose()?;
                 result.readback_into(pixels, out)?;
                 buffer.ready = Some((tag, extent, size));
             }
@@ -330,6 +346,21 @@ impl WindowRenderer {
             .wait_idle(timeout.saturating_sub(start.elapsed()))?)
     }
 
+    pub fn set_exposure_mode(
+        &mut self,
+        mode: crate::passes::output::ExposureMode,
+    ) -> Result<(), sashiko_renderer_core::graph::GraphError> {
+        self.renderer.set_exposure_mode(mode)
+    }
+    pub fn lock_exposure(&mut self, locked: bool) {
+        self.renderer.lock_exposure(locked)
+    }
+    pub fn set_exposure_compensation(
+        &mut self,
+        ev: f32,
+    ) -> Result<(), sashiko_renderer_core::graph::GraphError> {
+        self.renderer.set_exposure_compensation(ev)
+    }
     pub fn set_camera(&mut self, camera: crate::pbr::ViewInput) {
         self.renderer.set_camera(camera);
     }
@@ -388,6 +419,8 @@ impl WindowRenderer {
         self.ready_for_change()?;
         let mut buffer = CaptureBuffer {
             plane: super::CapturePlane::DisplayColor,
+            exposure: None,
+            exposure_readback: None,
             bytes: Vec::new(),
             pending: None,
             ready: None,
@@ -447,6 +480,7 @@ impl WindowRenderer {
                 tag,
                 extent,
                 plane: buffer.plane,
+                exposure: buffer.exposure,
                 bytes: &buffer.bytes[..size],
             })
         }))
@@ -500,16 +534,25 @@ impl WindowRenderer {
                     frame.graph().readback_image(super::READBACK, source)?,
                     tag,
                     size,
+                    if plane == super::CapturePlane::DisplayColor {
+                        frame.exposure_readback()?
+                    } else {
+                        None
+                    },
                 ))
             } else {
                 None
             };
             frame.graph().export_frame_image(image.raw_image())?;
             let submission = frame.recording.submit()?;
+            if let (Some(eye), Some(update)) = (frame.eye, frame.update) {
+                eye.accept(&submission, update)?;
+            }
             #[cfg(feature = "window-capture")]
             if let Some(readback) = readback {
                 let buffer = self.capture.as_mut().expect("capture prepared");
                 buffer.pending = Some((submission.id(), readback.0, readback.1, readback.2));
+                buffer.exposure_readback = readback.3;
                 buffer.plane = tag.expect("requested capture").1;
             }
             submission

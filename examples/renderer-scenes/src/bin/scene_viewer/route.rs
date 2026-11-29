@@ -60,13 +60,43 @@ impl Route {
     }
 }
 
-pub(super) fn record(package: &Path, name: &str, path: &Path, fps: u32) -> PipelineResult<()> {
+pub(super) fn record(
+    package: &Path,
+    name: &str,
+    path: &Path,
+    fps: u32,
+    profile: Option<(&str, &Path, &Path)>,
+) -> PipelineResult<()> {
     if !(1..=120).contains(&fps) {
         return Err("capture rate outside 1..120".into());
     }
     let route = Route::load(path)?;
     let extent = [1920, 1080];
-    let (mut scene, mut renderer) = DisplayScene::headless(package, name, extent, backend())?;
+    use sashiko_renderer::pipeline::Technique;
+    let (mut scene, mut renderer) = match profile {
+        Some((technique, recipe, _)) => {
+            let technique = match technique {
+                "forward" => Technique::Forward,
+                "deferred" => Technique::Deferred,
+                _ => return Err("expected forward or deferred".into()),
+            };
+            if recipe == Path::new("reference") {
+                DisplayScene::headless_with_technique(package, name, extent, backend(), technique)?
+            } else {
+                DisplayScene::headless_display(
+                    package,
+                    name,
+                    extent,
+                    backend(),
+                    technique,
+                    Some(recipe),
+                )?
+            }
+        }
+        None => DisplayScene::headless(package, name, extent, backend())?,
+    };
+    renderer.set_capture_profiling(profile.is_some())?;
+    let mut samples = Vec::new();
     let mut rgba = vec![0; 1920 * 1080 * 4];
     let mut stdout = io::stdout().lock();
     for frame_index in 0..(route.duration() * fps as f32).ceil() as u32 {
@@ -76,12 +106,25 @@ pub(super) fn record(package: &Path, name: &str, path: &Path, fps: u32) -> Pipel
         let view = pose.camera(extent, [0.02, 1500.])?;
         renderer.set_camera(view.camera);
         let mut frame = renderer.begin_frame()?;
+        frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(fps)));
         scene.draw(&mut frame)?;
         let ticket = frame.capture()?;
         if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
             return Err("route capture timed out".into());
         }
-        stdout.write_all(&rgba)?;
+        if profile.is_some() {
+            let Some(sashiko_renderer::core::profiling::GpuTiming::Available { elapsed, .. }) =
+                renderer.last_capture_metrics().map(|m| m.gpu)
+            else {
+                return Err("GPU timestamps unavailable".into());
+            };
+            samples.push(serde_json::json!({"frame":frame_index,"base_ev":renderer.last_capture_exposure().map(|e|e.base_ev),"graph_gpu_ms":elapsed.as_secs_f64()*1000.}));
+        } else {
+            stdout.write_all(&rgba)?;
+        }
+    }
+    if let Some((_, _, out)) = profile {
+        fs::write(out, serde_json::to_vec(&samples)?)?;
     }
     finish(scene, renderer.into_runtime()?)
 }

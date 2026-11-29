@@ -22,6 +22,8 @@ struct Display {
     playback: Option<Instant>,
     benchmark: bool,
     full_detail: bool,
+    exposure_locked: bool,
+    compensation_ev: f32,
     camera_cut: bool,
     capture_requested: bool,
     capture_prepared: bool,
@@ -87,6 +89,9 @@ impl Display {
                 .as_millis();
             let path = format!("sashiko-{stamp}.png");
             super::write_capture(std::fs::File::create_new(&path)?, image.extent, &rgba)?;
+            if let Some(exposure) = image.exposure {
+                super::write_display_settings(std::path::Path::new(&path), exposure)?;
+            }
             println!("Saved {}", std::path::absolute(path)?.display());
             self.capture_pending = false;
         }
@@ -211,6 +216,8 @@ impl App {
         let view = scene.settings.views[&self.view_name];
         window.request_redraw();
         self.display = Some(Display {
+            exposure_locked: false,
+            compensation_ev: scene.display.unwrap_or_default().compensation_ev,
             window,
             renderer,
             scene,
@@ -320,6 +327,28 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state.is_pressed() && !event.repeat && self.report.is_none() {
                         match code {
+                            KeyCode::KeyE => {
+                                display.exposure_locked = !display.exposure_locked;
+                                display.renderer.lock_exposure(display.exposure_locked);
+                                println!("Exposure lock {}", display.exposure_locked);
+                            }
+                            KeyCode::BracketLeft | KeyCode::BracketRight => {
+                                let step = if code == KeyCode::BracketRight {
+                                    1. / 3.
+                                } else {
+                                    -1. / 3.
+                                };
+                                display.compensation_ev =
+                                    (display.compensation_ev + step).clamp(-24., 24.);
+                                display
+                                    .renderer
+                                    .set_exposure_compensation(display.compensation_ev)
+                                    .expect("clamped finite compensation");
+                                println!(
+                                    "Exposure compensation {:+.2} EV",
+                                    display.compensation_ev
+                                );
+                            }
                             KeyCode::F12 => display.capture_requested = true,
                             KeyCode::Home => {
                                 display.playback = None;

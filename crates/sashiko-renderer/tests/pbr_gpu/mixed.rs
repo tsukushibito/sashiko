@@ -95,6 +95,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         StandardConfig {
             virtual_shadows: false,
             film_output: false,
+            display: None,
             fxaa: false,
             extent: [32, 16],
             clear_color: [0.; 4],

@@ -911,3 +911,26 @@ Bistroの実GPUテストは`cargo test -p renderer-scenes --lib`に対象feature
 
 `rust_pipeline`と`pbr_forward`の入口は`crates/sashiko-renderer/examples/`、Bistroの2つの入口は`examples/renderer-scenes/src/bin/`にあります。
 ほかの入口は`crates/sashiko-renderer-core/examples/`にあり、試験や計測と共用するfixtureのRustコードは`crates/sashiko-renderer-core/fixtures/`にあります。
+
+
+<a id="camera-display"></a>
+
+## ゲームカメラの露出
+
+Training Yard、Survivor、シーンビューアの通常の 3D ウィンドウは、自動露出、補正 0 EV、Khronos PBR Neutral で起動する。シーンビューアの `E` は現在の露出を固定・解除し、`[` と `]` は補正を 1/3 EV ずつ変える。`F12` で画像と同名の `.display.json` を保存する。撮影時の測光方式・固定状態・補正・実効倍率と、同じ露出を再現する固定 EV が入る。
+
+パッケージ直下の `display.json` でプロジェクトの表示を指定できる。次の例は AgX で自動測光する。固定するときは `"fixed_ev": 1.0` のように倍率の対数を指定する。+1 EV は倍率 2 に相当する。エンジンからはカメラの `StandardConfig.display` に `CameraDisplay` を渡す。
+
+```json
+{"curve":"agx","compensation_ev":0}
+```
+
+AgX の参照は Blender 4.5 の AgX Base sRGB、追加 Look なし。AgX の原案は Troy Sobotka、Blender の構成は Zijun Eary Zhou らによる。原本 LUT はプロジェクトの素材として指定する。Blender の配布データにある `AgX_Base_sRGB.cube` を次のように変換する。パッカーが原本、レンダラーが生成物の SHA-256 を確認する。読み込みは初期化時に一度だけ行う。原本に独立した再配布ライセンスを確認できなかったため、このリポジトリはパッカーとシェーダーを配布する。[固定した Blender の設定](https://github.com/blender/blender/blob/v4.5.0/release/datafiles/colormanagement/config.ocio)・[対応する LUT](https://github.com/blender/blender/blob/v4.5.0/release/datafiles/colormanagement/luts/AgX_Base_sRGB.cube)
+
+```powershell
+python tools/shaders/pack_agx.py AgX_Base_sRGB.cube PACKAGE/agx-base.rgba16f
+scene-viewer PACKAGE a --display-capture game.png
+scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
+```
+
+比較撮影には従来の `--capture`、物理量には `--film` または `diffuse-meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)

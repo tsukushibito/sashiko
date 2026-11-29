@@ -1,7 +1,9 @@
 //! Tone mapping and SDR output passes and recipe.
 
+pub(crate) mod exposure;
 #[allow(unsafe_code)]
 mod programs;
+pub use exposure::{CameraDisplay, ExposureMode, ToneCurve};
 pub(crate) use programs::film_composite as film_program;
 
 /// Perspective ray basis in light space and a linear RGB camera response.

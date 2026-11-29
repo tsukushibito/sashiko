@@ -22,6 +22,8 @@ memory-profiling = ["sashiko-renderer-core/memory-profiling"]
 scheduler-metrics = ["sashiko-renderer-core/scheduler-metrics"]
 
 [dependencies]
+half = "2.7.1"
+web-time = "1.1.0"
 sha2 = "0.10.9"
 sashiko-renderer-core = { version = "0.1.0", path = "../sashiko-renderer-core", default-features = false }
 tracy-client = { workspace = true, optional = true }

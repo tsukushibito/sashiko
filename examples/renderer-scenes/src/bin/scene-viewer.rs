@@ -83,8 +83,25 @@ fn finish(
     Ok(())
 }
 
-fn capture(package: &Path, view: &str, extent: [u32; 2], output: &Path) -> PipelineResult<()> {
-    let (mut scene, mut renderer) = DisplayScene::headless(package, view, extent, backend())?;
+fn capture(
+    package: &Path,
+    view: &str,
+    extent: [u32; 2],
+    output: &Path,
+    display: Option<Option<&Path>>,
+) -> PipelineResult<()> {
+    let (mut scene, mut renderer) = if let Some(recipe) = display {
+        DisplayScene::headless_display(
+            package,
+            view,
+            extent,
+            backend(),
+            Default::default(),
+            recipe,
+        )?
+    } else {
+        DisplayScene::headless(package, view, extent, backend())?
+    };
     let pose = scene.settings.views[view];
     let start = std::time::Instant::now();
     loop {
@@ -105,8 +122,31 @@ fn capture(package: &Path, view: &str, extent: [u32; 2], output: &Path) -> Pipel
     if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
         return Err("scene capture timed out".into());
     }
+    if let Some(exposure) = renderer.last_capture_exposure() {
+        write_display_settings(output, exposure)?;
+    }
     finish(scene, renderer.into_runtime()?)?;
     write_capture(File::create(output)?, extent, &rgba)
+}
+
+fn write_display_settings(
+    path: &Path,
+    exposure: sashiko_renderer::DisplayExposure,
+) -> PipelineResult<()> {
+    use sashiko_renderer::passes::output::{ExposureMode, ToneCurve};
+    let settings = exposure.settings;
+    let data = serde_json::json!({
+        "curve":match settings.curve{ToneCurve::Neutral=>"neutral",ToneCurve::AgX=>"agx"},
+        "fixed_ev":exposure.effective_scale.log2()-settings.compensation_ev,
+        "compensation_ev":settings.compensation_ev,
+        "capture":{"mode":if settings.mode==ExposureMode::Auto{"auto"}else{"fixed"},
+            "locked":exposure.locked,"base_ev":exposure.base_ev,"effective_scale":exposure.effective_scale}
+    });
+    std::fs::write(
+        path.with_extension("display.json"),
+        serde_json::to_vec_pretty(&data)?,
+    )?;
+    Ok(())
 }
 
 fn write_capture(file: File, extent: [u32; 2], rgba: &[u8]) -> PipelineResult<()> {
@@ -261,17 +301,21 @@ fn main() -> PipelineResult<()> {
             Path::new(package),
             view.to_str().ok_or("invalid view name")?,
             [1920, 1080],
-            Path::new(png),
+            Path::new(png),None,
         ),
         [package, view, flag, png] if flag == "--capture" => capture(
             Path::new(package),
             view.to_str().ok_or("invalid view name")?,
             [3840, 2160],
-            Path::new(png),
+            Path::new(png),None,
         ),
+        [package, view, flag, png] if flag == "--display-capture" => capture(Path::new(package),view.to_str().ok_or("invalid view")?,[1920,1080],Path::new(png),Some(None)),
+        [package, view, flag, recipe,png] if flag == "--display-capture" => capture(Path::new(package),view.to_str().ok_or("invalid view")?,[1920,1080],Path::new(png),Some(Some(Path::new(recipe)))),
         [package, view, flag, route_path, fps] if flag == "--route-rgba" => route::record(
             Path::new(package), view.to_str().ok_or("invalid view name")?,
-            Path::new(route_path),fps.to_str().ok_or("invalid frame rate")?.parse()?),
+            Path::new(route_path),fps.to_str().ok_or("invalid frame rate")?.parse()?,None),
+        [package,view,flag,route_path,fps,technique,recipe,report] if flag=="--display-route" => route::record(Path::new(package), view.to_str().ok_or("invalid view")?,Path::new(route_path),fps.to_str().ok_or("invalid fps")?.parse()?,
+            Some((technique.to_str().ok_or("invalid technique")?,Path::new(recipe),Path::new(report)))),
         #[cfg(windows)]
         [package, view, flag, route_path] if flag == "--walk-route" => window::walk(
             package.into(), view.to_str().ok_or("invalid view name")?.to_owned(), route::Route::load(Path::new(route_path))?),
@@ -297,7 +341,7 @@ fn main() -> PipelineResult<()> {
             None,
         ),
         _ => Err(
-            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
+            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--display-capture [recipe.json] output.png | --display-route route.json fps forward|deferred recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
                 .into(),
         ),
     }

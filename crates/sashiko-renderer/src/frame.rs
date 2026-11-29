@@ -45,6 +45,7 @@ pub struct WindowCapture<'a> {
     pub tag: u64,
     pub extent: [u32; 2],
     pub plane: CapturePlane,
+    pub exposure: Option<DisplayExposure>,
     pub bytes: &'a [u8],
 }
 
@@ -55,6 +56,44 @@ pub enum CapturePlane {
     SceneDepth,
 }
 
+const EXPOSURE_READBACK: &str = "capture camera exposure";
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayExposure {
+    pub settings: output::CameraDisplay,
+    pub locked: bool,
+    pub base_ev: f32,
+    pub effective_scale: f32,
+}
+#[derive(Clone, Copy)]
+struct ExposureReadback {
+    settings: output::CameraDisplay,
+    locked: bool,
+    scale: f32,
+    pixels: Option<PassHandle>,
+}
+impl ExposureReadback {
+    fn resolve(
+        self,
+        result: &mut sashiko_renderer_core::runtime::FrameCompletion,
+    ) -> PipelineResult<DisplayExposure> {
+        let (base_ev, total_ev) = match (self.settings.mode, self.pixels) {
+            (output::ExposureMode::Fixed(ev), _) => (ev, ev + self.settings.compensation_ev),
+            (output::ExposureMode::Auto, Some(pixels)) => {
+                let mut bytes = [0u8; 8];
+                result.readback_into(pixels, &mut bytes)?;
+                let word = |i| half::f16::from_le_bytes([bytes[i], bytes[i + 1]]).to_f32();
+                (word(0) + word(4), word(2))
+            }
+            _ => return Err("missing camera exposure history".into()),
+        };
+        Ok(DisplayExposure {
+            settings: self.settings,
+            locked: self.locked,
+            base_ev,
+            effective_scale: self.scale * total_ev.exp2(),
+        })
+    }
+}
 const LINEAR: &str = "frame linear";
 const OUTPUT: &str = "frame output";
 const TRANSFER: &str = "frame output transfer";
@@ -117,7 +156,9 @@ impl FrameDestination {
 pub struct Renderer {
     config: StandardConfig,
     drawing: SceneRenderer,
+    eye: Option<output::exposure::Eye>,
     captures: Box<[CaptureSlot]>,
+    capture_exposure: Option<DisplayExposure>,
     capture_metrics: Option<sashiko_renderer_core::profiling::SubmissionMetrics>,
     camera: CameraView,
     scene_extent: Option<[u32; 2]>,
@@ -168,7 +209,16 @@ impl Renderer {
         let target = ImageDesc::rgba8(w, h);
         let readback_size =
             if config.film_output && matches!(destination, FrameDestination::Capture(_)) {
-                ImageDesc::rgba16_float(w, h)
+                let film = ImageDesc::rgba16_float(scene.extent[0], scene.extent[1]);
+                let output = ImageDesc::rgba16_float(w, h);
+                if config.display.is_some()
+                    && crate::pipeline::transfer_footprint(film)?
+                        > crate::pipeline::transfer_footprint(output)?
+                {
+                    film
+                } else {
+                    output
+                }
             } else {
                 target
             };
@@ -184,6 +234,9 @@ impl Renderer {
                 readback_size
             }
         };
+        if let Some(settings) = config.display {
+            output::exposure::prepare(&mut plan, scene.extent, config.film_output, settings)?;
+        }
         let prep = plan.preparation_mut();
         prep.reserve_sampler(canvas::IMAGE_SAMPLER);
         if config.film_output {
@@ -220,7 +273,12 @@ impl Renderer {
             pass.draws(&encoding.pipeline().program, 1)
         })?;
         match destination {
-            FrameDestination::Capture(_) => plan.reserve_readback(READBACK, readback_size)?,
+            FrameDestination::Capture(_) => {
+                plan.reserve_readback(READBACK, readback_size)?;
+                if config.display.is_some() {
+                    plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
+                }
+            }
             // Each outstanding present may still lease its source after the render
             // submission completes. The next Graph needs its own writable output.
             #[cfg(all(
@@ -235,8 +293,11 @@ impl Renderer {
                 feature = "window-capture",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            FrameDestination::CaptureWindow(config) => {
-                prep.reserve_image(target, config.max_frames)?;
+            FrameDestination::CaptureWindow(presentation) => {
+                prep.reserve_image(target, presentation.max_frames)?;
+                if config.display.is_some() {
+                    plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
+                }
                 plan.reserve_readback(READBACK, readback_size)?;
             }
         }
@@ -297,15 +358,22 @@ impl Renderer {
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
+        let agx_lut = assets.agx_lut;
         let destination = FrameDestination::Capture(technique);
         let mut plan = Self::prepare(camera, config, None, assets, destination, frames_in_flight)?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
-        let drawing = plan.build(backend)?;
+        let mut drawing = plan.build(backend)?;
+        let eye = config
+            .display
+            .map(|s| output::exposure::Eye::new(&mut drawing, s, agx_lut))
+            .transpose()?;
         Ok(Self {
             config,
+            eye,
             drawing,
             capture_metrics: None,
+            capture_exposure: None,
             captures: (0..frames_in_flight.get())
                 .map(|_| CaptureSlot::default())
                 .collect(),
@@ -328,6 +396,42 @@ impl Renderer {
         Ok(host)
     }
 
+    /// Choose automatic metering or an explicit EV at runtime. The first
+    /// automatically metered frame after switching acquires the current scene.
+    pub fn set_exposure_mode(&mut self, mode: output::ExposureMode) -> Result<(), GraphError> {
+        let eye = self
+            .eye
+            .as_mut()
+            .ok_or_else(|| GraphError::invalid_input("camera display was not prepared"))?;
+        let settings = output::CameraDisplay {
+            mode,
+            ..eye.settings
+        };
+        settings.validate()?;
+        if eye.settings.mode != mode {
+            eye.cut = true;
+            eye.locked = false;
+        }
+        eye.settings = settings;
+        Ok(())
+    }
+    /// Freeze or resume the adapted exposure, retaining the current EV on unlock.
+    pub fn lock_exposure(&mut self, locked: bool) {
+        if let Some(eye) = &mut self.eye {
+            eye.locked = locked;
+        }
+    }
+    pub fn set_exposure_compensation(&mut self, ev: f32) -> Result<(), GraphError> {
+        if let Some(eye) = &mut self.eye {
+            let settings = output::CameraDisplay {
+                compensation_ev: ev,
+                ..eye.settings
+            };
+            settings.validate()?;
+            eye.settings = settings;
+        }
+        Ok(())
+    }
     /// Update projection or viewpoint at the prepared resolution.
     pub fn set_camera(&mut self, view: crate::pbr::ViewInput) {
         self.camera.camera = view;
@@ -335,6 +439,9 @@ impl Renderer {
     /// Set a discontinuous camera transform and discard prior temporal reuse.
     pub fn cut_camera(&mut self, view: crate::pbr::ViewInput) -> PipelineResult<()> {
         self.drawing.camera_cut(self.camera.id)?;
+        if let Some(eye) = &mut self.eye {
+            eye.cut = true;
+        }
         self.set_camera(view);
         Ok(())
     }
@@ -386,6 +493,11 @@ impl Renderer {
                 .as_ref()
                 .is_err_and(|error| error.is::<crate::pipeline::RetiredViewError>())
         {
+            if camera.id != self.camera.id
+                && let Some(eye) = &mut self.eye
+            {
+                eye.cut = true;
+            }
             self.camera = camera;
             self.scene_extent = scene_extent;
             self.working_set = working_set;
@@ -557,12 +669,20 @@ impl Renderer {
             film_capture: self.config.film_output
                 && matches!(self.destination, FrameDestination::Capture(_)),
             linear: None,
+            raw_film: None,
+            eye: self.eye.as_mut(),
+            update: None,
+            delta: None,
+            scene_scale: None,
             #[cfg(feature = "window-capture")]
             depth: None,
         })
     }
 
-    pub fn into_runtime(self) -> PipelineResult<Runtime> {
+    pub fn into_runtime(mut self) -> PipelineResult<Runtime> {
+        if let Some(eye) = &mut self.eye {
+            eye.close(self.drawing.runtime())?;
+        }
         self.drawing.into_runtime()
     }
 
@@ -604,6 +724,10 @@ impl Renderer {
         self.capture_metrics
     }
 
+    /// Exposure of the most recently consumed display capture.
+    pub fn last_capture_exposure(&self) -> Option<DisplayExposure> {
+        self.capture_exposure
+    }
     pub fn read_capture(
         &mut self,
         capture: &Capture,
@@ -635,6 +759,10 @@ impl Renderer {
         capture.consumed.store(true, Ordering::Relaxed);
         slot.frame = None;
         self.capture_metrics = result.metrics().copied();
+        self.capture_exposure = capture
+            .exposure
+            .map(|e| e.resolve(&mut result))
+            .transpose()?;
         result.readback_into(capture.pixels, bytes)?;
         Ok(true)
     }
@@ -650,6 +778,7 @@ struct CaptureSlot {
 /// Dropping an unread ticket schedules its result for nonblocking collection.
 #[must_use]
 pub struct Capture {
+    exposure: Option<ExposureReadback>,
     frame: FrameId,
     pixels: PassHandle,
     extent: [u32; 2],
@@ -672,6 +801,11 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
+    eye: Option<&'a mut output::exposure::Eye>,
+    update: Option<output::exposure::Update>,
+    raw_film: Option<ImageHandle>,
+    delta: Option<f32>,
+    scene_scale: Option<f32>,
     fxaa: bool,
     #[cfg(feature = "window-capture")]
     depth: Option<ImageHandle>,
@@ -684,6 +818,10 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// Use the simulation clock for replayable exposure adaptation.
+    pub fn set_display_delta(&mut self, elapsed: Duration) {
+        self.delta = Some(elapsed.as_secs_f32());
+    }
     /// Camera and actual 3D resolution used for view-dependent extraction and LOD.
     pub fn scene_view(&self) -> &CameraView {
         &self.camera
@@ -699,9 +837,16 @@ impl Frame<'_> {
 
     /// Draw scene-linear geometry and apply the camera exposure before UI compositing.
     pub fn draw_scene(&mut self, input: SceneInput<'_>, exposure: f32) -> Result<(), GraphError> {
-        self.draw_with_output(input, |graph, view, target| {
-            output::tone_map_neutral(graph, TONE_MAP, view, target, exposure)
-        })
+        if self.eye.is_some()
+            && (!exposure.is_normal()
+                || exposure <= 0.0
+                || exposure > f32::MAX / (65536.0 * 2.0_f32.powi(48)))
+        {
+            return Err(GraphError::invalid_input(
+                "scene exposure is outside the finite camera display range",
+            ));
+        }
+        self.draw_with_output(input, exposure, None)
     }
 
     /// Composite geometry rendered over transparent black with the source sky
@@ -711,19 +856,14 @@ impl Frame<'_> {
         input: SceneInput<'_>,
         film: output::FilmOutput<'_>,
     ) -> Result<(), GraphError> {
-        self.draw_with_output(input, |graph, view, target| {
-            output::film_composite(graph, TONE_MAP, view, target, film)
-        })
+        self.draw_with_output(input, 1., Some(film))
     }
 
     fn draw_with_output(
         &mut self,
         input: SceneInput<'_>,
-        compose: impl FnOnce(
-            &mut Graph,
-            sashiko_renderer_core::graph::ImageView,
-            ImageHandle,
-        ) -> Result<PassHandle, GraphError>,
+        scale: f32,
+        film: Option<output::FilmOutput<'_>>,
     ) -> Result<(), GraphError> {
         if self.linear.is_some() {
             return Err(GraphError::invalid_input(
@@ -735,6 +875,7 @@ impl Frame<'_> {
         {
             self.depth = images.depth;
         }
+        self.scene_scale = Some(scale);
         let hdr = images.color;
         let view = self.graph().image_view(hdr, 0, 0)?;
         let scaled = self.camera.extent != self.output_extent;
@@ -745,7 +886,23 @@ impl Frame<'_> {
         } else {
             self.new_target()?
         };
-        compose(self.graph(), view, target)?;
+        if let Some(eye) = self.eye.as_deref() {
+            let g = self.recording.graph();
+            let source = if let Some(film) = film {
+                let [w, h] = self.camera.extent;
+                let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
+                output::film_composite(g, TONE_MAP, view, image, film)?;
+                self.raw_film = Some(image);
+                image
+            } else {
+                hdr
+            };
+            self.update = eye.draw(g, source, target, scale, self.delta)?;
+        } else if let Some(film) = film {
+            output::film_composite(self.graph(), TONE_MAP, view, target, film)?;
+        } else {
+            output::tone_map_neutral(self.graph(), TONE_MAP, view, target, scale)?;
+        }
         if scaled {
             let image = self.graph().image_view(target, 0, 0)?;
             let [w, h] = self.output_extent;
@@ -781,11 +938,29 @@ impl Frame<'_> {
         output::write_sdr(self.graph(), TRANSFER, source, target, encoding)
     }
 
+    fn exposure_readback(&mut self) -> Result<Option<ExposureReadback>, GraphError> {
+        let (Some(eye), Some(scale)) = (self.eye.as_ref(), self.scene_scale) else {
+            return Ok(None);
+        };
+        let settings = eye.settings;
+        let locked = eye.locked;
+        let pixels = self
+            .update
+            .map(|u| self.graph().readback_image(EXPOSURE_READBACK, u.image))
+            .transpose()?;
+        Ok(Some(ExposureReadback {
+            settings,
+            locked,
+            scale,
+            pixels,
+        }))
+    }
     /// Submit this frame and obtain its sRGB readback ticket without waiting.
     pub fn capture(mut self) -> PipelineResult<Capture> {
         let image = self.output(SdrOutput::capture(self.fxaa))?.raw_image();
         let extent = self.output_extent;
-        self.submit_capture(image, extent, 4)
+        let exposure = self.exposure_readback()?;
+        self.submit_capture(image, extent, 4, exposure)
     }
 
     /// Native D32 floating-point values after scene rasterization, before overlays.
@@ -795,7 +970,7 @@ impl Frame<'_> {
             .depth
             .ok_or("scene did not expose single-sample depth")?;
         let extent = self.camera.extent;
-        self.submit_capture(image, extent, 4)
+        self.submit_capture(image, extent, 4, None)
     }
     /// Capture the composed linear film as tightly packed RGBA16F, before
     /// display clipping and encoding. Prepared by headless physical-film views.
@@ -803,9 +978,14 @@ impl Frame<'_> {
         if !self.film_capture {
             return Err("linear film capture requires a prepared headless film output".into());
         }
-        let image = self.linear.ok_or("draw the film before capturing it")?;
-        let extent = self.output_extent;
-        self.submit_capture(image, extent, 8)
+        let (image, extent) = match self.raw_film {
+            Some(raw) => (raw, self.camera.extent),
+            None => (
+                self.linear.ok_or("draw the film before capturing it")?,
+                self.output_extent,
+            ),
+        };
+        self.submit_capture(image, extent, 8, None)
     }
 
     fn submit_capture(
@@ -813,6 +993,7 @@ impl Frame<'_> {
         image: ImageHandle,
         extent: [u32; 2],
         texel_bytes: usize,
+        exposure: Option<ExposureReadback>,
     ) -> PipelineResult<Capture> {
         let slot = self
             .captures
@@ -821,8 +1002,12 @@ impl Frame<'_> {
             .ok_or("outstanding captures exhaust the prepared frame count")?;
         let pixels = self.graph().readback_image(READBACK, image)?;
         let accepted: FrameSubmission = self.recording.submit()?;
+        if let (Some(eye), Some(update)) = (self.eye, self.update) {
+            eye.accept(&accepted, update)?;
+        }
         self.captures[slot].frame = Some(accepted.id());
         Ok(Capture {
+            exposure,
             abandoned: Arc::clone(&self.captures[slot].abandoned),
             consumed: AtomicBool::new(false),
             slot,

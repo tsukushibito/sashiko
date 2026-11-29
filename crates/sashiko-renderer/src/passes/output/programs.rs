@@ -151,3 +151,93 @@ static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
     ),
     ..TONE_NEUTRAL
 };
+const fn sampled(binding: u32) -> BindingLayout {
+    BindingLayout {
+        group: 0,
+        binding,
+        kind: BindingType::SampledImage,
+        min_size: 0,
+        stages: ShaderStages::FRAGMENT,
+    }
+}
+macro_rules! display_program {
+    ($name:ident,$module:literal,$bytes:expr,$slots:expr,$nonfiltering:expr) => {
+        pub(crate) const fn $name() -> ManagedRasterProgram {
+            static PROGRAM: RasterProgramDescriptor = RasterProgramDescriptor {
+                parameters: RasterParameterLayout {
+                    size: $bytes,
+                    stages: ShaderStages::FRAGMENT,
+                },
+                bindings: $slots,
+                binding_bytes: &[0; $slots.len()],
+                sampling_pairs: &[],
+                shaders: fullscreen_triangle_shaders(
+            packaged_shaders!(module:$module,folder:"",nonfiltering:$nonfiltering),
+                    Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
+                        register: 7,
+                        space: 0,
+                    }),
+                ),
+                ..TONE_NEUTRAL
+            };
+            // SAFETY: Each fullscreen kernel uses the declared read-only images,
+            // constants and one color attachment. All texel addresses are bounded.
+            unsafe { ManagedRasterProgram::from_trusted_descriptor(&PROGRAM) }
+        }
+    };
+}
+display_program!(
+    adapt,
+    "exposure_adapt.frag",
+    16,
+    &[sampled(0), sampled(1)],
+    &[(0, 0), (0, 1)]
+);
+display_program!(
+    display_neutral,
+    "display_curve.frag",
+    8,
+    &[sampled(0), sampled(1)],
+    &[(0, 0), (0, 1)]
+);
+display_program!(
+    display_agx,
+    "display_agx.frag",
+    8,
+    &[sampled(0), sampled(1), sampled(2)],
+    &[(0, 0), (0, 1), (0, 2)]
+);
+
+pub(crate) const fn meter() -> sashiko_renderer_core::program::ManagedProgram {
+    use sashiko_renderer_core::program::{
+        ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups, ManagedProgram,
+    };
+    static PROGRAM: ComputeProgramDescriptor = ComputeProgramDescriptor {
+        entry: "main",
+        workgroup_size: [64, 1, 1],
+        bindings: &[
+            BindingLayout {
+                stages: ShaderStages::COMPUTE,
+                ..sampled(0)
+            },
+            BindingLayout {
+                group: 1,
+                binding: 0,
+                stages: ShaderStages::COMPUTE,
+                kind: BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+                min_size: 0,
+            },
+        ],
+        dispatch: DispatchContract {
+            workgroups: DispatchWorkgroups::Image2d {
+                group: 1,
+                binding: 0,
+            },
+            bytes: &[0, 0],
+        },
+        shaders: packaged_shaders!(module:"exposure_meter.comp",folder:"",nonfiltering:&[(0,0)]),
+    };
+    // SAFETY: One group is dispatched for a single output texel. All 64 lanes
+    // reach both barriers and atomically accumulate bounded histogram indices.
+    unsafe { ManagedProgram::from_trusted_descriptor(&PROGRAM) }
+}
