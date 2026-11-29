@@ -9,7 +9,24 @@
 
 2026-11-29、RTX 3060、ドライバー610.88。モデルと粗さの選択方法は[標準PBR材質の設計](../design/asset-pipeline.md#標準pbr材質の直接拡散反射)に記載した。
 
-### Namaqualandの日向の地面
+<a id="eon-energy"></a>
+
+### EONとGGXを合計した直接光の半球反射率
+
+白い不透明な非金属を吸収ゼロと定義し、F0=0.04、拡散・鏡面粗さ0.79で測った。下表は一定方向から入った光のうち、全出射方向に戻る割合。倍精度で192×768方向を積分した。光と視線を入れ替えた一様入射の積分でも同じ値になった。
+
+| 入射角 | 0° | 60° | 75° | 85° |
+| --- | ---: | ---: | ---: | ---: |
+| 修正前 | 95.81% | 99.61% | 103.33% | 107.35% |
+| 修正後 | 99.98% | 100.01% | 100.04% | 100.09% |
+
+0～89°の6角度、鏡面粗さ0.35・0.55・0.79・1.0、拡散粗さ0・0.5・1.0と鏡面と同じ値を試し、白の最大絶対誤差は0.305ポイント。吸収のあるベースカラー0.2も併測した。追加の平滑面試験では鏡面を別シードの可視法線131,072サンプルで積分し、89.9°・鏡面粗さ0.035で98.22%だった。相反性と近似誤差は別々に記録した。Vulkan・D3D12で白い平面を垂直画角170°、512²・1024²で撮影。85°の1024²では両APIで画角内に98.710%、同じ画角の倍精度積分で98.748%。この画角には水平線付近の寄与が含まれない。[全測定値](diffuse/eon-energy.json)
+
+Namaqualandの4K固定視点 `vista` では丘Aの太陽の拡散反射（線形平均輝度）が0.08950→0.08565、UE5.8は0.09645。丘Bは0.30507→0.29841、UE5.8は0.31156。通常照明でのUE5比はAが−4.98%→−7.26%、Bが−5.08%→−6.67%。同じクック済みシーンと照明条件で比較し、UE5には既存の同一視点キャプチャを使用した。RTX 3060のGPU Graph時間は5回のウォームアップ後に各40フレーム×3回を測定し、各回の中央値の中央値でVulkan 15.65→16.15 ms、D3D12 17.06→18.24 ms。線形画像の読み戻しを含む。[同一視点の静止画](diffuse/eon-hill.jpg)
+
+MERLの7材質でF0=0.04、鏡面と拡散の粗さを共通として再フィットした。各147方向のホールドアウトで対数RMSEの材質平均は0.1704→0.1666。ピンクの碧玉と白大理石で誤差が減り、ベージュの布と青ゴムで増えた。ベースカラーの実測値がないNamaqualandの丘では、画像差だけから両エンジンの物理的な順位は決められない。[材質別の測定値](diffuse/eon-energy.json)・[MERLデータと利用条件](https://zenodo.org/records/8101681)
+
+### Namaqualandの日向の地面（EON補正前の比較）
 
 接地を合わせた視点b、3840×2160、太陽6 lx。直接光の線形RGBからベースカラーを黒にした同じフレームを引き、GGXの鏡面成分を分離した。材質のモデルIDだけを切り替え、露出、太陽、法線、圧縮テクスチャ、VSMは固定した。UE5.8の同じ視点の既存SceneColorを使用した。220×190画素の線形Rec.709輝度の平均を示す。[静止画](diffuse/ground.png)・[両APIの誤差](diffuse/ground.json)
 
@@ -25,7 +42,7 @@
 
 ### 実装の数値確認とGPU時間
 
-独立したNumPy倍精度計算と65×65の中央画素を比較。検証平面は照度3 lx、カメラから3 m、鏡面粗さ0.45、拡散粗さ0.82。入射と視線を法線から0°、斜入射の反対方位、78°の同方位に振った。半球積分は白い誘電体で方向と粗さを掃引した。拡散成分の最大反射率はLambert 0.960、Burley 1.345、Chan 1.043、EON 0.960。BurleyとChanでは条件によって拡散単独で入射エネルギーを超える。[GPU対FP64](diffuse/oracle.json)
+NumPy倍精度計算と65×65の中央画素を比較。検証平面は照度3 lx、カメラから3 m、鏡面粗さ0.45、拡散粗さ0.82。入射と視線を法線から0°、斜入射の反対方位、78°の同方位に振った。修正後のEONを含む64条件をVulkan/D3D12、Forward/Deferredで確認した。半球積分は白い誘電体で方向と粗さを掃引した。拡散成分の最大反射率はLambert 0.960、Burley 1.345、Chan 1.043、EON 0.987。BurleyとChanでは条件によって拡散単独で入射エネルギーを超える。[GPU対FP64](diffuse/oracle.json)
 
 矩形光源は受光面に平行な3配置、2粗さ、非Lambertの3方式を112×112点のGauss積分と比較した。小領域を2²・4²・8²・16²と増やしたとき、最大RGB相対誤差はそれぞれ6.77%、1.14%、0.29%、0.07%。これを根拠に直接光の標準設定を4²とした。[矩形光源の誤差](diffuse/rectangle.json)
 
@@ -41,7 +58,7 @@ Khronosの2シーンを同じ視点・白色平行光でクックし、2 API × 
 MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）。CompareNormalはEric Chadwick / DGG（2024、CC0、glTFロゴはKhronos Group）。上の比較画像はSashikoで照明・撮影したもの。CompareNormalのJPEG法線画像は復号した画素をPNGに格納してクックした。[MetalRoughSpheres配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres)・[CompareNormal配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CompareNormal)
 
 
-### MERLの実測BRDFとの一致度
+### MERLの実測BRDFとの一致度（100材質はEON補正前の比較）
 
 100材質すべてを照明・視線の極角2°から82°（8°刻み）、相対方位0°から180°（15°刻み）でサンプルし、相反関係で重複する方向を除いた。MERL公式リーダーの平方根による半角索引、最近傍セル、RGBスケールを使用した。角度ブロックを決定的に分割し、各材質684方向でフィット、別の174方向で評価した。鏡面GGXのRGB F0・粗さをまずLambertと同時推定し、以降は全方式で固定した。この推定手順はLambertに有利になり得る。各方式に許す変数は拡散RGBと、角度応答を持つ方式の拡散粗さ。観測値は拡散と鏡面の合計であり、布の繊維・金属の複雑な反射も残差に入る。
 
@@ -69,6 +86,7 @@ $d = 'build/tasks/sashiko-zsjs'
 $bins = @('--cooker','target/release/sashiko-asset-cook.exe','--meter','target/release/diffuse-meter.exe')
 python tools/diffuse/capture.py $d "$d/public" @bins
 python tools/diffuse/oracle.py "$d/oracle" @bins
+python tools/diffuse/furnace.py "$d/furnace.json"
 python tools/diffuse/rectangle.py "$d/rectangle.json"
 python tools/diffuse/merl.py "$d/BRDFDatabase.zip" "$d/merl"
 ```

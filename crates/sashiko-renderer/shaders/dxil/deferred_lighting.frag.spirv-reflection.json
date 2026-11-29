@@ -6,7 +6,7 @@
         }
     ],
     "types" : {
-        "_5" : {
+        "_6" : {
             "name" : "type.ConstantBuffer.CameraData",
             "members" : [
                 {
@@ -75,7 +75,7 @@
                 }
             ]
         },
-        "_19" : {
+        "_20" : {
             "name" : "type.ReflectionMetadata",
             "members" : [
                 {
@@ -124,7 +124,7 @@
                 }
             ]
         },
-        "_21" : {
+        "_22" : {
             "name" : "type.Reconstruction",
             "members" : [
                 {
@@ -245,21 +245,21 @@
     ],
     "ubos" : [
         {
-            "type" : "_5",
+            "type" : "_6",
             "name" : "type.ConstantBuffer.CameraData",
             "block_size" : 464,
             "set" : 0,
             "binding" : 0
         },
         {
-            "type" : "_19",
+            "type" : "_20",
             "name" : "type.ReflectionMetadata",
             "block_size" : 1824,
             "set" : 2,
             "binding" : 5
         },
         {
-            "type" : "_21",
+            "type" : "_22",
             "name" : "type.Reconstruction",
             "block_size" : 64,
             "set" : 0,

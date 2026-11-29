@@ -27,7 +27,7 @@ float3 evaluate_brdf(
     float3 fresnel = f0 + (1.0 - f0) * schlick;
     float3 diffuse = (1.0 - fresnel) * diffuse_color / PI;
     if (diffuse_model != 0u)
-        diffuse = diffuse_response(diffuse_model, diffuse_roughness, diffuse_color, f0,
+        diffuse = diffuse_response(diffuse_model, diffuse_roughness, roughness, diffuse_color, f0,
             saturate(nl), saturate(nv), saturate(nh), saturate(vh), schlick) / PI;
     float3 specular = fresnel * distribution * visibility;
     return diffuse + specular;

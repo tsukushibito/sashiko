@@ -1,9 +1,26 @@
 #ifndef SASHIKO_DIFFUSE_BRDF_HLSLI
 #define SASHIKO_DIFFUSE_BRDF_HLSLI
 
+#include "eon_balance.hlsli"
+
+float2 eon_endpoints(uint index) {
+    uint packed = EON_BALANCE[index];
+    return f16tof32(uint2(packed & 65535u, packed >> 16));
+}
+
+float eon_factor(float mu, float spec_rough, float diff_rough) {
+    float2 uv = float2(sqrt(mu), spec_rough) * (EON_SIZE - 1u);
+    uint2 cell = min(uint2(uv), EON_SIZE - 2u);
+    uint i = cell.y * EON_SIZE + cell.x;
+    float2 f = uv - cell;
+    float2 endpoints = lerp(lerp(eon_endpoints(i), eon_endpoints(i+1u), f.x),
+        lerp(eon_endpoints(i+EON_SIZE), eon_endpoints(i+EON_SIZE+1u), f.x), f.y);
+    return lerp(endpoints.x, endpoints.y, diff_rough);
+}
+
 // Return pi times the diffuse BRDF, including the dielectric energy split.
 // rough is the effective diffuse roughness, independent of the specular lobe.
-float3 diffuse_response(uint model, float rough, float3 albedo, float3 f0,
+float3 diffuse_response(uint model, float rough, float spec_rough, float3 albedo, float3 f0,
                         float nl, float nv, float nh, float vh, float fresnel_weight) {
     float3 transmission = (1.0 - f0) * (1.0 - fresnel_weight);
     if (model == 1u) {
@@ -30,8 +47,10 @@ float3 diffuse_response(uint model, float rough, float3 albedo, float3 f0,
         float s = 2.0 * vh * vh - 1.0 - nv * nl;
         float a = 1.0 - r * (1.0 - 1.0/(1.5 - 2.0/(3.0*3.14159265)));
         float single = a * (1.0 + r * max(s / max(max(nv,nl),1e-6), s));
-        float multiple = 1.0 - a * (1.0 + r * 0.262048 * (1.0 - nv));
-        return transmission * rho * (single + rho * multiple);
+        float multiple = 1.0 - a * (1.0 + r * 0.262048 * (1.0 - 0.5*(nl+nv)));
+        // Reciprocal substrate, balanced against the hemispherical GGX energy.
+        float layer = eon_factor(nl, spec_rough, rough) * eon_factor(nv, spec_rough, rough);
+        return ((1.0 - f0) / 0.96) * layer * rho * (single + rho * multiple);
     }
     return transmission * albedo;
 }

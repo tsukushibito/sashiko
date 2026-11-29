@@ -84,7 +84,7 @@ float3 rect_radiance(LocalLight light, float3 position, float3 n, float3 v,
                 float weight = rect_cosine_integral(patch,float4(1,0,0,1));
                 float3 l = unit_or(center,n), half_vector = unit_or(l+v,n);
                 float vh = saturate(dot(v,half_vector));
-                integrated += weight * diffuse_response(diffuse_model, diffuse_roughness,
+                integrated += weight * diffuse_response(diffuse_model, diffuse_roughness, roughness,
                     diffuse_color, f0, saturate(dot(n,l)), nv, saturate(dot(n,half_vector)), vh, pow(1-vh,5.0));
             }
         }

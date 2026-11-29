@@ -78,7 +78,7 @@ def fit(name, g, rgb, held):
 
         def residual(p):
             return (
-                log_value(fixed + diffuse(model, gt, p[:3], f0, p[-1])) - observed
+                log_value(fixed + diffuse(model, gt, p[:3], f0, p[-1], rough)) - observed
             ).ravel()
 
         if model == "lambert":
@@ -92,7 +92,7 @@ def fit(name, g, rgb, held):
             params = min(fits, key=lambda fit: fit.cost).x
         ge = subset(g, test)
         prediction = specular(ge, f0, rough) + diffuse(
-            model, ge, np.array(params[:3]), f0, params[3]
+            model, ge, np.array(params[:3]), f0, params[3], rough
         )
         rows.append(
             dict(
@@ -144,6 +144,7 @@ def charts(table, rows, output):
                     np.array(row["albedo"]),
                     np.array(row["f0"]),
                     row["diffuse_roughness"],
+                    row["specular_roughness"],
                 )
             )
     sheet = Image.new("RGB", (800, 360), "#181b21")

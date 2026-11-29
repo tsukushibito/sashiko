@@ -127,7 +127,7 @@ def run(args):
                 3
                 * light[2]
                 * (
-                    diffuse(m, g, albedo * (1 - metallic), f0, 0.82)
+                    diffuse(m, g, albedo * (1 - metallic), f0, 0.82, 0.45)
                     + specular(g, f0, 0.45)
                 )
             )

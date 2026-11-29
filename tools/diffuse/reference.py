@@ -1,5 +1,9 @@
 """FP64 direct reflectance references; angles are outward, values in sr^-1."""
 
+from functools import lru_cache
+from pathlib import Path
+import re
+
 import numpy as np
 
 MODELS = ("lambert", "burley2012", "chan2018", "eon")
@@ -30,7 +34,32 @@ def specular(g, f0, rough):
     return density * 0.5 / np.maximum(shadow, 1e-6) * (f0 + (1 - f0) * (1 - vh) ** 5)
 
 
-def diffuse(model, g, albedo, f0, rough):
+@lru_cache(maxsize=1)
+def balance_table():
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "crates/sashiko-renderer/shaders/eon_balance.hlsli"
+    )
+    words = np.array(
+        [int(s, 16) for s in re.findall(r"0x[0-9a-f]+", path.read_text())], "<u4"
+    )
+    size = int(np.sqrt(words.size))
+    return words.view("<f2").astype(float).reshape(size, size, 2)
+
+
+def eon_factor(mu, specular_roughness, rough):
+    table = balance_table()
+    scale = len(table) - 1
+    x = np.sqrt(mu) * scale
+    y = specular_roughness * scale
+    i = np.minimum(x.astype(int), scale - 1)
+    j = min(int(y), scale - 1)
+    endpoints = table[j] + (y - j) * (table[j + 1] - table[j])
+    factors = endpoints[:, 0] + rough * (endpoints[:, 1] - endpoints[:, 0])
+    return factors[i] + (x - i) * (factors[i + 1] - factors[i])
+
+
+def diffuse(model, g, albedo, f0, rough, specular_roughness=None):
     nl, nv, nh, vh = g
     macro = (1 - f0) * (1 - (1 - vh) ** 5)
     if model == "lambert":
@@ -64,8 +93,10 @@ def diffuse(model, g, albedo, f0, rough):
     directional = a * (
         1 + r * np.where(s > 0, s / np.maximum(np.maximum(nl, nv), 1e-6), s)
     )
-    multi = 1 - a * (1 + r * 0.262048 * (1 - nv))
-    return macro * rho * (directional + rho * multi) / np.pi
+    multi = 1 - a * (1 + r * 0.262048 * (1 - 0.5 * (nl + nv)))
+    spec = rough if specular_roughness is None else specular_roughness
+    layer = eon_factor(nl, spec, rough) * eon_factor(nv, spec, rough)
+    return ((1 - f0) / 0.96) * layer * rho * (directional + rho * multi) / np.pi
 
 
 def vector(theta, phi):
