@@ -385,7 +385,7 @@ pub(crate) struct Resource {
     pub initial: Range<usize>,
     pub read_only_input: bool,
     pub written_in_graph: bool,
-    pub export_mips: u32,
+    pub export_mips: Option<u32>,
 }
 
 /// Resource identity, description and diagnostic names shared by independent draw recorders.
@@ -491,7 +491,7 @@ impl Graph {
             initial: start..data.initial_ranges.len(),
             read_only_input: false,
             written_in_graph: false,
-            export_mips: 0,
+            export_mips: None,
         });
         data.exported.push(false);
         Ok(index)
@@ -793,7 +793,7 @@ impl Graph {
     pub fn export_image(&mut self, image: ImageHandle) -> Result<(), GraphError> {
         let id = self.image_id(image)?;
         self.single_sample_image(id)?;
-        self.data_mut().resources[id].export_mips = 0;
+        self.data_mut().resources[id].export_mips = None;
         self.export(id);
         Ok(())
     }
@@ -815,9 +815,17 @@ impl Graph {
                 id,
             ));
         }
-        if !self.data().exported[id] || self.data().resources[id].export_mips != 0 {
-            self.data_mut().resources[id].export_mips |= mip_mask(levels);
+        if !self.data().exported[id] || self.data().resources[id].export_mips.is_some() {
+            *self.data_mut().resources[id].export_mips.get_or_insert(0) |= mip_mask(levels);
         }
+        self.export(id);
+        Ok(())
+    }
+    // Retain the allocation after a private upload step. No mip contents are
+    // requested here. The side-effecting copy supplies the resource lifetime.
+    pub(crate) fn retain_upload_image(&mut self, image: ImageHandle) -> Result<(), GraphError> {
+        let id = self.image_id(image)?;
+        self.data_mut().resources[id].export_mips = Some(0);
         self.export(id);
         Ok(())
     }

@@ -8,7 +8,7 @@ use sashiko_renderer::{
     core::{
         graph::{BufferDesc, ImageDesc},
         program::SamplerDescriptor,
-        runtime::{FrameId, ManagedImage},
+        runtime::{FrameId, ManagedImage, TextureUpload},
     },
     material::{MaterialHandle, MaterialTextures},
     mesh::{MeshData, MeshHandle},
@@ -75,6 +75,7 @@ struct Decoded {
     reserved: bool,
     uploaded: [Option<Arc<ManagedImage>>; 4],
     pending: Option<FrameId>,
+    upload: Option<TextureUpload>,
 }
 enum Change {
     Read(usize, JoinHandle<Result<Decoded, String>>),
@@ -98,8 +99,20 @@ pub(super) struct Stream {
     prepared_images: Vec<ImageDesc>,
     samplers: Vec<SamplerDescriptor>,
     change: Option<Change>,
+    selection: Option<Selection>,
+    idle: bool,
+    next_retry: Option<Instant>,
     #[cfg(feature = "metrics")]
     metrics: crate::scene::StreamingMetrics,
+}
+
+#[derive(PartialEq)]
+struct Selection {
+    eye: [f32; 3],
+    forward: [f32; 3],
+    fov: f32,
+    height: u32,
+    full: bool,
 }
 
 fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
@@ -112,7 +125,6 @@ fn decode(
     store: &ObjectStore,
     detail: &StreamDetail,
     base: [Option<BlobRef>; 4],
-    transfer: u64,
     owns_mesh: bool,
     uploaded: [Option<Arc<ManagedImage>>; 4],
 ) -> PipelineResult<Decoded> {
@@ -170,13 +182,7 @@ fn decode(
             let owner = store.load(&reference)?;
             let image = owner.image()?;
             image.texture_desc(slot)?;
-            let candidate = fitting_mips(image, transfer);
-            if candidate.as_ref().is_some_and(|img| {
-                base[i].is_none_or(|fallback| img.pixels.len() as u64 + 24 > fallback.size)
-                    || image.pixels.len() as u64 <= transfer
-            }) {
-                maps[i] = candidate;
-            }
+            maps[i] = Some(image.clone());
         }
     }
     Ok(Decoded {
@@ -186,29 +192,8 @@ fn decode(
         reserved: false,
         uploaded,
         pending: None,
+        upload: None,
     })
-}
-
-// Keep a complete suffix so the sampler can use every coarser level.
-// A partial authored chain may have no level small enough for this budget.
-fn fitting_mips(image: &ImageBlob, budget: u64) -> Option<ImageBlob> {
-    let (mut width, mut height) = (image.width, image.height);
-    let mut offset = 0;
-    for levels in (1..=image.mip_levels).rev() {
-        if (image.pixels.len() - offset) as u64 <= budget {
-            return Some(ImageBlob {
-                width,
-                height,
-                mip_levels: levels,
-                format: image.format,
-                pixels: image.pixels[offset..].to_vec(),
-            });
-        }
-        offset += usize::try_from(image.format.level_bytes(width, height)?).ok()?;
-        width = (width / 2).max(1);
-        height = (height / 2).max(1);
-    }
-    None
 }
 
 impl Stream {
@@ -246,7 +231,7 @@ impl Stream {
                             textures.push(SharedTexture {
                                 owner: Weak::new(),
                                 selected: false,
-                                cost: image.size.min(config.transfer_bytes),
+                                cost: image.size.saturating_sub(24),
                             });
                             textures.len() - 1
                         }),
@@ -288,6 +273,9 @@ impl Stream {
                 .collect(),
             samplers: Vec::new(),
             change: None,
+            selection: None,
+            idle: false,
+            next_retry: None,
             #[cfg(feature = "metrics")]
             metrics: Default::default(),
         })
@@ -405,16 +393,32 @@ impl Stream {
     }
     fn select(
         &mut self,
-        scene: &mut DisplayScene,
+        objects: &mut [RenderObject],
         view: &PerspectiveView,
         height: u32,
         full: bool,
-    ) {
+    ) -> bool {
+        let key = Selection {
+            eye: view.position,
+            forward: view.forward,
+            fov: view.vertical_fov_degrees,
+            height,
+            full,
+        };
+        let now = Instant::now();
+        if self.selection.as_ref() == Some(&key) && self.next_retry.is_none_or(|t| now < t) {
+            return false;
+        }
+        self.selection = Some(key);
+        self.idle = false;
+        self.next_retry = None;
         let eye = Vec3::from(view.position);
         let forward = Vec3::from(view.forward).normalize_or_zero();
         let focal = 0.5 * height as f32 / (0.5 * view.vertical_fov_degrees.to_radians()).tan();
-        let now = Instant::now();
         for g in &mut self.groups {
+            if let Some(time) = g.retry.filter(|&t| now < t) {
+                self.next_retry = Some(self.next_retry.map_or(time, |t| t.min(time)));
+            }
             g.weight = 0.;
             g.wanted = false;
             let Some(base) = g.base else { continue };
@@ -423,15 +427,16 @@ impl Stream {
                 for m in &mut g.members[section.members.clone()] {
                     let offset = m.center - eye;
                     let pixels = focal * m.diameter / offset.length().max(0.02);
-                    m.near =
+                    let near =
                         full || pixels >= g.detail.min_pixels * if m.near { 0.95 } else { 1.05 };
-                    let pair = if m.near {
-                        g.live.as_ref().map_or(base, |r| r.pair)
-                    } else {
-                        base
-                    };
-                    scene.objects[m.object].mesh = pair.0;
-                    scene.objects[m.object].material = pair.1;
+                    if near != m.near {
+                        m.near = near;
+                        if let Some(r) = &g.live {
+                            let pair = if near { r.pair } else { base };
+                            objects[m.object].mesh = pair.0;
+                            objects[m.object].material = pair.1;
+                        }
+                    }
                     if ahead && (full || offset.dot(forward) > -m.diameter) {
                         g.weight = g.weight.max(pixels / g.detail.min_pixels);
                     }
@@ -490,6 +495,7 @@ impl Stream {
                 }
             }
         }
+        true
     }
     pub(super) fn tick(
         &mut self,
@@ -499,9 +505,14 @@ impl Stream {
         height: u32,
         full: bool,
     ) -> PipelineResult<()> {
-        self.select(scene, view, height, full);
+        if !self.select(&mut scene.objects, view, height, full) && self.idle {
+            return Ok(());
+        }
         if let Some(change) = self.change.take() {
             self.change = self.advance(change, scene, renderer)?;
+            if self.change.is_none() {
+                self.selection = None;
+            }
             return Ok(());
         }
         if let Some(g) = self
@@ -532,6 +543,7 @@ impl Stream {
                 scene.objects[m.object].material = base.1;
             }
             g.live = None;
+            self.selection = None;
             #[cfg(feature = "metrics")]
             {
                 self.metrics.evictions += 1;
@@ -554,17 +566,17 @@ impl Stream {
             let store = scene.store.clone();
             let detail = g.detail.clone();
             let owns_mesh = g.owns_mesh;
-            let limit = self.transfer;
             let shared = g
                 .textures
                 .map(|t| t.and_then(|index| self.textures[index].owner.upgrade()));
             self.change = Some(Change::Read(
                 i,
                 std::thread::Builder::new().spawn(move || {
-                    decode(&store, &detail, base, limit, owns_mesh, shared)
-                        .map_err(|e| e.to_string())
+                    decode(&store, &detail, base, owns_mesh, shared).map_err(|e| e.to_string())
                 })?,
             ));
+        } else {
+            self.idle = true;
         }
         Ok(())
     }
@@ -669,22 +681,46 @@ impl Stream {
                         && d.uploaded[k].is_none()
                     {
                         let desc = img.texture_desc(slot)?;
-                        renderer.check_texture_support(desc, true)?;
-                        let (frame, owner) = match renderer.upload_texture_mips(
-                            "scene texture",
-                            desc,
-                            0..desc.mip_levels,
-                            &img.pixels,
-                        ) {
+                        if d.upload.is_none() {
+                            renderer.check_texture_support(desc, true)?;
+                        }
+                        let size = img.pixels.len() as u64;
+                        #[cfg(feature = "metrics")]
+                        let prior = d.upload.as_ref().map_or(0, TextureUpload::submitted_bytes);
+                        let result = if size <= self.transfer {
+                            renderer
+                                .upload_texture_mips(
+                                    "scene texture",
+                                    desc,
+                                    0..desc.mip_levels,
+                                    &img.pixels,
+                                )
+                                .map(|(frame, owner)| (frame, Some(owner)))
+                        } else {
+                            renderer.upload_texture_chunk(
+                                "scene texture",
+                                d.upload.get_or_insert_with(|| TextureUpload::new(desc)),
+                                &img.pixels,
+                                self.transfer,
+                            )
+                        };
+                        let (frame, owner) = match result {
                             Ok(v) => v,
                             Err(e) if retryable(&e) => return Ok(Some(Change::Upload(i, d))),
                             Err(e) => return Err(e.into()),
                         };
-                        d.uploaded[k] = Some(Arc::new(owner));
                         d.pending = Some(frame);
                         #[cfg(feature = "metrics")]
                         {
-                            self.metrics.submitted_texture_bytes += img.pixels.len() as u64;
+                            self.metrics.submitted_texture_bytes +=
+                                (d.upload
+                                    .as_ref()
+                                    .map_or(img.pixels.len(), TextureUpload::submitted_bytes)
+                                    - prior) as u64;
+                        }
+                        if let Some(owner) = owner {
+                            d.uploaded[k] = Some(Arc::new(owner));
+                            d.upload = None;
                         }
                         return Ok(Some(Change::Upload(i, d)));
                     }
@@ -815,6 +851,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stationary_selection_is_reused_until_inputs_change_or_a_retry_is_due() {
+        let mut stream = Stream::new(
+            SceneStreaming {
+                resident_bytes: 1024,
+                transfer_bytes: 64,
+                max_resident: 1,
+                details: vec![],
+                reservation: Default::default(),
+            },
+            &[],
+        )
+        .unwrap();
+        let mut view = PerspectiveView {
+            position: [0.; 3],
+            forward: [0., 0., 1.],
+            up: [0., 1., 0.],
+            vertical_fov_degrees: 60.,
+            mirror_x: false,
+        };
+        assert!(stream.select(&mut [], &view, 720, false));
+        assert!(!stream.select(&mut [], &view, 720, false));
+        view.position[0] = 1.;
+        assert!(stream.select(&mut [], &view, 720, false));
+        assert!(stream.select(&mut [], &view, 1080, false));
+        assert!(stream.select(&mut [], &view, 1080, true));
+        stream.next_retry = Some(Instant::now());
+        assert!(stream.select(&mut [], &view, 1080, true));
+        assert!(!stream.select(&mut [], &view, 1080, true));
+    }
+
+    #[test]
     fn class_reservation_counts_overlapping_native_objects() {
         assert!(covers(&[3, 7, 3], &[3, 3, 7]));
         assert!(!covers(&[3, 7, 3], &[7, 7]));
@@ -832,38 +899,5 @@ mod tests {
         plan.images[0].width = u32::MAX;
         plan.images[0].height = u32::MAX;
         assert!(!plan.fits(u64::MAX, 1));
-    }
-
-    #[test]
-    fn block_compressed_tail_keeps_whole_blocks_below_four_texels() {
-        let image = ImageBlob {
-            width: 9,
-            height: 5,
-            mip_levels: 4,
-            format: crate::ImageBlobFormat::Bc5,
-            pixels: (0..144).collect(),
-        };
-        let tail = fitting_mips(&image, 48).unwrap();
-        assert_eq!((tail.width, tail.height, tail.mip_levels), (4, 2, 3));
-        assert_eq!(tail.pixels, image.pixels[96..]);
-        assert_eq!(tail.format, image.format);
-        assert!(fitting_mips(&image, 15).is_none());
-    }
-
-    #[test]
-    fn transfer_budget_selects_complete_rectangular_mip_suffix() {
-        let image = ImageBlob {
-            width: 8,
-            height: 2,
-            mip_levels: 4,
-            format: crate::ImageBlobFormat::Rgba8Srgb,
-            pixels: (0..92).collect(),
-        };
-        let tail = fitting_mips(&image, 28).unwrap();
-        assert_eq!((tail.width, tail.height, tail.mip_levels), (4, 1, 3));
-        assert_eq!(tail.pixels, image.pixels[64..]);
-        assert_eq!(tail.format, crate::ImageBlobFormat::Rgba8Srgb);
-        assert_eq!(fitting_mips(&image, 92).unwrap(), image);
-        assert!(fitting_mips(&image, 3).is_none());
     }
 }

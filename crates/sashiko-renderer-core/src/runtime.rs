@@ -34,7 +34,7 @@ pub use preparation::WebGpuConfig;
 pub use preparation::{RuntimeConfig, RuntimeLimits};
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 pub(crate) use queue::{FrameQueue, Observation};
-pub use texture::TextureUploadError;
+pub use texture::{TextureUpload, TextureUploadError};
 #[cfg(all(
     feature = "presentation",
     windows,

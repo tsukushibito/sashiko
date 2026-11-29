@@ -22,7 +22,7 @@ python -B tools/namaqualand/package_windows.py "$vsm" target/release/scene-viewe
 
 ### アプリに組み込む
 
-メッシュと画像を段階的に読む開発用シーンは、固定常駐の歩行パッケージから新しい出力先へ生成する。既定では最低詳細の画像は最長辺512 px、原型の追加予算は768 MiB・40件、転送予算は1回32 MiB。動作の比較には両パッケージに同じカメラ経路を渡す。
+メッシュと画像を段階的に読む開発用シーンは、固定常駐の歩行パッケージから新しい出力先へ生成する。既定では最低詳細の画像は最長辺512 px、原型の追加予算は768 MiB・40件、転送予算は1回32 MiB。動作の比較には両パッケージに同じカメラ経路を渡す。ストリーミング版への変換と Windows 用 ZIP の作成は、元の `display.json` と、AgX を選んだ場合の `agx-base.rgba16f` を引き継ぐ。
 
 ```powershell
 python -B tools/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10/stream --route assets/namaqualand/walk.json

@@ -25,11 +25,7 @@ impl Classify<'_> {
         let instance = self.materials.get(draw.material)?;
         let blend = instance.alpha_mode() == AlphaMode::Blend;
         let caster = draw.casts_shadow
-            && match instance {
-                MaterialInstance::Pbr(_) => !blend,
-                MaterialInstance::Custom(m) => m.definition().shadow().is_some(),
-                MaterialInstance::Unlit(_) => true,
-            };
+            && material_casts_shadow(instance, self.view.virtual_input.is_some())?;
         let bounds = draw.world_bounds(instance);
         let camera = draw.camera_visible && bounds.is_none_or(|b| self.view.visible(b));
         let cascades = std::array::from_fn(|i| {
@@ -54,6 +50,20 @@ impl Classify<'_> {
             rectangle,
             sort_depth,
         })
+    }
+}
+
+pub(crate) fn material_casts_shadow(
+    instance: &MaterialInstance,
+    virtual_sun: bool,
+) -> Result<bool, GraphError> {
+    match instance {
+        MaterialInstance::Pbr(_) => Ok(instance.alpha_mode() != AlphaMode::Blend),
+        MaterialInstance::Custom(m) if m.definition().shadow().is_none() => Ok(false),
+        _ if !virtual_sun => Ok(true),
+        _ => Err(GraphError::invalid_input(
+            "virtual sun shadows require PBR casters; use cascaded shadows for Unlit or custom shadow programs, or disable shadow casting on this object",
+        )),
     }
 }
 

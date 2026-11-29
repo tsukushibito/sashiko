@@ -321,6 +321,15 @@ pub trait AssetPreparation {
         bytes: &[u8],
     ) -> Result<(FrameId, ManagedImage), AssetPrepareError>;
 
+    /// Submit one bounded region of a private texture version.
+    fn upload_texture_chunk(
+        &mut self,
+        name: &str,
+        upload: &mut sashiko_renderer_core::runtime::TextureUpload,
+        chain: &[u8],
+        budget: u64,
+    ) -> Result<(FrameId, Option<ManagedImage>), AssetPrepareError>;
+
     /// Consume this upload completion when available. Poll it only until true.
     fn poll_texture_upload(&mut self, id: FrameId) -> Result<bool, AssetPrepareError>;
 
@@ -384,6 +393,17 @@ pub trait AssetPreparation {
 }
 
 impl<T: AssetTarget> AssetPreparation for T {
+    fn upload_texture_chunk(
+        &mut self,
+        name: &str,
+        upload: &mut sashiko_renderer_core::runtime::TextureUpload,
+        chain: &[u8],
+        budget: u64,
+    ) -> Result<(FrameId, Option<ManagedImage>), AssetPrepareError> {
+        self.poll_draws_before_asset_transfer()?;
+        let (_, pool, runtime) = self.asset_renderer().parts_mut();
+        Ok(upload.submit_next(runtime, pool, name, chain, budget)?)
+    }
     fn check_texture_support(
         &mut self,
         desc: ImageDesc,

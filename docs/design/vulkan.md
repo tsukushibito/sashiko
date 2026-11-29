@@ -544,6 +544,7 @@ process共通採番へ移し、backend間のkey衝突を防いだ。通常frame�
 新規buffer登録、canonical予定内容のrefresh、受理予定exportでdescriptor／初期化範囲を保証し、
 安定snapshotのcloneとGraphへの反復importでは同じ内部内容を再点検しない。
 画像全体の初期化はcanonical範囲から全mip×layerの被覆として導出し、boolの自己申告を受けない。
+`TextureUpload` は未公開画像の所有権を保持し、パック済みブロックを mip 順に送る。部分更新間のハザードとレイアウト遷移は通常の Graph で扱う。投入成功時にカーソルを進め、各 mip の最終ブロックでその mip を初期化済みにする。最後の投入で全 mip の初期化が確認できた画像を返す。中断時の登録解除は既存の遅延解放を使う。
 詳細な保証と失効は[Graphのsnapshot契約](rendergraph.md#runtime-import-snapshots)に従い、
 投入境界のowner・世代・revision、可視化・所有・実GPU完了の扱いは維持する。
 

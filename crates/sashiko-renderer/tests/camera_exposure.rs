@@ -39,6 +39,13 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         positions.map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
     let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2])?)?;
     let mut mats = Materials::default();
+    let mut reference = Renderer::headless(
+        backend,
+        camera,
+        SceneAssets::new(&mut meshes, &mut mats, &[]),
+    )?;
+    assert!(reference.set_exposure_compensation(1.).is_err());
+    validation::check_validation(reference.into_runtime()?)?;
     let mut objects = Vec::new();
     for y in [0.18, 1.44, 0.01125, 0., 128.] {
         let mut p = PbrParams::color([0., 0., 0., 1.]);

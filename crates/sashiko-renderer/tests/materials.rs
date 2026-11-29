@@ -87,6 +87,70 @@ fn overrides_are_typed_and_updates_are_atomic() {
         .unwrap();
     assert_eq!(value(&materials), [0.; 4]);
 }
+
+#[test]
+fn standard_shadow_setup_reports_unsupported_virtual_casters()
+-> sashiko_renderer::pipeline::PipelineResult<()> {
+    use sashiko_renderer::{
+        mesh::{MeshCapacity, MeshData, Meshes},
+        pipeline::*,
+        unlit_forward::{IDENTITY, Vertex},
+    };
+    let camera = CameraView {
+        id: ViewId(0),
+        extent: [16; 2],
+        camera: ViewInput::new(
+            IDENTITY,
+            [0., 0., -1.],
+            [0., 0., 1.],
+            [1., 2.],
+            Projection::Orthographic,
+        )?,
+    };
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 0,
+    })?;
+    let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]].map(|position| Vertex {
+        position,
+        color: [1.; 4],
+    });
+    let mesh = meshes.create(MeshData::unlit(&vertices, &[0, 1, 2])?)?;
+    let mut materials = Materials::default();
+    for material in [
+        materials.create_unlit(Default::default())?,
+        materials.create_custom(&tinted(), &[])?,
+    ] {
+        for (virtual_shadows, casts_shadow) in [(true, true), (true, false), (false, true)] {
+            let mut config = StandardConfig::new(camera.extent);
+            config.virtual_shadows = virtual_shadows;
+            config.shadows = Some(Default::default());
+            let setup = RendererSetup::new(CameraGroup::standard(
+                camera,
+                pbr::Technique::Forward,
+                config,
+            ));
+            let mut object = RenderObject::new(mesh, material);
+            object.casts_shadow = casts_shadow;
+            let objects = [object];
+            let assets = SceneAssets::new(&mut meshes, &mut materials, &objects);
+            if virtual_shadows && casts_shadow {
+                let error = setup
+                    .prepare(assets)
+                    .err()
+                    .expect("unsupported caster accepted");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("virtual sun shadows require PBR casters")
+                );
+            } else {
+                setup.prepare(assets)?;
+            }
+        }
+    }
+    Ok(())
+}
 #[test]
 fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
     assert!(

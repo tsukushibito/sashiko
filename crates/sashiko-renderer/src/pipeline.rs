@@ -20,6 +20,7 @@ use std::{
 };
 
 mod classification;
+pub(crate) use classification::material_casts_shadow;
 mod geometry;
 mod history;
 mod virtual_history;
@@ -130,7 +131,8 @@ struct Resolved {
 /// Settings for the standard scene-linear HDR view.
 #[derive(Clone, Copy, Debug)]
 pub struct StandardConfig {
-    /// Use paged directional shadows for the PBR sun.
+    /// Use paged directional shadows for the PBR sun. Unlit casters and custom
+    /// shadow programs require cascades, or disabled casting on those objects.
     pub virtual_shadows: bool,
     /// Apply FXAA during the frame API's final SDR transfer.
     pub fxaa: bool,

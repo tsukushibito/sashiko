@@ -173,10 +173,15 @@ impl analysis::Input for Input<'_> {
     fn exports(&self) -> impl Iterator<Item = (usize, Range<u64>)> {
         self.exports.iter().flat_map(|&r| {
             let resource = &self.resources[r];
-            let whole = (resource.export_mips == 0).then(|| 0..resource.desc.units());
+            let whole = resource
+                .export_mips
+                .is_none()
+                .then(|| 0..resource.desc.units());
             whole
                 .into_iter()
-                .chain(super::resource::mip_ranges(resource.export_mips))
+                .chain(super::resource::mip_ranges(
+                    resource.export_mips.unwrap_or(0),
+                ))
                 .map(move |range| (r, range))
         })
     }

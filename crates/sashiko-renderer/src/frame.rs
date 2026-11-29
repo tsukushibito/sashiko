@@ -421,15 +421,18 @@ impl Renderer {
             eye.locked = locked;
         }
     }
+    /// Update compensation in stops. Requires camera display processing.
     pub fn set_exposure_compensation(&mut self, ev: f32) -> Result<(), GraphError> {
-        if let Some(eye) = &mut self.eye {
-            let settings = output::CameraDisplay {
-                compensation_ev: ev,
-                ..eye.settings
-            };
-            settings.validate()?;
-            eye.settings = settings;
-        }
+        let eye = self
+            .eye
+            .as_mut()
+            .ok_or_else(|| GraphError::invalid_input("camera display was not prepared"))?;
+        let settings = output::CameraDisplay {
+            compensation_ev: ev,
+            ..eye.settings
+        };
+        settings.validate()?;
+        eye.settings = settings;
         Ok(())
     }
     /// Update projection or viewpoint at the prepared resolution.
@@ -569,15 +572,16 @@ impl Renderer {
         let mut materials = HashSet::new();
         let mut uniforms = 0;
         let mut transforms = 0;
-        let mut casters = 0;
+        let mut casters = assets.preloaded_pairs;
         let mut new_program = false;
         for object in assets.objects.iter() {
             meshes.insert(object.mesh);
+            let material = assets.materials.get(object.material)?;
+            if self.config.virtual_shadows && self.config.shadows.is_some() && object.casts_shadow {
+                crate::pipeline::material_casts_shadow(material, true)?;
+            }
             casters += usize::from(object.casts_shadow);
-            transforms += usize::from(matches!(
-                assets.materials.get(object.material)?,
-                MaterialInstance::Pbr(_)
-            ));
+            transforms += usize::from(matches!(material, MaterialInstance::Pbr(_)));
         }
         meshes.extend(assets.extra_meshes.iter().copied());
         for material in assets

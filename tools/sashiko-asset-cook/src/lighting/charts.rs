@@ -1,5 +1,4 @@
 use super::*;
-use sashiko_asset::MeshVertex;
 
 #[derive(PartialEq)]
 pub(super) struct Repair {
@@ -23,48 +22,152 @@ fn register(
     }
 }
 
-fn flat_uv(m: &MeshBlob) -> bool {
-    let mut occupied = HashMap::new();
-    for face in m.indices.as_chunks::<3>().0 {
-        let vs = face.map(|i| m.vertices[i as usize]);
+// Strict separating-axis test. A shared vertex or edge is a valid chart seam.
+fn overlaps(a: &[glam::DVec2; 3], b: &[glam::DVec2; 3]) -> bool {
+    [(a, b), (b, a)].into_iter().all(|(face, other)| {
+        (0..3).all(|i| {
+            let origin = face[i];
+            let edge = face[(i + 1) % 3] - origin;
+            let side = edge.perp_dot(face[(i + 2) % 3] - origin).signum();
+            other.iter().any(|v| side * edge.perp_dot(*v - origin) > 0.)
+        })
+    })
+}
+
+struct ChartPlan {
+    // Face order matches the index buffer. Flat authored UVs get a private cell.
+    faces: Vec<(usize, bool)>,
+    cells: usize,
+    terrain: bool,
+}
+
+fn coordinates(v: sashiko_asset::MeshVertex, terrain: bool) -> glam::DVec2 {
+    let uv = if terrain {
+        [v.position[0], v.position[2]]
+    } else {
+        v.uv
+    };
+    Vec2::from(uv).as_dvec2()
+}
+
+fn plan(mesh: &MeshBlob, terrain: bool) -> ChartPlan {
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let mut faces = vec![(0, false); triangles.len()];
+    let mut ordered = Vec::with_capacity(triangles.len());
+    for (index, face) in triangles.iter().enumerate() {
+        let vs = face.map(|i| mesh.vertices[i as usize]);
         let [p, q, r] = vs.map(|v| Vec3::from(v.position).as_dvec3());
         if (q - p).cross(r - p).length_squared() == 0. {
             continue;
         }
-        let [a, b, c] = vs.map(|v| Vec2::from(v.uv).as_dvec2());
+        let [a, b, c] = vs.map(|v| coordinates(v, terrain));
         if (b - a).perp_dot(c - a) == 0. {
-            return true;
-        }
-        // A common tiled material maps opposite sides of a box to the same triangle.
-        let mut keys = vs.map(|v| v.uv.map(f32::to_bits));
-        keys.sort();
-        let mut ps = vs.map(|v| v.position.map(f32::to_bits));
-        ps.sort();
-        if occupied.insert(keys, ps).is_some_and(|old| old != ps) {
-            return true;
+            faces[index].1 = true;
+        } else {
+            ordered.push((a.min(b).min(c), a.max(b).max(c), [a, b, c], index));
         }
     }
-    false
+    // Colour the UV intersection graph during an X sweep. Triangles sharing
+    // only an edge can stay in the same cell and keep their shared vertices.
+    ordered.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.3.cmp(&b.3)));
+    let mut active: Vec<usize> = Vec::new();
+    let mut used_at = Vec::new();
+    for (n, (lo, hi, tri, index)) in ordered.iter().enumerate() {
+        active.retain(|&j| ordered[j].1.x > lo.x);
+        for &j in &active {
+            let (min, max, other, id) = &ordered[j];
+            if min.y < hi.y && max.y > lo.y && overlaps(tri, other) {
+                used_at[faces[*id].0] = n;
+            }
+        }
+        let cell = used_at
+            .iter()
+            .position(|&stamp| stamp != n)
+            .unwrap_or(used_at.len());
+        if cell == used_at.len() {
+            used_at.push(usize::MAX);
+        }
+        faces[*index].0 = cell;
+        active.push(n);
+    }
+    let mut cells = used_at.len();
+    for (cell, flat) in &mut faces {
+        if *flat {
+            *cell = cells;
+            cells += 1;
+        }
+    }
+    ChartPlan {
+        faces,
+        cells: cells.max(1),
+        terrain,
+    }
 }
 
-/// Give meshes without usable authored UVs independent, padded triangle charts.
-/// Both LODs occupy separate cells in the same placement rectangle.
-fn atlas(m: &MeshBlob, start: usize, side: u32) -> Result<(MeshBlob, Repair), Error> {
+impl ChartPlan {
+    fn needs_repair(&self) -> bool {
+        self.cells > 1 || self.faces.iter().any(|face| face.1)
+    }
+}
+
+/// Keep the authored coordinates together within each nonoverlapping layer.
+/// A vertex is split only at a chart boundary, retaining all material attributes.
+fn atlas(
+    m: &MeshBlob,
+    plan: &ChartPlan,
+    start: usize,
+    side: u32,
+) -> Result<(MeshBlob, Repair), Error> {
+    let mut bounds = vec![
+        (
+            glam::DVec2::splat(f64::INFINITY),
+            glam::DVec2::splat(f64::NEG_INFINITY)
+        );
+        plan.cells
+    ];
+    let faces = m.indices.as_chunks::<3>().0;
+    for (face, &(cell, flat)) in faces.iter().zip(&plan.faces) {
+        if !flat {
+            for &v in face {
+                let uv = coordinates(m.vertices[v as usize], plan.terrain);
+                bounds[cell].0 = bounds[cell].0.min(uv);
+                bounds[cell].1 = bounds[cell].1.max(uv);
+            }
+        }
+    }
     let mut mesh = MeshBlob {
-        vertices: Vec::with_capacity(m.indices.len()),
+        vertices: Vec::new(),
         indices: Vec::with_capacity(m.indices.len()),
     };
-    let mut uv = Vec::with_capacity(m.indices.len());
-    for (j, face) in m.indices.as_chunks::<3>().0.iter().enumerate() {
-        let n = u32::try_from(start + j)?;
-        for (&i, [u, v]) in face.iter().zip([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]) {
-            let vertex: MeshVertex = m.vertices[i as usize];
-            mesh.indices.push(u32::try_from(mesh.vertices.len())?);
-            mesh.vertices.push(vertex);
-            uv.push([
-                ((n % side) as f32 + u) / side as f32,
-                ((n / side) as f32 + v) / side as f32,
-            ]);
+    let mut uv = Vec::new();
+    let mut remap = HashMap::new();
+    for (face, &(cell, flat)) in faces.iter().zip(&plan.faces) {
+        let n = u32::try_from(start + cell)?;
+        let origin = glam::DVec2::new((n % side) as f64, (n / side) as f64);
+        for (&i, corner) in face.iter().zip([[0., 0.], [1., 0.], [0., 1.]]) {
+            let key = (cell, i);
+            let dest = if let Some(&index) = remap.get(&key) {
+                index
+            } else {
+                let v = m.vertices[i as usize];
+                let (lo, hi) = bounds[cell];
+                let local = if flat {
+                    glam::DVec2::from(corner)
+                } else {
+                    (coordinates(v, plan.terrain) - lo)
+                        / (hi - lo).max(glam::DVec2::splat(f64::MIN_POSITIVE))
+                };
+                let index = u32::try_from(mesh.vertices.len())?;
+                mesh.vertices.push(v);
+                uv.push(
+                    ((origin + 0.125 + local * 0.75) / f64::from(side))
+                        .as_vec2()
+                        .to_array(),
+                );
+                remap.insert(key, index);
+                index
+            };
+            mesh.indices.push(dest);
         }
     }
     Ok((
@@ -86,20 +189,22 @@ pub(super) fn prepare(
 ) -> Result<HashMap<Digest, Repair>, Error> {
     let mut generated = HashMap::new();
     let mut replaced = HashMap::new();
+    let placed: HashSet<_> = scene.placements.iter().map(|p| p.primitive).collect();
     let lods: HashMap<_, _> = scene
         .mesh_lods
         .iter()
         .map(|l| (l.source.hash, (l.reduced, l.min_pixels)))
         .collect();
     for (i, p) in scene.primitives.iter_mut().enumerate() {
-        if ground.contains(&i)
+        if !placed.contains(&i)
             || config.probe_primitives.contains(&i)
             || store.load(&p.material)?.material()?.factors.alpha_mode != AlphaMode::Opaque
         {
             continue;
         }
         let original = p.mesh;
-        if let Some(&r) = replaced.get(&original.hash) {
+        let terrain = ground.contains(&i);
+        if let Some(&r) = replaced.get(&(original.hash, terrain)) {
             p.mesh = r;
             continue;
         }
@@ -108,19 +213,22 @@ pub(super) fn prepare(
             .get(&original.hash)
             .map(|(r, _)| mesh(store, cache, *r))
             .transpose()?;
-        if !flat_uv(&high) && !low.as_ref().is_some_and(|m| flat_uv(m)) {
+        let high_plan = plan(&high, terrain);
+        let low_plan = low.as_ref().map(|m| plan(m, terrain));
+        if !high_plan.needs_repair() && !low_plan.as_ref().is_some_and(ChartPlan::needs_repair) {
+            replaced.insert((original.hash, terrain), original);
             continue;
         }
-        let base = high.indices.len() / 3;
-        let count = base + low.as_ref().map_or(0, |m| m.indices.len() / 3);
+        let base = high_plan.cells;
+        let count = base + low_plan.as_ref().map_or(0, |p| p.cells);
         let side = u32::try_from(count.isqrt() + usize::from(count.isqrt().pow(2) != count))?;
         if side > 2046 / 8 {
-            return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} triangle charts)").into());
+            return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} chart cells)").into());
         }
-        let (m, chart) = atlas(&high, 0, side)?;
+        let (m, chart) = atlas(&high, &high_plan, 0, side)?;
         let r = tiles::save_mesh(m, dir, cache, preview)?;
-        if let Some(alt) = low {
-            let (m, small) = atlas(&alt, base, side)?;
+        if let Some((alt, layout)) = low.zip(low_plan) {
+            let (m, small) = atlas(&alt, &layout, base, side)?;
             let rr = tiles::save_mesh(m, dir, cache, preview)?;
             if rr == r {
                 return Err("ambiguous generated LOD chart".into());
@@ -146,7 +254,7 @@ pub(super) fn prepare(
             scene.virtual_shadow_meshes.insert(r.hash, pieces);
         }
         register(&mut generated, r.hash, chart)?;
-        replaced.insert(original.hash, r);
+        replaced.insert((original.hash, terrain), r);
         p.mesh = r;
     }
     let sources: HashSet<_> = scene.primitives.iter().map(|p| p.mesh.hash).collect();
@@ -155,4 +263,72 @@ pub(super) fn prepare(
         .virtual_shadow_meshes
         .retain(|id, _| sources.contains(id));
     Ok(generated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sashiko_asset::MeshVertex;
+
+    #[test]
+    fn repair_overlapping_islands_but_preserve_shared_edges_and_vertices() {
+        let island = [[0., 0.], [1., 0.], [0., 1.]];
+        for (other, collision) in [
+            ([[0., 1.], [1., 0.], [1., 1.]], false),
+            ([[1., 0.], [2., 0.], [1., 1.]], false),
+            ([[0.2, 0.2], [0.2, 0.4], [0.4, 0.2]], true),
+            ([[0.3, -0.1], [1.3, -0.1], [0.3, 0.9]], true),
+            (island, true),
+        ] {
+            let vertices = [island, other]
+                .into_iter()
+                .enumerate()
+                .flat_map(|(i, tri)| {
+                    tri.map(|uv| MeshVertex {
+                        uv,
+                        position: [uv[0] + 4. * i as f32, 0., uv[1]],
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let mesh = MeshBlob {
+                vertices,
+                indices: (0..6).collect(),
+            };
+            assert_eq!(plan(&mesh, false).needs_repair(), collision);
+            assert!(!plan(&mesh, true).needs_repair());
+            if collision {
+                let (mut repaired, chart) = atlas(&mesh, &plan(&mesh, false), 0, 2).unwrap();
+                for (v, uv) in repaired.vertices.iter_mut().zip(chart.uv) {
+                    v.uv = uv;
+                }
+                assert!(!plan(&repaired, false).needs_repair());
+            }
+        }
+    }
+
+    #[test]
+    fn repair_folded_terrain_and_flat_material_uvs() {
+        let mut mesh = MeshBlob {
+            vertices: vec![],
+            indices: (0..6).collect(),
+        };
+        for height in [0., 1.] {
+            for [x, z] in [[0., 0.], [1., 0.], [0., 1.]] {
+                mesh.vertices.push(MeshVertex {
+                    position: [x, height, z],
+                    ..Default::default()
+                });
+            }
+        }
+        for terrain in [false, true] {
+            let layout = plan(&mesh, terrain);
+            assert_eq!(layout.cells, 2);
+            let (mut result, repair) = atlas(&mesh, &layout, 0, 2).unwrap();
+            for (v, uv) in result.vertices.iter_mut().zip(repair.uv) {
+                v.uv = uv;
+            }
+            assert!(!plan(&result, false).needs_repair());
+        }
+    }
 }

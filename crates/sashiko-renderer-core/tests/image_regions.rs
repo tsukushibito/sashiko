@@ -284,6 +284,62 @@ fn streams_mips_and_copies_atlas_regions(config: sashiko_renderer_core::runtime:
     drop(result);
     rt.delete(retained.key()).unwrap();
     rt.delete(uploaded.key()).unwrap();
+    // Use less than one BC row per submission. Verify all full blocks and the
+    // initialization of the sub-block mip at the end of the chain.
+    let bytes: Vec<_> = (0..176u8).collect();
+    let mut cursor = sashiko_renderer_core::runtime::TextureUpload::new(bc_atlas);
+    assert!(
+        cursor
+            .submit_next(&mut rt, &mut pool, "chunk", &bytes, 7)
+            .is_err()
+    );
+    assert_eq!(cursor.submitted_bytes(), 0);
+    let image = loop {
+        let before = cursor.submitted_bytes();
+        let (id, image) = cursor
+            .submit_next(&mut rt, &mut pool, "chunk", &bytes, 16)
+            .unwrap();
+        assert!((1..=16).contains(&(cursor.submitted_bytes() - before)));
+        drop(rt.wait_for_frame(id, wait).unwrap().unwrap());
+        if let Some(image) = image {
+            break image;
+        }
+    };
+    let mut offset = 0;
+    assert_eq!(cursor.submitted_bytes(), bytes.len());
+    assert!((0..bc_atlas.mip_levels).all(|m| image.snapshot().is_mip_initialized(m)));
+    for mip_level in 0..bc_atlas.mip_levels - 1 {
+        let [w, h] = bc_atlas.mip_extent(mip_level).unwrap();
+        for y in (0..h).step_by(4) {
+            for x in (0..w).step_by(4) {
+                let mut g = pool.begin().unwrap();
+                let src = g.import_image("uploaded", image.snapshot()).unwrap();
+                let dst = g.image("block", bc_tile).unwrap();
+                g.upload_image("background", dst, &[0; 8]).unwrap();
+                g.copy_image_region(
+                    "verify",
+                    src,
+                    ImageRegion {
+                        mip_level,
+                        origin: [x, y],
+                        extent: [(w - x).min(4), (h - y).min(4)],
+                    },
+                    dst,
+                    0,
+                    [0, 0],
+                )
+                .unwrap();
+                let read = g.readback_image("block", dst).unwrap();
+                let id = rt.submit(&g.compile().unwrap()).unwrap().id();
+                let mut result = rt.wait_for_frame(id, wait).unwrap().unwrap();
+                let mut block = [0; 8];
+                result.readback_into(read, &mut block).unwrap();
+                assert_eq!(block, bytes[offset..offset + 8]);
+                offset += 8;
+            }
+        }
+    }
+    drop(image);
     drop(rt);
     #[cfg(feature = "vulkan")]
     if let Some(vk) = vk {

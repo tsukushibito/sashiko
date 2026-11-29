@@ -28,6 +28,131 @@ impl Error for TextureUploadError {
     }
 }
 
+/// Builds a private image in packed mip order. Each accepted submission advances
+/// the cursor. Dropping it cancels the unpublished version without a GPU wait.
+pub struct TextureUpload {
+    desc: ImageDesc,
+    mip: u32,
+    block: u64,
+    offset: usize,
+    owner: Option<ManagedImage>,
+}
+
+impl TextureUpload {
+    pub fn new(desc: ImageDesc) -> Self {
+        Self {
+            desc,
+            mip: 0,
+            block: 0,
+            offset: 0,
+            owner: None,
+        }
+    }
+
+    /// Number of source bytes submitted so far, including outstanding work.
+    pub fn submitted_bytes(&self) -> usize {
+        self.offset
+    }
+
+    fn next_region(&self, budget: u64) -> Result<(ImageRegion, u64, bool), GraphError> {
+        let [w, h] = self
+            .desc
+            .mip_extent(self.mip)
+            .ok_or_else(|| GraphError::invalid_input("texture upload has no remaining mip"))?;
+        let [bw, bh] = self.desc.format.block_extent();
+        let columns = u64::from(w.div_ceil(bw));
+        let rows = u64::from(h.div_ceil(bh));
+        let available = budget / u64::from(self.desc.format.block_bytes());
+        if available == 0 || columns == 0 || rows == 0 {
+            return Err(GraphError::invalid_input(
+                "texture upload must fit one block",
+            ));
+        }
+        let x = self.block % columns;
+        let y = self.block / columns;
+        let (nx, ny) = if x == 0 && available >= columns {
+            (columns, (available / columns).min(rows - y))
+        } else {
+            ((columns - x).min(available), 1)
+        };
+        let origin = [x as u32 * bw, y as u32 * bh];
+        let extent = [
+            (nx * u64::from(bw)).min(u64::from(w - origin[0])) as u32,
+            (ny * u64::from(bh)).min(u64::from(h - origin[1])) as u32,
+        ];
+        let count = nx * ny;
+        Ok((
+            ImageRegion {
+                mip_level: self.mip,
+                origin,
+                extent,
+            },
+            count,
+            self.block + count == columns * rows,
+        ))
+    }
+
+    /// Submit at most `budget` packed bytes from the original chain. The final
+    /// submission returns the complete image. Earlier calls expose no snapshot.
+    pub fn submit_next(
+        &mut self,
+        runtime: &mut Runtime,
+        pool: &mut GraphPool,
+        name: &str,
+        chain: &[u8],
+        budget: u64,
+    ) -> Result<(FrameId, Option<ManagedImage>), TextureUploadError> {
+        let (region, blocks, complete) = self
+            .next_region(budget)
+            .map_err(TextureUploadError::Graph)?;
+        let mut build = || -> Result<_, GraphError> {
+            if self.desc.byte_len() != Some(chain.len() as u64) {
+                return Err(GraphError::invalid_input(
+                    "texture upload requires the complete packed chain",
+                ));
+            }
+            let bytes = (blocks * u64::from(self.desc.format.block_bytes())) as usize;
+            let mut graph = pool.begin()?;
+            let dst = match &self.owner {
+                Some(owner) => graph.import_image(name, owner.snapshot())?,
+                None => graph.image(name, self.desc)?,
+            };
+            graph.record_image_upload(
+                name,
+                dst,
+                region,
+                &chain[self.offset..self.offset + bytes],
+                Some(complete),
+            )?;
+            if complete && self.mip + 1 == self.desc.mip_levels {
+                graph.export_image(dst)?;
+            } else {
+                graph.retain_upload_image(dst)?;
+            }
+            Ok((graph.compile()?, dst, bytes))
+        };
+        let (graph, dst, bytes) = build().map_err(TextureUploadError::Graph)?;
+        let (receipt, updated) = runtime
+            .submit_with_image(&graph, dst)
+            .map_err(TextureUploadError::Execution)?;
+        if let Some(owner) = &mut self.owner {
+            // Keep the original release ticket. The imported output owns none.
+            owner.image = updated.image;
+        } else {
+            self.owner = Some(updated);
+        }
+        self.offset += bytes;
+        if complete {
+            self.mip += 1;
+            self.block = 0;
+        } else {
+            self.block += blocks;
+        }
+        let finished = (self.mip == self.desc.mip_levels).then(|| self.owner.take().unwrap());
+        Ok((receipt.id(), finished))
+    }
+}
+
 impl Runtime {
     /// Upload a packed texture from engine-owned asset data. The result can
     /// be used immediately by later submissions on this Runtime. Retain the

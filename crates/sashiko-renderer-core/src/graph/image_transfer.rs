@@ -83,6 +83,19 @@ impl Graph {
         region: ImageRegion,
         bytes: &[u8],
     ) -> Result<PassHandle, GraphError> {
+        self.record_image_upload(name, dst, region, bytes, None)
+    }
+
+    // Only the runtime's sequential writer supplies a coverage proof. Its
+    // private registration is never sampled while a mip is incomplete.
+    pub(crate) fn record_image_upload(
+        &mut self,
+        name: &str,
+        dst: ImageHandle,
+        region: ImageRegion,
+        bytes: &[u8],
+        completes_streamed_mip: Option<bool>,
+    ) -> Result<PassHandle, GraphError> {
         self.build_pass(name, |graph| {
             let dst = graph.image_id(dst)?;
             let desc = graph.image_desc_at(dst)?;
@@ -97,14 +110,19 @@ impl Graph {
                 ));
             }
             let data = graph.append_upload(bytes)?;
+            let mut access = region.destination(dst, complete);
+            if let Some(finished) = completes_streamed_mip {
+                access.read = false;
+                access.initializes = finished;
+            }
             Ok((
                 Operation::UploadImage {
                     dst,
                     region: Some(region),
                     data,
                 },
-                graph.append_accesses([region.destination(dst, complete)])?,
-                false,
+                graph.append_accesses([access])?,
+                completes_streamed_mip.is_some(),
             ))
         })
     }

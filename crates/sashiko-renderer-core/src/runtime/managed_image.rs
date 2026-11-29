@@ -14,7 +14,7 @@ use crate::{
 /// Imported output targets remain registered with their original owners.
 /// GPU work retains separate native leases through completion.
 pub struct ManagedImage {
-    image: ImportImage,
+    pub(super) image: ImportImage,
     ticket: Option<ReleaseTicket>,
     #[cfg(all(
         windows,

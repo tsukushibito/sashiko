@@ -12,6 +12,7 @@ import tempfile
 import numpy as np
 
 from restore_near_csm import references
+from package_files import display_files
 
 
 def object_path(store, digest):
@@ -99,7 +100,7 @@ def reserve_classes(doc, details, meshes, images, resident, slots, route_path):
         for slot, (hi, lo) in enumerate(zip(g["images"], base["images"])):
             if hi and hi != lo:
                 key = (hi["hash"], lo["hash"] if lo else None, slot)
-                if key not in retained and images[hi["hash"]] is not None:
+                if key not in retained:
                     new_images[key] = images[hi["hash"]]
         cost = sum(sizes) + sum(n for _, n in new_images.values())
         if cost <= resident:
@@ -142,14 +143,8 @@ def cook(source, dest, resident, transfer, slots, mip_limit, route_path):
                     return w * h * 4
                 return ((w + 3) // 4) * ((h + 3) // 4) * (8 if fmt in (3, 4) else 16)
 
-            tw, th, tl, size = w, h, levels, len(raw) - 24
-            while tl > 0 and size > transfer:
-                size -= level_size(tw, th)
-                tw, th, tl = max(tw // 2, 1), max(th // 2, 1), tl - 1
             image_classes[key] = (
-                (dict(width=tw, height=th, levels=tl, format=formats[fmt]), size)
-                if tl
-                else None
+                dict(width=w, height=h, levels=levels, format=formats[fmt]), len(raw) - 24
             )
             offset = 24
             while levels > 1 and max(w, h) > mip_limit:
@@ -227,6 +222,8 @@ def cook(source, dest, resident, transfer, slots, mip_limit, route_path):
                 or hashlib.file_digest(blob, "sha256").hexdigest() != key
             ):
                 raise ValueError(f"Object mismatch: {key}")
+    for file in display_files(source):
+        shutil.copyfile(file, dest / file.name)
     (dest / "scene.json").write_text(
         json.dumps(doc, separators=(",", ":")), encoding="utf8"
     )

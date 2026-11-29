@@ -229,13 +229,19 @@ pub(crate) fn run(
     }
     let store = ObjectStore::new(dir);
     let mut meshes = MeshCache::new();
-    let (terrain, tile_groups) =
+    let (terrain, mut tile_groups) =
         tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
+    let generated = charts::prepare(scene, &terrain, settings, dir, &store, &mut meshes, preview)?;
+    // Cross-tile gutter lookup requires one continuous XZ projection. Folded
+    // tiles use the ordinary padded lightmap charts on both sides of that seam.
+    tile_groups.retain(|_, placement| {
+        let primitive = &scene.primitives[scene.placements[*placement].primitive];
+        !generated.contains_key(&primitive.mesh.hash)
+    });
     let tile_cells: HashMap<_, _> = tile_groups
         .iter()
         .map(|(&(_, x, z), &id)| (id, [x, z]))
         .collect();
-    let generated = charts::prepare(scene, &terrain, settings, dir, &store, &mut meshes, preview)?;
     let lods: HashMap<_, _> = scene
         .mesh_lods
         .iter()

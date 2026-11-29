@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 
 from restore_near_csm import references
+from package_files import display_files
 
 
 def digest(path):
@@ -60,12 +61,15 @@ def build(args):
         raise ValueError("Expected a version without path separators")
     repo = Path(__file__).resolve().parents[2]
     scene = json.loads((args.scene / "scene.json").read_bytes())
+    display = list(display_files(args.scene))
     args.output.mkdir(parents=True, exist_ok=False)
     bundle = args.output / f"{args.version}-win64.zip"
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
         archive.write(args.viewer, "scene-viewer.exe")
         archive.write(repo / "assets/namaqualand/walk.json", "walk.json")
         archive.write(args.scene / "scene.json", "scene/scene.json")
+        for file in display:
+            archive.write(file, f"scene/{file.name}")
         archive.writestr("attribution.json", json.dumps(scene["attribution"], indent=2))
         for key, size in sorted(set(references(scene))):
             if not re.fullmatch("[0-9a-f]{64}", key):

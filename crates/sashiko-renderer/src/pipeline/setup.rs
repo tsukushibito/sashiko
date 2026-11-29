@@ -30,6 +30,7 @@ pub struct SceneAssets<'a> {
     pub(crate) materials: &'a mut Materials,
     pub(crate) objects: Cow<'a, [RenderObject]>,
     pub(crate) draws: usize,
+    pub(crate) preloaded_pairs: usize,
     pub(crate) streaming_slots: usize,
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
@@ -48,6 +49,7 @@ impl<'a> SceneAssets<'a> {
             materials,
             objects: objects.into(),
             draws: objects.len(),
+            preloaded_pairs: 0,
             streaming_slots: 0,
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
@@ -79,8 +81,10 @@ impl<'a> SceneAssets<'a> {
     /// Pre-register an alternate pairing for an existing draw slot.
     pub fn preload_pair(&mut self, mesh: MeshHandle, material: MaterialHandle) {
         let mut pair = RenderObject::new(mesh, material);
+        pair.casts_shadow = false;
         pair.indirect_shadow_source = IndirectShadowSource::Disabled;
         self.objects.to_mut().push(pair);
+        self.preloaded_pairs += 1;
     }
     pub fn preload_mesh(&mut self, mesh: MeshHandle) {
         self.extra_meshes.to_mut().push(mesh);
@@ -99,6 +103,7 @@ impl<'a> SceneAssets<'a> {
             materials: self.materials,
             objects: self.objects.as_ref().into(),
             draws: self.draws,
+            preloaded_pairs: self.preloaded_pairs,
             streaming_slots: self.streaming_slots,
             extra_meshes: Cow::Borrowed(&self.extra_meshes),
             extra_materials: Cow::Borrowed(&self.extra_materials),
@@ -125,20 +130,23 @@ type Register = Box<
 
 /// Cameras sharing one pipeline instance, extent and output configuration.
 pub struct CameraGroup {
+    virtual_sun: bool,
     cameras: Vec<CameraView>,
     register: Register,
     pub output: Option<SdrOutput>,
 }
 impl CameraGroup {
     pub fn standard(camera: CameraView, technique: Technique, config: StandardConfig) -> Self {
-        Self::custom(camera, move |_, limits, definitions| {
+        let mut group = Self::custom(camera, move |_, limits, definitions| {
             Ok(StandardPipeline::new(
                 technique,
                 config,
                 limits,
                 definitions,
             )?)
-        })
+        });
+        group.virtual_sun = config.virtual_shadows && config.shadows.is_some();
+        group
     }
 
     /// The factory receives the dimensions, scene-derived limits and custom material definitions.
@@ -147,6 +155,7 @@ impl CameraGroup {
         make: impl FnOnce([u32; 2], SceneLimits, &[MaterialDefinition]) -> PipelineResult<P> + 'static,
     ) -> Self {
         Self {
+            virtual_sun: false,
             cameras: vec![camera],
             output: Some(SdrOutput::display(false)),
             register: Box::new(
@@ -221,9 +230,10 @@ impl RendererSetup {
         let mut pbr_objects = 0;
         let mut mapped = 0usize;
         let mut has_surface_mesh = false;
-        let mut casters = 0;
+        let mut casters = assets.preloaded_pairs;
         let mut uniforms = 0usize;
         let mut mesh_bytes = 0u64;
+        let virtual_sun = self.groups.iter().any(|g| g.virtual_sun);
         for object in assets.objects.iter() {
             let geometry = assets.meshes.geometry(object.mesh)?;
             if object
@@ -243,6 +253,9 @@ impl RendererSetup {
                 }
             }
             if object.casts_shadow {
+                if virtual_sun {
+                    super::classification::material_casts_shadow(instance, true)?;
+                }
                 casters += 1;
             }
         }
