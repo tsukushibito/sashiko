@@ -60,12 +60,23 @@ impl Route {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Output<'a> {
+    Reference,
+    Display,
+    Profile {
+        technique: &'a str,
+        recipe: &'a Path,
+        report: &'a Path,
+        exposure: bool,
+    },
+}
 pub(super) fn record(
     package: &Path,
     name: &str,
     path: &Path,
     fps: u32,
-    profile: Option<(&str, &Path, &Path)>,
+    output: Output<'_>,
 ) -> PipelineResult<()> {
     if !(1..=120).contains(&fps) {
         return Err("capture rate outside 1..120".into());
@@ -73,8 +84,10 @@ pub(super) fn record(
     let route = Route::load(path)?;
     let extent = [1920, 1080];
     use sashiko_renderer::pipeline::Technique;
-    let (mut scene, mut renderer) = match profile {
-        Some((technique, recipe, _)) => {
+    let (mut scene, mut renderer) = match output {
+        Output::Profile {
+            technique, recipe, ..
+        } => {
             let technique = match technique {
                 "forward" => Technique::Forward,
                 "deferred" => Technique::Deferred,
@@ -93,9 +106,18 @@ pub(super) fn record(
                 )?
             }
         }
-        None => DisplayScene::headless(package, name, extent, backend())?,
+        Output::Display => DisplayScene::headless_display(
+            package,
+            name,
+            extent,
+            backend(),
+            Default::default(),
+            None,
+        )?,
+        Output::Reference => DisplayScene::headless(package, name, extent, backend())?,
     };
-    renderer.set_capture_profiling(profile.is_some())?;
+    let profiling = matches!(output, Output::Profile { .. });
+    renderer.set_capture_profiling(profiling)?;
     let mut samples = Vec::new();
     let mut rgba = vec![0; 1920 * 1080 * 4];
     let mut stdout = io::stdout().lock();
@@ -108,11 +130,15 @@ pub(super) fn record(
         let mut frame = renderer.begin_frame()?;
         frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(fps)));
         scene.draw(&mut frame)?;
-        let ticket = frame.capture()?;
+        let ticket = if matches!(output, Output::Profile { exposure: true, .. }) {
+            frame.capture_with_exposure()?
+        } else {
+            frame.capture()?
+        };
         if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
             return Err("route capture timed out".into());
         }
-        if profile.is_some() {
+        if profiling {
             let Some(sashiko_renderer::core::profiling::GpuTiming::Available { elapsed, .. }) =
                 renderer.last_capture_metrics().map(|m| m.gpu)
             else {
@@ -123,8 +149,8 @@ pub(super) fn record(
             stdout.write_all(&rgba)?;
         }
     }
-    if let Some((_, _, out)) = profile {
-        fs::write(out, serde_json::to_vec(&samples)?)?;
+    if let Output::Profile { report, .. } = output {
+        fs::write(report, serde_json::to_vec(&samples)?)?;
     }
     finish(scene, renderer.into_runtime()?)
 }

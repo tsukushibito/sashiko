@@ -83,14 +83,19 @@ fn finish(
     Ok(())
 }
 
+enum StillDisplay<'a> {
+    Reference,
+    Game(Option<&'a Path>),
+}
+
 fn capture(
     package: &Path,
     view: &str,
     extent: [u32; 2],
     output: &Path,
-    display: Option<Option<&Path>>,
+    display: StillDisplay<'_>,
 ) -> PipelineResult<()> {
-    let (mut scene, mut renderer) = if let Some(recipe) = display {
+    let (mut scene, mut renderer) = if let StillDisplay::Game(recipe) = display {
         DisplayScene::headless_display(
             package,
             view,
@@ -117,7 +122,7 @@ fn capture(
     scene.select_lods(&pose, extent[1]);
     let mut frame = renderer.begin_frame()?;
     scene.draw(&mut frame)?;
-    let ticket = frame.capture()?;
+    let ticket = frame.capture_with_exposure()?;
     let mut rgba = vec![0; extent[0] as usize * extent[1] as usize * 4];
     if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
         return Err("scene capture timed out".into());
@@ -137,7 +142,7 @@ fn write_display_settings(
     let settings = exposure.settings;
     let data = serde_json::json!({
         "curve":match settings.curve{ToneCurve::Neutral=>"neutral",ToneCurve::AgX=>"agx"},
-        "fixed_ev":exposure.effective_scale.log2()-settings.compensation_ev,
+        "fixed_ev":exposure.base_ev,
         "compensation_ev":settings.compensation_ev,
         "capture":{"mode":if settings.mode==ExposureMode::Auto{"auto"}else{"fixed"},
             "locked":exposure.locked,"base_ev":exposure.base_ev,"effective_scale":exposure.effective_scale}
@@ -297,25 +302,36 @@ fn main() -> PipelineResult<()> {
             Path::new(exr), Path::new(png),
         ),
         [package, view, flag, exr, png] if flag == "--sky" => film::sky(Path::new(package),view.to_str().ok_or("invalid view name")?,Path::new(exr),Path::new(png)),
-        [package, view, flag, png] if flag == "--capture-1080p" => capture(
-            Path::new(package),
-            view.to_str().ok_or("invalid view name")?,
-            [1920, 1080],
-            Path::new(png),None,
-        ),
-        [package, view, flag, png] if flag == "--capture" => capture(
-            Path::new(package),
-            view.to_str().ok_or("invalid view name")?,
-            [3840, 2160],
-            Path::new(png),None,
-        ),
-        [package, view, flag, png] if flag == "--display-capture" => capture(Path::new(package),view.to_str().ok_or("invalid view")?,[1920,1080],Path::new(png),Some(None)),
-        [package, view, flag, recipe,png] if flag == "--display-capture" => capture(Path::new(package),view.to_str().ok_or("invalid view")?,[1920,1080],Path::new(png),Some(Some(Path::new(recipe)))),
-        [package, view, flag, route_path, fps] if flag == "--route-rgba" => route::record(
-            Path::new(package), view.to_str().ok_or("invalid view name")?,
-            Path::new(route_path),fps.to_str().ok_or("invalid frame rate")?.parse()?,None),
-        [package,view,flag,route_path,fps,technique,recipe,report] if flag=="--display-route" => route::record(Path::new(package), view.to_str().ok_or("invalid view")?,Path::new(route_path),fps.to_str().ok_or("invalid fps")?.parse()?,
-            Some((technique.to_str().ok_or("invalid technique")?,Path::new(recipe),Path::new(report)))),
+        [package, view, flag, png] if flag == "--capture" || flag == "--capture-1080p" => {
+            let extent = if flag == "--capture" { [3840,2160] } else { [1920,1080] };
+            capture(Path::new(package), view.to_str().ok_or("invalid view name")?, extent,
+                Path::new(png), StillDisplay::Reference)
+        }
+        [package, view, flag, tail @ ..] if flag == "--display-capture" => {
+            let (recipe, png) = match tail {
+                [png] => (None, png),
+                [recipe, png] => (Some(Path::new(recipe)), png),
+                _ => return Err("expected --display-capture [recipe.json] output.png".into()),
+            };
+            capture(Path::new(package), view.to_str().ok_or("invalid view name")?, [1920,1080],
+                Path::new(png), StillDisplay::Game(recipe))
+        }
+        [package, view, flag, path, fps] if flag == "--route-rgba" || flag == "--display-route-rgba" => {
+            let output = if flag == "--display-route-rgba" { route::Output::Display } else { route::Output::Reference };
+            route::record(Path::new(package), view.to_str().ok_or("invalid view name")?,
+                Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
+        }
+        [package, view, flag, path, fps, technique, recipe, report]
+            if flag == "--display-route" || flag == "--timing-route" => {
+            let output = route::Output::Profile {
+                technique: technique.to_str().ok_or("invalid technique")?,
+                recipe: Path::new(recipe),
+                report: Path::new(report),
+                exposure: flag == "--display-route",
+            };
+            route::record(Path::new(package), view.to_str().ok_or("invalid view name")?,
+                Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
+        }
         #[cfg(windows)]
         [package, view, flag, route_path] if flag == "--walk-route" => window::walk(
             package.into(), view.to_str().ok_or("invalid view name")?.to_owned(), route::Route::load(Path::new(route_path))?),
@@ -341,7 +357,7 @@ fn main() -> PipelineResult<()> {
             None,
         ),
         _ => Err(
-            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--display-capture [recipe.json] output.png | --display-route route.json fps forward|deferred recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
+            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--display-capture [recipe.json] output.png | --display-route-rgba route.json fps | --display-route/--timing-route route.json fps forward|deferred recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
                 .into(),
         ),
     }

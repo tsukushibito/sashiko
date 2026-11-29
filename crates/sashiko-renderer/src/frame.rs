@@ -76,13 +76,13 @@ impl ExposureReadback {
         self,
         result: &mut sashiko_renderer_core::runtime::FrameCompletion,
     ) -> PipelineResult<DisplayExposure> {
-        let (base_ev, total_ev) = match (self.settings.mode, self.pixels) {
-            (output::ExposureMode::Fixed(ev), _) => (ev, ev + self.settings.compensation_ev),
+        let base_ev = match (self.settings.mode, self.pixels) {
+            (output::ExposureMode::Fixed(ev), _) => ev,
             (output::ExposureMode::Auto, Some(pixels)) => {
                 let mut bytes = [0u8; 8];
                 result.readback_into(pixels, &mut bytes)?;
                 let word = |i| half::f16::from_le_bytes([bytes[i], bytes[i + 1]]).to_f32();
-                (word(0) + word(4), word(2))
+                word(0) + word(2)
             }
             _ => return Err("missing camera exposure history".into()),
         };
@@ -90,7 +90,7 @@ impl ExposureReadback {
             settings: self.settings,
             locked: self.locked,
             base_ev,
-            effective_scale: self.scale * total_ev.exp2(),
+            effective_scale: self.scale * self.settings.compensation_ev.exp2() * base_ev.exp2(),
         })
     }
 }
@@ -956,10 +956,17 @@ impl Frame<'_> {
         }))
     }
     /// Submit this frame and obtain its sRGB readback ticket without waiting.
-    pub fn capture(mut self) -> PipelineResult<Capture> {
+    pub fn capture(self) -> PipelineResult<Capture> {
+        self.capture_color(None)
+    }
+    /// Include the metered EV for this specific color capture.
+    pub fn capture_with_exposure(mut self) -> PipelineResult<Capture> {
+        let exposure = self.exposure_readback()?;
+        self.capture_color(exposure)
+    }
+    fn capture_color(mut self, exposure: Option<ExposureReadback>) -> PipelineResult<Capture> {
         let image = self.output(SdrOutput::capture(self.fxaa))?.raw_image();
         let extent = self.output_extent;
-        let exposure = self.exposure_readback()?;
         self.submit_capture(image, extent, 4, exposure)
     }
 

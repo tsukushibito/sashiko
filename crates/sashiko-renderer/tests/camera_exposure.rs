@@ -31,7 +31,7 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         )?,
     };
     let mut meshes = Meshes::new(MeshCapacity {
-        meshes: 1,
+        meshes: 2,
         retired_mesh_versions: 0,
     })?;
     let positions = [[-1., -1., 0.5], [-1., 3., 0.5], [3., -1., 0.5]];
@@ -46,6 +46,12 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         p.factors.emissive_nits = [y; 3];
         objects.push(RenderObject::new(mesh, mats.create_pbr(p)?));
     }
+    // A bright triangle covers roughly two percent of the image at the edge.
+    let edge_vertices = [[0.55, 0.55, 0.1], [0.55, 1., 0.1], [1., 0.55, 0.1]]
+        .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+    let edge = meshes.create(MeshData::pbr(&edge_vertices, &[0, 1, 2])?)?;
+    objects.push(objects[0]);
+    objects.push(RenderObject::new(edge, objects[4].material));
     let mut config = StandardConfig::new(extent);
     config.display = Some(Default::default());
     let mut renderer = Renderer::headless_configured(
@@ -84,7 +90,7 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
             clip: None,
             paint: Paint::Color([0.25, 0., 0., 1.]),
         }])?;
-        let ticket = frame.capture()?;
+        let ticket = frame.capture_with_exposure()?;
         let mut rgba = [0; 32 * 32 * 4];
         assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
         let measured = renderer.last_capture_exposure().unwrap();
@@ -101,10 +107,26 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         let mut frame = renderer.begin_frame()?;
         frame.set_display_delta(Duration::ZERO);
         frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[..1]), 1.)?;
-        let ticket = frame.capture()?;
+        let ticket = frame.capture_with_exposure()?;
         assert!(renderer.read_capture(&ticket, &mut [0; 32 * 32 * 4], Duration::from_secs(20))?);
         assert!((renderer.last_capture_exposure().unwrap().base_ev - expected).abs() < 0.008);
     }
+    renderer.cut_camera(camera.camera)?;
+    renderer.set_exposure_compensation(1.)?;
+    let mut frame = renderer.begin_frame()?;
+    frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[5..]), 1.)?;
+    let ticket = frame.capture_with_exposure()?;
+    let mut rgba = [0; 32 * 32 * 4];
+    assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+    assert!(
+        rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 245),
+        "edge emitter must be visible"
+    );
+    // 0.18 gray at +1 EV enters Neutral at 0.36, leaves it at 0.32,
+    // and encodes to 153 sRGB. This also checks the shader-side gain.
+    assert!(rgba[4 * (16 * 32 + 16)].abs_diff(153) <= 1);
+    let e = renderer.last_capture_exposure().unwrap();
+    assert!(e.base_ev.abs() < 0.002 && (e.effective_scale - 2.).abs() < 0.004);
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
     mats.clear(&mut rt)?;

@@ -32,6 +32,7 @@ struct Display { float scale; uint automatic; };
 #endif
 ConstantBuffer<Display> params : register(b7,space0);
 float4 main(float4 position : SV_Position) : SV_Target0 {
-    float gain = params.scale * (params.automatic ? exp2(adapted.Load(int3(0,0,0)).y) : 1.);
+    float2 ev = params.automatic ? adapted.Load(int3(0,0,0)).xy : float2(0.,0.);
+    float gain = params.scale * exp2(ev.x + ev.y);
     return float4(saturate(curve(max(0.,scene.Load(int3(int2(position.xy),0)).rgb*gain))),1.);
 }

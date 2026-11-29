@@ -9,7 +9,7 @@ description = "Reusable RenderGraph composition for renderer"
 [features]
 default = []
 window-capture = []
-webgpu = ["sashiko-renderer-core/webgpu"]
+webgpu = ["sashiko-renderer-core/webgpu", "dep:web-time"]
 vulkan = ["sashiko-renderer-core/vulkan"]
 d3d12 = ["sashiko-renderer-core/d3d12"]
 development-validation = ["sashiko-renderer-core/development-validation"]
@@ -23,10 +23,12 @@ scheduler-metrics = ["sashiko-renderer-core/scheduler-metrics"]
 
 [dependencies]
 half = "2.7.1"
-web-time = "1.1.0"
 sha2 = "0.10.9"
 sashiko-renderer-core = { version = "0.1.0", path = "../sashiko-renderer-core", default-features = false }
 tracy-client = { workspace = true, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = { version = "1.1.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", optional = true }

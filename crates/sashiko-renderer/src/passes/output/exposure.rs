@@ -5,6 +5,9 @@ use sashiko_renderer_core::{
     graph::ImportImage,
     runtime::{FrameSubmission, ManagedImage, Runtime},
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu"))]
 use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -171,9 +174,10 @@ impl Eye {
         scale: f32,
         delta: Option<f32>,
     ) -> Result<Option<Update>, GraphError> {
+        let scale = scale * self.settings.compensation_ev.exp2();
         let mut update = None;
         let (gain, adapted) = match self.settings.mode {
-            ExposureMode::Fixed(ev) => (scale * (ev + self.settings.compensation_ev).exp2(), hdr),
+            ExposureMode::Fixed(ev) => (scale * ev.exp2(), hdr),
             ExposureMode::Auto => {
                 let now = Instant::now();
                 let meter = g.image(METER, scalar())?;
@@ -208,12 +212,7 @@ impl Eye {
                     destination,
                     &programs::adapt(),
                     &[binding(g, meter, 0, 0)?, binding(g, previous, 0, 1)?],
-                    &[
-                        dt.to_bits(),
-                        reset,
-                        u32::from(self.locked),
-                        self.settings.compensation_ev.to_bits(),
-                    ],
+                    &[dt.to_bits(), reset, u32::from(self.locked)],
                 )?;
                 g.export_image(destination)?;
                 update = Some(Update {

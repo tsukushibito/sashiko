@@ -189,7 +189,7 @@ macro_rules! display_program {
 display_program!(
     adapt,
     "exposure_adapt.frag",
-    16,
+    12,
     &[sampled(0), sampled(1)],
     &[(0, 0), (0, 1)]
 );

@@ -12,7 +12,7 @@
 ; -------------------- ----- ------ -------- -------- ------- ------
 ; SV_Target                0   xyzw        0   TARGET   float   xyzw
 ;
-; shader hash: 07bd1ff3ad67c1572e689ed1c595125d
+; shader hash: 9ad3e9c494a23266fcfc3bea60868fe6
 ;
 ; Pipeline Runtime Information:
 ;
@@ -60,12 +60,11 @@
 ;           float elapsed;                            ; Offset:    0
 ;           uint reset;                               ; Offset:    4
 ;           uint locked;                              ; Offset:    8
-;           float compensation;                       ; Offset:   12
 ;
 ;       } params;                                     ; Offset:    0
 ;
 ;
-;   } params;                                         ; Offset:    0 Size:    16
+;   } params;                                         ; Offset:    0 Size:    12
 ;
 ; }
 ;

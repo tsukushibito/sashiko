@@ -933,4 +933,4 @@ scene-viewer PACKAGE a --display-capture game.png
 scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```
 
-比較撮影には従来の `--capture`、物理量には `--film` または `diffuse-meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)
+比較撮影には従来の `--capture`、物理量には `--film` または `diffuse-meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、露出値の読み戻しを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)

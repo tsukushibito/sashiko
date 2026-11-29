@@ -23,11 +23,6 @@
                     "name" : "locked",
                     "type" : "uint",
                     "offset" : 8
-                },
-                {
-                    "name" : "compensation",
-                    "type" : "float",
-                    "offset" : 12
                 }
             ]
         }
