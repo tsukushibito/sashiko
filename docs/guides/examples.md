@@ -61,7 +61,7 @@ py -3.11 -m venv .tools/namaqualand-blender
 npm install --prefix .tools/namaqualand-meshopt meshoptimizer@0.23.0
 ```
 
-共有する形状と配置を取り出し、テクスチャ・空・環境照明・LOD を含むパッケージを生成する。地表の散布は Blender 座標の X が −5～6 m、Y が −15～0 m の範囲で全配置を使い、外側の 14 m では元の配置を決定的に間引く。地形と遠景の樹木は区画の外にも残す。色・法線・粗さ・抜きマスクを変換し、テクスチャの長辺は植生で 1,024、地形等で 2,048 texel に制限する。地面の多層シェーダーは単層のタイル材質に近似する。背景と環境光には同梱の Rogland Sunset 8K HDR を使う。全天球を4096×4096の等面積 RGBA16F（128 MiB）へ再投影し、背景表示では線形補間する。太陽を別の指向光として与えるため、環境マップは各 RGB 成分を16で上限処理する。
+共有する形状と配置を取り出し、テクスチャ・空・環境照明・LOD を含むパッケージを生成する。地表の散布は Blender 座標の X が −5～6 m、Y が −15～0 m の範囲で全配置を使い、外側の 14 m では元の配置を決定的に間引く。地形と遠景の樹木は区画の外にも残す。色・法線・粗さ・抜きマスクを変換し、テクスチャの長辺は植生で 1,024、地形等で 2,048 texel に制限する。地面の多層シェーダーは単層のタイル材質に近似する。背景と環境光には同梱の Rogland Sunset 8K HDR を使う。背景には元の全天球を4096×4096の等面積 RGBA16F（128 MiB）に再投影して線形補間し、記録時の倍率を描画時に戻す。照明用には太陽中心から半径0.32°の円内を周囲の空で補い、取り出したRGB放射輝度を各画素の立体角で積分して指向光の方向・色・照度を求める。両エンジンが使う値とマップの倍率は `solar.json` に保存する。
 
 ```powershell
 & $python tools/namaqualand/export.py "$source/Namaqualand.blend" "$task/gltf"
@@ -122,9 +122,16 @@ GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_B
 ```powershell
 $ref = "build/tasks/sashiko-ya35.7"
 git lfs pull --include="assets/verification/namaqualand-near-csm-evidence.zip"
-# 既存の影ベンチマークが参照する非圧縮の画像オブジェクトを再生成する。
+# 保存済み影ベンチマークの画像ハッシュを再現するため、当時の空と設定を使う。
+$archive = "$task/shadow-reference-tools.zip"
+git archive --format=zip "--output=$archive" 5ef3142b -- tools/namaqualand assets/namaqualand
+Expand-Archive $archive "$task/shadow-reference-tools" -Force
+$historical = "$task/shadow-reference-source"
+New-Item -ItemType Directory -Force $historical | Out-Null
+Copy-Item "$task/gltf" $historical -Recurse -Force
+& $python "$task/shadow-reference-tools/tools/namaqualand/prepare.py" $historical "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
 '{"default":"rgba8"}' | Set-Content -Encoding ascii "$task/reference-textures.json"
-target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$task/reference-package" --texture-policy "$task/reference-textures.json"
+target/release/sashiko-asset-cook.exe scene "$historical/gltf/section.gltf" "$historical/recipe.json" "$task/reference-package" --texture-policy "$task/reference-textures.json"
 python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-walk"
 python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-stills" --mode scene
 cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
@@ -156,7 +163,15 @@ $script = (Resolve-Path "tools/namaqualand/prepare_ue_sky_reference.py").Path
 & "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
 ```
 
-静止画は `/Game/Photometry39z5/AnchorsSky`、30秒歩行は `/Game/Photometry39z5/WalkSky` を開く。各レベルでは元のシーケンスを複製先のカメラにバインドし、半径250 mのRoglandの空が入るようSky Lightの `Sky Distance Threshold` を10,000 cmにして再キャプチャする。太陽は6 lx。以前の画質・影・FPSを再現する場合は元のレベルを使う。[同一9視点での測光と歩行比較](../verification/current.md#namaqualand-sky-light)
+作成直後のレベルは旧比較条件（ドームからのSky Lightキャプチャ、太陽6 lx）を再現する。接地を合わせたレベルも使用する場合は次節の手順を済ませ、最後に下記を実行する。既存の歩行・9視点・vistaレベルが更新される。基本の2レベルは `/Game/Photometry39z5/AnchorsSky` と `/Game/Photometry39z5/WalkSky`。遠景の比較には `/Game/RbzaVista/Vista`、接地を合わせた歩行には `/Game/ContactGeometry/WalkExact` を使う。
+
+```powershell
+$env:SASHIKO_NAMAQUALAND_SOLAR = (Resolve-Path "$task/solar.json").Path
+$script = (Resolve-Path "tools/namaqualand/apply_ue_solar.py").Path
+& "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
+```
+
+背景ドームには太陽円盤を含むHDR、Sky Lightの `Specified Cubemap` には円盤を分離したHDRを指定する。Sky Lightの回転は270°で、ドームのキューブ参照方向と一致する。照度の絶対校正は行っていないため、元HDRの1単位を1 cd/m²相当とする共通スケールで比較する。[修正後の実測](../verification/current.md#namaqualand-solar)
 
 <a id="namaqualand-contact"></a>
 

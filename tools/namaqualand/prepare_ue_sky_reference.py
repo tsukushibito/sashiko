@@ -25,6 +25,12 @@ def prepare_level(source, destination):
     player.set_binding(sequence.get_binding_id(camera_binding), [camera], False)
 
     component = sky.light_component
+    if (component.get_editor_property("source_type") == unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP
+            and component.cubemap and component.cubemap.get_path_name()
+            == "/Game/NamaqualandSolar/rogland_lighting.rogland_lighting"):
+        if not levels.save_current_level():
+            raise RuntimeError(f"Cannot save the reference level {destination}")
+        return
     if component.get_editor_property("source_type") != unreal.SkyLightSourceType.SLS_CAPTURED_SCENE:
         raise ValueError("Expected the Rogland dome to supply captured sky lighting")
     center, extent = dome.get_actor_bounds(False)

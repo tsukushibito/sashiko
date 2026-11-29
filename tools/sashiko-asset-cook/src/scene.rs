@@ -15,6 +15,75 @@ pub(crate) fn object(directory: &Path, bytes: &[u8]) -> Result<BlobRef, Error> {
 }
 
 #[derive(serde::Deserialize)]
+struct RawSky {
+    #[serde(flatten)]
+    image: EnvironmentImage<std::path::PathBuf>,
+    scale: Option<f32>,
+}
+
+impl RawSky {
+    fn load(
+        self,
+        directory: &Path,
+        recipe: &Path,
+    ) -> Result<sashiko_asset::scene::InfiniteSky, Error> {
+        let map = self.image;
+        let scale = self.scale.unwrap_or(1.);
+        if map.width != map.height || map.mip_levels != 1 || !scale.is_finite() || scale <= 0. {
+            return Err("expected square equal-area sky with positive radiance scale".into());
+        }
+        let data = fs::read(
+            recipe
+                .parent()
+                .ok_or("missing recipe directory")?
+                .join(map.data),
+        )?;
+        let image = EnvironmentImage {
+            width: map.width,
+            height: map.height,
+            mip_levels: map.mip_levels,
+            data: object(directory, &data)?,
+        };
+        image.validate()?;
+        Ok(sashiko_asset::scene::InfiniteSky {
+            equal_area_radiance: image,
+            world_from_light: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            scale,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SkyInputs {
+    backdrop: Option<RawSky>,
+    lighting_sky: Option<RawSky>,
+}
+
+impl SkyInputs {
+    pub(crate) fn apply(
+        self,
+        directory: &Path,
+        recipe: &Path,
+        scene: &mut ScenePackage,
+    ) -> Result<(), Error> {
+        if let Some(map) = self.lighting_sky {
+            scene.environment = Some(crate::pbrt::lighting::cook(
+                directory,
+                &map.load(directory, recipe)?,
+            )?);
+        }
+        if let Some(map) = self.backdrop {
+            let sky = map.load(directory, recipe)?;
+            if scene.environment.is_none() {
+                scene.environment = Some(crate::pbrt::lighting::cook(directory, &sky)?);
+            }
+            scene.backdrop = Some(sky);
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct ReducedGltf {
     path: std::path::PathBuf,
     min_pixels: f32,
@@ -35,7 +104,8 @@ pub(super) fn cook(
         settings: SceneSettings,
         environment: Option<Environment<std::path::PathBuf>>,
         attribution: Option<sashiko_asset::scene::Attribution>,
-        backdrop: Option<EnvironmentImage<std::path::PathBuf>>,
+        #[serde(flatten)]
+        skies: SkyInputs,
         reduced_gltf: Option<ReducedGltf>,
         #[serde(default)]
         texture_policy: crate::texture::TexturePolicy,
@@ -46,6 +116,9 @@ pub(super) fn cook(
         pbrt: crate::pbrt::Options,
     }
     let recipe: Recipe = serde_json::from_slice(&fs::read(settings)?)?;
+    if recipe.environment.is_some() && recipe.skies.lighting_sky.is_some() {
+        return Err("choose either a prefiltered environment or a lighting sky".into());
+    }
     for (name, view) in &recipe.settings.views {
         if name.trim().is_empty() {
             return Err("empty scene view name".into());
@@ -141,33 +214,8 @@ pub(super) fn cook(
             })
             .transpose()?;
         cook_gltf(src, alternate, directory, &mut scene)?;
-        if let Some(map) = recipe.backdrop {
-            let data = fs::read(
-                settings
-                    .parent()
-                    .ok_or("missing recipe directory")?
-                    .join(map.data),
-            )?;
-            let sky = sashiko_asset::scene::InfiniteSky {
-                equal_area_radiance: EnvironmentImage {
-                    width: map.width,
-                    height: map.height,
-                    mip_levels: map.mip_levels,
-                    data: object(directory, &data)?,
-                },
-                world_from_light: glam::Mat4::IDENTITY.to_cols_array_2d(),
-                scale: 1.,
-            };
-            sky.equal_area_radiance.validate()?;
-            if map.width != map.height || map.mip_levels != 1 {
-                return Err("expected square equal-area sky".into());
-            }
-            if scene.environment.is_none() {
-                scene.environment = Some(crate::pbrt::lighting::cook(directory, &sky)?);
-            }
-            scene.backdrop = Some(sky);
-        }
     }
+    recipe.skies.apply(directory, settings, &mut scene)?;
     if let Some(policy) = recipe.lighting_bake {
         let original = serde_json::to_vec(&scene)?;
         crate::lighting::run(directory, &mut scene, &policy, false)?;

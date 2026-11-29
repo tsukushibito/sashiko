@@ -101,6 +101,11 @@ impl Settings {
 pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Error> {
     #[derive(Deserialize)]
     struct Recipe {
+        #[serde(flatten)]
+        skies: crate::scene::SkyInputs,
+        sun_direction: Option<[f32; 3]>,
+        sun_color: Option<[f32; 3]>,
+        sun_lux: Option<f32>,
         #[serde(default)]
         lighting_bake: Settings,
     }
@@ -110,10 +115,24 @@ pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Er
         .then(|| crate::store::lock(&dir.join("scene-cook.lock")))
         .transpose()?;
     let published = fs::read(&manifest)?;
-    let original =
+    let mut original =
         crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
     let mut scene: ScenePackage = serde_json::from_slice(&original)?;
     scene.validate()?;
+    if !preview {
+        match (settings.sun_direction, settings.sun_color, settings.sun_lux) {
+            (Some(direction), Some(color), Some(lux)) => {
+                sashiko_renderer::pbr::Sun::from_lux(direction, color, lux)?;
+                scene.settings.sun_direction = direction;
+                scene.settings.sun_color = color;
+                scene.settings.sun_lux = lux;
+            }
+            (None, None, None) => (),
+            _ => return Err("supply sun_direction, sun_color and sun_lux together".into()),
+        }
+        settings.skies.apply(dir, recipe, &mut scene)?;
+        original = serde_json::to_vec(&scene)?;
+    }
     run(dir, &mut scene, &settings.lighting_bake, preview)?;
     if !preview {
         scene.validate()?;
