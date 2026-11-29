@@ -221,6 +221,48 @@ float3 hemisphere(float3 n, float u, float v) {
     sincos(2 * PI * v, s, c);
     return sqrt(u) * (c * tangent + s * cross(n, tangent)) + sqrt(saturate(1 - u)) * n;
 }
+float tent_offset(float u) {
+    return u < 0.5 ? sqrt(2 * u) - 1 : 1 - sqrt(2 * (1 - u));
+}
+// Same cell CDF, solid-angle PDF (times PI), and balance weights as sky_sampling.rs.
+float4 surface_sky_ray(Table t, uint index, float yaw, float3 n, uint j, uint samples) {
+    float4 rec = fetch(t, t.tex + index);
+    uint2 size = clamp(uint2(rec.xy), 1u, 16384u);
+    uint base = t.texels + number(rec.z) + 65536 * number(rec.w);
+    uint sky_count = samples / 2, cosine_count = samples - sky_count;
+    float3 ray;
+    float2 uv;
+    float radial;
+    if (j < sky_count) {
+        float u = (j + 0.5) / sky_count;
+        uint lo = 0, hi = size.x * size.y - 1;
+        [loop] while (lo < hi) {
+            uint mid = lo + (hi - lo) / 2;
+            if (fetch(t, base + mid).x <= u) lo = mid + 1;
+            else hi = mid;
+        }
+        float3 cell = fetch(t, base + lo).xyz;
+        float sub_row = (u - cell.z) / (cell.x - cell.z);
+        float sub_col = frac(reversebits(j) * 2.3283064365386963e-10 + 0.5 / sky_count);
+        uv = (float2(lo % size.x, lo / size.x) + 0.5 + float2(tent_offset(sub_col), tent_offset(sub_row))) / size;
+        uv.y = min(abs(uv.y), 2 - uv.y);
+        float z, s, c;
+        sincos(PI * uv.y, radial, z);
+        sincos(2 * PI * (uv.x - 0.5) - yaw, s, c);
+        ray = float3(radial * c, z, radial * s);
+    } else {
+        uint i = j - sky_count;
+        ray = hemisphere(n, (i + 0.5) / cosine_count, reversebits(i) * 2.3283064365386963e-10);
+        radial = length(ray.xz);
+        float longitude = radial > 0 ? atan2(ray.z, ray.x) : 0;
+        uv = float2(0.5 + (longitude + yaw) / (2 * PI), acos(clamp(ray.y, -1, 1)) / PI);
+    }
+    uv.y = clamp(uv.y, 0.5 / size.y, 1 - 0.5 / size.y);
+    float density = texture_color(t, index, uv, 0).y / max(radial, 1e-10);
+    float cosine = max(dot(n, ray), 0.);
+    float mixture = (cosine_count * cosine + sky_count * density) / samples;
+    return float4(ray, cosine > 0. ? cosine / mixture : 0.);
+}
 float3 sky_radiance(Table t, float3 d, float4 sky, float yaw) {
     if (sky.w < 0.0) return sky.rgb;
     float height = max(1.0,fetch(t,t.tex+number(sky.w)).y);
@@ -340,7 +382,16 @@ groupshared float3 sums[32][TERMS];
         sincos(2 * PI * v, s, c);
         float3 d = volume ? float3(r * c, z, r * s) : hemisphere(rec.normal.xyz, u, v);
         [loop] for (uint side = 0; side < scenarios; side++) {
-            float3 l = incoming(t, origin, d, first+side, j) * (PI / samples);
+            float4 sample_ray = float4(d, 1.);
+            if (!volume) {
+                uint light = 2 + 3 * (first + side);
+                float distribution = fetch(t, light + 2).w;
+                if (distribution >= 0.)
+                    sample_ray = surface_sky_ray(t, number(distribution), fetch(t, light + 1).w, rec.normal.xyz, j, samples);
+            }
+            float3 l = 0.;
+            if (sample_ray.w > 0.)
+                l = incoming(t, origin, sample_ray.xyz, first+side, j) * (sample_ray.w * PI / samples);
             uint base = COEFFICIENTS * side;
             sums[lane][base] += l;
 #ifndef BAKE_SURFACE

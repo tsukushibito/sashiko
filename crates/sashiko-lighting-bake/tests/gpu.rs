@@ -19,14 +19,7 @@ fn compare(backend: BakeBackend) {
             emissive_nits: [0.6, 0.2, 0.],
             ..Default::default()
         }],
-        vec![
-            sashiko_lighting_bake::Texture::new(
-                4,
-                2,
-                (0..8).map(|i| [0.1 * i as f32, 0.3, 0.7, 1.]).collect(),
-            )
-            .unwrap(),
-        ],
+        vec![],
     )
     .unwrap();
     scene.set_point_lights(vec![
@@ -44,13 +37,17 @@ fn compare(backend: BakeBackend) {
         )
         .unwrap(),
     ]);
+    let mut pixels = vec![[0.2, 0.3, 0.7, 1.]; 128];
+    pixels[37] = [15., 10., 7., 1.];
+    let sky_map = scene
+        .add_sky_map(
+            sashiko_lighting_bake::Texture::new(16, 8, pixels).unwrap(),
+            0.4,
+        )
+        .unwrap();
     let lights = [[0.25, 0.5, 0.75], [0.1, 0.05, 0.02]].map(|sky| Lighting {
-        environment: Some(sashiko_lighting_bake::SkyMap {
-            texture: 0,
-            yaw_radians: 0.4,
-        }),
+        environment: Some(sky_map),
         sky_rgb_nits: sky,
-
         sun: sashiko_renderer::pbr::Sun::from_lux([0., 1., 0.], [1.; 3], 1.).unwrap(),
     });
     let receivers = [StaticReceiver {

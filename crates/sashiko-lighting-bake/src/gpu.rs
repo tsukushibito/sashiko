@@ -157,7 +157,13 @@ pub(super) fn pack<const N: usize>(
             light.sun.rgb_lux(),
             light.environment.map_or(0., |m| m.yaw_radians),
         ));
-        push(texel(light.sun.direction(), 0.));
+        let distribution = light
+            .environment
+            .and_then(|m| scene.textures[m.texture].surface_distribution);
+        push(texel(
+            light.sun.direction(),
+            distribution.map_or(-1., |i| i as f32),
+        ));
     }
     for rect in &scene.rect_lights {
         let [u, v] = rect.half_edges();

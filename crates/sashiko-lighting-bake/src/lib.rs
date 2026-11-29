@@ -29,6 +29,7 @@ pub use probes::ProbeBake;
 
 mod bvh;
 mod lightmaps;
+mod sky_sampling;
 mod surface_pages;
 pub use surface_pages::{
     BakeBenchmark, BakePageTiming, LightmapVertex, StaticReceiver, SurfaceLayout, SurfaceRegion,
@@ -97,6 +98,7 @@ pub struct Texture {
     width: usize,
     height: usize,
     pixels: Vec<[f32; 4]>,
+    surface_distribution: Option<usize>,
 }
 impl Texture {
     pub fn new(width: usize, height: usize, pixels: Vec<[f32; 4]>) -> Result<Self, BakeError> {
@@ -111,6 +113,7 @@ impl Texture {
             width,
             height,
             pixels,
+            surface_distribution: None,
         })
     }
     fn sample(&self, uv: [f32; 2], sampler: SamplerDescriptor) -> [f32; 4] {
@@ -213,9 +216,17 @@ impl BakeScene {
     }
 
     /// Add a top-origin latitude-longitude sky at the bake boundary.
-    pub fn add_sky_map(&mut self, texture: Texture, yaw_radians: f32) -> Result<SkyMap, BakeError> {
+    pub fn add_sky_map(
+        &mut self,
+        mut texture: Texture,
+        yaw_radians: f32,
+    ) -> Result<SkyMap, BakeError> {
         if !yaw_radians.is_finite() {
             return Err(BakeError("invalid sky yaw"));
+        }
+        if let Some(distribution) = sky_sampling::distribution(&texture) {
+            texture.surface_distribution = Some(self.textures.len());
+            self.textures.push(distribution);
         }
         let map = SkyMap {
             texture: self.textures.len(),

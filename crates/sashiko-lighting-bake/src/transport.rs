@@ -12,7 +12,7 @@ pub struct Lighting {
 /// Top-origin linear HDR latitude-longitude texture in the bake scene.
 #[derive(Clone, Copy)]
 pub struct SkyMap {
-    pub texture: usize,
+    pub(crate) texture: usize,
     pub yaw_radians: f32,
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn offset(p: Vec3, n: Vec3) -> Vec3 {
     let epsilon = p.iter().fold(1f32, |scale, x| scale.max(x.abs())) * 4. * f32::EPSILON;
     std::array::from_fn(|i| p[i] + epsilon * n[i])
 }
-fn hemisphere(n: Vec3, u: f32, v: f32) -> Vec3 {
+pub(super) fn hemisphere(n: Vec3, u: f32, v: f32) -> Vec3 {
     let axis = if n[2].abs() < 0.9 {
         [0., 0., 1.]
     } else {
@@ -265,6 +265,11 @@ impl BakeScene {
         if surfaces.is_empty() {
             return Ok(Vec::new());
         }
+        let sky_table = light.environment.and_then(|map| {
+            self.textures[map.texture]
+                .surface_distribution
+                .map(|i| (&self.textures[i], map.yaw_radians))
+        });
         let integrate = |s: &SurfaceSample| -> Result<Vec3, BakeError> {
             if !finite(s.position) {
                 return Err(BakeError("invalid receiver position"));
@@ -274,14 +279,24 @@ impl BakeScene {
             let mut sum = [0f64; 3];
             for j in 0..samples {
                 let mut state = j;
-                let ray = hemisphere(
-                    normal,
-                    (j as f32 + 0.5) / samples as f32,
-                    j.reverse_bits() as f32 / 4294967296.,
-                );
+                let (ray, weight) = if let Some((table, yaw)) = sky_table {
+                    crate::sky_sampling::surface_ray(table, yaw, normal, j, samples)
+                } else {
+                    (
+                        hemisphere(
+                            normal,
+                            (j as f32 + 0.5) / samples as f32,
+                            j.reverse_bits() as f32 / 4294967296.,
+                        ),
+                        1.,
+                    )
+                };
+                if weight == 0. {
+                    continue;
+                }
                 let value = self.incoming(origin, ray, light, &mut state);
                 for i in 0..3 {
-                    sum[i] += f64::from(value[i]);
+                    sum[i] += f64::from(value[i]) * f64::from(weight);
                 }
             }
             Ok(sum.map(|v| (v * f64::from(PI) / f64::from(samples)) as f32))

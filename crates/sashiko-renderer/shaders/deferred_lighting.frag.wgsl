@@ -897,20 +897,32 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
     }
     var _S98 : vec3<f32> = axis_x_0.xyz;
     var _S99 : vec2<f32> = vec2<f32>(dot(_S98, world_1), dot(axis_y_0, world_1));
-    var _S100 : vec2<f32> = vec2<f32>(dot(_S98, normal_1), dot(axis_y_0, normal_1));
-    var _S101 : f32 = 1.0f - saturate(dot(normal_1, cross(_S98, axis_y_0)));
-    var _S102 : f32 = dot(depth_plane_0.xyz, normal_1);
-    var depth_2 : f32 = dot(vec4<f32>(world_1, 1.0f), depth_plane_0);
-    var _S103 : bool;
-    if(depth_2 >= 0.0f)
+    var normal_uv_0 : vec2<f32> = vec2<f32>(dot(_S98, normal_1), dot(axis_y_0, normal_1));
+    var incidence_0 : f32 = dot(normal_1, cross(_S98, axis_y_0));
+    var _S100 : f32 = 1.0f - saturate(incidence_0);
+    var visible_0 : f32;
+    if(incidence_0 < 0.0f)
     {
-        _S103 = depth_2 <= 1.0f;
+        visible_0 = -1.0f;
     }
     else
     {
-        _S103 = false;
+        visible_0 = 1.0f;
     }
-    if(!_S103)
+    var _S101 : f32 = shadow_bias_1.w;
+    var _S102 : vec2<f32> = normal_uv_0 * vec2<f32>((_S101 / (visible_0 * max(abs(incidence_0), 0.05000000074505806f))));
+    var _S103 : f32 = dot(depth_plane_0.xyz, normal_1);
+    var depth_2 : f32 = dot(vec4<f32>(world_1, 1.0f), depth_plane_0);
+    var _S104 : bool;
+    if(depth_2 >= 0.0f)
+    {
+        _S104 = depth_2 <= 1.0f;
+    }
+    else
+    {
+        _S104 = false;
+    }
+    if(!_S104)
     {
         return 1.0f;
     }
@@ -925,17 +937,18 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
             break;
         }
         var pitch_0 : f32 = f32((u32(1) << (level_6))) / 3200.0f;
-        var offset_0 : f32 = pitch_0 * shadow_bias_1.z * _S101;
+        var offset_0 : f32 = pitch_0 * shadow_bias_1.z * _S100;
         var center_address_0 : vec2<f32>;
-        var _S104 : bool = virtual_address_0(_S99 + _S100 * vec2<f32>(offset_0), level_6, &(center_address_0));
-        if(!_S104)
+        var _S105 : bool = virtual_address_0(_S99 + normal_uv_0 * vec2<f32>(offset_0), level_6, &(center_address_0));
+        if(!_S105)
         {
             level_6 = level_6 + u32(1);
             continue;
         }
-        var _S105 : f32 = depth_2 + _S102 * offset_0 - pitch_0 * shadow_bias_1.w * (shadow_bias_1.x + _S101 * shadow_bias_1.y);
+        var gradient_0 : vec2<f32> = _S102 * vec2<f32>(pitch_0);
+        var reference_1 : f32 = depth_2 + _S103 * offset_0 - pitch_0 * _S101 * (shadow_bias_1.x + _S100 * shadow_bias_1.y) + dot(min(gradient_0, vec2<f32>(0.0f)) - gradient_0 * fract(center_address_0 - vec2<f32>(0.5f)), vec2<f32>(1.0f, 1.0f));
         var y_0 : i32 = i32(-1);
-        var visible_0 : f32 = 0.0f;
+        visible_0 = 0.0f;
         for(;;)
         {
             if(y_0 <= i32(1))
@@ -955,7 +968,8 @@ fn virtual_visibility_0( world_1 : vec3<f32>,  normal_1 : vec3<f32>,  eye_distan
                 {
                     break;
                 }
-                var visible_1 : f32 = visible_0 + virtual_compare_0((center_address_0 + vec2<f32>(f32(x_5), f32(y_0))) / vec2<f32>(4096.0f), _S105);
+                var tap_0 : vec2<f32> = vec2<f32>(f32(x_5), f32(y_0));
+                var visible_1 : f32 = visible_0 + virtual_compare_0((center_address_0 + tap_0) / vec2<f32>(4096.0f), reference_1 + dot(gradient_0, tap_0));
                 x_5 = x_5 + i32(1);
                 visible_0 = visible_1;
             }
@@ -1098,14 +1112,14 @@ fn cascade_visibility_0( cascade_1 : u32,  position_2 : vec3<f32>,  geometric_no
             {
                 break;
             }
-            var tap_0 : vec2<f32> = uv_4 + vec2<f32>(f32(x_6), f32(y_1)) * _S124;
-            if((any((tap_0 < _S118))))
+            var tap_1 : vec2<f32> = uv_4 + vec2<f32>(f32(x_6), f32(y_1)) * _S124;
+            if((any((tap_1 < _S118))))
             {
                 _S119 = true;
             }
             else
             {
-                _S119 = (any((tap_0 > _S123)));
+                _S119 = (any((tap_1 > _S123)));
             }
             var visible_3 : f32;
             if(_S119)
@@ -1114,7 +1128,7 @@ fn cascade_visibility_0( cascade_1 : u32,  position_2 : vec3<f32>,  geometric_no
             }
             else
             {
-                if(_S120 <= (shadow_depth_0(_S115, tap_0)))
+                if(_S120 <= (shadow_depth_0(_S115, tap_1)))
                 {
                     visible_3 = 1.0f;
                 }

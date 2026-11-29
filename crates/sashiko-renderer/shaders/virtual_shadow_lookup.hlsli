@@ -18,7 +18,12 @@ float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float
     if (!(distance <= eye_distance.w)) return 1.0;
     float2 uv = float2(dot(axis_x.xyz, world), dot(axis_y, world));
     float2 normal_uv = float2(dot(axis_x.xyz, normal), dot(axis_y, normal));
-    float slope = 1.0 - saturate(dot(normal, cross(axis_x.xyz, axis_y)));
+    float incidence = dot(normal, cross(axis_x.xyz, axis_y));
+    float slope = 1.0 - saturate(incidence);
+    // Depth increases away from the light. Project the receiver plane into
+    // light space, limiting its slope near an edge-on projection.
+    float denominator = (incidence < 0.0 ? -1.0 : 1.0) * max(abs(incidence), 0.05);
+    float2 plane_slope = normal_uv * (shadow_bias.w / denominator);
     float normal_depth = dot(depth_plane.xyz, normal);
     float depth = dot(float4(world, 1.0), depth_plane);
     if (!(depth >= 0.0 && depth <= 1.0)) return 1.0;
@@ -31,12 +36,18 @@ float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float
         if (!virtual_address(center, level, center_address)) continue;
         float bias = pitch * shadow_bias.w * (shadow_bias.x + slope * shadow_bias.y);
         float reference = depth + normal_depth * offset - bias;
+        float2 gradient = plane_slope * pitch;
+        // SampleCmp filters four comparison results with one reference depth.
+        // Use the nearest depth on the receiver plane over those four centres.
+        float2 phase = frac(center_address - 0.5);
+        reference += dot(min(gradient, 0.0) - gradient * phase, float2(1, 1));
         float visible = 0.0;
         [unroll]
         for (int y = -1; y <= 1; ++y) {
             [unroll]
             for (int x = -1; x <= 1; ++x) {
-                visible += virtual_compare((center_address + float2(x, y)) / 4096.0, reference);
+                float2 tap = float2(x, y);
+                visible += virtual_compare((center_address + tap) / 4096.0, reference + dot(gradient, tap));
             }
         }
         return visible / 9.0;

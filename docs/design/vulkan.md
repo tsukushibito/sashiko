@@ -517,6 +517,8 @@ root bufferに対応するraw／structured ABIを使い、typed buffer、push co
 
 深度比較用のGraphスロットは単一サンプルD32のViewと比較有効なサンプラを要求する。太陽VSMはLESS_OR_EQUAL、min/mag線形、LOD 0でDrefを使う。Vulkan 1.3のサンプル可能なD32は深度比較に対応する。通常の線形フィルタbitがないアダプタでは、比較結果の補間ウェイトが実装依存になり得るため、境界画質を実機で検証する。[Vulkanの形式能力](https://docs.vulkan.org/spec/latest/chapters/formats.html)
 
+太陽VSMの各PCFタップは、幾何法線から求めた受光面の深度勾配と、解決したページのテクセル幅を使って比較深度を求める。線形比較で共有する深度は補間対象4テクセルの中心のうち最も光源に近い受光面深度に合わせる。光にほぼ平行な面では勾配の分母の絶対値を0.05以上に保つ。親ページを使うときも同じ計算をそのページの幅で行う。物理アトラスの比較は従来どおり9回。[日向と遮蔽の比較](../verification/current.md#namaqualand-hill-fixes)
+
 `SamplerDescriptor` のU/V、min/mag、mipを独立にVkSamplerへ写す。mipを使わずmin/magが異なる場合、
 nearest mipと最大LOD 0.25を指定する。縮小時にもminFilterを選べ、参照レベルはViewの先頭に保たれる。
 Deviceごとに要求されたdescriptorだけを作成し、実Deviceの生存sampler数をnative作成前に予約する。
