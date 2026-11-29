@@ -584,27 +584,30 @@ pub(crate) fn run(
         if probes.is_empty() && policy.method == ReflectionPlacementMethod::Supported {
             return Err("no supported reflection captures; check spacing and capture height, or use remedy for scenes without floors".into());
         }
-        if policy.method == ReflectionPlacementMethod::Supported {
-            // Stratified directions across each landmark camera; the generic library
-            // accepts arbitrary observations and does not depend on a particular scene.
-            let rays = scene.settings.views.values().flat_map(|view| {
+        // Stratified directions across each landmark camera; the generic library
+        // accepts arbitrary observations and does not depend on a particular scene.
+        let rays = |width, height| {
+            scene.settings.views.values().flat_map(move |view| {
                 let forward = Vec3::from(view.forward).normalize_or_zero();
                 let right = forward.cross(Vec3::from(view.up)).normalize_or_zero();
                 let up = right.cross(forward);
                 let half_height = (0.5 * view.vertical_fov_degrees.to_radians()).tan();
-                (0..24).flat_map(move |y| {
-                    (0..32).map(move |x| {
-                        let dx = (2. * (x as f32 + 0.5) / 32. - 1.) * half_height * 16. / 9.;
-                        let dy = (1. - 2. * (y as f32 + 0.5) / 24.) * half_height;
+                (0..height).flat_map(move |y| {
+                    (0..width).map(move |x| {
+                        let dx =
+                            (2. * (x as f32 + 0.5) / width as f32 - 1.) * half_height * 16. / 9.;
+                        let dy = (1. - 2. * (y as f32 + 0.5) / height as f32) * half_height;
                         (view.position, (forward + dx * right + dy * up).to_array())
                     })
                 })
-            });
+            })
+        };
+        if policy.method == ReflectionPlacementMethod::Supported {
             world.refine_reflection_receivers(
                 &mut probes,
                 placement.spacing,
                 placement.max_probes,
-                rays,
+                rays(32, 24),
             )?;
         }
         if policy.repair && !probes.is_empty() {
@@ -616,6 +619,19 @@ pub(crate) fn run(
                 quality.before.mean_rgb_error,
                 quality.after.mean_rgb_error
             );
+            if policy.method == ReflectionPlacementMethod::Supported {
+                let replaced = world.fit_reflection_receivers(
+                    &mut probes,
+                    placement.spacing,
+                    policy.blended_probes,
+                    light,
+                    rays(56, 36),
+                )?;
+                eprintln!(
+                    "Reflection receiver fit: replaced {replaced} of {} captures",
+                    probes.len()
+                );
+            }
         }
         probes
     };

@@ -76,6 +76,7 @@ pub(super) fn materials(
             diffuse: f.base_color[..3].try_into()?,
             opacity: f.base_color[3],
             metallic: f.metallic,
+            roughness: f.roughness,
             emissive_nits: f.emissive_nits,
             samplers: mat.samplers,
             base_texture: image(p.images[0])?,

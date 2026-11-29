@@ -39,6 +39,8 @@ $viewer = "target/release/scene-viewer.exe"
 
 Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・最大 96 個、Sponza は 2 m・最大 22 個を配置する。描画には最大 32 個を常駐させ、各地点で最大 4 個を混ぜる。両方でベイク時の品質検査を有効にしている。
 
+`supported` で `repair` を有効にすると、登録視点から見える材質の鏡面反射も評価し、同じ個数予算の中で候補を入れ替える。暗い客席やひさしを重視する場合は、そこが見える視点をシーンに登録して再ベイクする。[Bistro の手調整と自動配置を同じ予算で比較](../verification/current.md#bistro-reflection-fit)
+
 <a id="namaqualand"></a>
 
 ## Namaqualand の岩場と花畑を歩く

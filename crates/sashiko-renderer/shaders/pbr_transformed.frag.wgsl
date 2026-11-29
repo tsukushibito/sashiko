@@ -969,6 +969,11 @@ fn capture_visibility_0( offset_0 : vec3<f32>,  plane_0 : vec3<f32>,  row_0 : u3
     {
         return 1.0f;
     }
+    var plane_offset_0 : f32 = dot(plane_0, offset_0);
+    if(plane_offset_0 > 0.0f)
+    {
+        return 0.0f;
+    }
     var dir_0 : vec3<f32> = offset_0 / vec3<f32>(d_0);
     var _S103 : vec2<f32> = dir_0.xz;
     var longitude_0 : f32;
@@ -1060,14 +1065,15 @@ fn capture_visibility_0( offset_0 : vec3<f32>,  plane_0 : vec3<f32>,  row_0 : u3
             var _S121 : f32 = _S118.y;
             var denom_0 : f32 = dot(plane_0, vec3<f32>(azimuth_0.x * _S121, _S118.x, azimuth_0.y * _S121));
             var target_0 : f32;
-            if((abs(denom_0)) > 0.00009999999747379f)
+            if(denom_0 < -0.00009999999747379f)
             {
-                target_0 = clamp(dot(plane_0, offset_0) / denom_0, 0.80000001192092896f * d_0, 1.20000004768371582f * d_0);
+                target_0 = clamp(plane_offset_0 / denom_0, 0.80000001192092896f * d_0, 1.20000004768371582f * d_0);
             }
             else
             {
                 target_0 = d_0;
             }
+            var bias_0 : f32 = max(0.01499999966472387f, 0.0020000000949949f * d_0) / max(abs(denom_0), 0.20000000298023224f);
             if(_S120)
             {
                 longitude_0 = 1.0f - _S105.x;
@@ -1085,7 +1091,7 @@ fn capture_visibility_0( offset_0 : vec3<f32>,  plane_0 : vec3<f32>,  row_0 : u3
             {
                 _S122 = _S105.y;
             }
-            var visibility_3 : f32 = visibility_2 + longitude_0 * _S122 * step(target_0 - max(0.01499999966472387f, 0.0020000000949949f * d_0), depth_2);
+            var visibility_3 : f32 = visibility_2 + longitude_0 * _S122 * step(target_0 - bias_0, depth_2);
             x_5 = x_5 + i32(1);
             visibility_2 = visibility_3;
         }
@@ -1987,7 +1993,16 @@ fn evaluate_lighting_0( position_4 : vec3<f32>,  surface_2 : Surface_0,  brdf_in
         if(probe_parameter_0 >= 2.0f)
         {
             var weights_3 : vec3<f32>;
-            var radiance_2 : vec3<f32> = local_specular_0(position_4, receiver_plane_0, reflected_1, surface_2.roughness_0, prefiltered_0 * vec3<f32>(_S187), probe_parameter_0, &(weights_3));
+            var facing_plane_0 : vec3<f32>;
+            if((dot(receiver_plane_0, brdf_inputs_0.view_0)) < 0.0f)
+            {
+                facing_plane_0 = (vec3<f32>(0) - receiver_plane_0);
+            }
+            else
+            {
+                facing_plane_0 = receiver_plane_0;
+            }
+            var radiance_2 : vec3<f32> = local_specular_0(position_4, facing_plane_0, reflected_1, surface_2.roughness_0, prefiltered_0 * vec3<f32>(_S187), probe_parameter_0, &(weights_3));
             if(probe_parameter_0 >= 6.0f)
             {
                 return radiance_2;

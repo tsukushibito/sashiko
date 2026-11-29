@@ -186,7 +186,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float probe_parameter = abs(camera.environment.w);
         if (probe_parameter >= 2.0) {
             float3 weights;
-            float3 radiance = local_specular(position, receiver_plane, reflected, roughness,
+            float3 facing_plane = dot(receiver_plane, v) < 0.0 ? -receiver_plane : receiver_plane;
+            float3 radiance = local_specular(position, facing_plane, reflected, roughness,
                 prefiltered * environment_strength, probe_parameter, weights);
             if (probe_parameter >= 6.0) return radiance;
             if (probe_parameter >= 4.0) return weights;

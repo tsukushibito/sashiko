@@ -82,7 +82,27 @@ pub(crate) struct Hit {
     pub emission: Vec3,
 }
 impl BakeScene {
-    pub(crate) fn trace(&self, o: Vec3, d: Vec3, mut limit: f32) -> Option<Hit> {
+    pub(crate) fn trace(&self, o: Vec3, d: Vec3, limit: f32) -> Option<Hit> {
+        self.trace_mapped(o, d, limit, |hit, _, _, _| hit)
+    }
+
+    pub(crate) fn trace_reflection_surface(&self, o: Vec3, d: Vec3) -> Option<(Hit, Vec3, f32)> {
+        self.trace_mapped(o, d, f32::INFINITY, |hit, m, tex, orm| {
+            let metallic = m.metallic * orm[2].min(1.);
+            let f0 = std::array::from_fn(|i| {
+                0.04 * (1. - metallic) + metallic * m.diffuse[i] * tex[i].min(1.)
+            });
+            (hit, f0, m.roughness * orm[1].min(1.))
+        })
+    }
+
+    fn trace_mapped<T>(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        mut limit: f32,
+        project: impl Fn(Hit, &crate::Material, [f32; 4], [f32; 4]) -> T,
+    ) -> Option<T> {
         let mut hit = None;
         let mut index = 0;
         while let Some(node) = self.bvh.0.get(index) {
@@ -121,17 +141,25 @@ impl BakeScene {
                 {
                     continue;
                 }
-                let dielectric = 1. - m.metallic * sample(m.orm_texture, m.samplers.orm)[2].min(1.);
+                let orm = sample(m.orm_texture, m.samplers.orm);
+                let dielectric = 1. - m.metallic * orm[2].min(1.);
                 let emitted = sample(m.emission_texture, m.samplers.emissive);
                 let n = t.normal();
                 let scale = det.signum() / dot(n, n).sqrt();
-                hit = Some(Hit {
-                    distance: dist,
-                    backface: det < 0.,
-                    normal: n.map(|x| x * scale),
-                    diffuse: std::array::from_fn(|i| m.diffuse[i] * tex[i].min(1.) * dielectric),
-                    emission: std::array::from_fn(|i| m.emissive_nits[i] * emitted[i]),
-                });
+                hit = Some(project(
+                    Hit {
+                        distance: dist,
+                        backface: det < 0.,
+                        normal: n.map(|x| x * scale),
+                        diffuse: std::array::from_fn(|i| {
+                            m.diffuse[i] * tex[i].min(1.) * dielectric
+                        }),
+                        emission: std::array::from_fn(|i| m.emissive_nits[i] * emitted[i]),
+                    },
+                    &m,
+                    tex,
+                    orm,
+                ));
                 limit = dist;
             }
         }

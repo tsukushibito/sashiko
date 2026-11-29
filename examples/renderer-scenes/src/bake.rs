@@ -75,6 +75,7 @@ fn import(scene: &Scene) -> Result<BakeScene, Error> {
                 .transpose()?,
             opacity: factors.base_color[3],
             metallic: factors.metallic,
+            roughness: factors.roughness,
             alpha_cutoff: matches!(
                 factors.alpha_mode,
                 sashiko_renderer::material::AlphaMode::Mask

@@ -8,8 +8,8 @@ use crate::{
 
 use std::f32::consts::TAU;
 
-const WIDTH: usize = 32;
-const ROUGHNESS: f32 = 0.5;
+pub(crate) const WIDTH: usize = 32;
+pub(crate) const ROUGHNESS: f32 = 0.5;
 const RAYS: u32 = 64;
 const SITES_PER_PROBE: usize = 24;
 
@@ -111,12 +111,17 @@ fn receivers(
     sites.into_iter().filter_map(Result::transpose).collect()
 }
 
-fn preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {
+pub(crate) fn sharp_preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {
     let mut sharp = vec![[0.; 3]; WIDTH * WIDTH / 2];
     parallel_fill(&mut sharp, 128, |i| {
         let ray = direction(i % WIDTH, i / WIDTH, WIDTH, WIDTH / 2);
         scene.incoming(position, ray, light, &mut (i as u32))
     });
+    sharp
+}
+
+fn preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {
+    let sharp = sharp_preview(scene, position, light);
     let mut filtered = vec![[0.; 3]; WIDTH * 8];
     parallel_fill(&mut filtered, 128, |i| {
         filter(
@@ -127,6 +132,20 @@ fn preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {
         )
     });
     filtered
+}
+
+pub(crate) fn projected_ray(probe: &ReflectionProbeDesc, p: Vec3, r: Vec3) -> Vec3 {
+    let t = (0..3)
+        .map(|k| {
+            let extent = if r[k] >= 0. {
+                probe.max[k] - p[k]
+            } else {
+                p[k] - probe.min[k]
+            };
+            extent / r[k].abs().max(1e-20)
+        })
+        .fold(f32::INFINITY, f32::min);
+    unit(std::array::from_fn(|k| p[k] - probe.position[k] + t * r[k])).unwrap_or(r)
 }
 
 fn error(site: &Site, probes: &[ReflectionProbeDesc], captures: &[Vec<Vec3>]) -> f32 {
@@ -142,18 +161,7 @@ fn error(site: &Site, probes: &[ReflectionProbeDesc], captures: &[Vec<Vec3>]) ->
             continue;
         }
         let w = (distance / probe.blend_distance).min(1.);
-        let t = (0..3)
-            .map(|k| {
-                let extent = if r[k] >= 0. {
-                    probe.max[k] - p[k]
-                } else {
-                    p[k] - probe.min[k]
-                };
-                extent / r[k].abs().max(1e-20)
-            })
-            .fold(f32::INFINITY, f32::min);
-        let ray = unit(std::array::from_fn(|k| p[k] - probe.position[k] + t * r[k])).unwrap_or(r);
-        let color = sample(capture, WIDTH, ray);
+        let color = sample(capture, WIDTH, projected_ray(probe, p, r));
         for k in 0..3 {
             sum[k] += w * color[k];
         }

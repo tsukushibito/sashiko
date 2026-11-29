@@ -22,6 +22,33 @@ fn covers(scene: &BakeScene, probe: &ReflectionProbeDesc, site: &Receiver) -> bo
 }
 
 impl BakeScene {
+    pub(super) fn receiver_box(&self, position: Vec3, spacing: f32) -> Option<ReflectionProbeDesc> {
+        let mut p = ReflectionProbeDesc {
+            position,
+            min: position,
+            max: position,
+            blend_distance: spacing.min(2.) * 0.25,
+        };
+        for axis in 0..3 {
+            for sign in [-1., 1.] {
+                let mut dir = [0.; 3];
+                dir[axis] = sign;
+                let reach = 1.5 * spacing;
+                let d = self
+                    .trace(position, dir, reach)
+                    .map_or(reach, |hit| hit.distance);
+                let bound = position[axis] + sign * (d + p.blend_distance);
+                if sign < 0. {
+                    p.min[axis] = bound
+                } else {
+                    p.max[axis] = bound
+                }
+            }
+        }
+        self.clip_reflection_slabs(&mut p);
+        p.validate().ok().map(|()| p)
+    }
+
     /// Retain the broad layout and use its last quarter of slots to cover
     /// underrepresented surfaces in the supplied observation rays. Rays may
     /// come from authored cameras, traversal samples or editor selections.
@@ -73,32 +100,9 @@ impl BakeScene {
                 continue;
             }
             let position = site.capture;
-            let mut p = ReflectionProbeDesc {
-                position,
-                min: position,
-                max: position,
-                blend_distance: spacing.min(2.) * 0.25,
-            };
-            for axis in 0..3 {
-                for sign in [-1., 1.] {
-                    let mut dir = [0.; 3];
-                    dir[axis] = sign;
-                    let reach = 1.5 * spacing;
-                    let d = self
-                        .trace(position, dir, reach)
-                        .map_or(reach, |hit| hit.distance);
-                    let bound = position[axis] + sign * (d + p.blend_distance);
-                    if sign < 0. {
-                        p.min[axis] = bound
-                    } else {
-                        p.max[axis] = bound
-                    }
-                }
-            }
-            self.clip_reflection_slabs(&mut p);
-            if p.validate().is_err() {
+            let Some(p) = self.receiver_box(position, spacing) else {
                 continue;
-            }
+            };
             let visible: Vec<_> = sites
                 .iter()
                 .enumerate()

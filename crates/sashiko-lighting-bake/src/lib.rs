@@ -167,6 +167,8 @@ pub struct Material {
     pub alpha_cutoff: Option<f32>,
     pub opacity: f32,
     pub metallic: f32,
+    /// Perceptual roughness before modulation by the ORM green channel.
+    pub roughness: f32,
     /// Linear ORM texture. The blue channel modulates metallic.
     pub orm_texture: Option<usize>,
     pub emission_texture: Option<usize>,
@@ -181,6 +183,7 @@ impl Default for Material {
             alpha_cutoff: None,
             opacity: 1.,
             metallic: 0.,
+            roughness: 1.,
             orm_texture: None,
             emission_texture: None,
         }
@@ -249,7 +252,7 @@ impl BakeScene {
                     .into_iter()
                     .flatten()
                     .any(|i| i >= textures.len())
-                || ![m.opacity, m.metallic]
+                || ![m.opacity, m.metallic, m.roughness]
                     .iter()
                     .all(|v| (0.0..=1.0).contains(v))
                 || m.alpha_cutoff.is_some_and(|x| !x.is_finite() || x < 0.)

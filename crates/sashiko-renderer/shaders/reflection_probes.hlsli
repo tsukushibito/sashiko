@@ -38,6 +38,10 @@ float4 stream_record(uint index) {
 float capture_visibility(float3 offset, float3 plane, uint row) {
     float d = length(offset);
     if (d < 0.001) return 1.0;
+    // The plane faces the camera. A capture behind this receiver belongs to
+    // the other side, even when its first hit is the receiver itself.
+    float plane_offset = dot(plane, offset);
+    if (plane_offset > 0.0) return 0.0;
     float3 dir = offset / d;
     float longitude = dot(dir.xz, dir.xz) > 1e-20 ? atan2(dir.z, dir.x) : 0.0;
     float2 uv = float2(0.5 + longitude / (2.0 * PI), acos(clamp(dir.y, -1.0, 1.0)) / PI);
@@ -65,9 +69,12 @@ float capture_visibility(float3 offset, float3 plane, uint row) {
             float3 tap = float3(azimuth.x * elevation.y, elevation.x, azimuth.y * elevation.y);
             // Compare on the receiver plane so an oblique surface need not shadow itself.
             float denom = dot(plane, tap);
-            float target = abs(denom) > 0.0001 ? clamp(dot(plane, offset) / denom, 0.8*d, 1.2*d) : d;
+            float target = denom < -0.0001 ? clamp(plane_offset / denom, 0.8*d, 1.2*d) : d;
+            // A small normal displacement on a folded surface translates
+            // into a larger radial depth error at grazing incidence.
+            float bias = max(0.015, 0.002*d) / max(abs(denom), 0.2);
             float weight = (x == 0 ? 1.0-f.x : f.x) * (y == 0 ? 1.0-f.y : f.y);
-            visibility += weight * step(target - max(0.015, 0.002*d), depth);
+            visibility += weight * step(target - bias, depth);
         }
     }
     return visibility;

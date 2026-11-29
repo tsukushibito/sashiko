@@ -1,6 +1,7 @@
 use crate::{BakeError, BakeScene, ReflectionProbeDesc, Vec3};
 use sashiko_renderer::pbr::ReflectionProbes;
 
+mod fitting;
 mod receivers;
 mod remedy;
 
