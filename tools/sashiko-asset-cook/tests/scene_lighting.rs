@@ -71,18 +71,20 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         )?))?)
     };
     let before = estimate(d)?;
+    assert_eq!(before["rays_per_texel"], 64);
     assert_eq!(before["entries"][0]["method"], "lightmap");
     assert_eq!(
         before["irradiance_probes"],
         json!({"spacing_metres":0.75, "max_depth":5, "sh_order":"l2"})
     );
-    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,
+    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,"rays_per_texel":128,
         "irradiance_probes":{"sh_order":"l1","spacing_metres":1.5},
         "reflection_probes":{"method":"supported","spacing_metres":2,"max_probes":1,"repair":true},
         "volumes":[{"name":"near","min":[-2,-1,-2],"max":[0,1,0],"multiplier":2},
                    {"name":"detail","min":[-1.4,-1,-1.4],"max":[-0.6,1,-0.6],"multiplier":3}]});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     let quality = estimate(d)?;
+    assert_eq!(quality["rays_per_texel"], 128);
     assert_eq!(quality["reflection_probes"]["max_probes"], 1);
     let entries = quality["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 4);
@@ -141,12 +143,13 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     assert!(!fail.status.success());
     assert!(String::from_utf8_lossy(&fail.stderr).contains("budget"));
     assert_eq!(fs::read(&output)?, original);
-    for invalid in [
-        json!({"spacing_metres":0}),
-        json!({"max_depth":11}),
-        json!({"sh_order":"l3"}),
+    for invalid_policy in [
+        json!({"irradiance_probes":{"spacing_metres":0}}),
+        json!({"irradiance_probes":{"max_depth":11}}),
+        json!({"irradiance_probes":{"sh_order":"l3"}}),
+        json!({"rays_per_texel":0}),
     ] {
-        recipe["lighting_bake"] = json!({"irradiance_probes":invalid});
+        recipe["lighting_bake"] = invalid_policy;
         fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
         assert!(
             !cook(d, &["preview-lighting", "out", "recipe.json"])?

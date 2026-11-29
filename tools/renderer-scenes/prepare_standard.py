@@ -20,7 +20,7 @@ from solar import equal_area
 SPONZA_REV = "4995a638c96dbc94376d3d6164e70fee3ac7f7a2"
 
 
-def daylight_bistro(directory):
+def daylight_bistro(directory, ambient_occlusion):
     source = ROOT / "assets/bistro/converted"
     doc = json.loads((source / "BistroExterior.gltf").read_bytes())
     # This daylight variant supplies its own lighting. Keep the original node
@@ -33,6 +33,12 @@ def daylight_bistro(directory):
     doc.get("extensions", {}).pop(lights, None)
     for node in doc["nodes"]:
         node.get("extensions", {}).pop(lights, None)
+    # The converted ORM has black R even on exposed fabric and paving. The
+    # Bistro comparison profile disables material AO while retaining G and B.
+    if not ambient_occlusion:
+        for material in doc["materials"]:
+            if "occlusionTexture" in material:
+                material["occlusionTexture"]["strength"] = 0.0
     def check_uvs(data):
         if isinstance(data, dict):
             if data.get("texCoord", 0) != 0:
@@ -133,6 +139,7 @@ def prepare(name, work, sponza, cook):
     bake = work / "bake.json"
     bake.write_text(json.dumps({"lighting_bake": {
         "texels_per_metre": 4,
+        "rays_per_texel": 124 if bistro else 128,
         "reflection_probes": {"method": "supported", "spacing_metres": 4 if bistro else 2,
                               "max_probes": 96 if bistro else 22, "resident_probes": 32,
                               "blended_probes": 4, "repair": True},
@@ -140,7 +147,8 @@ def prepare(name, work, sponza, cook):
     package = work / "scene"
     with tempfile.TemporaryDirectory(dir=work) as staging:
         directory = Path(staging)
-        model = daylight_bistro(directory) if bistro else daylight_sponza(sponza.resolve(), directory)
+        model = (daylight_bistro(directory, conditions["lighting"]["ambient_occlusion"]["enabled"])
+                 if bistro else daylight_sponza(sponza.resolve(), directory))
         subprocess.run([cook, "scene", model, recipe_path, package], check=True)
     coverage = work / "coverage.json"
     with coverage.open("w", encoding="utf8") as report:

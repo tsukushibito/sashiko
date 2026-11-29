@@ -32,6 +32,7 @@ pub(crate) struct Settings {
     reflection_probes: Option<ReflectionPlacement>,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
+    rays_per_texel: Option<std::num::NonZeroU32>,
     tile_metres: Option<f32>,
     surface_budget_bytes: Option<u64>,
     terrain_primitives: Vec<usize>,
@@ -149,6 +150,10 @@ struct Entry {
     issue: Option<String>,
 }
 impl Settings {
+    fn surface_rays(&self) -> u32 {
+        self.rays_per_texel.map_or(64, |rays| rays.get())
+    }
+
     fn validate(&self, primitives: usize) -> Result<(), Error> {
         if let Some(placement) = &self.reflection_probes {
             placement.settings(&[]).validate()?;
@@ -503,6 +508,7 @@ pub(crate) fn run(
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,
+            "rays_per_texel": settings.surface_rays(),
         });
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
@@ -662,7 +668,7 @@ pub(crate) fn run(
             captures,
         });
     let mut images = Vec::new();
-    let bake = world.prepare_surface_bake([light], backend, 64)?;
+    let bake = world.prepare_surface_bake([light], backend, settings.surface_rays())?;
     eprintln!("Surface bake backend: {:?}", bake.execution().method);
     layout.bake_gpu_pages(
         bake,

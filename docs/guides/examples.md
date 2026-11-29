@@ -34,7 +34,8 @@ $viewer = "target/release/scene-viewer.exe"
 & $viewer --api vulkan "$out/sponza/scene" renderer --display-capture "$out/sponza/courtyard.png"
 ```
 
-レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外し、Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
+レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。
+`lighting_bake.rays_per_texel` はライトマップの各テクセルで積分するレイ数（正の整数、既定 64）。Sponza は 128、Bistro は 124 を使う。密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
 Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・最大 96 個、Sponza は 2 m・最大 22 個を配置する。描画には最大 32 個を常駐させ、各地点で最大 4 個を混ぜる。両方でベイク時の品質検査を有効にしている。
 
