@@ -98,7 +98,7 @@ pub struct Texture {
     width: usize,
     height: usize,
     pixels: Vec<[f32; 4]>,
-    surface_distribution: Option<usize>,
+    sky_distribution: Option<usize>,
 }
 impl Texture {
     pub fn new(width: usize, height: usize, pixels: Vec<[f32; 4]>) -> Result<Self, BakeError> {
@@ -113,7 +113,7 @@ impl Texture {
             width,
             height,
             pixels,
-            surface_distribution: None,
+            sky_distribution: None,
         })
     }
     fn sample(&self, uv: [f32; 2], sampler: SamplerDescriptor) -> [f32; 4] {
@@ -225,7 +225,7 @@ impl BakeScene {
             return Err(BakeError("invalid sky yaw"));
         }
         if let Some(distribution) = sky_sampling::distribution(&texture) {
-            texture.surface_distribution = Some(self.textures.len());
+            texture.sky_distribution = Some(self.textures.len());
             self.textures.push(distribution);
         }
         let map = SkyMap {

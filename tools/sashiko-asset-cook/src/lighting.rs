@@ -426,10 +426,10 @@ pub(crate) fn run(
             [light],
             ProbeSettings {
                 backend,
-                spacing: 1.5,
+                spacing: 0.75,
                 max_depth: 5,
-                rays_per_probe: 96,
-                ..Default::default()
+                rays_per_probe: 256,
+                sh_order: sashiko_lighting_bake::ProbeShOrder::L2,
             },
         )?
         .write(&mut data)?;

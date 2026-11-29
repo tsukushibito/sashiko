@@ -159,7 +159,7 @@ pub(super) fn pack<const N: usize>(
         ));
         let distribution = light
             .environment
-            .and_then(|m| scene.textures[m.texture].surface_distribution);
+            .and_then(|m| scene.textures[m.texture].sky_distribution);
         push(texel(
             light.sun.direction(),
             distribution.map_or(-1., |i| i as f32),

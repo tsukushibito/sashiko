@@ -24,7 +24,7 @@ float3 probe_coefficient(uint at_key, uint coefficients, float mix, uint2 dims) 
     }
     return value;
 }
-float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float4 layout,
+float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float3 geometric_normal, float4 layout,
                            uint header, uint stride, uint coefficients, uint key, float mix) {
     uint maximum = dims.x * dims.y - 1u;
     if (any(f < 0.0) || any(f > 1.0)) {
@@ -57,11 +57,18 @@ float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float4
                 weight *= saturate(minus.w);
                 float3 neg = minus.rgb;
                 float3 pos = probe_load(p + 1u, dims).rgb;
+                // A first hit exactly at the receiver belongs to its front side.
+                // Only move the visibility endpoint for probes behind that surface.
+                // Preserve the original cell, trilinear coordinates and SH normal.
+                float fade = max(size * 0.05, 1e-6);
+                float3 distance = abs(delta);
+                if (dot(delta, geometric_normal) > 0.0)
+                    distance += max(sign(delta) * geometric_normal, 0.0) * fade;
                 float3 depth_to_wall =
                     float3(delta.x >= 0.0 ? pos.x : neg.x, delta.y >= 0.0 ? pos.y : neg.y,
                            delta.z >= 0.0 ? pos.z : neg.z);
                 float3 visibility =
-                    saturate(1.0 + (depth_to_wall - abs(delta)) / max(size * 0.05, 1e-6));
+                    saturate(1.0 + (depth_to_wall - distance) / fade);
                 weight *= min(visibility.x, min(visibility.y, visibility.z));
                 uint at_key = p + 2u + coefficients * key;
                 float3 sh = 0.0;
@@ -94,7 +101,7 @@ float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float4
     return 0.0;
 }
 
-float3 probe_irradiance(float3 position, float3 n, float blend) {
+float3 probe_irradiance(float3 position, float3 n, float3 geometric_normal, float blend) {
     uint2 dims;
     irradiance_image.GetDimensions(dims.x, dims.y);
     float4 bounds = probe_load(0, dims);
@@ -110,7 +117,7 @@ float3 probe_irradiance(float3 position, float3 n, float blend) {
     // At the first key, load SH from the same texels as the relocation vector.
     // Select once before traversal so every corner can reuse the same fetches.
     [branch] if (phase == 0.0) {
-        return sample_probe_volume(dims,bounds,f,n,layout,header,stride,coefficients,0u,0.0);
+        return sample_probe_volume(dims,bounds,f,n,geometric_normal,layout,header,stride,coefficients,0u,0.0);
     }
-    return sample_probe_volume(dims,bounds,f,n,layout,header,stride,coefficients,key,mix);
+    return sample_probe_volume(dims,bounds,f,n,geometric_normal,layout,header,stride,coefficients,key,mix);
 }

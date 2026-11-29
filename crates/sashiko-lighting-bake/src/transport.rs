@@ -265,11 +265,7 @@ impl BakeScene {
         if surfaces.is_empty() {
             return Ok(Vec::new());
         }
-        let sky_table = light.environment.and_then(|map| {
-            self.textures[map.texture]
-                .surface_distribution
-                .map(|i| (&self.textures[i], map.yaw_radians))
-        });
+        let sky_table = self.sky_table(light);
         let integrate = |s: &SurfaceSample| -> Result<Vec3, BakeError> {
             if !finite(s.position) {
                 return Err(BakeError("invalid receiver position"));
@@ -280,7 +276,7 @@ impl BakeScene {
             for j in 0..samples {
                 let mut state = j;
                 let (ray, weight) = if let Some((table, yaw)) = sky_table {
-                    crate::sky_sampling::surface_ray(table, yaw, normal, j, samples)
+                    crate::sky_sampling::mixture_ray(table, yaw, Some(normal), j, samples)
                 } else {
                     (
                         hemisphere(

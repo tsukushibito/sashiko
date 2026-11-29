@@ -59,7 +59,7 @@ fn coords(base: [u32; 3], span: u32, i: usize) -> [u32; 3] {
     std::array::from_fn(|a| base[a] + span * c[a])
 }
 
-fn probe_ray(index: u32, count: u32) -> Vec3 {
+pub(super) fn probe_ray(index: u32, count: u32) -> Vec3 {
     let z = 1. - 2. * (index as f32 + 0.5) / count as f32;
     let r = (1. - z * z).max(0.).sqrt();
     let (s, c) = (TAU * (index.reverse_bits() as f64 / 4294967296.) as f32).sin_cos();
@@ -100,12 +100,20 @@ impl BakeScene {
     ) {
         let sample_weight = PI / samples as f32;
         let (scenarios, _) = coefficients.as_chunks_mut::<K>();
-        for j in 0..samples {
-            let dir = probe_ray(j, samples);
-            let weights = basis(dir);
-            for (&light, dst) in lights.iter().zip(scenarios.iter_mut()) {
+        for (&light, dst) in lights.iter().zip(scenarios) {
+            let table = self.sky_table(light);
+            for j in 0..samples {
+                let (dir, weight) = match table {
+                    Some((table, yaw)) => {
+                        crate::sky_sampling::mixture_ray(table, yaw, None, j, samples)
+                    }
+                    None => (probe_ray(j, samples), 1.),
+                };
+                let weights = basis(dir);
                 let mut seed = j;
-                let radiance = self.incoming(position, dir, light, &mut seed);
+                let radiance = self
+                    .incoming(position, dir, light, &mut seed)
+                    .map(|l| l * weight);
                 for (coefficient, weight) in dst.iter_mut().zip(weights) {
                     for (channel, l) in radiance.into_iter().enumerate() {
                         coefficient[channel] += l * sample_weight * weight;
@@ -115,8 +123,8 @@ impl BakeScene {
         }
     }
 
-    /// Offline comparison at supplied world-space probe positions. The first four
-    /// coefficients use the production CPU bake's rays, weights and summation order.
+    /// Offline comparison at supplied world-space probe positions. Uses uniform sphere quadrature
+    /// independently of the production HDR importance sampler.
     /// Evaluate RGB irradiance with [1, x, y, z, xy, yz, xz, x²-y², 3z²-1] for
     /// a unit surface normal (x,y,z). The result already includes the cosine integral.
     /// Optional ray output contains little-endian f32 triples in this order:
@@ -248,7 +256,14 @@ impl BakeScene {
             }
             (d + clearance, ray)
         } else if let Some((d, ray)) = nearest_front {
-            ((clearance - d).max(0.), ray.map(|v| -v))
+            // Capture the incident field on the air side of the nearest surface.
+            // Fade the attraction to zero outside the local support and limit
+            // displacement to the same fraction used for buried probes.
+            let stand_off = 0.02 * cell;
+            let toward = (d - stand_off)
+                .min((0.75 * cell - d).max(0.))
+                .min(0.35 * cell);
+            (toward, ray)
         } else {
             return ([0.; 3], true);
         };
@@ -479,6 +494,57 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_probe_projection_resolves_a_small_rotated_sky_patch() {
+        let mut pixels = vec![[0.1; 4]; 64 * 32];
+        pixels[9 * 64 + 37] = [600., 300., 150., 1.];
+        let mut scene = BakeScene::new(vec![], vec![], vec![]).unwrap();
+        let sky = scene
+            .add_sky_map(crate::Texture::new(64, 32, pixels).unwrap(), 0.4)
+            .unwrap();
+        let light = Lighting::environment_map(sky, 1.);
+        let reference = scene
+            .probe_sh_reference(&[[0.; 3]], light, 65536, None)
+            .unwrap();
+        let mut coefficients = [[0.; 4]; 9];
+        scene.project_probe([0.; 3], &[light], 256, &mut coefficients, quadratic_sh);
+        for (measured, expected) in coefficients.iter().zip(reference[0]) {
+            for c in 0..3 {
+                let tolerance = 0.025 * reference[0][0][c];
+                assert!(
+                    (measured[c] - expected[c]).abs() < tolerance,
+                    "channel {c}: {} vs {} (tolerance {tolerance})",
+                    measured[c],
+                    expected[c]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nearby_capture_stays_on_the_air_side_and_far_capture_stays_on_grid() {
+        let scene = BakeScene::new(
+            vec![crate::Triangle {
+                positions: [[-2., 0., -2.], [0., 0., 2.], [2., 0., -2.]],
+                uv: [[0.; 2]; 3],
+                material: 0,
+            }],
+            vec![crate::Material::default()],
+            vec![],
+        )
+        .unwrap();
+        for y in [0.001, 0.01, 0.15, 0.4, 0.8] {
+            let ([x, dy, z], valid) = scene.place_probe([0., y, 0.], 1.);
+            assert!(valid && x == 0. && z == 0.);
+            assert!(y + dy >= 0.01999 && dy.abs() <= 0.35);
+            if y <= 0.15 {
+                assert!((y + dy - 0.02).abs() < 1e-6);
+            } else if y == 0.8 {
+                assert_eq!(dy, 0.);
+            }
+        }
+    }
 
     #[test]
     fn quadratic_sky_recovers_analytic_irradiance_and_retains_l1_coefficients() {

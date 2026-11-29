@@ -142,7 +142,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 n = surface.normal;
     if (baked_debug()>0u) {
         if(surface.occlusion==0.0)return surface.emissive;
-        float3 value=probe_irradiance(position,n,baked_blend());
+        float3 value=probe_irradiance(position,n,surface.geometric_normal,baked_blend());
         return baked_debug()==1u ? value/PI : value;
     }
     float3 v = brdf_inputs.view;
@@ -163,7 +163,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float3 irradiance;
         [branch]
         if (camera.shadow_bias.w >= 1.0) {
-            irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, baked_blend()) : 0.0;
+            irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
         } else {
             irradiance = irradiance_image.SampleLevel(environment_sampler, environment_uv(n), 0.0).rgb;
         }

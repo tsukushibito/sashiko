@@ -1,6 +1,14 @@
-//! Balance cosine-weighted surface rays with solid-angle importance sampling of HDR skies.
+//! Balance surface or volume transport rays with solid-angle importance sampling of HDR skies.
 use crate::{Texture, Vec3, dot};
 use std::f32::consts::{PI, TAU};
+
+impl crate::BakeScene {
+    pub(super) fn sky_table(&self, light: crate::Lighting) -> Option<(&Texture, f32)> {
+        let map = light.environment?;
+        let index = self.textures[map.texture].sky_distribution?;
+        Some((&self.textures[index], map.yaw_radians))
+    }
+}
 
 pub(super) fn distribution(texture: &Texture) -> Option<Texture> {
     let (w, h) = (texture.width, texture.height);
@@ -44,13 +52,19 @@ pub(super) fn distribution(texture: &Texture) -> Option<Texture> {
         width: w,
         height: h,
         pixels,
-        surface_distribution: None,
+        sky_distribution: None,
     })
 }
 
-pub(super) fn surface_ray(table: &Texture, yaw: f32, n: Vec3, j: u32, samples: u32) -> (Vec3, f32) {
+pub(super) fn mixture_ray(
+    table: &Texture,
+    yaw: f32,
+    normal: Option<Vec3>,
+    j: u32,
+    samples: u32,
+) -> (Vec3, f32) {
     let sky_count = samples / 2;
-    let cosine_count = samples - sky_count;
+    let domain_count = samples - sky_count;
     let (ray, u, v, radial) = if j < sky_count {
         let sample = ((j as f32 + 0.5) / sky_count as f32).min(1.0_f32.next_down());
         let cell = table.pixels.partition_point(|p| p[0] <= sample);
@@ -75,11 +89,14 @@ pub(super) fn surface_ray(table: &Texture, yaw: f32, n: Vec3, j: u32, samples: u
         ([radial * cos, z, radial * sin], u, v, radial)
     } else {
         let i = j - sky_count;
-        let ray = crate::transport::hemisphere(
-            n,
-            (i as f32 + 0.5) / cosine_count as f32,
-            i.reverse_bits() as f32 / 4294967296.,
-        );
+        let ray = match normal {
+            Some(n) => crate::transport::hemisphere(
+                n,
+                (i as f32 + 0.5) / domain_count as f32,
+                i.reverse_bits() as f32 / 4294967296.,
+            ),
+            None => super::probes::probe_ray(i, domain_count),
+        };
         let u = 0.5 + (ray[2].atan2(ray[0]) + yaw) / TAU;
         let v = ray[1].clamp(-1., 1.).acos() / PI;
         (ray, u, v, ray[0].hypot(ray[2]))
@@ -87,9 +104,10 @@ pub(super) fn surface_ray(table: &Texture, yaw: f32, n: Vec3, j: u32, samples: u
     let half = 0.5 / table.height as f32;
     let density =
         table.sample([u, v.clamp(half, 1. - half)], Default::default())[1] / radial.max(1e-10);
-    let cosine = dot(n, ray).max(0.);
-    let mixture = (cosine_count as f32 * cosine + sky_count as f32 * density) / samples as f32;
-    (ray, if cosine > 0. { cosine / mixture } else { 0. })
+    // Both densities are expressed as PDF times pi; the uniform sphere gives 1/4.
+    let domain = normal.map_or(0.25, |n| dot(n, ray).max(0.));
+    let mixture = (domain_count as f32 * domain + sky_count as f32 * density) / samples as f32;
+    (ray, if domain > 0. { domain / mixture } else { 0. })
 }
 
 #[cfg(test)]

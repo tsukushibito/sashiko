@@ -225,7 +225,13 @@ float tent_offset(float u) {
     return u < 0.5 ? sqrt(2 * u) - 1 : 1 - sqrt(2 * (1 - u));
 }
 // Same cell CDF, solid-angle PDF (times PI), and balance weights as sky_sampling.rs.
-float4 surface_sky_ray(Table t, uint index, float yaw, float3 n, uint j, uint samples) {
+float3 sphere_ray(float u, float v) {
+    float z = 1 - 2 * u, r = sqrt(saturate(1 - z * z));
+    float s, c;
+    sincos(2 * PI * v, s, c);
+    return float3(r * c, z, r * s);
+}
+float4 mixture_ray(Table t, uint index, float yaw, float3 n, bool volume, uint j, uint samples) {
     float4 rec = fetch(t, t.tex + index);
     uint2 size = clamp(uint2(rec.xy), 1u, 16384u);
     uint base = t.texels + number(rec.z) + 65536 * number(rec.w);
@@ -252,14 +258,15 @@ float4 surface_sky_ray(Table t, uint index, float yaw, float3 n, uint j, uint sa
         ray = float3(radial * c, z, radial * s);
     } else {
         uint i = j - sky_count;
-        ray = hemisphere(n, (i + 0.5) / cosine_count, reversebits(i) * 2.3283064365386963e-10);
+        float u = (i + 0.5) / cosine_count, v = reversebits(i) * 2.3283064365386963e-10;
+        ray = volume ? sphere_ray(u, v) : hemisphere(n, u, v);
         radial = length(ray.xz);
         float longitude = radial > 0 ? atan2(ray.z, ray.x) : 0;
         uv = float2(0.5 + (longitude + yaw) / (2 * PI), acos(clamp(ray.y, -1, 1)) / PI);
     }
     uv.y = clamp(uv.y, 0.5 / size.y, 1 - 0.5 / size.y);
     float density = texture_color(t, index, uv, 0).y / max(radial, 1e-10);
-    float cosine = max(dot(n, ray), 0.);
+    float cosine = volume ? 0.25 : max(dot(n, ray), 0.);
     float mixture = (cosine_count * cosine + sky_count * density) / samples;
     return float4(ray, cosine > 0. ? cosine / mixture : 0.);
 }
@@ -377,18 +384,14 @@ groupshared float3 sums[32][TERMS];
     [unroll] for (uint k = 0; k < TERMS; k++) sums[lane][k] = 0;
     [loop] for (uint j = lane; j < samples; j += 32) {
         float u = (j + 0.5) / samples, v = reversebits(j) * 2.3283064365386963e-10;
-        float z = 1 - 2 * u, r = sqrt(saturate(1 - z * z));
-        float s, c;
-        sincos(2 * PI * v, s, c);
-        float3 d = volume ? float3(r * c, z, r * s) : hemisphere(rec.normal.xyz, u, v);
+        float3 uniform_ray = volume ? sphere_ray(u, v) : hemisphere(rec.normal.xyz, u, v);
         [loop] for (uint side = 0; side < scenarios; side++) {
-            float4 sample_ray = float4(d, 1.);
-            if (!volume) {
-                uint light = 2 + 3 * (first + side);
-                float distribution = fetch(t, light + 2).w;
-                if (distribution >= 0.)
-                    sample_ray = surface_sky_ray(t, number(distribution), fetch(t, light + 1).w, rec.normal.xyz, j, samples);
-            }
+            float4 sample_ray = float4(uniform_ray, 1.);
+            uint light = 2 + 3 * (first + side);
+            float distribution = fetch(t, light + 2).w;
+            if (distribution >= 0.)
+                sample_ray = mixture_ray(t, number(distribution), fetch(t, light + 1).w, rec.normal.xyz, volume, j, samples);
+            float3 d = sample_ray.xyz;
             float3 l = 0.;
             if (sample_ray.w > 0.)
                 l = incoming(t, origin, sample_ray.xyz, first+side, j) * (sample_ray.w * PI / samples);

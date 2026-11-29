@@ -74,7 +74,7 @@ class ProbeVolume:
         self.probes = texels[4 + 3 * nodes : end].reshape(-1, 6, 4)
 
     def sample_points(self, points):
-        """Return the IDs, relocated positions and normalized runtime weights."""
+        """Reproduce the legacy visibility weights in the archived Sponza capture."""
         shape = points.shape[:-1]
         flat = points.reshape(-1, 3)
         origin = np.broadcast_to(self.origin, flat.shape).copy()
