@@ -4,6 +4,38 @@
 [必要なツール](development.md#必要なツール)、GPUの検証設定は
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
 
+<a id="standard-daylight"></a>
+
+## 標準ビューアーで Bistro と Sponza を歩く
+
+Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Khronos PBR Neutral と自動露出。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/current.md#standard-daylight)
+
+Windows では次のように準備する。Python に NumPy と OpenCV が必要。Bistro は変換済みの屋外素材と同梱 HDR を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
+
+```powershell
+$out = "build/tasks/sashiko-uxpp"
+git lfs pull --include="assets/bistro/converted/**,assets/bistro/environment/*.hdr"
+git clone --filter=blob:none --sparse https://github.com/KhronosGroup/glTF-Sample-Assets.git "$out/khronos"
+git -C "$out/khronos" sparse-checkout set Models/Sponza/glTF
+git -C "$out/khronos" checkout 4995a638c96dbc94376d3d6164e70fee3ac7f7a2
+cargo build --locked --release -p sashiko-asset-cook --features bake-vulkan
+cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
+$cook = "target/release/sashiko-asset-cook.exe"
+python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook $cook
+python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook
+```
+
+各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
+
+```powershell
+$viewer = "target/release/scene-viewer.exe"
+& $viewer --api vulkan "$out/bistro/scene" bistro-corner
+& $viewer --api d3d12 "$out/sponza/scene" gallery
+& $viewer --api vulkan "$out/sponza/scene" renderer --display-capture "$out/sponza/courtyard.png"
+```
+
+レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外し、Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
+
 <a id="namaqualand"></a>
 
 ## Namaqualand の岩場と花畑を歩く

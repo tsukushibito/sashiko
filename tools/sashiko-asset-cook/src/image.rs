@@ -51,6 +51,36 @@ impl Decoded {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded, Box<dyn Error>> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        use jpeg_decoder::{Decoder, PixelFormat};
+        let mut decoder = Decoder::new(bytes);
+        decoder.read_info()?;
+        let info = decoder.info().ok_or("missing JPEG header")?;
+        let (source, channels) = match info.pixel_format {
+            PixelFormat::L8 => (ColorType::Grayscale, 1),
+            PixelFormat::RGB24 => (ColorType::Rgb, 3),
+            _ => return Err("glTF JPEG textures require 8-bit grayscale or RGB".into()),
+        };
+        let count = usize::from(info.width) * usize::from(info.height);
+        let size = count.checked_mul(4).ok_or("RGBA image size overflow")?;
+        decoder.set_max_decoding_buffer_size(size);
+        let pixels = decoder.decode()?;
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(size)?;
+        for pixel in pixels.chunks_exact(channels) {
+            rgba.extend(match pixel {
+                [g] => [*g, *g, *g, 255],
+                [r, g, b] => [*r, *g, *b, 255],
+                _ => unreachable!("8-bit grayscale or RGB"),
+            });
+        }
+        return Ok(Decoded {
+            width: info.width.into(),
+            height: info.height.into(),
+            rgba,
+            source,
+        });
+    }
     let mut decoder = Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::normalize_to_color8());
     let mut reader = decoder.read_info()?;
@@ -275,6 +305,28 @@ fn downsample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gltf_jpeg_expands_rgb_and_grayscale_with_opaque_alpha() {
+        let rgb = decode(include_bytes!("../tests/fixtures/rgb.jpg")).unwrap();
+        assert_eq!((rgb.width, rgb.height, rgb.source), (2, 1, ColorType::Rgb));
+        for pixel in rgb.rgba.as_chunks::<4>().0 {
+            assert!(
+                pixel
+                    .iter()
+                    .zip([64, 128, 192, 255])
+                    .all(|(a, b)| a.abs_diff(b) <= 1)
+            );
+            assert_eq!(pixel[3], 255);
+        }
+        let gray = decode(include_bytes!("../tests/fixtures/gray.jpg")).unwrap();
+        assert_eq!(
+            (gray.width, gray.height, gray.source),
+            (1, 2, ColorType::Grayscale)
+        );
+        assert_eq!(gray.rgba, [64, 64, 64, 255, 64, 64, 64, 255]);
+        assert!(decode(&[0xff, 0xd8, 0xff]).is_err());
+    }
 
     #[test]
     fn scalar_png_uses_the_source_channels_and_transfer_function() {

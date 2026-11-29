@@ -61,6 +61,8 @@ glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省�
 
 ### glTF材質テクスチャのクック設定
 
+PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG は不透明な RGBA に展開してから用途ごとの mip と圧縮形式を選ぶ。表面ライトマップの UV は材質 UV と独立しており、アトラス内で f32 に丸めた結果、面積を失った三角形には専用セルを割り当て直す。[Bistro と Sponza の被覆と画像](../verification/current.md#standard-daylight)
+
 標準glTFクッカーのPC既定値は `auto`。不透明なベースカラーと発光にはBC1 sRGB、アルファ値を持つ画像にはBC3 sRGBを選ぶ。ORMは同じ基準で線形BC1またはBC3を使う。法線は線形BC5にし、材質にXY復号を記録する。法線専用mipを作り、正規化したXYZからXYを保存し、シェーダーで正のZを復元する。非圧縮の法線はRGBA8のXYZを使う。HDR環境・ライトマップ・プローブ・PBRTはそれぞれ既存の専用経路を使う。
 
 装備カタログの入力ルートに `texture-policy.json` を置くと `cook`・`dev`・`repair`・`release` に適用される。シーンにはレシピの `texture_policy` に同じJSONオブジェクトを書く。`cook` と `scene` ではコマンド末尾の `--texture-policy <ファイル>` でターゲットの設定全体を選べる。画質の基準やBC非対応のターゲットには `{"default":"rgba8"}` を使う。

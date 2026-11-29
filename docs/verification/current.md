@@ -5,6 +5,25 @@
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
 
+<a id="standard-daylight"></a>
+
+### Bistro と Sponza の標準ビューアー実機画像
+
+RTX 3060 の Vulkan と D3D12 で同じ昼光パッケージを開き、4 視点をそれぞれ 1920×1080 で撮影した。太陽 VSM、FXAA、Khronos PBR Neutral、自動露出、補正 0 EV。RGB 差は独立に撮影した PNG の対応チャンネルの絶対差を全画面で平均した値（8-bit 階調）。[素材・レシピ・再現手順](../guides/examples.md#standard-daylight)
+
+| シーンと視点 | 自動露出 EV（両 API） | Vulkan / D3D12 の RGB 平均絶対差 |
+|---|---:|---:|
+| Bistro・店先 `bistro-corner` | +4.000 | 0.0062 |
+| Bistro・通り `street` | +4.000 | 0.0049 |
+| Sponza・回廊 `gallery` | +4.000 | 0.0069 |
+| Sponza・中庭 `renderer` | +2.980 | 0.0082 |
+
+![Bistro。左が店先、右が通り](bistro-standard-daylight.jpg)
+
+![Sponza。左が回廊、右が中庭](sponza-standard-daylight.jpg)
+
+Bistro の 1,591 配置は表面ライトマップ 1,402、プローブ受光 189、Sponza の 103 配置はそれぞれ 89、14。ベイク前の配置別被覆検査で欠落は両方とも 0 件。表面予算の実使用量は 234,913,792 B と 2,637,824 B、局所反射プローブは自動配置で 32 個と 18 個。ベースカラーは BC1/BC3 sRGB、法線は BC5、ORM は BC1。ライトマップは Vulkan Ray Query で焼いた。移動は 1080p の実ウィンドウで 2 秒の往復経路を 4 周し、Bistro は Vulkan、Sponza は D3D12 で連続表示を確認した。
+
 ### Namaqualand のベイクとストリーミング
 
 同じ入力とレシピで全 5,328 配置を再ベイクした。UV の部分重複と退化を修復した結果、表面ライトマップは 2,005 配置、プローブ受光は 3,323 配置で、プレビューの被覆欠落は 0 件。表面用の常駐量は 27,590,656 バイトから 35,749,888 バイトになった。CPU ベイクは 23,979,468 個の輸送用三角形で完了した。 再ベイクした `vista` の 1920×1080 静止画は Vulkan・D3D12 間の RGB 平均絶対差が 8-bit で 0.0115 階調だった。

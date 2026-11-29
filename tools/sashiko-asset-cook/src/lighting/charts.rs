@@ -57,7 +57,8 @@ fn plan(mesh: &MeshBlob, terrain: bool) -> ChartPlan {
     for (index, face) in triangles.iter().enumerate() {
         let vs = face.map(|i| mesh.vertices[i as usize]);
         let [p, q, r] = vs.map(|v| Vec3::from(v.position).as_dvec3());
-        if (q - p).cross(r - p).length_squared() == 0. {
+        // Only coincident points stay coincident after any rounded placement.
+        if p == q || p == r || q == r {
             continue;
         }
         let [a, b, c] = vs.map(|v| coordinates(v, terrain));
@@ -107,6 +108,25 @@ fn plan(mesh: &MeshBlob, terrain: bool) -> ChartPlan {
 impl ChartPlan {
     fn needs_repair(&self) -> bool {
         self.cells > 1 || self.faces.iter().any(|face| face.1)
+    }
+
+    // Packing distant UV islands into f32 can collapse a small face even
+    // when its original area was nonzero. Give those faces private cells,
+    // then repack both LODs with their final shared atlas dimensions.
+    fn isolate_collapsed(&mut self, mesh: &MeshBlob, chart: &Repair) -> bool {
+        let before = self.cells;
+        for (face, assignment) in mesh.indices.as_chunks::<3>().0.iter().zip(&mut self.faces) {
+            let [a, b, c] = face.map(|i| Vec2::from(chart.uv[i as usize]).as_dvec2());
+            if (b - a).perp_dot(c - a) != 0. || assignment.1 {
+                continue;
+            }
+            let [p, q, r] = face.map(|i| mesh.vertices[i as usize].position);
+            if p != q && q != r && r != p {
+                *assignment = (self.cells, true);
+                self.cells += 1;
+            }
+        }
+        before != self.cells
     }
 }
 
@@ -213,22 +233,34 @@ pub(super) fn prepare(
             .get(&original.hash)
             .map(|(r, _)| mesh(store, cache, *r))
             .transpose()?;
-        let high_plan = plan(&high, terrain);
-        let low_plan = low.as_ref().map(|m| plan(m, terrain));
+        let mut high_plan = plan(&high, terrain);
+        let mut low_plan = low.as_ref().map(|m| plan(m, terrain));
         if !high_plan.needs_repair() && !low_plan.as_ref().is_some_and(ChartPlan::needs_repair) {
             replaced.insert((original.hash, terrain), original);
             continue;
         }
-        let base = high_plan.cells;
-        let count = base + low_plan.as_ref().map_or(0, |p| p.cells);
-        let side = u32::try_from(count.isqrt() + usize::from(count.isqrt().pow(2) != count))?;
-        if side > 2046 / 8 {
-            return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} chart cells)").into());
-        }
-        let (m, chart) = atlas(&high, &high_plan, 0, side)?;
+        let ((m, chart), reduced) = loop {
+            let base = high_plan.cells;
+            let count = base + low_plan.as_ref().map_or(0, |p| p.cells);
+            let side = u32::try_from(count.isqrt() + usize::from(count.isqrt().pow(2) != count))?;
+            if side > 2046 / 8 {
+                return Err(format!("primitive {i} needs a non-overlapping UV unwrap before baking ({count} chart cells)").into());
+            }
+            let full = atlas(&high, &high_plan, 0, side)?;
+            let mut retry = high_plan.isolate_collapsed(&full.0, &full.1);
+            let reduced = if let Some((alt, layout)) = low.as_ref().zip(low_plan.as_mut()) {
+                let result = atlas(alt, layout, base, side)?;
+                retry |= layout.isolate_collapsed(&result.0, &result.1);
+                Some(result)
+            } else {
+                None
+            };
+            if !retry {
+                break (full, reduced);
+            }
+        };
         let r = tiles::save_mesh(m, dir, cache, preview)?;
-        if let Some((alt, layout)) = low.zip(low_plan) {
-            let (m, small) = atlas(&alt, &layout, base, side)?;
+        if let Some((m, small)) = reduced {
             let rr = tiles::save_mesh(m, dir, cache, preview)?;
             if rr == r {
                 return Err("ambiguous generated LOD chart".into());
@@ -304,6 +336,35 @@ mod tests {
                 }
                 assert!(!plan(&repaired, false).needs_repair());
             }
+        }
+    }
+
+    #[test]
+    fn packing_preserves_small_faces_beside_large_uv_coordinates() {
+        let mut mesh = MeshBlob {
+            vertices: Vec::new(),
+            indices: (0..9).collect(),
+        };
+        let unit = [[0., 0.], [1., 0.], [0., 1.]];
+        let distant = [[1e10, 0.], [2e10, 0.], [1e10, 1e10]];
+        for (layer, uvs) in [unit, unit, distant].into_iter().enumerate() {
+            for ([x, y], uv) in unit.into_iter().zip(uvs) {
+                mesh.vertices.push(MeshVertex {
+                    position: [x, y, layer as f32],
+                    uv,
+                    ..Default::default()
+                });
+            }
+        }
+        let mut layout = plan(&mesh, false);
+        assert!(layout.needs_repair());
+        let (packed, chart) = atlas(&mesh, &layout, 0, 2).unwrap();
+        assert!(layout.isolate_collapsed(&packed, &chart));
+        let (packed, chart) = atlas(&mesh, &layout, 0, 2).unwrap();
+        assert!(!layout.isolate_collapsed(&packed, &chart));
+        for face in packed.indices.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(|i| Vec2::from(chart.uv[i as usize]));
+            assert_ne!((b - a).perp_dot(c - a), 0.);
         }
     }
 

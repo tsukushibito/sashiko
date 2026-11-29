@@ -714,6 +714,8 @@ pool所有者は通常処理中保持し、pool先終了後の最後のbacking�
 
 ### 大きなmeshの準備
 
+標準 Renderer はシーン準備時に、常駐メッシュの頂点・インデックス・任意の追加ストリームの初期化区間を Graph に予約する。常駐 PBR 材質は係数バッファと最大 4 枚のテクスチャの import 枠も見込む。この予約は Vulkan・D3D12 に共通の CPU 側メタデータで、シーン読み込み後の各フレームにバッファを追加作成する処理はない。[Bistro の全景での検証](../verification/current.md#standard-daylight)
+
 常駐側は `sashiko_renderer_core::geometry::MeshSnapshot` のメッシュ版と描画定数を保持する。Unlitのビュー、色、行列は上位の `sashiko_renderer::unlit_forward` が解釈する。
 常駐入力の利用側Graphは`VulkanEngine::begin_graph`から始め、必要なsnapshotだけを`connect_snapshot`する。
 既存の準備済みframe scratchがmesh handleとrevisionごとの登録pinを保持し、Graphと一緒にcompile・cancel・submitへ進む。

@@ -305,6 +305,9 @@ impl Meshes {
             let extra = uv + storage;
             upload = upload.checked_add(GraphRequirements {
                 resources: 2 + extra,
+                // Each resident stream has one contiguous initialized range
+                // when the frame imports it after the mesh upload completes.
+                initial_ranges: 2 + extra,
                 passes: 2 + extra,
                 accesses: 2 + extra,
                 name_bytes: "mesh verticesmesh indicesmesh vertex uploadmesh index upload".len()

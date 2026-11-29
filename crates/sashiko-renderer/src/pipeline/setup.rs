@@ -325,6 +325,21 @@ impl RendererSetup {
                 .ok_or("light capacity overflow")?,
         };
         let mut preparation = Preparation::new(self.frames_in_flight);
+        // A frame can import one factors buffer and four resident texture
+        // chains for each standard material, including textures assigned
+        // after startup. Repeated use of an image is deduplicated by Graph.
+        let material_slots = limits.max_materials;
+        preparation.add_graph_requirements(
+            GraphRequirements::imports("material factors", material_slots, 1)?.checked_add(
+                GraphRequirements::imports(
+                    "material texture",
+                    material_slots
+                        .checked_mul(4)
+                        .ok_or("material import capacity overflow")?,
+                    1,
+                )?,
+            )?,
+        )?;
         for &material in &materials {
             assets
                 .materials
