@@ -87,9 +87,35 @@ pub struct SceneBake {
     pub index: BlobRef,
     pub pages: Vec<BlobRef>,
     pub diffuse: BlobRef,
-    pub reflections: BlobRef,
+    pub reflections: SceneReflections,
     /// Normalized little-endian UV pairs keyed by the complete mesh digest (including LODs).
     pub mesh_uvs: BTreeMap<crate::Digest, BlobRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SceneReflections {
+    Atlas(BlobRef),
+    Catalog(ReflectionCatalog),
+}
+
+/// The small spatial index stays in memory. Each capture is independently addressable.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReflectionCatalog {
+    pub resident_probes: usize,
+    pub blended_probes: usize,
+    pub captures: Vec<ReflectionCapture>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReflectionCapture {
+    pub position: [f32; 3],
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub blend_distance: f32,
+    pub radiance_depth: BlobRef,
 }
 
 #[derive(Serialize, Deserialize)]

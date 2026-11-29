@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod reflections;
 mod streaming;
 use sashiko_renderer::passes::output::{CameraDisplay, ExposureMode, ToneCurve};
 
@@ -85,11 +86,12 @@ pub struct DisplayScene {
     agx_lut: Option<Vec<u8>>,
     bake: Option<(
         sashiko_renderer::pbr::SurfaceLightmaps,
-        sashiko_renderer::pbr::ReflectionProbes,
+        Option<sashiko_renderer::pbr::ReflectionProbes>,
     )>,
     lighting: Option<sashiko_renderer::pipeline::ResidentBakedLighting>,
     store: ObjectStore,
     stream: Option<streaming::Stream>,
+    reflection_stream: Option<reflections::ReflectionStream>,
     meshes: Meshes,
     materials: Materials,
     objects: Vec<RenderObject>,
@@ -150,11 +152,14 @@ impl DisplayScene {
         &mut self,
         renderer: &mut impl AssetPreparation,
         view: &PerspectiveView,
-        height: u32,
+        extent: [u32; 2],
         full_detail: bool,
     ) -> PipelineResult<()> {
+        if let Some(stream) = &mut self.reflection_stream {
+            stream.advance(renderer, view, extent, &self.store)?;
+        }
         if let Some(mut stream) = self.stream.take() {
-            let result = stream.tick(self, renderer, view, height, full_detail);
+            let result = stream.tick(self, renderer, view, extent[1], full_detail);
             self.stream = Some(stream);
             result?;
         }
@@ -164,6 +169,10 @@ impl DisplayScene {
     /// Whether the previous view selection has finished loading or reached its fallback.
     pub fn streaming_settled(&self) -> bool {
         self.stream.as_ref().is_none_or(streaming::Stream::settled)
+            && self
+                .reflection_stream
+                .as_ref()
+                .is_none_or(reflections::ReflectionStream::settled)
     }
     #[cfg(feature = "metrics")]
     pub fn streaming_metrics(&self) -> Option<crate::scene::StreamingMetrics> {
@@ -273,13 +282,25 @@ impl DisplayScene {
         scene.prepare_headless(backend, Default::default())
     }
 
+    fn frame_slots(&self, pipelined: bool) -> std::num::NonZeroUsize {
+        let texture_transfer = usize::from(self.stream.is_some());
+        let reflection_transfer = usize::from(
+            self.reflection_stream
+                .as_ref()
+                .is_some_and(|r| r.image_versions() > 1),
+        );
+        std::num::NonZeroUsize::new(
+            (1 + texture_transfer + reflection_transfer).max(1 + usize::from(pipelined)),
+        )
+        .unwrap()
+    }
+
     fn prepare_headless(
         mut self,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
         technique: sashiko_renderer::pipeline::Technique,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
-        let frames =
-            std::num::NonZeroUsize::new(if self.stream.is_some() { 2 } else { 1 }).unwrap();
+        let frames = self.frame_slots(false);
         let mut renderer = sashiko_renderer::Renderer::headless_with_technique(
             backend,
             self.camera,
@@ -292,7 +313,7 @@ impl DisplayScene {
         self.agx_lut = None;
         self.upload_materials(&mut renderer)?;
         if let Some((surfaces, reflections)) = self.bake.take() {
-            self.lighting = Some(renderer.load_surface_lighting(&surfaces, Some(&reflections))?);
+            self.lighting = Some(renderer.load_surface_lighting(&surfaces, reflections.as_ref())?);
         }
         renderer.prepare_scene(self.assets())?;
         Ok((self, renderer))
@@ -308,11 +329,7 @@ impl DisplayScene {
     ) -> PipelineResult<(Self, sashiko_renderer::WindowRenderer)> {
         let mut scene = Self::open(directory, view, extent, None)?;
         scene.configure_display(directory, None)?;
-        let frames = if scene.settings.virtual_shadows || scene.stream.is_some() {
-            std::num::NonZeroUsize::new(2).unwrap()
-        } else {
-            std::num::NonZeroUsize::MIN
-        };
+        let frames = scene.frame_slots(scene.settings.virtual_shadows);
         let mut renderer = sashiko_renderer::WindowRenderer::new_configured(
             window,
             backend,
@@ -325,7 +342,7 @@ impl DisplayScene {
         scene.agx_lut = None;
         scene.upload_materials(&mut renderer)?;
         if let Some((surfaces, reflections)) = scene.bake.take() {
-            scene.lighting = Some(renderer.load_surface_lighting(&surfaces, Some(&reflections))?);
+            scene.lighting = Some(renderer.load_surface_lighting(&surfaces, reflections.as_ref())?);
         }
         renderer.prepare_scene(scene.assets())?;
         Ok((scene, renderer))
@@ -546,7 +563,14 @@ impl DisplayScene {
                 objects.push(caster);
             }
         }
+        let reflection_stream = match scene.baked.take().map(|b| b.reflections) {
+            Some(super::SceneReflections::Catalog(c)) => {
+                Some(reflections::ReflectionStream::new(c)?)
+            }
+            _ => None,
+        };
         Ok(Self {
+            reflection_stream,
             bake,
             lighting: None,
             display: None,
@@ -597,6 +621,9 @@ impl DisplayScene {
         if let Some(lighting) = &self.lighting {
             input = input.with_baked_lighting(lighting, 0.);
         }
+        if let Some(stream) = &self.reflection_stream {
+            input.reflection_probes = stream.input();
+        }
         input
     }
 
@@ -629,6 +656,9 @@ impl DisplayScene {
             .iter()
             .flat_map(|(_, p, _)| MaterialSlot::ALL.map(|s| *s.texture(&p.samplers)))
             .collect();
+        if let Some(stream) = &self.reflection_stream {
+            descs.extend(std::iter::repeat_n(stream.desc(), stream.image_versions()));
+        }
         let (buffers, initial_images) = if let Some(stream) = &mut self.stream {
             stream.base_reservations(&descs, &samplers);
             stream.initial_classes()
@@ -640,6 +670,9 @@ impl DisplayScene {
             .is_pending()
         {
             return Err("scene upload requires an idle renderer".into());
+        }
+        if let Some(stream) = &mut self.reflection_stream {
+            stream.initialize(self.camera.camera, &self.store, renderer)?;
         }
         for (reference, (desc, object)) in descriptors {
             let image = object.image()?;
@@ -705,6 +738,9 @@ impl DisplayScene {
     }
 
     pub fn release(mut self, runtime: &mut Runtime) -> PipelineResult<()> {
+        if let Some(stream) = &mut self.reflection_stream {
+            stream.finish(runtime)?;
+        }
         if let Some(stream) = &mut self.stream {
             stream.finish(runtime)?;
         }
@@ -720,7 +756,7 @@ impl super::SceneBake {
         store: &ObjectStore,
     ) -> PipelineResult<(
         sashiko_renderer::pbr::SurfaceLightmaps,
-        sashiko_renderer::pbr::ReflectionProbes,
+        Option<sashiko_renderer::pbr::ReflectionProbes>,
     )> {
         use sashiko_renderer::pbr::{ReflectionProbes, SurfaceLightmapIndex};
         let index = SurfaceLightmapIndex::from_bytes(&store.load(&self.index)?[..])?;
@@ -742,7 +778,12 @@ impl super::SceneBake {
         })?;
         Ok((
             surfaces,
-            ReflectionProbes::from_bytes(&store.load(&self.reflections)?[..])?,
+            match &self.reflections {
+                super::SceneReflections::Atlas(blob) => {
+                    Some(ReflectionProbes::from_bytes(&store.load(blob)?)?)
+                }
+                super::SceneReflections::Catalog(_) => None,
+            },
         ))
     }
 }

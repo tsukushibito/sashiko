@@ -115,7 +115,7 @@ struct Selection {
     full: bool,
 }
 
-fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
+pub(super) fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
     use sashiko_renderer::CapacityRecovery::{Poll, ReleaseOwners, ReleaseResults};
     err.capacity()
         .is_some_and(|c| matches!(c.recovery(), Poll | ReleaseOwners | ReleaseResults))

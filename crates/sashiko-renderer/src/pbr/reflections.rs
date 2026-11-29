@@ -222,6 +222,39 @@ impl ReflectionProbes {
         graph.upload_buffer("reflection metadata", buffer, 0, bytes)?;
         Ok(buffer)
     }
+    /// Header of an immutable single-scenario RGBA32F streaming atlas. The
+    /// first two rows contain the candidate grid and exact FP32 box records.
+    /// Updating one image atomically publishes the slots and corresponding data.
+    pub fn streaming_header(
+        probes: &[ReflectionProbeDesc],
+        blended: usize,
+    ) -> Result<Vec<u8>, GraphError> {
+        if !(1..=Self::MAX_COUNT).contains(&probes.len()) || !(1..=4).contains(&blended) {
+            return Err(GraphError::invalid_input(
+                "invalid reflection residency or blending budget",
+            ));
+        }
+        let mut header = vec![0; Self::WIDTH * 2 * 16];
+        header[..4].copy_from_slice(&(probes.len() as f32).to_le_bytes());
+        header[4..8].copy_from_slice(&(blended as f32).to_le_bytes());
+        for (slot, probe) in probes.iter().enumerate() {
+            probe.validate()?;
+            let start = (67 + 3 * slot) * 16;
+            header[start..start + 48].copy_from_slice(&encode_record(probe));
+        }
+        if probes.len() > 4 {
+            let mut grid = [0; 288];
+            build_candidate_grid(probes, &mut grid);
+            header[16..48].copy_from_slice(&grid[..32]);
+            for (i, m) in grid[32..].as_chunks::<4>().0.iter().enumerate() {
+                let mask = u32::from_le_bytes(*m);
+                let slot = 16 * (3 + i);
+                header[slot..slot + 4].copy_from_slice(&((mask & 65535) as f32).to_le_bytes());
+                header[slot + 4..slot + 8].copy_from_slice(&((mask >> 16) as f32).to_le_bytes());
+            }
+        }
+        Ok(header)
+    }
     pub fn metadata(&self) -> [u8; Self::METADATA_BYTES] {
         let mut bytes = [0; Self::METADATA_BYTES];
         bytes[12..16].copy_from_slice(&(self.probes.len() as u32).to_le_bytes());

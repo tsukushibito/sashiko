@@ -36,7 +36,7 @@ $viewer = "target/release/scene-viewer.exe"
 
 レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外し、Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
-Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・上限 32 個、Sponza は 2 m・22 個とし、両方で品質検査を有効にしている。
+Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・最大 96 個、Sponza は 2 m・最大 22 個を配置する。描画には最大 32 個を常駐させ、各地点で最大 4 個を混ぜる。両方でベイク時の品質検査を有効にしている。
 
 <a id="namaqualand"></a>
 
@@ -127,10 +127,10 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 **反射プローブの配置**は `lighting_bake.reflection_probes` で設定する。歩行できる建築シーンの設定例を示す。
 
 ```json
-{"lighting_bake":{"reflection_probes":{"method":"supported","spacing_metres":2,"max_probes":22,"repair":true}}}
+{"lighting_bake":{"reflection_probes":{"method":"supported","spacing_metres":4,"max_probes":96,"resident_probes":32,"blended_probes":4,"repair":true}}}
 ```
 
-`supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` の範囲は 1～32。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
+`supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` はシーン全体の配置予算（正の整数、既定 32）。`resident_probes` は描画に使う GPU 常駐枠（1～32、既定 32）、`blended_probes` は各地点の混合数（1～4、既定 4）。キャプチャごとに独立したオブジェクトを保存する。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
 
 `floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると自動配置を再計算する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
 
@@ -645,7 +645,7 @@ renderer-scenes-bake --manifest SCENE/manifest.json --reflection-probes layout.j
 renderer-scenes-bake --manifest SCENE/manifest.json --place-reflection-probes 4 --placement-method remedy --max-probes 18 --output layout.json
 ```
 
-Rust API では `method: ReflectionPlacementMethod::Remedy` と `max_probes` を設定します。三角形をボクセル境界で切り、向き別に面積と重心を集計します。面に隣接する空ボクセルの中心がキャプチャ候補です。候補から見える近傍の面について、面積、距離、影響ボックス内のフェードから重みを求め、すでに選んだプローブからの改善が最大の候補を順に採用します。個数予算の既定値と上限は 32 です。
+Rust API では `method: ReflectionPlacementMethod::Remedy` と `max_probes` を設定します。三角形をボクセル境界で切り、向き別に面積と重心を集計します。面に隣接する空ボクセルの中心がキャプチャ候補です。候補から見える近傍の面について、面積、距離、影響ボックス内のフェードから重みを求め、すでに選んだプローブからの改善が最大の候補を順に採用します。配置予算の既定値は 32 です。単体アトラスへ出力する場合は最大 32 個です。
 
 通常の候補を追加する効果が最初の半分を下回るか、通常の候補を使い切り、個数予算に余裕があると、遮蔽を評価して全枠を選び直します。狭い通路では、三角形が通るセルにも、中心に空きがあり対向する面に囲まれた候補を追加します。囲まれたプローブは柱の脇や奥に直接見える面まで影響ボックスを広げます。既存のシーンに反映するには配置JSONを再生成して、そのJSONで反射プローブを再ベイクします。ライトマップは再利用できます。[配置時間と画質の比較](../verification/current.md#remedy-enclosure)
 

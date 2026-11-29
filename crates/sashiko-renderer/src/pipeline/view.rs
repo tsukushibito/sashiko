@@ -276,8 +276,10 @@ impl StandardPipeline {
             (None, None) => defaults.environment()?,
         };
         if let Some(local) = input.reflection_probes {
-            environment.reflection_metadata =
-                graph.import_buffer("reflection metadata", local.metadata)?;
+            if let Some(metadata) = local.metadata {
+                environment.reflection_metadata =
+                    graph.import_buffer("reflection metadata", metadata)?;
+            }
             environment.local_reflections = Some(pbr::LocalReflections {
                 atlas: crate::material::texture_view(graph, local.atlas)?,
                 blend: local.blend,

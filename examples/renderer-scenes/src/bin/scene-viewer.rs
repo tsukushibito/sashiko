@@ -110,7 +110,7 @@ fn capture(
     let pose = scene.settings.views[view];
     let start = std::time::Instant::now();
     loop {
-        scene.advance_streaming(&mut renderer, &pose, extent[1], false)?;
+        scene.advance_streaming(&mut renderer, &pose, extent, false)?;
         if scene.streaming_settled() {
             break;
         }

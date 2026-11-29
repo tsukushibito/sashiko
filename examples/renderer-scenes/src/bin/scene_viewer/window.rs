@@ -95,12 +95,8 @@ impl Display {
             println!("Saved {}", std::path::absolute(path)?.display());
             self.capture_pending = false;
         }
-        self.scene.advance_streaming(
-            &mut self.renderer,
-            &self.view,
-            extent[1],
-            self.full_detail,
-        )?;
+        self.scene
+            .advance_streaming(&mut self.renderer, &self.view, extent, self.full_detail)?;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
             if self.benchmark
                 && (extent != [1920, 1080] || frame.scene_view().extent != [1920, 1080])

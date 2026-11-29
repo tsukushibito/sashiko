@@ -69,6 +69,8 @@ impl ObjectStore {
                     hash: reference.hash,
                     bytes: OnceLock::new(),
                     decoded: OnceLock::new(),
+                    #[cfg(feature = "renderer")]
+                    reflection_valid: OnceLock::new(),
                 });
                 *entry = Arc::downgrade(&owner);
                 owner
@@ -138,9 +140,28 @@ pub struct ObjectBytes {
     hash: Digest,
     bytes: OnceLock<Result<Vec<u8>, SharedError>>,
     decoded: OnceLock<Result<Decoded, SharedError>>,
+    #[cfg(feature = "renderer")]
+    reflection_valid: OnceLock<bool>,
 }
 
 impl ObjectBytes {
+    /// Validate an immutable raw capture once while loading it into the streaming cache.
+    #[cfg(feature = "renderer")]
+    pub(crate) fn reflection_pixels(&self) -> io::Result<&[u8]> {
+        use sashiko_renderer::pbr::ReflectionProbes;
+        if *self.reflection_valid.get_or_init(|| {
+            self.len() == ReflectionProbes::WIDTH * ReflectionProbes::SCENARIO_ROWS * 16
+                && self.as_chunks::<4>().0.iter().all(|v| {
+                    let x = f32::from_le_bytes(*v);
+                    x.is_finite() && x >= 0.
+                })
+        }) {
+            Ok(self)
+        } else {
+            Err(invalid("invalid reflection radiance or radial depth"))
+        }
+    }
+
     fn decode(&self) -> io::Result<&Decoded> {
         self.decoded
             .get_or_init(|| {

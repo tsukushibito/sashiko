@@ -1,6 +1,7 @@
 use crate::{BakeError, BakeScene, ReflectionProbeDesc, Vec3};
 use sashiko_renderer::pbr::ReflectionProbes;
 
+mod receivers;
 mod remedy;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,10 +62,8 @@ impl ReflectionPlacementSettings<'_> {
         if observers.iter().flatten().any(|v| !v.is_finite()) {
             return Err(BakeError("invalid reflection placement observer"));
         }
-        if !(1..=ReflectionProbes::MAX_COUNT).contains(&max_probes) {
-            return Err(BakeError(
-                "reflection probe budget must be between 1 and 32",
-            ));
+        if max_probes == 0 {
+            return Err(BakeError("reflection placement budget must be positive"));
         }
         if ![spacing, blend_distance]
             .into_iter()
@@ -514,7 +513,7 @@ mod tests {
         };
         assert_eq!(with_budget(1).unwrap(), probes[..1]);
         assert!(with_budget(0).is_err());
-        assert!(with_budget(ReflectionProbes::MAX_COUNT + 1).is_err());
+        assert!(with_budget(ReflectionProbes::MAX_COUNT + 1).is_ok());
         let empty = BakeScene::new(vec![], vec![], vec![]).unwrap();
         assert!(empty.place_reflection_probes(settings).unwrap().is_empty());
     }

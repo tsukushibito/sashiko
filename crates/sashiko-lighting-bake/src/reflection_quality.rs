@@ -5,7 +5,7 @@ use crate::{
     reflections::{direction, filter, parallel_fill, sample},
     sub, unit,
 };
-use sashiko_renderer::pbr::ReflectionProbes;
+
 use std::f32::consts::TAU;
 
 const WIDTH: usize = 32;
@@ -192,7 +192,7 @@ fn metrics(sites: &[Site], errors: &[f32]) -> QualityMetrics {
 // Use paired differences so unaffected receivers cannot dilute a regression in
 // the changed region. Also guard the neighborhood seen from every other capture.
 fn improvement(sites: &[Site], before: &[f32], after: &[f32]) -> Result<f64, PlacementDecision> {
-    let mut neighborhoods = [[0f64; 2]; ReflectionProbes::MAX_COUNT];
+    let mut neighborhoods = vec![[0f64; 2]; sites.iter().map(|s| s.owner + 1).max().unwrap_or(0)];
     let mut changed = 0;
     let mut old = 0.;
     let mut new = 0.;
@@ -239,7 +239,7 @@ impl BakeScene {
             }
         };
         light.validate(self)?;
-        if probes.len() > ReflectionProbes::MAX_COUNT || !(spacing * 5.).is_finite() {
+        if probes.len() > settings.max_probes || !(spacing * 5.).is_finite() {
             return Err(BakeError("invalid reflection repair budget or spacing"));
         }
         for probe in probes.iter() {
@@ -312,7 +312,7 @@ impl BakeScene {
         if best.is_none() {
             let mut ranked: Vec<_> = (0..train.len()).collect();
             ranked.sort_by(|&a, &b| baseline[b].total_cmp(&baseline[a]));
-            let mut tried = [false; ReflectionProbes::MAX_COUNT];
+            let mut tried = vec![false; probes.len()];
             for i in ranked {
                 let site = &train[i];
                 let index = site.owner;

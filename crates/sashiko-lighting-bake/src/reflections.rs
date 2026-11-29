@@ -81,6 +81,33 @@ pub(crate) fn parallel_fill<T: Send>(
 }
 
 impl BakeScene {
+    /// Bake one range-addressable static capture. Level zero alpha stores radial
+    /// distance in metres; a miss is beyond every point of the influence box.
+    pub fn bake_reflection_capture(
+        &self,
+        probe: ReflectionProbeDesc,
+        light: crate::Lighting,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut pixels = self
+            .bake_reflection_probes(&[probe], [light])?
+            .into_pixels();
+        let far = (0..3)
+            .map(|axis| f64::from(probe.max[axis]) - f64::from(probe.min[axis]))
+            .map(|extent| extent * extent)
+            .sum::<f64>()
+            .sqrt()
+            .min(f32::MAX as f64) as f32;
+        let mut depths = vec![far; W * H];
+        parallel_fill(&mut depths, 128, |i| {
+            self.trace(probe.position, direction(i % W, i / W, W, H), far)
+                .map_or(far, |hit| hit.distance)
+        });
+        for (texel, depth) in pixels.as_chunks_mut::<16>().0.iter_mut().zip(depths) {
+            texel[12..].copy_from_slice(&depth.to_le_bytes());
+        }
+        Ok(pixels)
+    }
+
     /// Capture static transport for one lighting condition or two endpoints and GGX-filter each
     /// capture. Matched ray sequences keep scenario interpolation coherent.
     pub fn bake_reflection_probes<const N: usize>(

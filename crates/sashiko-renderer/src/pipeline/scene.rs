@@ -230,7 +230,7 @@ impl<'a> BakedLightingInput<'a> {
 #[derive(Clone, Copy)]
 pub struct ReflectionProbeInput<'a> {
     pub atlas: &'a sashiko_renderer_core::graph::ImportImage,
-    pub metadata: &'a sashiko_renderer_core::graph::ImportBuffer,
+    pub metadata: Option<&'a sashiko_renderer_core::graph::ImportBuffer>,
     pub blend: f32,
     pub view: crate::pbr::ReflectionProbeView,
 }
@@ -242,7 +242,7 @@ impl<'a> ReflectionProbeInput<'a> {
     ) -> Self {
         Self {
             atlas,
-            metadata,
+            metadata: Some(metadata),
             blend,
             view: Default::default(),
         }

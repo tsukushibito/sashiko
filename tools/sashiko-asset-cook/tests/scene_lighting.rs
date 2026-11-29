@@ -2,7 +2,7 @@
 #[allow(dead_code)]
 mod project;
 use project::{Project, Result};
-use sashiko_renderer::pbr::{BakedLighting, ProbeShOrder, ReflectionProbes};
+use sashiko_renderer::pbr::{BakedLighting, ProbeShOrder};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -97,10 +97,20 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         let hash = scene["baked"]["diffuse"]["hash"].as_str().unwrap();
         Ok(BakedLighting::from_bytes(&fs::read(d.join("out/objects").join(hash))?)?.sh_order())
     };
-    let reflections = scene["baked"]["reflections"]["hash"].as_str().unwrap();
-    let atlas = ReflectionProbes::from_bytes(&fs::read(d.join("out/objects").join(reflections))?)?;
-    assert_eq!(atlas.probes().len(), 1);
-    assert_eq!(atlas.probes()[0].position[1], 1.5);
+    let catalog = &scene["baked"]["reflections"];
+    let captures = catalog["captures"].as_array().unwrap();
+    assert_eq!(captures.len(), 1);
+    assert_eq!(captures[0]["position"][1], 1.5);
+    let blob = &captures[0]["radiance_depth"];
+    let bytes = fs::read(d.join("out/objects").join(blob["hash"].as_str().unwrap()))?;
+    assert_eq!(bytes.len() as u64, blob["size"].as_u64().unwrap());
+    assert!(
+        bytes[..128 * 64 * 16]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .any(|p| f32::from_le_bytes(p[12..].try_into().unwrap()) > 1.)
+    );
     assert_eq!(probe_order(&scene)?, ProbeShOrder::L1);
     assert_eq!(quality["irradiance_probes"]["max_depth"], 5);
     let open_sky = middle_irradiance(&d.join("out"), &scene)?;
@@ -114,6 +124,17 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
             .all(|p| p["lightmap"].is_u64())
     );
     assert_eq!(quality, estimate(d)?);
+    for (key, invalid) in [("resident_probes", 33), ("blended_probes", 5)] {
+        let mut bad = recipe.clone();
+        bad["lighting_bake"]["reflection_probes"][key] = json!(invalid);
+        fs::write(d.join("recipe.json"), serde_json::to_vec(&bad)?)?;
+        assert!(
+            !cook(d, &["preview-lighting", "out", "recipe.json"])?
+                .status
+                .success()
+        );
+        assert_eq!(fs::read(&output)?, original);
+    }
     recipe["lighting_bake"]["surface_budget_bytes"] = json!(1);
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     let fail = cook(d, &["bake-lighting", "out", "recipe.json"])?;
