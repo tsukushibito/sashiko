@@ -139,7 +139,7 @@ def prepare(name, work, sponza, cook):
     bake = work / "bake.json"
     lighting_bake = {
         "texels_per_metre": 4,
-        "rays_per_texel": 124 if bistro else 128,
+        "rays_per_texel": 256 if bistro else 128,
         "reflection_probes": {"method": "supported", "spacing_metres": 4 if bistro else 2,
                               "max_probes": 96 if bistro else 22, "resident_probes": 32,
                               "blended_probes": 4, "repair": True},
