@@ -73,7 +73,7 @@ float capture_visibility(float3 offset, float3 plane, uint row) {
     return visibility;
 }
 
-float3 local_specular(float3 world, float3 reflected, float roughness, float3 global, float parameter,
+float3 local_specular(float3 world, float3 plane, float3 reflected, float roughness, float3 global, float parameter,
                       out float3 weights) {
     uint width, height;
     reflection_probes.GetDimensions(width, height);
@@ -104,7 +104,6 @@ float3 local_specular(float3 world, float3 reflected, float roughness, float3 gl
             } else candidates &= candidate_masks[index >> 2u][index & 3u];
         }
     }
-    float3 plane = unit_or(cross(ddx(world),ddy(world)),float3(0,0,0));
     uint4 chosen = 0u;
     float4 best = 0.0;
     uint chosen_count = 0u;

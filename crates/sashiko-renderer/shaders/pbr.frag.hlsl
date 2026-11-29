@@ -28,6 +28,9 @@ struct PixelInput {
 };
 
 float4 main(PixelInput input) : SV_Target0 {
+#ifndef SHADOW_RECEIVER
+    float3 receiver_plane = unit_or(cross(ddx(input.world_position), ddy(input.world_position)), float3(0,0,0));
+#endif
 #ifdef SHADOW_HALF_RESOLVE
     float2 depth_slope = float2(ddx(input.pixel.z), ddy(input.pixel.z));
 #endif
@@ -54,7 +57,7 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
     );
     BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);
-    float3 color = evaluate_lighting(input.world_position, surface, brdf);
+    float3 color = evaluate_lighting(input.world_position, surface, brdf, receiver_plane);
 #if defined(BISTRO_LOCAL_LIGHTS)
 #if BISTRO_LOCAL_LIGHTS == 2
     float2 pixel_center = input.pixel.xy;

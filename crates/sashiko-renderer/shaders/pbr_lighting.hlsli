@@ -138,7 +138,7 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
     return result;
 }
 
-float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_inputs) {
+float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_inputs, float3 receiver_plane) {
     float3 n = surface.normal;
     if (baked_debug()>0u) {
         if(surface.occlusion==0.0)return surface.emissive;
@@ -186,7 +186,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float probe_parameter = abs(camera.environment.w);
         if (probe_parameter >= 2.0) {
             float3 weights;
-            float3 radiance = local_specular(position, reflected, roughness,
+            float3 radiance = local_specular(position, receiver_plane, reflected, roughness,
                 prefiltered * environment_strength, probe_parameter, weights);
             if (probe_parameter >= 6.0) return radiance;
             if (probe_parameter >= 4.0) return weights;

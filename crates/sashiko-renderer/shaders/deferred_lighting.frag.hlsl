@@ -19,7 +19,6 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     float depth = depth_image.SampleLevel(gbuffer_sampler, uv, 0.0).r;
     // Depth is cleared to one and opaque/mask geometry uses LESS. The HDR
     // attachment's clear color is already present where geometry was discarded.
-    if (!(depth < 1.0)) { discard; }
 
     // Both APIs report upper-left pixel centers and use the same logical clip
     // space for reconstruction. The inverse matrix stores one column per HLSL row.
@@ -30,8 +29,10 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     precise float4 xy = x + y;
     precise float4 xyz = xy + z;
     precise float4 world = xyz + inverse_view_projection[3];
-    if (!(abs(world.w) > 1e-20)) { discard; }
-    float3 position = world.xyz / world.w;
+    bool valid_w = abs(world.w) > 1e-20;
+    float3 position = world.xyz / (valid_w ? world.w : 1.0);
+    float3 receiver_plane = unit_or(cross(ddx(position), ddy(position)), float3(0,0,0));
+    if (!(depth < 1.0 && valid_w)) { discard; }
 
     float4 base = base_metallic_image.SampleLevel(gbuffer_sampler, uv, 0.0);
     float4 normal = normal_roughness_image.SampleLevel(gbuffer_sampler, uv, 0.0);
@@ -48,7 +49,7 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     surface.diffuse_model = diffuse.x;
     surface.diffuse_roughness = float(diffuse.y + (diffuse.z << 8u))/65535.0;
     BrdfInputs brdf = make_brdf_inputs(position, surface);
-    float3 color = evaluate_lighting(position, surface, brdf);
+    float3 color = evaluate_lighting(position, surface, brdf, receiver_plane);
 #ifdef BISTRO_LOCAL_LIGHTS
     if (baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
