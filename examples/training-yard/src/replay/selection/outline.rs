@@ -3,11 +3,17 @@ use sashiko_renderer::{
     core::{ImageFormat, graph::*, program::*, runtime::FrameCompletion},
     picking::PickImage,
     pipeline::{PipelineResult, PreparedSetup},
+    shader_assets,
 };
 
+pub(super) const MODULE: &str = "selection_outline.frag";
+
 #[allow(unsafe_code)]
-fn program() -> ManagedRasterProgram {
-    static PROGRAM: RasterProgramDescriptor = RasterProgramDescriptor {
+pub(super) fn import(
+    format: shader_assets::ShaderFormat,
+    bytes: &[u8],
+) -> PipelineResult<ManagedRasterProgram> {
+    let descriptor = RasterProgramDescriptor {
         entry: "main",
         vertex_stride: 0,
         secondary_vertex_stride: 0,
@@ -29,14 +35,7 @@ fn program() -> ManagedRasterProgram {
         blend: BlendState::PremultipliedAlpha,
         depth: DepthState::Disabled,
         shaders: fullscreen_triangle_shaders(
-            sashiko_renderer::core::program::embedded_shader_binaries!(
-                include_bytes!(
-                    "../../../../../crates/sashiko-renderer/shaders/selection_outline.frag.spv"
-                ),
-                include_bytes!(
-                    "../../../../../crates/sashiko-renderer/shaders/dxil/selection_outline.frag.dxil"
-                )
-            ),
+            shader_assets::module(format, MODULE, bytes, &[])?,
             Some(D3D12InlineConstantBinding {
                 register: 0,
                 space: 0,
@@ -45,16 +44,20 @@ fn program() -> ManagedRasterProgram {
     };
     // SAFETY: the pinned fragment shader bounds-checks loads from its single
     // sampled texture, reads one inline u32 and writes premultiplied RGBA.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&PROGRAM) }
+    Ok(unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(descriptor)? })
 }
 
-pub(super) fn prepare(plan: &mut PreparedSetup<'_>, [w, h]: [u32; 2]) -> PipelineResult<()> {
+pub(super) fn prepare(
+    program: &ManagedRasterProgram,
+    plan: &mut PreparedSetup<'_>,
+    [w, h]: [u32; 2],
+) -> PipelineResult<()> {
     plan.preparation_mut().reserve_raster_pass(
         "selected armor outline",
         SampleCount::X1,
         |pass| {
             pass.attachment()?;
-            pass.draws(&program(), 1)
+            pass.draws(program, 1)
         },
     )?;
     for name in ["selection map", "outlined viewport"] {
@@ -69,6 +72,7 @@ pub(crate) struct Readbacks {
     selected: Option<u32>,
 }
 pub(super) fn record(
+    program: &ManagedRasterProgram,
     graph: &mut Graph,
     target: ImageHandle,
     image: PickImage,
@@ -89,7 +93,7 @@ pub(super) fn record(
             },
             |pass| {
                 pass.draw_fullscreen(
-                    &program(),
+                    program,
                     &[Binding {
                         group: 0,
                         binding: 0,

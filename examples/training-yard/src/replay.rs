@@ -51,7 +51,9 @@ impl FrameRecord {
 }
 
 pub fn host(config: RuntimeConfig, output: Option<&Path>) -> PipelineResult<()> {
-    let (runtime, ()) = squad(output, |plan| Ok((plan.build(config)?, ())))?;
+    let (runtime, ()) = squad(config.shader_format(), output, |plan| {
+        Ok((plan.build(config)?, ()))
+    })?;
     let runtime = crate::effects::host(runtime)?;
     validation::check_validation(lighting::check(runtime)?)
 }
@@ -82,6 +84,7 @@ impl Viewport for () {
 }
 
 pub(crate) fn squad<P: Viewport>(
+    format: sashiko_renderer::shader_assets::ShaderFormat,
     output: Option<&Path>,
     build: impl FnOnce(PreparedSetup<'_>) -> PipelineResult<(SceneRenderer, P)>,
 ) -> PipelineResult<(Runtime, P)> {
@@ -115,7 +118,7 @@ pub(crate) fn squad<P: Viewport>(
     if output.is_some() {
         plan.reserve_readback("main depth", ImageDesc::depth32(48, 24))?;
     }
-    let mut selection = Selection::prepare(&mut plan, cameras[0])?;
+    let mut selection = Selection::prepare(&mut plan, cameras[0], format)?;
     Yard::reserve_equipment(plan.preparation_mut())?;
     monitor.prepare(&mut plan)?;
     for [w, h] in cameras.map(|c| c.extent) {

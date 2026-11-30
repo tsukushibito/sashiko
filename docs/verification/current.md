@@ -2211,6 +2211,11 @@ workspace の外に `sashiko-renderer` だけを直接依存に持つアプリ�
 
 公開例の `rust_pipeline` を実行し、`toon_views`、`two_views`、`textured_view`、`mixed_post`、`pbr_forward` を両バックエンドで再生した。最後の例はホストの HDR コピー、Bloom、影再利用を含み、中心の SDR は両 API とも [252, 118, 118, 255]、深度は 0.976431、2 枚目で 4 カスケードを再利用した。graphics を外した訓練場の直接依存は `sashiko-renderer-core` だけとなり、二つの Compute の逆順回収試験も両 API で通過した。workspace の全機能テストは 611 件成功、通常実行で除外した実機等のテストは 166 件。上記の実機試験は別途明示実行した。[公開例](../guides/examples.md)・[core 単独の試験](../../examples/training-yard/tests/core_compute.rs)
 
+訓練場の装備選択では `pick.vert`、`pick.frag`、`selection_outline.frag` を対象 API の
+アセットから読み込む。両 API を有効にした配布用実行ファイルには、この 3 ステージの SPIR-V・DXIL
+のバイト列が含まれないことを確認した。開発時検証を有効にした配布テストでは、Vulkan・D3D12
+それぞれで 293 個の出力が基準との差の許容範囲に収まり、装備 ID は完全一致した。
+
 隊員と装備交換に続く射線の 5 フレームを、単体ウィンドウ・ヘッドレス・ホスト所有 Graph の 3 経路で再生した。48 × 24 の出力で、ガラスを通した赤い弾道、緑の障害物による遮蔽、その手前に移動した弾道、消えた後の背景を全画素で照合した。途中の 2 フレームは 3D が 24 × 12、白い照準は出力の (1, 1) の 1 画素だけで、色差は各成分 1 以下。Windows Vulkan・D3D12 の厳格構成・製品構成で各 3 経路が成功し、実ウィンドウでは各 29 枚を提示した。ホストの射線 5 フレームは製品構成で毎回のメモリイベントがすべて 0 件だった。[描画と判定](../../examples/training-yard/src/effects.rs)・[再現手順](../guides/tooling.md)
 
 空で起動して箱を移動・削除した後、個別の姿勢を持つ PBR 個体 17 体と、起動時に存在しなかった Toon 材質を標準 `prepare_scene` でロードし、両方の色を描画できた。共通 Runtime の試験では、初期 4 KiB の転送領域を拡張して 128 KiB の全バイトを書き戻し、拡張前に保持した登録バッファーの内容を読み戻した。不正な画像を含む拡張に失敗した直後にも、以前の上限と登録内容が維持された。Vulkan・D3D12 の厳格構成と製品構成で確認した。[ロード後の描画](../../examples/training-yard/tests/standard_motion.rs)・[同一デバイスでの容量変更](../../crates/sashiko-renderer-core/tests/shared_runtime.rs)

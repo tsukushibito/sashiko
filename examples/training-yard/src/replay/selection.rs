@@ -2,7 +2,7 @@ use crate::Yard;
 mod outline;
 use sashiko_renderer::{
     core::runtime::{FrameCompletion, FrameId},
-    picking::{PickImage, PickPass, PickReadback},
+    picking::{PickImage, PickPass, PickPrograms, PickReadback},
     pipeline::{CameraView, PipelineResult, PreparedSetup, RenderObject, SceneRenderer, ViewFrame},
 };
 use std::time::Duration;
@@ -27,6 +27,7 @@ struct Click {
 pub(super) struct Selection {
     camera: CameraView,
     pick: PickPass,
+    outline: sashiko_renderer::core::program::ManagedRasterProgram,
     pending: Option<Click>,
 }
 
@@ -43,11 +44,36 @@ impl Selection {
         }
         Ok(())
     }
-    pub fn prepare(plan: &mut PreparedSetup<'_>, camera: CameraView) -> PipelineResult<Self> {
-        outline::prepare(plan, camera.extent)?;
+    pub fn prepare(
+        plan: &mut PreparedSetup<'_>,
+        camera: CameraView,
+        format: sashiko_renderer::shader_assets::ShaderFormat,
+    ) -> PipelineResult<Self> {
+        let assets = std::env::current_exe()?.with_file_name("assets");
+        let root = if let Some(root) = std::env::var_os("TRAINING_YARD_SHADER_ROOT") {
+            std::path::PathBuf::from(root)
+        } else if assets.join("shaders").exists() || assets.join("equipment/dist").is_dir() {
+            assets.join("shaders")
+        } else {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders")
+        };
+        let read = |name: &str| -> PipelineResult<Vec<u8>> {
+            let path = root
+                .join(format.asset_directory())
+                .join(format!("{name}.{}", format.extension()));
+            Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+        };
+        let programs = PickPrograms::import(
+            format,
+            &read(PickPrograms::VERTEX)?,
+            &read(PickPrograms::FRAGMENT)?,
+        )?;
+        let outline = outline::import(format, &read(outline::MODULE)?)?;
+        outline::prepare(&outline, plan, camera.extent)?;
         Ok(Self {
             camera,
-            pick: PickPass::prepare(plan, camera.extent, IDS.len(), 4)?,
+            pick: PickPass::prepare(plan, camera.extent, IDS.len(), 4, programs)?,
+            outline,
             pending: None,
         })
     }
@@ -118,7 +144,7 @@ impl Selection {
             .iter()
             .position(|t| *t == Some((0, 1, 1)))
             .map(|index| IDS[index]);
-        outline::record(graph, target, image, id)
+        outline::record(&self.outline, graph, target, image, id)
     }
     pub fn click(
         &mut self,

@@ -229,27 +229,28 @@ pub fn run(config: RuntimeConfig, interactive: bool) -> PipelineResult<()> {
     }
     let size = window.inner_size();
     let extent = [size.width, size.height];
-    let (runtime, mut viewport) = crate::replay::squad(None, |mut plan| {
-        let mut base = Preparation::new(plan.preparation().frames_in_flight());
-        base.add_requirements(
-            plan.preparation().graph_requirements(),
-            plan.preparation().working_set(),
-        )?;
-        reserve_screen(plan.preparation_mut(), extent)?;
-        plan.prepare_runtime(&mut runtime)?;
-        let presenter = runtime.create_presenter(window, PresentationConfig::default())?;
-        Ok((
-            plan.begin_with_runtime(runtime)?.wait()?,
-            MonitorWindow {
-                presenter,
-                host,
-                base,
-                extent,
-                interactive,
-                presented: 0,
-            },
-        ))
-    })?;
+    let (runtime, mut viewport) =
+        crate::replay::squad(config.shader_format(), None, |mut plan| {
+            let mut base = Preparation::new(plan.preparation().frames_in_flight());
+            base.add_requirements(
+                plan.preparation().graph_requirements(),
+                plan.preparation().working_set(),
+            )?;
+            reserve_screen(plan.preparation_mut(), extent)?;
+            plan.prepare_runtime(&mut runtime)?;
+            let presenter = runtime.create_presenter(window, PresentationConfig::default())?;
+            Ok((
+                plan.begin_with_runtime(runtime)?.wait()?,
+                MonitorWindow {
+                    presenter,
+                    host,
+                    base,
+                    extent,
+                    interactive,
+                    presented: 0,
+                },
+            ))
+        })?;
     while !viewport.presenter.close(Duration::from_secs(1))? {}
     if !interactive && viewport.presented != REPLAY_FRAMES {
         return Err(format!(

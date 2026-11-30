@@ -100,7 +100,10 @@ def run(output):
                 report[profile + "_asset_generation"] = (distribution / "current").read_text().strip()
                 environment = os.environ.copy()
                 environment.pop("TRAINING_YARD_ASSETS", None)
+                environment.pop("TRAINING_YARD_SHADER_ROOT", None)
                 for api in ["vulkan", "d3d12"]:
+                    shutil.copytree(ROOT / "examples/training-yard/assets/shaders" / api,
+                                    package / "assets/shaders" / api)
                     case = build / api
                     case.mkdir()
                     for mode in ["window", "headless", "host", "host-measured"]:

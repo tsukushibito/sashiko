@@ -2,7 +2,7 @@
 //! per part and retains its mapping to live objects until it consumes the result.
 use crate::{
     pipeline::{CameraView, PipelineResult, PreparedSetup, SceneInput, ViewFrame},
-    shader_binaries::packaged_shaders,
+    shader_assets::{self, ShaderFormat},
 };
 use sashiko_renderer_core::{
     ImageFormat,
@@ -26,62 +26,82 @@ const COPY: &str = "copy picked texel";
 const READ: &str = "read picked texel";
 const SINGLE: ImageDesc = ImageDesc::rgba8(1, 1);
 
-#[allow(unsafe_code)]
-fn program(stride: u32) -> Result<ManagedRasterProgram, GraphError> {
-    static PBR: RasterProgramDescriptor = RasterProgramDescriptor {
-        entry: "main",
-        vertex_stride: crate::passes::pbr::VERTEX_BYTES as u32,
-        secondary_vertex_stride: 0,
-        vertex_attributes: &[VertexAttribute {
-            stream: 0,
-            location: 0,
-            offset: 0,
-            format: VertexFormat::Float32x3,
-        }],
-        parameters: RasterParameterLayout {
-            size: 116,
-            stages: ShaderStages::VERTEX,
-        },
-        color_outputs: &[ImageFormat::Rgba8Unorm],
-        bindings: &[],
-        binding_bytes: &[],
-        sampling_pairs: &[],
-        blend: BlendState::Replace,
-        depth: DepthState::Required {
-            compare: CompareOp::Less,
-            write: true,
-            require_load: false,
-        },
-        shaders: packaged_shaders!(
-            raster: ("pick.vert", "pick.frag"),
-            inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
-            nonfiltering: &[],
-        ),
-    };
-    static UNLIT: RasterProgramDescriptor = RasterProgramDescriptor {
-        vertex_stride: 28,
-        ..PBR
-    };
-    let descriptor = if stride == PBR.vertex_stride {
-        &PBR
-    } else if stride == UNLIT.vertex_stride {
-        &UNLIT
-    } else {
-        return Err(GraphError::invalid_input(
-            "picking supports PBR and vertex-color geometry streams",
-        ));
-    };
-    // SAFETY: the packaged vertex shader reads one float3 and 116 bytes of vertex
-    // constants at b7. The fragment shader replaces one RGBA8 output with the
-    // four normalized ID bytes. Neither stage accesses descriptors or storage.
-    Ok(unsafe { ManagedRasterProgram::from_trusted_descriptor(descriptor) })
+const PICK_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
+    entry: "main",
+    vertex_stride: crate::passes::pbr::VERTEX_BYTES as u32,
+    secondary_vertex_stride: 0,
+    vertex_attributes: &[VertexAttribute {
+        stream: 0,
+        location: 0,
+        offset: 0,
+        format: VertexFormat::Float32x3,
+    }],
+    parameters: RasterParameterLayout {
+        size: 116,
+        stages: ShaderStages::VERTEX,
+    },
+    color_outputs: &[ImageFormat::Rgba8Unorm],
+    bindings: &[],
+    binding_bytes: &[],
+    sampling_pairs: &[],
+    blend: BlendState::Replace,
+    depth: DepthState::Required {
+        compare: CompareOp::Less,
+        write: true,
+        require_load: false,
+    },
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+};
+
+/// Application-owned picking stages prepared for PBR and vertex-color geometry.
+pub struct PickPrograms {
+    by_layout: [ManagedRasterProgram; 2],
+}
+
+impl PickPrograms {
+    pub const VERTEX: &str = "pick.vert";
+    pub const FRAGMENT: &str = "pick.frag";
+
+    #[allow(unsafe_code)]
+    pub fn import(
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        let shaders = shader_assets::raster(
+            format,
+            (Self::VERTEX, Self::FRAGMENT),
+            vertex,
+            fragment,
+            Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
+                register: 7,
+                space: 0,
+            }),
+            &[],
+        )?;
+        let load = |vertex_stride| {
+            // SAFETY: The reviewed stages read one position at offset zero,
+            // consume 116 inline bytes and write the four normalized ID bytes.
+            unsafe {
+                ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                    shaders,
+                    vertex_stride,
+                    ..PICK_LAYOUT
+                })
+            }
+        };
+        Ok(Self {
+            by_layout: [load(crate::passes::pbr::VERTEX_BYTES as u32)?, load(28)?],
+        })
+    }
 }
 
 /// Reusable storage for drawing solid selection proxies, including skinned parts.
 /// Supply the geometry that should participate for this view, including occluders.
 pub struct PickPass {
     extent: [u32; 2],
-    draws: Vec<(u32, RasterDraw)>,
+    draws: Vec<(usize, RasterDraw)>,
+    programs: PickPrograms,
 }
 
 impl PickPass {
@@ -90,6 +110,7 @@ impl PickPass {
         extent: [u32; 2],
         max_parts: usize,
         pixel_queries: usize,
+        programs: PickPrograms,
     ) -> PipelineResult<Self> {
         let [w, h] = extent;
         if extent.contains(&0) {
@@ -101,8 +122,8 @@ impl PickPass {
             pass.transient_attachment(COLOR, ImageDesc::rgba8(w, h))?;
             pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
             // Either standard vertex layout can occupy every draw slot.
-            for stride in [crate::passes::pbr::VERTEX_BYTES as u32, 28] {
-                pass.draws(&program(stride)?, max_parts)?;
+            for program in &programs.by_layout {
+                pass.draws(program, max_parts)?;
             }
             Ok(())
         })?;
@@ -114,7 +135,11 @@ impl PickPass {
         }
         let mut draws = Vec::new();
         draws.try_reserve_exact(max_parts)?;
-        Ok(Self { extent, draws })
+        Ok(Self {
+            extent,
+            draws,
+            programs,
+        })
     }
 
     /// Zero is reserved for the background and unselectable solid occluders.
@@ -152,7 +177,15 @@ impl PickPass {
                 .zip(ids)
                 .filter(|(object, _)| object.camera_visible)
             {
-                let stride = scene.meshes.position_stride(object.mesh)?;
+                let program = match scene.meshes.position_stride(object.mesh)? {
+                    stride if stride == crate::passes::pbr::VERTEX_BYTES as u32 => 0,
+                    28 => 1,
+                    _ => {
+                        return Err(GraphError::invalid_input(
+                            "picking supports PBR and vertex-color geometry streams",
+                        ));
+                    }
+                };
                 let mesh = scene.import_mesh(graph, object)?;
                 let model = object.transform.columns();
                 for row in 0..3 {
@@ -162,7 +195,7 @@ impl PickPass {
                 }
                 words[28] = id;
                 self.draws.push((
-                    stride,
+                    program,
                     RasterDraw {
                         bindings: None,
                         secondary_vertices: None,
@@ -194,8 +227,8 @@ impl PickPass {
                     }),
                 },
                 |pass| {
-                    for (stride, draw) in &self.draws {
-                        pass.draw(&program(*stride)?, [draw])?;
+                    for (program, draw) in &self.draws {
+                        pass.draw(&self.programs.by_layout[*program], [draw])?;
                     }
                     Ok(())
                 },

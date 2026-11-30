@@ -58,6 +58,7 @@ $variants = foreach ($name in $shaders) {
         )) { 'assets/bistro/shaders' }
             elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
             elseif ($name -ceq 'toon.frag') { 'assets/verification/shaders' }
+            elseif ($name -cin @('pick.vert', 'pick.frag', 'selection_outline.frag')) { 'examples/training-yard/assets/shaders' }
             elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'examples/survivor/tests/fixtures/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines

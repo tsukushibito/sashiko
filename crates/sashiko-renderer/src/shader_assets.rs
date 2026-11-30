@@ -50,7 +50,8 @@ pub(crate) fn raster<'a>(
     }
 }
 
-pub(crate) fn module<'a>(
+/// Import a single reviewed compute or fragment module for the selected backend.
+pub fn module<'a>(
     format: ShaderFormat,
     name: &str,
     bytes: &'a [u8],

@@ -5,7 +5,7 @@ use sashiko_renderer::{
         runtime::{RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
-    picking::PickPass,
+    picking::{PickPass, PickPrograms},
     pipeline::{CameraGroup, GeometryPrograms, RendererSetup},
 };
 
@@ -22,7 +22,15 @@ fn read_planes(
     group.output = None;
     let max = scene.objects.len();
     let mut plan = RendererSetup::new(group).prepare(scene.assets())?;
-    let mut pick = PickPass::prepare(&mut plan, camera.extent, max, 0)?;
+    let shader_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/training-yard/assets/shaders/vulkan");
+    let read = |name: &str| std::fs::read(shader_root.join(format!("{name}.spv")));
+    let programs = PickPrograms::import(
+        sashiko_renderer::shader_assets::ShaderFormat::SpirV,
+        &read(PickPrograms::VERTEX)?,
+        &read(PickPrograms::FRAGMENT)?,
+    )?;
+    let mut pick = PickPass::prepare(&mut plan, camera.extent, max, 0, programs)?;
     const NAMES: [&str; 6] = [
         "placement IDs",
         "camera depth",
