@@ -129,7 +129,7 @@ def source_snapshot(package="sashiko-renderer-core"):
     # sashiko-renderer-core examples use renderer as a dev-dependency.
     sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer"]
     if package in ("sashiko-renderer-core", "renderer-scenes"):
-        sources.append("examples/support")
+        sources.append("tools/example-support")
     if package == "renderer-scenes":
         sources.extend(["examples/renderer-scenes", "tools/bistro/conditions.json", "tools/sponza/conditions.json", "tools/bistro/ibl.py"])
     names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",

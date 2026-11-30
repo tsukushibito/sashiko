@@ -16,7 +16,7 @@ class BuildTests(unittest.TestCase):
         snapshot = source_snapshot("renderer-scenes")
         for name in ("examples/renderer-scenes/Cargo.toml",
                      "examples/renderer-scenes/src/shared/ibl-fixture-brdf.rgba16f",
-                     "examples/support/Cargo.toml",
+                     "tools/example-support/Cargo.toml",
                      "tools/bistro/conditions.json",
                      "tools/bistro/ibl.py",
                      "crates/sashiko-renderer/shaders/pbr.frag.spv",
