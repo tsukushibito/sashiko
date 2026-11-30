@@ -4,7 +4,7 @@ mod bounds;
 mod compute;
 use crate::{pbr::Transform, pipeline::RenderObject};
 use bounds::JointBounds;
-pub use compute::PreparedComputeSkin;
+pub use compute::{ComputeSkinProgram, PreparedComputeSkin};
 use sashiko_renderer_core::graph::{BufferHandle, GraphCapacityKind};
 use std::{
     collections::HashSet,
@@ -499,7 +499,7 @@ mod tests {
         .unwrap();
         let data = MeshData::skinned_pbr(&vertices, &[0, 1, 2], 3, &weights)
             .unwrap()
-            .with_compute_skin()
+            .with_compute_skin(&ComputeSkinProgram::metadata())
             .unwrap();
         let mesh = meshes.create(data).unwrap();
         let id = meshes.create_pose(mesh).unwrap();

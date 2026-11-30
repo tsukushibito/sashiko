@@ -42,7 +42,7 @@ impl OutputFragment {
         bytes: &[u8],
     ) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
         use sashiko_renderer_core::program::D3D12InlineConstantBinding;
-        let fragments = format.module(self.module(), bytes, &[])?;
+        let fragments = crate::shader_assets::module(format, self.module(), bytes, &[])?;
         let (layout, inline) = match self {
             Self::ToneNeutral => (
                 &TONE_LAYOUT,

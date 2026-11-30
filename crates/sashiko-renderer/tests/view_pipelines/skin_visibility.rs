@@ -32,6 +32,13 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     })?;
     let mut materials = Materials::default();
     let mat = materials.create_pbr(PbrParams::default())?;
+    let format = api.shader_format();
+    let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/survivor/shaders")
+        .join(format.asset_directory())
+        .join(format!("skin.comp.{}", format.extension()));
+    let program =
+        sashiko_renderer::mesh::ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;
     let make_lod = |size: f32| -> PipelineResult<_> {
         let points = [[-size, -size, 0.5], [0., size, 0.5], [size, -size, 0.5]];
         let vertices =
@@ -40,7 +47,8 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
             joints: [0; 4],
             weights: [1., 0., 0., 0.],
         }; 3];
-        Ok(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &weights)?.with_compute_skin()?)
+        Ok(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &weights)?
+            .with_compute_skin(&program)?)
     };
     let detailed = meshes.create(make_lod(0.5)?)?;
     let coarse = meshes.create(make_lod(0.3)?)?;

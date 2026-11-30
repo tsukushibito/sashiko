@@ -44,12 +44,16 @@ def generate(module, directory, args, recipe, *, source_folder=None):
     elif (source_folder == CORE and name.endswith(".comp")) or name == "skin.comp":
         # The storage buffer shader only writes. WebGPU exposes read_write
         # as the declaration and has no write-only storage buffer type.
-        assembly = run(["spirv-dis", module])
-        assembly = re.sub(r"(?m)^.*Op(?:Member)?Decorate .* NonReadable\s*$", "", assembly)
-        assembly_file = directory / "storage.spvasm"
         adjusted = directory / "storage.spv"
-        assembly_file.write_text(assembly, encoding="utf-8")
-        run(["spirv-as", "--target-env", "spv1.3", assembly_file, "-o", adjusted])
+        data = module.read_bytes()
+        words = struct.unpack(f"<{len(data) // 4}I", data)
+        result = bytearray(data[:20])
+        for opcode, operands, instruction in instructions(words):
+            if ((opcode == 71 and operands[1] == 25)
+                    or (opcode == 72 and operands[2] == 25)):  # NonReadable
+                continue
+            result.extend(data[4 * instruction.start:4 * instruction.stop])
+        adjusted.write_bytes(result)
         run([args.naga, adjusted, out])
     else:
         run([args.naga, module, out])
@@ -73,6 +77,17 @@ def generate(module, directory, args, recipe, *, source_folder=None):
     return out.read_bytes()
 
 
+def instructions(words):
+    position = 5  # little-endian module header
+    while position < len(words):
+        header = words[position]
+        word_count, opcode = header >> 16, header & 0xffff
+        if not word_count or position + word_count > len(words):
+            raise ValueError("invalid SPIR-V instruction length")
+        yield opcode, words[position + 1:position + word_count], slice(position, position + word_count)
+        position += word_count
+
+
 def shader_interface(module):
     """Read only the ABI instructions from a compiler-produced SPIR-V module."""
     data = module.read_bytes()
@@ -80,14 +95,7 @@ def shader_interface(module):
     groups, bindings = {}, {}
     has_inline = False
     stage = local_size = None
-    position = 5  # little-endian module header
-    while position < len(words):
-        header = words[position]
-        word_count, opcode = header >> 16, header & 0xffff
-        if not word_count or position + word_count > len(words):
-            raise ValueError(f"invalid instruction in {module}")
-        operands = words[position + 1: position + word_count]
-        position += word_count
+    for opcode, operands, _ in instructions(words):
         if opcode == 15:  # OpEntryPoint, execution model
             stage = operands[0]
         elif opcode == 16 and operands[1] == 17:  # OpExecutionMode LocalSize

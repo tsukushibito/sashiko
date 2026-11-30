@@ -51,6 +51,10 @@ def verify(package, backend):
             pixels = picture.read_bytes()
             if not pixels.startswith(b"P6\n640 360\n"):
                 raise ValueError("unexpected packaged capture extent")
+            # Start with an active compute pose to exercise the packaged shader
+            # lookup from the unrelated working directory as well.
+            run("--window", "--frames", "2", "--backend", backend, "--skinning", "compute",
+                "--alternate-model", "--capture", picture)
             run("--window", "--frames", "2", "--backend", backend, "--replay", tape, "--capture", picture)
             if picture.read_bytes() != pixels:
                 raise ValueError("recorded appearance was not reproduced")

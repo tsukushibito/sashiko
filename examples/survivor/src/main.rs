@@ -286,7 +286,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 &character,
                 survivor::visual::CharacterRendering {
                     shadows,
-                    compute_skin: shadows,
+                    compute_skin: shadows.then_some(backend(&args)?.shader_format()),
                 },
                 sashiko::jobs::SharedJobs::from(sashiko::jobs::JobSystem::new(parallelism)?),
             )?;
@@ -359,7 +359,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &character,
                         survivor::visual::CharacterRendering {
                             shadows,
-                            compute_skin: shadows,
+                            compute_skin: shadows.then_some(backend(&args)?.shader_format()),
                         },
                         sashiko::jobs::SharedJobs::from(sashiko::jobs::JobSystem::new(
                             parallelism,
@@ -502,7 +502,8 @@ fn play(
             characters: survivor::visual::CharacterRendering {
                 compute_skin: args
                     .get_one::<String>("skinning")
-                    .map_or(shadows, |v| v == "compute"),
+                    .map_or(shadows, |v| v == "compute")
+                    .then_some(config.shader_format()),
                 shadows,
             },
             catalog: catalog_path,

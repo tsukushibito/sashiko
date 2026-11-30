@@ -21,6 +21,20 @@ mod combat;
 mod locomotion;
 mod physics;
 pub use locomotion::{Locomotion, LocomotionClips, catalog_path};
+
+#[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
+pub fn compute_skin_program(
+    format: sashiko_renderer::shader_assets::ShaderFormat,
+) -> Result<sashiko_renderer::mesh::ComputeSkinProgram, Box<dyn std::error::Error>> {
+    let relative = std::path::Path::new("assets/survivor/shaders")
+        .join(format.asset_directory())
+        .join(format!("skin.comp.{}", format.extension()));
+    let path = locomotion::asset_path(&relative)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(sashiko_renderer::mesh::ComputeSkinProgram::import(
+        format, &bytes,
+    )?)
+}
 pub mod controls;
 #[cfg(all(
     feature = "embed",

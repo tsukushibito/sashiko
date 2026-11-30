@@ -485,9 +485,15 @@ cargo run --locked --release -p survivor --no-default-features -- --headless --r
 
 ```powershell
 cargo build --locked --release -p survivor
-python tools/package_game.py --project assets/survivor/package.json --exe target/release/survivor.exe --output build/survivor-package
+python tools/package_game.py --project assets/survivor/package.json --exe target/release/survivor.exe --backend vulkan --output build/survivor-package
 python tools/survivor/verify_package.py build/survivor-package --backend vulkan
 ```
+
+配布ツールの `--backend` には実行ファイルで有効にした API を指定します。両対応なら
+`--backend vulkan --backend d3d12`、ヘッドレス版なら省略します。Survivor は
+コンピュートスキニングを選んだときに、その API 用の `skin.comp` を一度読み込み、
+同じプログラムを各モデルで共有します。
+
 記録には入力列、開始時の配置、seed、シナリオ、ゲームルールの版、更新周波数を保存します。再生時は記録した設定を使い、明示した設定と矛盾した場合はエラーを返します。入力だけの JSON 配列は CLI の開始条件で再生できます。
 
 終盤直行では実験体 500 体を活動させます。初回の計測条件と受入の範囲は[ゲームの制作計画](../design/survivor-game.md)にまとめています。

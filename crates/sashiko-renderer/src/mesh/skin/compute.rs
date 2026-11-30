@@ -1,10 +1,10 @@
 use super::*;
 use crate::passes::pbr::VERTEX_BYTES;
-use crate::shader_binaries::packaged_shaders;
+use crate::shader_assets::ShaderFormat;
 use sashiko_renderer_core::graph::{Binding, BindingResource};
 use sashiko_renderer_core::program::{
     BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
-    ManagedProgram, ShaderStages,
+    ManagedProgram, ShaderBinaries, ShaderImportError, ShaderStages,
 };
 
 const THREADS: usize = 64;
@@ -21,6 +21,7 @@ const DISPATCH: &str = "compute skin vertices";
 /// imported buffer to each evaluation. Draws use the original mesh indices.
 #[derive(Clone)]
 pub struct PreparedComputeSkin {
+    program: ComputeSkinProgram,
     bind: Arc<[u8]>,
     groups: u32,
     joints: usize,
@@ -28,15 +29,17 @@ pub struct PreparedComputeSkin {
 
 impl MeshData {
     /// Select resident compute skinning for pose instances of this mesh.
-    pub fn with_compute_skin(mut self) -> Result<Self, GraphError> {
-        if self
+    pub fn with_compute_skin(mut self, program: &ComputeSkinProgram) -> Result<Self, GraphError> {
+        if let Some((prepared, _)) = self
             .skin
-            .as_ref()
-            .is_some_and(|skin| skin.compute.is_some())
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .and_then(|skin| skin.compute.as_mut())
         {
+            prepared.program = program.clone();
             return Ok(self);
         }
-        let prepared = self.prepare_compute_skin()?;
+        let prepared = self.prepare_compute_skin(program)?;
         self.geometry = self.geometry.with_storage(Arc::clone(&prepared.bind))?;
         let skin =
             Arc::get_mut(self.skin.as_mut().expect("prepared skin")).expect("owned mesh data");
@@ -47,13 +50,19 @@ impl MeshData {
 
     /// Pack normalized skin weights and PBR vertices for the compute pass.
     /// This shader supports up to 128 joints and 65,535 groups of 64 vertices.
-    pub fn prepare_compute_skin(&self) -> Result<PreparedComputeSkin, GraphError> {
+    pub fn prepare_compute_skin(
+        &self,
+        program: &ComputeSkinProgram,
+    ) -> Result<PreparedComputeSkin, GraphError> {
         let skin = self
             .skin
             .as_ref()
             .ok_or_else(|| GraphError::invalid_input("mesh has no skin"))?;
         if let Some((prepared, _)) = &skin.compute {
-            return Ok(prepared.clone());
+            return Ok(PreparedComputeSkin {
+                program: program.clone(),
+                ..prepared.clone()
+            });
         }
         let groups = skin.vertices.len().div_ceil(THREADS);
         if skin.joints > MAX_JOINTS || groups > MAX_GROUPS as usize {
@@ -73,6 +82,7 @@ impl MeshData {
             record[56..].copy_from_slice(influence.weights.map(f32::to_le_bytes).as_flattened());
         }
         Ok(PreparedComputeSkin {
+            program: program.clone(),
             bind: bind.into(),
             groups: groups as u32,
             joints: skin.joints,
@@ -101,7 +111,7 @@ impl PreparedComputeSkin {
             },
             1,
         )?;
-        prep.reserve_dispatch(DISPATCH, &program())?;
+        prep.reserve_dispatch(DISPATCH, &self.program.0)?;
         prep.add_graph_requirements(GraphRequirements {
             resources: 2,
             passes: 1,
@@ -148,7 +158,7 @@ impl PreparedComputeSkin {
         };
         graph.dispatch_buffer_grid(
             DISPATCH,
-            &program(),
+            &self.program.0,
             &[
                 binding(0, transforms, PALETTE_BYTES as u64),
                 binding(1, bind, self.bind.len() as u64),
@@ -170,9 +180,13 @@ const fn layout(binding: u32, kind: BindingType, min_size: usize) -> BindingLayo
     }
 }
 
+/// The reviewed skinning kernel imported once for the application's active backend.
+#[derive(Clone)]
+pub struct ComputeSkinProgram(ManagedProgram);
+
 #[allow(unsafe_code)]
-fn program() -> ManagedProgram {
-    static DESCRIPTOR: ComputeProgramDescriptor = ComputeProgramDescriptor {
+impl ComputeSkinProgram {
+    const LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
         entry: "main",
         workgroup_size: [THREADS as u32, 1, 1],
         bindings: &[
@@ -193,12 +207,28 @@ fn program() -> ManagedProgram {
                 (THREADS * VERTEX_BYTES) as u64,
             ],
         },
-        shaders: packaged_shaders!(module: "skin.comp"),
+        shaders: ShaderBinaries::metadata_only(),
     };
     // SAFETY: Each lane reads its own 72 bytes, writes its complete 48-byte
     // record including padding lanes, and masks every palette index to 7 bits.
     // The grid bound keeps all raw byte offsets within u32.
-    unsafe { ManagedProgram::from_trusted_descriptor(&DESCRIPTOR) }
+    pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
+        let shaders = crate::shader_assets::module(format, "skin.comp", bytes, &[])?;
+        // SAFETY: The digest selects the reviewed shader implementing the layout above.
+        unsafe {
+            ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                shaders,
+                ..Self::LAYOUT
+            })
+            .map(Self)
+        }
+    }
+
+    /// Plan and inspect a CPU graph without loading executable shaders.
+    pub const fn metadata() -> Self {
+        // SAFETY: The layout contains no executable bytes.
+        Self(unsafe { ManagedProgram::from_trusted_descriptor(&Self::LAYOUT) })
+    }
 }
 
 #[cfg(test)]
@@ -215,8 +245,9 @@ mod tests {
             };
             MeshData::skinned_pbr(&[vertex; 3], &[0, 1, 2], joint_count, &[weights; 3]).unwrap()
         };
-        assert!(mesh(MAX_JOINTS + 1).prepare_compute_skin().is_err());
-        let skin = mesh(MAX_JOINTS).prepare_compute_skin().unwrap();
+        let program = ComputeSkinProgram::metadata();
+        assert!(mesh(MAX_JOINTS + 1).prepare_compute_skin(&program).is_err());
+        let skin = mesh(MAX_JOINTS).prepare_compute_skin(&program).unwrap();
         assert_eq!(skin.bind_bytes().len(), THREADS * INPUT_BYTES);
         let mut pool = sashiko_renderer_core::graph::GraphPool::new(Default::default(), 1).unwrap();
         let mut graph = pool.begin().unwrap();

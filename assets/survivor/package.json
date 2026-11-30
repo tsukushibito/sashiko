@@ -7,6 +7,10 @@
     "environment/README.md",
     "environment/sources.json"
   ],
+  "backend_files": {
+    "vulkan": ["shaders/vulkan/skin.comp.spv"],
+    "d3d12": ["shaders/d3d12/skin.comp.dxil"]
+  },
   "references": {
     "characters/catalog.json": ["models/*/skin", "models/*/color"]
   }

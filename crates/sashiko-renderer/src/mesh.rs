@@ -15,8 +15,8 @@ use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
 mod skin;
 mod upload;
+pub use skin::{ComputeSkinProgram, JointWeights, PreparedComputeSkin, SkinPoseId};
 pub(crate) use skin::{FramePoses, PosedStream};
-pub use skin::{JointWeights, PreparedComputeSkin, SkinPoseId};
 pub(crate) use upload::MeshCheckpoint;
 pub use upload::MeshUploadProgress;
 
@@ -33,7 +33,7 @@ pub struct MeshData {
 }
 impl MeshData {
     pub fn pbr(vertices: &[PbrVertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let program = crate::passes::pbr::opaque_program();
+        let program = crate::passes::pbr::ForwardPass::Opaque.metadata();
         let bytes: Vec<_> = vertices.iter().flat_map(|v| v.encode()).collect();
         let geometry = GeometryData::new(program.vertex_stride(), &bytes, indices)?;
         Ok(Self::custom(

@@ -12,7 +12,7 @@ use sashiko_renderer_core::{
 use crate::{
     passes::{
         output::OutputImages,
-        pbr::{TransformTechnique, blend_program, opaque_program, shadow_program},
+        pbr::{ForwardPass, TransformTechnique, blend_program, opaque_program, shadow_program},
     },
     pbr::{
         Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
@@ -57,13 +57,12 @@ pub fn prepare_with_programs(
             "custom PBR Programs require Forward 1×",
         ));
     }
-    let expected = Programs::default();
-    for (actual, expected) in [
-        (&programs.opaque, &expected.opaque),
-        (&programs.blend, &expected.blend),
-        (&programs.shadow, &expected.shadow),
+    for (actual, pass) in [
+        (&programs.opaque, ForwardPass::Opaque),
+        (&programs.blend, ForwardPass::Blend),
+        (&programs.shadow, ForwardPass::Shadow),
     ] {
-        validate_program(actual, expected)?;
+        validate_program(actual, &pass.metadata())?;
     }
     prepare_variant(config, limits, programs, DrawMode::Direct)
 }

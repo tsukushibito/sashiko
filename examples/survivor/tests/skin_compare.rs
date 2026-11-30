@@ -110,7 +110,15 @@ fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> 
     )?;
     let model = catalog.load(catalog.id("primary").unwrap())?;
     let clip = model.clip("walk").unwrap();
-    let skin = model.model().mesh_data()?.prepare_compute_skin()?;
+    let skin_program = if vertex {
+        sashiko_renderer::mesh::ComputeSkinProgram::metadata()
+    } else {
+        survivor::compute_skin_program(api.shader_format())?
+    };
+    let skin = model
+        .model()
+        .mesh_data()?
+        .prepare_compute_skin(&skin_program)?;
     // Current raster formats accept float attributes. Convert the normalized
     // compute input once at load so both paths see exactly the same weights.
     let mut vs = Vec::new();

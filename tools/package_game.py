@@ -38,7 +38,7 @@ def referenced_files(root, spec):
                 yield path.parent / safe_member(value)
 
 
-def package(project, executable, output):
+def package(project, executable, output, backends=()):
     spec = json.loads(project.read_text(encoding="utf-8"))
     if spec["version"] != 1:
         raise ValueError("unsupported package recipe")
@@ -46,7 +46,10 @@ def package(project, executable, output):
     mount = safe_member(spec["mount"])
     sources = {executable.name: executable}
     assets = set(referenced_files(root, spec))
-    for pattern in spec["files"]:
+    patterns = list(spec["files"])
+    for backend in backends:
+        patterns.extend(spec["backend_files"][backend])
+    for pattern in patterns:
         safe_member(pattern)
         paths = sorted(root.glob(pattern))
         if not paths:
@@ -82,8 +85,10 @@ def main():
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--backend", action="append", default=[],
+                        help="include assets for this enabled backend (repeat for multi-backend builds, omit for headless)")
     args = parser.parse_args()
-    package(args.project, args.exe, args.output)
+    package(args.project, args.exe, args.output, args.backend)
 
 
 if __name__ == "__main__":

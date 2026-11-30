@@ -304,7 +304,8 @@ impl ForwardPass {
             register: 7,
             space: 0,
         });
-        let shaders = format.raster(self.modules(), vertex, fragment, inline, &[])?;
+        let shaders =
+            crate::shader_assets::raster(format, self.modules(), vertex, fragment, inline, &[])?;
         // SAFETY: Exact reviewed stage digests bind the supplied bytes to this
         // pass's vertex inputs, resource footprints, inline data and render state.
         unsafe {

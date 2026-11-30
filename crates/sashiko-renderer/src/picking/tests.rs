@@ -35,7 +35,13 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         weights: [1., 3., 0., 0.],
     };
     let mesh = MeshData::skinned_pbr(&vertices, &[0, 64, 2], 2, &[weights; 65])?;
-    let skin = mesh.prepare_compute_skin()?;
+    let format = api.shader_format();
+    let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/survivor/shaders")
+        .join(format.asset_directory())
+        .join(format!("skin.comp.{}", format.extension()));
+    let kernel = crate::mesh::ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;
+    let skin = mesh.prepare_compute_skin(&kernel)?;
     let bind_desc = BufferDesc {
         size: skin.bind_bytes().len() as u64,
     };

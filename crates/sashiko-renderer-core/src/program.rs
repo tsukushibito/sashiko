@@ -23,6 +23,32 @@ pub use raster::{
     VertexAttribute, VertexFormat, fullscreen_triangle_shaders,
 };
 
+/// Format selected by the application's active rendering backend.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShaderFormat {
+    SpirV,
+    Dxil,
+    Wgsl,
+}
+
+impl ShaderFormat {
+    pub const fn asset_directory(self) -> &'static str {
+        match self {
+            Self::SpirV => "vulkan",
+            Self::Dxil => "d3d12",
+            Self::Wgsl => "webgpu",
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::SpirV => "spv",
+            Self::Dxil => "dxil",
+            Self::Wgsl => "wgsl",
+        }
+    }
+}
+
 /// Backend-specific binaries for one immutable Program contract.
 ///
 /// Supply the formats available in the application build. Each runtime uses

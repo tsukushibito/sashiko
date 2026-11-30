@@ -170,7 +170,7 @@ impl StandardPipeline {
         }
         let program = match instance {
             MaterialInstance::Pbr(material) if material.is_resident() => {
-                crate::passes::pbr::opaque_program()
+                crate::passes::pbr::ForwardPass::Opaque.metadata()
             }
             MaterialInstance::Pbr(_) => {
                 return Err(GraphError::invalid_input(

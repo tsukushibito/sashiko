@@ -21,6 +21,18 @@ pub enum RuntimeConfig {
 }
 
 impl RuntimeConfig {
+    /// Shader asset format consumed by this runtime.
+    pub const fn shader_format(self) -> crate::program::ShaderFormat {
+        match self {
+            #[cfg(sashiko_webgpu)]
+            Self::WebGpu(_) => crate::program::ShaderFormat::Wgsl,
+            #[cfg(feature = "vulkan")]
+            Self::Vulkan(_) => crate::program::ShaderFormat::SpirV,
+            #[cfg(all(feature = "d3d12", windows))]
+            Self::D3D12(_) => crate::program::ShaderFormat::Dxil,
+        }
+    }
+
     /// Raise physical limits for the declared working set. Transfer sizes are per
     /// submission and include texture row/placement padding. The staging pool
     /// on Vulkan is shared by concurrent submissions.

@@ -148,7 +148,7 @@ fn frames(api: RuntimeConfig, compute: bool) -> PipelineResult<Vec<Vec<u8>>> {
     })?;
     let data = model.model().mesh_data()?;
     let mesh = meshes.create(if compute {
-        data.with_compute_skin()?
+        data.with_compute_skin(&survivor::compute_skin_program(api.shader_format())?)?
     } else {
         data
     })?;

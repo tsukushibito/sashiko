@@ -72,7 +72,7 @@ impl Kernel {
         format: crate::shader_assets::ShaderFormat,
         bytes: &[u8],
     ) -> Result<ManagedProgram, sashiko_renderer_core::program::ShaderImportError> {
-        let shaders = format.module(self.module(), bytes, &[])?;
+        let shaders = crate::shader_assets::module(format, self.module(), bytes, &[])?;
         // SAFETY: The digest pins the audited kernel for this dispatch domain;
         // each invocation bounds and writes a disjoint output texel.
         unsafe {

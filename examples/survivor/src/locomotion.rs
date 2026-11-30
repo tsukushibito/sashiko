@@ -5,8 +5,11 @@ use std::{
     sync::OnceLock,
 };
 pub fn catalog_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    asset_path(Path::new("assets/survivor/characters/catalog.json"))
+}
+
+pub(crate) fn asset_path(relative: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
-    let relative = Path::new("assets/survivor/characters/catalog.json");
     let packaged = exe
         .parent()
         .ok_or("executable directory unavailable")?

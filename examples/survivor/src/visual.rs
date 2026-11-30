@@ -89,7 +89,7 @@ impl Palette {
 
 #[derive(Clone, Copy, Default)]
 pub struct CharacterRendering {
-    pub compute_skin: bool,
+    pub compute_skin: Option<sashiko_renderer::shader_assets::ShaderFormat>,
     pub shadows: bool,
 }
 
@@ -159,7 +159,11 @@ impl Visual {
         let cast = Cast::load(
             catalog,
             character,
-            characters.compute_skin,
+            characters
+                .compute_skin
+                .map(crate::compute_skin_program)
+                .transpose()?
+                .as_ref(),
             game.arena.subjects.iter().map(|subject| {
                 (
                     subject.model.as_deref(),

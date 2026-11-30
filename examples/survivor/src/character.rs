@@ -49,7 +49,7 @@ impl Cast {
     pub fn load<'a>(
         path: &Path,
         player: &'a str,
-        compute_skin: bool,
+        compute_skin: Option<&sashiko_renderer::mesh::ComputeSkinProgram>,
         subjects: impl IntoIterator<Item = (Option<&'a str>, &'a str, bool)>,
         meshes: &mut Meshes,
         materials: &mut Materials,
@@ -74,8 +74,8 @@ impl Cast {
                 } else {
                     let model = catalog.load(id)?;
                     let data = model.model().mesh_data()?;
-                    let mesh = meshes.create(if compute_skin {
-                        data.with_compute_skin()?
+                    let mesh = meshes.create(if let Some(program) = compute_skin {
+                        data.with_compute_skin(program)?
                     } else {
                         data
                     })?;
@@ -324,7 +324,7 @@ mod tests {
         let mut cast = Cast::load(
             &catalog_path()?,
             "primary",
-            true,
+            Some(&sashiko_renderer::mesh::ComputeSkinProgram::metadata()),
             [
                 (None, "walk", true),
                 (Some("alternate"), "jog", false),
