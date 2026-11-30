@@ -1,5 +1,5 @@
 {
-  "input_sha256": "b28194bcf4e7795f11c848ae12b452f39eb77affc1c3366f0ab7290dfabb6c42",
+  "input_sha256": "cb031e9f7ead54b8669236ba7441d42e61347617df48d8ad5fa6967e8a9dd560",
   "wgsl_sha256": "61fa87b120d51cc7d99281b6084753afb5fa43bc81e4ffa8a8514fe1c9573b56",
   "standard_modules": {
     "bloom_blur_box.comp": "bb4d4927d69d7de35d005d48d834ad2ff1becb0e2f38c67cd2bfb633a43eea54",
@@ -36,6 +36,11 @@
     "half_pbr_forward_plus_transformed_indirect_shadow.frag": "9dc31165ae2545f1c5ff9519b36ff6cb14f5feba90498889029948da7f4575ed",
     "half_pbr_indirect_shadow.frag": "62c00533d77b886cca91af10fba96c14cfbf83c00f1c20f8eeaae90862c2d346",
     "half_pbr_transformed_indirect_shadow.frag": "b54a324f28bf9830b9f556c402631a11a725f4ad7511235e0ca88da6b95d2e95",
+    "output/sdr.frag": "fd81202e53ed0ee44afad158d9d0212cfb4ecb51c04cbe3a1161bf5374847b42",
+    "output/sdr_fxaa.frag": "922456cae2587bf957945a28bdc97a931ba989168824acaa2e6877fc2103809e",
+    "output/sdr_fxaa_linear.frag": "9c53b37d8166c889567dc7a6059b1bd0464156d61cb3c17f348c447de6f9c9ef",
+    "output/sdr_linear.frag": "1ebb5407b2b3fce154960d2205db80a8a860d6f1043ea86b232cfbcb06f29ce5",
+    "output/tone_neutral.frag": "2228d369fc940f5c5f9294dc07287070ce29325fa46dc9c6bb4093e84daa96e6",
     "pbr.frag": "ae3bfe1b1ce0faa348ca5be3a6368f82d395323d009462145722174728fcc2fc",
     "pbr.vert": "965d050e8ee48a43975fac4365e85182276c8b8d55fe35654cc966b876d26407",
     "pbr_all_lights.frag": "725222e26410daa98c153794611c4db83f61c97e0b87760827ba8d6f472d116c",
@@ -68,11 +73,6 @@
     "skin.comp": "5a229efda505f8d671c2dad80da9a36c67592e740be9503841f28f48809d9e83",
     "skin_compare.vert": "2c45a65ec50c52aefb06313f0322d56af8e20e72858b2d77a7ed77c7f6be45d4",
     "skin_compare_vertex.vert": "4d5a6dbe489298ea81958ed3f5c30037a8cb968f32d28e7c3c75bdecd91d9cd3",
-    "toon.frag": "ae7a6415f7c454adbb8e35e540e86a53825dbbc41e1ec9c0435e492c025e8f03",
-    "output/sdr.frag": "fd81202e53ed0ee44afad158d9d0212cfb4ecb51c04cbe3a1161bf5374847b42",
-    "output/sdr_fxaa.frag": "922456cae2587bf957945a28bdc97a931ba989168824acaa2e6877fc2103809e",
-    "output/sdr_fxaa_linear.frag": "9c53b37d8166c889567dc7a6059b1bd0464156d61cb3c17f348c447de6f9c9ef",
-    "output/sdr_linear.frag": "1ebb5407b2b3fce154960d2205db80a8a860d6f1043ea86b232cfbcb06f29ce5",
-    "output/tone_neutral.frag": "2228d369fc940f5c5f9294dc07287070ce29325fa46dc9c6bb4093e84daa96e6"
+    "toon.frag": "ae7a6415f7c454adbb8e35e540e86a53825dbbc41e1ec9c0435e492c025e8f03"
   }
 }

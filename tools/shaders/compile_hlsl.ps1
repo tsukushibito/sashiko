@@ -158,6 +158,7 @@ try {
         $jsonPath = Join-Path $temporaryRoot ($name + '.spirv-reflection.json')
         Write-Text $jsonPath $spirvReflection
         $hashes = [ordered]@{ source = $shaderSource; source_utf8_lf = Hash $source; defines = $defines }
+        if ($variant['ApplicationAssets']) { $hashes['application_assets'] = $variant.ApplicationAssets }
         if ($variant['Profile']) { $hashes['profile'] = $profile }
         if ($variant['SpirvTarget']) { $hashes['spirv_target'] = $variant.SpirvTarget }
         foreach ($extension in @('.spv', '.dxil', '.reflection.txt', '.spirv-reflection.json')) {
@@ -165,6 +166,10 @@ try {
             $target = if ($extension -ceq '.spv') {
                 Join-Path $ShaderRoot ($name + $extension)
             } else { Join-Path $ShaderRoot ('dxil/' + $name + $extension) }
+            if ($variant['ApplicationAssets'] -and $extension -cin @('.spv', '.dxil')) {
+                $backend = if ($extension -ceq '.spv') { 'vulkan' } else { 'd3d12' }
+                $target = Join-Path "$PSScriptRoot/../.." "$($variant.ApplicationAssets)/$backend/$name$extension"
+            }
             $publish[$generated] = $target
             $hashes[$extension.TrimStart('.')] = Hash $generated
         }

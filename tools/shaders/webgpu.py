@@ -119,36 +119,51 @@ def main():
         parser.error("slangc from Vulkan SDK 1.4.341.1 required")
     recipe = json.loads((STANDARD / "manifest.json").read_bytes())["artifacts"]
     modules = [
-        module for folder in (CORE, STANDARD, STANDARD / "output")
+        module for folder in (CORE, STANDARD / "output")
         for module in sorted(folder.glob("*.spv"))
         if module.name != "composite.frag.spv"
     ]
-    # The native manifest fixes the HLSL file and defines for each Slang stage.
-    # Include source contents as well, so checking doesn't depend on a native rebuild.
+    native_paths = {}
+    for name, record in recipe.items():
+        module = STANDARD / (name + ".spv")
+        modules.append(module)
+        if "application_assets" in record:
+            native_paths[module] = ROOT / record["application_assets"] / "vulkan" / module.name
     inputs = [Path(__file__).resolve(), STANDARD / "manifest.json", *modules,
               *sorted(STANDARD.glob("*.hlsl")), *sorted(STANDARD.glob("*.hlsli"))]
     outputs = [module.with_suffix(".wgsl") for module in modules]
     with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        output_paths = {}
+        standard_digests = {}
         for module, dest in zip(modules, outputs):
-            if not args.validate_packaged:
-                data = generate(module, Path(temp), args, recipe)
-                if args.check and dest.read_bytes() != data:
-                    raise SystemExit(f"stale WGSL: {dest.relative_to(ROOT)}")
-                if not args.check:
+            native = native_paths.get(module, module)
+            external = module in native_paths
+            if external and dest.exists():
+                raise SystemExit(f"obsolete crate WGSL: {dest.relative_to(ROOT)}")
+            if external or not args.validate_packaged:
+                data = generate(native, work, args, recipe, source_folder=module.parent)
+                if external:
+                    # An application cook emits WGSL only if a browser uses this module.
+                    # Validate the reviewed translation without adding it to the crate.
+                    output_paths[dest] = work / dest.name
+                elif args.check:
+                    if dest.read_bytes() != data:
+                        raise SystemExit(f"stale WGSL: {dest.relative_to(ROOT)}")
+                else:
                     dest.write_bytes(data)
-            # Compile WGSL independently, then compare reflected resource slots,
-            # stage and local size to the previously reviewed native module.
-            compiled = Path(temp) / "wgsl-validation.spv"
-            run([args.naga, dest, compiled])
-            native, browser = shader_interface(module), shader_interface(compiled)
-            if native != browser:
-                raise SystemExit(f"{dest.name}: incompatible WGSL interface: {browser} != {native}")
-    manifest = {"input_sha256": digest(inputs), "wgsl_sha256": digest(outputs),
-                "standard_modules": {
-                    path.relative_to(STANDARD).with_suffix("").as_posix():
-                    hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-                    for path in outputs if path.is_relative_to(STANDARD)
-                }}
+            source = output_paths.get(dest, dest)
+            compiled = work / "wgsl-validation.spv"
+            run([args.naga, source, compiled])
+            native_abi, browser_abi = shader_interface(native), shader_interface(compiled)
+            if native_abi != browser_abi:
+                raise SystemExit(f"{dest.name}: incompatible WGSL interface: {browser_abi} != {native_abi}")
+            if dest.is_relative_to(STANDARD):
+                name = dest.relative_to(STANDARD).with_suffix("").as_posix()
+                standard_digests[name] = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        manifest = {"input_sha256": digest(inputs, native_paths),
+                    "wgsl_sha256": digest(outputs, output_paths),
+                    "standard_modules": dict(sorted(standard_digests.items()))}
     if args.check or args.validate_packaged:
         if manifest != json.loads(MANIFEST.read_bytes()):
             raise SystemExit("stale WGSL package; run tools/shaders/webgpu.py")
@@ -157,10 +172,10 @@ def main():
     print(f"Validated {len(modules)} packaged WGSL modules.")
 
 
-def digest(files):
+def digest(files, paths=None):
     index = hashlib.sha256()
     for path in sorted(files, key=lambda p: p.as_posix()):
-        data = path.read_bytes()
+        data = (paths.get(path, path) if paths else path).read_bytes()
         if path.suffix != ".spv":
             data = data.replace(b"\r\n", b"\n")
         index.update(path.relative_to(ROOT).as_posix().encode() + b"\0" + hashlib.sha256(data).digest())

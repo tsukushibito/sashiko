@@ -61,6 +61,7 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
 
     sources = {}
     generated = {}
+    application_files = {}
     for name, artifact in artifacts.items():
         if not re.fullmatch(r"[a-zA-Z0-9_-]+\.(vert|frag|comp)", name):
             raise ValueError(f"Invalid shader variant name: {name!r}")
@@ -74,7 +75,14 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
         for suffix in ARTIFACT_SUFFIXES:
             filename = f"{name}.{suffix}"
             path = filename if suffix == "spv" else f"dxil/{filename}"
-            generated[path] = artifact[suffix]
+            if "application_assets" in artifact and suffix in ("spv", "dxil"):
+                directory = Path(artifact["application_assets"])
+                if directory.is_absolute() or ".." in directory.parts:
+                    raise ValueError(f"Invalid application shader directory for {name}")
+                backend = "vulkan" if suffix == "spv" else "d3d12"
+                application_files[directory / backend / filename] = artifact[suffix]
+            else:
+                generated[path] = artifact[suffix]
     for name in includes:
         if not re.fullmatch(r"[a-zA-Z0-9_-]+\.hlsli", name):
             raise ValueError(f"Invalid shader include name: {name!r}")
@@ -128,7 +136,11 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
         if actual_digest != digest:
             raise ValueError(f"SHA-256 differs from the shader manifest: {package / name}")
 
-    return sum(name.endswith(".spv") for name in expected), len(includes)
+    for path, digest in application_files.items():
+        if hash_file(root / path) != digest:
+            raise ValueError(f"SHA-256 differs from the shader manifest: {path}")
+    return (sum(name.endswith(".spv") for name in expected)
+            + sum(path.suffix == ".spv" for path in application_files)), len(includes)
 
 
 def main():

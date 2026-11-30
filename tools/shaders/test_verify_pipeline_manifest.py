@@ -83,6 +83,24 @@ class PipelineShaderManifestTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"missing=.*surface\.frag\.spv.*unlisted=.*other\.frag\.hlsl"):
             verify(self.root, RENDERER_SHADERS)
 
+    def test_application_owns_the_native_binaries_after_import_migration(self):
+        assets = "assets/test/shaders"
+        self.manifest["artifacts"]["surface.frag"]["application_assets"] = assets
+        self.write_manifest()
+        for extension, backend in [("spv", "vulkan"), ("dxil", "d3d12")]:
+            old = self.shaders / self.paths[extension]
+            destination = self.root / assets / backend / old.name
+            destination.parent.mkdir(parents=True)
+            old.rename(destination)
+        self.assertEqual(verify(self.root, RENDERER_SHADERS), (1, 1))
+        old.write_bytes(destination.read_bytes())
+        with self.assertRaisesRegex(ValueError, "unlisted=.*surface.frag.dxil"):
+            verify(self.root, RENDERER_SHADERS)
+        old.unlink()
+        destination.write_bytes(b"wrong shader")
+        with self.assertRaisesRegex(ValueError, "SHA-256 differs"):
+            verify(self.root, RENDERER_SHADERS)
+
     def test_verifies_standard_output_assets_from_the_shared_shader_manifest(self):
         source = self.shaders / "output/sdr.frag.hlsl"
         artifact = {"source_utf8_lf": self.write(source, b"shader\n")}

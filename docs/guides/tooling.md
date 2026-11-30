@@ -69,7 +69,8 @@ SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view
 
 ## WebGPU 用 WGSL の生成と検証
 
-`webgpu` feature は標準 Program に WGSL を組み込む。アプリのビルド時にシェーダー変換は不要。
+Bloom はアプリの cook で使用するカーネルの WGSL を生成し、起動時に取り込む。
+埋め込み経路が残る標準 Program は `webgpu` feature で同梱の WGSL を参照する。
 再生成には Naga CLI 30.0.0 と Vulkan SDK 1.4.341.1 の `slangc`、`spirv-dis`、`spirv-as` を使う。
 
 ```sh
@@ -80,6 +81,7 @@ python tools/shaders/webgpu.py --check
 
 CI の `python tools/shaders/webgpu.py --validate-packaged` は Naga だけで全 WGSL を検証し、
 変換入力と生成物の SHA-256、ネイティブ版と WGSL のステージ・バインディング座標・ワークグループ寸法を照合する。
+Bloom の検証では Bistro アセットの SPIR-V から一時ディレクトリに WGSL を生成し、同じ照合を行う。
 頂点シェーダーは固定 SPIR-V から Naga で変換し、
 Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
 標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。

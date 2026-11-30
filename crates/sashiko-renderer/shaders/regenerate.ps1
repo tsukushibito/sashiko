@@ -52,6 +52,7 @@ $variants = foreach ($name in $shaders) {
         ($stage -ceq 'vert' -and $name.Contains('_transformed'))
     @{
         Name = $name
+        ApplicationAssets = if ($name.StartsWith('bloom_')) { 'assets/bistro/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines
         CheckClip = $name -cin @('pbr.vert', 'gbuffer.vert')
