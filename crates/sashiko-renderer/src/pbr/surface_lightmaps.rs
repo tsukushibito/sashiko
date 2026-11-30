@@ -1,5 +1,8 @@
 //! Portable layout index and independently addressable, GPU-ready lightmap pages.
+mod bc6h;
+mod compact;
 use super::BakedLighting;
+pub use compact::CompactSurfacePage;
 use sashiko_renderer_core::graph::{GraphError, ImageDesc};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +20,8 @@ pub struct LightmapAddress {
 pub struct LightmapPage {
     extent: [u32; 2],
     texels: Vec<u8>,
+    compact: bool,
+    fallback: std::sync::OnceLock<Vec<u8>>,
 }
 
 impl LightmapPage {
@@ -27,10 +32,27 @@ impl LightmapPage {
         ImageDesc::rgba32_float(self.extent[0], self.extent[1])
     }
     pub fn rgba32f(&self) -> &[u8] {
-        &self.texels
+        if let Some(compact) = self.compact() {
+            self.fallback.get_or_init(|| compact.expand(self.extent))
+        } else {
+            &self.texels
+        }
     }
     pub fn into_rgba32f(self) -> Vec<u8> {
-        self.texels
+        if !self.compact {
+            return self.texels;
+        }
+        self.fallback.into_inner().unwrap_or_else(|| {
+            CompactSurfacePage::split(self.extent, &self.texels)
+                .expect("validated compact payload")
+                .expand(self.extent)
+        })
+    }
+    /// Native upload slices. Unsupported devices can request the RGBA32F fallback.
+    pub fn compact(&self) -> Option<CompactSurfacePage<'_>> {
+        self.compact.then(|| {
+            CompactSurfacePage::split(self.extent, &self.texels).expect("validated compact payload")
+        })
     }
 }
 
@@ -79,6 +101,8 @@ pub struct SurfacePageRecord {
     extent: [u32; 2],
     scenarios: usize,
     placements: Vec<u32>,
+    compact: bool,
+    byte_len: u64,
     sha256: [u8; 32],
 }
 impl SurfacePageRecord {
@@ -93,6 +117,8 @@ impl SurfacePageRecord {
             extent,
             scenarios,
             placements,
+            compact: false,
+            byte_len: rgba32f.len() as u64,
             sha256: Sha256::digest(rgba32f).into(),
         };
         record.check_payload(rgba32f)?;
@@ -103,6 +129,17 @@ impl SurfacePageRecord {
     }
     pub fn extent(&self) -> [u32; 2] {
         self.extent
+    }
+    pub fn byte_len(&self) -> u64 {
+        self.byte_len
+    }
+    pub fn compact_auxiliary_bytes(&self) -> Option<usize> {
+        self.compact.then(|| {
+            (self.byte_len - u64::from(self.extent[0]) * u64::from(self.extent[1])) as usize
+        })
+    }
+    pub fn is_compact(&self) -> bool {
+        self.compact
     }
     pub fn placements(&self) -> &[u32] {
         &self.placements
@@ -118,7 +155,7 @@ impl SurfacePageRecord {
             return Err(invalid());
         }
         let count = (w * h) as usize;
-        if self.placements.len() * 2 + 1 >= count {
+        if count.checked_mul(16).is_none() || self.placements.len() * 2 + 1 >= count {
             return Err(invalid());
         }
         Ok(count)
@@ -128,13 +165,36 @@ impl SurfacePageRecord {
         if count.checked_mul(16) != Some(bytes.len()) {
             return Err(invalid());
         }
-        let integer = |index: usize| -> Result<usize, GraphError> {
+        self.check_metadata(|index| {
             let f = f32::from_le_bytes(bytes[index * 4..][..4].try_into().unwrap());
             if !(0.0..=16777216.).contains(&f) || f.fract() != 0. {
                 return Err(invalid());
             }
             Ok(f as usize)
-        };
+        })?;
+        let start = self.placements.len() * 2 + 1;
+        let directional = f32::from_le_bytes(bytes[12..16].try_into().unwrap()) as u32 & 2 != 0;
+        if bytes[start * 16..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .any(|(i, v)| {
+                let value = f32::from_le_bytes(*v);
+                !value.is_finite()
+                    || value < 0.
+                    || (directional && i % 4 == 3 && (value > 16_777_215. || value.fract() != 0.))
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    fn check_metadata(
+        &self,
+        integer: impl Fn(usize) -> Result<usize, GraphError>,
+    ) -> Result<(), GraphError> {
+        let count = self.pixel_count()?;
         let start = self.placements.len() * 2 + 1;
         if integer(0)? != self.placements.len()
             || integer(1)? != self.scenarios
@@ -155,7 +215,8 @@ impl SurfacePageRecord {
                 let origin = integer(side)?;
                 let pitch = integer(side + 1)?;
                 // Bilinear filtering reads a one-texel border at UV 0 and 1.
-                if pitch < w + 2
+                if origin > (1 << 24)
+                    || pitch < w + 2
                     || pitch > 2048
                     || origin < pitch + 1
                     || origin + w + h * pitch >= pixels
@@ -163,21 +224,6 @@ impl SurfacePageRecord {
                     return Err(invalid());
                 }
             }
-        }
-        let directional = integer(3)? & 2 != 0;
-        if bytes[start * 16..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .enumerate()
-            .any(|(i, v)| {
-                let value = f32::from_le_bytes(*v);
-                !value.is_finite()
-                    || value < 0.
-                    || (directional && i % 4 == 3 && (value > 16_777_215. || value.fract() != 0.))
-            })
-        {
-            return Err(invalid());
         }
         Ok(())
     }
@@ -190,7 +236,8 @@ pub struct SurfaceLightmapIndex {
     probe_sha256: [u8; 32],
 }
 impl SurfaceLightmapIndex {
-    pub const MAGIC: &[u8; 8] = b"RSURF003";
+    pub const MAGIC: &[u8; 8] = b"RSURF004";
+    const RAW_MAGIC: &[u8; 8] = b"RSURF003";
     pub fn new(
         scenarios: usize,
         pages: Vec<SurfacePageRecord>,
@@ -203,7 +250,15 @@ impl SurfaceLightmapIndex {
         }
         let mut ids = BTreeSet::new();
         for record in &pages {
-            record.pixel_count()?;
+            let count = record.pixel_count()? as u64;
+            if (!record.compact && record.byte_len != count * 16)
+                || (record.compact
+                    && (record.byte_len <= count
+                        || record.byte_len >= count * 16
+                        || record.extent.iter().any(|n| !n.is_multiple_of(4))))
+            {
+                return Err(invalid());
+            }
             if record.scenarios != scenarios || record.placements.iter().any(|id| !ids.insert(*id))
             {
                 return Err(invalid());
@@ -228,7 +283,13 @@ impl SurfaceLightmapIndex {
         &self.probe_sha256
     }
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Self::MAGIC.to_vec();
+        let compact = self.pages.iter().any(|p| p.compact);
+        let mut bytes = if compact {
+            Self::MAGIC
+        } else {
+            Self::RAW_MAGIC
+        }
+        .to_vec();
         bytes.extend((self.scenarios as u32).to_le_bytes());
         bytes.extend((self.pages.len() as u32).to_le_bytes());
         bytes.extend(self.probe_sha256);
@@ -240,6 +301,10 @@ impl SurfaceLightmapIndex {
             ] {
                 bytes.extend(v.to_le_bytes());
             }
+            if compact {
+                bytes.extend(u32::from(record.compact).to_le_bytes());
+                bytes.extend(record.byte_len.to_le_bytes());
+            }
             bytes.extend(record.sha256);
             for id in &record.placements {
                 bytes.extend(id.to_le_bytes());
@@ -248,19 +313,40 @@ impl SurfaceLightmapIndex {
         bytes
     }
     pub fn from_bytes(mut data: &[u8]) -> Result<Self, GraphError> {
-        if take(&mut data, 8)? != Self::MAGIC {
+        let magic = take(&mut data, 8)?;
+        let version4 = magic == Self::MAGIC;
+        if !version4 && magic != Self::RAW_MAGIC {
             return Err(invalid());
         }
         let scenarios = word(&mut data)? as usize;
         let count = word(&mut data)? as usize;
         let probe_sha256 = take(&mut data, 32)?.try_into().unwrap();
-        if count > data.len() / 44 {
+        let record_size = if version4 { 56 } else { 44 };
+        if count > data.len() / record_size {
             return Err(invalid());
         }
         let mut pages = Vec::with_capacity(count);
         for _ in 0..count {
             let extent = [word(&mut data)?, word(&mut data)?];
             let members = word(&mut data)? as usize;
+            let (compact, byte_len) = if version4 {
+                let format = word(&mut data)?;
+                if format > 1 {
+                    return Err(invalid());
+                }
+                (
+                    format != 0,
+                    u64::from_le_bytes(take(&mut data, 8)?.try_into().unwrap()),
+                )
+            } else {
+                (
+                    false,
+                    u64::from(extent[0])
+                        .checked_mul(u64::from(extent[1]))
+                        .and_then(|n| n.checked_mul(16))
+                        .ok_or_else(invalid)?,
+                )
+            };
             let sha256 = take(&mut data, 32)?.try_into().unwrap();
             if members > data.len() / 4 {
                 return Err(invalid());
@@ -272,6 +358,8 @@ impl SurfaceLightmapIndex {
                 extent,
                 scenarios,
                 placements,
+                compact,
+                byte_len,
                 sha256,
             });
         }
@@ -309,10 +397,18 @@ impl SurfaceLightmapIndex {
                 return Err(invalid().into());
             }
             let texels = read(&record.sha256)?;
-            if <[u8; 32]>::from(Sha256::digest(&texels)) != record.sha256 {
+            if texels.len() as u64 != record.byte_len
+                || <[u8; 32]>::from(Sha256::digest(&texels)) != record.sha256
+            {
                 return Err(invalid().into());
             }
-            record.check_payload(&texels)?;
+            if record.compact {
+                CompactSurfacePage::split(record.extent, &texels)
+                    .ok_or_else(invalid)?
+                    .validate(record)?;
+            } else {
+                record.check_payload(&texels)?;
+            }
             for (i, placement) in record.placements.iter().enumerate() {
                 placements.insert(
                     *placement,
@@ -325,6 +421,8 @@ impl SurfaceLightmapIndex {
             pages.push(LightmapPage {
                 extent: record.extent,
                 texels,
+                compact: record.compact,
+                fallback: Default::default(),
             });
         }
         Ok(SurfaceLightmaps {
