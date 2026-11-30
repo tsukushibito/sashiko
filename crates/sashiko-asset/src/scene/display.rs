@@ -154,6 +154,13 @@ struct PlacementLod {
 }
 
 impl DisplayScene {
+    /// Actual surface-lighting images selected for the current rendering device.
+    pub fn surface_lightmap_images(&self) -> impl Iterator<Item = ImageDesc> + '_ {
+        self.lighting
+            .iter()
+            .flat_map(|light| light.surface_images())
+    }
+
     /// Select the original camera meshes for a full-detail comparison.
     pub fn select_full_detail(&mut self) {
         for lod in &self.lods {

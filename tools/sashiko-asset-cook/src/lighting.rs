@@ -699,11 +699,17 @@ pub(crate) fn run(
     let geometry = probe_cache::transport_digest(&triangles);
     let mut world = BakeScene::new(triangles, materials, textures)?;
     let light = materials::sky(scene, &store, &mut world)?;
+    // Ray queries accelerate surface samples. The irradiance octree uses a
+    // separate compute transport with a smaller scene-address range.
+    let probe_backend = match backend {
+        BakeBackend::VulkanRayQuery => BakeBackend::Auto,
+        other => other,
+    };
     let keys = probe_cache::Keys::new(
         scene,
         settings,
         geometry,
-        backend,
+        probe_backend,
         fallback,
         primitive_count,
     )?;
@@ -714,18 +720,18 @@ pub(crate) fn run(
         |blob| store.load(blob).is_ok(),
         || {
             let mut data = Vec::new();
-            world
-                .bake_probes(
-                    [light],
-                    ProbeSettings {
-                        backend,
-                        spacing: settings.irradiance_probes.spacing_metres,
-                        max_depth: settings.irradiance_probes.max_depth,
-                        rays_per_probe: 256,
-                        sh_order: settings.irradiance_probes.sh_order,
-                    },
-                )?
-                .write(&mut data)?;
+            let probes = world.prepare_probe_bake(
+                [light],
+                ProbeSettings {
+                    backend: probe_backend,
+                    spacing: settings.irradiance_probes.spacing_metres,
+                    max_depth: settings.irradiance_probes.max_depth,
+                    rays_per_probe: 256,
+                    sh_order: settings.irradiance_probes.sh_order,
+                },
+            )?;
+            eprintln!("Irradiance probe backend: {:?}", probes.execution().method);
+            probes.bake()?.write(&mut data)?;
             object(dir, &data)
         },
     )?;

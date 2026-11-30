@@ -107,6 +107,14 @@ fn capture(
     } else {
         DisplayScene::headless(package, view, extent, backend())?
     };
+    let mut surface_bytes = 0_u64;
+    let mut bc6h_pages = 0;
+    for image in scene.surface_lightmap_images() {
+        surface_bytes += image.byte_len().ok_or("invalid lightmap image extent")?;
+        bc6h_pages +=
+            usize::from(image.format == sashiko_renderer::core::ImageFormat::Bc6hRgbUfloat);
+    }
+    eprintln!("Surface lightmap images: {surface_bytes} bytes, {bc6h_pages} BC6H pages");
     let pose = scene.settings.views[view];
     let start = std::time::Instant::now();
     loop {
