@@ -698,10 +698,10 @@ static UNIFORM_READBACK: ComputeProgramDescriptor = ComputeProgramDescriptor {
     ],
     shaders: with_wgsl!(
         embedded_shader_binaries!(
-            include_bytes!("../shaders/uniform.comp.spv"),
-            include_bytes!("../shaders/dxil/uniform.comp.dxil"),
+            include_bytes!("../shaders/compute/generated/vulkan/uniform.comp.spv"),
+            include_bytes!("../shaders/compute/generated/d3d12/uniform.comp.dxil"),
         ),
-        include_bytes!("../shaders/uniform.comp.wgsl"),
+        include_bytes!("../shaders/compute/generated/webgpu/uniform.comp.wgsl"),
         &[]
     ),
 };
@@ -731,10 +731,10 @@ static STORAGE_READBACK: ComputeProgramDescriptor = ComputeProgramDescriptor {
     ],
     shaders: with_wgsl!(
         embedded_shader_binaries!(
-            include_bytes!("../shaders/storage_read.comp.spv"),
-            include_bytes!("../shaders/dxil/storage_read.comp.dxil"),
+            include_bytes!("../shaders/compute/generated/vulkan/storage_read.comp.spv"),
+            include_bytes!("../shaders/compute/generated/d3d12/storage_read.comp.dxil"),
         ),
-        include_bytes!("../shaders/storage_read.comp.wgsl"),
+        include_bytes!("../shaders/compute/generated/webgpu/storage_read.comp.wgsl"),
         &[]
     ),
 };
@@ -786,10 +786,10 @@ static INDEXED_INDIRECT_ENCODER: ComputeProgramDescriptor = ComputeProgramDescri
     ],
     shaders: with_wgsl!(
         embedded_shader_binaries!(
-            include_bytes!("../shaders/indexed_indirect.comp.spv"),
-            include_bytes!("../shaders/dxil/indexed_indirect.comp.dxil"),
+            include_bytes!("../shaders/compute/generated/vulkan/indexed_indirect.comp.spv"),
+            include_bytes!("../shaders/compute/generated/d3d12/indexed_indirect.comp.dxil"),
         ),
-        include_bytes!("../shaders/indexed_indirect.comp.wgsl"),
+        include_bytes!("../shaders/compute/generated/webgpu/indexed_indirect.comp.wgsl"),
         &[]
     ),
 };
@@ -826,10 +826,10 @@ static SAMPLED_READBACK: ComputeProgramDescriptor = ComputeProgramDescriptor {
     ],
     shaders: with_wgsl!(
         embedded_shader_binaries!(
-            include_bytes!("../shaders/sampled.comp.spv"),
-            include_bytes!("../shaders/dxil/sampled.comp.dxil"),
+            include_bytes!("../shaders/compute/generated/vulkan/sampled.comp.spv"),
+            include_bytes!("../shaders/compute/generated/d3d12/sampled.comp.dxil"),
         ),
-        include_bytes!("../shaders/sampled.comp.wgsl"),
+        include_bytes!("../shaders/compute/generated/webgpu/sampled.comp.wgsl"),
         &[]
     ),
 };
@@ -866,10 +866,10 @@ static SAMPLED_FLOAT_READBACK: ComputeProgramDescriptor = ComputeProgramDescript
     ],
     shaders: with_wgsl!(
         embedded_shader_binaries!(
-            include_bytes!("../shaders/sampled_float.comp.spv"),
-            include_bytes!("../shaders/dxil/sampled_float.comp.dxil"),
+            include_bytes!("../shaders/compute/generated/vulkan/sampled_float.comp.spv"),
+            include_bytes!("../shaders/compute/generated/d3d12/sampled_float.comp.dxil"),
         ),
-        include_bytes!("../shaders/sampled_float.comp.wgsl"),
+        include_bytes!("../shaders/compute/generated/webgpu/sampled_float.comp.wgsl"),
         &[]
     ),
 };
@@ -1143,7 +1143,7 @@ mod tests {
     #[test]
     fn indexed_indirect_encoder_matches_unsized_shader_buffer_layouts() {
         let reflection: serde_json::Value = serde_json::from_str(include_str!(
-            "../shaders/dxil/indexed_indirect.comp.spirv-reflection.json"
+            "../tests/fixtures/shaders/compute/reflection/indexed_indirect.comp.spirv-reflection.json"
         ))
         .unwrap();
         let program = ManagedProgram::indexed_indirect_encoder();
@@ -1179,19 +1179,27 @@ mod tests {
         for (program, json) in [
             (
                 ManagedProgram::uniform_readback(),
-                include_str!("../shaders/dxil/uniform.comp.spirv-reflection.json"),
+                include_str!(
+                    "../tests/fixtures/shaders/compute/reflection/uniform.comp.spirv-reflection.json"
+                ),
             ),
             (
                 ManagedProgram::sampled_readback(),
-                include_str!("../shaders/dxil/sampled.comp.spirv-reflection.json"),
+                include_str!(
+                    "../tests/fixtures/shaders/compute/reflection/sampled.comp.spirv-reflection.json"
+                ),
             ),
             (
                 ManagedProgram::storage_readback(),
-                include_str!("../shaders/dxil/storage_read.comp.spirv-reflection.json"),
+                include_str!(
+                    "../tests/fixtures/shaders/compute/reflection/storage_read.comp.spirv-reflection.json"
+                ),
             ),
             (
                 ManagedProgram::sampled_float_readback(),
-                include_str!("../shaders/dxil/sampled_float.comp.spirv-reflection.json"),
+                include_str!(
+                    "../tests/fixtures/shaders/compute/reflection/sampled_float.comp.spirv-reflection.json"
+                ),
             ),
         ] {
             let reflected: serde_json::Value = serde_json::from_str(json).unwrap();

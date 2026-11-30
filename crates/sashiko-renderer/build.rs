@@ -7,29 +7,8 @@ fn manifest(path: &str) -> Value {
 }
 
 fn main() {
-    let mut modules = BTreeMap::new();
-    for prefix in ["", "virtual_shadow/"] {
-        let recipes = manifest(&format!("shaders/{prefix}manifest.json"));
-        for (name, recipe) in recipes["artifacts"].as_object().unwrap() {
-            modules.insert(
-                format!("{prefix}{name}"),
-                [recipe["spv"].clone(), recipe["dxil"].clone(), Value::Null],
-            );
-        }
-    }
-    let core = manifest("../sashiko-renderer-core/shaders/dxil/manifest.json");
-    for (path, recipe) in core["artifacts"].as_object().unwrap() {
-        if let Some(name) = path.strip_prefix("../../sashiko-renderer/shaders/output/") {
-            modules.insert(
-                format!("output/{name}"),
-                [recipe["spirv"].clone(), recipe["dxil"].clone(), Value::Null],
-            );
-        }
-    }
-    let browser = manifest("../../tools/shaders/webgpu-manifest.json");
-    for (name, digest) in browser["standard_modules"].as_object().unwrap() {
-        modules.get_mut(name).expect("unknown WebGPU module")[2] = digest.clone();
-    }
+    let modules: BTreeMap<String, [Value; 3]> =
+        serde_json::from_value(manifest("src/shader_assets/digests.json")).unwrap();
     let mut code = String::from("match (name, format) {\n");
     for (name, hashes) in modules {
         for (variant, hash) in ["SpirV", "Dxil", "Wgsl"].into_iter().zip(hashes) {

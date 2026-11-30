@@ -328,20 +328,28 @@ mod tests {
         check_reflection(
             DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::VERTEX,
-            include_str!("../../../../shaders/dxil/gbuffer.vert.spirv-reflection.json"),
-            include_str!("../../../../shaders/dxil/gbuffer.vert.reflection.txt"),
+            include_str!(
+                "../../../../tests/fixtures/reflection/gbuffer.vert.spirv-reflection.json"
+            ),
+            include_str!("../../../../tests/fixtures/reflection/gbuffer.vert.reflection.txt"),
         );
         check_reflection(
             DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::FRAGMENT,
-            include_str!("../../../../shaders/dxil/gbuffer.frag.spirv-reflection.json"),
-            include_str!("../../../../shaders/dxil/gbuffer.frag.reflection.txt"),
+            include_str!(
+                "../../../../tests/fixtures/reflection/gbuffer.frag.spirv-reflection.json"
+            ),
+            include_str!("../../../../tests/fixtures/reflection/gbuffer.frag.reflection.txt"),
         );
         check_reflection(
             DeferredPrograms::metadata(false).lighting().clone(),
             ShaderStages::FRAGMENT,
-            include_str!("../../../../shaders/dxil/deferred_lighting.frag.spirv-reflection.json"),
-            include_str!("../../../../shaders/dxil/deferred_lighting.frag.reflection.txt"),
+            include_str!(
+                "../../../../tests/fixtures/reflection/deferred_lighting.frag.spirv-reflection.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/reflection/deferred_lighting.frag.reflection.txt"
+            ),
         );
         check_reflection(
             DeferredPrograms::metadata(true)
@@ -350,9 +358,11 @@ mod tests {
                 .clone(),
             ShaderStages::FRAGMENT,
             include_str!(
-                "../../../../shaders/dxil/deferred_local_lights.frag.spirv-reflection.json"
+                "../../../../tests/fixtures/reflection/deferred_local_lights.frag.spirv-reflection.json"
             ),
-            include_str!("../../../../shaders/dxil/deferred_local_lights.frag.reflection.txt"),
+            include_str!(
+                "../../../../tests/fixtures/reflection/deferred_local_lights.frag.reflection.txt"
+            ),
         );
     }
 }

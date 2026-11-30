@@ -45,12 +45,16 @@ static FULLSCREEN: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: ShaderBinaries::both(
         RasterShaderStages {
             vertex: include_bytes!("support/shaders/fullscreen_uniform.vert.spv"),
-            fragment: Some(include_bytes!("../shaders/mesh.frag.spv")),
+            fragment: Some(include_bytes!(
+                "../shaders/raster/generated/vulkan/mesh.frag.spv"
+            )),
         },
         D3D12RasterShaders {
             stages: RasterShaderStages {
                 vertex: include_bytes!("support/shaders/dxil/fullscreen_uniform.vert.dxil"),
-                fragment: Some(include_bytes!("../shaders/dxil/mesh.frag.dxil")),
+                fragment: Some(include_bytes!(
+                    "../shaders/raster/generated/d3d12/mesh.frag.dxil"
+                )),
             },
             inline_constants: None,
         },
@@ -180,7 +184,7 @@ mod native {
                 ),
                 fragment: Some(load(
                     "shaders/mesh.frag.spv",
-                    include_bytes!("../shaders/mesh.frag.spv"),
+                    include_bytes!("../shaders/raster/generated/vulkan/mesh.frag.spv"),
                 )),
             })
         } else {
@@ -192,7 +196,7 @@ mod native {
                     ),
                     fragment: Some(load(
                         "shaders/dxil/mesh.frag.dxil",
-                        include_bytes!("../shaders/dxil/mesh.frag.dxil"),
+                        include_bytes!("../shaders/raster/generated/d3d12/mesh.frag.dxil"),
                     )),
                 },
                 inline_constants: None,

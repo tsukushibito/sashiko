@@ -18,7 +18,9 @@ pub const fn fullscreen_triangle_shaders(
         #[cfg(feature = "webgpu")]
         wgsl: match fragments.wgsl {
             Some(fragment) => Some(RasterShaderStages {
-                vertex: include_bytes!("../../../shaders/composite.vert.wgsl"),
+                vertex: include_bytes!(
+                    "../../../shaders/presentation/generated/webgpu/composite.vert.wgsl"
+                ),
                 fragment: Some(fragment),
             }),
             None => None,
@@ -28,7 +30,9 @@ pub const fn fullscreen_triangle_shaders(
         vulkan: match fragments.vulkan {
             #[cfg(feature = "vulkan")]
             Some(fragment) => Some(RasterShaderStages {
-                vertex: include_bytes!("../../../shaders/composite.vert.spv"),
+                vertex: include_bytes!(
+                    "../../../shaders/presentation/generated/vulkan/composite.vert.spv"
+                ),
                 fragment: Some(fragment),
             }),
             _ => None,
@@ -37,7 +41,9 @@ pub const fn fullscreen_triangle_shaders(
             #[cfg(all(feature = "d3d12", windows))]
             (Some(fragment), inline_constants) => Some(D3D12RasterShaders {
                 stages: RasterShaderStages {
-                    vertex: include_bytes!("../../../shaders/dxil/composite.vert.dxil"),
+                    vertex: include_bytes!(
+                        "../../../shaders/presentation/generated/d3d12/composite.vert.dxil"
+                    ),
                     fragment: Some(fragment),
                 },
                 inline_constants,

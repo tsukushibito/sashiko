@@ -370,12 +370,18 @@ pub(crate) static MESH: RasterProgramDescriptor = RasterProgramDescriptor {
         write: true,
     },
     shaders: embedded_raster_shaders!(
-        "../../shaders/mesh.vert.spv",
-        Some(include_bytes!("../../shaders/mesh.frag.spv")),
-        "../../shaders/mesh.vert.wgsl",
-        Some(include_bytes!("../../shaders/mesh.frag.wgsl")),
-        "../../shaders/dxil/mesh.vert.dxil",
-        Some(include_bytes!("../../shaders/dxil/mesh.frag.dxil")),
+        "../../shaders/raster/generated/vulkan/mesh.vert.spv",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/vulkan/mesh.frag.spv"
+        )),
+        "../../shaders/raster/generated/webgpu/mesh.vert.wgsl",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/webgpu/mesh.frag.wgsl"
+        )),
+        "../../shaders/raster/generated/d3d12/mesh.vert.dxil",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/d3d12/mesh.frag.dxil"
+        )),
         Some(D3D12InlineConstantBinding {
             register: 0,
             space: 0
@@ -414,12 +420,18 @@ static TEXTURED_MESH: RasterProgramDescriptor = RasterProgramDescriptor {
         sampler_binding: 1,
     }],
     shaders: embedded_raster_shaders!(
-        "../../shaders/textured.vert.spv",
-        Some(include_bytes!("../../shaders/textured.frag.spv")),
-        "../../shaders/textured.vert.wgsl",
-        Some(include_bytes!("../../shaders/textured.frag.wgsl")),
-        "../../shaders/dxil/textured.vert.dxil",
-        Some(include_bytes!("../../shaders/dxil/textured.frag.dxil")),
+        "../../shaders/raster/generated/vulkan/textured.vert.spv",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/vulkan/textured.frag.spv"
+        )),
+        "../../shaders/raster/generated/webgpu/textured.vert.wgsl",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/webgpu/textured.frag.wgsl"
+        )),
+        "../../shaders/raster/generated/d3d12/textured.vert.dxil",
+        Some(include_bytes!(
+            "../../shaders/raster/generated/d3d12/textured.frag.dxil"
+        )),
         Some(D3D12InlineConstantBinding {
             register: 1,
             space: 0
@@ -443,11 +455,11 @@ static DEPTH_ONLY: RasterProgramDescriptor = RasterProgramDescriptor {
         require_load: false,
     },
     shaders: embedded_raster_shaders!(
-        "../../shaders/mesh.vert.spv",
+        "../../shaders/raster/generated/vulkan/mesh.vert.spv",
         None,
-        "../../shaders/mesh.vert.wgsl",
+        "../../shaders/raster/generated/webgpu/mesh.vert.wgsl",
         None,
-        "../../shaders/dxil/mesh.vert.dxil",
+        "../../shaders/raster/generated/d3d12/mesh.vert.dxil",
         None,
         Some(D3D12InlineConstantBinding {
             register: 0,
@@ -1097,8 +1109,10 @@ mod tests {
         assert!(program.is_mesh());
         assert!(program.bindings().is_empty());
         assert!(program.binding_bytes().is_empty());
-        let contracts: serde_json::Value =
-            serde_json::from_str(include_str!("../../shaders/dxil-contracts.json")).unwrap();
+        let contracts: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tools/shaders/core/dxil-contracts.json"
+        ))
+        .unwrap();
         let mesh = &contracts["shaders"]["mesh.vert"];
         assert_eq!(
             mesh["vertex_stride"].as_u64(),
@@ -1112,9 +1126,11 @@ mod tests {
         // Tie the Rust metadata to actual generated signatures and offsets,
         // rather than treating the documented contract as independent proof.
         let vertex =
-            include_str!("../../shaders/dxil/mesh.vert.reflection.txt").replace("\r\n", "\n");
+            include_str!("../../tests/fixtures/shaders/raster/reflection/mesh.vert.reflection.txt")
+                .replace("\r\n", "\n");
         let fragment =
-            include_str!("../../shaders/dxil/mesh.frag.reflection.txt").replace("\r\n", "\n");
+            include_str!("../../tests/fixtures/shaders/raster/reflection/mesh.frag.reflection.txt")
+                .replace("\r\n", "\n");
         let input = signature(&vertex, "; Input signature:");
         let attributes: Vec<_> = input
             .lines()
@@ -1177,13 +1193,13 @@ mod tests {
                     && !line.contains("UAV"))
         );
 
-        let source = include_str!("../../shaders/mesh.vert");
+        let source = include_str!("../../shaders/raster/mesh.vert");
         assert!(source.contains("layout(location = 0) in vec3 position;"));
         assert!(source.contains("layout(location = 1) in vec4 color;"));
         assert!(source.contains("layout(push_constant) uniform DrawParameters"));
         assert!(source.contains("mat4 clip_from_model;"));
         assert!(source.contains("vec4 tint;"));
-        let fragment_source = include_str!("../../shaders/mesh.frag");
+        let fragment_source = include_str!("../../shaders/raster/mesh.frag");
         assert!(fragment_source.contains("layout(location = 0) out vec4 output_color;"));
     }
 
@@ -1201,11 +1217,11 @@ mod tests {
         );
         assert_eq!(program.color_outputs(), &[ImageFormat::Rgba8Unorm]);
         let vertex: serde_json::Value = serde_json::from_str(include_str!(
-            "../../shaders/dxil/textured.vert.spirv-reflection.json"
+            "../../tests/fixtures/shaders/raster/reflection/textured.vert.spirv-reflection.json"
         ))
         .unwrap();
         let fragment: serde_json::Value = serde_json::from_str(include_str!(
-            "../../shaders/dxil/textured.frag.spirv-reflection.json"
+            "../../tests/fixtures/shaders/raster/reflection/textured.frag.spirv-reflection.json"
         ))
         .unwrap();
         let mut reflected = Vec::new();
@@ -1259,13 +1275,14 @@ mod tests {
 
         // Review the behavior separately from reflection: no storage writes,
         // no input-dependent indexing into the Uniform, and explicit mip zero.
-        let source = include_str!("../../shaders/textured.vert");
+        let source = include_str!("../../shaders/raster/textured.vert");
         assert!(source.contains("+ vertex_offset.clip_offset;"));
-        let source = include_str!("../../shaders/textured.frag");
+        let source = include_str!("../../shaders/raster/textured.frag");
         assert!(
             source.contains("textureLod(sampler2D(source_image, source_sampler), sample_uv, 0.0)")
         );
-        let dxil = include_str!("../../shaders/dxil/textured.frag.hlsl");
+        let dxil =
+            include_str!("../../tests/fixtures/shaders/raster/reflection/textured.frag.hlsl");
         assert!(dxil.contains("SampleLevel("));
     }
 
@@ -1275,11 +1292,11 @@ mod tests {
         let program = ManagedRasterProgram::mesh();
         assert_eq!(
             program.spirv().unwrap().vertex,
-            include_bytes!("../../shaders/mesh.vert.spv")
+            include_bytes!("../../shaders/raster/generated/vulkan/mesh.vert.spv")
         );
         assert_eq!(
             program.spirv().unwrap().fragment,
-            Some(include_bytes!("../../shaders/mesh.frag.spv").as_slice())
+            Some(include_bytes!("../../shaders/raster/generated/vulkan/mesh.frag.spv").as_slice())
         );
     }
 
@@ -1289,11 +1306,14 @@ mod tests {
         let program = ManagedRasterProgram::textured_mesh();
         assert_eq!(
             program.spirv().unwrap().vertex,
-            include_bytes!("../../shaders/textured.vert.spv")
+            include_bytes!("../../shaders/raster/generated/vulkan/textured.vert.spv")
         );
         assert_eq!(
             program.spirv().unwrap().fragment,
-            Some(include_bytes!("../../shaders/textured.frag.spv").as_slice())
+            Some(
+                include_bytes!("../../shaders/raster/generated/vulkan/textured.frag.spv")
+                    .as_slice()
+            )
         );
         assert_ne!(
             program.spirv().unwrap().vertex,

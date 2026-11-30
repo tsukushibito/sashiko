@@ -1,0 +1,644 @@
+{
+  "modules": {
+    "exposure_meter.comp": {
+      "source": "post/exposure/exposure_meter.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "exposure_adapt.frag": {
+      "source": "post/exposure/exposure_adapt.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "display_curve.frag": {
+      "source": "post/output/display_curve.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "display_agx.frag": {
+      "source": "post/output/display_curve.frag.hlsl",
+      "defines": [
+        "AGX=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "film_composite.frag": {
+      "source": "post/output/film_composite.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_lightmap_transformed.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1",
+        "RENDERER_MODEL_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_lightmap_transformed_small.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1",
+        "RENDERER_MODEL_LIGHTMAP=1",
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "gbuffer_lightmap_transformed.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1",
+        "RENDERER_MODEL_LIGHTMAP=1",
+        "RENDERER_GBUFFER_VERTEX=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "gbuffer_lightmap_transformed_small.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1",
+        "RENDERER_MODEL_LIGHTMAP=1",
+        "RENDERER_TRANSFORM_RECORDS=64",
+        "RENDERER_GBUFFER_VERTEX=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_lightmap.vert": {
+      "source": "forward/pbr.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "gbuffer_lightmap.vert": {
+      "source": "deferred/gbuffer.vert.hlsl",
+      "defines": [
+        "RENDERER_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pick.vert": {
+      "source": "picking/pick.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pick.frag": {
+      "source": "picking/pick.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "selection_outline.frag": {
+      "source": "picking/selection_outline.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "pbr.vert": {
+      "source": "forward/pbr.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "check_clip": true
+    },
+    "pbr.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "toon.frag": {
+      "source": "forward/toon.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "canvas.frag": {
+      "source": "canvas/canvas.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "canvas_fill.frag": {
+      "source": "canvas/canvas_fill.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "shadow.vert": {
+      "source": "shadow/shadow.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "shadow.frag": {
+      "source": "shadow/shadow.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "bloom_extract_downsample.comp": {
+      "source": "post/bloom/bloom_downsample.comp.hlsl",
+      "defines": [
+        "BLOOM_EXTRACT=1"
+      ],
+      "group": "standard"
+    },
+    "bloom_downsample.comp": {
+      "source": "post/bloom/bloom_downsample.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "bloom_blur_tent.comp": {
+      "source": "post/bloom/bloom_blur_tent.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "bloom_blur_box.comp": {
+      "source": "post/bloom/bloom_blur_box.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "bloom_combine.comp": {
+      "source": "post/bloom/bloom_combine.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "gbuffer.vert": {
+      "source": "deferred/gbuffer.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "check_clip": true
+    },
+    "gbuffer.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "deferred_lighting.frag": {
+      "source": "deferred/deferred_lighting.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "forward_plus.comp": {
+      "source": "forward/forward_plus.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "pbr_all_lights.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_forward_plus.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard"
+    },
+    "frustum_visibility.comp": {
+      "source": "visibility/frustum_visibility.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "skin.comp": {
+      "source": "skinning/skin.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "skin_compare.vert": {
+      "source": "skinning/skin_compare.vert.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "skin_compare_vertex.vert": {
+      "source": "skinning/skin_compare.vert.hlsl",
+      "defines": [
+        "SKIN_IN_VERTEX=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_instancing.vert": {
+      "source": "forward/pbr.vert.hlsl",
+      "defines": [
+        "BISTRO_INSTANCING=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_transformed.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_transformed_small.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "gbuffer_transformed.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_GBUFFER_VERTEX=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "gbuffer_transformed_small.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_GBUFFER_VERTEX=1",
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "shadow_transformed.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "shadow_transformed_small.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "pbr_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_forward_plus_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_all_lights_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "deferred_local_lights.frag": {
+      "source": "deferred/deferred_lighting.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1"
+      ],
+      "group": "standard"
+    },
+    "gbuffer_transformed.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "shadow_transformed.frag": {
+      "source": "shadow/shadow.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "gbuffer_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_gbuffer_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_all_lights_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_all_lights_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_forward_plus_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_forward_plus_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_forward_plus_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_forward_plus_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "pbr_all_lights_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_pbr_all_lights_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "gbuffer_transformed_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard"
+    },
+    "half_gbuffer_transformed_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard"
+    },
+    "receiver_pbr_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "SHADOW_RECEIVER=1"
+      ],
+      "group": "standard"
+    },
+    "receiver_pbr_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_RECEIVER=1"
+      ],
+      "group": "standard"
+    },
+    "virtual_shadow/requests.comp": {
+      "source": "shadow/virtual/requests.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/count.comp": {
+      "source": "shadow/virtual/count.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/retain.comp": {
+      "source": "shadow/virtual/retain.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/assign.comp": {
+      "source": "shadow/virtual/assign.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/page_state.comp": {
+      "source": "shadow/virtual/page_state.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/clear_tile.vert": {
+      "source": "shadow/virtual/clear_tile.vert.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/resolve.comp": {
+      "source": "shadow/virtual/resolve.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/pack_table.comp": {
+      "source": "shadow/virtual/pack_table.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/invalidate.comp": {
+      "source": "shadow/virtual/invalidate.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/cull_casters.comp": {
+      "source": "shadow/virtual/cull_casters.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/caster_counts.comp": {
+      "source": "shadow/virtual/caster_counts.comp.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/caster.vert": {
+      "source": "shadow/virtual/caster.vert.hlsl",
+      "defines": [],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
+    "virtual_shadow/caster_clipped.vert": {
+      "source": "shadow/virtual/caster.vert.hlsl",
+      "defines": [
+        "VSM_CLIP_TILE=1"
+      ],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
+    "virtual_shadow/caster.frag": {
+      "source": "shadow/virtual/caster.frag.hlsl",
+      "defines": [],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/camera_depth.vert": {
+      "source": "shadow/virtual/camera_depth.vert.hlsl",
+      "defines": [],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
+    "output/tone_neutral.frag": {
+      "source": "post/output/tone_neutral.frag.hlsl",
+      "defines": [],
+      "group": "output"
+    },
+    "output/sdr.frag": {
+      "source": "post/output/sdr.frag.hlsl",
+      "defines": [],
+      "group": "output"
+    },
+    "output/sdr_linear.frag": {
+      "source": "post/output/sdr.frag.hlsl",
+      "defines": [
+        "RENDERER_LINEAR_OUTPUT=1"
+      ],
+      "group": "output"
+    },
+    "output/sdr_fxaa.frag": {
+      "source": "post/output/sdr_fxaa.frag.hlsl",
+      "defines": [],
+      "group": "output"
+    },
+    "output/sdr_fxaa_linear.frag": {
+      "source": "post/output/sdr_fxaa.frag.hlsl",
+      "defines": [
+        "RENDERER_LINEAR_OUTPUT=1"
+      ],
+      "group": "output"
+    }
+  },
+  "groups": {
+    "standard": {
+      "includes": [
+        "post/bloom/bloom.hlsli",
+        "lighting/diffuse_brdf.hlsli",
+        "geometry/direction_scale.hlsli",
+        "lighting/eon_balance.hlsli",
+        "lighting/lightmap.hlsli",
+        "lighting/local_light_pbr.hlsli",
+        "lighting/local_lights.hlsli",
+        "lighting/ltc_fit.hlsli",
+        "material/material_sampling.hlsli",
+        "geometry/octahedral.hlsli",
+        "lighting/pbr_lighting.hlsli",
+        "lighting/pbr_math.hlsli",
+        "post/output/pbr_neutral.hlsli",
+        "lighting/probe_volume.hlsli",
+        "geometry/raster_abi.hlsli",
+        "geometry/raster_vertex.hlsli",
+        "lighting/rect_light.hlsli",
+        "shadow/rect_shadow.hlsli",
+        "lighting/reflection_probes.hlsli",
+        "skinning/skin.hlsli",
+        "material/surface.hlsli",
+        "geometry/transforms.hlsli",
+        "shadow/virtual_shadow_lookup.hlsli",
+        "shadow/virtual_shadow_math.hlsli"
+      ],
+      "spirv_arguments": [
+        "-spirv",
+        "-fspv-target-env=vulkan1.1",
+        "-fvk-stage-io-order=decl"
+      ]
+    },
+    "virtual_shadow": {
+      "includes": [
+        "shadow/virtual/grid.hlsli",
+        "material/material_sampling.hlsli",
+        "geometry/raster_abi.hlsli",
+        "geometry/raster_vertex.hlsli",
+        "shadow/virtual_shadow_lookup.hlsli",
+        "shadow/virtual_shadow_math.hlsli"
+      ],
+      "spirv_arguments": [
+        "-spirv",
+        "-fspv-target-env=vulkan1.1",
+        "-fvk-stage-io-order=decl"
+      ]
+    },
+    "output": {
+      "includes": [],
+      "spirv_arguments": [
+        "-spirv",
+        "-fspv-target-env=vulkan1.1"
+      ]
+    }
+  }
+}

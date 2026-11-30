@@ -14,7 +14,7 @@ import webgpu
 
 ROOT = Path(__file__).resolve().parents[2] / "crates"
 STANDARD = ROOT / "sashiko-renderer/shaders"
-LOCK = ROOT / "sashiko-renderer-core/shaders/dxil-toolchain.json"
+LOCK = Path(__file__).with_name("dxil-toolchain.json")
 STAGES = {"vert": "vs_6_0", "frag": "ps_6_0", "comp": "cs_6_0"}
 
 
@@ -22,41 +22,31 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def sources(folder, manifest, recipe):
-    files = {recipe["source"]: recipe["source_utf8_lf"], **manifest["includes"]}
-    result = {}
-    for name, expected in files.items():
-        path = folder / name
-        if not path.exists():
-            path = STANDARD / name
-        data = path.read_text(encoding="utf-8").encode()
-        if digest(data) != expected:
-            raise ValueError(f"reviewed source has changed: {path}")
-        result[name] = data
-    return result
-
-
 def cook(module, backend, output, sdk, naga="naga"):
+    catalog_path = Path(__file__).with_name("standard-programs.json")
+    catalog_bytes = catalog_path.read_text(encoding="utf-8").encode()
+    catalog = json.loads(catalog_bytes)
+    reviewed = json.loads(Path(__file__).with_name("standard-reviewed.json").read_bytes())
+    if digest(catalog_bytes) != reviewed["programs_sha256"]:
+        raise ValueError("standard shader recipes differ from review")
+    if module not in catalog["modules"]:
+        raise ValueError(f"unknown standard shader: {module}")
     relative = Path(module)
-    if relative.parent not in (Path("."), Path("virtual_shadow"), Path("output")):
-        raise ValueError(f"unknown standard shader folder: {module}")
-    folder = STANDARD / relative.parent
-    if relative.parent == Path("output"):
-        manifest = json.loads((LOCK.parent / "dxil/manifest.json").read_bytes())
-        reviewed = manifest["artifacts"]["../../sashiko-renderer/shaders/" + relative.as_posix()]
-        recipe = dict(reviewed, source=relative.name.replace("_linear.frag", ".frag") + ".hlsl",
-                      spv=reviewed["spirv"], defines=(
-                          ["RENDERER_LINEAR_OUTPUT=1"] if relative.name.endswith("_linear.frag") else []))
-        manifest["includes"] = {}
-        manifest["spirv_arguments"] = ["-spirv", "-fspv-target-env=vulkan1.1"]
-    else:
-        manifest = json.loads((folder / "manifest.json").read_bytes())
-        recipe = manifest["artifacts"][relative.name]
-    inputs = sources(folder, manifest, recipe)
+    recipe = catalog["modules"][module]
+    group = catalog["groups"][recipe["group"]]
+    inputs = {}
+    for name in [recipe["source"], *group["includes"]]:
+        path = STANDARD / name
+        data = path.read_text(encoding="utf-8").encode()
+        if digest(data) != reviewed["sources"][name]:
+            raise ValueError(f"reviewed source has changed: {path}")
+        if path.name in inputs:
+            raise ValueError(f"duplicate shader include name: {path.name}")
+        inputs[path.name] = data
     lock_bytes = LOCK.read_bytes()
     lock = json.loads(lock_bytes)
     # The lock is hashed as LF text by the manifest generator.
-    if digest(lock_bytes.replace(b"\r\n", b"\n")) != manifest["toolchain_sha256"]:
+    if digest(lock_bytes.replace(b"\r\n", b"\n")) != reviewed["toolchain_sha256"]:
         raise ValueError("shader toolchain lock differs from reviewed manifest")
     extension = {"d3d12": "dxil", "vulkan": "spv", "webgpu": "wgsl"}[backend]
     if backend == "webgpu":
@@ -65,7 +55,7 @@ def cook(module, backend, output, sdk, naga="naga"):
             raise ValueError(f"no reviewed WebGPU shader for {module}")
         expected = inventory[relative.as_posix()]
     else:
-        expected = recipe[extension]
+        expected = reviewed["modules"][module][extension]
     destination = output / backend / relative.parent / (relative.name + "." + extension)
     if destination.is_file() and digest(destination.read_bytes()) == expected:
         return
@@ -81,7 +71,7 @@ def cook(module, backend, output, sdk, naga="naga"):
             cook(module, "vulkan", work, sdk)
             native = work / "vulkan" / relative.with_suffix(relative.suffix + ".spv")
             args = SimpleNamespace(naga=naga, slang=slang)
-            data = webgpu.generate(native, work, args, {relative.name: recipe}, source_folder=folder)
+            data = webgpu.generate(native, work, args, {relative.name: recipe}, source_folder=STANDARD)
             if digest(data) != expected:
                 raise ValueError(f"compiled {module} differs from reviewed WGSL")
             result = work / (relative.name + ".wgsl")
@@ -99,9 +89,9 @@ def cook(module, backend, output, sdk, naga="naga"):
     args = [compiler, *lock["dxc_arguments"], "-T", profile]
     for define in recipe["defines"]:
         args.extend(["-D", define])
-    args.append(recipe["source"])
+    args.append(Path(recipe["source"]).name)
     if backend == "vulkan":
-        args.extend(manifest["spirv_arguments"])
+        args.extend(group["spirv_arguments"])
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         work = Path(temp)

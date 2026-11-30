@@ -188,7 +188,7 @@ impl<const N: usize> Transport<N> {
         let execution = crate::BakeExecution::vulkan(
             &runtime,
             crate::BakeMethod::VulkanRayQuery,
-            include_bytes!("../shaders/bake_surface_rt.comp.spv"),
+            include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv"),
         );
         let dev = Device::new(runtime.external_device())?;
         drop(runtime);
@@ -266,7 +266,7 @@ impl<const N: usize> Transport<N> {
             &dev,
             [&world, &input, &output],
             &tlas,
-            include_bytes!("../shaders/bake_surface_rt.comp.spv"),
+            include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv"),
         )?;
         eprintln!("Baking surface lightmaps with Vulkan Ray Query");
         Ok(Some(Self {

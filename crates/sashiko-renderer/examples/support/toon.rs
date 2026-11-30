@@ -27,14 +27,16 @@ pub fn toon(
     desc.shaders = match format {
         #[cfg(feature = "vulkan")]
         shader_assets::ShaderFormat::SpirV => ShaderBinaries::vulkan(RasterShaderStages {
-            vertex: include_bytes!("../../../sashiko-renderer-core/shaders/mesh.vert.spv"),
+            vertex: include_bytes!(
+                "../../../sashiko-renderer-core/shaders/raster/generated/vulkan/mesh.vert.spv"
+            ),
             fragment: Some(fragment.as_slice()),
         }),
         #[cfg(all(windows, feature = "d3d12"))]
         shader_assets::ShaderFormat::Dxil => ShaderBinaries::d3d12(D3D12RasterShaders {
             stages: RasterShaderStages {
                 vertex: include_bytes!(
-                    "../../../sashiko-renderer-core/shaders/dxil/mesh.vert.dxil"
+                    "../../../sashiko-renderer-core/shaders/raster/generated/d3d12/mesh.vert.dxil"
                 ),
                 fragment: Some(fragment.as_slice()),
             },

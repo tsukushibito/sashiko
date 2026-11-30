@@ -173,9 +173,9 @@ impl FilmTracer {
             [&world, &input, &output],
             &tlas,
             if shaded {
-                include_bytes!("../../shaders/film_radiance.comp.spv")
+                include_bytes!("../../shaders/film/generated/vulkan/film_radiance.comp.spv")
             } else {
-                include_bytes!("../../shaders/film_primary.comp.spv")
+                include_bytes!("../../shaders/film/generated/vulkan/film_primary.comp.spv")
             },
         )?;
         Ok(Self {

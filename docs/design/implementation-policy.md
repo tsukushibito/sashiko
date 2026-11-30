@@ -1731,6 +1731,7 @@ SDR確認用のclampとsRGB OETFは利用側の別passで一度だけ行う。
 
 Bistroと標準PBRで使うshaderのHLSLは`crates/sashiko-renderer/shaders/`を正本とし、
 固定版DXCの同じ入力からSPIR-V 1.3とDXILを生成する。
+ソースは描画機能単位で管理する。クック定義が物理パスを論理モジュール名に結び付け、利用アプリのプロファイルが配布するモジュールを選択する。core の画面提示・固定 Raster/Compute とベイカーのカーネルは各クレートが所有し、対応バックエンドの生成物を Rust に埋め込む。シェーダの再生成と反射情報の照合は開発時に実行する。[生成と配置](../guides/tooling.md#bake-shaders)
 同じソースで二APIの材質処理・Compute・頂点変換を保守し、手書きのregisterとspaceをRust descriptorの
 bindingとgroupに対応させる。API固有の宣言とclip出力Yの符号はHLSLの`__spirv__`分岐に置く。
 影cascade番号とinstance配置はそれぞれ4／68 byteで、Vulkanのpush constantとD3D12の`b7, space0`のroot constantsに対応する。

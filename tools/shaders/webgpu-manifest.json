@@ -1,6 +1,6 @@
 {
-  "input_sha256": "42ad3e0f7f6959e0926302d01e97ec705a9a416a0e133077b8d497716af152bd",
-  "wgsl_sha256": "61fa87b120d51cc7d99281b6084753afb5fa43bc81e4ffa8a8514fe1c9573b56",
+  "input_sha256": "02a04469b81ab0048ea49a9333112ce6d80eff2edcfd60a26302ab69b233af76",
+  "wgsl_sha256": "318f1976346457ba3b74840fe518fec6819b1fea174727c1627719c8aae01032",
   "standard_modules": {
     "bloom_blur_box.comp": "bb4d4927d69d7de35d005d48d834ad2ff1becb0e2f38c67cd2bfb633a43eea54",
     "bloom_blur_tent.comp": "57629acc2c04cb2eabf9b8c8a184765bd6b7846533daf3bd5c92dcfbdac9baea",

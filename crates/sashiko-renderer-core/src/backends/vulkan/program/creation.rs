@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn trusted_shader_bytes_are_decoded_without_alignment_assumptions() {
-        let bytes = include_bytes!("../../../../shaders/mesh.vert.spv");
+        let bytes = include_bytes!("../../../../shaders/raster/generated/vulkan/mesh.vert.spv");
         let mut unaligned = vec![0xff];
         unaligned.extend_from_slice(bytes);
         let words = spirv_words(&unaligned[1..]).unwrap();

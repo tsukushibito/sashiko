@@ -38,7 +38,7 @@ def specular(g, f0, rough):
 def balance_table():
     path = (
         Path(__file__).resolve().parents[2]
-        / "crates/sashiko-renderer/shaders/eon_balance.hlsli"
+        / "crates/sashiko-renderer/shaders/lighting/eon_balance.hlsli"
     )
     words = np.array(
         [int(s, 16) for s in re.findall(r"0x[0-9a-f]+", path.read_text())], "<u4"

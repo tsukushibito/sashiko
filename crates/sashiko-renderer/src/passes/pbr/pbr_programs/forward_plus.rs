@@ -135,15 +135,21 @@ mod tests {
         for (tiled, spirv, dxil) in [
             (
                 false,
-                include_str!("../../../../shaders/dxil/pbr_all_lights.frag.spirv-reflection.json"),
-                include_str!("../../../../shaders/dxil/pbr_all_lights.frag.reflection.txt"),
+                include_str!(
+                    "../../../../tests/fixtures/reflection/pbr_all_lights.frag.spirv-reflection.json"
+                ),
+                include_str!(
+                    "../../../../tests/fixtures/reflection/pbr_all_lights.frag.reflection.txt"
+                ),
             ),
             (
                 true,
                 include_str!(
-                    "../../../../shaders/dxil/pbr_forward_plus.frag.spirv-reflection.json"
+                    "../../../../tests/fixtures/reflection/pbr_forward_plus.frag.spirv-reflection.json"
                 ),
-                include_str!("../../../../shaders/dxil/pbr_forward_plus.frag.reflection.txt"),
+                include_str!(
+                    "../../../../tests/fixtures/reflection/pbr_forward_plus.frag.reflection.txt"
+                ),
             ),
         ] {
             let module: serde_json::Value = serde_json::from_str(spirv).unwrap();

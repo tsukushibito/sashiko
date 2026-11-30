@@ -1,0 +1,143 @@
+[
+  {
+    "source": "../../../crates/sashiko-renderer-core/fixtures/shaders/invert_rgba8.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/fixtures/shaders/invert_rgba8.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/fixtures/shaders/dxil",
+    "reflection": "../../../crates/sashiko-renderer-core/fixtures/shaders/dxil"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/fixtures/shaders/swap_red_blue_rgba8.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/fixtures/shaders/swap_red_blue_rgba8.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/fixtures/shaders/dxil",
+    "reflection": "../../../crates/sashiko-renderer-core/fixtures/shaders/dxil"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/raster/mesh.vert",
+    "stage": "vert",
+    "profile": "vs_6_0",
+    "spirv_cross_arguments": [
+      "--flip-vert-y"
+    ],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/raster/generated/vulkan/mesh.vert.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/raster/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/raster/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/raster/mesh.frag",
+    "stage": "frag",
+    "profile": "ps_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/raster/generated/vulkan/mesh.frag.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/raster/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/raster/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/raster/textured.vert",
+    "stage": "vert",
+    "profile": "vs_6_0",
+    "spirv_cross_arguments": [
+      "--flip-vert-y"
+    ],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/raster/generated/vulkan/textured.vert.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/raster/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/raster/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/raster/textured.frag",
+    "stage": "frag",
+    "profile": "ps_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/raster/generated/vulkan/textured.frag.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/raster/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/raster/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/presentation/composite.vert",
+    "stage": "vert",
+    "profile": "vs_6_0",
+    "spirv_cross_arguments": [
+      "--flip-vert-y"
+    ],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/presentation/generated/vulkan/composite.vert.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/presentation/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/presentation/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/presentation/composite.frag",
+    "stage": "frag",
+    "profile": "ps_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/presentation/generated/vulkan/composite.frag.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/presentation/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/presentation/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/compute/uniform.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/compute/generated/vulkan/uniform.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/compute/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/compute/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/compute/sampled.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/compute/generated/vulkan/sampled.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/compute/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/compute/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/compute/sampled_float.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/compute/generated/vulkan/sampled_float.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/compute/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/compute/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/compute/storage_read.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/compute/generated/vulkan/storage_read.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/compute/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/compute/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/shaders/compute/indexed_indirect.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/shaders/compute/generated/vulkan/indexed_indirect.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/shaders/compute/generated/d3d12",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/fixtures/shaders/compute/reflection"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/tests/support/shaders/compute_hdr_sampled.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/tests/support/shaders/compute_hdr_sampled.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/tests/support/shaders/dxil",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/support/shaders/dxil"
+  },
+  {
+    "source": "../../../crates/sashiko-renderer-core/tests/support/shaders/compute_hdr_storage.comp",
+    "stage": "comp",
+    "profile": "cs_6_0",
+    "spirv_cross_arguments": [],
+    "spirv": "../../../crates/sashiko-renderer-core/tests/support/shaders/compute_hdr_storage.comp.spv",
+    "destination": "../../../crates/sashiko-renderer-core/tests/support/shaders/dxil",
+    "reflection": "../../../crates/sashiko-renderer-core/tests/support/shaders/dxil"
+  }
+]

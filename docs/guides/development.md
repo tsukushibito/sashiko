@@ -488,8 +488,7 @@ python -B tools/bistro/ibl.py --source assets/bistro/environment/san_giuseppe_br
 両出力のmanifest、raw3画像、Godot用HDRのhashを比較する。最大prefilter LOD4で粗さ1の方向依存を保持し、
 全11 mipを初期化する。BRDF/環境の独立数値pilotは`tools/bistro/ibl_pilot.py --help`を参照する。
 Godot用HDRは同じcap済み元画像をU方向へ四分の一周ずらし、両実装の投影方向を揃える。
-shaderの再生成は[`crates/sashiko-renderer/shaders/regenerate.ps1`](../../crates/sashiko-renderer/shaders/regenerate.ps1)の
-`-Verify`で確認し、配布時には同directoryの`licenses/`通知も保持する。
+標準シェーダは[再生成ツール](../../tools/shaders/regenerate_standard.py)の `--verify` で照合し、配布時には使用した照明・最終出力機能に対応するライセンス通知も保持する。
 
 ### 同じ描画例を二APIで実行する
 
@@ -1022,8 +1021,8 @@ native実行は`Graph::dispatch`と、実行前のCompute Program準備を使う
 SDKなしのABI契約回帰は次を使う。生成条件を更新した場合は[shader再生成](tooling.md)も実行する。
 
 ```powershell
-./crates/sashiko-renderer-core/shaders/test-managed-abi.ps1
-./crates/sashiko-renderer-core/shaders/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+./tools/shaders/core/test-managed-abi.ps1
+./tools/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ./scripts/regenerate-d3d12-bindings.ps1 -Verify
 ```
 
@@ -1914,7 +1913,7 @@ Shaderのソースと生成済みbinaryは`crates/sashiko-renderer-core/shaders/
 Windowsでは固定SDKの同じcompiler・validatorを使って再生成できます。
 
 ```powershell
-& crates/sashiko-renderer-core/shaders/regenerate.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+& tools/shaders/core/regenerate.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ```
 
 `-Verify`は一時ファイルへコンパイルし、`spirv-val --target-env vulkan1.3`の成功と

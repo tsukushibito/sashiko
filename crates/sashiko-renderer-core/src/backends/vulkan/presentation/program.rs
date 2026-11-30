@@ -76,11 +76,11 @@ impl Program {
         program.sampler = program.owner.device.sampler(sampler)?;
         let vertex = Module::new(
             Arc::clone(&program.owner),
-            include_bytes!("../../../../shaders/composite.vert.spv"),
+            include_bytes!("../../../../shaders/presentation/generated/vulkan/composite.vert.spv"),
         )?;
         let fragment = Module::new(
             Arc::clone(&program.owner),
-            include_bytes!("../../../../shaders/composite.frag.spv"),
+            include_bytes!("../../../../shaders/presentation/generated/vulkan/composite.frag.spv"),
         )?;
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

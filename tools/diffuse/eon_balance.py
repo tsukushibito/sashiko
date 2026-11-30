@@ -12,7 +12,7 @@ from scipy.stats import qmc
 SIZE = 33
 SHADER = (
     Path(__file__).resolve().parents[2]
-    / "crates/sashiko-renderer/shaders/eon_balance.hlsli"
+    / "crates/sashiko-renderer/shaders/lighting/eon_balance.hlsli"
 )
 
 

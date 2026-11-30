@@ -2,15 +2,32 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ShaderRoot,
-    [Parameter(Mandatory)][hashtable[]]$Variants,
+    [Parameter(Mandatory, ParameterSetName='Variants')][hashtable[]]$Variants,
+    [Parameter(Mandatory, ParameterSetName='Standard')][string]$StandardGroup,
     [string]$SdkRoot = $env:VULKAN_SDK,
     [switch]$Verify,
-    [string[]]$SharedIncludes = @(),
-    [System.Collections.IDictionary]$ManifestFiles = @{},
-    [System.Collections.IDictionary]$ManifestFields = @{}
+    [switch]$Embedded,
+    [string[]]$SpirvArguments = @('-spirv', '-fspv-target-env=vulkan1.1', '-fvk-stage-io-order=decl')
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if ($PSCmdlet.ParameterSetName -eq 'Standard') {
+    $catalog = Get-Content (Join-Path $PSScriptRoot 'standard-programs.json') -Raw | ConvertFrom-Json -AsHashtable
+    if ($StandardGroup -eq 'output') { . (Join-Path $PSScriptRoot 'core/managed-abi.ps1') }
+    $SpirvArguments = $catalog.groups[$StandardGroup].spirv_arguments
+    $Variants = foreach ($module in $catalog.modules.GetEnumerator()) {
+        $recipe = $module.Value
+        if ($recipe.group -ne $StandardGroup) { continue }
+        @{
+            Name = [IO.Path]::GetFileName($module.Key)
+            Source = [IO.Path]::GetFileName($recipe.source)
+            Defines = $recipe.defines
+            HasInline = $recipe['inline_cb7']
+            CheckClip = $recipe['check_clip']
+        }
+    }
+}
 
 function Hash([string]$Path) {
     $hasher = [Security.Cryptography.SHA256]::Create()
@@ -72,7 +89,7 @@ function Run([string]$Executable, [string[]]$Arguments, [switch]$Revision) {
 
 if ([string]::IsNullOrWhiteSpace($SdkRoot)) { throw 'Vulkan SDK 1.4.341.1 Windows x64 is required.' }
 $SdkRoot = (Resolve-Path -LiteralPath $SdkRoot).Path
-$lockPath = Join-Path $PSScriptRoot '../../crates/sashiko-renderer-core/shaders/dxil-toolchain.json'
+$lockPath = Join-Path $PSScriptRoot 'dxil-toolchain.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw -Encoding utf8 | ConvertFrom-Json
 foreach ($file in @('spirv-val.exe', 'spirv-cross.exe', 'dxc.exe', 'dxcompiler.dll')) {
     $path = Join-Path $SdkRoot ('Bin/' + $file)
@@ -94,12 +111,11 @@ try {
     $artifacts = [ordered]@{}
     # Vulkan 1.1 is the DXC target that emits SPIR-V 1.3. Validate it against
     # the Renderer device environment below. Use Vulkan's default block layout.
-    $spirvArgs = @('-spirv', '-fspv-target-env=vulkan1.1', '-fvk-stage-io-order=decl')
+    $spirvArgs = $SpirvArguments
     $sourceDir = Join-Path $temporaryRoot 'source'
     $null = New-Item -ItemType Directory -Path $sourceDir
     $includes = [ordered]@{}
     $files = @(Get-ChildItem -LiteralPath $ShaderRoot -File)
-    foreach ($include in $SharedIncludes) { $files += Get-Item -LiteralPath $include }
     foreach ($file in ($files | Sort-Object Name)) {
         if ($file.Extension -cnotin @('.hlsl', '.hlsli')) { continue }
         $canonical = Join-Path $sourceDir $file.Name
@@ -155,10 +171,12 @@ try {
             throw "Unexpected inline cbuffer contract in $name reflection"
         }
         $spirvReflection = Run $cross @($spirv, '--reflect')
+        if ($StandardGroup -eq 'output') {
+            Assert-SdrOutputAbi ($spirvReflection | ConvertFrom-Json) $reflection -Exposure:($name -eq 'tone_neutral.frag')
+        }
         $jsonPath = Join-Path $temporaryRoot ($name + '.spirv-reflection.json')
         Write-Text $jsonPath $spirvReflection
         $hashes = [ordered]@{ source = $shaderSource; source_utf8_lf = Hash $source; defines = $defines }
-        if ($variant['ApplicationAssets']) { $hashes['application_assets'] = $variant.ApplicationAssets }
         if ($variant['Profile']) { $hashes['profile'] = $profile }
         if ($variant['SpirvTarget']) { $hashes['spirv_target'] = $variant.SpirvTarget }
         foreach ($extension in @('.spv', '.dxil', '.reflection.txt', '.spirv-reflection.json')) {
@@ -166,10 +184,13 @@ try {
             $target = if ($extension -ceq '.spv') {
                 Join-Path $ShaderRoot ($name + $extension)
             } else { Join-Path $ShaderRoot ('dxil/' + $name + $extension) }
-            if ($variant['ApplicationAssets'] -and $extension -cin @('.spv', '.dxil')) {
-                $backend = if ($extension -ceq '.spv') { 'vulkan' } else { 'd3d12' }
-                $folder = if ((Split-Path -Leaf $ShaderRoot) -ceq 'virtual_shadow') { 'virtual_shadow/' } else { '' }
-                $target = Join-Path "$PSScriptRoot/../.." "$($variant.ApplicationAssets)/$backend/$folder$name$extension"
+            if ($Embedded) {
+                $directory = switch ($extension) {
+                    '.spv' { 'vulkan' }
+                    '.dxil' { 'd3d12' }
+                    default { 'reflection' }
+                }
+                $target = Join-Path $ShaderRoot "generated/$directory/$name$extension"
             }
             $publish[$generated] = $target
             $hashes[$extension.TrimStart('.')] = Hash $generated
@@ -180,9 +201,7 @@ try {
         schema = 2
         toolchain_sha256 = Hash $lockPath
     }
-    foreach ($file in $ManifestFiles.GetEnumerator()) { $manifest[$file.Key] = Hash $file.Value }
     $manifest['spirv_arguments'] = $spirvArgs
-    foreach ($field in $ManifestFields.GetEnumerator()) { $manifest[$field.Key] = $field.Value }
     $manifest['artifacts'] = $artifacts
     $manifest['includes'] = $includes
     $manifestPath = Join-Path $temporaryRoot 'manifest.json'

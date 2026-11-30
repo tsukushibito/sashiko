@@ -66,8 +66,10 @@ impl Program {
                 // SAFETY: The validated serialization and Device remain live.
                 unsafe { owner.raw.CreateRootSignature(0, bytes) }
             })?;
-        let vertex = include_bytes!("../../../../shaders/dxil/composite.vert.dxil");
-        let fragment = include_bytes!("../../../../shaders/dxil/composite.frag.dxil");
+        let vertex =
+            include_bytes!("../../../../shaders/presentation/generated/d3d12/composite.vert.dxil");
+        let fragment =
+            include_bytes!("../../../../shaders/presentation/generated/d3d12/composite.frag.dxil");
         let stencil = D3D12_DEPTH_STENCILOP_DESC {
             StencilFailOp: D3D12_STENCIL_OP_KEEP,
             StencilDepthFailOp: D3D12_STENCIL_OP_KEEP,

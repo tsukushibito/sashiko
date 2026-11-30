@@ -753,11 +753,11 @@ mod tests {
     fn real_shader_reflection_matches_the_host_vertex_and_binding_abi() {
         use std::collections::BTreeMap;
         let vertex: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../shaders/dxil/pbr.vert.spirv-reflection.json"
+            "../../../tests/fixtures/reflection/pbr.vert.spirv-reflection.json"
         ))
         .unwrap();
         let fragment: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../shaders/dxil/pbr.frag.spirv-reflection.json"
+            "../../../tests/fixtures/reflection/pbr.frag.spirv-reflection.json"
         ))
         .unwrap();
         let actual_inputs: BTreeMap<_, _> = vertex["inputs"]
@@ -834,11 +834,11 @@ mod tests {
         }
         for (reflection, expected) in [
             (
-                include_str!("../../../shaders/dxil/pbr.vert.reflection.txt"),
+                include_str!("../../../tests/fixtures/reflection/pbr.vert.reflection.txt"),
                 &["cb0"][..],
             ),
             (
-                include_str!("../../../shaders/dxil/pbr.frag.reflection.txt"),
+                include_str!("../../../tests/fixtures/reflection/pbr.frag.reflection.txt"),
                 &[
                     "cb0",
                     "cb1",
@@ -894,11 +894,11 @@ mod tests {
             DepthState::Required { write: true, .. }
         ));
         let vertex: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../shaders/dxil/shadow.vert.spirv-reflection.json"
+            "../../../tests/fixtures/reflection/shadow.vert.spirv-reflection.json"
         ))
         .unwrap();
         let fragment: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../shaders/dxil/shadow.frag.spirv-reflection.json"
+            "../../../tests/fixtures/reflection/shadow.frag.spirv-reflection.json"
         ))
         .unwrap();
         assert_eq!(vertex["ubos"][0]["block_size"], CAMERA_BYTES);
@@ -915,10 +915,11 @@ mod tests {
         assert_eq!(fragment["separate_images"][0]["set"], 1);
         assert_eq!(fragment["separate_images"][0]["binding"], 0);
         assert_eq!(fragment["separate_samplers"][0]["binding"], 4);
-        let dxil = include_str!("../../../shaders/dxil/shadow.vert.reflection.txt");
+        let dxil = include_str!("../../../tests/fixtures/reflection/shadow.vert.reflection.txt");
         assert!(dxil.contains("cb7"));
         assert!(
-            !include_str!("../../../shaders/dxil/shadow.frag.reflection.txt").contains("SV_Target")
+            !include_str!("../../../tests/fixtures/reflection/shadow.frag.reflection.txt")
+                .contains("SV_Target")
         );
     }
 }

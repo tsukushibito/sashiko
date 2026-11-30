@@ -45,7 +45,7 @@ function Run([string]$Executable, [string[]]$Arguments, [switch]$Revision) {
 
 if ([string]::IsNullOrWhiteSpace($SdkRoot)) { throw 'Vulkan SDK 1.4.341.1 Windows x64 is required.' }
 $SdkRoot = (Resolve-Path -LiteralPath $SdkRoot).Path
-$lockPath = Join-Path $PSScriptRoot '../../../shaders/dxil-toolchain.json'
+$lockPath = Join-Path $PSScriptRoot '../../../../../tools/shaders/dxil-toolchain.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw -Encoding utf8 | ConvertFrom-Json
 foreach ($file in $lock.files.PSObject.Properties) {
     $path = Join-Path $SdkRoot ('Bin/' + $file.Name)

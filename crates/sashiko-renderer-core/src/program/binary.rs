@@ -135,8 +135,10 @@ fn size(bytes: &[u8], offset: usize) -> Option<usize> {
 mod tests {
     use super::*;
 
-    const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/mesh.vert.spv");
-    const VERTEX_DXIL: &[u8] = include_bytes!("../../shaders/dxil/mesh.vert.dxil");
+    const VERTEX_SPIRV: &[u8] =
+        include_bytes!("../../shaders/raster/generated/vulkan/mesh.vert.spv");
+    const VERTEX_DXIL: &[u8] =
+        include_bytes!("../../shaders/raster/generated/d3d12/mesh.vert.dxil");
 
     #[test]
     fn accepts_reviewed_binaries_only_in_the_matching_stage() {
@@ -145,14 +147,16 @@ mod tests {
             (
                 Stage::Fragment,
                 Stage::Compute,
-                include_bytes!("../../shaders/mesh.frag.spv").as_slice(),
-                include_bytes!("../../shaders/dxil/mesh.frag.dxil").as_slice(),
+                include_bytes!("../../shaders/raster/generated/vulkan/mesh.frag.spv").as_slice(),
+                include_bytes!("../../shaders/raster/generated/d3d12/mesh.frag.dxil").as_slice(),
             ),
             (
                 Stage::Compute,
                 Stage::Vertex,
-                include_bytes!("../../shaders/uniform.comp.spv").as_slice(),
-                include_bytes!("../../shaders/dxil/uniform.comp.dxil").as_slice(),
+                include_bytes!("../../shaders/compute/generated/vulkan/uniform.comp.spv")
+                    .as_slice(),
+                include_bytes!("../../shaders/compute/generated/d3d12/uniform.comp.dxil")
+                    .as_slice(),
             ),
         ] {
             assert!(valid_spirv(spirv, stage));

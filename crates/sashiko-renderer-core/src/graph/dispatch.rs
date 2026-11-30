@@ -760,8 +760,14 @@ mod tests {
             unsafe {
                 ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                     shaders: ShaderBinaries::vulkan(RasterShaderStages {
-                        vertex: include_bytes!("../../shaders/mesh.vert.spv").as_slice(),
-                        fragment: Some(include_bytes!("../../shaders/mesh.frag.spv").as_slice()),
+                        vertex: include_bytes!(
+                            "../../shaders/raster/generated/vulkan/mesh.vert.spv"
+                        )
+                        .as_slice(),
+                        fragment: Some(
+                            include_bytes!("../../shaders/raster/generated/vulkan/mesh.frag.spv")
+                                .as_slice(),
+                        ),
                     }),
                     ..embedded.descriptor()
                 })

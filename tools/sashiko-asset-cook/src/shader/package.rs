@@ -46,10 +46,12 @@ pub(super) fn write(
         return Err("select a package directory separate from the shader source".into());
     }
     let mut modules = Vec::with_capacity(selected.len());
+    let mut digests = BTreeMap::new();
     for (&name, relative) in selected {
         let path = source.join(relative);
         let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         verify(format, name, &data).map_err(|e| format!("{name}: {e}"))?;
+        digests.insert(relative, format!("{:x}", Sha256::digest(&data)));
         modules.push((relative, data));
     }
 
@@ -69,6 +71,7 @@ pub(super) fn write(
     for (relative, data) in modules {
         publish(&root, relative, &data)?;
     }
+    publish(&root, "digests.json", &serde_json::to_vec_pretty(&digests)?)?;
     publish(
         &root,
         "manifest.json",
@@ -122,6 +125,15 @@ mod tests {
         write(format, &new, &source, &output)?;
         assert!(!root.join("display_curve.frag.spv").exists());
         assert!(root.join("display_agx.frag.spv").is_file());
+        let digests: Inventory = serde_json::from_slice(&fs::read(root.join("digests.json"))?)?;
+        let cooked = fs::read(root.join("display_agx.frag.spv"))?;
+        assert_eq!(
+            digests,
+            Inventory::from([(
+                "display_agx.frag.spv".into(),
+                format!("{:x}", Sha256::digest(cooked))
+            )])
+        );
         assert_eq!(fs::read(root.join("application.txt"))?, b"preserve");
         fs::remove_dir_all(output)?;
         Ok(())

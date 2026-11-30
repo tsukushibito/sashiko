@@ -14,6 +14,10 @@ STANDARD = ROOT / "crates/sashiko-renderer/shaders"
 MANIFEST = Path(__file__).with_name("webgpu-manifest.json")
 
 
+def standard_programs():
+    return json.loads(Path(__file__).with_name("standard-programs.json").read_bytes())
+
+
 def run(args):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             encoding="utf-8", errors="replace")
@@ -26,22 +30,28 @@ def generate(module, directory, args, recipe, *, source_folder=None):
     name = module.stem
     source_folder = module.parent if source_folder is None else source_folder
     out = directory / (name + ".wgsl")
+    shader = recipe.get(name) if source_folder == STANDARD else None
+    includes = []
+    if shader:
+        paths = standard_programs()["groups"][shader["group"]]["includes"]
+        for folder in sorted({(STANDARD / path).parent for path in paths}):
+            includes.extend(["-I", folder])
     # DXC lowers isfinite(float3) in the lighting include to a vector OpLogicalOr,
     # which Naga 30 rejects. Slang compiles those stages directly from the same HLSL.
     if name.endswith(".frag") and source_folder == STANDARD and (
-        recipe[name]["source"] in ("pbr.frag.hlsl", "gbuffer.frag.hlsl",
+        Path(recipe[name]["source"]).name in ("pbr.frag.hlsl", "gbuffer.frag.hlsl",
                                    "deferred_lighting.frag.hlsl", "toon.frag.hlsl")
     ):
         shader = recipe[name]
         # The CPU writes columns as consecutive HLSL rows. Set the default
         # explicitly for matrix arrays as well as individual row_major members.
-        run([args.slang, STANDARD / shader["source"], "-entry", "main", "-stage", "fragment",
+        run([args.slang, STANDARD / shader["source"], *includes, "-entry", "main", "-stage", "fragment",
              "-target", "wgsl", "-matrix-layout-row-major", "-D__spirv__=1",
              *["-D" + d for d in shader["defines"]], "-o", out])
     elif name == "frustum_visibility.comp":
-        run([args.slang, STANDARD / recipe[name]["source"], "-entry", "main",
+        run([args.slang, STANDARD / recipe[name]["source"], *includes, "-entry", "main",
              "-stage", "compute", "-target", "wgsl", "-matrix-layout-row-major", "-o", out])
-    elif (source_folder == CORE and name.endswith(".comp")) or name == "skin.comp":
+    elif (source_folder.is_relative_to(CORE) and name.endswith(".comp")) or name == "skin.comp":
         # The storage buffer shader only writes. WebGPU exposes read_write
         # as the declaration and has no write-only storage buffer type.
         adjusted = directory / "storage.spv"
@@ -125,29 +135,28 @@ def main():
         parser.error("naga-cli 30.0.0 required")
     if not args.validate_packaged and run([args.slang, "-version"]) != "2026.1-52-gc8ddf20bb":
         parser.error("slangc from Vulkan SDK 1.4.341.1 required")
-    recipe = json.loads((STANDARD / "manifest.json").read_bytes())["artifacts"]
-    modules = [module for module in sorted(CORE.glob("*.spv")) if module.name != "composite.frag.spv"]
+    catalog = standard_programs()
+    recipe = {Path(name).name: record for name, record in catalog["modules"].items()}
+    owners = json.loads(Path(__file__).with_name("verification-assets.json").read_bytes())
+    modules = [module for module in sorted(CORE.glob("*/generated/vulkan/*.spv")) if module.name != "composite.frag.spv"]
     native_paths = {}
     packaged_paths = {}
-    output_assets = ROOT / "assets/bistro/shaders"
-    core_manifest = json.loads((CORE / "dxil/manifest.json").read_bytes())["artifacts"]
-    for key in core_manifest:
-        if key.startswith("../../sashiko-renderer/shaders/output/"):
-            name = Path(key).name
-            module = STANDARD / "output" / (name + ".spv")
-            modules.append(module)
-            native_paths[module] = output_assets / "vulkan/output" / module.name
-            packaged_paths[module] = output_assets / "webgpu/output" / (name + ".wgsl")
-    for name, record in recipe.items():
+    for name, record in catalog["modules"].items():
+        if record["group"] == "virtual_shadow":
+            continue
         module = STANDARD / (name + ".spv")
         modules.append(module)
-        if "application_assets" in record:
-            assets = ROOT / record["application_assets"]
-            native_paths[module] = assets / "vulkan" / module.name
-            packaged_paths[module] = assets / "webgpu" / (name + ".wgsl")
-    inputs = [Path(__file__).resolve(), STANDARD / "manifest.json", *modules,
-              *sorted(STANDARD.glob("*.hlsl")), *sorted(STANDARD.glob("*.hlsli"))]
-    outputs = [module.with_suffix(".wgsl") for module in modules]
+        assets = ROOT / owners[name]
+        native_paths[module] = assets / "vulkan" / (name + ".spv")
+        packaged_paths[module] = assets / "webgpu" / (name + ".wgsl")
+    reviewed = Path(__file__).with_name("standard-reviewed.json")
+    inputs = [Path(__file__).resolve(), reviewed, Path(__file__).with_name("standard-programs.json"),
+              *modules, *(STANDARD / path for path in json.loads(reviewed.read_bytes())["sources"])]
+    outputs = [
+        module.with_suffix(".wgsl") if module in native_paths
+        else module.parent.parent / "webgpu" / module.with_suffix(".wgsl").name
+        for module in modules
+    ]
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         output_paths = {}
@@ -161,7 +170,7 @@ def main():
             if external and packaged.is_file():
                 output_paths[dest] = packaged
             if not args.validate_packaged or (external and dest not in output_paths):
-                data = generate(native, work, args, recipe, source_folder=module.parent)
+                data = generate(native, work, args, recipe, source_folder=STANDARD if external else module.parent)
                 if dest in output_paths:
                     if packaged.read_bytes().replace(b"\r\n", b"\n") != data:
                         raise SystemExit(f"stale application shader: {packaged.relative_to(ROOT)}")
@@ -191,7 +200,21 @@ def main():
             raise SystemExit("stale WGSL package; run tools/shaders/webgpu.py")
     else:
         MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    index = STANDARD.parent / "src/shader_assets/digests.json"
+    data = runtime_index(json.loads(reviewed.read_bytes())["modules"], standard_digests)
+    if args.check or args.validate_packaged:
+        if index.read_bytes() != data:
+            raise SystemExit("stale renderer shader digest index")
+    else:
+        index.parent.mkdir(exist_ok=True)
+        index.write_bytes(data)
     print(f"Validated {len(modules)} packaged WGSL modules.")
+
+
+def runtime_index(native, browser):
+    records = {name: [record["spv"], record["dxil"], browser.get(name)]
+               for name, record in native.items()}
+    return (json.dumps(records, sort_keys=True, indent=2) + "\n").encode()
 
 
 def digest(files, paths=None):

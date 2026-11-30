@@ -1,155 +1,112 @@
-"""Check that packaged Renderer and lighting bake shaders match their generated manifests without an SDK."""
-
+"""Verify source, embedded, and application-owned shader inventories without a compiler."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
 
-from build_material_programs import hash_file, object_pairs
+from build_material_programs import object_pairs
 
-
-RENDERER_SHADERS = Path("crates/sashiko-renderer/shaders")
-VIRTUAL_SHADOW_SHADERS = RENDERER_SHADERS / "virtual_shadow"
-BAKE_SHADERS = Path("crates/sashiko-lighting-bake/shaders")
-CORE_SHADERS = Path("crates/sashiko-renderer-core/shaders")
-ARTIFACT_SUFFIXES = ("spv", "dxil", "reflection.txt", "spirv-reflection.json")
-ASSET_SUFFIXES = (".hlsl", ".hlsli", *(f".{suffix}" for suffix in ARTIFACT_SUFFIXES))
+STANDARD = Path("crates/sashiko-renderer/shaders")
+BAKE = Path("crates/sashiko-lighting-bake/shaders")
+TOOLS = Path("tools/shaders")
 
 
-def output_hashes(core_manifest: dict, application_files: dict) -> dict[str, str]:
-    """The shared shader generator records these fragments alongside the fullscreen vertex stage."""
-    expected = {}
-    prefix = "../../sashiko-renderer/shaders/output/"
-    for key, record in core_manifest["artifacts"].items():
-        if not key.startswith(prefix):
-            continue
-        variant = key.removeprefix(prefix)
-        if not re.fullmatch(r"(?:tone_neutral|sdr(?:_fxaa)?(?:_linear)?)\.frag", variant):
-            raise ValueError(f"Unknown standard output variant: {variant}")
-        source = variant.replace("_linear.frag", ".frag")
-        name = f"output/{source}.hlsl"
-        if expected.setdefault(name, record["source_utf8_lf"]) != record["source_utf8_lf"]:
-            raise ValueError(f"Variants disagree on the SHA-256 of {name}")
-        assets = Path("assets/bistro/shaders")
-        application_files[assets / "vulkan/output" / (variant + ".spv")] = record["spirv"]
-        application_files[assets / "d3d12/output" / (variant + ".dxil")] = record["dxil"]
-        for suffix, field in [
-            ("reflection.txt", "reflection"),
-            ("spirv-reflection.json", "spirv_reflection"),
-        ]:
-            expected[f"output/dxil/{variant}.{suffix}"] = record[field]
-    for license_name, digest in core_manifest["licenses"].items():
-        if not re.fullmatch(r"[A-Za-z0-9.-]+\.txt", license_name):
-            raise ValueError(f"Invalid standard output license name: {license_name}")
-        expected[f"output/licenses/{license_name}"] = digest
-    return expected
+def load(path):
+    return json.loads(path.read_bytes(), object_pairs_hook=object_pairs)
 
 
-def verify(root: Path, package: Path) -> tuple[int, int]:
-    shaders = root / package
-    core_shaders = root / CORE_SHADERS
-    manifest = json.loads(
-        (shaders / "manifest.json").read_text(encoding="utf-8"),
-        object_pairs_hook=object_pairs,
-    )
-    if type(manifest["schema"]) is not int or manifest["schema"] != 2:
-        raise ValueError(f"Expected shader manifest schema 2 in {package}")
-    artifacts = manifest["artifacts"]
-    includes = manifest["includes"]
-    if not isinstance(artifacts, dict) or not artifacts or not isinstance(includes, dict):
-        raise ValueError(f"{package} manifest requires an artifact table and an include table")
-
-    sources = {}
-    generated = {}
-    application_files = {}
-    for name, artifact in artifacts.items():
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+\.(vert|frag|comp)", name):
-            raise ValueError(f"Invalid shader variant name: {name!r}")
-        source = artifact["source"]
-        stage = name.rsplit(".", 1)[1]
-        if not re.fullmatch(rf"[a-zA-Z0-9_-]+\.{stage}\.hlsl", source):
-            raise ValueError(f"Invalid source for {name}: {source!r}")
-        source_hash = artifact["source_utf8_lf"]
-        if sources.setdefault(source, source_hash) != source_hash:
-            raise ValueError(f"Variants disagree on the SHA-256 of {source}")
-        for suffix in ARTIFACT_SUFFIXES:
-            filename = f"{name}.{suffix}"
-            path = filename if suffix == "spv" else f"dxil/{filename}"
-            if "application_assets" in artifact and suffix in ("spv", "dxil"):
-                directory = Path(artifact["application_assets"])
-                if directory.is_absolute() or ".." in directory.parts:
-                    raise ValueError(f"Invalid application shader directory for {name}")
-                backend = "vulkan" if suffix == "spv" else "d3d12"
-                subdir = "virtual_shadow" if package == VIRTUAL_SHADOW_SHADERS else ""
-                application_files[directory / backend / subdir / filename] = artifact[suffix]
-            else:
-                generated[path] = artifact[suffix]
-    for name in includes:
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+\.hlsli", name):
-            raise ValueError(f"Invalid shader include name: {name!r}")
-
-    pins = {"toolchain_sha256": core_shaders / "dxil-toolchain.json"}
-    shared = {}
-    if package == VIRTUAL_SHADOW_SHADERS:
-        for name in ("material_sampling.hlsli", "raster_abi.hlsli", "raster_vertex.hlsli",
-                     "virtual_shadow_lookup.hlsli", "virtual_shadow_math.hlsli"):
-            shared[f"../{name}"] = includes[name]
-    local_includes = {name: digest for name, digest in includes.items() if f"../{name}" not in shared}
-    expected = sources | local_includes | generated
-    if package == RENDERER_SHADERS:
-        pins["renderer_shaders_sha256"] = core_shaders / "dxil/manifest.json"
-    for field, path in pins.items():
-        if hash_file(path) != manifest[field]:
-            raise ValueError(f"SHA-256 differs from the {package} manifest: {path.relative_to(root)}")
-    if package == RENDERER_SHADERS:
-        core_manifest = json.loads(
-            pins["renderer_shaders_sha256"].read_text(encoding="utf-8"),
-            object_pairs_hook=object_pairs,
-        )
-        expected.update(output_hashes(core_manifest, application_files))
-    output = shaders / "output"
-    actual = {
-        path.relative_to(shaders).as_posix()
-        for path in shaders.rglob("*")
-        if path.is_file() and (path.name.lower().endswith(ASSET_SUFFIXES) or path.is_relative_to(output))
-        and not (package == RENDERER_SHADERS and path.is_relative_to(root / VIRTUAL_SHADOW_SHADERS))
-    }
-    inventory = expected.keys()
-    if inventory != actual:
-        missing = sorted(inventory - actual)
-        unlisted = sorted(actual - inventory)
-        raise ValueError(f"{package} shader inventory differs: missing={missing}, unlisted={unlisted}")
-
-    for name, digest in (expected | shared).items():
-        path = shaders / name
-        if path.suffix in (".spv", ".dxil"):
-            actual_digest = hash_file(path)
-        else:
-            # The generator writes UTF-8 without a BOM and normalizes CRLF to LF.
-            data = path.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").encode("utf-8")
-            actual_digest = hashlib.sha256(data).hexdigest()
-        if actual_digest != digest:
-            raise ValueError(f"SHA-256 differs from the shader manifest: {package / name}")
-
-    for path, digest in application_files.items():
-        if hash_file(root / path) != digest:
-            raise ValueError(f"SHA-256 differs from the shader manifest: {path}")
-    return (sum(name.endswith(".spv") for name in expected)
-            + sum(path.suffix == ".spv" for path in application_files)), len(includes)
+def check(path, expected):
+    data = path.read_bytes()
+    if path.suffix not in (".dxil", ".spv"):
+        data = data.replace(b"\r\n", b"\n")
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"SHA-256 differs: {path}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    args = parser.parse_args()
-    try:
-        for package in (RENDERER_SHADERS, VIRTUAL_SHADOW_SHADERS, BAKE_SHADERS):
-            artifacts, includes = verify(args.root, package)
-            print(f"Verified {package} manifest for {artifacts} variants and {includes} includes.")
-    except (KeyError, OSError, TypeError, ValueError) as error:
-        parser.exit(1, f"{error}\nRegenerate and verify shaders with the pinned SDK.\n")
+def inventory(folder, expected):
+    actual = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    if actual != expected:
+        raise ValueError(f"{folder}: missing={sorted(expected - actual)}, unlisted={sorted(actual - expected)}")
+
+
+def verify_standard(root):
+    tools = root / TOOLS
+    shader_root = root / STANDARD
+    catalog = load(tools / "standard-programs.json")
+    reviewed = load(tools / "standard-reviewed.json")
+    owners = load(tools / "verification-assets.json")
+    check(tools / "dxil-toolchain.json", reviewed["toolchain_sha256"])
+    check(tools / "standard-programs.json", reviewed["programs_sha256"])
+    sources = {r["source"] for r in catalog["modules"].values()}
+    for group in catalog["groups"].values():
+        sources.update(group["includes"])
+    if sources != reviewed["sources"].keys():
+        raise ValueError("standard source inventory differs")
+    inputs = reviewed["sources"] | reviewed["licenses"]
+    inventory(shader_root, set(inputs))
+    for name, digest in inputs.items():
+        check(shader_root / name, digest)
+    if catalog["modules"].keys() != reviewed["modules"].keys() or owners.keys() != catalog["modules"].keys():
+        raise ValueError("standard module inventory differs")
+    fixtures = shader_root.parent / "tests/fixtures/reflection"
+    for path in fixtures.rglob("*"):
+        if path.is_file():
+            relative = path.relative_to(fixtures).as_posix()
+            suffix = "spirv-reflection.json" if relative.endswith(".spirv-reflection.json") else "reflection.txt"
+            module = relative.removesuffix("." + suffix)
+            check(path, reviewed["modules"][module][suffix])
+    for name, record in reviewed["modules"].items():
+        directory = Path(owners[name])
+        if directory.is_absolute() or ".." in directory.parts:
+            raise ValueError(f"invalid asset owner: {directory}")
+        for ext, backend in (("spv", "vulkan"), ("dxil", "d3d12")):
+            check(root / directory / backend / (name + "." + ext), record[ext])
+
+
+def verify_core(root):
+    folder = root / TOOLS / "core"
+    reviewed = load(folder / "reviewed.json")
+    check(folder.parent / "dxil-toolchain.json", reviewed["toolchain_sha256"])
+    check(folder / "dxil-contracts.json", reviewed["contracts_sha256"])
+    check(folder / "managed-abi.ps1", reviewed["managed_abi_verifier_utf8_lf_sha256"])
+    programs = load(folder / "programs.json")
+    if {p["source"] for p in programs} != reviewed["artifacts"].keys():
+        raise ValueError("core module inventory differs")
+    for program in programs:
+        source = folder / program["source"]
+        record = reviewed["artifacts"][program["source"]]
+        check(source, record["source_utf8_lf"])
+        check(folder / program["spirv"], record["spirv"])
+        check(folder / program["destination"] / (source.name + ".dxil"), record["dxil"])
+        for field, ext in (("hlsl", "hlsl"), ("reflection", "reflection.txt"),
+                           ("spirv_reflection", "spirv-reflection.json")):
+            if field in record:
+                check(folder / program["reflection"] / (source.name + "." + ext), record[field])
+
+
+def verify_bake(root, feature):
+    folder = root / BAKE / feature
+    manifest = load(folder / "manifest.json")
+    check(root / TOOLS / "dxil-toolchain.json", manifest["toolchain_sha256"])
+    files = dict(manifest["includes"])
+    for name, record in manifest["artifacts"].items():
+        source = record["source"]
+        if files.setdefault(source, record["source_utf8_lf"]) != record["source_utf8_lf"]:
+            raise ValueError(f"variants disagree on source hash: {source}")
+        for ext, backend in (("spv", "vulkan"), ("dxil", "d3d12"),
+                             ("reflection.txt", "reflection"), ("spirv-reflection.json", "reflection")):
+            files[f"generated/{backend}/{name}.{ext}"] = record[ext]
+    inventory(folder, set(files) | {"manifest.json"})
+    for name, digest in files.items():
+        check(folder / name, digest)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    args = parser.parse_args()
+    verify_core(args.root)
+    verify_standard(args.root)
+    for feature in ("transport", "film"):
+        verify_bake(args.root, feature)
+    print("Verified renderer sources, ABI fixtures, application assets and embedded bake shaders.")

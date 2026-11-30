@@ -118,7 +118,7 @@ jobs:
       - run: npm test --prefix tools/bistro-validator
       - name: Check managed shader ABI contracts without an SDK
         shell: pwsh
-        run: ./crates/sashiko-renderer-core/shaders/test-managed-abi.ps1
+        run: ./tools/shaders/core/test-managed-abi.ps1
       - name: Verify rendering and lighting bake shader packages without an SDK
         run: |
           python -B -m unittest discover -s tools/shaders -p 'test_*.py'

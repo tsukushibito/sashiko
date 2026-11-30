@@ -233,16 +233,16 @@ mod tests {
 
         let fragment = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/shaders/dxil/pbr_forward_plus_transformed.frag.reflection.txt"
+            "/tests/fixtures/reflection/pbr_forward_plus_transformed.frag.reflection.txt"
         ));
         for vertex in [
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/shaders/dxil/pbr_transformed_small.vert.reflection.txt"
+                "/tests/fixtures/reflection/pbr_transformed_small.vert.reflection.txt"
             )),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/shaders/dxil/pbr_transformed.vert.reflection.txt"
+                "/tests/fixtures/reflection/pbr_transformed.vert.reflection.txt"
             )),
         ] {
             for (semantic, index) in [("TEXCOORD", "4"), ("SV_Position", "0")] {
@@ -261,32 +261,44 @@ mod tests {
             (
                 transformed_programs(InstanceTier::Small, TransformTechnique::ForwardPlus).opaque,
                 include_str!(
-                    "../../../shaders/dxil/pbr_transformed_small.vert.spirv-reflection.json"
+                    "../../../tests/fixtures/reflection/pbr_transformed_small.vert.spirv-reflection.json"
                 ),
-                include_str!("../../../shaders/dxil/pbr_transformed_small.vert.reflection.txt"),
+                include_str!(
+                    "../../../tests/fixtures/reflection/pbr_transformed_small.vert.reflection.txt"
+                ),
                 &[0][..],
                 InstanceTier::Small,
             ),
             (
                 transformed_programs(InstanceTier::Small, TransformTechnique::Deferred).opaque,
                 include_str!(
-                    "../../../shaders/dxil/gbuffer_transformed_small.vert.spirv-reflection.json"
+                    "../../../tests/fixtures/reflection/gbuffer_transformed_small.vert.spirv-reflection.json"
                 ),
-                include_str!("../../../shaders/dxil/gbuffer_transformed_small.vert.reflection.txt"),
+                include_str!(
+                    "../../../tests/fixtures/reflection/gbuffer_transformed_small.vert.reflection.txt"
+                ),
                 &[0][..],
                 InstanceTier::Small,
             ),
             (
                 transformed_opaque_program(),
-                include_str!("../../../shaders/dxil/pbr_transformed.vert.spirv-reflection.json"),
-                include_str!("../../../shaders/dxil/pbr_transformed.vert.reflection.txt"),
+                include_str!(
+                    "../../../tests/fixtures/reflection/pbr_transformed.vert.spirv-reflection.json"
+                ),
+                include_str!(
+                    "../../../tests/fixtures/reflection/pbr_transformed.vert.reflection.txt"
+                ),
                 &[0][..],
                 InstanceTier::Full,
             ),
             (
                 transformed_shadow_program(),
-                include_str!("../../../shaders/dxil/shadow_transformed.vert.spirv-reflection.json"),
-                include_str!("../../../shaders/dxil/shadow_transformed.vert.reflection.txt"),
+                include_str!(
+                    "../../../tests/fixtures/reflection/shadow_transformed.vert.spirv-reflection.json"
+                ),
+                include_str!(
+                    "../../../tests/fixtures/reflection/shadow_transformed.vert.reflection.txt"
+                ),
                 &[0, 4][..],
                 InstanceTier::Full,
             ),
