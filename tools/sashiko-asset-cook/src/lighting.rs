@@ -613,24 +613,20 @@ pub(crate) fn run(
         || reflections::bake(dir, scene, settings, &store, &world, light, fallback),
     )?;
     let surface_start = Instant::now();
-    let mut images = Vec::new();
     let bake = world.prepare_surface_bake([light], backend, settings.surface_rays())?;
     eprintln!("Surface bake backend: {:?}", bake.execution().method);
-    layout.bake_gpu_pages(
+    let (records, pages): (Vec<_>, Vec<_>) = gutters::bake_pages(
+        dir,
+        &layout,
         bake,
-        &(0..layout.gpu_page_count()).collect::<Vec<_>>(),
-        |_, record, bytes| {
-            images.push((record, bytes));
-            Ok(())
-        },
-    )?;
-    gutters::stitch(&mut images, &tile_groups, &entries)?;
-    let mut pages = Vec::new();
-    let mut records = Vec::new();
-    for (record, bytes) in images {
-        pages.push(object(dir, &bytes)?);
-        records.push(record);
-    }
+        &tile_groups,
+        &entries,
+        |record, bytes| Ok((record, object(dir, &bytes)?)),
+    )?
+    .into_iter()
+    .unzip();
+    let stored_bytes: u64 = pages.iter().map(|p| p.size).sum();
+    eprintln!("Surface page objects: {stored_bytes} bytes");
     let index = object(
         dir,
         &SurfaceLightmapIndex::new(1, records, diffuse.hash.to_bytes())?.to_bytes(),
