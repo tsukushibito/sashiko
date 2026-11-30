@@ -582,6 +582,161 @@
         "RENDERER_LINEAR_OUTPUT=1"
       ],
       "group": "output"
+    },
+    "compact_pbr.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_gbuffer.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_all_lights.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_forward_plus.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_forward_plus_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_all_lights_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_gbuffer_transformed.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_half_pbr_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_gbuffer_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_half_gbuffer_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_all_lights_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_half_pbr_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_pbr_all_lights_transformed_indirect_shadow.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_gbuffer_transformed_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
+    },
+    "compact_half_gbuffer_transformed_indirect_shadow.frag": {
+      "source": "deferred/gbuffer.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard"
     }
   },
   "groups": {
