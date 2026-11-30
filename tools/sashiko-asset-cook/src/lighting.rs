@@ -517,21 +517,11 @@ pub(crate) fn run(
             }
             let key = (prim.mesh.hash, reduced.hash);
             if let std::collections::hash_map::Entry::Vacant(v) = uv_cache.entry(key) {
-                let coords = |vertex: &sashiko_asset::MeshVertex| {
-                    if ground {
-                        Vec2::new(vertex.position[0], vertex.position[2])
-                    } else {
-                        Vec2::from(vertex.uv)
-                    }
-                };
-                let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-                for vert in source.vertices.iter().chain(&low.vertices) {
-                    lo = lo.min(coords(vert));
-                    hi = hi.max(coords(vert));
-                }
-                // A collapsed axis maps to zero. The face test below names the
-                // affected placement and LOD, including in an authoring preview.
-                let span = (hi - lo).max(Vec2::splat(f32::MIN_POSITIVE));
+                let projection = charts::Projection::new(
+                    &source,
+                    (reduced != prim.mesh).then_some(&*low),
+                    ground,
+                );
                 let mut coordinates = HashMap::new();
                 for (reference, m) in [(reduced, &low), (prim.mesh, &source)] {
                     if coordinates.contains_key(&reference.hash) {
@@ -540,10 +530,7 @@ pub(crate) fn run(
                     let uv: Vec<_> = if let Some(chart) = generated.get(&reference.hash) {
                         chart.uv.clone()
                     } else {
-                        m.vertices
-                            .iter()
-                            .map(|v| ((coords(v) - lo) / span).to_array())
-                            .collect()
+                        m.vertices.iter().map(|v| projection.uv(v)).collect()
                     };
                     if !preview {
                         let bytes: Vec<_> =
@@ -619,6 +606,17 @@ pub(crate) fn run(
                         return Err(issue.take().unwrap().into());
                     }
                 }
+            }
+            if let Some(target) = metrics.world_density[chart_sources[id]] {
+                let area = charts::required_area(
+                    &indices,
+                    |i| vertices[i as usize].position,
+                    |i| vertices[i as usize].lightmap_uv,
+                    target,
+                );
+                extent = charts::fit_extent(extent, area).ok_or_else(|| {
+                    format!("metric placement {id} exceeds the page after world-space rounding")
+                })?;
             }
             receivers.push(StaticReceiver {
                 placement: u32::try_from(id)?,
