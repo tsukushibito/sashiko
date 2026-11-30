@@ -5,6 +5,7 @@
     any(feature = "vulkan", all(windows, feature = "d3d12"))
 ))]
 
+#[allow(dead_code)]
 #[path = "../src/shaders.rs"]
 mod shaders;
 use sashiko_renderer::canvas::{self, CanvasFragment, Layer, Paint};

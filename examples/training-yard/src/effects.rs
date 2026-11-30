@@ -59,6 +59,8 @@ pub(crate) fn host(
     let image_program = canvas_program(CanvasFragment::Image)?;
     let fill_program = canvas_program(CanvasFragment::Fill)?;
     let output = ImageDesc::rgba8(48, 24);
+    let encoding = SdrOutput::capture(false);
+    let output_programs = crate::shaders::output(format, encoding)?;
     plan.reserve_readback("lane capture", output)?;
     let prep = plan.preparation_mut();
     for cam in [full, small] {
@@ -67,7 +69,7 @@ pub(crate) fn host(
     }
     prep.reserve_raster_pass("exposure", SampleCount::X1, |p| {
         p.attachment()?;
-        p.draws(&output::tone_map_neutral_pipeline().program, 1)
+        p.draws(&output_programs.tone_pipeline().program, 1)
     })?;
     prep.reserve_raster_pass("canvas", SampleCount::X1, |p| {
         p.transient_attachment("host viewport", ImageDesc::rgba16_float(48, 24))?;
@@ -76,13 +78,12 @@ pub(crate) fn host(
         }
         Ok(())
     })?;
-    let encoding = SdrOutput::capture(false);
     prep.reserve_sampler(canvas::IMAGE_SAMPLER);
     prep.reserve_sampler(output::TONE_MAP_SAMPLER);
     prep.reserve_sampler(encoding.sampler());
     prep.reserve_raster_pass("encode", SampleCount::X1, |p| {
         p.transient_attachment("encoded", output)?;
-        p.draws(&encoding.pipeline().program, 1)
+        p.draws(&output_programs.sdr_pipeline().program, 1)
     })?;
     plan.prepare_runtime(&mut runtime)?;
     let mut pool = GraphPool::new(runtime.limits().graph, 1)?;
@@ -98,7 +99,7 @@ pub(crate) fn host(
         let source = graph.image_view(hdr, 0, 0)?;
         let [w, h] = camera.extent;
         let linear = graph.image("tone mapped", ImageDesc::rgba16_float(w, h))?;
-        output::tone_map_neutral(&mut graph, "exposure", source, linear, 1.)?;
+        output_programs.tone_map(&mut graph, "exposure", source, linear, 1.)?;
         let layer = Layer {
             paint: Paint::Image(graph.image_view(linear, 0, 0)?),
             rect: RasterRect::new(0, 0, 48, 24),
@@ -115,7 +116,7 @@ pub(crate) fn host(
         )?;
         let source = graph.image_view(viewport, 0, 0)?;
         let encoded = graph.image("encoded", output)?;
-        output::write_sdr(&mut graph, "encode", source, encoded, encoding)?;
+        output_programs.write_sdr(&mut graph, "encode", source, encoded)?;
         let read = graph.readback_image("lane capture", encoded)?;
         let ticket = runtime.submit(&graph.compile()?)?;
         histories.publish(&ticket)?;

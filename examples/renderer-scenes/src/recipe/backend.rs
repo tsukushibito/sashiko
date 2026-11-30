@@ -1,9 +1,10 @@
 //! Explicit preparation budgets and backend-specific acceptance diagnostics.
 
 use super::{
-    Error, Options, lifecycle,
+    Error, Options,
     pipeline::{Budget, PreparedSet},
 };
+use sashiko_renderer::passes::output::SdrProgram;
 use sashiko_renderer_core::capacity::Preparation;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use sashiko_renderer_core::runtime::RuntimeConfig;
@@ -54,7 +55,7 @@ fn limits(options: &Options, budget: &Budget) -> RuntimeLimits {
 }
 
 fn prepare_set(
-    resource_checks: bool,
+    mip_program: Option<&SdrProgram>,
     buffers: &[(u64, usize)],
     samplers: &[sashiko_renderer_core::program::SamplerDescriptor],
     images: &[(ImageDesc, usize)],
@@ -87,9 +88,9 @@ fn prepare_set(
         compute: programs.compute,
         samplers: programs.samplers,
     })?;
-    if resource_checks {
+    if let Some(program) = mip_program {
         preparation.add_working_set(WorkingSet {
-            raster: &[lifecycle::MIP_PROBE_SDR.pipeline()],
+            raster: &[program.pipeline()],
             ..WorkingSet::default()
         })?;
     }
@@ -112,7 +113,7 @@ pub(super) fn create(options: &Options, budget: &Budget) -> Result<Runtime, Erro
     let config = config(options, budget)?;
     let prepared = budget.prepared.as_ref().expect("prepared Bistro pipeline");
     let set = prepare_set(
-        options.resource_checks,
+        options.mip_program.as_ref(),
         &budget.buffers,
         &budget.samplers,
         &budget.images,
@@ -133,7 +134,7 @@ pub(super) fn open(
     let config = config(options, budget)?;
     let prepared = budget.prepared.as_ref().expect("prepared Bistro pipeline");
     let set = prepare_set(
-        options.resource_checks,
+        options.mip_program.as_ref(),
         &budget.buffers,
         &budget.samplers,
         &budget.images,
@@ -158,7 +159,7 @@ pub(super) fn resize(
     prepared: &PreparedSet,
 ) -> Result<(), Error> {
     let preparation = prepare_set(
-        options.resource_checks,
+        options.mip_program.as_ref(),
         &budget.resized_buffers(prepared),
         &budget.samplers,
         &Budget::frame_images(options, prepared),
@@ -283,7 +284,7 @@ pub(super) async fn wait_upload(
 pub(super) fn canvas_preparation(budget: &Budget) -> Result<Preparation, Error> {
     let prepared = budget.prepared.as_ref().ok_or("missing prepared scene")?;
     prepare_set(
-        false,
+        None,
         &budget.buffers,
         &budget.samplers,
         &budget.images,

@@ -6,7 +6,6 @@ use sashiko_renderer::pbr::{AlphaMode, Transform};
 use sashiko_renderer::{
     passes::{
         bloom::{BloomPrograms, PreparedBloom},
-        output::SdrOutput,
         pbr::{MATERIAL_BYTES, VERTEX_BYTES},
     },
     pbr::{
@@ -379,7 +378,7 @@ pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Con
             resolution: SHADOW_RESOLUTION,
             ..ShadowSettings::default()
         }),
-        output: Some(SdrOutput::capture(false)),
+        output: None,
         samples: settings.samples,
         camera_storage: CameraStorage::Transient,
     };

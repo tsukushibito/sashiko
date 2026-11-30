@@ -109,7 +109,7 @@ struct LocalLights {
 impl LocalLights {
     fn new(
         prep: &mut Preparation,
-        config: Config,
+        config: &Config,
         limits: SceneLimits,
         technique: TransformTechnique,
         tier: Option<InstanceTier>,
@@ -213,7 +213,7 @@ pub(crate) struct PreparedScene {
 
 impl PreparedScene {
     pub(crate) fn new(
-        config: Config,
+        mut config: Config,
         limits: SceneLimits,
         programs: Programs,
         opaque_uses_lighting: bool,
@@ -243,7 +243,7 @@ impl PreparedScene {
             })?;
             Some(LocalLights::new(
                 &mut preparation,
-                config,
+                &config,
                 limits,
                 technique,
                 tier,
@@ -474,7 +474,10 @@ impl PreparedScene {
         }
         let output = config
             .output
-            .map(|output| PreparedOutput::prepare(&mut preparation, config.extent, output))
+            .take()
+            .map(|output| {
+                PreparedOutput::prepare_with_programs(&mut preparation, config.extent, output)
+            })
             .transpose()?;
         Ok(Self {
             config,
@@ -515,8 +518,8 @@ impl PreparedScene {
         })
     }
 
-    pub(crate) fn config(&self) -> Config {
-        self.config
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
     }
 
     pub(crate) fn preparation(&self) -> &Preparation {
@@ -796,9 +799,10 @@ impl PreparedScene {
     pub(crate) fn checked_output(
         &self,
         exposure: f32,
-    ) -> Result<(PreparedOutput, Exposure), GraphError> {
+    ) -> Result<(&PreparedOutput, Exposure), GraphError> {
         let output = self
             .output
+            .as_ref()
             .ok_or_else(|| GraphError::invalid_input("standard SDR output was not prepared"))?;
         Ok((output, PreparedOutput::validate_exposure(exposure)?))
     }

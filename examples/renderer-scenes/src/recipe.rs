@@ -153,6 +153,8 @@ struct Options {
     standard_shader_root: PathBuf,
     tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling,
     deferred_programs: deferred::DeferredPrograms,
+    output_programs: Option<sashiko_renderer::passes::output::OutputPrograms>,
+    mip_program: Option<sashiko_renderer::passes::output::SdrProgram>,
     sample_count: sashiko_renderer_core::graph::SampleCount,
     pipeline: PipelineMode,
     shader_assets: Option<shader_assets::Selection>,
@@ -454,7 +456,7 @@ impl Options {
     }
 
     fn captures_aa_off(&self) -> bool {
-        !self.windowed && self.aa
+        self.api != "webgpu" && !self.windowed && self.aa
     }
 
     fn validate_lighting_extent(&self) -> Result<(), Error> {
@@ -503,6 +505,8 @@ impl Options {
             resource_checks: false,
             bloom: Bloom::Off,
             standard_shader_root: crate::shared::shader_assets::default_root(),
+            output_programs: None,
+            mip_program: None,
             tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling::metadata(),
             deferred_programs: deferred::DeferredPrograms::metadata(true),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
@@ -928,6 +932,15 @@ impl Options {
                 result.look == camera::Look::O3deAtrium,
                 |name| read_module(&result.standard_shader_root, format, name),
             )?;
+        }
+        if result.resource_checks && require_backend(&result.api).is_ok() {
+            use crate::shared::shader_assets::{read_module, shader_format};
+            use sashiko_renderer::passes::output::{OutputFragment, SdrOutput, SdrProgram};
+            let format = shader_format(&result.api)?;
+            let settings = SdrOutput::capture(false);
+            let name = OutputFragment::Sdr(settings).module();
+            let bytes = read_module(&result.standard_shader_root, format, name)?;
+            result.mip_program = Some(SdrProgram::import(format, settings, &bytes)?);
         }
         Ok(result)
     }

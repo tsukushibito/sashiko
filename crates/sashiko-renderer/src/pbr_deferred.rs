@@ -58,6 +58,7 @@ pub fn prepare(
         blend: blend_program(),
         shadow: shadow_program(),
     };
+    let extent = config.extent;
     let mut common = PreparedScene::new(
         config,
         limits,
@@ -67,7 +68,7 @@ pub fn prepare(
         Some(TransformTechnique::Deferred),
         None,
     )?;
-    passes::reserve_passes(common.preparation_mut(), config.extent, true, &shaders)?;
+    passes::reserve_passes(common.preparation_mut(), extent, true, &shaders)?;
     Ok(Prepared { common, shaders })
 }
 
@@ -179,6 +180,7 @@ impl Prepared {
         exposure: f32,
     ) -> Result<FrameImages, GraphError> {
         let (output, exposure) = self.common.checked_output(exposure)?;
+        let output = output.clone();
         let scene = self.add_scene(graph, frame)?;
         let output =
             output.append_validated(graph, graph.image_view(scene.hdr, 0, 0)?, exposure)?;

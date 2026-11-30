@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use sashiko_renderer::{
     passes::{
         bloom::{BloomPrograms, PreparedBloom},
-        output::{PreparedOutput, SdrImage},
+        output::{OutputPrograms, PreparedOutput},
     },
     pbr, pbr_forward,
 };
@@ -14,7 +14,7 @@ use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
     graph::{
         Attachment, Binding, BufferDesc, BufferHandle, Graph, GraphError, ImageDesc, ImageHandle,
-        ImageView, LoadOp, RasterAttachments, RasterPass, SampleCount, StoreOp,
+        LoadOp, RasterAttachments, RasterPass, SampleCount, StoreOp,
     },
     program::{ManagedRasterProgram, RasterPipelineRequest},
 };
@@ -27,6 +27,7 @@ use super::{
 pub(super) struct Prepared {
     preparation: Preparation,
     recipe: Recipe,
+    output: PreparedOutput,
     bloom: PreparedBloom,
     defaults: Option<pbr::PreparedDefaults>,
 }
@@ -60,7 +61,7 @@ impl Prepared {
                 samples: options.sample_count,
                 camera_storage,
                 shadows: options.shadows.then(pbr::ShadowSettings::default),
-                output: Some(options.sdr_output()),
+                output: None,
             };
             let primitives = scene.primitives.len();
             let instance_draws = options.instances.draws();
@@ -194,9 +195,23 @@ impl Prepared {
             layout.visibility().reserve(&mut preparation)?;
         }
         let bloom = bloom_programs.prepare(&mut preparation, hdr)?;
+        let extent = [options.width, options.height];
+        let programs = if let Some(programs) = &options.output_programs {
+            programs.clone()
+        } else if super::require_backend(&options.api).is_ok() {
+            crate::shared::shader_assets::load_output(
+                &options.standard_shader_root,
+                &options.api,
+                options.sdr_output(),
+            )?
+        } else {
+            OutputPrograms::metadata(options.sdr_output())
+        };
+        let output = PreparedOutput::prepare_with_programs(&mut preparation, extent, programs)?;
         Ok(Self {
             preparation,
             recipe,
+            output,
             bloom,
             defaults,
         })
@@ -221,16 +236,22 @@ impl Prepared {
         }
     }
 
-    pub fn standard(&mut self) -> (&mut pipeline::GeometryPipeline, &PreparedBloom) {
+    pub fn standard(
+        &mut self,
+    ) -> (
+        &mut pipeline::GeometryPipeline,
+        &PreparedBloom,
+        &PreparedOutput,
+    ) {
         match &mut self.recipe {
-            Recipe::Standard(recipe) => (recipe, &self.bloom),
+            Recipe::Standard(recipe) => (recipe, &self.bloom, &self.output),
             Recipe::Reference(_) => unreachable!("expected a public recipe"),
         }
     }
 
-    pub fn reference(&self) -> (&Reference, &PreparedBloom) {
+    pub fn reference(&self) -> (&Reference, &PreparedBloom, &PreparedOutput) {
         match &self.recipe {
-            Recipe::Reference(recipe) => (recipe, &self.bloom),
+            Recipe::Reference(recipe) => (recipe, &self.bloom, &self.output),
             Recipe::Standard(_) => unreachable!("expected the comparison recipe"),
         }
     }
@@ -253,7 +274,6 @@ pub(super) struct Reference {
     mode: PipelineMode,
     deferred: deferred::DeferredPrograms,
     pub lights: Option<super::lighting::LightTable>,
-    output: PreparedOutput,
     pub opaque: ManagedRasterProgram,
     pub transparent: ManagedRasterProgram,
     pub instances: Option<ManagedRasterProgram>,
@@ -393,11 +413,6 @@ impl Reference {
                 ..Default::default()
             },
         )?;
-        let output = PreparedOutput::prepare(
-            preparation,
-            [options.width, options.height],
-            options.sdr_output(),
-        )?;
         Ok(Self {
             hdr,
             depth,
@@ -405,7 +420,6 @@ impl Reference {
             mode: options.pipeline,
             deferred,
             lights: local_lights,
-            output,
             opaque,
             transparent,
             instances,
@@ -469,11 +483,6 @@ impl Reference {
             )?;
         }
         Ok((hdr, Some(depth)))
-    }
-
-    pub fn add_output(&self, graph: &mut Graph, hdr: ImageHandle) -> Result<SdrImage, GraphError> {
-        let source: ImageView = graph.image_view(hdr, 0, 0)?;
-        Ok(self.output.add_passes(graph, source, 2.0)?.sdr)
     }
 }
 
@@ -558,10 +567,11 @@ mod tests {
                                             == [sashiko_renderer_core::ImageFormat::Rgba16Float])
                             );
                             assert!(set.raster.iter().any(|request| {
-                                request
-                                    .program
-                                    .same(&options.sdr_output().pipeline().program)
+                                request.sample_count == SampleCount::X1
+                                    && request.program.color_outputs()
+                                        == [sashiko_renderer_core::ImageFormat::Rgba8Unorm]
                             }));
+                            assert!(set.samplers.contains(&options.sdr_output().sampler()));
                             if bloom != Bloom::Off {
                                 assert!(reserves(ImageDesc::rgba16_float(
                                     width.div_ceil(4),

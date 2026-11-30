@@ -84,8 +84,16 @@ pub fn render_configured(
         .max(1);
     // Give enabled Bloom an emitter above its scene-linear threshold.
     let triangle = Triangle::for_view(bloom != Bloom::Off, settings.placement, settings.view)?;
-    let (config, limits) = scene::configuration(NonZeroUsize::new(frames).unwrap(), settings);
+    let (mut config, limits) = scene::configuration(NonZeroUsize::new(frames).unwrap(), settings);
     let format = api.config().shader_format();
+    use sashiko_renderer::passes::output::{OutputFragment, OutputPrograms, SdrOutput};
+    let output = SdrOutput::capture(false);
+    config.output = Some(OutputPrograms::import(
+        format,
+        output,
+        &bloom_assets::read(format, OutputFragment::ToneNeutral.module())?,
+        &bloom_assets::read(format, OutputFragment::Sdr(output).module())?,
+    )?);
     let shaders = sashiko_renderer::pipeline::GeometryPrograms::import(
         settings.technique,
         format,

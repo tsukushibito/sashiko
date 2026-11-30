@@ -211,7 +211,7 @@ impl StandardPipeline {
             camera_storage: CameraStorage::Transient,
             output: None,
         };
-        let recipe = GeometryPipeline::new(programs, config, limits)?;
+        let recipe = GeometryPipeline::new(programs, config.clone(), limits)?;
         let mut preparation = Preparation::new(limits.frames_in_flight);
         preparation.add_alternatives(&[recipe.preparation()])?;
         let virtual_shadows = virtual_enabled
@@ -223,7 +223,7 @@ impl StandardPipeline {
                 )
             })
             .transpose()?;
-        let defaults = pbr::Defaults::for_recipe(config).prepare(&mut preparation)?;
+        let defaults = pbr::Defaults::for_recipe(&config).prepare(&mut preparation)?;
         let unlit = ManagedRasterProgram::mesh_hdr();
         let mut raster = vec![sashiko_renderer_core::program::RasterPipelineRequest {
             program: unlit.clone(),

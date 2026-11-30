@@ -61,6 +61,18 @@ impl OutputFragment {
         // behavior. Core supplies the matching generated fullscreen vertex stage.
         unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(descriptor) }
     }
+
+    pub(super) const fn metadata(self) -> ManagedRasterProgram {
+        static NEUTRAL: RasterProgramDescriptor = TONE_LAYOUT;
+        static SDR: RasterProgramDescriptor = SDR_LAYOUT;
+        let template = match self {
+            Self::ToneNeutral => &NEUTRAL,
+            Self::Sdr(_) => &SDR,
+        };
+        // SAFETY: The program describes the reviewed ABI for preparation without
+        // a GPU. No backend can execute a metadata-only program.
+        unsafe { ManagedRasterProgram::from_trusted_descriptor(template) }
+    }
 }
 
 pub(crate) const fn film_composite() -> ManagedRasterProgram {

@@ -507,12 +507,13 @@ impl<'a> ViewFrame<'a> {
             .renderer
             .pipeline(id)?
             .output
+            .as_ref()
             .ok_or_else(|| GraphError::invalid_input("SDR output was not prepared"))?;
         if self.failed {
             return Err(GraphError::invalid_input("abandon failed view frame"));
         }
         self.failed = true;
-        let graph = self.graph();
+        let graph = self.graph.as_mut().expect("building frame");
         let source = graph.image_view(color, 0, 0)?;
         let result = output.append_to(
             graph,

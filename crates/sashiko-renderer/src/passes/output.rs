@@ -185,7 +185,14 @@ pub fn tone_map_neutral(
     exposure: f32,
 ) -> Result<PassHandle, GraphError> {
     let exposure = Exposure::new(exposure, name)?;
-    tone_map(graph, name, source, destination, exposure)
+    tone_map(
+        graph,
+        name,
+        source,
+        destination,
+        exposure,
+        &tone_map_neutral_pipeline().program,
+    )
 }
 
 fn tone_map(
@@ -194,6 +201,7 @@ fn tone_map(
     source: ImageView,
     destination: ImageHandle,
     exposure: Exposure,
+    program: &ManagedRasterProgram,
 ) -> Result<PassHandle, GraphError> {
     let color = output_view(graph, name, source, destination, ImageFormat::Rgba16Float)?;
     append(
@@ -201,7 +209,7 @@ fn tone_map(
         name,
         source,
         color,
-        tone_map_neutral_pipeline().program,
+        program,
         TONE_MAP_SAMPLER,
         RasterConstants::new(&[exposure.0.to_bits()])?,
     )
@@ -220,13 +228,31 @@ pub fn write_sdr(
     destination: ImageHandle,
     output: SdrOutput,
 ) -> Result<SdrImage, GraphError> {
+    encode_sdr(
+        graph,
+        name,
+        source,
+        destination,
+        output,
+        &output.pipeline().program,
+    )
+}
+
+fn encode_sdr(
+    graph: &mut Graph,
+    name: &str,
+    source: ImageView,
+    destination: ImageHandle,
+    output: SdrOutput,
+    program: &ManagedRasterProgram,
+) -> Result<SdrImage, GraphError> {
     let color = output_view(graph, name, source, destination, ImageFormat::Rgba8Unorm)?;
     append(
         graph,
         name,
         source,
         color,
-        output.pipeline().program,
+        program,
         output.sampler(),
         RasterConstants::default(),
     )?;
@@ -270,7 +296,7 @@ fn append(
     name: &str,
     source: ImageView,
     output: ImageView,
-    program: ManagedRasterProgram,
+    program: &ManagedRasterProgram,
     sampler: SamplerDescriptor,
     parameters: RasterConstants,
 ) -> Result<PassHandle, GraphError> {
@@ -299,7 +325,7 @@ fn append(
             }],
             depth: None,
         },
-        |raster| raster.draw_fullscreen(&program, &bindings, parameters),
+        |raster| raster.draw_fullscreen(program, &bindings, parameters),
     )
 }
 
@@ -376,26 +402,156 @@ pub struct OutputImages {
     pub sdr: SdrImage,
 }
 
+/// A reviewed SDR fragment with its encoding, FXAA choice and sampler.
+#[derive(Clone, Debug)]
+pub struct SdrProgram {
+    options: SdrOutput,
+    program: ManagedRasterProgram,
+}
+
+impl SdrProgram {
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        options: SdrOutput,
+        bytes: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        Ok(Self {
+            options,
+            program: OutputFragment::Sdr(options).import(format, bytes)?,
+        })
+    }
+
+    pub fn pipeline(&self) -> RasterPipelineRequest {
+        self.program.clone().into()
+    }
+
+    pub fn write(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        source: ImageView,
+        destination: ImageHandle,
+    ) -> Result<SdrImage, GraphError> {
+        encode_sdr(
+            graph,
+            name,
+            source,
+            destination,
+            self.options,
+            &self.program,
+        )
+    }
+}
+
+/// The reviewed fragment pair for neutral tone mapping and one SDR configuration.
+#[derive(Clone, Debug)]
+pub struct OutputPrograms {
+    tone_map: ManagedRasterProgram,
+    sdr: SdrProgram,
+}
+
+impl OutputPrograms {
+    /// Import the two modules cooked for the selected API and SDR configuration.
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        options: SdrOutput,
+        tone_map: &[u8],
+        sdr: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        Ok(Self {
+            tone_map: OutputFragment::ToneNeutral.import(format, tone_map)?,
+            sdr: SdrProgram::import(format, options, sdr)?,
+        })
+    }
+
+    /// Describe output capacity without providing executable shaders.
+    pub const fn metadata(options: SdrOutput) -> Self {
+        Self {
+            tone_map: OutputFragment::ToneNeutral.metadata(),
+            sdr: SdrProgram {
+                options,
+                program: OutputFragment::Sdr(options).metadata(),
+            },
+        }
+    }
+
+    pub fn tone_pipeline(&self) -> RasterPipelineRequest {
+        self.tone_map.clone().into()
+    }
+
+    pub fn sdr_pipeline(&self) -> RasterPipelineRequest {
+        self.sdr.pipeline()
+    }
+
+    /// Apply neutral tone mapping into a caller-owned linear color target.
+    pub fn tone_map(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        source: ImageView,
+        destination: ImageHandle,
+        exposure: f32,
+    ) -> Result<PassHandle, GraphError> {
+        tone_map(
+            graph,
+            name,
+            source,
+            destination,
+            Exposure::new(exposure, name)?,
+            &self.tone_map,
+        )
+    }
+
+    /// Encode one display-linear image using this pair's SDR configuration.
+    pub fn write_sdr(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        source: ImageView,
+        destination: ImageHandle,
+    ) -> Result<SdrImage, GraphError> {
+        self.sdr.write(graph, name, source, destination)
+    }
+
+    fn embedded(options: SdrOutput) -> Self {
+        Self {
+            tone_map: programs::tone_map_neutral(),
+            sdr: SdrProgram {
+                options,
+                program: programs::sdr(options),
+            },
+        }
+    }
+}
+
 /// Tone mapping and SDR output with fixed extent, encoding and FXAA choice.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PreparedOutput {
     display_linear: ImageDesc,
     sdr: ImageDesc,
-    output: SdrOutput,
+    programs: OutputPrograms,
 }
 
 impl PreparedOutput {
     pub fn prepare(
         preparation: &mut Preparation,
-        [width, height]: [u32; 2],
+        extent: [u32; 2],
         output: SdrOutput,
+    ) -> Result<Self, GraphError> {
+        Self::prepare_with_programs(preparation, extent, OutputPrograms::embedded(output))
+    }
+
+    pub fn prepare_with_programs(
+        preparation: &mut Preparation,
+        [width, height]: [u32; 2],
+        programs: OutputPrograms,
     ) -> Result<Self, GraphError> {
         let display_linear = ImageDesc::rgba16_float(width, height);
         let sdr = ImageDesc::rgba8(width, height);
         let count = preparation.frames_in_flight().get();
         let resources = [display_linear, sdr].map(|desc| ResourceClass::Image { desc, count });
-        let tone_map = tone_map_neutral_pipeline();
-        let write_sdr = output.pipeline();
+        let tone_map = programs.tone_pipeline();
+        let write_sdr = programs.sdr_pipeline();
         preparation.add_requirements(
             GraphRequirements {
                 resources: 2,
@@ -417,14 +573,14 @@ impl PreparedOutput {
             WorkingSet {
                 resources: &resources,
                 raster: &[tone_map, write_sdr],
-                samplers: &[TONE_MAP_SAMPLER, output.sampler()],
+                samplers: &[TONE_MAP_SAMPLER, programs.sdr.options.sampler()],
                 ..WorkingSet::default()
             },
         )?;
         Ok(Self {
             display_linear,
             sdr,
-            output,
+            programs,
         })
     }
 
@@ -461,13 +617,22 @@ impl PreparedOutput {
         target: Option<ImageHandle>,
     ) -> Result<OutputImages, GraphError> {
         let display_linear = graph.image(DISPLAY_LINEAR, self.display_linear)?;
-        tone_map(graph, TONE_MAP, source, display_linear, exposure)?;
+        tone_map(
+            graph,
+            TONE_MAP,
+            source,
+            display_linear,
+            exposure,
+            &self.programs.tone_map,
+        )?;
         let sdr = match target {
             Some(image) => image,
             None => graph.image(SDR_COLOR, self.sdr)?,
         };
         let linear_view = graph.image_view(display_linear, 0, 0)?;
-        let sdr = write_sdr(graph, WRITE_SDR, linear_view, sdr, self.output)?;
+        let sdr = self
+            .programs
+            .write_sdr(graph, WRITE_SDR, linear_view, sdr)?;
         Ok(OutputImages {
             display_linear,
             sdr,

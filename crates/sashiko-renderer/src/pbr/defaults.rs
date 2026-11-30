@@ -61,7 +61,7 @@ pub enum Defaults {
 }
 
 impl Defaults {
-    pub const fn for_recipe(config: Config) -> Self {
+    pub const fn for_recipe(config: &Config) -> Self {
         if config.shadows.is_some() {
             Self::Materials
         } else {

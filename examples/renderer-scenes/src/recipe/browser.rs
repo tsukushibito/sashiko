@@ -146,6 +146,23 @@ async fn load(
         }
     }
     options.inflight = 1;
+    {
+        use sashiko_renderer::{
+            passes::output::{OutputFragment, OutputPrograms},
+            shader_assets::ShaderFormat,
+        };
+        let settings = options.sdr_output();
+        let tone_name = OutputFragment::ToneNeutral.module();
+        let sdr_name = OutputFragment::Sdr(settings).module();
+        let tone = web_assets::get(&format!("shaders/webgpu/{tone_name}.wgsl")).await?;
+        let sdr = web_assets::get(&format!("shaders/webgpu/{sdr_name}.wgsl")).await?;
+        options.output_programs = Some(OutputPrograms::import(
+            ShaderFormat::Wgsl,
+            settings,
+            &tone,
+            &sdr,
+        )?);
+    }
     let (mut scene, mut environment, lightmaps) = if options.fixture {
         options.view = "fixture".into();
         (Scene::fixture(false), Environment::fixture(), None)

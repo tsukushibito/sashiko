@@ -13,13 +13,7 @@ use super::{
     program,
 };
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-use sashiko_renderer::passes::output::write_sdr;
-#[cfg(any(
-    feature = "vulkan",
-    all(windows, feature = "d3d12"),
-    all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")
-))]
-use sashiko_renderer::passes::output::{SdrEncoding, SdrOutput};
+use sashiko_renderer::passes::output::SdrProgram;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use sashiko_renderer_core::{
     capacity::CapacityRecovery,
@@ -30,16 +24,6 @@ use sashiko_renderer_core::{
 use serde_json::{Value, json};
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use std::path::Path;
-
-#[cfg(any(
-    feature = "vulkan",
-    all(windows, feature = "d3d12"),
-    all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")
-))]
-pub(super) const MIP_PROBE_SDR: SdrOutput = SdrOutput {
-    encoding: SdrEncoding::Srgb,
-    fxaa: false,
-};
 
 /// The fixed Bistro cook preserves glTF material order: material 4 is the Vespa
 /// shown by the audited material-detail camera. Other fixtures prefer a frequently
@@ -235,6 +219,7 @@ fn expected_encoded(code: u8, srgb: bool) -> u8 {
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 fn mip_probes(
     backend: &mut Runtime,
+    shader: &SdrProgram,
     resident: &Resident,
     scene: &Scene,
     image_index: usize,
@@ -253,7 +238,7 @@ fn mip_probes(
         )?;
         let source = graph.image_view(source, mip, 0)?;
         let output = graph.image("mip probe output", ImageDesc::rgba8(width, height))?;
-        write_sdr(&mut graph, "sample_mip", source, output, MIP_PROBE_SDR)?;
+        shader.write(&mut graph, "sample_mip", source, output)?;
         let pass = graph.readback_image("mip texels", output)?;
         let plan = graph.compile()?;
         let pending = backend.submit(&plan)?;
@@ -518,6 +503,10 @@ pub(super) fn execute(
         }
         let probes = mip_probes(
             backend,
+            options
+                .mip_program
+                .as_ref()
+                .ok_or("missing mip probe shader")?,
             resident,
             scene,
             image_index,

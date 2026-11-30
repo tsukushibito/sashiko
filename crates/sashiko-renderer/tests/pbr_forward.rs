@@ -1,7 +1,7 @@
 use sashiko_renderer::pipeline;
 use std::num::NonZeroUsize;
 
-use sashiko_renderer::passes::output::SdrOutput;
+use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
 use sashiko_renderer::pbr::{
     self, AlphaMode, Bounds, CASCADE_COUNT, CameraStorage, Defaults, Draw, Environment,
     GraphMaterial, IndexedDraw, MaterialFactors, MaterialTextures, MaterialUniform, PbrDrawInput,
@@ -31,7 +31,7 @@ fn config() -> Config {
             resolution: SHADOW_SIZE,
             ..Default::default()
         }),
-        output: Some(SdrOutput::capture(false)),
+        output: Some(OutputPrograms::metadata(SdrOutput::capture(false))),
         samples: SampleCount::X1,
         camera_storage: CameraStorage::Transient,
     }

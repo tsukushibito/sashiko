@@ -2648,6 +2648,11 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 
 ## BistroのHLSL正本
 
+Bistro の標準・参照レシピは、選択した SDR 形式のアセットを取込時に照合し、準備と記録で
+同じプログラムを使う。Vulkan・D3D12 で Forward、Forward+、Deferred、参照経路を
+64 × 64 で実行し、ミップ読戻しも確認した。Chrome 向け配布物には、WebGPU で使う Neutral
+と FXAA の WGSL を配置し、両ファイルのバイト列が wasm に含まれないことを確認した。
+
 Deferred の外部アセット移行では、Bistro の両ネイティブ実行ファイルと配布用 wasm を調べ、
 `gbuffer.vert`、`deferred_lighting.frag`、`deferred_local_lights.frag` の SPIR-V・DXIL・WGSL
 のバイト列がいずれにも含まれないことを確認した。Chrome の実 GPU で配布物の Deferred 描画

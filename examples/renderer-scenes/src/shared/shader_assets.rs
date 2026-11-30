@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use sashiko_renderer::{
     passes::bloom::{Bloom, BloomPrograms},
+    passes::output::{OutputFragment, OutputPrograms, SdrOutput},
     shader_assets::ShaderFormat,
 };
 
@@ -27,6 +28,17 @@ pub(crate) fn load_visibility(
 pub(crate) fn load_bloom(root: &Path, api: &str, mode: Bloom) -> Result<BloomPrograms, Error> {
     let format = shader_format(api)?;
     BloomPrograms::import(mode, format, |module| read_module(root, format, module))
+}
+
+pub(crate) fn load_output(
+    root: &Path,
+    api: &str,
+    options: SdrOutput,
+) -> Result<OutputPrograms, Error> {
+    let format = shader_format(api)?;
+    let tone_map = read_module(root, format, OutputFragment::ToneNeutral.module())?;
+    let sdr = read_module(root, format, OutputFragment::Sdr(options).module())?;
+    Ok(OutputPrograms::import(format, options, &tone_map, &sdr)?)
 }
 
 pub(crate) fn shader_format(api: &str) -> Result<ShaderFormat, Error> {

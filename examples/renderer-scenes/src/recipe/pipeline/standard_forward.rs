@@ -142,7 +142,7 @@ pub(super) fn build(
     let camera_target = import_frame(&mut graph, workspace, resident)?;
     let [irradiance, reflection, brdf_lut] = import_environment(&mut graph, resident)?;
     let [nits_per_unit, yaw_radians, max_prefilter_lod] = resident.environment_parameters;
-    let (recipe, bloom) = workspace.prepared.select(options).standard();
+    let (recipe, bloom, output_pass) = workspace.prepared.select(options).standard();
     let mut scene_bounds = workspace
         .placements
         .as_ref()
@@ -477,7 +477,8 @@ pub(super) fn build(
     }
     let images = recipe.draw_hdr(&mut graph, frame.with_lights(lights))?;
     let processed = bloom.add_passes(&mut graph, images.hdr)?;
-    let output = recipe.write_output(&mut graph, processed, 2.0)?;
+    let source = graph.image_view(processed, 0, 0)?;
+    let output = output_pass.add_passes(&mut graph, source, 2.0)?;
     let updates = history_frame
         .map(|frame| frame.export(&mut graph))
         .transpose()?;

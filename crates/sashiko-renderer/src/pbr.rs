@@ -55,7 +55,7 @@ use std::num::NonZeroUsize;
 
 use sashiko_renderer_core::graph::{BufferHandle, GraphError, ImageHandle, ImageView, SampleCount};
 
-use crate::passes::{output::SdrOutput, pbr::CAMERA_BYTES};
+use crate::passes::{output::OutputPrograms, pbr::CAMERA_BYTES};
 
 pub use crate::pbr_deferred::GBuffer;
 
@@ -78,26 +78,26 @@ pub enum CameraStorage {
 }
 
 /// Render targets, view storage and optional outputs for a standard PBR recipe.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Config {
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
     /// Directional cascade settings. `None` selects unshadowed shading.
     pub shadows: Option<ShadowSettings>,
     /// Standard SDR output. Omit it for HDR-only or application-defined output.
-    pub output: Option<SdrOutput>,
+    pub output: Option<OutputPrograms>,
     pub samples: SampleCount,
     pub camera_storage: CameraStorage,
 }
 
 impl Config {
     /// Standard single-sample view for a display target.
-    pub fn display(extent: [u32; 2]) -> Self {
+    pub fn display(extent: [u32; 2], output: OutputPrograms) -> Self {
         Self {
             extent,
             clear_color: [0., 0., 0., 1.],
             shadows: None,
-            output: Some(SdrOutput::display(false)),
+            output: Some(output),
             samples: SampleCount::X1,
             camera_storage: CameraStorage::Transient,
         }

@@ -1730,7 +1730,7 @@ pub(super) fn build(
     import_reference_materials(&mut graph, workspace, resident)?;
     graph.upload_buffer("camera update boundary", uniform, 0, &frame_uniform)?;
     graph.export_buffer(uniform)?;
-    let (prepared, bloom) = workspace.prepared.select(options).reference();
+    let (prepared, bloom, output_pass) = workspace.prepared.select(options).reference();
     let lighting = frame_lights(&mut graph, prepared.lights.as_ref(), uniform)?;
     let materials = MaterialBindings {
         uniform,
@@ -1867,7 +1867,8 @@ pub(super) fn build(
         },
     )?;
     let processed = bloom.add_passes(&mut graph, hdr)?;
-    let output = prepared.add_output(&mut graph, processed)?;
+    let source = graph.image_view(processed, 0, 0)?;
+    let output = output_pass.add_passes(&mut graph, source, 2.0)?.sdr;
     finish_frame(
         graph,
         SceneImages {

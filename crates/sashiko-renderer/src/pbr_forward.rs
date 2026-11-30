@@ -135,6 +135,7 @@ impl Prepared {
         exposure: f32,
     ) -> Result<FrameImages, GraphError> {
         let (output, exposure) = self.common.checked_output(exposure)?;
+        let output = output.clone();
         let scene = self.add_scene(graph, frame)?;
         let output =
             output.append_validated(graph, graph.image_view(scene.hdr, 0, 0)?, exposure)?;
@@ -152,7 +153,7 @@ impl Prepared {
             clear_color,
             samples,
             ..
-        } = self.common.config();
+        } = *self.common.config();
         let clear_color = frame.view.clear_override.unwrap_or(clear_color);
         self.common.add_scene_using(graph, frame, |graph, scene| {
             add_scene_passes(

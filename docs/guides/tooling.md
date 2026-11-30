@@ -93,7 +93,7 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 
 ## 実行時に外部シェーダーを読み込む
 
-`renderer-scenes-graph` の Neutral トーンマップと SDR 出力は、起動時に
+Bistro の標準・参照レシピと `renderer-scenes-graph` の Neutral トーンマップと SDR 出力は、起動時に
 `--shader-assets DIR`（既定は作業ディレクトリから見た `assets/bistro/shaders`）から
 選択した API 用のフラグメントを読み込む。再生成するには、リポジトリのルートで
 `python tools/shaders/cook.py --backend vulkan --output assets/bistro/shaders output/tone_neutral.frag output/sdr.frag output/sdr_fxaa.frag`
@@ -102,6 +102,7 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 D3D12 配布には `--backend d3d12` を指定する。
 WebGPU アプリでは `--backend webgpu` で同じモジュール名から WGSL を生成できる。
 固定版 Naga CLI の場所は `--naga` で指定できる。
+ブラウザ配布には `output/tone_neutral.frag` と `output/sdr_fxaa.frag` の WGSL を含める。
 レビュー済みのハッシュとの照合は Program 作成時に行い、準備と描画で同じ Program を共有する。
 共通の全画面頂点ステージは renderer-core が供給する。
 

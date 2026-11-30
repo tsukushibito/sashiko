@@ -65,8 +65,12 @@ def main():
         shader_dest = output / "shaders/webgpu"
         shader_dest.mkdir(parents=True, exist_ok=True)
         for module in ("gbuffer.vert", "gbuffer.frag", "deferred_lighting.frag",
-                       "deferred_local_lights.frag", "forward_plus.comp"):
-            shutil.copy2(ROOT / "assets/bistro/shaders/webgpu" / f"{module}.wgsl", shader_dest)
+                       "deferred_local_lights.frag", "forward_plus.comp",
+                       "output/tone_neutral.frag", "output/sdr_fxaa.frag"):
+            relative = f"{module}.wgsl"
+            dest = shader_dest / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "assets/bistro/shaders/webgpu" / relative, dest)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")
 
 
