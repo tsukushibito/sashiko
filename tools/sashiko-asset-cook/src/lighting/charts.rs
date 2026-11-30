@@ -13,11 +13,19 @@ impl std::fmt::Display for PageOverflow {
 
 impl std::error::Error for PageOverflow {}
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+pub(super) struct MetricChartStats {
+    pub(super) islands: usize,
+    pub(super) minimum_islands: usize,
+    pub(super) minimum_faces: usize,
+}
+
 #[derive(PartialEq)]
 pub(super) struct Repair {
     pub uv: Vec<[f32; 2]>,
     pub minimum: [u32; 2],
     pub density: Option<f64>,
+    pub metric_stats: MetricChartStats,
 }
 
 fn register(
@@ -37,7 +45,7 @@ fn register(
 }
 
 // Strict separating-axis test. A shared vertex or edge is a valid chart seam.
-fn overlaps(a: &[glam::DVec2; 3], b: &[glam::DVec2; 3]) -> bool {
+pub(super) fn overlaps(a: &[glam::DVec2; 3], b: &[glam::DVec2; 3]) -> bool {
     [(a, b), (b, a)].into_iter().all(|(face, other)| {
         (0..3).all(|i| {
             let origin = face[i];
@@ -210,9 +218,44 @@ fn atlas(
             uv,
             minimum: [side * 8; 2],
             density: None,
+            metric_stats: MetricChartStats::default(),
         },
     ))
 }
+// Use the steepest participating triangle to keep a continuous XZ atlas at
+// the requested surface-area density. The placement metric has already made
+// local XZ a scaled version of world XZ for heightfields. Base the size on the
+// same high + reduced bounds that normalize the shared UV stream.
+pub(super) fn terrain_extent(
+    high: &MeshBlob,
+    low: Option<&MeshBlob>,
+    density: f64,
+) -> Option<[u32; 2]> {
+    let mut correction = 1_f64;
+    let mut lo = glam::DVec2::splat(f64::INFINITY);
+    let mut hi = glam::DVec2::splat(f64::NEG_INFINITY);
+    for mesh in std::iter::once(high).chain(low) {
+        for v in &mesh.vertices {
+            let p = glam::dvec2(f64::from(v.position[0]), f64::from(v.position[2]));
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        for face in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(|i| Vec3::from(mesh.vertices[i as usize].position).as_dvec3());
+            let normal = (b - a).cross(c - a);
+            if normal == glam::DVec3::ZERO {
+                continue;
+            }
+            if normal.y == 0. {
+                return None;
+            }
+            correction = correction.max((normal.length() / normal.y.abs()).sqrt());
+        }
+    }
+    let span = (hi - lo) * (density * correction);
+    (span.max_element() <= 2046.).then(|| span.to_array().map(|n| n.ceil().max(4.) as u32))
+}
+
 pub(super) fn prepare(
     scene: &mut ScenePackage,
     ground: &HashSet<usize>,
@@ -281,8 +324,9 @@ pub(super) fn prepare(
             .transpose()?;
         // A single-valued terrain tile already has continuous metric XZ coordinates
         // and shared filtering gutters. Folded terrain needs an unwrap as usual.
-        if scale.is_some()
-            && terrain
+        if terrain
+            && scale.is_some()
+            && terrain_extent(&high, low.as_deref(), max_density[&original.hash]).is_some()
             && !plan(&high, true).needs_repair()
             && low.as_ref().is_none_or(|m| !plan(m, true).needs_repair())
         {
@@ -403,6 +447,26 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use sashiko_asset::MeshVertex;
+
+    #[test]
+    fn heightfield_extent_accounts_for_surface_slope_and_both_lods() {
+        let high = MeshBlob {
+            vertices: [[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]]
+                .map(|position| MeshVertex {
+                    position,
+                    ..Default::default()
+                })
+                .to_vec(),
+            indices: vec![0, 1, 2],
+        };
+        let mut low = high.clone();
+        low.vertices[2].position = [0., 3., 4.];
+        // The reduced surface spans 4m horizontally, 5m along the slope.
+        assert_eq!(terrain_extent(&high, Some(&low), 32.), Some([36, 144]));
+        assert!(terrain_extent(&high, Some(&low), 500.).is_none());
+        low.vertices[2].position = [0., 3., 0.];
+        assert!(terrain_extent(&high, Some(&low), 32.).is_none());
+    }
 
     #[test]
     fn repair_overlapping_islands_but_preserve_shared_edges_and_vertices() {

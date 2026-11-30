@@ -1,3 +1,4 @@
+mod audit;
 mod charts;
 mod gutters;
 mod materials;
@@ -418,6 +419,13 @@ pub(crate) fn run(
                 } else {
                     std::array::from_fn(|axis| extent[axis].max(chart.minimum[axis]))
                 };
+            } else if ground && let Some(local_density) = metrics.placements[chart_sources[id]] {
+                extent = charts::terrain_extent(
+                    &source,
+                    (reduced != prim.mesh).then_some(&*low),
+                    local_density,
+                )
+                .ok_or("metric terrain projection exceeds a surface page")?;
             }
             if extent.iter().any(|&n| n > 2046) {
                 return Err(format!(
@@ -551,7 +559,6 @@ pub(crate) fn run(
     }
     // Receivers now own world-space geometry and UVs. Release the import and
     // chart caches before allocating the transport BVH and page raster data.
-    drop((meshes, generated, uv_cache));
     let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
         .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
     let [minimum, compact_maximum] = layout.directional_payload_bounds();
@@ -560,6 +567,7 @@ pub(crate) fn run(
         let report = serde_json::json!({
             "surface_bytes": compact_maximum, "surface_min_bytes": minimum,
             "surface_rgba32f_bytes": raw_bytes, "surface_pages": layout.gpu_page_count(),
+            "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.texels_per_metre.unwrap_or(16.)),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,
@@ -570,6 +578,7 @@ pub(crate) fn run(
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
     }
+    drop((meshes, generated, uv_cache));
     if settings.surface_budget_bytes.is_some_and(|b| minimum > b) {
         return Err(format!(
             "lighting needs at least {minimum} bytes; configured surface budget {}",
