@@ -26,10 +26,10 @@ impl Keys {
         geometry: Digest,
         backend: BakeBackend,
         fallback: (Vec3, Vec3),
+        primitive_count: usize,
     ) -> Result<Self, Error> {
         let s = &scene.settings;
-        let materials: Vec<_> = scene
-            .primitives
+        let materials: Vec<_> = scene.primitives[..primitive_count]
             .iter()
             .map(|p| (p.material, p.images[0], p.images[2], p.images[3]))
             .collect();
