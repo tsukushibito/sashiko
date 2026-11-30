@@ -17,7 +17,7 @@ mod transform_programs;
 pub(crate) use pbr_programs::SHADOW;
 pub use pbr_programs::{
     CAMERA_BYTES, ForwardPass, INSTANCE_INLINE_BYTES, MATERIAL_BYTES, VERTEX_BYTES, blend_program,
-    deferred, opaque_program, shadow_program,
+    deferred, opaque_program, shadow_program, supports_compact_surface_pages,
 };
 pub(crate) use pbr_programs::{forward_plus, lightmapped_program};
 pub(crate) use transform_programs::{TransformTechnique, transformed_programs};

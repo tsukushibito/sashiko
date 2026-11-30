@@ -12,8 +12,12 @@ use std::{
     time::Duration,
 };
 
-fn supports_sampled_image(runtime: &Runtime, desc: ImageDesc) -> PipelineResult<bool> {
-    match runtime.check_texture_support(desc, false) {
+fn supports_sampled_image(
+    runtime: &Runtime,
+    desc: ImageDesc,
+    linear: bool,
+) -> PipelineResult<bool> {
+    match runtime.check_texture_support(desc, linear) {
         Ok(()) => Ok(true),
         Err(error)
             if error.kind() == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported =>
@@ -283,6 +287,8 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         self.upload_baked_lighting(assets, None)
     }
 
+    /// Select page formats for this device and its prepared draw programs. Reload
+    /// lighting when replacing the pipeline with one that needs more sampled images.
     pub fn load_surface_lighting(
         &mut self,
         surfaces: &crate::pbr::SurfaceLightmaps,
@@ -339,13 +345,12 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         // The most demanding forward local-light and indirect-shadow variants already
         // use all sixteen portable sampled-image slots.
         let compact_variants = assets.diffuse.is_none()
-            || self.limits.max_local_lights == 0
-            || self.limits.max_indirect_shadow_capsules == 0;
+            || crate::passes::pbr::supports_compact_surface_pages(&self.configured);
         for page in surfaces.into_iter().flat_map(|s| &s.pages) {
             let compact = if compact_variants
                 && let Some((rgb, aux)) = page.compact_image_descs()?
-                && supports_sampled_image(self.runtime(), rgb)?
-                && supports_sampled_image(self.runtime(), aux)?
+                && supports_sampled_image(self.runtime(), rgb, true)?
+                && supports_sampled_image(self.runtime(), aux, false)?
             {
                 reserve_image(rgb)?;
                 reserve_image(aux)?;
