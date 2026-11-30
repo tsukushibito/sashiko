@@ -160,10 +160,11 @@ def picture(args, capture, plan):
     detail = "" if budget is None else f"   /   budget {budget/2**20:.2f} MiB"
     draw.text(
         (12, h + 28),
-        f'{plan["surface_pages"]} surface pages    {plan["surface_bytes"]/2**20:.2f} MiB{detail}',
+        f'{plan["surface_pages"]} surface pages    '
+        f'{plan["surface_min_bytes"]/2**20:.2f}–{plan["surface_bytes"]/2**20:.2f} MiB estimated{detail}',
         fill=(
             "#ff7280"
-            if budget is not None and plan["surface_bytes"] > budget
+            if budget is not None and plan["surface_min_bytes"] > budget
             else "white"
         ),
     )

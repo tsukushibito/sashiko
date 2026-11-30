@@ -23,10 +23,16 @@ fn success(o: Output) -> Vec<u8> {
 }
 
 fn middle_irradiance(dir: &Path, scene: &Value) -> Result<f32> {
-    let file = dir
-        .join("objects")
-        .join(scene["baked"]["pages"][0]["hash"].as_str().unwrap());
-    let bytes = fs::read(file)?;
+    let objects = dir.join("objects");
+    let index = sashiko_renderer::pbr::SurfaceLightmapIndex::from_bytes(&fs::read(
+        objects.join(scene["baked"]["index"]["hash"].as_str().unwrap()),
+    )?)?;
+    let maps = index.load([0], None, |hash| {
+        Ok(fs::read(objects.join(
+            sashiko_asset::Digest::from_sha256(*hash).to_string(),
+        ))?)
+    })?;
+    let bytes = maps.pages()[0].rgba32f();
     let number = |texel: usize, component: usize| {
         let at = texel * 16 + component * 4;
         f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())

@@ -6,10 +6,20 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from package_web_scene import publish
+from package_web_scene import lighting_dependencies, publish
 
 
 class WebScenePackageTests(unittest.TestCase):
+    def test_compact_index_declares_each_object_size(self):
+        probe, hdr, raw = (bytes([c]) * 32 for c in range(3))
+        index = (b"RSURF004" + struct.pack("<II", 1, 2) + probe
+                 + struct.pack("<IIIIQ", 64, 64, 1, 1, 4384) + hdr + struct.pack("<I", 12)
+                 + struct.pack("<IIIIQ", 8, 8, 1, 0, 1024) + raw + struct.pack("<I", 75))
+        self.assertEqual(list(lighting_dependencies(index)),
+                         [(probe.hex(), None), (hdr.hex(), 4384), (raw.hex(), 1024)])
+        with self.assertRaisesRegex(ValueError, "index length"):
+            list(lighting_dependencies(index[:-1]))
+
     def test_pins_source_bytes_and_preserves_last_generation_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

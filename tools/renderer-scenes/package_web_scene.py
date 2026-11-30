@@ -77,17 +77,26 @@ class Objects:
 
 
 def lighting_dependencies(data):
-    if len(data) < 48 or data[:8] != b"RSURF003":
+    version = data[:8]
+    if len(data) < 48 or version not in (b"RSURF003", b"RSURF004"):
         raise ValueError("invalid baked lighting index")
     _, count = struct.unpack_from("<II", data, 8)
     yield data[16:48].hex(), None
     offset = 48
     for _ in range(count):
-        if len(data) - offset < 44:
+        prefix = 12 if version == b"RSURF003" else 24
+        if len(data) - offset < prefix + 32:
             raise ValueError("truncated baked lighting page record")
         width, height, placements = struct.unpack_from("<III", data, offset)
-        yield data[offset + 12:offset + 44].hex(), width * height * 16
-        offset += 44 + placements * 4
+        length = width * height * 16
+        if version == b"RSURF004":
+            encoding, declared = struct.unpack_from("<IQ", data, offset + 12)
+            if encoding not in (0, 1) or declared == 0 or (encoding == 0 and declared != length):
+                raise ValueError("invalid encoded lightmap page record")
+            length = declared
+        offset += prefix
+        yield data[offset:offset + 32].hex(), length
+        offset += 32 + placements * 4
     if offset != len(data):
         raise ValueError("invalid baked lighting index length")
 

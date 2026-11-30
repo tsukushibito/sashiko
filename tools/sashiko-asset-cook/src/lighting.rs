@@ -533,10 +533,12 @@ pub(crate) fn run(
     }
     let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
         .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
-    let cost = layout.resident_bytes();
+    let [minimum, compact_maximum] = layout.directional_payload_bounds();
+    let raw_bytes = layout.resident_bytes();
     if preview {
         let report = serde_json::json!({
-            "surface_bytes": cost, "surface_pages": layout.gpu_page_count(),
+            "surface_bytes": compact_maximum, "surface_min_bytes": minimum,
+            "surface_rgba32f_bytes": raw_bytes, "surface_pages": layout.gpu_page_count(),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,
@@ -547,15 +549,15 @@ pub(crate) fn run(
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
     }
-    if settings.surface_budget_bytes.is_some_and(|b| cost > b) {
+    if settings.surface_budget_bytes.is_some_and(|b| minimum > b) {
         return Err(format!(
-            "lighting needs {cost} bytes; configured surface budget {}",
+            "lighting needs at least {minimum} bytes; configured surface budget {}",
             settings.surface_budget_bytes.unwrap()
         )
         .into());
     }
     eprintln!(
-        "{} transport triangles, {} lightmaps, {cost} bytes",
+        "{} transport triangles, {} lightmaps, {minimum}..{compact_maximum} bytes with compact pages",
         triangles.len(),
         receivers.len()
     );
@@ -565,9 +567,10 @@ pub(crate) fn run(
     let backend = match std::env::var("SASHIKO_BAKE_BACKEND").as_deref() {
         Ok("cpu") => BakeBackend::Cpu,
         Ok("auto") => BakeBackend::Auto,
+        Ok("vulkan-rt") => BakeBackend::VulkanRayQuery,
         Err(std::env::VarError::NotPresent) if cfg!(feature = "bake-vulkan") => BakeBackend::Auto,
         Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
-        _ => return Err("SASHIKO_BAKE_BACKEND must be cpu or auto".into()),
+        _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),
     };
     let geometry = probe_cache::transport_digest(&triangles);
     let fallback = bounds(
@@ -630,6 +633,14 @@ pub(crate) fn run(
     for (record, bytes) in images {
         pages.push(object(dir, &bytes)?);
         records.push(record);
+    }
+    let stored_bytes: u64 = pages.iter().map(|page| page.size).sum();
+    if let Some(budget) = settings.surface_budget_bytes
+        && stored_bytes > budget
+    {
+        return Err(
+            format!("encoded surface pages need {stored_bytes} bytes; budget {budget}").into(),
+        );
     }
     let index = object(
         dir,

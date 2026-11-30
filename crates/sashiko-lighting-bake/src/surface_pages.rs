@@ -246,6 +246,38 @@ impl<'a> SurfaceLayout<'a> {
     pub fn resident_bytes(&self) -> u64 {
         self.metrics.bytes
     }
+    /// Minimum and maximum directional-page payloads for BC6H-representable
+    /// irradiance. Constant visibility tiles need only their directory entry.
+    /// A page outside the unsigned half range retains its full RGBA32F payload.
+    pub fn directional_payload_bounds(&self) -> [u64; 2] {
+        let area = |page: usize| self.pages[page].map(u64::from).into_iter().product::<u64>();
+        let mut total = [0; 2];
+        for page in &self.gpu_pages {
+            let physical = area(page.front)
+                + if page.back == page.front {
+                    0
+                } else {
+                    area(page.back)
+                };
+            let members = page.charts.len();
+            let [w, h] = image_shape(members, physical, self.scenarios)
+                .expect("packing established a representable page extent")
+                .map(|n| n as u64);
+            let raw = w * h * 16;
+            let bounds = if w.is_multiple_of(4) {
+                let aligned_height = h.next_multiple_of(4);
+                let tiles = w.div_ceil(8) * aligned_height.div_ceil(8);
+                let metadata = 16 * (1 + 2 * members as u64);
+                let min = w * aligned_height + metadata + 4 * tiles;
+                [min.min(raw), (min + 192 * tiles).min(raw)]
+            } else {
+                [raw; 2]
+            };
+            total[0] += bounds[0];
+            total[1] += bounds[1];
+        }
+        total
+    }
     pub fn material_page_groups(&self) -> usize {
         self.metrics.groups
     }
