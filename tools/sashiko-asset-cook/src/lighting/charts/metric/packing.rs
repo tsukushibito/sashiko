@@ -216,6 +216,47 @@ pub(super) fn layout(islands: &mut [Island]) -> Result<([u32; 2], Vec<Placement>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lighting::MeshBlob;
+
+    #[test]
+    fn a_t_junction_that_crosses_after_f32_storage_gets_its_own_gutter() {
+        let end = dvec2(3.4, 7.2);
+        let gap = dvec2(0., 1e-8);
+        let faces = vec![
+            (0, [DVec2::ZERO, end, dvec2(end.x, 0.)]),
+            (1, [end * 0.67 + gap, end + gap, dvec2(2.55, 11.2)]),
+        ];
+        let source = MeshBlob {
+            vertices: faces
+                .iter()
+                .flat_map(|(_, t)| {
+                    t.map(|p| sashiko_asset::MeshVertex {
+                        position: [p.x as f32, p.y as f32, 0.],
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+            indices: (0..6).collect(),
+        };
+        assert!(!super::super::super::overlaps(&faces[0].1, &faces[1].1));
+        let mut islands = vec![Island {
+            level: 0,
+            faces,
+            size: [8, 16],
+            minimum_applied: false,
+        }];
+        let at = Placement {
+            x: 1000,
+            y: 1000,
+            flipped: false,
+        };
+        assert!(
+            !super::super::quantization::verify(&mut islands, &[at], [2046; 2], &source, None, 0.5)
+                .unwrap()
+        );
+        assert_eq!(islands.len(), 2);
+        assert!(islands.iter().all(|i| i.faces.len() == 1));
+    }
 
     #[test]
     fn two_triangular_charts_share_the_bounding_rectangle_with_a_filter_gutter() {
