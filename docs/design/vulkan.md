@@ -317,6 +317,14 @@ Rasterのfragmentなしは深度専用パスの一形態であり、Vulkan用バ
 常にゼロで、`drawIndirectFirstInstance`を有効にする必要はない。
 鏡映の向きは変換作成時に決め、接線の向きと単面材質の表裏判定へ反映する。
 
+圧縮表面ライトマップの Forward と G-buffer は、BC6H の照度を set 2 binding 0、チャート表と
+24方向の空の可視マスクを set 2 binding 6 から読む。補助画像は RGBA8_UNORM の1テクセルに
+リトルエンディアンの32ビット整数を格納する。シェーダーは選択したビューの寸法で読取位置を制限する。
+この形式では D3D12 の root SRV に可変長バッファの境界を要求せず、3バックエンドで同じ命令手順を使える。
+8×8 タイルのマスクを4点それぞれで復元し、方向別の可視率を求めてから空間補間する。
+プログラム準備では深度画像を含めてフラグメント段のサンプル画像を16枚以内とする。
+上限に達する間接影とローカルライトの組み合わせには従来形式のレイアウトを使う。
+
 Examplesの画像変換は、各8×8のlocal sizeと型付きRGBA8 storage imageを持つ利用側Programを明示準備し、
 `Graph::dispatch`で実行する。端数のinvocationはshader内で除外し、実Deviceのdispatch・descriptor上限を確認する。
 等価な画像転送は`copy_image`を使う。表示のためのfullscreen描画は[Windows Presentation](#windows-presentation)を参照する。

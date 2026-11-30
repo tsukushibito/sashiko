@@ -1,10 +1,55 @@
 // Page texels contain linear diffuse irradiance for consecutive lighting keys.
 // Rectangles include a filtering gutter. The descriptor selects the page pair.
+#ifdef COMPACT_LIGHTMAP
+Texture2D<float4> surface_aux : register(t6, space2);
+
+// Each RGBA8_UNORM texel stores one little-endian integer. Bound every load
+// to its selected view, including addresses derived from the tile directory.
+uint surface_word(uint index) {
+    uint width, height;
+    surface_aux.GetDimensions(width, height);
+    index = min(index, width * height - 1u);
+    uint4 rgba = uint4(round(saturate(surface_aux.Load(int3(index % width, index / width, 0))) * 255.0));
+    return rgba.r | (rgba.g << 8u) | (rgba.b << 16u) | (rgba.a << 24u);
+}
+float4 surface_table(uint texel, uint2 dims) {
+    uint i = 4u * texel;
+    return float4(surface_word(i), surface_word(i + 1u), surface_word(i + 2u), surface_word(i + 3u));
+}
+uint surface_sky_mask(uint at, uint2 dims, uint header) {
+    at = min(at, dims.x * dims.y - 1u);
+    uint2 xy = uint2(at % dims.x, at / dims.x);
+    uint tile = (xy.y >> 3u) * ((dims.x + 7u) >> 3u) + (xy.x >> 3u);
+    uint descriptor = surface_word(4u * header + tile);
+    uint bits = descriptor >> 28u;
+    if (bits == 15u) return descriptor & 0xffffffu;
+    uint body = descriptor & 0xfffffffu;
+    uint local = (xy.y & 7u) * 8u + (xy.x & 7u);
+    if (bits == 0u) {
+        uint bit = 24u * local;
+        uint first = body + bit / 32u;
+        uint shift = bit % 32u;
+        uint mask = surface_word(first) >> shift;
+        if (shift > 8u) mask |= surface_word(first + 1u) << (32u - shift);
+        return mask & 0xffffffu;
+    }
+    if (bits != 1u && bits != 2u && bits != 4u) return 0u;
+    uint colors = 1u << bits;
+    uint bit = bits * local;
+    uint indices = surface_word(body + colors + bit / 32u);
+    return surface_word(body + ((indices >> (bit % 32u)) & (colors - 1u))) & 0xffffffu;
+}
+#else
+#define surface_table probe_load
+#endif
 float4 surface_texel(uint index, uint2 dims, uint keys, float phase, uint start) {
     uint at = start + index * keys + (uint)phase;
     float4 value = probe_load(at, dims);
     if (frac(phase) > 0.0)
         value.rgb = lerp(value.rgb, probe_load(at + 1u, dims).rgb, frac(phase));
+#ifdef COMPACT_LIGHTMAP
+    value.a = float(surface_sky_mask(at, dims, start));
+#endif
     return value;
 }
 #ifdef INDIRECT_SHADOW
@@ -130,14 +175,14 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 po
     uint2 dims;
     irradiance_image.GetDimensions(dims.x, dims.y);
     uint last = dims.x * dims.y - 1u;
-    float4 header = probe_load(0u, dims);
+    float4 header = surface_table(0u, dims);
     if (slot > probe_index(header.x, last / 2u)) return;
     uint keys = clamp(probe_index(header.y, 16u), 1u, 16u);
     uint start = probe_index(header.z, last);
-    float4 rect = probe_load(2u * slot - 1u, dims);
+    float4 rect = surface_table(2u * slot - 1u, dims);
     uint origin = probe_index(front ? rect.x : rect.z, last);
     uint pitch = probe_index(front ? rect.y : rect.w, 2048u);
-    float2 extent = clamp(probe_load(2u * slot, dims).xy, 1.0, 2048.0);
+    float2 extent = clamp(surface_table(2u * slot, dims).xy, 1.0, 2048.0);
     float2 coord = saturate(uv) * extent - 0.5;
     int2 xy = (int2)floor(coord);
     uint i = uint(int(origin) + xy.x + xy.y * int(pitch));
