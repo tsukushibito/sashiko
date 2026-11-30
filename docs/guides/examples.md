@@ -275,6 +275,16 @@ target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 
 画像、使用素材、再現手順は[整理前のガイド](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/guides/examples.md#landscape)を参照してください。汎用 PBRT インポーターの入力例は[クッカーのテスト素材](../../tools/sashiko-asset-cook/tests/fixtures/pbrt)にあります。
 
+## PBRT v4 をシーンパッケージに変換する
+
+PBRT の静的な透視カメラ、RGB film、画像付き infinite light、Include、Attribute/Object スコープ、ObjectInstance、変換行列・平行移動・回転・拡縮、ReverseOrientation、名前付き材質、PNG imagemap、バイナリ little-endian 三角形 PLY に対応します。PLY は位置のみ、または位置・法線・UV の順の入力に対応します。共有形状は配置ごとに複製せず、glTF と同じ頂点・接線・材質・画像の形式に変換します。出力先と同階層の `.sashiko-pbrt-cache` に、入力・変換器・縮尺・面向きから識別したメッシュを保存します。再利用時に出力のハッシュを照合します。
+
+同梱のテスト素材からシーンパッケージを生成する例です。出力の `scene.json` に配置を、`objects/` に共有するメッシュと材質を保存します。
+
+```powershell
+target/release/sashiko-asset-cook.exe scene tools/sashiko-asset-cook/tests/fixtures/pbrt/postcards.pbrt tools/sashiko-asset-cook/tests/fixtures/comparison-view.json build/cards
+```
+
 ## ゲーム更新を Rust で書く
 
 小さな入力・更新ループは `cargo run --locked -p sashiko --example fixed_game` で実行できます。[サンプル](../../crates/sashiko/examples/fixed_game.rs)は右移動を 3 更新続け、その間のジャンプ押下を 1 回消費します。ゲームはキーとアクションの対応を `ActionMap` に渡し、固定更新ごとに `sample` で押下・解放・軸値を読み取ります。Windows ホストでは `WindowInput` が同じマップに物理キーの変化を渡します。
