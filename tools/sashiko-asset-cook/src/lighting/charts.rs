@@ -320,8 +320,9 @@ pub(super) fn required_area(
     maximum * density * density
 }
 
+const LIMIT: u32 = 2046;
+
 pub(super) fn fit_extent(base: [u32; 2], area: f64) -> Option<[u32; 2]> {
-    const LIMIT: u32 = 2046;
     if base.iter().any(|&n| n == 0 || n > LIMIT) || area > f64::from(LIMIT * LIMIT) {
         return None;
     }
@@ -351,11 +352,16 @@ pub(super) fn prepare(
     let mut replaced = HashMap::new();
     let mut placed = HashMap::<usize, Vec<usize>>::new();
     let mut max_density = HashMap::<Digest, f64>::new();
+    let mut world_instances = vec![None; scene.placements.len()];
     let mut metric_scales = metrics.reference.clone();
     let mut chart_sources: Vec<_> = (0..scene.placements.len()).collect();
     for (id, p) in scene.placements.iter().enumerate() {
         placed.entry(p.primitive).or_default().push(id);
         if let Some(scale) = metrics.placements[id] {
+            world_instances[id] = Some((
+                transform(p.transform)?,
+                metrics.world_density[id].ok_or("missing metric world density")?,
+            ));
             let maximum = max_density
                 .entry(scene.primitives[p.primitive].mesh.hash)
                 .or_insert(scale);
@@ -394,7 +400,11 @@ pub(super) fn prepare(
         let original = p.mesh;
         let terrain = ground.contains(&i);
         let scale = metric_scales.get(&original.hash).copied();
-        if let Some(&r) = replaced.get(&(original.hash, terrain)) {
+        // World-space rounding at different placement translations can require
+        // different rectangle areas even when the normalized mesh is shared.
+        if scale.is_none()
+            && let Some(&r) = replaced.get(&(original.hash, terrain))
+        {
             scene.primitives[i].mesh = r;
             continue;
         }
@@ -403,6 +413,18 @@ pub(super) fn prepare(
             .get(&original.hash)
             .map(|(r, _)| mesh(store, cache, *r))
             .transpose()?;
+        let fits_world = |mesh: &MeshBlob, uv: &dyn Fn(u32) -> [f32; 2]| {
+            placed[&i].iter().all(|&id| {
+                let (t, density) = world_instances[chart_sources[id]]
+                    .expect("metric receiver has a world density");
+                required_area(
+                    &mesh.indices,
+                    |v| t.transform_point(mesh.vertices[v as usize].position),
+                    uv,
+                    density,
+                ) <= f64::from(LIMIT * LIMIT)
+            })
+        };
         // A single-valued terrain tile already has continuous metric XZ coordinates
         // and shared filtering gutters. Folded terrain needs an unwrap as usual.
         if terrain
@@ -410,7 +432,12 @@ pub(super) fn prepare(
             && terrain_extent(&high, low.as_deref(), max_density[&original.hash]).is_some()
             && {
                 let projection = Projection::new(&high, low.as_deref(), true);
-                projection.fits(&high) && low.as_ref().is_none_or(|m| projection.fits(m))
+                std::iter::once(high.as_ref())
+                    .chain(low.as_deref())
+                    .all(|m| {
+                        projection.fits(m)
+                            && fits_world(m, &|v| projection.uv(&m.vertices[v as usize]))
+                    })
             }
         {
             replaced.insert((original.hash, terrain), original);
@@ -430,7 +457,10 @@ pub(super) fn prepare(
                         .1
                         .minimum
                         .iter()
-                        .all(|&n| (f64::from(n) * (maximum / scale)).ceil() <= 2046.) =>
+                        .all(|&n| (f64::from(n) * (maximum / scale)).ceil() <= 2046.)
+                        && std::iter::once(&pair.0)
+                            .chain(pair.1.as_ref())
+                            .all(|(m, repair)| fits_world(m, &|v| repair.uv[v as usize])) =>
                 {
                     pair
                 }
