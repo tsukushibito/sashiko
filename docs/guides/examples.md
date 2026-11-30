@@ -131,6 +131,8 @@ target/release/scene-viewer.exe "$task/package" rock --walk-route examples/rende
 
 全域の1024レイ版は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
 
+植物は照度プローブで拡散光を受ける。Namaqualand の標準設定では、地表の植物と周囲の日なたの照度を区別するため、照度プローブの最大分割深度を7（この区画で最小セル約0.84 m）、反射プローブの自動配置間隔を8 mにしている。地形と岩のライトマップ密度は32 texels/m。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
+
 R で30秒の固定経路と自由移動を切り替える。Home で初期視点に戻り、L で通常と最高詳細を切り替える。F12 で現在のカメラの PNG を作業ディレクトリに保存する。自由移動では WASD で前後左右へ移動し、矢印キーで視線を変える。Esc で終了する。静止画の視点名は `rock`、`flowers`、`vista`。最高詳細は書き出した各配置の元形状、通常は同じ位置・材質・テクスチャで距離に応じて簡略形状を使う。どちらも対象資産を起動時に常駐させる。
 
 ```powershell
