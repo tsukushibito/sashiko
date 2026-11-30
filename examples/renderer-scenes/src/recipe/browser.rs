@@ -261,7 +261,8 @@ async fn load(
     let supports_bc = device
         .features()
         .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-    budget.select_lightmap_formats(|desc| Ok(!desc.format.is_block_compressed() || supports_bc))?;
+    budget
+        .select_lightmap_formats(|desc, _| Ok(!desc.format.is_block_compressed() || supports_bc))?;
     let mut runtime = backend::canvas_runtime(
         target.0.as_ref().expect("attached canvas"),
         &options,
@@ -480,8 +481,8 @@ impl SceneSession {
             &options,
             self.conditions.background,
         )?;
-        budget.select_lightmap_formats(|desc| {
-            match self.runtime.check_texture_support(desc, false) {
+        budget.select_lightmap_formats(|desc, linear| {
+            match self.runtime.check_texture_support(desc, linear) {
                 Ok(()) => Ok(true),
                 Err(e)
                     if e.kind()

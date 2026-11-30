@@ -115,12 +115,16 @@ fn prepare_scene(
     budget: &mut Budget,
 ) -> Result<(), Error> {
     require_hardware(runtime)?;
-    budget.select_lightmap_formats(|desc| match runtime.check_texture_support(desc, false) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported => {
-            Ok(false)
+    budget.select_lightmap_formats(|desc, linear| {
+        match runtime.check_texture_support(desc, linear) {
+            Ok(()) => Ok(true),
+            Err(e)
+                if e.kind() == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported =>
+            {
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
         }
-        Err(e) => Err(e.into()),
     })?;
     let set = prepare_set(
         options.mip_program.as_ref(),

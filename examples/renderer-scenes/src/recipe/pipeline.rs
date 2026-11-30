@@ -185,11 +185,11 @@ impl Budget {
     // auxiliary image must be supported for the compact shader to be used.
     pub fn select_lightmap_formats(
         &mut self,
-        mut supported: impl FnMut(ImageDesc) -> Result<bool, Error>,
+        mut supported: impl FnMut(ImageDesc, bool) -> Result<bool, Error>,
     ) -> Result<(), Error> {
         for (color, aux) in &mut self.lightmap_images {
             let Some(aux_desc) = *aux else { continue };
-            if supported(*color)? && supported(aux_desc)? {
+            if supported(*color, true)? && supported(aux_desc, false)? {
                 continue;
             }
             for desc in [*color, aux_desc] {
@@ -2381,7 +2381,10 @@ mod tests {
         assert_eq!(count(&budget, bc6h), 2);
         // Lack of support for just the companion image invalidates the pair.
         budget
-            .select_lightmap_formats(|desc| Ok(desc != auxiliary))
+            .select_lightmap_formats(|desc, linear| {
+                assert_eq!(linear, desc == bc6h);
+                Ok(desc != auxiliary)
+            })
             .unwrap();
         let fallback = ImageDesc::rgba32_float(64, 64);
         assert_eq!(budget.lightmap_images, [(fallback, None); 2]);
