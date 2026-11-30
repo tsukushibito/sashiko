@@ -1,6 +1,12 @@
-use super::{Entry, Error};
+use super::{Entry, Error, tiles::TileGroups};
+use crate::store::Scratch;
+use sashiko_lighting_bake::{SurfaceBake, SurfaceLayout};
 use sashiko_renderer::pbr::SurfacePageRecord;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::Path,
+};
 
 #[derive(Clone, Copy)]
 struct Chart {
@@ -50,87 +56,183 @@ fn value(data: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(data[at..at + 4].try_into().unwrap())
 }
 
-/// The shader samples the one-texel border on both sides of a tile edge.
-/// Read only interior texels so the result is independent of page order.
-pub(super) fn stitch(
-    images: &mut [(SurfacePageRecord, Vec<u8>)],
-    tiles: &BTreeMap<(usize, i32, i32), usize>,
-    entries: &[Entry],
-) -> Result<(), Error> {
-    if tiles.is_empty() {
-        return Ok(());
+// Only pages with adjacent continuous terrain tiles need to outlive the bake
+// callback. Stage those on disk and keep their chart addresses in memory.
+struct TerrainPages {
+    scratch: Option<Scratch>,
+    neighbors: HashMap<usize, Vec<(usize, [i32; 2])>>,
+    charts: HashMap<usize, Chart>,
+}
+
+impl TerrainPages {
+    fn new(dir: &Path, tiles: &TileGroups) -> Result<Self, Error> {
+        let mut neighbors = HashMap::<_, Vec<_>>::new();
+        for (&(group, x, z), &id) in tiles {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    if [dx, dz] != [0, 0]
+                        && let Some(&source) = tiles.get(&(group, x + dx, z + dz))
+                    {
+                        neighbors.entry(id).or_default().push((source, [dx, dz]));
+                    }
+                }
+            }
+        }
+        let scratch = (!neighbors.is_empty())
+            .then(|| Scratch::new(dir))
+            .transpose()?;
+        Ok(Self {
+            scratch,
+            neighbors,
+            charts: HashMap::new(),
+        })
     }
-    let tile_ids: HashSet<_> = tiles.values().copied().collect();
-    let mut charts = HashMap::new();
-    for (page, (record, data)) in images.iter().enumerate() {
-        let header = value(data, 8) as usize;
-        for (n, &id) in record.placements().iter().enumerate() {
+
+    fn stage(
+        &mut self,
+        page: usize,
+        record: &SurfacePageRecord,
+        bytes: &[u8],
+        entries: &[Entry],
+    ) -> Result<bool, Error> {
+        let Some(scratch) = &self.scratch else {
+            return Ok(false);
+        };
+        let mut pending = false;
+        let header = value(bytes, 8) as usize;
+        for (slot, &id) in record.placements().iter().enumerate() {
             let id = id as usize;
-            if !tile_ids.contains(&id) {
+            if !self.neighbors.contains_key(&id) {
                 continue;
             }
-            let row = 16 + 32 * n;
+            let row = 16 + 32 * slot;
             let e = &entries[id];
-            charts.insert(
+            self.charts.insert(
                 id,
                 Chart {
                     page,
                     origin: [
-                        header + value(data, row) as usize,
-                        header + value(data, row + 8) as usize,
+                        header + value(bytes, row) as usize,
+                        header + value(bytes, row + 8) as usize,
                     ],
                     pitch: [
-                        value(data, row + 4) as usize,
-                        value(data, row + 12) as usize,
+                        value(bytes, row + 4) as usize,
+                        value(bytes, row + 12) as usize,
                     ],
                     size: e.extent.map(|n| n as i32),
                     min: [e.min[0], e.min[2]],
                     max: [e.max[0], e.max[2]],
                 },
             );
+            pending = true;
         }
+        if pending {
+            fs::write(scratch.0.join(page.to_string()), bytes)?;
+        }
+        Ok(pending)
     }
-    let mut changed = HashSet::new();
-    for (&(group, tx, tz), id) in tiles {
-        let Some(&dest) = charts.get(id) else {
-            continue;
-        };
-        let [w, h] = dest.size;
-        let border = (-1..=w)
-            .flat_map(|x| [(x, -1), (x, h)])
-            .chain((0..h).flat_map(|y| [(-1, y), (w, y)]));
-        for (x, y) in border {
-            let dx = i32::from(x == w) - i32::from(x < 0);
-            let dz = i32::from(y == h) - i32::from(y < 0);
-            let Some(&src) = tiles
-                .get(&(group, tx + dx, tz + dz))
-                .and_then(|id| charts.get(id))
-            else {
+
+    fn stitch(
+        &self,
+        page: usize,
+        record: SurfacePageRecord,
+    ) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
+        // A staged page was written only when scratch exists.
+        let scratch = &self.scratch.as_ref().unwrap().0;
+        let mut bytes = fs::read(scratch.join(page.to_string()))?;
+        let mut sources = BTreeMap::<_, Vec<_>>::new();
+        for &id in record.placements() {
+            let id = id as usize;
+            let Some(&dest) = self.charts.get(&id) else {
                 continue;
             };
-            let world = std::array::from_fn(|i| {
-                dest.min[i]
-                    + ([x, y][i] as f32 + 0.5) * (dest.max[i] - dest.min[i]) / dest.size[i] as f32
-            });
-            for side in 0..2 {
-                let Some(color) = src.sample(side, world, &images[src.page].1) else {
-                    continue;
-                };
-                let at = dest.address(side, x, y);
-                for (i, v) in color.into_iter().enumerate() {
-                    images[dest.page].1[at + i * 4..at + i * 4 + 4]
-                        .copy_from_slice(&v.to_le_bytes());
+            for &(source, direction) in &self.neighbors[&id] {
+                if let Some(&src) = self.charts.get(&source) {
+                    sources
+                        .entry(src.page)
+                        .or_default()
+                        .push((dest, src, direction));
                 }
-                changed.insert(dest.page);
             }
         }
+        // Read each immutable neighbor page once per destination. Same-page
+        // samples always come from the interior; writes only touch the border.
+        for (source_page, seams) in sources {
+            let source = (source_page != page)
+                .then(|| fs::read(scratch.join(source_page.to_string())))
+                .transpose()?;
+            for (dest, src, direction) in seams {
+                let ranges = std::array::from_fn::<_, 2, _>(|axis| match direction[axis] {
+                    -1 => -1..=-1,
+                    0 => 0..=dest.size[axis] - 1,
+                    _ => dest.size[axis]..=dest.size[axis],
+                });
+                for y in ranges[1].clone() {
+                    for x in ranges[0].clone() {
+                        let world = std::array::from_fn(|i| {
+                            dest.min[i]
+                                + ([x, y][i] as f32 + 0.5) * (dest.max[i] - dest.min[i])
+                                    / dest.size[i] as f32
+                        });
+                        for side in 0..2 {
+                            let Some(color) =
+                                src.sample(side, world, source.as_deref().unwrap_or(&bytes))
+                            else {
+                                continue;
+                            };
+                            let at = dest.address(side, x, y);
+                            for (i, v) in color.into_iter().enumerate() {
+                                bytes[at + i * 4..at + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let record = SurfacePageRecord::from_texels(
+            1,
+            record.extent(),
+            record.placements().to_vec(),
+            &bytes,
+        )?;
+        Ok((record, bytes))
     }
-    for i in changed {
-        let (record, data) = &mut images[i];
-        *record =
-            SurfacePageRecord::from_texels(1, record.extent(), record.placements().to_vec(), data)?;
+}
+
+pub(super) fn bake_pages<T>(
+    dir: &Path,
+    layout: &SurfaceLayout<'_>,
+    bake: SurfaceBake<'_, 1>,
+    tiles: &TileGroups,
+    entries: &[Entry],
+    mut save: impl FnMut(SurfacePageRecord, Vec<u8>) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    enum Page<T> {
+        Saved(T),
+        Pending(SurfacePageRecord),
     }
-    Ok(())
+    let mut terrain = TerrainPages::new(dir, tiles)?;
+    let selected: Vec<_> = (0..layout.gpu_page_count()).collect();
+    let mut pages = Vec::with_capacity(selected.len());
+    layout.bake_gpu_pages(bake, &selected, |page, record, bytes| {
+        pages.push(if terrain.stage(page, &record, &bytes, entries)? {
+            Page::Pending(record)
+        } else {
+            Page::Saved(save(record, bytes)?)
+        });
+        Ok(())
+    })?;
+    pages
+        .into_iter()
+        .enumerate()
+        .map(|(page, state)| match state {
+            Page::Saved(result) => Ok(result),
+            Page::Pending(record) => {
+                let (record, bytes) = terrain.stitch(page, record)?;
+                save(record, bytes)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -184,7 +286,20 @@ mod tests {
             });
         }
         let old = *images[0].0.sha256();
-        stitch(&mut images, &tiles, &entries)?;
+        let scratch = Scratch::new(&std::env::temp_dir())?;
+        let isolated = TileGroups::from([((0, 0, 0), 0)]);
+        let mut terrain = TerrainPages::new(&scratch.0, &isolated)?;
+        assert!(!terrain.stage(0, &images[0].0, &images[0].1, &entries)?);
+        assert!(!scratch.0.join("scratch").exists());
+        let mut terrain = TerrainPages::new(&scratch.0, &tiles)?;
+        for (page, (record, bytes)) in images.iter().enumerate() {
+            assert!(terrain.stage(page, record, bytes, &entries)?);
+        }
+        let images = images
+            .into_iter()
+            .enumerate()
+            .map(|(page, (record, _))| terrain.stitch(page, record))
+            .collect::<Result<Vec<_>, _>>()?;
         let sample = |x: usize, z: usize| value(&images[0].1, (3 + x + 6 * z) * 16);
         assert_eq!(
             [sample(4, 4), sample(5, 4), sample(4, 5), sample(5, 5)],
