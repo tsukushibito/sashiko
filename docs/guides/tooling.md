@@ -418,7 +418,8 @@ renderer.prepare_jobs(team)?;
 
 ```rust
 let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
-let bloom = Bloom::Tent.prepare(plan.preparation_mut(), ImageDesc::rgba16_float(width, height))?;
+let kernels = BloomPrograms::import(Bloom::Tent, shader_format, read_shader_asset)?;
+let bloom = kernels.prepare(plan.preparation_mut(), ImageDesc::rgba16_float(width, height))?;
 plan.reserve_texture("albedo", texture_desc)?;
 plan.fit_backend(&mut backend)?;
 let (mut runtime, mut presenter) = Runtime::for_window(

@@ -31,7 +31,8 @@ mod cpu {
         let triangle = Triangle::new(false, Placement::Single).unwrap();
         let mut prepared = prepare(NonZeroUsize::MIN, Settings::new(SampleCount::X1)).unwrap();
         for (copy_hdr, bloom) in [(false, Bloom::Off), (true, Bloom::Off), (true, Bloom::Tent)] {
-            let (preparation, post) = reserve(&prepared, &triangle, copy_hdr, bloom).unwrap();
+            let (preparation, post) =
+                reserve(&prepared, &triangle, copy_hdr, bloom.metadata()).unwrap();
             assert!(preparation.resource_count().unwrap() >= 10);
             let capacity = preparation
                 .graph_capacity(GraphCapacity::default())
@@ -105,7 +106,8 @@ mod cpu {
             };
             let triangle = Triangle::for_view(false, settings.placement, settings.view).unwrap();
             let mut prepared = prepare(NonZeroUsize::MIN, settings).unwrap();
-            let (preparation, post) = reserve(&prepared, &triangle, false, Bloom::Off).unwrap();
+            let (preparation, post) =
+                reserve(&prepared, &triangle, false, Bloom::Off.metadata()).unwrap();
             let capacity = preparation
                 .graph_capacity(GraphCapacity::default())
                 .unwrap();
@@ -147,7 +149,8 @@ mod cpu {
             };
             let triangle = Triangle::new(false, placement).unwrap();
             let mut prepared = prepare(NonZeroUsize::MIN, settings).unwrap();
-            let (preparation, post) = reserve(&prepared, &triangle, false, Bloom::Off).unwrap();
+            let (preparation, post) =
+                reserve(&prepared, &triangle, false, Bloom::Off.metadata()).unwrap();
             let capacity = preparation
                 .graph_capacity(GraphCapacity::default())
                 .unwrap();

@@ -16,6 +16,7 @@ pub(crate) mod instancing;
 pub(crate) mod lighting;
 pub(crate) mod memory;
 pub(crate) mod program;
+pub(crate) mod shader_assets;
 pub(crate) mod shadow;
 #[cfg(feature = "tracy")]
 pub(crate) mod trace;

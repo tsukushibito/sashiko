@@ -1,4 +1,6 @@
 //! Shared cold setup and the three public view workflows.
+#[path = "bloom_assets.rs"]
+mod bloom_assets;
 #[path = "toon.rs"]
 pub(crate) mod toon;
 #[path = "validation.rs"]
@@ -169,18 +171,21 @@ pub fn run_on<P: ViewPipeline + 'static>(
     };
     let mut plan =
         setup(&views)?.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
+    let effect = bloom_assets::load(
+        &api,
+        if example == Example::MixedPost {
+            Bloom::Tent
+        } else {
+            Bloom::Off
+        },
+    )?;
     let prepare_passes =
         |plan: &mut PreparedSetup<'_>, extent: [u32; 2]| -> Result<_, Box<dyn Error>> {
             plan.reserve_texture("checker", texture_desc)?;
             for _ in 0..count {
                 plan.reserve_readback("view pixels", ImageDesc::rgba8(extent[0], extent[1]))?;
             }
-            let effect = if example == Example::MixedPost {
-                Bloom::Tent
-            } else {
-                Bloom::Off
-            };
-            Ok(effect.prepare(
+            Ok(effect.clone().prepare(
                 plan.preparation_mut(),
                 ImageDesc::rgba16_float(extent[0], extent[1]),
             )?)

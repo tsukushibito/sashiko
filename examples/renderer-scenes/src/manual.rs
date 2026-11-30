@@ -130,6 +130,7 @@ struct Options {
     vsync: bool,
     resource_checks: bool,
     bloom: bloom::Bloom,
+    bloom_programs: bloom::BloomPrograms,
     sample_count: sashiko_renderer_core::graph::SampleCount,
     pipeline: PipelineMode,
     instances: instancing::Mode,
@@ -209,11 +210,7 @@ impl Options {
     }
 
     fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Self, Error> {
-        let mut shader_assets = if cfg!(test) {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
-        } else {
-            PathBuf::from("assets/bistro/shaders")
-        };
+        let mut shader_assets = crate::shared::shader_assets::default_root();
         let mut result = Self {
             api: DEFAULT_API.into(),
             tone_program: None,
@@ -241,6 +238,7 @@ impl Options {
             vsync: true,
             resource_checks: false,
             bloom: bloom::Bloom::Off,
+            bloom_programs: Default::default(),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             pipeline: PipelineMode::Forward,
             instances: instancing::Mode::Off,
@@ -477,6 +475,11 @@ impl Options {
                     .import(format, &bytes)
                     .map_err(|error| format!("{}: {error}", path.display()))?)
             };
+            result.bloom_programs = crate::shared::shader_assets::load_bloom(
+                &shader_assets,
+                &result.api,
+                result.bloom,
+            )?;
             result.tone_program = Some(load(OutputFragment::ToneNeutral)?);
             for fxaa in [false, true] {
                 if !result.windowed || fxaa == result.aa {

@@ -116,7 +116,10 @@ fn fixture(
 fn bloom_composes_through_public_graphs_and_unused_passes_are_culled() {
     for mode in [Bloom::Off, Bloom::Tent, Bloom::Box] {
         let mut preparation = preparation();
-        let effect = mode.prepare(&mut preparation, input_desc()).unwrap();
+        let effect = mode
+            .metadata()
+            .prepare(&mut preparation, input_desc())
+            .unwrap();
         let mut pool = GraphPool::new(preparation.graph_capacity(CAPACITY).unwrap(), 1).unwrap();
         for standard in [false, true] {
             for keep in [false, true] {
@@ -148,9 +151,20 @@ fn bloom_composes_through_public_graphs_and_unused_passes_are_culled() {
 fn bloom_rejects_incompatible_and_uninitialized_hdr() {
     let mut preparation = preparation();
     let ldr = ImageDesc::rgba8(WIDTH, HEIGHT);
-    assert!(Bloom::Tent.prepare(&mut preparation, ldr).is_err());
-    let bypass = Bloom::Off.prepare(&mut preparation, ldr).unwrap();
-    let effect = Bloom::Tent.prepare(&mut preparation, input_desc()).unwrap();
+    assert!(
+        Bloom::Tent
+            .metadata()
+            .prepare(&mut preparation, ldr)
+            .is_err()
+    );
+    let bypass = Bloom::Off
+        .metadata()
+        .prepare(&mut preparation, ldr)
+        .unwrap();
+    let effect = Bloom::Tent
+        .metadata()
+        .prepare(&mut preparation, input_desc())
+        .unwrap();
     let capacity = preparation
         .graph_capacity(GraphCapacity {
             resources: 7,
@@ -171,6 +185,10 @@ fn bloom_rejects_incompatible_and_uninitialized_hdr() {
     );
     assert!(pool.is_idle());
 }
+
+#[cfg(all(windows, feature = "vulkan", feature = "d3d12"))]
+#[path = "../examples/support/bloom_assets.rs"]
+mod bloom_assets;
 
 #[cfg(all(windows, feature = "vulkan", feature = "d3d12"))]
 mod native {
@@ -309,11 +327,33 @@ mod native {
         assert_eq!(adapter.device_luid, Some(dx.device_info().luid));
         let vk_monitor = vk.validation_monitor();
         let dx_monitor = dx.validation_monitor();
-        let mut preparation = preparation();
-        let off = Bloom::Off.prepare(&mut preparation, input_desc()).unwrap();
-        let tent = Bloom::Tent.prepare(&mut preparation, input_desc()).unwrap();
-        let mut alternative = Preparation::new(NonZeroUsize::MIN);
-        let boxed = Bloom::Box.prepare(&mut alternative, input_desc()).unwrap();
+        use sashiko_renderer_core::runtime::RuntimeConfig as Backend;
+        let prepare = |backend: Backend| {
+            let mut prep = preparation();
+            let off = super::bloom_assets::load(&backend, Bloom::Off)
+                .unwrap()
+                .prepare(&mut prep, input_desc())
+                .unwrap();
+            let tent = super::bloom_assets::load(&backend, Bloom::Tent)
+                .unwrap()
+                .prepare(&mut prep, input_desc())
+                .unwrap();
+            let mut alternative = Preparation::new(NonZeroUsize::MIN);
+            let boxed = super::bloom_assets::load(&backend, Bloom::Box)
+                .unwrap()
+                .prepare(&mut alternative, input_desc())
+                .unwrap();
+            let programs = prep
+                .working_set()
+                .compute
+                .iter()
+                .chain(alternative.working_set().compute)
+                .cloned()
+                .collect::<Vec<_>>();
+            (prep, [off, tent, boxed], programs)
+        };
+        let (preparation, vk_effects, vk_programs) = prepare(Backend::Vulkan(Default::default()));
+        let (_, dx_effects, dx_programs) = prepare(Backend::D3D12(Default::default()));
         let capacity = preparation.graph_capacity(CAPACITY).unwrap();
         let working_set = preparation.working_set();
         let dx_images = working_set
@@ -333,31 +373,26 @@ mod native {
             working_set.resources,
         )
         .unwrap();
-        let programs = working_set
-            .compute
-            .iter()
-            .chain(alternative.working_set().compute)
-            .cloned()
-            .collect::<Vec<_>>();
-        vk.prepare_compute_programs(&programs).unwrap();
-        dx.prepare_graph_working_set(None, &dx_images, &[], &programs)
+        vk.prepare_compute_programs(&vk_programs).unwrap();
+        dx.prepare_graph_working_set(None, &dx_images, &[], &dx_programs)
             .unwrap();
 
         let mut pool = GraphPool::new(capacity, 1).unwrap();
         let mut patterned_tent = None;
         for standard in [false, true] {
-            for (mode, effect) in [
-                (Bloom::Off, &off),
-                (Bloom::Tent, &tent),
-                (Bloom::Box, &boxed),
-            ] {
-                let (graph, capture) = fixture(&mut pool, effect, standard, true);
+            for (index, mode) in [Bloom::Off, Bloom::Tent, Bloom::Box]
+                .into_iter()
+                .enumerate()
+            {
+                let (graph, capture) = fixture(&mut pool, &vk_effects[index], standard, true);
                 let mut vk_bytes = [0; HDR_BYTES];
                 let mut dx_bytes = [0; HDR_BYTES];
                 let mut pending = vk.submit(&graph).unwrap();
                 let mut result = pending.wait(WAIT).unwrap().expect("Vulkan completion");
                 result.readback_into(capture, &mut vk_bytes).unwrap();
                 drop((result, pending));
+                drop(graph);
+                let (graph, capture) = fixture(&mut pool, &dx_effects[index], standard, true);
                 let mut pending = dx.submit(&graph).unwrap();
                 drop(graph);
                 let mut result = pending.wait(WAIT).unwrap().expect("D3D12 completion");

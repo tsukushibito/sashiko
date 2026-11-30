@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use sashiko_renderer::pbr::{AlphaMode, Transform};
 use sashiko_renderer::{
     passes::{
-        bloom::{Bloom, PreparedBloom},
+        bloom::{BloomPrograms, PreparedBloom},
         output::SdrOutput,
         pbr::{MATERIAL_BYTES, VERTEX_BYTES},
     },
@@ -445,14 +445,14 @@ pub fn reserve(
     prepared: &Prepared,
     triangle: &Triangle,
     copy_hdr: bool,
-    bloom: Bloom,
+    bloom: BloomPrograms,
 ) -> Result<(Preparation, PostProcess), GraphError> {
     let recipe = prepared.preparation();
     let mut preparation = Preparation::new(recipe.frames_in_flight());
     preparation.add_requirements(recipe.graph_requirements(), recipe.working_set())?;
     let defaults = Defaults::Materials.prepare(&mut preparation)?;
     triangle.reserve(&mut preparation, copy_hdr)?;
-    let bloom = if bloom == Bloom::Off {
+    let bloom = if bloom.programs().is_empty() {
         None
     } else {
         Some(bloom.prepare(&mut preparation, hdr_desc())?)

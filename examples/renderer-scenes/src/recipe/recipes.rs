@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use sashiko_renderer::{
     passes::{
-        bloom::PreparedBloom,
+        bloom::{BloomPrograms, PreparedBloom},
         output::{PreparedOutput, SdrImage},
     },
     pbr, pbr_forward, pbr_forward_plus,
@@ -42,6 +42,7 @@ impl Prepared {
         scene: &Scene,
         layout: Option<&Layout>,
         clear_color: [f32; 4],
+        bloom_programs: BloomPrograms,
     ) -> Result<Self, Error> {
         let concurrent = NonZeroUsize::new(options.inflight).ok_or("Bistro needs a frame slot")?;
         let mut preparation = Preparation::new(concurrent);
@@ -180,7 +181,7 @@ impl Prepared {
         if let Some(layout) = layout.filter(|_| options.submission == SubmissionMode::Indirect) {
             layout.visibility().reserve(&mut preparation)?;
         }
-        let bloom = options.bloom.prepare(&mut preparation, hdr)?;
+        let bloom = bloom_programs.prepare(&mut preparation, hdr)?;
         Ok(Self {
             preparation,
             recipe,
@@ -507,6 +508,7 @@ mod tests {
                                 &scene,
                                 layout.as_ref(),
                                 [0.18, 0.18, 0.18, 1.0],
+                                options.bloom.metadata(),
                             )
                             .unwrap_or_else(|error| {
                                 panic!(
@@ -560,7 +562,14 @@ mod tests {
             Options::parse(["--fixture", "--instances", "individual"].map(str::to_owned)).unwrap();
         for samples in [SampleCount::X1, SampleCount::X4] {
             options.sample_count = samples;
-            let recipe = Prepared::new(&options, &scene, None, [0.18, 0.18, 0.18, 1.0]).unwrap();
+            let recipe = Prepared::new(
+                &options,
+                &scene,
+                None,
+                [0.18, 0.18, 0.18, 1.0],
+                options.bloom.metadata(),
+            )
+            .unwrap();
             assert!(recipe.uses_standard());
             assert!(
                 recipe

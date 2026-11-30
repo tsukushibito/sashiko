@@ -1,4 +1,6 @@
 use std::{error::Error, num::NonZeroUsize, time::Duration};
+#[path = "bloom_assets.rs"]
+mod bloom_assets;
 
 use sashiko_renderer::{
     passes::bloom::Bloom,
@@ -83,6 +85,7 @@ pub fn render_configured(
     // Give enabled Bloom an emitter above its scene-linear threshold.
     let triangle = Triangle::for_view(bloom != Bloom::Off, settings.placement, settings.view)?;
     let mut prepared = scene::prepare(NonZeroUsize::new(frames).unwrap(), settings)?;
+    let bloom = bloom_assets::load(&api.config(), bloom)?;
     let (preparation, post) = scene::reserve(&prepared, &triangle, copy_hdr, bloom)?;
     #[cfg(test)]
     let preparation = {

@@ -150,6 +150,7 @@ struct Options {
     vsync: bool,
     resource_checks: bool,
     bloom: Bloom,
+    standard_shader_root: PathBuf,
     sample_count: sashiko_renderer_core::graph::SampleCount,
     pipeline: PipelineMode,
     shader_assets: Option<shader_assets::Selection>,
@@ -499,6 +500,7 @@ impl Options {
             vsync: true,
             resource_checks: false,
             bloom: Bloom::Off,
+            standard_shader_root: crate::shared::shader_assets::default_root(),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             pipeline: PipelineMode::Forward,
             shader_assets: None,
@@ -633,6 +635,12 @@ impl Options {
                 "--capture-shadow-maps" => result.capture_shadows = true,
                 #[cfg(feature = "tracy")]
                 "--capture-handshake" => result.capture_handshake = true,
+                "--shader-assets" => {
+                    result.standard_shader_root = args
+                        .next()
+                        .ok_or("--shader-assets needs a directory")?
+                        .into()
+                }
                 "--api" => result.api = args.next().ok_or("--api needs vulkan or d3d12")?,
                 "--manifest" => {
                     result.manifest = Some(args.next().ok_or("--manifest needs a path")?.into())
@@ -914,6 +922,7 @@ fn print_help() {
 
 Scenes and output
   --api vulkan|d3d12             Default: {DEFAULT_API}
+  --shader-assets DIR            Default: assets/bistro/shaders
   --output DIR                   Default: .tools/bistro-runtime
   --baked-lighting FILE --scenario-blend 0..1     Baked day-to-dusk indirect and direct light
   --reflection-probes FILE [--reflection-debug weights|radiance] [--reflection-spheres X Y Z] [--reflection-spheres-to X Y Z]

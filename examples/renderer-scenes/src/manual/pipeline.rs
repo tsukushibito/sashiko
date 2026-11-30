@@ -1606,7 +1606,10 @@ pub(super) fn build(
         )
     });
     let hdr = ImageDesc::rgba16_float(options.width, options.height);
-    let bloom = options.bloom.add_passes(&mut graph, color)?;
+    #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+    let bloom = options.bloom_programs.add_passes(&mut graph, color)?;
+    #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+    let bloom = options.bloom.metadata().add_passes(&mut graph, color)?;
     let tone = graph.image("Neutral display linear", hdr)?;
     let bloom_view = graph.image_view(bloom, 0, 0)?;
     tone_map_neutral(&mut graph, &options.tone_program(), bloom_view, tone)?;

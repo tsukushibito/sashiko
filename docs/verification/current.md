@@ -2207,6 +2207,8 @@ workspace の外に `sashiko-renderer` だけを直接依存に持つアプリ�
 
 変更のない `4d1e6eb` から受入スクリプトを実行し、全 24 コマンドが成功した。各構成 293 ファイル、計 1,172 ファイルはすべて基準とバイト一致した（基準 ZIP の SHA-256 は `a33b2c846e9144452be41ea4683f0e02d43cff04993ae1feb5f8442aa70f17dc`）。監視映像の提示中、8 枚目の後に実ウィンドウを 384 × 192 から 320 × 160 に変更して以降の 16 枚も提示した。各ビルド構成で訓練場の実機テスト 13 件に加え、Vulkan と D3D12 のホスト所有デバイス・画像の試験が通過した。最小化中は描画を休止し、復帰後の寸法で提示できた。GPU とドライバーの実機範囲は上記の Windows 環境に限る。[ウィンドウ復帰の試験](../../examples/training-yard/tests/window.rs)・[受入手順](../guides/tooling.md#scene-materials)
 
+外部アセットから取り込む Bloom の実機試験では、RTX 3060 上の Vulkan と D3D12 で、Off・Tent・Box の各設定を 2 種類の HDR 入力で比較した。製品構成と開発検証有効の release 構成の両方で、6 通りの RGBA16F 読み戻しが API 間で全バイト一致し、検証警告・エラーは 0 件だった。試験は各 API 用に cook したシェーダーを読み込んで個別に Graph を作成する。[実機試験](../../crates/sashiko-renderer/tests/bloom_graph.rs)・[取込手順](../guides/tooling.md#runtime-shader-import)
+
 公開例の `rust_pipeline` を実行し、`toon_views`、`two_views`、`textured_view`、`mixed_post`、`pbr_forward` を両バックエンドで再生した。最後の例はホストの HDR コピー、Bloom、影再利用を含み、中心の SDR は両 API とも [252, 118, 118, 255]、深度は 0.976431、2 枚目で 4 カスケードを再利用した。graphics を外した訓練場の直接依存は `sashiko-renderer-core` だけとなり、二つの Compute の逆順回収試験も両 API で通過した。workspace の全機能テストは 611 件成功、通常実行で除外した実機等のテストは 166 件。上記の実機試験は別途明示実行した。[公開例](../guides/examples.md)・[core 単独の試験](../../examples/training-yard/tests/core_compute.rs)
 
 隊員と装備交換に続く射線の 5 フレームを、単体ウィンドウ・ヘッドレス・ホスト所有 Graph の 3 経路で再生した。48 × 24 の出力で、ガラスを通した赤い弾道、緑の障害物による遮蔽、その手前に移動した弾道、消えた後の背景を全画素で照合した。途中の 2 フレームは 3D が 24 × 12、白い照準は出力の (1, 1) の 1 画素だけで、色差は各成分 1 以下。Windows Vulkan・D3D12 の厳格構成・製品構成で各 3 経路が成功し、実ウィンドウでは各 29 枚を提示した。ホストの射線 5 フレームは製品構成で毎回のメモリイベントがすべて 0 件だった。[描画と判定](../../examples/training-yard/src/effects.rs)・[再現手順](../guides/tooling.md)

@@ -5,7 +5,7 @@ use sashiko_renderer_core::graph::{
 };
 use sashiko_renderer_core::program::ManagedProgram;
 
-use super::programs::{BLUR_BOX, BLUR_TENT, COMBINE, DOWNSAMPLE, EXTRACT_DOWNSAMPLE};
+use super::programs::Kernel;
 
 /// Choose the quarter-resolution Bloom blur kernel, or bypass Bloom.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -24,6 +24,45 @@ pub(super) const FILTER_PASSES: [&str; 3] = [
 pub(super) const COMBINE_PASS: &str = "Bloom combine";
 pub(super) const RESULT_IMAGE: &str = "Bloom HDR";
 
+/// Immutable compute programs shared by Bloom preparation and frame recording.
+#[derive(Clone, Debug, Default)]
+pub struct BloomPrograms {
+    kernels: Option<[ManagedProgram; 4]>,
+}
+
+impl BloomPrograms {
+    /// Import only the kernels needed for this blur mode. Disabled Bloom performs no reads.
+    pub fn import<E: From<sashiko_renderer_core::program::ShaderImportError>>(
+        mode: Bloom,
+        format: crate::shader_assets::ShaderFormat,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
+    ) -> Result<Self, E> {
+        let blur = match mode {
+            Bloom::Off => return Ok(Self::default()),
+            Bloom::Tent => Kernel::Tent,
+            Bloom::Box => Kernel::Box,
+        };
+        let mut load = |kernel: Kernel| -> Result<_, E> {
+            let bytes = read(kernel.module())?;
+            kernel.import(format, &bytes).map_err(E::from)
+        };
+        Ok(Self {
+            kernels: Some([
+                load(Kernel::Extract)?,
+                load(Kernel::Downsample)?,
+                load(blur)?,
+                load(Kernel::Combine)?,
+            ]),
+        })
+    }
+
+    pub fn programs(&self) -> &[ManagedProgram] {
+        self.kernels
+            .as_ref()
+            .map_or(&[], |programs| programs.as_slice())
+    }
+}
+
 impl Bloom {
     /// A short identifier suitable for display and settings.
     pub fn name(self) -> &'static str {
@@ -34,32 +73,30 @@ impl Bloom {
         }
     }
 
-    /// Audited Programs needed by the selected Bloom kernel.
-    pub fn programs(self) -> &'static [ManagedProgram] {
-        static TENT: [ManagedProgram; 4] = [EXTRACT_DOWNSAMPLE, DOWNSAMPLE, BLUR_TENT, COMBINE];
-        static BOX: [ManagedProgram; 4] = [EXTRACT_DOWNSAMPLE, DOWNSAMPLE, BLUR_BOX, COMBINE];
-        match self {
-            Self::Off => &[],
-            Self::Tent => &TENT,
-            Self::Box => &BOX,
-        }
-    }
-
     /// Extra scratch images per execution, in declaration order. Equal descriptions
     /// can occur at small sizes and still consume separate slots.
     pub fn images(self, input: ImageDesc) -> Option<[ImageDesc; 4]> {
-        if self == Self::Off {
-            return None;
-        }
-        let half = ImageDesc::rgba16_float(input.width.div_ceil(2), input.height.div_ceil(2));
-        let quarter = ImageDesc::rgba16_float(input.width.div_ceil(4), input.height.div_ceil(4));
-        Some([half, quarter, quarter, input])
+        (self != Self::Off).then(|| scratch_images(input))
     }
 
-    /// Declare Bloom for a caller-prepared Graph. Use [`Self::prepare`] to
-    /// combine this pass's reservations with other components when possible.
+    /// Describe the passes for a CPU-only graph without loading GPU programs.
+    pub fn metadata(self) -> BloomPrograms {
+        let blur = match self {
+            Self::Off => return BloomPrograms::default(),
+            Self::Tent => Kernel::Tent,
+            Self::Box => Kernel::Box,
+        };
+        BloomPrograms {
+            kernels: Some(
+                [Kernel::Extract, Kernel::Downsample, blur, Kernel::Combine].map(Kernel::metadata),
+            ),
+        }
+    }
+}
+
+impl BloomPrograms {
     pub fn add_passes(
-        self,
+        &self,
         graph: &mut Graph,
         input: ImageHandle,
     ) -> Result<ImageHandle, GraphError> {
@@ -75,25 +112,26 @@ impl Bloom {
         }
     }
 
+    pub(super) fn images(&self, input: ImageDesc) -> Option<[ImageDesc; 4]> {
+        self.kernels.as_ref().map(|_| scratch_images(input))
+    }
+
     pub(super) fn append(
-        self,
+        &self,
         graph: &mut Graph,
         input: ImageHandle,
         [half, quarter, blur, output]: [ImageDesc; 4],
     ) -> Result<ImageHandle, GraphError> {
         let [half_name, quarter_name, blur_name] = FILTER_PASSES;
-        let down_half = filter(graph, half_name, EXTRACT_DOWNSAMPLE, half, input)?;
-        let down_quarter = filter(graph, quarter_name, DOWNSAMPLE, quarter, down_half)?;
-        let kernel = if self == Self::Tent {
-            BLUR_TENT
-        } else {
-            BLUR_BOX
-        };
-        let blurred = filter(graph, blur_name, kernel, blur, down_quarter)?;
+        let [extract, downsample, blur_kernel, combine] =
+            self.kernels.as_ref().expect("active Bloom kernels");
+        let down_half = filter(graph, half_name, extract, half, input)?;
+        let down_quarter = filter(graph, quarter_name, downsample, quarter, down_half)?;
+        let blurred = filter(graph, blur_name, blur_kernel, blur, down_quarter)?;
         let result = graph.image(RESULT_IMAGE, output)?;
         graph.dispatch(
             COMBINE_PASS,
-            &COMBINE,
+            combine,
             &[
                 image_binding(graph, 0, 0, input)?,
                 image_binding(graph, 0, 1, blurred)?,
@@ -104,17 +142,23 @@ impl Bloom {
     }
 }
 
+fn scratch_images(input: ImageDesc) -> [ImageDesc; 4] {
+    let half = ImageDesc::rgba16_float(input.width.div_ceil(2), input.height.div_ceil(2));
+    let quarter = ImageDesc::rgba16_float(input.width.div_ceil(4), input.height.div_ceil(4));
+    [half, quarter, quarter, input]
+}
+
 fn filter(
     graph: &mut Graph,
     name: &'static str,
-    program: ManagedProgram,
+    program: &ManagedProgram,
     desc: ImageDesc,
     input: ImageHandle,
 ) -> Result<ImageHandle, GraphError> {
     let output = graph.image(name, desc)?;
     graph.dispatch(
         name,
-        &program,
+        program,
         &[
             image_binding(graph, 0, 0, input)?,
             image_binding(graph, 1, 0, output)?,

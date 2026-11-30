@@ -63,12 +63,25 @@ impl PreparedSet {
         background: [f32; 3],
     ) -> Result<Self, Error> {
         options.validate_lighting_extent()?;
+        #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+        let bloom = crate::shared::shader_assets::load_bloom(
+            &options.standard_shader_root,
+            &options.api,
+            options.bloom,
+        )?;
+        #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+        let bloom = options.bloom.metadata();
         let prepare = |options: &Options| {
             recipes::Prepared::new(
                 options,
                 scene,
                 layout,
                 [background[0], background[1], background[2], 1.0],
+                if options.bloom == Bloom::Off {
+                    Default::default()
+                } else {
+                    bloom.clone()
+                },
             )
         };
         let main = prepare(options)?;

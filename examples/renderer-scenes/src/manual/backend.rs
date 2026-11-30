@@ -58,7 +58,7 @@ pub(super) fn raster_requests(options: &Options) -> Vec<RasterPipelineRequest> {
 
 pub(super) fn compute_requests(options: &Options) -> Vec<ManagedProgram> {
     options
-        .bloom
+        .bloom_programs
         .programs()
         .iter()
         .cloned()

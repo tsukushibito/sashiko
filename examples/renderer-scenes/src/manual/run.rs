@@ -392,6 +392,7 @@ fn capture(
     if options.capture_bloom_bypass {
         let mut bypass = options.clone();
         bypass.bloom = super::bloom::Bloom::Off;
+        bypass.bloom_programs = Default::default();
         bypass.capture_shadows = false;
         bypass.output = options.output.join("bloom-bypass");
         let mut reference = capture_planes(

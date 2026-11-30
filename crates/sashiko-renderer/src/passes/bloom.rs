@@ -4,7 +4,7 @@ mod effect;
 #[allow(unsafe_code)]
 mod programs;
 
-pub use effect::Bloom;
+pub use effect::{Bloom, BloomPrograms};
 use effect::{COMBINE_PASS, FILTER_PASSES, RESULT_IMAGE};
 
 use sashiko_renderer_core::capacity::Preparation;
@@ -12,12 +12,12 @@ use sashiko_renderer_core::graph::{Graph, GraphError, ImageDesc, ImageHandle};
 
 /// Bloom configured for a specific HDR extent and blur kernel.
 pub struct PreparedBloom {
-    mode: Bloom,
+    programs: BloomPrograms,
     input: ImageDesc,
     images: Option<[ImageDesc; 4]>,
 }
 
-impl Bloom {
+impl BloomPrograms {
     /// Reserve the programs, temporary images and Graph declarations for one
     /// invocation per frame. The source image is reserved by its producer.
     ///
@@ -53,7 +53,7 @@ impl Bloom {
             preparation.add_requirements(stages.graph_requirements(), stages.working_set())?;
         }
         Ok(PreparedBloom {
-            mode: self,
+            programs: self,
             input,
             images,
         })
@@ -79,7 +79,7 @@ impl PreparedBloom {
                     "Bloom input must match the prepared 1× RGBA16F image",
                 ));
             }
-            self.mode.append(graph, input, images)
+            self.programs.append(graph, input, images)
         } else {
             graph.image_desc(input)?;
             Ok(input)
