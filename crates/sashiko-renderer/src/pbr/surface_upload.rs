@@ -8,7 +8,7 @@ use std::borrow::Cow;
 /// Device upload views of one validated surface page. Each auxiliary texel carries one
 /// little-endian word; only the tail of its final row may need zero padding.
 pub struct LightmapUpload<'a> {
-    pub irradiance: (ImageDesc, &'a [u8]),
+    pub irradiance: (ImageDesc, Cow<'a, [u8]>),
     pub auxiliary: Option<(ImageDesc, Cow<'a, [u8]>)>,
 }
 
@@ -20,12 +20,9 @@ pub fn compact_auxiliary_desc(bytes: usize) -> Result<ImageDesc, GraphError> {
         ));
     }
     let words = words as u32;
-    // Bound tail padding to one row and keep both axes inside the page format limit.
-    let width = words
-        .div_ceil(16384)
-        .next_power_of_two()
-        .max(1024)
-        .min(words);
+    // Near-square dimensions use the portable 2D extent efficiently; only the final
+    // row may be partial. The power-of-two width also simplifies addressing on the GPU.
+    let width = words.isqrt().next_power_of_two();
     Ok(ImageDesc::rgba8(width, words.div_ceil(width)))
 }
 
@@ -58,12 +55,12 @@ impl LightmapPage {
                 Cow::Owned(padded)
             };
             return Ok(LightmapUpload {
-                irradiance: (rgb, page.bc6h),
+                irradiance: (rgb, Cow::Borrowed(page.bc6h)),
                 auxiliary: Some((aux, data)),
             });
         }
         Ok(LightmapUpload {
-            irradiance: (self.image_desc(), self.rgba32f()),
+            irradiance: (self.image_desc(), self.rgba32f_for_upload()),
             auxiliary: None,
         })
     }
@@ -79,7 +76,7 @@ mod tests {
             let image = compact_auxiliary_desc(words * 4).unwrap();
             assert!(image.width <= 16384 && image.height <= 16384);
             assert!((image.width * image.height) as usize >= words);
-            assert!((image.width * (image.height - 1)) as usize < words);
+            assert!(((image.width * (image.height - 1)) as usize) < words);
         }
         assert!(compact_auxiliary_desc(0).is_err());
         assert!(compact_auxiliary_desc(7).is_err());

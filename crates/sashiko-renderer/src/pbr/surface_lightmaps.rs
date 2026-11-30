@@ -38,6 +38,12 @@ impl LightmapPage {
             &self.texels
         }
     }
+    pub(super) fn rgba32f_for_upload(&self) -> std::borrow::Cow<'_, [u8]> {
+        match self.compact() {
+            Some(page) => std::borrow::Cow::Owned(page.expand(self.extent)),
+            None => std::borrow::Cow::Borrowed(&self.texels),
+        }
+    }
     pub fn into_rgba32f(self) -> Vec<u8> {
         if !self.compact {
             return self.texels;

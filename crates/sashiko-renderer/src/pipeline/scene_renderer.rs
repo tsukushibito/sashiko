@@ -411,7 +411,10 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
                 .map(|(page, compact)| -> PipelineResult<_> {
                     let selected = page.upload_images(compact)?;
                     Ok(scene::ResidentSurfacePage {
-                        irradiance: upload("static irradiance", selected.irradiance)?,
+                        irradiance: upload(
+                            "static irradiance",
+                            (selected.irradiance.0, &selected.irradiance.1),
+                        )?,
                         auxiliary: selected
                             .auxiliary
                             .map(|(desc, data)| upload("surface lookup", (desc, &data)))
