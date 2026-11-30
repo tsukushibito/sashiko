@@ -357,13 +357,9 @@ static INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     },
     ..OPAQUE_LAYOUT
 };
-/// Resolve a baked surface variant of a standard world-space PBR program.
-pub(crate) fn lightmapped_program(
-    base: &ManagedRasterProgram,
-    packed: bool,
-    shadowed: crate::pbr::indirect_shadow::ShadowStage,
-    compact: bool,
-) -> Option<ManagedRasterProgram> {
+type SurfaceVariants = [[[Option<&'static RasterProgramDescriptor<'static>>; 2]; 4]; 2];
+
+fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, SurfaceVariants)] {
     const fn attributes(packed: bool) -> [VertexAttribute; 5] {
         [
             PBR_ATTRIBUTES[0],
@@ -523,7 +519,6 @@ pub(crate) fn lightmapped_program(
             ]])
         }};
     }
-    type SurfaceVariants = [[[Option<&'static RasterProgramDescriptor<'static>>; 2]; 4]; 2];
     static VARIANTS: &[(&RasterProgramDescriptor, SurfaceVariants)] = &[
         variants!(
             OPAQUE,
@@ -634,7 +629,40 @@ pub(crate) fn lightmapped_program(
             8
         ),
     ];
-    VARIANTS.iter().find_map(|&(plain, variants)| {
+    VARIANTS
+}
+
+/// Whether every lightmapped draw program in this prepared set can read an auxiliary
+/// image. Templates retain their identity when imported from a shader package.
+pub fn supports_compact_surface_pages(
+    preparation: &sashiko_renderer_core::capacity::Preparation,
+) -> bool {
+    !surface_variants().iter().any(|(_, [regular, compact])| {
+        regular
+            .iter()
+            .flatten()
+            .zip(compact.iter().flatten())
+            .any(|(regular, compact)| {
+                compact.is_none()
+                    && regular.is_some_and(|template| {
+                        preparation
+                            .working_set()
+                            .raster
+                            .iter()
+                            .any(|request| request.program.uses_template(template))
+                    })
+            })
+    })
+}
+
+/// Resolve a baked surface variant of a standard world-space PBR program.
+pub(crate) fn lightmapped_program(
+    base: &ManagedRasterProgram,
+    packed: bool,
+    shadowed: crate::pbr::indirect_shadow::ShadowStage,
+    compact: bool,
+) -> Option<ManagedRasterProgram> {
+    surface_variants().iter().find_map(|(plain, variants)| {
         // SAFETY: These immutable packaged descriptors declare the matching UV stream,
         // inline words, camera range and shader pair for each static variant.
         if base.uses_template(plain) {
@@ -708,6 +736,18 @@ mod tests {
             })
             .count();
         assert!(textures <= 16);
+        let mut plan =
+            sashiko_renderer_core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
+        assert!(supports_compact_surface_pages(&plan));
+        plan.add_working_set(sashiko_renderer_core::capacity::WorkingSet {
+            raster: &[sashiko_renderer_core::program::RasterPipelineRequest {
+                program: resolve,
+                sample_count: sashiko_renderer_core::graph::SampleCount::X1,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!supports_compact_surface_pages(&plan));
         assert!(
             lightmapped_program(
                 &base,
