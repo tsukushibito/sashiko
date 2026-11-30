@@ -147,11 +147,17 @@ def main():
         for module, dest in zip(modules, outputs):
             native = native_paths.get(module, module)
             external = module in native_paths
+            packaged = native.parent.parent / "webgpu" / dest.name if external else dest
             if external and dest.exists():
                 raise SystemExit(f"obsolete crate WGSL: {dest.relative_to(ROOT)}")
-            if external or not args.validate_packaged:
+            if external and packaged.is_file():
+                output_paths[dest] = packaged
+            if not args.validate_packaged or (external and dest not in output_paths):
                 data = generate(native, work, args, recipe, source_folder=module.parent)
-                if external:
+                if dest in output_paths:
+                    if packaged.read_bytes().replace(b"\r\n", b"\n") != data:
+                        raise SystemExit(f"stale application shader: {packaged.relative_to(ROOT)}")
+                elif external:
                     # An application cook emits WGSL only if a browser uses this module.
                     # Validate the reviewed translation without adding it to the crate.
                     output_paths[dest] = work / dest.name

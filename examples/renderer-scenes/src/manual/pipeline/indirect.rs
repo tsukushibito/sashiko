@@ -7,7 +7,6 @@ use super::super::{
 use super::{upload_buffer, upload_geometry};
 use program::visibility::{
     VISIBILITY_AABB_BYTES, VISIBILITY_CAMERA_BYTES, VISIBILITY_MASK_BYTES, VISIBILITY_THREADS,
-    visibility_program,
 };
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use sashiko_renderer_core::graph::GraphPool;
@@ -240,6 +239,7 @@ impl Resident {
         &'a self,
         graph: &mut Graph,
         camera: BufferHandle,
+        visibility: &sashiko_renderer_core::program::ManagedProgram,
         commands: &'a mut Vec<IndexedIndirectArgs>,
     ) -> Result<Frame<'a>, GraphError> {
         let vertices = graph.import_buffer("packed opaque vertices", &self.vertices)?;
@@ -255,7 +255,7 @@ impl Resident {
             )?;
             graph.dispatch_buffer_grid(
                 "cull packed opaque draws",
-                &visibility_program(),
+                visibility,
                 &[
                     binding(0, camera, VISIBILITY_CAMERA_BYTES as u64),
                     binding(1, aabbs, self.layout.aabb_bytes() as u64),

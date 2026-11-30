@@ -1,6 +1,5 @@
 pub use sashiko_renderer::passes::visibility::{
     VISIBILITY_AABB_BYTES, VISIBILITY_CAMERA_BYTES, VISIBILITY_MASK_BYTES, VISIBILITY_THREADS,
-    visibility_program,
 };
 
 #[cfg(all(test, feature = "vulkan", feature = "d3d12", windows))]
@@ -29,6 +28,7 @@ mod native {
 
     fn fixture(
         pool: &mut GraphPool,
+        program: &sashiko_renderer_core::program::ManagedProgram,
         groups: u32,
         uncertain: bool,
     ) -> (CompiledGraph, PassHandle, Vec<u32>) {
@@ -117,12 +117,7 @@ mod native {
         })
         .collect::<Vec<_>>();
         graph
-            .dispatch_buffer_grid(
-                "frustum visibility",
-                &visibility_program(),
-                &bindings,
-                [groups, 1],
-            )
+            .dispatch_buffer_grid("frustum visibility", program, &bindings, [groups, 1])
             .unwrap();
         let capture = graph
             .readback_buffer("visibility masks", mask, 0, mask_bytes as u64)
@@ -181,19 +176,28 @@ mod native {
             }),
         )
         .unwrap();
-        let programs = [visibility_program()];
-        vk.prepare_compute_programs(&programs).unwrap();
+        use crate::shared::shader_assets::{default_root, load_visibility};
+        use sashiko_renderer::shader_assets::ShaderFormat;
+        let vk_programs = [load_visibility(&default_root(), ShaderFormat::SpirV)
+            .unwrap()
+            .program()
+            .clone()];
+        let dx_programs = [load_visibility(&default_root(), ShaderFormat::Dxil)
+            .unwrap()
+            .program()
+            .clone()];
+        vk.prepare_compute_programs(&vk_programs).unwrap();
         dx.prepare_graph_working_set(
             Some(&BUFFER_SIZES.map(|size| D3D12BufferClass { size, count: 1 })),
             &[],
             &[],
-            &programs,
+            &dx_programs,
         )
         .unwrap();
         let mut pool = GraphPool::new(Default::default(), 1).unwrap();
         let wait = Duration::from_secs(30);
         for (groups, uncertain) in [(1, false), (2, false), (2, true)] {
-            let (plan, capture, expected) = fixture(&mut pool, groups, uncertain);
+            let (plan, capture, expected) = fixture(&mut pool, &vk_programs[0], groups, uncertain);
             let expected: Vec<_> = expected.into_iter().flat_map(u32::to_le_bytes).collect();
             let mut bytes = vec![0; expected.len()];
             let mut submission = vk.submit(&plan).unwrap();
@@ -207,6 +211,8 @@ mod native {
                 "Vulkan visibility groups={groups} uncertain={uncertain}"
             );
             drop((done, submission));
+            drop(plan);
+            let (plan, capture, _) = fixture(&mut pool, &dx_programs[0], groups, uncertain);
             let mut submission = dx.submit(&plan).unwrap();
             let mut done = submission
                 .wait(wait)

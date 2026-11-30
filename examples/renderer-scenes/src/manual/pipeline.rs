@@ -1430,7 +1430,14 @@ pub(super) fn build(
     let packed = resident
         .packed
         .as_ref()
-        .map(|packed| packed.prepare_frame(&mut graph, uniform, &mut workspace.indirect))
+        .map(|packed| {
+            packed.prepare_frame(
+                &mut graph,
+                uniform,
+                options.visibility.program(),
+                &mut workspace.indirect,
+            )
+        })
         .transpose()?;
     for (index, primitive) in scene.primitives.iter().enumerate() {
         let material = &scene.materials[primitive.material];

@@ -18,7 +18,11 @@ fn prepared(counts: &[usize]) -> PreparedVisibility {
         .iter()
         .map(|&count| IndexedIndirectTable::new(&vec![command; count]).unwrap())
         .collect::<Vec<_>>();
-    PreparedVisibility::new(&tables).unwrap()
+    PreparedVisibility::new(
+        &tables,
+        sashiko_renderer::passes::visibility::VisibilityProgram::metadata(),
+    )
+    .unwrap()
 }
 
 #[test]

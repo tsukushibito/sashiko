@@ -56,7 +56,10 @@ pub(in super::super) struct Layout {
 }
 
 impl Layout {
-    pub fn new(scene: &Scene) -> Result<Option<Self>, Error> {
+    pub fn new(
+        scene: &Scene,
+        program: sashiko_renderer::passes::visibility::VisibilityProgram,
+    ) -> Result<Option<Self>, Error> {
         let mut by_material = std::collections::BTreeMap::new();
         for (index, primitive) in scene.primitives.iter().enumerate() {
             if !scene.materials[primitive.material].blend {
@@ -101,7 +104,7 @@ impl Layout {
         if groups.is_empty() {
             return Ok(None);
         }
-        let visibility = PreparedVisibility::new(&tables)?;
+        let visibility = PreparedVisibility::new(&tables, program)?;
         Ok(Some(Self {
             groups,
             visibility,
@@ -399,7 +402,12 @@ mod tests {
         let mut scene = Scene::fixture(false);
         // Exercise more than one primitive in the first material batch.
         scene.primitives[1].material = 0;
-        let layout = Layout::new(&scene).unwrap().unwrap();
+        let layout = Layout::new(
+            &scene,
+            sashiko_renderer::passes::visibility::VisibilityProgram::metadata(),
+        )
+        .unwrap()
+        .unwrap();
         assert!(
             layout
                 .groups

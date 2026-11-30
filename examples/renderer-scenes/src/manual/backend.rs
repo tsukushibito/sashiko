@@ -70,7 +70,7 @@ pub(super) fn compute_requests(options: &Options) -> Vec<ManagedProgram> {
             (options.submission == SubmissionMode::Indirect)
                 .then(|| {
                     [
-                        super::program::visibility::visibility_program(),
+                        options.visibility.program().clone(),
                         ManagedProgram::indexed_indirect_encoder(),
                     ]
                 })

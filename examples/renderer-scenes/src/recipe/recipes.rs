@@ -478,7 +478,11 @@ mod tests {
     #[test]
     fn prepared_recipes_cover_supported_bistro_profiles() {
         let scene = Scene::fixture(false);
-        let layout = Layout::new(&scene).unwrap();
+        let layout = Layout::new(
+            &scene,
+            sashiko_renderer::passes::visibility::VisibilityProgram::metadata(),
+        )
+        .unwrap();
         let mut options = Options::parse([String::from("--fixture")]).unwrap();
         let [width, height] = [options.width, options.height];
         for mode in [

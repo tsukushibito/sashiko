@@ -271,7 +271,17 @@ impl Budget {
         let packed = if options.submission == SubmissionMode::Direct {
             None
         } else {
-            indirect::Layout::new(scene)?.map(Arc::new)
+            let mut program = sashiko_renderer::passes::visibility::VisibilityProgram::metadata();
+            if options.submission == SubmissionMode::Indirect
+                && super::require_backend(&options.api).is_ok()
+            {
+                let format = crate::shared::shader_assets::shader_format(&options.api)?;
+                program = crate::shared::shader_assets::load_visibility(
+                    &options.standard_shader_root,
+                    format,
+                )?;
+            }
+            indirect::Layout::new(scene, program)?.map(Arc::new)
         };
         let indirect = options.submission == SubmissionMode::Indirect;
         let prepared = PreparedSet::new(options, scene, packed.as_deref(), background)?;

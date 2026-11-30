@@ -1,4 +1,3 @@
-use crate::shader_binaries::packaged_shaders;
 use sashiko_renderer_core::program::{
     BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
     ManagedProgram, ShaderStages,
@@ -13,7 +12,7 @@ pub const VISIBILITY_MASK_BYTES: usize = 4;
 const BOUNDS_GROUP_BYTES: u64 = VISIBILITY_THREADS as u64 * VISIBILITY_AABB_BYTES as u64;
 const MASK_GROUP_BYTES: u64 = VISIBILITY_THREADS as u64 * VISIBILITY_MASK_BYTES as u64;
 
-static VISIBILITY: ComputeProgramDescriptor = ComputeProgramDescriptor {
+const LAYOUT: ComputeProgramDescriptor = ComputeProgramDescriptor {
     entry: "main",
     workgroup_size: [VISIBILITY_THREADS, 1, 1],
     bindings: &[
@@ -52,16 +51,40 @@ static VISIBILITY: ComputeProgramDescriptor = ComputeProgramDescriptor {
             MASK_GROUP_BYTES,
         ],
     },
-    shaders: packaged_shaders!(module: "frustum_visibility.comp"),
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
 };
 
-pub const fn visibility_program() -> ManagedProgram {
-    // SAFETY: Both assets match the exact column-major camera prefix and
-    // padded record layout. On a bounded 1-D dispatch, each thread reads at
-    // most its own 32-byte bounds record and writes its own 4-byte mask.
-    // Even disabled records initialize the mask. Values never select an
-    // address, and the accepted extents fit the D3D12 raw byte offsets.
-    unsafe { ManagedProgram::from_trusted_descriptor(&VISIBILITY) }
+/// Reviewed frustum culling program shared by preparation and graph recording.
+#[derive(Clone, Debug)]
+pub struct VisibilityProgram(ManagedProgram);
+
+impl VisibilityProgram {
+    pub const MODULE: &str = "frustum_visibility.comp";
+
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        let shaders = crate::shader_assets::module(format, Self::MODULE, bytes, &[])?;
+        // SAFETY: The digest pins the kernel to this camera and padded AABB layout.
+        // Each invocation reads one bounds record and initializes its own mask word.
+        unsafe {
+            ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                shaders,
+                ..LAYOUT
+            })
+            .map(Self)
+        }
+    }
+
+    pub const fn metadata() -> Self {
+        // SAFETY: No executable bytes are associated with this layout.
+        Self(unsafe { ManagedProgram::from_trusted_descriptor(&LAYOUT) })
+    }
+
+    pub fn program(&self) -> &ManagedProgram {
+        &self.0
+    }
 }
 
 #[cfg(test)]

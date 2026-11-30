@@ -106,6 +106,7 @@ impl SubmissionMode {
 struct Options {
     api: String,
     forward: [ManagedRasterProgram; 2],
+    visibility: sashiko_renderer::passes::visibility::VisibilityProgram,
     shadow: ManagedRasterProgram,
     instanced: ManagedRasterProgram,
     tone_program: Option<sashiko_renderer_core::program::ManagedRasterProgram>,
@@ -248,6 +249,7 @@ impl Options {
             resource_checks: false,
             bloom: bloom::Bloom::Off,
             bloom_programs: Default::default(),
+            visibility: sashiko_renderer::passes::visibility::VisibilityProgram::metadata(),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             pipeline: PipelineMode::Forward,
             instances: instancing::Mode::Off,
@@ -471,24 +473,15 @@ impl Options {
         ];
         result.forward = passes.map(ForwardPass::metadata);
         if require_backend(&result.api).is_ok() {
-            use sashiko_renderer::{passes::output::OutputFragment, shader_assets::ShaderFormat};
-            let format = if result.api == "vulkan" {
-                ShaderFormat::SpirV
-            } else {
-                ShaderFormat::Dxil
-            };
+            use crate::shared::shader_assets::{read_module, shader_format};
+            use sashiko_renderer::passes::output::OutputFragment;
+            let format = shader_format(&result.api)?;
             let mut stages = std::collections::HashMap::new();
             let mut import = |pass: ForwardPass| -> Result<ManagedRasterProgram, Error> {
                 let (vertex, fragment) = pass.modules();
                 for name in [vertex, fragment] {
                     if let std::collections::hash_map::Entry::Vacant(stage) = stages.entry(name) {
-                        let path = shader_assets
-                            .join(&result.api)
-                            .join(format!("{name}.{}", format.extension()));
-                        stage.insert(
-                            std::fs::read(&path)
-                                .map_err(|err| format!("{}: {err}", path.display()))?,
-                        );
+                        stage.insert(read_module(&shader_assets, format, name)?);
                     }
                 }
                 Ok(pass.import(format, &stages[vertex], &stages[fragment])?)
@@ -497,6 +490,10 @@ impl Options {
                 result.forward[0] = import(passes[0])?;
             }
             result.forward[1] = import(passes[1])?;
+            if result.submission == SubmissionMode::Indirect {
+                result.visibility =
+                    crate::shared::shader_assets::load_visibility(&shader_assets, format)?;
+            }
             result.shadow = import(ForwardPass::Shadow)?;
             if result.instances.enabled() {
                 result.instanced = import(ForwardPass::Instanced)?;

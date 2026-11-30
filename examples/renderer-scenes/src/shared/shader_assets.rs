@@ -15,17 +15,32 @@ pub(crate) fn default_root() -> PathBuf {
     }
 }
 
+pub(crate) fn load_visibility(
+    root: &Path,
+    format: ShaderFormat,
+) -> Result<sashiko_renderer::passes::visibility::VisibilityProgram, Error> {
+    use sashiko_renderer::passes::visibility::VisibilityProgram;
+    let bytes = read_module(root, format, VisibilityProgram::MODULE)?;
+    Ok(VisibilityProgram::import(format, &bytes)?)
+}
+
 pub(crate) fn load_bloom(root: &Path, api: &str, mode: Bloom) -> Result<BloomPrograms, Error> {
-    let format = match api {
+    let format = shader_format(api)?;
+    BloomPrograms::import(mode, format, |module| read_module(root, format, module))
+}
+
+pub(crate) fn shader_format(api: &str) -> Result<ShaderFormat, Error> {
+    Ok(match api {
         "vulkan" => ShaderFormat::SpirV,
         "d3d12" => ShaderFormat::Dxil,
         "webgpu" => ShaderFormat::Wgsl,
         _ => return Err(format!("unsupported shader backend {api}").into()),
-    };
-    BloomPrograms::import(mode, format, |module| {
-        let path = root
-            .join(api)
-            .join(format!("{module}.{}", format.extension()));
-        std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()).into())
     })
+}
+
+pub(crate) fn read_module(root: &Path, format: ShaderFormat, name: &str) -> Result<Vec<u8>, Error> {
+    let path = root
+        .join(format.asset_directory())
+        .join(format!("{name}.{}", format.extension()));
+    std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()).into())
 }

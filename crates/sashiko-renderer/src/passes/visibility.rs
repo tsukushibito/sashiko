@@ -14,7 +14,7 @@ use program::VISIBILITY_MAX_WORKGROUPS;
 
 pub use program::{
     VISIBILITY_AABB_BYTES, VISIBILITY_CAMERA_BYTES, VISIBILITY_MASK_BYTES, VISIBILITY_THREADS,
-    visibility_program,
+    VisibilityProgram,
 };
 
 const MASK: &str = "visibility mask";
@@ -48,6 +48,7 @@ struct Group {
 /// remain anchored. The app owns mesh packing, the group order and the bounds
 /// buffer. Refresh the bounds when the underlying geometry changes.
 pub struct PreparedVisibility {
+    program: VisibilityProgram,
     groups: Vec<Group>,
     padded_slots: u32,
     template_bytes: u64,
@@ -63,7 +64,10 @@ pub struct VisibilityFrame<'a> {
 }
 
 impl PreparedVisibility {
-    pub fn new(tables: &[IndexedIndirectTable]) -> Result<Self, GraphError> {
+    pub fn new(
+        tables: &[IndexedIndirectTable],
+        program: VisibilityProgram,
+    ) -> Result<Self, GraphError> {
         let max_slots = VISIBILITY_MAX_WORKGROUPS * VISIBILITY_THREADS;
         if tables.is_empty() || tables.len() > VISIBILITY_MAX_WORKGROUPS as usize {
             return Err(GraphError::invalid_input(
@@ -89,6 +93,7 @@ impl PreparedVisibility {
             template_bytes += table.template_buffer_desc().size;
         }
         Ok(Self {
+            program,
             groups,
             padded_slots,
             template_bytes,
@@ -128,7 +133,7 @@ impl PreparedVisibility {
             WorkingSet {
                 resources: &resources,
                 compute: &[
-                    visibility_program(),
+                    self.program.program().clone(),
                     ManagedProgram::indexed_indirect_encoder(),
                 ],
                 ..WorkingSet::default()
@@ -261,7 +266,7 @@ impl PreparedVisibility {
         let mask = graph.buffer(MASK, self.mask_desc())?;
         graph.dispatch_buffer_grid(
             CULL_PASS,
-            &visibility_program(),
+            self.program.program(),
             &[
                 binding(0, camera, camera_bytes),
                 binding(1, bounds, bounds_bytes),

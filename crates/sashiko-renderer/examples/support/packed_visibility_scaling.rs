@@ -172,7 +172,28 @@ impl Scene {
             tables.push(IndexedIndirectTable::new(&commands)?);
             group_ends.push(end);
         }
-        let layout = PreparedVisibility::new(&tables)?;
+        let program = if options.native && options.route == Route::Gpu {
+            use sashiko_renderer::{
+                passes::visibility::VisibilityProgram, shader_assets::ShaderFormat,
+            };
+            let format = match options.api.as_str() {
+                "vulkan" => ShaderFormat::SpirV,
+                "d3d12" => ShaderFormat::Dxil,
+                _ => return Err("unsupported native visibility backend".into()),
+            };
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/bistro/shaders")
+                .join(format.asset_directory())
+                .join(format!(
+                    "{}.{}",
+                    VisibilityProgram::MODULE,
+                    format.extension()
+                ));
+            VisibilityProgram::import(format, &std::fs::read(path)?)?
+        } else {
+            sashiko_renderer::passes::visibility::VisibilityProgram::metadata()
+        };
+        let layout = PreparedVisibility::new(&tables, program)?;
         let mut scene = Self {
             centers,
             bounds: vec![Bounds::new([0.; 3], [0.; 3])?; count],

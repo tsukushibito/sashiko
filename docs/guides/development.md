@@ -601,6 +601,10 @@ python -B tools/bistro/compare_runtime.py $tiledReport $allLightReport --profile
 `renderer-scenes`の`renderer-scenes`では、同じモデル変換をシーンの描画と4カスケードのシャドウに使う。
 `--submission packed` と `--submission indirect` は、同じ共有頂点・インデックスと同じ不透明／MASKの材質グループを使う。
 `packed` ではCPU、`indirect` ではGPUが可視性を判定する。間接経路でも半透明はCPUが奥から手前に並べる。
+ネイティブの Bistro は `indirect` を選んだときだけ、`--shader-assets` の下の
+`vulkan/frustum_visibility.comp.spv` または `d3d12/frustum_visibility.comp.dxil` を読む。
+利用側で間接描画を組む場合は、対象形式のバイト列を `VisibilityProgram::import` に渡し、
+その戻り値とコマンドテーブルから `PreparedVisibility` を作る。
 オフスクリーンの `prepared.packed_opaque` とWindowの `packed_opaque` は、準備したグループ数とプリミティブ候補数を示す。
 オフスクリーンの `draw_count` はカメラパスに発行した直接描画数で、GPUで可視数が決まる間接経路では `null` になる。
 インスタンス比較はForwardの `--submission direct` で実行する。
