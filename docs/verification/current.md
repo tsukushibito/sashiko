@@ -797,7 +797,7 @@ Vulkan の既存の出荷相当 WSI 試験は、1回目は性能計測付き表�
 
 全5範囲が各指標の事前閾値を通過した。別に固定した64×64画素の草穂・幹・林・空も全項目を通過した。樹冠マスクの画素被覆率の平均絶対差は0.00316（上限0.02）、被覆面積率の差は0.000136（上限0.01）。[全景・領域の閾値](https://github.com/tsukushibito/sashiko/blob/9a01f9920944e634be1bf459683465db37bb34a1/tools/landscape/view-0-frame-gates.json)
 
-![上段は公開原画、Sashiko、4倍強調した絶対差。下段は草穂、幹、林、空の原寸切り出しを同じ順で縦に比較したもの](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-film-comparison.jpg)
+[上段は公開原画、Sashiko、4倍強調した絶対差。下段は草穂、幹、林、空の原寸切り出しを同じ順で縦に比較したもの](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-film-comparison.jpg)
 
 原寸では、手前でぼけた草穂の輪郭、幹の分岐、空の勾配が揃う。草と樹皮の細かい明暗には粒状の差があり、幹の周囲の葉や林の一部にも差が見える。同じパッケージの `view-4` では水面と岸を各64×64画素で撮影した。公開 EXR を sRGB に変換した値との L* 平均絶対差は順に2.803、2.491。1−SSIM は0.604、0.522で、特に水面の反射には原画より目立つ輝点が残る。別視点の比較範囲はこの2領域。自由移動中の画質・性能と配布検証は Beads `sashiko-ya35` で追跡する。
 
@@ -830,11 +830,11 @@ Windows、GeForce RTX 3060 12 GB、Vulkan、release、960×540。Forward、FXAA�
 
 下図の列は左から穂・幹・林・空、行は上から公開 PNG、独立 PBRT 512 spp（seed 13）、簡略版のパッケージ描画、公開 PNG とパッケージ描画の絶対差。64×64 の画素を2倍に拡大した。素材は Laubwerk の Landscape（CC BY 4.0）、原画は上記の固定版から切り出した。
 
-![穂・幹・林・空の64画素角で比較した公開画像、独立レンダー、簡略版と差分](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-probes.jpg)
+[穂・幹・林・空の64画素角で比較した公開画像、独立レンダー、簡略版と差分](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-probes.jpg)
 
 RTX 3060 で同じカメラとシーンから独立に PBRT v4 の全画面を描き直した。3840×2160、512サンプル/画素で、EXR の記録は260.03秒、起動から保存までは約393秒。3チャンネルとも無限大・NaNは0画素。EXR の SHA-256 は `0b9cab90f5bfd3b911683af068e61cad12f62da855176885f167c337360ac614`。左から公開画像、独立レンダー、絶対差を8倍して縮小したもの。Laubwerk の Landscape（CC BY 4.0）を使用。
 
-![Landscape の公開画像と独立した GPU 描画、および両画像の絶対差](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-full-reference.jpg)
+[Landscape の公開画像と独立した GPU 描画、および両画像の絶対差](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-full-reference.jpg)
 
 | 領域 | 公開 PNG と独立 PBRT の L* 平均絶対差 | 校正した L* 上限 | Sashiko の原形状ラスタ、1サンプル |
 | --- | ---: | ---: | ---: |
