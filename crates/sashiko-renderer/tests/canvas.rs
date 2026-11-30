@@ -1,9 +1,6 @@
-#![cfg(all(
-    feature = "graphics",
-    any(feature = "vulkan", all(windows, feature = "d3d12"))
-))]
+#![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[allow(dead_code)]
-#[path = "../src/shaders.rs"]
+#[path = "support/frame_canvas.rs"]
 mod shaders;
 use sashiko_renderer::canvas::{self, CanvasFragment, Layer, Paint};
 use sashiko_renderer_core::{

@@ -2745,20 +2745,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "training-yard"
-version = "0.1.0"
-dependencies = [
- "sashiko",
- "sashiko-asset",
- "sashiko-renderer",
- "sashiko-renderer-core",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
- "winit",
-]
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

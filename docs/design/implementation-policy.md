@@ -941,7 +941,7 @@ let outcome = renderer.draw(|frame| {
 ```
 
 ホストが描画世界と提出を所有する場合は、抽出した形状・姿勢・ライトをそのまま借りて記録する。標準シーンを使う経路と同じ PBR 部品を通す。
-下例ではホストが Graph と最終提出を所有する。記録中の入力借用が終わっても、提出に必要な資源の版は保持する。訓練場はこの境界で輪郭と監視モニターを追加する。[利用コード](../../examples/training-yard/src/replay.rs)
+下例ではホストが Graph と最終提出を所有する。記録中の入力借用が終わっても、提出に必要な資源の版は保持する。訓練場はこの境界で輪郭と監視モニターを追加する。[利用コード](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay.rs)
 
 ```rust,ignore
 let mut graph = host_pool.begin()?;
@@ -985,7 +985,7 @@ Canvas の試作は表示リニア空間で乗算済みアルファを合成す�
 
 #### 訓練場の受入シナリオ
 
-シーン入力の試作は、保持した個体を列挙する入口と、ホストが抽出済みの個体列を借りる入口を比較する。CPU 試験で 1,024 個体に全件・16 件・0 件の更新を適用し、両入口から同じ材質・姿勢の 504 個体を抽出した。古い ID が混じる変更列は適用前に失敗し、削除後の個体を指すこともない。GPU の標的試験では PBR と Unlit を交互に配置し、同じ 1,024 個体の保持シーンと ECS 配列から描いた各画素を照合する。PBR と独自 Toon を含む動的ロードは別の実機試験で扱う。[多数の個体](../../examples/training-yard/src/targets.rs)・[混在材質のロード](../../examples/training-yard/tests/standard_motion.rs)
+シーン入力の試作は、保持した個体を列挙する入口と、ホストが抽出済みの個体列を借りる入口を比較する。CPU 試験で 1,024 個体に全件・16 件・0 件の更新を適用し、両入口から同じ材質・姿勢の 504 個体を抽出した。古い ID が混じる変更列は適用前に失敗し、削除後の個体を指すこともない。GPU の標的試験では PBR と Unlit を交互に配置し、同じ 1,024 個体の保持シーンと ECS 配列から描いた各画素を照合する。PBR と独自 Toon を含む動的ロードは別の実機試験で扱う。[多数の個体](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/targets.rs)・[混在材質のロード](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/tests/standard_motion.rs)
 
 単体ゲーム、ホストのビューポート、固定入力のヘッドレス実行で同じ資産と操作を共用する。手動操作と再生は同じ更新経路を通す。
 姿勢・鎧スロット・LOD を画像で識別できる隊員モデル、影を落とすライト、ガラス、箱、監視モニターを使う。

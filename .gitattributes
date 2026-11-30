@@ -56,10 +56,10 @@
 /docs/theme/vendor/mermaid.min.js -whitespace linguist-vendored=true
 
 # Keep equipment fixture inputs reproducible.
-/examples/training-yard/assets/equipment/source/*.gltf text eol=lf
-/examples/training-yard/assets/equipment/source/*.json text eol=lf
-/examples/training-yard/assets/equipment/source/*.bin binary
-/examples/training-yard/assets/equipment/source/*.png binary
+/tools/sashiko-asset-cook/tests/equipment/source/*.gltf text eol=lf
+/tools/sashiko-asset-cook/tests/equipment/source/*.json text eol=lf
+/tools/sashiko-asset-cook/tests/equipment/source/*.bin binary
+/tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
 /assets/verification/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
 /assets/verification/namaqualand/*.mp4 filter=lfs diff=lfs merge=lfs -text

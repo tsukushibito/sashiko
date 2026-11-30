@@ -1,4 +1,3 @@
-#![cfg(feature = "graphics")]
 use sashiko_renderer::scene::Scene;
 use sashiko_renderer::{
     material::{Materials, PbrParams, UnlitParams},

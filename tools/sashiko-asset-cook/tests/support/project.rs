@@ -59,7 +59,7 @@ impl Drop for Project {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/training-yard/assets/equipment")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment")
 }
 
 fn copy_directory(from: &Path, to: &Path) -> io::Result<()> {

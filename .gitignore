@@ -26,7 +26,7 @@
 /build/
 
 # Exported equipment distributions
-/examples/training-yard/assets/equipment/dist/
+/tools/sashiko-asset-cook/tests/equipment/dist/
 
 /hosts/winforms/bin/
 /hosts/winforms/obj/

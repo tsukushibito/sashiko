@@ -164,7 +164,7 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ゲームはデジタル操作と連続値の割り当てを宣言する。Sashiko の `DeviceInput` はボタンの変化を次の固定更新まで保持し、スティックの半径方向のデッドゾーンを適用する。ホストから同じ入力を注入できる。Windows は XInput、ブラウザは標準マッピングの Gamepad API を用い、サンプルはスロット 0 を使う。フォーカスを外すと保留中の操作と軸値を消去する。リプレイにはゲームに渡した操作を保存し、再生中はデバイスを参照しない。[Survivor の割り当て](../../examples/survivor/src/controls.rs)
 
-WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Survivor は単体版と同じ3Dシーン、HUD、Renderer の提示・退役処理を使う。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。[サンプルの操作](../guides/examples.md#embedded-game)
+WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Survivor は単体版と同じ3Dシーン、HUD、Renderer の提示・退役処理を使う。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。[サンプルの操作](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#embedded-game)
 
 ## エンジンを実証するサンプルアプリ
 

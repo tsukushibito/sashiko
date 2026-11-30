@@ -185,13 +185,13 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 ### 実装状況と受け入れ手順
 
-[Bistro の cook](../../tools/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。[訓練場の装備要求](../../examples/training-yard/src/yard/equipment.rs) は要求世代と装着先を追跡する。
+[Bistro の cook](../../tools/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。[訓練場の装備要求](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs) は要求世代と装着先を追跡する。
 
 標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に各回の転送バイト数・投入回数の上限を渡す。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/current.md#asset-preparation)に示す。
 
 **初版の装備経路。** Rust の制作ツールが静的 glTF をモデルローカル座標で変換し、メッシュ・標準 PBR 材質・用途別画像を個別の不変オブジェクトとして保存する。カタログの装備 ID は複数の部位を参照でき、部位ごとにメッシュ、材質、画像の版を結び付ける。画像の画素だけが変わった場合、同じ材質設定とメッシュを再利用して新しいカタログを公開する。[取込・配布の手順](../guides/tooling.md#equipment-cook)
 
-ローダーは `current` を一度読み、内容ハッシュを照合した世代を要求の完了まで保持する。索引の作成費用は世代を開く時点で払う。実行時はその索引で装備を引き、利用中または読込中の同じオブジェクトのバイト列とデコード結果を共有する。訓練場は要求の取り消しや世代変更を装着先ごとに扱い、旧装備を描きながら転送を進める。性能判断には索引を開く時間と、公開済み世代内で装備を変更する費用を個別に記録する。[共有形式とローダー](../../crates/sashiko-asset/src/lib.rs)・[訓練場の装備管理](../../examples/training-yard/src/yard/equipment.rs)
+ローダーは `current` を一度読み、内容ハッシュを照合した世代を要求の完了まで保持する。索引の作成費用は世代を開く時点で払う。実行時はその索引で装備を引き、利用中または読込中の同じオブジェクトのバイト列とデコード結果を共有する。訓練場は要求の取り消しや世代変更を装着先ごとに扱い、旧装備を描きながら転送を進める。性能判断には索引を開く時間と、公開済み世代内で装備を変更する費用を個別に記録する。[共有形式とローダー](../../crates/sashiko-asset/src/lib.rs)・[訓練場の装備管理](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs)
 
 **訓練場での worktree 間再利用。** 開発起動は Git 共通ディレクトリの `renderer-assets/v1` にあるカタログと成果物を直接開く。制作ツリーの Git オブジェクト ID、ローカル編集の内容、対象プロファイル、cooker 実行ファイルのハッシュが一致すれば原本展開を省く。同じ入力の同時 cook は結果を共有する。世代切替は worktree・原本ディレクトリ・プロファイルごとに行い、読み手が保持するプロセス間ロックが回収との競合を防ぐ。[開発起動と世代選択](../../tools/sashiko-asset-cook/src/development.rs)・[Git 入力](../../tools/sashiko-asset-cook/src/inputs.rs)・[保持と回収](../../tools/sashiko-asset-cook/src/retention.rs)
 

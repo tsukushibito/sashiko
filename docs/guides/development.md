@@ -100,11 +100,11 @@ python -B tools/worker-budget/compare.py browser
 rustup target add wasm32-unknown-unknown
 rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
-python -B examples/jobs-web/build.py
+python -B tools/jobs-web/build.py
 python -m pip install playwright==1.65.0
 python -m playwright install chromium --no-shell
-python -B examples/jobs-web/verify.py build/jobs-web
-python -B examples/jobs-web/serve.py build/jobs-web
+python -B tools/jobs-web/verify.py build/jobs-web
+python -B tools/jobs-web/serve.py build/jobs-web
 ```
 
 ブラウザで Rayon も検証するときは `build.py` と `verify.py` の両方に `--experimental-rayon` を追加する。逐次版・既定の共有メモリ版に加え、検証用 Wasm で両バックエンドを明示的に選択し、姿勢行列、Worker 数、部分起動失敗、終了・再生成を検査する。
@@ -2093,7 +2093,7 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 
 ### ビルドと受け入れ
 
-`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../examples/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
+`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../tools/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
 
 ```sh
 cargo test --locked -p sashiko-inspect

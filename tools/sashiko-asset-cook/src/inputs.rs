@@ -654,8 +654,7 @@ mod tests {
     fn pin_git_tree_and_check_local_edits_before_materializing() -> Result<(), Error> {
         let repo = Checkout::new()?;
         let source = repo.0.join("equipment");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/training-yard/assets/equipment/source");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source");
         fs::create_dir(&source)?;
         for entry in fs::read_dir(fixture)? {
             let entry = entry?;
@@ -712,8 +711,7 @@ mod tests {
         let repo = Checkout::new()?;
         let source = repo.0.join("equipment");
         fs::create_dir(&source)?;
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/training-yard/assets/equipment/source");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source");
         for entry in fs::read_dir(fixture)? {
             let entry = entry?;
             fs::copy(entry.path(), source.join(entry.file_name()))?;
@@ -750,8 +748,7 @@ mod tests {
         setup(&repo.0)?;
         let source = repo.0.join("equipment");
         fs::create_dir(&source)?;
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/training-yard/assets/equipment/source");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source");
         fs::write(
             repo.0.join(".gitattributes"),
             "*.png filter=lfs diff=lfs merge=lfs -text\n",

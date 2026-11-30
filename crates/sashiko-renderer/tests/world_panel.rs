@@ -1,12 +1,9 @@
 //! A UI panel used as a world material, followed by a UI equipment preview
 //! and a HUD drawn at screen resolution, all in one Frame submission.
-#![cfg(all(
-    feature = "graphics",
-    any(feature = "vulkan", all(windows, feature = "d3d12"))
-))]
+#![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 
 #[allow(dead_code)]
-#[path = "../src/shaders.rs"]
+#[path = "support/frame_canvas.rs"]
 mod shaders;
 use sashiko_renderer::canvas::{self, CanvasFragment, Layer, Paint};
 use sashiko_renderer::core::{
@@ -27,7 +24,7 @@ const DEPTH: ImageDesc = ImageDesc::depth32(4, 2);
 const PANEL: ImageDesc = ImageDesc::rgba8(2, 1);
 const ICON: ImageDesc = ImageDesc::rgba8(1, 1);
 
-#[path = "../../../crates/sashiko-renderer/examples/support/validation.rs"]
+#[path = "../examples/support/validation.rs"]
 mod validation;
 
 fn world(graph: &mut Graph, panel: ImageHandle) -> Result<ImageHandle, GraphError> {
@@ -145,7 +142,7 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
         config,
         camera,
         sashiko_renderer::pipeline::SceneAssets::new(&mut meshes, &mut materials, &[])
-            .with_frame_canvas(shaders::frame_canvas(config.shader_format(), true, false)?),
+            .with_frame_canvas(shaders::load(config, true, false)?),
         std::num::NonZeroUsize::MIN,
         |prep| {
             prep.add_working_set(WorkingSet {

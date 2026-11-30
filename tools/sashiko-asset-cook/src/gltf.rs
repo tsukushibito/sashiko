@@ -335,8 +335,8 @@ mod tests {
 
     #[test]
     fn comparison_equipment_preserves_mikk_uvs_and_mirrored_basis() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/training-yard/assets/equipment/source/comparison.gltf");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source/comparison.gltf");
         let mut source = Source::open(
             &path,
             &path.parent().unwrap().canonicalize()?,

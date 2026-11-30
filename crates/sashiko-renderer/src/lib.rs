@@ -2,7 +2,7 @@
 //!
 //! Start with [`Renderer::headless`] for capture or the Windows window renderer
 //! for display. Supply extracted objects to [`Frame::draw_scene`] and HUD
-//! layers to [`Frame::draw_overlay`]. See training-yard's standalone loop.
+//! layers to [`Frame::draw_overlay`].
 //! [`scene::Scene`] is optional. Use [`scene::Scene::instance_mut`] for one
 //! object and [`scene::Scene::update_transforms`] for atomic batch motion.
 //!
@@ -13,7 +13,7 @@
 //! [`model::ModelInstance::draws`] to extract each camera's selected LOD.
 //! [`pipeline::SceneRenderer::begin_host_frame`] records into a host graph.
 //! Publish its receipt with [`pipeline::SceneRenderer::finish_host_submission`].
-//! See training-yard's host replay and the `two_views` and `mixed_post` examples.
+//! See the `two_views` and `mixed_post` examples.
 //!
 //! # Implement a drawing technique
 //!

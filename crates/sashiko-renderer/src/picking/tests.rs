@@ -57,7 +57,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
     let color = ImageDesc::rgba8(8, 8);
     let depth = ImageDesc::depth32(8, 8);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/training-yard/assets/shaders")
+        .join("../../assets/verification/picking-shaders")
         .join(format.asset_directory());
     let read = |name: &str| std::fs::read(root.join(format!("{name}.{}", format.extension())));
     let [pick, _] = PickPrograms::import(

@@ -23,7 +23,7 @@ fn read_planes(
     let max = scene.objects.len();
     let mut plan = RendererSetup::new(group).prepare(scene.assets())?;
     let shader_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/training-yard/assets/shaders/vulkan");
+        .join("../../assets/verification/picking-shaders/vulkan");
     let read = |name: &str| std::fs::read(shader_root.join(format!("{name}.spv")));
     let programs = PickPrograms::import(
         sashiko_renderer::shader_assets::ShaderFormat::SpirV,

@@ -146,6 +146,20 @@ async fn load(
         }
     }
     options.inflight = 1;
+    let manifest: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&web_assets::get("shaders/webgpu/manifest.json").await?)?;
+    let shader_path = |module: &str| -> Result<String, Error> {
+        let relative = manifest.get(module).ok_or_else(|| {
+            format!(
+                "scene {url}, pass {}, missing WebGPU shader {module}",
+                options.pipeline.name()
+            )
+        })?;
+        if relative != &format!("{module}.wgsl") {
+            return Err(format!("invalid WebGPU shader path for {module}").into());
+        }
+        Ok(format!("shaders/webgpu/{relative}"))
+    };
     {
         use sashiko_renderer::{
             passes::output::{OutputFragment, OutputPrograms},
@@ -154,8 +168,8 @@ async fn load(
         let settings = options.sdr_output();
         let tone_name = OutputFragment::ToneNeutral.module();
         let sdr_name = OutputFragment::Sdr(settings).module();
-        let tone = web_assets::get(&format!("shaders/webgpu/{tone_name}.wgsl")).await?;
-        let sdr = web_assets::get(&format!("shaders/webgpu/{sdr_name}.wgsl")).await?;
+        let tone = web_assets::get(&shader_path(tone_name)?).await?;
+        let sdr = web_assets::get(&shader_path(sdr_name)?).await?;
         options.output_programs = Some(OutputPrograms::import(
             ShaderFormat::Wgsl,
             settings,
@@ -176,8 +190,7 @@ async fn load(
     };
     if options.pipeline == super::PipelineMode::ForwardPlus {
         use sashiko_renderer::pbr_forward_plus::TileCulling;
-        let bytes =
-            web_assets::get(&format!("shaders/webgpu/{}.wgsl", TileCulling::MODULE)).await?;
+        let bytes = web_assets::get(&shader_path(TileCulling::MODULE)?).await?;
         options.tile_culling =
             TileCulling::import(sashiko_renderer::shader_assets::ShaderFormat::Wgsl, &bytes)?;
     }
@@ -188,7 +201,7 @@ async fn load(
         let local = options.look == camera::Look::O3deAtrium;
         let mut modules = std::collections::HashMap::new();
         for &name in DeferredPrograms::modules(local) {
-            let path = format!("shaders/webgpu/{name}.wgsl");
+            let path = shader_path(name)?;
             modules.insert(name, web_assets::get(&path).await?);
         }
         options.deferred_programs = DeferredPrograms::import(ShaderFormat::Wgsl, local, |name| {

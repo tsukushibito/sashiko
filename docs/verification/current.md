@@ -1421,7 +1421,7 @@ Windows の開発検証構成で、移動後の `renderer-scenes` は Vulkan で
 
 ## ゲーム制作 API の統合受け入れ
 
-Windows x64 の .NET 10 WinForms に D3D12 で Survivor を組み込み、停止中のプレイヤー座標変更、1 tick の更新、繰り返し提示、ビュー破棄・再生成後の初期状態を実画面で確認した。Edge の Canvas 2D でも同じ Rust のゲームを WebAssembly として実行し、俯瞰図の画素、停止中の編集、入力欄へのフォーカス移動、再接続を確認した。模擬パッドの軸 0.59 で1 tick の移動量は約 0.0375 m。物理パッドの手操作、他ブラウザ、Web での3D描画は未検証。単体版は Vulkan・D3D12 ともに seed 506 の30フレームを表示・記録し、ヘッドレス再生の最終スナップショットが一致した。新しい HWND 接続は既存 Renderer の所有・退役・提示の手順を使う。今回の計測にメモリ割り当て・GPU時間は含めていない。[実行手順](../guides/examples.md#embedded-game)・[ブラウザ試験](../../tools/survivor/verify_web.py)
+Windows x64 の .NET 10 WinForms に D3D12 で Survivor を組み込み、停止中のプレイヤー座標変更、1 tick の更新、繰り返し提示、ビュー破棄・再生成後の初期状態を実画面で確認した。Edge の Canvas 2D でも同じ Rust のゲームを WebAssembly として実行し、俯瞰図の画素、停止中の編集、入力欄へのフォーカス移動、再接続を確認した。模擬パッドの軸 0.59 で1 tick の移動量は約 0.0375 m。物理パッドの手操作、他ブラウザ、Web での3D描画は未検証。単体版は Vulkan・D3D12 ともに seed 506 の30フレームを表示・記録し、ヘッドレス再生の最終スナップショットが一致した。新しい HWND 接続は既存 Renderer の所有・退役・提示の手順を使う。今回の計測にメモリ割り当て・GPU時間は含めていない。[実行手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#embedded-game)・[ブラウザ試験](../../tools/survivor/verify_web.py)
 
 公開数学型への移行前（`87fd98df`）に記録した seed 506 の入力を、移行後の Windows release で再生した。序盤・終盤とも 720 更新後のスナップショット JSON が完全一致した。終盤は敵 500 体、撃破 358 体、接触 50 回だった。斜面の法線と進行方向からの姿勢生成、最短弧補間、SRT の適用順、親に非一様スケールがある子の変換、退化入力を CPU テストで確認した。製品構成の Vulkan と D3D12 で配布版の描画・キャプチャ・記録再生と設定復元が通過し、インスペクタの編集・保存検証も通過した。SIMD の性能差は未計測。[数学 API の契約](../design/implementation-policy.md#math-library-policy)・[公開 API テスト](../../crates/sashiko/tests/math.rs)
 
@@ -1522,7 +1522,7 @@ Ubuntu 24.04（WSL2）の隔離した tmpfs で、レシピロック待ちの修
 
 **worktree での開発。** Windows のプロセス間テストでは、二つの worktree が同じ未生成の装備を要求したとき一方が変換結果を再利用した。共有 PNG の編集で変換した画像は 1 件で、別の worktree のゲームは元の色を維持した。読込中の世代がある間の回収見込みは 0 バイトだった。読み手を閉じると見込みと実回収量が一致し、未コミットの画像から再開できた。マージで画像と取込設定が競合した場合は旧世代を表示し、解決を Git に記録すると採用した側の世代と一致した。[worktree の統合テスト](../../tools/sashiko-asset-cook/tests/worktree_preview.rs)
 
-訓練場の実画面では、ビルド済みの release 実行ファイル、Windows 11、Core i5-14600KF、RTX 3060、Vulkan を使用した。A のゲームを開いたまま B を作成し、B の最初の提示フレームまでと、PNG 保存から変更世代を装着して提示したフレームまでを測る。初回の各 20 回で、装備 4 件の p95 は起動 2.666 秒・編集 0.445 秒、40 件では 3.731 秒・0.752 秒だった。起動は事前に設定した絶対上限 3.666 秒、編集は増加率から求めた上限 0.667 秒を超えた。全 40 回で Bistro の大型原本はポインタのまま、LFS 取得・成果物本体の追加書き込みは 0 バイト、起動時の変換は 0 件だった。[測定手順](../../tools/training_yard/worktree_preview.py)
+訓練場の実画面では、ビルド済みの release 実行ファイル、Windows 11、Core i5-14600KF、RTX 3060、Vulkan を使用した。A のゲームを開いたまま B を作成し、B の最初の提示フレームまでと、PNG 保存から変更世代を装着して提示したフレームまでを測る。初回の各 20 回で、装備 4 件の p95 は起動 2.666 秒・編集 0.445 秒、40 件では 3.731 秒・0.752 秒だった。起動は事前に設定した絶対上限 3.666 秒、編集は増加率から求めた上限 0.667 秒を超えた。全 40 回で Bistro の大型原本はポインタのまま、LFS 取得・成果物本体の追加書き込みは 0 バイト、起動時の変換は 0 件だった。[測定手順](https://github.com/tsukushibito/sashiko/blob/40b60449/tools/training_yard/worktree_preview.py)
 
 画像の保存時に該当スロットだけを更新する経路と、終了済みの読み手・worktree の管理記録を整理する処理を追加し、`6a11f9cb` の実行ファイルで再測定した。初回の上限を維持し、今回の基準測定から求めた絶対上限と増加率 1.5 倍も適用した。
 
@@ -1565,7 +1565,7 @@ Windows、RTX 3060、Rust 1.99.0。統合コミット `b03c6e42` で、訓練場
 再現には新規出力ディレクトリを指定する。API 引数は `vulkan` または `d3d12`。開発時検証も有効にした最適化構成では、両 API で同じ読み戻しを検査し、teardown 後の警告・エラー 0 を確認した。
 
 ```powershell
-cargo run --locked --release -p sashiko-asset-cook -- cook examples/training-yard/assets/equipment/source .tools/asset-perf-dist --cache .tools/asset-perf-cache
+cargo run --locked --release -p sashiko-asset-cook -- cook tools/sashiko-asset-cook/tests/equipment/source .tools/asset-perf-dist --cache .tools/asset-perf-cache
 cargo run --locked --release -p training-yard --example asset_pipeline_perf --features vulkan,d3d12,memory-profiling -- vulkan .tools/asset-perf-dist 00000000000000000000000000000001 .tools/asset-perf-vulkan
 ```
 
@@ -2192,7 +2192,7 @@ Windows の Vulkan は待ち時間ゼロで実際にタイムアウトした。D
 
 Windows build 26200、GeForce RTX 3060、NVIDIA 610.88、Rust 1.99.0 で訓練場の Vulkan・D3D12 を実行した。各 API の最適化した厳格構成と製品構成で、標準ウィンドウ 29 フレームに続けて、同じデバイスでホストが組み立てた監視モニター・輪郭込みの 24 フレームを提示した。ヘッドレス 29 枚とホスト 24 フレームの入力・色・ID・深度・全 4 カスケードを合わせて各構成 293 ファイルが基準内に収まった。製品構成では画面外の射線 5 フレームも、準備後の記録から取得までの各メモリイベントが 0 件だった。画像比較は提示元の GPU 画像とヘッドレスの読み戻しに対して行い、デスクトップの色管理やディスプレイの出力は測定範囲外とした。[比較条件と追試手順](../guides/tooling.md#scene-materials)
 
-主画面の光を赤、装備プレビューの光を緑に固定した。主カメラの近クリップ面の外側に遮蔽物を追加すると受け面の中央だけが暗くなり、横へ動かすと影が移り、削除後は全画素が元に戻った。受け面の全画素の深度は 0.5 のまま。準備数を超えるプレビュー追加が失敗したフレームも、既存プレビューの全画素が同じだった。[照明・影の検査](../../examples/training-yard/src/replay/lighting.rs)
+主画面の光を赤、装備プレビューの光を緑に固定した。主カメラの近クリップ面の外側に遮蔽物を追加すると受け面の中央だけが暗くなり、横へ動かすと影が移り、削除後は全画素が元に戻った。受け面の全画素の深度は 0.5 のまま。準備数を超えるプレビュー追加が失敗したフレームも、既存プレビューの全画素が同じだった。[照明・影の検査](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/lighting.rs)
 
 全量 Bistro Exterior の street（2,832,120 三角形、1920 × 1080、24 フレーム予熱・120 フレーム描画、同時提出 2、Bloom 無効）を、二クレートへの再配置直前の `3254177` と比較した。同じ cook・IBL を用い、移行後の `bistro` と `bistro-graph` を二つの API と厳格・製品の両構成で実行した。各バックエンドの 4 通りすべてで移行前の HDR・深度・SDR と SHA-256 が一致した。厳格構成の native 警告・エラーは全経路で 0 件。[Bistro の入力と再生条件](../guides/development.md)
 
@@ -2205,11 +2205,11 @@ Windows build 26200、GeForce RTX 3060、NVIDIA 610.88、Rust 1.99.0 で訓練�
 
 workspace の外に `sashiko-renderer` だけを直接依存に持つアプリを置き、空の 3D シーンと赤い HUD を一つの Frame に記録した。厳格構成の Vulkan と D3D12 で 2 × 1 の結果がともに黒と赤の不透明 2 画素になった。バックエンド選択と画像領域には `sashiko_renderer::core` の再公開型を使用した。
 
-変更のない `4d1e6eb` から受入スクリプトを実行し、全 24 コマンドが成功した。各構成 293 ファイル、計 1,172 ファイルはすべて基準とバイト一致した（基準 ZIP の SHA-256 は `a33b2c846e9144452be41ea4683f0e02d43cff04993ae1feb5f8442aa70f17dc`）。監視映像の提示中、8 枚目の後に実ウィンドウを 384 × 192 から 320 × 160 に変更して以降の 16 枚も提示した。各ビルド構成で訓練場の実機テスト 13 件に加え、Vulkan と D3D12 のホスト所有デバイス・画像の試験が通過した。最小化中は描画を休止し、復帰後の寸法で提示できた。GPU とドライバーの実機範囲は上記の Windows 環境に限る。[ウィンドウ復帰の試験](../../examples/training-yard/tests/window.rs)・[受入手順](../guides/tooling.md#scene-materials)
+変更のない `4d1e6eb` から受入スクリプトを実行し、全 24 コマンドが成功した。各構成 293 ファイル、計 1,172 ファイルはすべて基準とバイト一致した（基準 ZIP の SHA-256 は `a33b2c846e9144452be41ea4683f0e02d43cff04993ae1feb5f8442aa70f17dc`）。監視映像の提示中、8 枚目の後に実ウィンドウを 384 × 192 から 320 × 160 に変更して以降の 16 枚も提示した。各ビルド構成で訓練場の実機テスト 13 件に加え、Vulkan と D3D12 のホスト所有デバイス・画像の試験が通過した。最小化中は描画を休止し、復帰後の寸法で提示できた。GPU とドライバーの実機範囲は上記の Windows 環境に限る。[ウィンドウ復帰の試験](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/tests/window.rs)・[受入手順](../guides/tooling.md#scene-materials)
 
 外部アセットから取り込む Bloom の実機試験では、RTX 3060 上の Vulkan と D3D12 で、Off・Tent・Box の各設定を 2 種類の HDR 入力で比較した。製品構成と開発検証有効の release 構成の両方で、6 通りの RGBA16F 読み戻しが API 間で全バイト一致し、検証警告・エラーは 0 件だった。試験は各 API 用に cook したシェーダーを読み込んで個別に Graph を作成する。[実機試験](../../crates/sashiko-renderer/tests/bloom_graph.rs)・[取込手順](../guides/tooling.md#runtime-shader-import)
 
-公開例の `rust_pipeline` を実行し、`toon_views`、`two_views`、`textured_view`、`mixed_post`、`pbr_forward` を両バックエンドで再生した。最後の例はホストの HDR コピー、Bloom、影再利用を含み、中心の SDR は両 API とも [252, 118, 118, 255]、深度は 0.976431、2 枚目で 4 カスケードを再利用した。graphics を外した訓練場の直接依存は `sashiko-renderer-core` だけとなり、二つの Compute の逆順回収試験も両 API で通過した。workspace の全機能テストは 611 件成功、通常実行で除外した実機等のテストは 166 件。上記の実機試験は別途明示実行した。[公開例](../guides/examples.md)・[core 単独の試験](../../examples/training-yard/tests/core_compute.rs)
+公開例の `rust_pipeline` を実行し、`toon_views`、`two_views`、`textured_view`、`mixed_post`、`pbr_forward` を両バックエンドで再生した。最後の例はホストの HDR コピー、Bloom、影再利用を含み、中心の SDR は両 API とも [252, 118, 118, 255]、深度は 0.976431、2 枚目で 4 カスケードを再利用した。graphics を外した訓練場の直接依存は `sashiko-renderer-core` だけとなり、二つの Compute の逆順回収試験も両 API で通過した。workspace の全機能テストは 611 件成功、通常実行で除外した実機等のテストは 166 件。上記の実機試験は別途明示実行した。[公開例](../guides/examples.md)・[core 単独の試験](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/tests/core_compute.rs)
 
 訓練場の装備選択では `pick.vert`、`pick.frag`、`selection_outline.frag` を対象 API の
 アセットから読み込む。両 API を有効にした配布用実行ファイルには、この 3 ステージの SPIR-V・DXIL
@@ -2221,19 +2221,19 @@ Vulkan・D3D12 合計 528 ファイルが移行前とバイト単位で一致し
 ウィンドウキャプチャ・リサイズ試験と、Survivor の API 別配布物からの 64 × 64 描画も通過した。
 両アプリの配布用実行ファイルを走査し、対象 Canvas シェーダーの生成済みバイト列が 0 件であることを確認した。
 
-隊員と装備交換に続く射線の 5 フレームを、単体ウィンドウ・ヘッドレス・ホスト所有 Graph の 3 経路で再生した。48 × 24 の出力で、ガラスを通した赤い弾道、緑の障害物による遮蔽、その手前に移動した弾道、消えた後の背景を全画素で照合した。途中の 2 フレームは 3D が 24 × 12、白い照準は出力の (1, 1) の 1 画素だけで、色差は各成分 1 以下。Windows Vulkan・D3D12 の厳格構成・製品構成で各 3 経路が成功し、実ウィンドウでは各 29 枚を提示した。ホストの射線 5 フレームは製品構成で毎回のメモリイベントがすべて 0 件だった。[描画と判定](../../examples/training-yard/src/effects.rs)・[再現手順](../guides/tooling.md)
+隊員と装備交換に続く射線の 5 フレームを、単体ウィンドウ・ヘッドレス・ホスト所有 Graph の 3 経路で再生した。48 × 24 の出力で、ガラスを通した赤い弾道、緑の障害物による遮蔽、その手前に移動した弾道、消えた後の背景を全画素で照合した。途中の 2 フレームは 3D が 24 × 12、白い照準は出力の (1, 1) の 1 画素だけで、色差は各成分 1 以下。Windows Vulkan・D3D12 の厳格構成・製品構成で各 3 経路が成功し、実ウィンドウでは各 29 枚を提示した。ホストの射線 5 フレームは製品構成で毎回のメモリイベントがすべて 0 件だった。[描画と判定](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/effects.rs)・[再現手順](../guides/tooling.md)
 
-空で起動して箱を移動・削除した後、個別の姿勢を持つ PBR 個体 17 体と、起動時に存在しなかった Toon 材質を標準 `prepare_scene` でロードし、両方の色を描画できた。共通 Runtime の試験では、初期 4 KiB の転送領域を拡張して 128 KiB の全バイトを書き戻し、拡張前に保持した登録バッファーの内容を読み戻した。不正な画像を含む拡張に失敗した直後にも、以前の上限と登録内容が維持された。Vulkan・D3D12 の厳格構成と製品構成で確認した。[ロード後の描画](../../examples/training-yard/tests/standard_motion.rs)・[同一デバイスでの容量変更](../../crates/sashiko-renderer-core/tests/shared_runtime.rs)
+空で起動して箱を移動・削除した後、個別の姿勢を持つ PBR 個体 17 体と、起動時に存在しなかった Toon 材質を標準 `prepare_scene` でロードし、両方の色を描画できた。共通 Runtime の試験では、初期 4 KiB の転送領域を拡張して 128 KiB の全バイトを書き戻し、拡張前に保持した登録バッファーの内容を読み戻した。不正な画像を含む拡張に失敗した直後にも、以前の上限と登録内容が維持された。Vulkan・D3D12 の厳格構成と製品構成で確認した。[ロード後の描画](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/tests/standard_motion.rs)・[同一デバイスでの容量変更](../../crates/sashiko-renderer-core/tests/shared_runtime.rs)
 
-Windows Vulkan・D3D12 の訓練場で、1,024 体を全件・16 体・0 件更新した。保持シーンとホスト配列の 128 × 64 出力は各段階でバイト一致し、全画素の色分類と位置も期待値に一致した。2 体分のビューで容量超過を検出してその描画を省き、ロード境界で再準備した。提出済みの実行枠の回収と、読み戻し結果の返却を別々に要求することを確認した。製品構成は各更新から二つの描画と結果返却まで、確保・再確保・解放および native 作成・破棄が各 0 件だった。[標的の入力と画像照合](../../examples/training-yard/src/targets.rs)
+Windows Vulkan・D3D12 の訓練場で、1,024 体を全件・16 体・0 件更新した。保持シーンとホスト配列の 128 × 64 出力は各段階でバイト一致し、全画素の色分類と位置も期待値に一致した。2 体分のビューで容量超過を検出してその描画を省き、ロード境界で再準備した。提出済みの実行枠の回収と、読み戻し結果の返却を別々に要求することを確認した。製品構成は各更新から二つの描画と結果返却まで、確保・再確保・解放および native 作成・破棄が各 0 件だった。[標的の入力と画像照合](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/targets.rs)
 
-Vulkan・D3D12 のホスト再生で、左の鎧とその先端、右の胴、背景を ID 画像から読み戻した。上位バイトを含む u32 ID は完全一致し、先端を動かすとクリック結果も変わった。別途、横に移したカメラからのマウス照会を提出し、隊員の削除・同一スロットへの再生成後に結果を取得した。クリック時の部位は旧世代の鎧、新しい対応表の同じ ID は新世代の鎧を指し、古い選択を棄却できた。ホストの輪郭は選択部位の外側 1 画素だけがマゼンタになり、ID 画像から計算した全画素と一致した。プレビューをカットするとその 4 カスケードだけを再描画し、主画面の 4 カスケードは再利用した。次フレームは両方が再利用に戻った。開発検証ありと最適化した製品構成で実行し、製品構成の第 5～14 フレームに各確保／解放系イベントはなかった。[選択と世代の照合](../../examples/training-yard/src/replay/selection.rs)・[影の履歴試験](../../examples/training-yard/src/replay.rs)
+Vulkan・D3D12 のホスト再生で、左の鎧とその先端、右の胴、背景を ID 画像から読み戻した。上位バイトを含む u32 ID は完全一致し、先端を動かすとクリック結果も変わった。別途、横に移したカメラからのマウス照会を提出し、隊員の削除・同一スロットへの再生成後に結果を取得した。クリック時の部位は旧世代の鎧、新しい対応表の同じ ID は新世代の鎧を指し、古い選択を棄却できた。ホストの輪郭は選択部位の外側 1 画素だけがマゼンタになり、ID 画像から計算した全画素と一致した。プレビューをカットするとその 4 カスケードだけを再描画し、主画面の 4 カスケードは再利用した。次フレームは両方が再利用に戻った。開発検証ありと最適化した製品構成で実行し、製品構成の第 5～14 フレームに各確保／解放系イベントはなかった。[選択と世代の照合](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/selection.rs)・[影の履歴試験](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay.rs)
 
-訓練場のホスト再生 24 フレームで、主画面と装備プレビューに加えて監視カメラを第 6・12・18・24 フレームだけ描いた。監視パネルの全画素は、第 1～5 フレームがマゼンタの待機色、更新フレームが同じ Graph 内のカメラ画像、それ以降が前回提出から保持した画像と一致した。初回は左の隊員、以降は右の隊員のみが映り、パネル外の全画素は合成前の主画面と一致した。Windows Vulkan・D3D12 の開発検証ありと製品構成で成功し、製品構成の第 5～14 フレームは変更・提出・画像保持・再利用・結果返却を含めて確保／解放系イベント各 0 件だった。[監視モニターの記録と照合](../../examples/training-yard/src/replay/monitor.rs)
+訓練場のホスト再生 24 フレームで、主画面と装備プレビューに加えて監視カメラを第 6・12・18・24 フレームだけ描いた。監視パネルの全画素は、第 1～5 フレームがマゼンタの待機色、更新フレームが同じ Graph 内のカメラ画像、それ以降が前回提出から保持した画像と一致した。初回は左の隊員、以降は右の隊員のみが映り、パネル外の全画素は合成前の主画面と一致した。Windows Vulkan・D3D12 の開発検証ありと製品構成で成功し、製品構成の第 5～14 フレームは変更・提出・画像保持・再利用・結果返却を含めて確保／解放系イベント各 0 件だった。[監視モニターの記録と照合](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/monitor.rs)
 
-訓練場の Vulkan・D3D12 の画面外出力 48 × 24 は 24 枚すべてがバイト一致した。実ウィンドウでは 384 × 192 で各 24 枚を提示した。最適化した `presentation,vulkan,d3d12,memory-profiling` 構成のウィンドウ再生では、第 5～14 フレームで入力更新から記録・提示・再試行・回収までの Rust、VMA ホスト、native の確保／解放系イベントはそれぞれ 0 件だった。OS イベントのポンプ、初期化・ロード・破棄はこの計測の外にある。[再現手順](../guides/tooling.md)・[計測範囲](../../examples/training-yard/src/window.rs)
+訓練場の Vulkan・D3D12 の画面外出力 48 × 24 は 24 枚すべてがバイト一致した。実ウィンドウでは 384 × 192 で各 24 枚を提示した。最適化した `presentation,vulkan,d3d12,memory-profiling` 構成のウィンドウ再生では、第 5～14 フレームで入力更新から記録・提示・再試行・回収までの Rust、VMA ホスト、native の確保／解放系イベントはそれぞれ 0 件だった。OS イベントのポンプ、初期化・ロード・破棄はこの計測の外にある。[再現手順](../guides/tooling.md)・[計測範囲](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/window.rs)
 
-第 15 フレームから二つの装備を別のワーカーに要求し、後から要求した黄色い鎧を先に受け取って GPU に登録した。遅れて届いた鎧と不正な頂点インデックスを持つ装備を受けた後も、黄色い鎧の外形と色を維持した。隊員を削除したフレームには体も鎧も映らず、同じ位置に生成した新しい隊員には旧世代宛ての装備が適用されなかった。画面外再生では未回収の旧画像を保ったまま資産の更新を試み、両 API とも所有者の返却を求めた。旧画像の取得後に同じ資産を準備できた。隊員削除の後にも、その直前に提出した黄色い鎧を画像から確認した。[装備の要求と完了通知](../../examples/training-yard/src/yard/equipment.rs)・[旧画像の回収](../../examples/training-yard/src/standalone.rs)
+第 15 フレームから二つの装備を別のワーカーに要求し、後から要求した黄色い鎧を先に受け取って GPU に登録した。遅れて届いた鎧と不正な頂点インデックスを持つ装備を受けた後も、黄色い鎧の外形と色を維持した。隊員を削除したフレームには体も鎧も映らず、同じ位置に生成した新しい隊員には旧世代宛ての装備が適用されなかった。画面外再生では未回収の旧画像を保ったまま資産の更新を試み、両 API とも所有者の返却を求めた。旧画像の取得後に同じ資産を準備できた。隊員削除の後にも、その直前に提出した黄色い鎧を画像から確認した。[装備の要求と完了通知](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs)・[旧画像の回収](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/standalone.rs)
 
 ウィンドウ試験では各 API で 3 枚を提示した後、最小化してゼロ寸法の描画コールバックが呼ばれず、160 × 112 への復帰後さらに 3 枚提示し、破棄まで検証した。D3D12 で旧出力が提示側に保持されたまま次の描画が失敗する事例を訓練場で再現した。描画中の出力に加え、提示枠数だけ同じ形式・寸法の画像を準備すると同じ操作列が通った。ビューの変更試験では新しい Toon ビューが PBR 資産を拒否した後、以前の PBR ビューで三角形の深度 0.5 を両 API で読み戻した。
 

@@ -1,9 +1,6 @@
-#![cfg(all(
-    feature = "graphics",
-    any(feature = "vulkan", all(windows, feature = "d3d12"))
-))]
+#![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[allow(dead_code)]
-#[path = "../src/shaders.rs"]
+#[path = "support/frame_canvas.rs"]
 mod shaders;
 use sashiko_renderer::Renderer;
 use sashiko_renderer::scene::Scene;
@@ -17,11 +14,11 @@ use sashiko_renderer::{
 use sashiko_renderer_core::runtime::RuntimeConfig;
 use std::time::Duration;
 
-#[path = "../../../crates/sashiko-renderer/examples/support/validation.rs"]
+#[path = "../examples/support/validation.rs"]
 mod validation;
 
 mod shader {
-    include!("../../../crates/sashiko-renderer/examples/support/toon.rs");
+    include!("../examples/support/toon.rs");
 }
 
 // Both GPU entry points exercise one-slot recovery and preservation of a live
@@ -47,7 +44,7 @@ fn recover_captures(backend: RuntimeConfig, slots: usize) -> PipelineResult<()> 
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, &[])
-            .with_frame_canvas(shaders::frame_canvas(backend.shader_format(), false, true)?),
+            .with_frame_canvas(shaders::load(backend, false, true)?),
         slots.try_into()?,
         |_| Ok(()),
     )?;
@@ -135,7 +132,7 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, scene.objects())
-            .with_frame_canvas(shaders::frame_canvas(backend.shader_format(), false, true)?),
+            .with_frame_canvas(shaders::load(backend, false, true)?),
     )?;
     // A UI-only frame uses the same target, without drawing the prepared scene.
     let mut ui = view.begin_frame()?;

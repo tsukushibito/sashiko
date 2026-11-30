@@ -64,7 +64,7 @@ half = { version = "2.7.1", optional = true }
 sashiko-lighting-bake = { version = "0.1.0", path = "../../crates/sashiko-lighting-bake", optional = true }
 sashiko-renderer-core = { version = "0.1.0", path = "../../crates/sashiko-renderer-core", default-features = false }
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false }
-sashiko-example-support = { version = "0.1.0", path = "../support" }
+sashiko-example-support = { version = "0.1.0", path = "../../tools/example-support" }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1.0"
 sha2 = "0.10.9"

@@ -212,8 +212,8 @@ jobs:
           cargo test --locked --release -p sashiko-jobs
           cargo run --locked --release -p sashiko-jobs --example frame_jobs
           rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
-          python -B examples/jobs-web/build.py --experimental-rayon
-          python -B examples/jobs-web/verify.py build/jobs-web --experimental-rayon
+          python -B tools/jobs-web/build.py --experimental-rayon
+          python -B tools/jobs-web/verify.py build/jobs-web --experimental-rayon
 
   dependencies:
     needs: changes
@@ -370,20 +370,6 @@ jobs:
       - name: Test workspace documentation on Linux CPU
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         run: cargo test --locked --workspace --doc --no-default-features
-      - name: Build and exercise the Canvas sample
-        if: runner.os == 'Linux' && matrix.backend == 'cpu'
-        run: |
-          rustup target add wasm32-unknown-unknown
-          python examples/survivor-web/build.py
-          node examples/survivor-web/verify.mjs build/survivor-web/survivor.wasm
-      # The sample project selects its own D3D12 features. Use the shorter Windows presentation lane.
-      - uses: actions/setup-dotnet@v4
-        if: matrix.backend == 'presentation'
-        with:
-          dotnet-version: '10.0.x'
-      - name: Build the WinForms editor and native game
-        if: matrix.backend == 'presentation'
-        run: dotnet build examples/survivor-winforms -c Release
       - name: Test windowed event-loop contracts without a GPU
         if: runner.os == 'Windows' && matrix.backend == 'vulkan,d3d12,presentation'
         run: cargo test --locked -p sashiko-renderer-core --example windowed --no-default-features --features vulkan,d3d12,presentation

@@ -11,7 +11,7 @@ from threading import Thread
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "examples/jobs-web"))
+sys.path.insert(0, str(ROOT / "tools/jobs-web"))
 from serve import server_for
 
 

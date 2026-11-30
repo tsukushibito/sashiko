@@ -2,7 +2,7 @@
 
 Sashiko（刺し子）は、AI エージェントと人がゲームを共同開発するための Rust 製ゲームエンジンを目指しています。シーンやアセットを編集し、その結果を再現可能な実行・検証で確かめられることを設計の軸にします。
 
-エンジン実証用のサンプルゲーム [survivor](examples/survivor/) は、研究施設を舞台にした 3D 見下ろし型ローグライトサバイバーです。Windows では `cargo run --locked --release -p survivor` で起動します。描画とアセットの回帰にはサンプルアプリ [training-yard](examples/training-yard/) を使います。[ゲームの操作とリプレイ](docs/guides/examples.md#survivor)
+Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガイド](docs/guides/examples.md)を参照してください。
 
 ## ワークスペースの構成
 
@@ -10,11 +10,10 @@ Sashiko（刺し子）は、AI エージェントと人がゲームを共同開�
 |---|---|---|
 | crates/ | ゲーム制作 API、描画、アセット、照明ベイク | sashiko、sashiko-renderer、sashiko-renderer-core、sashiko-asset、sashiko-lighting-bake |
 | tools/ | アセット制作 CLI | sashiko-asset-cook |
-| examples/ | Bistro・Sponza の描画、統合検証、サンプルゲーム、共通補助 | renderer-scenes、training-yard、survivor、sashiko-example-support |
+| examples/ | シーンビューワーとサンプルゲーム | renderer-scenes、survivor |
 
 ## ゲームを作る
 
-ゲーム画面を既存のアプリに組み込めます。WinForms のサンプルは子ウィンドウに Survivor の3Dシーンを表示し、Web のサンプルは同じ固定更新を WebAssembly で実行して Canvas に俯瞰図を描きます。どちらも一時停止したまま座標を編集し、1 tick ずつ進められます。[起動手順](docs/guides/examples.md#embedded-game)
 
 [sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
 
