@@ -296,6 +296,74 @@ fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     )
 }
 
+struct TransportGeometry {
+    triangles: Vec<Triangle>,
+    bounds: (Vec3, Vec3),
+    primitive_count: usize,
+}
+
+// Changing the receiver atlas may insert new cuts and render vertices. Trace
+// the original LODs so those cuts cannot change shadows, probes or the noise
+// sequence for an otherwise identical transport scene.
+fn transport_geometry(
+    scene: &ScenePackage,
+    store: &ObjectStore,
+    cache: &mut MeshCache,
+) -> Result<TransportGeometry, Error> {
+    let lods: HashMap<_, _> = scene
+        .mesh_lods
+        .iter()
+        .map(|l| (l.source, l.reduced))
+        .collect();
+    let mut triangles = Vec::new();
+    let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut alpha = HashMap::new();
+    for p in &scene.placements {
+        let primitive = &scene.primitives[p.primitive];
+        let t = transform(p.transform)?;
+        let source = mesh(store, cache, primitive.mesh)?;
+        let (lo, hi) = bounds(
+            source
+                .vertices
+                .iter()
+                .map(|v| t.transform_point(v.position).into()),
+        );
+        min = min.min(lo);
+        max = max.max(hi);
+        let mode = match alpha.entry(primitive.material) {
+            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+            std::collections::hash_map::Entry::Vacant(e) => *e.insert(
+                store
+                    .load(&primitive.material)?
+                    .material()?
+                    .factors
+                    .alpha_mode,
+            ),
+        };
+        if mode == AlphaMode::Blend {
+            continue;
+        }
+        let low = match lods.get(&primitive.mesh) {
+            Some(&r) => mesh(store, cache, r)?,
+            None => source,
+        };
+        let winding = if t.mirrored() { [0, 2, 1] } else { [0, 1, 2] };
+        triangles.extend(low.indices.as_chunks::<3>().0.iter().map(|i| {
+            let v = winding.map(|j| low.vertices[i[j] as usize]);
+            Triangle {
+                positions: v.map(|v| t.transform_point(v.position)),
+                uv: v.map(|v| v.uv),
+                material: p.primitive,
+            }
+        }));
+    }
+    Ok(TransportGeometry {
+        triangles,
+        bounds: (min, max),
+        primitive_count: scene.primitives.len(),
+    })
+}
+
 pub(crate) fn run(
     dir: &Path,
     scene: &mut ScenePackage,
@@ -308,6 +376,9 @@ pub(crate) fn run(
     }
     let store = ObjectStore::new(dir);
     let mut meshes = MeshCache::new();
+    let transport = (!preview)
+        .then(|| transport_geometry(scene, &store, &mut meshes))
+        .transpose()?;
     let mut surface_sources = sides::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
     let (mut terrain, mut tile_groups) =
         tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
@@ -356,7 +427,6 @@ pub(crate) fn run(
         .collect();
     let mut entries = Vec::new();
     let mut receivers = Vec::new();
-    let mut triangles = Vec::new();
     let mut uv_objects = BTreeMap::new();
     let mut uv_cache = HashMap::new();
     let mut factors = Vec::new();
@@ -385,16 +455,6 @@ pub(crate) fn run(
         let f = factors[p.primitive];
         let surface =
             f.alpha_mode == AlphaMode::Opaque && !settings.probe_primitives.contains(&p.primitive);
-        if !preview && f.alpha_mode != AlphaMode::Blend {
-            triangles.extend(low.indices.as_chunks::<3>().0.iter().map(|i| {
-                let v = winding.map(|j| low.vertices[i[j] as usize]);
-                Triangle {
-                    positions: v.map(|v| t.transform_point(v.position)),
-                    uv: v.map(|v| v.uv),
-                    material: p.primitive,
-                }
-            }));
-        }
         let mut extent = [0, 0];
         let mut issue = None;
         p.lightmap = None;
@@ -586,6 +646,11 @@ pub(crate) fn run(
         )
         .into());
     }
+    let TransportGeometry {
+        triangles,
+        bounds: fallback,
+        primitive_count,
+    } = transport.expect("bake computes transport before splitting receivers");
     eprintln!(
         "{} transport triangles, {} lightmaps, {minimum}..{compact_maximum} bytes with compact pages",
         triangles.len(),
@@ -603,14 +668,16 @@ pub(crate) fn run(
         _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),
     };
     let geometry = probe_cache::transport_digest(&triangles);
-    let fallback = bounds(
-        entries
-            .iter()
-            .flat_map(|e| [Vec3::from(e.min), Vec3::from(e.max)]),
-    );
     let mut world = BakeScene::new(triangles, materials, textures)?;
     let light = materials::sky(scene, &store, &mut world)?;
-    let keys = probe_cache::Keys::new(scene, settings, geometry, backend, fallback)?;
+    let keys = probe_cache::Keys::new(
+        scene,
+        settings,
+        geometry,
+        backend,
+        fallback,
+        primitive_count,
+    )?;
     let diffuse = probe_cache::get_or_bake(
         dir,
         "irradiance",

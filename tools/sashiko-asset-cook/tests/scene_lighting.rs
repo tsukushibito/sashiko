@@ -68,7 +68,12 @@ fn check_probe_reuse(d: &Path, input: &Value) -> Result {
     let first = run(&recipe, "reused", "reused")?;
     // Repacking the receiver does not change the triangles used by transport.
     recipe["lighting_bake"]["texels_per_metre"] = json!(8);
-    run(&recipe, "reused", "reused")?;
+    recipe["lighting_bake"]["tile_metres"] = json!(1);
+    let repacked = run(&recipe, "reused", "reused")?;
+    assert_ne!(
+        first["placements"].as_array().unwrap().len(),
+        repacked["placements"].as_array().unwrap().len()
+    );
     recipe["lighting_bake"]["irradiance_probes"]["sh_order"] = json!("l2");
     let second = run(&recipe, "baked", "reused")?;
     assert_ne!(first["baked"]["diffuse"], second["baked"]["diffuse"]);
