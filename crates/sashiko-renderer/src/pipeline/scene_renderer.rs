@@ -12,6 +12,18 @@ use std::{
     time::Duration,
 };
 
+fn supports_sampled_image(runtime: &Runtime, desc: ImageDesc) -> PipelineResult<bool> {
+    match runtime.check_texture_support(desc, false) {
+        Ok(()) => Ok(true),
+        Err(error)
+            if error.kind() == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// The replacement views are active. Retry release of their predecessors
 /// with `SceneRenderer::collect_retired_views`.
 #[derive(Debug)]
@@ -309,17 +321,40 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         startup.add_working_set(self.configured.working_set())?;
         let mut bytes = 0;
         let mut footprint = 0;
-        for (desc, data) in [diffuse, reflections].into_iter().flatten().chain(
-            surfaces
-                .into_iter()
-                .flat_map(|s| s.pages.iter().map(|p| (p.image_desc(), p.rgba32f()))),
-        ) {
+        let mut reserve_image = |desc: ImageDesc| -> PipelineResult<()> {
             startup.add_working_set(WorkingSet {
                 resources: &[ResourceClass::Image { desc, count: 1 }],
                 ..Default::default()
             })?;
-            bytes = bytes.max(data.len());
+            bytes = bytes.max(usize::try_from(
+                desc.byte_len().ok_or("invalid surface image")?,
+            )?);
             footprint = footprint.max(setup::transfer_footprint(desc)?);
+            Ok(())
+        };
+        for (desc, _) in [diffuse, reflections].into_iter().flatten() {
+            reserve_image(desc)?;
+        }
+        let mut compact_pages = Vec::new();
+        // The most demanding forward local-light and indirect-shadow variants already
+        // use all sixteen portable sampled-image slots.
+        let compact_variants = assets.diffuse.is_none()
+            || self.limits.max_local_lights == 0
+            || self.limits.max_indirect_shadow_capsules == 0;
+        for page in surfaces.into_iter().flat_map(|s| &s.pages) {
+            let compact = if compact_variants
+                && let Some((rgb, aux)) = page.compact_image_descs()?
+                && supports_sampled_image(self.runtime(), rgb)?
+                && supports_sampled_image(self.runtime(), aux)?
+            {
+                reserve_image(rgb)?;
+                reserve_image(aux)?;
+                true
+            } else {
+                reserve_image(page.image_desc())?;
+                false
+            };
+            compact_pages.push(compact);
         }
         let has_metadata = usize::from(reflections.is_some());
         if has_metadata != 0 {
@@ -372,7 +407,20 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
             pages: surfaces
                 .into_iter()
                 .flat_map(|s| &s.pages)
-                .map(|p| upload("static irradiance", (p.image_desc(), p.rgba32f())))
+                .zip(compact_pages)
+                .map(|(page, compact)| -> PipelineResult<_> {
+                    let selected = page.upload_images(compact)?;
+                    Ok(scene::ResidentSurfacePage {
+                        irradiance: upload(
+                            "static irradiance",
+                            (selected.irradiance.0, &selected.irradiance.1),
+                        )?,
+                        auxiliary: selected
+                            .auxiliary
+                            .map(|(desc, data)| upload("surface lookup", (desc, &data)))
+                            .transpose()?,
+                    })
+                })
                 .collect::<Result<_, _>>()?,
             placements: surfaces.map_or_else(Default::default, |s| s.placements.clone()),
             diffuse: diffuse

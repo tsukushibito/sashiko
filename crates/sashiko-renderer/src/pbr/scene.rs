@@ -39,7 +39,8 @@ pub(crate) struct ScenePrograms {
     surfaces: Surfaces,
 }
 
-type Surfaces = [[[Option<ManagedRasterProgram>; 4]; 2]; 2];
+// Transform, packed vertices, shadow stage, compact surface page.
+type Surfaces = [[[[Option<ManagedRasterProgram>; 2]; 4]; 2]; 2];
 
 impl ScenePrograms {
     fn new(world: Programs, model: Option<(InstanceTier, TransformTechnique)>) -> Self {
@@ -96,15 +97,21 @@ impl ScenePrograms {
                     {
                         continue;
                     }
-                    if let Some(template) = crate::passes::pbr::lightmapped_program(
-                        &programs.opaque,
-                        packed,
-                        stage,
-                        false,
-                    ) {
-                        let program = imports.resolve(template)?;
-                        raster.push(pipeline(program.clone(), samples));
-                        self.surfaces[model][usize::from(packed)][stage as usize] = Some(program);
+                    for compact in [false, true] {
+                        if compact && stage == ShadowStage::Receiver {
+                            continue;
+                        }
+                        if let Some(template) = crate::passes::pbr::lightmapped_program(
+                            &programs.opaque,
+                            packed,
+                            stage,
+                            compact,
+                        ) {
+                            let program = imports.resolve(template)?;
+                            raster.push(pipeline(program.clone(), samples));
+                            self.surfaces[model][usize::from(packed)][stage as usize]
+                                [usize::from(compact)] = Some(program);
+                        }
                     }
                 }
             }
@@ -117,8 +124,11 @@ impl ScenePrograms {
         model: bool,
         packed: bool,
         stage: ShadowStage,
+        compact: bool,
     ) -> Option<&ManagedRasterProgram> {
-        self.surfaces[usize::from(model)][usize::from(packed)][stage as usize].as_ref()
+        self.surfaces[usize::from(model)][usize::from(packed)][stage as usize]
+            [usize::from(compact && stage != ShadowStage::Receiver)]
+        .as_ref()
     }
 }
 
@@ -395,6 +405,7 @@ impl PreparedScene {
             .max()
             .expect("the world-space Programs are always prepared")
             + 2
+            + usize::from(limits.max_lightmapped_draws > 0)
             + usize::from(shadow_workspace.is_some())
             + usize::from(shadow_workspace.is_some() && !msaa)
             + usize::from(mode == DrawMode::Indirect);

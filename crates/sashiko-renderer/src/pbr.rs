@@ -12,10 +12,12 @@ pub(crate) mod draw;
 mod history;
 mod probes;
 mod surface_lightmaps;
+mod surface_upload;
 pub use surface_lightmaps::{
     CompactSurfacePage, LightmapAddress, LightmapPage, SurfaceLightmapIndex, SurfaceLightmaps,
     SurfacePageRecord,
 };
+pub use surface_upload::{LightmapUpload, compact_auxiliary_desc};
 mod reflections;
 pub use probes::{BakedLighting, BakedLightingView, DiffuseLighting, ProbeShOrder};
 pub use reflections::{

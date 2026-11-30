@@ -361,11 +361,18 @@ impl StandardPipeline {
                             match baked.placements.get(&id).copied() {
                                 Some(address) => {
                                     let uv = input.meshes.import_lightmap_uvs(graph, obj.mesh)?;
+                                    let page = &baked.pages[address.page];
                                     let image = crate::material::texture_view(
                                         graph,
-                                        baked.pages[address.page].snapshot(),
+                                        page.irradiance.snapshot(),
                                     )?;
-                                    Some(pbr::DrawLightmap::new(uv, image, address))
+                                    let surface = pbr::DrawLightmap::new(uv, image, address);
+                                    Some(match &page.auxiliary {
+                                        Some(aux) => surface.with_auxiliary(
+                                            crate::material::texture_view(graph, aux.snapshot())?,
+                                        ),
+                                        None => surface,
+                                    })
                                 }
                                 None if baked.complete => {
                                     return Err(GraphError::invalid_input(

@@ -94,6 +94,7 @@ pub struct IndexedDraw {
 pub struct DrawLightmap {
     pub vertices: BufferHandle,
     pub image: ImageView,
+    auxiliary: Option<ImageView>,
     slot: u32,
     packed: bool,
     pub(crate) transform: Option<u32>,
@@ -107,6 +108,7 @@ impl DrawLightmap {
         Self {
             vertices,
             image,
+            auxiliary: None,
             slot: address.slot,
             packed: false,
             transform: None,
@@ -116,10 +118,17 @@ impl DrawLightmap {
         Self {
             vertices,
             image,
+            auxiliary: None,
             slot: 0,
             packed: true,
             transform: None,
         }
+    }
+
+    /// Bind the placement table and lossless directional masks paired with a BC6H page.
+    pub const fn with_auxiliary(mut self, image: ImageView) -> Self {
+        self.auxiliary = Some(image);
+        self
     }
 }
 
@@ -219,7 +228,7 @@ impl Command {
     }
 }
 
-type SurfaceBindingKey = (usize, ImageView, bool, Option<u32>);
+type SurfaceBindingKey = (usize, ImageView, Option<ImageView>, bool, Option<u32>);
 
 pub(crate) struct Batch {
     bindings: Vec<Option<RasterBindings>>,
@@ -336,10 +345,11 @@ impl Batch {
                             Command::Indexed(indexed(geometry, bindings, 1, parameters))
                         }
                     } else {
-                        let variant = stage.surface(model.is_some(), surface.packed)?;
+                        let variant = stage.surface(model.is_some(), surface)?;
                         let key = (
                             geometry.material,
                             surface.image,
+                            surface.auxiliary,
                             surface.packed,
                             model.map(|m| m.1.1),
                         );
@@ -350,7 +360,7 @@ impl Batch {
                                     graph,
                                     variant,
                                     materials[geometry.material],
-                                    Some(surface.image),
+                                    Some(surface),
                                     model.map(|m| m.1),
                                 )?)
                             }
@@ -388,8 +398,14 @@ impl Batch {
                             first_transform: None,
                         }
                     } else {
-                        let variant = stage.surface(false, surface.packed)?;
-                        let key = (material, surface.image, surface.packed, None);
+                        let variant = stage.surface(false, surface)?;
+                        let key = (
+                            material,
+                            surface.image,
+                            surface.auxiliary,
+                            surface.packed,
+                            None,
+                        );
                         let bindings = match self.surface_bindings.entry(key) {
                             std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                             std::collections::hash_map::Entry::Vacant(e) => {
@@ -397,7 +413,7 @@ impl Batch {
                                     graph,
                                     variant,
                                     materials[material],
-                                    Some(surface.image),
+                                    Some(surface),
                                     None,
                                 )?)
                             }
@@ -662,11 +678,16 @@ pub(crate) enum Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
-    fn surface(self, model: bool, packed: bool) -> Result<&'a ManagedRasterProgram, GraphError> {
+    fn surface(
+        self,
+        model: bool,
+        surface: DrawLightmap,
+    ) -> Result<&'a ManagedRasterProgram, GraphError> {
         if let Self::Scene {
             programs, stage, ..
         } = self
-            && let Some(program) = programs.surface(model, packed, stage)
+            && let Some(program) =
+                programs.surface(model, surface.packed, stage, surface.auxiliary.is_some())
         {
             return Ok(program);
         }
@@ -710,7 +731,7 @@ impl<'a> Bindings<'a> {
         graph: &mut Graph,
         program: &ManagedRasterProgram,
         material: GraphMaterial,
-        surface: Option<ImageView>,
+        surface: Option<DrawLightmap>,
         transforms: Option<(InstanceBuffer, u32)>,
     ) -> Result<RasterBindings, GraphError> {
         let camera = match self {
@@ -740,7 +761,7 @@ impl<'a> Bindings<'a> {
                 let count = 10 + lighting.len();
                 bindings[10..count].copy_from_slice(lighting);
                 if let Some(surface) = surface {
-                    bindings[10] = image_binding(2, 0, surface);
+                    bindings[10] = image_binding(2, 0, surface.image);
                 }
                 count
             }
@@ -778,6 +799,12 @@ impl<'a> Bindings<'a> {
             } = self
         {
             bindings[count] = image_binding(0, 6, half);
+            count += 1;
+        }
+        if self.stage() != ShadowStage::Receiver
+            && let Some(image) = surface.and_then(|surface| surface.auxiliary)
+        {
+            bindings[count] = image_binding(2, 6, image);
             count += 1;
         }
         graph.raster_bindings(program, &bindings[..count])

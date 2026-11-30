@@ -200,13 +200,18 @@ pub struct ProbeLighting<'a> {
 pub struct ResidentBakedLighting {
     pub(super) shadow_probes: Option<crate::pbr::BakedLighting>,
     pub(super) complete: bool,
-    pub(super) pages: Vec<sashiko_renderer_core::runtime::ManagedImage>,
+    pub(super) pages: Vec<ResidentSurfacePage>,
     pub(super) placements: std::collections::BTreeMap<u32, crate::pbr::LightmapAddress>,
     pub(super) diffuse: Option<sashiko_renderer_core::runtime::ManagedImage>,
     pub(super) reflections: Option<(
         sashiko_renderer_core::runtime::ManagedImage,
         sashiko_renderer_core::runtime::ManagedBuffer,
     )>,
+}
+
+pub(super) struct ResidentSurfacePage {
+    pub irradiance: sashiko_renderer_core::runtime::ManagedImage,
+    pub auxiliary: Option<sashiko_renderer_core::runtime::ManagedImage>,
 }
 
 /// A resident diffuse atlas and normalized position across its lighting scenarios for this view.
