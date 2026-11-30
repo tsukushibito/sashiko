@@ -317,9 +317,8 @@ impl Budget {
         let prepared = PreparedSet::new(options, scene, packed.as_deref(), background)?;
         let defaults = prepared.main.defaults();
         let packed_buffers = packed.as_ref().map_or(0, |_| 2 + usize::from(indirect));
-        let allow_compact = !(options.shadow_demo.is_some()
-            && (options.pipeline.uses_local_lights()
-                || options.look == crate::shared::camera::Look::O3deAtrium));
+        let allow_compact =
+            sashiko_renderer::passes::pbr::supports_compact_surface_pages(&prepared.reservation);
         let lightmap_images = environment
             .lightmaps
             .iter()
