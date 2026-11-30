@@ -214,12 +214,17 @@ pub(super) fn bake_pages<T>(
     let mut terrain = TerrainPages::new(dir, tiles)?;
     let selected: Vec<_> = (0..layout.gpu_page_count()).collect();
     let mut pages = Vec::with_capacity(selected.len());
+    let mut progress = std::time::Instant::now();
     layout.bake_gpu_pages(bake, &selected, |page, record, bytes| {
         pages.push(if terrain.stage(page, &record, &bytes, entries)? {
             Page::Pending(record)
         } else {
             Page::Saved(save(record, bytes)?)
         });
+        if progress.elapsed().as_secs() >= 30 {
+            eprintln!("Baked surface pages: {}/{}", pages.len(), selected.len());
+            progress = std::time::Instant::now();
+        }
         Ok(())
     })?;
     pages

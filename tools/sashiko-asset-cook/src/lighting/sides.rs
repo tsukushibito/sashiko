@@ -216,6 +216,7 @@ pub(super) fn prepare(
                 primitive: scene.primitives.len(),
                 transform: matrix,
                 lightmap: None,
+                lod_world_bounds: scene.placements[id].lod_world_bounds,
             };
             scene.primitives.push(p);
             if let Some(physical) = &mut scene.physical {
