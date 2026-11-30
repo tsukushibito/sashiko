@@ -691,7 +691,11 @@ impl<'a> Bindings<'a> {
         {
             return Ok(program);
         }
-        Err(GraphError::invalid_input("unsupported lightmap program"))
+        Err(GraphError::invalid_input(if surface.auxiliary.is_some() {
+            "reload compact surface lighting for the selected pipeline's sampled-image budget"
+        } else {
+            "unsupported lightmap program"
+        }))
     }
 
     fn stage(self) -> ShadowStage {

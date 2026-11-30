@@ -214,6 +214,20 @@ pub(super) struct ResidentSurfacePage {
     pub auxiliary: Option<sashiko_renderer_core::runtime::ManagedImage>,
 }
 
+impl ResidentBakedLighting {
+    /// Descriptions of the actual resident surface textures in upload order, including
+    /// auxiliary images and row padding. Their logical byte lengths exclude driver overhead.
+    pub fn surface_images(
+        &self,
+    ) -> impl Iterator<Item = sashiko_renderer_core::graph::ImageDesc> + '_ {
+        self.pages.iter().flat_map(|page| {
+            std::iter::once(&page.irradiance)
+                .chain(&page.auxiliary)
+                .map(|image| image.snapshot().desc())
+        })
+    }
+}
+
 /// A resident diffuse atlas and normalized position across its lighting scenarios for this view.
 #[derive(Clone, Copy)]
 pub struct BakedLightingInput<'a> {
