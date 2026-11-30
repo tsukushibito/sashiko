@@ -73,6 +73,14 @@ fn coordinates(v: sashiko_asset::MeshVertex, terrain: bool) -> glam::DVec2 {
 }
 
 fn plan(mesh: &MeshBlob, terrain: bool) -> ChartPlan {
+    plan_with(mesh, terrain, |v| coordinates(v, terrain))
+}
+
+fn plan_with(
+    mesh: &MeshBlob,
+    terrain: bool,
+    coords: impl Fn(sashiko_asset::MeshVertex) -> glam::DVec2,
+) -> ChartPlan {
     let triangles = mesh.indices.as_chunks::<3>().0;
     let mut faces = vec![(0, false); triangles.len()];
     let mut ordered = Vec::with_capacity(triangles.len());
@@ -83,7 +91,7 @@ fn plan(mesh: &MeshBlob, terrain: bool) -> ChartPlan {
         if p == q || p == r || q == r {
             continue;
         }
-        let [a, b, c] = vs.map(|v| coordinates(v, terrain));
+        let [a, b, c] = vs.map(&coords);
         if (b - a).perp_dot(c - a) == 0. {
             faces[index].1 = true;
         } else {
@@ -256,6 +264,79 @@ pub(super) fn terrain_extent(
     (span.max_element() <= 2046.).then(|| span.to_array().map(|n| n.ceil().max(4.) as u32))
 }
 
+pub(super) struct Projection {
+    lo: Vec2,
+    span: Vec2,
+    terrain: bool,
+}
+
+impl Projection {
+    pub(super) fn new(high: &MeshBlob, low: Option<&MeshBlob>, terrain: bool) -> Self {
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        for v in std::iter::once(high)
+            .chain(low)
+            .flat_map(|mesh| &mesh.vertices)
+        {
+            let uv = coordinates(*v, terrain).as_vec2();
+            lo = lo.min(uv);
+            hi = hi.max(uv);
+        }
+        Self {
+            lo,
+            span: (hi - lo).max(Vec2::splat(f32::MIN_POSITIVE)),
+            terrain,
+        }
+    }
+
+    pub(super) fn uv(&self, v: &sashiko_asset::MeshVertex) -> [f32; 2] {
+        ((coordinates(*v, self.terrain).as_vec2() - self.lo) / self.span).to_array()
+    }
+
+    fn fits(&self, mesh: &MeshBlob) -> bool {
+        !plan_with(mesh, self.terrain, |v| Vec2::from(self.uv(&v)).as_dvec2()).needs_repair()
+    }
+}
+
+// Final world-space positions and the normalized UV stream are both f32.
+// Translation can round a thin triangle differently in two placements of
+// the same mesh. A face's UV area is multiplied by width * height, so a
+// single maximum specifies the minimum product across both LODs.
+pub(super) fn required_area(
+    indices: &[u32],
+    position: impl Fn(u32) -> [f32; 3],
+    uv: impl Fn(u32) -> [f32; 2],
+    density: f64,
+) -> f64 {
+    let mut maximum = 0_f64;
+    for face in indices.as_chunks::<3>().0 {
+        let [a, b, c] = face.map(|i| Vec3::from(position(i)).as_dvec3());
+        let world = (b - a).cross(c - a).length();
+        if world > 0. {
+            let [u, v, w] = face.map(|i| Vec2::from(uv(i)).as_dvec2());
+            maximum = maximum.max(world / (v - u).perp_dot(w - u).abs());
+        }
+    }
+    maximum * density * density
+}
+
+pub(super) fn fit_extent(base: [u32; 2], area: f64) -> Option<[u32; 2]> {
+    const LIMIT: u32 = 2046;
+    if base.iter().any(|&n| n == 0 || n > LIMIT) || area > f64::from(LIMIT * LIMIT) {
+        return None;
+    }
+    let product = f64::from(base[0] * base[1]);
+    if product >= area {
+        return Some(base);
+    }
+    let ratio = (area / product).sqrt();
+    let major = usize::from(base[1] > base[0]);
+    let mut result = base;
+    result[major] = ((f64::from(base[major]) * ratio).ceil() as u32).min(LIMIT);
+    result[1 - major] = base[1 - major].max((area / f64::from(result[major])).ceil() as u32);
+    Some(result)
+}
+
 pub(super) fn prepare(
     scene: &mut ScenePackage,
     ground: &HashSet<usize>,
@@ -327,8 +408,10 @@ pub(super) fn prepare(
         if terrain
             && scale.is_some()
             && terrain_extent(&high, low.as_deref(), max_density[&original.hash]).is_some()
-            && !plan(&high, true).needs_repair()
-            && low.as_ref().is_none_or(|m| !plan(m, true).needs_repair())
+            && {
+                let projection = Projection::new(&high, low.as_deref(), true);
+                projection.fits(&high) && low.as_ref().is_none_or(|m| projection.fits(m))
+            }
         {
             replaced.insert((original.hash, terrain), original);
             continue;
@@ -447,6 +530,37 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use sashiko_asset::MeshVertex;
+
+    #[test]
+    fn terrain_checks_the_rounded_uv_stream_that_is_published() {
+        let mesh = MeshBlob {
+            vertices: [
+                [247.63948, 446.34436],
+                [285.62268, 461.23175],
+                [267.33472, 398.42395],
+                [326.22247, 477.1447],
+                [-570.3385, -1192.7445],
+                [1137.9187, 990.8758],
+            ]
+            .map(|[x, z]| MeshVertex {
+                position: [x, 0., z],
+                ..Default::default()
+            })
+            .to_vec(),
+            indices: vec![0, 1, 2, 3, 1, 0],
+        };
+        assert!(!plan(&mesh, true).needs_repair());
+        assert!(!Projection::new(&mesh, None, true).fits(&mesh));
+    }
+
+    #[test]
+    fn final_extent_corrects_rounded_world_area_with_a_saturated_axis() {
+        let world = [[0., 0., 0.], [2.001, 0., 0.], [0., 1023., 0.]];
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        let area = required_area(&[0, 1, 2], |i| world[i as usize], |i| uv[i as usize], 2.);
+        assert_eq!(fit_extent([4, 2046], area), Some([5, 2046]));
+        assert_eq!(fit_extent([2046, 2046], 2046_f64.powi(2) + 1.), None);
+    }
 
     #[test]
     fn heightfield_extent_accounts_for_surface_slope_and_both_lods() {

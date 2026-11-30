@@ -54,6 +54,7 @@ struct PlacementMetric {
 pub(super) struct Metrics {
     pub reference: HashMap<Digest, f64>,
     pub placements: Vec<Option<f64>>,
+    pub world_density: Vec<Option<f64>>,
 }
 
 // The mesh digest identifies a normalized UV stream at runtime. Similar
@@ -72,6 +73,7 @@ pub(super) fn prepare(
     let mut result = Metrics {
         reference: HashMap::new(),
         placements: vec![None; scene.placements.len()],
+        world_density: vec![None; scene.placements.len()],
     };
     if !config.metric_charts && !config.volumes.iter().any(|v| v.metric_charts) {
         return Ok(result);
@@ -117,22 +119,22 @@ pub(super) fn prepare(
         let (basis, residual, scale) = similarity.map_or((linear, Mat3::IDENTITY, 1.), |s| {
             (Mat3::IDENTITY, linear, s)
         });
+        let target = f64::from(multiplier) * f64::from(config.texels_per_metre.unwrap_or(16.));
         inputs.push((
             id,
             prim.mesh.hash,
+            target,
             PlacementMetric {
                 primitive: p.primitive,
                 basis,
                 residual,
-                density: scale
-                    * f64::from(multiplier)
-                    * f64::from(config.texels_per_metre.unwrap_or(16.)),
+                density: scale * target,
             },
         ));
     }
-    inputs.retain(|(_, hash, _)| selected.contains(hash));
+    inputs.retain(|(_, hash, _, _)| selected.contains(hash));
     let mut minima = HashMap::new();
-    for (_, hash, p) in &inputs {
+    for (_, hash, _, p) in &inputs {
         let value = minima
             .entry((*hash, p.basis.to_cols_array().map(f32::to_bits)))
             .or_insert(p.density);
@@ -145,7 +147,8 @@ pub(super) fn prepare(
         .iter()
         .map(|l| (l.source, (l.reduced, l.min_pixels)))
         .collect();
-    for (id, hash, p) in inputs {
+    for (id, hash, target, p) in inputs {
+        result.world_density[id] = Some(target);
         let min = minima[&(hash, p.basis.to_cols_array().map(f32::to_bits))];
         let band = ((p.density / min).log2().floor()).exp2();
         let basis = p.basis * band as f32;
