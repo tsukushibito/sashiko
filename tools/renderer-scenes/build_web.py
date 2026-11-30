@@ -1,6 +1,5 @@
 """Build the renderer-scenes WebAssembly library and its static Canvas host."""
 import argparse
-import hashlib
 import json
 import shutil
 import subprocess
@@ -63,27 +62,14 @@ def main():
         # Copy only viewer files; separately packaged scenes can be much larger and are shared across builds.
         shutil.copytree(generated, output / "pkg", dirs_exist_ok=True)
         shutil.copytree(VIEWER, output, dirs_exist_ok=True)
-        shader_dest = output / "shaders/webgpu"
-        shader_dest.mkdir(parents=True, exist_ok=True)
-        selected = subprocess.check_output([
+        # The shared browser host can open the atrium, whose deferred local-light
+        # pass also covers the subset used by Bistro.
+        subprocess.run([
             "cargo", "run", "--quiet", "--locked", "-p", "renderer-scenes",
-            "--bin", "web-shader-modules",
-        ], cwd=ROOT)
-        reviewed = json.loads((ROOT / "tools/shaders/webgpu-manifest.json").read_bytes())["standard_modules"]
-        manifest = {}
-        for module in json.loads(selected):
-            relative = f"{module}.wgsl"
-            source = ROOT / "assets/bistro/shaders/webgpu" / relative
-            payload = source.read_bytes()
-            if hashlib.sha256(payload).hexdigest() != reviewed[module]:
-                raise ValueError(f"unreviewed WebGPU viewer shader: {source}")
-            dest = shader_dest / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(payload)
-            manifest[module] = relative
-        pending = Path(temp) / "manifest.json"
-        pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        pending.replace(shader_dest / "manifest.json")
+            "--bin", "scene-shader-plan", "--", "sponza", "webgpu", "--package",
+            ROOT / "assets/bistro/shaders", Path(temp) / "shaders",
+        ], cwd=ROOT, check=True)
+        shutil.copytree(Path(temp) / "shaders", output / "shaders", dirs_exist_ok=True)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")
 
 

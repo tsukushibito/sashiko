@@ -24,7 +24,7 @@ fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
         "deferred" => sashiko_renderer::pipeline::Technique::Deferred,
         _ => return Err("unknown technique".into()),
     };
-    let technique = renderer_scenes::capture_programs(technique, api)?;
+    let technique = renderer_scenes::capture_programs(Path::new(&args[2]), technique, api)?;
     let samples = args
         .get(8)
         .map(|s| s.parse::<usize>())

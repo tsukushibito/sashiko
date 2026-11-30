@@ -56,6 +56,18 @@ def notices(archive, repo):
     archive.writestr("notices/dependencies.json", json.dumps(index, indent=2))
 
 
+def add_shaders(archive, repo, staging):
+    # The launcher exposes D3D12 and --vulkan.
+    for backend in ("d3d12", "vulkan"):
+        subprocess.run(["cargo", "run", "--locked", "-p", "renderer-scenes", "--bin",
+                        "scene-shader-plan", "--", "namaqualand", backend, "--package",
+                        repo / "assets/bistro/shaders", staging], cwd=repo, check=True)
+        manifest = staging / backend / "manifest.json"
+        archive.write(manifest, f"scene/shaders/{backend}/manifest.json")
+        for relative in json.loads(manifest.read_bytes()).values():
+            archive.write(manifest.parent / relative, f"scene/shaders/{backend}/{relative}")
+
+
 def build(args):
     if not re.fullmatch(r"[A-Za-z0-9._-]+", args.version):
         raise ValueError("Expected a version without path separators")
@@ -78,6 +90,8 @@ def build(args):
             if blob.stat().st_size != size or digest(blob) != key:
                 raise ValueError(f"Cooked object mismatch {key}")
             archive.write(blob, "scene/objects/" + key)
+        with tempfile.TemporaryDirectory(dir=args.output) as staging:
+            add_shaders(archive, repo, Path(staging))
         notices(archive, repo)
     constants = {"FileName": bundle.name, "Sha256": digest(bundle)}
     with tempfile.TemporaryDirectory(dir=args.output) as temp:

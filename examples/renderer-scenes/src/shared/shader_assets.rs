@@ -56,3 +56,22 @@ pub(crate) fn read_module(root: &Path, format: ShaderFormat, name: &str) -> Resu
         .join(format!("{name}.{}", format.extension()));
     std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()).into())
 }
+
+#[cfg(any(
+    feature = "scene-viewer",
+    feature = "diffuse-meter",
+    all(target_arch = "wasm32", feature = "webgpu")
+))]
+pub(crate) fn resolve<'a>(
+    manifest: &'a std::collections::BTreeMap<String, String>,
+    format: ShaderFormat,
+    name: &str,
+) -> Result<&'a str, Error> {
+    let relative = manifest
+        .get(name)
+        .ok_or_else(|| format!("missing {} shader {name}", format.asset_directory()))?;
+    if relative != &format!("{name}.{}", format.extension()) {
+        return Err(format!("invalid asset path for shader {name}").into());
+    }
+    Ok(relative)
+}

@@ -149,15 +149,12 @@ async fn load(
     let manifest: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&web_assets::get("shaders/webgpu/manifest.json").await?)?;
     let shader_path = |module: &str| -> Result<String, Error> {
-        let relative = manifest.get(module).ok_or_else(|| {
-            format!(
-                "scene {url}, pass {}, missing WebGPU shader {module}",
-                options.pipeline.name()
-            )
-        })?;
-        if relative != &format!("{module}.wgsl") {
-            return Err(format!("invalid WebGPU shader path for {module}").into());
-        }
+        let relative = crate::shared::shader_assets::resolve(
+            &manifest,
+            sashiko_renderer::shader_assets::ShaderFormat::Wgsl,
+            module,
+        )
+        .map_err(|e| format!("scene {url}, pass {}: {e}", options.pipeline.name()))?;
         Ok(format!("shaders/webgpu/{relative}"))
     };
     {

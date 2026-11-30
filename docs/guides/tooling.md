@@ -347,53 +347,6 @@ cargo run --locked --release -p sashiko-asset-cook -- gc $source
 
 共有ストアの読み込み時に内容ハッシュの不一致を検出したら、その世代を選択した worktree で同じ入力と同じバージョンの cooker を使い、`sashiko-asset-cook repair <source>` を実行する。修復は各レシピの成果物をハッシュで検査し、破損・欠落分だけを再変換して原子的に公開する。選択と読み手のリースを維持する。出力 JSON の `generation` と `published_bytes` で修復世代と書き込み量を確認できる。入力が変わっていた場合は元の入力を復元して再実行する。
 
-訓練場の配布版では、実行ファイルの隣に `assets/equipment/dist` を生成する。配布ビルドでは必要な LFS 原本を取得して上記の `cook` を実行する。別の配布物を試すときは環境変数 `TRAINING_YARD_ASSETS` に `current` のあるディレクトリを指定する。ホストは `Generation::open` で取得した世代を `Yard::set_asset_generation` に渡し、装着先と保存済み ID を指定して `request_equipment` を呼ぶ。更新先を確認するまで、旧世代の装備を描画できる。
-
-装備選択、輪郭、Canvas を表示する配布物には、実行ファイルの隣に対象 API 用のシェーダーを配置する。
-例えば `python tools/shaders/cook.py --backend vulkan --output PACKAGE/assets/shaders pick.vert pick.frag selection_outline.frag canvas.frag canvas_fill.frag`
-で Vulkan 用の 5 ステージを生成できる。別の配布先を使う場合は
-`TRAINING_YARD_SHADER_ROOT` に `vulkan/` または `d3d12/` の親ディレクトリを指定する。
-
-Survivor の配布レシピは、`--backend` で指定された API の塗りつぶし用 `canvas_fill.frag`
-を同梱する。訓練場は画像レイヤーと解像度変更にも Canvas を使うため、`canvas.frag` も取り込む。
-
-訓練場では、装着中・準備中を合わせて異なる装備版を 4 件、装備ごとに最大 4 部位まで扱う。同じ版を装着する隊員はこの枠を共有する。新しく必要なバッファ寸法、画像形式、サンプラーは装備の変更時に `AssetPreparation::replace_asset_reservations` で準備する。画像は mip 一式で最大 4 MiB とし、1 回の更新で 1 枚を投入する。メッシュと材質の転送は更新ごとに合計 128 バイト・1 投入を上限とする。これらは小さい装備で切替を再現する訓練場の設定である。
-
-訓練場は同じ隊員と操作を使って次のように起動できる。Windows では `--api d3d12` でも実行できる。
-
-```powershell
-cargo run --release -p training-yard --all-features -- --api vulkan --mode headless --output .tools/yard
-cargo run --release -p training-yard --all-features -- --api vulkan --mode host --output .tools/yard-host
-cargo run --release -p training-yard --all-features -- --api vulkan --mode window
-cargo run --release -p training-yard --all-features -- --api vulkan --mode interactive
-```
-
-画面外の再生は各フレームの表示色を PPM に保存する。ホスト再生は主画面、低解像度ビュー、影、6 フレームごとに更新する監視モニターを一度に提出して読み戻す。
-更新時は同じ Graph のカメラ出力をパネルに合成して `submit_with_image` で保持する。次回は保持した `ManagedImage` のスナップショットを Graph に import して使う。[監視モニターの利用コード](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/monitor.rs)
-ウィンドウ再生は自動で終了する。手動操作では 1 で左の鎧を発光、2 で共有色を変更、3 で発光を解除し、4・5・6 で左のポーズ・右のポーズ・静止姿勢を切り替える。Space で装備要求・完了・削除・再生成を 1 操作ずつ進め、Esc で終了する。[ウィンドウのイベント処理](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/window.rs)・[ホストの描画コード](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay.rs)
-
-V で監視モニターと選択輪郭を含む 24 フレームを同じウィンドウに再生して終了する。更新フレームでは監視画像と提示画像を一度の `submit_with_images` で取得する。
-
-Windows の GPU、デスクトップ、Vulkan の検証レイヤー、D3D12 の Graphics Tools が揃った環境では、次のコマンドで二つのバックエンドと厳格・製品の両構成を検証できる。引数に新しい保存先を指定する。
-
-```powershell
-python -B tools/training_yard/accept.py .tools/yard-acceptance
-```
-
-保存先にはコマンドと終了状態、Git リビジョン、実行ファイルの SHA-256、アダプター、フレーム別の入力・画像・差分が残る。ヘッドレス画像は sRGB の PPM。ホスト画像は表示リニア RGBA8、部位 ID は little-endian u32、深度と影は little-endian f32。基準は実機で独立の画素・姿勢・選択判定を通した 29 枚の PPM とホスト 24 フレームから作成した。全画素を対象に色は各成分 1、深度・影は絶対差 0.00001 を上限とし、ID と入力列は完全一致を要求する。保存なしのホスト実行でメモリを別途計測する。基準を変更する際は画像差分と期待値の変更理由をレビューする。[受入スクリプト](https://github.com/tsukushibito/sashiko/blob/40b60449/tools/training_yard/accept.py)・[基準データ](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/tests/reference.zip)
-
-ウィンドウの寸法イベントは `WindowRenderer::resize(extent, assets)` に渡す。ゼロ寸法では記録を休止する。
-3D の解像度を変えるには、ロード境界で `set_scene_extent(Some([width, height]), assets)` を呼ぶ。`Frame::scene_view()` の寸法を LOD 選択に使える。Canvas とキャプチャの寸法は出力に合わせる。`None` でウィンドウに追従する。訓練場の最後の 5 フレームでは、ガラスと障害物を弾道が横切る間に 3D 解像度を半分にし、1 画素の照準を描く。手動操作の F でこの 5 場面を順に再生して隊員画面へ戻る。[射線の材質と期待画素](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/effects.rs)
-連続するカメラ移動には `set_camera`、カットには `cut_camera` を使う。ホストが複数ビューを管理するときは `drawing.camera_cut(view_id)` でそのビューの時間履歴を無効化できる。標準パイプラインは準備済みの影画像に次回描き直す。
-資産のロードやリサイズは以前の描画と提示の完了を待てる変更境界で行う。ホストが待機時間を制御する場合は `wait_idle(timeout)` を使う。提示待ちの画像がある間は通常の `draw` で提示を進める。
-ビュー構成を置き換える際は、旧ビューと新ビューの資源クラスを一時的に同時に準備する。新ビューの初期化が失敗した場合も以前のビューで描画を続けられる。
-
-選択に使う形状は `picking::PickPass` で描ける。準備時に寸法・最大部位数・1 フレームの照会数を渡す。記録時にビューの描画対象と同じ長さの u32 ID 列を渡すと、深度判定した ID 画像が得られる。0 は遮蔽物や背景に使える。標準 PBR・頂点色の頂点ストリームを扱い、スキニングは本描画の頂点を共有する。選択対象や透明材質を含める規則、物体・部位と ID の対応はホストが決める。
-
-`image.read_pixel(graph, [x, y])` は左上を原点として 1 画素を記録し、結果はその提出の完了時に 4 バイトで受け取る。クリック時点の対応表を保持して世代を照合すれば、古いクリックが新しい隊員に適用されるのを防げる。輪郭パスは同じ Graph で ID 画像を直接読める。[非同期クリック](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/selection.rs)・[ホスト所有の輪郭パス](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/replay/selection/outline.rs)
-
-同じ `--mode host` の後半では、1,024 体の標的をホスト側の配列から描く。実行枠が占有されていれば完了を回収し、結果枠が占有されていれば読み戻しを終えて返却する。ビューの描画数を超えた場合はフレームを省略し、ロード時に実際の標的一覧から再準備する。[容量不足からの復帰と描画結果の比較](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/targets.rs)
-
 個別のパスを準備して標準 Forward を使う場合はカメラと初期シーンから構成する。カメラには安定した `ViewId`、寸法、`ViewInput` を渡す。
 `build` は参照されたメッシュと材質を転送し、初期化に使った投入の完了を回収して返る。
 

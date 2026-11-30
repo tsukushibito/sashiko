@@ -50,7 +50,7 @@ class ScenePackageTests(unittest.TestCase):
             viewer = root / "viewer"
             viewer.write_bytes(b"test fixture")
             args = SimpleNamespace(scene=streamed, viewer=viewer, version="test", output=root / "out")
-            with patch("package_windows.notices"), patch("package_windows.subprocess.run"), \
+            with patch("package_windows.add_shaders"), patch("package_windows.notices"), patch("package_windows.subprocess.run"), \
                     patch.dict("os.environ", WINDIR=str(root)):
                 build(args)
             with ZipFile(args.output / "test-win64.zip") as archive:

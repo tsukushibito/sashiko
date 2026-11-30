@@ -116,7 +116,7 @@ def sky_maps(work, strength):
     )
 
 
-def prepare(name, work, sponza, cook):
+def prepare(name, work, sponza, cook, backends):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
@@ -167,6 +167,11 @@ def prepare(name, work, sponza, cook):
         if entry["method"] == "missing":
             raise ValueError(entry["issue"])
     subprocess.run([cook, "bake-lighting", package, bake], check=True)
+    for backend in dict.fromkeys(backends):
+        subprocess.run(["cargo", "run", "--locked", "-p", "renderer-scenes", "--bin",
+                        "scene-shader-plan", "--", name, backend, "--package",
+                        ROOT / "assets/bistro/shaders", package / "shaders"], cwd=ROOT, check=True)
+
 
 
 if __name__ == "__main__":
@@ -175,7 +180,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--sponza-source", type=Path, help="pinned Khronos Models/Sponza/glTF directory")
     parser.add_argument("--cook", type=Path, required=True)
+    parser.add_argument("--backend", action="append", choices=["vulkan", "d3d12"],
+                        help="native shader target, repeat for a multi-backend viewer (default: vulkan)")
     args = parser.parse_args()
     if args.scene == "sponza" and not args.sponza_source:
         parser.error("sponza requires --sponza-source")
-    prepare(args.scene, args.output, args.sponza_source, args.cook.resolve())
+    prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"])

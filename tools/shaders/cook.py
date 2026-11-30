@@ -120,11 +120,23 @@ def main():
     parser.add_argument("--naga", default="naga")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("modules", nargs="+")
+    parser.add_argument("--plan", type=Path, help="JSON module map emitted by scene-shader-plan")
+    parser.add_argument("modules", nargs="*")
     args = parser.parse_args()
     if args.sdk is None:
         parser.error("set VULKAN_SDK or pass --sdk")
-    for module in dict.fromkeys(args.modules):
+    if bool(args.plan) == bool(args.modules):
+        parser.error("provide either --plan or one or more module names")
+    modules = args.modules
+    if args.plan:
+        plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+        extension = {"d3d12": "dxil", "vulkan": "spv", "webgpu": "wgsl"}[args.backend]
+        if not isinstance(plan, dict) or not plan or any(
+            path != f"{module}.{extension}" for module, path in plan.items()
+        ):
+            parser.error(f"invalid shader plan for {args.backend}")
+        modules = list(plan)
+    for module in dict.fromkeys(modules):
         cook(module, args.backend, args.output, args.sdk, args.naga)
 
 
