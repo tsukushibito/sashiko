@@ -170,6 +170,7 @@ impl CameraGroup {
         programs: GeometryPrograms,
         config: StandardConfig,
     ) -> Self {
+        let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
         let mut group = Self::custom(camera, move |_, limits, definitions| {
             Ok(StandardPipeline::new(
                 programs,
@@ -178,7 +179,7 @@ impl CameraGroup {
                 definitions,
             )?)
         });
-        group.virtual_sun = config.virtual_shadows && config.shadows.is_some();
+        group.virtual_sun = virtual_sun;
         group
     }
 

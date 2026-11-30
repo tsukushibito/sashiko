@@ -24,6 +24,7 @@ pub(crate) struct CacheTargets<'a> {
     pub changed: &'a [Option<Bounds>],
 }
 pub(crate) struct SceneShadows {
+    programs: super::VirtualShadowPrograms,
     extent: [u32; 2],
     capacity: usize,
     surfaces: Vec<Surface>,
@@ -35,13 +36,14 @@ impl SceneShadows {
         prep: &mut Preparation,
         extent: [u32; 2],
         capacity: usize,
+        programs: super::VirtualShadowPrograms,
     ) -> Result<Self, GraphError> {
-        super::reserve_camera_depth(prep, extent, capacity)?;
-        super::reserve_requests(prep)?;
-        super::reserve_table(prep)?;
-        super::reserve_atlas(prep, capacity)?;
-        super::reserve_lighting(prep)?;
-        super::reserve_invalidation(prep)?;
+        programs.reserve_camera_depth(prep, extent, capacity)?;
+        programs.reserve_requests(prep)?;
+        programs.reserve_table(prep)?;
+        programs.reserve_atlas(prep, capacity)?;
+        programs.reserve_lighting(prep)?;
+        programs.reserve_invalidation(prep)?;
         use sashiko_renderer_core::capacity::{GraphRequirements, ResourceClass, WorkingSet};
         prep.add_requirements(
             GraphRequirements {
@@ -64,6 +66,7 @@ impl SceneShadows {
         Ok(Self {
             extent,
             capacity,
+            programs,
             surfaces: Vec::with_capacity(capacity),
             receivers: Vec::with_capacity(capacity),
             casters: CasterBatch::new(capacity)?,
@@ -110,18 +113,25 @@ impl SceneShadows {
         let camera = super::camera_matrix(graph, view)?;
         for s in &self.surfaces {
             if s.visible
-                && let Some(draw) = super::bind_receiver(graph, camera, s.mesh, s.pose, s.material)?
+                && let Some(draw) = self
+                    .programs
+                    .bind_receiver(graph, camera, s.mesh, s.pose, s.material)?
             {
                 self.receivers.push(draw);
             }
         }
-        let depth = super::draw_camera_depth(graph, self.extent, &self.receivers)?;
-        let requests = super::request_pages(graph, depth, view, sun, bounds, settings)?;
+        let depth = self
+            .programs
+            .draw_camera_depth(graph, self.extent, &self.receivers)?;
+        let requests = self
+            .programs
+            .request_pages(graph, depth, view, sun, bounds, settings)?;
         let previous = cache.filter(|c| c.reuse).map(|c| c.owners);
-        let pages = super::assign_pages(graph, requests, previous)?;
+        let pages = self.programs.assign_pages(graph, requests, previous)?;
         let atlas = if let Some(cache) = cache {
             if cache.reuse {
-                super::invalidate_casters(graph, &requests, &pages, cache.changed)?;
+                self.programs
+                    .invalidate_casters(graph, &requests, &pages, cache.changed)?;
             }
             graph.copy_buffer(
                 "remember virtual shadow owners",
@@ -140,8 +150,14 @@ impl SceneShadows {
                 self.casters.add(&requests, s.mesh, s.pose, s.material)?;
             }
         }
-        self.casters
-            .draw(graph, &requests, &pages, atlas, previous.is_some())?;
-        super::lighting(graph, &requests, &pages, atlas)
+        self.casters.draw(
+            &self.programs,
+            graph,
+            &requests,
+            &pages,
+            atlas,
+            previous.is_some(),
+        )?;
+        self.programs.lighting(graph, &requests, &pages, atlas)
     }
 }

@@ -123,7 +123,8 @@ fn standard_shadow_setup_reports_unsupported_virtual_casters()
     ] {
         for (virtual_shadows, casts_shadow) in [(true, true), (true, false), (false, true)] {
             let mut config = StandardConfig::new(camera.extent);
-            config.virtual_shadows = virtual_shadows;
+            config.virtual_shadows = virtual_shadows
+                .then(sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::metadata);
             config.shadows = Some(Default::default());
             let setup = RendererSetup::new(CameraGroup::standard(
                 camera,
@@ -176,7 +177,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         .is_err()
     );
     let config = StandardConfig {
-        virtual_shadows: false,
+        virtual_shadows: None,
         fxaa: false,
         display: None,
         extent: [16; 2],

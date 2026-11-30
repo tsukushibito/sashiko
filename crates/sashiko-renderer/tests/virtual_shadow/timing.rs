@@ -3,13 +3,14 @@ use super::*;
 use sashiko_renderer_core::GpuTiming;
 
 fn measure(mut config: RuntimeConfig) {
+    let programs = shaders(config);
     let extent = [1920, 1080];
     let depth_desc = ImageDesc::depth32(extent[0], extent[1]);
     let mut prep = Preparation::new(NonZeroUsize::MIN);
-    virtual_shadow::reserve_requests(&mut prep).unwrap();
-    virtual_shadow::reserve_table(&mut prep).unwrap();
-    virtual_shadow::reserve_atlas(&mut prep, 0).unwrap();
-    virtual_shadow::reserve_visibility(&mut prep, extent).unwrap();
+    programs.reserve_requests(&mut prep).unwrap();
+    programs.reserve_table(&mut prep).unwrap();
+    programs.reserve_atlas(&mut prep, 0).unwrap();
+    programs.reserve_visibility(&mut prep, extent).unwrap();
     prep.reserve_transient_image("depth", depth_desc).unwrap();
     config.fit_preparation(&prep, 128 * 1024, 0).unwrap();
     let limits = prep.runtime_limits(RuntimeLimits::default()).unwrap();
@@ -43,18 +44,21 @@ fn measure(mut config: RuntimeConfig) {
         Projection::Orthographic,
     )
     .unwrap();
-    let requests = virtual_shadow::request_pages(
-        &mut setup,
-        receiver,
-        camera,
-        Sun::from_lux([0., 0., 1.], [1.; 3], 1.).unwrap(),
-        Bounds::new([-1.; 3], [1.; 3]).unwrap(),
-        ShadowSettings::default(),
-    )
-    .unwrap();
-    let pages = virtual_shadow::assign_pages(&mut setup, requests, None).unwrap();
+    let requests = programs
+        .request_pages(
+            &mut setup,
+            receiver,
+            camera,
+            Sun::from_lux([0., 0., 1.], [1.; 3], 1.).unwrap(),
+            Bounds::new([-1.; 3], [1.; 3]).unwrap(),
+            ShadowSettings::default(),
+        )
+        .unwrap();
+    let pages = programs.assign_pages(&mut setup, requests, None).unwrap();
     let atlas = setup.image("atlas", virtual_shadow::ATLAS_DESC).unwrap();
-    virtual_shadow::draw_atlas(&mut setup, atlas, &pages, false, |_| Ok(())).unwrap();
+    programs
+        .draw_atlas(&mut setup, atlas, &pages, false, |_| Ok(()))
+        .unwrap();
     for item in [requests.camera, requests.mask, pages.table, pages.slots] {
         setup.export_buffer(item).unwrap();
     }
@@ -87,14 +91,15 @@ fn measure(mut config: RuntimeConfig) {
         current.camera = camera;
         current.mask = mask;
         let depth = graph.image_view(depth, 0, 0).unwrap();
-        let output = virtual_shadow::resolve_visibility(
-            &mut graph,
-            depth,
-            current,
-            &virtual_shadow::AssignedPages { table, slots },
-            atlas,
-        )
-        .unwrap();
+        let output = programs
+            .resolve_visibility(
+                &mut graph,
+                depth,
+                current,
+                &virtual_shadow::AssignedPages { table, slots },
+                atlas,
+            )
+            .unwrap();
         graph.export_image(output).unwrap();
         let plan = graph.compile().unwrap();
         assert!(

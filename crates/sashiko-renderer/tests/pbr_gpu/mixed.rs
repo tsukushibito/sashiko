@@ -102,7 +102,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     let mut standard = StandardPipeline::new(
         programs,
         StandardConfig {
-            virtual_shadows: false,
+            virtual_shadows: None,
             display: None,
             fxaa: false,
             extent: [32, 16],

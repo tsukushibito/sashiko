@@ -81,7 +81,8 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
                 if directory.is_absolute() or ".." in directory.parts:
                     raise ValueError(f"Invalid application shader directory for {name}")
                 backend = "vulkan" if suffix == "spv" else "d3d12"
-                application_files[directory / backend / filename] = artifact[suffix]
+                subdir = "virtual_shadow" if package == VIRTUAL_SHADOW_SHADERS else ""
+                application_files[directory / backend / subdir / filename] = artifact[suffix]
             else:
                 generated[path] = artifact[suffix]
     for name in includes:

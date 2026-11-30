@@ -223,7 +223,6 @@ impl DisplayScene {
             [r, g, b, 1.]
         };
         config.shadows = self.settings.direct_shadows();
-        config.virtual_shadows = self.settings.virtual_shadows;
         config
     }
 
@@ -334,16 +333,19 @@ impl DisplayScene {
         programs: sashiko_renderer::pipeline::GeometryPrograms,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
         let frames = self.frame_slots(false);
+        let camera = self.camera;
+        let fxaa = self.settings.fxaa;
+        let (config, assets) = self.frame_assets(
+            directory,
+            backend,
+            sashiko_renderer::passes::output::SdrOutput::capture(fxaa),
+        )?;
         let mut renderer = sashiko_renderer::Renderer::headless_with_programs(
             backend,
-            self.camera,
-            self.config(),
+            camera,
+            config,
             programs,
-            self.frame_assets(
-                directory,
-                backend,
-                sashiko_renderer::passes::output::SdrOutput::capture(self.settings.fxaa),
-            )?,
+            assets,
             frames,
             |_| Ok(()),
         )?;
@@ -367,16 +369,19 @@ impl DisplayScene {
         let mut scene = Self::open(directory, view, extent, None)?;
         scene.configure_display(directory, None)?;
         let frames = scene.frame_slots(scene.settings.virtual_shadows);
+        let camera = scene.camera;
+        let fxaa = scene.settings.fxaa;
+        let (config, assets) = scene.frame_assets(
+            directory,
+            backend,
+            sashiko_renderer::passes::output::SdrOutput::display(fxaa),
+        )?;
         let mut renderer = sashiko_renderer::WindowRenderer::new_configured(
             window,
             backend,
-            scene.camera,
-            scene.config(),
-            scene.frame_assets(
-                directory,
-                backend,
-                sashiko_renderer::passes::output::SdrOutput::display(scene.settings.fxaa),
-            )?,
+            camera,
+            config,
+            assets,
             frames,
             |_| Ok(()),
         )?;
@@ -646,7 +651,7 @@ impl DisplayScene {
         directory: &Path,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
         output: sashiko_renderer::passes::output::SdrOutput,
-    ) -> PipelineResult<SceneAssets<'_>> {
+    ) -> PipelineResult<(sashiko_renderer::pipeline::StandardConfig, SceneAssets<'_>)> {
         use sashiko_renderer::passes::output::{
             DisplayPrograms, FilmProgram, OutputFragment, OutputPrograms,
         };
@@ -658,6 +663,16 @@ impl DisplayScene {
             &shaders.read(OutputFragment::ToneNeutral.module())?,
             &shaders.read(OutputFragment::Sdr(output).module())?,
         )?;
+        let mut config = self.config();
+        if self.settings.virtual_shadows && config.shadows.is_some() {
+            config.virtual_shadows = Some(
+                sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
+                    format,
+                    false,
+                    |name| shaders.read(name),
+                )?,
+            );
+        }
         let film = self.film.is_some();
         let display = self.display;
         let mut assets = self.assets().with_output_programs(programs);
@@ -674,7 +689,7 @@ impl DisplayScene {
                 |name| shaders.read(name),
             )?);
         }
-        Ok(assets)
+        Ok((config, assets))
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {

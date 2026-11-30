@@ -7,5 +7,6 @@ $variants += @{ Name = 'caster.vert'; Source = 'caster.vert.hlsl'; Defines = @()
 $variants += @{ Name = 'caster_clipped.vert'; Source = 'caster.vert.hlsl'; Defines = @('VSM_CLIP_TILE=1'); HasInline = $true }
 $variants += @{ Name = 'caster.frag'; Source = 'caster.frag.hlsl'; Defines = @() }
 $variants += @{ Name = 'camera_depth.vert'; Source = 'camera_depth.vert.hlsl'; Defines = @(); HasInline = $true }
+foreach ($variant in $variants) { $variant.ApplicationAssets = 'assets/bistro/shaders' }
 $shared = @('raster_abi','raster_vertex','material_sampling','virtual_shadow_lookup','virtual_shadow_math') | ForEach-Object { "$PSScriptRoot/../$_.hlsli" }
 & "$PSScriptRoot/../../../../tools/shaders/compile_hlsl.ps1" -ShaderRoot $PSScriptRoot -Variants $variants -SharedIncludes $shared -SdkRoot $SdkRoot -Verify:$Verify

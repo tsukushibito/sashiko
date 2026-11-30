@@ -27,7 +27,7 @@ python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponz
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。現在、ネイティブ版は背景と物理カメラの合成、露出計測・順応、選択した表示カーブ、ウィンドウとキャプチャの SDR 出力、および Deferred 撮影の外部ステージ、Web 版は出力変換と切り替え可能な描画パスの外部ステージが対象。FXAA は Bistro・Sponza で有効、Namaqualand は標準のシーン設定で無効。変更したシーンには `--fxaa true` または `--fxaa false` を指定する。既定の表示カーブは Neutral。AgX の表示レシピを配布する場合は、計画の生成と配置の両方に `--agx` を渡し、同じパッケージに LUT を含める。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
+配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。現在、ネイティブ版は背景と物理カメラの合成、露出計測・順応、選択した表示カーブ、ウィンドウとキャプチャの SDR 出力、および Deferred 撮影の外部ステージ、Web 版は出力変換と切り替え可能な描画パスの外部ステージが対象。FXAA は Bistro・Sponza で有効、Namaqualand は標準のシーン設定で無効。変更したシーンには `--fxaa true` または `--fxaa false` を指定する。仮想シャドウはネイティブの Bistro・Sponza で有効。設定を変更した場合は `--virtual-shadows true|false` で切り替える。既定の表示カーブは Neutral。AgX の表示レシピを配布する場合は、計画の生成と配置の両方に `--agx` を渡し、同じパッケージに LUT を含める。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
 
 ```powershell
 cargo run --quiet --locked -p renderer-scenes --bin scene-shader-plan -- bistro vulkan | Out-File -Encoding utf8 "$out/plan.json"

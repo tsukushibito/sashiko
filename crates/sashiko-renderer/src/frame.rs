@@ -219,7 +219,7 @@ impl Renderer {
             ..camera
         };
         config.extent = scene.extent;
-        let mut group = CameraGroup::standard(scene, destination.programs(), config);
+        let mut group = CameraGroup::standard(scene, destination.programs(), config.clone());
         group.output = None;
         let mut setup = RendererSetup::new(group);
         setup.frames_in_flight = frames_in_flight;
@@ -404,7 +404,7 @@ impl Renderer {
         let destination = FrameDestination::Capture(programs);
         let mut plan = Self::prepare(
             camera,
-            config,
+            config.clone(),
             None,
             assets,
             destination.clone(),
@@ -534,7 +534,7 @@ impl Renderer {
         }
         let mut plan = Self::prepare(
             camera,
-            self.config,
+            self.config.clone(),
             scene_extent,
             assets,
             self.destination.clone(),
@@ -631,7 +631,10 @@ impl Renderer {
         for object in assets.objects.iter() {
             meshes.insert(object.mesh);
             let material = assets.materials.get(object.material)?;
-            if self.config.virtual_shadows && self.config.shadows.is_some() && object.casts_shadow {
+            if self.config.virtual_shadows.is_some()
+                && self.config.shadows.is_some()
+                && object.casts_shadow
+            {
                 crate::pipeline::material_casts_shadow(material, true)?;
             }
             casters += usize::from(object.casts_shadow);

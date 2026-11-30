@@ -129,11 +129,11 @@ struct Resolved {
     shadow: Option<RasterBindings>,
 }
 /// Settings for the standard scene-linear HDR view.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct StandardConfig {
     /// Use paged directional shadows for the PBR sun. Unlit casters and custom
     /// shadow programs require cascades, or disabled casting on those objects.
-    pub virtual_shadows: bool,
+    pub virtual_shadows: Option<crate::passes::virtual_shadow::VirtualShadowPrograms>,
     /// Apply FXAA during the frame API's final SDR transfer.
     pub fxaa: bool,
     /// Display processing. Windows default to automatic exposure, headless views to reference output.
@@ -148,7 +148,7 @@ impl StandardConfig {
     /// Single-sample view with an opaque black background.
     pub fn new(extent: [u32; 2]) -> Self {
         Self {
-            virtual_shadows: false,
+            virtual_shadows: None,
             display: None,
             fxaa: false,
             extent,
@@ -199,7 +199,7 @@ impl StandardPipeline {
                 "custom materials support Forward 1x indexed draws only",
             ));
         }
-        let virtual_enabled = config.virtual_shadows && config.shadows.is_some();
+        let shadow_programs = config.virtual_shadows.filter(|_| config.shadows.is_some());
         let config = pbr::Config {
             extent: config.extent,
             clear_color: config.clear_color,
@@ -211,12 +211,13 @@ impl StandardPipeline {
         let recipe = GeometryPipeline::new(programs, config.clone(), limits)?;
         let mut preparation = Preparation::new(limits.frames_in_flight);
         preparation.add_alternatives(&[recipe.preparation()])?;
-        let virtual_shadows = virtual_enabled
-            .then(|| {
+        let virtual_shadows = shadow_programs
+            .map(|programs| {
                 crate::passes::virtual_shadow::SceneShadows::prepare(
                     &mut preparation,
                     config.extent,
                     limits.max_draws,
+                    programs,
                 )
             })
             .transpose()?;

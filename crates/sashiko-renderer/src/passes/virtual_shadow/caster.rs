@@ -15,8 +15,10 @@ use sashiko_renderer_core::{
     },
 };
 
-#[allow(unsafe_code)]
-pub(super) fn program() -> ManagedRasterProgram {
+// same stream, alpha texture lookup, sidedness and fixed-function
+// depth outputs as standard shadows. Integer bounds precede all shader
+// loads, including indirections under arbitrary slot/table contents.
+pub(super) fn caster_layout() -> &'static RasterProgramDescriptor<'static> {
     const fn vertex(binding: u32, kind: BindingType, size: usize) -> BindingLayout {
         BindingLayout {
             group: 0,
@@ -26,6 +28,7 @@ pub(super) fn program() -> ManagedRasterProgram {
             stages: ShaderStages::VERTEX,
         }
     }
+
     static DESC: RasterProgramDescriptor = RasterProgramDescriptor {
         parameters: RasterParameterLayout {
             size: 52,
@@ -47,46 +50,10 @@ pub(super) fn program() -> ManagedRasterProgram {
             0,
             0,
         ],
-        shaders: {
-            let binaries: sashiko_renderer_core::program::ShaderBinaries<
-                sashiko_renderer_core::program::RasterShaderStages,
-                sashiko_renderer_core::program::D3D12RasterShaders,
-            > = sashiko_renderer_core::program::embedded_shader_binaries!(
-                sashiko_renderer_core::program::RasterShaderStages {
-                    vertex: include_bytes!("../../../shaders/virtual_shadow/caster.vert.spv"),
-                    fragment: Some(include_bytes!(
-                        "../../../shaders/virtual_shadow/caster.frag.spv"
-                    )),
-                },
-                sashiko_renderer_core::program::D3D12RasterShaders {
-                    stages: sashiko_renderer_core::program::RasterShaderStages {
-                        vertex: include_bytes!(
-                            "../../../shaders/virtual_shadow/dxil/caster.vert.dxil"
-                        ),
-                        fragment: Some(include_bytes!(
-                            "../../../shaders/virtual_shadow/dxil/caster.frag.dxil"
-                        )),
-                    },
-                    inline_constants: Some(
-                        sashiko_renderer_core::program::D3D12InlineConstantBinding {
-                            register: 7,
-                            space: 0
-                        }
-                    ),
-                },
-            );
-            #[cfg(feature = "vulkan")]
-            let binaries = binaries.with_clip_distance_vertex(include_bytes!(
-                "../../../shaders/virtual_shadow/caster_clipped.vert.spv"
-            ));
-            binaries
-        },
+        shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
         ..SHADOW
     };
-    // SAFETY: same stream, alpha texture lookup, sidedness and fixed-function
-    // depth outputs as standard shadows. Integer bounds precede all shader
-    // loads, including indirections under arbitrary slot/table contents.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&DESC) }
+    &DESC
 }
 
 /// Prepared host storage for GPU-culling and drawing independent caster meshes.
@@ -176,6 +143,7 @@ impl CasterBatch {
 
     pub fn draw(
         &mut self,
+        programs: &super::VirtualShadowPrograms,
         graph: &mut Graph,
         requests: &PageRequests,
         pages: &AssignedPages,
@@ -183,24 +151,24 @@ impl CasterBatch {
         preserve: bool,
     ) -> Result<(), GraphError> {
         if self.materials.is_empty() {
-            return super::draw_atlas(graph, atlas, pages, preserve, |_| Ok(()));
+            return programs.draw_atlas(graph, atlas, pages, preserve, |_| Ok(()));
         }
         let padded = self.materials.len().next_multiple_of(64);
         self.rectangles.resize(padded * cull::RECT_BYTES, 0);
         let (lists, counts) =
-            cull::record(graph, requests, pages, &self.rectangles, self.capacity)?;
+            programs.record_culling(graph, requests, pages, &self.rectangles, self.capacity)?;
         let encoded = self.instances.encode(graph, cull::ENCODE, counts)?;
         self.bindings.clear();
-        let program = program();
+        let program = &programs.caster;
         for (i, (material, _)) in self.materials.iter().enumerate() {
             self.bindings
-                .push(bind(graph, &program, requests, pages, *material, lists, i)?);
+                .push(bind(graph, program, requests, pages, *material, lists, i)?);
         }
-        super::draw_atlas(graph, atlas, pages, preserve, |pass| {
+        programs.draw_atlas(graph, atlas, pages, preserve, |pass| {
             for ((args, &bindings), &(_, constants)) in
                 encoded.commands().zip(&self.bindings).zip(&self.materials)
             {
-                pass.draw_indirect(&program, args, Some(bindings), constants)?;
+                pass.draw_indirect(program, args, Some(bindings), constants)?;
             }
             Ok(())
         })

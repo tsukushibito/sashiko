@@ -168,7 +168,8 @@ try {
             } else { Join-Path $ShaderRoot ('dxil/' + $name + $extension) }
             if ($variant['ApplicationAssets'] -and $extension -cin @('.spv', '.dxil')) {
                 $backend = if ($extension -ceq '.spv') { 'vulkan' } else { 'd3d12' }
-                $target = Join-Path "$PSScriptRoot/../.." "$($variant.ApplicationAssets)/$backend/$name$extension"
+                $folder = if ((Split-Path -Leaf $ShaderRoot) -ceq 'virtual_shadow') { 'virtual_shadow/' } else { '' }
+                $target = Join-Path "$PSScriptRoot/../.." "$($variant.ApplicationAssets)/$backend/$folder$name$extension"
             }
             $publish[$generated] = $target
             $hashes[$extension.TrimStart('.')] = Hash $generated

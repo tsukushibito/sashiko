@@ -16,7 +16,25 @@ use std::{num::NonZeroUsize, time::Duration};
 #[path = "virtual_shadow/timing.rs"]
 mod timing;
 
+fn shaders(config: RuntimeConfig) -> virtual_shadow::VirtualShadowPrograms {
+    let format = config.shader_format();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/bistro/shaders")
+        .join(format.asset_directory());
+    virtual_shadow::VirtualShadowPrograms::import::<Box<dyn std::error::Error>>(
+        format,
+        true,
+        |name| {
+            Ok(std::fs::read(
+                root.join(format!("{name}.{}", format.extension())),
+            )?)
+        },
+    )
+    .unwrap()
+}
+
 fn check_requests(mut config: RuntimeConfig) {
+    let programs = shaders(config);
     // The sole pixel projects to the intersection of four pages at every level.
     let identity = std::array::from_fn(|col| std::array::from_fn(|row| f32::from(row == col)));
     let camera = ViewInput::new(
@@ -34,17 +52,17 @@ fn check_requests(mut config: RuntimeConfig) {
         ..Default::default()
     };
     let mut prep = Preparation::new(NonZeroUsize::MIN);
-    virtual_shadow::reserve_requests(&mut prep).unwrap();
-    virtual_shadow::reserve_table(&mut prep).unwrap();
-    virtual_shadow::reserve_invalidation(&mut prep).unwrap();
-    virtual_shadow::reserve_atlas(&mut prep, 128).unwrap();
-    virtual_shadow::reserve_camera_depth(&mut prep, [1, 1], 1).unwrap();
+    programs.reserve_requests(&mut prep).unwrap();
+    programs.reserve_table(&mut prep).unwrap();
+    programs.reserve_invalidation(&mut prep).unwrap();
+    programs.reserve_atlas(&mut prep, 128).unwrap();
+    programs.reserve_camera_depth(&mut prep, [1, 1], 1).unwrap();
     prep.add_working_set(sashiko_renderer_core::capacity::WorkingSet {
         samplers: &[sashiko_renderer_core::program::SamplerDescriptor::LinearRepeat],
         ..Default::default()
     })
     .unwrap();
-    virtual_shadow::reserve_visibility(&mut prep, [1, 1]).unwrap();
+    programs.reserve_visibility(&mut prep, [1, 1]).unwrap();
     prep.reserve_transient_image("coverage", ImageDesc::rgba8(2, 1))
         .unwrap();
     for size in [4 * 48, 24, 64, 64] {
@@ -88,19 +106,20 @@ fn check_requests(mut config: RuntimeConfig) {
                 |_| Ok(()),
             )
             .unwrap();
-        let requests = virtual_shadow::request_pages(
-            &mut graph,
-            view,
-            camera,
-            sun,
-            bounds,
-            ShadowSettings {
-                virtual_lod_bias: bias,
-                ..settings(distance)
-            },
-        )
-        .unwrap();
-        let pages = virtual_shadow::assign_pages(&mut graph, requests, None).unwrap();
+        let requests = programs
+            .request_pages(
+                &mut graph,
+                view,
+                camera,
+                sun,
+                bounds,
+                ShadowSettings {
+                    virtual_lod_bias: bias,
+                    ..settings(distance)
+                },
+            )
+            .unwrap();
+        let pages = programs.assign_pages(&mut graph, requests, None).unwrap();
         let capture = graph
             .readback_buffer("table entries", pages.table, 0, TABLE_BYTES as u64)
             .unwrap();
@@ -168,10 +187,11 @@ fn check_requests(mut config: RuntimeConfig) {
             |_| Ok(()),
         )
         .unwrap();
-    let mut requests =
-        virtual_shadow::request_pages(&mut graph, sky, camera, sun, bounds, settings(60.)).unwrap();
+    let mut requests = programs
+        .request_pages(&mut graph, sky, camera, sun, bounds, settings(60.))
+        .unwrap();
     requests.mask = mask_buffer;
-    let pages = virtual_shadow::assign_pages(&mut graph, requests, None).unwrap();
+    let pages = programs.assign_pages(&mut graph, requests, None).unwrap();
     let capture = graph
         .readback_buffer("table", pages.table, 0, TABLE_BYTES as u64)
         .unwrap();
@@ -217,9 +237,9 @@ fn check_requests(mut config: RuntimeConfig) {
                 |_| Ok(()),
             )
             .unwrap();
-        let requests =
-            virtual_shadow::request_pages(&mut graph, view, camera, sun, bounds, settings(60.))
-                .unwrap();
+        let requests = programs
+            .request_pages(&mut graph, view, camera, sun, bounds, settings(60.))
+            .unwrap();
         if mode != 0 {
             // Keep four coarse tiles; optionally keep only the centre fine tile.
             // An absent fine centre must resolve its whole footprint in the coarse tile.
@@ -275,7 +295,9 @@ fn check_requests(mut config: RuntimeConfig) {
         graph
             .upload_buffer("seed owners", prior, 0, &prior_bytes)
             .unwrap();
-        let pages = virtual_shadow::assign_pages(&mut graph, requests, Some(prior)).unwrap();
+        let pages = programs
+            .assign_pages(&mut graph, requests, Some(prior))
+            .unwrap();
         let dirty = if mode == 3 {
             // A caster is removed from the old tile's outer corner and added
             // to a second tile's outer corner. A third retained tile is remote.
@@ -288,7 +310,9 @@ fn check_requests(mut config: RuntimeConfig) {
                     .unwrap(),
                 )
             });
-            virtual_shadow::invalidate_casters(&mut graph, &requests, &pages, &changed).unwrap();
+            programs
+                .invalidate_casters(&mut graph, &requests, &pages, &changed)
+                .unwrap();
             Some(
                 graph
                     .readback_buffer("three fine owners", pages.slots, 104 * 16, 3 * 16)
@@ -314,9 +338,12 @@ fn check_requests(mut config: RuntimeConfig) {
                 |_| Ok(()),
             )
             .unwrap();
-        virtual_shadow::draw_atlas(&mut graph, atlas, &pages, true, |_| Ok(())).unwrap();
-        let visibility =
-            virtual_shadow::resolve_visibility(&mut graph, view, requests, &pages, atlas).unwrap();
+        programs
+            .draw_atlas(&mut graph, atlas, &pages, true, |_| Ok(()))
+            .unwrap();
+        let visibility = programs
+            .resolve_visibility(&mut graph, view, requests, &pages, atlas)
+            .unwrap();
         let visible = graph.readback_image("filtered sun", visibility).unwrap();
         let capture =
             (mode == 0).then(|| graph.readback_image("atlas after update", atlas).unwrap());
@@ -361,6 +388,7 @@ fn check_requests(mut config: RuntimeConfig) {
         }
     }
     check_casters(
+        &programs,
         &mut runtime,
         &mut pool,
         camera,
@@ -397,6 +425,7 @@ fn check_requests(mut config: RuntimeConfig) {
 }
 
 fn check_casters(
+    programs: &virtual_shadow::VirtualShadowPrograms,
     runtime: &mut Runtime,
     pool: &mut GraphPool,
     camera: ViewInput,
@@ -536,20 +565,23 @@ fn check_casters(
         let receiver = GraphMaterial::new(receiver_factors, MaterialTextures::uniform(texture));
         let receiver_pose =
             Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -1.]]).unwrap();
-        let receiver =
-            virtual_shadow::bind_receiver(&mut graph, projection, mesh, receiver_pose, receiver)
-                .unwrap()
-                .unwrap();
-        let depth = virtual_shadow::draw_camera_depth(&mut graph, [1, 1], &[receiver]).unwrap();
-        let requests = virtual_shadow::request_pages(
-            &mut graph,
-            depth,
-            camera,
-            sun,
-            bounds,
-            ShadowSettings::default(),
-        )
-        .unwrap();
+        let receiver = programs
+            .bind_receiver(&mut graph, projection, mesh, receiver_pose, receiver)
+            .unwrap()
+            .unwrap();
+        let depth = programs
+            .draw_camera_depth(&mut graph, [1, 1], &[receiver])
+            .unwrap();
+        let requests = programs
+            .request_pages(
+                &mut graph,
+                depth,
+                camera,
+                sun,
+                bounds,
+                ShadowSettings::default(),
+            )
+            .unwrap();
         if side != [0, 0] {
             let mut center_only = vec![0; REQUEST_BYTES];
             let index = 64 * PAGES_PER_AXIS + 64;
@@ -558,7 +590,7 @@ fn check_casters(
                 .upload_buffer("only centre page", requests.mask, 0, &center_only)
                 .unwrap();
         }
-        let pages = virtual_shadow::assign_pages(&mut graph, requests, None).unwrap();
+        let pages = programs.assign_pages(&mut graph, requests, None).unwrap();
         let atlas = graph.image("atlas", virtual_shadow::ATLAS_DESC).unwrap();
         let transform = if side != [0, 0] {
             let [x, y] = side.map(|v| -v as f32 * (0.02 + 0.75 / 3200.));
@@ -581,10 +613,11 @@ fn check_casters(
         casters.add(&requests, triangle, remote, material).unwrap();
         casters.add(&requests, mesh, transform, material).unwrap();
         casters
-            .draw(&mut graph, &requests, &pages, atlas, false)
+            .draw(programs, &mut graph, &requests, &pages, atlas, false)
             .unwrap();
-        let image =
-            virtual_shadow::resolve_visibility(&mut graph, depth, requests, &pages, atlas).unwrap();
+        let image = programs
+            .resolve_visibility(&mut graph, depth, requests, &pages, atlas)
+            .unwrap();
         let capture = graph.readback_image("shadow", image).unwrap();
         let plan = graph.compile().unwrap();
         let id = runtime.submit(&plan).unwrap().id();

@@ -304,16 +304,9 @@ pub struct ManagedRasterProgram {
 
 type RasterBinaries<B> = ShaderBinaries<RasterShaderStages<B>, D3D12RasterShaders<B>>;
 
-#[cfg(feature = "vulkan")]
-impl ShaderBinaries<RasterShaderStages, D3D12RasterShaders> {
-    /// Alternate vertex stage with the same ABI, selected when shaderClipDistance is enabled.
-    pub const fn with_clip_distance_vertex(mut self, spirv: &'static [u8]) -> Self {
-        self.clip_distance_vertex = Some(spirv);
-        self
-    }
-}
-
 struct OwnedRasterProgram {
+    #[cfg(feature = "vulkan")]
+    clip_distance_vertex: Option<Box<[u8]>>,
     template: Option<&'static RasterProgramDescriptor<'static>>,
     vertex_stride: u32,
     secondary_vertex_stride: u32,
@@ -578,7 +571,7 @@ impl ManagedRasterProgram {
     pub unsafe fn from_trusted_owned_descriptor<B: Into<Box<[u8]>>>(
         descriptor: RasterProgramDescriptor<'_, B>,
     ) -> Result<Self, ShaderImportError> {
-        Self::import_descriptor(descriptor, None)
+        Self::import_descriptor(descriptor, None, None)
     }
 
     /// Associate an imported set of stages with a reviewed static program template.
@@ -599,6 +592,7 @@ impl ManagedRasterProgram {
                 ..*template
             },
             Some(template),
+            None,
         )
     }
 
@@ -613,9 +607,31 @@ impl ManagedRasterProgram {
         }
     }
 
+    /// Import a Vulkan vertex alternative used by devices with shaderClipDistance enabled.
+    ///
+    /// # Safety
+    /// Both vertex stages must implement the reviewed template ABI and behavior.
+    /// The alternate may additionally write the supported clip distances.
+    #[cfg(feature = "vulkan")]
+    pub unsafe fn from_trusted_clip_distance_template(
+        template: &'static RasterProgramDescriptor<'static>,
+        shaders: ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>>,
+        vertex: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        Self::import_descriptor(
+            RasterProgramDescriptor {
+                shaders,
+                ..*template
+            },
+            Some(template),
+            Some(vertex),
+        )
+    }
+
     fn import_descriptor<B: Into<Box<[u8]>>>(
         descriptor: RasterProgramDescriptor<'_, B>,
         template: Option<&'static RasterProgramDescriptor<'static>>,
+        clip_vertex: Option<&[u8]>,
     ) -> Result<Self, ShaderImportError> {
         if descriptor.entry != "main" {
             return Err(ShaderImportError::InvalidDescriptor("raster entry point"));
@@ -668,8 +684,7 @@ impl ManagedRasterProgram {
                 ));
             }
         }
-        #[cfg(feature = "vulkan")]
-        if let Some(vertex) = shaders.clip_distance_vertex
+        if let Some(vertex) = clip_vertex
             && (shaders.vulkan.is_none() || !binary::valid_spirv(vertex, binary::Stage::Vertex))
         {
             return Err(ShaderImportError::InvalidSpirv(ShaderStages::VERTEX));
@@ -702,6 +717,8 @@ impl ManagedRasterProgram {
         }
         Ok(Self {
             manifest: ProgramAsset::loaded(OwnedRasterProgram {
+                #[cfg(feature = "vulkan")]
+                clip_distance_vertex: clip_vertex.map(Into::into),
                 template,
                 vertex_stride: descriptor.vertex_stride,
                 secondary_vertex_stride: descriptor.secondary_vertex_stride,
@@ -879,7 +896,10 @@ impl ManagedRasterProgram {
         clip_distance: bool,
     ) -> Option<RasterShaderStages<&[u8]>> {
         let mut stages = self.spirv()?;
-        if clip_distance && let Some(vertex) = self.descriptor().shaders.clip_distance_vertex {
+        if clip_distance
+            && let ProgramAsset::Loaded(owned) = &self.manifest
+            && let Some(vertex) = owned.descriptor.clip_distance_vertex.as_deref()
+        {
             stages.vertex = vertex;
         }
         Some(stages)

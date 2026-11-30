@@ -134,7 +134,7 @@ impl WindowRenderer {
         let destination = FrameDestination::Window(presentation);
         let mut plan = Renderer::prepare(
             camera,
-            config,
+            config.clone(),
             None,
             assets,
             destination.clone(),
