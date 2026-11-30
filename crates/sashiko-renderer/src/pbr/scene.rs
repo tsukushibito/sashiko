@@ -96,9 +96,12 @@ impl ScenePrograms {
                     {
                         continue;
                     }
-                    if let Some(template) =
-                        crate::passes::pbr::lightmapped_program(&programs.opaque, packed, stage)
-                    {
+                    if let Some(template) = crate::passes::pbr::lightmapped_program(
+                        &programs.opaque,
+                        packed,
+                        stage,
+                        false,
+                    ) {
                         let program = imports.resolve(template)?;
                         raster.push(pipeline(program.clone(), samples));
                         self.surfaces[model][usize::from(packed)][stage as usize] = Some(program);

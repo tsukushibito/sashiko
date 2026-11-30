@@ -362,6 +362,7 @@ pub(crate) fn lightmapped_program(
     base: &ManagedRasterProgram,
     packed: bool,
     shadowed: crate::pbr::indirect_shadow::ShadowStage,
+    compact: bool,
 ) -> Option<ManagedRasterProgram> {
     const fn attributes(packed: bool) -> [VertexAttribute; 5] {
         [
@@ -400,6 +401,48 @@ pub(crate) fn lightmapped_program(
             i += 1;
         }
         false
+    }
+    // The additional sampled view stores lossless sky visibility and integer
+    // metadata. Keep every prepared layout within the portable 16-texture limit.
+    const fn fits_auxiliary_image(layout: &RasterProgramDescriptor) -> bool {
+        let mut sampled = 0;
+        let mut i = 0;
+        while i < layout.bindings.len() {
+            if matches!(
+                layout.bindings[i].kind,
+                BindingType::SampledImage | BindingType::SampledDepth
+            ) && layout.bindings[i].stages.contains(ShaderStages::FRAGMENT)
+            {
+                sampled += 1;
+            }
+            i += 1;
+        }
+        sampled < 16
+    }
+    macro_rules! compact_variants {
+        ($layout:ident, $vs:expr, $fs:expr) => {{
+            const N: usize = $layout.bindings.len() + 1;
+            static COMPACT: RasterProgramDescriptor = RasterProgramDescriptor {
+                bindings: &appended::<_, N>($layout.bindings, image(2, 6)),
+                binding_bytes: &appended::<_, N>($layout.binding_bytes, 0),
+                shaders: raster_assets!(
+                    raster: ($vs, concat!("compact_", $fs)),
+                    inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
+                    nonfiltering: $layout.shaders.webgpu_nonfiltering_samplers(),
+                ),
+                ..$layout
+            };
+            static COMPACT_PACKED: RasterProgramDescriptor = RasterProgramDescriptor {
+                secondary_vertex_stride: 12,
+                vertex_attributes: &attributes(true),
+                ..COMPACT
+            };
+            if fits_auxiliary_image(&$layout) {
+                [Some(&COMPACT), Some(&COMPACT_PACKED)]
+            } else {
+                [None, None]
+            }
+        }};
     }
     macro_rules! variants {
         ($base:path, $vs:literal, $fs:literal, $shadow_vs:literal, $shadow_fs:literal, $receiver_fs:literal, $size:literal) => {{
@@ -469,13 +512,19 @@ pub(crate) fn lightmapped_program(
                 vertex_attributes: PACKED.vertex_attributes,
                 ..RESOLVE
             };
-            (&$base, [
-                [&UV, &PACKED], [&SHADOW, &SHADOW_PACKED],
-                [&RECEIVER, &RECEIVER_PACKED], [&RESOLVE, &RESOLVE_PACKED],
-            ])
+            (&$base, [[
+                [Some(&UV), Some(&PACKED)], [Some(&SHADOW), Some(&SHADOW_PACKED)],
+                [Some(&RECEIVER), Some(&RECEIVER_PACKED)], [Some(&RESOLVE), Some(&RESOLVE_PACKED)],
+            ], [
+                compact_variants!(UV, $vs, $fs),
+                compact_variants!(SHADOW, $shadow_vs, $shadow_fs),
+                [Some(&RECEIVER), Some(&RECEIVER_PACKED)],
+                compact_variants!(RESOLVE, $shadow_vs, concat!("half_", $shadow_fs)),
+            ]])
         }};
     }
-    static VARIANTS: &[(&RasterProgramDescriptor, [[&RasterProgramDescriptor; 2]; 4])] = &[
+    type SurfaceVariants = [[[Option<&'static RasterProgramDescriptor<'static>>; 2]; 4]; 2];
+    static VARIANTS: &[(&RasterProgramDescriptor, SurfaceVariants)] = &[
         variants!(
             OPAQUE,
             "pbr_lightmap.vert",
@@ -588,12 +637,11 @@ pub(crate) fn lightmapped_program(
     VARIANTS.iter().find_map(|&(plain, variants)| {
         // SAFETY: These immutable packaged descriptors declare the matching UV stream,
         // inline words, camera range and shader pair for each static variant.
-        unsafe {
-            base.uses_template(plain).then(|| {
-                ManagedRasterProgram::from_trusted_descriptor(
-                    variants[shadowed as usize][usize::from(packed)],
-                )
-            })
+        if base.uses_template(plain) {
+            let template = variants[usize::from(compact)][shadowed as usize][usize::from(packed)]?;
+            Some(unsafe { ManagedRasterProgram::from_trusted_descriptor(template) })
+        } else {
+            None
         }
     })
 }
@@ -624,9 +672,17 @@ mod tests {
                 ShadowStage::Receiver,
                 ShadowStage::Resolve,
             ] {
-                let planned = lightmapped_program(metadata.geometry(), packed, stage).unwrap();
-                let executable = lightmapped_program(imported.geometry(), packed, stage).unwrap();
-                assert!(planned.same(&executable));
+                for compact in [false, true] {
+                    let planned =
+                        lightmapped_program(metadata.geometry(), packed, stage, compact).unwrap();
+                    let executable =
+                        lightmapped_program(imported.geometry(), packed, stage, compact).unwrap();
+                    assert!(planned.same(&executable));
+                    assert_eq!(
+                        planned.bindings().contains(&image(2, 6)),
+                        compact && stage != ShadowStage::Receiver
+                    );
+                }
             }
         }
     }
@@ -638,16 +694,29 @@ mod tests {
             &base,
             false,
             crate::pbr::indirect_shadow::ShadowStage::Resolve,
+            false,
         )
         .unwrap();
         let textures = resolve
             .bindings()
             .iter()
             .filter(|b| {
-                b.kind == BindingType::SampledImage && b.stages.contains(ShaderStages::FRAGMENT)
+                matches!(
+                    b.kind,
+                    BindingType::SampledImage | BindingType::SampledDepth
+                ) && b.stages.contains(ShaderStages::FRAGMENT)
             })
             .count();
         assert!(textures <= 16);
+        assert!(
+            lightmapped_program(
+                &base,
+                false,
+                crate::pbr::indirect_shadow::ShadowStage::Resolve,
+                true
+            )
+            .is_none()
+        );
     }
 
     #[test]
