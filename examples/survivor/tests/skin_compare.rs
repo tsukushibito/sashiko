@@ -40,30 +40,17 @@ const ATTRS: [VertexAttribute; 6] = [
     attribute(4, 48, VertexFormat::Float32x4),
     attribute(5, 64, VertexFormat::Float32x4),
 ];
-macro_rules! shader {
-    ($file:literal) => {
-        include_bytes!(concat!("../../../crates/sashiko-renderer/shaders/", $file))
-    };
-}
 macro_rules! stages {
     ($vert:literal) => {
         sashiko_renderer_core::program::embedded_shader_binaries!(
             RasterShaderStages {
-                vertex: include_bytes!(concat!(
-                    "../../../crates/sashiko-renderer/shaders/",
-                    $vert,
-                    ".spv"
-                )),
-                fragment: Some(shader!("pick.frag.spv"))
+                vertex: include_bytes!(concat!("fixtures/shaders/vulkan/", $vert, ".spv")),
+                fragment: Some(include_bytes!("fixtures/shaders/vulkan/pick.frag.spv"))
             },
             D3D12RasterShaders {
                 stages: RasterShaderStages {
-                    vertex: include_bytes!(concat!(
-                        "../../../crates/sashiko-renderer/shaders/dxil/",
-                        $vert,
-                        ".dxil"
-                    )),
-                    fragment: Some(shader!("dxil/pick.frag.dxil"))
+                    vertex: include_bytes!(concat!("fixtures/shaders/d3d12/", $vert, ".dxil")),
+                    fragment: Some(include_bytes!("fixtures/shaders/d3d12/pick.frag.dxil"))
                 },
                 inline_constants: None
             }

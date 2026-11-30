@@ -53,6 +53,7 @@ $variants = foreach ($name in $shaders) {
     @{
         Name = $name
         ApplicationAssets = if ($name.StartsWith('bloom_')) { 'assets/bistro/shaders' }
+            elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'examples/survivor/tests/fixtures/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines
         CheckClip = $name -cin @('pbr.vert', 'gbuffer.vert')
