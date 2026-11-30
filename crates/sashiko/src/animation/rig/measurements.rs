@@ -30,8 +30,7 @@ fn measure(label: &str, mut run: impl FnMut(u64)) {
 #[test]
 #[ignore = "release animation timing and isolated process-wide counters"]
 fn measure_animation() -> PipelineResult<()> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/survivor/characters/catalog.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json");
     let catalog = CharacterCatalog::open(&path)?;
     let rate = 60.try_into()?;
     for name in catalog.names() {
@@ -168,8 +167,7 @@ fn measure_animation() -> PipelineResult<()> {
 fn measure_palette_jobs() -> PipelineResult<()> {
     use crate::jobs::{JobSystem, SharedJobs};
     let catalog = CharacterCatalog::open(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/survivor/characters/catalog.json"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
     )?;
     let model = catalog.load(catalog.id("primary").unwrap())?;
     let teams = [
@@ -231,8 +229,7 @@ fn measure_composed_and_sparse_poses() -> PipelineResult<()> {
     use crate::jobs::{JobSystem, SharedJobs};
     use sashiko_animation::{ClipTimeline, LocalBuffer};
     let catalog = CharacterCatalog::open(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/survivor/characters/catalog.json"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
     )?;
     let model = catalog.load(catalog.id("primary").unwrap())?;
     let walk = model.prepare_pose_clip("walk")?;

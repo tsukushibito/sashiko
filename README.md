@@ -21,7 +21,7 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 ## 描画サブシステム
 
 Bistroの原本・検証済み素材と比較画像はGit LFSで共有します。
-取得・ライセンス・容量は[素材ガイド](assets/bistro/README.md)を参照してください。
+取得・ライセンス・容量は[素材ガイド](examples/renderer-scenes/assets/bistro/README.md)を参照してください。
 
 `sashiko-renderer` と `sashiko-renderer-core` は RenderGraph を中心とした 3D 描画を担当します。
 GPUに依存しないRenderGraphの宣言・解析と、Vulkan 1.3（ash / vk-mem）および

@@ -512,7 +512,7 @@ pub(super) fn execute(options: &Options) -> Result<(), Error> {
     let stage = Instant::now();
     let condition_bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/bistro/conditions.json"
+        "/../../examples/renderer-scenes/assets/bistro/conditions.json"
     ));
     let conditions_hash = super::digest(condition_bytes);
     let mut conditions = Conditions::parse(&serde_json::from_slice(condition_bytes)?)?;

@@ -109,7 +109,7 @@ jobs:
       - name: Test diagnostic image thresholds and portable failure reports
         run: python -B -m unittest discover -s tools/diagnostics -p 'test_*.py'
       - name: Validate pinned Bistro camera and lighting conditions without hydrating assets
-        run: python -B tools/bistro/conditions.py tools/bistro/conditions.json
+        run: python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json
       - name: Check Bistro LFS pointers against the payload manifest
         run: python -B tools/bistro/verify_lfs_assets.py --pointers
       - run: npm ci --ignore-scripts --prefix tools/bistro-validator

@@ -21,7 +21,7 @@ SPONZA_REV = "4995a638c96dbc94376d3d6164e70fee3ac7f7a2"
 
 
 def daylight_bistro(directory, ambient_occlusion):
-    source = ROOT / "assets/bistro/converted"
+    source = ROOT / "examples/renderer-scenes/assets/bistro/converted"
     doc = json.loads((source / "BistroExterior.gltf").read_bytes())
     # This daylight variant supplies its own lighting. Keep the original node
     # transforms (including the unit conversion) and material UV set zero.
@@ -101,7 +101,7 @@ def camera_views(conditions, bistro):
 
 
 def sky_maps(work, strength):
-    path = ROOT / "assets/bistro/environment/san_giuseppe_bridge_4k.hdr"
+    path = ROOT / "examples/renderer-scenes/assets/bistro/environment/san_giuseppe_bridge_4k.hdr"
     hdr = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if hdr is None or not np.isfinite(hdr).all() or hdr.min() < 0:
         raise ValueError("missing or invalid San Giuseppe Bridge panorama")
@@ -120,7 +120,7 @@ def prepare(name, work, sponza, cook, backends):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
-    conditions = json.loads((ROOT / f"tools/{name}/conditions.json").read_bytes())
+    conditions = json.loads((ROOT / f"examples/renderer-scenes/assets/{name}/conditions.json").read_bytes())
     sun = (dict(direction_to_light=[0.519167, 0.4784949, -0.7081725], irradiance_rgb=[8.4, 8., 7.1])
            if bistro else conditions["lighting"]["sun"])
     rgb = np.array(sun["irradiance_rgb"])
@@ -170,7 +170,7 @@ def prepare(name, work, sponza, cook, backends):
     for backend in dict.fromkeys(backends):
         profile = ROOT / "examples/renderer-scenes/shader-profiles" / f"{name}.json"
         subprocess.run([cook, "shader", "package", "--profile", profile, "--backend", backend,
-                        "--source", ROOT / "assets/bistro/shaders", "--output", package / "shaders"],
+                        "--source", ROOT / "crates/sashiko-renderer/standard-shaders", "--output", package / "shaders"],
                        cwd=ROOT, check=True)
 
 

@@ -162,9 +162,10 @@ mod tests {
 
     #[test]
     fn walking_route_turns_in_place_and_returns_to_the_start() {
-        let route: Route =
-            serde_json::from_str(include_str!("../../../../../assets/namaqualand/walk.json"))
-                .unwrap();
+        let route: Route = serde_json::from_str(include_str!(
+            "../../../../../examples/renderer-scenes/assets/namaqualand/walk.json"
+        ))
+        .unwrap();
         let start = route.pose(0.);
         let before_turn = route.pose(18.);
         let after_turn = route.pose(22.);

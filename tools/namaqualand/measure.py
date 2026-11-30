@@ -121,7 +121,7 @@ def main():
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--detail", choices=["normal", "highest", "both"], default="both")
     args = parser.parse_args()
-    route = Path(__file__).resolve().parents[2] / "assets/namaqualand/walk.json"
+    route = Path(__file__).resolve().parents[2] / "examples/renderer-scenes/assets/namaqualand/walk.json"
     directory = args.directory.resolve()
     package = directory / "package"
     highest_package(package, directory / "highest")

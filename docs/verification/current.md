@@ -174,7 +174,7 @@ Vulkan と D3D12 の実機テストは一様な発光面を使い、18% グレ�
 
 ![Training Yard と Survivor の実際のゲームウィンドウ](camera-display-games.jpg)
 
-30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[30 秒の歩行動画](../../assets/verification/namaqualand/camera-auto-walk.mp4)・[時系列・49 色の OCIO 照合値・再検証スクリプト](../../assets/verification/camera-display-evidence.zip)
+30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[30 秒の歩行動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/camera-auto-walk.mp4)・[時系列・49 色の OCIO 照合値・再検証スクリプト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/camera-display-evidence.zip)
 
 RTX 3060（610.88）で、Neutral と撮影経路を共通にして測光の有無だけを切り替えた。表は歩行経路の 90 姿勢（3 Hz）、先頭 5 サンプルを除いた Graph 全体の GPU 時間（中央値 / p95、ms）。両条件とも画面コピーを含み、露出値の読み戻しは無効。各条件 1 周のため、中央値の小差には周回間のばらつきが含まれる。
 
@@ -334,17 +334,17 @@ RTX 3060 12 GiB、ドライバー 610.88、Core i5-14600KF、RAM 32 GiB、Window
 
 初期試行では3周目の後半で遅延し、原因の特定には至らなかった。最終計測では全描画フレームでウィンドウと描画先の両方が1920×1080であることを検査し、GPU クロックも記録した。初期試行の値は `iterations.json` に収録した。
 
-別走行の GPU タイムスタンプによる描画 Graph の中央値 / p95 は、通常 5.72 / 9.53 ms、最高詳細 61.99 / 70.53 ms。CPU コマンド記録の中央値は通常 0.68 ms、最高詳細 1.15 ms だった。GPU の区間には表示エンジンの待ち時間を含まない。生のフレーム間隔、CPU・GPU の標本、メモリ時系列を同梱した。[静止画・差分・計測データ](../../assets/verification/namaqualand-section-evidence.zip)
+別走行の GPU タイムスタンプによる描画 Graph の中央値 / p95 は、通常 5.72 / 9.53 ms、最高詳細 61.99 / 70.53 ms。CPU コマンド記録の中央値は通常 0.68 ms、最高詳細 1.15 ms だった。GPU の区間には表示エンジンの待ち時間を含まない。生のフレーム間隔、CPU・GPU の標本、メモリ時系列を同梱した。[静止画・差分・計測データ](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-section-evidence.zip)
 
 区画には評価済み Blender メッシュ82個、4,956配置があり、材質で分けると5,328描画配置、最高詳細で延べ63,055,471三角形になる。106組の形状を距離で切り替える。両方とも常駐方式で、通常は起動時に簡略形状も準備する。画面上の直径の切替目安は草花900 px、Searsia の枝葉550 px、大型の岩950 px、地面1 px、そのほか3,000 pxとした。 ヒステリシスは切替距離の前後各5%。カメラと影には同じ形状を使う。
 
-**画質。** 最高詳細に対する通常LODの静止画の平均絶対 RGB 差（0～255）は岩 6.51、花畑 7.58、遠景 5.48。花畑の指定範囲で紫の花を色抽出したマスクの一致度（IoU）は 0.990。動画は同じ720時刻を24 fpsで別撮りした。エンコード前の各フレームを480×270に面積縮小して比較すると、フレーム間の変化量の差が最大になったのは 5.54 秒だった。等倍の切り出し、差分4倍画像、範囲の座標・判定値を計測データに含めた。[通常LODの歩行動画](../../assets/verification/namaqualand/normal.mp4)・[最高詳細の歩行動画](../../assets/verification/namaqualand/highest.mp4)
+**画質。** 最高詳細に対する通常LODの静止画の平均絶対 RGB 差（0～255）は岩 6.51、花畑 7.58、遠景 5.48。花畑の指定範囲で紫の花を色抽出したマスクの一致度（IoU）は 0.990。動画は同じ720時刻を24 fpsで別撮りした。エンコード前の各フレームを480×270に面積縮小して比較すると、フレーム間の変化量の差が最大になったのは 5.54 秒だった。等倍の切り出し、差分4倍画像、範囲の座標・判定値を計測データに含めた。[通常LODの歩行動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/normal.mp4)・[最高詳細の歩行動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/highest.mp4)
 
 公式 UE5 紹介画像は暖色の光を受けた岩の稜線、影の濃い谷、奥まで続く植生が目立つ。Sashiko 区画では手前の岩と紫の花を識別できる一方、遠景で土の露出が増え、斜面の起伏と植生の重なりが弱い。この初回撮影では両モードに共通する遠景背景の粗さも確認した。背景の再検証は下記。細い枝葉の明滅と地面の単層タイル材質は継続対象。出典の Blender 版と UE5 版は構図・配置が異なるため、公式との比較は景観の目視に限った。[公式ショーケース](https://www.youtube.com/watch?v=KJXiFGO_SWE)・[公式の掲載画像](https://www.fab.com/listings/295ed897-fe78-4711-a583-d9b80fde554a)
 
 ### 背景の粗さと投影の検証
 
-UE5の公開画像は遠景の岩と植生の目視参照に使った。初回検証ではUE5の撮影環境がなく、公式Showcaseの空はKlippad Sunrise 2、Blender区画はRogland Sunsetで配置も異なる。定量比較では各画素中心の視線を経緯度へ変換し、元のRogland Sunset 8K HDRを線形補間して同じ露出・sRGBの透視参照画像を生成した。Vulkan実機画像は両LODともvista、垂直画角53度、1920×1080。評価領域に重なる手前の形状も誤差に含む。[公式掲載画像](https://www.fab.com/listings/295ed897-fe78-4711-a583-d9b80fde554a)・[等倍比較](namaqualand-backdrop.png)・[静止画・動画・計測データ](../../assets/verification/namaqualand-backdrop-evidence.zip)
+UE5の公開画像は遠景の岩と植生の目視参照に使った。初回検証ではUE5の撮影環境がなく、公式Showcaseの空はKlippad Sunrise 2、Blender区画はRogland Sunsetで配置も異なる。定量比較では各画素中心の視線を経緯度へ変換し、元のRogland Sunset 8K HDRを線形補間して同じ露出・sRGBの透視参照画像を生成した。Vulkan実機画像は両LODともvista、垂直画角53度、1920×1080。評価領域に重なる手前の形状も誤差に含む。[公式掲載画像](https://www.fab.com/listings/295ed897-fe78-4711-a583-d9b80fde554a)・[等倍比較](namaqualand-backdrop.png)・[静止画・動画・計測データ](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-backdrop-evidence.zip)
 
 | 背景領域（左上 x,y／幅×高さ） | 通常LODの元HDRとの平均絶対RGB差（0–255）、変更前 → 後 | 最高詳細、変更前 → 後 |
 |---|---:|---:|
@@ -358,7 +358,7 @@ UE5の公開画像は遠景の岩と植生の目視参照に使った。初回�
 
 更新後の通常LODはRTX 3060、1080pの30秒経路3周で平均101.26／101.52／102.70 fps、p95は15.09／15.01／14.94 ms、p99は16.50／16.26／16.19 ms。全工程で再cookし、最適化したコア・同期検証ありの両LODの静止画は警告・エラー0件で製品構成のPNGとバイト一致した。更新後のピークRAM・VRAMは未計測。
 
-**4096²の背景フィルタ。** 同じRogland Sunset、画角、露出、1 mipのまま最近傍と線形補間を比較した。表示背景にはLOD 0の線形サンプラを使い、正方形の外周半テクセルは球面上で隣り合う辺へ折り返して4点を補間する。[等倍比較](namaqualand-sky-filter.png)・[撮影画像・旋回動画・検証データ](../../assets/verification/namaqualand-sky-filter-evidence.zip)
+**4096²の背景フィルタ。** 同じRogland Sunset、画角、露出、1 mipのまま最近傍と線形補間を比較した。表示背景にはLOD 0の線形サンプラを使い、正方形の外周半テクセルは球面上で隣り合う辺へ折り返して4点を補間する。[等倍比較](namaqualand-sky-filter.png)・[撮影画像・旋回動画・検証データ](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-sky-filter-evidence.zip)
 
 | 1080pでの元HDR透視参照との平均絶対RGB差（0–255） | 左の山肌 | 中央の岩と樹影 | 右端の雲 |
 |---|---:|---:|---:|
@@ -367,7 +367,7 @@ UE5の公開画像は遠景の岩と植生の目視参照に使った。初回�
 
 同じ3度の旋回で、中央の連続フレーム変化量の参照との差は通常LOD 3.69 → 2.52、最高詳細 3.78 → 2.62。横移動中、右端の雲の変化量は0だった。別に各方向をRGBに符号化した16²の等面積マップを使い、マップの四隅が集まる方向を画面中央に置いて四辺・四隅を大きく映した。辺を反転した境界テクセルを持つ独立参照画像とVulkanキャプチャを全1920×1080画素で比較し、各領域のRGB最大差は1階調。物理光源として同じマップを描いた画像は変更前とバイト一致した。線形補間後の製品構成をRTX 3060・1080pで1周ウォームアップし、3周で平均100.99／100.55／100.73 fps、p95は14.99／14.96／14.93 msだった。最適化したコア・同期検証構成で両LODと継ぎ目を再撮影し、警告・エラー0、製品PNGとバイト一致。
 
-**UE5.8.4で撮影した背景。** 同じRTX 3060上で、Rogland Sunset 8KをUE5のTextureCube（RGBA16F、バイリニア）に読み込み、視線方向で参照する非照明の天球を作成した。UE5の位置は (0, 500, 625) cm、Pitch 2.8664°、Yaw −65.1287°、Roll 0°。水平画角83.1055°、1920×1080、AA無効のD3D12 SceneCapture2DでシーンカラーをEXRに保存し、元HDR参照と同じ線形→sRGB変換でPNGを生成した。背景だけを撮ったため、Sashikoの左・中央領域には手前の形状による差も含む。[左・中央・右の等倍比較](namaqualand-ue5-sky.png)・[UE5の全景PNG・EXR、撮影スクリプトと測定値](../../assets/verification/namaqualand-ue5-sky-evidence.zip)
+**UE5.8.4で撮影した背景。** 同じRTX 3060上で、Rogland Sunset 8KをUE5のTextureCube（RGBA16F、バイリニア）に読み込み、視線方向で参照する非照明の天球を作成した。UE5の位置は (0, 500, 625) cm、Pitch 2.8664°、Yaw −65.1287°、Roll 0°。水平画角83.1055°、1920×1080、AA無効のD3D12 SceneCapture2DでシーンカラーをEXRに保存し、元HDR参照と同じ線形→sRGB変換でPNGを生成した。背景だけを撮ったため、Sashikoの左・中央領域には手前の形状による差も含む。[左・中央・右の等倍比較](namaqualand-ue5-sky.png)・[UE5の全景PNG・EXR、撮影スクリプトと測定値](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-ue5-sky-evidence.zip)
 
 | 上記の3領域の静止画比較 | 左の山肌 | 中央の岩と樹影 | 右端の雲 |
 |---|---:|---:|---:|
@@ -381,14 +381,14 @@ UE5の公開画像は遠景の岩と植生の目視参照に使った。初回�
 
 UE 5.8.4 の `/Game/WalkReference/NamaqualandWalk` に同じ区画の地形・岩・植生を配置した。82 種のメッシュ、36 材質、4,956 インスタンスは Sashiko の材質別 5,328 配置に対応する。UE のレベルを保存して開き直し、全インスタンスの位置差 0 cm、回転差最大 0.019° 未満を確認した。元の PBR テクスチャを使い、葉・花の 12 材質にはアルファしきい値 0.5 の両面マスクを設定した。
 
-RTX 3060、1920×1080、垂直画角 53°、VSync 無効で、同じ [30 秒経路](../../assets/namaqualand/walk.json) を 1 周ウォームアップしてから連続 3 周を計測した。UE のゲーム画面で採った 2 視点の位置・向き・水平画角も経路と照合した。UE は D3D12 のウィンドウ実行（UnrealEditor の `-game`）、描画解像度 100%、動的解像度・AA・モーションブラー無効。平均 FPS は実フレーム数を測定秒数で割った値。UE は CSV Profiler の FrameTime、Sashiko は Vulkan の present 成功間隔を使った。
+RTX 3060、1920×1080、垂直画角 53°、VSync 無効で、同じ [30 秒経路](../../examples/renderer-scenes/assets/namaqualand/walk.json) を 1 周ウォームアップしてから連続 3 周を計測した。UE のゲーム画面で採った 2 視点の位置・向き・水平画角も経路と照合した。UE は D3D12 のウィンドウ実行（UnrealEditor の `-game`）、描画解像度 100%、動的解像度・AA・モーションブラー無効。平均 FPS は実フレーム数を測定秒数で割った値。UE は CSV Profiler の FrameTime、Sashiko は Vulkan の present 成功間隔を使った。
 
 | 描画条件 | 平均 FPS（1 / 2 / 3 周目） | p95 フレーム時間 (ms) | p99 フレーム時間 (ms) |
 |---|---:|---:|---:|
 | UE5、Nanite・Lumen・仮想シャドウマップ | 93.45 / 93.26 / 93.04 | 13.70 / 13.70 / 13.56 | 17.10 / 16.65 / 16.91 |
 | Sashiko、通常 LOD（上記の製品構成） | 100.99 / 100.55 / 100.73 | 14.99 / 14.96 / 14.93 | 15.70 / 15.71 / 15.72 |
 
-UE は通算 8,391 フレーム、89.986 秒で **93.25 FPS**。両者で地形・配置・経路・画角・出力解像度を揃えた。UE の Nanite と Sashiko の通常 LOD では形状の選び方が異なり、間接光・影・露出・表示変換を含む移動時の画質同等性は未検証。[ゲーム画面 2 枚・フレーム別 CSV・設定・レベル生成スクリプト](../../assets/verification/namaqualand-ue5-walk-evidence.zip)
+UE は通算 8,391 フレーム、89.986 秒で **93.25 FPS**。両者で地形・配置・経路・画角・出力解像度を揃えた。UE の Nanite と Sashiko の通常 LOD では形状の選び方が異なり、間接光・影・露出・表示変換を含む移動時の画質同等性は未検証。[ゲーム画面 2 枚・フレーム別 CSV・設定・レベル生成スクリプト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-ue5-walk-evidence.zip)
 
 **回帰。** Vulkan のコア検証・同期検証を有効にし、通常LODのウィンドウ表示と全経路30視点、最高詳細の全経路10視点を実行した。終了処理を含め、警告・エラーは0件だった。Windows のビューアー上でも R で経路再生を止め、W で視点を動かし、再び R で再生できた。 既存の Landscape の実機試験では固定視点の可視選択で深度・ID・画面外の影が一致した。Bistro は屋外 glTF からテラスのテーブル1個を選び、同じ旧形式のパッケージを変更前後のビューアーで描いた。1080p の PNG はバイト単位で一致した。全域の移動・ストリーミング・配布は親課題 `sashiko-ya35` に残る。
 
@@ -452,7 +452,7 @@ RTX 3060、1920×1080、VSync 無効、同じ30秒経路を1周暖機して次�
 
 ### UE5 Lumen とベイク後の Sashiko の静止画
 
-同じ30秒経路上の9視点を、UE5.8.4のLumen GI・Lumen反射、Sashikoの通常LODのベイク前・ベイク後で比較した。UEの撮影フレームに記録されたカメラをSashikoに移し、両者とも3840×2160から線形RGBで2×2画素を平均して1920×1080にした。UEの起動直後でテクスチャが粗い1枚を集計から除いた。Sashikoでは太陽・影・HDR背景・露出・表示変換・LOD条件を固定した。[等倍の切り出し](namaqualand-baked-walk.png)・[全画像・カメラ・領域座標・測定値・検証用コード](../../assets/verification/namaqualand-baked-walk-evidence.zip)
+同じ30秒経路上の9視点を、UE5.8.4のLumen GI・Lumen反射、Sashikoの通常LODのベイク前・ベイク後で比較した。UEの撮影フレームに記録されたカメラをSashikoに移し、両者とも3840×2160から線形RGBで2×2画素を平均して1920×1080にした。UEの起動直後でテクスチャが粗い1枚を集計から除いた。Sashikoでは太陽・影・HDR背景・露出・表示変換・LOD条件を固定した。[等倍の切り出し](namaqualand-baked-walk.png)・[全画像・カメラ・領域座標・測定値・検証用コード](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-baked-walk-evidence.zip)
 
 RTX 3060で経路付近の地形・岩670配置に表面ライトマップを焼いた（Vulkan Ray Query、64 rays/サンプル、2ページ）。植生などの残りの面には拡散照度プローブを使用した。局所反射は地表探索方式で27個を自動配置し、キャプチャ後に粗さ別にフィルタした。ベイクの遮蔽・反射計算には区画内の簡略形状480万三角形、同じHDRの反射マップの先頭レベル、太陽6 lxを使用。表面には素材UVを正規化して使い、UV面積がゼロの6三角形（受光面積の0.006%未満）をライトマップのラスタライズから除いた。検証用ビューアーでベイクを切った0.26秒の対照は、元のビューアーの画像と全画素一致した。
 
@@ -518,9 +518,9 @@ RTX 3060で1080pの平面全体に太陽の可視率を出すComputeパスをGPU
 
 同じ9視点を4Kで撮影し、線形光で2×2画素を平均して1080pに縮小した。UE5との画面平均RGB絶対差（0～255）は近距離CSMで48.52、VSMで48.88。VSMで差が小さくなったのは2視点で、花の明るさと岩陰の暗さに差が残る。VSMのVulkan・D3D12間は9視点平均0.0041階調で、各視点のp99は0だった。[同じ位置の切り出し（UE5・近距離CSM・VSM）](namaqualand-vsm-crops.png)
 
-動画は24 fps固定で各720フレームを記録した。UE5ではベンチマークのレベルとカメラを複製し、同じキーを固定時間で再生した。4時点で実カメラの位置・向きを経路と照合し、ずれは0フレームだった。2周目を切り出して同時刻のCSM・VSMと並べた。各動画を960×540に縮小し、移動を双方向のオプティカルフローで補正した後、画面下半分で輝度差が12階調以上の画素率を求めた。119組の中央値はUE5 26.14%、近距離CSM 9.97%、VSMはVulkan 11.73%、D3D12 11.77%。材質、遮蔽物の出入り、照明、圧縮の差も含むため、この値から影の境界だけの明滅量は分離できない。[30秒の同時比較](../../assets/verification/namaqualand/vsm-comparison.mp4)・[UE5の1080p原寸](../../assets/verification/namaqualand/ue5-vsm.mp4)・[Sashiko VSMの1080p原寸](../../assets/verification/namaqualand/vsm-vulkan.mp4)
+動画は24 fps固定で各720フレームを記録した。UE5ではベンチマークのレベルとカメラを複製し、同じキーを固定時間で再生した。4時点で実カメラの位置・向きを経路と照合し、ずれは0フレームだった。2周目を切り出して同時刻のCSM・VSMと並べた。各動画を960×540に縮小し、移動を双方向のオプティカルフローで補正した後、画面下半分で輝度差が12階調以上の画素率を求めた。119組の中央値はUE5 26.14%、近距離CSM 9.97%、VSMはVulkan 11.73%、D3D12 11.77%。材質、遮蔽物の出入り、照明、圧縮の差も含むため、この値から影の境界だけの明滅量は分離できない。[30秒の同時比較](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/vsm-comparison.mp4)・[UE5の1080p原寸](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/ue5-vsm.mp4)・[Sashiko VSMの1080p原寸](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/vsm-vulkan.mp4)
 
-最終版の境界・保持・失効の実機テストで両APIの警告・エラーは0件。全5,328配置の視点bでもD3D12のGPU検証は0件で、通常版のPNGとバイト単位で一致した。初回のVulkan検証はメモリ上限に達し2分割した。ya35.11でRendererが要求された同時フレーム数を使うように修正して全5,328配置を同時に再検証した。元の撮影では1枠につき565,496セットのRasterディスクリプタプールを4枠分用意していた。実際のフレームが使ったRasterのバインディングの組は7,287組だった。修正後は1枠で同じPNGを生成し、通常版・コア＋同期検証版・元の基準画像のSHA-256が一致した（9361490b2c9dbcaec7880c5528a160f2ce717b87bda43130ed5d3a90b271cd4a）。検証警告・エラーは0件。プロセスの私有メモリピークは通常版5.83 GiB、検証版7.96 GiB。画質・速度の測定は両APIとも全5,328配置で行った。[画像、カメラ、各周のフレーム間隔、GPUパス・メモリ・ページ統計](../../assets/verification/namaqualand-vsm-evidence.zip)
+最終版の境界・保持・失効の実機テストで両APIの警告・エラーは0件。全5,328配置の視点bでもD3D12のGPU検証は0件で、通常版のPNGとバイト単位で一致した。初回のVulkan検証はメモリ上限に達し2分割した。ya35.11でRendererが要求された同時フレーム数を使うように修正して全5,328配置を同時に再検証した。元の撮影では1枠につき565,496セットのRasterディスクリプタプールを4枠分用意していた。実際のフレームが使ったRasterのバインディングの組は7,287組だった。修正後は1枠で同じPNGを生成し、通常版・コア＋同期検証版・元の基準画像のSHA-256が一致した（9361490b2c9dbcaec7880c5528a160f2ce717b87bda43130ed5d3a90b271cd4a）。検証警告・エラーは0件。プロセスの私有メモリピークは通常版5.83 GiB、検証版7.96 GiB。画質・速度の測定は両APIとも全5,328配置で行った。[画像、カメラ、各周のフレーム間隔、GPUパス・メモリ・ページ統計](../../docs/verification/evidence/namaqualand-vsm-evidence.zip)
 
 <a id="near-csm"></a>
 
@@ -544,7 +544,7 @@ RTX 3060、1080pネイティブ、FXAA有効、垂直画角53°、VSync無効。
 | Sashiko Vulkan | 68.85 / 32.74 / 38.81 | 26.41 / 48.86 / 46.21 | 42.97 / 52.54 / 49.20 |
 | Sashiko D3D12 | 28.33 / 31.25 / 30.19 | 55.03 / 53.52 / 54.53 | 59.06 / 58.46 / 59.07 |
 
-Sashikoは今回の各周でUE5より遅く、とくにVulkanは周回間の変動が大きい。この走行では影パス別のGPU時間を採っていない。フレーム時間の差をCSMの費用に帰属させるには追加計測が必要。[9視点・マニフェスト・ベイク・対照画像・フレーム標本](../../assets/verification/namaqualand-near-csm-evidence.zip)・[30秒歩行の動画](../../assets/verification/namaqualand/near-csm.mp4)・[再現手順](../guides/examples.md#近距離の影を比較する)
+Sashikoは今回の各周でUE5より遅く、とくにVulkanは周回間の変動が大きい。この走行では影パス別のGPU時間を採っていない。フレーム時間の差をCSMの費用に帰属させるには追加計測が必要。[9視点・マニフェスト・ベイク・対照画像・フレーム標本](../../docs/verification/evidence/namaqualand-near-csm-evidence.zip)・[30秒歩行の動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/near-csm.mp4)・[再現手順](../guides/examples.md#近距離の影を比較する)
 
 <a id="vsm-caster"></a>
 
@@ -562,7 +562,7 @@ Sashikoは今回の各周でUE5より遅く、とくにVulkanは周回間の変�
 
 別走行のGPUタイムスタンプで、深度アトラス更新の中央値 / p95 はVulkanで0.42 / 1.61 ms、D3D12で0.51 / 2.45 msになった。変更前のp95はそれぞれ29.7、31.8 msだった。地形の三角形をライト空間で投影し、最初のフレームでカメラに最も近いレベル0の更新ページについて面積を積算すると、アトラス全体で16,777,216平方テクセル、タイルと補助領域で17,956平方テクセルだった。この面積に深度テストやGPUのクアッド実行は含まない。VulkanとD3D12の実機でページ境界・再利用試験が通過した。
 
-9視点を4Kで撮影し線形RGBで1080pに縮小した。Vulkanでは最適化前と比べてRGBのいずれかが4階調以上変化した画素は1視点あたり57～141個。UE5.8の同じ位置・画角で動的影を切り替え、Sashikoでも太陽のキャスターを切り替えた。画像中の線形表示輝度が0.015より大きく低下した面積はUEが13.2～24.3%、Sashikoが22.0～36.9%。岩の接地や地面に伸びる影は両方で確認できるが、岩の側面と花・低木の足元で暗くなる範囲と強さに差がある。露出応答、材質、Lumenとベイクの違いも差分に入るため、この数値だけで影の品質同等を判定できない。UE比の性能基準も未達。[3視点の比較図](namaqualand-shadow-anchors.jpg)・[9視点のオン・オフ画像、フレーム時間、ページ別の入力と投影面積](../../assets/verification/namaqualand-vsm-caster-evidence.zip)
+9視点を4Kで撮影し線形RGBで1080pに縮小した。Vulkanでは最適化前と比べてRGBのいずれかが4階調以上変化した画素は1視点あたり57～141個。UE5.8の同じ位置・画角で動的影を切り替え、Sashikoでも太陽のキャスターを切り替えた。画像中の線形表示輝度が0.015より大きく低下した面積はUEが13.2～24.3%、Sashikoが22.0～36.9%。岩の接地や地面に伸びる影は両方で確認できるが、岩の側面と花・低木の足元で暗くなる範囲と強さに差がある。露出応答、材質、Lumenとベイクの違いも差分に入るため、この数値だけで影の品質同等を判定できない。UE比の性能基準も未達。[3視点の比較図](namaqualand-shadow-anchors.jpg)・[9視点のオン・オフ画像、フレーム時間、ページ別の入力と投影面積](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-vsm-caster-evidence.zip)
 
 <a id="vsm-walk"></a>
 
@@ -580,11 +580,11 @@ Windows 11、RTX 3060 12 GB、1920×1080、FXAA、VSync無効。5,328配置、�
 
 太陽の方向と82メッシュの境界をUEエディタから読み出して照合した。静止画は9視点で4K描画し線形RGBで1080pに縮小した。太陽の可視性を別撮りし、元の三角形と被覆マスクを使ったCPU光線追跡とも照合した。0.5357度の太陽円盤に16本の光線を送り、3分の2以上が遮蔽されるサンプルを影とした。4Kの8画素間隔、60 m以内、両エンジンで影と日なたを色で区別できる807,082点における誤分類率はUE 14.2%、Sashiko 10.5%。影領域IoUは9視点中8視点でSashikoがUE以上、視点dではUE 0.450、Sashiko 0.414。遮蔽物まで5 cm以内の参照影の検出率は54.4% / 53.6%、同一配置によるセルフシャドウは58.2% / 53.7%だった。UEとSashikoの通常画像では地面・葉の明るさと岩陰のコントラストにも差がある。細い半影や診断色の中間値はこの分類から除かれる。
 
-歩行動画は両エンジンとも24 fps、720フレーム。6フレームごとに隣接2フレームを取り出し、元形状の奥行きから前時刻に再投影した。同じ配置に当たり、奥行き差が2 cm以内で、両時刻とも診断色を分類できる948,877点で、影・日なたの判定が切り替わる割合はUE 3.07%、Sashiko 0.99%。境界が柔らかい場合もこの値は小さくなる。通常画像の前回Sashikoに対する画面平均RGB変化は1.35～4.11階調 / 255、最終版の両API間は0.006階調未満。[等倍の花・岩・草の比較](namaqualand-vsm-sun-visibility.jpg)・[同じ時刻の通常表示と太陽の可視性の動画](../../assets/verification/namaqualand/vsm-sun-comparison.mp4)・[9視点・光線参照・遷移集計・全フレーム時刻・再測定用マニフェスト](../../assets/verification/namaqualand-vsm-walk-evidence.zip)
+歩行動画は両エンジンとも24 fps、720フレーム。6フレームごとに隣接2フレームを取り出し、元形状の奥行きから前時刻に再投影した。同じ配置に当たり、奥行き差が2 cm以内で、両時刻とも診断色を分類できる948,877点で、影・日なたの判定が切り替わる割合はUE 3.07%、Sashiko 0.99%。境界が柔らかい場合もこの値は小さくなる。通常画像の前回Sashikoに対する画面平均RGB変化は1.35～4.11階調 / 255、最終版の両API間は0.006階調未満。[等倍の花・岩・草の比較](namaqualand-vsm-sun-visibility.jpg)・[同じ時刻の通常表示と太陽の可視性の動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/vsm-sun-comparison.mp4)・[9視点・光線参照・遷移集計・全フレーム時刻・再測定用マニフェスト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-vsm-walk-evidence.zip)
 
 日なたの変化も別に調べた。9視点で旧版と新版とも直接光が当たる領域を抽出し、境界を3×3で除いた画素のRGB絶対差は視点平均0.006～0.026階調 / 255、p99は全視点で1階調。岩・花・地面の明るさは従来水準を維持した。
 
-植生LODの影響は固定経路の通常・最高詳細の動画でも調べた。1080pの下部680行を縦横2画素間隔で抽出し、両動画に同じ紫色のしきい値を適用した。最高詳細に対する通常LODの花色面積は接近89%、横移動94%、振り返り56%、帰路76%。振り返り区間では測定領域に占める面積はそれぞれ0.285%と0.159%。この値には動画圧縮と投影による微小な花の消失を含む。静止画の花畑ROIのIoUは0.990で、歩行中の最大の差は振り返った遠景に現れた。通常LODは既存画質を維持する歩行プリセットとして使用する。[通常LOD](../../assets/verification/namaqualand/normal.mp4)・[最高詳細](../../assets/verification/namaqualand/highest.mp4)
+植生LODの影響は固定経路の通常・最高詳細の動画でも調べた。1080pの下部680行を縦横2画素間隔で抽出し、両動画に同じ紫色のしきい値を適用した。最高詳細に対する通常LODの花色面積は接近89%、横移動94%、振り返り56%、帰路76%。振り返り区間では測定領域に占める面積はそれぞれ0.285%と0.159%。この値には動画圧縮と投影による微小な花の消失を含む。静止画の花畑ROIのIoUは0.990で、歩行中の最大の差は振り返った遠景に現れた。通常LODは既存画質を維持する歩行プリセットとして使用する。[通常LOD](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/normal.mp4)・[最高詳細](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/highest.mp4)
 
 通常LODと最高詳細の歩行動画から120組の隣接フレームを選び、元形状の奥行きを使って60 m以内の同じ配置・同じ表面（位置差2 cm以内）を照合した。32階調を超える輝度変化の割合は、花の131,550点で通常7.82%・最高7.97%、葉の108,062点で8.72%・6.15%だった。細い葉には通常LODでちらつきが増える箇所がある。
 
@@ -625,7 +625,7 @@ UE 5.8.4のD3D12とSashikoのVulkan・D3D12をWindows 11、RTX 3060で測定し�
 
 ![左2列は各エンジンの参照表示、右2列は同じsRGB変換で表示した線形出力。枠は測定領域](namaqualand-photometry.jpg)
 
-[全条件の数値](namaqualand-photometry.json)・[灰色板の原画像、線形の領域画素、検算・再撮影手順](../../assets/verification/namaqualand-photometry-evidence.zip)
+[全条件の数値](namaqualand-photometry.json)・[灰色板の原画像、線形の領域画素、検算・再撮影手順](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-photometry-evidence.zip)
 
 <a id="namaqualand-sky-light"></a>
 
@@ -653,7 +653,7 @@ Sashikoの表示用線形RGBを一律+1 EVにする試算では、全画面平�
 
 ![日なたの岩、岩陰、花と葉を、旧UE5、空を修正したUE5、現行Sashiko、ライトマップ25%の順で比較](namaqualand-sky-light.jpg)
 
-30秒の経路を1周予熱し、次の1周を1080p・FXAA・24 fpsで撮影した。UE5の修正前後で太陽VSMの可視性を別撮りし、720フレームすべてを縦横8画素間隔で比較した。両方で影と日なたを分類できた16,451,752点のうち、判定が変わった点は0。片方だけ分類できた点は1点だった。これは同じ時刻の太陽の遮蔽を照合した結果で、空から届く光による影の明るさの変化は通常表示に現れる。[修正前UE5・修正後UE5・Sashikoの30秒動画](../../assets/verification/namaqualand/sky-light-comparison.mp4)・[9視点の比較画像、損失なしの測光データ、全フレームの影と検算手順](../../assets/verification/namaqualand-sky-light-evidence.zip)
+30秒の経路を1周予熱し、次の1周を1080p・FXAA・24 fpsで撮影した。UE5の修正前後で太陽VSMの可視性を別撮りし、720フレームすべてを縦横8画素間隔で比較した。両方で影と日なたを分類できた16,451,752点のうち、判定が変わった点は0。片方だけ分類できた点は1点だった。これは同じ時刻の太陽の遮蔽を照合した結果で、空から届く光による影の明るさの変化は通常表示に現れる。[修正前UE5・修正後UE5・Sashikoの30秒動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/sky-light-comparison.mp4)・[9視点の比較画像、損失なしの測光データ、全フレームの影と検算手順](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-sky-light-evidence.zip)
 
 <a id="namaqualand-contact"></a>
 
@@ -669,7 +669,7 @@ RTX 3060でUE5 D3D12とSashiko Vulkanを同じ9視点から3840×2160で撮影�
 | 手前の大岩（視点h）の接地境界のずれ・95パーセンタイル | 135.1 px | 0 px |
 | 岩か地面かの判定が異なる画素の割合（9視点合計） | 3.8353% | 0.0085% |
 
-修正後は9視点すべてで境界距離の95パーセンタイルが0 px、99パーセンタイルが1 px以下。合計634,999境界サンプル中、2 pxを超えたのは25。両方が岩か地面を描いた画素で判定が異なるのは修正前2,294,630画素、UE側だけを直すと156,146画素、両方を揃えると5,104画素だった。下図の桃色はUEだけが岩を描いた部分、水色はSashikoだけが岩を描いた部分。[9視点の無損失マスク・レベル再読込結果・検算スクリプト](../../assets/verification/namaqualand-contact-evidence.zip)
+修正後は9視点すべてで境界距離の95パーセンタイルが0 px、99パーセンタイルが1 px以下。合計634,999境界サンプル中、2 pxを超えたのは25。両方が岩か地面を描いた画素で判定が異なるのは修正前2,294,630画素、UE側だけを直すと156,146画素、両方を揃えると5,104画素だった。下図の桃色はUEだけが岩を描いた部分、水色はSashikoだけが岩を描いた部分。[9視点の無損失マスク・レベル再読込結果・検算スクリプト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand-contact-evidence.zip)
 
 ![視点hにおける修正前と修正後の接地判定の重ね合わせ](namaqualand-contact-mask.png)
 
@@ -704,7 +704,7 @@ RTX 3060、`rock` 視点の1920×1080静止画でRGBA8参照と比較した。�
 
 ![同じ座標系で表示したワールド法線。左から修正前、再クック後、元のUE5](namaqualand-tangent-normals.jpg)
 
-既知斜面 `z = −y/2` の理論法線とVulkanの読み戻しを比較した。生成接線の誤差は53.26°から0.18°になり、修正後は明示接線と一致した。鏡像UV、負のXスケールでも両者は一致し、いずれも0.24°以内。Khronosの [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentTest) と [NormalTangentMirrorTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentMirrorTest) もクックし、正面のGPU法線画像で各列の球面の向きを確認した。[切り出し・検算スクリプト・比較パッケージ再生成用スクリプト](../../assets/verification/namaqualand-tangent-evidence.zip)
+既知斜面 `z = −y/2` の理論法線とVulkanの読み戻しを比較した。生成接線の誤差は53.26°から0.18°になり、修正後は明示接線と一致した。鏡像UV、負のXスケールでも両者は一致し、いずれも0.24°以内。Khronosの [NormalTangentTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentTest) と [NormalTangentMirrorTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/NormalTangentMirrorTest) もクックし、正面のGPU法線画像で各列の球面の向きを確認した。[切り出し・検算スクリプト・比較パッケージ再生成用スクリプト](../../docs/verification/evidence/namaqualand-tangent-evidence.zip)
 
 <a id="namaqualand-residency"></a>
 
@@ -797,11 +797,11 @@ Vulkan の既存の出荷相当 WSI 試験は、1回目は性能計測付き表�
 
 全5範囲が各指標の事前閾値を通過した。別に固定した64×64画素の草穂・幹・林・空も全項目を通過した。樹冠マスクの画素被覆率の平均絶対差は0.00316（上限0.02）、被覆面積率の差は0.000136（上限0.01）。[全景・領域の閾値](https://github.com/tsukushibito/sashiko/blob/9a01f9920944e634be1bf459683465db37bb34a1/tools/landscape/view-0-frame-gates.json)
 
-![上段は公開原画、Sashiko、4倍強調した絶対差。下段は草穂、幹、林、空の原寸切り出しを同じ順で縦に比較したもの](landscape-film-comparison.jpg)
+![上段は公開原画、Sashiko、4倍強調した絶対差。下段は草穂、幹、林、空の原寸切り出しを同じ順で縦に比較したもの](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-film-comparison.jpg)
 
 原寸では、手前でぼけた草穂の輪郭、幹の分岐、空の勾配が揃う。草と樹皮の細かい明暗には粒状の差があり、幹の周囲の葉や林の一部にも差が見える。同じパッケージの `view-4` では水面と岸を各64×64画素で撮影した。公開 EXR を sRGB に変換した値との L* 平均絶対差は順に2.803、2.491。1−SSIM は0.604、0.522で、特に水面の反射には原画より目立つ輝点が残る。別視点の比較範囲はこの2領域。自由移動中の画質・性能と配布検証は Beads `sashiko-ya35` で追跡する。
 
-4Kの公開原画、Sashiko の PNG と線形 EXR、画素ごとの絶対差、別視点の比較画像、領域座標・全測定値・閾値・SHA-256 を同梱した。画像の出典は Laubwerk の Landscape（Jan-Walter Schliep、Burak Kahraman、Timm Dapper、CC BY 4.0）。改変内容と固定リビジョンは同梱の `measurement.json` に記載した。[検証一式（Git LFS）](../../assets/verification/landscape-film-evidence.zip)
+4Kの公開原画、Sashiko の PNG と線形 EXR、画素ごとの絶対差、別視点の比較画像、領域座標・全測定値・閾値・SHA-256 を同梱した。画像の出典は Laubwerk の Landscape（Jan-Walter Schliep、Burak Kahraman、Timm Dapper、CC BY 4.0）。改変内容と固定リビジョンは同梱の `measurement.json` に記載した。[検証一式（Git LFS）](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/landscape-film-evidence.zip)
 
 ### 簡略版の対話描画
 
@@ -812,7 +812,7 @@ Windows、GeForce RTX 3060 12 GB、Vulkan、release、960×540。Forward、FXAA�
 | 全景簡略版・panorama | 1,687,885 | 67.3 MiB | 209.9 | 549 MiB | 284 MiB |
 | 半径2.5 mの元形状・meadow | 24,239,676 | 93.4 MiB | 78.7 | 1,353 MiB | 425 MiB |
 
-ワーキングセットは立ち上げを含む Windows プロセスのピーク値。GPU ローカル使用量は読み戻し直後の `VK_EXT_memory_budget` によるプロセス推定値で、同時点のデバイスローカルヒープ上の VMA アロケーション合計は全景153 MiB、近景174 MiB。2行はカメラと描画範囲が異なり、LOD 単独の効果は分離していません。全景は最適化した開発用 validation でも描画・終了し、コアと同期 validation が有効、警告・エラーとも0件でした。[全景](landscape-overview.jpg)・[近景](landscape-meadow.jpg)
+ワーキングセットは立ち上げを含む Windows プロセスのピーク値。GPU ローカル使用量は読み戻し直後の `VK_EXT_memory_budget` によるプロセス推定値で、同時点のデバイスローカルヒープ上の VMA アロケーション合計は全景153 MiB、近景174 MiB。2行はカメラと描画範囲が異なり、LOD 単独の効果は分離していません。全景は最適化した開発用 validation でも描画・終了し、コアと同期 validation が有効、警告・エラーとも0件でした。[全景](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-overview.jpg)・[近景](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-meadow.jpg)
 
 全詳細版も glTF への変換を確認しました。参照される358メッシュに26,050,093三角形、配置後4,330,850,339三角形、共有形状の `mesh.bin` は1,044,490,140バイトです。全詳細版のGPU描画・FPS・メモリピークと、移動中のストリーミングは未検証です。
 
@@ -830,11 +830,11 @@ Windows、GeForce RTX 3060 12 GB、Vulkan、release、960×540。Forward、FXAA�
 
 下図の列は左から穂・幹・林・空、行は上から公開 PNG、独立 PBRT 512 spp（seed 13）、簡略版のパッケージ描画、公開 PNG とパッケージ描画の絶対差。64×64 の画素を2倍に拡大した。素材は Laubwerk の Landscape（CC BY 4.0）、原画は上記の固定版から切り出した。
 
-![穂・幹・林・空の64画素角で比較した公開画像、独立レンダー、簡略版と差分](landscape-probes.jpg)
+![穂・幹・林・空の64画素角で比較した公開画像、独立レンダー、簡略版と差分](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-probes.jpg)
 
 RTX 3060 で同じカメラとシーンから独立に PBRT v4 の全画面を描き直した。3840×2160、512サンプル/画素で、EXR の記録は260.03秒、起動から保存までは約393秒。3チャンネルとも無限大・NaNは0画素。EXR の SHA-256 は `0b9cab90f5bfd3b911683af068e61cad12f62da855176885f167c337360ac614`。左から公開画像、独立レンダー、絶対差を8倍して縮小したもの。Laubwerk の Landscape（CC BY 4.0）を使用。
 
-![Landscape の公開画像と独立した GPU 描画、および両画像の絶対差](landscape-full-reference.jpg)
+![Landscape の公開画像と独立した GPU 描画、および両画像の絶対差](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/verification/landscape-full-reference.jpg)
 
 | 領域 | 公開 PNG と独立 PBRT の L* 平均絶対差 | 校正した L* 上限 | Sashiko の原形状ラスタ、1サンプル |
 | --- | ---: | ---: | ---: |
@@ -1453,7 +1453,7 @@ Windows 製品構成の `fa2103c1` では、JSON だけで第三の敵種を追�
 
 研究施設のアリーナは、同じ固定更新を Windows と CPU リプレイで実行する。基準 seed 506 で前進する入力を 48 更新与えると Z 座標は 6 m から 2.400 m になり、目印への到達 1 回、接触 0 回となった。同じ通路に実験台を追加すると 5.175 m で止まり、到達 0 回、接触した更新が 37 回になった。入力・ゲーム状態はウィンドウと再生で一致した。別の人型モデルに置き換えてもこの結果は同一で、960 × 540 の最終状態のキャプチャでは 1,963 画素が変化した。キャプチャはウィンドウ実行の終了後に同じゲーム状態を画面外に再描画して取得する。[実行と操作](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#survivor)・[実機受入スクリプト](https://github.com/tsukushibito/sashiko/blob/40b60449/tools/survivor/accept.py)
 
-キャラクターは各 62 関節、歩行は 60 Hz の 80 サンプル。2 モデルの足元の高さを全サンプルで検査し、床面からのずれは 2.5 cm 未満だった。描画は歩行周期の異なる 4 ポーズを共有する。実験設備に静的な矩形灯の影、移動する実験体に接地影を使う。既存の訓練場も Vulkan・D3D12 の厳格構成と製品構成で照合し、1,172 件のキャプチャ比較で差分は 0 件だった。[素材と再生成手順](../../assets/survivor/characters/README.md)・[床と鋼板](../../assets/survivor/environment/README.md)
+キャラクターは各 62 関節、歩行は 60 Hz の 80 サンプル。2 モデルの足元の高さを全サンプルで検査し、床面からのずれは 2.5 cm 未満だった。描画は歩行周期の異なる 4 ポーズを共有する。実験設備に静的な矩形灯の影、移動する実験体に接地影を使う。既存の訓練場も Vulkan・D3D12 の厳格構成と製品構成で照合し、1,172 件のキャプチャ比較で差分は 0 件だった。[素材と再生成手順](../../crates/sashiko/tests/fixtures/characters/README.md)・[床と鋼板](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/survivor/environment/README.md)
 
 新作の両 API の厳格構成でモデル・配置の全 3 ケースが通過した。API 間の RGB 各成分の最大差は 1。製品構成の Vulkan では 3,001 更新の通し再生を実行し、貫通強化 4 回、レベル 5、72 体撃破で敗北した状態から再挑戦した。再開直後の状態は累積更新番号を除いて初期状態に一致し、同じ入力の CPU 再生と一致した。
 
@@ -1470,7 +1470,7 @@ Windows build 26200、Core i5-14600KF、RTX 3060 12 GiB（610.88）。コミッ�
 
 終盤は 3 走とも 16.67 ms の仮目標内だった。通常版のゲーム更新中央値は 0.075 ms。計測版の提示用 GPU 処理は約 0.030 ms、CPU のネイティブコマンド記録は 0.114〜0.120 ms で、主な時間は Graph の GPU 実行にある。提示間隔はアプリで提示呼び出しが成功して戻った時刻同士の差で、実ディスプレイの走査や入力から表示までの遅れは未計測。終盤のプロセスワーキングセットの観測ピークは初期化を含み 1,837 MiB 前後だった。ゲーム全体のフレーム別ヒープ操作数と VRAM 常駐量は今回の数値に含めていない。
 
-終盤は弾 32 個を配置して開始するが、計測区間で実際に同時に動いた弾は 0〜6 個、ドロップは 180〜347 個だった。複合攻撃を獲得した通常プレイでの再計測を次節に示す。[各走の集計と条件](survivor-lab.json)・[全フレームの CSV と受入結果](../../assets/verification/survivor-lab-evidence.zip)
+終盤は弾 32 個を配置して開始するが、計測区間で実際に同時に動いた弾は 0〜6 個、ドロップは 180〜347 個だった。複合攻撃を獲得した通常プレイでの再計測を次節に示す。[各走の集計と条件](survivor-lab.json)・[全フレームの CSV と受入結果](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/survivor-lab-evidence.zip)
 
 ```powershell
 cargo build --locked --release -p survivor --features vulkan,d3d12,presentation
@@ -1496,7 +1496,7 @@ RenderDoc 1.47 の GPU アクションカウンターを Graph のラベルで�
 
 別起動の共通計測 API で、プロセスワーキングセットは入力の先行再生後 10.2 MiB、表示用素材の取得後 21.4 MiB、ウィンドウ描画器の生成後 1,012.8 MiB となった。素材登録・シーン準備の完了時は現在 1,047.6 MiB、そこまでのピーク 1,840.1 MiB。720 提示後と完了待ち後はどちらも 1,040.8 MiB だった。メモリの改善を進める際は描画器の初期容量と、その後のシーン再準備で一時的に重なる確保を調べる。仕事量ごとの配列とコード上の各アロケーションの対応付けは今回の観測範囲外となる。
 
-描画準備後・最終提示後・完了待ち後の VMA はいずれも 171 確保の合計 90.7 MiB、10 ブロックの合計 169.5 MiB。最終提示時に GPU 完了を待っていた論理資源は 48.0 MiB、完了待ち後は 0。実機の VRAM 常駐量は未計測。ゲーム側の確保は敵 500、弾 128、ドロップ 1,024。早期に確保したドロップ配列を実際の終盤で使い切り、弾配列には余裕があった。[各走・GPU 各パス・メモリの集計](survivor-overlap.json)・[全入力とフレーム・GPU イベント CSV](../../assets/verification/survivor-overlap-evidence.zip)・[再現手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#終盤の負荷を再生する)
+描画準備後・最終提示後・完了待ち後の VMA はいずれも 171 確保の合計 90.7 MiB、10 ブロックの合計 169.5 MiB。最終提示時に GPU 完了を待っていた論理資源は 48.0 MiB、完了待ち後は 0。実機の VRAM 常駐量は未計測。ゲーム側の確保は敵 500、弾 128、ドロップ 1,024。早期に確保したドロップ配列を実際の終盤で使い切り、弾配列には余裕があった。[各走・GPU 各パス・メモリの集計](survivor-overlap.json)・[全入力とフレーム・GPU イベント CSV](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/survivor-overlap-evidence.zip)・[再現手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#終盤の負荷を再生する)
 ## 静的ライトマップのページ配置
 
 現行の独立ページ形式では、密度と余白を固定し、2048 テクセルまでの候補を比較する。最小容量から 1% 以内かつ従来配置の容量以下の候補から、材質とページの組数を考慮して選ぶ。1 シナリオ・1 ray の実ベイクで、索引の各ページのハッシュとペイロード容量を確認した。
@@ -1506,7 +1506,7 @@ RenderDoc 1.47 の GPU アクションカウンターを Graph のラベルで�
 | Sponza | 768 | 2 | 15,433,728 | 40 |
 | Bistro | 2048 | 13 | 873,267,200 | 439 |
 
-両シーンで Vulkan・D3D12 の strict 描画を確認した。GPU テストでは複数シナリオの見積もりと読み込み後の容量、CPU 参照との照度を比較した。実 VRAM と描画時間は未計測。[旧保存形式の試作と測定ファイル](../../assets/verification/adaptive-lightmaps-evidence.zip)
+両シーンで Vulkan・D3D12 の strict 描画を確認した。GPU テストでは複数シナリオの見積もりと読み込み後の容量、CPU 参照との照度を比較した。実 VRAM と描画時間は未計測。[旧保存形式の試作と測定ファイル](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/adaptive-lightmaps-evidence.zip)
 
 ## O3DE 26.10 の Sponza 材質
 
@@ -1902,7 +1902,7 @@ RGB は表示画像の領域平均（0–255）。日陰の床では、矩形な
 
 矩形光源2灯を使う同じビューで、二階左右の壁のベースカラーはいずれも赤成分が青成分を上回った。鏡面反射だけを描いた線形 HDR 画像から局所反射だけの画像を引くと、壁の鏡面反射の青成分のうち、左で99.7%、右で96.3%がグローバル環境由来だった。
 
-地上の7プローブを残し、二階回廊の左右に2個ずつ局所反射プローブを追加した。キャプチャ位置は高さ5.75 m、横方向は壁の中庭側、影響範囲の下端は3.6 m。追加後の配置を [Sponza のベイク入力](../../tools/sponza/reflection-probes.json) に保存した。同じ矩形光源で鏡面反射アトラスだけを再ベイクし、比較した。
+地上の7プローブを残し、二階回廊の左右に2個ずつ局所反射プローブを追加した。キャプチャ位置は高さ5.75 m、横方向は壁の中庭側、影響範囲の下端は3.6 m。追加後の配置を [Sponza のベイク入力](../../examples/renderer-scenes/assets/sponza/reflection-probes.json) に保存した。同じ矩形光源で鏡面反射アトラスだけを再ベイクし、比較した。
 
 ![二階の左右の壁と石床の調整前後](sponza-gallery-probes.jpg)
 
@@ -1968,12 +1968,12 @@ RGB は表示画像の領域平均（0–255）。日陰の床では、矩形な
 
 実験時には全景と両方の光線数の部分画像を再生成し、全景の測定値と PNG のバイト一致を確認した。関連2クレートの release CPU テスト103件、`bake-tool` を有効にした Clippy、Rust のフォーマット検査が通った。
 
-[測定データ](../../assets/verification/sponza-sh-quality-evidence.zip) には光線、係数、受光点参照、図と、比較に必要な入力キャプチャを収録した。リポジトリのルートから実行する。新しくベイクする場合は別途クック済み Sponza と HDR 環境を用意する。Python 依存は [Bistro の固定バージョン](../../tools/bistro/requirements.txt) の NumPy と Pillow。次は全景を新しい出力先に再現する例。
+[測定データ](evidence/sponza-sh-quality-evidence.zip) には光線、係数、受光点参照、図と、比較に必要な入力キャプチャを収録した。リポジトリのルートから実行する。新しくベイクする場合は別途クック済み Sponza と HDR 環境を用意する。Python 依存は [Bistro の固定バージョン](../../tools/bistro/requirements.txt) の NumPy と Pillow。次は全景を新しい出力先に再現する例。
 
 ```powershell
 cargo build --release --locked -p renderer-scenes --no-default-features --features bake-tool --bin renderer-scenes-bake
 $sponza = (Resolve-Path .tools/sponza-display).Path
-Expand-Archive assets/verification/sponza-sh-quality-evidence.zip build/sh-evidence
+Expand-Archive docs/verification/evidence/sponza-sh-quality-evidence.zip build/sh-evidence
 $captures = (Resolve-Path build/sh-evidence/capture-inputs/arcade-measure).Path
 $manifest = "$sponza/cooked/manifest.json"
 $environment = "$sponza/o3de-comparison/o3de-lighting/o3de-atrium/environment/manifest.json"
@@ -2147,7 +2147,7 @@ JPEG 化する前の画像を 960 × 530 に縮小して測定した表示輝度
 
 ### ひさし上面に局所反射プローブを追加した昼景
 
-元の 2 個を基準に、中央のひさし上面を覆うプローブを 1 個加えて Vulkan Forward で描いた。昼の HDR と太陽、拡散 GI、材質、カメラ、露出 EV +1、Neutral、FXAA オフを固定した。最初の試行では壁際で撮影し、中央の鏡面輝度が 0.00020 まで下がった。比較図に使った配置では、撮影位置を布中央のやや上まで通り側に移し、影響範囲も調整した。箱の境界から 1.4 m で局所反射の重みが最大になる。[試行用の配置](../../tools/bistro/reflection-probes-awning.json)・[再生成手順](../guides/examples.md#bistro-upper-probe)
+元の 2 個を基準に、中央のひさし上面を覆うプローブを 1 個加えて Vulkan Forward で描いた。昼の HDR と太陽、拡散 GI、材質、カメラ、露出 EV +1、Neutral、FXAA オフを固定した。最初の試行では壁際で撮影し、中央の鏡面輝度が 0.00020 まで下がった。比較図に使った配置では、撮影位置を布中央のやや上まで通り側に移し、影響範囲も調整した。箱の境界から 1.4 m で局所反射の重みが最大になる。[試行用の配置](../../examples/renderer-scenes/assets/bistro/reflection-probes-awning.json)・[再生成手順](../guides/examples.md#bistro-upper-probe)
 
 [![左から ORCA 公式、元の 2 プローブ、上面用を加えた 3 プローブ。下段は中央のひさしと周囲の等倍切り出し](bistro-awning-probe-trial.jpg)](bistro-awning-probe-trial.jpg)
 
@@ -5336,7 +5336,7 @@ foldhash 0.2.0のZlibは独立試作の監査設定だけで個別許可し、Re
 再現は[開発ガイド](../guides/development.md#bistro-preparation)を参照する。
 
 原本ZIP・検証済み屋外glTF一式・環境HDRと上記比較PNGはGit LFSで共有する。
-[素材一覧とライセンス](../../assets/bistro/README.md)、[全412ファイルのmanifest](../../assets/bistro/manifest.json)で
+[素材一覧とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)、[全412ファイルのmanifest](../../examples/renderer-scenes/assets/bistro/manifest.json)で
 パス・byte数・SHA-256を固定した。固定条件PNGを含む実体は計1,775,343,744 byteで、既存の検証済み407ファイルもbyte一致する。
 重複画像を共有するLFSオブジェクトは210個、計1,601,410,069 byteである。
 原本・変換済み素材・従来の比較PNGは今回もbyteを変更していない。
@@ -5410,7 +5410,7 @@ pushした組合せのbuild/testはCIで別に確認する。
 
 ### Bistroの描画・比較条件
 
-`sashiko-7ft.1.1`の固定入力は[conditions.json](../../tools/bistro/conditions.json)、
+`sashiko-7ft.1.1`の固定入力は[conditions.json](../../examples/renderer-scenes/assets/bistro/conditions.json)、
 判断と再現条件は[実装方針](../design/implementation-policy.md#bistro-conditions)、
 手順は[開発ガイド](../guides/development.md#bistro-conditions)にまとめた。
 [機械可読の実行記録](bistro-conditions.json)と[CPUプレビュー](bistro-conditions-preview.png)に、

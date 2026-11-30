@@ -100,7 +100,8 @@ mod tests {
 
     #[test]
     fn repack_removes_old_variants_and_rejects_bad_input_before_publication() -> Result<()> {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/sashiko-renderer/standard-shaders");
         let output = std::env::temp_dir().join(format!(
             "sashiko-package-test-{}-{}",
             std::process::id(),

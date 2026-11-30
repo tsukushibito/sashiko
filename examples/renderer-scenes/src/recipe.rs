@@ -184,8 +184,10 @@ enum RectLights {
 impl Options {
     fn condition_bytes(&self) -> &'static [u8] {
         match self.look {
-            camera::Look::O3deAtrium => include_bytes!("../../../tools/sponza/conditions.json"),
-            _ => include_bytes!("../../../tools/bistro/conditions.json"),
+            camera::Look::O3deAtrium => {
+                include_bytes!("../../../examples/renderer-scenes/assets/sponza/conditions.json")
+            }
+            _ => include_bytes!("../../../examples/renderer-scenes/assets/bistro/conditions.json"),
         }
     }
     fn uses_light_grid(&self) -> bool {
@@ -954,7 +956,7 @@ fn print_help() {
 
 Scenes and output
   --api vulkan|d3d12             Default: {DEFAULT_API}
-  --shader-assets DIR            Default: assets/bistro/shaders
+  --shader-assets DIR            Default: crates/sashiko-renderer/standard-shaders
   --output DIR                   Default: .tools/bistro-runtime
   --baked-lighting FILE --scenario-blend 0..1     Baked day-to-dusk indirect and direct light
   --reflection-probes FILE [--reflection-debug weights|radiance] [--reflection-spheres X Y Z] [--reflection-spheres-to X Y Z]

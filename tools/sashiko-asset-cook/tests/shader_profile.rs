@@ -25,9 +25,10 @@ fn import_packaged(cook: bool) -> Result<(), Box<dyn Error>> {
     if cook {
         command.arg("cook");
     } else {
-        command
-            .args(["package", "--source"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders"));
+        command.args(["package", "--source"]).arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/sashiko-renderer/standard-shaders"),
+        );
     }
     let result = command
         .args(["--backend", "vulkan", "--profile"])

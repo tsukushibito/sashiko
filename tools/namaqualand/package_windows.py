@@ -70,7 +70,7 @@ def add_shaders(archive, repo, staging, agx, settings):
     for backend in ("d3d12", "vulkan"):
         subprocess.run(["cargo", "run", "--locked", "-p", "sashiko-asset-cook", "--", "shader",
                         "package", "--profile", profile_path, "--backend", backend,
-                        "--source", repo / "assets/bistro/shaders", "--output", staging],
+                        "--source", repo / "crates/sashiko-renderer/standard-shaders", "--output", staging],
                        cwd=repo, check=True)
         manifest = staging / backend / "manifest.json"
         archive.write(manifest, f"scene/shaders/{backend}/manifest.json")
@@ -89,7 +89,7 @@ def build(args):
     bundle = args.output / f"{args.version}-win64.zip"
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
         archive.write(args.viewer, "scene-viewer.exe")
-        archive.write(repo / "assets/namaqualand/walk.json", "walk.json")
+        archive.write(repo / "examples/renderer-scenes/assets/namaqualand/walk.json", "walk.json")
         archive.write(args.scene / "scene.json", "scene/scene.json")
         for file in display:
             archive.write(file, f"scene/{file.name}")

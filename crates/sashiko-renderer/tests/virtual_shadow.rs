@@ -19,7 +19,7 @@ mod timing;
 fn shaders(config: RuntimeConfig) -> virtual_shadow::VirtualShadowPrograms {
     let format = config.shader_format();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/bistro/shaders")
+        .join("../../crates/sashiko-renderer/standard-shaders")
         .join(format.asset_directory());
     virtual_shadow::VirtualShadowPrograms::import::<Box<dyn std::error::Error>>(
         format,

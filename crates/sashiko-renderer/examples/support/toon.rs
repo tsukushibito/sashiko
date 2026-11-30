@@ -15,7 +15,7 @@ pub fn toon(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/verification/shaders")
+                .join("../../crates/sashiko-renderer/tests/fixtures/shaders")
         });
     let path = root
         .join(format.asset_directory())

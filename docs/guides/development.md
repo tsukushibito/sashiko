@@ -201,7 +201,7 @@ foreach ($channel in "chrome", "msedge") {
 | WindowsのCPUサンプリング・待機分析 | Python 3.11以降、WPR/WPA exporter/xperf、行解決用LLVM、収集時の管理者権限。[CPUプロファイル手順](tooling.md#cpu-profiling)を参照 |
 | 非管理者でのCPU zone調査 | optional `tracy` featureのビルド用C++コンパイラー、対応するTracy 0.14.1 portable tools、Python 3.11以降。[Tracy手順](tooling.md#tracy-profiling)を参照 |
 | 課題管理 | Beads v1.3.4。[導入・同期手順](../../.beads/README.md)を参照 |
-| Bistro素材・比較画像の共有 | Git LFS。[素材一覧とライセンス](../../assets/bistro/README.md)を参照 |
+| Bistro素材・比較画像の共有 | Git LFS。[素材一覧とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)を参照 |
 | Bistroのruntime cook | Python/NumPy/Pillow、Clang。固定MikkTSpaceのoffline helperをビルドする。Rustの通常ビルド・描画にはClang不要 |
 
 [rust-toolchain.toml](../../rust-toolchain.toml)がRust・rustfmt・clippyを固定します。
@@ -247,8 +247,8 @@ Windowsジョブはrunner付属のMSVCを使います。
 
 対象と描画条件は[実装方針の確定要件](../design/implementation-policy.md#bistro-requirements)に従う。
 このoffline検証はPython 3.11、NumPy 1.26.4、Pillow 11.1.0、Node 24、Blender 4.5.16 LTSを使う。
-公式原本ZIP、検証済み屋外glTF一式と環境HDRは`assets/bistro/`、比較PNGは`docs/verification/`でGit LFS管理する。
-[素材manifest](../../assets/bistro/manifest.json)の412ファイルは合計1,775,343,744 byteである。
+公式原本ZIP、検証済み屋外glTF一式と環境HDRは`examples/renderer-scenes/assets/bistro/`、比較PNGは`docs/verification/`でGit LFS管理する。
+[素材manifest](../../examples/renderer-scenes/assets/bistro/manifest.json)の412ファイルは合計1,775,343,744 byteである。
 作業用の展開・portable tool・全量reportはGit管理外の`.tools/bistro/`へ置く。通常のRustビルドはこれらへ依存しない。
 CIの`asset-tools`は小fixtureとLFSポインタを検査し、Bistro実体やBlenderをダウンロードしない。
 
@@ -258,7 +258,7 @@ pre-pushのref入力を両方へ渡す。`git lfs install --force`で上書き�
 ```powershell
 git config --local core.hooksPath .beads/hooks
 git lfs install --local --skip-repo
-git lfs pull --include="assets/bistro/**,docs/verification/bistro-*-preview.png" --exclude=""
+git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/bistro-*-preview.png" --exclude=""
 python -B tools/bistro/verify_lfs_assets.py
 ```
 
@@ -272,13 +272,13 @@ python -B tools/bistro/verify_lfs_assets.py
 `Bistro_v5_2.zip`のSHA-256は`0d50e3c724c6c5da19f8eb99ad3f53e36fec37ffa2df9621f9ccf0603f3934e1`。
 [Blender公式4.5配布](https://download.blender.org/release/Blender4.5/)の
 `blender-4.5.16-windows-x64.zip`は`e258e90a1ebc14798ad65b3426bc5f11f5e0e013541c61cc7c3ee9bbf4ca0ce6`。
-素材は共有済みの`assets/bistro/source/Bistro_v5_2.zip`を使える。公式から取得する場合も同じSHA-256を要求する。
+素材は共有済みの`examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip`を使える。公式から取得する場合も同じSHA-256を要求する。
 素材とBlenderはSHA-256を照合してから、それぞれ`.tools/bistro/source/`と`.tools/bistro/tools/`へ初回展開する。
 原本ZIPは`Bistro_v5_2/`を含むため、素材の初回展開は次で行う。既存の展開物を`-Force`で上書きしない。
 
 ```powershell
 New-Item -ItemType Directory -Force .tools/bistro/source | Out-Null
-Expand-Archive -LiteralPath assets/bistro/source/Bistro_v5_2.zip -DestinationPath .tools/bistro/source
+Expand-Archive -LiteralPath examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip -DestinationPath .tools/bistro/source
 ```
 入力の変更は別配布物として再監査し、既存入力を上書きしない。同梱licenseとクレジットを保持する。
 
@@ -318,7 +318,7 @@ Blenderの63 byte超の名前短縮も固定版の規則で追跡し、Model/Geo
 
 別の出力先で変換コマンドをもう一度実行し、
 `tools/bistro/compare_outputs.py <first.gltf> <second.gltf> --output <report.json>`で全参照fileのbyte一致を確認する。
-共有済みの変換結果は`assets/bistro/converted/BistroExterior.gltf`であり、再生成物と同じコマンドで比較できる。
+共有済みの変換結果は`examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf`であり、再生成物と同じコマンドで比較できる。
 `render_validation.py <source.blendまたは出力.gltf> <同じviews.json> <画像directory>`を同じBlender引数で実行すると、
 固定camera/lightのCycles CPU 8 sample・960×540画像を作る。`compare_previews.py`で比較画像と数値を保存する。
 これは変換QAであり、最終1920×1080の描画品質・Vulkan/D3D12の受入画像や性能値ではない。
@@ -336,8 +336,8 @@ DDS base mipと既存PNGの全RGBA、manifestの全payloadを照合する。上�
 prepared PNGがない場合は`--prepared`だけを省ける。原本DDSと現行PNGの照合は省かない。
 
 ```powershell
-python -B tools/bistro/inspect_alpha.py --source .tools/bistro/source/Bistro_v5_2 --audit .tools/bistro/logs/source-inventory.json --gltf assets/bistro/converted/BistroExterior.gltf --output .tools/bistro-alpha/alpha-evidence.json
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_alpha_comparison.py -- assets/bistro/converted/BistroExterior.gltf tools/bistro/alpha-views.json .tools/bistro-alpha/renders --samples 32
+python -B tools/bistro/inspect_alpha.py --source .tools/bistro/source/Bistro_v5_2 --audit .tools/bistro/logs/source-inventory.json --gltf examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf --output .tools/bistro-alpha/alpha-evidence.json
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_alpha_comparison.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/alpha-views.json .tools/bistro-alpha/renders --samples 32
 python -B tools/bistro/compare_alpha.py .tools/bistro-alpha/renders .tools/bistro-alpha/preview.png .tools/bistro-alpha/comparison.json
 ```
 
@@ -358,15 +358,15 @@ CPU比較と採用理由をまとめる。Falcorコードの実行結果とは�
 
 ### Bistroの固定視点・照明・比較手順
 
-[conditions.json](../../tools/bistro/conditions.json)が固定視点7件、30秒の巡回、sun/IBL/露出と再現入力である。
+[conditions.json](../../examples/renderer-scenes/assets/bistro/conditions.json)が固定視点7件、30秒の巡回、sun/IBL/露出と再現入力である。
 [設計上の理由と完了の境界](../design/implementation-policy.md#bistro-conditions)、
 [CPUプレビュー](../verification/bistro-conditions-preview.png)も参照する。
 入力検査は準備境界で一度行い、変更時に再実行する。Rendererのdraw/submitへscanや診断payloadを加えない。
 
 ```powershell
-python -B tools/bistro/conditions.py tools/bistro/conditions.json --verify-inputs --frames-output .tools/bistro-conditions/route-frames.json
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- assets/bistro/converted/BistroExterior.gltf tools/bistro/conditions.json .tools/bistro-conditions/renders --asset-root .
-python -B tools/bistro/compare_conditions.py .tools/bistro-conditions/renders docs/verification/bistro-conditions-preview.png .tools/bistro-conditions/comparison.json --config tools/bistro/conditions.json
+python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output .tools/bistro-conditions/route-frames.json
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json .tools/bistro-conditions/renders --asset-root .
+python -B tools/bistro/compare_conditions.py .tools/bistro-conditions/renders docs/verification/bistro-conditions-preview.png .tools/bistro-conditions/comparison.json --config examples/renderer-scenes/assets/bistro/conditions.json
 ```
 
 最初のコマンドはZIP/glTF/bin/HDRのsize/SHAとcamera/光/経路の有限値・範囲・参照・補間時の視線を検証する。
@@ -433,7 +433,7 @@ WindowsでClangがPATHにない場合は`--compiler`で実行ファイルを明�
 ```powershell
 python -m pip install -r tools/bistro/requirements.txt
 python -B tools/bistro/mikk.py .tools/bistro-pbr/mikk
-python -B tools/bistro/cook.py assets/bistro/converted/BistroExterior.gltf .tools/bistro-pbr/cooked --mikk-library .tools/bistro-pbr/mikk/bistro_mikk.dll --source-zip assets/bistro/source/Bistro_v5_2.zip
+python -B tools/bistro/cook.py examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf .tools/bistro-pbr/cooked --mikk-library .tools/bistro-pbr/mikk/bistro_mikk.dll --source-zip examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip
 ```
 
 Linuxのhelper名は`libbistro_mikk.so`である。出力先は新規または空directoryを指定する。
@@ -481,8 +481,8 @@ world transformを反映したposition/normal/tangent、handednessと反射時�
 強度3とyaw0は実行時に一度だけ適用する。元HDRと既存素材を上書きしない。
 
 ```powershell
-python -B tools/bistro/ibl.py --source assets/bistro/environment/san_giuseppe_bridge_4k.hdr --blender .tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe --output .tools/bistro-pbr/ibl
-python -B tools/bistro/ibl.py --source assets/bistro/environment/san_giuseppe_bridge_4k.hdr --blender .tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe --output .tools/bistro-pbr/ibl-repeat --chunk 37
+python -B tools/bistro/ibl.py --source examples/renderer-scenes/assets/bistro/environment/san_giuseppe_bridge_4k.hdr --blender .tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe --output .tools/bistro-pbr/ibl
+python -B tools/bistro/ibl.py --source examples/renderer-scenes/assets/bistro/environment/san_giuseppe_bridge_4k.hdr --blender .tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe --output .tools/bistro-pbr/ibl-repeat --chunk 37
 ```
 
 両出力のmanifest、raw3画像、Godot用HDRのhashを比較する。最大prefilter LOD4で粗さ1の方向依存を保持し、
@@ -717,7 +717,7 @@ headless転送負荷で得たAPI差を、PBRのCPU/GPU費用や画面表示FPS�
 
 Windowsでは既存の[build archive](tooling.md#cpu-profiling)でcleanなreleaseのEXE/PDB/source identityを保存し、
 計測driverへ渡せる。buildは測定開始前に完了させ、出力先は新規directoryとする。
-BistroのRustレシピと`tools/bistro/conditions.json`もsource hashへ含め、cook入力のidentityはrunner reportで別に記録する。
+BistroのRustレシピと`examples/renderer-scenes/assets/bistro/conditions.json`もsource hashへ含め、cook入力のidentityはrunner reportで別に記録する。
 
 ```powershell
 python -B tools/cpu_profile/build.py --package renderer-scenes --bin renderer-scenes --features vulkan,d3d12 --profile release --output .tools/bistro-pbr/release-build

@@ -834,7 +834,7 @@ pub(super) fn execute(mut options: Options) -> Result<(), Error> {
     let load_started = Instant::now();
     let condition_bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/bistro/conditions.json"
+        "/../../examples/renderer-scenes/assets/bistro/conditions.json"
     ));
     let mut conditions = Conditions::parse(&serde_json::from_slice(condition_bytes)?)?;
     let mut scene = if let Some(path) = &options.manifest {

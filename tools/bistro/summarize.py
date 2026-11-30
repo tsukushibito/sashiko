@@ -51,7 +51,7 @@ def main():
     if rendered["config_sha256"] != conditions["config"]["sha256"]:
         raise ValueError("Conditions images were produced from another configuration")
     gltf_sha = sha(args.export / "BistroExterior.gltf")
-    if (pinned["assets/bistro/converted/BistroExterior.gltf"] != gltf_sha
+    if (pinned["examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf"] != gltf_sha
             or rendered["input_files_sha256"]["BistroExterior.gltf"] != gltf_sha):
         raise ValueError("Conditions do not cover this converted glTF")
     if alpha["decision"]["source_fbx_sha256"] != baseline["source_sha256"]:

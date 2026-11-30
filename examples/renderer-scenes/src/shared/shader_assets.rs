@@ -10,9 +10,10 @@ use crate::Error;
 
 pub(crate) fn default_root() -> PathBuf {
     if cfg!(test) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/sashiko-renderer/standard-shaders")
     } else {
-        PathBuf::from("assets/bistro/shaders")
+        PathBuf::from("crates/sashiko-renderer/standard-shaders")
     }
 }
 

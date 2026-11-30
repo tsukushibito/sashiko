@@ -20,7 +20,7 @@ def main():
     subprocess.run(["node", str(Path(__file__).with_name("reduce.mjs")), str(args.directory / "gltf"),
                     str(args.meshoptimizer.resolve())], check=True)
     solar = prepare_solar_lighting(args.panorama, args.directory)
-    recipe = json.loads((args.settings or repo / "assets/namaqualand/section-settings.json").read_text())
+    recipe = json.loads((args.settings or repo / "examples/renderer-scenes/assets/namaqualand/section-settings.json").read_text())
     if args.ue_comparison:
         recipe["diffuse_policy"] = {"default": "eon"}
     gltf = json.loads((args.directory / "gltf/section.gltf").read_bytes())

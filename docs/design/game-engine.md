@@ -174,7 +174,7 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 
 ## 研究施設で敵を追加して再生する
 
-[研究施設のシーン](../../assets/survivor/arena.json)を作業用にコピーする。原型は `prefabs`、原型を使う配置は `placements` にある。画面上での編集と CLI の操作は[配置・プロパティ・クリップの編集手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#配置プロパティクリップを編集する)から確認できる。新しい種類を一つ試すには、`placements` 配列に次の要素を追加する。
+[研究施設のシーン](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/survivor/arena.json)を作業用にコピーする。原型は `prefabs`、原型を使う配置は `placements` にある。画面上での編集と CLI の操作は[配置・プロパティ・クリップの編集手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#配置プロパティクリップを編集する)から確認できる。新しい種類を一つ試すには、`placements` 配列に次の要素を追加する。
 
 ```json
 {
@@ -196,7 +196,7 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 
 座標系を共有する配置には、標準の `Group` を親として使える。`lighting-frame` はこの型の一例で、どのゲームの `Registry::default()` にも登録される。
 
-別の動きを試すには、[キャラクターカタログ](../../assets/survivor/characters/catalog.json)の対象モデルの `clips` に名前とサンプル範囲・再生速度を登録し、`Subject.clip` からその名前を参照する。たとえば `alternate` の既存歩行をゆっくり再生するクリップは `"slow_walk": {"first": 0, "frames": 80, "hz": 30, "looping": true}` と書ける。カタログのコピーを別ディレクトリに置く場合、`skin`・`color` の相対参照先も用意する。`--character-catalog` でそのカタログを指定して表示する。
+別の動きを試すには、[キャラクターカタログ](../../crates/sashiko/tests/fixtures/characters/catalog.json)の対象モデルの `clips` に名前とサンプル範囲・再生速度を登録し、`Subject.clip` からその名前を参照する。たとえば `alternate` の既存歩行をゆっくり再生するクリップは `"slow_walk": {"first": 0, "frames": 80, "hz": 30, "looping": true}` と書ける。カタログのコピーを別ディレクトリに置く場合、`skin`・`color` の相対参照先も用意する。`--character-catalog` でそのカタログを指定して表示する。
 
 ゲーム固有の挙動を加えるときは、ゲームの登録処理に型・編集項目・検査関数・固定更新関数をまとめて渡す。実装例の `Marker` は公開する半径と、再生中だけ保持する進入状態を持つ。プレイヤーが半径内に入った更新でイベントを一度発生させる。[登録と動作](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/src/authoring.rs)
 

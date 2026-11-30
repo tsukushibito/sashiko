@@ -99,7 +99,7 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
             format,
             &std::fs::read(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../assets/bistro/shaders")
+                    .join("../../crates/sashiko-renderer/standard-shaders")
                     .join(format.asset_directory())
                     .join(format!("{}.{}", FilmProgram::MODULE, format.extension())),
             )?,

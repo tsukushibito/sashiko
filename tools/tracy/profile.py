@@ -115,7 +115,7 @@ def make_plan(args):
     command = [str(binary), "--api", args.api, "--view", args.view, "--width", str(args.width),
                "--height", str(args.height), "--frames", str(args.frames), "--warmup", str(args.warmup),
                "--inflight", str(args.inflight), "--output", str(output / "target")]
-    inputs = {"conditions": file_identity(ROOT / "tools/bistro/conditions.json")}
+    inputs = {"conditions": file_identity(ROOT / "examples/renderer-scenes/assets/bistro/conditions.json")}
     if args.fixture:
         command += ["--fixture"]
     else:

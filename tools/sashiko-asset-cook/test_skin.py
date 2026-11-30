@@ -25,6 +25,6 @@ def fixture(with_bind):
 class TestSkinWriter(unittest.TestCase):
     def test_cooked_fixtures(self):
         for version in [1, 2]:
-            path = ROOT / f"assets/verification/animation/v{version}.skin"
+            path = ROOT / f"crates/sashiko-asset/tests/fixtures/skin/v{version}.skin"
             with self.subTest(version=version):
                 self.assertEqual(fixture(version == 2), path.read_bytes())

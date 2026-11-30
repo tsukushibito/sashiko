@@ -96,7 +96,7 @@ if __name__ == "__main__":
     parser.add_argument("--inspector", required=True, type=Path)
     parser.add_argument("--game", type=Path, help="optional replay-capable game for its matching arena")
     parser.add_argument("--arena", type=Path, default=Path(__file__).with_name("fixture.json"))
-    parser.add_argument("--catalog", type=Path, default=Path("assets/survivor/characters/catalog.json"))
+    parser.add_argument("--catalog", type=Path, default=Path("crates/sashiko/tests/fixtures/characters/catalog.json"))
     parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
     if args.gui and not args.game:

@@ -77,9 +77,9 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 検証データ | [ソースレビューと効率整理の証拠](verification/source-review.json) | Graph依存・区間解析と資源探索の前後CPU比較・生sample、Graph／Runtime容量API、通常frameメモリ、表示/descriptorの整理、native再受入、shader故障/改行再現、Blender全量同等性。所見は[検証状況](verification/current.md) |
 | 検証データ | [Bistro素材検証](verification/bistro-assets.json)・[比較画像](verification/bistro-assets-preview.png) | 公式入力hash、全mesh/材質/画像の対応、変換・再生成・CPU画像QA |
 | 検証データ | [Bistro alpha解釈](verification/bistro-alpha.json)・[近景比較画像](verification/bistro-alpha-preview.png) | 2材質の元値・全mip、Falcor一次ソース、alpha保持と不透明化の比較・確定方針 |
-| 検証データ | [Bistro描画条件](../tools/bistro/conditions.json)・[設定検証と実行記録](verification/bistro-conditions.json)・[CPUプレビュー](verification/bistro-conditions-preview.png) | 固定7視点・巡回・sun/IBL/露出、照明候補、二API比較と性能校正の条件 |
+| 検証データ | [Bistro描画条件](../examples/renderer-scenes/assets/bistro/conditions.json)・[設定検証と実行記録](verification/bistro-conditions.json)・[CPUプレビュー](verification/bistro-conditions-preview.png) | 固定7視点・巡回・sun/IBL/露出、照明候補、二API比較と性能校正の条件 |
 | 検証データ | [基盤比較の実機小試作](verification/foundation-comparison.json) | 固定wgpu、二APIのowned Raster/Compute、期待byte、検証flagsの負の対照、source hashと未確認範囲 |
-| 素材 | [Bistro LFS素材](../assets/bistro/README.md)・[manifest](../assets/bistro/manifest.json) | 公式原本・検証済み屋外glTF・環境HDR、取得・ライセンスと全ファイルhash |
+| 素材 | [Bistro LFS素材](../examples/renderer-scenes/assets/bistro/README.md)・[manifest](../examples/renderer-scenes/assets/bistro/manifest.json) | 公式原本・検証済み屋外glTF・環境HDR、取得・ライセンスと全ファイルhash |
 | 検証データ | [現在のフレーム計測](verification/current-metrics.json) | headless／二API Windows表示の環境、CPU／GPU・VSync別統計と生sample |
 | 検証データ | [通常フレームのメモリ計測](verification/frame-memory.json) | CPU確保/再確保/解放とnativeイベントの観測範囲、変動フレームの基準値、ゼロ目標の未達状況 |
 | 検証データ | [RenderGraph比較計測](verification/rendergraph-metrics.json) | 資源cache、標準draw batchの共有／異なるmesh比較、統計・生sample、RGBA照合 |

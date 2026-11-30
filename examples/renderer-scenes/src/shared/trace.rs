@@ -149,7 +149,7 @@ pub(crate) fn ready(
             "warmup_done": true, "warmup_frames": options.warmup,
             "measured_frames": options.frames, "fixture": options.fixture,
             "identity": identity,
-            "conditions_path": concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/bistro/conditions.json"),
+            "conditions_path": concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/renderer-scenes/assets/bistro/conditions.json"),
             "conditions_sha256": identity["conditions_sha256"],
             "cook_manifest_path": options.manifest.map(std::path::absolute).transpose()?,
             "cook_manifest_sha256": identity["cook_manifest_sha256"],

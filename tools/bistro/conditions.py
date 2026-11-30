@@ -196,7 +196,7 @@ def load_conditions(path, *, verify_inputs=False, repository_root=None):
     path = Path(path)
     config = validate_conditions(json.loads(path.read_text(encoding="utf-8")))
     if verify_inputs:
-        verify_input_files(config, repository_root or path.resolve().parents[2])
+        verify_input_files(config, repository_root or Path(__file__).resolve().parents[2])
     return config
 
 

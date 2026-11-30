@@ -183,8 +183,7 @@ mod tests {
     #[test]
     fn interleave_shared_cooked_and_composed_outputs() -> PipelineResult<()> {
         let catalog = CharacterCatalog::open(
-            &Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/survivor/characters/catalog.json"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
         )?;
         let mut model = catalog.load(catalog.id("primary").unwrap())?;
         let clip = model.prepare_pose_clip("walk")?;
@@ -235,8 +234,7 @@ mod tests {
     #[test]
     fn mixed_clips_keep_order_across_workers_tail_and_retry() -> PipelineResult<()> {
         let catalog = CharacterCatalog::open(
-            &Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/survivor/characters/catalog.json"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
         )?;
         let mut model = catalog.load(catalog.id("primary").unwrap())?;
         let rate = 60.try_into()?;

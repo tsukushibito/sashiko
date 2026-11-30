@@ -10,11 +10,11 @@
 
 Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Khronos PBR Neutral と自動露出。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/current.md#standard-daylight)
 
-Windows では次のように準備する。Python に NumPy と OpenCV が必要。Bistro は変換済みの屋外素材と同梱 HDR を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
+Windows では次のように準備する。Python に NumPy と OpenCV が必要。Bistro は変換済みの屋外素材と同梱 HDR を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
 
 ```powershell
 $out = "build/tasks/sashiko-uxpp"
-git lfs pull --include="assets/bistro/converted/**,assets/bistro/environment/*.hdr"
+git lfs pull --include="examples/renderer-scenes/assets/bistro/converted/**,examples/renderer-scenes/assets/bistro/environment/*.hdr"
 git clone --filter=blob:none --sparse https://github.com/KhronosGroup/glTF-Sample-Assets.git "$out/khronos"
 git -C "$out/khronos" sparse-checkout set Models/Sponza/glTF
 git -C "$out/khronos" checkout 4995a638c96dbc94376d3d6164e70fee3ac7f7a2
@@ -74,8 +74,8 @@ python -B tools/namaqualand/package_windows.py "$vsm" target/release/scene-viewe
 メッシュと画像を段階的に読む開発用シーンは、固定常駐の歩行パッケージから新しい出力先へ生成する。既定では最低詳細の画像は最長辺512 px、原型の追加予算は768 MiB・40件、転送予算は1回32 MiB。動作の比較には両パッケージに同じカメラ経路を渡す。ストリーミング版への変換と Windows 用 ZIP の作成は、元の `display.json` と、AgX を選んだ場合の `agx-base.rgba16f` を引き継ぐ。
 
 ```powershell
-python -B tools/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10/stream --route assets/namaqualand/walk.json
-target/release/scene-viewer.exe --api d3d12 build/tasks/sashiko-ief4.10/stream rock --walk-route assets/namaqualand/walk.json
+python -B tools/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10/stream --route examples/renderer-scenes/assets/namaqualand/walk.json
+target/release/scene-viewer.exe --api d3d12 build/tasks/sashiko-ief4.10/stream rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
 既存アプリが所有するWindowsウィンドウを `DisplayScene::window` に渡す。次のコードは作成済みイベントループの描画ハンドラーで使う公開APIを示す。`pose` はパッケージの名前付きビューまたはアプリから渡した `PerspectiveView`、`extent` はクライアント領域のピクセル寸法。
@@ -117,7 +117,7 @@ npm install --prefix .tools/namaqualand-meshopt meshoptimizer@0.23.0
 & $python tools/namaqualand/prepare.py $task "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
 cargo build --locked --release -p sashiko-asset-cook -p renderer-scenes --features renderer-scenes/scene-viewer --bin sashiko-asset-cook --bin scene-viewer
 target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$task/package"
-target/release/scene-viewer.exe "$task/package" rock --walk-route assets/namaqualand/walk.json
+target/release/scene-viewer.exe "$task/package" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
 R で30秒の固定経路と自由移動を切り替える。Home で初期視点に戻り、L で通常と最高詳細を切り替える。F12 で現在のカメラの PNG を作業ディレクトリに保存する。自由移動では WASD で前後左右へ移動し、矢印キーで視線を変える。Esc で終了する。静止画の視点名は `rock`、`flowers`、`vista`。最高詳細は書き出した各配置の元形状、通常は同じ位置・材質・テクスチャで距離に応じて簡略形状を使う。どちらも対象資産を起動時に常駐させる。
@@ -187,7 +187,7 @@ GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_B
 
 ```powershell
 $ref = "build/tasks/sashiko-ya35.7"
-git lfs pull --include="assets/verification/namaqualand-near-csm-evidence.zip"
+git lfs pull --include="docs/verification/evidence/namaqualand-near-csm-evidence.zip"
 # 保存済み影ベンチマークの画像ハッシュを再現するため、当時の空と設定を使う。
 $archive = "$task/shadow-reference-tools.zip"
 git archive --format=zip "--output=$archive" 5ef3142b -- tools/namaqualand assets/namaqualand
@@ -201,20 +201,20 @@ target/release/sashiko-asset-cook.exe scene "$historical/gltf/section.gltf" "$hi
 python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-walk"
 python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-stills" --mode scene
 cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
-target/release/scene-viewer.exe --api vulkan "$ref/restored-walk" rock --walk-route assets/namaqualand/walk.json
+target/release/scene-viewer.exe --api vulkan "$ref/restored-walk" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "$ref/flowers-4k.png"
 ```
 
-経路を測る場合は `--benchmark-route assets/namaqualand/walk.json 出力.json` を使う。両APIの9視点、UE5の同一経路計測、単体植生の対照を保存している。[比較結果](../verification/current.md#near-csm)
+経路を測る場合は `--benchmark-route examples/renderer-scenes/assets/namaqualand/walk.json 出力.json` を使う。両APIの9視点、UE5の同一経路計測、単体植生の対照を保存している。[比較結果](../verification/current.md#near-csm)
 
 同じベイク・カメラで太陽VSMを表示するには、上で復元した歩行パッケージを使ってVSM用マニフェストを展開する。通常のアプリでは `settings.virtual_shadows` が太陽VSMの切替設定となる。[VSMの画質・速度](../verification/current.md#太陽vsmのページ管理と受光)
 
 ```powershell
 $vsm = "build/tasks/sashiko-ya35.8/restored-walk"
-git lfs pull --include="assets/verification/namaqualand-vsm-evidence.zip"
-python tools/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive assets/verification/namaqualand-vsm-evidence.zip
+git lfs pull --include="docs/verification/evidence/namaqualand-vsm-evidence.zip"
+python tools/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive docs/verification/evidence/namaqualand-vsm-evidence.zip
 python tools/namaqualand/partition_shadows.py "$vsm" --primitive 53 --cell-size 4 --shadow-lods 65 38 64 48 --lod-bias 1
-target/release/scene-viewer.exe --api vulkan "$vsm" rock --walk-route assets/namaqualand/walk.json
+target/release/scene-viewer.exe --api vulkan "$vsm" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
 <a id="namaqualand-ue-sky"></a>
@@ -260,8 +260,8 @@ Sashikoの生成先には新しいディレクトリを指定する。入力は�
 ```powershell
 $fixed = "build/tasks/sashiko-2064"
 target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$fixed/recooked" --texture-policy "$task/reference-textures.json"
-git lfs pull --include="assets/verification/namaqualand-tangent-evidence.zip"
-Expand-Archive assets/verification/namaqualand-tangent-evidence.zip "$fixed/evidence"
+git lfs pull --include="docs/verification/evidence/namaqualand-tangent-evidence.zip"
+Expand-Archive docs/verification/evidence/namaqualand-tangent-evidence.zip "$fixed/evidence"
 python "$fixed/evidence/rebind.py" $aligned "$fixed/recooked" "$fixed/aligned"
 target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 ```
@@ -269,65 +269,11 @@ target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 旧CSM・VSM測定を復元するときは、上記の復元ツールが旧マニフェストのSHA-256に一致するメッシュを使う。[再クック前後の通常照明とワールド法線](../verification/current.md#namaqualand-tangents)
 
 <a id="landscape"></a>
+<a id="landscape-の原画と比較する"></a>
 
-## Landscape の検証用データ
+## Landscape の過去の検証
 
-PBRT 入力と変換結果を照合するためのデータを保持しています。従来の専用ビューワーの画像と再現条件は[当時の手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#landscape)を参照してください。
-
-### cook 済みシーンを表示する
-
-展開済みの全景 glTF から、ジオメトリ・材質・テクスチャ・環境を含む配布ディレクトリを作ります。Windows ビューアは WASD で移動し、矢印キーで向きを変えます。Esc で終了します。
-
-```powershell
-cargo run --release --locked -p sashiko-asset-cook -- scene build/landscape-overview/landscape.gltf assets/landscape/overview-settings.json build/overview-package
-cargo run --release --locked -p renderer-scenes --features scene-viewer --bin scene-viewer -- build/overview-package view-0
-target/release/scene-viewer.exe build/overview-package view-4 --capture build/water.png
-```
-
-ウィンドウと 4K キャプチャは同じ `scene.json` と `objects/` を読みます。パッケージを別の場所へ移すときはこの2つを一緒にコピーします。小型の別シーンでも同じ経路を使えます。
-
-```powershell
-target/release/sashiko-asset-cook.exe scene tools/sashiko-asset-cook/tests/equipment/source/comparison.gltf tools/sashiko-asset-cook/tests/fixtures/comparison-view.json build/comparison-package
-target/release/scene-viewer.exe build/comparison-package front
-```
-
-アプリに組み込む場合は `sashiko_asset::scene::DisplayScene::window` にパッケージのディレクトリ、ビュー名、表示サイズ、アプリのウィンドウとバックエンドを渡します。返されたシーンの `input()` をフレームに渡して描画します。ヘッドレスでは `DisplayScene::headless` を使います。GPU アップロードは両方のコンストラクター内で完了します。[表示ホストの実装](../../examples/renderer-scenes/src/bin/scene-viewer.rs)
-
-### PBRT v4 をシーンパッケージに変換する
-
-固定版の全ファイルを取得し、カメラを定義したファイルを `scene` に渡します。同じ入力で再実行すると、取得済みファイルを Git blob のサイズとハッシュで照合し、欠損・破損分だけを再取得します。各ファイルは検証後に公開されるため、中断後も同じコマンドで再開できます。
-
-```powershell
-python tools/landscape/reference.py
-$scene = 'build/landscape-cache/30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572'
-cargo run --release --locked -p sashiko-asset-cook -- scene "$scene/view-0.pbrt" assets/landscape/pbrt-settings.json build/full-package
-python tools/landscape/check_import.py build/full-package $scene
-python tools/landscape/check_masks.py build/full-package $scene
-```
-
-PBRT の静的な透視カメラ、RGB film、画像付き infinite light、Include、Attribute/Object スコープ、ObjectInstance、変換行列・平行移動・回転・拡縮、ReverseOrientation、名前付き材質、PNG imagemap、バイナリ little-endian 三角形 PLY に対応します。PLY は位置のみ、または位置・法線・UV の順の入力に対応します。共有形状は配置ごとに複製せず、glTF と同じ頂点・接線・材質・画像の形式に変換します。出力先と同階層の `.sashiko-pbrt-cache` に、入力・変換器・縮尺・面向きから識別したメッシュを保存します。再利用時に出力のハッシュを照合します。
-
-Landscape のレシピは原点からの距離を m に換算し、X 軸の反転を頂点・法線・巻き順・接空間・配置・カメラ・光源に適用します。`pbrt.region_xz_metres` を `[xmin,zmin,xmax,zmax]` としてレシピのコピーに追加すると、原点からの **PBRT 側の軸** で指定した半開区間に原点が入る植物配置を変換します。直接宣言された地形や水面は、全頂点を世界座標に移した境界ボックスが区画と交差する場合に含めます。レシピを移動する場合は環境マップへの相対パスも合わせます。
-
-パッケージには原作者、出典、CC BY 4.0、改変内容、物理カメラ・フィルム設定、元解像度の等面積 HDR、形状ごとの diffuse・coateddiffuse・diffusetransmission・dielectric と画像を保存します。対話表示は PBR 近似を使います。cook の診断には入力ファイルと行番号、材質近似やゼロ面積形状の法線補完が出ます。未対応の命令・形状・材質はエラーになります。
-
-別の PBRT 入力を同じ経路で表示する例です。このシーンには2色の三角形を持つ原型と2つの配置があります。
-
-```powershell
-target/release/sashiko-asset-cook.exe scene tools/sashiko-asset-cook/tests/fixtures/pbrt/postcards.pbrt tools/sashiko-asset-cook/tests/fixtures/comparison-view.json build/cards
-target/release/scene-viewer.exe build/cards postcards
-```
-
-等面積 HDR を使う PBRT 入力では、cook 時に同じ光源から拡散照度マップ・GGX反射マップ・BRDF LUT を作ります。Landscape では空に太陽円盤が含まれるため、この段階のレシピでは追加の方向光を0 luxとしています。空とフィルムだけを切り分けるには次を実行します。EXR は ISO と白色点を反映した線形 RGB、PNG は同じ値から sRGB 変換した結果です。撮影条件はパッケージから読みます。
-
-```powershell
-target/release/scene-viewer.exe build/full-package view-0 --sky build/sky-linear.exr build/sky-display.png
-python tools/landscape/check_ibl.py build/full-package
-```
-
-### Landscape の原画と比較する
-
-過去の全景・局所画質比較の閾値と再現コマンドは[固定版の手順](https://github.com/tsukushibito/sashiko/blob/9a01f9920944e634be1bf459683465db37bb34a1/docs/guides/examples.md#landscape-の原画と比較する)を参照してください。
+画像、使用素材、再現手順は[整理前のガイド](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/docs/guides/examples.md#landscape)を参照してください。汎用 PBRT インポーターの入力例は[クッカーのテスト素材](../../tools/sashiko-asset-cook/tests/fixtures/pbrt)にあります。
 
 ## ゲーム更新を Rust で書く
 
@@ -461,10 +407,10 @@ cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -
 
 ### Bistro で局所的な鏡面反射を使う
 
-`tools/bistro/reflection-probes.json` の各項目に、キャプチャ位置、箱の最小・最大座標、境界から内側へのフェード幅をメートルで指定します。ひさし下と奥の客席で 1 個ずつ使っています。アセットビルドでは `BakeScene::bake_reflection_probes(&placements, [day, dusk])?` を呼びます。
+`examples/renderer-scenes/assets/bistro/reflection-probes.json` の各項目に、キャプチャ位置、箱の最小・最大座標、境界から内側へのフェード幅をメートルで指定します。ひさし下と奥の客席で 1 個ずつ使っています。アセットビルドでは `BakeScene::bake_reflection_probes(&placements, [day, dusk])?` を呼びます。
 
 ```powershell
-cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --reflection-probes tools/bistro/reflection-probes.json --output .tools/bistro.reflections
+cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes.json --output .tools/bistro.reflections
 cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --look lumberyard-day --view bistro-corner --reflection-probes .tools/bistro.reflections --baked-lighting .tools/bistro.gi --frames 5 --width 960 --height 530 --output .tools/bistro-local
 ```
 
@@ -507,7 +453,7 @@ cargo run --locked --release -p sashiko-renderer --features vulkan --example tex
 
 コマンドの `--example` の値を表の名前に替えて実行できる。WindowsのD3D12ではfeatureと末尾の引数をともに `d3d12` に替える。
 `toon_views` と `mixed_post` は、選んだ API 用の `toon.frag` を
-`assets/verification/shaders` から読み込む。配布時は `SASHIKO_EXAMPLE_SHADER_ROOT` に
+`crates/sashiko-renderer/tests/fixtures/shaders` から読み込む。配布時は `SASHIKO_EXAMPLE_SHADER_ROOT` に
 アセットのルートを指定できる。`mixed_post` では同じルートに使用する Bloom のモジュールも含める。
 ヘッドレスの各例は描画結果を読み戻して確認する。エンジン側のイベントループへ組み込む際の起動・更新・解放は[ビューとアセットの手順](tooling.md#scene-materials)、
 実際のフレーム処理は[共通のサンプルコード](../../crates/sashiko-renderer/examples/support/views.rs)を参照。
@@ -632,7 +578,7 @@ Bistro はフレームごとにカメラ行列、クリップ距離、太陽の�
 [現行 Bistro と ORCA 公式画像の見開き・拡大比較](../verification/current.md#bistro-daylight)を再生成するには、上記のベイク手順で昼の HDR 環境から作成した 3 時刻の拡散アセットと局所反射アセットを使います。公式画像を `.tools/Bistro_Exterior_1.png` に保存して次を実行します。[ORCA 屋外画像 1](https://d29g4g2dyqv443.cloudfront.net/sites/default/files/akamai/Bistro_Exterior_1.png)
 
 ```powershell
-cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes tools/bistro/reflection-probes.json --output .tools/bistro-hdr-day.reflections
+cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes.json --output .tools/bistro-hdr-day.reflections
 cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --pipeline forward --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --baked-lighting .tools/bistro.gi --reflection-probes .tools/bistro-hdr-day.reflections --look lumberyard-day --view bistro-corner --scenario-blend 0 --width 1920 --height 1061 --output .tools/current-orca-day
 python tools/bistro/compare_daylight.py .tools/Bistro_Exterior_1.png .tools/current-orca-day .tools/orca-day.png --details .tools/orca-details.png
 ```
@@ -664,7 +610,7 @@ python tools/bistro/awning_reference.py .tools/bistro-cook/full-a3/manifest.json
 ```powershell
 $trial = '.tools/bistro-upper-awning'
 New-Item -ItemType Directory -Force -Path $trial | Out-Null
-target/release/renderer-scenes-bake.exe --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes tools/bistro/reflection-probes-awning.json --output "$trial/day.reflections"
+target/release/renderer-scenes-bake.exe --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes-awning.json --output "$trial/day.reflections"
 $common = @('--api','vulkan','--pipeline','forward','--manifest','.tools/bistro-cook/full-a3/manifest.json','--ibl-manifest','.tools/b3/ibl-final/manifest.json','--baked-lighting','.tools/bistro.gi','--reflection-probes',"$trial/day.reflections",'--view','bistro-corner','--look','lumberyard-day','--width','1920','--height','1061','--warmup','1','--frames','1','--inflight','1','--aa-off')
 target/release/renderer-scenes.exe @common --lighting-pass beauty --output "$trial/beauty"
 target/release/renderer-scenes.exe @common --lighting-pass specular --output "$trial/specular"

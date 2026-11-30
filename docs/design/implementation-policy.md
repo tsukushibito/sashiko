@@ -1434,7 +1434,7 @@ UV/normal境界での頂点分割を考慮し、FBXからの変換を無損失�
 
 実配布`Bistro_v5_2.zip`は894,377,473 byteで、FBX独立解析は1,296 mesh Model・2,832,120三角形、
 132材質・405画像を確認した。全meshにauthored normalとTextureUV/LightMapUVがあり、tangent/colorはない。
-原本ZIP・検証済みglTF一式・環境HDRと比較PNGは[素材一覧](../../assets/bistro/README.md)のとおりGit LFSで共有し、
+原本ZIP・検証済みglTF一式・環境HDRと比較PNGは[素材一覧](../../examples/renderer-scenes/assets/bistro/README.md)のとおりGit LFSで共有し、
 パス・byte数・SHA-256をmanifestへ固定する。作業用展開・Blender・host用中間データは`.tools/`に分ける。
 標準のBlender処理が削除する2,894重複面には、逆向き980面、異なる法線やUVも含まれる。
 検証profileでは頂点indexだけを分離し、全三角形・向き・材質・属性を保持して通常のMesh検査を通す。
@@ -1471,10 +1471,10 @@ mesh/material対応表と資源から削除する決定ではない。原本・�
 
 根拠を次の順で照合した。
 
-- 配布同梱[README](../../assets/bistro/source/README.txt)はBaseColor alphaを不透明度と定義する。
+- 配布同梱[README](../../examples/renderer-scenes/assets/bistro/source/README.txt)はBaseColor alphaを不透明度と定義する。
   FBXの両材質には`Opacity=1`と`TransparencyFactor=1`があるが、texture接続もある。
   scalar値だけからtexture alphaを無視することはできない。屋外`.pyscene`にはFBX読込と環境画像の設定だけがあり、材質overrideはない。
-- [CHANGELOG](../../assets/bistro/source/CHANGELOG.txt)のv5はFalcor 4.0向けと記載する。v5.2は屋外alphaの修正を記載しない。
+- [CHANGELOG](../../examples/renderer-scenes/assets/bistro/source/CHANGELOG.txt)のv5はFalcor 4.0向けと記載する。v5.2は屋外alphaの修正を記載しない。
   配布物にFalcorのexact commitは指定されていないため、4.0.1の固定ソースを参照実装として調べた。
   [DDS loader](https://github.com/NVIDIAGameWorks/Falcor/blob/c53908dd7930c031eb28b7ee49025eb27a833d64/Source/Falcor/Core/API/TextureLoader.cpp#L388)のDXT5からBC3への対応、
   alpha付きformat、[material](https://github.com/NVIDIAGameWorks/Falcor/blob/c53908dd7930c031eb28b7ee49025eb27a833d64/Source/Falcor/Scene/Material/Material.cpp)のmask選択と
@@ -1531,7 +1531,7 @@ CSM資料のD3D10/11向け実装説明をD3D12のAPI契約へ流用しない。
 
 #### 固定した描画・比較入力
 
-`sashiko-7ft.1.1`の再現入力は[conditions.json](../../tools/bistro/conditions.json)にまとめる。
+`sashiko-7ft.1.1`の再現入力は[conditions.json](../../examples/renderer-scenes/assets/bistro/conditions.json)にまとめる。
 素材版・全mesh/material・alphaは上記の確定方針を引き継ぎ、屋外全体を対象とする。
 固定視点は全景、路地、Vespaの材質近景、glass、瓶のlabel、巡回中間・折返しの7件とした。
 全景は縦FOV 48度・JSONの仮想注視点を使い、全meshの保守的な境界を各辺5%以上の余白付きで画面内へ収める。

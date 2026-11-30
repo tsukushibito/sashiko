@@ -8,7 +8,7 @@ import re
 
 def verify(root, *, pointers=False):
     root = root.resolve()
-    manifest = json.loads((root / "assets/bistro/manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "examples/renderer-scenes/assets/bistro/manifest.json").read_text(encoding="utf-8"))
     if manifest["schema_version"] != 1:
         raise ValueError("Unsupported Bistro manifest version")
     expected = set()
@@ -36,8 +36,8 @@ def verify(root, *, pointers=False):
                     raise ValueError(f"Asset SHA-256 differs: {name}")
         total += size
     actual = {path.relative_to(root).as_posix()
-              for pattern in ("assets/bistro/source/*.zip", "assets/bistro/converted/**/*",
-                              "assets/bistro/environment/*.hdr", "docs/verification/bistro-*-preview.png")
+              for pattern in ("examples/renderer-scenes/assets/bistro/source/*.zip", "examples/renderer-scenes/assets/bistro/converted/**/*",
+                              "examples/renderer-scenes/assets/bistro/environment/*.hdr", "docs/verification/bistro-*-preview.png")
               for path in root.glob(pattern) if path.is_file()}
     if actual != expected:
         raise ValueError(f"Manifest coverage differs: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")

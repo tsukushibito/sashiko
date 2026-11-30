@@ -564,7 +564,7 @@ fn print_help() {
 
 Scenes and output
   --api vulkan|d3d12             Default: {DEFAULT_API}
-  --shader-assets DIR            Default: assets/bistro/shaders
+  --shader-assets DIR            Default: crates/sashiko-renderer/standard-shaders
   --output DIR                   Default: .tools/bistro-runtime
   --look reference|lumberyard-day
   --view bistro-corner|street|overview|material-detail|glass-detail|label-detail|street-mid|street-end|route

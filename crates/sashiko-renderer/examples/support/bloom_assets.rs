@@ -14,7 +14,8 @@ pub fn read(format: ShaderFormat, name: &str) -> Result<Vec<u8>, Box<dyn Error>>
     let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/sashiko-renderer/standard-shaders")
         });
     let path = root
         .join(format.asset_directory())

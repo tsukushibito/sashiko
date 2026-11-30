@@ -904,3 +904,29 @@ fn upload(
 
 #[cfg(all(test, feature = "vulkan-presentation"))]
 mod visibility_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perspective_projects_to_pixel_centres_with_optional_horizontal_mirror() -> PipelineResult<()>
+    {
+        for (mirror_x, expected_x) in [(false, 4.5), (true, 3.5)] {
+            let view = PerspectiveView {
+                position: [1., 2., 3.],
+                forward: [0., 0., -1.],
+                up: [0., 1., 0.],
+                vertical_fov_degrees: 90.,
+                mirror_x,
+            };
+            let camera = view.camera([8, 4], [0.1, 100.])?;
+            let matrix = Mat4::from_cols_array_2d(&camera.camera.clip_from_world());
+            // Half a unit right and up, two units in front of the eye.
+            let ndc = matrix.project_point3(Vec3::new(1.5, 2.5, 1.));
+            assert!((4. * (1. + ndc.x) - expected_x).abs() < 0.001);
+            assert!((2. * (1. + ndc.y) - 1.5).abs() < 0.001);
+        }
+        Ok(())
+    }
+}

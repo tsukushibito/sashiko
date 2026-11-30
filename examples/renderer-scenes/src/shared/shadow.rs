@@ -480,7 +480,7 @@ mod tests {
     fn every_fixed_view_and_blend_interval_retains_pcf_margin() {
         let conditions: serde_json::Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tools/bistro/conditions.json"
+            "/../../examples/renderer-scenes/assets/bistro/conditions.json"
         )))
         .unwrap();
         let conditions = super::super::camera::Conditions::parse(&conditions).unwrap();

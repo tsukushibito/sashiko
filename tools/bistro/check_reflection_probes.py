@@ -47,7 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ["control", "local", "weights", "radiance"]:
         parser.add_argument(arg, type=Path)
-    parser.add_argument("--layout", type=Path, default=Path(__file__).with_name("reflection-probes.json"))
+    parser.add_argument("--layout", type=Path, default=Path(__file__).resolve().parents[2] / "examples/renderer-scenes/assets/bistro/reflection-probes.json")
     args = parser.parse_args()
     for directory in [args.control, args.local, args.weights, args.radiance]:
         report = json.loads((directory / "report.json").read_text())

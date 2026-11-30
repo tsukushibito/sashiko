@@ -12,7 +12,7 @@ class LfsAssetsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.asset = self.root / "assets/bistro/converted/scene.bin"
+        self.asset = self.root / "examples/renderer-scenes/assets/bistro/converted/scene.bin"
         self.asset.parent.mkdir(parents=True)
         self.asset.write_bytes(b"1234")
         self.entry = {"path": self.asset.relative_to(self.root).as_posix(), "size": 4,
@@ -20,7 +20,7 @@ class LfsAssetsTests(unittest.TestCase):
         self.write_manifest()
 
     def write_manifest(self):
-        (self.root / "assets/bistro/manifest.json").write_text(
+        (self.root / "examples/renderer-scenes/assets/bistro/manifest.json").write_text(
             json.dumps({"schema_version": 1, "files": [self.entry]}), encoding="utf-8")
 
     def test_same_size_corruption_fails(self):

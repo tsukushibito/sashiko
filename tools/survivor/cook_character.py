@@ -1,7 +1,7 @@
 """Blender 4.5 LTS offline cook for the two Quaternius research subjects.
 
 blender -b -t 1 --factory-startup --python-exit-code 1 -P tools/survivor/cook_character.py \
-    -- <source-directory> assets/survivor/characters
+    -- <source-directory> crates/sashiko/tests/fixtures/characters
 """
 
 import json

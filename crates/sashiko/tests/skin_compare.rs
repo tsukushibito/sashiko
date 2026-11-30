@@ -109,8 +109,7 @@ struct Crowd {
 
 fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> Result<Vec<u8>> {
     let catalog = CharacterCatalog::open(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/survivor/characters/catalog.json"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
     )?;
     let model = catalog.load(catalog.id("primary").unwrap())?;
     let clip = model.clip("walk").unwrap();
@@ -119,7 +118,7 @@ fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> 
     } else {
         let format = api.shader_format();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/survivor/shaders")
+            .join("../../crates/sashiko-renderer/tests/fixtures/shaders")
             .join(format.asset_directory())
             .join(format!("skin.comp.{}", format.extension()));
         sashiko_renderer::mesh::ComputeSkinProgram::import(format, &std::fs::read(path)?)?

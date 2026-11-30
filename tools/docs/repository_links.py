@@ -32,7 +32,9 @@ def main():
         if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
             return value
         target = (source.parent / unquote(url.path)).resolve()
-        if target.is_relative_to(docs) and target != docs / "SUMMARY.md":
+        # The portable book contains only LFS pointers for downloadable evidence.
+        if (target.is_relative_to(docs) and target != docs / "SUMMARY.md"
+                and not target.is_relative_to(docs / "verification/evidence")):
             return value
         if not target.is_relative_to(repo) or not target.exists():
             raise ValueError(f"Invalid repository link in {source}: {value}")

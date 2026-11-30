@@ -130,7 +130,7 @@ def publish(args):
 
     if args.scene == "bistro":
         for name in ("LICENSE.txt", "README.txt"):
-            shutil.copyfile(ROOT / "assets/bistro/source" / name, destination / name)
+            shutil.copyfile(ROOT / "examples/renderer-scenes/assets/bistro/source" / name, destination / name)
     text = json.dumps(descriptor, indent=2, ensure_ascii=False) + "\n"
     with tempfile.NamedTemporaryFile(dir=destination, delete=False) as stream:
         temp = Path(stream.name)

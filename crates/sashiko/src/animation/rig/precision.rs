@@ -51,8 +51,7 @@ fn reference(rig: &Rig, source: &[Transform], target: &[Transform], t: f64) -> V
 
 #[test]
 fn compare_every_joint_origin_palette_and_representative_vertex_to_f64() -> PipelineResult<()> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/survivor/characters/catalog.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json");
     let catalog = CharacterCatalog::open(&path)?;
     let rate = 60.try_into()?;
     for name in catalog.names() {

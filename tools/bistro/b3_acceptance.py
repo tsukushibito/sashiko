@@ -269,7 +269,7 @@ def run(args):
     output = args.output.resolve()
     require(not output.exists(), "Choose a new output directory")
     binaries = {"strict": args.strict_binary.resolve(), "disabled": args.shipping_binary.resolve()}
-    source_paths = {"conditions": ROOT / "tools/bistro/conditions.json",
+    source_paths = {"conditions": ROOT / "examples/renderer-scenes/assets/bistro/conditions.json",
                     "shaders": ROOT / "tools/shaders/standard-reviewed.json",
                     "driver": Path(__file__).resolve(),
                     "resource_driver": ROOT / "tools/bistro/resource_acceptance.py",

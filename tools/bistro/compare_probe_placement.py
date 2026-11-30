@@ -51,7 +51,7 @@ def load(root, scene, view, method):
 
 
 def sponza_regions(view, depth):
-    conditions = json.loads((Path(__file__).resolve().parents[1] / "sponza/conditions.json").read_text())
+    conditions = json.loads((Path(__file__).resolve().parents[2] / "examples/renderer-scenes/assets/sponza/conditions.json").read_text())
     camera = next(v for v in conditions["views"] if v["name"] == view)
     eye = np.array(camera["position"])
     forward = unit(np.array(camera["target"]) - eye)

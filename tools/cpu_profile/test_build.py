@@ -17,7 +17,7 @@ class BuildTests(unittest.TestCase):
         for name in ("examples/renderer-scenes/Cargo.toml",
                      "examples/renderer-scenes/src/shared/ibl-fixture-brdf.rgba16f",
                      "tools/example-support/Cargo.toml",
-                     "tools/bistro/conditions.json",
+                     "examples/renderer-scenes/assets/bistro/conditions.json",
                      "tools/bistro/ibl.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
                      "tools/shaders/webgpu-manifest.json",

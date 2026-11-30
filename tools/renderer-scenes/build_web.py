@@ -66,7 +66,7 @@ def main():
         subprocess.run([
             "cargo", "run", "--quiet", "--locked", "-p", "sashiko-asset-cook", "--",
             "shader", "package", "--backend", "webgpu", "--profile", profiles / "bistro.json",
-            "--profile", profiles / "sponza.json", "--source", ROOT / "assets/bistro/shaders",
+            "--profile", profiles / "sponza.json", "--source", ROOT / "crates/sashiko-renderer/standard-shaders",
             "--output", output / "shaders",
         ], cwd=ROOT, check=True)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")

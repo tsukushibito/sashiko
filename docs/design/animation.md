@@ -62,7 +62,7 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 Survivor の Blender インポーターはメッシュと動作を取り出し、クックツールの `sashiko_skin` に出力を渡す。SURSKIN1 は頂点・三角形インデックス・フレーム順の関節行列を格納する。SURSKIN2 はメッシュ空間のバインド姿勢と各関節の親番号を加える。[スキンの書き手](../../tools/sashiko-asset-cook/python/sashiko_skin.py)
 
-`sashiko_asset::skin::Skin::decode` は各セクションの長さ、インデックスとウェイトの範囲を確認して読み込む。ゲーム側は得られた属性と行列から描画用の頂点・可逆な変換・階層を準備する。共通の試験データを Python の出力とバイト単位で比較し、Rust 側で属性・階層・全フレームの関節順を照合する。[SURSKIN1](../../assets/verification/animation/v1.skin)・[SURSKIN2](../../assets/verification/animation/v2.skin)
+`sashiko_asset::skin::Skin::decode` は各セクションの長さ、インデックスとウェイトの範囲を確認して読み込む。ゲーム側は得られた属性と行列から描画用の頂点・可逆な変換・階層を準備する。共通の試験データを Python の出力とバイト単位で比較し、Rust 側で属性・階層・全フレームの関節順を照合する。[SURSKIN1](../../crates/sashiko-asset/tests/fixtures/skin/v1.skin)・[SURSKIN2](../../crates/sashiko-asset/tests/fixtures/skin/v2.skin)
 
 ## GPU スキニングとマルチパス
 

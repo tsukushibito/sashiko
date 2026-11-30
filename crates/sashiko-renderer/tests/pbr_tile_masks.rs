@@ -165,7 +165,7 @@ mod native {
         let graph_capacity = GraphCapacity::default();
         let format = config.shader_format();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/bistro/shaders")
+            .join("../../crates/sashiko-renderer/standard-shaders")
             .join(format.asset_directory());
         let bytes =
             std::fs::read(root.join(format!("{}.{}", TileCulling::MODULE, format.extension())))

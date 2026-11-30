@@ -92,8 +92,8 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     let blue = materials.create_custom(&blend, &[("color", Value::Color([0., 0., 1., 0.5]))])?;
     let format = config.shader_format();
     let programs = GeometryPrograms::import(technique, format, true, |name| {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/sashiko-renderer/standard-shaders");
         Ok(std::fs::read(
             root.join(format.asset_directory())
                 .join(format!("{name}.{}", format.extension())),
@@ -101,7 +101,8 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     })?;
     let shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
         format,
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/sashiko-renderer/standard-shaders"),
     );
     let mut standard = StandardPipeline::new(
         programs,

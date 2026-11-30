@@ -182,7 +182,7 @@ impl Scene {
                 _ => return Err("unsupported native visibility backend".into()),
             };
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/bistro/shaders")
+                .join("../../crates/sashiko-renderer/standard-shaders")
                 .join(format.asset_directory())
                 .join(format!(
                     "{}.{}",

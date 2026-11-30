@@ -157,15 +157,15 @@ def gltf_usage(model, material_index):
 
 def inspect(source, audit_path, gltf_path, *, root, archive=None, prepared=None):
     source, root = source.resolve(), root.resolve()
-    default_archive = root / "assets/bistro/source/Bistro_v5_2.zip"
+    default_archive = root / "examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip"
     archive = (archive or default_archive).resolve()
     manifest_result = verify(root)
     if archive == default_archive.resolve():
         # The full manifest verification just hashed this archive. Reuse that
         # verified record; a custom archive still needs its own content check.
-        manifest = json.loads((root / "assets/bistro/manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads((root / "examples/renderer-scenes/assets/bistro/manifest.json").read_text(encoding="utf-8"))
         entry = next(item for item in manifest["files"]
-                     if item["path"] == "assets/bistro/source/Bistro_v5_2.zip")
+                     if item["path"] == "examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip")
         archive_record = {"bytes": entry["size"], "sha256": entry["sha256"]}
     else:
         archive_record = file_record(archive)
@@ -239,10 +239,10 @@ def inspect(source, audit_path, gltf_path, *, root, archive=None, prepared=None)
             materials.append(record)
     return {"schema_version": 1,
             "scope": "Pinned source/current-artifact facts only; no artist-intent or Renderer/GPU acceptance claim",
-            "archive": {"path": "assets/bistro/source/Bistro_v5_2.zip", **archive_record},
+            "archive": {"path": "examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip", **archive_record},
             "source_fbx": fbx_record, "source_audit": file_record(audit_path),
             "source_documents": documents, "materials": materials,
-            "unchanged_payloads": {**manifest_result, "manifest": file_record(root / "assets/bistro/manifest.json"),
+            "unchanged_payloads": {**manifest_result, "manifest": file_record(root / "examples/renderer-scenes/assets/bistro/manifest.json"),
                                    "meaning": "Every shared source/converted/environment/comparison-preview payload matches the current manifest"},
             "not_executed": ["Original Falcor executable rendering", "Renderer/native GPU rendering",
                              "Artist-intent confirmation", "Final runtime camera/lighting selection"]}

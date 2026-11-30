@@ -34,7 +34,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let mat = materials.create_pbr(PbrParams::default())?;
     let format = api.shader_format();
     let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/survivor/shaders")
+        .join("../../crates/sashiko-renderer/tests/fixtures/shaders")
         .join(format.asset_directory())
         .join(format!("skin.comp.{}", format.extension()));
     let program =

@@ -418,8 +418,8 @@ mod tests {
     use super::*;
     #[test]
     fn catalog_tracks_reach_headless_and_skeletal_playback() -> PipelineResult<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/survivor/characters/catalog.json");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json");
         let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
         let model = &mut data["models"]["primary"];
         model["clips"]["walk"]["frames"] = 2.into();
@@ -446,7 +446,7 @@ mod tests {
     }
     #[test]
     fn legacy_skin_prepares_direct_palette_playback() -> PipelineResult<()> {
-        let legacy = include_bytes!("../../../assets/verification/animation/v1.skin");
+        let legacy = include_bytes!("../../../crates/sashiko-asset/tests/fixtures/skin/v1.skin");
         let mesh = SkinnedModel::decode(legacy)?;
         let rate = NonZeroU32::new(60).unwrap();
         let clips = BTreeMap::from([(

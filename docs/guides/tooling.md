@@ -13,7 +13,7 @@
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。等面積 HDR の変換は `environment_map.py` を共有する。 |
-| シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`landscape/`（PBRT 入力照合）、`survivor/`（キャラクター・環境素材） |
+| シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
 | 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
 | 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
@@ -125,9 +125,9 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 ## 実行時に外部シェーダーを読み込む
 
 Bistro の標準・参照レシピと `renderer-scenes-graph` の Neutral トーンマップと SDR 出力は、起動時に
-`--shader-assets DIR`（既定は作業ディレクトリから見た `assets/bistro/shaders`）から
+`--shader-assets DIR`（既定は作業ディレクトリから見た `crates/sashiko-renderer/standard-shaders`）から
 選択した API 用のフラグメントを読み込む。再生成するには、リポジトリのルートで
-`python tools/shaders/cook.py --backend vulkan --output assets/bistro/shaders output/tone_neutral.frag output/sdr.frag output/sdr_fxaa.frag`
+`python tools/shaders/cook.py --backend vulkan --output crates/sashiko-renderer/standard-shaders output/tone_neutral.frag output/sdr.frag output/sdr_fxaa.frag`
 を実行する。これはオフスクリーン計測用の組み合わせで、FXAA 切替の比較にも使える。
 ウィンドウ表示では設定に応じて `output/sdr_linear.frag` または `output/sdr_fxaa_linear.frag` を含める。
 D3D12 配布には `--backend d3d12` を指定する。
@@ -142,7 +142,7 @@ Bistro の Deferred 描画では、標準レシピと手動 Graph のどちら�
 ローカルライトを使うレシピには `deferred_local_lights.frag` も必要になる。
 ブラウザー版は Deferred を選択したときに配布先の `shaders/webgpu/` から必要な WGSL を取得する。
 再生成時は上記の cook コマンドに対象のモジュール名を渡し、ブラウザー版では
-`--backend webgpu --output assets/bistro/shaders` を指定する。
+`--backend webgpu --output crates/sashiko-renderer/standard-shaders` を指定する。
 Forward+ でローカルライトを使う場合は、同じ手順で `forward_plus.comp` を追加する。
 標準レシピでは `max_local_lights` が 0 のとき、カリング用モジュールの読み込みと予約を省ける。
 
@@ -673,11 +673,11 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 ビルド入力はJSONで、`schema_version: 1`、名前付きの`templates`と`materials`、コンパイルする組を並べた`programs`を指定する。
 ソースと任意の`include_dirs`は入力ファイルからの相対パスで指定できる。
 
-Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビルド入力](../../assets/bistro/material-programs.json)を次のようにビルドする。
+Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビルド入力](../../examples/renderer-scenes/assets/bistro/material-programs.json)を次のようにビルドする。
 出力先には新しいディレクトリを指定する。SDKの場所は`VULKAN_SDK`または`--sdk-root`で指定できる。
 
 ```powershell
-python -B tools/shaders/build_material_programs.py --manifest assets/bistro/material-programs.json --output .tools/bistro-material-programs
+python -B tools/shaders/build_material_programs.py --manifest examples/renderer-scenes/assets/bistro/material-programs.json --output .tools/bistro-material-programs
 ```
 
 `manifest.json`はテンプレート・材質型の組と、各ステージのSPIR-V／DXIL、反射情報とhashを結ぶ。
@@ -1069,7 +1069,7 @@ helperは専用のCargo出力領域を作り、実行ファイル、対応する
 manifestにはCargoパッケージとexample、source/lock/toolchain、要求・実効feature、観測したCargo profile、EXE/PDBのhashとGUID/ageを含める。
 `--package sashiko-renderer`を選ぶと両crateのソースを記録する。
 Bistroの両バイナリは、`renderer-scenes`と依存パッケージ（Renderer、Pipeline、サンプル補助）のソースをビルド記録に含める。
-BistroのRustレシピと固定条件`tools/bistro/conditions.json`もsource hashの対象になる。
+BistroのRustレシピと固定条件`examples/renderer-scenes/assets/bistro/conditions.json`もsource hashの対象になる。
 capture/export/行解決は保存したbytesを再検証し、後のCargo buildで置換される`target/`のEXEを直接使わない。
 
 既定のパッケージは`sashiko-renderer-core`、exampleは`windowed`、featuresは`vulkan,d3d12,presentation`であるため、

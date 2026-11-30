@@ -589,7 +589,7 @@ mod tests {
     fn conditions_route_returns_named_endpoints_and_loops() {
         let data: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tools/bistro/conditions.json"
+            "/../../examples/renderer-scenes/assets/bistro/conditions.json"
         )))
         .unwrap();
         let conditions = Conditions::parse(&data).unwrap();
@@ -612,7 +612,7 @@ mod tests {
     fn empty_views_and_invalid_projection_fov_are_rejected() {
         let mut data: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tools/bistro/conditions.json"
+            "/../../examples/renderer-scenes/assets/bistro/conditions.json"
         )))
         .unwrap();
         data["views"] = serde_json::json!([]);

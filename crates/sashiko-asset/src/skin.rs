@@ -152,8 +152,8 @@ impl<'a> Skin<'a> {
 mod tests {
     use super::*;
 
-    const V1: &[u8] = include_bytes!("../../../assets/verification/animation/v1.skin");
-    const V2: &[u8] = include_bytes!("../../../assets/verification/animation/v2.skin");
+    const V1: &[u8] = include_bytes!("../tests/fixtures/skin/v1.skin");
+    const V2: &[u8] = include_bytes!("../tests/fixtures/skin/v2.skin");
 
     #[test]
     fn reads_the_cooker_fixtures_with_and_without_bind_joints() -> io::Result<()> {

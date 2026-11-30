@@ -24,15 +24,15 @@
 /crates/sashiko-renderer/shaders/**/*.hlsli text eol=lf
 
 # Bistro source, verified interchange assets, and comparison image.
-/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
+/examples/renderer-scenes/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
 # Preserve upstream text bytes, including its original whitespace.
-/assets/bistro/source/*.txt -text -whitespace
-/assets/bistro/converted/** filter=lfs diff=lfs merge=lfs -text
-/assets/bistro/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
+/examples/renderer-scenes/assets/bistro/source/*.txt -text -whitespace
+/examples/renderer-scenes/assets/bistro/converted/** filter=lfs diff=lfs merge=lfs -text
+/examples/renderer-scenes/assets/bistro/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
 /docs/verification/bistro-*-preview.png filter=lfs diff=lfs merge=lfs -text
 
 # Preserve bytes hashed by the fixed-conditions render record on every OS.
-/tools/bistro/conditions.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+/examples/renderer-scenes/assets/bistro/conditions.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 /tools/bistro/*conditions*.py text eol=lf
 /tools/bistro/cook.py text eol=lf
 /tools/bistro/mikk.py text eol=lf
@@ -52,13 +52,8 @@
 /tools/sashiko-asset-cook/tests/equipment/source/*.bin binary
 /tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
-/assets/verification/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
-/assets/verification/namaqualand/*.mp4 filter=lfs diff=lfs merge=lfs -text
+/docs/verification/evidence/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
 
 # Cooked texels and joint palettes have byte-exact sizes and content.
-/assets/survivor/environment/*.rgba binary
-/assets/survivor/characters/*.rgba binary
-/assets/survivor/characters/*.skin binary
-
-# Prepared outdoor sample packaged with its glTF attribution.
-/assets/landscape/overview.zip filter=lfs diff=lfs merge=lfs -text
+/crates/sashiko/tests/fixtures/characters/*.rgba binary
+/crates/sashiko/tests/fixtures/characters/*.skin binary

@@ -612,7 +612,7 @@ mod tests {
         let metadata = DeferredPrograms::metadata(false);
         let imported = DeferredPrograms::import(ShaderFormat::SpirV, false, |name| {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/bistro/shaders/vulkan");
+                .join("../../crates/sashiko-renderer/standard-shaders/vulkan");
             Ok(std::fs::read(root.join(format!("{name}.spv")))?)
         })
         .unwrap();
@@ -658,7 +658,7 @@ mod tests {
         // Shader generation also validates the complete module with spirv-val.
         let words: Vec<_> = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/bistro/shaders/vulkan/pbr.vert.spv"
+            "/../../crates/sashiko-renderer/standard-shaders/vulkan/pbr.vert.spv"
         ))
         .as_chunks::<4>()
         .0

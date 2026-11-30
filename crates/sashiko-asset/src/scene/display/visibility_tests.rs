@@ -25,7 +25,7 @@ fn read_planes(
             sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
                 sashiko_renderer::shader_assets::ShaderFormat::SpirV,
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../assets/bistro/shaders"),
+                    .join("../../crates/sashiko-renderer/standard-shaders"),
             ),
         ),
     );
@@ -33,7 +33,7 @@ fn read_planes(
     let max = scene.objects.len();
     let mut plan = RendererSetup::new(group).prepare(scene.assets())?;
     let shader_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/verification/picking-shaders/vulkan");
+        .join("../../crates/sashiko-renderer/tests/fixtures/shaders/vulkan");
     let read = |name: &str| std::fs::read(shader_root.join(format!("{name}.spv")));
     let programs = PickPrograms::import(
         sashiko_renderer::shader_assets::ShaderFormat::SpirV,

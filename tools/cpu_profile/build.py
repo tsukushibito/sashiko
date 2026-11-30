@@ -132,7 +132,14 @@ def source_snapshot(package="sashiko-renderer-core"):
     if package in ("sashiko-renderer-core", "renderer-scenes"):
         sources.append("tools/example-support")
     if package == "renderer-scenes":
-        sources.extend(["examples/renderer-scenes", "tools/bistro/conditions.json", "tools/sponza/conditions.json", "tools/bistro/ibl.py"])
+        # Bind compiled inputs without hashing the multi-gigabyte scene payloads.
+        sources.extend([
+            "examples/renderer-scenes/Cargo.toml", "examples/renderer-scenes/src",
+            "examples/renderer-scenes/shader-profiles", "examples/renderer-scenes/web",
+            "examples/renderer-scenes/assets/namaqualand/walk.json",
+            "examples/renderer-scenes/assets/bistro/conditions.json",
+            "examples/renderer-scenes/assets/sponza/conditions.json", "tools/bistro/ibl.py",
+        ])
     names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
                 "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", *sources,
                 "tools/cpu_profile", "tools/tracy").split("\0")

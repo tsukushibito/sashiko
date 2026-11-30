@@ -22,7 +22,8 @@ fn root() -> std::path::PathBuf {
     std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/sashiko-renderer/standard-shaders")
         })
 }
 
