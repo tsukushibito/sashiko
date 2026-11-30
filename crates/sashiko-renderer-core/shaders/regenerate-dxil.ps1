@@ -114,6 +114,7 @@ try {
         $sourceFile = $source
         $variant = @()
         if ($outputProgram) {
+            $spirv = Join-Path "$PSScriptRoot/../../../assets/bistro/shaders/vulkan/output" ($assetName + '.spv')
             $sourceFile = ($source -creplace '_linear\.frag$', '.frag') + '.hlsl'
             if ($assetName.EndsWith('_linear.frag')) {
                 $variant += '-DRENDERER_LINEAR_OUTPUT=1'
@@ -172,7 +173,10 @@ try {
         foreach ($extension in $extensions) {
             $temporary = Join-Path $temporaryRoot ($assetName + $extension)
             if ($publish.Contains($temporary)) { throw "Duplicate shader artifact basename: $assetName" }
-            $publish[$temporary] = Join-Path $assetDestination ($assetName + $extension)
+            $folder = if ($outputProgram -and $extension -ceq '.dxil') {
+                "$PSScriptRoot/../../../assets/bistro/shaders/d3d12/output"
+            } else { $assetDestination }
+            $publish[$temporary] = Join-Path $folder ($assetName + $extension)
         }
         $artifacts[$source] = $hashes
     }

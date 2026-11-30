@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     material::{MaterialCheckpoint, MaterialHandle, MaterialInstance, Materials},
     mesh::{MeshCheckpoint, MeshHandle, Meshes},
-    passes::output::SdrOutput,
+    passes::output::OutputPrograms,
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -113,6 +113,12 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Supply the SDR transfer for this frame destination.
+    pub fn with_output_programs(mut self, programs: OutputPrograms) -> Self {
+        self.frame_programs.output = Some(programs);
+        self
+    }
+
     /// Supply the composite used when drawing a sky or a physical film.
     pub fn with_film_program(mut self, program: crate::passes::output::FilmProgram) -> Self {
         self.frame_programs.film = Some(program);
@@ -144,7 +150,7 @@ type Register = Box<
         &mut ViewRenderer,
         [u32; 2],
         NonZeroUsize,
-        Option<SdrOutput>,
+        Option<OutputPrograms>,
         &mut Preparation,
         SceneLimits,
         &[MaterialDefinition],
@@ -156,7 +162,7 @@ pub struct CameraGroup {
     virtual_sun: bool,
     cameras: Vec<CameraView>,
     register: Register,
-    pub output: Option<SdrOutput>,
+    pub output: Option<OutputPrograms>,
 }
 impl CameraGroup {
     pub fn standard(
@@ -184,7 +190,7 @@ impl CameraGroup {
         Self {
             virtual_sun: false,
             cameras: vec![camera],
-            output: Some(SdrOutput::display(false)),
+            output: None,
             register: Box::new(
                 move |renderer, extent, count, output, preparation, limits, definitions| {
                     Ok(renderer.prepare_pipeline(

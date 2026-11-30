@@ -28,8 +28,12 @@ fn prepared_recipes_fit_their_declaration_budget_in_a_shared_graph() {
     )
     .unwrap();
     assert!(preparation.working_set().samplers.is_empty());
-    let output =
-        PreparedOutput::prepare(&mut preparation, [4, 3], SdrOutput::display(true)).unwrap();
+    let output = PreparedOutput::prepare_with_programs(
+        &mut preparation,
+        [4, 3],
+        sashiko_renderer::passes::output::OutputPrograms::metadata(SdrOutput::display(true)),
+    )
+    .unwrap();
     let samplers = preparation.working_set().samplers;
     assert_eq!(samplers.len(), 2);
     assert!(samplers.contains(&SamplerDescriptor::NearestClamp));

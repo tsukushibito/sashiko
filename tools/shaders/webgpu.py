@@ -126,17 +126,25 @@ def main():
     if not args.validate_packaged and run([args.slang, "-version"]) != "2026.1-52-gc8ddf20bb":
         parser.error("slangc from Vulkan SDK 1.4.341.1 required")
     recipe = json.loads((STANDARD / "manifest.json").read_bytes())["artifacts"]
-    modules = [
-        module for folder in (CORE, STANDARD / "output")
-        for module in sorted(folder.glob("*.spv"))
-        if module.name != "composite.frag.spv"
-    ]
+    modules = [module for module in sorted(CORE.glob("*.spv")) if module.name != "composite.frag.spv"]
     native_paths = {}
+    packaged_paths = {}
+    output_assets = ROOT / "assets/bistro/shaders"
+    core_manifest = json.loads((CORE / "dxil/manifest.json").read_bytes())["artifacts"]
+    for key in core_manifest:
+        if key.startswith("../../sashiko-renderer/shaders/output/"):
+            name = Path(key).name
+            module = STANDARD / "output" / (name + ".spv")
+            modules.append(module)
+            native_paths[module] = output_assets / "vulkan/output" / module.name
+            packaged_paths[module] = output_assets / "webgpu/output" / (name + ".wgsl")
     for name, record in recipe.items():
         module = STANDARD / (name + ".spv")
         modules.append(module)
         if "application_assets" in record:
-            native_paths[module] = ROOT / record["application_assets"] / "vulkan" / module.name
+            assets = ROOT / record["application_assets"]
+            native_paths[module] = assets / "vulkan" / module.name
+            packaged_paths[module] = assets / "webgpu" / (name + ".wgsl")
     inputs = [Path(__file__).resolve(), STANDARD / "manifest.json", *modules,
               *sorted(STANDARD.glob("*.hlsl")), *sorted(STANDARD.glob("*.hlsli"))]
     outputs = [module.with_suffix(".wgsl") for module in modules]
@@ -147,7 +155,7 @@ def main():
         for module, dest in zip(modules, outputs):
             native = native_paths.get(module, module)
             external = module in native_paths
-            packaged = native.parent.parent / "webgpu" / dest.name if external else dest
+            packaged = packaged_paths.get(module, dest)
             if external and dest.exists():
                 raise SystemExit(f"obsolete crate WGSL: {dest.relative_to(ROOT)}")
             if external and packaged.is_file():

@@ -44,8 +44,11 @@ fn build(use_effect: bool) -> Result<CompiledGraph, GraphError> {
     preparation.reserve_transient_image(COPY_TARGET, color)?;
     preparation.reserve_copy(COPY_PASS)?;
     preparation.reserve_readback(READBACK)?;
-    let output =
-        PreparedOutput::prepare(&mut preparation, [width, height], SdrOutput::capture(false))?;
+    let output = PreparedOutput::prepare_with_programs(
+        &mut preparation,
+        [width, height],
+        sashiko_renderer::passes::output::OutputPrograms::metadata(SdrOutput::capture(false)),
+    )?;
 
     // An application with a GPU also passes preparation.working_set() into
     // Runtime at this point. The CPU example only compiles the frame.

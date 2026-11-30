@@ -156,9 +156,16 @@ pub(crate) struct FramePrograms {
     pub(crate) canvas: FrameCanvas,
     pub(crate) film: Option<output::FilmProgram>,
     pub(crate) display: Option<output::DisplayPrograms>,
+    pub(crate) output: Option<output::OutputPrograms>,
 }
 
 impl FramePrograms {
+    fn output(&self) -> Result<&output::OutputPrograms, GraphError> {
+        self.output
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("frame requires imported output programs"))
+    }
+
     fn display(&self) -> PipelineResult<&output::DisplayPrograms> {
         self.display
             .as_ref()
@@ -268,7 +275,11 @@ impl Renderer {
             prep.reserve_sampler(output::BACKDROP_SAMPLER);
         }
         prep.reserve_sampler(output::TONE_MAP_SAMPLER);
+        let output = programs.output()?;
         let encoding = destination.encoding(config.fxaa);
+        if output.options() != encoding {
+            return Err("SDR shader differs from the frame destination or FXAA setting".into());
+        }
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
         if scene.extent != camera.extent {
@@ -285,7 +296,7 @@ impl Renderer {
         }
         prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
             pass.attachment()?;
-            pass.draws(&output::tone_map_neutral_pipeline().program, 1)?;
+            pass.draws(&output.tone_pipeline().program, 1)?;
             if let Some(film) = &programs.film {
                 pass.draws(&film.0, 1)?;
             }
@@ -300,7 +311,7 @@ impl Renderer {
         })?;
         prep.reserve_raster_pass(TRANSFER, SampleCount::X1, |pass| {
             pass.transient_attachment(OUTPUT, target)?;
-            pass.draws(&encoding.pipeline().program, 1)
+            pass.draws(&output.sdr_pipeline().program, 1)
         })?;
         match destination {
             FrameDestination::Capture(_) => {
@@ -705,7 +716,6 @@ impl Renderer {
         self.poll_abandoned_captures()?;
         let recording = self.drawing.begin_frame()?;
         Ok(Frame {
-            fxaa: self.config.fxaa,
             programs: &self.programs,
             recording,
             captures: &mut self.captures,
@@ -855,7 +865,6 @@ pub struct Frame<'a> {
     raw_film: Option<ImageHandle>,
     delta: Option<f32>,
     scene_scale: Option<f32>,
-    fxaa: bool,
     #[cfg(feature = "window-capture")]
     depth: Option<ImageHandle>,
     recording: SceneFrame<'a>,
@@ -955,7 +964,13 @@ impl Frame<'_> {
         } else if let Some((film, program)) = film {
             output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;
         } else {
-            output::tone_map_neutral(self.graph(), TONE_MAP, view, target, scale)?;
+            self.programs.output()?.tone_map(
+                self.recording.graph(),
+                TONE_MAP,
+                view,
+                target,
+                scale,
+            )?;
         }
         if scaled {
             let image = self.graph().image_view(target, 0, 0)?;
@@ -988,7 +1003,7 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn output(&mut self, encoding: SdrOutput) -> Result<output::SdrImage, GraphError> {
+    fn output(&mut self) -> Result<output::SdrImage, GraphError> {
         if self.linear.is_none() {
             self.draw_overlay(&[])?;
         }
@@ -996,7 +1011,9 @@ impl Frame<'_> {
         let source = self.graph().image_view(linear, 0, 0)?;
         let [w, h] = self.output_extent;
         let target = self.graph().image(OUTPUT, ImageDesc::rgba8(w, h))?;
-        output::write_sdr(self.graph(), TRANSFER, source, target, encoding)
+        self.programs
+            .output()?
+            .write_sdr(self.recording.graph(), TRANSFER, source, target)
     }
 
     fn exposure_readback(&mut self) -> Result<Option<ExposureReadback>, GraphError> {
@@ -1026,7 +1043,7 @@ impl Frame<'_> {
         self.capture_color(exposure)
     }
     fn capture_color(mut self, exposure: Option<ExposureReadback>) -> PipelineResult<Capture> {
-        let image = self.output(SdrOutput::capture(self.fxaa))?.raw_image();
+        let image = self.output()?.raw_image();
         let extent = self.output_extent;
         self.submit_capture(image, extent, 4, exposure)
     }

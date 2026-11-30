@@ -12,6 +12,8 @@ mod validation;
 mod display;
 #[path = "support/frame_canvas.rs"]
 mod frame_canvas;
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 use sashiko_renderer::{
     CapturePlane, WindowRenderer,
     canvas::{Layer, Paint},
@@ -108,6 +110,10 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
             config,
             SceneAssets::new(&mut meshes, &mut materials, &[])
                 .with_frame_canvas(frame_canvas::load(backend, true, true)?)
+                .with_output_programs(output_assets::load(
+                    backend,
+                    sashiko_renderer::passes::output::SdrOutput::capture(false),
+                )?)
                 .with_film_program(film),
             NonZeroUsize::MIN,
             |_| Ok(()),
@@ -198,6 +204,10 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 config,
                 SceneAssets::new(&mut meshes, &mut materials, &[])
                     .with_display_programs(display::neutral(backend)?)
+                    .with_output_programs(output_assets::load(
+                        backend,
+                        sashiko_renderer::passes::output::SdrOutput::display(false),
+                    )?)
                     .with_frame_canvas(frame_canvas::load(backend, false, true)?),
                 NonZeroUsize::MIN,
                 |_| Ok(()),

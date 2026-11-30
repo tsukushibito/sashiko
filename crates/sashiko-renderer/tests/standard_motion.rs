@@ -1,4 +1,6 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 #[allow(dead_code)]
 #[path = "support/frame_canvas.rs"]
 mod shaders;
@@ -44,6 +46,10 @@ fn recover_captures(backend: RuntimeConfig, slots: usize) -> PipelineResult<()> 
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_output_programs(output_assets::load(
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?)
             .with_frame_canvas(shaders::load(backend, false, true)?),
         slots.try_into()?,
         |_| Ok(()),
@@ -132,6 +138,10 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, scene.objects())
+            .with_output_programs(output_assets::load(
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?)
             .with_frame_canvas(shaders::load(backend, false, true)?),
     )?;
     // A UI-only frame uses the same target, without drawing the prepared scene.

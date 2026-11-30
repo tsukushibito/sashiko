@@ -110,7 +110,11 @@ class PipelineShaderManifestTest(unittest.TestCase):
             ("reflection", "dxil/sdr_linear.frag.reflection.txt"),
             ("spirv_reflection", "dxil/sdr_linear.frag.spirv-reflection.json"),
         ]:
-            artifact[field] = self.write(self.shaders / "output" / target, b"compiled shader")
+            dest = self.shaders / "output" / target
+            if field in ("spirv", "dxil"):
+                backend = "vulkan" if field == "spirv" else "d3d12"
+                dest = self.root / "assets/bistro/shaders" / backend / "output" / dest.name
+            artifact[field] = self.write(dest, b"compiled shader")
         license_path = self.shaders / "output/licenses/FXAA-notices.txt"
         shared_manifest = {
             "artifacts": {"../../sashiko-renderer/shaders/output/sdr_linear.frag": artifact},
@@ -120,10 +124,12 @@ class PipelineShaderManifestTest(unittest.TestCase):
             self.core_manifest, json.dumps(shared_manifest).encode()
         )
         self.write_manifest()
-        with self.assertRaisesRegex(ValueError, r"missing=.*sdr_linear\.frag\.wgsl"):
-            verify(self.root, RENDERER_SHADERS)
-        self.write(self.shaders / "output/sdr_linear.frag.wgsl", b"wgsl")
         self.assertEqual(verify(self.root, RENDERER_SHADERS), (2, 1))
+        stale = self.shaders / "output/sdr_linear.frag.wgsl"
+        self.write(stale, b"unexpected embedded shader")
+        with self.assertRaisesRegex(ValueError, "unlisted=.*wgsl"):
+            verify(self.root, RENDERER_SHADERS)
+        stale.unlink()
         source.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "SHA-256 differs.*sdr.frag"):
             verify(self.root, RENDERER_SHADERS)

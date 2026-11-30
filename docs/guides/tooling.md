@@ -175,7 +175,7 @@ Computeでは`ManagedProgram::from_trusted_owned_descriptor`へ、該当バイ�
 
 描画・dispatchの予約には以下の `Preparation` を使う。直接 `WorkingSet` を組む場合はRasterを `WorkingSet::raster`、
 Computeを `WorkingSet::compute` に渡す。標準の表示プリセットは `sashiko_renderer::passes::output` が提供する。
-単独で使う場合は `tone_map_neutral_pipeline()` と `SdrOutput::display(fxaa).pipeline()` または `SdrOutput::capture(fxaa).pipeline()` を予約する。
+アプリが選択した出力用バイナリを `OutputPrograms::import` で取り込み、単独で使う場合はその `tone_pipeline()` と `sdr_pipeline()` を予約する。フレーム API には `SceneAssets::with_output_programs` で渡す。
 起動時の `Runtime::new` または変更時の `Runtime::prepare_working_set` がGPUパイプラインを準備する。
 Graphでは同じProgramで `draw_fullscreen`、`draw`、`dispatch` する。差し替えた版を使うGraphは再構築する。
 

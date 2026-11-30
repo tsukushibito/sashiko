@@ -41,10 +41,19 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         extent: minimap_size,
         ..camera
     };
-    let mut setup = RendererSetup::standard(camera);
-    setup.add_group(CameraGroup::custom(minimap, move |extent, limits, defs| {
+    let programs = super::views::output_assets::load(
+        api,
+        sashiko_renderer::passes::output::SdrOutput::display(false),
+    )?;
+    let mut main =
+        CameraGroup::standard(camera, GeometryPrograms::Forward, StandardConfig::new(size));
+    main.output = Some(programs.clone());
+    let mut setup = RendererSetup::new(main);
+    let mut group = CameraGroup::custom(minimap, move |extent, limits, defs| {
         super::toon_pipeline::prepare(api, extent, limits, defs)
-    }));
+    });
+    group.output = Some(programs.clone());
+    setup.add_group(group);
     setup.mesh_upload_bytes = 16;
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     for [w, h] in [size, minimap_size] {
@@ -90,19 +99,18 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let mut driver = ViewRenderer::new();
     let n = limits.frames_in_flight;
     let mut prep = sashiko_renderer_core::capacity::Preparation::new(n);
-    let sdr = Some(sashiko_renderer::passes::output::SdrOutput::display(false));
     let standard = driver.prepare_pipeline(
         StandardPipeline::forward(size, limits)?,
         size,
         n,
-        sdr,
+        Some(programs.clone()),
         &mut prep,
     )?;
     let toon = driver.prepare_pipeline(
         super::toon_pipeline::prepare(api, minimap_size, limits, &[])?,
         minimap_size,
         n,
-        sdr,
+        Some(programs),
         &mut prep,
     )?;
     rt.prepare_working_set(prep.working_set())?;

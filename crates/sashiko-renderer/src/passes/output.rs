@@ -129,29 +129,13 @@ impl SdrOutput {
         }
     }
 
-    /// The 1× pipeline request used by [`write_sdr`] for this selection.
-    pub const fn pipeline(self) -> RasterPipelineRequest {
-        RasterPipelineRequest {
-            program: programs::sdr(self),
-            sample_count: SampleCount::X1,
-        }
-    }
-
-    /// Sampler used by [`write_sdr`] for this selection.
+    /// Sampler used by [`SdrProgram::write`] for this selection.
     pub const fn sampler(self) -> SamplerDescriptor {
         if self.fxaa {
             SamplerDescriptor::LinearClamp
         } else {
             SamplerDescriptor::NearestClamp
         }
-    }
-}
-
-/// The 1× pipeline request used by [`tone_map_neutral`] for any exposure.
-pub const fn tone_map_neutral_pipeline() -> RasterPipelineRequest {
-    RasterPipelineRequest {
-        program: programs::tone_map_neutral(),
-        sample_count: SampleCount::X1,
     }
 }
 
@@ -168,31 +152,6 @@ impl Exposure {
         }
         Ok(Self(value))
     }
-}
-
-/// Apply exposure and Khronos PBR Neutral to scene-linear Rec.709 RGB.
-///
-/// The source is one 1× RGBA16F mip. The destination is a distinct 1× RGBA16F
-/// image with one mip and the same extent. This writes display-linear RGB in
-/// 0..1 for finite input and alpha 1. Exposure is a positive, normal linear
-/// multiplier at most `f32::MAX / 65536.0`. Prepare
-/// [`tone_map_neutral_pipeline`] and [`TONE_MAP_SAMPLER`] before normal frame processing.
-pub fn tone_map_neutral(
-    graph: &mut Graph,
-    name: &str,
-    source: ImageView,
-    destination: ImageHandle,
-    exposure: f32,
-) -> Result<PassHandle, GraphError> {
-    let exposure = Exposure::new(exposure, name)?;
-    tone_map(
-        graph,
-        name,
-        source,
-        destination,
-        exposure,
-        &tone_map_neutral_pipeline().program,
-    )
 }
 
 fn tone_map(
@@ -212,29 +171,6 @@ fn tone_map(
         program,
         TONE_MAP_SAMPLER,
         RasterConstants::new(&[exposure.0.to_bits()])?,
-    )
-}
-
-/// Write display-linear RGB with optional FXAA and the selected SDR encoding.
-///
-/// The source is one 1× color mip. RGBA8 sRGB sources decode on sampling. The
-/// destination is a distinct 1× RGBA8 UNORM image with one mip and the same
-/// extent. Alpha is set to 1. Choose [`SdrEncoding::Linear`] for presentation
-/// through the Renderer and prepare [`SdrOutput::pipeline`] and [`SdrOutput::sampler`] for each selection.
-pub fn write_sdr(
-    graph: &mut Graph,
-    name: &str,
-    source: ImageView,
-    destination: ImageHandle,
-    output: SdrOutput,
-) -> Result<SdrImage, GraphError> {
-    encode_sdr(
-        graph,
-        name,
-        source,
-        destination,
-        output,
-        &output.pipeline().program,
     )
 }
 
@@ -475,6 +411,10 @@ impl OutputPrograms {
         }
     }
 
+    pub const fn options(&self) -> SdrOutput {
+        self.sdr.options
+    }
+
     pub fn tone_pipeline(&self) -> RasterPipelineRequest {
         self.tone_map.clone().into()
     }
@@ -512,16 +452,6 @@ impl OutputPrograms {
     ) -> Result<SdrImage, GraphError> {
         self.sdr.write(graph, name, source, destination)
     }
-
-    fn embedded(options: SdrOutput) -> Self {
-        Self {
-            tone_map: programs::tone_map_neutral(),
-            sdr: SdrProgram {
-                options,
-                program: programs::sdr(options),
-            },
-        }
-    }
 }
 
 /// Tone mapping and SDR output with fixed extent, encoding and FXAA choice.
@@ -533,14 +463,6 @@ pub struct PreparedOutput {
 }
 
 impl PreparedOutput {
-    pub fn prepare(
-        preparation: &mut Preparation,
-        extent: [u32; 2],
-        output: SdrOutput,
-    ) -> Result<Self, GraphError> {
-        Self::prepare_with_programs(preparation, extent, OutputPrograms::embedded(output))
-    }
-
     pub fn prepare_with_programs(
         preparation: &mut Preparation,
         [width, height]: [u32; 2],

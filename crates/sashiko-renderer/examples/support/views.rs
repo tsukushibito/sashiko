@@ -1,6 +1,8 @@
 //! Shared cold setup and the three public view workflows.
 #[path = "bloom_assets.rs"]
 mod bloom_assets;
+#[path = "output_assets.rs"]
+pub(crate) mod output_assets;
 #[path = "toon.rs"]
 pub(crate) mod toon;
 #[path = "validation.rs"]
@@ -178,6 +180,10 @@ pub fn run_on<P: ViewPipeline + 'static>(
         let mut group = CameraGroup::custom(views[0], move |extent, limits, defs| {
             make(api, extent, limits, defs)
         });
+        group.output = Some(output_assets::load(
+            api,
+            sashiko_renderer::passes::output::SdrOutput::display(false),
+        )?);
         for view in &views[1..] {
             group.add_view(*view)?;
         }

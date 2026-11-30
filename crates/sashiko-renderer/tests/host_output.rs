@@ -1,7 +1,10 @@
 //! A host owns the graph, its target, submission and capture. A reusable output
 //! pass can record into that target without owning a scene or an executor.
 
-use sashiko_renderer::passes::output::{SdrOutput, write_sdr};
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
+use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
 use sashiko_renderer_core::graph::{
     Graph, GraphCapacity, GraphError, GraphPool, ImageDesc, ImageHandle,
 };
@@ -9,31 +12,30 @@ use sashiko_renderer_core::graph::{
 const EXTENT: ImageDesc = ImageDesc::rgba8(2, 1);
 const PIXELS: [u8; 8] = [64, 0, 255, 255, 0, 128, 0, 255];
 
-fn record_output(graph: &mut Graph, target: ImageHandle) -> Result<(), GraphError> {
+fn record_output(
+    graph: &mut Graph,
+    target: ImageHandle,
+    programs: &OutputPrograms,
+) -> Result<(), GraphError> {
     let source = graph.image("display-linear input", EXTENT)?;
     graph.upload_image("host pixels", source, &PIXELS)?;
     let view = graph.image_view(source, 0, 0)?;
-    write_sdr(
-        graph,
-        "output transfer",
-        view,
-        target,
-        SdrOutput::capture(false),
-    )?;
+    programs.write_sdr(graph, "output transfer", view, target)?;
     Ok(())
 }
 
 #[test]
 fn host_can_abandon_a_bad_target_and_record_again() -> Result<(), GraphError> {
+    let programs = OutputPrograms::metadata(SdrOutput::capture(false));
     let mut pool = GraphPool::new(GraphCapacity::default(), 1)?;
     {
         let mut graph = pool.begin()?;
         let target = graph.image("wrong extent", ImageDesc::rgba8(1, 1))?;
-        assert!(record_output(&mut graph, target).is_err());
+        assert!(record_output(&mut graph, target, &programs).is_err());
     }
     let mut graph = pool.begin()?;
     let target = graph.image("host target", EXTENT)?;
-    record_output(&mut graph, target)?;
+    record_output(&mut graph, target, &programs)?;
     graph.readback_image("host capture", target)?;
     let compiled = graph.compile()?;
     assert_eq!(
@@ -53,6 +55,7 @@ fn capture(
     };
     use std::time::Duration;
 
+    let programs = output_assets::load(config, SdrOutput::capture(false))?;
     let mut runtime = Runtime::new(
         config,
         Default::default(),
@@ -62,14 +65,14 @@ fn capture(
                 desc: EXTENT,
                 count: 2,
             }],
-            raster: &[SdrOutput::capture(false).pipeline()],
+            raster: &[programs.sdr_pipeline()],
             compute: &[],
         },
     )?;
     let mut pool = GraphPool::new(GraphCapacity::default(), 1)?;
     let mut graph = pool.begin()?;
     let target = graph.image("host target", EXTENT)?;
-    record_output(&mut graph, target)?;
+    record_output(&mut graph, target, &programs)?;
     let readback = graph.readback_image("host capture", target)?;
     let accepted = runtime.submit(&graph.compile()?)?;
     let mut completed = runtime

@@ -1,19 +1,12 @@
 //! Trusted fragment programs for the standard tone mapping and SDR presets.
 
 use super::{SdrEncoding, SdrOutput};
-use crate::shader_binaries::packaged_shaders;
 use sashiko_renderer_core::ImageFormat;
 use sashiko_renderer_core::program::{
     BindingLayout, BindingType, BlendState, DepthState, ManagedRasterProgram,
     RasterParameterLayout, RasterProgramDescriptor, SampledImageSamplerPair, ShaderStages,
     fullscreen_triangle_shaders,
 };
-
-pub(super) const fn tone_map_neutral() -> ManagedRasterProgram {
-    // SAFETY: The reviewed fragment shader reads one exposure word and the
-    // declared texture/sampler at LOD zero, then writes a single HDR color.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&TONE_NEUTRAL) }
-}
 
 /// Standard fullscreen fragment selected by an application's output configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,29 +95,6 @@ impl FilmProgram {
     }
 }
 
-pub(super) const fn sdr(output: SdrOutput) -> ManagedRasterProgram {
-    // SAFETY: All variants have the audited SDR texture/sampler and output ABI.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(sdr_layout(output)) }
-}
-
-const fn sdr_layout(output: SdrOutput) -> &'static RasterProgramDescriptor<'static> {
-    match (output.encoding, output.fxaa) {
-        (SdrEncoding::Linear, false) => &SDR_LINEAR,
-        (SdrEncoding::Linear, true) => &SDR_FXAA_LINEAR,
-        (SdrEncoding::Srgb, false) => &SDR_SRGB,
-        (SdrEncoding::Srgb, true) => &SDR_FXAA_SRGB,
-    }
-}
-
-macro_rules! output_shaders {
-    ($name:literal, $inline_constants:expr) => {
-        fullscreen_triangle_shaders(
-            packaged_shaders!(module: $name, folder: "output/", nonfiltering: &[]),
-            $inline_constants,
-        )
-    };
-}
-
 const SDR_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
     vertex_stride: 0,
@@ -162,22 +132,6 @@ const SDR_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     depth: DepthState::Disabled,
     shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
 };
-static SDR_SRGB: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: output_shaders!("sdr.frag", None),
-    ..SDR_LAYOUT
-};
-static SDR_LINEAR: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: output_shaders!("sdr_linear.frag", None),
-    ..SDR_SRGB
-};
-static SDR_FXAA_SRGB: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: output_shaders!("sdr_fxaa.frag", None),
-    ..SDR_SRGB
-};
-static SDR_FXAA_LINEAR: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: output_shaders!("sdr_fxaa_linear.frag", None),
-    ..SDR_SRGB
-};
 const TONE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
         size: 4,
@@ -186,17 +140,6 @@ const TONE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     color_outputs: &[ImageFormat::Rgba16Float],
     ..SDR_LAYOUT
 };
-static TONE_NEUTRAL: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: output_shaders!(
-        "tone_neutral.frag",
-        Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
-            register: 0,
-            space: 0
-        })
-    ),
-    ..TONE_LAYOUT
-};
-
 static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
         size: 96,

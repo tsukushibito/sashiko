@@ -1,9 +1,6 @@
 //! Standard window rendering. The application owns its event loop.
 use super::{Frame, FrameDestination, Renderer};
-use crate::{
-    passes::output::SdrOutput,
-    pipeline::{CameraView, PipelineResult, SceneAssets},
-};
+use crate::pipeline::{CameraView, PipelineResult, SceneAssets};
 use raw_window_handle::HasWindowHandle;
 use sashiko_renderer_core::{
     PresentOutcome, PresentationMetrics, SubmissionMetrics,
@@ -536,7 +533,7 @@ impl WindowRenderer {
         let mut receipt = {
             let mut frame = self.renderer.begin_frame()?;
             draw(&mut frame)?;
-            let image = frame.output(SdrOutput::display(frame.fxaa))?;
+            let image = frame.output()?;
             #[cfg(feature = "window-capture")]
             let readback = if let Some((tag, plane)) = tag {
                 let (source, size) = match plane {

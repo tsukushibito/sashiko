@@ -17,7 +17,7 @@ ARTIFACT_SUFFIXES = ("spv", "dxil", "reflection.txt", "spirv-reflection.json")
 ASSET_SUFFIXES = (".hlsl", ".hlsli", *(f".{suffix}" for suffix in ARTIFACT_SUFFIXES))
 
 
-def output_hashes(core_manifest: dict) -> dict[str, str]:
+def output_hashes(core_manifest: dict, application_files: dict) -> dict[str, str]:
     """The shared shader generator records these fragments alongside the fullscreen vertex stage."""
     expected = {}
     prefix = "../../sashiko-renderer/shaders/output/"
@@ -31,9 +31,10 @@ def output_hashes(core_manifest: dict) -> dict[str, str]:
         name = f"output/{source}.hlsl"
         if expected.setdefault(name, record["source_utf8_lf"]) != record["source_utf8_lf"]:
             raise ValueError(f"Variants disagree on the SHA-256 of {name}")
-        expected[f"output/{variant}.spv"] = record["spirv"]
+        assets = Path("assets/bistro/shaders")
+        application_files[assets / "vulkan/output" / (variant + ".spv")] = record["spirv"]
+        application_files[assets / "d3d12/output" / (variant + ".dxil")] = record["dxil"]
         for suffix, field in [
-            ("dxil", "dxil"),
             ("reflection.txt", "reflection"),
             ("spirv-reflection.json", "spirv_reflection"),
         ]:
@@ -105,7 +106,7 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
             pins["renderer_shaders_sha256"].read_text(encoding="utf-8"),
             object_pairs_hook=object_pairs,
         )
-        expected.update(output_hashes(core_manifest))
+        expected.update(output_hashes(core_manifest, application_files))
     output = shaders / "output"
     actual = {
         path.relative_to(shaders).as_posix()
@@ -113,13 +114,7 @@ def verify(root: Path, package: Path) -> tuple[int, int]:
         if path.is_file() and (path.name.lower().endswith(ASSET_SUFFIXES) or path.is_relative_to(output))
         and not (package == RENDERER_SHADERS and path.is_relative_to(root / VIRTUAL_SHADOW_SHADERS))
     }
-    # The WebGPU manifest verifies these modules' digests and resource bindings.
-    # Keep the shared output directory exhaustive for the browser variants too.
-    output_wgsl = {
-        name.removesuffix(".spv") + ".wgsl"
-        for name in expected if name.startswith("output/") and name.endswith(".spv")
-    }
-    inventory = expected.keys() | output_wgsl
+    inventory = expected.keys()
     if inventory != actual:
         missing = sorted(inventory - actual)
         unlisted = sorted(actual - inventory)

@@ -43,6 +43,12 @@ foreach ($file in @('dxc.exe', 'dxcompiler.dll')) {
     }
 }
 $dxcArguments = @($toolchain.dxc_arguments) + @('-T', 'ps_6_0', '-spirv', '-fspv-target-env=vulkan1.1')
+function Get-SpirvDestination([string]$source) {
+    if ($source.StartsWith('../../sashiko-renderer/shaders/output/')) {
+        return Join-Path "$PSScriptRoot/../../../assets/bistro/shaders/vulkan/output" ([IO.Path]::GetFileName($source) + '.spv')
+    }
+    return Join-Path $PSScriptRoot ($source + '.spv')
+}
 $sources = $toolchain.shaders.source
 $temporaryRoot = Join-Path ([IO.Path]::GetTempPath()) ('renderer-spirv-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $temporaryRoot
@@ -55,7 +61,7 @@ try {
             $variant += '-DRENDERER_LINEAR_OUTPUT=1'
         }
         $sourcePath = Join-Path $PSScriptRoot $sourceFile
-        $outputPath = Join-Path $PSScriptRoot ($source + '.spv')
+        $outputPath = Get-SpirvDestination $source
         $temporaryPath = Join-Path $temporaryRoot ([IO.Path]::GetFileName($source) + '.spv')
         if ($source.StartsWith('../../sashiko-renderer/shaders/output/')) {
             & $dxc @dxcArguments @variant ($sourcePath + '.hlsl') -Fo $temporaryPath
@@ -83,7 +89,7 @@ try {
     if (-not $Verify) {
         foreach ($source in $sources) {
             Copy-Item -LiteralPath (Join-Path $temporaryRoot ([IO.Path]::GetFileName($source) + '.spv')) `
-                -Destination (Join-Path $PSScriptRoot ($source + '.spv')) -Force
+                -Destination (Get-SpirvDestination $source) -Force
         }
     }
 } finally {

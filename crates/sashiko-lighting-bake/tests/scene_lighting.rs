@@ -1,5 +1,7 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use sashiko_lighting_bake::{BakeBackend, BakeScene, Lighting, ProbeSettings, ReflectionProbeDesc};
+#[path = "../../sashiko-renderer/examples/support/output_assets.rs"]
+mod output_assets;
 use sashiko_renderer::{
     Renderer,
     core::runtime::RuntimeConfig,
@@ -134,7 +136,12 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     let mut renderer = Renderer::headless(
         backend,
         view,
-        SceneAssets::new(&mut meshes, &mut materials, &objects),
+        SceneAssets::new(&mut meshes, &mut materials, &objects).with_output_programs(
+            output_assets::load(
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?,
+        ),
     )?;
     for (include_diffuse, include_reflections) in [(false, true), (true, false), (true, true)] {
         let lighting = renderer.load_probe_lighting(ProbeLighting {

@@ -5,7 +5,7 @@ use super::{
     CameraView, FrameScene, PipelineId, PipelineResult, PreparedScene, SceneInput,
     StandardJobPolicy, StandardPipeline, StandardViewOutput, ViewId, ViewImages, ViewPipeline,
 };
-use crate::passes::output::{PreparedOutput, SdrImage, SdrOutput};
+use crate::passes::output::{OutputPrograms, PreparedOutput, SdrImage};
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{CompiledGraph, Graph, GraphError, GraphPool, ImageDesc, ImageHandle},
@@ -92,7 +92,7 @@ impl ViewRenderer {
         pipeline: P,
         extent: [u32; 2],
         views: NonZeroUsize,
-        output: Option<SdrOutput>,
+        output: Option<OutputPrograms>,
         preparation: &mut Preparation,
     ) -> Result<PipelineId, GraphError> {
         if extent.contains(&0) {
@@ -103,10 +103,10 @@ impl ViewRenderer {
         let mut stage = None;
         if let Some(settings) = output {
             for _ in 0..views.get() {
-                stage = Some(PreparedOutput::prepare(
+                stage = Some(PreparedOutput::prepare_with_programs(
                     &mut requirements,
                     extent,
-                    settings,
+                    settings.clone(),
                 )?);
             }
         }

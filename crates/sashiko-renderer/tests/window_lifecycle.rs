@@ -5,6 +5,8 @@
 ))]
 #[path = "support/display.rs"]
 mod display;
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 use sashiko_renderer::WindowRenderer;
 #[path = "../examples/support/validation.rs"]
 mod validation;
@@ -89,7 +91,11 @@ fn present_before_and_after_suspension_and_resize() -> PipelineResult<()> {
             config,
             camera,
             SceneAssets::new(&mut meshes, &mut materials, &[])
-                .with_display_programs(display::neutral(config)?),
+                .with_display_programs(display::neutral(config)?)
+                .with_output_programs(output_assets::load(
+                    config,
+                    sashiko_renderer::passes::output::SdrOutput::display(false),
+                )?),
         )?;
         let diffuse = sashiko_renderer::pbr::BakedLighting::uniform([[0.4; 3]])?;
         let lighting = view.load_probe_lighting(sashiko_renderer::pipeline::ProbeLighting {

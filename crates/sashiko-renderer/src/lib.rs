@@ -1,7 +1,9 @@
 //! # Draw a frame
 //!
 //! Start with [`Renderer::headless`] for capture or the Windows window renderer
-//! for display. Supply extracted objects to [`Frame::draw_scene`] and HUD
+//! for display. Import the SDR transfer into [`pipeline::SceneAssets::with_output_programs`]
+//! and the window camera curve into [`pipeline::SceneAssets::with_display_programs`].
+//! Supply extracted objects to [`Frame::draw_scene`] and HUD
 //! layers to [`Frame::draw_overlay`].
 //! [`scene::Scene`] is optional. Use [`scene::Scene::instance_mut`] for one
 //! object and [`scene::Scene::update_transforms`] for atomic batch motion.

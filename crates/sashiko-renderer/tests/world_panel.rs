@@ -2,6 +2,8 @@
 //! and a HUD drawn at screen resolution, all in one Frame submission.
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 #[allow(dead_code)]
 #[path = "support/frame_canvas.rs"]
 mod shaders;
@@ -142,7 +144,11 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
         config,
         camera,
         sashiko_renderer::pipeline::SceneAssets::new(&mut meshes, &mut materials, &[])
-            .with_frame_canvas(shaders::load(config, true, false)?),
+            .with_frame_canvas(shaders::load(config, true, false)?)
+            .with_output_programs(output_assets::load(
+                config,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?),
         std::num::NonZeroUsize::MIN,
         |prep| {
             prep.add_working_set(WorkingSet {

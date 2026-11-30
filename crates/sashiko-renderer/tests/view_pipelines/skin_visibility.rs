@@ -90,6 +90,10 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         );
         Ok(standard)
     });
+    group.output = Some(super::views::output_assets::load(
+        api,
+        sashiko_renderer::passes::output::SdrOutput::display(false),
+    )?);
     group.add_view(second)?;
     let mut setup = RendererSetup::new(group).prepare(SceneAssets::new(
         &mut meshes,

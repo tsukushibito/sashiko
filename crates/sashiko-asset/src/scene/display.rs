@@ -339,7 +339,11 @@ impl DisplayScene {
             self.camera,
             self.config(),
             programs,
-            self.frame_assets(directory, backend)?,
+            self.frame_assets(
+                directory,
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(self.settings.fxaa),
+            )?,
             frames,
             |_| Ok(()),
         )?;
@@ -368,7 +372,11 @@ impl DisplayScene {
             backend,
             scene.camera,
             scene.config(),
-            scene.frame_assets(directory, backend)?,
+            scene.frame_assets(
+                directory,
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::display(scene.settings.fxaa),
+            )?,
             frames,
             |_| Ok(()),
         )?;
@@ -637,27 +645,34 @@ impl DisplayScene {
         &mut self,
         directory: &Path,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
+        output: sashiko_renderer::passes::output::SdrOutput,
     ) -> PipelineResult<SceneAssets<'_>> {
-        use sashiko_renderer::passes::output::{DisplayPrograms, FilmProgram};
+        use sashiko_renderer::passes::output::{
+            DisplayPrograms, FilmProgram, OutputFragment, OutputPrograms,
+        };
+        let format = backend.shader_format();
+        let shaders = super::SceneShaders::open(&directory.join("shaders"), format)?;
+        let programs = OutputPrograms::import(
+            format,
+            output,
+            &shaders.read(OutputFragment::ToneNeutral.module())?,
+            &shaders.read(OutputFragment::Sdr(output).module())?,
+        )?;
         let film = self.film.is_some();
         let display = self.display;
-        let mut assets = self.assets();
-        if film || display.is_some() {
-            let format = backend.shader_format();
-            let shaders = super::SceneShaders::open(&directory.join("shaders"), format)?;
-            if film {
-                assets = assets.with_film_program(FilmProgram::import(
-                    format,
-                    &shaders.read(FilmProgram::MODULE)?,
-                )?);
-            }
-            if let Some(settings) = display {
-                assets = assets.with_display_programs(DisplayPrograms::import(
-                    settings.curve,
-                    format,
-                    |name| shaders.read(name),
-                )?);
-            }
+        let mut assets = self.assets().with_output_programs(programs);
+        if film {
+            assets = assets.with_film_program(FilmProgram::import(
+                format,
+                &shaders.read(FilmProgram::MODULE)?,
+            )?);
+        }
+        if let Some(settings) = display {
+            assets = assets.with_display_programs(DisplayPrograms::import(
+                settings.curve,
+                format,
+                |name| shaders.read(name),
+            )?);
         }
         Ok(assets)
     }

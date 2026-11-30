@@ -1066,8 +1066,8 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 | `pbr_forward`／`pbr_forward_plus` | 材質、太陽光、IBLを使う1×／4×レシピを準備する。RGBA16FのHDR、任意の4カスケードの影とSDR出力を構築する。Forward+は点光源をタイルごとに選別する |
 | `pbr_deferred` | 1×のG-bufferと照明パス、後段のForward半透明描画を構築する |
 | `pbr_deferred::passes` | `reserve`でG-bufferと照明パスの要求を追加し、`append`で利用側のGraphへ宣言する。出力先は同寸で1×、各1 mip・1 layerのRGBA16FとD32を渡す |
-| `passes::output::tone_map_neutral` | scene-linear RGBA16Fに露出倍率とKhronos Neutralを適用し、同寸のdisplay-linear RGBA16Fへ書く |
-| `passes::output::write_sdr` | 指定したcolor viewから同寸のRGBA8_UNORMへ書く。`SdrOutput`でFXAAの有無と出力encodingを選ぶ |
+| `OutputPrograms::tone_map` | scene-linear RGBA16Fに露出倍率とKhronos Neutralを適用し、同寸のdisplay-linear RGBA16Fへ書く |
+| `OutputPrograms::write_sdr` | 指定したcolor viewから同寸のRGBA8_UNORMへ書く。`SdrOutput`でFXAAの有無と出力encodingを選ぶ |
 | `passes::output::PreparedOutput` | 寸法と`SdrOutput`に応じた要求を登録し、HDR入力にトーンマッピングとSDR変換を追加する。トーンマッピング後の線形画像とSDR画像を返す |
 
 準備済みレシピは一時資源とProgram、Graph宣言数を`sashiko_renderer_core::capacity::Preparation`へ登録する。
@@ -1078,7 +1078,7 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 標準出力とDeferredの照明パスは、`sashiko_renderer_core::program::fullscreen_triangle_shaders`を通じて同じ管理下の頂点shaderを使う。
 標準出力のfragment shader、ABI、露出・FXAA・SDRの選択は `sashiko_renderer::passes::output` が所有する。
 独自の出力方式も同じ頂点shaderと `draw_fullscreen` を利用し、自分のProgramのtrusted取込でABIとアクセス範囲を保証する。
-`tone_map_neutral_pipeline()`と`SdrOutput::pipeline()`を使って実行前に対応するProgramを準備する。
+アプリの出力アセットから `OutputPrograms` を取り込み、その `tone_pipeline()` と `sdr_pipeline()` を実行前に準備する。
 ウィンドウには`SdrEncoding::Linear`で書いた画像を渡し、PresenterがsRGB変換を行う。オフスクリーンのSDRデータには`SdrEncoding::Srgb`を選ぶ。
 Bloomなど露出前の効果はscene-linear画像に接続し、トーンマッピングとSDR変換の間にも任意のGraph処理を組み込める。
 

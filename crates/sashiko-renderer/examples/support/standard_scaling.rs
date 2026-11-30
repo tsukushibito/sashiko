@@ -2,6 +2,8 @@
 mod geometry;
 #[path = "scaling_output.rs"]
 mod output;
+#[path = "output_assets.rs"]
+mod output_assets;
 #[path = "validation.rs"]
 mod validation;
 
@@ -540,7 +542,7 @@ pub fn run() -> PipelineResult<()> {
     let enable_scene = o.scene;
     let scene_profiling = o.profile;
     let scene_jobs = shared.clone();
-    let group = CameraGroup::custom(camera(0, &o)?, move |_, limits, defs| {
+    let mut group = CameraGroup::custom(camera(0, &o)?, move |_, limits, defs| {
         let mut pipeline = StandardPipeline::new(GeometryPrograms::Forward, config, limits, defs)?;
         pipeline.set_scene_profiling(scene_profiling);
         if enable_scene {
@@ -548,6 +550,11 @@ pub fn run() -> PipelineResult<()> {
         }
         Ok(pipeline)
     });
+    let mut backend = backend(&o.api)?;
+    group.output = Some(output_assets::load(
+        backend,
+        sashiko_renderer::passes::output::SdrOutput::display(false),
+    )?);
     let mut setup = RendererSetup::new(group);
     setup.frames_in_flight = NonZeroUsize::new(2).unwrap();
     let mut plan = setup.prepare(SceneAssets::new(
@@ -574,7 +581,7 @@ pub fn run() -> PipelineResult<()> {
             }
         }
     }
-    let mut backend = backend(&o.api)?;
+
     plan.fit_backend(&mut backend)?;
     let backend_limits = format!("{backend:?}");
     let (mut renderer, mut output) = output::Output::build(plan, backend, &o)?;

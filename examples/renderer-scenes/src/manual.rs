@@ -168,7 +168,9 @@ impl Options {
         }
         #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
         {
-            output.pipeline().program
+            sashiko_renderer::passes::output::OutputPrograms::metadata(output)
+                .sdr_pipeline()
+                .program
         }
     }
     fn tone_program(&self) -> sashiko_renderer_core::program::ManagedRasterProgram {
@@ -181,7 +183,9 @@ impl Options {
         }
         #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
         {
-            sashiko_renderer::passes::output::tone_map_neutral_pipeline().program
+            sashiko_renderer::passes::output::OutputPrograms::metadata(self.sdr_output())
+                .tone_pipeline()
+                .program
         }
     }
     #[cfg(feature = "tracy")]

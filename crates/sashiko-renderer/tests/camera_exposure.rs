@@ -3,6 +3,8 @@
 mod display;
 #[path = "support/frame_canvas.rs"]
 mod frame_canvas;
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 use sashiko_renderer::{
     Renderer,
     canvas::{Layer, Paint},
@@ -46,7 +48,10 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     let mut reference = Renderer::headless(
         backend,
         camera,
-        SceneAssets::new(&mut meshes, &mut mats, &[]),
+        SceneAssets::new(&mut meshes, &mut mats, &[]).with_output_programs(output_assets::load(
+            backend,
+            sashiko_renderer::passes::output::SdrOutput::capture(false),
+        )?),
     )?;
     assert!(reference.set_exposure_compensation(1.).is_err());
     validation::check_validation(reference.into_runtime()?)?;
@@ -70,6 +75,10 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         camera,
         config,
         SceneAssets::new(&mut meshes, &mut mats, &objects)
+            .with_output_programs(output_assets::load(
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?)
             .with_display_programs(display::neutral(backend)?)
             .with_frame_canvas(frame_canvas::load(backend, false, true)?),
         1.try_into()?,

@@ -12,6 +12,7 @@ fn plan(
     scene: &str,
     backend: &str,
     curve: ToneCurve,
+    fxaa: bool,
 ) -> Result<(ShaderFormat, ModuleMap), Box<dyn Error>> {
     let format = match backend {
         "vulkan" => ShaderFormat::SpirV,
@@ -39,6 +40,11 @@ fn plan(
         ]);
     }
     if !web {
+        modules.extend([
+            OutputFragment::ToneNeutral.module(),
+            OutputFragment::Sdr(SdrOutput::display(fxaa)).module(),
+            OutputFragment::Sdr(SdrOutput::capture(fxaa)).module(),
+        ]);
         modules.push(FilmProgram::MODULE);
         modules.extend(DisplayPrograms::modules(curve));
     }
@@ -54,13 +60,20 @@ fn plan(
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [scene, backend, rest @ ..] = args.as_slice() else {
-        return Err("expected SCENE BACKEND [--agx] [--package SOURCE_ROOT OUTPUT_ROOT]".into());
+        return Err("expected SCENE BACKEND [--agx] [--fxaa true|false] [--package SOURCE_ROOT OUTPUT_ROOT]".into());
     };
     let (curve, rest) = match rest {
         [option, rest @ ..] if option == "--agx" => (ToneCurve::AgX, rest),
         _ => (ToneCurve::Neutral, rest),
     };
-    let (format, manifest) = plan(scene, backend, curve)?;
+    let (fxaa, rest) = match rest {
+        [option, value, rest @ ..] if option == "--fxaa" => (value.parse::<bool>()?, rest),
+        _ => (scene != "namaqualand", rest),
+    };
+    if backend == "webgpu" && !fxaa {
+        return Err("the browser viewer uses FXAA".into());
+    }
+    let (format, manifest) = plan(scene, backend, curve, fxaa)?;
     let json = serde_json::to_vec_pretty(&manifest)?;
     match rest {
         [] => println!("{}", std::str::from_utf8(&json)?),
@@ -89,25 +102,25 @@ mod tests {
 
     #[test]
     fn browser_atrium_includes_the_local_light_stage() {
-        let (_, bistro) = plan("bistro", "webgpu", ToneCurve::Neutral).unwrap();
-        let (_, sponza) = plan("sponza", "webgpu", ToneCurve::Neutral).unwrap();
+        let (_, bistro) = plan("bistro", "webgpu", ToneCurve::Neutral, true).unwrap();
+        let (_, sponza) = plan("sponza", "webgpu", ToneCurve::Neutral, true).unwrap();
         assert!(bistro.keys().all(|module| sponza.contains_key(module)));
         assert!(!bistro.contains_key("deferred_local_lights.frag"));
         assert!(sponza.contains_key("deferred_local_lights.frag"));
         assert!(bistro.contains_key(TileCulling::MODULE));
-        assert!(plan("namaqualand", "webgpu", ToneCurve::Neutral).is_err());
+        assert!(plan("namaqualand", "webgpu", ToneCurve::Neutral, true).is_err());
     }
 
     #[test]
     fn native_capture_has_only_its_selected_backend_and_directional_passes() {
         for scene in ["bistro", "sponza", "namaqualand"] {
             for backend in ["vulkan", "d3d12"] {
-                let (format, modules) = plan(scene, backend, ToneCurve::Neutral).unwrap();
-                assert_eq!(modules.len(), DeferredPrograms::modules(false).len() + 4);
+                let (format, modules) = plan(scene, backend, ToneCurve::Neutral, true).unwrap();
+                assert_eq!(modules.len(), DeferredPrograms::modules(false).len() + 7);
                 assert!(modules.contains_key(FilmProgram::MODULE));
                 assert!(modules.contains_key("display_curve.frag"));
                 assert!(!modules.contains_key("display_agx.frag"));
-                let (_, agx) = plan(scene, backend, ToneCurve::AgX).unwrap();
+                let (_, agx) = plan(scene, backend, ToneCurve::AgX, false).unwrap();
                 assert!(agx.contains_key("display_agx.frag"));
                 assert!(!agx.contains_key("display_curve.frag"));
                 for module in DeferredPrograms::modules(false) {
