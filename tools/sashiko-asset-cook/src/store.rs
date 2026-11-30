@@ -3,6 +3,27 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub(super) struct Scratch(pub(super) PathBuf);
+
+impl Scratch {
+    pub(super) fn new(root: &Path) -> Result<Self, crate::Error> {
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|e| format!("allocating scratch directory: {e}"))?;
+        let path = root
+            .join("scratch")
+            .join(format!("{:032x}", u128::from_le_bytes(nonce)));
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// A single logical owner of an OS file lock. An unrelated child spawned by

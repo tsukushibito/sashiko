@@ -11,6 +11,11 @@ use std::time::Instant;
 use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "shader-planning",
+    derive(serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
 pub enum ToneCurve {
     #[default]
     /// Khronos PBR Neutral, with linear Rec.709 input and output.

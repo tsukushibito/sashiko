@@ -1154,7 +1154,7 @@ GraphとWorkingSetを使う。`sashiko-renderer`の利用側も、取り込ん�
 
 | 層 | 責務 |
 |---|---|
-| シェーダーのアセットビルド | HLSLなどのソースを配布対象に応じてSPIR-V、DXIL、または両方へコンパイルする。entry point、stage、bindingとアクセス契約などのメタデータを対応するバイナリと組にして配布する。 |
+| シェーダーのアセットビルド | アプリの JSON プロファイルが対象 API と切り替え可能な描画設定を宣言する。標準シェーダーは `sashiko-renderer` が描画準備と各パスの宣言から解決する。`sashiko-asset-cook shader` は指定 API の SPIR-V・DXIL・WGSL を生成または検証してアプリに配置する。プロファイル変更時は同じ解決 API でマニフェストを再生成する。[プロファイルと CLI](../guides/tooling.md#shader-profiles) |
 | アプリのアセット層 | 起動時にアプリが選んだバックエンドに対し、シェーダーの論理名を対応するアセットへ解決する。両形式を配布した場合も、選択したバックエンド用のバイナリと対応するメタデータを読む。 |
 | アプリのレシピ | 取り込んだProgramを準備時に`WorkingSet`へ登録する。準備済みのProgramとフレーム入力を使い、公開Graph APIで資源とパスの依存を宣言する。 |
 | `sashiko-renderer-core` | 読み込み済みのバイト列とメタデータを受け取り、不変のProgramとして扱う。実Deviceとの適合を確認し、`WorkingSet`の準備でネイティブのレイアウトとパイプラインを作る。 |

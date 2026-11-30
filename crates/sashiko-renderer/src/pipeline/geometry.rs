@@ -14,6 +14,11 @@ use crate::pbr::{
 
 /// Select the standard PBR technique at preparation time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "shader-planning",
+    derive(serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
 pub enum Technique {
     #[default]
     Forward,

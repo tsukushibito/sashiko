@@ -57,13 +57,21 @@ def notices(archive, repo):
 
 
 def add_shaders(archive, repo, staging, agx, settings):
+    template = repo / "examples/renderer-scenes/shader-profiles/namaqualand.json"
+    profile = json.loads(template.read_bytes())
+    for target in profile["targets"]:
+        fxaa = settings.get("fxaa", False)
+        target["settings"].update(display_fxaa=[fxaa], capture_fxaa=[fxaa],
+                                  display_curves=["agx" if agx else "neutral"],
+                                  virtual_shadows=settings.get("virtual_shadows", False))
+    profile_path = staging / "shader-profile.json"
+    profile_path.write_text(json.dumps(profile), encoding="utf-8")
     # The launcher exposes D3D12 and --vulkan.
     for backend in ("d3d12", "vulkan"):
-        subprocess.run(["cargo", "run", "--locked", "-p", "renderer-scenes", "--bin",
-                        "scene-shader-plan", "--", "namaqualand", backend, *(["--agx"] if agx else []),
-                        "--fxaa", str(settings.get("fxaa", False)).lower(),
-                        "--virtual-shadows", str(settings.get("virtual_shadows", False)).lower(), "--package",
-                        repo / "assets/bistro/shaders", staging], cwd=repo, check=True)
+        subprocess.run(["cargo", "run", "--locked", "-p", "sashiko-asset-cook", "--", "shader",
+                        "package", "--profile", profile_path, "--backend", backend,
+                        "--source", repo / "assets/bistro/shaders", "--output", staging],
+                       cwd=repo, check=True)
         manifest = staging / backend / "manifest.json"
         archive.write(manifest, f"scene/shaders/{backend}/manifest.json")
         for relative in json.loads(manifest.read_bytes()).values():

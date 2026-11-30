@@ -62,12 +62,12 @@ def main():
         # Copy only viewer files; separately packaged scenes can be much larger and are shared across builds.
         shutil.copytree(generated, output / "pkg", dirs_exist_ok=True)
         shutil.copytree(VIEWER, output, dirs_exist_ok=True)
-        # The shared browser host can open the atrium, whose deferred local-light
-        # pass also covers the subset used by Bistro.
+        profiles = ROOT / "examples/renderer-scenes/shader-profiles"
         subprocess.run([
-            "cargo", "run", "--quiet", "--locked", "-p", "renderer-scenes",
-            "--bin", "scene-shader-plan", "--", "sponza", "webgpu", "--package",
-            ROOT / "assets/bistro/shaders", output / "shaders",
+            "cargo", "run", "--quiet", "--locked", "-p", "sashiko-asset-cook", "--",
+            "shader", "package", "--backend", "webgpu", "--profile", profiles / "bistro.json",
+            "--profile", profiles / "sponza.json", "--source", ROOT / "assets/bistro/shaders",
+            "--output", output / "shaders",
         ], cwd=ROOT, check=True)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")
 

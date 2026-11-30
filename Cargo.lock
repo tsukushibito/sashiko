@@ -2301,6 +2301,7 @@ dependencies = [
  "sashiko-example-support",
  "sashiko-jobs",
  "sashiko-renderer-core",
+ "serde",
  "serde_json",
  "sha2",
  "tracy-client",

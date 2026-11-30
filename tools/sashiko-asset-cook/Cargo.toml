@@ -14,7 +14,7 @@ sashiko-lighting-bake = { version = "0.1.0", path = "../../crates/sashiko-lighti
 half = "2.7.1"
 bevy_mikktspace = "1.0.0"
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["renderer"] }
-sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false }
+sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false, features = ["shader-planning"] }
 getrandom = "0.4.3"
 glam = "0.30"
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "extras", "extensions"] }

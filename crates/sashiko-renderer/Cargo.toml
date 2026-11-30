@@ -8,6 +8,7 @@ description = "Reusable RenderGraph composition for renderer"
 
 [features]
 default = []
+shader-planning = ["dep:serde"]
 window-capture = []
 webgpu = ["sashiko-renderer-core/webgpu", "dep:web-time"]
 vulkan = ["sashiko-renderer-core/vulkan"]
@@ -22,6 +23,7 @@ memory-profiling = ["sashiko-renderer-core/memory-profiling"]
 scheduler-metrics = ["sashiko-renderer-core/scheduler-metrics"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 half = "2.7.1"
 sha2 = "0.10.9"
 sashiko-renderer-core = { version = "0.1.0", path = "../sashiko-renderer-core", default-features = false }

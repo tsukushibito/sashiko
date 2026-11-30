@@ -27,12 +27,14 @@ python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponz
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。ネイティブ版はシーンの表示・撮影で使える Forward と Deferred、Web 版はビューアーで選択できる描画方式と影の検査モードを対象にする。PBR の頂点変換、ライトマップ、間接影は描画準備と同じレシピから列挙する。実行時はこの一覧のうち選んだ方式のステージを読み込む。FXAA は Bistro・Sponza で有効、Namaqualand は標準のシーン設定で無効。変更したシーンには `--fxaa true` または `--fxaa false` を指定する。仮想シャドウはネイティブの Bistro・Sponza で有効。設定を変更した場合は `--virtual-shadows true|false` で切り替える。既定の表示カーブは Neutral。AgX の表示レシピを配布する場合は、計画の生成と配置の両方に `--agx` を渡し、同じパッケージに LUT を含める。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
+Bistro と Sponza のネイティブ版は表示・撮影で使う Forward と Deferred を宣言し、共通 Web ビューアーは両シーンで切り替えられる描画方式と影の検査モードを含める。Namaqualand の Windows 配布では、配布シーンの FXAA・仮想影・表示カーブをプロファイルに反映する。AgX を使う配布物には LUT も同梱する。[ビューアーのプロファイル](../../examples/renderer-scenes/shader-profiles)・[アプリ用シェーダの cook](tooling.md#shader-profiles)
+
+既存のシーンを再ベイクせずに Vulkan シェーダを生成して配置する例。
 
 ```powershell
-cargo run --quiet --locked -p renderer-scenes --bin scene-shader-plan -- bistro vulkan | Out-File -Encoding utf8 "$out/plan.json"
-python -B tools/shaders/cook.py --backend vulkan --output "$out/cooked" --plan "$out/plan.json"
-cargo run --quiet --locked -p renderer-scenes --bin scene-shader-plan -- bistro vulkan --package "$out/cooked" "$out/bistro/scene/shaders"
+$profile = "examples/renderer-scenes/shader-profiles/bistro.json"
+& $cook shader plan --profile $profile --backend vulkan
+& $cook shader cook --profile $profile --backend vulkan --output "$out/bistro/scene/shaders"
 ```
 
 ```powershell

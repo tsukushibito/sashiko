@@ -72,6 +72,8 @@ pub mod pipeline;
 pub mod scene;
 pub mod shader_assets;
 mod shader_binaries;
+#[cfg(feature = "shader-planning")]
+pub mod shader_plan;
 pub mod unlit_forward;
 
 /// Recovery actions for capacity failures during asset preparation.

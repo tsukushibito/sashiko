@@ -1,7 +1,6 @@
 use super::ModuleMap;
 use sashiko_renderer::shader_assets::{ShaderFormat, asset_path, verify};
 use sha2::{Digest, Sha256};
-use std::io::Write;
 use std::{collections::BTreeMap, error::Error, fs, io, path::Path};
 
 type Inventory = BTreeMap<String, String>;
@@ -29,18 +28,7 @@ fn publish(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     if !parent.canonicalize()?.starts_with(root) {
         return Err("shader destination escapes the package".into());
     }
-    let staging = root.join(".scene-shader-stage");
-    // Create a fresh regular file, including when recovering from a previous failed write.
-    match fs::remove_file(&staging) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    let mut file = fs::File::create_new(&staging)?;
-    file.write_all(bytes)?;
-    drop(file);
-    fs::rename(staging, destination)?;
-    Ok(())
+    Ok(crate::store::publish(&destination, bytes)?)
 }
 
 pub(super) fn write(
@@ -66,13 +54,9 @@ pub(super) fn write(
     }
 
     let lock_name = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    let lock = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(std::env::temp_dir().join(format!("sashiko-shader-package-{lock_name:x}.lock")))?;
-    lock.lock()?;
+    let _lock = crate::store::lock(
+        &std::env::temp_dir().join(format!("sashiko-shader-package-{lock_name:x}.lock")),
+    )?;
     let pending = ".scene-shader-inventory";
     let mut owned = inventory(&root.join("manifest.json"), format)?;
     owned.extend(inventory(&root.join(pending), format)?);
@@ -129,6 +113,10 @@ mod tests {
         let mut missing = new.clone();
         missing.extend(single("unknown.frag"));
         assert!(write(format, &missing, &source, &output).is_err());
+        let corrupt = crate::store::Scratch::new(&std::env::temp_dir())?;
+        fs::create_dir(corrupt.0.join("vulkan"))?;
+        fs::write(corrupt.0.join("vulkan/display_agx.frag.spv"), b"corrupt")?;
+        assert!(write(format, &new, &corrupt.0, &output).is_err());
         assert!(!root.join("display_agx.frag.spv").exists());
         assert_eq!(inventory(&root.join("manifest.json"), format)?.len(), 1);
         write(format, &new, &source, &output)?;

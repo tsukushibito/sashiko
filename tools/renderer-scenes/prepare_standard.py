@@ -168,9 +168,10 @@ def prepare(name, work, sponza, cook, backends):
             raise ValueError(entry["issue"])
     subprocess.run([cook, "bake-lighting", package, bake], check=True)
     for backend in dict.fromkeys(backends):
-        subprocess.run(["cargo", "run", "--locked", "-p", "renderer-scenes", "--bin",
-                        "scene-shader-plan", "--", name, backend, "--package",
-                        ROOT / "assets/bistro/shaders", package / "shaders"], cwd=ROOT, check=True)
+        profile = ROOT / "examples/renderer-scenes/shader-profiles" / f"{name}.json"
+        subprocess.run([cook, "shader", "package", "--profile", profile, "--backend", backend,
+                        "--source", ROOT / "assets/bistro/shaders", "--output", package / "shaders"],
+                       cwd=ROOT, check=True)
 
 
 

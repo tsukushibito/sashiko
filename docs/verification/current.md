@@ -5,6 +5,8 @@
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
 
+アプリの JSON から標準シェーダーを解決する経路では、3 シーン・50 通りの描画設定で旧ツールとモジュール名・相対パスが一致した。既定の 8 パッケージ、Web ビューアーの両シーンの和集合、Namaqualand Windows ZIP の両 API のマニフェストとモジュールを照合した。新しい配布物で Bistro・Sponza・Namaqualand を Vulkan と D3D12 で撮影し、同じ表示カーブの移行前の参照と 6 組とも RGB 全画素が一致した。独立した最小プロファイルからは SPIR-V・DXIL・WGSL を各 1 件だけ生成し、Vulkan では生成物から描画プログラムを作成した。入力の欠損・破損時の既存パッケージ保持もテストした。[アプリ用シェーダーの手順](../guides/tooling.md#shader-profiles)
+
 `scene-viewer` の release ビルドで Bistro の `bistro-corner`、Sponza の `gallery`、Namaqualand の `rock` を Vulkan と D3D12 で各1回描画し、1920×1080 の PNG を6枚取得した。各シーンの配布ディレクトリから film composite を読み込む構成で再描画し、移行前の同じ API の画像と RGB 全画素が6組とも一致した。露出と表示カーブの移行後は同じ6条件で表示キャプチャを取得した。Bistro と Sponza は Neutral、Namaqualand は AgX のレシピと LUT を使用した。SDR 出力の移行後は、各シーンと API の参照キャプチャと表示キャプチャの計12枚で、それぞれ移行前の RGB 全画素と一致した。仮想シャドウのページ割り当て・カリング・描画の外部化後も、参照キャプチャは6組とも一致した。Vulkan と D3D12 の実機でページ割り当てとキャスターのテストを通した。別途、Namaqualand 配布 ZIP の両 API 用マニフェストと外部 Deferred ステージ6件の読出しを確認した。PBR のモデル変換・ライトマップ・影も外部化した最終構成で、3シーン・2 API の参照画像6組が移行前の全画素と一致した。release のネイティブ実行ファイルとブラウザー用 WASM を走査し、アプリ参照用の SPIR-V 78件、DXIL 78件、WGSL 50件の完全なバイト列の埋め込みは0件だった。
 
 最終パッケージでは、3シーン・両 API の表示キャプチャ6組も移行前と全画素一致した。Chrome 158（NVIDIA Ampere）で同じ Bistro 入力を移行前後の WASM で開き、HDR・SDR・深度の全バイトが一致した。過去の Vulkan 画像では Bistro の HDR と SDR が比較閾値を超えたため、同じ配布素材から現行 Vulkan の参照画像を再取得した。1920×1061 のうち成分差の許容値を超えた画素は HDR 75、SDR 1,118、深度 16 で、各面の上限 2,037 画素内だった。[比較手順](../guides/examples.md)・[実装の全 CI](https://github.com/tsukushibito/sashiko/actions/runs/46371911670)

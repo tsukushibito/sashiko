@@ -120,7 +120,7 @@ def main():
     parser.add_argument("--naga", default="naga")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("--plan", type=Path, help="JSON module map emitted by scene-shader-plan")
+    parser.add_argument("--plan", type=Path, help="JSON module map emitted by sashiko-asset-cook shader plan")
     parser.add_argument("modules", nargs="*")
     args = parser.parse_args()
     if args.sdk is None:

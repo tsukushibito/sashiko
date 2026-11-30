@@ -6,7 +6,7 @@ use crate::{
     image_update::Manifest,
     inputs::Snapshot,
     retention::StoreGuard,
-    store,
+    store::{self, Scratch},
 };
 use sashiko_asset::{Catalog, Digest};
 use serde::Serialize;
@@ -54,27 +54,6 @@ impl Project {
 
     fn guard(&self) -> io::Result<StoreGuard> {
         StoreGuard::lock(&self.root, self.namespace)
-    }
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(root: &Path) -> Result<Self, Error> {
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|e| format!("allocating scratch directory: {e}"))?;
-        let path = root
-            .join("scratch")
-            .join(format!("{:032x}", u128::from_le_bytes(nonce)));
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

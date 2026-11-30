@@ -88,6 +88,27 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
 
+<a id="shader-profiles"></a>
+
+## アプリが使う標準シェーダーを生成・配布する
+
+アプリの `shader-profile.json` に対象バックエンドと、実行中に選べる描画設定を宣言する。たとえば Vulkan でトーンマップと FXAA のオン・オフを使うアプリの出力パスは次のプロファイルで準備できる。
+
+```json
+{"targets":[{"backends":["vulkan"],"settings":{"neutral_tone_map":true,"display_fxaa":[false,true]}}]}
+```
+
+```powershell
+sashiko-asset-cook shader plan --profile shader-profile.json --backend vulkan
+sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --output dist/shaders
+```
+
+`plan` はモジュール名と相対パスの一覧を標準出力に返す。`cook` は Sashiko の HLSL と固定ツールチェーンから選択分を生成し、照合済みファイルと `dist/shaders/vulkan/manifest.json` を配置する。Python と Vulkan SDK を使い、WebGPU には固定版の Naga も必要。SDK と Naga は `--sdk` と `--naga` で指定できる。別の場所にインストールした cook ツールには、対応する Sashiko ソースツリーの `tools/shaders/cook.py` を `SASHIKO_SHADER_COOK` で指定できる。
+
+配布時に既存の生成物から取り込む場合は `shader package --profile shader-profile.json --backend vulkan --source cooked/shaders --output dist/shaders` を使う。`--source` はバックエンド別ディレクトリを含む親を指す。この操作はコンパイラ不要で、再配置時は同じバックエンドの旧マニフェストで管理していた不要ファイルを除去する。実行時はマニフェストのパスを `shader_assets::asset_path` で解決し、対象パスの `import` に内容を渡す。
+
+複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[3 ビューアーの設定例](../../examples/renderer-scenes/shader-profiles)
+
 <a id="runtime-shader-import"></a>
 
 ## 実行時に外部シェーダーを読み込む

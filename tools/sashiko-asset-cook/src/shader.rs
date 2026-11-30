@@ -1,0 +1,138 @@
+//! Resolve application profiles and publish their selected standard shader assets.
+mod package;
+
+use crate::{Error, store::Scratch};
+use sashiko_renderer::{
+    shader_assets::ShaderFormat,
+    shader_plan::{ShaderSettings, resolve},
+};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+type ModuleMap = BTreeMap<&'static str, String>;
+const USAGE: &str = "shader plan|cook|package --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
+
+fn backend(name: &str) -> Result<ShaderFormat, String> {
+    [ShaderFormat::SpirV, ShaderFormat::Dxil, ShaderFormat::Wgsl]
+        .into_iter()
+        .find(|f| f.asset_directory() == name)
+        .ok_or_else(|| format!("unknown shader backend {name}"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    targets: Vec<Target>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    backends: Vec<String>,
+    settings: ShaderSettings,
+}
+
+fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<ShaderSettings>, Error> {
+    let mut settings = Vec::new();
+    for file in files {
+        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let profile: Profile =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        let start = settings.len();
+        for target in profile.targets {
+            let mut matches = false;
+            for name in target.backends {
+                matches |= backend(&name)? == format;
+            }
+            if matches {
+                settings.push(target.settings);
+            }
+        }
+        if settings.len() == start {
+            return Err(format!(
+                "{} has no {} target",
+                file.display(),
+                format.asset_directory()
+            )
+            .into());
+        }
+    }
+    Ok(settings)
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
+    let (operation, flags) = args.split_first().ok_or(USAGE)?;
+    let operation = operation.to_str().ok_or(USAGE)?;
+    let mut profiles = Vec::new();
+    let (mut format, mut output, mut source) = (None, None, None);
+    let mut compiler_flags = Vec::new();
+    let (pairs, remainder) = flags.as_chunks::<2>();
+    for pair in pairs {
+        let value = Path::new(&pair[1]);
+        match pair[0].to_str() {
+            Some("--profile") => profiles.push(value),
+            Some("--backend") if format.is_none() => {
+                format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
+            }
+            Some("--output") if output.is_none() && matches!(operation, "cook" | "package") => {
+                output = Some(value)
+            }
+            Some("--source") if source.is_none() && operation == "package" => source = Some(value),
+            Some("--sdk" | "--naga") if operation == "cook" => {
+                compiler_flags.extend_from_slice(pair)
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    if !remainder.is_empty() || profiles.is_empty() {
+        return Err(USAGE.into());
+    }
+    let format = format.ok_or(USAGE)?;
+    let manifest = resolve(format, &read_profiles(&profiles, format)?)?;
+    match operation {
+        "plan" => println!("{}", serde_json::to_string_pretty(&manifest)?),
+        "package" => package::write(
+            format,
+            &manifest,
+            source.ok_or(USAGE)?,
+            output.ok_or(USAGE)?,
+        )?,
+        "cook" => {
+            let output = output.ok_or(USAGE)?;
+            let scratch = Scratch::new(&std::env::temp_dir())?;
+            let plan = scratch.0.join("plan.json");
+            fs::write(&plan, serde_json::to_vec(&manifest)?)?;
+            let script = std::env::var_os("SASHIKO_SHADER_COOK")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/cook.py")
+                });
+            let python = std::env::var_os("PYTHON")
+                .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
+            let status = Command::new(python)
+                .arg("-B")
+                .arg(&script)
+                .arg("--backend")
+                .arg(format.asset_directory())
+                .arg("--plan")
+                .arg(plan)
+                .arg("--output")
+                .arg(&scratch.0)
+                .args(compiler_flags)
+                .status()
+                .map_err(|e| format!("starting {}: {e}", script.display()))?;
+            if !status.success() {
+                return Err(format!("{} exited with {status}", script.display()).into());
+            }
+            package::write(format, &manifest, &scratch.0, output)?;
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}

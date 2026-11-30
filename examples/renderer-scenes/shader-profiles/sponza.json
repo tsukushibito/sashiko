@@ -1,0 +1,32 @@
+{
+  "targets": [
+    {
+      "backends": ["vulkan", "d3d12"],
+      "settings": {
+        "geometry": [
+          {"techniques": ["forward", "deferred"], "max_transforms": 1024, "shadows": true, "lightmaps": true}
+        ],
+        "neutral_tone_map": true,
+        "display_fxaa": [true],
+        "capture_fxaa": [true],
+        "film": true,
+        "display_curves": ["neutral"],
+        "virtual_shadows": true
+      }
+    },
+    {
+      "backends": ["webgpu"],
+      "settings": {
+        "geometry": [
+          {"techniques": ["forward", "deferred", "forward_plus"], "local_lights": true, "max_transforms": 0, "lightmaps": true, "shadows": true, "indirect_shadows": false},
+          {"techniques": ["forward", "deferred"], "max_transforms": 16, "lightmaps": true, "shadows": false, "indirect_shadows": true},
+          {"techniques": ["forward_plus"], "local_lights": true, "max_transforms": 16, "lightmaps": true, "shadows": false, "indirect_shadows": true},
+          {"techniques": ["forward", "deferred"], "max_transforms": 256, "lightmaps": true, "shadows": false, "indirect_shadows": true},
+          {"techniques": ["forward_plus"], "local_lights": true, "max_transforms": 256, "lightmaps": true, "shadows": false, "indirect_shadows": true}
+        ],
+        "neutral_tone_map": true,
+        "capture_fxaa": [true]
+      }
+    }
+  ]
+}

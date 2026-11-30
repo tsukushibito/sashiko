@@ -12,6 +12,7 @@ mod pbrt;
 mod retention;
 mod scene;
 mod setup;
+mod shader;
 mod store;
 mod texture;
 
@@ -226,6 +227,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         _ => (args, None),
     };
     match args {
+        [cmd, rest @ ..] if cmd == "shader" => shader::run(rest)?,
         [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
             lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;
         }
@@ -243,7 +245,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
+        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
     }
     Ok(())
 }
