@@ -292,6 +292,21 @@ fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     )
 }
 
+fn lod_bounds(
+    placement: &sashiko_asset::scene::Placement,
+    source: &MeshBlob,
+) -> Result<[[f32; 3]; 2], Error> {
+    if let Some(saved) = placement.lod_world_bounds {
+        return Ok(saved);
+    }
+    let (lo, hi) = bounds(source.vertices.iter().map(|v| v.position.into()));
+    let local = sashiko_renderer::pbr::Bounds::new(lo.into(), hi.into())?;
+    let world = transform(placement.transform)?
+        .bounds(local)
+        .ok_or("unrepresentable source LOD bounds")?;
+    Ok([world.min(), world.max()])
+}
+
 struct TransportGeometry {
     triangles: Vec<Triangle>,
     bounds: (Vec3, Vec3),

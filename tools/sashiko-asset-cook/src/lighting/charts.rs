@@ -313,6 +313,12 @@ pub(super) fn prepare(
                             lods.insert(part.mesh.hash, lod);
                         }
                     }
+                    if low.is_some() {
+                        for &id in &placed[&i] {
+                            let p = &mut scene.placements[id];
+                            p.lod_world_bounds = Some(lod_bounds(p, &high)?);
+                        }
+                    }
                     split::append(scene, i, parts, &mut chart_sources, &mut placed)?;
                     continue;
                 }

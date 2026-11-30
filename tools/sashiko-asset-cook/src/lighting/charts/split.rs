@@ -185,12 +185,14 @@ pub(super) fn append(
         let placement = &mut scene.placements[id];
         placement.primitive = children[0];
         let transform = placement.transform;
+        let lod_world_bounds = placement.lod_world_bounds;
         placed.entry(children[0]).or_default().push(id);
         placed
             .entry(children[1])
             .or_default()
             .push(scene.placements.len());
         scene.placements.push(Placement {
+            lod_world_bounds,
             primitive: children[1],
             lightmap: None,
             transform,

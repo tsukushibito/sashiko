@@ -202,6 +202,7 @@ pub(super) fn prepare(
             .iter()
             .find(|l| l.source == prim.mesh)
             .map(|l| (l.reduced, l.min_pixels));
+        let lod_world_bounds = lod.map(|_| lod_bounds(p, &src)).transpose()?;
         let mut low = if let Some((r, _)) = lod {
             partition(mesh(store, cache, r)?.as_ref(), matrix, step)?
         } else {
@@ -252,6 +253,7 @@ pub(super) fn prepare(
                 },
             );
             let place = Placement {
+                lod_world_bounds,
                 primitive: tile_id,
                 lightmap: None,
                 transform: glam::Mat4::IDENTITY.to_cols_array_2d(),

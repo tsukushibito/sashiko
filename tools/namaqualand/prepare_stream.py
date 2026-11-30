@@ -75,6 +75,11 @@ def reserve_classes(doc, details, meshes, images, resident, slots, route_path):
     diameters = np.linalg.norm(
         np.einsum("ni,nij->nj", bounds[:, 1] - bounds[:, 0], abs(basis)), axis=1
     )
+    for i, placement in enumerate(placements):
+        if "lod_world_bounds" in placement:
+            reference = np.asarray(placement["lod_world_bounds"])
+            centers[i] = reference.mean(axis=0)
+            diameters[i] = np.linalg.norm(reference[1] - reference[0])
     for eye, forward, fov in poses:
         offset = centers - eye
         scale = 540 / np.tan(np.radians(fov / 2))
