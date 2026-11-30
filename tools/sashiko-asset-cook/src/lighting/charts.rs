@@ -1,5 +1,6 @@
 use super::*;
 mod metric;
+mod split;
 
 #[derive(PartialEq)]
 pub(super) struct Repair {
@@ -205,16 +206,28 @@ pub(super) fn prepare(
     scene: &mut ScenePackage,
     ground: &HashSet<usize>,
     probe_primitives: &[usize],
-    metric_scales: &HashMap<Digest, f64>,
+    metrics: &placement_metrics::Metrics,
     dir: &Path,
     cache: &mut MeshCache,
     preview: bool,
-) -> Result<HashMap<Digest, Repair>, Error> {
+) -> Result<(HashMap<Digest, Repair>, Vec<usize>), Error> {
     let store = &ObjectStore::new(dir);
     let mut generated = HashMap::new();
     let mut replaced = HashMap::new();
-    let placed: HashSet<_> = scene.placements.iter().map(|p| p.primitive).collect();
-    let lods: HashMap<_, _> = scene
+    let mut placed = HashMap::<usize, Vec<usize>>::new();
+    let mut max_density = HashMap::<Digest, f64>::new();
+    let mut metric_scales = metrics.reference.clone();
+    let mut chart_sources: Vec<_> = (0..scene.placements.len()).collect();
+    for (id, p) in scene.placements.iter().enumerate() {
+        placed.entry(p.primitive).or_default().push(id);
+        if let Some(scale) = metrics.placements[id] {
+            let maximum = max_density
+                .entry(scene.primitives[p.primitive].mesh.hash)
+                .or_insert(scale);
+            *maximum = maximum.max(scale);
+        }
+    }
+    let mut lods: HashMap<_, _> = scene
         .mesh_lods
         .iter()
         .map(|l| (l.source.hash, (l.reduced, l.min_pixels)))
@@ -232,8 +245,12 @@ pub(super) fn prepare(
             thin_sheets.insert(primitive.mesh.hash);
         }
     }
-    for (i, p) in scene.primitives.iter_mut().enumerate() {
-        if !placed.contains(&i)
+    // Overflow children are appended and processed by the same packing path.
+    for i in 0.. {
+        let Some(p) = scene.primitives.get(i) else {
+            break;
+        };
+        if !placed.contains_key(&i)
             || probe_primitives.contains(&i)
             || store.load(&p.material)?.material()?.factors.alpha_mode != AlphaMode::Opaque
         {
@@ -243,7 +260,7 @@ pub(super) fn prepare(
         let terrain = ground.contains(&i);
         let scale = metric_scales.get(&original.hash).copied();
         if let Some(&r) = replaced.get(&(original.hash, terrain)) {
-            p.mesh = r;
+            scene.primitives[i].mesh = r;
             continue;
         }
         let high = mesh(store, cache, original)?;
@@ -262,18 +279,44 @@ pub(super) fn prepare(
             continue;
         }
         let ((m, chart), reduced) = if let Some(scale) = scale {
-            metric::pack(
-                &high,
-                low.as_deref(),
-                scale,
-                thin_sheets.contains(&original.hash),
-            )
-            .map_err(|e| {
-                format!(
-                    "primitive {i} ({} triangles, density {scale}): {e}",
-                    high.indices.len() / 3
-                )
-            })?
+            let thin = thin_sheets.contains(&original.hash);
+            let maximum = max_density[&original.hash];
+            let packed = metric::pack(&high, low.as_deref(), scale, thin);
+            match packed {
+                Ok(pair)
+                    if pair
+                        .0
+                        .1
+                        .minimum
+                        .iter()
+                        .all(|&n| (f64::from(n) * (maximum / scale)).ceil() <= 2046.) =>
+                {
+                    pair
+                }
+                _ => {
+                    let shadows = scene
+                        .virtual_shadow_meshes
+                        .get(&original.hash)
+                        .map_or(&[][..], Vec::as_slice);
+                    let reduced = low.as_deref().map(|m| (m, lods[&original.hash].1));
+                    let parts = split::partition(&high, reduced, shadows, dir, cache, preview)
+                        .map_err(|e| {
+                            format!("cannot split metric primitive {i} at {scale} texels/m: {e}")
+                        })?;
+                    for part in &parts {
+                        metric_scales.insert(part.mesh.hash, scale);
+                        max_density.insert(part.mesh.hash, maximum);
+                        if thin {
+                            thin_sheets.insert(part.mesh.hash);
+                        }
+                        if let Some(lod) = part.lod {
+                            lods.insert(part.mesh.hash, lod);
+                        }
+                    }
+                    split::append(scene, i, parts, &mut chart_sources, &mut placed)?;
+                    continue;
+                }
+            }
         } else {
             let mut high_plan = plan(&high, terrain);
             let mut low_plan = low.as_ref().map(|m| plan(m, terrain));
@@ -332,14 +375,14 @@ pub(super) fn prepare(
         }
         register(&mut generated, r.hash, chart)?;
         replaced.insert((original.hash, terrain), r);
-        p.mesh = r;
+        scene.primitives[i].mesh = r;
     }
     let sources: HashSet<_> = scene.primitives.iter().map(|p| p.mesh.hash).collect();
     scene.mesh_lods.retain(|l| sources.contains(&l.source.hash));
     scene
         .virtual_shadow_meshes
         .retain(|id, _| sources.contains(id));
-    Ok(generated)
+    Ok((generated, chart_sources))
 }
 
 #[cfg(test)]

@@ -314,11 +314,11 @@ pub(crate) fn run(
         &mut meshes,
         preview,
     )?;
-    let generated = charts::prepare(
+    let (generated, chart_sources) = charts::prepare(
         scene,
         &terrain,
         &settings.probe_primitives,
-        &metrics.reference,
+        &metrics,
         dir,
         &mut meshes,
         preview,
@@ -396,7 +396,8 @@ pub(crate) fn run(
             .map(|m| (m * density).ceil().max(4.) as u32);
             if let Some(chart) = generated.get(&prim.mesh.hash) {
                 extent = if let Some(reference) = chart.density {
-                    let ratio = metrics.placements[id].ok_or("missing metric placement density")?
+                    let ratio = metrics.placements[chart_sources[id]]
+                        .ok_or("missing metric placement density")?
                         / reference;
                     chart.minimum.map(|n| (f64::from(n) * ratio).ceil() as u32)
                 } else {
