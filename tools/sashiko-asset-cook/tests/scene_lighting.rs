@@ -39,6 +39,52 @@ fn middle_irradiance(dir: &Path, scene: &Value) -> Result<f32> {
     Ok(number(data + origin + y * pitch + x, 0))
 }
 
+fn check_probe_reuse(d: &Path, input: &Value) -> Result {
+    let mut recipe = input.clone();
+    let run = |recipe: &Value, irradiance: &str, reflection: &str| -> Result<Value> {
+        fs::write(d.join("probe-test.json"), serde_json::to_vec(recipe)?)?;
+        let out = cook(d, &["bake-lighting", "out", "probe-test.json"])?;
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{log}");
+        assert!(
+            log.contains(&format!("irradiance probes: {irradiance}")),
+            "{log}"
+        );
+        assert!(
+            log.contains(&format!("reflection probes: {reflection}")),
+            "{log}"
+        );
+        Ok(serde_json::from_slice(&fs::read(
+            d.join("out/scene.json"),
+        )?)?)
+    };
+    recipe["lighting_bake"]["rays_per_texel"] = json!(1024);
+    let first = run(&recipe, "reused", "reused")?;
+    // Repacking the receiver does not change the triangles used by transport.
+    recipe["lighting_bake"]["texels_per_metre"] = json!(8);
+    run(&recipe, "reused", "reused")?;
+    recipe["lighting_bake"]["irradiance_probes"]["sh_order"] = json!("l2");
+    let second = run(&recipe, "baked", "reused")?;
+    assert_ne!(first["baked"]["diffuse"], second["baked"]["diffuse"]);
+    assert_eq!(
+        first["baked"]["reflections"],
+        second["baked"]["reflections"]
+    );
+    recipe["lighting_bake"]["reflection_probes"]["spacing_metres"] = json!(2.5);
+    let third = run(&recipe, "reused", "baked")?;
+    // Corrupt a referenced capture and an independent cook record.
+    let capture = third["baked"]["reflections"]["captures"][0]["radiance_depth"]["hash"]
+        .as_str()
+        .unwrap();
+    fs::write(d.join("out/objects").join(capture), b"invalid")?;
+    let record = d.join("out/lighting-inputs/probe-cache/irradiance.json");
+    fs::write(record, b"truncated")?;
+    assert_eq!(third, run(&recipe, "baked", "baked")?);
+    recipe["sun_lux"] = json!(12);
+    run(&recipe, "baked", "baked")?;
+    Ok(())
+}
+
 #[test]
 fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -> Result {
     let Project(ref d) = Project::new()?;
@@ -71,7 +117,7 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         )?))?)
     };
     let before = estimate(d)?;
-    assert_eq!(before["rays_per_texel"], 64);
+    assert_eq!(before["rays_per_texel"], 1024);
     assert_eq!(before["entries"][0]["method"], "lightmap");
     assert_eq!(
         before["irradiance_probes"],
@@ -126,6 +172,7 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
             .all(|p| p["lightmap"].is_u64())
     );
     assert_eq!(quality, estimate(d)?);
+    let original_recipe = recipe.clone();
     for (key, invalid) in [("resident_probes", 33), ("blended_probes", 5)] {
         let mut bad = recipe.clone();
         bad["lighting_bake"]["reflection_probes"][key] = json!(invalid);
@@ -163,6 +210,8 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         );
         assert_eq!(fs::read(&output)?, original);
     }
+    // Start from the original combined scene cook, then use the rebake CLI.
+    check_probe_reuse(d, &original_recipe)?;
     recipe["lighting_bake"] = json!({});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(d, &["bake-lighting", "out", "recipe.json"])?);
@@ -190,7 +239,16 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         d,
         &["scene", "blocked.gltf", "recipe.json", "blocked"],
     )?);
-    let blocked = serde_json::from_slice(&fs::read(d.join("blocked/scene.json"))?)?;
-    assert!(middle_irradiance(&d.join("blocked"), &blocked)? < open_sky * 0.5);
+    let shaded = serde_json::from_slice(&fs::read(d.join("blocked/scene.json"))?)?;
+    assert!(middle_irradiance(&d.join("blocked"), &shaded)? < open_sky * 0.5);
+    blocked["nodes"][1]["translation"] = json!([0, 0.75, 0]);
+    fs::write(d.join("blocked.gltf"), serde_json::to_vec(&blocked)?)?;
+    let changed = cook(d, &["scene", "blocked.gltf", "recipe.json", "blocked"])?;
+    let log = String::from_utf8_lossy(&changed.stderr);
+    assert!(changed.status.success(), "{log}");
+    assert!(
+        log.contains("irradiance probes: baked") && log.contains("reflection probes: baked"),
+        "{log}"
+    );
     Ok(())
 }

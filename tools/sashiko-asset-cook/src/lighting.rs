@@ -1,6 +1,8 @@
 mod charts;
 mod gutters;
 mod materials;
+mod probe_cache;
+mod reflections;
 mod tiles;
 use crate::{Error, scene::object};
 use glam::{Vec2, Vec3};
@@ -18,6 +20,7 @@ use sashiko_renderer::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use std::time::Instant;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
@@ -154,7 +157,7 @@ struct Entry {
 }
 impl Settings {
     fn surface_rays(&self) -> u32 {
-        self.rays_per_texel.map_or(64, |rays| rays.get())
+        self.rays_per_texel.map_or(1024, |rays| rays.get())
     }
 
     fn validate(&self, primitives: usize) -> Result<(), Error> {
@@ -540,154 +543,50 @@ pub(crate) fn run(
         Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
         _ => return Err("SASHIKO_BAKE_BACKEND must be cpu or auto".into()),
     };
+    let geometry = probe_cache::transport_digest(&triangles);
+    let fallback = bounds(
+        entries
+            .iter()
+            .flat_map(|e| [Vec3::from(e.min), Vec3::from(e.max)]),
+    );
     let mut world = BakeScene::new(triangles, materials, textures)?;
     let light = materials::sky(scene, &store, &mut world)?;
-    let mut data = Vec::new();
-    world
-        .bake_probes(
-            [light],
-            ProbeSettings {
-                backend,
-                spacing: settings.irradiance_probes.spacing_metres,
-                max_depth: settings.irradiance_probes.max_depth,
-                rays_per_probe: 256,
-                sh_order: settings.irradiance_probes.sh_order,
-            },
-        )?
-        .write(&mut data)?;
-    let diffuse = object(dir, &data)?;
-    let probe_hash = Sha256::digest(&data).into();
-    data.clear();
-    let probes = if let Some(b) = scene
-        .baked
-        .as_ref()
-        .filter(|_| settings.reflection_probes.is_none())
-    {
-        match &b.reflections {
-            sashiko_asset::scene::SceneReflections::Atlas(blob) => {
-                ReflectionProbes::from_bytes(&store.load(blob)?)?
-                    .probes()
-                    .to_vec()
-            }
-            sashiko_asset::scene::SceneReflections::Catalog(c) => c
+    let keys = probe_cache::Keys::new(scene, settings, geometry, backend, fallback)?;
+    let diffuse = probe_cache::get_or_bake(
+        dir,
+        "irradiance",
+        keys.irradiance,
+        |blob| store.load(blob).is_ok(),
+        || {
+            let mut data = Vec::new();
+            world
+                .bake_probes(
+                    [light],
+                    ProbeSettings {
+                        backend,
+                        spacing: settings.irradiance_probes.spacing_metres,
+                        max_depth: settings.irradiance_probes.max_depth,
+                        rays_per_probe: 256,
+                        sh_order: settings.irradiance_probes.sh_order,
+                    },
+                )?
+                .write(&mut data)?;
+            object(dir, &data)
+        },
+    )?;
+    let reflections = probe_cache::get_or_bake(
+        dir,
+        "reflection",
+        keys.reflection,
+        |catalog: &sashiko_asset::scene::ReflectionCatalog| {
+            catalog
                 .captures
                 .iter()
-                .map(|p| ReflectionProbeDesc {
-                    position: p.position,
-                    min: p.min,
-                    max: p.max,
-                    blend_distance: p.blend_distance,
-                })
-                .collect(),
-        }
-    } else {
-        let defaults = ReflectionPlacement::default();
-        let policy = settings.reflection_probes.as_ref().unwrap_or(&defaults);
-        let observers: Vec<_> = scene.settings.views.values().map(|v| v.position).collect();
-        let placement = policy.settings(&observers);
-        let mut probes = world.place_reflection_probes(placement)?;
-        if probes.is_empty() && policy.method == ReflectionPlacementMethod::Supported {
-            return Err("no supported reflection captures; check spacing and capture height, or use remedy for scenes without floors".into());
-        }
-        // Stratified directions across each landmark camera; the generic library
-        // accepts arbitrary observations and does not depend on a particular scene.
-        let rays = |width, height| {
-            scene.settings.views.values().flat_map(move |view| {
-                let forward = Vec3::from(view.forward).normalize_or_zero();
-                let right = forward.cross(Vec3::from(view.up)).normalize_or_zero();
-                let up = right.cross(forward);
-                let half_height = (0.5 * view.vertical_fov_degrees.to_radians()).tan();
-                (0..height).flat_map(move |y| {
-                    (0..width).map(move |x| {
-                        let dx =
-                            (2. * (x as f32 + 0.5) / width as f32 - 1.) * half_height * 16. / 9.;
-                        let dy = (1. - 2. * (y as f32 + 0.5) / height as f32) * half_height;
-                        (view.position, (forward + dx * right + dy * up).to_array())
-                    })
-                })
-            })
-        };
-        if policy.method == ReflectionPlacementMethod::Supported {
-            world.refine_reflection_receivers(
-                &mut probes,
-                placement.spacing,
-                placement.max_probes,
-                rays(32, 24),
-            )?;
-        }
-        if policy.repair && !probes.is_empty() {
-            let quality = world.repair_reflection_placement(&mut probes, placement, light)?;
-            eprintln!(
-                "Reflection placement: {} captures, {:?}, held-out mean RGB error {:.5} -> {:.5}",
-                probes.len(),
-                quality.decision,
-                quality.before.mean_rgb_error,
-                quality.after.mean_rgb_error
-            );
-            if policy.method == ReflectionPlacementMethod::Supported {
-                let replaced = world.fit_reflection_receivers(
-                    &mut probes,
-                    placement.spacing,
-                    policy.blended_probes,
-                    light,
-                    rays(56, 36),
-                )?;
-                eprintln!(
-                    "Reflection receiver fit: replaced {replaced} of {} captures",
-                    probes.len()
-                );
-            }
-        }
-        probes
-    };
-    let probes = if probes.is_empty() {
-        let (lo, hi) = bounds(
-            entries
-                .iter()
-                .flat_map(|e| [Vec3::from(e.min), Vec3::from(e.max)]),
-        );
-        vec![ReflectionProbeDesc {
-            min: (lo - Vec3::ONE).to_array(),
-            max: (hi + Vec3::ONE).to_array(),
-            position: ((lo + hi) * 0.5).to_array(),
-            blend_distance: 1.,
-        }]
-    } else {
-        probes
-    };
-    let previous = scene.baked.as_ref().and_then(|b| match &b.reflections {
-        sashiko_asset::scene::SceneReflections::Catalog(c) => {
-            Some((c.resident_probes, c.blended_probes))
-        }
-        _ => None,
-    });
-    let (resident_probes, blended_probes) = settings
-        .reflection_probes
-        .as_ref()
-        .map(|p| (p.resident_probes, p.blended_probes))
-        .or(previous)
-        .unwrap_or((ReflectionProbes::MAX_COUNT, 4));
-    if !(1..=ReflectionProbes::MAX_COUNT).contains(&resident_probes)
-        || !(1..=4).contains(&blended_probes)
-    {
-        return Err("resident_probes must be 1..32 and blended_probes must be 1..4".into());
-    }
-    let mut captures = Vec::with_capacity(probes.len());
-    for p in probes {
-        captures.push(sashiko_asset::scene::ReflectionCapture {
-            position: p.position,
-            min: p.min,
-            max: p.max,
-            blend_distance: p.blend_distance,
-            radiance_depth: object(dir, &world.bake_reflection_capture(p, light)?)?,
-        });
-    }
-    let reflections =
-        sashiko_asset::scene::SceneReflections::Catalog(sashiko_asset::scene::ReflectionCatalog {
-            resident_probes,
-            blended_probes,
-            captures,
-        });
+                .all(|p| store.load(&p.radiance_depth).is_ok())
+        },
+        || reflections::bake(dir, scene, settings, &store, &world, light, fallback),
+    )?;
+    let surface_start = Instant::now();
     let mut images = Vec::new();
     let bake = world.prepare_surface_bake([light], backend, settings.surface_rays())?;
     eprintln!("Surface bake backend: {:?}", bake.execution().method);
@@ -708,13 +607,17 @@ pub(crate) fn run(
     }
     let index = object(
         dir,
-        &SurfaceLightmapIndex::new(1, records, probe_hash)?.to_bytes(),
+        &SurfaceLightmapIndex::new(1, records, diffuse.hash.to_bytes())?.to_bytes(),
     )?;
+    eprintln!(
+        "Surface lightmaps: {:.3}s",
+        surface_start.elapsed().as_secs_f64()
+    );
     scene.baked = Some(SceneBake {
         index,
         pages,
         diffuse,
-        reflections,
+        reflections: sashiko_asset::scene::SceneReflections::Catalog(reflections),
         mesh_uvs: uv_objects,
     });
     Ok(())

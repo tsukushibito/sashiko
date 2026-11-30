@@ -35,7 +35,9 @@ $viewer = "target/release/scene-viewer.exe"
 ```
 
 レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。
-`lighting_bake.rays_per_texel` はライトマップの各テクセルで積分するレイ数（正の整数、既定 64）。Sponza は 128、Bistro は 256 を使う。[Bistro 店先の 124 / 256 レイ比較](../verification/current.md#bistro-lightmap-rays)密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
+`lighting_bake.rays_per_texel` はライトマップの各テクセルで積分するレイ数（正の整数、既定 1024）。Sponza と Bistro はこの既定値を使う。試作では明示的に小さい値を指定できる。[1024 レイの画像とベイク時間](../verification/current.md#standard-probe-reuse)
+
+ライトマップの密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
 Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・最大 96 個、Sponza は 2 m・最大 22 個を配置する。描画には最大 32 個を常駐させ、各地点で最大 4 個を混ぜる。両方でベイク時の品質検査を有効にしている。
 
@@ -135,7 +137,7 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 `supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` はシーン全体の配置予算（正の整数、既定 32）。`resident_probes` は描画に使う GPU 常駐枠（1～32、既定 32）、`blended_probes` は各地点の混合数（1～4、既定 4）。キャプチャごとに独立したオブジェクトを保存する。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
 
-`floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると自動配置を再計算する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
+`floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると、その設定で自動配置する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 
@@ -165,7 +167,7 @@ $viewer = "target/release/scene-viewer.exe"
 & $cook bake-lighting "$task/package" "$task/recipe.json"
 ```
 
-エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。再ベイク用に作業パッケージの `lighting-inputs/` と元のオブジェクトを保持する。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
+エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。同じ作業パッケージで再ベイクするときは `lighting-inputs/` と `objects/` を保持する。初回に照度・反射プローブを保存し、以後は入力が一致した種類だけを再利用する。表面のレイ数や密度だけを変えた場合、ログで両方の `probes: reused` を確認できる。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
 
 GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_BACKEND=cpu` を指定できる。通常ビルドは CPU、`bake-vulkan` 付きのビルドは自動選択を既定とする。同じクックレシピをどちらでも使用できる。
 

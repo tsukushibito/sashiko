@@ -72,6 +72,10 @@ impl AssetId {
 }
 
 impl Digest {
+    pub const fn to_bytes(self) -> [u8; 32] {
+        self.0
+    }
+
     pub fn from_sha256(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
