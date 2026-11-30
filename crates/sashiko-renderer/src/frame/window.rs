@@ -123,13 +123,14 @@ impl WindowRenderer {
         mut backend: RuntimeConfig,
         camera: CameraView,
         config: crate::pipeline::StandardConfig,
-        assets: SceneAssets<'_>,
+        mut assets: SceneAssets<'_>,
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(
             &mut sashiko_renderer_core::capacity::Preparation,
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
+        let canvas = std::mem::take(&mut assets.frame_canvas);
         let mut config = config;
         config.display.get_or_insert_with(Default::default);
         let presentation = sashiko_renderer_core::PresentationConfig::default();
@@ -141,6 +142,7 @@ impl WindowRenderer {
             assets,
             destination.clone(),
             frames_in_flight,
+            &canvas,
         )?;
         let host = Renderer::prepare_host(&mut plan, configure)?;
         plan.fit_backend(&mut backend)?;
@@ -161,6 +163,7 @@ impl WindowRenderer {
             presenter,
             renderer: Renderer {
                 config,
+                canvas,
                 drawing,
                 eye,
                 capture_metrics: None,

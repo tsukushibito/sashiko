@@ -2,6 +2,9 @@
     feature = "graphics",
     any(feature = "vulkan", all(windows, feature = "d3d12"))
 ))]
+#[allow(dead_code)]
+#[path = "../src/shaders.rs"]
+mod shaders;
 use sashiko_renderer::Renderer;
 use sashiko_renderer::scene::Scene;
 use sashiko_renderer::{
@@ -43,7 +46,8 @@ fn recover_captures(backend: RuntimeConfig, slots: usize) -> PipelineResult<()> 
     let mut renderer = Renderer::headless_with(
         backend,
         camera,
-        SceneAssets::new(&mut meshes, &mut materials, &[]),
+        SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_frame_canvas(shaders::frame_canvas(backend.shader_format(), false, true)?),
         slots.try_into()?,
         |_| Ok(()),
     )?;
@@ -130,7 +134,8 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
     let mut view = Renderer::headless(
         backend,
         camera,
-        SceneAssets::new(&mut meshes, &mut materials, scene.objects()),
+        SceneAssets::new(&mut meshes, &mut materials, scene.objects())
+            .with_frame_canvas(shaders::frame_canvas(backend.shader_format(), false, true)?),
     )?;
     // A UI-only frame uses the same target, without drawing the prepared scene.
     let mut ui = view.begin_frame()?;

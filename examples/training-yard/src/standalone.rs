@@ -33,7 +33,12 @@ pub fn headless(config: RuntimeConfig, output: Option<&Path>) -> PipelineResult<
     let mut renderer = Renderer::headless_with(
         config,
         camera,
-        yard.assets(),
+        yard.assets()
+            .with_frame_canvas(crate::shaders::frame_canvas(
+                config.shader_format(),
+                true,
+                true,
+            )?),
         std::num::NonZeroUsize::new(2).unwrap(),
         Yard::reserve_equipment,
     )?;

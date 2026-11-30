@@ -8,7 +8,7 @@ use sashiko::window::{KeyCode, WindowControls, WindowHost};
 use sashiko_renderer::{
     WindowRenderer, canvas,
     core::{
-        ImageFormat, PresentOutcome, PresentationConfig,
+        PresentOutcome, PresentationConfig,
         capacity::{CapacityRecovery, Preparation},
         graph::{ImageDesc, SampleCount},
         runtime::{ManagedImage, Runtime, RuntimeConfig, WindowPresenter, WindowReadiness},
@@ -97,7 +97,12 @@ pub fn run(config: RuntimeConfig, interactive: bool) -> PipelineResult<()> {
         Arc::clone(&window),
         config,
         camera,
-        yard.assets(),
+        yard.assets()
+            .with_frame_canvas(crate::shaders::frame_canvas(
+                config.shader_format(),
+                true,
+                true,
+            )?),
         std::num::NonZeroUsize::new(2).unwrap(),
         Yard::reserve_equipment,
     )?;
@@ -230,13 +235,13 @@ pub fn run(config: RuntimeConfig, interactive: bool) -> PipelineResult<()> {
     let size = window.inner_size();
     let extent = [size.width, size.height];
     let (runtime, mut viewport) =
-        crate::replay::squad(config.shader_format(), None, |mut plan| {
+        crate::replay::squad(config.shader_format(), None, |mut plan, canvas_image| {
             let mut base = Preparation::new(plan.preparation().frames_in_flight());
             base.add_requirements(
                 plan.preparation().graph_requirements(),
                 plan.preparation().working_set(),
             )?;
-            reserve_screen(plan.preparation_mut(), extent)?;
+            reserve_screen(plan.preparation_mut(), extent, canvas_image)?;
             plan.prepare_runtime(&mut runtime)?;
             let presenter = runtime.create_presenter(window, PresentationConfig::default())?;
             Ok((
@@ -245,6 +250,7 @@ pub fn run(config: RuntimeConfig, interactive: bool) -> PipelineResult<()> {
                     presenter,
                     host,
                     base,
+                    canvas_image: canvas_image.clone(),
                     extent,
                     interactive,
                     presented: 0,
@@ -266,12 +272,16 @@ pub fn run(config: RuntimeConfig, interactive: bool) -> PipelineResult<()> {
     validation::check_validation(runtime)
 }
 
-fn reserve_screen(prep: &mut Preparation, [w, h]: [u32; 2]) -> PipelineResult<()> {
+fn reserve_screen(
+    prep: &mut Preparation,
+    [w, h]: [u32; 2],
+    canvas_image: &sashiko_renderer::core::program::ManagedRasterProgram,
+) -> PipelineResult<()> {
     let desc = ImageDesc::rgba8(w, h);
     prep.reserve_sampler(canvas::IMAGE_SAMPLER);
     prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
         pass.transient_attachment("window viewport", desc)?;
-        pass.draws(&canvas::programs(ImageFormat::Rgba8Unorm)?[0], 1)
+        pass.draws(canvas_image, 1)
     })?;
     prep.reserve_image(desc, PresentationConfig::default().max_frames)?;
     Ok(())
@@ -283,6 +293,7 @@ struct MonitorWindow {
     presenter: WindowPresenter,
     host: WindowHost<Events>,
     base: Preparation,
+    canvas_image: sashiko_renderer::core::program::ManagedRasterProgram,
     extent: [u32; 2],
     interactive: bool,
     presented: usize,
@@ -325,7 +336,7 @@ impl crate::replay::Viewport for MonitorWindow {
                     }
                     let mut prep = Preparation::new(self.base.frames_in_flight());
                     prep.add_requirements(self.base.graph_requirements(), self.base.working_set())?;
-                    reserve_screen(&mut prep, [w, h])?;
+                    reserve_screen(&mut prep, [w, h], &self.canvas_image)?;
                     drawing.replace_resource_reservations(prep, 0)?;
                     self.extent = [w, h];
                 }

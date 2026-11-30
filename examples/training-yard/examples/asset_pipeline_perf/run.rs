@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 use training_yard::Yard;
+#[allow(dead_code)]
+#[path = "../../src/shaders.rs"]
+mod shaders;
 #[path = "textures.rs"]
 mod textures;
 #[path = "../../../../crates/sashiko-renderer-core/tests/support/validation.rs"]
@@ -152,7 +155,11 @@ fn renderer(config: RuntimeConfig, yard: &mut Yard, slots: usize) -> Result<Rend
     Renderer::headless_with(
         config,
         training_yard::camera(1, EXTENT)?,
-        yard.assets(),
+        yard.assets().with_frame_canvas(shaders::frame_canvas(
+            config.shader_format(),
+            true,
+            false,
+        )?),
         NonZeroUsize::new(slots).unwrap(),
         Yard::reserve_equipment,
     )

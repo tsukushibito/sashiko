@@ -1,7 +1,7 @@
 //! Two cameras and four directional shadow cascades recorded on the host's Graph.
 use crate::{REPLAY_FRAMES, Yard, camera, replay_action, validation};
 use sashiko_renderer::{
-    canvas::{self, Layer, Paint},
+    canvas::{self, CanvasFragment, Layer, Paint},
     core::{
         ImageFormat,
         graph::{GraphPool, ImageDesc, LoadOp, RasterRect, SampleCount},
@@ -51,10 +51,10 @@ impl FrameRecord {
 }
 
 pub fn host(config: RuntimeConfig, output: Option<&Path>) -> PipelineResult<()> {
-    let (runtime, ()) = squad(config.shader_format(), output, |plan| {
+    let (runtime, ()) = squad(config.shader_format(), output, |plan, _| {
         Ok((plan.build(config)?, ()))
     })?;
-    let runtime = crate::effects::host(runtime)?;
+    let runtime = crate::effects::host(runtime, config.shader_format())?;
     validation::check_validation(lighting::check(runtime)?)
 }
 
@@ -86,7 +86,10 @@ impl Viewport for () {
 pub(crate) fn squad<P: Viewport>(
     format: sashiko_renderer::shader_assets::ShaderFormat,
     output: Option<&Path>,
-    build: impl FnOnce(PreparedSetup<'_>) -> PipelineResult<(SceneRenderer, P)>,
+    build: impl FnOnce(
+        PreparedSetup<'_>,
+        &sashiko_renderer::core::program::ManagedRasterProgram,
+    ) -> PipelineResult<(SceneRenderer, P)>,
 ) -> PipelineResult<(Runtime, P)> {
     let mut yard = Yard::new()?;
     let mut cameras = [camera(1, [48, 24])?, camera(2, [12, 6])?];
@@ -108,7 +111,12 @@ pub(crate) fn squad<P: Viewport>(
         ..Default::default()
     });
     let mut monitors = CameraGroup::standard(cameras[1], GeometryPrograms::Forward, preview);
-    let mut monitor = SecurityMonitor::new()?;
+    let canvas_program =
+        |fragment| crate::shaders::canvas(format, ImageFormat::Rgba8Unorm, fragment);
+    let mut monitor = SecurityMonitor::new(
+        canvas_program(CanvasFragment::Image)?,
+        canvas_program(CanvasFragment::Fill)?,
+    )?;
     monitors.add_view(monitor.camera)?;
     setup.add_group(monitors);
     setup.additional_objects = crate::yard::EQUIPMENT_DRAWS - 4;
@@ -130,9 +138,9 @@ pub(crate) fn squad<P: Viewport>(
     plan.preparation_mut()
         .reserve_raster_pass("canvas", SampleCount::X1, |pass| {
             pass.attachment()?;
-            pass.draws(&canvas::programs(ImageFormat::Rgba8Unorm)?[1], 1)
+            pass.draws(&monitor.fill, 1)
         })?;
-    let (mut drawing, mut destination) = build(plan)?;
+    let (mut drawing, mut destination) = build(plan, &monitor.image)?;
     if let Some(dir) = output {
         std::fs::create_dir_all(dir)?;
         #[cfg(feature = "vulkan")]
@@ -275,6 +283,8 @@ pub(crate) fn squad<P: Viewport>(
                 rect: RasterRect::new(0, 0, 1, 1),
                 clip: None,
             }],
+            None,
+            Some(&monitor.fill),
         )?;
         reads[0] = Some(graph.readback_image("viewport", target)?);
         let outline = selection.highlight(&mut graph, target, ids, &yard)?;
@@ -287,7 +297,14 @@ pub(crate) fn squad<P: Viewport>(
                 clip: None,
             };
             let handle = graph.image("window viewport", ImageDesc::rgba8(w, h))?;
-            canvas::record(&mut graph, handle, LoadOp::Clear([0.; 4]), &[layer])?;
+            canvas::record(
+                &mut graph,
+                handle,
+                LoadOp::Clear([0.; 4]),
+                &[layer],
+                Some(&monitor.image),
+                None,
+            )?;
             graph.export_image(handle)?;
             Some(handle)
         } else {

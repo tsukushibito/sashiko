@@ -1,5 +1,5 @@
 //! Image layers in display-linear space. The caller owns layout and hit testing.
-use crate::shader_binaries::packaged_shaders;
+use crate::shader_assets;
 use sashiko_renderer_core::{
     ImageFormat,
     graph::{
@@ -9,7 +9,8 @@ use sashiko_renderer_core::{
     program::{
         BindingLayout, BindingType, BlendState, D3D12InlineConstantBinding, DepthState,
         ManagedRasterProgram, RasterParameterLayout, RasterProgramDescriptor,
-        SampledImageSamplerPair, SamplerDescriptor, ShaderStages, fullscreen_triangle_shaders,
+        SampledImageSamplerPair, SamplerDescriptor, ShaderBinaries, ShaderImportError,
+        ShaderStages, fullscreen_triangle_shaders,
     },
 };
 
@@ -29,9 +30,78 @@ pub struct Layer {
     pub clip: Option<RasterRect>,
 }
 
-/// Raster program used when including a Canvas in a host-owned working set.
-#[allow(unsafe_code)]
-fn program(format: ImageFormat, solid: bool) -> Result<ManagedRasterProgram, GraphError> {
+/// Fragment shader used by one kind of layer in a Canvas.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasFragment {
+    Image,
+    Fill,
+}
+
+/// Optional Canvas stages for a standard frame's linear HDR target.
+#[derive(Clone, Default)]
+pub struct FrameCanvas {
+    pub(crate) image: Option<ManagedRasterProgram>,
+    pub(crate) fill: Option<ManagedRasterProgram>,
+}
+
+impl FrameCanvas {
+    /// Supply the fragments used by overlays and resolution scaling.
+    pub fn import(
+        format: shader_assets::ShaderFormat,
+        image: Option<&[u8]>,
+        fill: Option<&[u8]>,
+    ) -> Result<Self, ShaderImportError> {
+        let import = |fragment: CanvasFragment, bytes: Option<&[u8]>| {
+            bytes
+                .map(|bytes| fragment.import(format, ImageFormat::Rgba16Float, bytes))
+                .transpose()
+        };
+        Ok(Self {
+            image: import(CanvasFragment::Image, image)?,
+            fill: import(CanvasFragment::Fill, fill)?,
+        })
+    }
+}
+
+impl CanvasFragment {
+    pub const fn module(self) -> &'static str {
+        match self {
+            Self::Image => "canvas.frag",
+            Self::Fill => "canvas_fill.frag",
+        }
+    }
+
+    /// Import a fragment cooked for this layer type and prepare it for the target format.
+    #[allow(unsafe_code)]
+    pub fn import(
+        self,
+        format: shader_assets::ShaderFormat,
+        target: ImageFormat,
+        bytes: &[u8],
+    ) -> Result<ManagedRasterProgram, ShaderImportError> {
+        let template = descriptor(target, self)
+            .ok_or(ShaderImportError::InvalidDescriptor("canvas target format"))?;
+        let fragment = shader_assets::module(format, self.module(), bytes, &[])?;
+        // SAFETY: The digest pins the exact shader for this paint type and the
+        // corresponding 16-byte parameters, image bindings and single linear output.
+        unsafe {
+            ManagedRasterProgram::from_trusted_template(
+                template,
+                fullscreen_triangle_shaders(fragment, CANVAS_CONSTANTS),
+            )
+        }
+    }
+}
+
+const CANVAS_CONSTANTS: Option<D3D12InlineConstantBinding> = Some(D3D12InlineConstantBinding {
+    register: 0,
+    space: 0,
+});
+
+const fn descriptor(
+    format: ImageFormat,
+    fragment: CanvasFragment,
+) -> Option<&'static RasterProgramDescriptor<'static>> {
     static DESCRIPTOR: RasterProgramDescriptor = RasterProgramDescriptor {
         entry: "main",
         vertex_stride: 0,
@@ -67,13 +137,7 @@ fn program(format: ImageFormat, solid: bool) -> Result<ManagedRasterProgram, Gra
         }],
         blend: BlendState::PremultipliedAlpha,
         depth: DepthState::Disabled,
-        shaders: fullscreen_triangle_shaders(
-            packaged_shaders!(module: "canvas.frag"),
-            Some(D3D12InlineConstantBinding {
-                register: 0,
-                space: 0,
-            }),
-        ),
+        shaders: ShaderBinaries::metadata_only(),
     };
     static FLOAT: RasterProgramDescriptor = RasterProgramDescriptor {
         color_outputs: &[ImageFormat::Rgba16Float],
@@ -83,53 +147,56 @@ fn program(format: ImageFormat, solid: bool) -> Result<ManagedRasterProgram, Gra
         bindings: &[],
         binding_bytes: &[],
         sampling_pairs: &[],
-        shaders: fullscreen_triangle_shaders(
-            packaged_shaders!(module: "canvas_fill.frag"),
-            Some(D3D12InlineConstantBinding {
-                register: 0,
-                space: 0,
-            }),
-        ),
         ..DESCRIPTOR
     };
     static FLOAT_FILL: RasterProgramDescriptor = RasterProgramDescriptor {
         color_outputs: &[ImageFormat::Rgba16Float],
         ..FILL
     };
-    let descriptor = match (format, solid) {
-        (ImageFormat::Rgba8Unorm, false) => &DESCRIPTOR,
-        (ImageFormat::Rgba8Unorm, true) => &FILL,
-        (ImageFormat::Rgba16Float, false) => &FLOAT,
-        (ImageFormat::Rgba16Float, true) => &FLOAT_FILL,
-        _ => {
-            return Err(GraphError::invalid_input(
-                "canvas requires a linear RGBA8 or RGBA16F target",
-            ));
-        }
-    };
-    // SAFETY: canvas.frag.hlsl samples one texture/sampler at LOD zero. Four f32
-    // constants specify a nonempty viewport or the fill shader constant RGBA. It writes only color attachment 0.
-    Ok(unsafe { ManagedRasterProgram::from_trusted_descriptor(descriptor) })
+    match (format, fragment) {
+        (ImageFormat::Rgba8Unorm, CanvasFragment::Image) => Some(&DESCRIPTOR),
+        (ImageFormat::Rgba8Unorm, CanvasFragment::Fill) => Some(&FILL),
+        (ImageFormat::Rgba16Float, CanvasFragment::Image) => Some(&FLOAT),
+        (ImageFormat::Rgba16Float, CanvasFragment::Fill) => Some(&FLOAT_FILL),
+        _ => None,
+    }
 }
 
 /// Sampler for Canvas image draws. Reserve it when a host supports image layers.
 pub const IMAGE_SAMPLER: SamplerDescriptor = SamplerDescriptor::NearestClamp;
 
-/// Raster programs for images and solid rectangles, for custom host preparation.
-/// Reserve [`IMAGE_SAMPLER`] alongside the image program.
-pub fn programs(format: ImageFormat) -> Result<[ManagedRasterProgram; 2], GraphError> {
-    Ok([program(format, false)?, program(format, true)?])
-}
-
-/// Borrow the host draw list for this recording. A clear starts a UI-only
-/// target; loading preserves earlier scene rendering.
+/// Record using the same application-owned programs reserved during preparation.
+/// Pass a program only for layer types the application intends to draw.
 pub fn record(
     graph: &mut Graph,
     target: ImageHandle,
     load: LoadOp<[f32; 4]>,
     layers: &[Layer],
+    image: Option<&ManagedRasterProgram>,
+    fill: Option<&ManagedRasterProgram>,
 ) -> Result<(), GraphError> {
-    let [image, fill] = programs(graph.image_desc(target)?.format)?;
+    let target_format = graph.image_desc(target)?.format;
+    for (fragment, program) in [(CanvasFragment::Image, image), (CanvasFragment::Fill, fill)] {
+        let template = descriptor(target_format, fragment).ok_or_else(|| {
+            GraphError::invalid_input("canvas requires a linear RGBA8 or RGBA16F target")
+        })?;
+        if program.is_some_and(|program| !program.uses_template(template)) {
+            return Err(GraphError::invalid_input(
+                "canvas program does not match the layer and target format",
+            ));
+        }
+    }
+    record_layers(graph, target, load, layers, image, fill)
+}
+
+pub(crate) fn record_layers(
+    graph: &mut Graph,
+    target: ImageHandle,
+    load: LoadOp<[f32; 4]>,
+    layers: &[Layer],
+    image: Option<&ManagedRasterProgram>,
+    fill: Option<&ManagedRasterProgram>,
+) -> Result<(), GraphError> {
     graph.raster(
         "canvas",
         RasterAttachments {
@@ -150,7 +217,9 @@ pub fn record(
                     Paint::Image(view) => view,
                     Paint::Color(rgba) => {
                         pass.draw_fullscreen(
-                            &fill,
+                            fill.ok_or_else(|| {
+                                GraphError::invalid_input("canvas fill program is missing")
+                            })?,
                             &[],
                             RasterConstants::new(&rgba.map(f32::to_bits))?,
                         )?;
@@ -159,7 +228,9 @@ pub fn record(
                 };
                 let words = [rect.x, rect.y, rect.width, rect.height].map(|v| (v as f32).to_bits());
                 pass.draw_fullscreen(
-                    &image,
+                    image.ok_or_else(|| {
+                        GraphError::invalid_input("canvas image program is missing")
+                    })?,
                     &[
                         Binding {
                             group: 0,

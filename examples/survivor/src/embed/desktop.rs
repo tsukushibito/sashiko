@@ -31,7 +31,12 @@ impl View {
         let backend = RuntimeConfig::D3D12(Default::default());
         #[cfg(not(feature = "d3d12"))]
         let backend = RuntimeConfig::Vulkan(Default::default());
-        let mut renderer = WindowRenderer::new(child, backend, camera, visual.assets())?;
+        let mut renderer = WindowRenderer::new(
+            child,
+            backend,
+            camera,
+            visual.frame_assets(backend.shader_format())?,
+        )?;
         visual.prepare_window(&mut renderer)?;
         Ok(Self {
             renderer,

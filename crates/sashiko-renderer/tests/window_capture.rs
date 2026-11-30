@@ -8,6 +8,8 @@
 #[path = "../examples/support/validation.rs"]
 mod validation;
 
+#[path = "support/frame_canvas.rs"]
+mod frame_canvas;
 use sashiko_renderer::{
     CapturePlane, WindowRenderer,
     canvas::{Layer, Paint},
@@ -92,7 +94,8 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
             backend,
             camera,
             config,
-            SceneAssets::new(&mut meshes, &mut materials, &[]),
+            SceneAssets::new(&mut meshes, &mut materials, &[])
+                .with_frame_canvas(frame_canvas::load(backend, true, true)?),
             NonZeroUsize::MIN,
             |_| Ok(()),
         )?;
@@ -180,7 +183,8 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 backend,
                 camera,
                 config,
-                SceneAssets::new(&mut meshes, &mut materials, &[]),
+                SceneAssets::new(&mut meshes, &mut materials, &[])
+                    .with_frame_canvas(frame_canvas::load(backend, false, true)?),
                 NonZeroUsize::MIN,
                 |_| Ok(()),
             )?;

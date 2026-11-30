@@ -1,6 +1,6 @@
 //! Standard scene and Canvas composition into a single output.
 use crate::{
-    canvas::{self, Layer},
+    canvas::{self, FrameCanvas, Layer},
     passes::output::{self, SdrOutput},
     pipeline::{
         CameraGroup, CameraView, GeometryPrograms, PipelineResult, PreparedSetup, RendererSetup,
@@ -8,7 +8,6 @@ use crate::{
     },
 };
 use sashiko_renderer_core::{
-    ImageFormat,
     capacity::Preparation,
     graph::{Graph, GraphError, ImageDesc, ImageHandle, LoadOp, PassHandle, SampleCount},
     runtime::{FrameId, FrameSubmission, Runtime, RuntimeConfig},
@@ -155,6 +154,7 @@ impl FrameDestination {
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
     config: StandardConfig,
+    canvas: FrameCanvas,
     drawing: SceneRenderer,
     eye: Option<output::exposure::Eye>,
     captures: Box<[CaptureSlot]>,
@@ -189,6 +189,7 @@ impl Renderer {
         assets: SceneAssets<'a>,
         destination: FrameDestination,
         frames_in_flight: NonZeroUsize,
+        canvas: &FrameCanvas,
     ) -> PipelineResult<PreparedSetup<'a>> {
         let scene = CameraView {
             extent: scene_extent.unwrap_or(camera.extent),
@@ -238,7 +239,9 @@ impl Renderer {
             output::exposure::prepare(&mut plan, scene.extent, config.film_output, settings)?;
         }
         let prep = plan.preparation_mut();
-        prep.reserve_sampler(canvas::IMAGE_SAMPLER);
+        if canvas.image.is_some() {
+            prep.reserve_sampler(canvas::IMAGE_SAMPLER);
+        }
         if config.film_output {
             prep.reserve_sampler(output::BACKDROP_SAMPLER);
         }
@@ -247,11 +250,15 @@ impl Renderer {
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
         if scene.extent != camera.extent {
+            let image = canvas
+                .image
+                .as_ref()
+                .ok_or("scene scaling requires a Canvas image shader")?;
             let [sw, sh] = scene.extent;
             prep.reserve_transient_image(SCENE_LINEAR, ImageDesc::rgba16_float(sw, sh))?;
             prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
                 pass.attachment()?;
-                pass.draws(&canvas::programs(ImageFormat::Rgba16Float)?[0], 1)
+                pass.draws(image, 1)
             })?;
         }
         prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
@@ -264,9 +271,10 @@ impl Renderer {
         })?;
         prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
             pass.attachment()?;
-            let [image, fill] = canvas::programs(ImageFormat::Rgba16Float)?;
-            pass.draws(&image, 256)?;
-            pass.draws(&fill, 256)
+            for program in [&canvas.image, &canvas.fill].into_iter().flatten() {
+                pass.draws(program, 256)?;
+            }
+            Ok(())
         })?;
         prep.reserve_raster_pass(TRANSFER, SampleCount::X1, |pass| {
             pass.transient_attachment(OUTPUT, target)?;
@@ -354,11 +362,12 @@ impl Renderer {
         camera: CameraView,
         config: StandardConfig,
         programs: GeometryPrograms,
-        assets: SceneAssets<'_>,
+        mut assets: SceneAssets<'_>,
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
+        let canvas = std::mem::take(&mut assets.frame_canvas);
         let destination = FrameDestination::Capture(programs);
         let mut plan = Self::prepare(
             camera,
@@ -367,6 +376,7 @@ impl Renderer {
             assets,
             destination.clone(),
             frames_in_flight,
+            &canvas,
         )?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
@@ -377,6 +387,7 @@ impl Renderer {
             .transpose()?;
         Ok(Self {
             config,
+            canvas,
             eye,
             drawing,
             capture_metrics: None,
@@ -493,6 +504,7 @@ impl Renderer {
             assets,
             self.destination.clone(),
             self.host.frames_in_flight(),
+            &self.canvas,
         )?;
         plan.preparation_mut()
             .add_requirements(self.host.graph_requirements(), self.host.working_set())?;
@@ -670,6 +682,7 @@ impl Renderer {
         let recording = self.drawing.begin_frame()?;
         Ok(Frame {
             fxaa: self.config.fxaa,
+            canvas: &self.canvas,
             recording,
             captures: &mut self.captures,
             camera: CameraView {
@@ -812,6 +825,7 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
+    canvas: &'a FrameCanvas,
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
     raw_film: Option<ImageHandle>,
@@ -933,7 +947,14 @@ impl Frame<'_> {
             Some(target) => (target, LoadOp::Load),
             None => (self.new_target()?, LoadOp::Clear([0., 0., 0., 1.])),
         };
-        canvas::record(self.graph(), target, load, layers)?;
+        canvas::record_layers(
+            self.recording.graph(),
+            target,
+            load,
+            layers,
+            self.canvas.image.as_ref(),
+            self.canvas.fill.as_ref(),
+        )?;
         self.linear = Some(target);
         Ok(())
     }

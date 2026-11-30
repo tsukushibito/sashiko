@@ -950,7 +950,7 @@ let (mut frame, runtime) = drawing.begin_host_frame(graph)?;
 let hdr = frame.draw_scene(&camera, extracted)?.color;
 frame.write_output(camera.id, hdr, exposure, Some(target))?;
 let (mut graph, mut histories) = frame.finish_recording()?;
-canvas::record(&mut graph, target, LoadOp::Load, &hud_layers)?;
+canvas::record(&mut graph, target, LoadOp::Load, &hud_layers, None, Some(&fill_program))?;
 let receipt = runtime.submit(&graph.compile()?)?;
 histories.publish(&receipt)?;
 ```

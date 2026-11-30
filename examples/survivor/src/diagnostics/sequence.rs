@@ -30,7 +30,11 @@ impl Sequence {
     ) -> Result<Self> {
         evidence.set_visual(visual.content(character))?;
         let camera = visual.camera(game, extent)?;
-        let mut renderer = Renderer::headless(backend.0, camera, visual.assets())?;
+        let mut renderer = Renderer::headless(
+            backend.0,
+            camera,
+            visual.frame_assets(backend.0.shader_format())?,
+        )?;
         visual.prepare_headless(&mut renderer)?;
         let mut manifest = evidence.manifest("offline-sequence");
         manifest.settings["capture_mode"] = "each_completed_tick".into();

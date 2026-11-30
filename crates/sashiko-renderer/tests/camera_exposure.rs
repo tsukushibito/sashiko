@@ -1,4 +1,6 @@
 #![cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+#[path = "support/frame_canvas.rs"]
+mod frame_canvas;
 use sashiko_renderer::{
     Renderer,
     canvas::{Layer, Paint},
@@ -65,7 +67,8 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         backend,
         camera,
         config,
-        SceneAssets::new(&mut meshes, &mut mats, &objects),
+        SceneAssets::new(&mut meshes, &mut mats, &objects)
+            .with_frame_canvas(frame_canvas::load(backend, false, true)?),
         1.try_into()?,
         |_| Ok(()),
     )?;

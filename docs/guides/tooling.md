@@ -348,10 +348,13 @@ cargo run --locked --release -p sashiko-asset-cook -- gc $source
 
 訓練場の配布版では、実行ファイルの隣に `assets/equipment/dist` を生成する。配布ビルドでは必要な LFS 原本を取得して上記の `cook` を実行する。別の配布物を試すときは環境変数 `TRAINING_YARD_ASSETS` に `current` のあるディレクトリを指定する。ホストは `Generation::open` で取得した世代を `Yard::set_asset_generation` に渡し、装着先と保存済み ID を指定して `request_equipment` を呼ぶ。更新先を確認するまで、旧世代の装備を描画できる。
 
-装備選択と輪郭を表示する配布物には、実行ファイルの隣に対象 API 用のシェーダーも配置する。
-例えば `python tools/shaders/cook.py --backend vulkan --output PACKAGE/assets/shaders pick.vert pick.frag selection_outline.frag`
-で Vulkan 用の 3 ステージを生成できる。別の配布先を使う場合は
+装備選択、輪郭、Canvas を表示する配布物には、実行ファイルの隣に対象 API 用のシェーダーを配置する。
+例えば `python tools/shaders/cook.py --backend vulkan --output PACKAGE/assets/shaders pick.vert pick.frag selection_outline.frag canvas.frag canvas_fill.frag`
+で Vulkan 用の 5 ステージを生成できる。別の配布先を使う場合は
 `TRAINING_YARD_SHADER_ROOT` に `vulkan/` または `d3d12/` の親ディレクトリを指定する。
+
+Survivor の配布レシピは、`--backend` で指定された API の塗りつぶし用 `canvas_fill.frag`
+を同梱する。訓練場は画像レイヤーと解像度変更にも Canvas を使うため、`canvas.frag` も取り込む。
 
 訓練場では、装着中・準備中を合わせて異なる装備版を 4 件、装備ごとに最大 4 部位まで扱う。同じ版を装着する隊員はこの枠を共有する。新しく必要なバッファ寸法、画像形式、サンプラーは装備の変更時に `AssetPreparation::replace_asset_reservations` で準備する。画像は mip 一式で最大 4 MiB とし、1 回の更新で 1 枚を投入する。メッシュと材質の転送は更新ごとに合計 128 バイト・1 投入を上限とする。これらは小さい装備で切替を再現する訓練場の設定である。
 

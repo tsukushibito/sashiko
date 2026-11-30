@@ -25,9 +25,12 @@ pub(crate) struct FiringLane {
 }
 
 /// The host keeps its device and records the lane plus its UI into a single Graph.
-pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
+pub(crate) fn host(
+    mut runtime: Runtime,
+    format: sashiko_renderer::shader_assets::ShaderFormat,
+) -> PipelineResult<Runtime> {
     use sashiko_renderer::{
-        canvas,
+        canvas::{self, CanvasFragment},
         core::{
             ImageFormat,
             graph::{GraphPool, ImageDesc, LoadOp, SampleCount},
@@ -51,6 +54,10 @@ pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
     setup.add_group(group(small));
     let mut lane = FiringLane::new()?;
     let mut plan = setup.prepare(lane.assets())?;
+    let canvas_program =
+        |fragment| crate::shaders::canvas(format, ImageFormat::Rgba16Float, fragment);
+    let image_program = canvas_program(CanvasFragment::Image)?;
+    let fill_program = canvas_program(CanvasFragment::Fill)?;
     let output = ImageDesc::rgba8(48, 24);
     plan.reserve_readback("lane capture", output)?;
     let prep = plan.preparation_mut();
@@ -64,8 +71,8 @@ pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
     })?;
     prep.reserve_raster_pass("canvas", SampleCount::X1, |p| {
         p.transient_attachment("host viewport", ImageDesc::rgba16_float(48, 24))?;
-        for program in canvas::programs(ImageFormat::Rgba16Float)? {
-            p.draws(&program, 1)?;
+        for program in [&image_program, &fill_program] {
+            p.draws(program, 1)?;
         }
         Ok(())
     })?;
@@ -98,7 +105,14 @@ pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
             clip: None,
         };
         let viewport = graph.image("host viewport", ImageDesc::rgba16_float(48, 24))?;
-        canvas::record(&mut graph, viewport, LoadOp::Clear([0.; 4]), &[layer, HUD])?;
+        canvas::record(
+            &mut graph,
+            viewport,
+            LoadOp::Clear([0.; 4]),
+            &[layer, HUD],
+            Some(&image_program),
+            Some(&fill_program),
+        )?;
         let source = graph.image_view(viewport, 0, 0)?;
         let encoded = graph.image("encoded", output)?;
         output::write_sdr(&mut graph, "encode", source, encoded, encoding)?;

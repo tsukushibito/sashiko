@@ -251,6 +251,25 @@ impl Visual {
         })
     }
 
+    pub fn frame_assets(
+        &mut self,
+        format: sashiko_renderer::shader_assets::ShaderFormat,
+    ) -> PipelineResult<SceneAssets<'_>> {
+        use sashiko_renderer::canvas::{CanvasFragment, FrameCanvas};
+        let relative = std::path::Path::new("assets/survivor/shaders")
+            .join(format.asset_directory())
+            .join(format!(
+                "{}.{}",
+                CanvasFragment::Fill.module(),
+                format.extension()
+            ));
+        let path = crate::locomotion::asset_path(&relative)?;
+        let fill = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(self
+            .assets()
+            .with_frame_canvas(FrameCanvas::import(format, None, Some(&fill))?))
+    }
+
     pub fn assets(&mut self) -> SceneAssets<'_> {
         SceneAssets::new(&mut self.meshes, &mut self.materials, &self.prepared)
             .with_lights(&self.lights)

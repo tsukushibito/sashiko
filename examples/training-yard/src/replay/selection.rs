@@ -49,20 +49,7 @@ impl Selection {
         camera: CameraView,
         format: sashiko_renderer::shader_assets::ShaderFormat,
     ) -> PipelineResult<Self> {
-        let assets = std::env::current_exe()?.with_file_name("assets");
-        let root = if let Some(root) = std::env::var_os("TRAINING_YARD_SHADER_ROOT") {
-            std::path::PathBuf::from(root)
-        } else if assets.join("shaders").exists() || assets.join("equipment/dist").is_dir() {
-            assets.join("shaders")
-        } else {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders")
-        };
-        let read = |name: &str| -> PipelineResult<Vec<u8>> {
-            let path = root
-                .join(format.asset_directory())
-                .join(format!("{name}.{}", format.extension()));
-            Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
-        };
+        let read = |name| crate::shaders::read(format, name);
         let programs = PickPrograms::import(
             format,
             &read(PickPrograms::VERTEX)?,

@@ -37,6 +37,7 @@ pub struct SceneAssets<'a> {
     pub(crate) lights: &'a [LocalLight],
     /// Packed Blender 4.5 AgX Base sRGB, supplied when that display curve is selected.
     pub agx_lut: Option<&'a [u8]>,
+    pub(crate) frame_canvas: crate::canvas::FrameCanvas,
 }
 impl<'a> SceneAssets<'a> {
     pub fn new(
@@ -55,6 +56,7 @@ impl<'a> SceneAssets<'a> {
             extra_materials: Cow::Borrowed(&[]),
             lights: &[],
             agx_lut: None,
+            frame_canvas: Default::default(),
         }
     }
     /// Reserve additional draw and material registrations for streamed replacements.
@@ -96,6 +98,12 @@ impl<'a> SceneAssets<'a> {
         self.lights = lights;
         self
     }
+
+    /// Supply Canvas fragments for the overlays and scaling used by the frame renderer.
+    pub fn with_frame_canvas(mut self, canvas: crate::canvas::FrameCanvas) -> Self {
+        self.frame_canvas = canvas;
+        self
+    }
     /// Borrow the same working set for a retryable preparation attempt.
     pub fn reborrow(&mut self) -> SceneAssets<'_> {
         SceneAssets {
@@ -109,6 +117,7 @@ impl<'a> SceneAssets<'a> {
             extra_materials: Cow::Borrowed(&self.extra_materials),
             lights: self.lights,
             agx_lut: self.agx_lut,
+            frame_canvas: self.frame_canvas.clone(),
         }
     }
     fn input(&self) -> SceneInput<'_> {

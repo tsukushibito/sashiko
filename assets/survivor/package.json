@@ -8,8 +8,8 @@
     "environment/sources.json"
   ],
   "backend_files": {
-    "vulkan": ["shaders/vulkan/skin.comp.spv"],
-    "d3d12": ["shaders/d3d12/skin.comp.dxil"]
+    "vulkan": ["shaders/vulkan/skin.comp.spv", "shaders/vulkan/canvas_fill.frag.spv"],
+    "d3d12": ["shaders/d3d12/skin.comp.dxil", "shaders/d3d12/canvas_fill.frag.dxil"]
   },
   "references": {
     "characters/catalog.json": ["models/*/skin", "models/*/color"]

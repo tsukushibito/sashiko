@@ -2,9 +2,9 @@ use crate::{Yard, camera};
 use sashiko_renderer::{
     canvas::{self, Layer, Paint},
     core::{
-        ImageFormat,
         capacity::GraphRequirements,
         graph::{Graph, ImageDesc, ImageHandle, LoadOp, PassHandle, RasterRect, SampleCount},
+        program::ManagedRasterProgram,
         runtime::ManagedImage,
     },
     pipeline::{CameraView, PipelineResult, PreparedSetup, RenderObject, ViewFrame},
@@ -19,14 +19,18 @@ pub(super) struct SecurityMonitor {
     pub camera: CameraView,
     pub latest: Option<ManagedImage>,
     pub reference: [u8; WIDTH * HEIGHT * 4],
+    pub image: ManagedRasterProgram,
+    pub fill: ManagedRasterProgram,
 }
 
 impl SecurityMonitor {
-    pub fn new() -> PipelineResult<Self> {
+    pub fn new(image: ManagedRasterProgram, fill: ManagedRasterProgram) -> PipelineResult<Self> {
         Ok(Self {
             camera: camera(3, [WIDTH as u32, HEIGHT as u32])?,
             latest: None,
             reference: [0; WIDTH * HEIGHT * 4],
+            image,
+            fill,
         })
     }
 
@@ -41,9 +45,8 @@ impl SecurityMonitor {
         prep.add_graph_requirements(GraphRequirements::imports("previous monitor", 1, 1)?)?;
         prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
             pass.attachment()?;
-            let [sample, fill] = canvas::programs(ImageFormat::Rgba8Unorm)?;
-            pass.draws(&sample, 1)?;
-            pass.draws(&fill, 1)
+            pass.draws(&self.image, 1)?;
+            pass.draws(&self.fill, 1)
         })?;
         Ok(())
     }
@@ -94,6 +97,8 @@ impl SecurityMonitor {
                 rect: RasterRect::new(LEFT as u32, 0, WIDTH as u32, HEIGHT as u32),
                 clip: None,
             }],
+            Some(&self.image),
+            Some(&self.fill),
         )?;
         Ok(fresh
             .map(|image| graph.readback_image("fresh monitor", image))

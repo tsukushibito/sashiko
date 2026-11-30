@@ -4,6 +4,7 @@
     any(feature = "vulkan", all(windows, feature = "d3d12"))
 ))]
 mod effects;
+mod shaders;
 mod yard;
 pub use yard::*;
 pub mod replay;

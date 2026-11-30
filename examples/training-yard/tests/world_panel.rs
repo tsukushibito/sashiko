@@ -5,7 +5,9 @@
     any(feature = "vulkan", all(windows, feature = "d3d12"))
 ))]
 
-use sashiko_renderer::canvas::{self, Layer, Paint};
+#[path = "../src/shaders.rs"]
+mod shaders;
+use sashiko_renderer::canvas::{self, CanvasFragment, Layer, Paint};
 use sashiko_renderer::core::{
     graph::{
         Attachment, Binding, BindingResource, BufferDesc, Graph, GraphError, ImageDesc,
@@ -115,6 +117,11 @@ fn world(graph: &mut Graph, panel: ImageHandle) -> Result<ImageHandle, GraphErro
 }
 
 fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let image = shaders::canvas(
+        config.shader_format(),
+        sashiko_renderer::core::ImageFormat::Rgba8Unorm,
+        CanvasFragment::Image,
+    )?;
     let resources = [ICON, PANEL, SCENE, DEPTH].map(|desc| ResourceClass::Image { desc, count: 1 });
     let buffers = [VERTICES, INDICES, OFFSET].map(|desc| ResourceClass::Buffer { desc, count: 1 });
     let camera = sashiko_renderer::pipeline::CameraView {
@@ -136,16 +143,15 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut renderer = sashiko_renderer::Renderer::headless_with(
         config,
         camera,
-        sashiko_renderer::pipeline::SceneAssets::new(&mut meshes, &mut materials, &[]),
+        sashiko_renderer::pipeline::SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_frame_canvas(shaders::frame_canvas(config.shader_format(), true, false)?),
         std::num::NonZeroUsize::MIN,
         |prep| {
             prep.add_working_set(WorkingSet {
                 samplers: &[sashiko_renderer::canvas::IMAGE_SAMPLER],
                 resources: &[resources.as_slice(), buffers.as_slice()].concat(),
                 raster: &[
-                    canvas::programs(sashiko_renderer::core::ImageFormat::Rgba8Unorm)?[0]
-                        .clone()
-                        .into(),
+                    image.clone().into(),
                     ManagedRasterProgram::mesh().into(),
                     ManagedRasterProgram::textured_mesh().into(),
                 ],
@@ -168,6 +174,8 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
             rect: RasterRect::new(1, 0, 1, 1),
             clip: None,
         }],
+        Some(&image),
+        None,
     )?;
     let scene = world(graph, panel)?;
     let scene = graph.image_view(scene, 0, 0)?;

@@ -92,7 +92,8 @@ pub(super) fn render_capture(
     mut visual: Visual,
 ) -> PipelineResult<sashiko::capture::CaptureImage> {
     let camera = visual.camera(game, extent)?;
-    let mut renderer = Renderer::headless(config, camera, visual.assets())?;
+    let mut renderer =
+        Renderer::headless(config, camera, visual.frame_assets(config.shader_format())?)?;
     visual.prepare_headless(&mut renderer)?;
     visual.sync(game, &camera)?;
     let image = sashiko::capture::CaptureImage::render(&mut renderer, TIMEOUT, |frame| {
@@ -399,7 +400,12 @@ pub fn run(
     initial.visual.clone_from(&content);
     memory.before_preparation("visual_assets", &game)?;
     let camera = visual.camera(&game, extent)?;
-    let mut renderer = WindowRenderer::new(window.clone(), o.config, camera, visual.assets())?;
+    let mut renderer = WindowRenderer::new(
+        window.clone(),
+        o.config,
+        camera,
+        visual.frame_assets(o.config.shader_format())?,
+    )?;
     memory.observe("window_renderer", &mut renderer, &game)?;
     visual.prepare_window(&mut renderer)?;
     #[cfg(feature = "diagnostics")]
