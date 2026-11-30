@@ -294,6 +294,9 @@ pub(super) fn prepare(
             let maximum = max_density[&original.hash];
             let packed = metric::pack(&high, low.as_deref(), scale, thin);
             match packed {
+                Err(e) if !e.is::<PageOverflow>() => {
+                    return Err(format!("metric charts for primitive {i}: {e}").into());
+                }
                 Ok(pair)
                     if pair
                         .0

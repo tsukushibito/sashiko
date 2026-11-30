@@ -4,7 +4,9 @@ mod materials;
 mod placement_metrics;
 mod probe_cache;
 mod reflections;
+mod sides;
 mod tiles;
+mod topology;
 use crate::{Error, scene::object};
 use glam::{Vec2, Vec3};
 use sashiko_asset::{
@@ -147,6 +149,8 @@ impl Volume {
 #[derive(Serialize)]
 struct Entry {
     placement: usize,
+    source_placement: usize,
+    back_lightmap: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     terrain_tile: Option<[i32; 2]>,
     min: [f32; 3],
@@ -303,8 +307,19 @@ pub(crate) fn run(
     }
     let store = ObjectStore::new(dir);
     let mut meshes = MeshCache::new();
+    let mut surface_sources = sides::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
     let (mut terrain, mut tile_groups) =
         tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
+    surface_sources.resize(
+        scene.placements.len(),
+        sides::Source {
+            placement: 0,
+            back: false,
+        },
+    );
+    for (&(parent, _, _), &tile) in &tile_groups {
+        surface_sources[tile] = surface_sources[parent];
+    }
     let metrics = placement_metrics::prepare(
         scene,
         &mut terrain,
@@ -511,12 +526,14 @@ pub(crate) fn run(
                 indices,
                 extent,
                 material: p.primitive,
-                double_sided: f.double_sided,
+                double_sided: surface_sources[chart_sources[id]].back,
             });
             p.lightmap = Some(u32::try_from(id)?);
         }
         entries.push(Entry {
             placement: id,
+            source_placement: surface_sources[chart_sources[id]].placement,
+            back_lightmap: surface && surface_sources[chart_sources[id]].back,
             terrain_tile: tile_cells.get(&id).copied(),
             min: min.to_array(),
             max: max.to_array(),
