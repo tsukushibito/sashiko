@@ -33,8 +33,80 @@ fn palette(a: [u16; 3], b: [u16; 3]) -> [[u16; 3]; 16] {
     })
 }
 
-/// Fit a line in unsigned-half bit-pattern space, where hardware interpolates.
-/// Choosing actual texel colors as endpoints preserves correlated HDR channels.
+fn linear(rgb: [u16; 3]) -> [f32; 3] {
+    rgb.map(|h| f16::from_bits(h).to_f32())
+}
+
+struct Fit {
+    a: [u16; 3],
+    b: [u16; 3],
+    indices: [u8; 16],
+    error: f32,
+}
+
+impl Fit {
+    fn evaluate(a: [u16; 3], b: [u16; 3], samples: &[[f32; 3]; 16]) -> Self {
+        let colors = palette(a, b).map(linear);
+        let mut error = 0.;
+        let indices = samples.map(|rgb| {
+            let mut best = (0, f32::INFINITY);
+            for (i, color) in colors.iter().enumerate() {
+                let delta: f32 = (0..3).map(|c| (rgb[c] - color[c]).powi(2)).sum();
+                if delta < best.1 {
+                    best = (i as u8, delta);
+                }
+            }
+            let level = rgb.into_iter().fold(0.0_f32, f32::max);
+            // Compare errors at both ends of the block's dynamic range. Keep
+            // black shadows and padding within the bounded near-black level.
+            if level == 0. && best.1 > 3.1e-8 {
+                error = f32::INFINITY;
+            } else {
+                error += best.1 / (level + 0.001);
+            }
+            best.0
+        });
+        Self {
+            a,
+            b,
+            indices,
+            error,
+        }
+    }
+
+    // Refit both endpoints for the chosen interpolation indices. The half-value
+    // spacing doubles per exponent, so weight each channel's residual by the
+    // square of its spacing when solving in hardware interpolation coordinates.
+    fn refine(&self, half: &[[u16; 3]; 16], samples: &[[f32; 3]; 16]) -> Self {
+        let mut a = self.a;
+        let mut b = self.b;
+        for c in 0..3 {
+            let (mut aa, mut ab, mut bb, mut ay, mut by) = (0., 0., 0., 0., 0.);
+            for (i, &index) in self.indices.iter().enumerate() {
+                let t = WEIGHTS[index as usize] as f32 / 64.;
+                let y = f32::from(half[i][c]);
+                let level = samples[i].into_iter().fold(0.0_f32, f32::max);
+                let w = samples[i][c].max(0.00001).powi(2) / (level + 0.001);
+                aa += w * (1. - t) * (1. - t);
+                ab += w * (1. - t) * t;
+                bb += w * t * t;
+                ay += w * (1. - t) * y;
+                by += w * t * y;
+            }
+            let det = aa * bb - ab * ab;
+            if det > aa * bb * 0.00001 {
+                a[c] = quantize(((ay * bb - by * ab) / det).round().clamp(0., 31743.) as u16);
+                b[c] = quantize(((by * aa - ay * ab) / det).round().clamp(0., 31743.) as u16);
+            }
+        }
+        if half.contains(&[0; 3]) {
+            let limit = quantize(f16::from_f32(0.0001).to_bits());
+            a = a.map(|q| q.min(limit));
+        }
+        Self::evaluate(a, b, samples)
+    }
+}
+
 pub(super) fn encode(samples: &[[u16; 3]; 16]) -> [u8; 16] {
     let mut lo = samples[0];
     let mut hi = samples[0];
@@ -47,33 +119,39 @@ pub(super) fn encode(samples: &[[u16; 3]; 16]) -> [u8; 16] {
     let mut indices = [0u8; 16];
     let (mut a, mut b) = (lo.map(quantize), hi.map(quantize));
     if lo != hi {
-        let axis = (0..3).max_by_key(|&c| hi[c] - lo[c]).unwrap();
-        a = samples
-            .iter()
-            .min_by_key(|s| s[axis])
-            .unwrap()
-            .map(quantize);
-        b = samples
-            .iter()
-            .max_by_key(|s| s[axis])
-            .unwrap()
-            .map(quantize);
-        let colors = palette(a, b);
-        for (index, rgb) in indices.iter_mut().zip(samples) {
-            *index = colors
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, color)| {
-                    (0..3)
-                        .map(|c| {
-                            let delta = i32::from(color[c]) - i32::from(rgb[c]);
-                            (delta * delta) as u32
-                        })
-                        .sum::<u32>()
-                })
-                .unwrap()
-                .0 as u8;
+        let values = samples.map(linear);
+        let range: [f32; 3] = std::array::from_fn(|c| linear(hi)[c] - linear(lo)[c]);
+        let axis = (0..3)
+            .max_by(|&i, &j| range[i].total_cmp(&range[j]))
+            .unwrap();
+        let low = if samples.contains(&[0; 3]) {
+            [0; 3]
+        } else {
+            *samples.iter().min_by_key(|s| s[axis]).unwrap()
+        };
+        let high = *samples.iter().max_by_key(|s| s[axis]).unwrap();
+        let mut best = Fit::evaluate(low.map(quantize), high.map(quantize), &values);
+        // Padding adjacent to a bright chart can cover most of a block's log
+        // range. A bounded near-black endpoint gives the chart more precision.
+        let near_black: [u16; 3] = std::array::from_fn(|c| {
+            low[c].max(f16::from_f32((linear(high)[c] / 512.).min(0.0001)).to_bits())
+        });
+        if near_black != low {
+            let trial = Fit::evaluate(near_black.map(quantize), best.b, &values);
+            if trial.error < best.error {
+                best = trial;
+            }
         }
+        for _ in 0..2 {
+            let improved = best.refine(samples, &values);
+            if improved.error >= best.error {
+                break;
+            }
+            best = improved;
+        }
+        a = best.a;
+        b = best.b;
+        indices = best.indices;
     }
     // The first index has an implicit zero MSB. Reversing endpoints and
     // complementing every index describes the identical interpolated colors.

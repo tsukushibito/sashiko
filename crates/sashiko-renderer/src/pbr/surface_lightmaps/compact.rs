@@ -95,7 +95,7 @@ impl SurfacePageRecord {
                             if f > 65504. {
                                 return Ok((self, bytes));
                             }
-                            *bits = f16::from_f32(f).to_bits();
+                            *bits = f16::from_f32(f.abs()).to_bits();
                         }
                     }
                 }
