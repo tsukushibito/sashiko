@@ -768,146 +768,18 @@ native OOM・Device lossの注入やOSによるVRAM evictionの受入は、こ�
 
 <a id="godot-bistro"></a>
 
-### Godotを使ってBistroの性能目標を校正する
+### Godot Bistro の過去比較
 
-`tools/godot_bistro/`はGodotの描画系全体を比較基準にする利用側のプロジェクトである。
-Renderer本体や既存のcookを変更しない。既定profileは影・IBL・AA・BloomなしのB2相当である。
-`--profile b3`は静的IBL・CSM・FXAAを含み、BistroのAO適用はRendererと同様に無効とする。
-Godot native AgX/FXAA位置/IBL前処理/PCF/表示処理の差は残し、B4のBloom追加後は再校正する。
-実測と暫定予算は[現在の検証状況](../verification/current.md#godot-bistro)を参照する。
+CPU・GPU の比較結果は[検証記録](../verification/current.md#godot-bistro)、比較環境と再現コマンドは[計測時の手順](https://github.com/tsukushibito/sashiko/blob/9a01f9920944e634be1bf459683465db37bb34a1/docs/guides/development.md#godot-bistro)を参照する。
 
-[公式Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/)のStandard Windows x86_64版、
-Standard export templates、同releaseの`SHA512-SUMS.txt`を取得する。
-[配布元](https://github.com/godotengine/godot-builds/releases/tag/4.7.2-stable)と固定値は次のとおり。
-ZIP/TPZをSHA512一覧と照合してから展開する。全OS用TPZは約1.28 GBだが、必要な実行用templateは
-`templates/windows_release_x86_64.exe`だけであり、既存Godotの設定・templateを変更しない。
+### B3 の画像受入
 
-| 配布物 | SHA512 |
-|---|---|
-| `Godot_v4.7.2-stable_win64.exe.zip` | `83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993` |
-| `Godot_v4.7.2-stable_export_templates.tpz` | `ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079` |
-
-editorは`.tools/godot-baseline/editor/`、Windows release templateは
-`.tools/godot-baseline/templates/`へ展開した例を示す。
-最初に[Bistro LFS素材](../../assets/bistro/README.md)を取得する。worktreeでは素材のある元checkoutを
-`--asset-root`へ指定でき、全407 glTF/buffer/PNGをmanifestのsize/SHA256と照合する。
-
-```powershell
-python -B tools/godot_bistro/benchmark.py prepare --editor .tools/godot-baseline/editor/Godot_v4.7.2-stable_win64_console.exe --template .tools/godot-baseline/templates/windows_release_x86_64.exe --asset-root . --output .tools/godot-baseline/prepared
-python -B tools/godot_bistro/benchmark.py run --prepared .tools/godot-baseline/prepared --output .tools/godot-baseline/smoke --smoke --warmup 120 --frames 60 --repeats 1 --validation
-python -B tools/godot_bistro/benchmark.py run --prepared .tools/godot-baseline/prepared --output .tools/godot-baseline/formal
-python -B tools/godot_bistro/summarize.py .tools/godot-baseline/formal .tools/godot-baseline/evidence.json
-```
-
-各outputは新しいdirectoryを要求する。`prepare`だけはheadless editorで小さなrelease packを作る。
-計測は実GPUへ接続したrelease exportであり、headlessやeditor実行を使わない。
-APPDATA/LOCALAPPDATAはchild processだけoutput配下へ向け、editor設定・shader cacheも隔離する。
-Godot本体は[MIT license](https://godotengine.org/license/)、Bistroは既存のCC-BY帰属を維持する。
-EXE/PCK、shader cache、入力原本、画像はGitへ追加しない。
-
-正式条件は1920×1080、Forward+、明示Vulkan、VSync/FPS上限なし、固定60Hz入力routeである。
-cameraはwall時間で進めずframe番号で進める。3,600 frameの二周warmup後、1,800 frameを収集する。
-全geometryのcullingを無効にする`all`と、frustum cullingを使う`frustum`のそれぞれで、
-viewport timingの無効/有効を独立3 processずつ、計12 run直列実行する。周回ごとに順序を回す。
-Godotの全1,296 mesh/1,591 surface/2,832,120 triangleと132材質/405画像を確認し、LOD/occlusionは無効にする。
-内部viewportを固定するのでWindowsのwindow枠による小さい描画領域を1080pと誤認しない。
-
-CPUの診断内訳として`get_frame_setup_time_cpu()`とviewport CPUを別々に保存する。
-setupは現在draw、viewport CPU/GPUは遅延結果であり、同一frameのCPU時間として加算しない。
-`render_pre_post_ms`はSafe/main-thread描画のpre/post signal間のelapsed、frame間隔はpost-drawの単調時計差である。
-前者はnative Graph lowering・command記録・submit・present・ring-slot待機/回収も含むが、draw前のmainloop同期とscript/physics、
-post signal後のtimestamp dispatch・memory monitor更新は除く。process全体のCPU占有時間とは区別する。
-GPU queryは遅れて観測され得るので、sampleのframe番号をGPU命令の厳密なframe対応に使わず、
-同じ周期routeの分布として比較する。表示完了時刻・input latency・実scanout FPSは計測していない。
-通常実行のframe間隔とtiming有効時のCPU/GPU値を区別する。
-
-生sample、各runの平均/p50/p95/p99、実行引数、EXE/PCK/source/conditions/入力/画像のhashを保存する。
-`summarize.py`は12 runの集合・hash・生sampleからの再集計を照合し、
-最も遅い全量・timing有効runのGPU p95を0.5ms単位で切り上げた参照値を出力する。
-native CPU時計を指定した場合は、全量・timing無効runの全process charged CPU/frame平均を別に集計し、
-最も遅いrun平均を0.5ms単位で切り上げる。平均CPUの値をper-frame p95へ読み替えない。
-欠落や0/非有限の有効時GPU時間、debug build、誤backend、異なる解像度・pacing、
-不完全なframe窓は拒否し、未計測値を0へ補完しない。
-固定7視点とroute先頭のPNGはROI後に取得する。画像の形式・寸法を検査しただけで、
-Rendererとのpixel同等性を主張しない。必要な画質照合は別に行う。
-
-runtime glTF importはGodotのMikkTSpace・StandardMaterial3Dを使う。
-B2のrelease実行時読込は非圧縮ImageTextureのPNG baseだけを保持する。以前の「自動でmipを生成する」という説明は誤りだった。
-B3では`material_mips.gd`が読込境界で全405画像から完全なmip列を明示生成する。
-normal画像だけは縮小段を正規化し、色・ORM・emissiveはGodotの通常のチャンネル平均を使う。
-元のbase画素・材質参照とResource/RIDを保持し、準備時のnative readbackで形式・非圧縮・全3,529段・
-base hashを確認する。材質のlinear/mipmap filterとtrilinear設定もgetterで検査する。
-1×1画像の縮小段数は0と扱う。これらの画像走査・生成・読戻しはwarmup/ROIの前であり、毎frameには行わない。
-元DDSから供給済みの全mipを保持するRendererとは、縮小段の画素が異なる。
-Godot固有のBRDF、depth prepass、drawのまとめ方、表示処理も残す。
-これらは描画系全体の基準であって、Graph単体の追加費用や二実装の同一仕事量の証明ではない。
-Godotのmemory monitor値を実VRAM常駐量やRendererのzero-allocation保証として扱わない。
-計測中は他のbuild/GPU試験/cook/画像解析を並行させず、native validationは別runで実施する。
-
-CPUだけの証拠受入試験は以下で実行できる。通常CIにも含める。
-
-```powershell
-python -B -m unittest discover -s tools/godot_bistro -p 'test_*.py'
-```
-
-### B3の画像受入とGodotとの正式比較
-
-IBL・影・表示変換を完成させてから、画像受入と通常版の性能比較を別々に実行する。
 画像受入は`memory-profiling`付きstrict/Disabledの独立EXEを保存し、通常窓24 frame＋warmup8、
 各条件3 processで全7視点・影4枚・AAなし・差し替え・同時View・容量不足からの回復を確認する。
 
 ```powershell
 python -B tools/bistro/b3_acceptance.py --strict-binary .tools/bistro-residency/strict-build/release/renderer-scenes.exe --shipping-binary .tools/bistro-residency/shipping-build/release/renderer-scenes.exe --source-commit (git rev-parse HEAD) --manifest .tools/bistro-pbr/cooked/manifest.json --ibl-manifest .tools/bistro-pbr/ibl/manifest.json --output .tools/bistro-pbr/b3-acceptance --repeats 3
 ```
-
-正式比較のRenderer EXEは検証・memory計装・Tracyを含めない。同じclean commitからRendererとGodotを準備する。
-Godotには別buildのoptional native CPU clockを指定し、元editor/templateとDLL/descriptor/ABI header/sourceのhashを保存する。
-通常ホストの非管理者・非AppContainerで実行し、計測中はbuild/cook・他のGPU試験や画像解析を並行させない。
-ゲーム等の別の描画負荷も待機させ、実行時のCPU条件を記録する。
-
-以下の`--cpu-policy performance-cores`は、同じ最高`EfficiencyClass`のコア群を両対象processへ割り当て、
-HighQoSを明示する。各processを停止状態で作成し、affinityとQoSのnative読戻しが成功してから初期threadを再開する。
-設定失敗や予期しない初期thread数は、対象を終了・回収して測定失敗とする。
-この機材ではPコアの論理CPU 0〜11が対象であり、CPU全体を既定schedulerに任せた値とは条件を分ける。
-単一processor groupを対象とする。`system`が既定で、CPU設定を変更しない参考条件として残している。
-CPU clockや外部負荷は別途確認し、過去の変動原因をコア選択だけで断定しない。
-選択根拠は[Windows CPU Sets](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_cpu_set_information)、
-QoSは[Windowsの契約](https://learn.microsoft.com/en-us/windows/win32/procthread/quality-of-service)に従う。
-
-```powershell
-python -B tools/cpu_profile/build.py --package renderer-scenes --profile release --bin renderer-scenes --features vulkan,d3d12 --output .tools/bistro-pbr/b3-normal-build
-python -B tools/godot_bistro/benchmark.py prepare --profile b3 --cpu-clock-manifest .tools/b3-cpu-clock/manifest.json --ibl-manifest .tools/bistro-pbr/ibl/manifest.json --editor .tools/godot-baseline/editor/Godot_v4.7.2-stable_win64_console.exe --template .tools/godot-baseline/templates/windows_release_x86_64.exe --asset-root . --output .tools/godot-baseline/prepared-b3
-python -B tools/bistro/b3_benchmark.py plan --build-manifest .tools/bistro-pbr/b3-normal-build/manifest.json --manifest .tools/bistro-pbr/cooked/manifest.json --ibl-manifest .tools/bistro-pbr/ibl/manifest.json --godot-prepared .tools/godot-baseline/prepared-b3 --output .tools/bistro-pbr/b3-comparison --timeout 1200 --cpu-policy performance-cores
-python -B tools/bistro/b3_benchmark.py run --build-manifest .tools/bistro-pbr/b3-normal-build/manifest.json --manifest .tools/bistro-pbr/cooked/manifest.json --ibl-manifest .tools/bistro-pbr/ibl/manifest.json --godot-prepared .tools/godot-baseline/prepared-b3 --output .tools/bistro-pbr/b3-comparison --timeout 1200 --cpu-policy performance-cores
-```
-
-`plan`は実行予定を表示し、`run`だけが新規outputへ実行する。
-Renderer二APIとGodotのall/frustum、timer off/onを各3独立process、計24 processで順序を回して直列実行する。
-Bistroで影map再利用の費用を個別に測るには、通常実行と`--redraw-shadows`を加えた実行を同じ条件で比較する。
-両方で影とAAを有効にし、通常実行のreportに含むcascade別hit／missとフレーム間隔を記録する。
-`all`は主cameraのfrustum cullingを無効にする条件であり、Godotの影のcascade／caster判定は残る。
-Godotのdraw／primitive値はエンジン内のbatch等の統計で、RendererのGraph draw数やnative API呼出数と同じ指標ではない。
-影の絞り込み・depth prepass・batchingを含む描画構成の差を保持した、レンダラー全体の参考比較とする。
-3600 frameのwarmup後に1800 frameを測り、CPUの各phase・poll/yield・OS charged CPU・GPUを分ける。
-`active_host_elapsed_ns`は重複しないcaller処理の経過時間で、yieldを除くがOS deschedulingを含み得る。
-native CPU timerは内包されるので加算せず、観測完了latencyやCPU/GPUの和から表示FPSを計算しない。
-正式CPU指標は両engineで共通のWindows全process・全thread charged CPU/frame平均とする。
-Godotはwarmup最後とN frame後のpost-draw callback、Rendererは`--steady-state-cpu`のN route反復を囲む。
-Rendererは開始終了のhost所有未回収submission数を実測して揃え、Godotは通常frame ringを維持し、強制GPU idle/readbackを加えない。
-これは定常的な流入出を揃えた区間であり、同じproducer frame IDの生成から完了までを囲む境界ではない。
-Godotのqueryには公開producer IDがなく、sample frameはcallback/routeの観測番号である。
-caller thread CPU、QPC wall/N、throughput、Rendererの全loop/最終drainと各submissionの観測完了latencyも独立して残す。
-平均CPUをper-frame p95へ読み替えず、wallから全thread CPUを引いてwait時間としない。
-native時計のQPC窓は呼出し前後の単調時計で囲んで整合を検査し、境界のdeschedulingを架空の精度で消さない。
-Godotはthread_model=1を明示しworker設定を保存する。実worker数はscriptへ非公開なので、別のverbose metadata probeと固定ソースで調べ、formal runごとの観測値とは区別する。
-verboseは固定Godotの既存RGB8→RGBA8変換通知を追加表示するため正式測定には使わず、警告拒否も緩めない。
-affinity論理CPU数をworker数とはみなさない。
-Godotにはscript/mainloop/表示が含まれ、Rendererはoffscreenである。BRDF/影/AA等の違いと計装費用も残す。
-正式CPU参照予算はGodot all・timer/query無効の最悪run平均を0.5ms単位で切り上げ、旧3ms p95は流用しない。
-画像・strict/shipping・寿命・ゼロframe割当はstationary経路でも別artifactで確認する。表示完了・操作の最終受入はB5で行う。
-Godot画像のB3反復は、予備検証で固定した全画素最大1 RGB code・変動畫素16以下・alpha完全一致を使う。
-露出/AAの既知誤りを拒否する感度を確認し、正式runの失敗に合わせて閾値を変更しない。
-Renderer反復とstrict/Disabled照合はbit exactを維持する。結果と未確認範囲は[現在の検証状況](../verification/current.md)へ記録する。
 
 <a id="bistro-tracy"></a>
 

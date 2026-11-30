@@ -14,8 +14,8 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/namaqualand"))
-from solar import equal_area
+sys.path.insert(0, str(ROOT / "tools"))
+from environment_map import equal_area
 
 SPONZA_REV = "4995a638c96dbc94376d3d6164e70fee3ac7f7a2"
 

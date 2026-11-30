@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from prepare import REV
+REV = "30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572"
 
 
 def matches(path, blob):

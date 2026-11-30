@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from prepare import CENTER
+CENTER = np.array([-2138.9744, 28.89301, -1707.7404])
 
 
 # First hit of the centre lens ray; PBRT reports centimetres in world space.

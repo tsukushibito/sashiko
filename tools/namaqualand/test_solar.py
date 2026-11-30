@@ -1,11 +1,28 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
+import cv2
 import numpy as np
 
-from solar import LUMA, directions, split_sun
+from solar import LUMA, directions, prepare, split_sun
 
 
 class SolarTests(unittest.TestCase):
+    def test_encoded_backdrop_preserves_rgb_radiance_and_scale(self):
+        panorama = np.full((1024, 2048, 3), [32, 64, 128], dtype=np.float32)
+        panorama[511:514, 1022:1025] = 131072
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            source = directory / "input.hdr"
+            self.assertTrue(cv2.imwrite(str(source), panorama))
+            recipe = prepare(source, directory, size=129)
+            entry = recipe["backdrop"]
+            encoded = np.fromfile(directory / entry["data"], dtype="<f2").reshape(129, 129, 4)
+            self.assertEqual(entry["scale"], 4)
+            np.testing.assert_array_equal(encoded[-1, 0, :3] * entry["scale"], [128, 64, 32])
+            np.testing.assert_array_equal(encoded[:, :, 3], 1)
+
     def test_disc_at_panorama_seam_conserves_projected_energy(self):
         height, width = 1024, 2048
         y, x = np.mgrid[0:height, 0:width]

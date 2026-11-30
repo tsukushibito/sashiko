@@ -7,6 +7,17 @@
 検証機能の使い分け、GPU timestamp、vendor別profilerと測定条件は
 [Vulkanベストプラクティス](vulkan-best-practices.md#measurement)を参照する。
 
+## リポジトリのツール
+
+| 用途 | 入口（`tools/` からの相対パス） |
+|---|---|
+| 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
+| 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。等面積 HDR の変換は `environment_map.py` を共有する。 |
+| シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`landscape/`（PBRT 入力照合）、`survivor/`（キャラクター・環境素材） |
+| 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
+| アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
+| 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
+
 ## cargo-deny
 
 採用版は**0.20.2**。この環境では公式Windows x64配布物を
@@ -776,20 +787,6 @@ captureは実体解決後もreport directory内にあることを要求する。
 `measure_runtime.py`は通常releaseの保存済みEXEを逐次実行し、native詳細CPU timerとGPU timestampを
 一緒に切り替えたoff/onを分ける。非収集の`native_phase_totals_ns`は`null`であり、query単独の費用を分離した計測とは扱わない。
 これらの計測にWPRや管理者実行は不要であり、ETWの収集手順とは独立する。
-正式B3比較ではGodotのoptional CPU clock GDExtensionも使い、両engineで全thread合計のcharged CPU/Nを測る。
-時計はROI境界だけでQPC→`GetProcessTimes`→`GetThreadTimes`の順に取得し、frequency、生counter、caller thread IDと失敗を保存する。
-Godotの固定editorから生成したABI header、source、compiler、DLL、descriptorをhashで結び付ける。
-実装とbuild/smoke手順は[CPU clock](../../tools/godot_bistro/cpu_clock/README.md)を参照する。
-計装はbenchmark用extensionとexample supportだけに置き、Rendererライブラリのshippingには呼出し・metadata・依存を追加しない。
-`GetProcessTimes`は全threadのuser/kernel合計、`GetThreadTimes`はcallerだけで、後者を前者へ加算しない。
-100 nsは戻り値の単位であり実効精度の保証ではなく、並列実行でprocess CPUがwallを超え得る。
-[process時間](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)、
-[thread時間](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadtimes)
-
-QPCは待機・deschedulingを含むelapsedである。wallからprocess CPUを引いてwait時間とせず、明示yieldは別のelapsedとして残す。
-CPU/frame平均、wall/N、個別frame percentile、GPU timestamp、観測完了latencyを混同しない。
-時計二回、Godotのpre/post callback・sample作成、詳細timestampの文字列/map/query読出しにも費用がある。
-timer/query無効と有効を独立反復し、差にはrun間変動が含まれることを明記する。
 並行build/cook/重い試験/GPU/性能収集には`tools/bistro/exclusive_work.ps1`の共有lockを使い、
 `FileMode.CreateNew`で取得した自分のtokenだけをfinallyで解放する。他者lockを消さない。
 実行したprofile/hash・レビュー修正・二APIの内容照合と計測値は[現行検証](../verification/current.md#bistro-pbr)へまとめる。
