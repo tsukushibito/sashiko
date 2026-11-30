@@ -186,7 +186,7 @@ fn present_before_and_after_suspension_and_resize() -> PipelineResult<()> {
 #[test]
 #[ignore = "requires a Windows desktop and a real GPU"]
 fn replay_streams_a_new_image_class_during_window_presentation() -> PipelineResult<()> {
-    use sashiko_asset::{AssetId, Catalog, Digest, ImageBlob};
+    use sashiko_asset::{AssetId, Catalog, Digest, ImageBlob, ImageBlobFormat};
     use std::{fs, process::Command};
     let fixture = distribution::Distribution::cook()?;
     let root = fixture.root.as_path();
@@ -204,7 +204,15 @@ fn replay_streams_a_new_image_class_during_window_presentation() -> PipelineResu
         root.join("objects").join(image.hash.to_string()),
     )?)?;
     assert_eq!((swatch.width, swatch.height, swatch.mip_levels), (1, 1, 1));
-    swatch.width = 2;
+    // Grow the swatch by one storage unit: a texel for RGBA or a block for BC.
+    swatch.width = match swatch.format {
+        ImageBlobFormat::Rgba8 | ImageBlobFormat::Rgba8Srgb => 2,
+        ImageBlobFormat::Bc1
+        | ImageBlobFormat::Bc1Srgb
+        | ImageBlobFormat::Bc3
+        | ImageBlobFormat::Bc3Srgb
+        | ImageBlobFormat::Bc5 => 8,
+    };
     swatch.pixels.extend_from_within(..);
     let bytes = swatch.encode()?;
     image.hash = Digest::of(&bytes);
