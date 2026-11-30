@@ -23,10 +23,6 @@ fn main() {
         });
         println!("{} {} {name} {result:?}", args[1], args[2]);
     }
-    for (name, late) in [("survivor-early", false), ("survivor-endgame", true)] {
-        let result = sashiko_worker_budget::survivor_frame(&executor, late);
-        println!("{} {} {name} {result:?}", args[1], args[2]);
-    }
 }
 
 #[cfg(target_arch = "wasm32")]

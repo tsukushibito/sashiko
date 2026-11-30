@@ -436,7 +436,9 @@ pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Con
 
 #[cfg(test)]
 pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Prepared, GraphError> {
-    let (config, limits) = configuration(frames_in_flight, settings);
+    use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
+    let (mut config, limits) = configuration(frames_in_flight, settings);
+    config.output = Some(OutputPrograms::metadata(SdrOutput::capture(false)));
     let shaders = sashiko_renderer::pipeline::GeometryPrograms::metadata(
         settings.technique,
         limits.max_local_lights > 0,

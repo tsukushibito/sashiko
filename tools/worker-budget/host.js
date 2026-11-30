@@ -65,10 +65,6 @@ self.onmessage = async ({data}) => {
                         const result = Array.from(trial.sample(heavy, physics, jobs, idle));
                         self.postMessage({name, result});
                     }
-                    for (const [name, late] of [["survivor-early", false], ["survivor-endgame", true]]) {
-                        self.postMessage({phase: name});
-                        self.postMessage({name, result: Array.from(trial.survivor(late))});
-                    }
                 }
             } finally {
                 trial.free();

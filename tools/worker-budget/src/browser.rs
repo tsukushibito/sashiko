@@ -64,10 +64,6 @@ impl Trial {
         super::verify(&mut self.executor).map(|x| x as f64).to_vec()
     }
 
-    pub fn survivor(&self, late: bool) -> Vec<f64> {
-        super::survivor_frame(&self.executor, late)
-    }
-
     pub fn sample(&mut self, heavy: bool, physics: bool, jobs: bool, idle: bool) -> Vec<f64> {
         #[wasm_bindgen]
         extern "C" {
