@@ -9,10 +9,10 @@ use crate::program::ShaderBinaries;
 ///
 /// The returned binaries still need a descriptor that matches their actual
 /// behavior before they can be [imported as a Program](super::ManagedRasterProgram::from_trusted_descriptor).
-pub const fn fullscreen_triangle_shaders<'a>(
-    fragments: ShaderBinaries<&'a [u8]>,
+pub const fn fullscreen_triangle_shaders(
+    fragments: ShaderBinaries<&[u8]>,
     d3d12_inline_constants: Option<D3D12InlineConstantBinding>,
-) -> ShaderBinaries<RasterShaderStages<&'a [u8]>, D3D12RasterShaders<&'a [u8]>> {
+) -> ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>> {
     ShaderBinaries {
         #[cfg(feature = "vulkan")]
         clip_distance_vertex: None,
