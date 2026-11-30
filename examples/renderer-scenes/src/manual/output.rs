@@ -32,6 +32,7 @@ pub(super) fn write_sdr(
     display_linear: ImageView,
     target: ImageHandle,
     output: SdrOutput,
+    program: ManagedRasterProgram,
 ) -> Result<(), GraphError> {
     let sampler = if output.fxaa {
         SamplerDescriptor::LinearClamp
@@ -43,7 +44,7 @@ pub(super) fn write_sdr(
         name,
         display_linear,
         target,
-        output.pipeline().program,
+        program,
         sampler,
         RasterConstants::default(),
     )

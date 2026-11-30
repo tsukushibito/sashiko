@@ -15,44 +15,52 @@ pub(super) const fn tone_map_neutral() -> ManagedRasterProgram {
     unsafe { ManagedRasterProgram::from_trusted_descriptor(&TONE_NEUTRAL) }
 }
 
-/// Import the application's cooked Neutral fragment, pairing it with the
-/// built-in fullscreen vertex stage. The digest identifies the reviewed
-/// binary and its ABI before any bytes reach the trusted descriptor boundary.
-pub fn import_tone_map_neutral(
-    fragment: &[u8],
-) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
-    use sashiko_renderer_core::program::{
-        D3D12InlineConstantBinding, ShaderBinaries, ShaderImportError,
-    };
-    use sha2::{Digest, Sha256};
+/// Standard fullscreen fragment selected by an application's output configuration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputFragment {
+    ToneNeutral,
+    Sdr(SdrOutput),
+}
 
-    let digest = format!("{:x}", Sha256::digest(fragment));
-    let fragments = match digest.as_str() {
-        "6efd6ba8f08d3bd1ae5b7ff0a223d170adcea8b05b7639e4b9c4964821feb7f3" => {
-            ShaderBinaries::vulkan(fragment)
+impl OutputFragment {
+    pub const fn module(self) -> &'static str {
+        match self {
+            Self::ToneNeutral => "output/tone_neutral.frag",
+            Self::Sdr(output) => match (output.encoding, output.fxaa) {
+                (SdrEncoding::Srgb, false) => "output/sdr.frag",
+                (SdrEncoding::Srgb, true) => "output/sdr_fxaa.frag",
+                (SdrEncoding::Linear, false) => "output/sdr_linear.frag",
+                (SdrEncoding::Linear, true) => "output/sdr_fxaa_linear.frag",
+            },
         }
-        "373540105e87d177f70b5c2543d9bed8bf1a891f63e8e418ec7edf8d4c0614ff" => {
-            ShaderBinaries::d3d12(fragment)
-        }
-        _ => {
-            return Err(ShaderImportError::InvalidDescriptor(
-                "unknown tone_neutral.frag digest",
-            ));
-        }
-    };
-    let descriptor = RasterProgramDescriptor {
-        shaders: fullscreen_triangle_shaders(
-            fragments,
-            Some(D3D12InlineConstantBinding {
-                register: 0,
-                space: 0,
-            }),
-        ),
-        ..TONE_NEUTRAL
-    };
-    // SAFETY: The identified bytes are the audited Neutral fragment for this
-    // exact descriptor. The fullscreen vertex stage is supplied by core.
-    unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(descriptor) }
+    }
+
+    /// Pair reviewed application bytes with the core fullscreen vertex stage.
+    pub fn import(
+        self,
+        format: crate::shader_assets::ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
+        use sashiko_renderer_core::program::D3D12InlineConstantBinding;
+        let fragments = format.module(self.module(), bytes, &[])?;
+        let (layout, inline) = match self {
+            Self::ToneNeutral => (
+                &TONE_LAYOUT,
+                Some(D3D12InlineConstantBinding {
+                    register: 0,
+                    space: 0,
+                }),
+            ),
+            Self::Sdr(_) => (&SDR_LAYOUT, None),
+        };
+        let descriptor = RasterProgramDescriptor {
+            shaders: fullscreen_triangle_shaders(fragments, inline),
+            ..*layout
+        };
+        // SAFETY: The digest pins this exact variant to its reviewed layout and
+        // behavior. Core supplies the matching generated fullscreen vertex stage.
+        unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(descriptor) }
+    }
 }
 
 pub(crate) const fn film_composite() -> ManagedRasterProgram {
@@ -62,15 +70,17 @@ pub(crate) const fn film_composite() -> ManagedRasterProgram {
 }
 
 pub(super) const fn sdr(output: SdrOutput) -> ManagedRasterProgram {
-    let descriptor = match (output.encoding, output.fxaa) {
+    // SAFETY: All variants have the audited SDR texture/sampler and output ABI.
+    unsafe { ManagedRasterProgram::from_trusted_descriptor(sdr_layout(output)) }
+}
+
+const fn sdr_layout(output: SdrOutput) -> &'static RasterProgramDescriptor<'static> {
+    match (output.encoding, output.fxaa) {
         (SdrEncoding::Linear, false) => &SDR_LINEAR,
         (SdrEncoding::Linear, true) => &SDR_FXAA_LINEAR,
         (SdrEncoding::Srgb, false) => &SDR_SRGB,
         (SdrEncoding::Srgb, true) => &SDR_FXAA_SRGB,
-    };
-    // SAFETY: The four reviewed variants share the declared 2D image/sampler
-    // and a single color output. FXAA samples LOD zero with a bounded search.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(descriptor) }
+    }
 }
 
 macro_rules! output_shaders {
@@ -82,7 +92,7 @@ macro_rules! output_shaders {
     };
 }
 
-static SDR_SRGB: RasterProgramDescriptor = RasterProgramDescriptor {
+const SDR_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
     vertex_stride: 0,
     secondary_vertex_stride: 0,
@@ -117,7 +127,11 @@ static SDR_SRGB: RasterProgramDescriptor = RasterProgramDescriptor {
     }],
     blend: BlendState::Replace,
     depth: DepthState::Disabled,
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+};
+static SDR_SRGB: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: output_shaders!("sdr.frag", None),
+    ..SDR_LAYOUT
 };
 static SDR_LINEAR: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: output_shaders!("sdr_linear.frag", None),
@@ -131,12 +145,15 @@ static SDR_FXAA_LINEAR: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: output_shaders!("sdr_fxaa_linear.frag", None),
     ..SDR_SRGB
 };
-static TONE_NEUTRAL: RasterProgramDescriptor = RasterProgramDescriptor {
+const TONE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
         size: 4,
         stages: ShaderStages::FRAGMENT,
     },
     color_outputs: &[ImageFormat::Rgba16Float],
+    ..SDR_LAYOUT
+};
+static TONE_NEUTRAL: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: output_shaders!(
         "tone_neutral.frag",
         Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
@@ -144,7 +161,7 @@ static TONE_NEUTRAL: RasterProgramDescriptor = RasterProgramDescriptor {
             space: 0
         })
     ),
-    ..SDR_SRGB
+    ..TONE_LAYOUT
 };
 
 static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {

@@ -1621,6 +1621,7 @@ pub(super) fn build(
         tone_view,
         output,
         options.sdr_output(),
+        options.sdr_program(options.sdr_output()),
     )?;
     graph.export_image(output)?;
     #[cfg(all(windows, feature = "presentation"))]

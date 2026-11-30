@@ -22,12 +22,13 @@ def run(args):
     return result.stdout.strip()
 
 
-def generate(module, directory, args, recipe):
+def generate(module, directory, args, recipe, *, source_folder=None):
     name = module.stem
+    source_folder = module.parent if source_folder is None else source_folder
     out = directory / (name + ".wgsl")
     # DXC lowers isfinite(float3) in the lighting include to a vector OpLogicalOr,
     # which Naga 30 rejects. Slang compiles those stages directly from the same HLSL.
-    if name.endswith(".frag") and module.parent == STANDARD and (
+    if name.endswith(".frag") and source_folder == STANDARD and (
         recipe[name]["source"] in ("pbr.frag.hlsl", "gbuffer.frag.hlsl",
                                    "deferred_lighting.frag.hlsl", "toon.frag.hlsl")
     ):
@@ -40,7 +41,7 @@ def generate(module, directory, args, recipe):
     elif name == "frustum_visibility.comp":
         run([args.slang, STANDARD / recipe[name]["source"], "-entry", "main",
              "-stage", "compute", "-target", "wgsl", "-matrix-layout-row-major", "-o", out])
-    elif (module.parent == CORE and name.endswith(".comp")) or name == "skin.comp":
+    elif (source_folder == CORE and name.endswith(".comp")) or name == "skin.comp":
         # The storage buffer shader only writes. WebGPU exposes read_write
         # as the declaration and has no write-only storage buffer type.
         assembly = run(["spirv-dis", module])
@@ -142,7 +143,12 @@ def main():
             native, browser = shader_interface(module), shader_interface(compiled)
             if native != browser:
                 raise SystemExit(f"{dest.name}: incompatible WGSL interface: {browser} != {native}")
-    manifest = {"input_sha256": digest(inputs), "wgsl_sha256": digest(outputs)}
+    manifest = {"input_sha256": digest(inputs), "wgsl_sha256": digest(outputs),
+                "standard_modules": {
+                    path.relative_to(STANDARD).with_suffix("").as_posix():
+                    hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                    for path in outputs if path.is_relative_to(STANDARD)
+                }}
     if args.check or args.validate_packaged:
         if manifest != json.loads(MANIFEST.read_bytes()):
             raise SystemExit("stale WGSL package; run tools/shaders/webgpu.py")

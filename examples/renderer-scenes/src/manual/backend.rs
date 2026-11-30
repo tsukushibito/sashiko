@@ -41,15 +41,16 @@ pub(super) fn raster_requests(options: &Options) -> Vec<RasterPipelineRequest> {
     requests.push(program::shadow_program().into());
     requests.push(options.tone_program().into());
     let sdr = options.sdr_output();
-    requests.push(sdr.pipeline());
+    requests.push(options.sdr_program(sdr).into());
     if !options.windowed {
         // Offscreen capture includes an AA-off diagnostic.
         requests.push(
-            SdrOutput {
-                fxaa: !sdr.fxaa,
-                ..sdr
-            }
-            .pipeline(),
+            options
+                .sdr_program(SdrOutput {
+                    fxaa: !sdr.fxaa,
+                    ..sdr
+                })
+                .into(),
         );
     }
     requests

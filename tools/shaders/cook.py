@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
+
+import webgpu
 
 
 ROOT = Path(__file__).resolve().parents[2] / "crates"
@@ -33,7 +36,7 @@ def sources(folder, manifest, recipe):
     return result
 
 
-def cook(module, backend, output, sdk):
+def cook(module, backend, output, sdk, naga="naga"):
     relative = Path(module)
     if relative.parent not in (Path("."), Path("virtual_shadow"), Path("output")):
         raise ValueError(f"unknown standard shader folder: {module}")
@@ -55,10 +58,38 @@ def cook(module, backend, output, sdk):
     # The lock is hashed as LF text by the manifest generator.
     if digest(lock_bytes.replace(b"\r\n", b"\n")) != manifest["toolchain_sha256"]:
         raise ValueError("shader toolchain lock differs from reviewed manifest")
-    extension = {"d3d12": "dxil", "vulkan": "spv"}[backend]
-    expected = recipe[extension]
+    extension = {"d3d12": "dxil", "vulkan": "spv", "webgpu": "wgsl"}[backend]
+    if backend == "webgpu":
+        inventory = json.loads(webgpu.MANIFEST.read_bytes())["standard_modules"]
+        if relative.as_posix() not in inventory:
+            raise ValueError(f"no reviewed WebGPU shader for {module}")
+        expected = inventory[relative.as_posix()]
+    else:
+        expected = recipe[extension]
     destination = output / backend / relative.parent / (relative.name + "." + extension)
     if destination.is_file() and digest(destination.read_bytes()) == expected:
+        return
+    if backend == "webgpu":
+        slang = sdk / "Bin/slangc.exe"
+        if webgpu.run([naga, "--version"]) != "30.0.0":
+            raise ValueError("naga-cli 30.0.0 required")
+        if webgpu.run([slang, "-version"]) != "2026.1-52-gc8ddf20bb":
+            raise ValueError("slangc from Vulkan SDK 1.4.341.1 required")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+            work = Path(temp)
+            cook(module, "vulkan", work, sdk)
+            native = work / "vulkan" / relative.with_suffix(relative.suffix + ".spv")
+            args = SimpleNamespace(naga=naga, slang=slang)
+            data = webgpu.generate(native, work, args, {relative.name: recipe}, source_folder=folder)
+            if digest(data) != expected:
+                raise ValueError(f"compiled {module} differs from reviewed WGSL")
+            result = work / (relative.name + ".wgsl")
+            check = work / "validated.spv"
+            webgpu.run([naga, result, check])
+            if webgpu.shader_interface(check) != webgpu.shader_interface(native):
+                raise ValueError(f"WebGPU interface mismatch for {module}")
+            result.replace(destination)
         return
     compiler = sdk / "Bin/dxc.exe"
     for path in (compiler, compiler.with_name("dxcompiler.dll")):
@@ -85,7 +116,8 @@ def cook(module, backend, output, sdk):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("d3d12", "vulkan"), required=True)
+    parser.add_argument("--backend", choices=("d3d12", "vulkan", "webgpu"), required=True)
+    parser.add_argument("--naga", default="naga")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
     parser.add_argument("modules", nargs="+")
@@ -93,7 +125,7 @@ def main():
     if args.sdk is None:
         parser.error("set VULKAN_SDK or pass --sdk")
     for module in dict.fromkeys(args.modules):
-        cook(module, args.backend, args.output, args.sdk)
+        cook(module, args.backend, args.output, args.sdk, args.naga)
 
 
 if __name__ == "__main__":

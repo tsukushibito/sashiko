@@ -213,6 +213,7 @@ fn expected_encoded(code: u8, srgb: bool) -> u8 {
 )]
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 fn mip_probes(
+    options: &super::Options,
     backend: &mut Runtime,
     resident: &Resident,
     scene: &Scene,
@@ -241,6 +242,7 @@ fn mip_probes(
                 encoding: SdrEncoding::Srgb,
                 fxaa: false,
             },
+            options.sdr_program(SdrOutput::capture(false)),
         )?;
         let pass = graph.readback_image("mip texels", output)?;
         let plan = graph.compile()?;
@@ -526,6 +528,7 @@ pub(super) fn execute(
             return Err("opaque material replacement changed scene depth".into());
         }
         let probes = mip_probes(
+            options,
             backend,
             resident,
             scene,

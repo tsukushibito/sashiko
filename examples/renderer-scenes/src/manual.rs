@@ -106,6 +106,7 @@ impl SubmissionMode {
 struct Options {
     api: String,
     tone_program: Option<sashiko_renderer_core::program::ManagedRasterProgram>,
+    sdr_programs: [Option<sashiko_renderer_core::program::ManagedRasterProgram>; 2],
     manifest: Option<PathBuf>,
     ibl_manifest: Option<PathBuf>,
     fixture: bool,
@@ -147,6 +148,22 @@ struct Options {
 }
 
 impl Options {
+    fn sdr_program(
+        &self,
+        output: output::SdrOutput,
+    ) -> sashiko_renderer_core::program::ManagedRasterProgram {
+        #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+        {
+            self.sdr_programs[usize::from(output.fxaa)]
+                .as_ref()
+                .expect("prepared SDR program")
+                .clone()
+        }
+        #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+        {
+            output.pipeline().program
+        }
+    }
     fn tone_program(&self) -> sashiko_renderer_core::program::ManagedRasterProgram {
         #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
         {
@@ -200,6 +217,7 @@ impl Options {
         let mut result = Self {
             api: DEFAULT_API.into(),
             tone_program: None,
+            sdr_programs: [None, None],
             manifest: None,
             ibl_manifest: None,
             fixture: false,
@@ -441,21 +459,35 @@ impl Options {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
         }
         if require_backend(&result.api).is_ok() {
-            let extension = if result.api == "vulkan" {
-                "spv"
+            use sashiko_renderer::{passes::output::OutputFragment, shader_assets::ShaderFormat};
+            let format = if result.api == "vulkan" {
+                ShaderFormat::SpirV
             } else {
-                "dxil"
+                ShaderFormat::Dxil
             };
-            let path = shader_assets
-                .join(&result.api)
-                .join("output")
-                .join(format!("tone_neutral.frag.{extension}"));
-            let fragment =
-                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            result.tone_program = Some(
-                sashiko_renderer::passes::output::import_tone_map_neutral(&fragment)
-                    .map_err(|error| format!("{}: {error}", path.display()))?,
-            );
+            let load = |fragment: OutputFragment| -> Result<_, Error> {
+                let path = shader_assets.join(&result.api).join(format!(
+                    "{}.{}",
+                    fragment.module(),
+                    format.extension()
+                ));
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                Ok(fragment
+                    .import(format, &bytes)
+                    .map_err(|error| format!("{}: {error}", path.display()))?)
+            };
+            result.tone_program = Some(load(OutputFragment::ToneNeutral)?);
+            for fxaa in [false, true] {
+                if !result.windowed || fxaa == result.aa {
+                    let output = output::SdrOutput {
+                        fxaa,
+                        ..result.sdr_output()
+                    };
+                    result.sdr_programs[usize::from(fxaa)] =
+                        Some(load(OutputFragment::Sdr(output))?);
+                }
+            }
         }
         Ok(result)
     }
