@@ -1,5 +1,6 @@
 use super::*;
 mod packing;
+mod quantization;
 use crate::lighting::topology::neighbours;
 
 type Chart = (MeshBlob, Repair);
@@ -10,6 +11,7 @@ struct Island {
     level: usize,
     faces: Vec<(usize, [glam::DVec2; 3])>,
     size: [u32; 2],
+    minimum_applied: bool,
 }
 
 // Use a continuous material parameterization as a starting point when its
@@ -157,6 +159,7 @@ fn parameterized_islands(
                 level,
                 faces,
                 size: span.to_array().map(|v| v.ceil().max(1.) as u32 + 4),
+                minimum_applied: span.min_element() < 1.,
             });
         }
     }
@@ -235,6 +238,7 @@ fn islands(
                 faces.push((id, uv));
             }
         }
+        let mut minimum_applied = false;
         if faces.len() > 1 {
             let max_ratio = faces.iter().fold(1.0_f64, |ratio, (id, uv)| {
                 let [a, b, c] = points(*id);
@@ -251,6 +255,7 @@ fn islands(
         } else {
             // Preserve a texel across thin triangles and degenerate source faces.
             let uv = &mut faces[0].1;
+            minimum_applied = uv[(k + 1) % 3].x < 1. || uv[(k + 2) % 3].y < 1.;
             uv[(k + 1) % 3].x = uv[(k + 1) % 3].x.max(1.);
             uv[(k + 2) % 3].y = uv[(k + 2) % 3].y.max(1.);
         }
@@ -271,7 +276,12 @@ fn islands(
             return Err(PageOverflow.into());
         }
         let size = span.to_array().map(|x| x.ceil().max(1.) as u32 + 4);
-        result.push(Island { level, faces, size });
+        result.push(Island {
+            level,
+            faces,
+            size,
+            minimum_applied: minimum_applied || span.min_element() < 1.,
+        });
     }
     Ok(result)
 }
@@ -299,7 +309,12 @@ pub(super) fn pack(
             },
         ));
     }
-    let (size, placements) = packing::layout(&mut all)?;
+    let (size, placements) = loop {
+        let (size, placements) = packing::layout(&mut all)?;
+        if quantization::verify(&mut all, &placements, size, high, low, density)? {
+            break (size, placements);
+        }
+    };
     let extent = glam::DVec2::from(size.map(f64::from));
     for (island, placement) in all.into_iter().zip(placements) {
         let source = if island.level == 0 {
@@ -308,6 +323,11 @@ pub(super) fn pack(
             low.unwrap()
         };
         let (mesh, repair) = &mut charts[island.level];
+        repair.metric_stats.islands += 1;
+        if island.minimum_applied {
+            repair.metric_stats.minimum_islands += 1;
+            repair.metric_stats.minimum_faces += island.faces.len();
+        }
         let mut remap = HashMap::new();
         for (id, uv) in island.faces {
             for (corner, coord) in uv.into_iter().enumerate() {
@@ -397,5 +417,29 @@ mod tests {
             assert!(span.x >= 3.6 * 4. && span.y >= 0.99999);
         }
         assert!(amax.x + 3. <= bmin.x || amax.y + 3. <= bmin.y);
+    }
+
+    #[test]
+    fn a_sloped_face_in_a_planar_chart_keeps_its_world_area_density() {
+        let input = MeshBlob {
+            vertices: [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.11]]
+                .map(|position| sashiko_asset::MeshVertex {
+                    position,
+                    ..Default::default()
+                })
+                .to_vec(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        let ((mesh, chart), _) = pack(&input, None, 32., true).unwrap();
+        assert_eq!(chart.metric_stats.islands, 1);
+        for &tri in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| Vec3::from(mesh.vertices[i as usize].position).as_dvec3());
+            let [u, v, w] = tri.map(|i| {
+                Vec2::from(chart.uv[i as usize]).as_dvec2()
+                    * glam::DVec2::from(chart.minimum.map(f64::from))
+            });
+            let density = ((v - u).perp_dot(w - u).abs() / (b - a).cross(c - a).length()).sqrt();
+            assert!(density >= 31.99998, "{density}");
+        }
     }
 }

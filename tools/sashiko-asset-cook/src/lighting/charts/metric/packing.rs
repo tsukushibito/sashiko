@@ -224,6 +224,7 @@ mod tests {
             level: 0,
             faces: vec![(id, tri)],
             size: [104; 2],
+            minimum_applied: false,
         });
         let (size, at) = layout(&mut islands).unwrap();
         assert!(size[0] * size[1] < 13_000);
