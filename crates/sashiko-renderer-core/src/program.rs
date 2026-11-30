@@ -49,6 +49,14 @@ impl ShaderFormat {
     }
 }
 
+/// Application asset names and backend binding metadata for a reviewed raster template.
+pub struct RasterStageAssets {
+    pub vertex: &'static str,
+    pub fragment: &'static str,
+    pub inline_constants: Option<D3D12InlineConstantBinding>,
+    pub nonfiltering: &'static [(u32, u32)],
+}
+
 /// Backend-specific binaries for one immutable Program contract.
 ///
 /// Supply the formats available in the application build. Each runtime uses
@@ -56,6 +64,7 @@ impl ShaderFormat {
 /// that format is unavailable.
 #[derive(Clone, Copy)]
 pub struct ShaderBinaries<V, D = V> {
+    raster_assets: Option<&'static RasterStageAssets>,
     vulkan: Option<V>,
 
     d3d12: Option<D>,
@@ -68,6 +77,7 @@ pub struct ShaderBinaries<V, D = V> {
 impl<V, D> ShaderBinaries<V, D> {
     pub const fn vulkan(spirv: V) -> Self {
         Self {
+            raster_assets: None,
             vulkan: Some(spirv),
 
             d3d12: None,
@@ -80,6 +90,7 @@ impl<V, D> ShaderBinaries<V, D> {
 
     pub const fn d3d12(dxil: D) -> Self {
         Self {
+            raster_assets: None,
             vulkan: None,
 
             d3d12: Some(dxil),
@@ -92,6 +103,7 @@ impl<V, D> ShaderBinaries<V, D> {
 
     pub const fn both(spirv: V, dxil: D) -> Self {
         Self {
+            raster_assets: None,
             vulkan: Some(spirv),
 
             d3d12: Some(dxil),
@@ -102,9 +114,27 @@ impl<V, D> ShaderBinaries<V, D> {
         }
     }
 
+    /// Logical stages selected by a CPU-only raster template.
+    pub const fn raster_assets(&self) -> Option<&'static RasterStageAssets> {
+        self.raster_assets
+    }
+
+    pub const fn named_raster(assets: &'static RasterStageAssets) -> Self {
+        Self {
+            raster_assets: Some(assets),
+            #[cfg(feature = "webgpu")]
+            nonfiltering: assets.nonfiltering,
+            vulkan: None,
+            d3d12: None,
+            #[cfg(feature = "webgpu")]
+            wgsl: None,
+        }
+    }
+
     /// Policy and ABI metadata for CPU-only Graph construction.
     pub const fn metadata_only() -> Self {
         Self {
+            raster_assets: None,
             vulkan: None,
 
             d3d12: None,
@@ -120,6 +150,7 @@ impl<V, D> ShaderBinaries<V, D> {
     #[cfg(feature = "webgpu")]
     pub const fn webgpu(wgsl: V, nonfiltering: &'static [(u32, u32)]) -> Self {
         Self {
+            raster_assets: None,
             vulkan: None,
 
             d3d12: None,
@@ -152,6 +183,7 @@ impl<V, D> ShaderBinaries<V, D> {
         d3d12: impl FnOnce(D) -> E,
     ) -> ShaderBinaries<U, E> {
         ShaderBinaries {
+            raster_assets: self.raster_assets,
             vulkan: self.vulkan.map(&mut stage),
 
             d3d12: self.d3d12.map(d3d12),
@@ -172,6 +204,7 @@ impl<V, D> ShaderBinaries<V, D> {
 
     fn as_ref(&self) -> ShaderBinaries<&V, &D> {
         ShaderBinaries {
+            raster_assets: self.raster_assets,
             vulkan: self.vulkan.as_ref(),
 
             d3d12: self.d3d12.as_ref(),

@@ -72,7 +72,8 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         ])?],
     )?;
     let objects = [hidden, shared, shadow];
-    let mut cfg = StandardConfig::new(extent);
+    let mut cfg =
+        StandardConfig::new(extent).with_shader_assets(super::views::output_assets::pbr(api));
     cfg.shadows = Some(ShadowSettings {
         resolution: 32,
         ..Default::default()

@@ -6,12 +6,7 @@ use sashiko_renderer::{
 
 pub fn load(config: RuntimeConfig, output: SdrOutput) -> PipelineResult<OutputPrograms> {
     let format = config.shader_format();
-    let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
-        })
-        .join(format.asset_directory());
+    let root = root().join(format.asset_directory());
     let read = |module: OutputFragment| {
         std::fs::read(root.join(format!("{}.{}", module.module(), format.extension())))
     };
@@ -21,4 +16,17 @@ pub fn load(config: RuntimeConfig, output: SdrOutput) -> PipelineResult<OutputPr
         &read(OutputFragment::ToneNeutral)?,
         &read(OutputFragment::Sdr(output))?,
     )?)
+}
+
+fn root() -> std::path::PathBuf {
+    std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
+        })
+}
+
+#[allow(dead_code, reason = "shared by standalone examples and GPU fixtures")]
+pub fn pbr(config: RuntimeConfig) -> sashiko_renderer::passes::pbr::PbrShaderAssets {
+    sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(config.shader_format(), root())
 }

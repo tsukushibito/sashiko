@@ -99,9 +99,14 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
                 .join(format!("{name}.{}", format.extension())),
         )?)
     })?;
+    let shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+        format,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders"),
+    );
     let mut standard = StandardPipeline::new(
         programs,
         StandardConfig {
+            shader_assets: shaders.clone(),
             virtual_shadows: None,
             display: None,
             fxaa: false,
@@ -469,8 +474,8 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         ])?);
         let floor_rgb = &bytes[(32 * 8 + 1) * 8..][..6];
         draw_after_resize(
+            shaders.clone(),
             &mut scene,
-            group,
             &mut runtime,
             &mut pool,
             SceneInput::new(&meshes, &materials, &[floor_quad]),
@@ -490,14 +495,15 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
 /// The new extent is absent from the initial working set. Reuse the mesh and
 /// resident material registrations without refreshing or uploading either.
 fn draw_after_resize(
+    shaders: sashiko_renderer::passes::pbr::PbrShaderAssets,
     scene: &mut ViewRenderer,
-    old_group: sashiko_renderer::pipeline::PipelineId,
     runtime: &mut Runtime,
     pool: &mut GraphPool,
     input: SceneInput<'_>,
     previous_view: CameraView,
     floor_rgb: &[u8],
 ) -> Result<()> {
+    let old_group = scene.pipeline_for_view(previous_view.id)?;
     let view = CameraView {
         extent: [23, 13],
         ..previous_view
@@ -516,7 +522,7 @@ fn draw_after_resize(
     };
     let mut prep = Preparation::new(n);
     let next = scene.prepare_pipeline(
-        StandardPipeline::forward(view.extent, limits)?,
+        StandardPipeline::forward(view.extent, limits, shaders)?,
         view.extent,
         n,
         None,

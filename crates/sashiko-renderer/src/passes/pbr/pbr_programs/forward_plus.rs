@@ -2,7 +2,7 @@
 
 mod culling;
 
-use super::packaged_shaders;
+use super::raster_assets;
 use sashiko_renderer_core::graph::{Binding, ImageView};
 use sashiko_renderer_core::program::{
     BindingLayout, BindingType, ManagedRasterProgram, RasterProgramDescriptor, ShaderStages,
@@ -76,14 +76,9 @@ const REFERENCE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     binding_bytes: &pbr_bytes::<23>(),
     ..super::OPAQUE_LAYOUT
 };
-const REFERENCE_BLEND_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    depth: super::BLEND_LAYOUT.depth,
-    blend: super::BLEND_LAYOUT.blend,
-    ..REFERENCE_LAYOUT
-};
 pub(in crate::passes::pbr) static REFERENCE_OPAQUE: RasterProgramDescriptor =
     RasterProgramDescriptor {
-        shaders: packaged_shaders!(
+        shaders: raster_assets!(
             raster: ("pbr.vert", "pbr_all_lights.frag"),
             inline_constants: None,
             nonfiltering: &[],
@@ -100,13 +95,8 @@ const TILED_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     binding_bytes: &pbr_bytes::<24>(),
     ..super::OPAQUE_LAYOUT
 };
-const TILED_BLEND_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    depth: super::BLEND_LAYOUT.depth,
-    blend: super::BLEND_LAYOUT.blend,
-    ..TILED_LAYOUT
-};
 pub(in crate::passes::pbr) static TILED_OPAQUE: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: packaged_shaders!(
+    shaders: raster_assets!(
         raster: ("pbr.vert", "pbr_forward_plus.frag"),
         inline_constants: None,
         nonfiltering: &[],
@@ -121,20 +111,15 @@ static TILED_BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
 
 pub(super) const fn layout(tiled: bool, blend: bool) -> &'static RasterProgramDescriptor<'static> {
     match (tiled, blend) {
-        (true, true) => &TILED_BLEND_LAYOUT,
-        (true, false) => &TILED_LAYOUT,
-        (false, true) => &REFERENCE_BLEND_LAYOUT,
-        (false, false) => &REFERENCE_LAYOUT,
-    }
-}
-
-pub const fn raster_program(tiled: bool, blend: bool) -> ManagedRasterProgram {
-    let descriptor = match (tiled, blend) {
         (false, false) => &REFERENCE_OPAQUE,
         (false, true) => &REFERENCE_BLEND,
         (true, false) => &TILED_OPAQUE,
         (true, true) => &TILED_BLEND,
-    };
+    }
+}
+
+pub const fn raster_program(tiled: bool, blend: bool) -> ManagedRasterProgram {
+    let descriptor = layout(tiled, blend);
     // SAFETY: These PBR fragment variants only add read-only images. The
     // shaders clamp decoded headers, light indices, mask words and tile
     // coordinates to the sampled views before loading.

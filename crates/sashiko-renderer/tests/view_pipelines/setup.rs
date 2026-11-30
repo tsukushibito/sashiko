@@ -40,8 +40,9 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     let unrelated = materials.duplicate(material)?;
     let original = materials.snapshot(material)?;
     let objects = [RenderObject::new(mesh, material)];
+    let shaders = super::views::output_assets::pbr(backend);
     let setup = || {
-        let mut setup = RendererSetup::standard(camera);
+        let mut setup = RendererSetup::standard(camera, shaders.clone());
         setup.mesh_upload_bytes = 16;
         setup
     };

@@ -1150,6 +1150,8 @@ GraphとWorkingSetを使う。`sashiko-renderer`の利用側も、取り込ん�
 [外部取込の利用例](../guides/tooling.md#runtime-shader-import)と
 [Program契約](rendergraph.md#program由来bindingとshader-stageのowned計画)を参照する。
 
+標準 PBR の配布計画は CPU 上で構成した描画レシピの working set からステージ名を収集する。アプリはバックエンドとアセットの読み出し方法を `PbrShaderAssets` で渡す。初回の準備でステージのダイジェストと ABI を照合し、同じライブラリを使うリサイズや再準備では同じ Program を共有する。描画コマンドは準備済みのライトマップ・影プログラムを保持する。アセットの版やバックエンドを切り替える際は新しいライブラリで準備する。
+
 | 層 | 責務 |
 |---|---|
 | シェーダーのアセットビルド | HLSLなどのソースを配布対象に応じてSPIR-V、DXIL、または両方へコンパイルする。entry point、stage、bindingとアクセス契約などのメタデータを対応するバイナリと組にして配布する。 |

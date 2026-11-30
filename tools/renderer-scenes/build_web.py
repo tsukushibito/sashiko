@@ -67,9 +67,8 @@ def main():
         subprocess.run([
             "cargo", "run", "--quiet", "--locked", "-p", "renderer-scenes",
             "--bin", "scene-shader-plan", "--", "sponza", "webgpu", "--package",
-            ROOT / "assets/bistro/shaders", Path(temp) / "shaders",
+            ROOT / "assets/bistro/shaders", output / "shaders",
         ], cwd=ROOT, check=True)
-        shutil.copytree(Path(temp) / "shaders", output / "shaders", dirs_exist_ok=True)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")
 
 

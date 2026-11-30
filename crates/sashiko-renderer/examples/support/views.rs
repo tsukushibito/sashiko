@@ -33,14 +33,14 @@ pub enum Example {
 
 #[allow(dead_code)]
 pub fn standard(
-    _backend: RuntimeConfig,
+    backend: RuntimeConfig,
     extent: [u32; 2],
     limits: SceneLimits,
     definitions: &[MaterialDefinition],
 ) -> Result<StandardPipeline, Box<dyn Error>> {
     Ok(StandardPipeline::new(
         GeometryPrograms::Forward,
-        StandardConfig::new(extent),
+        StandardConfig::new(extent).with_shader_assets(output_assets::pbr(backend)),
         limits,
         definitions,
     )?)

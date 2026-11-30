@@ -52,15 +52,11 @@ $variants = foreach ($name in $shaders) {
         ($stage -ceq 'vert' -and $name.Contains('_transformed'))
     @{
         Name = $name
-        ApplicationAssets = if ($name.StartsWith('bloom_') -or $name -cin @(
-            'exposure_meter.comp', 'exposure_adapt.frag', 'display_curve.frag', 'display_agx.frag',
-            'film_composite.frag', 'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag',
-            'forward_plus.comp'
-        )) { 'assets/bistro/shaders' }
-            elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
+        ApplicationAssets = if ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
             elseif ($name -ceq 'toon.frag') { 'assets/verification/shaders' }
             elseif ($name -cin @('pick.vert', 'pick.frag', 'selection_outline.frag', 'canvas.frag', 'canvas_fill.frag')) { 'assets/verification/picking-shaders' }
             elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'crates/sashiko/tests/fixtures/shaders' }
+            else { 'assets/bistro/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines
         CheckClip = $name -cin @('pbr.vert', 'gbuffer.vert')

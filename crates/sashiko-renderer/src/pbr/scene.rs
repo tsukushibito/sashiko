@@ -36,60 +36,86 @@ pub struct Programs {
 pub(crate) struct ScenePrograms {
     world: Programs,
     model: Option<Programs>,
+    surfaces: Surfaces,
 }
 
+type Surfaces = [[[Option<ManagedRasterProgram>; 4]; 2]; 2];
+
 impl ScenePrograms {
-    pub(crate) fn new(world: Programs, model: Option<(InstanceTier, TransformTechnique)>) -> Self {
+    fn new(world: Programs, model: Option<(InstanceTier, TransformTechnique)>) -> Self {
         Self {
             world,
             model: model.map(|(tier, technique)| transformed_programs(tier, technique)),
+            surfaces: Default::default(),
         }
     }
 
-    pub(crate) fn raster_requests(
-        &self,
+    fn raster_requests(
+        &mut self,
         samples: SampleCount,
         include_shadows: bool,
-        lightmaps: bool,
-        indirect_shadows: bool,
-    ) -> Vec<RasterPipelineRequest> {
-        let mut raster = Vec::with_capacity(
-            (2 + usize::from(include_shadows)) * (1 + usize::from(self.model.is_some())),
-        );
-        for programs in std::iter::once(&self.world).chain(self.model.iter()) {
-            raster.push(pipeline(programs.opaque.clone(), samples));
-            raster.push(pipeline(programs.blend.clone(), samples));
-            if include_shadows {
-                raster.push(pipeline(programs.shadow.clone(), SampleCount::X1));
+        limits: SceneLimits,
+        imports: &crate::passes::pbr::PbrShaderAssets,
+        standard: bool,
+    ) -> Result<Vec<RasterPipelineRequest>, GraphError> {
+        let mut raster = Vec::new();
+        for (model, programs) in std::iter::once(&mut self.world)
+            .chain(self.model.iter_mut())
+            .enumerate()
+        {
+            for (program, count) in [
+                (&mut programs.opaque, samples),
+                (&mut programs.blend, samples),
+            ]
+            .into_iter()
+            .chain(include_shadows.then_some((&mut programs.shadow, SampleCount::X1)))
+            {
+                if standard {
+                    *program = imports.resolve(program.clone())?;
+                }
+                raster.push(pipeline(program.clone(), count));
             }
-        }
-        if lightmaps {
-            for packed in [false, true] {
-                for p in std::iter::once(&self.world).chain(self.model.iter().filter(|_| !packed)) {
-                    for shadow in [
-                        ShadowStage::Off,
-                        ShadowStage::Full,
-                        ShadowStage::Receiver,
-                        ShadowStage::Resolve,
-                    ] {
-                        if shadow != ShadowStage::Off && !indirect_shadows {
-                            continue;
-                        }
-                        if matches!(shadow, ShadowStage::Receiver | ShadowStage::Resolve)
-                            && samples != SampleCount::X1
-                        {
-                            continue;
-                        }
-                        if let Some(program) =
-                            crate::passes::pbr::lightmapped_program(&p.opaque, packed, shadow)
-                        {
-                            raster.push(pipeline(program, samples));
-                        }
+            if limits.max_lightmapped_draws == 0 {
+                continue;
+            }
+            for packed in [false, true]
+                .into_iter()
+                .take(if model == 0 { 2 } else { 1 })
+            {
+                for stage in [
+                    ShadowStage::Off,
+                    ShadowStage::Full,
+                    ShadowStage::Receiver,
+                    ShadowStage::Resolve,
+                ] {
+                    if stage != ShadowStage::Off && limits.max_indirect_shadow_capsules == 0 {
+                        continue;
+                    }
+                    if matches!(stage, ShadowStage::Receiver | ShadowStage::Resolve)
+                        && samples != SampleCount::X1
+                    {
+                        continue;
+                    }
+                    if let Some(template) =
+                        crate::passes::pbr::lightmapped_program(&programs.opaque, packed, stage)
+                    {
+                        let program = imports.resolve(template)?;
+                        raster.push(pipeline(program.clone(), samples));
+                        self.surfaces[model][usize::from(packed)][stage as usize] = Some(program);
                     }
                 }
             }
         }
-        raster
+        Ok(raster)
+    }
+
+    pub(super) fn surface(
+        &self,
+        model: bool,
+        packed: bool,
+        stage: ShadowStage,
+    ) -> Option<&ManagedRasterProgram> {
+        self.surfaces[usize::from(model)][usize::from(packed)][stage as usize].as_ref()
     }
 }
 
@@ -139,7 +165,7 @@ impl LocalLights {
             blend: raster_program(tiled, true),
             shadow: shadow_program(),
         };
-        let programs = ScenePrograms::new(world, tier.map(|tier| (tier, lit)));
+        let mut programs = ScenePrograms::new(world, tier.map(|tier| (tier, lit)));
         let mask = if tiled {
             Some((
                 layout.tile_mask_desc(config.extent[0], config.extent[1])?,
@@ -150,12 +176,8 @@ impl LocalLights {
         } else {
             None
         };
-        let raster = programs.raster_requests(
-            config.samples,
-            false,
-            limits.max_lightmapped_draws > 0,
-            limits.max_indirect_shadow_capsules > 0,
-        );
+        let raster =
+            programs.raster_requests(config.samples, false, limits, &config.shader_assets, true)?;
         let compute = mask.as_ref().map(|(_, program)| program.program().clone());
         prep.reserve_image(layout.image_desc(), 1)?;
         if let Some((desc, _)) = &mask {
@@ -231,7 +253,7 @@ impl PreparedScene {
             TransformTechnique::ForwardPlus => TransformTechnique::Forward,
             other => other,
         });
-        let programs = ScenePrograms::new(programs, tier.zip(fallback_technique));
+        let mut programs = ScenePrograms::new(programs, tier.zip(fallback_technique));
         let [width, height] = config.extent;
         if !config.clear_color.into_iter().all(f32::is_finite) {
             return Err(GraphError::invalid_input("PBR clear color must be finite"));
@@ -337,9 +359,10 @@ impl PreparedScene {
         let raster = programs.raster_requests(
             config.samples,
             render_shadows || rect_count > 0,
-            limits.max_lightmapped_draws > 0,
-            limits.max_indirect_shadow_capsules > 0,
-        );
+            limits,
+            &config.shader_assets,
+            model_technique.is_some(),
+        )?;
         let cascades: usize = if render_shadows { CASCADE_COUNT } else { 0 };
         let casters = if render_shadows || rect_count > 0 {
             limits.max_shadow_casters
@@ -644,6 +667,7 @@ impl PreparedScene {
             point_lights = Some((view, atlas.unwrap_or(view)));
         }
         let mut opaque_bindings = Bindings::Scene {
+            programs,
             stage: if frame.view.shadow_view.is_some() {
                 ShadowStage::Full
             } else {
@@ -660,6 +684,7 @@ impl PreparedScene {
             },
         };
         let transparent_bindings = Bindings::Scene {
+            programs,
             stage: ShadowStage::Off,
             half: None,
             packed_light_slot: None,

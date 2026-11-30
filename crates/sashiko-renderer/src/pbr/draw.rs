@@ -190,18 +190,15 @@ impl Draw {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Command {
     Surface {
         draw: RasterDraw,
-        packed: bool,
-        shadowed: ShadowStage,
+        program: ManagedRasterProgram,
     },
     SurfaceIndirect {
         args: IndexedIndirectArgs,
         bindings: RasterBindings,
-        packed: bool,
-        shadowed: ShadowStage,
+        program: ManagedRasterProgram,
         slot: u32,
     },
     Indexed(RasterDraw),
@@ -339,13 +336,7 @@ impl Batch {
                             Command::Indexed(indexed(geometry, bindings, 1, parameters))
                         }
                     } else {
-                        let selected = model.map_or(program, |m| m.0);
-                        let variant = crate::passes::pbr::lightmapped_program(
-                            selected,
-                            surface.packed,
-                            stage.stage(),
-                        )
-                        .ok_or_else(|| GraphError::invalid_input("unsupported lightmap program"))?;
+                        let variant = stage.surface(model.is_some(), surface.packed)?;
                         let key = (
                             geometry.material,
                             surface.image,
@@ -357,7 +348,7 @@ impl Batch {
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 *e.insert(stage.bind_surface(
                                     graph,
-                                    &variant,
+                                    variant,
                                     materials[geometry.material],
                                     Some(surface.image),
                                     model.map(|m| m.1),
@@ -373,8 +364,7 @@ impl Batch {
                         draw.secondary_vertices = Some(surface.vertices);
                         Command::Surface {
                             draw,
-                            packed: surface.packed,
-                            shadowed: stage.stage(),
+                            program: variant.clone(),
                         }
                     }
                 }
@@ -398,19 +388,14 @@ impl Batch {
                             first_transform: None,
                         }
                     } else {
-                        let variant = crate::passes::pbr::lightmapped_program(
-                            program,
-                            surface.packed,
-                            stage.stage(),
-                        )
-                        .ok_or_else(|| GraphError::invalid_input("unsupported lightmap program"))?;
+                        let variant = stage.surface(false, surface.packed)?;
                         let key = (material, surface.image, surface.packed, None);
                         let bindings = match self.surface_bindings.entry(key) {
                             std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 *e.insert(stage.bind_surface(
                                     graph,
-                                    &variant,
+                                    variant,
                                     materials[material],
                                     Some(surface.image),
                                     None,
@@ -420,8 +405,7 @@ impl Batch {
                         Command::SurfaceIndirect {
                             args: args.with_secondary_vertices(surface.vertices),
                             bindings,
-                            packed: surface.packed,
-                            shadowed: stage.stage(),
+                            program: variant.clone(),
                             slot: surface.slot,
                         }
                     }
@@ -586,38 +570,19 @@ impl Batch {
         {
             match batch[0] {
                 Command::Surface { .. } | Command::SurfaceIndirect { .. } => {
-                    for &cmd in batch {
-                        match cmd {
-                            Command::Surface {
-                                draw,
-                                packed,
-                                shadowed,
-                            } => {
-                                let base = if draw.parameters.words().len() == 2 {
-                                    instances.expect("prepared model program")
-                                } else {
-                                    program
-                                };
-                                pass.draw(
-                                    &crate::passes::pbr::lightmapped_program(
-                                        base, packed, shadowed,
-                                    )
-                                    .unwrap(),
-                                    [draw],
-                                )?;
-                            }
+                    for command in batch {
+                        match command {
+                            Command::Surface { draw, program } => pass.draw(program, [*draw])?,
                             Command::SurfaceIndirect {
                                 args,
                                 bindings,
-                                packed,
-                                shadowed,
+                                program,
                                 slot,
                             } => pass.draw_indirect(
-                                &crate::passes::pbr::lightmapped_program(program, packed, shadowed)
-                                    .unwrap(),
-                                args,
-                                Some(bindings),
-                                RasterConstants::new(&[slot])?,
+                                program,
+                                *args,
+                                Some(*bindings),
+                                RasterConstants::new(&[*slot])?,
                             )?,
                             _ => unreachable!(),
                         }
@@ -635,12 +600,12 @@ impl Batch {
                     })?;
                 }
                 Command::Indirect { .. } => {
-                    for &command in batch {
+                    for command in batch {
                         let Command::Indirect {
                             args,
                             bindings,
                             first_transform,
-                        } = command
+                        } = *command
                         else {
                             unreachable!("the ordered run contains only indirect draws");
                         };
@@ -682,6 +647,7 @@ fn indexed(
 #[derive(Clone, Copy)]
 pub(crate) enum Bindings<'a> {
     Scene {
+        programs: &'a super::scene::ScenePrograms,
         shadow_view: Option<ImageView>,
         stage: ShadowStage,
         half: Option<ImageView>,
@@ -695,7 +661,18 @@ pub(crate) enum Bindings<'a> {
     },
 }
 
-impl Bindings<'_> {
+impl<'a> Bindings<'a> {
+    fn surface(self, model: bool, packed: bool) -> Result<&'a ManagedRasterProgram, GraphError> {
+        if let Self::Scene {
+            programs, stage, ..
+        } = self
+            && let Some(program) = programs.surface(model, packed, stage)
+        {
+            return Ok(program);
+        }
+        Err(GraphError::invalid_input("unsupported lightmap program"))
+    }
+
     fn stage(self) -> ShadowStage {
         match self {
             Self::Scene { stage, .. } => stage,

@@ -136,12 +136,12 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     let mut renderer = Renderer::headless(
         backend,
         view,
-        SceneAssets::new(&mut meshes, &mut materials, &objects).with_output_programs(
-            output_assets::load(
+        SceneAssets::new(&mut meshes, &mut materials, &objects)
+            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),
-            )?,
-        ),
+            )?),
     )?;
     for (include_diffuse, include_reflections) in [(false, true), (true, false), (true, true)] {
         let lighting = renderer.load_probe_lighting(ProbeLighting {

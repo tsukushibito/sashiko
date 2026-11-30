@@ -19,7 +19,8 @@ class BuildTests(unittest.TestCase):
                      "tools/example-support/Cargo.toml",
                      "tools/bistro/conditions.json",
                      "tools/bistro/ibl.py",
-                     "crates/sashiko-renderer/shaders/pbr.frag.spv",
+                     "crates/sashiko-renderer/shaders/pbr.frag.hlsl",
+                     "tools/shaders/webgpu-manifest.json",
                      "crates/sashiko-renderer/src/passes/pbr/pbr_programs.rs",
                      "crates/sashiko-renderer/src/passes/visibility/program.rs"):
             with self.subTest(name=name):

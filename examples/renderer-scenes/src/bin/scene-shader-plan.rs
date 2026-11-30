@@ -2,11 +2,76 @@ use sashiko_renderer::{
     passes::output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
     pbr_deferred::passes::DeferredPrograms,
     pbr_forward_plus::TileCulling,
-    shader_assets::{ShaderFormat, verify},
+    shader_assets::ShaderFormat,
 };
 use std::{collections::BTreeMap, error::Error, path::Path};
 
+#[path = "scene_shader_plan/package.rs"]
+mod package;
+
 type ModuleMap = BTreeMap<&'static str, String>;
+
+/// Enumerate actual recipe working sets for the viewer's selectable techniques.
+fn geometry_modules(
+    scene: &str,
+    web: bool,
+) -> Result<std::collections::BTreeSet<&'static str>, Box<dyn Error>> {
+    use sashiko_renderer::{
+        core::graph::SampleCount,
+        passes::pbr::raster_modules,
+        pbr::{CameraStorage, Config, SceneLimits, ShadowSettings},
+        pipeline::{GeometryPipeline, GeometryPrograms, Technique},
+    };
+    let mut modules = std::collections::BTreeSet::new();
+    let techniques: &[Technique] = if web {
+        &[
+            Technique::Forward,
+            Technique::ForwardPlus,
+            Technique::Deferred,
+        ]
+    } else {
+        &[Technique::Forward, Technique::Deferred]
+    };
+    for &technique in techniques {
+        // Both browser viewers expose the shadow inspector's small and paged
+        // transform layouts. Native scene packages use the full transform tier.
+        let profiles: &[(usize, bool)] = if web {
+            &[(0, false), (16, true), (256, true)]
+        } else {
+            &[(1024, false)]
+        };
+        for &(transforms, inspector) in profiles {
+            let local =
+                web && (technique == Technique::ForwardPlus || (!inspector && scene == "sponza"));
+            let limits = SceneLimits {
+                frames_in_flight: std::num::NonZeroUsize::MIN,
+                max_draws: 1,
+                max_materials: 1,
+                max_shadow_casters: 1,
+                max_shadowed_rect_lights: 0,
+                max_transforms: transforms,
+                max_local_lights: usize::from(local),
+                max_indirect_shadow_capsules: usize::from(inspector),
+                max_lightmapped_draws: usize::from(scene != "namaqualand"),
+            };
+            let pipeline = GeometryPipeline::new(
+                GeometryPrograms::metadata(technique, local),
+                Config {
+                    shader_assets: Default::default(),
+                    extent: [16, 16],
+                    clear_color: [0.; 4],
+                    output: None,
+                    shadows: (!inspector).then(ShadowSettings::default),
+                    samples: SampleCount::X1,
+                    camera_storage: CameraStorage::Transient,
+                },
+                limits,
+            )?;
+            modules.extend(raster_modules(pipeline.preparation()));
+        }
+    }
+    Ok(modules)
+}
 
 fn plan(
     scene: &str,
@@ -30,6 +95,7 @@ fn plan(
     // The native profiling route exposes deferred without runtime point lights.
     // The browser supports technique switching and the atrium's local lights.
     let mut modules = DeferredPrograms::modules(web && scene == "sponza").to_vec();
+    modules.extend(geometry_modules(scene, web)?);
     if web && curve == ToneCurve::AgX {
         return Err("web viewer does not use the AgX camera display".into());
     }
@@ -95,18 +161,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     match rest {
         [] => println!("{}", std::str::from_utf8(&json)?),
         [op, source, output] if op == "--package" => {
-            let root = Path::new(output).join(backend);
-            for (module, relative) in manifest {
-                let path = Path::new(source).join(backend).join(&relative);
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| format!("{scene} {backend} {module} ({}): {e}", path.display()))?;
-                verify(format, module, &bytes)
-                    .map_err(|e| format!("{scene} {backend} {module}: {e}"))?;
-                let dest = root.join(relative);
-                std::fs::create_dir_all(dest.parent().unwrap())?;
-                std::fs::write(dest, bytes)?;
-            }
-            std::fs::write(root.join("manifest.json"), json)?;
+            package::write(format, &manifest, Path::new(source), Path::new(output))
+                .map_err(|e| format!("{scene} {backend}: {e}"))?;
         }
         _ => return Err("expected --package SOURCE_ROOT OUTPUT_ROOT".into()),
     }
@@ -134,7 +190,12 @@ mod tests {
             for backend in ["vulkan", "d3d12"] {
                 let (format, modules) =
                     plan(scene, backend, ToneCurve::Neutral, true, false).unwrap();
-                assert_eq!(modules.len(), DeferredPrograms::modules(false).len() + 7);
+                assert!(modules.contains_key("pbr_transformed.vert"));
+                assert!(!modules.contains_key("pbr_transformed_small.vert"));
+                assert_eq!(
+                    modules.contains_key("pbr_lightmap.vert"),
+                    scene != "namaqualand"
+                );
                 assert!(modules.contains_key(FilmProgram::MODULE));
                 let (_, paged) = plan(scene, backend, ToneCurve::Neutral, true, true).unwrap();
                 assert!(paged.contains_key("virtual_shadow/caster.vert"));

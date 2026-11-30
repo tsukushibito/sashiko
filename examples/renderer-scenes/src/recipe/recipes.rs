@@ -56,6 +56,7 @@ impl Prepared {
                 pbr::CameraStorage::External
             };
             let config = pbr_forward::Config {
+                shader_assets: options.pbr_shaders.clone(),
                 extent: [options.width, options.height],
                 clear_color,
                 samples: options.sample_count,
@@ -315,14 +316,18 @@ impl Reference {
         let opaque = if is_deferred {
             deferred.geometry().clone()
         } else {
-            options.forward_program(false).into_owned()
+            options.reference_program(options.pipeline.forward_pass(false))?
         };
-        let transparent = options.forward_program(true).into_owned();
-        let shadow = options.shadow_program().into_owned();
+        let transparent = options.reference_program(options.pipeline.forward_pass(true))?;
+        let shadow =
+            options.reference_program(sashiko_renderer::passes::pbr::ForwardPass::Shadow)?;
         let instances = options
             .instances
             .enabled()
-            .then(program::instancing_program);
+            .then(|| {
+                options.reference_program(sashiko_renderer::passes::pbr::ForwardPass::Instanced)
+            })
+            .transpose()?;
         let mut raster = Vec::with_capacity(5);
         raster.push(shadow.clone().into());
         for program in [&opaque, &transparent]

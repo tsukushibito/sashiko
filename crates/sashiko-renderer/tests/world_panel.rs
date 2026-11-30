@@ -145,6 +145,7 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
         camera,
         sashiko_renderer::pipeline::SceneAssets::new(&mut meshes, &mut materials, &[])
             .with_frame_canvas(shaders::load(config, true, false)?)
+            .with_pbr_shaders(output_assets::pbr(config))
             .with_output_programs(output_assets::load(
                 config,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),

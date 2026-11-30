@@ -209,10 +209,14 @@ impl StandardPipeline {
     }
 
     /// Standard Forward view without MSAA or shadows.
-    pub fn forward(extent: [u32; 2], limits: SceneLimits) -> Result<Self, GraphError> {
+    pub fn forward(
+        extent: [u32; 2],
+        limits: SceneLimits,
+        shaders: crate::passes::pbr::PbrShaderAssets,
+    ) -> Result<Self, GraphError> {
         Self::new(
             super::GeometryPrograms::Forward,
-            StandardConfig::new(extent),
+            StandardConfig::new(extent).with_shader_assets(shaders),
             limits,
             &[],
         )

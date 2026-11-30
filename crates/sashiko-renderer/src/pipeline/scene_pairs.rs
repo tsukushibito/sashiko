@@ -158,6 +158,7 @@ mod tests {
                 max_shadow_casters: 0,
                 max_transforms: 0,
             },
+            Default::default(),
         )?;
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 2,

@@ -153,6 +153,7 @@ impl FrameDestination {
 
 #[derive(Clone, Default)]
 pub(crate) struct FramePrograms {
+    pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
     pub(crate) film: Option<output::FilmProgram>,
     pub(crate) display: Option<output::DisplayPrograms>,
@@ -219,6 +220,9 @@ impl Renderer {
             ..camera
         };
         config.extent = scene.extent;
+        if let Some(shaders) = &programs.pbr {
+            config.shader_assets = shaders.clone();
+        }
         let mut group = CameraGroup::standard(scene, destination.programs(), config.clone());
         group.output = None;
         let mut setup = RendererSetup::new(group);

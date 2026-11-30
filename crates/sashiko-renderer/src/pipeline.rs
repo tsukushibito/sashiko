@@ -131,6 +131,7 @@ struct Resolved {
 /// Settings for the standard scene-linear HDR view.
 #[derive(Clone, Debug)]
 pub struct StandardConfig {
+    pub shader_assets: crate::passes::pbr::PbrShaderAssets,
     /// Use paged directional shadows for the PBR sun. Unlit casters and custom
     /// shadow programs require cascades, or disabled casting on those objects.
     pub virtual_shadows: Option<crate::passes::virtual_shadow::VirtualShadowPrograms>,
@@ -145,9 +146,16 @@ pub struct StandardConfig {
 }
 
 impl StandardConfig {
+    #[must_use]
+    pub fn with_shader_assets(mut self, shaders: crate::passes::pbr::PbrShaderAssets) -> Self {
+        self.shader_assets = shaders;
+        self
+    }
+
     /// Single-sample view with an opaque black background.
     pub fn new(extent: [u32; 2]) -> Self {
         Self {
+            shader_assets: Default::default(),
             virtual_shadows: None,
             display: None,
             fxaa: false,
@@ -201,6 +209,7 @@ impl StandardPipeline {
         }
         let shadow_programs = config.virtual_shadows.filter(|_| config.shadows.is_some());
         let config = pbr::Config {
+            shader_assets: config.shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
             shadows: config.shadows,

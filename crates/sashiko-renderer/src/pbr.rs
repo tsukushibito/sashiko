@@ -80,6 +80,7 @@ pub enum CameraStorage {
 /// Render targets, view storage and optional outputs for a standard PBR recipe.
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub shader_assets: crate::passes::pbr::PbrShaderAssets,
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
     /// Directional cascade settings. `None` selects unshadowed shading.
@@ -94,6 +95,7 @@ impl Config {
     /// Standard single-sample view for a display target.
     pub fn display(extent: [u32; 2], output: OutputPrograms) -> Self {
         Self {
+            shader_assets: Default::default(),
             extent,
             clear_color: [0., 0., 0., 1.],
             shadows: None,

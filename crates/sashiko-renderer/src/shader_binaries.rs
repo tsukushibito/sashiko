@@ -1,40 +1,18 @@
-//! Embed the shader formats selected for this application build.
+//! Logical stages and binding metadata for application-cooked raster shaders.
 
-macro_rules! packaged_shaders {
-    (raster: ($vertex:expr, $fragment:expr), inline_constants: $inline:expr, nonfiltering: $slots:expr $(,)?) => {
-        sashiko_renderer_core::program::with_wgsl!(
-            sashiko_renderer_core::program::embedded_shader_binaries!(
-                sashiko_renderer_core::program::RasterShaderStages {
-                    vertex: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $vertex, ".spv")),
-                    fragment: Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $fragment, ".spv"))),
-                },
-                sashiko_renderer_core::program::D3D12RasterShaders {
-                    stages: sashiko_renderer_core::program::RasterShaderStages {
-                        vertex: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/dxil/", $vertex, ".dxil")),
-                        fragment: Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/dxil/", $fragment, ".dxil"))),
-                    },
-                    inline_constants: $inline,
-                }
-            ),
-            sashiko_renderer_core::program::RasterShaderStages {
-                vertex: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $vertex, ".wgsl")),
-                fragment: Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $fragment, ".wgsl"))),
-            },
-            $slots
-        )
-    };
-    (module: $module:expr, folder: $folder:literal, nonfiltering: $slots:expr $(,)?) => {
-        sashiko_renderer_core::program::with_wgsl!(
-            sashiko_renderer_core::program::embedded_shader_binaries!(
-                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $folder, $module, ".spv")),
-                include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $folder, "dxil/", $module, ".dxil"))
-            ),
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/", $folder, $module, ".wgsl")),
-            $slots
-        )
-    };
-    (module: $module:expr $(,)?) => {
-        packaged_shaders!(module: $module, folder: "", nonfiltering: &[])
-    };
+macro_rules! raster_assets {
+    (raster: ($vertex:expr, $fragment:expr), inline_constants: $inline:expr, nonfiltering: $slots:expr $(,)?) => {{
+        static ASSETS: sashiko_renderer_core::program::RasterStageAssets =
+            sashiko_renderer_core::program::RasterStageAssets {
+                vertex: $vertex,
+                fragment: $fragment,
+                inline_constants: $inline,
+                #[cfg(feature = "webgpu")]
+                nonfiltering: $slots,
+                #[cfg(not(feature = "webgpu"))]
+                nonfiltering: &[],
+            };
+        sashiko_renderer_core::program::ShaderBinaries::named_raster(&ASSETS)
+    }};
 }
-pub(crate) use packaged_shaders;
+pub(crate) use raster_assets;

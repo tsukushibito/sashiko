@@ -45,8 +45,11 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         api,
         sashiko_renderer::passes::output::SdrOutput::display(false),
     )?;
-    let mut main =
-        CameraGroup::standard(camera, GeometryPrograms::Forward, StandardConfig::new(size));
+    let mut main = CameraGroup::standard(
+        camera,
+        GeometryPrograms::Forward,
+        StandardConfig::new(size).with_shader_assets(super::views::output_assets::pbr(api)),
+    );
     main.output = Some(programs.clone());
     let mut setup = RendererSetup::new(main);
     let mut group = CameraGroup::custom(minimap, move |extent, limits, defs| {
@@ -100,7 +103,7 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let n = limits.frames_in_flight;
     let mut prep = sashiko_renderer_core::capacity::Preparation::new(n);
     let standard = driver.prepare_pipeline(
-        StandardPipeline::forward(size, limits)?,
+        StandardPipeline::forward(size, limits, super::views::output_assets::pbr(api))?,
         size,
         n,
         Some(programs.clone()),

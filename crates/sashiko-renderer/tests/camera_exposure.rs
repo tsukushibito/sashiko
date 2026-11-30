@@ -48,10 +48,12 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     let mut reference = Renderer::headless(
         backend,
         camera,
-        SceneAssets::new(&mut meshes, &mut mats, &[]).with_output_programs(output_assets::load(
-            backend,
-            sashiko_renderer::passes::output::SdrOutput::capture(false),
-        )?),
+        SceneAssets::new(&mut meshes, &mut mats, &[])
+            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_output_programs(output_assets::load(
+                backend,
+                sashiko_renderer::passes::output::SdrOutput::capture(false),
+            )?),
     )?;
     assert!(reference.set_exposure_compensation(1.).is_err());
     validation::check_validation(reference.into_runtime()?)?;
@@ -75,6 +77,7 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         camera,
         config,
         SceneAssets::new(&mut meshes, &mut mats, &objects)
+            .with_pbr_shaders(output_assets::pbr(backend))
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),

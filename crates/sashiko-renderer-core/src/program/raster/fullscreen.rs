@@ -14,6 +14,7 @@ pub const fn fullscreen_triangle_shaders(
     d3d12_inline_constants: Option<D3D12InlineConstantBinding>,
 ) -> ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>> {
     ShaderBinaries {
+        raster_assets: None,
         #[cfg(feature = "webgpu")]
         wgsl: match fragments.wgsl {
             Some(fragment) => Some(RasterShaderStages {

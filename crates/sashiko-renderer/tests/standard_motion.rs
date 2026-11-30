@@ -46,6 +46,7 @@ fn recover_captures(backend: RuntimeConfig, slots: usize) -> PipelineResult<()> 
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_pbr_shaders(output_assets::pbr(backend))
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),
@@ -138,6 +139,7 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut materials, scene.objects())
+            .with_pbr_shaders(output_assets::pbr(backend))
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),

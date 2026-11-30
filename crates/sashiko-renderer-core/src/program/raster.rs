@@ -596,6 +596,14 @@ impl ManagedRasterProgram {
         )
     }
 
+    /// Static descriptor of an unbound raster asset. Imported programs retain their own identity.
+    pub fn static_descriptor(&self) -> Option<&'static RasterProgramDescriptor<'static>> {
+        match self.manifest {
+            ProgramAsset::Embedded(template) => Some(template),
+            ProgramAsset::Loaded(_) => None,
+        }
+    }
+
     /// Whether this program was created from this static descriptor or imported for it.
     pub fn uses_template(&self, template: &'static RasterProgramDescriptor<'static>) -> bool {
         match &self.manifest {

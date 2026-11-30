@@ -10,7 +10,7 @@
 pub mod deferred;
 pub mod forward_plus;
 
-use super::packaged_shaders;
+use super::raster_assets;
 
 use sashiko_renderer_core::ImageFormat;
 use sashiko_renderer_core::program::{
@@ -182,7 +182,7 @@ const OPAQUE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
 };
 pub(super) static OPAQUE: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: packaged_shaders!(
+    shaders: raster_assets!(
         raster: ("pbr.vert", "pbr.frag"),
         inline_constants: None,
         nonfiltering: &[],
@@ -245,7 +245,7 @@ const SHADOW_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
 };
 pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: packaged_shaders!(
+    shaders: raster_assets!(
         raster: ("shadow.vert", "shadow.frag"),
         inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
         nonfiltering: &[],
@@ -265,20 +265,19 @@ pub enum ForwardPass {
 
 impl ForwardPass {
     pub const fn modules(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Opaque | Self::Blend => ("pbr.vert", "pbr.frag"),
-            Self::Shadow => ("shadow.vert", "shadow.frag"),
-            Self::Instanced => ("pbr_instancing.vert", "pbr.frag"),
-            Self::AllLights { .. } => ("pbr.vert", "pbr_all_lights.frag"),
-            Self::Tiled { .. } => ("pbr.vert", "pbr_forward_plus.frag"),
-        }
+        let assets = self
+            .layout()
+            .shaders
+            .raster_assets()
+            .expect("reviewed standard raster template");
+        (assets.vertex, assets.fragment)
     }
 
     const fn layout(self) -> &'static RasterProgramDescriptor<'static> {
         match self {
-            Self::Opaque => &OPAQUE_LAYOUT,
-            Self::Blend => &BLEND_LAYOUT,
-            Self::Shadow => &SHADOW_LAYOUT,
+            Self::Opaque => &OPAQUE,
+            Self::Blend => &BLEND,
+            Self::Shadow => &SHADOW,
             Self::Instanced => &INSTANCING_LAYOUT,
             Self::AllLights { blend } => forward_plus::layout(false, blend),
             Self::Tiled { blend } => forward_plus::layout(true, blend),
@@ -298,22 +297,21 @@ impl ForwardPass {
         vertex: &[u8],
         fragment: &[u8],
     ) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
-        use sashiko_renderer_core::program::D3D12InlineConstantBinding;
         let layout = self.layout();
-        let inline = (layout.parameters.size != 0).then_some(D3D12InlineConstantBinding {
-            register: 7,
-            space: 0,
-        });
-        let shaders =
-            crate::shader_assets::raster(format, self.modules(), vertex, fragment, inline, &[])?;
-        // SAFETY: Exact reviewed stage digests bind the supplied bytes to this
-        // pass's vertex inputs, resource footprints, inline data and render state.
-        unsafe {
-            ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
-                shaders,
-                ..*layout
-            })
-        }
+        let assets = layout
+            .shaders
+            .raster_assets()
+            .expect("reviewed standard raster template");
+        let shaders = crate::shader_assets::raster(
+            format,
+            self.modules(),
+            vertex,
+            fragment,
+            assets.inline_constants,
+            assets.nonfiltering,
+        )?;
+        // SAFETY: The selected stages' reviewed digests bind them to this exact immutable ABI.
+        unsafe { ManagedRasterProgram::from_trusted_template(layout, shaders) }
     }
 }
 
@@ -347,29 +345,18 @@ pub const fn shadow_program() -> ManagedRasterProgram {
 /// Inline placement data size in bytes for the placement Program.
 pub const INSTANCE_INLINE_BYTES: u32 = 68;
 
-const INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
+static INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
+    shaders: raster_assets!(
+        raster: ("pbr_instancing.vert", "pbr.frag"),
+        inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
+        nonfiltering: &[],
+    ),
     parameters: RasterParameterLayout {
         size: INSTANCE_INLINE_BYTES,
         stages: ShaderStages::VERTEX,
     },
     ..OPAQUE_LAYOUT
 };
-static INSTANCING: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: packaged_shaders!(
-        raster: ("pbr_instancing.vert", "pbr.frag"),
-        inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
-        nonfiltering: &[],
-    ),
-    ..INSTANCING_LAYOUT
-};
-/// Forward PBR Program for procedurally placed copies of world-space geometry.
-pub const fn instancing_program() -> ManagedRasterProgram {
-    // SAFETY: This variant preserves the vertex inputs, fragment interface and
-    // bindings of OPAQUE. It only reads the declared 68 inline bytes, then
-    // uses a bounded instance index in arithmetic to transform the positions.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&INSTANCING) }
-}
-
 /// Resolve a baked surface variant of a standard world-space PBR program.
 pub(crate) fn lightmapped_program(
     base: &ManagedRasterProgram,
@@ -420,7 +407,7 @@ pub(crate) fn lightmapped_program(
                 secondary_vertex_stride: 8,
                 vertex_attributes: &attributes(false),
                 parameters: RasterParameterLayout { size: $size, stages: ShaderStages::VERTEX },
-                shaders: packaged_shaders!(
+                shaders: raster_assets!(
                     raster: ($vs, $fs),
                     inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
                     nonfiltering: $base.shaders.webgpu_nonfiltering_samplers(),
@@ -437,7 +424,7 @@ pub(crate) fn lightmapped_program(
             static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
                 bindings: &appended::<_, { N + 1 }>($base.bindings, table(5)),
                 binding_bytes: &appended::<_, { N + 1 }>($base.binding_bytes, 0),
-                shaders: packaged_shaders!(
+                shaders: raster_assets!(
                     raster: ($shadow_vs, $shadow_fs),
                     inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
                     nonfiltering: $base.shaders.webgpu_nonfiltering_samplers(),
@@ -451,7 +438,7 @@ pub(crate) fn lightmapped_program(
             };
             static RECEIVER: RasterProgramDescriptor = RasterProgramDescriptor {
                 color_outputs: &[ImageFormat::Rgba16Float],
-                shaders: packaged_shaders!(
+                shaders: raster_assets!(
                     raster: ($shadow_vs, $receiver_fs),
                     inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
                     nonfiltering: $base.shaders.webgpu_nonfiltering_samplers(),
@@ -470,7 +457,7 @@ pub(crate) fn lightmapped_program(
                 binding_bytes: if has_tile_masks($base.bindings) {
                     &appended::<_, { N + 1 }>($base.binding_bytes, 0)
                 } else { &appended::<_, { N + 2 }>(SHADOW.binding_bytes, 0) },
-                shaders: packaged_shaders!(
+                shaders: raster_assets!(
                     raster: ($shadow_vs, concat!("half_", $shadow_fs)),
                     inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
                     nonfiltering: $base.shaders.webgpu_nonfiltering_samplers(),
@@ -669,12 +656,15 @@ mod tests {
         // SPIR-V's fixed binary grammar: Decorate=71, FAdd=129,
         // VectorTimesScalar=142, MatrixTimesVector=145, NoContraction=42.
         // Shader generation also validates the complete module with spirv-val.
-        let words: Vec<_> = include_bytes!("../../../shaders/pbr.vert.spv")
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|bytes| u32::from_le_bytes(*bytes))
-            .collect();
+        let words: Vec<_> = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/bistro/shaders/vulkan/pbr.vert.spv"
+        ))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| u32::from_le_bytes(*bytes))
+        .collect();
         let mut cursor = 5;
         let mut decorated = BTreeSet::new();
         let mut products = Vec::new();
@@ -740,7 +730,7 @@ mod tests {
         for program in [
             opaque_program(),
             blend_program(),
-            instancing_program(),
+            ForwardPass::Instanced.metadata(),
             deferred::DeferredPrograms::metadata(false)
                 .geometry()
                 .clone(),

@@ -52,7 +52,7 @@ mod shader_assets;
 
 use sashiko_renderer::passes::bloom::Bloom;
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use crate::Error;
 
@@ -84,13 +84,13 @@ impl PipelineMode {
         matches!(self, Self::ForwardPlus | Self::ForwardReference)
     }
 
-    fn forward_program(self, blend: bool) -> sashiko_renderer_core::program::ManagedRasterProgram {
-        if self.uses_local_lights() {
-            program::forward_plus::raster_program(self == Self::ForwardPlus, blend)
-        } else if blend {
-            program::blend_program()
-        } else {
-            program::opaque_program()
+    fn forward_pass(self, blend: bool) -> sashiko_renderer::passes::pbr::ForwardPass {
+        use sashiko_renderer::passes::pbr::ForwardPass;
+        match self {
+            Self::ForwardReference => ForwardPass::AllLights { blend },
+            Self::ForwardPlus => ForwardPass::Tiled { blend },
+            _ if blend => ForwardPass::Blend,
+            _ => ForwardPass::Opaque,
         }
     }
 }
@@ -151,6 +151,7 @@ struct Options {
     resource_checks: bool,
     bloom: Bloom,
     standard_shader_root: PathBuf,
+    pbr_shaders: sashiko_renderer::passes::pbr::PbrShaderAssets,
     tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling,
     deferred_programs: deferred::DeferredPrograms,
     output_programs: Option<sashiko_renderer::passes::output::OutputPrograms>,
@@ -414,33 +415,21 @@ impl Options {
         }
     }
 
-    fn forward_program(
+    fn reference_program(
         &self,
-        blend: bool,
-    ) -> Cow<'_, sashiko_renderer_core::program::ManagedRasterProgram> {
-        match self
-            .shader_assets
-            .as_ref()
-            .and_then(|assets| assets.programs.as_ref())
-        {
-            Some(programs) => Cow::Borrowed(if blend {
-                &programs.blend
-            } else {
-                &programs.forward
-            }),
-            None => Cow::Owned(self.pipeline.forward_program(blend)),
+        pass: sashiko_renderer::passes::pbr::ForwardPass,
+    ) -> Result<sashiko_renderer_core::program::ManagedRasterProgram, Error> {
+        use crate::shared::shader_assets::{read_module, shader_format};
+        if require_backend(&self.api).is_err() {
+            return Ok(pass.metadata());
         }
-    }
-
-    fn shadow_program(&self) -> Cow<'_, sashiko_renderer_core::program::ManagedRasterProgram> {
-        match self
-            .shader_assets
-            .as_ref()
-            .and_then(|assets| assets.programs.as_ref())
-        {
-            Some(programs) => Cow::Borrowed(&programs.shadow),
-            None => Cow::Owned(program::shadow_program()),
-        }
+        let format = shader_format(&self.api)?;
+        let (vertex, fragment) = pass.modules();
+        Ok(pass.import(
+            format,
+            &read_module(&self.standard_shader_root, format, vertex)?,
+            &read_module(&self.standard_shader_root, format, fragment)?,
+        )?)
     }
 
     fn sdr_output(&self) -> sashiko_renderer::passes::output::SdrOutput {
@@ -504,6 +493,7 @@ impl Options {
             vsync: true,
             resource_checks: false,
             bloom: Bloom::Off,
+            pbr_shaders: Default::default(),
             standard_shader_root: crate::shared::shader_assets::default_root(),
             output_programs: None,
             mip_program: None,
@@ -914,6 +904,13 @@ impl Options {
                 || result.force_opaque)
         {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
+        }
+        if require_backend(&result.api).is_ok() {
+            let format = crate::shared::shader_assets::shader_format(&result.api)?;
+            result.pbr_shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+                format,
+                &result.standard_shader_root,
+            );
         }
         if result.pipeline == PipelineMode::ForwardPlus && require_backend(&result.api).is_ok() {
             use crate::shared::shader_assets::{read_module, shader_format};

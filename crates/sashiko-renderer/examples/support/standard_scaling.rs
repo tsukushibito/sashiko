@@ -531,7 +531,8 @@ pub fn run() -> PipelineResult<()> {
     } else {
         None
     };
-    let mut config = StandardConfig::new(o.extent);
+    let mut backend = backend(&o.api)?;
+    let mut config = StandardConfig::new(o.extent).with_shader_assets(output_assets::pbr(backend));
     if o.workload.shadow() {
         config.shadows = Some(ShadowSettings {
             resolution: MAP,
@@ -550,7 +551,6 @@ pub fn run() -> PipelineResult<()> {
         }
         Ok(pipeline)
     });
-    let mut backend = backend(&o.api)?;
     group.output = Some(output_assets::load(
         backend,
         sashiko_renderer::passes::output::SdrOutput::display(false),

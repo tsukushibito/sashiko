@@ -25,6 +25,7 @@ const SHADOW_SIZE: u32 = 16;
 
 fn config() -> Config {
     Config {
+        shader_assets: Default::default(),
         extent: EXTENT,
         clear_color: [0.1, 0.2, 0.3, 1.0],
         shadows: Some(ShadowSettings {

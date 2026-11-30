@@ -228,6 +228,23 @@ async fn load(
     } else {
         conditions.camera(&options.view, 0)?
     };
+    // Enumerate the selected scene and technique after loading its material and light limits.
+    let metadata =
+        super::recipes::Prepared::new(&options, &scene, None, [0.; 4], Default::default())?;
+    let mut stages = std::collections::BTreeMap::new();
+    for name in sashiko_renderer::passes::pbr::raster_modules(metadata.preparation()) {
+        stages.insert(name, web_assets::get(&shader_path(name)?).await?);
+    }
+    drop(metadata);
+    options.pbr_shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::new(
+        sashiko_renderer::shader_assets::ShaderFormat::Wgsl,
+        move |name| {
+            stages
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("missing PBR shader {name}"))
+        },
+    );
     let mut budget = Budget::new(&scene, &environment, &options, conditions.background)?;
     let (features, limits) = device_requirements(&budget)?;
 

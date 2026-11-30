@@ -27,7 +27,7 @@ python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponz
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。現在、ネイティブ版は背景と物理カメラの合成、露出計測・順応、選択した表示カーブ、ウィンドウとキャプチャの SDR 出力、および Deferred 撮影の外部ステージ、Web 版は出力変換と切り替え可能な描画パスの外部ステージが対象。FXAA は Bistro・Sponza で有効、Namaqualand は標準のシーン設定で無効。変更したシーンには `--fxaa true` または `--fxaa false` を指定する。仮想シャドウはネイティブの Bistro・Sponza で有効。設定を変更した場合は `--virtual-shadows true|false` で切り替える。既定の表示カーブは Neutral。AgX の表示レシピを配布する場合は、計画の生成と配置の両方に `--agx` を渡し、同じパッケージに LUT を含める。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
+配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。ネイティブ版はシーンの表示・撮影で使える Forward と Deferred、Web 版はビューアーで選択できる描画方式と影の検査モードを対象にする。PBR の頂点変換、ライトマップ、間接影は描画準備と同じレシピから列挙する。実行時はこの一覧のうち選んだ方式のステージを読み込む。FXAA は Bistro・Sponza で有効、Namaqualand は標準のシーン設定で無効。変更したシーンには `--fxaa true` または `--fxaa false` を指定する。仮想シャドウはネイティブの Bistro・Sponza で有効。設定を変更した場合は `--virtual-shadows true|false` で切り替える。既定の表示カーブは Neutral。AgX の表示レシピを配布する場合は、計画の生成と配置の両方に `--agx` を渡し、同じパッケージに LUT を含める。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
 
 ```powershell
 cargo run --quiet --locked -p renderer-scenes --bin scene-shader-plan -- bistro vulkan | Out-File -Encoding utf8 "$out/plan.json"
@@ -851,7 +851,7 @@ Bistroの実GPUテストは`cargo test -p renderer-scenes --lib`に対象feature
 
 ## ゲームカメラの露出
 
-Training Yard、Survivor、シーンビューアの通常の 3D ウィンドウは、自動露出、補正 0 EV、Khronos PBR Neutral で起動する。シーンビューアの `E` は現在の露出を固定・解除し、`[` と `]` は補正を 1/3 EV ずつ変える。`F12` で画像と同名の `.display.json` を保存する。撮影時の測光方式・固定状態・補正・実効倍率と、同じ露出を再現する固定 EV が入る。
+シーンビューアの既定の 3D ウィンドウは、自動露出、補正 0 EV、Khronos PBR Neutral で起動する。シーンビューアの `E` は現在の露出を固定・解除し、`[` と `]` は補正を 1/3 EV ずつ変える。`F12` で画像と同名の `.display.json` を保存する。撮影時の測光方式・固定状態・補正・実効倍率と、同じ露出を再現する固定 EV が入る。
 
 パッケージ直下の `display.json` でプロジェクトの表示を指定できる。次の例は AgX で自動測光する。固定するときは `"fixed_ev": 1.0` のように倍率の対数を指定する。+1 EV は倍率 2 に相当する。エンジンからはカメラの `StandardConfig.display` に `CameraDisplay` を渡す。
 

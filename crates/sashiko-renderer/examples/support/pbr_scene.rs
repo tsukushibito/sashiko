@@ -372,6 +372,7 @@ impl ViewFixture {
 
 pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Config, SceneLimits) {
     let config = Config {
+        shader_assets: Default::default(),
         extent: EXTENT,
         clear_color: [0.0, 0.0, 0.0, 1.0],
         shadows: Some(ShadowSettings {

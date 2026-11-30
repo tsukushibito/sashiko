@@ -10,12 +10,12 @@ use crate::pbr::{
     scene::Programs,
 };
 
-use super::packaged_shaders;
 use super::pbr_programs::{
     BLEND, OPAQUE, SHADOW,
     deferred::GBUFFER_LAYOUT,
     forward_plus::{REFERENCE_OPAQUE, TILED_OPAQUE},
 };
+use super::raster_assets;
 
 #[derive(Clone, Copy)]
 pub(crate) enum TransformTechnique {
@@ -56,7 +56,7 @@ macro_rules! descriptor {
             },
             bindings: &appended::<_, $bindings>($base.bindings, transform_binding($tier)),
             binding_bytes: &appended::<_, $bindings>($base.binding_bytes, $tier.bytes() as u64),
-            shaders: packaged_shaders!(
+            shaders: raster_assets!(
                 raster: (concat!($vertex, ".vert"), concat!($fragment, ".frag")),
                 inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
                 nonfiltering: $base.shaders.webgpu_nonfiltering_samplers(),

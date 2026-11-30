@@ -113,6 +113,11 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Supply the frame API with the PBR stages for this backend.
+    pub fn with_pbr_shaders(mut self, shaders: crate::passes::pbr::PbrShaderAssets) -> Self {
+        self.frame_programs.pbr = Some(shaders);
+        self
+    }
     /// Supply the SDR transfer for this frame destination.
     pub fn with_output_programs(mut self, programs: OutputPrograms) -> Self {
         self.frame_programs.output = Some(programs);
@@ -231,11 +236,11 @@ pub struct RendererSetup {
 }
 impl RendererSetup {
     /// One standard Forward camera with scene-linear HDR and optional display output.
-    pub fn standard(camera: CameraView) -> Self {
+    pub fn standard(camera: CameraView, shaders: crate::passes::pbr::PbrShaderAssets) -> Self {
         Self::new(CameraGroup::standard(
             camera,
             GeometryPrograms::Forward,
-            StandardConfig::new(camera.extent),
+            StandardConfig::new(camera.extent).with_shader_assets(shaders),
         ))
     }
     pub fn new(group: CameraGroup) -> Self {

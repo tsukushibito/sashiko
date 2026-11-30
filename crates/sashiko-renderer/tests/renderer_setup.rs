@@ -125,8 +125,11 @@ fn empty_scene_and_invalid_cold_inputs_need_no_device() -> PipelineResult<()> {
     })?;
     let mut materials = Materials::default();
     let c = camera(1)?;
-    let mut plan =
-        RendererSetup::standard(c).prepare(SceneAssets::new(&mut meshes, &mut materials, &[]))?;
+    let mut plan = RendererSetup::standard(c, Default::default()).prepare(SceneAssets::new(
+        &mut meshes,
+        &mut materials,
+        &[],
+    ))?;
     assert_eq!(plan.scene_limits().max_draws, 0);
     assert!(
         plan.reserve_texture("depth", ImageDesc::depth32(2, 2))
@@ -143,7 +146,7 @@ fn empty_scene_and_invalid_cold_inputs_need_no_device() -> PipelineResult<()> {
         .is_err()
     );
     drop(plan);
-    let mut duplicate = RendererSetup::standard(c);
+    let mut duplicate = RendererSetup::standard(c, Default::default());
     duplicate.add_group(CameraGroup::standard(
         c,
         GeometryPrograms::metadata(Technique::Deferred, false),
@@ -154,7 +157,7 @@ fn empty_scene_and_invalid_cold_inputs_need_no_device() -> PipelineResult<()> {
             .prepare(SceneAssets::new(&mut meshes, &mut materials, &[]))
             .is_err()
     );
-    let mut tiny = RendererSetup::standard(c);
+    let mut tiny = RendererSetup::standard(c, Default::default());
     tiny.mesh_upload_bytes = 3;
     assert!(
         tiny.prepare(SceneAssets::new(&mut meshes, &mut materials, &[]))
@@ -179,6 +182,11 @@ mod candidate_gpu {
         include!("../examples/support/validation.rs");
     }
 
+    #[allow(dead_code, reason = "this fixture uses only the PBR stages")]
+    mod output_assets {
+        include!("../examples/support/output_assets.rs");
+    }
+
     fn exercise(backend: RuntimeConfig) -> PipelineResult<()> {
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 3,
@@ -191,7 +199,7 @@ mod candidate_gpu {
             meshes.create(mesh()?)?,
             materials.create_pbr(PbrParams::color([1.; 4]))?,
         );
-        let mut setup = RendererSetup::standard(camera(9)?);
+        let mut setup = RendererSetup::standard(camera(9)?, output_assets::pbr(backend));
         setup.frames_in_flight = NonZeroUsize::new(2).unwrap();
         let objects = [old];
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
@@ -329,7 +337,7 @@ mod candidate_gpu {
             meshes.create(triangle()?)?,
             materials.create_pbr(PbrParams::color([1.; 4]))?,
         );
-        let mut setup = RendererSetup::standard(camera(1)?);
+        let mut setup = RendererSetup::standard(camera(1)?, output_assets::pbr(backend));
         setup.frames_in_flight = NonZeroUsize::MIN;
         let initial = [old];
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &initial))?;

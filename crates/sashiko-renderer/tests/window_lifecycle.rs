@@ -92,6 +92,7 @@ fn present_before_and_after_suspension_and_resize() -> PipelineResult<()> {
             camera,
             SceneAssets::new(&mut meshes, &mut materials, &[])
                 .with_display_programs(display::neutral(config)?)
+                .with_pbr_shaders(output_assets::pbr(config))
                 .with_output_programs(output_assets::load(
                     config,
                     sashiko_renderer::passes::output::SdrOutput::display(false),

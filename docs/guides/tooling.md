@@ -69,8 +69,7 @@ SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view
 
 ## WebGPU 用 WGSL の生成と検証
 
-Bloom はアプリの cook で使用するカーネルの WGSL を生成し、起動時に取り込む。
-埋め込み経路が残る標準 Program は `webgpu` feature で同梱の WGSL を参照する。
+標準パスの WGSL はアプリの cook で選択し、描画の準備時に配布マニフェストから読み込む。共有の Web ビューアーは、開いたシーンと選択した描画方式の PBR ステージを取得する。
 再生成には Naga CLI 30.0.0 と Vulkan SDK 1.4.341.1 の `slangc`、`spirv-dis`、`spirv-as` を使う。
 
 ```sh
@@ -354,7 +353,10 @@ cargo run --locked --release -p sashiko-asset-cook -- gc $source
 use sashiko_renderer::pipeline::{RendererSetup, SceneAssets, SceneInput};
 
 let assets = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights);
-let mut renderer = RendererSetup::standard(camera).build(backend, assets)?;
+let shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+    backend.shader_format(), application_shader_root,
+);
+let mut renderer = RendererSetup::standard(camera, shaders).build(backend, assets)?;
 
 // 毎フレーム。HDR の後に独自パスを追加できる。
 let mut frame = renderer.begin_frame()?;
@@ -712,7 +714,7 @@ ClangやMikk shared libraryをRendererのruntime依存へ追加しない。
 固定版DXCを呼び、同じ正本をSPIR-VとDXILに直接コンパイルする。
 標準のNeutral・FXAA・SDR出力shaderとライセンスは`crates/sashiko-renderer/shaders/output/`に置く。
 表示プリセットは3本の HLSL を正本とし、固定版 DXC で5種の SPIR-V と DXIL を直接生成する。変更時は次の順で生成物と manifest を更新する。
-WebGPU 用の WGSL も最後に更新する。通常の Rust ビルドは生成済みの各形式を読み込む。
+WebGPU 用の WGSL も最後に更新する。アプリは配布対象のバックエンドと描画設定を指定して、必要な生成物をパッケージに収録する。
 
 ```powershell
 & ./crates/sashiko-renderer-core/shaders/regenerate.ps1

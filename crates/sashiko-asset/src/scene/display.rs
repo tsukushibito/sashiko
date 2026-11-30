@@ -689,6 +689,10 @@ impl DisplayScene {
                 |name| shaders.read(name),
             )?);
         }
+        config.shader_assets =
+            sashiko_renderer::passes::pbr::PbrShaderAssets::new(format, move |name| {
+                shaders.read(name).map_err(|e| e.to_string())
+            });
         Ok((config, assets))
     }
 

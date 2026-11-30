@@ -18,7 +18,17 @@ fn read_planes(
 ) -> PipelineResult<Vec<Vec<u8>>> {
     let [w, h] = camera.extent;
     let dim = scene.settings.shadow_resolution;
-    let mut group = CameraGroup::standard(camera, GeometryPrograms::Forward, scene.config());
+    let mut group = CameraGroup::standard(
+        camera,
+        GeometryPrograms::Forward,
+        scene.config().with_shader_assets(
+            sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+                sashiko_renderer::shader_assets::ShaderFormat::SpirV,
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../assets/bistro/shaders"),
+            ),
+        ),
+    );
     group.output = None;
     let max = scene.objects.len();
     let mut plan = RendererSetup::new(group).prepare(scene.assets())?;
