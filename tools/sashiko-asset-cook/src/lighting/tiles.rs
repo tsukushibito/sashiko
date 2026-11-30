@@ -23,7 +23,7 @@ fn interpolate(a: MeshVertex, b: MeshVertex, axis: usize, edge: f32) -> MeshVert
     p.position[axis] = edge;
     p
 }
-fn clip(poly: &[MeshVertex], axis: usize, edge: f32, lower: bool) -> Vec<MeshVertex> {
+pub(super) fn clip(poly: &[MeshVertex], axis: usize, edge: f32, lower: bool) -> Vec<MeshVertex> {
     let mut result = Vec::new();
     let Some(&last) = poly.last() else {
         return result;
