@@ -5,6 +5,22 @@
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
 
+<a id="shared-project-packages"></a>
+
+## プロジェクトパッケージの worktree 間共有
+
+2026-11-30、Windows、GeForce RTX 3060（610.88）、Vulkan。コミット `7fbfc634` の Bistro 昼光ターゲットを、同じ release クッカーで検証した。新しい worktree は `GIT_LFS_SKIP_SMUDGE=1` で作成し、ビューアーを別の Cargo 出力先へビルドした。二つ目の起動では LFS の接続先を到達不能に設定した。[宣言](../../examples/renderer-scenes/sashiko-assets.toml)・[再現手順](../guides/examples.md#standard-daylight)
+
+| 操作 | 実行したステップ | LFS 原本の展開 | 成果物書き込み | JSON 管理情報の書き込み |
+|---|---|---:|---:|---:|
+| 新しい worktree から街角を撮影 | 0（3 件命中） | 0 件 | 0 B | 292 B |
+| 元の worktree で同じ世代を再起動 | 0（3 件命中） | 0 件 | 0 B | 0 B |
+| 新しい worktree で AgX シェーダーを追加して撮影 | shaders のみ | 0 件 | 11,084 B | 437,386 B |
+
+新しい worktree の 408 個の LFS ポインターは起動前後で一致した。共有オブジェクト 3,066 個について、ファイル ID・長さ・更新時刻が一致した。両ビューアーの 1920×1080 の RGB 全画素と PNG の SHA-256 は一致した（`d5419f98fb4c70de4add69a2ffe2b585c5baff9a828038c5093644d4632a4aa6`）。編集後は別世代となり、両世代の `scene.json` は同じ実体を指した。元のビューアーは旧世代で 1,200 フレームの表示を完了した。管理情報の欄はクッカーが書いた JSON 本文のバイト数で、ファイルシステム内部のメタデータは含まない。
+
+独立した Git リポジトリの Python 変換器と Rust ゲームでは、開発起動とエクスポート先で同じ台詞を読み込めた。配布版は PATH を空にして実行した。CPU 統合試験は同時起動、編集・改名・未追跡入力、ツール版・プロファイル変更、異常終了・出力欠落・破損、起動元プロセス終了後のゲームのリースと回収を検証する。[統合試験](../../tools/sashiko-asset-cook/tests/project_packages.rs)・[Linux・Windows の CI](https://github.com/tsukushibito/sashiko/actions/runs/46423507727)
+
 シェーダ配置変更（sashiko-5sim）では、標準87バリアントの SPIR-V・DXIL と保存対象の反射情報を固定 SDK で再生成して照合した。WGSL は core を含む82モジュールでインターフェースを検証した。3シーンの8対象プロファイルを空のディレクトリへクックし、Bistro（bistro-corner）・Sponza（gallery）・Namaqualand（rock、AgX）の Vulkan・D3D12 表示画像が移行前と全 RGB 画素で一致した。core の内蔵プログラムとベイカーの6カーネルも再生成して確認した。
 
 アプリの JSON から標準シェーダーを解決する経路では、3 シーン・50 通りの描画設定で旧ツールとモジュール名・相対パスが一致した。既定の 8 パッケージ、Web ビューアーの両シーンの和集合、Namaqualand Windows ZIP の両 API のマニフェストとモジュールを照合した。新しい配布物で Bistro・Sponza・Namaqualand を Vulkan と D3D12 で撮影し、同じ表示カーブの移行前の参照と 6 組とも RGB 全画素が一致した。独立した最小プロファイルからは SPIR-V・DXIL・WGSL を各 1 件だけ生成し、Vulkan では生成物から描画プログラムを作成した。入力の欠損・破損時の既存パッケージ保持もテストした。[アプリ用シェーダーの手順](../guides/tooling.md#shader-profiles)
