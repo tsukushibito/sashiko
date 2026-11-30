@@ -167,10 +167,16 @@ fn baked_metric_edges_follow_each_placements_world_size() -> Result {
             });
             for k in 0..3 {
                 let j = (k + 1) % 3;
-                let density = uv[k].distance(uv[j]) / world[k].distance(world[j]);
+                let texels = uv[k].distance(uv[j]);
+                let wanted = 16. * world[k].distance(world[j]);
+                // A strict area floor may add a whole row or column when
+                // normalized f32 coordinates round just under the target.
+                // One extra texel on each rectangle axis bounds the length
+                // increase by the normalized edge length.
+                let quantization = ((uv[k] - uv[j]) / size).length();
                 assert!(
-                    (16.0..16.6).contains(&(density + 0.001)),
-                    "placement {i}, {density} texels/m"
+                    texels + 0.001 >= wanted && texels <= wanted + quantization + 0.001,
+                    "placement {i}: measured {texels} texels for {wanted}, allowance {quantization}"
                 );
             }
         }
