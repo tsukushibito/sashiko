@@ -85,9 +85,92 @@ fn check_probe_reuse(d: &Path, input: &Value) -> Result {
     Ok(())
 }
 
+// Check the physical footprint of a real baked edge, including mesh/LOD UV
+// lookup and the receiver rectangle used by the shader.
 #[test]
-fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -> Result {
+fn baked_metric_edges_follow_each_placements_world_size() -> Result {
+    use glam::{Mat4, Vec2, Vec3};
+    use sashiko_asset::{MeshBlob, scene::ScenePackage};
+
     let Project(ref d) = Project::new()?;
+    let (mut source, mut recipe) = floor_fixture(d)?;
+    let mut data = fs::read(d.join("geometry.bin"))?;
+    for (i, [x, y]) in [[-2f32, -2.], [-2., 2.], [2., 2.], [2., -2.]]
+        .into_iter()
+        .enumerate()
+    {
+        for (offset, attr) in [(0, [x, y, 0.]), (48, [0., 0., -1.])] {
+            for (j, v) in attr.into_iter().enumerate() {
+                let at = offset + 12 * i + 4 * j;
+                data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    fs::write(d.join("wall.bin"), data)?;
+    source["buffers"][0]["uri"] = json!("wall.bin");
+    source["accessors"][0]["min"] = json!([-2, -2, 0]);
+    source["accessors"][0]["max"] = json!([2, 2, 0]);
+    source["nodes"] = json!([
+        {"mesh":0,"scale":[0.25,0.25,0.25]},
+        {"mesh":0,"scale":[0.375,0.375,0.375],"translation":[3,0,0]},
+        {"mesh":0,"translation":[8,0,0]},
+        {"mesh":0,"matrix":[-0.5,0,0,0,0.25,1,0,0,0,0,1,0,14,0,0,1]}
+    ]);
+    source["scenes"][0]["nodes"] = json!([0, 1, 2, 3]);
+    fs::write(d.join("wall.gltf"), serde_json::to_vec(&source)?)?;
+    recipe["lighting_bake"] =
+        json!({"metric_charts":true,"texels_per_metre":16,"rays_per_texel":1});
+    fs::write(d.join("metric.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["scene", "wall.gltf", "metric.json", "metric"])?);
+    let preview: Value = serde_json::from_slice(&success(cook(
+        d,
+        &["preview-lighting", "metric", "metric.json"],
+    )?))?;
+    let scene: ScenePackage = serde_json::from_slice(&fs::read(d.join("metric/scene.json"))?)?;
+    let baked = scene.baked.as_ref().unwrap();
+    let load = |blob: &sashiko_asset::BlobRef| {
+        fs::read(d.join("metric/objects").join(blob.hash.to_string()))
+    };
+    assert_eq!(scene.placements.len(), 4);
+    let mut widths = Vec::new();
+    for (i, p) in scene.placements.iter().enumerate() {
+        let r = scene.primitives[p.primitive].mesh;
+        let m = MeshBlob::decode(&load(&r)?)?;
+        let bytes = load(&baked.mesh_uvs[&r.hash])?;
+        let extent = &preview["entries"][i]["extent"];
+        let size = Vec2::new(
+            extent[0].as_f64().unwrap() as f32,
+            extent[1].as_f64().unwrap() as f32,
+        );
+        widths.push(size.x);
+        let transform = Mat4::from_cols_array_2d(&p.transform);
+        for tri in m.indices.as_chunks::<3>().0 {
+            let world = tri
+                .map(|v| transform.transform_point3(Vec3::from(m.vertices[v as usize].position)));
+            let uv = tri.map(|v| {
+                let at = v as usize * 8;
+                Vec2::new(
+                    f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()),
+                    f32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()),
+                ) * size
+            });
+            for k in 0..3 {
+                let j = (k + 1) % 3;
+                let density = uv[k].distance(uv[j]) / world[k].distance(world[j]);
+                assert!(
+                    (16.0..16.6).contains(&(density + 0.001)),
+                    "placement {i}, {density} texels/m"
+                );
+            }
+        }
+    }
+    assert!(widths[0] < widths[1] && widths[1] < widths[2]);
+    assert_eq!(preview["entries"][3]["min"], json!([12.5, -2., 0.]));
+    assert_eq!(preview["entries"][3]["max"], json!([15.5, 2., 0.]));
+    Ok(())
+}
+
+fn floor_fixture(d: &Path) -> Result<(Value, Value)> {
     let pos = [[-2f32, 0., -2.], [-2., 0., 2.], [2., 0., 2.], [2., 0., -2.]];
     let mut buffer = Vec::new();
     for p in pos {
@@ -106,8 +189,15 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-2,0,-2],"max":[2,0,2]},
        {"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}]});
     fs::write(d.join("floor.gltf"), serde_json::to_vec(&gltf)?)?;
-    let mut recipe = json!({"views":{"top":{"position":[0,5,0],"forward":[0,-1,0],"up":[0,0,-1],"vertical_fov_degrees":60,"mirror_x":false}},
+    let recipe = json!({"views":{"top":{"position":[0,5,0],"forward":[0,-1,0],"up":[0,0,-1],"vertical_fov_degrees":60,"mirror_x":false}},
        "sun_direction":[0,1,0],"sun_color":[1,1,1],"sun_lux":6,"sky_color":[1,1,1],"shadow_resolution":16,"shadow_distance":10});
+    Ok((gltf, recipe))
+}
+
+#[test]
+fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -> Result {
+    let Project(ref d) = Project::new()?;
+    let (gltf, mut recipe) = floor_fixture(d)?;
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(d, &["scene", "floor.gltf", "recipe.json", "out"])?);
     let estimate = |d: &Path| -> Result<Value> {

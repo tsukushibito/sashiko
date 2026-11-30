@@ -1,6 +1,7 @@
 mod charts;
 mod gutters;
 mod materials;
+mod placement_metrics;
 mod probe_cache;
 mod reflections;
 mod tiles;
@@ -302,9 +303,26 @@ pub(crate) fn run(
     }
     let store = ObjectStore::new(dir);
     let mut meshes = MeshCache::new();
-    let (terrain, mut tile_groups) =
+    let (mut terrain, mut tile_groups) =
         tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
-    let generated = charts::prepare(scene, &terrain, settings, dir, &store, &mut meshes, preview)?;
+    let metrics = placement_metrics::prepare(
+        scene,
+        &mut terrain,
+        settings,
+        dir,
+        &store,
+        &mut meshes,
+        preview,
+    )?;
+    let generated = charts::prepare(
+        scene,
+        &terrain,
+        &settings.probe_primitives,
+        &metrics.reference,
+        dir,
+        &mut meshes,
+        preview,
+    )?;
     // Cross-tile gutter lookup requires one continuous XZ projection. Folded
     // tiles use the ordinary padded lightmap charts on both sides of that seam.
     tile_groups.retain(|_, placement| {
@@ -377,7 +395,13 @@ pub(crate) fn run(
             }
             .map(|m| (m * density).ceil().max(4.) as u32);
             if let Some(chart) = generated.get(&prim.mesh.hash) {
-                extent = extent.map(|n| n.max(chart.minimum));
+                extent = if let Some(reference) = chart.density {
+                    let ratio = metrics.placements[id].ok_or("missing metric placement density")?
+                        / reference;
+                    chart.minimum.map(|n| (f64::from(n) * ratio).ceil() as u32)
+                } else {
+                    std::array::from_fn(|axis| extent[axis].max(chart.minimum[axis]))
+                };
             }
             if extent.iter().any(|&n| n > 2046) {
                 return Err(format!(

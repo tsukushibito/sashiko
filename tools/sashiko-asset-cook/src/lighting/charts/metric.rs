@@ -1,59 +1,5 @@
 use super::*;
 
-// Reserve independent filtering footprints for narrow surfaces whose material
-// UVs would otherwise sample the neighboring face's irradiance.
-pub(super) fn scales(
-    scene: &ScenePackage,
-    config: &Settings,
-    store: &ObjectStore,
-    cache: &mut MeshCache,
-) -> Result<HashMap<Digest, f64>, Error> {
-    let mut result = HashMap::new();
-    if !config.metric_charts && !config.volumes.iter().any(|v| v.metric_charts) {
-        return Ok(result);
-    }
-    for placement in &scene.placements {
-        if config.probe_primitives.contains(&placement.primitive) {
-            continue;
-        }
-        let source = scene.primitives[placement.primitive].mesh;
-        let mesh = mesh(store, cache, source)?;
-        let t = transform(placement.transform)?;
-        let (min, max) = bounds(
-            mesh.vertices
-                .iter()
-                .map(|v| Vec3::from(t.transform_point(v.position))),
-        );
-        let multiplier = config
-            .volumes
-            .iter()
-            .filter(|v| (config.metric_charts || v.metric_charts) && v.touches(min, max))
-            .map(|v| v.multiplier)
-            .max_by(f32::total_cmp)
-            .unwrap_or(if config.metric_charts { 1. } else { 0. });
-        if multiplier == 0. {
-            continue;
-        }
-        // Upper bound on the transform's largest singular value via the row
-        // sums of A^T A. Exact for rotation with independent axis scales.
-        let axes: [_; 3] = std::array::from_fn(|i| {
-            glam::DVec3::from(Vec3::from_array(
-                placement.transform[i][..3].try_into().unwrap(),
-            ))
-        });
-        let scale = axes
-            .iter()
-            .map(|a| axes.iter().map(|b| a.dot(*b).abs()).sum::<f64>())
-            .fold(0., f64::max)
-            .sqrt()
-            * f64::from(multiplier)
-            * f64::from(config.texels_per_metre.unwrap_or(16.));
-        let density = result.entry(source.hash).or_insert(0.0_f64);
-        *density = density.max(scale);
-    }
-    Ok(result)
-}
-
 type Chart = (MeshBlob, Repair);
 
 const LIMIT: u32 = 2046;
@@ -109,7 +55,18 @@ fn parameterized_islands(
     let position = |i: u32| Vec3::from(mesh.vertices[i as usize].position).as_dvec3();
     let coords = |id: usize| tris[id].map(|i| Vec2::from(mesh.vertices[i as usize].uv).as_dvec2());
     let mut metrics = Vec::with_capacity(tris.len());
-    let linked = neighbours(tris, |index| index);
+    let mut edges = Vec::with_capacity(tris.len());
+    let linked = neighbours(tris, |index| {
+        let v = mesh.vertices[index as usize];
+        [
+            v.position[0],
+            v.position[1],
+            v.position[2],
+            v.uv[0],
+            v.uv[1],
+        ]
+        .map(|x| if x == 0. { 0 } else { x.to_bits() })
+    });
     let mut visited = Vec::with_capacity(tris.len());
     for (id, tri) in tris.iter().enumerate() {
         let [p, q, r] = tri.map(position);
@@ -122,9 +79,12 @@ fn parameterized_islands(
         let aspect = ((x * v.y - y * u.y).length_squared() + (y * u.x - x * v.x).length_squared())
             / (det.abs() * area);
         metrics.push((area, det, cross.normalize_or_zero()));
-        let altitude =
-            density * (area * det.abs()).sqrt() / u.length().max(v.length()).max((v - u).length());
-        visited.push(!aspect.is_finite() || aspect > 4.25 || altitude < 0.004);
+        let world_edge = density * x.length().max(y.length()).max((x - y).length());
+        let uv_edge = u.length().max(v.length()).max((v - u).length());
+        edges.push((world_edge, uv_edge));
+        let altitude = density * (area * det.abs()).sqrt() / uv_edge;
+        visited
+            .push(!aspect.is_finite() || (aspect > 4.25 && world_edge > 1.) || altitude < 0.0005);
     }
     let mut result = Vec::new();
     for seed in 0..tris.len() {
@@ -144,7 +104,16 @@ fn parameterized_islands(
                 }
                 let (area, det, n) = metrics[other];
                 let ratio = (area * base_det) / (det * base_area);
-                if !(0.5..=2.).contains(&ratio) || metrics[id].2.dot(n) < 0.5 {
+                // Sub-texel tessellation can follow its continuous UV surface even
+                // when a single triangle has a noisy area ratio. Check both
+                // its real size and its footprint in this island's metric.
+                let (world_edge, uv_edge) = edges[other];
+                let subtexel = world_edge <= 1.
+                    && uv_edge * density * (base_area / base_det.abs()).sqrt() <= 1.;
+                if ratio <= 0.
+                    || (!subtexel && !(0.5..=2.).contains(&ratio))
+                    || metrics[id].2.dot(n) < 0.5
+                {
                     continue;
                 }
                 visited[other] = true;
@@ -164,46 +133,73 @@ fn parameterized_islands(
             .collect();
         polygons.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.2.cmp(&b.2)));
         let mut active: Vec<usize> = Vec::new();
-        let collision = polygons.iter().enumerate().any(|(i, (lo, hi, _, uv))| {
+        // A folded face only disqualifies that face. Discarding its entire UV
+        // component can give thousands of well-parameterized faces private gutters.
+        let mut kept = HashSet::new();
+        for (i, (lo, hi, id, uv)) in polygons.iter().enumerate() {
             active.retain(|&j| polygons[j].1.x > lo.x);
-            let overlaps = active.iter().any(|&j| {
+            if !active.iter().any(|&j| {
                 let (p, q, _, other) = &polygons[j];
                 p.y < hi.y && q.y > lo.y && super::overlaps(uv, other)
+            }) {
+                kept.insert(*id);
+                active.push(i);
+            }
+        }
+        // Removing folds can disconnect an island. Give each surviving
+        // component its own bounds, area scale, and filtering footprint.
+        for seed in members {
+            if !kept.remove(&seed) {
+                continue;
+            }
+            let mut component = vec![seed];
+            let mut cursor = 0;
+            while cursor < component.len() {
+                let id = component[cursor];
+                cursor += 1;
+                for &other in linked[id].iter().flatten() {
+                    if kept.remove(&other) {
+                        component.push(other);
+                    }
+                }
+            }
+            if component.len() < 4 {
+                continue;
+            }
+            let mut lo = glam::DVec2::splat(f64::INFINITY);
+            let mut hi = glam::DVec2::splat(f64::NEG_INFINITY);
+            let mut area = 0.;
+            let mut uv_area = 0.;
+            for &id in &component {
+                area += metrics[id].0;
+                uv_area += metrics[id].1.abs();
+                for uv in coords(id) {
+                    lo = lo.min(uv);
+                    hi = hi.max(uv);
+                }
+            }
+            let scale = density * (area / uv_area).sqrt();
+            let span = (hi - lo) * scale;
+            if span.max_element() > f64::from(LIMIT - 4) {
+                continue;
+            }
+            let stretch = span.max(glam::DVec2::ONE) / span;
+            let faces: Vec<_> = component
+                .into_iter()
+                .map(|id| (id, coords(id).map(|v| (v - lo) * scale * stretch)))
+                .collect();
+            if faces.iter().any(|(_, uv)| !robust(uv)) {
+                continue;
+            }
+            for (id, _) in &faces {
+                assigned[*id] = true;
+            }
+            result.push(Island {
+                level,
+                faces,
+                size: span.to_array().map(|v| v.ceil().max(1.) as u32 + 4),
             });
-            active.push(i);
-            overlaps
-        });
-        if collision {
-            continue;
         }
-        let (area, uv_area) = members.iter().fold((0., 0.), |(a, b), &i| {
-            (a + metrics[i].0, b + metrics[i].1.abs())
-        });
-        let scale = density * (area / uv_area).sqrt();
-        let lo = polygons
-            .iter()
-            .fold(glam::DVec2::splat(f64::INFINITY), |a, p| a.min(p.0));
-        let hi = polygons.iter().fold(lo, |a, p| a.max(p.1));
-        let span = (hi - lo) * scale;
-        if span.max_element() > f64::from(LIMIT - 4) {
-            continue;
-        }
-        let stretch = span.max(glam::DVec2::ONE) / span;
-        let faces: Vec<_> = polygons
-            .into_iter()
-            .map(|(_, _, id, uv)| (id, uv.map(|v| (v - lo) * scale * stretch)))
-            .collect();
-        if faces.iter().any(|(_, uv)| !robust(uv)) {
-            continue;
-        }
-        for (id, _) in &faces {
-            assigned[*id] = true;
-        }
-        result.push(Island {
-            level,
-            faces,
-            size: span.to_array().map(|v| v.ceil().max(1.) as u32 + 4),
-        });
     }
     result
 }
@@ -211,7 +207,7 @@ fn parameterized_islands(
 fn robust(uv: &[glam::DVec2; 3]) -> bool {
     let a = uv[1] - uv[0];
     let b = uv[2] - uv[0];
-    a.perp_dot(b).abs() > 0.002 * a.length().max(b.length()).max((b - a).length())
+    a.perp_dot(b).abs() > 0.0005 * a.length().max(b.length()).max((b - a).length())
 }
 
 fn islands(
@@ -328,7 +324,8 @@ pub(super) fn pack(
             },
             Repair {
                 uv: Vec::new(),
-                minimum: 0,
+                minimum: [0; 2],
+                density: Some(density),
             },
         ));
     }
@@ -380,11 +377,13 @@ pub(super) fn pack(
         x += island.size[0];
         row = row.max(island.size[1]);
     }
-    let size = width.max(y + row);
+    let size = [width, y + row];
     for (_, chart) in &mut charts {
         chart.minimum = size;
         for uv in &mut chart.uv {
-            *uv = uv.map(|x| x / size as f32);
+            for (v, n) in uv.iter_mut().zip(size) {
+                *v /= n as f32;
+            }
         }
     }
     let mut charts = charts.into_iter();
@@ -415,8 +414,10 @@ mod tests {
         let ((mesh, chart), _) = pack(&mesh, None, 8., true).unwrap();
         assert_eq!(mesh.indices[0], mesh.indices[3]);
         assert_eq!(mesh.indices[2], mesh.indices[4]);
-        let uv =
-            |i: usize| glam::Vec2::from(chart.uv[mesh.indices[i] as usize]) * chart.minimum as f32;
+        let uv = |i: usize| {
+            glam::Vec2::from(chart.uv[mesh.indices[i] as usize])
+                * glam::Vec2::from(chart.minimum.map(|n| n as f32))
+        };
         assert!(((uv(1) - uv(0)).length() - 8.).abs() < 1e-4);
         assert!((uv(6) - uv(2)).length() >= 3.);
     }
@@ -438,10 +439,9 @@ mod tests {
         assert_eq!(a.minimum, b.minimum);
         assert!(high.vertices.iter().all(|v| v.uv == [0.5; 2]));
         let bounds = |chart: &Repair| {
-            let points = chart
-                .uv
-                .iter()
-                .map(|uv| glam::Vec2::from(*uv) * chart.minimum as f32);
+            let points = chart.uv.iter().map(|uv| {
+                glam::Vec2::from(*uv) * glam::Vec2::from(chart.minimum.map(|n| n as f32))
+            });
             points.fold(
                 (glam::Vec2::splat(f32::INFINITY), glam::Vec2::ZERO),
                 |(lo, hi), p| (lo.min(p), hi.max(p)),

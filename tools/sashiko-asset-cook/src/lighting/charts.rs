@@ -4,7 +4,8 @@ mod metric;
 #[derive(PartialEq)]
 pub(super) struct Repair {
     pub uv: Vec<[f32; 2]>,
-    pub minimum: u32,
+    pub minimum: [u32; 2],
+    pub density: Option<f64>,
 }
 
 fn register(
@@ -195,19 +196,21 @@ fn atlas(
         mesh,
         Repair {
             uv,
-            minimum: side * 8,
+            minimum: [side * 8; 2],
+            density: None,
         },
     ))
 }
 pub(super) fn prepare(
     scene: &mut ScenePackage,
     ground: &HashSet<usize>,
-    config: &Settings,
+    probe_primitives: &[usize],
+    metric_scales: &HashMap<Digest, f64>,
     dir: &Path,
-    store: &ObjectStore,
     cache: &mut MeshCache,
     preview: bool,
 ) -> Result<HashMap<Digest, Repair>, Error> {
+    let store = &ObjectStore::new(dir);
     let mut generated = HashMap::new();
     let mut replaced = HashMap::new();
     let placed: HashSet<_> = scene.placements.iter().map(|p| p.primitive).collect();
@@ -216,7 +219,6 @@ pub(super) fn prepare(
         .iter()
         .map(|l| (l.source.hash, (l.reduced, l.min_pixels)))
         .collect();
-    let metric_scales = metric::scales(scene, config, store, cache)?;
     // Shared geometry must have one chart layout even when used with both kinds of material.
     let mut thin_sheets = HashSet::new();
     for primitive in &scene.primitives {
@@ -232,7 +234,7 @@ pub(super) fn prepare(
     }
     for (i, p) in scene.primitives.iter_mut().enumerate() {
         if !placed.contains(&i)
-            || config.probe_primitives.contains(&i)
+            || probe_primitives.contains(&i)
             || store.load(&p.material)?.material()?.factors.alpha_mode != AlphaMode::Opaque
         {
             continue;
@@ -251,7 +253,7 @@ pub(super) fn prepare(
             .transpose()?;
         // A single-valued terrain tile already has continuous metric XZ coordinates
         // and shared filtering gutters. Folded terrain needs an unwrap as usual.
-        if config.metric_charts
+        if scale.is_some()
             && terrain
             && !plan(&high, true).needs_repair()
             && low.as_ref().is_none_or(|m| !plan(m, true).needs_repair())
