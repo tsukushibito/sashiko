@@ -665,8 +665,8 @@ pub(crate) fn lightmapped_program(
     surface_variants().iter().find_map(|(plain, variants)| {
         if base.uses_template(plain) {
             let template = variants[usize::from(compact)][shadowed as usize][usize::from(packed)]?;
-            // SAFETY: The packaged descriptor matches the UV stream, image formats,
-            // inline words, camera range and shader pair for this static variant.
+            // SAFETY: Each immutable template pairs the reviewed shader with its UV
+            // stream, constant ranges and sampled views. Compact loads clamp to the view.
             Some(unsafe { ManagedRasterProgram::from_trusted_descriptor(template) })
         } else {
             None
