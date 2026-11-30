@@ -1,0 +1,76 @@
+{
+  "lighting_bake": {
+    "texels_per_metre": 4,
+    "reflection_probes": {
+      "method": "supported",
+      "spacing_metres": 4,
+      "max_probes": 96,
+      "resident_probes": 32,
+      "blended_probes": 4,
+      "repair": true
+    },
+    "rough_reflection_lightmaps": true,
+    "volumes": [
+      {
+        "name": "Arcade stonework",
+        "min": [
+          22.4,
+          4.75,
+          25.8
+        ],
+        "max": [
+          23.9,
+          8.3,
+          27.35
+        ],
+        "multiplier": 1.0,
+        "metric_charts": true
+      },
+      {
+        "name": "Cafe awning",
+        "min": [
+          -3.6,
+          4.6,
+          -1.4
+        ],
+        "max": [
+          -3.0,
+          5.1,
+          -0.8
+        ],
+        "multiplier": 1.0,
+        "metric_charts": true
+      },
+      {
+        "name": "Cafe frontage",
+        "min": [
+          -1.5,
+          5.8,
+          -8.0
+        ],
+        "max": [
+          -1.0,
+          6.4,
+          -7.4
+        ],
+        "multiplier": 1.0,
+        "metric_charts": true
+      },
+      {
+        "name": "Sheltered seating",
+        "min": [
+          13.2,
+          1.7,
+          6.7
+        ],
+        "max": [
+          13.7,
+          2.2,
+          7.2
+        ],
+        "multiplier": 1.0,
+        "metric_charts": true
+      }
+    ]
+  }
+}

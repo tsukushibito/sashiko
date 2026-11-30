@@ -1305,3 +1305,37 @@ RenderDocから起動されたときに読み込まれたAPIを利用する。
 通常実行や公開Renderer APIへRenderDocを必須依存として持ち込まない。
 導入確認ではCLIとDLLのAPI取得に加え、子プロセスでinstance／deviceのcapture layer挿入を確認した。
 実際のGPUキャプチャはまだ行っていない。
+<a id="project-packages"></a>
+
+## アプリのクック済みデータを worktree 間で共有する
+
+開発には Git と Python 3.11 以降を使う。Git 共通ディレクトリを、通常ファイルのハードリンクと OS のファイルロックに対応するファイルシステムに置く。リンク元・リンク先は共通ストア内に作成する。各 worktree は別ボリュームにも置ける。実行中のパッケージへの書き込みは原本を壊すため、編集はプロジェクトの制作入力に対して行う。[保存場所と寿命](../design/asset-pipeline.md#worktree-で共有するプロジェクトパッケージ)
+
+独自の変換器を持つゲームの最小例。次のファイルをゲームのルートに `sashiko-assets.toml` として置く。
+
+```toml
+version = 1
+
+[steps.dialogue]
+command = ["{python}", "{input}/tools/cook_dialogue.py", "{input}/dialogue", "{out}/dialogue.bin"]
+inputs = ["dialogue/**", "tools/cook_dialogue.py"]
+toolchain = ["{python}", "--version"]
+outputs = ["dialogue.bin"]
+
+[targets.game]
+files = { "text/dialogue.bin" = "dialogue:dialogue.bin" }
+```
+
+```sh
+sashiko-asset-cook run --project sashiko-assets.toml --target game -- cargo run
+sashiko-asset-cook export --project sashiko-assets.toml --target game --output dist/assets
+sashiko-asset-cook gc --project sashiko-assets.toml
+```
+
+ゲームは起動時に `sashiko_asset::AssetPackage::from_env()?` を取得し、`package.open_file("text/dialogue.bin")?` で読む。配布版は `AssetPackage::open("dist/assets")?` で同じ API を使う。配布物の実行に Python・Git・クッカーは不要。開発起動時の子プロセスは呼び出し元の作業ディレクトリを引き継ぐ。
+
+- `inputs` はマニフェスト基準の Git glob。モノレポでは同一 worktree 内を指す `input_root` を指定できる。スクリプト、設定、依存ロックも入力に含める。固定したローカル素材は `external = { "models/tree.bin" = { path = "/data/tree.bin", sha256 = "…" } }` の形でハッシュを指定できる。
+- `command` はシェルを介さず実行する引数配列。`{python}` は使用中の Python、`{cook}` は呼び出したクッカー、`{profile}` は CLI の `--profile`（省略時 `default`）。プロファイルを参照する入力や引数が変わったステップだけ再評価する。
+- `dependencies = { base = "scene:package" }` は先行ステップのファイルまたはディレクトリを `{deps}/base` に配置する。`{out}` に作成した `outputs` だけを登録する。`targets.<name>.files` でゲーム側の相対パスへ割り当てる。ディレクトリ出力を `"."` に割り当てると、その中のファイルがパッケージのルートに並ぶ。
+- ツールやライブラリの版は `toolchain` の出力で識別する。変換に必要な環境変数は `env = ["名前"]` で渡す。未固定のサービスや任意のローカル状態に依存する処理は `cache = false` とする。外部コマンドには信頼済みのプロジェクトのツールを使う。
+- `run` と `export` は失敗を返す。対話用の `preview` は直前の選択を検証し、今回の変更が反映されていないことと原因を標準エラーに表示する。JSON の `executed_steps`、`lfs_materializations`、`object_bytes_written`、`manifest_bytes_written` で再変換、原本展開、実データと JSON 管理情報の書き込みを確認できる。

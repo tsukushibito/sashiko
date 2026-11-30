@@ -15,7 +15,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 struct Project {
@@ -26,29 +25,11 @@ struct Project {
 
 impl Project {
     fn open(source: &Path) -> Result<Self, Error> {
-        let output = Command::new("git")
-            .current_dir(source)
-            .args([
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-common-dir",
-                "--git-dir",
-                "--show-prefix",
-            ])
-            .output()?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
-        }
-        let paths = std::str::from_utf8(&output.stdout)?;
-        let mut paths = paths.lines();
+        let workspace = crate::workspace::Workspace::open(source)?;
         Ok(Self {
-            root: Path::new(paths.next().ok_or("missing shared Git directory")?)
-                .join("renderer-assets/v1"),
-            git_dir: PathBuf::from(paths.next().ok_or("missing worktree Git directory")?),
-            namespace: Digest::of(&serde_json::to_vec(&(
-                PROFILE,
-                paths.next().ok_or("missing source prefix")?,
-            ))?),
+            root: workspace.root,
+            git_dir: workspace.git_dir,
+            namespace: Digest::of(&serde_json::to_vec(&(PROFILE, workspace.prefix))?),
         })
     }
 

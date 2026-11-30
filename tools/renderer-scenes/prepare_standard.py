@@ -116,7 +116,7 @@ def sky_maps(work, strength):
     )
 
 
-def prepare(name, work, sponza, cook, backends):
+def prepare_scene(name, work, sponza, cook):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
@@ -136,37 +136,22 @@ def prepare(name, work, sponza, cook, backends):
                                    changes="Cooked mesh and PBR textures, daylight lighting and baked GI for Sashiko."))
     recipe_path = work / "recipe.json"
     recipe_path.write_text(json.dumps(recipe, indent=2), encoding="utf8")
-    bake = work / "bake.json"
-    lighting_bake = {
-        "texels_per_metre": 4,
-        "reflection_probes": {"method": "supported", "spacing_metres": 4 if bistro else 2,
-                              "max_probes": 96 if bistro else 22, "resident_probes": 32,
-                              "blended_probes": 4, "repair": True},
-    }
-    if bistro:
-        lighting_bake["rough_reflection_lightmaps"] = True
-        lighting_bake["volumes"] = [
-            dict(name="Arcade stonework", min=[22.4, 4.75, 25.8], max=[23.9, 8.3, 27.35]),
-            dict(name="Cafe awning", min=[-3.6, 4.6, -1.4], max=[-3.0, 5.1, -0.8]),
-            dict(name="Cafe frontage", min=[-1.5, 5.8, -8.0], max=[-1.0, 6.4, -7.4]),
-            dict(name="Sheltered seating", min=[13.2, 1.7, 6.7], max=[13.7, 2.2, 7.2]),
-        ]
-        for volume in lighting_bake["volumes"]:
-            volume.update(multiplier=1.0, metric_charts=True)
-    bake.write_text(json.dumps({"lighting_bake": lighting_bake}, indent=2), encoding="utf8")
     package = work / "scene"
     with tempfile.TemporaryDirectory(dir=work) as staging:
         directory = Path(staging)
         model = (daylight_bistro(directory, conditions["lighting"]["ambient_occlusion"]["enabled"])
                  if bistro else daylight_sponza(sponza.resolve(), directory))
         subprocess.run([cook, "scene", model, recipe_path, package], check=True)
-    coverage = work / "coverage.json"
-    with coverage.open("w", encoding="utf8") as report:
-        subprocess.run([cook, "preview-lighting", package, bake], check=True, stdout=report)
-    for entry in json.loads(coverage.read_bytes())["entries"]:
-        if entry["method"] == "missing":
-            raise ValueError(entry["issue"])
-    subprocess.run([cook, "bake-lighting", package, bake], check=True)
+
+
+def prepare(name, work, sponza, cook, backends):
+    work = work.resolve()
+    prepare_scene(name, work, sponza, cook)
+    package = work / "scene"
+    from bake_standard import bake_scene
+    bake = work / "bake.json"
+    shutil.copyfile(ROOT / f"examples/renderer-scenes/assets/{name}/bake.json", bake)
+    bake_scene(package, bake, work, cook)
     for backend in dict.fromkeys(backends):
         profile = ROOT / "examples/renderer-scenes/shader-profiles" / f"{name}.json"
         subprocess.run([cook, "shader", "package", "--profile", profile, "--backend", backend,
@@ -181,9 +166,13 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--sponza-source", type=Path, help="pinned Khronos Models/Sponza/glTF directory")
     parser.add_argument("--cook", type=Path, required=True)
+    parser.add_argument("--scene-only", action="store_true")
     parser.add_argument("--backend", action="append", choices=["vulkan", "d3d12"],
                         help="native shader target, repeat for a multi-backend viewer (default: vulkan)")
     args = parser.parse_args()
     if args.scene == "sponza" and not args.sponza_source:
         parser.error("sponza requires --sponza-source")
-    prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"])
+    if args.scene_only:
+        prepare_scene(args.scene, args.output, args.sponza_source, args.cook.resolve())
+    else:
+        prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"])

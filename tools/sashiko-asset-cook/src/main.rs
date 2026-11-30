@@ -15,6 +15,7 @@ mod setup;
 mod shader;
 mod store;
 mod texture;
+mod workspace;
 
 use cache::{Cache, Report};
 use sashiko_asset::{AssetId, Catalog, Digest, Equipment, Primitive};
@@ -227,6 +228,10 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         _ => (args, None),
     };
     match args {
+        [cmd, rest @ ..] if matches!(cmd.to_str(), Some("run" | "preview" | "export"))
+            || (cmd == "gc" && rest.iter().any(|arg| arg == "--project")) => {
+            workspace::project(args)?;
+        }
         [cmd, rest @ ..] if cmd == "shader" => shader::run(rest)?,
         [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
             lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;

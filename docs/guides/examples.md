@@ -10,6 +10,15 @@
 
 Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Khronos PBR Neutral と自動露出。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/current.md#standard-daylight)
 
+Bistro を複数の worktree で開発するときは次のように起動する。最初の worktree で作ったクッカーのパスを各 worktree で共通に使う。Python 3.11 以降と NumPy、OpenCV が必要。LFS ポインターだけの新しい worktree でも、同じ入力に対するシーンと照明を直接開ける。[プロジェクト宣言と配布方法](tooling.md#project-packages)
+
+```powershell
+cargo build --release -p sashiko-asset-cook --features bake-vulkan
+$cook = (Resolve-Path target/release/sashiko-asset-cook.exe).Path
+$project = "examples/renderer-scenes/sashiko-assets.toml"
+& $cook run --project $project --target bistro --profile vulkan -- cargo run --release -p renderer-scenes --features scene-viewer --bin scene-viewer -- --api vulkan --package-from-env bistro-corner
+```
+
 Windows では次のように準備する。Python に NumPy と OpenCV が必要。Bistro は変換済みの屋外素材と同梱 HDR を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
 
 ```powershell

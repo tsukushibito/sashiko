@@ -230,11 +230,24 @@ fn film_rect(arg: &std::ffi::OsStr) -> PipelineResult<[u32; 4]> {
 
 fn main() -> PipelineResult<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (api, args) = match args.as_slice() {
+    let (api, positional) = match args.as_slice() {
         [flag, api, rest @ ..] if flag == "--api" => (api.as_os_str(), rest),
         rest => (std::ffi::OsStr::new("vulkan"), rest),
     };
     BACKEND.set(select_backend(api)?).expect("single startup");
+    let mut args = positional.to_vec();
+    let _package = if let Some(path) = args.first() {
+        let package = if path == "--package-from-env" {
+            sashiko_asset::AssetPackage::from_env()?
+        } else {
+            sashiko_asset::AssetPackage::open(path)?
+        };
+        args[0] = package.root().as_os_str().to_owned();
+        Some(package)
+    } else {
+        None
+    };
+    let args = args.as_slice();
     if let [package, view, flag, recipe, rest @ ..] = args
         && (flag == "--edit-lighting" || flag == "--preview-lighting")
     {

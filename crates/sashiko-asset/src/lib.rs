@@ -1,6 +1,8 @@
 //! Cooked asset formats shared by authoring tools and game loaders.
 mod blob;
 mod catalog;
+mod package;
+pub use package::AssetPackage;
 #[cfg(feature = "renderer")]
 mod renderer;
 pub mod scene;

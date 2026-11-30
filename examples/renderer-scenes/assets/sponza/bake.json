@@ -1,0 +1,13 @@
+{
+  "lighting_bake": {
+    "texels_per_metre": 4,
+    "reflection_probes": {
+      "method": "supported",
+      "spacing_metres": 2,
+      "max_probes": 22,
+      "resident_probes": 32,
+      "blended_probes": 4,
+      "repair": true
+    }
+  }
+}

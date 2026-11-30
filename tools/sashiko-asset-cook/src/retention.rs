@@ -311,7 +311,8 @@ impl StoreGuard {
             return Ok(0);
         }
         let objects = self.objects(&candidate)?;
-        let shared = self.objects(&other)?;
+        let mut shared = self.objects(&other)?;
+        shared.extend(self.project_objects()?);
         let mut bytes = 0;
         for (directory, ids) in [
             ("objects", objects.difference(&shared).copied().collect()),
@@ -334,10 +335,18 @@ impl StoreGuard {
         Ok(bytes)
     }
 
+    fn project_objects(&self) -> io::Result<Vec<Digest>> {
+        Ok(entries(&self.root.join("projects/v1/objects"))?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect())
+    }
+
     pub(super) fn gc(&self) -> io::Result<u64> {
         let _idle = self.idle_builds()?;
         let catalogs = self.protected(None)?;
-        let objects = self.objects(&catalogs)?;
+        let mut objects = self.objects(&catalogs)?;
+        objects.extend(self.project_objects()?);
         let mut unused = Vec::new();
         for (directory, live) in [("catalogs", &catalogs), ("objects", &objects)] {
             for (id, path) in entries(&self.root.join(directory))? {
