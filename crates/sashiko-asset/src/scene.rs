@@ -53,6 +53,9 @@ pub struct Placement {
     /// Stable key into the baked surface index, independent of spatial selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lightmap: Option<u32>,
+    /// World bounds of the original static placement for distance-based LOD selection across its lightmap pieces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod_world_bounds: Option<[[f32; 3]; 2]>,
     pub transform: [[f32; 4]; 4],
 }
 
@@ -362,7 +365,11 @@ impl ScenePackage {
         }
         for placement in &self.placements {
             let m = &placement.transform;
-            if placement.primitive >= self.primitives.len()
+            if placement.lod_world_bounds.is_some_and(|[lo, hi]| {
+                (0..3).any(|axis| {
+                    !lo[axis].is_finite() || !hi[axis].is_finite() || lo[axis] > hi[axis]
+                })
+            }) || placement.primitive >= self.primitives.len()
                 || m.iter().flatten().any(|x| !x.is_finite())
                 || m.each_ref().map(|column| column[3]) != [0., 0., 0., 1.]
             {

@@ -295,6 +295,7 @@ fn cook_gltf(
         };
         scene.placements.push(Placement {
             lightmap: None,
+            lod_world_bounds: None,
             primitive: index,
             transform: src.placement(i),
         });

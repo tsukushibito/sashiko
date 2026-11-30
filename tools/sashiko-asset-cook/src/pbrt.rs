@@ -601,6 +601,7 @@ pub(super) fn cook(
         transform.w_axis = ((transform.w_axis.truncate() - origin) * scale).extend(1.);
         scene.placements.push(Placement {
             lightmap: None,
+            lod_world_bounds: None,
             primitive,
             transform: (change_basis() * transform * change_basis()).to_cols_array_2d(),
         });

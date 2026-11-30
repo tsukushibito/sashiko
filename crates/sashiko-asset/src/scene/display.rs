@@ -578,8 +578,15 @@ impl DisplayScene {
                 min = min.min(world.min().into());
                 max = max.max(world.max().into());
             }
+            let lod_bounds = || -> PipelineResult<Bounds> {
+                if let Some([lo, hi]) = placement.lod_world_bounds {
+                    return Ok(Bounds::new(lo, hi)?);
+                }
+                t.bounds(local)
+                    .ok_or_else(|| "unrepresentable LOD bounds".into())
+            };
             if let Some((coarse, min_pixels)) = coarse {
-                let world = t.bounds(local).ok_or("unrepresentable LOD bounds")?;
+                let world = lod_bounds()?;
                 let lo = Vec3::from(world.min());
                 let hi = Vec3::from(world.max());
                 lods.push(PlacementLod {
@@ -592,7 +599,7 @@ impl DisplayScene {
                 });
             }
             if let Some(stream) = &mut stream {
-                let world = t.bounds(local).ok_or("unrepresentable streaming bounds")?;
+                let world = lod_bounds()?;
                 stream.placement(placement.primitive, objects.len(), world, mesh, material);
             }
             let mut object = RenderObject::new(mesh, material).with_transform(t);

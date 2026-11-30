@@ -181,6 +181,47 @@ fn baked_metric_edges_follow_each_placements_world_size() -> Result {
     Ok(())
 }
 
+#[test]
+fn oversized_wall_keeps_original_lod_bounds_across_its_pages() -> Result {
+    let Project(ref d) = Project::new()?;
+    let (mut gltf, mut recipe) = floor_fixture(d)?;
+    let mut data = fs::read(d.join("geometry.bin"))?;
+    for (i, [x, y]) in [[-40f32, 0.], [-40., 0.25], [40., 0.25], [40., 0.]]
+        .into_iter()
+        .enumerate()
+    {
+        for (offset, attr) in [(0, [x, y, 0.]), (48, [0., 0., -1.])] {
+            for (j, v) in attr.into_iter().enumerate() {
+                let at = offset + 12 * i + 4 * j;
+                data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    fs::write(d.join("geometry.bin"), data)?;
+    gltf["accessors"][0]["min"] = json!([-40, 0, 0]);
+    gltf["accessors"][0]["max"] = json!([40, 0.25, 0]);
+    fs::write(d.join("high.gltf"), serde_json::to_vec(&gltf)?)?;
+    gltf["accessors"][2]["count"] = json!(3);
+    fs::write(d.join("low.gltf"), serde_json::to_vec(&gltf)?)?;
+    recipe["reduced_gltf"] = json!({"path":"low.gltf","min_pixels":256});
+    recipe["lighting_bake"] = json!({"metric_charts":true,"texels_per_metre":32,"rays_per_texel":1,
+        "irradiance_probes":{"spacing_metres":8,"max_depth":1},
+        "reflection_probes":{"spacing_metres":20,"max_probes":1}});
+    fs::write(d.join("metric.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["scene", "high.gltf", "metric.json", "out"])?);
+    let scene = sashiko_asset::scene::ScenePackage::open(&d.join("out"))?;
+    assert!(scene.placements.len() > 1);
+    let bounds = scene.placements[0].lod_world_bounds.unwrap();
+    assert!(bounds[0][0] <= -40. && bounds[1][0] >= 40.);
+    assert!(
+        scene
+            .placements
+            .iter()
+            .all(|p| p.lod_world_bounds == Some(bounds) && p.lightmap.is_some())
+    );
+    Ok(())
+}
+
 fn floor_fixture(d: &Path) -> Result<(Value, Value)> {
     let pos = [[-2f32, 0., -2.], [-2., 0., 2.], [2., 0., 2.], [2., 0., -2.]];
     let mut buffer = Vec::new();
