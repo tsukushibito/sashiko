@@ -1,5 +1,5 @@
 //! Camera display processing. Scene-linear film measurements bypass these passes.
-use super::{programs, *};
+use super::*;
 use crate::pipeline::{PipelineResult, PreparedSetup, SceneRenderer};
 use sashiko_renderer_core::{
     graph::ImportImage,
@@ -68,8 +68,12 @@ pub(crate) fn prepare(
     extent: [u32; 2],
     film: bool,
     settings: CameraDisplay,
+    programs: &DisplayPrograms,
 ) -> PipelineResult<()> {
     settings.validate()?;
+    if settings.curve != programs.tone_curve {
+        return Err("camera display curve differs from the imported program".into());
+    }
     if settings.curve == ToneCurve::AgX {
         plan.reserve_texture(LUT, lut_desc())?;
     }
@@ -82,27 +86,24 @@ pub(crate) fn prepare(
     }
     // Reserve both modes so changing camera policy never allocates during play.
     p.reserve_transient_image(METER, scalar())?;
-    p.reserve_dispatch(METER, &programs::meter())?;
+    p.reserve_dispatch(METER, &programs.meter)?;
     p.reserve_transient_image(ADAPT, scalar())?;
     p.reserve_image(scalar(), 2)?;
     p.add_graph_requirements(GraphRequirements::imports(HISTORY, 1, 1)?)?;
     p.add_graph_requirements(GraphRequirements::imports(ADAPT, 1, 1)?)?;
     p.reserve_raster_pass(ADAPT, SampleCount::X1, |pass| {
         pass.attachment()?;
-        pass.draws(&programs::adapt(), 1)
+        pass.draws(&programs.adapt, 1)
     })?;
-    let curve = match settings.curve {
-        ToneCurve::Neutral => programs::display_neutral(),
-        ToneCurve::AgX => programs::display_agx(),
-    };
     p.reserve_raster_pass(OUTPUT, SampleCount::X1, |pass| {
         pass.attachment()?;
-        pass.draws(&curve, 1)
+        pass.draws(&programs.curve, 1)
     })?;
     Ok(())
 }
 
 pub(crate) struct Eye {
+    programs: DisplayPrograms,
     pub settings: CameraDisplay,
     images: [Option<ImportImage>; 2],
     last: usize,
@@ -122,6 +123,7 @@ impl Eye {
         scene: &mut SceneRenderer,
         settings: CameraDisplay,
         agx_lut: Option<&[u8]>,
+        programs: &DisplayPrograms,
     ) -> PipelineResult<Self> {
         let lut = if settings.curve == ToneCurve::AgX {
             let bytes = agx_lut.ok_or("AgX requires the cooked Blender 4.5 Base sRGB LUT")?;
@@ -140,6 +142,7 @@ impl Eye {
             None
         };
         Ok(Self {
+            programs: programs.clone(),
             settings,
             images: [None, None],
             last: 0,
@@ -183,7 +186,7 @@ impl Eye {
                 let meter = g.image(METER, scalar())?;
                 g.dispatch(
                     METER,
-                    &programs::meter(),
+                    &self.programs.meter,
                     &[binding(g, hdr, 0, 0)?, binding(g, meter, 1, 0)?],
                 )?;
                 let slot = 1 - self.last;
@@ -210,7 +213,7 @@ impl Eye {
                     g,
                     ADAPT,
                     destination,
-                    &programs::adapt(),
+                    &self.programs.adapt,
                     &[binding(g, meter, 0, 0)?, binding(g, previous, 0, 1)?],
                     &[dt.to_bits(), reset, u32::from(self.locked)],
                 )?;
@@ -232,7 +235,7 @@ impl Eye {
                 g,
                 OUTPUT,
                 target,
-                &programs::display_agx(),
+                &self.programs.curve,
                 &[source, exposure, binding(g, lut, 0, 2)?],
                 &constants,
             )?;
@@ -241,7 +244,7 @@ impl Eye {
                 g,
                 OUTPUT,
                 target,
-                &programs::display_neutral(),
+                &self.programs.curve,
                 &[source, exposure],
                 &constants,
             )?;

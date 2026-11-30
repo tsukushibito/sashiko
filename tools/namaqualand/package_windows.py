@@ -56,11 +56,11 @@ def notices(archive, repo):
     archive.writestr("notices/dependencies.json", json.dumps(index, indent=2))
 
 
-def add_shaders(archive, repo, staging):
+def add_shaders(archive, repo, staging, agx):
     # The launcher exposes D3D12 and --vulkan.
     for backend in ("d3d12", "vulkan"):
         subprocess.run(["cargo", "run", "--locked", "-p", "renderer-scenes", "--bin",
-                        "scene-shader-plan", "--", "namaqualand", backend, "--package",
+                        "scene-shader-plan", "--", "namaqualand", backend, *(["--agx"] if agx else []), "--package",
                         repo / "assets/bistro/shaders", staging], cwd=repo, check=True)
         manifest = staging / backend / "manifest.json"
         archive.write(manifest, f"scene/shaders/{backend}/manifest.json")
@@ -91,7 +91,7 @@ def build(args):
                 raise ValueError(f"Cooked object mismatch {key}")
             archive.write(blob, "scene/objects/" + key)
         with tempfile.TemporaryDirectory(dir=args.output) as staging:
-            add_shaders(archive, repo, Path(staging))
+            add_shaders(archive, repo, Path(staging), args.scene / "agx-base.rgba16f" in display)
         notices(archive, repo)
     constants = {"FileName": bundle.name, "Sha256": digest(bundle)}
     with tempfile.TemporaryDirectory(dir=args.output) as temp:

@@ -155,6 +155,15 @@ impl FrameDestination {
 pub(crate) struct FramePrograms {
     pub(crate) canvas: FrameCanvas,
     pub(crate) film: Option<output::FilmProgram>,
+    pub(crate) display: Option<output::DisplayPrograms>,
+}
+
+impl FramePrograms {
+    fn display(&self) -> PipelineResult<&output::DisplayPrograms> {
+        self.display
+            .as_ref()
+            .ok_or_else(|| "camera display requires imported display programs".into())
+    }
 }
 
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
@@ -243,7 +252,13 @@ impl Renderer {
             }
         };
         if let Some(settings) = config.display {
-            output::exposure::prepare(&mut plan, scene.extent, programs.film.is_some(), settings)?;
+            output::exposure::prepare(
+                &mut plan,
+                scene.extent,
+                programs.film.is_some(),
+                settings,
+                programs.display()?,
+            )?;
         }
         let prep = plan.preparation_mut();
         if canvas.image.is_some() {
@@ -390,7 +405,9 @@ impl Renderer {
         let mut drawing = plan.build(backend)?;
         let eye = config
             .display
-            .map(|s| output::exposure::Eye::new(&mut drawing, s, agx_lut))
+            .map(|s| {
+                output::exposure::Eye::new(&mut drawing, s, agx_lut, frame_programs.display()?)
+            })
             .transpose()?;
         Ok(Self {
             config,

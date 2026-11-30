@@ -157,7 +157,14 @@ impl WindowRenderer {
         let mut drawing = plan.begin_with_runtime(runtime)?.wait()?;
         let eye = config
             .display
-            .map(|s| crate::passes::output::exposure::Eye::new(&mut drawing, s, agx_lut))
+            .map(|s| {
+                crate::passes::output::exposure::Eye::new(
+                    &mut drawing,
+                    s,
+                    agx_lut,
+                    frame_programs.display()?,
+                )
+            })
             .transpose()?;
         Ok(Self {
             presenter,

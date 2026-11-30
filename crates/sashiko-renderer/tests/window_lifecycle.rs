@@ -3,6 +3,8 @@
     feature = "presentation",
     any(feature = "vulkan", feature = "d3d12")
 ))]
+#[path = "support/display.rs"]
+mod display;
 use sashiko_renderer::WindowRenderer;
 #[path = "../examples/support/validation.rs"]
 mod validation;
@@ -86,7 +88,8 @@ fn present_before_and_after_suspension_and_resize() -> PipelineResult<()> {
             Arc::clone(&window),
             config,
             camera,
-            SceneAssets::new(&mut meshes, &mut materials, &[]),
+            SceneAssets::new(&mut meshes, &mut materials, &[])
+                .with_display_programs(display::neutral(config)?),
         )?;
         let diffuse = sashiko_renderer::pbr::BakedLighting::uniform([[0.4; 3]])?;
         let lighting = view.load_probe_lighting(sashiko_renderer::pipeline::ProbeLighting {

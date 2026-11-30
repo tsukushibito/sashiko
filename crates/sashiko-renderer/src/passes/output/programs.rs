@@ -243,84 +243,118 @@ const fn sampled(binding: u32) -> BindingLayout {
         stages: ShaderStages::FRAGMENT,
     }
 }
-macro_rules! display_program {
-    ($name:ident,$module:literal,$bytes:expr,$slots:expr,$nonfiltering:expr) => {
-        pub(crate) const fn $name() -> ManagedRasterProgram {
-            static PROGRAM: RasterProgramDescriptor = RasterProgramDescriptor {
-                parameters: RasterParameterLayout {
-                    size: $bytes,
-                    stages: ShaderStages::FRAGMENT,
-                },
-                bindings: $slots,
-                binding_bytes: &[0; $slots.len()],
-                sampling_pairs: &[],
-                shaders: fullscreen_triangle_shaders(
-            packaged_shaders!(module:$module,folder:"",nonfiltering:$nonfiltering),
-                    Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
-                        register: 7,
-                        space: 0,
-                    }),
-                ),
-                ..TONE_NEUTRAL
-            };
-            // SAFETY: Each fullscreen kernel uses the declared read-only images,
-            // constants and one color attachment. All texel addresses are bounded.
-            unsafe { ManagedRasterProgram::from_trusted_descriptor(&PROGRAM) }
-        }
-    };
-}
-display_program!(
-    adapt,
-    "exposure_adapt.frag",
-    12,
-    &[sampled(0), sampled(1)],
-    &[(0, 0), (0, 1)]
-);
-display_program!(
-    display_neutral,
-    "display_curve.frag",
-    8,
-    &[sampled(0), sampled(1)],
-    &[(0, 0), (0, 1)]
-);
-display_program!(
-    display_agx,
-    "display_agx.frag",
-    8,
-    &[sampled(0), sampled(1), sampled(2)],
-    &[(0, 0), (0, 1), (0, 2)]
-);
+use sashiko_renderer_core::program::{
+    ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups, ManagedProgram,
+    ShaderImportError,
+};
 
-pub(crate) const fn meter() -> sashiko_renderer_core::program::ManagedProgram {
-    use sashiko_renderer_core::program::{
-        ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups, ManagedProgram,
-    };
-    static PROGRAM: ComputeProgramDescriptor = ComputeProgramDescriptor {
-        entry: "main",
-        workgroup_size: [64, 1, 1],
-        bindings: &[
-            BindingLayout {
-                stages: ShaderStages::COMPUTE,
-                ..sampled(0)
-            },
-            BindingLayout {
-                group: 1,
-                binding: 0,
-                stages: ShaderStages::COMPUTE,
-                kind: BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
-                min_size: 0,
-            },
-        ],
-        dispatch: DispatchContract {
-            workgroups: DispatchWorkgroups::Image2d {
-                group: 1,
-                binding: 0,
-            },
-            bytes: &[0, 0],
-        },
-        shaders: packaged_shaders!(module:"exposure_meter.comp",folder:"",nonfiltering:&[(0,0)]),
-    };
-    // SAFETY: One group is dispatched for a single output texel. All 64 lanes
-    // reach both barriers and atomically accumulate bounded histogram indices.
-    unsafe { ManagedProgram::from_trusted_descriptor(&PROGRAM) }
+/// The camera supports switching between automatic and fixed exposure at runtime.
+#[derive(Clone, Debug)]
+pub struct DisplayPrograms {
+    pub(super) meter: ManagedProgram,
+    pub(super) adapt: ManagedRasterProgram,
+    pub(super) curve: ManagedRasterProgram,
+    pub(super) tone_curve: super::ToneCurve,
 }
+
+impl DisplayPrograms {
+    pub const fn modules(curve: super::ToneCurve) -> [&'static str; 3] {
+        [
+            "exposure_meter.comp",
+            "exposure_adapt.frag",
+            match curve {
+                super::ToneCurve::Neutral => "display_curve.frag",
+                super::ToneCurve::AgX => "display_agx.frag",
+            },
+        ]
+    }
+
+    pub fn import<E: From<ShaderImportError>>(
+        tone_curve: super::ToneCurve,
+        format: crate::shader_assets::ShaderFormat,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
+    ) -> Result<Self, E> {
+        let [meter, adapt, curve] = Self::modules(tone_curve);
+        let bytes = read(meter)?;
+        let shaders = crate::shader_assets::module(format, meter, &bytes, &[(0, 0)])?;
+        // SAFETY: the digest pins the 64-lane histogram to its reviewed dispatch and storage ABI.
+        let meter = unsafe {
+            ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                shaders,
+                ..METER
+            })
+        }?;
+        let mut raster = |module, layout, slots| -> Result<_, E> {
+            let bytes = read(module)?;
+            let stages = crate::shader_assets::module(format, module, &bytes, slots)?;
+            let shaders = fullscreen_triangle_shaders(
+                stages,
+                Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
+                    register: 7,
+                    space: 0,
+                }),
+            );
+            // SAFETY: the selected fragment digest fixes its sampled inputs and inline constants.
+            Ok(unsafe { ManagedRasterProgram::from_trusted_template(layout, shaders)? })
+        };
+        let adapt = raster(adapt, &ADAPT, &[(0, 0), (0, 1)])?;
+        let curve = match tone_curve {
+            super::ToneCurve::Neutral => raster(curve, &DISPLAY, &[(0, 0), (0, 1)])?,
+            super::ToneCurve::AgX => raster(curve, &AGX, &[(0, 0), (0, 1), (0, 2)])?,
+        };
+        Ok(Self {
+            meter,
+            adapt,
+            curve,
+            tone_curve,
+        })
+    }
+}
+
+const ADAPT: RasterProgramDescriptor = RasterProgramDescriptor {
+    parameters: RasterParameterLayout {
+        size: 12,
+        stages: ShaderStages::FRAGMENT,
+    },
+    bindings: &[sampled(0), sampled(1)],
+    binding_bytes: &[0; 2],
+    sampling_pairs: &[],
+    ..TONE_LAYOUT
+};
+const DISPLAY: RasterProgramDescriptor = RasterProgramDescriptor {
+    parameters: RasterParameterLayout {
+        size: 8,
+        stages: ShaderStages::FRAGMENT,
+    },
+    ..ADAPT
+};
+const AGX: RasterProgramDescriptor = RasterProgramDescriptor {
+    bindings: &[sampled(0), sampled(1), sampled(2)],
+    binding_bytes: &[0; 3],
+    ..DISPLAY
+};
+const METER: ComputeProgramDescriptor = ComputeProgramDescriptor {
+    entry: "main",
+    workgroup_size: [64, 1, 1],
+    bindings: &[
+        BindingLayout {
+            stages: ShaderStages::COMPUTE,
+            ..sampled(0)
+        },
+        BindingLayout {
+            group: 1,
+            binding: 0,
+            stages: ShaderStages::COMPUTE,
+            kind: BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+            min_size: 0,
+        },
+    ],
+    dispatch: DispatchContract {
+        workgroups: DispatchWorkgroups::Image2d {
+            group: 1,
+            binding: 0,
+        },
+        bytes: &[0, 0],
+    },
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+};

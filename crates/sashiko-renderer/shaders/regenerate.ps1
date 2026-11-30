@@ -53,6 +53,7 @@ $variants = foreach ($name in $shaders) {
     @{
         Name = $name
         ApplicationAssets = if ($name.StartsWith('bloom_') -or $name -cin @(
+            'exposure_meter.comp', 'exposure_adapt.frag', 'display_curve.frag', 'display_agx.frag',
             'film_composite.frag', 'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag',
             'forward_plus.comp'
         )) { 'assets/bistro/shaders' }

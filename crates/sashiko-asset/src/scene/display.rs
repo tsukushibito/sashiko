@@ -638,14 +638,28 @@ impl DisplayScene {
         directory: &Path,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
     ) -> PipelineResult<SceneAssets<'_>> {
-        use sashiko_renderer::passes::output::FilmProgram;
-        if self.film.is_none() {
-            return Ok(self.assets());
+        use sashiko_renderer::passes::output::{DisplayPrograms, FilmProgram};
+        let film = self.film.is_some();
+        let display = self.display;
+        let mut assets = self.assets();
+        if film || display.is_some() {
+            let format = backend.shader_format();
+            let shaders = super::SceneShaders::open(&directory.join("shaders"), format)?;
+            if film {
+                assets = assets.with_film_program(FilmProgram::import(
+                    format,
+                    &shaders.read(FilmProgram::MODULE)?,
+                )?);
+            }
+            if let Some(settings) = display {
+                assets = assets.with_display_programs(DisplayPrograms::import(
+                    settings.curve,
+                    format,
+                    |name| shaders.read(name),
+                )?);
+            }
         }
-        let format = backend.shader_format();
-        let shaders = super::SceneShaders::open(&directory.join("shaders"), format)?;
-        let film = FilmProgram::import(format, &shaders.read(FilmProgram::MODULE)?)?;
-        Ok(self.assets().with_film_program(film))
+        Ok(assets)
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {

@@ -104,6 +104,15 @@ impl<'a> SceneAssets<'a> {
         self.frame_programs.canvas = canvas;
         self
     }
+    /// Supply metering, adaptation and the selected camera display curve.
+    pub fn with_display_programs(
+        mut self,
+        programs: crate::passes::output::DisplayPrograms,
+    ) -> Self {
+        self.frame_programs.display = Some(programs);
+        self
+    }
+
     /// Supply the composite used when drawing a sky or a physical film.
     pub fn with_film_program(mut self, program: crate::passes::output::FilmProgram) -> Self {
         self.frame_programs.film = Some(program);
