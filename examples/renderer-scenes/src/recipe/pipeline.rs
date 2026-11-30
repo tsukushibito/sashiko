@@ -148,6 +148,9 @@ pub(super) struct Budget {
     pub vulkan_shader_bindings: u32,
     pub buffers: Vec<(u64, usize)>,
     pub images: Vec<(ImageDesc, usize)>,
+    lightmap_images: Vec<(ImageDesc, Option<ImageDesc>)>,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu"))]
+    pub material_requires_bc: bool,
     pub buffer_count: usize,
     pub physical_resources: usize,
     pub max_buffer_bytes: u64,
@@ -178,6 +181,33 @@ fn add_instances<T: PartialEq>(classes: &mut Vec<(T, usize)>, desc: T, count: us
 }
 
 impl Budget {
+    // Choose each page before creating resources. Both the data and the
+    // auxiliary image must be supported for the compact shader to be used.
+    pub fn select_lightmap_formats(
+        &mut self,
+        mut supported: impl FnMut(ImageDesc, bool) -> Result<bool, Error>,
+    ) -> Result<(), Error> {
+        for (color, aux) in &mut self.lightmap_images {
+            let Some(aux_desc) = *aux else { continue };
+            if supported(*color, true)? && supported(aux_desc, false)? {
+                continue;
+            }
+            for desc in [*color, aux_desc] {
+                let group = self
+                    .images
+                    .iter_mut()
+                    .find(|(other, _)| *other == desc)
+                    .expect("reserved surface image");
+                group.1 -= 1;
+            }
+            *color = ImageDesc::rgba32_float(color.width, color.height);
+            *aux = None;
+            add_instances(&mut self.images, *color, 1);
+        }
+        self.images.retain(|(_, n)| *n > 0);
+        Ok(())
+    }
+
     fn frame_buffers(prepared: &PreparedSet) -> impl Iterator<Item = (u64, usize)> + '_ {
         prepared
             .working_set()
@@ -287,6 +317,32 @@ impl Budget {
         let prepared = PreparedSet::new(options, scene, packed.as_deref(), background)?;
         let defaults = prepared.main.defaults();
         let packed_buffers = packed.as_ref().map_or(0, |_| 2 + usize::from(indirect));
+        let allow_compact = !(options.shadow_demo.is_some()
+            && (options.pipeline.uses_local_lights()
+                || options.look == crate::shared::camera::Look::O3deAtrium));
+        let lightmap_images = environment
+            .lightmaps
+            .iter()
+            .map(|page| {
+                let [w, h] = page.extent;
+                let aux = page
+                    .auxiliary_bytes
+                    .filter(|_| allow_compact)
+                    .map(pbr::compact_auxiliary_desc)
+                    .transpose()?;
+                let color = if aux.is_some() {
+                    ImageDesc::texture_2d(w, h, sashiko_renderer_core::ImageFormat::Bc6hRgbUfloat)
+                } else {
+                    ImageDesc::rgba32_float(w, h)
+                };
+                Ok::<_, GraphError>((color, aux))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let surface_images = lightmap_images.len()
+            + lightmap_images
+                .iter()
+                .filter(|(_, aux)| aux.is_some())
+                .count();
         let surface_count = scene
             .primitives
             .iter()
@@ -388,9 +444,14 @@ impl Budget {
             .images()
             .into_iter()
             .chain(&environment.reflection_probes)
-            .chain(&environment.lightmaps)
         {
             add_image(environment_desc(image), 1);
+        }
+        for &(desc, aux) in &lightmap_images {
+            add_image(desc, 1);
+            if let Some(aux) = aux {
+                add_image(aux, 1);
+            }
         }
         let mut check_images = 0;
         let mut probe_upload_bytes = 0;
@@ -419,14 +480,14 @@ impl Budget {
         let requirements = prepared.reservation.graph_requirements();
         let resources = buffer_count
             + scene.images.len()
-            + 3 + usize::from(environment.reflection_probes.is_some()) + environment.lightmaps.len() // IBL
+            + 3 + usize::from(environment.reflection_probes.is_some()) + surface_images // IBL
             + shadow::CASCADE_COUNT // cached imports
             + requirements.resources;
         let physical_resources = buffer_count
             + scene.images.len()
             + 3
             + usize::from(environment.reflection_probes.is_some())
-            + environment.lightmaps.len()
+            + surface_images
             + frame_instances
             + frame_buffers
             + check_images
@@ -485,8 +546,20 @@ impl Budget {
                     .images()
                     .into_iter()
                     .chain(&environment.reflection_probes)
-                    .chain(&environment.lightmaps)
                     .map(|image| crate::shared::asset::staging_bytes(environment_desc(image)))
+                    .max()
+                    .unwrap_or(0),
+            )
+            .max(
+                lightmap_images
+                    .iter()
+                    .map(|&(desc, aux)| {
+                        // The device is selected after these staging limits are built.
+                        // Include the CPU-expanded page in case BC6H is unavailable.
+                        let fallback = ImageDesc::rgba32_float(desc.width, desc.height);
+                        crate::shared::asset::staging_bytes(fallback)
+                            .max(aux.map_or(0, crate::shared::asset::staging_bytes))
+                    })
                     .max()
                     .unwrap_or(0),
             )
@@ -532,6 +605,17 @@ impl Budget {
             vulkan_shader_bindings,
             buffers,
             images,
+            lightmap_images,
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu"))]
+            material_requires_bc: scene
+                .images
+                .iter()
+                .any(|i| i.desc().format.is_block_compressed())
+                || environment
+                    .images()
+                    .into_iter()
+                    .chain(&environment.reflection_probes)
+                    .any(|i| i.format.is_block_compressed()),
             buffer_count: buffer_count + frame_buffers,
             physical_resources,
             max_buffer_bytes,
@@ -577,7 +661,7 @@ pub(super) struct Resident {
     pub materials: Vec<ResidentMaterialUniform>,
     surfaces: standard_forward::SurfaceTable,
     pub images: Vec<ManagedImage>,
-    pub lightmap_pages: Vec<ManagedImage>,
+    lightmap_pages: Vec<(ManagedImage, Option<ManagedImage>)>,
     lightmap_uv: Vec<Option<ImportBuffer>>,
     pub reflection_probes: Option<ManagedImage>,
     pub environment: [ManagedImage; 3],
@@ -992,38 +1076,48 @@ impl Resident {
                 eprintln!("Bistro image upload {}/{}", index + 1, scene.images.len());
             }
         }
+        let mut upload_image = async |desc, bytes: &[u8]| -> Result<ManagedImage, Error> {
+            let (frame, texture) =
+                backend.upload_texture(&mut pool, "lighting texture", desc, bytes)?;
+            drop(super::backend::wait_upload(backend, frame).await?);
+            Ok(texture)
+        };
         let mut upload_environment =
-            async |image: &ibl::Image, bytes: &[u8]| -> Result<ManagedImage, Error> {
-                let (frame, texture) = backend.upload_texture(
-                    &mut pool,
-                    "environment texture",
-                    environment_desc(image),
-                    bytes,
-                )?;
-                drop(super::backend::wait_upload(backend, frame).await?);
-                Ok(texture)
-            };
+            async |image: &ibl::Image| upload_image(environment_desc(image), &image.bytes).await;
         let environment_images = [
-            upload_environment(&environment.diffuse, &environment.diffuse.bytes).await?,
-            upload_environment(&environment.specular, &environment.specular.bytes).await?,
-            upload_environment(&environment.brdf, &environment.brdf.bytes).await?,
+            upload_environment(&environment.diffuse).await?,
+            upload_environment(&environment.specular).await?,
+            upload_environment(&environment.brdf).await?,
         ];
-        let mut lightmap_pages = Vec::with_capacity(environment.lightmaps.len());
-        for image in &environment.lightmaps {
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu"))]
-            let bytes = match lightmaps {
-                Some(source) => source.page(lightmap_pages.len()).await?,
-                None => image.bytes.clone(),
-            };
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")))]
-            let bytes = &image.bytes;
-            lightmap_pages.push(upload_environment(image, bytes.as_slice()).await?);
-        }
         let reflection_probes = if let Some(image) = &environment.reflection_probes {
-            Some(upload_environment(image, &image.bytes).await?)
+            Some(upload_environment(image).await?)
         } else {
             None
         };
+        let mut lightmap_pages = Vec::with_capacity(environment.lightmaps.len());
+        for (i, page) in environment.lightmaps.iter().enumerate() {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu"))]
+            let fetched = if let Some(source) = lightmaps {
+                Some(source.page(i).await?)
+            } else {
+                None
+            };
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")))]
+            let fetched = None;
+            let payload = page
+                .payload
+                .as_ref()
+                .or(fetched.as_ref())
+                .ok_or("missing surface page payload")?;
+            let upload = payload.upload_images(budget.lightmap_images[i].1.is_some())?;
+            let color = upload_image(upload.irradiance.0, upload.irradiance.1.as_ref()).await?;
+            let auxiliary = if let Some((desc, bytes)) = upload.auxiliary {
+                Some(upload_image(desc, &bytes).await?)
+            } else {
+                None
+            };
+            lightmap_pages.push((color, auxiliary));
+        }
         let scene_bounds = primitive_bounds
             .iter()
             .copied()
@@ -1113,7 +1207,7 @@ pub(super) struct Workspace {
     pub shadow_metrics: (u64, pbr::ShadowTileStats),
     crowd: Option<super::indirect_shadow_demo::Crowd>,
     lightmap_uv: Vec<Option<BufferHandle>>,
-    lightmap_pages: Vec<ImageView>,
+    lightmap_pages: Vec<(ImageView, Option<ImageView>)>,
     vertices: Vec<BufferHandle>,
     indices: Vec<BufferHandle>,
     materials: Vec<MaterialUniform>,
@@ -1905,11 +1999,17 @@ fn import_frame(
         );
     }
     workspace.lightmap_pages.clear();
-    for page in &resident.lightmap_pages {
-        let image = graph.import_image("static irradiance", page.snapshot())?;
-        workspace
-            .lightmap_pages
-            .push(graph.image_view(image, 0, 0)?);
+    for (page, aux) in &resident.lightmap_pages {
+        let mut import = |name, image: &ManagedImage| -> Result<ImageView, GraphError> {
+            let handle = graph.import_image(name, image.snapshot())?;
+            graph.image_view(handle, 0, 0)
+        };
+        workspace.lightmap_pages.push((
+            import("static irradiance", page)?,
+            aux.as_ref()
+                .map(|image| import("lightmap sky mask", image))
+                .transpose()?,
+        ));
     }
 
     for value in &resident.vertices {
@@ -2254,6 +2354,47 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_surface_images_reserve_only_the_fallback() {
+        let mut env = ibl::Environment::fixture();
+        env.lightmaps.extend((0..2).map(|_| ibl::SurfacePage {
+            extent: [64, 64],
+            auxiliary_bytes: Some(512),
+            payload: None,
+        }));
+        let mut budget = Budget::new(
+            &Scene::fixture(false),
+            &env,
+            &tiny_output_options(),
+            [0.0; 3],
+        )
+        .unwrap();
+        let (bc6h, auxiliary) = budget.lightmap_images[0];
+        let auxiliary = auxiliary.unwrap();
+        let count = |budget: &Budget, target| {
+            budget
+                .images
+                .iter()
+                .filter(|(desc, _)| *desc == target)
+                .map(|(_, n)| *n)
+                .sum::<usize>()
+        };
+        assert_eq!(count(&budget, bc6h), 2);
+        // Lack of support for just the companion image invalidates the pair.
+        budget
+            .select_lightmap_formats(|desc, linear| {
+                assert_eq!(linear, desc == bc6h);
+                Ok(desc != auxiliary)
+            })
+            .unwrap();
+        let fallback = ImageDesc::rgba32_float(64, 64);
+        assert_eq!(budget.lightmap_images, [(fallback, None); 2]);
+        assert_eq!(count(&budget, bc6h), 0);
+        assert_eq!(count(&budget, auxiliary), 0);
+        assert_eq!(count(&budget, fallback), 2);
+        assert!(budget.upload_bytes >= crate::shared::asset::staging_bytes(fallback));
+    }
+
+    #[test]
     fn upload_budget_covers_direct_forward_plus_with_model_transforms() {
         let mut options = tiny_output_options();
         options.width = 129;
@@ -2280,8 +2421,8 @@ mod tests {
         let mut options = tiny_output_options();
         options.api = "d3d12".into();
         let environment = ibl::Environment::fixture();
-        let budget = Budget::new(&scene, &environment, &options, [0.0; 3]).unwrap();
-        let mut backend = super::super::backend::create(&options, &budget).unwrap();
+        let mut budget = Budget::new(&scene, &environment, &options, [0.0; 3]).unwrap();
+        let mut backend = super::super::backend::create(&options, &mut budget).unwrap();
         let resident = Resident::upload(
             &mut backend,
             &scene,

@@ -358,20 +358,7 @@ impl Options {
                 triangles += u64::from(p.index_count / 3);
                 p.surface = Some(address);
             }
-            env.lightmaps = pages
-                .into_iter()
-                .map(|page| {
-                    let [width, height] = page.extent();
-                    let bytes = page.into_rgba32f();
-                    ibl::Image {
-                        format: sashiko_renderer_core::ImageFormat::Rgba32Float,
-                        width,
-                        height,
-                        mips: std::iter::once(0..bytes.len()).collect(),
-                        bytes,
-                    }
-                })
-                .collect();
+            env.lightmaps = pages.into_iter().map(ibl::SurfacePage::from).collect();
             env.identity["static_triangles"] = serde_json::json!(triangles);
             let [width, height] = volume.extent();
             let bytes = volume.into_rgba32f();
@@ -1066,7 +1053,7 @@ mod tests {
         Error,
     > {
         let mut budget = pipeline::Budget::new(scene, environment, options, background)?;
-        let mut backend = backend::create(options, &budget)?;
+        let mut backend = backend::create(options, &mut budget)?;
         let resident =
             pipeline::Resident::upload(&mut backend, scene, environment, &budget, uniform)?;
         let mut pool = sashiko_renderer_core::graph::GraphPool::new(budget.graph, 2)?;

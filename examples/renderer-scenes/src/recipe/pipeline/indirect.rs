@@ -19,8 +19,9 @@ use sashiko_renderer::{
 use sashiko_renderer_core::graph::GraphPool;
 use sashiko_renderer_core::{
     graph::{
-        BufferHandle, Graph, GraphError, ImportBuffer, IndexedIndirectArgs, IndexedIndirectTable,
-        IndexedIndirectTemplate, RasterBindings, RasterConstants, RasterDraw, RasterPass,
+        BufferHandle, Graph, GraphError, ImageView, ImportBuffer, IndexedIndirectArgs,
+        IndexedIndirectTable, IndexedIndirectTemplate, RasterBindings, RasterConstants, RasterDraw,
+        RasterPass,
     },
     program::ManagedRasterProgram,
 };
@@ -307,15 +308,17 @@ impl Frame<'_> {
         out: &mut Vec<pbr::Draw>,
         visible: impl Fn(usize) -> bool,
         include_material: impl Fn(usize) -> bool,
-        pages: &[sashiko_renderer_core::graph::ImageView],
+        pages: &[(ImageView, Option<ImageView>)],
     ) {
         for (index, g) in self.layout.groups.iter().enumerate() {
             if !include_material(g.material) {
                 continue;
             }
-            let surface = g
-                .page
-                .map(|page| pbr::DrawLightmap::packed(self.lightmap_uv.unwrap(), pages[page]));
+            let surface = g.page.map(|page| {
+                let (color, aux) = pages[page];
+                let surface = pbr::DrawLightmap::packed(self.lightmap_uv.unwrap(), color);
+                aux.map_or(surface, |image| surface.with_auxiliary(image))
+            });
             if let Some(commands) = self.commands {
                 if let Some(args) = commands[index] {
                     out.push(match surface {

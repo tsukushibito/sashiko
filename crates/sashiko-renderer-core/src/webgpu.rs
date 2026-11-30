@@ -25,10 +25,12 @@ pub struct CanvasTarget {
 }
 
 impl CanvasTarget {
-    /// Negotiate the features and limits required by a prepared scene.
+    /// Require the scene's baseline features and enable its optional features
+    /// when supported by this adapter. The host can inspect the resulting device.
     pub async fn attach(
         canvas: HtmlCanvasElement,
         features: wgpu::Features,
+        optional_features: wgpu::Features,
         limits: wgpu::Limits,
     ) -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -52,7 +54,7 @@ impl CanvasTarget {
         }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                required_features: features,
+                required_features: features | (optional_features & adapter.features()),
                 required_limits: limits,
                 ..Default::default()
             })

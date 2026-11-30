@@ -572,7 +572,7 @@ pub(super) fn execute(options: &Options) -> Result<(), Error> {
         budget.physical_resources
     );
     let stage = Instant::now();
-    let mut backend = backend::create(options, &budget)?;
+    let mut backend = backend::create(options, &mut budget)?;
     let native_prepare_ns = stage.elapsed().as_nanos() as u64;
     let mut resource_stages = json!({});
     if options.resource_checks {
