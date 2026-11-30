@@ -172,6 +172,8 @@ mod tests {
             tiles.insert((0, x, z), id);
             entries.push(Entry {
                 placement: id,
+                source_placement: 0,
+                back_lightmap: false,
                 terrain_tile: Some([x, z]),
                 min: [x as f32, 0., z as f32],
                 max: [(x + 1) as f32, 0., (z + 1) as f32],
