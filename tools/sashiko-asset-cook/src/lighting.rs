@@ -4,6 +4,7 @@ mod materials;
 mod placement_metrics;
 mod probe_cache;
 mod reflections;
+mod seams;
 mod tiles;
 use crate::{Error, scene::object};
 use glam::{Vec2, Vec3};
@@ -409,6 +410,12 @@ pub(crate) fn run(
         .iter()
         .map(|l| (l.source.hash, l.reduced))
         .collect();
+    let mut seams = seams::Seams::default();
+    let divided: HashSet<_> = chart_sources
+        .iter()
+        .enumerate()
+        .filter_map(|(id, &source)| (id != source).then_some(source))
+        .collect();
     let mut entries = Vec::new();
     let mut receivers = Vec::new();
     let mut uv_objects = BTreeMap::new();
@@ -529,6 +536,16 @@ pub(crate) fn run(
                 }
                 let uv = &uv_cache[&key][&reference.hash];
                 let offset = u32::try_from(vertices.len())?;
+                if divided.contains(&chart_sources[id]) {
+                    seams.collect(
+                        chart_sources[id],
+                        level,
+                        receivers.len(),
+                        m,
+                        offset,
+                        winding,
+                    );
+                }
                 for face in m.indices.as_chunks::<3>().0 {
                     for i in winding {
                         indices.push(
@@ -592,6 +609,7 @@ pub(crate) fn run(
             issue,
         });
     }
+    seams.fill(&mut receivers)?;
     let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
         .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
     let cost = layout.resident_bytes();
