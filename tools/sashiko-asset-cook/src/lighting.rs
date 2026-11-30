@@ -1,3 +1,4 @@
+mod audit;
 mod charts;
 mod gutters;
 mod materials;
@@ -318,7 +319,7 @@ pub(crate) fn run(
         scene,
         &terrain,
         &settings.probe_primitives,
-        &metrics.reference,
+        &metrics,
         dir,
         &mut meshes,
         preview,
@@ -402,6 +403,13 @@ pub(crate) fn run(
                 } else {
                     std::array::from_fn(|axis| extent[axis].max(chart.minimum[axis]))
                 };
+            } else if ground && let Some(local_density) = metrics.placements[id] {
+                extent = charts::terrain_extent(
+                    &source,
+                    (reduced != prim.mesh).then_some(&*low),
+                    local_density,
+                )
+                .ok_or("metric terrain projection exceeds a surface page")?;
             }
             if extent.iter().any(|&n| n > 2046) {
                 return Err(format!(
@@ -536,6 +544,7 @@ pub(crate) fn run(
     let cost = layout.resident_bytes();
     if preview {
         let report = serde_json::json!({
+            "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.texels_per_metre.unwrap_or(16.)),
             "surface_bytes": cost, "surface_pages": layout.gpu_page_count(),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
