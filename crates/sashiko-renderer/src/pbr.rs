@@ -13,7 +13,8 @@ mod history;
 mod probes;
 mod surface_lightmaps;
 pub use surface_lightmaps::{
-    LightmapAddress, LightmapPage, SurfaceLightmapIndex, SurfaceLightmaps, SurfacePageRecord,
+    CompactSurfacePage, LightmapAddress, LightmapPage, SurfaceLightmapIndex, SurfaceLightmaps,
+    SurfacePageRecord,
 };
 mod reflections;
 pub use probes::{BakedLighting, BakedLightingView, DiffuseLighting, ProbeShOrder};
