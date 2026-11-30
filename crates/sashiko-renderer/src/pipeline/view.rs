@@ -210,7 +210,12 @@ impl StandardPipeline {
 
     /// Standard Forward view without MSAA or shadows.
     pub fn forward(extent: [u32; 2], limits: SceneLimits) -> Result<Self, GraphError> {
-        Self::new(Technique::Forward, StandardConfig::new(extent), limits, &[])
+        Self::new(
+            super::GeometryPrograms::Forward,
+            StandardConfig::new(extent),
+            limits,
+            &[],
+        )
     }
 
     /// Include the per-view working set once per simultaneous view in a Graph.

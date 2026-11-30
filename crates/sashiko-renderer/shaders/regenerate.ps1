@@ -52,7 +52,9 @@ $variants = foreach ($name in $shaders) {
         ($stage -ceq 'vert' -and $name.Contains('_transformed'))
     @{
         Name = $name
-        ApplicationAssets = if ($name.StartsWith('bloom_') -or $name -ceq 'frustum_visibility.comp') { 'assets/bistro/shaders' }
+        ApplicationAssets = if ($name.StartsWith('bloom_') -or $name -cin @(
+            'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag'
+        )) { 'assets/bistro/shaders' }
             elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
             elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'examples/survivor/tests/fixtures/shaders' }
         Source = $shaderSource + '.hlsl'

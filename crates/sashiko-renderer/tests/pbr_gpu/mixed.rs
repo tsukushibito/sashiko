@@ -6,8 +6,8 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr,
     pipeline::{
-        CameraView, RenderObject, SceneInput, StandardConfig, StandardPipeline, ViewId,
-        ViewRenderer,
+        CameraView, GeometryPrograms, RenderObject, SceneInput, StandardConfig, StandardPipeline,
+        ViewId, ViewRenderer,
     },
     unlit_forward::{self, IDENTITY},
 };
@@ -90,8 +90,17 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     })?;
     let green = materials.create_custom(&opaque, &[("color", Value::Color([0., 0.6, 0., 1.]))])?;
     let blue = materials.create_custom(&blend, &[("color", Value::Color([0., 0., 1., 0.5]))])?;
+    let format = config.shader_format();
+    let programs = GeometryPrograms::import(technique, format, true, |name| {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders");
+        Ok(std::fs::read(
+            root.join(format.asset_directory())
+                .join(format!("{name}.{}", format.extension())),
+        )?)
+    })?;
     let mut standard = StandardPipeline::new(
-        technique,
+        programs,
         StandardConfig {
             virtual_shadows: false,
             film_output: false,

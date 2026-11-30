@@ -134,8 +134,14 @@ impl WindowRenderer {
         config.display.get_or_insert_with(Default::default);
         let presentation = sashiko_renderer_core::PresentationConfig::default();
         let destination = FrameDestination::Window(presentation);
-        let mut plan =
-            Renderer::prepare(camera, config, None, assets, destination, frames_in_flight)?;
+        let mut plan = Renderer::prepare(
+            camera,
+            config,
+            None,
+            assets,
+            destination.clone(),
+            frames_in_flight,
+        )?;
         let host = Renderer::prepare_host(&mut plan, configure)?;
         plan.fit_backend(&mut backend)?;
         let (runtime, presenter) = Runtime::for_window(

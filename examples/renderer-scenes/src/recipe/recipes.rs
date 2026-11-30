@@ -123,22 +123,30 @@ impl Prepared {
                             },
                         )?)
                     } else {
-                        pipeline::GeometryPipeline::new(pbr::Technique::Forward, config, limits)?
+                        pipeline::GeometryPipeline::new(
+                            pipeline::GeometryPrograms::Forward,
+                            config,
+                            limits,
+                        )?
                     }
                 }
-                PipelineMode::ForwardPlus => {
-                    pipeline::GeometryPipeline::new(pbr::Technique::ForwardPlus, config, limits)?
-                }
-                PipelineMode::Deferred => pipeline::GeometryPipeline::Deferred(
-                    sashiko_renderer::pbr_deferred::prepare_with_programs(
+                PipelineMode::ForwardPlus => pipeline::GeometryPipeline::new(
+                    pipeline::GeometryPrograms::ForwardPlus,
+                    config,
+                    limits,
+                )?,
+                PipelineMode::Deferred => {
+                    pipeline::GeometryPipeline::Deferred(sashiko_renderer::pbr_deferred::prepare(
                         config,
                         limits,
                         options.deferred_programs.clone(),
-                    )?,
-                ),
-                PipelineMode::ForwardReference => {
-                    pipeline::GeometryPipeline::new(pbr::Technique::Forward, config, limits)?
+                    )?)
                 }
+                PipelineMode::ForwardReference => pipeline::GeometryPipeline::new(
+                    pipeline::GeometryPrograms::Forward,
+                    config,
+                    limits,
+                )?,
             };
             preparation.add_requirements(
                 standard.preparation().graph_requirements(),

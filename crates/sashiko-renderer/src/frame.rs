@@ -3,8 +3,8 @@ use crate::{
     canvas::{self, Layer},
     passes::output::{self, SdrOutput},
     pipeline::{
-        CameraGroup, CameraView, PipelineResult, PreparedSetup, RendererSetup, SceneAssets,
-        SceneFrame, SceneInput, SceneRenderer, StandardConfig, Technique,
+        CameraGroup, CameraView, GeometryPrograms, PipelineResult, PreparedSetup, RendererSetup,
+        SceneAssets, SceneFrame, SceneInput, SceneRenderer, StandardConfig,
     },
 };
 use sashiko_renderer_core::{
@@ -101,9 +101,9 @@ const READBACK: &str = "frame pixels";
 const TONE_MAP: &str = "frame tone map";
 const SCENE_LINEAR: &str = "scene display linear";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum FrameDestination {
-    Capture(Technique),
+    Capture(GeometryPrograms),
     #[cfg(all(
         windows,
         feature = "presentation",
@@ -120,19 +120,19 @@ enum FrameDestination {
 }
 
 impl FrameDestination {
-    fn technique(self) -> Technique {
+    fn programs(&self) -> GeometryPrograms {
         match self {
-            Self::Capture(technique) => technique,
+            Self::Capture(programs) => programs.clone(),
             #[cfg(all(
                 windows,
                 feature = "presentation",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            _ => Technique::Forward,
+            _ => GeometryPrograms::Forward,
         }
     }
 
-    fn encoding(self, fxaa: bool) -> SdrOutput {
+    fn encoding(&self, fxaa: bool) -> SdrOutput {
         match self {
             Self::Capture(_) => SdrOutput::capture(fxaa),
             #[cfg(all(
@@ -195,7 +195,7 @@ impl Renderer {
             ..camera
         };
         config.extent = scene.extent;
-        let mut group = CameraGroup::standard(scene, destination.technique(), config);
+        let mut group = CameraGroup::standard(scene, destination.programs(), config);
         group.output = None;
         let mut setup = RendererSetup::new(group);
         setup.frames_in_flight = frames_in_flight;
@@ -338,29 +338,36 @@ impl Renderer {
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
-        Self::headless_with_technique(
+        Self::headless_with_programs(
             backend,
             camera,
             config,
-            Technique::Forward,
+            GeometryPrograms::Forward,
             assets,
             frames_in_flight,
             configure,
         )
     }
 
-    pub fn headless_with_technique(
+    pub fn headless_with_programs(
         backend: RuntimeConfig,
         camera: CameraView,
         config: StandardConfig,
-        technique: Technique,
+        programs: GeometryPrograms,
         assets: SceneAssets<'_>,
         frames_in_flight: NonZeroUsize,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
-        let destination = FrameDestination::Capture(technique);
-        let mut plan = Self::prepare(camera, config, None, assets, destination, frames_in_flight)?;
+        let destination = FrameDestination::Capture(programs);
+        let mut plan = Self::prepare(
+            camera,
+            config,
+            None,
+            assets,
+            destination.clone(),
+            frames_in_flight,
+        )?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
         let mut drawing = plan.build(backend)?;
@@ -484,7 +491,7 @@ impl Renderer {
             self.config,
             scene_extent,
             assets,
-            self.destination,
+            self.destination.clone(),
             self.host.frames_in_flight(),
         )?;
         plan.preparation_mut()

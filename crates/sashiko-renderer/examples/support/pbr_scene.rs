@@ -438,12 +438,11 @@ pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Con
 #[cfg(test)]
 pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Prepared, GraphError> {
     let (config, limits) = configuration(frames_in_flight, settings);
-    if settings.technique == Technique::Deferred {
-        use sashiko_renderer::pbr_deferred::{passes::DeferredPrograms, prepare_with_programs};
-        let shaders = DeferredPrograms::metadata(limits.max_local_lights > 0);
-        return prepare_with_programs(config, limits, shaders).map(Prepared::Deferred);
-    }
-    Prepared::new(settings.technique, config, limits)
+    let shaders = sashiko_renderer::pipeline::GeometryPrograms::metadata(
+        settings.technique,
+        limits.max_local_lights > 0,
+    );
+    Prepared::new(shaders, config, limits)
 }
 
 pub struct PostProcess {

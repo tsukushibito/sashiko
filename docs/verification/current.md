@@ -2638,6 +2638,13 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 
 ## BistroのHLSL正本
 
+Deferred の外部アセット移行では、Bistro の両ネイティブ実行ファイルと配布用 wasm を調べ、
+`gbuffer.vert`、`deferred_lighting.frag`、`deferred_local_lights.frag` の SPIR-V・DXIL・WGSL
+のバイト列がいずれにも含まれないことを確認した。Chrome の実 GPU で配布物の Deferred 描画
+（間接影 Off・Full・Half）を確認した。Vulkan と D3D12 の mixed-materials テストも成功した。
+`diffuse-meter` で MetalRoughSpheres の front ビューを Deferred、64×64 で描画したところ、
+RGB は両 API とも全画素で有限で、対応するチャンネルの最大絶対差は 0.005859375 だった。
+
 標準表示パス（`sashiko-y1ik`）は Neutral・SDR・FXAA の HLSL 3本から5種の
 SPIR-V／DXIL を直接生成し、固定 SDK で再生成一致と既存の標準出力 ABI を確認した。
 WGSL は Naga で全67モジュールの再生成とインターフェース照合を確認した。

@@ -78,7 +78,12 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         ..Default::default()
     });
     let mut group = CameraGroup::custom(camera, move |_, limits, definitions| {
-        let mut standard = StandardPipeline::new(Technique::Forward, cfg, limits, definitions)?;
+        let mut standard = StandardPipeline::new(
+            sashiko_renderer::pipeline::GeometryPrograms::Forward,
+            cfg,
+            limits,
+            definitions,
+        )?;
         standard.set_scene_jobs(
             sashiko_jobs::JobSystem::new(4.try_into().unwrap())?.into(),
             std::num::NonZeroUsize::MIN,

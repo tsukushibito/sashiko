@@ -4,7 +4,7 @@ use sashiko_renderer::{
         UnlitParams, Value,
     },
     pbr,
-    pipeline::{StandardConfig, StandardPipeline},
+    pipeline::{GeometryPrograms, StandardConfig, StandardPipeline},
 };
 use sashiko_renderer_core::{graph::SampleCount, program::ManagedRasterProgram};
 
@@ -127,7 +127,7 @@ fn standard_shadow_setup_reports_unsupported_virtual_casters()
             config.shadows = Some(Default::default());
             let setup = RendererSetup::new(CameraGroup::standard(
                 camera,
-                pbr::Technique::Forward,
+                GeometryPrograms::Forward,
                 config,
             ));
             let mut object = RenderObject::new(mesh, material);
@@ -196,7 +196,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         max_local_lights: 0,
         max_shadow_casters: 0,
     };
-    assert!(StandardPipeline::new(pbr::Technique::Forward, config, limits, &[tinted()]).is_err());
+    assert!(StandardPipeline::new(GeometryPrograms::Forward, config, limits, &[tinted()]).is_err());
 }
 
 #[test]

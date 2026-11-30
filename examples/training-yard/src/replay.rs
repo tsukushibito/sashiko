@@ -9,8 +9,8 @@ use sashiko_renderer::{
     },
     pbr::ShadowSettings,
     pipeline::{
-        CameraGroup, PipelineResult, PreparedSetup, RendererSetup, SceneRenderer, StandardConfig,
-        Technique,
+        CameraGroup, GeometryPrograms, PipelineResult, PreparedSetup, RendererSetup, SceneRenderer,
+        StandardConfig,
     },
 };
 use std::{
@@ -95,7 +95,7 @@ pub(crate) fn squad<P: Viewport>(
     });
     let mut setup = RendererSetup::new(CameraGroup::standard(
         cameras[0],
-        Technique::Forward,
+        GeometryPrograms::Forward,
         detailed,
     ));
     let mut preview = StandardConfig::new(cameras[1].extent);
@@ -104,7 +104,7 @@ pub(crate) fn squad<P: Viewport>(
         distance: 2.,
         ..Default::default()
     });
-    let mut monitors = CameraGroup::standard(cameras[1], Technique::Forward, preview);
+    let mut monitors = CameraGroup::standard(cameras[1], GeometryPrograms::Forward, preview);
     let mut monitor = SecurityMonitor::new()?;
     monitors.add_view(monitor.camera)?;
     setup.add_group(monitors);

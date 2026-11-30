@@ -110,7 +110,7 @@ Bistro の Deferred 描画では、標準レシピと手動 Graph のどちら�
 ローカルライトを使うレシピには `deferred_local_lights.frag` も必要になる。
 ブラウザー版は Deferred を選択したときに配布先の `shaders/webgpu/` から必要な WGSL を取得する。
 再生成時は上記の cook コマンドに対象のモジュール名を渡し、ブラウザー版では
-`--backend webgpu --output examples/renderer-scenes/web/shaders` を指定する。
+`--backend webgpu --output assets/bistro/shaders` を指定する。
 
 アプリのアセット層で、選んだバックエンドのバイナリと、同じビルドで確認したABIを読み込む。
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、
@@ -502,7 +502,9 @@ GPU 常駐の PBR 係数とテクスチャを使う場合は `PbrMaterial::resid
 材質係数をフレーム間で共有するときは `ResidentMaterialUniform::import` で係数を接続し、
 当該Graphのテクスチャ・サンプラーと合わせて `pbr::GraphMaterial` を組み立てる。
 
-`sashiko_renderer::pipeline::GeometryPipeline::new(technique, config, scene_limits)`でForward、Forward+、Deferredから選ぶ。
+`GeometryPipeline::new(programs, config, scene_limits)` に選択した描画方式の `GeometryPrograms` を渡す。
+Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_limits.max_local_lights > 0, read)`
+でアプリのシェーダーを読み込む。
 描画寸法・出力条件と、同時フレーム・材質・描画・各カスケードのキャスターの上限を渡す。
 `Technique` で使用できるサンプル数、深度、G-bufferの有無を確認できる。
 標準3方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
@@ -573,10 +575,10 @@ bake_scene.set_rect_lights(panels.to_vec());
 
 ```rust
 use sashiko_renderer_core::capacity::Preparation;
-use sashiko_renderer::{pbr::{Defaults, Technique}, pipeline::GeometryPipeline};
+use sashiko_renderer::{pbr::Defaults, pipeline::{GeometryPipeline, GeometryPrograms}};
 
 let mut preparation = Preparation::new(scene_limits.frames_in_flight);
-let recipe = GeometryPipeline::new(Technique::Forward, config, scene_limits)?;
+let recipe = GeometryPipeline::new(GeometryPrograms::Forward, config, scene_limits)?;
 let requests = recipe.preparation();
 preparation.add_requirements(requests.graph_requirements(), requests.working_set())?;
 let defaults = Defaults::for_recipe(config).prepare(&mut preparation)?;

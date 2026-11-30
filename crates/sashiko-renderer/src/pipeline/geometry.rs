@@ -40,25 +40,65 @@ impl Technique {
 }
 
 /// A standard PBR recipe with a common frame API. Construct it from a
-/// [`Technique`], or supply a specialized Forward recipe via its variant.
+/// [`GeometryPrograms`], or supply a specialized Forward recipe via its variant.
 pub enum GeometryPipeline {
     Forward(pbr_forward::Prepared),
     ForwardPlus(pbr_forward_plus::Prepared),
     Deferred(pbr_deferred::Prepared),
 }
 
+/// Programs selected by the application for one standard geometry technique.
+#[derive(Clone, Debug, Default)]
+pub enum GeometryPrograms {
+    #[default]
+    Forward,
+    ForwardPlus,
+    Deferred(pbr_deferred::passes::DeferredPrograms),
+}
+
+impl GeometryPrograms {
+    pub fn metadata(technique: Technique, point_lights: bool) -> Self {
+        match technique {
+            Technique::Forward => Self::Forward,
+            Technique::ForwardPlus => Self::ForwardPlus,
+            Technique::Deferred => Self::Deferred(
+                pbr_deferred::passes::DeferredPrograms::metadata(point_lights),
+            ),
+        }
+    }
+
+    pub fn import(
+        technique: Technique,
+        format: crate::shader_assets::ShaderFormat,
+        point_lights: bool,
+        read: impl FnMut(&str) -> Result<Vec<u8>, Box<dyn std::error::Error>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(match technique {
+            Technique::Forward => Self::Forward,
+            Technique::ForwardPlus => Self::ForwardPlus,
+            Technique::Deferred => Self::Deferred(pbr_deferred::passes::DeferredPrograms::import(
+                format,
+                point_lights,
+                read,
+            )?),
+        })
+    }
+}
+
 impl GeometryPipeline {
     pub fn new(
-        technique: Technique,
+        programs: GeometryPrograms,
         config: Config,
         limits: SceneLimits,
     ) -> Result<Self, GraphError> {
-        match technique {
-            Technique::Forward => pbr_forward::prepare(config, limits).map(Self::Forward),
-            Technique::ForwardPlus => {
+        match programs {
+            GeometryPrograms::Forward => pbr_forward::prepare(config, limits).map(Self::Forward),
+            GeometryPrograms::ForwardPlus => {
                 pbr_forward_plus::prepare(config, limits).map(Self::ForwardPlus)
             }
-            Technique::Deferred => pbr_deferred::prepare(config, limits).map(Self::Deferred),
+            GeometryPrograms::Deferred(programs) => {
+                pbr_deferred::prepare(config, limits, programs).map(Self::Deferred)
+            }
         }
     }
 

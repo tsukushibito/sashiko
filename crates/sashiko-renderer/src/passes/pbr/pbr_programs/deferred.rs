@@ -1,4 +1,3 @@
-use super::packaged_shaders;
 use super::{
     BindingLayout, CAMERA, CAMERA_BYTES, ImageFormat, MATERIAL, MATERIAL_BYTES,
     ManagedRasterProgram, NO_PARAMETERS, RasterProgramDescriptor, ShaderStages, image, pair,
@@ -8,52 +7,44 @@ use sashiko_renderer_core::program::{BindingType, fullscreen_triangle_shaders};
 
 pub const DEFERRED_RECONSTRUCTION_BYTES: usize = 64;
 
-pub(super) static GBUFFER_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    color_outputs: &[
-        ImageFormat::Rgba16Float,
-        ImageFormat::Rgba16Float,
-        ImageFormat::Rgba16Float,
-        ImageFormat::Rgba8Unorm,
-    ],
-    bindings: &[
-        CAMERA,
-        MATERIAL,
-        image(1, 0),
-        image(1, 1),
-        image(1, 2),
-        image(1, 3),
-        sampler(1, 4),
-        sampler(1, 5),
-        sampler(1, 6),
-        sampler(1, 7),
-        image(2, 0),
-    ],
-    binding_bytes: &[
-        CAMERA_BYTES as u64,
-        MATERIAL_BYTES as u64,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-    ],
-    sampling_pairs: &[pair(1, 0, 4), pair(1, 1, 5), pair(1, 2, 6), pair(1, 3, 7)],
-    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
-    ..super::OPAQUE_LAYOUT
-};
-
-pub(in crate::passes::pbr) static GBUFFER: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: packaged_shaders!(
-        raster: ("gbuffer.vert", "gbuffer.frag"),
-        inline_constants: None,
-        nonfiltering: &[],
-    ),
-    ..GBUFFER_LAYOUT
-};
+pub(in crate::passes::pbr) static GBUFFER_LAYOUT: RasterProgramDescriptor =
+    RasterProgramDescriptor {
+        color_outputs: &[
+            ImageFormat::Rgba16Float,
+            ImageFormat::Rgba16Float,
+            ImageFormat::Rgba16Float,
+            ImageFormat::Rgba8Unorm,
+        ],
+        bindings: &[
+            CAMERA,
+            MATERIAL,
+            image(1, 0),
+            image(1, 1),
+            image(1, 2),
+            image(1, 3),
+            sampler(1, 4),
+            sampler(1, 5),
+            sampler(1, 6),
+            sampler(1, 7),
+            image(2, 0),
+        ],
+        binding_bytes: &[
+            CAMERA_BYTES as u64,
+            MATERIAL_BYTES as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+        sampling_pairs: &[pair(1, 0, 4), pair(1, 1, 5), pair(1, 2, 6), pair(1, 3, 7)],
+        shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+        ..super::OPAQUE_LAYOUT
+    };
 
 const LIGHTING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     color_outputs: &[ImageFormat::Rgba16Float],
@@ -135,14 +126,6 @@ const LIGHTING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     depth: sashiko_renderer_core::program::DepthState::Disabled,
 };
 
-static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: fullscreen_triangle_shaders(
-        packaged_shaders!(module: "deferred_lighting.frag", folder: "", nonfiltering: &[(1, 4)]),
-        None,
-    ),
-    ..LIGHTING_LAYOUT
-};
-
 const LOCAL_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     bindings: &{
         let mut slots = [image(0, 2); 21];
@@ -162,13 +145,6 @@ const LOCAL_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
         bytes
     },
     ..LIGHTING_LAYOUT
-};
-static LOCAL_LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: fullscreen_triangle_shaders(
-        packaged_shaders!(module: "deferred_local_lights.frag", folder: "", nonfiltering: &[(1, 4)]),
-        None,
-    ),
-    ..LOCAL_LAYOUT
 };
 
 /// Geometry and directional lighting programs for an application-built G-buffer pass.
@@ -242,13 +218,6 @@ impl DeferredPrograms {
         }
     }
 
-    pub(crate) fn embedded(point_lights: bool) -> Self {
-        Self {
-            geometry: gbuffer_program(),
-            lighting: deferred_lighting_program(),
-            local: point_lights.then(deferred_local_lighting_program),
-        }
-    }
     pub fn local_lighting(&self) -> Option<&ManagedRasterProgram> {
         self.local.as_ref()
     }
@@ -260,28 +229,6 @@ impl DeferredPrograms {
         &self.lighting
     }
 }
-pub const fn deferred_local_lighting_program() -> ManagedRasterProgram {
-    // SAFETY: Same fullscreen and G-buffer contract as LIGHTING, with the light table
-    // and shadow atlas. GetDimensions bounds the indexed image reads.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&LOCAL_LIGHTING) }
-}
-
-pub const fn gbuffer_program() -> ManagedRasterProgram {
-    // SAFETY: Validated VS/FS use the declared 48-byte stream and only the
-    // camera and material UBOs and four selected material images. Gradients
-    // precede alpha discard. Outputs are three float4s; the normal encoding
-    // performs FP32 arithmetic and preserves a finite binary16 payload.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&GBUFFER) }
-}
-
-pub const fn deferred_lighting_program() -> ManagedRasterProgram {
-    // SAFETY: Validated VS generates vertices for IDs 0..2 and FS matches all
-    // bindings. The fragment shader uses bounded, normalized image samples,
-    // explicit LOD and guards inverse projection division. Dynamic indices
-    // stay under four shadow entries. It writes only one float4 output.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&LIGHTING) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,25 +326,28 @@ mod tests {
     #[test]
     fn deferred_shader_reflection_matches_both_programs() {
         check_reflection(
-            gbuffer_program(),
+            DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::VERTEX,
             include_str!("../../../../shaders/dxil/gbuffer.vert.spirv-reflection.json"),
             include_str!("../../../../shaders/dxil/gbuffer.vert.reflection.txt"),
         );
         check_reflection(
-            gbuffer_program(),
+            DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::FRAGMENT,
             include_str!("../../../../shaders/dxil/gbuffer.frag.spirv-reflection.json"),
             include_str!("../../../../shaders/dxil/gbuffer.frag.reflection.txt"),
         );
         check_reflection(
-            deferred_lighting_program(),
+            DeferredPrograms::metadata(false).lighting().clone(),
             ShaderStages::FRAGMENT,
             include_str!("../../../../shaders/dxil/deferred_lighting.frag.spirv-reflection.json"),
             include_str!("../../../../shaders/dxil/deferred_lighting.frag.reflection.txt"),
         );
         check_reflection(
-            deferred_local_lighting_program(),
+            DeferredPrograms::metadata(true)
+                .local_lighting()
+                .unwrap()
+                .clone(),
             ShaderStages::FRAGMENT,
             include_str!(
                 "../../../../shaders/dxil/deferred_local_lights.frag.spirv-reflection.json"

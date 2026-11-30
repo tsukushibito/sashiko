@@ -280,7 +280,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         pbr::Technique::Deferred,
     ] {
         let mut prepared = pipeline::GeometryPipeline::new(
-            technique,
+            pipeline::GeometryPrograms::metadata(technique, true),
             config(),
             SceneLimits {
                 max_shadowed_rect_lights: 0,

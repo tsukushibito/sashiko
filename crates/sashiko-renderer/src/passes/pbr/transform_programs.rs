@@ -13,7 +13,7 @@ use crate::pbr::{
 use super::packaged_shaders;
 use super::pbr_programs::{
     BLEND, OPAQUE, SHADOW,
-    deferred::GBUFFER,
+    deferred::GBUFFER_LAYOUT,
     forward_plus::{REFERENCE_OPAQUE, TILED_OPAQUE},
 };
 
@@ -107,8 +107,14 @@ macro_rules! tier_programs {
                     depth: BLEND.depth,
                     ..FORWARD_PLUS
                 };
-            pub(in crate::passes::pbr) static DEFERRED: RasterProgramDescriptor =
-                descriptor!(GBUFFER, 12, $tier, $gbuffer, "gbuffer_transformed", 4);
+            pub(in crate::passes::pbr) static DEFERRED: RasterProgramDescriptor = descriptor!(
+                GBUFFER_LAYOUT,
+                12,
+                $tier,
+                $gbuffer,
+                "gbuffer_transformed",
+                4
+            );
             pub(in crate::passes::pbr) static CASCADE: RasterProgramDescriptor =
                 descriptor!(SHADOW, 5, $tier, $shadow, "shadow_transformed", 8);
         }

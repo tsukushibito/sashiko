@@ -6,8 +6,8 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, PbrVertex, ShadowSettings, Sun, Transform},
     pipeline::{
-        CameraGroup, PipelineResult, RenderObject, RendererSetup, SceneAssets, SceneInput,
-        StandardConfig, Technique, ViewId,
+        CameraGroup, GeometryPrograms, PipelineResult, RenderObject, RendererSetup, SceneAssets,
+        SceneInput, StandardConfig, ViewId,
     },
 };
 use std::time::Duration;
@@ -42,10 +42,14 @@ pub(super) fn check(mut runtime: Runtime) -> PipelineResult<Runtime> {
         distance: 2.,
         ..Default::default()
     });
-    let mut setup = RendererSetup::new(CameraGroup::standard(main, Technique::Forward, shadows));
+    let mut setup = RendererSetup::new(CameraGroup::standard(
+        main,
+        GeometryPrograms::Forward,
+        shadows,
+    ));
     setup.add_group(CameraGroup::standard(
         preview,
-        Technique::Forward,
+        GeometryPrograms::Forward,
         StandardConfig::new(preview.extent),
     ));
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;

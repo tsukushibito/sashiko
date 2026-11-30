@@ -5,7 +5,7 @@ use sashiko_renderer::{
     material::{AlphaMode, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Transform},
-    pipeline::{PipelineResult, RenderObject, SceneAssets, SceneInput},
+    pipeline::{GeometryPrograms, PipelineResult, RenderObject, SceneAssets, SceneInput},
 };
 
 pub(crate) const FRAMES: usize = 5;
@@ -33,7 +33,7 @@ pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
             graph::{GraphPool, ImageDesc, LoadOp, SampleCount},
         },
         passes::output::{self, SdrOutput},
-        pipeline::{CameraGroup, RendererSetup, StandardConfig, Technique},
+        pipeline::{CameraGroup, RendererSetup, StandardConfig},
     };
     use std::time::Duration;
     let full = crate::camera(1, [48, 24])?;
@@ -41,7 +41,7 @@ pub(crate) fn host(mut runtime: Runtime) -> PipelineResult<Runtime> {
     let group = |camera: sashiko_renderer::pipeline::CameraView| {
         let mut group = CameraGroup::standard(
             camera,
-            Technique::Forward,
+            GeometryPrograms::Forward,
             StandardConfig::new(camera.extent),
         );
         group.output = None;

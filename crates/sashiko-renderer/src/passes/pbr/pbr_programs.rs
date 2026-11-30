@@ -602,9 +602,7 @@ pub(crate) fn lightmapped_program(
         // SAFETY: These immutable packaged descriptors declare the matching UV stream,
         // inline words, camera range and shader pair for each static variant.
         unsafe {
-            let embedded_gbuffer = std::ptr::eq(plain, &deferred::GBUFFER_LAYOUT)
-                && base.uses_template(&deferred::GBUFFER);
-            (base.uses_template(plain) || embedded_gbuffer).then(|| {
+            base.uses_template(plain).then(|| {
                 ManagedRasterProgram::from_trusted_descriptor(
                     variants[shadowed as usize][usize::from(packed)],
                 )
@@ -743,7 +741,9 @@ mod tests {
             opaque_program(),
             blend_program(),
             instancing_program(),
-            deferred::gbuffer_program(),
+            deferred::DeferredPrograms::metadata(false)
+                .geometry()
+                .clone(),
             forward_plus::raster_program(false, false),
             forward_plus::raster_program(true, false),
             forward_plus::raster_program(true, true),

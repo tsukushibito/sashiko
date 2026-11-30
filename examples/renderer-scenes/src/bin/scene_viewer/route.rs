@@ -93,8 +93,9 @@ pub(super) fn record(
                 "deferred" => Technique::Deferred,
                 _ => return Err("expected forward or deferred".into()),
             };
+            let technique = renderer_scenes::capture_programs(technique, backend())?;
             if recipe == Path::new("reference") {
-                DisplayScene::headless_with_technique(package, name, extent, backend(), technique)?
+                DisplayScene::headless_with_programs(package, name, extent, backend(), technique)?
             } else {
                 DisplayScene::headless_display(
                     package,

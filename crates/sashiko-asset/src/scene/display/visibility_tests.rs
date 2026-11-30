@@ -6,7 +6,7 @@ use sashiko_renderer::{
         vulkan::ValidationMode,
     },
     picking::PickPass,
-    pipeline::{CameraGroup, RendererSetup, Technique},
+    pipeline::{CameraGroup, GeometryPrograms, RendererSetup},
 };
 
 /// Read the actual alpha-tested camera and cascade depth and the solid picking
@@ -18,7 +18,7 @@ fn read_planes(
 ) -> PipelineResult<Vec<Vec<u8>>> {
     let [w, h] = camera.extent;
     let dim = scene.settings.shadow_resolution;
-    let mut group = CameraGroup::standard(camera, Technique::Forward, scene.config());
+    let mut group = CameraGroup::standard(camera, GeometryPrograms::Forward, scene.config());
     group.output = None;
     let max = scene.objects.len();
     let mut plan = RendererSetup::new(group).prepare(scene.assets())?;

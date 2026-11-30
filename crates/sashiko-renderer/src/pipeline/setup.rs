@@ -136,10 +136,14 @@ pub struct CameraGroup {
     pub output: Option<SdrOutput>,
 }
 impl CameraGroup {
-    pub fn standard(camera: CameraView, technique: Technique, config: StandardConfig) -> Self {
+    pub fn standard(
+        camera: CameraView,
+        programs: GeometryPrograms,
+        config: StandardConfig,
+    ) -> Self {
         let mut group = Self::custom(camera, move |_, limits, definitions| {
             Ok(StandardPipeline::new(
-                technique,
+                programs,
                 config,
                 limits,
                 definitions,
@@ -200,7 +204,7 @@ impl RendererSetup {
     pub fn standard(camera: CameraView) -> Self {
         Self::new(CameraGroup::standard(
             camera,
-            Technique::Forward,
+            GeometryPrograms::Forward,
             StandardConfig::new(camera.extent),
         ))
     }

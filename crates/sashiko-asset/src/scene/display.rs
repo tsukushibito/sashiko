@@ -236,12 +236,12 @@ impl DisplayScene {
         view: &str,
         extent: [u32; 2],
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
-        technique: sashiko_renderer::pipeline::Technique,
+        programs: sashiko_renderer::pipeline::GeometryPrograms,
         recipe: Option<&Path>,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
         let mut scene = Self::open(directory, view, extent, None)?;
         scene.configure_display(directory, recipe)?;
-        scene.prepare_headless(backend, technique)
+        scene.prepare_headless(backend, programs)
     }
 
     pub fn headless(
@@ -250,17 +250,17 @@ impl DisplayScene {
         extent: [u32; 2],
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
-        Self::headless_with_technique(directory, view, extent, backend, Default::default())
+        Self::headless_with_programs(directory, view, extent, backend, Default::default())
     }
 
-    pub fn headless_with_technique(
+    pub fn headless_with_programs(
         directory: &Path,
         view: &str,
         extent: [u32; 2],
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
-        technique: sashiko_renderer::pipeline::Technique,
+        programs: sashiko_renderer::pipeline::GeometryPrograms,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
-        Self::open(directory, view, extent, None)?.prepare_headless(backend, technique)
+        Self::open(directory, view, extent, None)?.prepare_headless(backend, programs)
     }
 
     /// Prepare a fixed set of camera samples. The selected meshes and casters
@@ -298,14 +298,14 @@ impl DisplayScene {
     fn prepare_headless(
         mut self,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
-        technique: sashiko_renderer::pipeline::Technique,
+        programs: sashiko_renderer::pipeline::GeometryPrograms,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
         let frames = self.frame_slots(false);
-        let mut renderer = sashiko_renderer::Renderer::headless_with_technique(
+        let mut renderer = sashiko_renderer::Renderer::headless_with_programs(
             backend,
             self.camera,
             self.config(),
-            technique,
+            programs,
             self.assets(),
             frames,
             |_| Ok(()),

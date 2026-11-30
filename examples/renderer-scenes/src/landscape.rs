@@ -4,10 +4,10 @@ use crate::{Error, shared::camera::Camera};
 use sashiko_renderer::{
     material::{AlphaMode, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
-    pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Technique, Transform, ViewInput},
+    pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, RenderObject, RendererSetup, SceneAssets,
-        SceneInput, StandardConfig, ViewId,
+        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, RenderObject, RendererSetup,
+        SceneAssets, SceneInput, StandardConfig, ViewId,
     },
 };
 use sashiko_renderer_core::{
@@ -209,7 +209,7 @@ pub fn run() -> Result<(), Error> {
         ..Default::default()
     });
     config.clear_color = [0.43, 0.61, 0.85, 1.];
-    let mut group = CameraGroup::standard(cam, Technique::Forward, config);
+    let mut group = CameraGroup::standard(cam, GeometryPrograms::Forward, config);
     group.output = Some(sashiko_renderer::passes::output::SdrOutput::capture(true));
     let setup = RendererSetup::new(group);
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;

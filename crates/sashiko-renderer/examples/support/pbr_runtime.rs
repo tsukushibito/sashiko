@@ -85,16 +85,14 @@ pub fn render_configured(
     // Give enabled Bloom an emitter above its scene-linear threshold.
     let triangle = Triangle::for_view(bloom != Bloom::Off, settings.placement, settings.view)?;
     let (config, limits) = scene::configuration(NonZeroUsize::new(frames).unwrap(), settings);
-    let mut prepared = if settings.technique == scene::Technique::Deferred {
-        use sashiko_renderer::pbr_deferred::{passes::DeferredPrograms, prepare_with_programs};
-        let format = api.config().shader_format();
-        let shaders = DeferredPrograms::import(format, limits.max_local_lights > 0, |name| {
-            bloom_assets::read(format, name)
-        })?;
-        scene::Prepared::Deferred(prepare_with_programs(config, limits, shaders)?)
-    } else {
-        scene::Prepared::new(settings.technique, config, limits)?
-    };
+    let format = api.config().shader_format();
+    let shaders = sashiko_renderer::pipeline::GeometryPrograms::import(
+        settings.technique,
+        format,
+        limits.max_local_lights > 0,
+        |name| bloom_assets::read(format, name),
+    )?;
+    let mut prepared = scene::Prepared::new(shaders, config, limits)?;
     let bloom = bloom_assets::load(&api.config(), bloom)?;
     let (preparation, post) = scene::reserve(&prepared, &triangle, copy_hdr, bloom)?;
     #[cfg(test)]

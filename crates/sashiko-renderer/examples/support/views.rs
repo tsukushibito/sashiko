@@ -9,10 +9,11 @@ use sashiko_renderer::{
     material::{AlphaMode, MaterialDefinition, Materials, PbrParams, UnlitParams, Value},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::bloom::Bloom,
-    pbr::{Bounds, PbrVertex, Projection, SceneLimits, Sun, Technique, Transform, ViewInput},
+    pbr::{Bounds, PbrVertex, Projection, SceneLimits, Sun, Transform, ViewInput},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, PreparedSetup, RenderObject, RendererSetup,
-        SceneAssets, SceneInput, StandardConfig, StandardPipeline, ViewId, ViewPipeline,
+        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, PreparedSetup, RenderObject,
+        RendererSetup, SceneAssets, SceneInput, StandardConfig, StandardPipeline, ViewId,
+        ViewPipeline,
     },
     unlit_forward::{IDENTITY, Vertex},
 };
@@ -35,7 +36,7 @@ pub fn standard(
     definitions: &[MaterialDefinition],
 ) -> Result<StandardPipeline, Box<dyn Error>> {
     Ok(StandardPipeline::new(
-        Technique::Forward,
+        GeometryPrograms::Forward,
         StandardConfig::new(extent),
         limits,
         definitions,

@@ -199,7 +199,7 @@ fn frames(api: RuntimeConfig, compute: bool) -> PipelineResult<Vec<Vec<u8>>> {
             defaults: Defaults::Materials
                 .prepare(&mut Preparation::new(limits.frames_in_flight))?,
             recipe: GeometryPipeline::new(
-                Technique::Forward,
+                sashiko_renderer::pipeline::GeometryPrograms::Forward,
                 pbr::Config {
                     extent,
                     clear_color: [0., 0., 0., 1.],

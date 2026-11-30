@@ -3,8 +3,8 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{LocalLight, PbrVertex, Projection, Transform, ViewInput},
     pipeline::{
-        CameraGroup, CameraView, PipelineResult, RenderObject, RendererSetup, SceneAssets,
-        StandardConfig, Technique, ViewId,
+        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject, RendererSetup,
+        SceneAssets, StandardConfig, Technique, ViewId,
     },
     unlit_forward::IDENTITY,
 };
@@ -62,7 +62,7 @@ fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()
     )?);
     let mut group = CameraGroup::standard(
         camera(1)?,
-        Technique::ForwardPlus,
+        GeometryPrograms::ForwardPlus,
         StandardConfig::new([64, 32]),
     );
     group.add_view(camera(2)?)?;
@@ -146,7 +146,7 @@ fn empty_scene_and_invalid_cold_inputs_need_no_device() -> PipelineResult<()> {
     let mut duplicate = RendererSetup::standard(c);
     duplicate.add_group(CameraGroup::standard(
         c,
-        Technique::Deferred,
+        GeometryPrograms::metadata(Technique::Deferred, false),
         StandardConfig::new(c.extent),
     ));
     assert!(

@@ -62,6 +62,10 @@ def main():
         # Copy only viewer files; separately packaged scenes can be much larger and are shared across builds.
         shutil.copytree(generated, output / "pkg", dirs_exist_ok=True)
         shutil.copytree(VIEWER, output, dirs_exist_ok=True)
+        shader_dest = output / "shaders/webgpu"
+        shader_dest.mkdir(parents=True, exist_ok=True)
+        for module in ("gbuffer.vert", "gbuffer.frag", "deferred_lighting.frag", "deferred_local_lights.frag"):
+            shutil.copy2(ROOT / "assets/bistro/shaders/webgpu" / f"{module}.wgsl", shader_dest)
     print(f"Serve the viewer with: python -m http.server 8000 --bind 127.0.0.1 --directory \"{output}\"")
 
 

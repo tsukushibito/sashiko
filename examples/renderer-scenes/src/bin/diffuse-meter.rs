@@ -24,6 +24,7 @@ fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
         "deferred" => sashiko_renderer::pipeline::Technique::Deferred,
         _ => return Err("unknown technique".into()),
     };
+    let technique = renderer_scenes::capture_programs(technique, api)?;
     let samples = args
         .get(8)
         .map(|s| s.parse::<usize>())
@@ -39,13 +40,7 @@ fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
             Some(Path::new(recipe)),
         )?
     } else {
-        DisplayScene::headless_with_technique(
-            Path::new(&args[2]),
-            &args[3],
-            extent,
-            api,
-            technique,
-        )?
+        DisplayScene::headless_with_programs(Path::new(&args[2]), &args[3], extent, api, technique)?
     };
     let pose = scene.settings.views[&args[3]];
     scene.select_lods(&pose, extent[1]);

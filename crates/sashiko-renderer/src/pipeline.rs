@@ -24,7 +24,7 @@ pub(crate) use classification::material_casts_shadow;
 mod geometry;
 mod history;
 mod virtual_history;
-pub use geometry::{GeometryPipeline, Technique};
+pub use geometry::{GeometryPipeline, GeometryPrograms, Technique};
 mod input;
 mod view;
 pub use input::{Draw, GeometryDrawInput, Mesh};
@@ -192,7 +192,7 @@ pub struct StandardPipeline {
 impl StandardPipeline {
     /// Prepare once, including all custom definitions that may be used by this scene.
     pub fn new(
-        technique: pbr::Technique,
+        programs: GeometryPrograms,
         config: StandardConfig,
         limits: pbr::SceneLimits,
         definitions: &[MaterialDefinition],
@@ -211,7 +211,7 @@ impl StandardPipeline {
             camera_storage: CameraStorage::Transient,
             output: None,
         };
-        let recipe = GeometryPipeline::new(technique, config, limits)?;
+        let recipe = GeometryPipeline::new(programs, config, limits)?;
         let mut preparation = Preparation::new(limits.frames_in_flight);
         preparation.add_alternatives(&[recipe.preparation()])?;
         let virtual_shadows = virtual_enabled
