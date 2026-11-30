@@ -59,7 +59,7 @@ $variants = foreach ($name in $shaders) {
             elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
             elseif ($name -ceq 'toon.frag') { 'assets/verification/shaders' }
             elseif ($name -cin @('pick.vert', 'pick.frag', 'selection_outline.frag', 'canvas.frag', 'canvas_fill.frag')) { 'assets/verification/picking-shaders' }
-            elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'examples/survivor/tests/fixtures/shaders' }
+            elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'crates/sashiko/tests/fixtures/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines
         CheckClip = $name -cin @('pbr.vert', 'gbuffer.vert')

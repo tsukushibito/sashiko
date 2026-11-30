@@ -14,7 +14,7 @@ mod frame_memory;
 mod frame_memory_image;
 
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-#[path = "support/frame_memory_raster.rs"]
+#[path = "frame_memory/raster.rs"]
 mod frame_memory_raster;
 
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
@@ -31,14 +31,14 @@ mod standard_fixture;
 mod custom_raster_fixture;
 
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-#[path = "support/frame_memory_compute.rs"]
+#[path = "frame_memory/compute.rs"]
 mod frame_memory_compute;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator<System> = CountingAllocator::new(System);
 
 fn main() {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).filter(|arg| arg != "--bench");
     let mode = args.next().unwrap_or_else(|| "cpu".into());
     let baseline = match args.next().as_deref() {
         None => false,

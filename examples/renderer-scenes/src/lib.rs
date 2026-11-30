@@ -41,8 +41,3 @@ pub fn capture_programs(
 }
 
 type Error = Box<dyn std::error::Error>;
-
-#[cfg(all(feature = "landscape", not(target_arch = "wasm32")))]
-mod landscape;
-#[cfg(all(feature = "landscape", not(target_arch = "wasm32")))]
-pub use landscape::run as run_landscape;

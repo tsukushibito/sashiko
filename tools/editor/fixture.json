@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "prefabs": {"table": {"kind": "Bench", "fields": {"half_extent": [2.3, 1.1]}}},
+  "placements": [{"id": "bench-west", "prefab": "table", "translation": [-3, 0, 0]}]
+}

@@ -268,29 +268,9 @@ target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 
 <a id="landscape"></a>
 
-## Landscape の草原を描画する
+## Landscape の検証用データ
 
-Vulkan 対応 GPU で、川沿いの草原を固定カメラから描画します。全景版の glTF を Git LFS に同梱しています。Windows では次のコマンドで展開し、960×540 の PNG と、120 フレームの FPS・メモリ統計を取得できます。
-
-```powershell
-git lfs pull --include="assets/landscape/overview.zip"
-Expand-Archive assets/landscape/overview.zip build/landscape-overview
-cargo run --locked --release -p renderer-scenes --features landscape --bin landscape -- build/landscape-overview build/landscape.png 120 panorama
-```
-
-`panorama` は川を見渡す視点、`cover` は配布元の `view-0` に基づく視点です。展開した `landscape.gltf` は一般の glTF ビューアでも開けます。照明とカメラは Sashiko 側で設定しています。[全景の描画結果](../verification/landscape-overview.jpg)・[計測条件と結果](../verification/current.md#landscape)
-
-草花の原形を近くから見るには、上流の PLY とテクスチャから範囲を指定して生成します。Python 3.11 で確認しています。変換先には新しいディレクトリを指定してください。取得した素材は `build/landscape-cache` で次回も利用します。
-
-```powershell
-python -m pip install numpy==1.26.4 Pillow==11.1.0
-python tools/landscape/prepare.py build/landscape-meadow --radius 2.5
-cargo run --locked --release -p renderer-scenes --features landscape --bin landscape -- build/landscape-meadow build/meadow.png 120 meadow
-```
-
-変換の既定は同梱版と同じ全景です。植物原型ごとに直交する2方向から色と抜きマスクを焼き、元の位置に交差板を置きます。同じ植物は水平24 m区画ごとに1メッシュにまとめ、地形などの静的形状も簡略化します。`--radius` は元の草地をメートル単位で切り出し、植生の元メッシュを配置間で共有します。`--full` は全配置と元の三角形を保つ glTF を生成します。配置後は約43億三角形です。各モードは起動時に読み込みます。距離に応じた LOD 切替・動的ロードは未実装です。[近景の描画結果](../verification/landscape-meadow.jpg)
-
-原作は Laubwerk の Jan-Walter Schliep、Burak Kahraman、Timm Dapper による **Landscape**（CC BY 4.0）。変換版では座標の再配置、テクスチャ縮小、反射色とカットアウトへの材質変換を行い、太陽光・一定の環境光・カスケードシャドウで描画しています。水の屈折、葉の透過散乱、原作の HDR 照明は省略しています。[固定版の配布元](https://github.com/mmp/pbrt-v4-scenes/tree/30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572/landscape)・[ライセンス](https://creativecommons.org/licenses/by/4.0/)
+PBRT 入力と変換結果を照合するためのデータを保持しています。従来の専用ビューワーの画像と再現条件は[当時の手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#landscape)を参照してください。
 
 ### cook 済みシーンを表示する
 
@@ -463,99 +443,7 @@ python tools/landscape/coverage.py $scene build/landscape --candidate-mask build
 
 「扉と鍵」のゲームは `cargo run --locked -p inspector-door --features live-inspector -- --inspect-stdio` で起動します。起動直後は tick 0 で停止し、標準入力から JSON を一行ずつ受け取ります。[プレイ中の個体を調べる例](development.md#live-inspector)
 
-<a id="survivor"></a>
-
-## 研究施設のサバイバーを遊ぶ
-
-ゲームパッドの左スティックで移動し、十字キーの左右で強化を選び、下側のフェイスボタンで決定・再挑戦します。マウスの左ボタンでも選択中の強化を決定できます。
-
-Windows の既定構成では Vulkan のウィンドウが開きます。WASD で実験台を回り込み、敵を自動攻撃して経験値を拾います。レベルアップ時は 1・2・3 で強化を選ぶか、左右の矢印キーでフォーカスを移動して Enter で決定します。
-
-```powershell
-cargo run --locked --release -p survivor
-cargo run --locked --release -p survivor -- --scenario endgame --seed 506
-```
-
-キャラクターを影マップにも描くには `--character-shadows` を付けます。このときは Compute で変形した頂点を影と本描画で共有します。接地影だけの通常表示には CPU 経路を使います。`--skinning cpu` または `--skinning compute` で、同じ入力と影の設定で比較できます。リプレイにはキャラクターの影の設定も保存されます。[実機での比較](../verification/current.md#compute-skin)
-
-配置は [arena.json](../../assets/survivor/arena.json) を編集し、`--arena assets/survivor/arena.json` で読み直せます。座標は水平面の X・Z をメートルで指定します。次の例はウィンドウの各更新で消費した入力を保存し、同じ開始条件で GPU なしで再生します。終了時の JSON にはゲーム状態と接触・到達の累計が含まれます。
-
-```powershell
-cargo run --locked --release -p survivor -- --seed 506 --record run-input.json
-cargo run --locked --release -p survivor --no-default-features -- --headless --replay run-input.json
-```
-
-画面から記録したリプレイは選択した外観、キャラクターカタログの定義、使用したメッシュ・ポーズ・色画像と床・鋼板の画像のハッシュを保持します。描画再生では選択を復元し、素材が変わった場合は開始時に該当する記録との不一致を報告します。同じ素材を別の場所に置く場合は `--character-catalog` でその場所を指定します。CPU 再生は記録内のシーンを使い、外観のファイルを必要としません。
-
-通常プレイで初めて敵を撃破すると別の実験スーツが解放され、次に起動した通常プレイで反映されます。Windows の保存先は `%LOCALAPPDATA%/sashiko/survivor` です。`--profile-status` で解放状態と設定を JSON 表示できます。`--width`、`--height`、`--volume`（0〜1）を指定した通常プレイでは次回の設定も更新します。再生・記録・計測・ヘッドレスでは毎回既定設定から開始します。`--user-dir <directory>` を明示すると、その専用プロファイルで保存の試験ができます。
-
-配布用には release 実行ファイルと cook 済み素材をまとめます。出力には新しいディレクトリを指定します。パッケージ内で相対配置を保ったままディレクトリごと移動できます。検証コマンドはチェックサムを照合し、一時作業ディレクトリからプレイ・保存・再起動と設定復元を実行します。`--backend vulkan` または `--backend d3d12` を付けると、別プロセスで配布版のウィンドウを起動し画像の読み戻しまで確認します。
-
-```powershell
-cargo build --locked --release -p survivor
-python tools/package_game.py --project assets/survivor/package.json --exe target/release/survivor.exe --backend vulkan --output build/survivor-package
-python tools/survivor/verify_package.py build/survivor-package --backend vulkan
-```
-
-配布ツールの `--backend` には実行ファイルで有効にした API を指定します。両対応なら
-`--backend vulkan --backend d3d12`、ヘッドレス版なら省略します。Survivor は
-コンピュートスキニングを選んだときに、その API 用の `skin.comp` を一度読み込み、
-同じプログラムを各モデルで共有します。
-
-記録には入力列、開始時の配置、seed、シナリオ、ゲームルールの版、更新周波数を保存します。再生時は記録した設定を使い、明示した設定と矛盾した場合はエラーを返します。入力だけの JSON 配列は CLI の開始条件で再生できます。
-
-終盤直行では実験体 500 体を活動させます。初回の計測条件と受入の範囲は[ゲームの制作計画](../design/survivor-game.md)にまとめています。
-
-### 配置・プロパティ・クリップを編集する
-
-Windows で次をリポジトリのルートから実行します。画面を使う場合は Tk を含む Python 3 が必要です。
-
-```powershell
-cargo build --release --locked -p survivor --bins
-python tools/editor/scene.py assets/survivor/arena.json --inspector target/release/survivor-inspector.exe gui --game target/release/survivor.exe --catalog assets/survivor/characters/catalog.json
-```
-
-左で配置 ID を選ぶと、右に登録型と原型、各項目の最終値・原型値・出典が表示されます。上面図のドラッグで移動し、項目をダブルクリックして数値・配列などを JSON で編集します。適用時にはゲームの読込規則でも検査し、成功した変更を開いているファイルへ保存します。「Use prefab value」は個体の上書きを取り除きます。「Play」で保存済みシーンをゲーム本体で起動し、「Inspect state」で指定 tick の状態を確認します。GUI 起動時に `--replay 記録.json` を追加すると同じ入力が両方に渡ります。「Preview clip」ではモデルとクリップを選び、ゲームと同じサンプルを形状プレビューで再生できます。
-
-CLI でも同じ操作と検査を利用できます。例は一時シーンを編集します。
-
-```powershell
-Copy-Item assets/survivor/arena.json build/arena-edit.json
-python tools/editor/scene.py build/arena-edit.json --inspector target/release/survivor-inspector.exe move bench-west -4 0 0
-python tools/editor/scene.py build/arena-edit.json --inspector target/release/survivor-inspector.exe set bench-west half_extent "[1.5,1.0]"
-python tools/editor/scene.py build/arena-edit.json --inspector target/release/survivor-inspector.exe reset bench-west half_extent
-```
-
 <a id="bistro-baked-lighting"></a>
-
-### 終盤の負荷を再生する
-
-通常の初期状態から WASD 相当の入力で施設を周回し、経験値を獲得して連射・貫通・衝撃波を選びます。
-次のコマンドは敵500体を維持した最後の720 tickを含む全入力を書き出します。計測器は開始地点までの入力を
-CPUで再生してから120フレームを表示してウォームアップし、続く600フレームを記録します。
-序盤・既存の終盤・この入力列を各3回、通常とGPUタイムスタンプ付きで別々に測ります。
-
-~~~powershell
-cargo run --locked --release -p survivor --no-default-features --example overlap_replay -- build/earned.json
-cargo build --locked --release -p survivor
-python -B tools/survivor/benchmark.py --exe target/release/survivor.exe --overlap-replay build/earned.json --output build/survivor-measured
-~~~
-
-CSVの各行に敵、弾、ドロップ、強化段階と攻撃中の衝撃波を保存します。独立した起動で得る
-overlap-memory.json には描画準備後、最後の提示直後、GPUの完了待ち後の資源量を記録します。
-ゲーム配列の値は [使用要素, 確保要素]、VMAのバイト数はアロケーションと確保ブロックをそれぞれ示します。
-
-GPUパスの内訳は同じリビジョンのVulkan診断ビルドで計測します。Windowsのx64 Visual Studio Developer Shellで、
-RenderDoc 1.47の公式バイナリと同じ版の renderdoc/api/replay ヘッダを指定してください。
-
-~~~powershell
-cargo build --locked --release -p survivor --features renderer/vulkan-diagnostics --target-dir target/pass-capture
-python -B tools/survivor/renderdoc_passes.py --exe target/pass-capture/release/survivor.exe --benchmark build/survivor-measured --replay build/earned.json --output build/survivor-passes --renderdoc .tools/renderdoc/RenderDoc_1.47_64 --headers build/renderdoc-sdk/renderdoc/api/replay
-~~~
-
-取得した各シナリオの代表フレームをRenderDocで再生し、GPUアクション時間をGraphパスのマーカーごとに合算します。
-同名のアップロードなどはまとめ、提示は独立して出力します。再生時のアクション時間と通常実行のフレーム間隔は
-それぞれ個別に記録します。
 
 ## ライトマップと照度プローブを使う
 

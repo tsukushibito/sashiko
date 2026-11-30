@@ -18,7 +18,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         )?;
         return Ok(serde_json::to_writer(std::io::stdout().lock(), &mesh)?);
     }
-    sashiko::authoring::serve_once(&survivor::authoring::registry(), |source| {
-        survivor::Arena::from_json(source).map(|_| ())
-    })
+    #[derive(serde::Deserialize)]
+    struct Bench {
+        half_extent: [f32; 2],
+    }
+    let mut types = sashiko::scene::Registry::<()>::default();
+    types.register("Bench", &["half_extent"], |bench: &Bench| {
+        if bench.half_extent.iter().all(|x| x.is_finite() && *x > 0.) {
+            Ok(())
+        } else {
+            Err("bench extents must be positive".into())
+        }
+    })?;
+    sashiko::authoring::serve_once(&types, |_| Ok(()))
 }

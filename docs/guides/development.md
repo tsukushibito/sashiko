@@ -1319,8 +1319,8 @@ cargo test --locked --release -p sashiko-renderer-core --no-default-features --f
 初期化／明示Program集合の変更時のpipeline・descriptor準備は通常frameと分けます。
 
 ```powershell
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan-custom-raster
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --example frame_memory -- d3d12-custom-raster
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan-custom-raster
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --bench frame_memory -- d3d12-custom-raster
 ```
 
 通常フレームのヒープ/native作成・破棄はlibtest外の独立processで別に測定します。
@@ -1330,8 +1330,8 @@ Graph構築からreadback消費・全token返却までを連続窓に含めま�
 `--baseline`だけで診断featureを有効化するものではありません。
 
 ```powershell
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan-raster
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --example frame_memory -- d3d12-raster
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan-raster
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --bench frame_memory -- d3d12-raster
 ```
 
 <a id="general-resource-acceptance"></a>
@@ -1387,8 +1387,8 @@ shader自体の安全性はunsafe取込のレビュー責務であり、reflecti
 Graph構築から全readback消費・poll/retire・全plan/result/Graph slot返却までを連続窓に含める。
 
 ```powershell
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan-compute
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --example frame_memory -- d3d12-compute
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan-compute
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --bench frame_memory -- d3d12-compute
 ```
 
 標準構成の混合Raster／Computeを計測するときは、同じフレーム全体の計測基盤へ
@@ -1397,8 +1397,8 @@ cargo run --locked --release -p sashiko-renderer-core --no-default-features --fe
 Raster用draw／attachment、vertex/index bufferとprovenance、画像classと両種のProgramは準備境界で予約します。
 
 ```powershell
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan-standard
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --example frame_memory -- d3d12-standard
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan-standard
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --bench frame_memory -- d3d12-standard
 ```
 
 診断baselineは各backendのfeatureへ`development-validation,graph-diagnostics`を追加した別buildで、
@@ -1663,10 +1663,10 @@ counterがゼロでも未接続のhookを覆った証拠にはならないため
 
 ```powershell
 $env:CARGO_INCREMENTAL='0'
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features memory-profiling --example frame_memory -- cpu
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --example frame_memory -- d3d12
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan
-cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --example frame_memory -- vulkan-image
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features memory-profiling --bench frame_memory -- cpu
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features d3d12,memory-profiling --bench frame_memory -- d3d12
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan
+cargo bench --locked -p sashiko-renderer-core --no-default-features --features vulkan,memory-profiling --bench frame_memory -- vulkan-image
 cargo test --locked --release -p sashiko-renderer-core --lib --no-default-features --features vulkan,presentation,memory-profiling vulkan_presentation_graph_resize_cancel_and_pending_shutdown -- --ignored --nocapture --test-threads=1
 ```
 

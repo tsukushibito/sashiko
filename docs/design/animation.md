@@ -25,7 +25,7 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 | `sashiko-asset` / `sashiko-asset-cook` | スキンを含む保存形式とオフライン変換を担当する。将来の検索 DB の生成もツール側に置く。 |
 | ゲーム / Renderer | ゲームは速度設定、行動の可否、装填・衝突解決、録画とイベント消費を所有する。Renderer はパレットを受け取り、可視性、LOD、変形、描画履歴と GPU 資源の寿命を管理する。 |
 
-骨付きの扉を開ける用途は `Playback` 一つで完結する。歩行と走行を混ぜる場合、座標から重みを求める `BlendLine` と位相を写す `PhaseMap` は評価基盤に置く。どの歩行素材を組み合わせるかはキャラクター設定で決め、速度や接地状態はゲームが入力する。Survivor は速度設定と足音 ID を所有し、位相の更新と代表イベントの選択を `sashiko::animation::character::Locomotion` に委ねる。[評価基盤](../../crates/sashiko-animation/src/lib.rs)・[統合入口](../../crates/sashiko/src/animation.rs)・[Survivor の実装](../../examples/survivor/src/locomotion.rs)
+骨付きの扉を開ける用途は `Playback` 一つで完結する。歩行と走行を混ぜる場合、座標から重みを求める `BlendLine` と位相を写す `PhaseMap` は評価基盤に置く。どの歩行素材を組み合わせるかはキャラクター設定で決め、速度や接地状態はゲームが入力する。Survivor は速度設定と足音 ID を所有し、位相の更新と代表イベントの選択を `sashiko::animation::character::Locomotion` に委ねる。[評価基盤](../../crates/sashiko-animation/src/lib.rs)・[統合入口](../../crates/sashiko/src/animation.rs)・[Survivor の実装](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/src/locomotion.rs)
 
 ### 評価基盤の契約
 
@@ -43,7 +43,7 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 `Character::advance` は次の固定 tick 番号、速度、要求列、通知の出力領域を受け取る。移動位相は全身動作中も進む。全身動作の間はそのマーカーとルート並進を採用し、通常時は移動マーカー・移動差分と上半身のマーカーを返す。ゲームが衝突を解決してワールド座標を確定する。通知容量が足りなければ必要数を返し、時刻・全スロット・ハンドル番号・出力を保持する。
 
-表示は同じ tick で何度でも `Character::compose` を呼べる。歩行・走行、上半身、全身の順で準備済みの `LocalBuffer` に合成し、用途に合わせて全身・一部の関節を階層評価するか、メッシュ用の `PaletteBatch` に渡す。ヘッドレス再生ではアクション設定にタイムラインだけを持たせる。Survivor 本編は移動制御を利用する。リロードと回避を組み合わせた実行例は[専用シナリオ](../../examples/survivor/tests/character_actions.rs)で、[実機描画と検証結果](../verification/current.md#character-actions)を記録している。
+表示は同じ tick で何度でも `Character::compose` を呼べる。歩行・走行、上半身、全身の順で準備済みの `LocalBuffer` に合成し、用途に合わせて全身・一部の関節を階層評価するか、メッシュ用の `PaletteBatch` に渡す。ヘッドレス再生ではアクション設定にタイムラインだけを持たせる。Survivor 本編は移動制御を利用する。リロードと回避を組み合わせた実行例は[専用シナリオ](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/tests/character_actions.rs)で、[実機描画と検証結果](../verification/current.md#character-actions)を記録している。
 
 ### Motion Matching の導入条件
 

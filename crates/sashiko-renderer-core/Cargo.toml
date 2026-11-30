@@ -90,8 +90,9 @@ workspace = true
 name = "engine_workloads"
 required-features = ["vulkan"]
 
-[[example]]
+[[bench]]
 name = "frame_memory"
+harness = false
 required-features = ["memory-profiling"]
 
 [[example]]

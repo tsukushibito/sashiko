@@ -25,7 +25,7 @@
 
 ## 最初のプレイ版の実装順と受入条件
 
-作業の状態・担当・依存関係は Beads の親課題 `sashiko-zgrl` に集約する。最初のプレイ版は次の三件を並行して進めた。操作方法と実測値は[起動手順](../guides/examples.md#survivor)と[研究施設の検証記録](../verification/current.md#survivor-lab)にまとめる。
+作業の状態・担当・依存関係は Beads の親課題 `sashiko-zgrl` に集約する。最初のプレイ版は次の三件を並行して進めた。操作方法と実測値は[起動手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#survivor)と[研究施設の検証記録](../verification/current.md#survivor-lab)にまとめる。
 
 | Beads | 最初の成果物 | 完了時に答えられる問い |
 |---|---|---|

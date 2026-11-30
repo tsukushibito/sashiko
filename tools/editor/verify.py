@@ -58,11 +58,14 @@ def check(inspector, game, arena, catalog, gui):
         doc.edit({"op":"set","id":"extra","field":"half_extent","value":[0.8,0.3]})
         route = Path(tmp) / "route.json"
         route.write_text(json.dumps([{"movement":[0,-1]}]*48), encoding="utf-8")
-        def run(path):
-            result = subprocess.check_output([game, "--headless", "--arena", path, "--replay", route], text=True)
-            return json.loads(result.strip().splitlines()[-1])
-        assert run(arena)["marker_entries"] == 1
-        assert run(working)["marker_entries"] == 0
+        restored = Document(working, inspector)
+        assert restored.view == doc.view
+        if game:
+            def run(path):
+                result = subprocess.check_output([game, "--headless", "--arena", path, "--replay", route], text=True)
+                return json.loads(result.strip().splitlines()[-1])
+            assert run(arena)["marker_entries"] == 1
+            assert run(working)["marker_entries"] == 0
         def pose(sample):
             args = [inspector, "clip", catalog, "primary", "walk", str(sample), "60"]
             return json.loads(subprocess.check_output(args))
@@ -91,11 +94,13 @@ def check(inspector, game, arena, catalog, gui):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inspector", required=True, type=Path)
-    parser.add_argument("--game", required=True, type=Path)
-    parser.add_argument("--arena", type=Path, default=Path("assets/survivor/arena.json"))
+    parser.add_argument("--game", type=Path, help="optional replay-capable game for its matching arena")
+    parser.add_argument("--arena", type=Path, default=Path(__file__).with_name("fixture.json"))
     parser.add_argument("--catalog", type=Path, default=Path("assets/survivor/characters/catalog.json"))
     parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
-    check(args.inspector.resolve(), args.game.resolve(), args.arena.resolve(), args.catalog.resolve(), args.gui)
-    print("Scene property, disk conflict, game replay and clip preview checks passed.")
+    if args.gui and not args.game:
+        parser.error("--gui requires --game")
+    check(args.inspector.resolve(), args.game.resolve() if args.game else None, args.arena.resolve(), args.catalog.resolve(), args.gui)
+    print("Scene editor checks passed.")
 

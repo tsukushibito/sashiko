@@ -5,11 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 default-run = "renderer-scenes"
-description = "Reference scene applications for Bistro, Sponza and Landscape"
+description = "Reference scene applications for Bistro, Sponza and Namaqualand"
 
 [features]
 diffuse-meter = ["vulkan", "sashiko-asset/renderer"]
-landscape = ["vulkan", "dep:gltf", "dep:png"]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
 scene-film = ["scene-viewer", "sashiko-lighting-bake/film"]
 scene-stream-metrics = ["scene-viewer", "sashiko-asset/metrics"]
@@ -37,11 +36,6 @@ path = "src/bin/diffuse-meter.rs"
 required-features = ["diffuse-meter"]
 
 [[bin]]
-name = "landscape"
-path = "src/bin/landscape.rs"
-required-features = ["landscape"]
-
-[[bin]]
 name = "renderer-scenes-bake"
 path = "src/bin/renderer-scenes-bake.rs"
 required-features = ["bake-tool"]
@@ -57,7 +51,6 @@ web-sys = { version = "0.3", optional = true, features = ["Window", "Response", 
 
 [dependencies]
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", optional = true }
-gltf = { version = "1.4.1", default-features = false, features = ["utils"], optional = true }
 png = { version = "0.18", optional = true }
 exr = { version = "1.7", optional = true, default-features = false }
 half = { version = "2.7.1", optional = true }

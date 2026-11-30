@@ -1,5 +1,9 @@
 //! Same indexed Survivor model, palette, target and draw count on both GPU paths.
-#![cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
+#![cfg(all(
+    windows,
+    feature = "animation",
+    any(feature = "vulkan", feature = "d3d12")
+))]
 use sashiko::animation::CharacterCatalog;
 use sashiko_renderer::core as sashiko_renderer_core;
 use sashiko_renderer_core::{
@@ -113,7 +117,12 @@ fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> 
     let skin_program = if vertex {
         sashiko_renderer::mesh::ComputeSkinProgram::metadata()
     } else {
-        survivor::compute_skin_program(api.shader_format())?
+        let format = api.shader_format();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/survivor/shaders")
+            .join(format.asset_directory())
+            .join(format!("skin.comp.{}", format.extension()));
+        sashiko_renderer::mesh::ComputeSkinProgram::import(format, &std::fs::read(path)?)?
     };
     let skin = model
         .model()

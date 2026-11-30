@@ -106,8 +106,8 @@ jobs:
         run: python -B -m unittest discover -s tools/godot_bistro -p 'test_*.py'
       - name: Test Tracy planning, identity, and disk-backed zone analysis without GPU access
         run: python -B -m unittest discover -s tools/tracy -p 'test_*.py'
-      - name: Check survivor benchmark sample validation and aggregation
-        run: python -B -m unittest discover -s tools/survivor -p 'test_*.py'
+      - name: Check the skin writer against runtime fixtures
+        run: python -B -m unittest discover -s tools/sashiko-asset-cook -p 'test_skin.py'
       - name: Test diagnostic image thresholds and portable failure reports
         run: python -B -m unittest discover -s tools/diagnostics -p 'test_*.py'
       - name: Validate pinned Bistro camera and lighting conditions without hydrating assets
@@ -333,20 +333,14 @@ jobs:
           cargo build --locked -p inspector-door --features live-inspector
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/inspect/verify.py $binary --shipping $shipping
-      - name: Verify packaged game and saved profile from a clean working directory
-        if: runner.os == 'Linux' && matrix.backend == 'cpu'
-        run: |
-          cargo build --locked -p survivor --no-default-features
-          python -B tools/package_game.py --project assets/survivor/package.json --exe target/debug/survivor --output build/survivor-package
-          python -B tools/survivor/verify_package.py build/survivor-package
-      - name: Verify scene editing, writer recovery, game replay and cooked clip sampling
+      - name: Verify scene editing, writer recovery and cooked clip sampling
         if: matrix.backend == 'cpu'
         shell: pwsh
         run: |
-          cargo build --locked -p survivor --no-default-features --bins
+          cargo build --locked -p scene-editor-fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $suffix = if ($IsWindows) { '.exe' } else { '' }
-          python -B tools/editor/verify.py --inspector "target/debug/survivor-inspector$suffix" --game "target/debug/survivor$suffix"
+          python -B tools/editor/verify.py --inspector "target/debug/scene-editor-fixture$suffix"
       - name: Run workspace tests on Linux Vulkan with development validation
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
@@ -416,17 +410,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the CPU frame-memory workload
         if: matrix.backend == 'cpu'
-        run: cargo run --locked -p sashiko-renderer-core --example frame_memory --release --no-default-features --features memory-profiling -- cpu
+        run: cargo bench --locked -p sashiko-renderer-core --bench frame_memory --no-default-features --features memory-profiling -- cpu
       - name: Check the memory-profiling feature with both backends
         if: matrix.backend == 'vulkan,d3d12,presentation'
         run: cargo clippy --locked --workspace --all-targets --no-default-features --features vulkan,d3d12,presentation,memory-profiling -- -D warnings
-      - name: Exercise capture history and backpressure without a desktop
-        # Keep both native features in the test binary. The presentation lane
-        # finishes its existing checks earlier than the combined-backend lane.
-        if: matrix.backend == 'presentation'
-        run: >-
-          cargo test --locked -p survivor --no-default-features
-          --features vulkan,d3d12,presentation,diagnostics --bin survivor -- diagnostics::
       - name: Check independent diagnostic features
         if: matrix.backend != 'vulkan,d3d12,presentation' && (matrix.backend == 'vulkan' || contains(matrix.backend, 'd3d12'))
         shell: pwsh
