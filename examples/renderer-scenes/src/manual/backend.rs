@@ -39,7 +39,7 @@ pub(super) fn raster_requests(options: &Options) -> Vec<RasterPipelineRequest> {
         });
     }
     requests.push(program::shadow_program().into());
-    requests.push(sashiko_renderer::passes::output::tone_map_neutral_pipeline());
+    requests.push(options.tone_program().into());
     let sdr = options.sdr_output();
     requests.push(sdr.pipeline());
     if !options.windowed {

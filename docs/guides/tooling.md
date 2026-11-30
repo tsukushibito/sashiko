@@ -91,6 +91,14 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 
 ## 実行時に外部シェーダーを読み込む
 
+`renderer-scenes-graph` の Neutral トーンマップは、起動時に
+`--shader-assets DIR`（既定は作業ディレクトリから見た `assets/bistro/shaders`）から
+選択した API 用のフラグメントを読み込む。再生成するには、リポジトリのルートで
+`python tools/shaders/cook_native.py --backend vulkan --output assets/bistro/shaders output/tone_neutral.frag`
+を実行する。D3D12 配布には `--backend d3d12` を指定する。
+レビュー済みのハッシュとの照合は Program 作成時に行い、準備と描画で同じ Program を共有する。
+共通の全画面頂点ステージは renderer-core が供給する。
+
 アプリのアセット層で、選んだバックエンドのバイナリと、同じビルドで確認したABIを読み込む。
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、
 WebGPU 向けには UTF-8 の WGSL を使う。各ステージの entry は `main`。

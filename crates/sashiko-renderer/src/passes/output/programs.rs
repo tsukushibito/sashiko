@@ -15,6 +15,46 @@ pub(super) const fn tone_map_neutral() -> ManagedRasterProgram {
     unsafe { ManagedRasterProgram::from_trusted_descriptor(&TONE_NEUTRAL) }
 }
 
+/// Import the application's cooked Neutral fragment, pairing it with the
+/// built-in fullscreen vertex stage. The digest identifies the reviewed
+/// binary and its ABI before any bytes reach the trusted descriptor boundary.
+pub fn import_tone_map_neutral(
+    fragment: &[u8],
+) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
+    use sashiko_renderer_core::program::{
+        D3D12InlineConstantBinding, ShaderBinaries, ShaderImportError,
+    };
+    use sha2::{Digest, Sha256};
+
+    let digest = format!("{:x}", Sha256::digest(fragment));
+    let fragments = match digest.as_str() {
+        "6efd6ba8f08d3bd1ae5b7ff0a223d170adcea8b05b7639e4b9c4964821feb7f3" => {
+            ShaderBinaries::vulkan(fragment)
+        }
+        "373540105e87d177f70b5c2543d9bed8bf1a891f63e8e418ec7edf8d4c0614ff" => {
+            ShaderBinaries::d3d12(fragment)
+        }
+        _ => {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "unknown tone_neutral.frag digest",
+            ));
+        }
+    };
+    let descriptor = RasterProgramDescriptor {
+        shaders: fullscreen_triangle_shaders(
+            fragments,
+            Some(D3D12InlineConstantBinding {
+                register: 0,
+                space: 0,
+            }),
+        ),
+        ..TONE_NEUTRAL
+    };
+    // SAFETY: The identified bytes are the audited Neutral fragment for this
+    // exact descriptor. The fullscreen vertex stage is supplied by core.
+    unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(descriptor) }
+}
+
 pub(crate) const fn film_composite() -> ManagedRasterProgram {
     // SAFETY: The reviewed fullscreen fragment reads two 2D color images, one sky sampler
     // and six float4 constants; it writes a single display-linear HDR target.

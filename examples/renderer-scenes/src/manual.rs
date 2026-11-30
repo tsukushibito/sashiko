@@ -105,6 +105,7 @@ impl SubmissionMode {
 #[derive(Clone, Debug)]
 struct Options {
     api: String,
+    tone_program: Option<sashiko_renderer_core::program::ManagedRasterProgram>,
     manifest: Option<PathBuf>,
     ibl_manifest: Option<PathBuf>,
     fixture: bool,
@@ -146,6 +147,19 @@ struct Options {
 }
 
 impl Options {
+    fn tone_program(&self) -> sashiko_renderer_core::program::ManagedRasterProgram {
+        #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+        {
+            self.tone_program
+                .as_ref()
+                .expect("prepared native output program")
+                .clone()
+        }
+        #[cfg(not(any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+        {
+            sashiko_renderer::passes::output::tone_map_neutral_pipeline().program
+        }
+    }
     #[cfg(feature = "tracy")]
     fn capture_settings(&self) -> trace::CaptureSettings<'_> {
         trace::CaptureSettings {
@@ -178,8 +192,14 @@ impl Options {
     }
 
     fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Self, Error> {
+        let mut shader_assets = if cfg!(test) {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/bistro/shaders")
+        } else {
+            PathBuf::from("assets/bistro/shaders")
+        };
         let mut result = Self {
             api: DEFAULT_API.into(),
+            tone_program: None,
             manifest: None,
             ibl_manifest: None,
             fixture: false,
@@ -224,6 +244,12 @@ impl Options {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--fixture" => result.fixture = true,
+                "--shader-assets" => {
+                    shader_assets = args
+                        .next()
+                        .ok_or("--shader-assets needs a directory")?
+                        .into();
+                }
                 "--gpu-timing" => result.gpu_timing = true,
                 "--steady-state-cpu" => result.steady_state_cpu = true,
                 "--alpha-only" => result.alpha_only = true,
@@ -414,6 +440,23 @@ impl Options {
         {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
         }
+        if require_backend(&result.api).is_ok() {
+            let extension = if result.api == "vulkan" {
+                "spv"
+            } else {
+                "dxil"
+            };
+            let path = shader_assets
+                .join(&result.api)
+                .join("output")
+                .join(format!("tone_neutral.frag.{extension}"));
+            let fragment =
+                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            result.tone_program = Some(
+                sashiko_renderer::passes::output::import_tone_map_neutral(&fragment)
+                    .map_err(|error| format!("{}: {error}", path.display()))?,
+            );
+        }
         Ok(result)
     }
 }
@@ -429,6 +472,7 @@ fn print_help() {
 
 Scenes and output
   --api vulkan|d3d12             Default: {DEFAULT_API}
+  --shader-assets DIR            Default: assets/bistro/shaders
   --output DIR                   Default: .tools/bistro-runtime
   --look reference|lumberyard-day
   --view bistro-corner|street|overview|material-detail|glass-detail|label-detail|street-mid|street-end|route

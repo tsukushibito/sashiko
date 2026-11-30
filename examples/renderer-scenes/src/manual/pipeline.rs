@@ -1609,7 +1609,7 @@ pub(super) fn build(
     let bloom = options.bloom.add_passes(&mut graph, color)?;
     let tone = graph.image("Neutral display linear", hdr)?;
     let bloom_view = graph.image_view(bloom, 0, 0)?;
-    tone_map_neutral(&mut graph, bloom_view, tone)?;
+    tone_map_neutral(&mut graph, &options.tone_program(), bloom_view, tone)?;
     let tone_view = graph.image_view(tone, 0, 0)?;
     write_sdr(
         &mut graph,

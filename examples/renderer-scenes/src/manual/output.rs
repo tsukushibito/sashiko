@@ -6,11 +6,11 @@ use sashiko_renderer_core::graph::{
 };
 use sashiko_renderer_core::program::{ManagedRasterProgram, SamplerDescriptor};
 
-use sashiko_renderer::passes::output::tone_map_neutral_pipeline;
 pub(super) use sashiko_renderer::passes::output::{SdrEncoding, SdrOutput};
 
 pub(super) fn tone_map_neutral(
     graph: &mut Graph,
+    program: &ManagedRasterProgram,
     scene_hdr: ImageView,
     display_linear: ImageHandle,
 ) -> Result<(), GraphError> {
@@ -20,7 +20,7 @@ pub(super) fn tone_map_neutral(
         "fixed exposure and PBR Neutral",
         scene_hdr,
         display_linear,
-        tone_map_neutral_pipeline().program,
+        program.clone(),
         SamplerDescriptor::NearestClamp,
         RasterConstants::new(&[EXPOSURE.to_bits()])?,
     )

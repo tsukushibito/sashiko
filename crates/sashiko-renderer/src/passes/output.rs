@@ -5,6 +5,7 @@ pub(crate) mod exposure;
 mod programs;
 pub use exposure::{CameraDisplay, ExposureMode, ToneCurve};
 pub(crate) use programs::film_composite as film_program;
+pub use programs::import_tone_map_neutral;
 
 /// Perspective ray basis in light space and a linear RGB camera response.
 /// Ray coordinates are top-origin pixel centres; the scale is in cd/m²
