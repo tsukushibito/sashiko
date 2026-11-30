@@ -120,7 +120,7 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
     params.factors.double_sided = true;
     let red = materials.create_pbr(params)?;
     let green = materials.create_custom(
-        &shader::toon(false)?,
+        &shader::toon(backend, false)?,
         &[("color", Value::Color([0., 1., 0., 1.]))],
     )?;
     let mut scene = Scene::default();

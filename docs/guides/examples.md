@@ -742,6 +742,9 @@ cargo run --locked --release -p sashiko-renderer --features vulkan --example tex
 | `mixed_post` | PBR、Unlit、独自材質、半透明を含むシーンのHDRにBloomとSDR出力を追加 |
 
 コマンドの `--example` の値を表の名前に替えて実行できる。WindowsのD3D12ではfeatureと末尾の引数をともに `d3d12` に替える。
+`toon_views` と `mixed_post` は、選んだ API 用の `toon.frag` を
+`assets/verification/shaders` から読み込む。配布時は `SASHIKO_EXAMPLE_SHADER_ROOT` に
+アセットのルートを指定できる。`mixed_post` では同じルートに使用する Bloom のモジュールも含める。
 ヘッドレスの各例は描画結果を読み戻して確認する。エンジン側のイベントループへ組み込む際の起動・更新・解放は[ビューとアセットの手順](tooling.md#scene-materials)、
 実際のフレーム処理は[共通のサンプルコード](../../crates/sashiko-renderer/examples/support/views.rs)を参照。
 

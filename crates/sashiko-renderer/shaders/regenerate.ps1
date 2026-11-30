@@ -56,6 +56,7 @@ $variants = foreach ($name in $shaders) {
             'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag'
         )) { 'assets/bistro/shaders' }
             elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }
+            elseif ($name -ceq 'toon.frag') { 'assets/verification/shaders' }
             elseif ($name -cin @('skin_compare.vert', 'skin_compare_vertex.vert')) { 'examples/survivor/tests/fixtures/shaders' }
         Source = $shaderSource + '.hlsl'
         Defines = $defines

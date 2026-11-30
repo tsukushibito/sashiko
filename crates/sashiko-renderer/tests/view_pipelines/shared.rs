@@ -42,7 +42,9 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         ..camera
     };
     let mut setup = RendererSetup::standard(camera);
-    setup.add_group(CameraGroup::custom(minimap, super::toon_pipeline::prepare));
+    setup.add_group(CameraGroup::custom(minimap, move |extent, limits, defs| {
+        super::toon_pipeline::prepare(api, extent, limits, defs)
+    }));
     setup.mesh_upload_bytes = 16;
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     for [w, h] in [size, minimap_size] {
@@ -97,7 +99,7 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         &mut prep,
     )?;
     let toon = driver.prepare_pipeline(
-        super::toon_pipeline::prepare(minimap_size, limits, &[])?,
+        super::toon_pipeline::prepare(api, minimap_size, limits, &[])?,
         minimap_size,
         n,
         sdr,

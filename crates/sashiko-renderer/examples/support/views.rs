@@ -31,6 +31,7 @@ pub enum Example {
 
 #[allow(dead_code)]
 pub fn standard(
+    _backend: RuntimeConfig,
     extent: [u32; 2],
     limits: SceneLimits,
     definitions: &[MaterialDefinition],
@@ -45,7 +46,12 @@ pub fn standard(
 #[allow(dead_code)]
 pub fn run<P: ViewPipeline + 'static>(
     example: Example,
-    make: impl Fn([u32; 2], SceneLimits, &[MaterialDefinition]) -> Result<P, Box<dyn Error>>
+    make: impl Fn(
+        RuntimeConfig,
+        [u32; 2],
+        SceneLimits,
+        &[MaterialDefinition],
+    ) -> Result<P, Box<dyn Error>>
     + Copy
     + 'static,
 ) -> Result<(), Box<dyn Error>> {
@@ -61,7 +67,12 @@ pub fn run<P: ViewPipeline + 'static>(
 pub fn run_on<P: ViewPipeline + 'static>(
     api: RuntimeConfig,
     example: Example,
-    make: impl Fn([u32; 2], SceneLimits, &[MaterialDefinition]) -> Result<P, Box<dyn Error>>
+    make: impl Fn(
+        RuntimeConfig,
+        [u32; 2],
+        SceneLimits,
+        &[MaterialDefinition],
+    ) -> Result<P, Box<dyn Error>>
     + Copy
     + 'static,
 ) -> Result<(), Box<dyn Error>> {
@@ -107,7 +118,7 @@ pub fn run_on<P: ViewPipeline + 'static>(
             }),
             &[0, 1, 2],
         )?)?;
-        let definition = toon::toon(false)?;
+        let definition = toon::toon(api, false)?;
         let toon =
             materials.create_custom(&definition, &[("color", Value::Color([0., 1., 0., 1.]))])?;
         let marker = materials.create_unlit(UnlitParams {
@@ -164,7 +175,9 @@ pub fn run_on<P: ViewPipeline + 'static>(
         views.push(view);
     }
     let setup = |views: &[CameraView]| -> Result<RendererSetup, Box<dyn Error>> {
-        let mut group = CameraGroup::custom(views[0], make);
+        let mut group = CameraGroup::custom(views[0], move |extent, limits, defs| {
+            make(api, extent, limits, defs)
+        });
         for view in &views[1..] {
             group.add_view(*view)?;
         }

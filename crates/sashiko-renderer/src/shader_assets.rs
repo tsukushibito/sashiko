@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 
 pub use sashiko_renderer_core::program::ShaderFormat;
 
-fn verify(format: ShaderFormat, name: &str, bytes: &[u8]) -> Result<(), ShaderImportError> {
+/// Check a cooked module against the reviewed bytes for this name and backend.
+pub fn verify(format: ShaderFormat, name: &str, bytes: &[u8]) -> Result<(), ShaderImportError> {
     let expected: Option<[u8; 32]> = include!(concat!(env!("OUT_DIR"), "/shader_digests.rs"));
     if expected == Some(Sha256::digest(bytes).into()) {
         Ok(())

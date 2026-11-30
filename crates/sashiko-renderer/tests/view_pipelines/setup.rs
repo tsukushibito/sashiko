@@ -119,7 +119,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
         .wait()?;
     let incompatible = RendererSetup::new(sashiko_renderer::pipeline::CameraGroup::custom(
         camera,
-        super::toon_pipeline::prepare,
+        move |extent, limits, defs| super::toon_pipeline::prepare(backend, extent, limits, defs),
     ))
     .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     let rejected = renderer.replace_working_set(incompatible).unwrap_err();

@@ -42,8 +42,8 @@ fn quad(pbr: bool, baked: Option<f32>) -> Result<MeshData> {
     }
 }
 fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
-    let opaque = toon(false)?;
-    let blend = toon(true)?;
+    let opaque = toon(config, false)?;
+    let blend = toon(config, true)?;
     let slot = |name: &str, group, binding, default| Parameter::Binding {
         name: name.into(),
         group,

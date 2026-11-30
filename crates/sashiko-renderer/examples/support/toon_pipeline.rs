@@ -28,12 +28,13 @@ pub struct ToonPipeline {
     limit: usize,
 }
 pub fn prepare(
+    backend: sashiko_renderer_core::runtime::RuntimeConfig,
     _: [u32; 2],
     limits: SceneLimits,
     _: &[MaterialDefinition],
 ) -> PipelineResult<ToonPipeline> {
     Ok(ToonPipeline {
-        program: super::views::toon::toon(false)?.forward().clone(),
+        program: super::views::toon::toon(backend, false)?.forward().clone(),
         draws: Vec::with_capacity(limits.max_draws),
         limit: limits.max_draws,
     })
