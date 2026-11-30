@@ -663,10 +663,10 @@ pub(crate) fn lightmapped_program(
     compact: bool,
 ) -> Option<ManagedRasterProgram> {
     surface_variants().iter().find_map(|(plain, variants)| {
-        // SAFETY: These immutable packaged descriptors declare the matching UV stream,
-        // inline words, camera range and shader pair for each static variant.
         if base.uses_template(plain) {
             let template = variants[usize::from(compact)][shadowed as usize][usize::from(packed)]?;
+            // SAFETY: Each immutable layout matches the reviewed stages, UV stream and
+            // inline words. Compact auxiliary reads clamp to the bound image view.
             Some(unsafe { ManagedRasterProgram::from_trusted_descriptor(template) })
         } else {
             None
