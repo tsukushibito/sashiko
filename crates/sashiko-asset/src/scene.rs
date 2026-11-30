@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 #[cfg(feature = "renderer")]
 mod display;
 #[cfg(feature = "renderer")]
-pub use display::DisplayScene;
+pub use display::{DisplayScene, SceneShaders};
 #[cfg(feature = "renderer")]
 mod optics;
 #[cfg(feature = "renderer")]

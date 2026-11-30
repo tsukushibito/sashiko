@@ -35,6 +35,39 @@ struct DisplayRecipe {
     compensation_ev: f32,
 }
 
+/// External standard stages published for one backend of a cooked scene.
+pub struct SceneShaders {
+    directory: std::path::PathBuf,
+    format: sashiko_renderer::shader_assets::ShaderFormat,
+    manifest: std::collections::BTreeMap<String, String>,
+}
+
+impl SceneShaders {
+    pub fn open(
+        root: &Path,
+        format: sashiko_renderer::shader_assets::ShaderFormat,
+    ) -> PipelineResult<Self> {
+        let directory = root.join(format.asset_directory());
+        let file = directory.join("manifest.json");
+        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let manifest =
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(Self {
+            directory,
+            format,
+            manifest,
+        })
+    }
+
+    pub fn read(&self, module: &str) -> PipelineResult<Vec<u8>> {
+        let relative =
+            sashiko_renderer::shader_assets::asset_path(&self.manifest, self.format, module)
+                .map_err(|e| format!("{}: {e}", self.directory.display()))?;
+        let path = self.directory.join(relative);
+        Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+    }
+}
+
 impl PerspectiveView {
     pub fn camera(&self, extent: [u32; 2], clip: [f32; 2]) -> PipelineResult<CameraView> {
         let eye = Vec3::from(self.position);
@@ -182,10 +215,9 @@ impl DisplayScene {
     fn config(&self) -> sashiko_renderer::pipeline::StandardConfig {
         let mut config = sashiko_renderer::pipeline::StandardConfig::new(self.camera.extent);
         let [r, g, b] = self.settings.sky_color;
-        config.film_output = self.film.is_some();
         config.display = self.display;
         config.fxaa = self.settings.fxaa;
-        config.clear_color = if config.film_output {
+        config.clear_color = if self.film.is_some() {
             [0.; 4]
         } else {
             [r, g, b, 1.]
@@ -241,7 +273,7 @@ impl DisplayScene {
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
         let mut scene = Self::open(directory, view, extent, None)?;
         scene.configure_display(directory, recipe)?;
-        scene.prepare_headless(backend, programs)
+        scene.prepare_headless(directory, backend, programs)
     }
 
     pub fn headless(
@@ -260,7 +292,7 @@ impl DisplayScene {
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
         programs: sashiko_renderer::pipeline::GeometryPrograms,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
-        Self::open(directory, view, extent, None)?.prepare_headless(backend, programs)
+        Self::open(directory, view, extent, None)?.prepare_headless(directory, backend, programs)
     }
 
     /// Prepare a fixed set of camera samples. The selected meshes and casters
@@ -279,7 +311,7 @@ impl DisplayScene {
         }
         let mut scene = Self::open(directory, view, first.extent, Some(samples))?;
         scene.camera = *first;
-        scene.prepare_headless(backend, Default::default())
+        scene.prepare_headless(directory, backend, Default::default())
     }
 
     fn frame_slots(&self, pipelined: bool) -> std::num::NonZeroUsize {
@@ -297,6 +329,7 @@ impl DisplayScene {
 
     fn prepare_headless(
         mut self,
+        directory: &Path,
         backend: sashiko_renderer::core::runtime::RuntimeConfig,
         programs: sashiko_renderer::pipeline::GeometryPrograms,
     ) -> PipelineResult<(Self, sashiko_renderer::Renderer)> {
@@ -306,7 +339,7 @@ impl DisplayScene {
             self.camera,
             self.config(),
             programs,
-            self.assets(),
+            self.frame_assets(directory, backend)?,
             frames,
             |_| Ok(()),
         )?;
@@ -335,7 +368,7 @@ impl DisplayScene {
             backend,
             scene.camera,
             scene.config(),
-            scene.assets(),
+            scene.frame_assets(directory, backend)?,
             frames,
             |_| Ok(()),
         )?;
@@ -598,6 +631,21 @@ impl DisplayScene {
                 None => Bounds::new(min.to_array(), max.to_array())?,
             },
         })
+    }
+
+    fn frame_assets(
+        &mut self,
+        directory: &Path,
+        backend: sashiko_renderer::core::runtime::RuntimeConfig,
+    ) -> PipelineResult<SceneAssets<'_>> {
+        use sashiko_renderer::passes::output::FilmProgram;
+        if self.film.is_none() {
+            return Ok(self.assets());
+        }
+        let format = backend.shader_format();
+        let shaders = super::SceneShaders::open(&directory.join("shaders"), format)?;
+        let film = FilmProgram::import(format, &shaders.read(FilmProgram::MODULE)?)?;
+        Ok(self.assets().with_film_program(film))
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {

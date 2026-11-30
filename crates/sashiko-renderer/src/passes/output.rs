@@ -4,8 +4,7 @@ pub(crate) mod exposure;
 #[allow(unsafe_code)]
 mod programs;
 pub use exposure::{CameraDisplay, ExposureMode, ToneCurve};
-pub use programs::OutputFragment;
-pub(crate) use programs::film_composite as film_program;
+pub use programs::{FilmProgram, OutputFragment};
 
 /// Perspective ray basis in light space and a linear RGB camera response.
 /// Ray coordinates are top-origin pixel centres; the scale is in cd/m²
@@ -29,6 +28,7 @@ pub(crate) fn film_composite(
     source: ImageView,
     destination: ImageHandle,
     film: FilmOutput<'_>,
+    program: &FilmProgram,
 ) -> Result<PassHandle, GraphError> {
     let color = output_view(graph, name, source, destination, ImageFormat::Rgba16Float)?;
     let sky = crate::material::texture_view(graph, film.sky)?;
@@ -75,7 +75,7 @@ pub(crate) fn film_composite(
             depth: None,
             color_resolves: &[],
         },
-        |pass| pass.draw_fullscreen(&film_program(), &bindings, parameters),
+        |pass| pass.draw_fullscreen(&program.0, &bindings, parameters),
     )
 }
 

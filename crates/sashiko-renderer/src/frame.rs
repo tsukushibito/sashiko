@@ -151,10 +151,16 @@ impl FrameDestination {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct FramePrograms {
+    pub(crate) canvas: FrameCanvas,
+    pub(crate) film: Option<output::FilmProgram>,
+}
+
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
     config: StandardConfig,
-    canvas: FrameCanvas,
+    programs: FramePrograms,
     drawing: SceneRenderer,
     eye: Option<output::exposure::Eye>,
     captures: Box<[CaptureSlot]>,
@@ -189,8 +195,9 @@ impl Renderer {
         assets: SceneAssets<'a>,
         destination: FrameDestination,
         frames_in_flight: NonZeroUsize,
-        canvas: &FrameCanvas,
+        programs: &FramePrograms,
     ) -> PipelineResult<PreparedSetup<'a>> {
+        let canvas = &programs.canvas;
         let scene = CameraView {
             extent: scene_extent.unwrap_or(camera.extent),
             ..camera
@@ -209,7 +216,7 @@ impl Renderer {
         let [w, h] = camera.extent;
         let target = ImageDesc::rgba8(w, h);
         let readback_size =
-            if config.film_output && matches!(destination, FrameDestination::Capture(_)) {
+            if programs.film.is_some() && matches!(destination, FrameDestination::Capture(_)) {
                 let film = ImageDesc::rgba16_float(scene.extent[0], scene.extent[1]);
                 let output = ImageDesc::rgba16_float(w, h);
                 if config.display.is_some()
@@ -236,13 +243,13 @@ impl Renderer {
             }
         };
         if let Some(settings) = config.display {
-            output::exposure::prepare(&mut plan, scene.extent, config.film_output, settings)?;
+            output::exposure::prepare(&mut plan, scene.extent, programs.film.is_some(), settings)?;
         }
         let prep = plan.preparation_mut();
         if canvas.image.is_some() {
             prep.reserve_sampler(canvas::IMAGE_SAMPLER);
         }
-        if config.film_output {
+        if programs.film.is_some() {
             prep.reserve_sampler(output::BACKDROP_SAMPLER);
         }
         prep.reserve_sampler(output::TONE_MAP_SAMPLER);
@@ -264,8 +271,8 @@ impl Renderer {
         prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.draws(&output::tone_map_neutral_pipeline().program, 1)?;
-            if config.film_output {
-                pass.draws(&output::film_program(), 1)?;
+            if let Some(film) = &programs.film {
+                pass.draws(&film.0, 1)?;
             }
             Ok(())
         })?;
@@ -367,7 +374,7 @@ impl Renderer {
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
-        let canvas = std::mem::take(&mut assets.frame_canvas);
+        let frame_programs = std::mem::take(&mut assets.frame_programs);
         let destination = FrameDestination::Capture(programs);
         let mut plan = Self::prepare(
             camera,
@@ -376,7 +383,7 @@ impl Renderer {
             assets,
             destination.clone(),
             frames_in_flight,
-            &canvas,
+            &frame_programs,
         )?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
@@ -387,7 +394,7 @@ impl Renderer {
             .transpose()?;
         Ok(Self {
             config,
-            canvas,
+            programs: frame_programs,
             eye,
             drawing,
             capture_metrics: None,
@@ -504,7 +511,7 @@ impl Renderer {
             assets,
             self.destination.clone(),
             self.host.frames_in_flight(),
-            &self.canvas,
+            &self.programs,
         )?;
         plan.preparation_mut()
             .add_requirements(self.host.graph_requirements(), self.host.working_set())?;
@@ -682,7 +689,7 @@ impl Renderer {
         let recording = self.drawing.begin_frame()?;
         Ok(Frame {
             fxaa: self.config.fxaa,
-            canvas: &self.canvas,
+            programs: &self.programs,
             recording,
             captures: &mut self.captures,
             camera: CameraView {
@@ -690,7 +697,7 @@ impl Renderer {
                 ..self.camera
             },
             output_extent: self.camera.extent,
-            film_capture: self.config.film_output
+            film_capture: self.programs.film.is_some()
                 && matches!(self.destination, FrameDestination::Capture(_)),
             linear: None,
             raw_film: None,
@@ -825,7 +832,7 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
-    canvas: &'a FrameCanvas,
+    programs: &'a FramePrograms,
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
     raw_film: Option<ImageHandle>,
@@ -881,14 +888,19 @@ impl Frame<'_> {
         input: SceneInput<'_>,
         film: output::FilmOutput<'_>,
     ) -> Result<(), GraphError> {
-        self.draw_with_output(input, 1., Some(film))
+        let program = self
+            .programs
+            .film
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("film composite was not prepared"))?;
+        self.draw_with_output(input, 1., Some((film, program)))
     }
 
     fn draw_with_output(
         &mut self,
         input: SceneInput<'_>,
         scale: f32,
-        film: Option<output::FilmOutput<'_>>,
+        film: Option<(output::FilmOutput<'_>, &output::FilmProgram)>,
     ) -> Result<(), GraphError> {
         if self.linear.is_some() {
             return Err(GraphError::invalid_input(
@@ -913,18 +925,18 @@ impl Frame<'_> {
         };
         if let Some(eye) = self.eye.as_deref() {
             let g = self.recording.graph();
-            let source = if let Some(film) = film {
+            let source = if let Some((film, program)) = film {
                 let [w, h] = self.camera.extent;
                 let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
-                output::film_composite(g, TONE_MAP, view, image, film)?;
+                output::film_composite(g, TONE_MAP, view, image, film, program)?;
                 self.raw_film = Some(image);
                 image
             } else {
                 hdr
             };
             self.update = eye.draw(g, source, target, scale, self.delta)?;
-        } else if let Some(film) = film {
-            output::film_composite(self.graph(), TONE_MAP, view, target, film)?;
+        } else if let Some((film, program)) = film {
+            output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;
         } else {
             output::tone_map_neutral(self.graph(), TONE_MAP, view, target, scale)?;
         }
@@ -952,8 +964,8 @@ impl Frame<'_> {
             target,
             load,
             layers,
-            self.canvas.image.as_ref(),
-            self.canvas.fill.as_ref(),
+            self.programs.canvas.image.as_ref(),
+            self.programs.canvas.fill.as_ref(),
         )?;
         self.linear = Some(target);
         Ok(())

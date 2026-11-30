@@ -37,7 +37,7 @@ pub struct SceneAssets<'a> {
     pub(crate) lights: &'a [LocalLight],
     /// Packed Blender 4.5 AgX Base sRGB, supplied when that display curve is selected.
     pub agx_lut: Option<&'a [u8]>,
-    pub(crate) frame_canvas: crate::canvas::FrameCanvas,
+    pub(crate) frame_programs: crate::frame::FramePrograms,
 }
 impl<'a> SceneAssets<'a> {
     pub fn new(
@@ -56,7 +56,7 @@ impl<'a> SceneAssets<'a> {
             extra_materials: Cow::Borrowed(&[]),
             lights: &[],
             agx_lut: None,
-            frame_canvas: Default::default(),
+            frame_programs: Default::default(),
         }
     }
     /// Reserve additional draw and material registrations for streamed replacements.
@@ -101,7 +101,12 @@ impl<'a> SceneAssets<'a> {
 
     /// Supply Canvas fragments for the overlays and scaling used by the frame renderer.
     pub fn with_frame_canvas(mut self, canvas: crate::canvas::FrameCanvas) -> Self {
-        self.frame_canvas = canvas;
+        self.frame_programs.canvas = canvas;
+        self
+    }
+    /// Supply the composite used when drawing a sky or a physical film.
+    pub fn with_film_program(mut self, program: crate::passes::output::FilmProgram) -> Self {
+        self.frame_programs.film = Some(program);
         self
     }
     /// Borrow the same working set for a retryable preparation attempt.
@@ -117,7 +122,7 @@ impl<'a> SceneAssets<'a> {
             extra_materials: Cow::Borrowed(&self.extra_materials),
             lights: self.lights,
             agx_lut: self.agx_lut,
-            frame_canvas: self.frame_canvas.clone(),
+            frame_programs: self.frame_programs.clone(),
         }
     }
     fn input(&self) -> SceneInput<'_> {

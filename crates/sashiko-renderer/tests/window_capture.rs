@@ -88,14 +88,25 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
             retired_mesh_versions: 1,
         })?;
         let mut materials = Materials::default();
-        let mut config = StandardConfig::new(extent);
-        config.film_output = true;
+        use sashiko_renderer::passes::output::FilmProgram;
+        let config = StandardConfig::new(extent);
+        let format = backend.shader_format();
+        let film = FilmProgram::import(
+            format,
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../assets/bistro/shaders")
+                    .join(format.asset_directory())
+                    .join(format!("{}.{}", FilmProgram::MODULE, format.extension())),
+            )?,
+        )?;
         let mut renderer = sashiko_renderer::Renderer::headless_configured(
             backend,
             camera,
             config,
             SceneAssets::new(&mut meshes, &mut materials, &[])
-                .with_frame_canvas(frame_canvas::load(backend, true, true)?),
+                .with_frame_canvas(frame_canvas::load(backend, true, true)?)
+                .with_film_program(film),
             NonZeroUsize::MIN,
             |_| Ok(()),
         )?;

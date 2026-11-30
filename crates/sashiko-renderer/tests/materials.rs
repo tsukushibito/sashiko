@@ -178,7 +178,6 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
     let config = StandardConfig {
         virtual_shadows: false,
         fxaa: false,
-        film_output: false,
         display: None,
         extent: [16; 2],
         clear_color: [0.; 4],

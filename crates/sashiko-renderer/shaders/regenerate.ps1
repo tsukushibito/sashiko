@@ -53,7 +53,7 @@ $variants = foreach ($name in $shaders) {
     @{
         Name = $name
         ApplicationAssets = if ($name.StartsWith('bloom_') -or $name -cin @(
-            'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag',
+            'film_composite.frag', 'frustum_visibility.comp', 'gbuffer.vert', 'deferred_lighting.frag', 'deferred_local_lights.frag',
             'forward_plus.comp'
         )) { 'assets/bistro/shaders' }
             elseif ($name -ceq 'skin.comp') { 'assets/survivor/shaders' }

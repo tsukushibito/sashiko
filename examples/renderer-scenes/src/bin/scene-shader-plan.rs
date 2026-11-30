@@ -1,5 +1,5 @@
 use sashiko_renderer::{
-    passes::output::{OutputFragment, SdrOutput},
+    passes::output::{FilmProgram, OutputFragment, SdrOutput},
     pbr_deferred::passes::DeferredPrograms,
     pbr_forward_plus::TileCulling,
     shader_assets::{ShaderFormat, verify},
@@ -30,6 +30,9 @@ fn plan(scene: &str, backend: &str) -> Result<(ShaderFormat, ModuleMap), Box<dyn
             OutputFragment::Sdr(SdrOutput::capture(true)).module(),
             TileCulling::MODULE,
         ]);
+    }
+    if !web {
+        modules.push(FilmProgram::MODULE);
     }
     Ok((
         format,
@@ -88,7 +91,8 @@ mod tests {
         for scene in ["bistro", "sponza", "namaqualand"] {
             for backend in ["vulkan", "d3d12"] {
                 let (format, modules) = plan(scene, backend).unwrap();
-                assert_eq!(modules.len(), DeferredPrograms::modules(false).len());
+                assert_eq!(modules.len(), DeferredPrograms::modules(false).len() + 1);
+                assert!(modules.contains_key(FilmProgram::MODULE));
                 for module in DeferredPrograms::modules(false) {
                     assert_eq!(modules[module], format!("{module}.{}", format.extension()));
                 }

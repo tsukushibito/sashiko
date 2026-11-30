@@ -27,16 +27,10 @@ pub fn capture_programs(
     }
     let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| package.join("shaders"))
-        .join(format.asset_directory());
-    let file = root.join("manifest.json");
-    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let manifest: std::collections::BTreeMap<String, String> = serde_json::from_slice(&bytes)?;
+        .unwrap_or_else(|| package.join("shaders"));
+    let library = sashiko_asset::scene::SceneShaders::open(&root, format)?;
     sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, |name| {
-        let relative = shared::shader_assets::resolve(&manifest, format, name)
-            .map_err(|e| format!("{} {technique:?}: {e}", package.display()))?;
-        let path = root.join(relative);
-        Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+        library.read(name)
     })
 }
 

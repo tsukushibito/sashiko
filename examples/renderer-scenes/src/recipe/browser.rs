@@ -149,7 +149,7 @@ async fn load(
     let manifest: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&web_assets::get("shaders/webgpu/manifest.json").await?)?;
     let shader_path = |module: &str| -> Result<String, Error> {
-        let relative = crate::shared::shader_assets::resolve(
+        let relative = sashiko_renderer::shader_assets::asset_path(
             &manifest,
             sashiko_renderer::shader_assets::ShaderFormat::Wgsl,
             module,

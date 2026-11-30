@@ -136,8 +136,6 @@ pub struct StandardConfig {
     pub virtual_shadows: bool,
     /// Apply FXAA during the frame API's final SDR transfer.
     pub fxaa: bool,
-    /// Prepare the equal-area sky and physical film output pass for the standard frame API.
-    pub film_output: bool,
     /// Display processing. Windows default to automatic exposure, headless views to reference output.
     pub display: Option<crate::passes::output::CameraDisplay>,
     pub extent: [u32; 2],
@@ -151,7 +149,6 @@ impl StandardConfig {
     pub fn new(extent: [u32; 2]) -> Self {
         Self {
             virtual_shadows: false,
-            film_output: false,
             display: None,
             fxaa: false,
             extent,

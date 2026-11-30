@@ -69,3 +69,26 @@ pub fn module<'a>(
         ShaderFormat::Wgsl => Err(ShaderImportError::MissingBinaries),
     }
 }
+
+/// Resolve a standard module to its relative asset path in a backend manifest.
+pub fn asset_path<'a>(
+    manifest: &'a std::collections::BTreeMap<String, String>,
+    format: ShaderFormat,
+    name: &str,
+) -> Result<&'a str, String> {
+    let relative = manifest
+        .get(name)
+        .ok_or_else(|| format!("missing {} shader {name}", format.asset_directory()))?;
+    let valid_name = name.split('/').all(|part| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    });
+    if !valid_name || relative != &format!("{name}.{}", format.extension()) {
+        return Err(format!("invalid asset path for shader {name}"));
+    }
+    Ok(relative)
+}

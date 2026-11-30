@@ -27,7 +27,7 @@ python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponz
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。現在、ネイティブ版は Deferred 撮影の外部ステージ、Web 版は出力変換と切り替え可能な描画パスの外部ステージが対象。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
+配布するシェーダの一覧は `scene-shader-plan SCENE BACKEND` で取得できる。現在、ネイティブ版は背景と物理カメラの合成、および Deferred 撮影の外部ステージ、Web 版は出力変換と切り替え可能な描画パスの外部ステージが対象。既存のシーンを再ベイクせずに対応バックエンドを追加する場合は、次のように HLSL から必要なモジュールを cook し、照合済みアセットとマニフェストを配置する。
 
 ```powershell
 cargo run --quiet --locked -p renderer-scenes --bin scene-shader-plan -- bistro vulkan | Out-File -Encoding utf8 "$out/plan.json"

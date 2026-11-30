@@ -5,7 +5,7 @@
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
 
-`scene-viewer` の release ビルドで Bistro の `bistro-corner`、Sponza の `gallery`、Namaqualand の `rock` を Vulkan と D3D12 で各1回描画し、1920×1080 の PNG を6枚取得した。既存の cook 済みシーンを使った起動・キャプチャの確認で、画像差分は未評価。別途、Namaqualand 配布 ZIP の両 API 用マニフェストと外部 Deferred ステージ6件の読出しを確認した。クレート内に残る標準パスのシェーダ移行は Beads `sashiko-te9a` で追跡する。
+`scene-viewer` の release ビルドで Bistro の `bistro-corner`、Sponza の `gallery`、Namaqualand の `rock` を Vulkan と D3D12 で各1回描画し、1920×1080 の PNG を6枚取得した。各シーンの配布ディレクトリから film composite を読み込む構成で再描画し、移行前の同じ API の画像と RGB 全画素が6組とも一致した。別途、Namaqualand 配布 ZIP の両 API 用マニフェストと外部 Deferred ステージ6件の読出しを確認した。クレート内に残る標準パスのシェーダ移行は Beads `sashiko-te9a` で追跡する。
 
 <a id="standard-daylight"></a>
 

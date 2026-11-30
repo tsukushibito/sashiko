@@ -103,7 +103,6 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         programs,
         StandardConfig {
             virtual_shadows: false,
-            film_output: false,
             display: None,
             fxaa: false,
             extent: [32, 16],

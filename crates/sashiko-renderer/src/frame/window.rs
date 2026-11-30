@@ -130,7 +130,7 @@ impl WindowRenderer {
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
-        let canvas = std::mem::take(&mut assets.frame_canvas);
+        let frame_programs = std::mem::take(&mut assets.frame_programs);
         let mut config = config;
         config.display.get_or_insert_with(Default::default);
         let presentation = sashiko_renderer_core::PresentationConfig::default();
@@ -142,7 +142,7 @@ impl WindowRenderer {
             assets,
             destination.clone(),
             frames_in_flight,
-            &canvas,
+            &frame_programs,
         )?;
         let host = Renderer::prepare_host(&mut plan, configure)?;
         plan.fit_backend(&mut backend)?;
@@ -163,7 +163,7 @@ impl WindowRenderer {
             presenter,
             renderer: Renderer {
                 config,
-                canvas,
+                programs: frame_programs,
                 drawing,
                 eye,
                 capture_metrics: None,

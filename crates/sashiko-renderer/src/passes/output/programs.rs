@@ -75,10 +75,31 @@ impl OutputFragment {
     }
 }
 
-pub(crate) const fn film_composite() -> ManagedRasterProgram {
-    // SAFETY: The reviewed fullscreen fragment reads two 2D color images, one sky sampler
-    // and six float4 constants; it writes a single display-linear HDR target.
-    unsafe { ManagedRasterProgram::from_trusted_descriptor(&FILM_COMPOSITE) }
+/// Reviewed sky and physical film composite for an application's target backend.
+#[derive(Clone, Debug)]
+pub struct FilmProgram(pub(crate) ManagedRasterProgram);
+
+impl FilmProgram {
+    pub const MODULE: &'static str = "film_composite.frag";
+
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        let stages = crate::shader_assets::module(format, Self::MODULE, bytes, &[(0, 0)])?;
+        let shaders = fullscreen_triangle_shaders(
+            stages,
+            Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
+                register: 7,
+                space: 0,
+            }),
+        );
+        // SAFETY: the reviewed fragment digest fixes the sampled images, sky sampler
+        // and six inline vectors. Core supplies the matching fullscreen vertex stage.
+        Ok(Self(unsafe {
+            ManagedRasterProgram::from_trusted_template(&FILM_COMPOSITE, shaders)?
+        }))
+    }
 }
 
 pub(super) const fn sdr(output: SdrOutput) -> ManagedRasterProgram {
@@ -211,14 +232,7 @@ static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
         sampler_group: 0,
         sampler_binding: 2,
     }],
-    shaders: fullscreen_triangle_shaders(
-        packaged_shaders!(module:"film_composite.frag",folder:"",nonfiltering:&[(0,0)]),
-        Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
-            register: 7,
-            space: 0,
-        }),
-    ),
-    ..TONE_NEUTRAL
+    ..TONE_LAYOUT
 };
 const fn sampled(binding: u32) -> BindingLayout {
     BindingLayout {
