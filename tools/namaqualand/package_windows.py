@@ -74,6 +74,7 @@ def add_shaders(archive, repo, staging, agx, settings):
                        cwd=repo, check=True)
         manifest = staging / backend / "manifest.json"
         archive.write(manifest, f"scene/shaders/{backend}/manifest.json")
+        archive.write(manifest.with_name("digests.json"), f"scene/shaders/{backend}/digests.json")
         for relative in json.loads(manifest.read_bytes()).values():
             archive.write(manifest.parent / relative, f"scene/shaders/{backend}/{relative}")
 
