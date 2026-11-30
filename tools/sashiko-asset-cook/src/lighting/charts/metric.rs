@@ -1,4 +1,5 @@
 use super::*;
+mod packing;
 
 type Chart = (MeshBlob, Repair);
 
@@ -55,7 +56,6 @@ fn parameterized_islands(
     let position = |i: u32| Vec3::from(mesh.vertices[i as usize].position).as_dvec3();
     let coords = |id: usize| tris[id].map(|i| Vec2::from(mesh.vertices[i as usize].uv).as_dvec2());
     let mut metrics = Vec::with_capacity(tris.len());
-    let mut edges = Vec::with_capacity(tris.len());
     let linked = neighbours(tris, |index| {
         let v = mesh.vertices[index as usize];
         [
@@ -81,7 +81,6 @@ fn parameterized_islands(
         metrics.push((area, det, cross.normalize_or_zero()));
         let world_edge = density * x.length().max(y.length()).max((x - y).length());
         let uv_edge = u.length().max(v.length()).max((v - u).length());
-        edges.push((world_edge, uv_edge));
         let altitude = density * (area * det.abs()).sqrt() / uv_edge;
         visited
             .push(!aspect.is_finite() || (aspect > 4.25 && world_edge > 1.) || altitude < 0.0005);
@@ -104,16 +103,7 @@ fn parameterized_islands(
                 }
                 let (area, det, n) = metrics[other];
                 let ratio = (area * base_det) / (det * base_area);
-                // Sub-texel tessellation can follow its continuous UV surface even
-                // when a single triangle has a noisy area ratio. Check both
-                // its real size and its footprint in this island's metric.
-                let (world_edge, uv_edge) = edges[other];
-                let subtexel = world_edge <= 1.
-                    && uv_edge * density * (base_area / base_det.abs()).sqrt() <= 1.;
-                if ratio <= 0.
-                    || (!subtexel && !(0.5..=2.).contains(&ratio))
-                    || metrics[id].2.dot(n) < 0.5
-                {
+                if !(0.5..=2.).contains(&ratio) || metrics[id].2.dot(n) < 0.5 {
                     continue;
                 }
                 visited[other] = true;
@@ -168,17 +158,17 @@ fn parameterized_islands(
             }
             let mut lo = glam::DVec2::splat(f64::INFINITY);
             let mut hi = glam::DVec2::splat(f64::NEG_INFINITY);
-            let mut area = 0.;
-            let mut uv_area = 0.;
+            let mut area_ratio = 0.0_f64;
             for &id in &component {
-                area += metrics[id].0;
-                uv_area += metrics[id].1.abs();
+                area_ratio = area_ratio.max(metrics[id].0 / metrics[id].1.abs());
                 for uv in coords(id) {
                     lo = lo.min(uv);
                     hi = hi.max(uv);
                 }
             }
-            let scale = density * (area / uv_area).sqrt();
+            // Use the most compressed face, so every triangle meets the
+            // requested world-area density after this shared unwrap.
+            let scale = density * area_ratio.sqrt();
             let span = (hi - lo) * scale;
             if span.max_element() > f64::from(LIMIT - 4) {
                 continue;
@@ -276,7 +266,20 @@ fn islands(
                 faces.push((id, uv));
             }
         }
-        if faces.len() == 1 {
+        if faces.len() > 1 {
+            let max_ratio = faces.iter().fold(1.0_f64, |ratio, (id, uv)| {
+                let [a, b, c] = points(*id);
+                let area = (b - a).cross(c - a).length();
+                let projected = (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]).abs();
+                ratio.max(area * density * density / projected)
+            });
+            let scale = max_ratio.sqrt();
+            for (_, uv) in &mut faces {
+                for p in uv {
+                    *p *= scale;
+                }
+            }
+        } else {
             // Preserve a texel across thin triangles and degenerate source faces.
             let uv = &mut faces[0].1;
             uv[(k + 1) % 3].x = uv[(k + 1) % 3].x.max(1.);
@@ -296,10 +299,7 @@ fn islands(
             }
         }
         if span.max_element() > f64::from(LIMIT - 4) {
-            return Err(
-                "metric lightmap island exceeds a page; tile the receiver or lower its density"
-                    .into(),
-            );
+            return Err(PageOverflow.into());
         }
         let size = span.to_array().map(|x| x.ceil().max(1.) as u32 + 4);
         result.push(Island { level, faces, size });
@@ -329,31 +329,9 @@ pub(super) fn pack(
             },
         ));
     }
-    all.sort_by_key(|island| {
-        (
-            std::cmp::Reverse(island.size[1]),
-            std::cmp::Reverse(island.size[0]),
-        )
-    });
-    let area: u64 = all
-        .iter()
-        .map(|i| u64::from(i.size[0]) * u64::from(i.size[1]))
-        .sum();
-    let widest = all.iter().map(|i| i.size[0]).max().unwrap_or(1);
-    let width = widest.max((area as f64).sqrt().ceil() as u32).min(LIMIT);
-    let (mut x, mut y, mut row) = (0, 0, 0);
-    for island in all {
-        if x + island.size[0] > width {
-            y += row;
-            x = 0;
-            row = 0;
-        }
-        if y + island.size[1] > LIMIT {
-            return Err(
-                "metric lightmap islands exceed a page; lower density or split the mesh".into(),
-            );
-        }
-        let offset = glam::dvec2(f64::from(x) + 1.5, f64::from(y) + 1.5);
+    let (size, placements) = packing::layout(&mut all)?;
+    let extent = glam::DVec2::from(size.map(f64::from));
+    for (island, placement) in all.into_iter().zip(placements) {
         let source = if island.level == 0 {
             high
         } else {
@@ -368,23 +346,19 @@ pub(super) fn pack(
                 let dest = remap.entry(index).or_insert_with(|| {
                     let dest = mesh.vertices.len() as u32;
                     mesh.vertices.push(source.vertices[index as usize]);
-                    repair.uv.push((offset + coord).as_vec2().to_array());
+                    repair.uv.push(
+                        (placement.map(coord, island.size) / extent)
+                            .as_vec2()
+                            .to_array(),
+                    );
                     dest
                 });
                 mesh.indices[at] = *dest;
             }
         }
-        x += island.size[0];
-        row = row.max(island.size[1]);
     }
-    let size = [width, y + row];
     for (_, chart) in &mut charts {
         chart.minimum = size;
-        for uv in &mut chart.uv {
-            for (v, n) in uv.iter_mut().zip(size) {
-                *v /= n as f32;
-            }
-        }
     }
     let mut charts = charts.into_iter();
     Ok((charts.next().unwrap(), charts.next()))

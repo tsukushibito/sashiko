@@ -1,6 +1,17 @@
 use super::*;
 mod metric;
 
+#[derive(Debug)]
+pub(super) struct PageOverflow;
+
+impl std::fmt::Display for PageOverflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("metric lightmap islands exceed a page; split the mesh")
+    }
+}
+
+impl std::error::Error for PageOverflow {}
+
 #[derive(PartialEq)]
 pub(super) struct Repair {
     pub uv: Vec<[f32; 2]>,
