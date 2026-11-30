@@ -1,14 +1,14 @@
 use super::packaged_shaders;
 use super::{
     BindingLayout, CAMERA, CAMERA_BYTES, ImageFormat, MATERIAL, MATERIAL_BYTES,
-    ManagedRasterProgram, NO_PARAMETERS, OPAQUE, RasterProgramDescriptor, ShaderStages, image,
-    pair, sampler,
+    ManagedRasterProgram, NO_PARAMETERS, RasterProgramDescriptor, ShaderStages, image, pair,
+    sampler,
 };
 use sashiko_renderer_core::program::{BindingType, fullscreen_triangle_shaders};
 
 pub const DEFERRED_RECONSTRUCTION_BYTES: usize = 64;
 
-pub(in crate::passes::pbr) static GBUFFER: RasterProgramDescriptor = RasterProgramDescriptor {
+pub(super) static GBUFFER_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     color_outputs: &[
         ImageFormat::Rgba16Float,
         ImageFormat::Rgba16Float,
@@ -42,15 +42,20 @@ pub(in crate::passes::pbr) static GBUFFER: RasterProgramDescriptor = RasterProgr
         0,
     ],
     sampling_pairs: &[pair(1, 0, 4), pair(1, 1, 5), pair(1, 2, 6), pair(1, 3, 7)],
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+    ..super::OPAQUE_LAYOUT
+};
+
+pub(in crate::passes::pbr) static GBUFFER: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: packaged_shaders!(
         raster: ("gbuffer.vert", "gbuffer.frag"),
         inline_constants: None,
         nonfiltering: &[],
     ),
-    ..OPAQUE
+    ..GBUFFER_LAYOUT
 };
 
-static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
+const LIGHTING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     color_outputs: &[ImageFormat::Rgba16Float],
     bindings: &[
         BindingLayout {
@@ -120,10 +125,7 @@ static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
         pair(2, 4, 3),
         pair(3, 0, 4),
     ],
-    shaders: fullscreen_triangle_shaders(
-        packaged_shaders!(module: "deferred_lighting.frag", folder: "", nonfiltering: &[(1, 4)]),
-        None,
-    ),
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
     entry: "main",
     vertex_stride: 0,
     secondary_vertex_stride: 0,
@@ -133,12 +135,20 @@ static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
     depth: sashiko_renderer_core::program::DepthState::Disabled,
 };
 
-static LOCAL_LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
+static LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
+    shaders: fullscreen_triangle_shaders(
+        packaged_shaders!(module: "deferred_lighting.frag", folder: "", nonfiltering: &[(1, 4)]),
+        None,
+    ),
+    ..LIGHTING_LAYOUT
+};
+
+const LOCAL_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     bindings: &{
         let mut slots = [image(0, 2); 21];
         let mut i = 0;
-        while i < LIGHTING.bindings.len() {
-            slots[i] = LIGHTING.bindings[i];
+        while i < LIGHTING_LAYOUT.bindings.len() {
+            slots[i] = LIGHTING_LAYOUT.bindings[i];
             i += 1;
         }
         slots[20] = image(3, 5);
@@ -151,13 +161,105 @@ static LOCAL_LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
         bytes[1] = DEFERRED_RECONSTRUCTION_BYTES as u64;
         bytes
     },
+    ..LIGHTING_LAYOUT
+};
+static LOCAL_LIGHTING: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: fullscreen_triangle_shaders(
         packaged_shaders!(module: "deferred_local_lights.frag", folder: "", nonfiltering: &[(1, 4)]),
         None,
     ),
-    ..LIGHTING
+    ..LOCAL_LAYOUT
 };
 
+/// Geometry and directional lighting programs for an application-built G-buffer pass.
+#[derive(Clone, Debug)]
+pub struct DeferredPrograms {
+    geometry: ManagedRasterProgram,
+    lighting: ManagedRasterProgram,
+    local: Option<ManagedRasterProgram>,
+}
+
+impl DeferredPrograms {
+    const MODULES: [&'static str; 4] = [
+        "gbuffer.vert",
+        "gbuffer.frag",
+        "deferred_lighting.frag",
+        "deferred_local_lights.frag",
+    ];
+    pub fn modules(point_lights: bool) -> &'static [&'static str] {
+        &Self::MODULES[..3 + usize::from(point_lights)]
+    }
+
+    pub const fn metadata(point_lights: bool) -> Self {
+        // SAFETY: The CPU-only descriptors contain no executable stages.
+        unsafe {
+            Self {
+                geometry: ManagedRasterProgram::from_trusted_descriptor(&GBUFFER_LAYOUT),
+                lighting: ManagedRasterProgram::from_trusted_descriptor(&LIGHTING_LAYOUT),
+                local: if point_lights {
+                    Some(ManagedRasterProgram::from_trusted_descriptor(&LOCAL_LAYOUT))
+                } else {
+                    None
+                },
+            }
+        }
+    }
+
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        point_lights: bool,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Box<dyn std::error::Error>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let [vertex_name, material_name, directional, local_lights] = Self::MODULES;
+        let stages = (vertex_name, material_name);
+        let vertex = read(stages.0)?;
+        let material = read(stages.1)?;
+        let geometry = crate::shader_assets::raster(format, stages, &vertex, &material, None, &[])?;
+        let mut fullscreen =
+            |name, layout: &RasterProgramDescriptor| -> Result<_, Box<dyn std::error::Error>> {
+                let bytes = read(name)?;
+                let fragment = crate::shader_assets::module(format, name, &bytes, &[(1, 4)])?;
+                // SAFETY: Callers below pair the reviewed fragment digest with its matching layout.
+                Ok(unsafe {
+                    ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                        shaders: fullscreen_triangle_shaders(fragment, None),
+                        ..*layout
+                    })?
+                })
+            };
+        let lighting = fullscreen(directional, &LIGHTING_LAYOUT)?;
+        let local = point_lights
+            .then(|| fullscreen(local_lights, &LOCAL_LAYOUT))
+            .transpose()?;
+        // SAFETY: Digest checks bind each stage to the reviewed vertex layout,
+        // resource footprints, four G-buffer outputs and fullscreen lighting ABI.
+        unsafe {
+            Ok(Self {
+                geometry: ManagedRasterProgram::from_trusted_template(&GBUFFER_LAYOUT, geometry)?,
+                lighting,
+                local,
+            })
+        }
+    }
+
+    pub(crate) fn embedded(point_lights: bool) -> Self {
+        Self {
+            geometry: gbuffer_program(),
+            lighting: deferred_lighting_program(),
+            local: point_lights.then(deferred_local_lighting_program),
+        }
+    }
+    pub fn local_lighting(&self) -> Option<&ManagedRasterProgram> {
+        self.local.as_ref()
+    }
+
+    pub fn geometry(&self) -> &ManagedRasterProgram {
+        &self.geometry
+    }
+    pub fn lighting(&self) -> &ManagedRasterProgram {
+        &self.lighting
+    }
+}
 pub const fn deferred_local_lighting_program() -> ManagedRasterProgram {
     // SAFETY: Same fullscreen and G-buffer contract as LIGHTING, with the light table
     // and shadow atlas. GetDimensions bounds the indexed image reads.

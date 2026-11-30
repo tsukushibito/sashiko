@@ -157,6 +157,22 @@ async fn load(
         options.reflection_probes = Some(url.into());
         (data.scene, data.environment, Some(data.lighting))
     };
+    if options.pipeline == super::PipelineMode::Deferred {
+        use sashiko_renderer::{
+            pbr_deferred::passes::DeferredPrograms, shader_assets::ShaderFormat,
+        };
+        let local = options.look == camera::Look::O3deAtrium;
+        let mut modules = std::collections::HashMap::new();
+        for &name in DeferredPrograms::modules(local) {
+            let path = format!("shaders/webgpu/{name}.wgsl");
+            modules.insert(name, web_assets::get(&path).await?);
+        }
+        options.deferred_programs = DeferredPrograms::import(ShaderFormat::Wgsl, local, |name| {
+            modules
+                .remove(name)
+                .ok_or_else(|| format!("missing deferred shader {name}").into())
+        })?;
+    }
     if options.shadow_demo.is_some() {
         super::indirect_shadow_demo::populate(&mut scene, &mut environment)?;
     }

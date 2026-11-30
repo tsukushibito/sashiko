@@ -134,7 +134,12 @@ fn deferred_lighting(
 #[test]
 fn deferred_pass_fits_its_advertised_reservations() {
     let mut preparation = Preparation::new(NonZeroUsize::MIN);
-    deferred::reserve(&mut preparation, [4, 3]).unwrap();
+    deferred::reserve(
+        &mut preparation,
+        [4, 3],
+        &deferred::DeferredPrograms::metadata(true),
+    )
+    .unwrap();
     assert_eq!(preparation.working_set().raster.len(), 3);
     preparation
         .add_graph_requirements(GraphRequirements {
@@ -217,6 +222,7 @@ fn deferred_pass_fits_its_advertised_reservations() {
             view_projection: IDENTITY,
             lighting: deferred_lighting(environment, depth_view, metadata),
         },
+        &deferred::DeferredPrograms::metadata(true),
         |_, _| Ok(()),
     )
     .unwrap();
@@ -277,6 +283,7 @@ fn deferred_pass_rejects_invalid_targets_before_consuming_graph_capacity() {
                 view_projection: IDENTITY,
                 lighting: deferred_lighting(hdr, depth, camera),
             },
+            &deferred::DeferredPrograms::metadata(false),
             |_, _| panic!("invalid targets must be rejected before recording geometry"),
         )
         .unwrap_err();

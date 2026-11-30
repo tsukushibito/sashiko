@@ -26,7 +26,7 @@ fn js(error: JsValue) -> Error {
         .into()
 }
 
-async fn get(url: &str) -> Result<Vec<u8>, Error> {
+pub(crate) async fn get(url: &str) -> Result<Vec<u8>, Error> {
     let window = web_sys::window().ok_or("scene loading requires a browser window")?;
     let response: Response = JsFuture::from(window.fetch_with_str(url))
         .await

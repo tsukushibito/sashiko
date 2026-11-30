@@ -314,6 +314,7 @@ impl ShaderBinaries<RasterShaderStages, D3D12RasterShaders> {
 }
 
 struct OwnedRasterProgram {
+    template: Option<&'static RasterProgramDescriptor<'static>>,
     vertex_stride: u32,
     secondary_vertex_stride: u32,
     vertex_attributes: Box<[VertexAttribute]>,
@@ -577,6 +578,45 @@ impl ManagedRasterProgram {
     pub unsafe fn from_trusted_owned_descriptor<B: Into<Box<[u8]>>>(
         descriptor: RasterProgramDescriptor<'_, B>,
     ) -> Result<Self, ShaderImportError> {
+        Self::import_descriptor(descriptor, None)
+    }
+
+    /// Associate an imported set of stages with a reviewed static program template.
+    /// The imported program keeps its own immutable identity for native pipeline caches.
+    ///
+    /// # Safety
+    ///
+    /// The bytes must implement the exact shader behavior and ABI of this template,
+    /// including the guarantees required by [`Self::from_trusted_descriptor`].
+    /// A matching resource layout alone is insufficient.
+    pub unsafe fn from_trusted_template(
+        template: &'static RasterProgramDescriptor<'static>,
+        shaders: ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>>,
+    ) -> Result<Self, ShaderImportError> {
+        Self::import_descriptor(
+            RasterProgramDescriptor {
+                shaders,
+                ..*template
+            },
+            Some(template),
+        )
+    }
+
+    /// Whether this program was created from this static descriptor or imported for it.
+    pub fn uses_template(&self, template: &'static RasterProgramDescriptor<'static>) -> bool {
+        match &self.manifest {
+            ProgramAsset::Embedded(desc) => std::ptr::eq(*desc, template),
+            ProgramAsset::Loaded(program) => program
+                .descriptor
+                .template
+                .is_some_and(|desc| std::ptr::eq(desc, template)),
+        }
+    }
+
+    fn import_descriptor<B: Into<Box<[u8]>>>(
+        descriptor: RasterProgramDescriptor<'_, B>,
+        template: Option<&'static RasterProgramDescriptor<'static>>,
+    ) -> Result<Self, ShaderImportError> {
         if descriptor.entry != "main" {
             return Err(ShaderImportError::InvalidDescriptor("raster entry point"));
         }
@@ -662,6 +702,7 @@ impl ManagedRasterProgram {
         }
         Ok(Self {
             manifest: ProgramAsset::loaded(OwnedRasterProgram {
+                template,
                 vertex_stride: descriptor.vertex_stride,
                 secondary_vertex_stride: descriptor.secondary_vertex_stride,
                 vertex_attributes: descriptor.vertex_attributes.into(),

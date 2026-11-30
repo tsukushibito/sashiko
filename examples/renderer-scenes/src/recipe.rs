@@ -151,6 +151,7 @@ struct Options {
     resource_checks: bool,
     bloom: Bloom,
     standard_shader_root: PathBuf,
+    deferred_programs: deferred::DeferredPrograms,
     sample_count: sashiko_renderer_core::graph::SampleCount,
     pipeline: PipelineMode,
     shader_assets: Option<shader_assets::Selection>,
@@ -501,6 +502,7 @@ impl Options {
             resource_checks: false,
             bloom: Bloom::Off,
             standard_shader_root: crate::shared::shader_assets::default_root(),
+            deferred_programs: deferred::DeferredPrograms::metadata(true),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             pipeline: PipelineMode::Forward,
             shader_assets: None,
@@ -906,6 +908,15 @@ impl Options {
                 || result.force_opaque)
         {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
+        }
+        if result.pipeline == PipelineMode::Deferred && require_backend(&result.api).is_ok() {
+            use crate::shared::shader_assets::{read_module, shader_format};
+            let format = shader_format(&result.api)?;
+            result.deferred_programs = deferred::DeferredPrograms::import(
+                format,
+                result.look == camera::Look::O3deAtrium,
+                |name| read_module(&result.standard_shader_root, format, name),
+            )?;
         }
         Ok(result)
     }

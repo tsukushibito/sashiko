@@ -112,9 +112,9 @@ impl LocalLights {
         limits: SceneLimits,
         technique: TransformTechnique,
         tier: Option<InstanceTier>,
+        opaque: &ManagedRasterProgram,
     ) -> Result<Self, GraphError> {
         use crate::passes::pbr::{
-            deferred::gbuffer_program,
             forward_plus::{CULL_PASS, compute_program, raster_program},
             shadow_program,
         };
@@ -130,7 +130,7 @@ impl LocalLights {
         };
         let world = Programs {
             opaque: if deferred {
-                gbuffer_program()
+                opaque.clone()
             } else {
                 raster_program(tiled, false)
             },
@@ -239,6 +239,7 @@ impl PreparedScene {
                 limits,
                 technique,
                 tier,
+                &programs.world.opaque,
             )?)
         } else {
             None

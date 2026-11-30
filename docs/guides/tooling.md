@@ -105,6 +105,13 @@ WebGPU アプリでは `--backend webgpu` で同じモジュール名から WGSL
 レビュー済みのハッシュとの照合は Program 作成時に行い、準備と描画で同じ Program を共有する。
 共通の全画面頂点ステージは renderer-core が供給する。
 
+Bistro の Deferred 描画では、標準レシピと手動 Graph のどちらも
+`gbuffer.vert`、`gbuffer.frag`、`deferred_lighting.frag` を取り込む。
+ローカルライトを使うレシピには `deferred_local_lights.frag` も必要になる。
+ブラウザー版は Deferred を選択したときに配布先の `shaders/webgpu/` から必要な WGSL を取得する。
+再生成時は上記の cook コマンドに対象のモジュール名を渡し、ブラウザー版では
+`--backend webgpu --output examples/renderer-scenes/web/shaders` を指定する。
+
 アプリのアセット層で、選んだバックエンドのバイナリと、同じビルドで確認したABIを読み込む。
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、
 WebGPU 向けには UTF-8 の WGSL を使う。各ステージの entry は `main`。

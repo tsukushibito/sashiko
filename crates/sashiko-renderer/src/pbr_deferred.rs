@@ -15,7 +15,7 @@ use crate::{
         output::OutputImages,
         pbr::{
             CAMERA_BYTES, TransformTechnique, blend_program,
-            deferred::{DEFERRED_RECONSTRUCTION_BYTES, deferred_lighting_program, gbuffer_program},
+            deferred::{DEFERRED_RECONSTRUCTION_BYTES, DeferredPrograms},
             shadow_program,
         },
     },
@@ -32,19 +32,38 @@ pub use passes::GBuffer;
 /// Prepared Deferred programs, frame capacities and PBR scratch.
 pub struct Prepared {
     pub(crate) common: PreparedScene,
+    shaders: DeferredPrograms,
 }
 
 /// Prepare a 1× Deferred scene with three RGBA16F material planes, RGBA8 diffuse parameters and D32
 /// depth. Opaque and alpha-mask draws contribute material data. Transparent
 /// draws retain caller order in a later Forward pass.
 pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphError> {
+    prepare_with_programs(
+        config,
+        limits,
+        DeferredPrograms::embedded(limits.max_local_lights > 0),
+    )
+}
+
+/// Prepare a deferred recipe with the application's G-buffer and lighting programs.
+pub fn prepare_with_programs(
+    config: Config,
+    limits: SceneLimits,
+    shaders: DeferredPrograms,
+) -> Result<Prepared, GraphError> {
+    if limits.max_local_lights > 0 && shaders.local_lighting().is_none() {
+        return Err(GraphError::invalid_input(
+            "deferred local lights were not prepared",
+        ));
+    }
     if config.samples != SampleCount::X1 {
         return Err(GraphError::invalid_input(
             "Deferred PBR requires single-sample targets",
         ));
     }
     let programs = Programs {
-        opaque: gbuffer_program(),
+        opaque: shaders.geometry().clone(),
         blend: blend_program(),
         shadow: shadow_program(),
     };
@@ -56,13 +75,8 @@ pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphErr
         DrawMode::Indirect,
         Some(TransformTechnique::Deferred),
     )?;
-    passes::reserve_passes(
-        common.preparation_mut(),
-        config.extent,
-        true,
-        limits.max_local_lights > 0,
-    )?;
-    Ok(Prepared { common })
+    passes::reserve_passes(common.preparation_mut(), config.extent, true, &shaders)?;
+    Ok(Prepared { common, shaders })
 }
 
 impl Prepared {
@@ -119,6 +133,7 @@ impl Prepared {
                     lighting: scene.lighting,
                     local_lights: scene.local_lights,
                 },
+                &self.shaders,
                 |pass, _| scene.draw_pbr_opaque(pass),
             )?;
             consume(graph, views)?;

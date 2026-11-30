@@ -1,8 +1,7 @@
 //! Shared single-sample G-buffer and deferred lighting pass composition.
 
-use super::{
-    CAMERA_BYTES, DEFERRED_RECONSTRUCTION_BYTES, deferred_lighting_program, gbuffer_program,
-};
+use super::{CAMERA_BYTES, DEFERRED_RECONSTRUCTION_BYTES};
+pub use crate::passes::pbr::deferred::DeferredPrograms;
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
     graph::{
@@ -69,29 +68,30 @@ pub struct GBuffer {
 /// Reserve the built-in Programs, transient resources and fixed declarations
 /// for one invocation per frame. Reserve the targets, camera and lighting
 /// inputs, and any geometry draw and binding declarations separately.
-pub fn reserve(preparation: &mut Preparation, extent: [u32; 2]) -> Result<(), GraphError> {
-    reserve_passes(preparation, extent, false, true)
+pub fn reserve(
+    preparation: &mut Preparation,
+    extent: [u32; 2],
+    shaders: &DeferredPrograms,
+) -> Result<(), GraphError> {
+    reserve_passes(preparation, extent, false, shaders)
 }
 
 pub(super) fn reserve_passes(
     preparation: &mut Preparation,
     [width, height]: [u32; 2],
     opaque_pass_reserved: bool,
-    point_lights: bool,
+    shaders: &DeferredPrograms,
 ) -> Result<(), GraphError> {
     let frames = preparation.frames_in_flight().get();
     let planes = PLANES.len();
     let plane_count = frames
         .checked_mul(planes - 1)
         .ok_or_else(|| GraphError::invalid_input("Deferred G-buffer reservation overflow"))?;
-    let lighting = if point_lights {
-        crate::passes::pbr::deferred::deferred_local_lighting_program()
-    } else {
-        deferred_lighting_program()
-    };
+    let local = shaders.local_lighting();
+    let lighting = local.unwrap_or(shaders.lighting());
     let programs = [
-        gbuffer_program().into(),
-        deferred_lighting_program().into(),
+        shaders.geometry().clone().into(),
+        shaders.lighting().clone().into(),
         lighting.clone().into(),
     ];
     let lighting_accesses = lighting
@@ -135,7 +135,7 @@ pub(super) fn reserve_passes(
                     count: frames,
                 },
             ],
-            raster: &programs[..2 + usize::from(point_lights)],
+            raster: &programs[..2 + usize::from(local.is_some())],
             samplers: &[GBUFFER_SAMPLER],
             ..WorkingSet::default()
         },
@@ -150,6 +150,7 @@ pub(super) fn reserve_passes(
 pub fn append(
     graph: &mut Graph,
     scene: Inputs,
+    shaders: &DeferredPrograms,
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
 ) -> Result<GBuffer, GraphError> {
     let hdr = graph.image_desc(scene.hdr.image())?;
@@ -192,7 +193,7 @@ pub fn append(
                 store: StoreOp::Store,
             }),
         },
-        |raster| draws(raster, &gbuffer_program()),
+        |raster| draws(raster, shaders.geometry()),
     )?;
 
     let reconstruction = graph.buffer(INVERSE_VIEW_PROJECTION, RECONSTRUCTION)?;
@@ -218,9 +219,11 @@ pub fn append(
     let program = if let Some((lights, atlas)) = scene.local_lights {
         bindings[20] = crate::passes::pbr::forward_plus::atlas_binding(atlas);
         bindings[19] = crate::passes::pbr::forward_plus::light_binding(lights);
-        crate::passes::pbr::deferred::deferred_local_lighting_program()
+        shaders
+            .local_lighting()
+            .ok_or_else(|| GraphError::invalid_input("deferred local lights were not prepared"))?
     } else {
-        deferred_lighting_program()
+        shaders.lighting()
     };
     graph.raster(
         LIGHTING_PASS,
@@ -235,7 +238,7 @@ pub fn append(
         },
         |raster| {
             raster.draw_fullscreen(
-                &program,
+                program,
                 &bindings[..program.bindings().len()],
                 RasterConstants::default(),
             )

@@ -17,8 +17,8 @@ pub(super) fn raster_requests(options: &Options) -> Vec<RasterPipelineRequest> {
     if options.pipeline == PipelineMode::Deferred {
         requests.extend(
             [
-                program::deferred::gbuffer_program(),
-                program::deferred::deferred_lighting_program(),
+                options.deferred.geometry().clone(),
+                options.deferred.lighting().clone(),
             ]
             .map(RasterPipelineRequest::from),
         );

@@ -129,9 +129,13 @@ impl Prepared {
                 PipelineMode::ForwardPlus => {
                     pipeline::GeometryPipeline::new(pbr::Technique::ForwardPlus, config, limits)?
                 }
-                PipelineMode::Deferred => {
-                    pipeline::GeometryPipeline::new(pbr::Technique::Deferred, config, limits)?
-                }
+                PipelineMode::Deferred => pipeline::GeometryPipeline::Deferred(
+                    sashiko_renderer::pbr_deferred::prepare_with_programs(
+                        config,
+                        limits,
+                        options.deferred_programs.clone(),
+                    )?,
+                ),
                 PipelineMode::ForwardReference => {
                     pipeline::GeometryPipeline::new(pbr::Technique::Forward, config, limits)?
                 }
@@ -239,6 +243,7 @@ pub(super) struct Reference {
     depth: ImageDesc,
     clear: [f32; 4],
     mode: PipelineMode,
+    deferred: deferred::DeferredPrograms,
     pub lights: Option<super::lighting::LightTable>,
     output: PreparedOutput,
     pub opaque: ManagedRasterProgram,
@@ -278,8 +283,9 @@ impl Reference {
             targets += deferred::PLANES.len();
         }
 
+        let deferred = options.deferred_programs.clone();
         let opaque = if is_deferred {
-            program::deferred::gbuffer_program()
+            deferred.geometry().clone()
         } else {
             options.forward_program(false).into_owned()
         };
@@ -301,7 +307,7 @@ impl Reference {
             });
         }
         if is_deferred {
-            raster.push(program::deferred::deferred_lighting_program().into());
+            raster.push(deferred.lighting().clone().into());
         }
 
         let tiled = options.pipeline == PipelineMode::ForwardPlus;
@@ -389,6 +395,7 @@ impl Reference {
             depth,
             clear,
             mode: options.pipeline,
+            deferred,
             lights: local_lights,
             output,
             opaque,
@@ -431,6 +438,7 @@ impl Reference {
                 view_projection: frame.view_projection,
                 lighting: frame.lighting,
             },
+            &self.deferred,
             |raster, _| opaque_draws(raster),
         )?;
         if frame.has_transparency {

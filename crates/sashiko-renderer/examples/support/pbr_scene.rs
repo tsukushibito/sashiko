@@ -371,7 +371,7 @@ impl ViewFixture {
     }
 }
 
-pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Prepared, GraphError> {
+pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Config, SceneLimits) {
     let config = Config {
         extent: EXTENT,
         clear_color: [0.0, 0.0, 0.0, 1.0],
@@ -432,6 +432,17 @@ pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Pre
             _ => 0,
         },
     };
+    (config, limits)
+}
+
+#[cfg(test)]
+pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Prepared, GraphError> {
+    let (config, limits) = configuration(frames_in_flight, settings);
+    if settings.technique == Technique::Deferred {
+        use sashiko_renderer::pbr_deferred::{passes::DeferredPrograms, prepare_with_programs};
+        let shaders = DeferredPrograms::metadata(limits.max_local_lights > 0);
+        return prepare_with_programs(config, limits, shaders).map(Prepared::Deferred);
+    }
     Prepared::new(settings.technique, config, limits)
 }
 

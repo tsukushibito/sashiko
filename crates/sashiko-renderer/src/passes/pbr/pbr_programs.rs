@@ -499,7 +499,7 @@ pub(crate) fn lightmapped_program(
             4
         ),
         variants!(
-            deferred::GBUFFER,
+            deferred::GBUFFER_LAYOUT,
             "gbuffer_lightmap.vert",
             "gbuffer.frag",
             "pbr_lightmap.vert",
@@ -602,12 +602,13 @@ pub(crate) fn lightmapped_program(
         // SAFETY: These immutable packaged descriptors declare the matching UV stream,
         // inline words, camera range and shader pair for each static variant.
         unsafe {
-            base.same(&ManagedRasterProgram::from_trusted_descriptor(plain))
-                .then(|| {
-                    ManagedRasterProgram::from_trusted_descriptor(
-                        variants[shadowed as usize][usize::from(packed)],
-                    )
-                })
+            let embedded_gbuffer = std::ptr::eq(plain, &deferred::GBUFFER_LAYOUT)
+                && base.uses_template(&deferred::GBUFFER);
+            (base.uses_template(plain) || embedded_gbuffer).then(|| {
+                ManagedRasterProgram::from_trusted_descriptor(
+                    variants[shadowed as usize][usize::from(packed)],
+                )
+            })
         }
     })
 }
@@ -615,6 +616,35 @@ pub(crate) fn lightmapped_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn deferred_planning_and_import_select_the_same_lightmap_variants() {
+        use crate::pbr::indirect_shadow::ShadowStage;
+        use crate::shader_assets::ShaderFormat;
+        use deferred::DeferredPrograms;
+
+        let metadata = DeferredPrograms::metadata(false);
+        let imported = DeferredPrograms::import(ShaderFormat::SpirV, false, |name| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/bistro/shaders/vulkan");
+            Ok(std::fs::read(root.join(format!("{name}.spv")))?)
+        })
+        .unwrap();
+        assert!(!metadata.geometry().same(imported.geometry()));
+        for packed in [false, true] {
+            for stage in [
+                ShadowStage::Off,
+                ShadowStage::Full,
+                ShadowStage::Receiver,
+                ShadowStage::Resolve,
+            ] {
+                let planned = lightmapped_program(metadata.geometry(), packed, stage).unwrap();
+                let executable = lightmapped_program(imported.geometry(), packed, stage).unwrap();
+                assert!(planned.same(&executable));
+            }
+        }
+    }
 
     #[test]
     fn tiled_half_resolution_resolve_fits_portable_fragment_texture_limit() {

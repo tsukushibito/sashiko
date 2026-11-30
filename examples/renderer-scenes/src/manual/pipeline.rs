@@ -322,7 +322,7 @@ impl Budget {
             + usize::from(options.resource_checks);
         let shadow_bindings = options.shadow.bindings().len();
         let opaque_bindings = if deferred != 0 {
-            program::deferred::gbuffer_program().bindings().len()
+            options.deferred.geometry().bindings().len()
         } else {
             options.forward[0].bindings().len()
         };
@@ -370,10 +370,7 @@ impl Budget {
             bindings: material_bindings
                 + 4
                 + bloom_bindings
-                + deferred
-                    * program::deferred::deferred_lighting_program()
-                        .bindings()
-                        .len()
+                + deferred * options.deferred.lighting().bindings().len()
                 + tiled_lights * 3
                 + usize::from(options.instances.enabled()) * options.instanced.bindings().len()
                 + 3 * groups
@@ -1345,7 +1342,7 @@ pub(super) fn build(
             let bindings = if deferred && !material.blend {
                 let mut bindings = [lighting_bindings[0]; 11];
                 bindings[..material_bindings.len()].copy_from_slice(&material_bindings);
-                graph.raster_bindings(&program::deferred::gbuffer_program(), &bindings)?
+                graph.raster_bindings(options.deferred.geometry(), &bindings)?
             } else {
                 let program = options.forward[usize::from(material.blend)].clone();
                 let mut bindings =
@@ -1492,6 +1489,7 @@ pub(super) fn build(
                 view_projection: camera_matrix,
                 lighting: lighting_bindings,
             },
+            &options.deferred,
             record_opaque,
         )?;
     } else {
