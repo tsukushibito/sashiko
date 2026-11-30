@@ -70,7 +70,7 @@ impl ObjectStore {
                     bytes: OnceLock::new(),
                     decoded: OnceLock::new(),
                     #[cfg(feature = "renderer")]
-                    reflection_valid: OnceLock::new(),
+                    reflection_pixels: OnceLock::new(),
                 });
                 *entry = Arc::downgrade(&owner);
                 owner
@@ -141,25 +141,32 @@ pub struct ObjectBytes {
     bytes: OnceLock<Result<Vec<u8>, SharedError>>,
     decoded: OnceLock<Result<Decoded, SharedError>>,
     #[cfg(feature = "renderer")]
-    reflection_valid: OnceLock<bool>,
+    reflection_pixels: OnceLock<Result<Option<Vec<u8>>, SharedError>>,
 }
 
 impl ObjectBytes {
-    /// Validate an immutable raw capture once while loading it into the streaming cache.
+    /// Decode once per immutable capture lease, including across resident-set changes.
     #[cfg(feature = "renderer")]
     pub(crate) fn reflection_pixels(&self) -> io::Result<&[u8]> {
         use sashiko_renderer::pbr::ReflectionProbes;
-        if *self.reflection_valid.get_or_init(|| {
-            self.len() == ReflectionProbes::WIDTH * ReflectionProbes::SCENARIO_ROWS * 16
-                && self.as_chunks::<4>().0.iter().all(|v| {
-                    let x = f32::from_le_bytes(*v);
-                    x.is_finite() && x >= 0.
-                })
-        }) {
-            Ok(self)
-        } else {
-            Err(invalid("invalid reflection radiance or radial depth"))
-        }
+        let decoded = self
+            .reflection_pixels
+            .get_or_init(|| {
+                let pixels = ReflectionProbes::decode_capture(self)
+                    .map_err(|e| SharedError::from(invalid(e.to_string())))?;
+                let owned = match pixels {
+                    std::borrow::Cow::Borrowed(_) => None,
+                    std::borrow::Cow::Owned(v) => Some(v),
+                };
+                #[cfg(feature = "metrics")]
+                if let (Some(pixels), Some(shared)) = (&owned, self.shared.upgrade()) {
+                    shared.metrics.retain(pixels.capacity() as u64);
+                }
+                Ok(owned)
+            })
+            .as_ref()
+            .map_err(SharedError::to_io)?;
+        Ok(decoded.as_deref().unwrap_or(self))
     }
 
     fn decode(&self) -> io::Result<&Decoded> {
@@ -238,6 +245,12 @@ impl Drop for ObjectBytes {
                     .get()
                     .and_then(|r| r.as_ref().ok())
                     .map_or(0, Decoded::bytes);
+                #[cfg(feature = "renderer")]
+                let parsed = parsed
+                    + match self.reflection_pixels.get() {
+                        Some(Ok(Some(v))) => v.capacity() as u64,
+                        _ => 0,
+                    };
                 shared.metrics.live.fetch_sub(raw + parsed, Relaxed);
             }
             // A replacement may already have acquired the same key after this

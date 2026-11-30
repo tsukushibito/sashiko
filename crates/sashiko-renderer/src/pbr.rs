@@ -1,5 +1,6 @@
 //! Material, draw and view inputs shared by the standard PBR recipes.
 
+mod bc6h;
 mod culling;
 pub(crate) mod indirect_shadow;
 #[cfg(feature = "memory-profiling")]

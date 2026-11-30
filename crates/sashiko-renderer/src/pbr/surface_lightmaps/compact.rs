@@ -1,4 +1,5 @@
-use super::{GraphError, SurfacePageRecord, bc6h, invalid};
+use super::{GraphError, SurfacePageRecord, invalid};
+use crate::pbr::bc6h;
 use half::f16;
 
 const CONSTANT: u32 = 0xf000_0000;

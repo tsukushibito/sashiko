@@ -300,8 +300,11 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     let blob = &captures[0]["radiance_depth"];
     let bytes = fs::read(d.join("out/objects").join(blob["hash"].as_str().unwrap()))?;
     assert_eq!(bytes.len() as u64, blob["size"].as_u64().unwrap());
+    use sashiko_renderer::pbr::ReflectionProbes;
+    assert_eq!(bytes.len(), ReflectionProbes::CAPTURE_BYTES);
+    let pixels = ReflectionProbes::decode_capture(&bytes)?;
     assert!(
-        bytes[..128 * 64 * 16]
+        pixels[..128 * 64 * 16]
             .as_chunks::<16>()
             .0
             .iter()

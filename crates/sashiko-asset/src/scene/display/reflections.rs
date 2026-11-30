@@ -18,8 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CAPTURE_BYTES: usize = ReflectionProbes::WIDTH * ReflectionProbes::SCENARIO_ROWS * 16;
-
 fn descriptor(c: &ReflectionCapture) -> ReflectionProbeDesc {
     ReflectionProbeDesc {
         position: c.position,
@@ -70,7 +68,9 @@ impl ReflectionStream {
         }
         for c in &catalog.captures {
             descriptor(c).validate()?;
-            if c.radiance_depth.size != CAPTURE_BYTES as u64 {
+            if c.radiance_depth.size != ReflectionProbes::CAPTURE_BYTES as u64
+                && c.radiance_depth.size != ReflectionProbes::RAW_CAPTURE_BYTES as u64
+            {
                 return Err("invalid reflection capture payload size".into());
             }
         }
@@ -133,7 +133,7 @@ impl ReflectionStream {
             .map(|&i| descriptor(&catalog.captures[i]))
             .collect();
         let mut bytes = ReflectionProbes::streaming_header(&probes, catalog.blended_probes)?;
-        bytes.reserve_exact(ids.len() * CAPTURE_BYTES);
+        bytes.reserve_exact(ids.len() * ReflectionProbes::RAW_CAPTURE_BYTES);
         let mut objects = Vec::with_capacity(ids.len());
         for &id in ids {
             let object = store.load(&catalog.captures[id].radiance_depth)?;

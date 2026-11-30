@@ -1,4 +1,5 @@
 //! Linear HDR, single- or paired-scenario specular reflection atlas consumed by standard PBR.
+mod capture;
 use sashiko_renderer_core::graph::{GraphError, ImageView};
 
 /// World-space capture point and axis-aligned parallax/influence volume.

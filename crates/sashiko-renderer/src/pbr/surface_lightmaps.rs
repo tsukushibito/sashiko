@@ -1,5 +1,4 @@
 //! Portable layout index and independently addressable, GPU-ready lightmap pages.
-mod bc6h;
 mod compact;
 use super::BakedLighting;
 pub use compact::CompactSurfacePage;

@@ -1,6 +1,6 @@
 //! One-subset BC6H_UF16 mode 11, with two independent RGB10 endpoints and
 //! four-bit interpolation indices. All other BC6H modes are excluded by the
-//! surface asset version so the portable fallback decodes exactly this mode.
+//! compact asset versions so the portable fallback decodes exactly this mode.
 use half::f16;
 
 const WEIGHTS: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
