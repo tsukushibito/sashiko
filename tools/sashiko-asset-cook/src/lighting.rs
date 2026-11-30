@@ -654,7 +654,10 @@ pub(crate) fn run(
         bake,
         &tile_groups,
         &entries,
-        |record, bytes| Ok((record, object(dir, &bytes)?)),
+        |record, bytes| {
+            let (record, bytes) = record.encode_compact(bytes)?;
+            Ok((record, object(dir, &bytes)?))
+        },
     )?
     .into_iter()
     .unzip();
