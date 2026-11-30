@@ -531,6 +531,9 @@ pub(crate) fn run(
             issue,
         });
     }
+    // Receivers now own world-space geometry and UVs. Release the import and
+    // chart caches before allocating the transport BVH and page raster data.
+    drop((meshes, generated, uv_cache));
     let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
         .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
     let cost = layout.resident_bytes();
