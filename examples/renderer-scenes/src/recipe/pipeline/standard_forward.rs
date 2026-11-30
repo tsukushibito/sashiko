@@ -313,13 +313,12 @@ pub(super) fn build(
                 instance_count: 1,
             }
         } else if let Some(address) = scene.primitives[index].surface {
+            let (color, aux) = workspace.lightmap_pages[address.page];
+            let surface =
+                pbr::DrawLightmap::new(workspace.lightmap_uv[index].unwrap(), color, address);
             Draw::Lightmapped {
                 geometry: geometry(index),
-                surface: pbr::DrawLightmap::new(
-                    workspace.lightmap_uv[index].unwrap(),
-                    workspace.lightmap_pages[address.page],
-                    address,
-                ),
+                surface: aux.map_or(surface, |image| surface.with_auxiliary(image)),
             }
         } else {
             Draw::WorldSpaceIndexed(geometry(index))

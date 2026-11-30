@@ -40,9 +40,14 @@ extern "C" {
 }
 
 async fn target() -> CanvasTarget {
-    CanvasTarget::attach(new_canvas(), Default::default(), Default::default())
-        .await
-        .expect("WebGPU device for browser Runtime acceptance")
+    CanvasTarget::attach(
+        new_canvas(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    )
+    .await
+    .expect("WebGPU device for browser Runtime acceptance")
 }
 
 async fn runtime(target: &CanvasTarget, set: WorkingSet<'_>) -> Runtime {

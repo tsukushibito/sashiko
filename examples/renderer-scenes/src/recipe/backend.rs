@@ -109,45 +109,56 @@ fn require_hardware(_runtime: &Runtime) -> Result<(), Error> {
 }
 
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-pub(super) fn create(options: &Options, budget: &Budget) -> Result<Runtime, Error> {
-    let config = config(options, budget)?;
-    let prepared = budget.prepared.as_ref().expect("prepared Bistro pipeline");
+fn prepare_scene(
+    runtime: &mut Runtime,
+    options: &Options,
+    budget: &mut Budget,
+) -> Result<(), Error> {
+    require_hardware(runtime)?;
+    budget.select_lightmap_formats(|desc| match runtime.check_texture_support(desc, false) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported => {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    })?;
     let set = prepare_set(
         options.mip_program.as_ref(),
         &budget.buffers,
         &budget.samplers,
         &budget.images,
-        prepared,
+        budget.prepared.as_ref().expect("prepared Bistro pipeline"),
     )?;
-    let runtime = Runtime::new(config, limits(options, budget), set.working_set())?;
-    require_hardware(&runtime)?;
+    Ok(runtime.prepare_working_set(set.working_set())?)
+}
+
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+pub(super) fn create(options: &Options, budget: &mut Budget) -> Result<Runtime, Error> {
+    // The device determines which page representations to reserve during preparation.
+    let mut runtime = Runtime::new(
+        config(options, budget)?,
+        limits(options, budget),
+        WorkingSet::default(),
+    )?;
+    prepare_scene(&mut runtime, options, budget)?;
     Ok(runtime)
 }
 
 #[cfg(all(windows, feature = "presentation"))]
 pub(super) fn open(
     options: &Options,
-    budget: &Budget,
+    budget: &mut Budget,
     window: std::sync::Arc<winit::window::Window>,
     presentation: sashiko_renderer_core::PresentationConfig,
 ) -> Result<(Runtime, sashiko_renderer_core::runtime::WindowPresenter), Error> {
-    let config = config(options, budget)?;
-    let prepared = budget.prepared.as_ref().expect("prepared Bistro pipeline");
-    let set = prepare_set(
-        options.mip_program.as_ref(),
-        &budget.buffers,
-        &budget.samplers,
-        &budget.images,
-        prepared,
-    )?;
-    let (runtime, presenter) = Runtime::for_window(
-        config,
+    let (mut runtime, presenter) = Runtime::for_window(
+        config(options, budget)?,
         limits(options, budget),
-        set.working_set(),
+        WorkingSet::default(),
         window,
         presentation,
     )?;
-    require_hardware(&runtime)?;
+    prepare_scene(&mut runtime, options, budget)?;
     Ok((runtime, presenter))
 }
 

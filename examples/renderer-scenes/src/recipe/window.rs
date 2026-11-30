@@ -203,7 +203,7 @@ impl State {
         };
         let started = Instant::now();
         let (mut backend, mut surface) =
-            backend::open(options, &budget, Arc::clone(&window), config)?;
+            backend::open(options, &mut budget, Arc::clone(&window), config)?;
         let preparation_ns = ns(started.elapsed());
         let seed = camera_seed(conditions, options)?;
         let initial = options.camera_lighting(conditions, seed, 0)?;

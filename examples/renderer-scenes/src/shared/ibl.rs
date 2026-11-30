@@ -16,7 +16,7 @@ const SOURCE: &str = "5eb82f21bced3f7e901774083cfee1a05fd2bcf22f56ff699f3171c1ee
 const MAPPING: &str = "u=fract(.5+atan2(z,x)/(2*pi));v=acos(y)/pi;top-origin;U-repeat/V-clamp";
 
 pub(crate) struct Environment {
-    pub lightmaps: Vec<Image>,
+    pub lightmaps: Vec<SurfacePage>,
     pub reflection_metadata:
         Option<Box<[u8; sashiko_renderer::pbr::ReflectionProbes::METADATA_BYTES]>>,
     pub reflection_probes: Option<Image>,
@@ -27,6 +27,23 @@ pub(crate) struct Environment {
     pub yaw_degrees: f32,
     pub max_prefilter_lod: u32,
     pub identity: Value,
+}
+
+/// Layout survives input release and allows the browser to fetch one page at a time.
+pub(crate) struct SurfacePage {
+    pub extent: [u32; 2],
+    pub auxiliary_bytes: Option<usize>,
+    pub payload: Option<sashiko_renderer::pbr::LightmapPage>,
+}
+
+impl From<sashiko_renderer::pbr::LightmapPage> for SurfacePage {
+    fn from(page: sashiko_renderer::pbr::LightmapPage) -> Self {
+        Self {
+            extent: page.extent(),
+            auxiliary_bytes: page.compact().map(|parts| parts.auxiliary.len()),
+            payload: Some(page),
+        }
+    }
 }
 
 pub(crate) struct Image {
@@ -339,6 +356,9 @@ impl Environment {
     /// Explicit preparation boundary; no CPU image bytes survive into the ROI.
     pub fn release_pixels(&mut self) {
         self.reflection_metadata = None;
+        for page in &mut self.lightmaps {
+            page.payload = None;
+        }
         if let Some(image) = &mut self.reflection_probes {
             image.bytes = Vec::new();
         }

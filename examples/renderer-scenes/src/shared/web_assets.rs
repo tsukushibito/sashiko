@@ -94,7 +94,7 @@ impl WebLightmaps {
         lighting_object(&self.base, &baked_assets::object_name(hash)).await
     }
 
-    pub async fn page(&self, id: usize) -> Result<Vec<u8>, Error> {
+    pub async fn page(&self, id: usize) -> Result<sashiko_renderer::pbr::LightmapPage, Error> {
         let record = self.index.pages().get(id).ok_or("unknown lightmap page")?;
         let bytes = self.object(record.sha256()).await?;
         let mut payload = Some(bytes);
@@ -106,11 +106,10 @@ impl WebLightmaps {
                     .ok_or_else(|| "lightmap page read twice".into())
             })?
             .into_parts();
-        Ok(pages
+        pages
             .into_iter()
             .next()
-            .ok_or("missing lightmap page")?
-            .into_rgba32f())
+            .ok_or_else(|| "missing lightmap page".into())
     }
 }
 
@@ -244,10 +243,11 @@ pub(crate) async fn load(url: &str, progress: &Function) -> Result<WebAssets, Er
         index,
     };
     for (page, record) in lighting.index.pages().iter().enumerate() {
-        let [w, h] = record.extent();
-        let size = (u64::from(w) * u64::from(h) * 16).try_into()?;
-        env.lightmaps
-            .push(image(ImageFormat::Rgba32Float, [w, h], Vec::new(), size));
+        env.lightmaps.push(ibl::SurfacePage {
+            extent: record.extent(),
+            auxiliary_bytes: record.compact_auxiliary_bytes(),
+            payload: None,
+        });
         for (i, id) in record.placements().iter().enumerate() {
             let p = scene
                 .primitives

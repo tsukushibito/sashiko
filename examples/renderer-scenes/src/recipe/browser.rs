@@ -43,16 +43,21 @@ pub(super) fn progress(callback: &Function, message: &str) -> Result<(), Error> 
     Ok(())
 }
 
-fn device_requirements(budget: &Budget) -> Result<(wgpu::Features, wgpu::Limits), Error> {
+fn device_requirements(
+    budget: &Budget,
+) -> Result<(wgpu::Features, wgpu::Features, wgpu::Limits), Error> {
     use sashiko_renderer_core::program::{BindingType, ShaderStages};
 
     let mut features = wgpu::Features::empty();
-    if budget
+    let mut optional = wgpu::Features::empty();
+    if budget.material_requires_bc {
+        features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+    } else if budget
         .images
         .iter()
         .any(|(desc, _)| desc.format.is_block_compressed())
     {
-        features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        optional |= wgpu::Features::TEXTURE_COMPRESSION_BC;
     }
     if budget
         .images
@@ -91,7 +96,7 @@ fn device_requirements(budget: &Budget) -> Result<(wgpu::Features, wgpu::Limits)
                 .max(u32::try_from(count)?);
         }
     }
-    Ok((features, limits))
+    Ok((features, optional, limits))
 }
 
 #[wasm_bindgen(js_name = openScene)]
@@ -246,12 +251,17 @@ async fn load(
         },
     );
     let mut budget = Budget::new(&scene, &environment, &options, conditions.background)?;
-    let (features, limits) = device_requirements(&budget)?;
+    let (features, optional, limits) = device_requirements(&budget)?;
 
     progress(on_progress, "Preparing WebGPU pipelines")?;
     let target = AttachedCanvas(Some(
-        CanvasTarget::attach(canvas.clone(), features, limits).await?,
+        CanvasTarget::attach(canvas.clone(), features, optional, limits).await?,
     ));
+    let device = target.0.as_ref().expect("attached canvas").device();
+    let supports_bc = device
+        .features()
+        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    budget.select_lightmap_formats(|desc| Ok(!desc.format.is_block_compressed() || supports_bc))?;
     let mut runtime = backend::canvas_runtime(
         target.0.as_ref().expect("attached canvas"),
         &options,
@@ -470,6 +480,18 @@ impl SceneSession {
             &options,
             self.conditions.background,
         )?;
+        budget.select_lightmap_formats(|desc| {
+            match self.runtime.check_texture_support(desc, false) {
+                Ok(()) => Ok(true),
+                Err(e)
+                    if e.kind()
+                        == sashiko_renderer_core::runtime::ExecutionErrorKind::Unsupported =>
+                {
+                    Ok(false)
+                }
+                Err(e) => Err(e.into()),
+            }
+        })?;
         let preparation = backend::canvas_preparation(&budget)?;
         let pool = GraphPool::new(budget.graph, options.inflight + 1)?;
         self.workspace.clear_shadow_reuse(&mut self.runtime)?;

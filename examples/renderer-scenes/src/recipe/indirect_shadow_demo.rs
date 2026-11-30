@@ -80,14 +80,14 @@ pub(super) fn populate(scene: &mut Scene, env: &mut ibl::Environment) -> Result<
     .encode()?;
     let mut page = vec![1., 1., 3., 0., 5., 4., 5., 4., 2., 2., 0., 0.];
     page.resize(80, 1.);
-    let bytes: Vec<_> = page.into_iter().flat_map(f32::to_le_bytes).collect();
-    env.lightmaps.push(ibl::Image {
-        format: sashiko_renderer_core::ImageFormat::Rgba32Float,
-        width: 5,
-        height: 4,
-        mips: std::iter::once(0..bytes.len()).collect(),
-        bytes,
-    });
+    let mut bytes: Vec<_> = page.into_iter().flat_map(f32::to_le_bytes).collect();
+    let record = sashiko_renderer::pbr::SurfacePageRecord::from_texels(1, [5, 4], vec![0], &bytes)?;
+    let index = sashiko_renderer::pbr::SurfaceLightmapIndex::new(1, vec![record], [0; 32])?;
+    let (pages, _, _) = index
+        .load([0], None, |_| Ok(std::mem::take(&mut bytes)))?
+        .into_parts();
+    env.lightmaps
+        .extend(pages.into_iter().map(ibl::SurfacePage::from));
     let probes = volume()?;
     let [width, height] = probes.extent();
     let bytes = probes.into_rgba32f();
