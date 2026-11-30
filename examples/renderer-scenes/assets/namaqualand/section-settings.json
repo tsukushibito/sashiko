@@ -74,6 +74,14 @@
     0.52,
     0.76
   ],
+  "lighting_bake": {
+    "rays_per_texel": 1024,
+    "reflection_probes": {
+      "method": "floor",
+      "spacing_metres": 32,
+      "max_probes": 256
+    }
+  },
   "shadow_resolution": 1024,
   "shadow_distance": 60,
   "attribution": {

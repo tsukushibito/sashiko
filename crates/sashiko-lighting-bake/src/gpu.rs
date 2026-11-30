@@ -91,7 +91,7 @@ pub(super) fn pack<const N: usize>(
     scene: &BakeScene,
     lights: [Lighting; N],
     samples: u32,
-    ray_geometry: Option<&[usize]>,
+    ray_geometry: Option<(&[usize], u32)>,
 ) -> Result<(ImageDesc, Vec<u8>)> {
     let counts = [
         if ray_geometry.is_some() {
@@ -105,7 +105,8 @@ pub(super) fn pack<const N: usize>(
     ];
     if scene.point_lights.len() > 0xffffff
         || scene.rect_lights.len() > 0xffffff
-        || counts.iter().any(|&n| n > 0xffffff)
+        || counts[2..].iter().any(|&n| n > 0xffffff)
+        || (ray_geometry.is_none() && counts[..2].iter().any(|&n| n > 0xffffff))
         || scene
             .textures
             .iter()
@@ -124,22 +125,33 @@ pub(super) fn pack<const N: usize>(
         + scene.textures.iter().map(|t| t.pixels.len()).sum::<usize>();
     let width = count.min(4096);
     let height = count.div_ceil(width);
-    if height > 16384 {
+    if let Some((_, max_bytes)) = ray_geometry {
+        if count > max_bytes as usize / 16 {
+            return Err("ray query scene exceeds storage buffer range".into());
+        }
+    } else if height > 16384 {
         return Err("bake scene exceeds the GPU texture atlas".into());
     }
-    let mut bytes = Vec::with_capacity(width * height * 16);
+    let padded = if ray_geometry.is_some() {
+        count
+    } else {
+        width * height
+    };
+    let mut bytes = Vec::with_capacity(padded * 16);
     let mut push = |v: [f32; 4]| {
         for x in v {
             bytes.extend_from_slice(&x.to_le_bytes());
         }
     };
     let mut header = counts.map(|n| n as f32);
-    if let Some(order) = ray_geometry {
-        header[0] = order.partition_point(|&i| {
+    if let Some((order, _)) = ray_geometry {
+        // The structured buffer preserves the integer header bit for bit.
+        header[1] = f32::from_bits(order.len() as u32);
+        header[0] = f32::from_bits(order.partition_point(|&i| {
             scene.materials[scene.triangles[i].material]
                 .alpha_cutoff
                 .is_none()
-        }) as f32;
+        }) as u32);
     }
     push(header);
     push([
@@ -182,7 +194,7 @@ pub(super) fn pack<const N: usize>(
         push([n.escape as f32, 0., 0., 0.]);
     }
     for i in 0..scene.triangles.len() {
-        let t = &scene.triangles[ray_geometry.map_or(i, |order| order[i])];
+        let t = &scene.triangles[ray_geometry.map_or(i, |(order, _)| order[i])];
         for (p, uv) in t.positions.into_iter().zip(t.uv) {
             push(texel(p, uv[0]));
         }
@@ -231,7 +243,7 @@ pub(super) fn pack<const N: usize>(
             push(p);
         }
     }
-    bytes.resize(width * height * 16, 0);
+    bytes.resize(padded * 16, 0);
     Ok((ImageDesc::rgba32_float(width as u32, height as u32), bytes))
 }
 /// A single transport scene upload serves all surface pages for these scenarios.

@@ -152,6 +152,7 @@ def prepare(name, work, sponza, cook, backends):
     bake = work / "bake.json"
     shutil.copyfile(ROOT / f"examples/renderer-scenes/assets/{name}/bake.json", bake)
     bake_scene(package, bake, work, cook)
+    subprocess.run([sys.executable, ROOT / "tools/shaders/pack_agx.py", "--package", package], check=True)
     for backend in dict.fromkeys(backends):
         profile = ROOT / "examples/renderer-scenes/shader-profiles" / f"{name}.json"
         subprocess.run([cook, "shader", "package", "--profile", profile, "--backend", backend,

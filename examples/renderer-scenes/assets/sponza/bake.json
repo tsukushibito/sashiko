@@ -4,7 +4,7 @@
     "reflection_probes": {
       "method": "supported",
       "spacing_metres": 2,
-      "max_probes": 22,
+      "max_probes": 32,
       "resident_probes": 32,
       "blended_probes": 4,
       "repair": true

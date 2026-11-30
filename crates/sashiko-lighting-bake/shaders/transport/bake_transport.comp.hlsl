@@ -49,11 +49,13 @@ Table table() {
     t.point_count = min(number(fetch(t,1).w), t.last / 2u);
     t.node_base = t.point_base + 2 * t.point_count;
 #ifdef BAKE_RAY_QUERY
+    t.nodes = asuint(counts.x);
     t.tris = t.node_base;
+    t.mats = t.tris + 4 * asuint(counts.y);
 #else
     t.tris = t.node_base + 3 * t.nodes;
-#endif
     t.mats = t.tris + 4 * number(counts.y);
+#endif
     t.tex = t.mats + 4 * number(counts.z);
     t.texels = t.tex + number(counts.w);
     return t;

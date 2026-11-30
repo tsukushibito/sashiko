@@ -56,10 +56,12 @@ def notices(archive, repo):
     archive.writestr("notices/dependencies.json", json.dumps(index, indent=2))
 
 
-def add_shaders(archive, repo, staging, agx, settings):
+def add_shaders(archive, repo, staging, agx, settings, baked):
     template = repo / "examples/renderer-scenes/shader-profiles/namaqualand.json"
     profile = json.loads(template.read_bytes())
     for target in profile["targets"]:
+        for geometry in target["settings"]["geometry"]:
+            geometry["lightmaps"] = baked
         fxaa = settings.get("fxaa", False)
         target["settings"].update(display_fxaa=[fxaa], capture_fxaa=[fxaa],
                                   display_curves=["agx" if agx else "neutral"],
@@ -103,7 +105,7 @@ def build(args):
             archive.write(blob, "scene/objects/" + key)
         with tempfile.TemporaryDirectory(dir=args.output) as staging:
             add_shaders(archive, repo, Path(staging), args.scene / "agx-base.rgba16f" in display,
-                        scene["settings"])
+                        scene["settings"], bool(scene.get("baked")))
         notices(archive, repo)
     constants = {"FileName": bundle.name, "Sha256": digest(bundle)}
     with tempfile.TemporaryDirectory(dir=args.output) as temp:

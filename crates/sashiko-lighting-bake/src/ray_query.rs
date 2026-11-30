@@ -202,7 +202,6 @@ impl<const N: usize> Transport<N> {
                 .alpha_cutoff
                 .is_some()
         });
-        let (_, pixels) = crate::gpu::pack(scene, lights, samples, Some(&order))?;
         // SAFETY: Physical device belongs to the retained Vulkan instance.
         let limits = unsafe {
             dev.host
@@ -210,9 +209,12 @@ impl<const N: usize> Transport<N> {
                 .get_physical_device_properties(dev.host.physical_device())
         }
         .limits;
-        if pixels.len() as u64 > u64::from(limits.max_storage_buffer_range) {
-            return Ok(None);
-        }
+        let (_, pixels) = crate::gpu::pack(
+            scene,
+            lights,
+            samples,
+            Some((&order, limits.max_storage_buffer_range)),
+        )?;
         let size = pixels.len() as u64;
         let world = Buffer::new(
             &dev,
