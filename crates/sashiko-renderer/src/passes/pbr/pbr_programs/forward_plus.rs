@@ -16,14 +16,7 @@ use culling::{LIGHTS, TILES, buffer_slot, tile_binding};
     reason = "the raw Bistro tests assert the public tile limit"
 )]
 pub use culling::MAX_TILES;
-#[cfg_attr(
-    not(any(feature = "vulkan", all(windows, feature = "d3d12"))),
-    allow(
-        unused_imports,
-        reason = "the standalone Bistro prepares this program only with a native backend"
-    )
-)]
-pub use culling::compute_program;
+pub use culling::TileCulling;
 pub(crate) use culling::{CULL_PASS, light_binding};
 pub use culling::{LocalLight, LocalLightLayout, TILE_SIZE, active_tile_count, append_culling};
 

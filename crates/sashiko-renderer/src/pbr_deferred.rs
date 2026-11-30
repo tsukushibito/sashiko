@@ -65,6 +65,7 @@ pub fn prepare(
         false,
         DrawMode::Indirect,
         Some(TransformTechnique::Deferred),
+        None,
     )?;
     passes::reserve_passes(common.preparation_mut(), config.extent, true, &shaders)?;
     Ok(Prepared { common, shaders })

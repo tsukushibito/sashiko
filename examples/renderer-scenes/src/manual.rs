@@ -106,6 +106,7 @@ impl SubmissionMode {
 struct Options {
     api: String,
     forward: [ManagedRasterProgram; 2],
+    tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling,
     deferred: sashiko_renderer::pbr_deferred::passes::DeferredPrograms,
     visibility: sashiko_renderer::passes::visibility::VisibilityProgram,
     shadow: ManagedRasterProgram,
@@ -218,6 +219,7 @@ impl Options {
         let mut shader_assets = crate::shared::shader_assets::default_root();
         let mut result = Self {
             api: DEFAULT_API.into(),
+            tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling::metadata(),
             deferred: sashiko_renderer::pbr_deferred::passes::DeferredPrograms::metadata(false),
             forward: [
                 ForwardPass::Opaque.metadata(),
@@ -492,6 +494,13 @@ impl Options {
                 result.forward[0] = import(passes[0])?;
             }
             result.forward[1] = import(passes[1])?;
+            if result.pipeline == PipelineMode::ForwardPlus {
+                use sashiko_renderer::pbr_forward_plus::TileCulling;
+                result.tile_culling = TileCulling::import(
+                    format,
+                    &read_module(&shader_assets, format, TileCulling::MODULE)?,
+                )?;
+            }
             if result.pipeline == PipelineMode::Deferred {
                 result.deferred = sashiko_renderer::pbr_deferred::passes::DeferredPrograms::import(
                     format,

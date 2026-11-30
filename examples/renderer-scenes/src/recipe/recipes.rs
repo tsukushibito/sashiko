@@ -8,7 +8,7 @@ use sashiko_renderer::{
         bloom::{BloomPrograms, PreparedBloom},
         output::{PreparedOutput, SdrImage},
     },
-    pbr, pbr_forward, pbr_forward_plus,
+    pbr, pbr_forward,
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
@@ -131,7 +131,7 @@ impl Prepared {
                     }
                 }
                 PipelineMode::ForwardPlus => pipeline::GeometryPipeline::new(
-                    pipeline::GeometryPrograms::ForwardPlus,
+                    pipeline::GeometryPrograms::ForwardPlus(Some(options.tile_culling.clone())),
                     config,
                     limits,
                 )?,
@@ -320,7 +320,7 @@ impl Reference {
 
         let tiled = options.pipeline == PipelineMode::ForwardPlus;
         let compute = tiled
-            .then(pbr_forward_plus::compute_program)
+            .then(|| options.tile_culling.program().clone())
             .into_iter()
             .collect::<Vec<_>>();
         if tiled {
@@ -337,7 +337,7 @@ impl Reference {
                 super::lighting::LightTable::new(
                     options.fixture,
                     [options.width, options.height],
-                    tiled,
+                    tiled.then(|| options.tile_culling.clone()),
                 )
             })
             .transpose()?;

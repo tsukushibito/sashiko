@@ -111,6 +111,8 @@ Bistro の Deferred 描画では、標準レシピと手動 Graph のどちら�
 ブラウザー版は Deferred を選択したときに配布先の `shaders/webgpu/` から必要な WGSL を取得する。
 再生成時は上記の cook コマンドに対象のモジュール名を渡し、ブラウザー版では
 `--backend webgpu --output assets/bistro/shaders` を指定する。
+Forward+ でローカルライトを使う場合は、同じ手順で `forward_plus.comp` を追加する。
+標準レシピでは `max_local_lights` が 0 のとき、カリング用モジュールの読み込みと予約を省ける。
 
 アプリのアセット層で、選んだバックエンドのバイナリと、同じビルドで確認したABIを読み込む。
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、

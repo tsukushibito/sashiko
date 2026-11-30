@@ -14,6 +14,7 @@ use crate::passes::{
     output::{Exposure, OutputImages, PreparedOutput},
     pbr::{CAMERA_BYTES, TransformTechnique, transformed_programs},
 };
+use crate::pbr_forward_plus::TileCulling;
 
 use super::{
     AlphaMode, Bounds, CASCADE_COUNT, CameraStorage, Config, Draw, Environment, PbrDrawInput,
@@ -101,7 +102,7 @@ pub(crate) enum DrawMode {
 struct LocalLights {
     layout: crate::pbr_forward_plus::LocalLightLayout,
     bytes: Vec<u8>,
-    mask: Option<ImageDesc>,
+    mask: Option<(ImageDesc, TileCulling)>,
     programs: ScenePrograms,
 }
 
@@ -113,9 +114,10 @@ impl LocalLights {
         technique: TransformTechnique,
         tier: Option<InstanceTier>,
         opaque: &ManagedRasterProgram,
+        culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
         use crate::passes::pbr::{
-            forward_plus::{CULL_PASS, compute_program, raster_program},
+            forward_plus::{CULL_PASS, raster_program},
             shadow_program,
         };
         let layout = crate::pbr_forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
@@ -139,7 +141,12 @@ impl LocalLights {
         };
         let programs = ScenePrograms::new(world, tier.map(|tier| (tier, lit)));
         let mask = if tiled {
-            Some(layout.tile_mask_desc(config.extent[0], config.extent[1])?)
+            Some((
+                layout.tile_mask_desc(config.extent[0], config.extent[1])?,
+                culling.ok_or_else(|| {
+                    GraphError::invalid_input("missing Forward+ tile culling shader")
+                })?,
+            ))
         } else {
             None
         };
@@ -149,10 +156,10 @@ impl LocalLights {
             limits.max_lightmapped_draws > 0,
             limits.max_indirect_shadow_capsules > 0,
         );
-        let compute = tiled.then(compute_program);
+        let compute = mask.as_ref().map(|(_, program)| program.program().clone());
         prep.reserve_image(layout.image_desc(), 1)?;
-        if let Some(desc) = mask {
-            prep.reserve_image(desc, 1)?;
+        if let Some((desc, _)) = &mask {
+            prep.reserve_image(*desc, 1)?;
         }
         prep.add_requirements(
             GraphRequirements {
@@ -212,6 +219,7 @@ impl PreparedScene {
         opaque_uses_lighting: bool,
         mode: DrawMode,
         model_technique: Option<TransformTechnique>,
+        culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
         let tier = InstanceTier::for_limit(limits.max_transforms)?;
         if tier.is_some() && model_technique.is_none() {
@@ -240,6 +248,7 @@ impl PreparedScene {
                 technique,
                 tier,
                 &programs.world.opaque,
+                culling,
             )?)
         } else {
             None
@@ -615,10 +624,10 @@ impl PreparedScene {
         if !frame.lights.is_empty() {
             let state = self.local_lights.as_ref().expect("checked at entry");
             let view = state.layout.upload(graph, &state.bytes)?;
-            let mask = if let Some(desc) = state.mask {
-                let target = graph.image("tile light masks", desc)?;
+            let mask = if let Some((desc, program)) = &state.mask {
+                let target = graph.image("tile light masks", *desc)?;
                 let tiles = graph.image_view(target, 0, 0)?;
-                crate::pbr_forward_plus::append_culling(graph, camera, view, tiles)?;
+                crate::pbr_forward_plus::append_culling(program, graph, camera, view, tiles)?;
                 tiled_light_source = Some((view, state.layout.image_desc()));
                 Some(tiles)
             } else {

@@ -1,6 +1,5 @@
 //! Forward+ tile culling and the shared local-light table layout.
 
-use crate::shader_binaries::packaged_shaders;
 use sashiko_renderer_core::ImageFormat;
 use sashiko_renderer_core::graph::{
     Binding, BindingResource, BufferHandle, Graph, GraphError, ImageDesc, ImageView, PassHandle,
@@ -197,14 +196,40 @@ static CULL_PROGRAM: ComputeProgramDescriptor = ComputeProgramDescriptor {
         },
         bytes: &[CULL_CAMERA_BYTES, 0, 0],
     },
-    shaders: packaged_shaders!(module: "forward_plus.comp"),
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
 };
 
-pub const fn compute_program() -> ManagedProgram {
-    // SAFETY: Image2d covers the bound view. Each in-range invocation writes
-    // exactly its own texel. Counts and local-light loads are bounded by
-    // the actual sampled view; arbitrary header values cannot enlarge it.
-    unsafe { ManagedProgram::from_trusted_descriptor(&CULL_PROGRAM) }
+/// Tile light mask kernel selected during preparation.
+#[derive(Clone, Debug)]
+pub struct TileCulling(ManagedProgram);
+
+impl TileCulling {
+    pub const MODULE: &str = "forward_plus.comp";
+
+    pub const fn metadata() -> Self {
+        // SAFETY: The descriptor carries only the CPU-side dispatch contract.
+        Self(unsafe { ManagedProgram::from_trusted_descriptor(&CULL_PROGRAM) })
+    }
+
+    pub fn import(
+        format: crate::shader_assets::ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
+        let shaders = crate::shader_assets::module(format, Self::MODULE, bytes, &[])?;
+        // SAFETY: The pinned kernel bounds each load by the light table dimensions
+        // and writes one texel per invocation covered by the dispatch contract.
+        unsafe {
+            ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                shaders,
+                ..CULL_PROGRAM
+            })
+            .map(Self)
+        }
+    }
+
+    pub fn program(&self) -> &ManagedProgram {
+        &self.0
+    }
 }
 
 pub(super) fn buffer_binding(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
@@ -237,6 +262,7 @@ pub(super) fn tile_binding(view: ImageView) -> Binding {
 
 /// Initialize the complete tile mask view from the camera and local-light table.
 pub fn append_culling(
+    program: &TileCulling,
     graph: &mut Graph,
     camera: BufferHandle,
     lights: ImageView,
@@ -244,7 +270,7 @@ pub fn append_culling(
 ) -> Result<PassHandle, GraphError> {
     graph.dispatch(
         CULL_PASS,
-        &compute_program(),
+        program.program(),
         &[
             buffer_binding(0, camera, CULL_CAMERA_BYTES),
             light_binding(lights),

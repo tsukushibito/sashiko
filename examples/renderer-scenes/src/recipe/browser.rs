@@ -157,6 +157,13 @@ async fn load(
         options.reflection_probes = Some(url.into());
         (data.scene, data.environment, Some(data.lighting))
     };
+    if options.pipeline == super::PipelineMode::ForwardPlus {
+        use sashiko_renderer::pbr_forward_plus::TileCulling;
+        let bytes =
+            web_assets::get(&format!("shaders/webgpu/{}.wgsl", TileCulling::MODULE)).await?;
+        options.tile_culling =
+            TileCulling::import(sashiko_renderer::shader_assets::ShaderFormat::Wgsl, &bytes)?;
+    }
     if options.pipeline == super::PipelineMode::Deferred {
         use sashiko_renderer::{
             pbr_deferred::passes::DeferredPrograms, shader_assets::ShaderFormat,

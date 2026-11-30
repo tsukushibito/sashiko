@@ -151,6 +151,7 @@ struct Options {
     resource_checks: bool,
     bloom: Bloom,
     standard_shader_root: PathBuf,
+    tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling,
     deferred_programs: deferred::DeferredPrograms,
     sample_count: sashiko_renderer_core::graph::SampleCount,
     pipeline: PipelineMode,
@@ -502,6 +503,7 @@ impl Options {
             resource_checks: false,
             bloom: Bloom::Off,
             standard_shader_root: crate::shared::shader_assets::default_root(),
+            tile_culling: sashiko_renderer::pbr_forward_plus::TileCulling::metadata(),
             deferred_programs: deferred::DeferredPrograms::metadata(true),
             sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             pipeline: PipelineMode::Forward,
@@ -908,6 +910,15 @@ impl Options {
                 || result.force_opaque)
         {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
+        }
+        if result.pipeline == PipelineMode::ForwardPlus && require_backend(&result.api).is_ok() {
+            use crate::shared::shader_assets::{read_module, shader_format};
+            use sashiko_renderer::pbr_forward_plus::TileCulling;
+            let format = shader_format(&result.api)?;
+            result.tile_culling = TileCulling::import(
+                format,
+                &read_module(&result.standard_shader_root, format, TileCulling::MODULE)?,
+            )?;
         }
         if result.pipeline == PipelineMode::Deferred && require_backend(&result.api).is_ok() {
             use crate::shared::shader_assets::{read_module, shader_format};

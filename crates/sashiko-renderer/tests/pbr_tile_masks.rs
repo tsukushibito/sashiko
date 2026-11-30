@@ -1,5 +1,5 @@
 use sashiko_renderer::pbr_forward_plus::{
-    LocalLight, LocalLightLayout, active_tile_count, append_culling,
+    LocalLight, LocalLightLayout, TileCulling, active_tile_count, append_culling,
 };
 use sashiko_renderer_core::graph::{
     BufferDesc, CompiledGraph, GraphCapacity, GraphPool, PassHandle,
@@ -20,6 +20,7 @@ fn light(position: [f32; 3], radius: f32) -> LocalLight {
 }
 
 fn fixture(
+    program: &TileCulling,
     pool: &mut GraphPool,
     width: u32,
     height: u32,
@@ -48,7 +49,7 @@ fn fixture(
         .unwrap();
     let input = layout().upload(&mut graph, &bytes).unwrap();
     let view = graph.image_view(output, 0, 0).unwrap();
-    append_culling(&mut graph, camera, input, view).unwrap();
+    append_culling(program, &mut graph, camera, input, view).unwrap();
     let capture = graph.readback_image("tile capture", output).unwrap();
     (graph.compile().unwrap(), capture)
 }
@@ -68,7 +69,7 @@ fn variable_extents_size_and_initialize_the_whole_view_without_imports() {
             active_tile_count(width, height).unwrap(),
             desc.width * desc.height / WORDS as u32
         );
-        let (graph, _) = fixture(&mut pool, width, height, &[]);
+        let (graph, _) = fixture(&TileCulling::metadata(), &mut pool, width, height, &[]);
         assert_eq!(
             graph.ordered_pass_names().collect::<Vec<_>>(),
             [
@@ -96,7 +97,7 @@ fn variable_extents_size_and_initialize_the_whole_view_without_imports() {
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 mod native {
     use super::*;
-    use sashiko_renderer::pbr_forward_plus::{TILE_SIZE, compute_program};
+    use sashiko_renderer::pbr_forward_plus::TILE_SIZE;
     use sashiko_renderer_core::{
         capacity::{ResourceClass, WorkingSet},
         runtime::{Runtime, RuntimeConfig, RuntimeLimits},
@@ -162,6 +163,14 @@ mod native {
 
     fn check_gpu(config: RuntimeConfig) {
         let graph_capacity = GraphCapacity::default();
+        let format = config.shader_format();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/bistro/shaders")
+            .join(format.asset_directory());
+        let bytes =
+            std::fs::read(root.join(format!("{}.{}", TileCulling::MODULE, format.extension())))
+                .unwrap();
+        let program = TileCulling::import(format, &bytes).unwrap();
         let mut runtime = Runtime::new(
             config,
             RuntimeLimits {
@@ -189,7 +198,7 @@ mod native {
                         count: 1,
                     },
                 ],
-                compute: &[compute_program()],
+                compute: std::slice::from_ref(program.program()),
                 ..WorkingSet::default()
             },
         )
@@ -226,7 +235,7 @@ mod native {
         for batch in cases {
             // All three masks are live before any result is consumed.
             let captures = batch.map(|(width, height, lights)| {
-                let (graph, capture) = fixture(&mut pool, width, height, lights);
+                let (graph, capture) = fixture(&program, &mut pool, width, height, lights);
                 (runtime.submit(&graph).unwrap().id(), capture)
             });
             for ((frame, capture), (width, height, lights)) in captures.into_iter().zip(batch) {

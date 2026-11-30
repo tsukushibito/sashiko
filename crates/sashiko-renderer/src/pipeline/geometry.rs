@@ -52,7 +52,7 @@ pub enum GeometryPipeline {
 pub enum GeometryPrograms {
     #[default]
     Forward,
-    ForwardPlus,
+    ForwardPlus(Option<pbr_forward_plus::TileCulling>),
     Deferred(pbr_deferred::passes::DeferredPrograms),
 }
 
@@ -60,7 +60,9 @@ impl GeometryPrograms {
     pub fn metadata(technique: Technique, point_lights: bool) -> Self {
         match technique {
             Technique::Forward => Self::Forward,
-            Technique::ForwardPlus => Self::ForwardPlus,
+            Technique::ForwardPlus => {
+                Self::ForwardPlus(point_lights.then(pbr_forward_plus::TileCulling::metadata))
+            }
             Technique::Deferred => Self::Deferred(
                 pbr_deferred::passes::DeferredPrograms::metadata(point_lights),
             ),
@@ -71,11 +73,16 @@ impl GeometryPrograms {
         technique: Technique,
         format: crate::shader_assets::ShaderFormat,
         point_lights: bool,
-        read: impl FnMut(&str) -> Result<Vec<u8>, Box<dyn std::error::Error>>,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Box<dyn std::error::Error>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(match technique {
             Technique::Forward => Self::Forward,
-            Technique::ForwardPlus => Self::ForwardPlus,
+            Technique::ForwardPlus => Self::ForwardPlus(if point_lights {
+                use pbr_forward_plus::TileCulling;
+                Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
+            } else {
+                None
+            }),
             Technique::Deferred => Self::Deferred(pbr_deferred::passes::DeferredPrograms::import(
                 format,
                 point_lights,
@@ -93,8 +100,8 @@ impl GeometryPipeline {
     ) -> Result<Self, GraphError> {
         match programs {
             GeometryPrograms::Forward => pbr_forward::prepare(config, limits).map(Self::Forward),
-            GeometryPrograms::ForwardPlus => {
-                pbr_forward_plus::prepare(config, limits).map(Self::ForwardPlus)
+            GeometryPrograms::ForwardPlus(culling) => {
+                pbr_forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)
             }
             GeometryPrograms::Deferred(programs) => {
                 pbr_deferred::prepare(config, limits, programs).map(Self::Deferred)

@@ -81,6 +81,7 @@ fn prepare_variant(
             true,
             mode,
             (mode == DrawMode::Indirect).then_some(TransformTechnique::Forward),
+            None,
         )?,
     })
 }

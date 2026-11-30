@@ -70,16 +70,24 @@ pub(crate) fn preset(fixture: bool) -> Preset {
 pub(crate) struct LightTable {
     layout: LocalLightLayout,
     bytes: Box<[u8]>,
-    masks: Option<ImageDesc>,
+    masks: Option<(ImageDesc, pbr_forward_plus::TileCulling)>,
 }
 
 impl LightTable {
-    pub(crate) fn new(fixture: bool, extent: [u32; 2], tiled: bool) -> Result<Self, GraphError> {
+    pub(crate) fn new(
+        fixture: bool,
+        extent: [u32; 2],
+        culling: Option<pbr_forward_plus::TileCulling>,
+    ) -> Result<Self, GraphError> {
         let layout = layout();
         let mut bytes = vec![0; layout.byte_len()].into_boxed_slice();
         layout.encode(extent, &preset(fixture), &mut bytes)?;
-        let masks = tiled
-            .then(|| layout.tile_mask_desc(extent[0], extent[1]))
+        let masks = culling
+            .map(|program| {
+                layout
+                    .tile_mask_desc(extent[0], extent[1])
+                    .map(|desc| (desc, program))
+            })
             .transpose()?;
         Ok(Self {
             layout,
@@ -94,10 +102,10 @@ impl LightTable {
         camera: BufferHandle,
     ) -> Result<(ImageView, Option<ImageView>), GraphError> {
         let lights = self.layout.upload(graph, &self.bytes)?;
-        let tiles = if let Some(desc) = self.masks {
-            let image = graph.image("tile light masks", desc)?;
+        let tiles = if let Some((desc, program)) = &self.masks {
+            let image = graph.image("tile light masks", *desc)?;
             let view = graph.image_view(image, 0, 0)?;
-            pbr_forward_plus::append_culling(graph, camera, lights, view)?;
+            pbr_forward_plus::append_culling(program, graph, camera, lights, view)?;
             Some(view)
         } else {
             None
@@ -112,11 +120,27 @@ mod tests {
 
     #[test]
     fn presets_are_reproducible_and_keep_all_fixture_lights_active() {
-        let full = LightTable::new(false, [32, 16], true).unwrap();
-        let fixture = LightTable::new(true, [32, 16], true).unwrap();
+        let full = LightTable::new(
+            false,
+            [32, 16],
+            Some(pbr_forward_plus::TileCulling::metadata()),
+        )
+        .unwrap();
+        let fixture = LightTable::new(
+            true,
+            [32, 16],
+            Some(pbr_forward_plus::TileCulling::metadata()),
+        )
+        .unwrap();
         assert_eq!(
             full.bytes,
-            LightTable::new(false, [32, 16], true).unwrap().bytes
+            LightTable::new(
+                false,
+                [32, 16],
+                Some(pbr_forward_plus::TileCulling::metadata())
+            )
+            .unwrap()
+            .bytes
         );
         assert_ne!(full.bytes, fixture.bytes);
         assert_eq!(fixture.bytes.len(), layout().byte_len());

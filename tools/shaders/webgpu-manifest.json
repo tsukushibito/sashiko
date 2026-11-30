@@ -1,5 +1,5 @@
 {
-  "input_sha256": "3fc79a4dffddebe20b76dc845df35149b2ec3b729382fed341b6ea1e176bc205",
+  "input_sha256": "4ba53c63edd23217cc3e35c28fd1245a0a5092293ed8a5a8b26f26f87eb723fe",
   "wgsl_sha256": "61fa87b120d51cc7d99281b6084753afb5fa43bc81e4ffa8a8514fe1c9573b56",
   "standard_modules": {
     "bloom_blur_box.comp": "bb4d4927d69d7de35d005d48d834ad2ff1becb0e2f38c67cd2bfb633a43eea54",

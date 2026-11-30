@@ -268,6 +268,24 @@ fn disabled_shadows_omit_maps_and_reject_cascade_inputs() {
 }
 
 #[test]
+fn forward_plus_without_local_lights_does_not_read_or_reserve_the_tile_kernel() {
+    let programs = pipeline::GeometryPrograms::import(
+        pbr::Technique::ForwardPlus,
+        sashiko_renderer::shader_assets::ShaderFormat::SpirV,
+        false,
+        |name| panic!("unexpected shader read: {name}"),
+    )
+    .unwrap();
+    let recipe = pipeline::GeometryPipeline::new(programs.clone(), config(), limits()).unwrap();
+    assert!(recipe.preparation().working_set().compute.is_empty());
+    let lit = SceneLimits {
+        max_local_lights: 1,
+        ..limits()
+    };
+    assert!(pipeline::GeometryPipeline::new(programs, config(), lit).is_err());
+}
+
+#[test]
 fn standard_techniques_accept_point_lights_and_share_output() {
     let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
     let lights = [pbr::LocalLight::Point(

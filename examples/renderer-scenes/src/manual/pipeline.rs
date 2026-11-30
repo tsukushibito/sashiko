@@ -39,6 +39,7 @@ pub(super) struct Budget {
     pub upload_bytes: usize,
     pub readback_bytes: u64,
     pub ranges: usize,
+    tile_culling: Option<sashiko_renderer::pbr_forward_plus::TileCulling>,
     pipeline: PipelineMode,
     fixture: bool,
     extent: [u32; 2],
@@ -457,6 +458,8 @@ impl Budget {
             upload_bytes,
             readback_bytes,
             ranges: resources * (options.inflight + 3) + 32,
+            tile_culling: (options.pipeline == PipelineMode::ForwardPlus)
+                .then(|| options.tile_culling.clone()),
             pipeline: options.pipeline,
             fixture: options.fixture,
             extent: [options.width, options.height],
@@ -597,7 +600,8 @@ impl Resident {
             self.local_lights = Some(lighting::LightTable::new(
                 options.fixture,
                 [options.width, options.height],
-                options.pipeline == PipelineMode::ForwardPlus,
+                (options.pipeline == PipelineMode::ForwardPlus)
+                    .then(|| options.tile_culling.clone()),
             )?);
         }
         Ok(())
@@ -736,7 +740,7 @@ impl Resident {
                 lighting::LightTable::new(
                     budget.fixture,
                     budget.extent,
-                    budget.pipeline == PipelineMode::ForwardPlus,
+                    budget.tile_culling.clone(),
                 )
             })
             .transpose()?;

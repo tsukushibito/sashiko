@@ -1,8 +1,6 @@
 //! Explicit preparation budgets and backend-specific acceptance diagnostics.
 
-use super::{
-    Error, Options, PipelineMode, SubmissionMode, output::SdrOutput, pipeline::Budget, program,
-};
+use super::{Error, Options, PipelineMode, SubmissionMode, output::SdrOutput, pipeline::Budget};
 use sashiko_renderer_core::{
     graph::{BufferDesc, ImageDesc, PassHandle},
     program::{ManagedProgram, RasterPipelineRequest},
@@ -64,7 +62,7 @@ pub(super) fn compute_requests(options: &Options) -> Vec<ManagedProgram> {
         .cloned()
         .chain(
             (options.pipeline == PipelineMode::ForwardPlus)
-                .then(program::forward_plus::compute_program),
+                .then(|| options.tile_culling.program().clone()),
         )
         .chain(
             (options.submission == SubmissionMode::Indirect)

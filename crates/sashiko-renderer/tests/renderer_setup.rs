@@ -62,7 +62,7 @@ fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()
     )?);
     let mut group = CameraGroup::standard(
         camera(1)?,
-        GeometryPrograms::ForwardPlus,
+        GeometryPrograms::metadata(Technique::ForwardPlus, true),
         StandardConfig::new([64, 32]),
     );
     group.add_view(camera(2)?)?;
