@@ -320,13 +320,13 @@ impl Budget {
             + frame_buffers
             + check_images
             + usize::from(options.resource_checks);
-        let shadow_bindings = program::shadow_program().bindings().len();
+        let shadow_bindings = options.shadow.bindings().len();
         let opaque_bindings = if deferred != 0 {
             program::deferred::gbuffer_program().bindings().len()
         } else {
-            options.pipeline.forward_program(false).bindings().len()
+            options.forward[0].bindings().len()
         };
-        let blend_bindings = options.pipeline.forward_program(true).bindings().len();
+        let blend_bindings = options.forward[1].bindings().len();
         let material_bindings = scene
             .materials
             .iter()
@@ -375,8 +375,7 @@ impl Budget {
                         .bindings()
                         .len()
                 + tiled_lights * 3
-                + usize::from(options.instances.enabled())
-                    * program::instancing_program().bindings().len()
+                + usize::from(options.instances.enabled()) * options.instanced.bindings().len()
                 + 3 * groups
                 + 3 * usize::from(groups != 0),
             attachments: 24 + deferred * deferred::PLANES.len(),
@@ -1111,7 +1110,7 @@ pub(super) fn build(
         graph.image_view(shadows[2], 0, 0)?,
         graph.image_view(shadows[3], 0, 0)?,
     ];
-    let shadow_program = program::shadow_program();
+    let shadow_program = options.shadow.clone();
     let redraw_any = redraw.into_iter().any(|value| value);
     for (index, material) in scene.materials.iter().enumerate().filter(|_| redraw_any) {
         let base = material.textures[0];
@@ -1348,7 +1347,7 @@ pub(super) fn build(
                 bindings[..material_bindings.len()].copy_from_slice(&material_bindings);
                 graph.raster_bindings(&program::deferred::gbuffer_program(), &bindings)?
             } else {
-                let program = options.pipeline.forward_program(material.blend);
+                let program = options.forward[usize::from(material.blend)].clone();
                 let mut bindings =
                     [material_bindings[0]; sashiko_renderer_core::program::MAX_RASTER_BINDINGS];
                 let shared = material_bindings.len() + lighting_bindings.len();
@@ -1361,10 +1360,8 @@ pub(super) fn build(
                     *slot = binding;
                 }
                 if instance_material == Some(index) {
-                    instance_bindings = Some(
-                        graph
-                            .raster_bindings(&program::instancing_program(), &bindings[..shared])?,
-                    );
+                    instance_bindings =
+                        Some(graph.raster_bindings(&options.instanced, &bindings[..shared])?);
                 }
                 graph.raster_bindings(&program, &bindings[..program.bindings().len()])?
             };
@@ -1531,14 +1528,14 @@ pub(super) fn build(
                 }),
             },
             |raster| {
-                record_opaque(raster, &options.pipeline.forward_program(false))?;
+                record_opaque(raster, &options.forward[0])?;
                 if let Some(placements) = &workspace.placements {
                     let instance = RasterDraw {
                         bindings: instance_bindings,
                         ..draw(placements.primitive)
                     };
                     raster.draw(
-                        &program::instancing_program(),
+                        &options.instanced,
                         placements.draws(options.instances, instance),
                     )?;
                 }
@@ -1591,7 +1588,7 @@ pub(super) fn build(
                 },
                 |raster| {
                     raster.draw(
-                        &options.pipeline.forward_program(true),
+                        &options.forward[1],
                         workspace.blended.iter().copied().map(draw),
                     )
                 },

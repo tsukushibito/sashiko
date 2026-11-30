@@ -103,7 +103,7 @@ const PBR_ATTRIBUTES: &[VertexAttribute] = &[
         format: VertexFormat::Float32x2,
     },
 ];
-pub(super) static OPAQUE: RasterProgramDescriptor = RasterProgramDescriptor {
+const OPAQUE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
     vertex_stride: VERTEX_BYTES as u32,
     secondary_vertex_stride: 0,
@@ -179,22 +179,30 @@ pub(super) static OPAQUE: RasterProgramDescriptor = RasterProgramDescriptor {
         write: true,
         require_load: false,
     },
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+};
+pub(super) static OPAQUE: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: packaged_shaders!(
         raster: ("pbr.vert", "pbr.frag"),
         inline_constants: None,
         nonfiltering: &[],
     ),
+    ..OPAQUE_LAYOUT
 };
-pub(super) static BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
+const BLEND_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     blend: BlendState::Alpha,
     depth: DepthState::Required {
         compare: CompareOp::Less,
         write: false,
         require_load: true,
     },
-    ..OPAQUE
+    ..OPAQUE_LAYOUT
 };
-pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
+pub(super) static BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
+    shaders: OPAQUE.shaders,
+    ..BLEND_LAYOUT
+};
+const SHADOW_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
     vertex_stride: VERTEX_BYTES as u32,
     secondary_vertex_stride: 0,
@@ -234,12 +242,80 @@ pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
         write: true,
         require_load: false,
     },
+    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+};
+pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: packaged_shaders!(
         raster: ("shadow.vert", "shadow.frag"),
         inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
         nonfiltering: &[],
     ),
+    ..SHADOW_LAYOUT
 };
+/// Reviewed standard passes used by a direct forward material bundle.
+#[derive(Clone, Copy)]
+pub enum ForwardPass {
+    Opaque,
+    Blend,
+    Shadow,
+    Instanced,
+    AllLights { blend: bool },
+    Tiled { blend: bool },
+}
+
+impl ForwardPass {
+    pub const fn modules(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Opaque | Self::Blend => ("pbr.vert", "pbr.frag"),
+            Self::Shadow => ("shadow.vert", "shadow.frag"),
+            Self::Instanced => ("pbr_instancing.vert", "pbr.frag"),
+            Self::AllLights { .. } => ("pbr.vert", "pbr_all_lights.frag"),
+            Self::Tiled { .. } => ("pbr.vert", "pbr_forward_plus.frag"),
+        }
+    }
+
+    const fn layout(self) -> &'static RasterProgramDescriptor<'static> {
+        match self {
+            Self::Opaque => &OPAQUE_LAYOUT,
+            Self::Blend => &BLEND_LAYOUT,
+            Self::Shadow => &SHADOW_LAYOUT,
+            Self::Instanced => &INSTANCING_LAYOUT,
+            Self::AllLights { blend } => forward_plus::layout(false, blend),
+            Self::Tiled { blend } => forward_plus::layout(true, blend),
+        }
+    }
+
+    /// A CPU graph can reserve and inspect the pass with no shader assets.
+    pub const fn metadata(self) -> ManagedRasterProgram {
+        // SAFETY: Each reviewed layout carries no executable binaries.
+        unsafe { ManagedRasterProgram::from_trusted_descriptor(self.layout()) }
+    }
+
+    /// Import the two selected stages and associate them with their fixed pass ABI.
+    pub fn import(
+        self,
+        format: crate::shader_assets::ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+    ) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
+        use sashiko_renderer_core::program::D3D12InlineConstantBinding;
+        let layout = self.layout();
+        let inline = (layout.parameters.size != 0).then_some(D3D12InlineConstantBinding {
+            register: 7,
+            space: 0,
+        });
+        let shaders = format.raster(self.modules(), vertex, fragment, inline, &[])?;
+        // SAFETY: Exact reviewed stage digests bind the supplied bytes to this
+        // pass's vertex inputs, resource footprints, inline data and render state.
+        unsafe {
+            ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                shaders,
+                ..*layout
+            })
+        }
+    }
+}
+
 /// HDR PBR Program for opaque and alpha-mask geometry.
 pub const fn opaque_program() -> ManagedRasterProgram {
     // SAFETY: Pinned modules/reflection exactly match the declared 48-byte stream,
@@ -270,17 +346,20 @@ pub const fn shadow_program() -> ManagedRasterProgram {
 /// Inline placement data size in bytes for the placement Program.
 pub const INSTANCE_INLINE_BYTES: u32 = 68;
 
-static INSTANCING: RasterProgramDescriptor = RasterProgramDescriptor {
+const INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
         size: INSTANCE_INLINE_BYTES,
         stages: ShaderStages::VERTEX,
     },
+    ..OPAQUE_LAYOUT
+};
+static INSTANCING: RasterProgramDescriptor = RasterProgramDescriptor {
     shaders: packaged_shaders!(
         raster: ("pbr_instancing.vert", "pbr.frag"),
         inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
         nonfiltering: &[],
     ),
-    ..OPAQUE
+    ..INSTANCING_LAYOUT
 };
 /// Forward PBR Program for procedurally placed copies of world-space geometry.
 pub const fn instancing_program() -> ManagedRasterProgram {

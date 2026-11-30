@@ -675,9 +675,10 @@ python -B tools/shaders/build_material_programs.py --manifest crates/sashiko-ren
 テンプレートや材質の変更時は該当する組をビルドし直す。実行時のresolverはその組のバイナリと、レビュー済みの
 頂点・定数・リソースのABIおよびアクセス契約を[既存の取込境界](#runtime-shader-import)で照合してProgramを返す。
 
-`renderer-scenes`の`renderer-scenes`では、`--shader-manifest`でForward不透明描画とシャドウのレビュー済みProgramを選ぶ。
-半透明には組み込みのProgramを使う。外部バンドルを使う構成はForward 1×、直接描画、インスタンシングなしで、
-取込時にビルドしたバイト列をレビュー済みのBistroバイナリと照合する。
+`renderer-scenes` の `--shader-manifest` は Forward の不透明・半透明描画とシャドウを対象とする。
+不透明と半透明は同じ外部ステージを使い、深度とブレンドの設定を個別に適用する。
+対象構成は Forward 1×、直接描画、インスタンシングなし。取込時に各ステージのバイト列を
+アプリのマニフェストと Renderer のレビュー済みダイジェストの両方で照合する。
 準備済みのProgram三種を`pbr_forward::prepare_with_programs`に渡すと、レシピが頂点・定数・binding・出力と
 ブレンド・深度の互換性を照合する。シェーダーのアクセス範囲と安全性は、取込時のレビュー済み契約に従う。
 

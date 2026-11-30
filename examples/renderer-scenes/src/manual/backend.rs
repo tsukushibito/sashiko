@@ -24,21 +24,21 @@ pub(super) fn raster_requests(options: &Options) -> Vec<RasterPipelineRequest> {
         );
     } else {
         requests.push(RasterPipelineRequest {
-            program: options.pipeline.forward_program(false),
+            program: options.forward[0].clone(),
             sample_count: options.sample_count,
         });
     }
     requests.push(RasterPipelineRequest {
-        program: options.pipeline.forward_program(true),
+        program: options.forward[1].clone(),
         sample_count: options.sample_count,
     });
     if options.instances.enabled() {
         requests.push(RasterPipelineRequest {
-            program: program::instancing_program(),
+            program: options.instanced.clone(),
             sample_count: options.sample_count,
         });
     }
-    requests.push(program::shadow_program().into());
+    requests.push(options.shadow.clone().into());
     requests.push(options.tone_program().into());
     let sdr = options.sdr_output();
     requests.push(options.sdr_program(sdr).into());

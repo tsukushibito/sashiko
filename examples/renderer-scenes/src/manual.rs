@@ -39,7 +39,8 @@ mod run;
 mod window;
 
 mod output;
-use sashiko_renderer::passes::bloom;
+use sashiko_renderer::passes::{bloom, pbr::ForwardPass};
+use sashiko_renderer_core::program::ManagedRasterProgram;
 
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Duration};
@@ -74,13 +75,12 @@ impl PipelineMode {
         matches!(self, Self::ForwardPlus | Self::ForwardReference)
     }
 
-    fn forward_program(self, blend: bool) -> sashiko_renderer_core::program::ManagedRasterProgram {
-        if self.uses_local_lights() {
-            program::forward_plus::raster_program(self == Self::ForwardPlus, blend)
-        } else if blend {
-            program::blend_program()
-        } else {
-            program::opaque_program()
+    fn forward_pass(self, blend: bool) -> ForwardPass {
+        match self {
+            Self::ForwardPlus => ForwardPass::Tiled { blend },
+            Self::ForwardReference => ForwardPass::AllLights { blend },
+            _ if blend => ForwardPass::Blend,
+            _ => ForwardPass::Opaque,
         }
     }
 }
@@ -105,6 +105,9 @@ impl SubmissionMode {
 #[derive(Clone, Debug)]
 struct Options {
     api: String,
+    forward: [ManagedRasterProgram; 2],
+    shadow: ManagedRasterProgram,
+    instanced: ManagedRasterProgram,
     tone_program: Option<sashiko_renderer_core::program::ManagedRasterProgram>,
     sdr_programs: [Option<sashiko_renderer_core::program::ManagedRasterProgram>; 2],
     manifest: Option<PathBuf>,
@@ -213,6 +216,12 @@ impl Options {
         let mut shader_assets = crate::shared::shader_assets::default_root();
         let mut result = Self {
             api: DEFAULT_API.into(),
+            forward: [
+                ForwardPass::Opaque.metadata(),
+                ForwardPass::Blend.metadata(),
+            ],
+            shadow: ForwardPass::Shadow.metadata(),
+            instanced: ForwardPass::Instanced.metadata(),
             tone_program: None,
             sdr_programs: [None, None],
             manifest: None,
@@ -456,6 +465,11 @@ impl Options {
         {
             return Err("resource checks require memory-profiling, at least two in-flight slots and original full-scene alpha".into());
         }
+        let passes = [
+            result.pipeline.forward_pass(false),
+            result.pipeline.forward_pass(true),
+        ];
+        result.forward = passes.map(ForwardPass::metadata);
         if require_backend(&result.api).is_ok() {
             use sashiko_renderer::{passes::output::OutputFragment, shader_assets::ShaderFormat};
             let format = if result.api == "vulkan" {
@@ -463,6 +477,30 @@ impl Options {
             } else {
                 ShaderFormat::Dxil
             };
+            let mut stages = std::collections::HashMap::new();
+            let mut import = |pass: ForwardPass| -> Result<ManagedRasterProgram, Error> {
+                let (vertex, fragment) = pass.modules();
+                for name in [vertex, fragment] {
+                    if let std::collections::hash_map::Entry::Vacant(stage) = stages.entry(name) {
+                        let path = shader_assets
+                            .join(&result.api)
+                            .join(format!("{name}.{}", format.extension()));
+                        stage.insert(
+                            std::fs::read(&path)
+                                .map_err(|err| format!("{}: {err}", path.display()))?,
+                        );
+                    }
+                }
+                Ok(pass.import(format, &stages[vertex], &stages[fragment])?)
+            };
+            if result.pipeline != PipelineMode::Deferred {
+                result.forward[0] = import(passes[0])?;
+            }
+            result.forward[1] = import(passes[1])?;
+            result.shadow = import(ForwardPass::Shadow)?;
+            if result.instances.enabled() {
+                result.instanced = import(ForwardPass::Instanced)?;
+            }
             let load = |fragment: OutputFragment| -> Result<_, Error> {
                 let path = shader_assets.join(&result.api).join(format!(
                     "{}.{}",
