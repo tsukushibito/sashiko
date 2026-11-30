@@ -326,6 +326,7 @@ pub(super) fn pack(
                 uv: Vec::new(),
                 minimum: [0; 2],
                 density: Some(density),
+                metric_stats: MetricChartStats::default(),
             },
         ));
     }

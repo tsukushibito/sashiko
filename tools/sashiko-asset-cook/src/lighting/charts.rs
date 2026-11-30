@@ -1,11 +1,19 @@
 use super::*;
 mod metric;
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+pub(super) struct MetricChartStats {
+    pub(super) islands: usize,
+    pub(super) minimum_islands: usize,
+    pub(super) minimum_faces: usize,
+}
+
 #[derive(PartialEq)]
 pub(super) struct Repair {
     pub uv: Vec<[f32; 2]>,
     pub minimum: [u32; 2],
     pub density: Option<f64>,
+    pub metric_stats: MetricChartStats,
 }
 
 fn register(
@@ -198,6 +206,7 @@ fn atlas(
             uv,
             minimum: [side * 8; 2],
             density: None,
+            metric_stats: MetricChartStats::default(),
         },
     ))
 }
