@@ -364,6 +364,9 @@ static const uint RESPONSE_OFFSET = 0;
 static const uint RESPONSE_TEXELS = 2 + TERMS;
 static const uint RESPONSE_OFFSET = 2;
 #endif
+#ifdef BAKE_SURFACE
+groupshared uint open_directions[32];
+#endif
 groupshared float3 sums[32][TERMS];
 [numthreads(32, 1, 1)] void main(uint3 group
                                  : SV_GroupID, uint lane
@@ -412,11 +415,27 @@ groupshared float3 sums[32][TERMS];
 #endif
         }
     }
+#ifdef BAKE_SURFACE
+    uint visible = 0u;
+    if (lane < 24u) {
+        float3 ray = normalize(float3((lane & 4u) == 0u ? 1.0 : -1.0,
+            (lane & 2u) == 0u ? 0.5 : -0.5, (lane & 1u) == 0u ? 0.5 : -0.5));
+        ray = lane < 8u ? ray : (lane < 16u ? ray.zxy : ray.yzx);
+        Hit blocker;
+        if (dot(ray,rec.normal.xyz) > 0.0 && !trace_ray(t,origin,ray,3.402823e38,true,blocker))
+            visible = 1u << lane;
+    }
+    open_directions[lane] = visible;
+#endif
     GroupMemoryBarrierWithGroupSync();
     if (lane < TERMS) {
         float3 total = 0;
         [unroll] for (uint l = 0; l < 32; l++) total += sums[l][lane];
-        result[RESPONSE_TEXELS * job + RESPONSE_OFFSET + lane] = float4(total, 0);
+        uint mask = 0u;
+#ifdef BAKE_SURFACE
+        [unroll] for (uint bit = 0u; bit < 24u; bit++) mask |= open_directions[bit];
+#endif
+        result[RESPONSE_TEXELS * job + RESPONSE_OFFSET + lane] = float4(total, float(mask));
     }
 #ifndef BAKE_SURFACE
     if (lane < 2) {

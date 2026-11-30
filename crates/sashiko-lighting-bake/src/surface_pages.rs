@@ -117,7 +117,7 @@ pub struct SurfaceLayout<'a> {
 
 struct PageSamples<const N: usize> {
     lookup: Vec<usize>,
-    values: Vec<[[f32; 3]; N]>,
+    values: Vec<[[f32; 4]; N]>,
 }
 
 struct GpuPageLayout {
@@ -171,7 +171,7 @@ impl GpuPageLayout {
             self.charts.len() as u32,
             N as u32,
             header as u32,
-            u32::from(rough_reflections),
+            2 | u32::from(rough_reflections),
         ]);
         for (front, back) in &self.charts {
             write([
@@ -337,12 +337,12 @@ impl<'a> SurfaceLayout<'a> {
                 let start = benchmark.as_ref().map(|_| std::time::Instant::now());
                 for index in lookup {
                     let colors = if index == usize::MAX {
-                        &[[0.; 3]; N]
+                        &[[0.; 4]; N]
                     } else {
                         &values[index]
                     };
-                    for &[r, g, b] in colors {
-                        image.extend([r, g, b, 0.].into_iter().flat_map(f32::to_le_bytes));
+                    for rgba in colors {
+                        image.extend(rgba.iter().copied().flat_map(f32::to_le_bytes));
                     }
                 }
                 if let (Some(start), Some((_, b))) = (start, benchmark.as_mut()) {
@@ -409,7 +409,7 @@ impl<'a> SurfaceLayout<'a> {
             }
             let elapsed = start.elapsed();
             let native = bake.transport.take_timing();
-            values.resize(jobs.len(), [[0.; 3]; N]);
+            values.resize(jobs.len(), [[0.; 4]; N]);
             let mut offset = 0;
             for r in ranges {
                 let end = offset + r.len();
@@ -423,7 +423,13 @@ impl<'a> SurfaceLayout<'a> {
                 gpu: (!native.missing_gpu).then_some(native.gpu),
                 host_wait: native.wait,
                 host_transfer: native.transfer,
-                irradiance: sampled.into_iter().map(|v| v[0]).collect(),
+                irradiance: sampled
+                    .into_iter()
+                    .map(|v| {
+                        let [r, g, b, _] = v[0];
+                        [r, g, b]
+                    })
+                    .collect(),
             });
         } else {
             for chunk in jobs.chunks(8192) {
@@ -688,7 +694,7 @@ mod tests {
             .collect();
         assert_eq!(
             &words[..12],
-            &[1., 1., 3., 1., 9., 8., 73., 8., 6., 6., 0., 0.]
+            &[1., 1., 3., 3., 9., 8., 73., 8., 6., 6., 0., 0.]
         );
         assert!(words[12..].iter().any(|x| *x > 0.));
         assert!(

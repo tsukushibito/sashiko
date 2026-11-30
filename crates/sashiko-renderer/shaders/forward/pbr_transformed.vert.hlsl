@@ -17,9 +17,7 @@ struct Parameters {
 ConstantBuffer<Parameters> parameters : register(b7, space0);
 
 struct PbrVertex {
-#ifndef RENDERER_GBUFFER_VERTEX
     BISTRO_LOCATION(0) float3 world_position : TEXCOORD0;
-#endif
     BISTRO_LOCATION(1) float3 world_normal : TEXCOORD1;
     BISTRO_LOCATION(2) float4 world_tangent : TEXCOORD2;
     BISTRO_LOCATION(3) float2 texcoord : TEXCOORD3;
@@ -51,9 +49,7 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
 
     PbrVertex output;
     output.clip_position = project_vertex(camera.view_projection, world);
-#ifndef RENDERER_GBUFFER_VERTEX
     output.world_position = world;
-#endif
     output.world_normal = transform_direction(normal, vertex.normal);
     output.mirrored = transform_is_mirrored(normal.x.w);
     // A reflected basis flips the tangent frame even when the physical

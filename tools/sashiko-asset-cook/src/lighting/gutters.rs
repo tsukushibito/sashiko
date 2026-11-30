@@ -16,7 +16,7 @@ impl Chart {
         (self.origin[side] as i64 + i64::from(x) + i64::from(y) * self.pitch[side] as i64) as usize
             * 16
     }
-    fn sample(self, side: usize, world: [f32; 2], image: &[u8]) -> Option<[f32; 3]> {
+    fn sample(self, side: usize, world: [f32; 2], image: &[u8]) -> Option<[f32; 4]> {
         if !(0..2).all(|i| {
             world[i] >= self.min[i] && world[i] <= self.max[i] && self.max[i] > self.min[i]
         }) {
@@ -41,7 +41,9 @@ impl Chart {
                 }
             }
         }
-        Some(color)
+        // Keep a coherent set of direction bits from the nearest interior sample.
+        let nearest = self.address(side, xy[0].round() as i32, xy[1].round() as i32);
+        Some([color[0], color[1], color[2], value(image, nearest + 12)])
     }
 }
 fn value(data: &[u8], at: usize) -> f32 {

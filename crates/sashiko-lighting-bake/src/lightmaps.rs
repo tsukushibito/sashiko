@@ -6,14 +6,39 @@ impl BakeScene {
         jobs: &[SurfaceSample],
         lights: [crate::Lighting; N],
         rays: u32,
-    ) -> Result<Vec<[[f32; 3]; N]>, Box<dyn Error>> {
-        let mut output = vec![[[0.; 3]; N]; jobs.len()];
+    ) -> Result<Vec<[[f32; 4]; N]>, Box<dyn Error>> {
+        let mut output = vec![[[0.; 4]; N]; jobs.len()];
         for (i, light) in lights.into_iter().enumerate() {
             for (texel, rgb) in output
                 .iter_mut()
                 .zip(self.bake_irradiance(jobs, light, rays)?)
             {
-                texel[i] = rgb;
+                texel[i][..3].copy_from_slice(&rgb);
+            }
+        }
+        for (job, keys) in jobs.iter().zip(&mut output) {
+            let origin = crate::transport::offset(job.position, job.normal);
+            let mut mask = 0u32;
+            for bit in 0..24 {
+                let d = [
+                    if bit & 4 == 0 { 1. } else { -1. },
+                    if bit & 2 == 0 { 0.5 } else { -0.5 },
+                    if bit & 1 == 0 { 0.5 } else { -0.5 },
+                ];
+                let [x, y, z] = d.map(|v| v * 0.816_496_6);
+                let ray = match bit / 8 {
+                    0 => [x, y, z],
+                    1 => [z, x, y],
+                    _ => [y, z, x],
+                };
+                if crate::dot(ray, job.normal) > 0.
+                    && self.trace(origin, ray, f32::INFINITY).is_none()
+                {
+                    mask |= 1 << bit;
+                }
+            }
+            for rgba in keys {
+                rgba[3] = mask as f32;
             }
         }
         Ok(output)
@@ -71,20 +96,16 @@ impl<'a, const N: usize> SurfaceTransport<'a, N> {
     pub fn trace(
         &mut self,
         jobs: &[SurfaceSample],
-        values: &mut Vec<[crate::Vec3; N]>,
+        values: &mut Vec<[[f32; 4]; N]>,
     ) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Cpu(scene, lights, rays) => {
                 values.extend(scene.integrate_surface(jobs, *lights, *rays)?)
             }
             #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-            Self::Compute(gpu) => values.extend(
-                gpu.trace(jobs, 0.)?
-                    .as_chunks::<N>()
-                    .0
-                    .iter()
-                    .map(|p| std::array::from_fn(|i| p[i][..3].try_into().unwrap())),
-            ),
+            Self::Compute(gpu) => {
+                values.extend(gpu.trace(jobs, 0.)?.as_chunks::<N>().0.iter().copied())
+            }
             #[cfg(feature = "vulkan")]
             Self::RayQuery(hw) => hw.trace(jobs, values)?,
         }
@@ -151,6 +172,59 @@ impl BakeScene {
         let mut output = Vec::with_capacity(points.len());
         transport.trace(&points, &mut output)?;
         transport.finish()?;
-        Ok(output.into_iter().map(|[rgb]| rgb).collect())
+        Ok(output.into_iter().map(|[[r, g, b, _]]| [r, g, b]).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn check_wall(backend: crate::BakeBackend) -> Result<(), Box<dyn Error>> {
+        let vertices = [
+            [1., -20., -20.],
+            [1., 20., -20.],
+            [1., 20., 20.],
+            [1., -20., 20.],
+        ];
+        let walls = [[0, 1, 2], [0, 2, 3]].map(|face| crate::Triangle {
+            positions: face.map(|i| vertices[i]),
+            uv: [[0.; 2]; 3],
+            material: 0,
+        });
+        let scene =
+            BakeScene::new(walls.to_vec(), vec![crate::Material::default()], vec![]).unwrap();
+        let jobs = [SurfaceSample {
+            position: [0.; 3],
+            normal: [0., 1., 0.],
+        }];
+        let mut bake =
+            scene.prepare_surface_bake(crate::Lighting::uniform_sky([1.; 3]), backend, 4)?;
+        let mut result = Vec::new();
+        bake.transport.trace(&jobs, &mut result)?;
+        bake.finish()?;
+        let mask = result[0][0][3] as u32;
+        // Low eight bits are the +X and -X cube faces in that order.
+        assert_eq!(mask & 255, 0b0011_0000);
+        Ok(())
+    }
+
+    #[test]
+    fn wall_blocks_only_its_side_of_the_receiver_hemisphere() -> Result<(), Box<dyn Error>> {
+        check_wall(crate::BakeBackend::Cpu)
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    #[ignore = "requires Vulkan compute and hardware ray queries"]
+    fn vulkan_surface_sky_visibility() -> Result<(), Box<dyn Error>> {
+        check_wall(crate::BakeBackend::VulkanSoftware)?;
+        check_wall(crate::BakeBackend::VulkanRayQuery)
+    }
+
+    #[cfg(all(windows, feature = "d3d12"))]
+    #[test]
+    #[ignore = "requires a D3D12 GPU"]
+    fn d3d12_surface_sky_visibility() -> Result<(), Box<dyn Error>> {
+        check_wall(crate::BakeBackend::D3D12)
     }
 }

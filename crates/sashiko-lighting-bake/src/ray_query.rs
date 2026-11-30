@@ -5,7 +5,7 @@ mod device;
 #[cfg(feature = "film")]
 pub(crate) mod film;
 mod geometry;
-use crate::{BakeScene, Lighting, SurfaceSample, Vec3};
+use crate::{BakeScene, Lighting, SurfaceSample};
 use ash::vk;
 use device::{Buffer, Commands, Device, barrier};
 use geometry::Acceleration;
@@ -284,10 +284,10 @@ impl<const N: usize> Transport<N> {
             monitor,
         }))
     }
-    pub fn trace(&mut self, jobs: &[SurfaceSample], values: &mut Vec<[Vec3; N]>) -> Result<()> {
+    pub fn trace(&mut self, jobs: &[SurfaceSample], values: &mut Vec<[[f32; 4]; N]>) -> Result<()> {
         for chunk in jobs.chunks(BATCH) {
             let start = values.len();
-            values.resize(start + chunk.len(), [[0.; 3]; N]);
+            values.resize(start + chunk.len(), [[0.; 4]; N]);
             for first in (0..N).step_by(2) {
                 let upload = self
                     .commands

@@ -48,9 +48,9 @@ float4 main(PixelInput input) : SV_Target0 {
     if (input.lightmap_slot == 0u) discard;
     return half_receiver(input.world_position, surface.geometric_normal, input.pixel.xyz);
 #else
-    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv
+    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, input.world_position
 #ifdef INDIRECT_SHADOW
-        , input.world_position, input.pixel.xyz
+        , input.pixel.xyz
 #ifdef SHADOW_HALF_RESOLVE
         , depth_slope
 #endif

@@ -186,10 +186,12 @@ pub(super) fn prepare(
         let span = (hi.x - lo.x).max(hi.z - lo.z);
         if span * density <= 2046.
             && (span <= step
-                || !settings.volumes.iter().any(|v| {
-                    v.touches(lo, hi)
-                        && !(Vec3::from(v.min).cmple(lo).all() && Vec3::from(v.max).cmpge(hi).all())
-                }))
+                || !(settings.metric_charts && settings.terrain_primitives.contains(&orig))
+                    && !settings.volumes.iter().any(|v| {
+                        v.touches(lo, hi)
+                            && !(Vec3::from(v.min).cmple(lo).all()
+                                && Vec3::from(v.max).cmpge(hi).all())
+                    }))
         {
             continue;
         }

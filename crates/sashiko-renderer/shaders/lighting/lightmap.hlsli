@@ -1,10 +1,10 @@
 // Page texels contain linear diffuse irradiance for consecutive lighting keys.
 // Rectangles include a filtering gutter. The descriptor selects the page pair.
-float3 surface_texel(uint index, uint2 dims, uint keys, float phase, uint start) {
+float4 surface_texel(uint index, uint2 dims, uint keys, float phase, uint start) {
     uint at = start + index * keys + (uint)phase;
-    float3 value = probe_load(at, dims).rgb;
+    float4 value = probe_load(at, dims);
     if (frac(phase) > 0.0)
-        value = lerp(value, probe_load(at + 1u, dims).rgb, frac(phase));
+        value.rgb = lerp(value.rgb, probe_load(at + 1u, dims).rgb, frac(phase));
     return value;
 }
 #ifdef INDIRECT_SHADOW
@@ -96,15 +96,35 @@ float resolve_visibility(float3 position, float3 normal, float3 pixel, float2 sl
 }
 #endif
 #endif
-void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv
+// Each bit is a visibility ray through a quadrant of a world-space cube face.
+// Evaluate before spatial interpolation. Integer masks cannot be interpolated.
+float filtered_sky_visibility(uint4 masks, float2 t, float3 reflected, float3 normal, float roughness) {
+    if (all(masks == 0u)) return 0.0;
+    float4 visible = 0.0;
+    float total = 0.0;
+    float exponent = lerp(32.0, 1.0, roughness * roughness);
+    float3 axis = unit_or(lerp(reflected,normal,roughness*roughness),normal);
+    [loop] for (uint bit = 0u; bit < 24u; ++bit) {
+        float3 d = float3((bit & 4u) == 0u ? 1.0 : -1.0,
+            (bit & 2u) == 0u ? 0.5 : -0.5, (bit & 1u) == 0u ? 0.5 : -0.5) * 0.81649658;
+        d = bit < 8u ? d : (bit < 16u ? d.zxy : d.yzx);
+        float w = dot(normal,d) > 0.0 ? pow(saturate(dot(axis,d)), exponent) : 0.0;
+        visible += float4((masks >> bit) & 1u) * w;
+        total += w;
+    }
+    float4 weights = float4((1-t.x)*(1-t.y),t.x*(1-t.y),(1-t.x)*t.y,t.x*t.y);
+    return saturate(dot(visible,weights) / max(total,1e-20));
+}
+void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 position
 #ifdef INDIRECT_SHADOW
-    , float3 position, float3 pixel
+    , float3 pixel
 #ifdef SHADOW_HALF_RESOLVE
     , float2 depth_slope
 #endif
 #endif
 ) {
     s.lightmapped_reflection = false;
+    s.sky_visibility = 1.0;
     if (baked_debug() > 0u) { s.occlusion = 1.0; s.emissive = 0.0; }
     if (slot == 0u || camera.shadow_bias.w == 0.0) return;
     uint2 dims;
@@ -124,9 +144,18 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv
     // A negative scenario word selects surface pages with ordinary environment diffuse.
     float blend = camera.shadow_bias.w < 0.0 ? saturate(-1.0 - camera.shadow_bias.w) : baked_blend();
     float phase = blend * (keys - 1u);
-    float3 a = lerp(surface_texel(i,dims,keys,phase,start),surface_texel(i+1u,dims,keys,phase,start),frac(coord.x));
-    float3 b = lerp(surface_texel(i+pitch,dims,keys,phase,start),surface_texel(i+pitch+1u,dims,keys,phase,start),frac(coord.x));
-    float3 irradiance = lerp(a,b,frac(coord.y));
+    float4 p00 = surface_texel(i,dims,keys,phase,start);
+    float4 p10 = surface_texel(i+1u,dims,keys,phase,start);
+    float4 p01 = surface_texel(i+pitch,dims,keys,phase,start);
+    float4 p11 = surface_texel(i+pitch+1u,dims,keys,phase,start);
+    float2 t = frac(coord);
+    float3 irradiance = lerp(lerp(p00.rgb,p10.rgb,t.x),lerp(p01.rgb,p11.rgb,t.x),t.y);
+    if (header.w == 2.0 || header.w == 3.0) {
+        uint4 masks = uint4(clamp(float4(p00.a,p10.a,p01.a,p11.a),0.0,16777215.0));
+        float3 view = camera.light_color.w > 0.0 ? -camera.camera_forward_blend.xyz : camera.eye.xyz-position;
+        float3 reflected = reflect(-unit_or(view,s.normal),s.normal);
+        s.sky_visibility = filtered_sky_visibility(masks,t,reflected,s.geometric_normal,s.roughness);
+    }
 #ifdef INDIRECT_SHADOW
 #ifdef SHADOW_HALF_RESOLVE
     irradiance *= resolve_visibility(position, s.geometric_normal, pixel, depth_slope);
@@ -138,7 +167,7 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv
     // channels can carry the uncolored incident light through the G-buffer.
 #ifdef MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION
     s.lightmapped_reflection = MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION &&
-        header.w == 1.0 && baked_debug() == 0u && abs(camera.environment.w) >= 2.0 && s.roughness > 0.25;
+        (header.w == 1.0 || header.w == 3.0) && baked_debug() == 0u && abs(camera.environment.w) >= 2.0 && s.roughness > 0.25;
 #endif
     if (s.lightmapped_reflection)
         s.emissive = irradiance / PI;

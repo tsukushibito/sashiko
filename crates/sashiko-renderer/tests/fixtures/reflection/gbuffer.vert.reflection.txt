@@ -13,14 +13,15 @@
 ;
 ; Name                 Index   Mask Register SysValue  Format   Used
 ; -------------------- ----- ------ -------- -------- ------- ------
-; TEXCOORD                 1   xyz         0     NONE   float   xyz
-; TEXCOORD                 2   xyzw        1     NONE   float   xyzw
-; TEXCOORD                 3   xy          2     NONE   float   xy
-; TEXCOORD                 5     zw        2     NONE   float     zw
-; TEXCOORD                 6   x           3     NONE    uint   x
-; SV_Position              0   xyzw        4      POS   float   xyzw
+; TEXCOORD                 0   xyz         0     NONE   float   xyz
+; TEXCOORD                 1   xyz         1     NONE   float   xyz
+; TEXCOORD                 2   xyzw        2     NONE   float   xyzw
+; TEXCOORD                 3   xy          3     NONE   float   xy
+; TEXCOORD                 5     zw        3     NONE   float     zw
+; TEXCOORD                 6   x           4     NONE    uint   x
+; SV_Position              0   xyzw        5      POS   float   xyzw
 ;
-; shader hash: a6665509bc663be6e0ba7043b66aeeb0
+; shader hash: baec87787372054b4fd9a5bd3a8ee6e0
 ;
 ; Pipeline Runtime Information:
 ;
@@ -31,10 +32,10 @@
 ; MaximumExpectedWaveLaneCount: 4294967295
 ; UsesViewID: false
 ; SigInputElements: 4
-; SigOutputElements: 6
+; SigOutputElements: 7
 ; SigPatchConstOrPrimElements: 0
 ; SigInputVectors: 4
-; SigOutputVectors[0]: 5
+; SigOutputVectors[0]: 6
 ; SigOutputVectors[1]: 0
 ; SigOutputVectors[2]: 0
 ; SigOutputVectors[3]: 0
@@ -54,6 +55,7 @@
 ;
 ; Name                 Index             InterpMode DynIdx
 ; -------------------- ----- ---------------------- ------
+; TEXCOORD                 0                 linear
 ; TEXCOORD                 1                 linear
 ; TEXCOORD                 2                 linear
 ; TEXCOORD                 3                 linear
@@ -101,20 +103,23 @@
 ;
 ; ViewId state:
 ;
-; Number of inputs: 14, outputs: 20
+; Number of inputs: 14, outputs: 24
 ; Outputs dependent on ViewId: {  }
 ; Inputs contributing to computation of Outputs:
-;   output 0 depends on inputs: { 4 }
-;   output 1 depends on inputs: { 5 }
-;   output 2 depends on inputs: { 6 }
-;   output 4 depends on inputs: { 8 }
-;   output 5 depends on inputs: { 9 }
-;   output 6 depends on inputs: { 10 }
-;   output 7 depends on inputs: { 11 }
-;   output 8 depends on inputs: { 12 }
-;   output 9 depends on inputs: { 13 }
-;   output 16 depends on inputs: { 0, 1, 2 }
-;   output 17 depends on inputs: { 0, 1, 2 }
-;   output 18 depends on inputs: { 0, 1, 2 }
-;   output 19 depends on inputs: { 0, 1, 2 }
+;   output 0 depends on inputs: { 0 }
+;   output 1 depends on inputs: { 1 }
+;   output 2 depends on inputs: { 2 }
+;   output 4 depends on inputs: { 4 }
+;   output 5 depends on inputs: { 5 }
+;   output 6 depends on inputs: { 6 }
+;   output 8 depends on inputs: { 8 }
+;   output 9 depends on inputs: { 9 }
+;   output 10 depends on inputs: { 10 }
+;   output 11 depends on inputs: { 11 }
+;   output 12 depends on inputs: { 12 }
+;   output 13 depends on inputs: { 13 }
+;   output 20 depends on inputs: { 0, 1, 2 }
+;   output 21 depends on inputs: { 0, 1, 2 }
+;   output 22 depends on inputs: { 0, 1, 2 }
+;   output 23 depends on inputs: { 0, 1, 2 }
 ;

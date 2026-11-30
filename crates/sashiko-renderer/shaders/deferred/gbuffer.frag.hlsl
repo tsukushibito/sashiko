@@ -6,9 +6,7 @@ Texture2D<float4> irradiance_image : register(t0, space2);
 #include "probe_volume.hlsli"
 #include "lightmap.hlsli"
 struct PixelInput {
-#ifdef INDIRECT_SHADOW
     BISTRO_LOCATION(0) float3 world_position : TEXCOORD0;
-#endif
     BISTRO_LOCATION(1) float3 world_normal : TEXCOORD1;
     BISTRO_LOCATION(2) float4 world_tangent : TEXCOORD2;
     BISTRO_LOCATION(3) float2 texcoord : TEXCOORD3;
@@ -39,9 +37,9 @@ GBuffer main(PixelInput input) {
 #endif
     Surface surface = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing).surface;
-    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv
+    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, input.world_position
 #ifdef INDIRECT_SHADOW
-        , input.world_position, input.pixel.xyz
+        , input.pixel.xyz
 #ifdef SHADOW_HALF_RESOLVE
         , depth_slope
 #endif
@@ -53,6 +51,7 @@ GBuffer main(PixelInput input) {
         oct_encode(surface.normal), surface.roughness, pack_geometric_normal(surface.geometric_normal));
     result.emissive_occlusion = float4(min(surface.emissive, 65504.0), surface.occlusion);
     uint r = uint(round(saturate(surface.diffuse_roughness)*65535.0));
-    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, surface.lightmapped_reflection ? 127u : 0u) / 255.0;
+    uint reflection = (surface.lightmapped_reflection ? 128u : 0u) + uint(round((1.0 - surface.sky_visibility) * 127.0));
+    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, reflection) / 255.0;
     return result;
 }

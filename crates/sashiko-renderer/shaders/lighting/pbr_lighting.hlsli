@@ -170,7 +170,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float3 reflected = reflect(-v, n);
         float reflection_lod = roughness * max(camera.environment.z, 0.0);
         float3 prefiltered = reflection_image.SampleLevel(
-            environment_sampler, environment_uv(reflected), reflection_lod).rgb;
+            environment_sampler, environment_uv(reflected), reflection_lod).rgb * surface.sky_visibility;
         // BRDF and environment share one sampler. Explicit LOD0 and
         // half-texel interior UVs implement LUT clamp.
         float2 lut_size = texture_size(brdf_image);
@@ -200,7 +200,11 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
                 float3 local = max(0.0, radiance - weights.z * sky);
                 // A visible local capture already contains occlusion. Preserve
                 // more of its directional contrast than the unobstructed sky's.
-                radiance = weights.z * lerp(sky, min(sky, surface.emissive), mix)
+                // At high roughness the blocked portion can reflect nearby geometry.
+                // Its broad incident radiance is approximated by the receiver's E/pi.
+                float3 broad = min(sky, surface.sky_visibility * surface.emissive)
+                    + (1.0 - surface.sky_visibility) * surface.emissive;
+                radiance = weights.z * lerp(sky, broad, mix)
                     + lerp(local, min(local, (1.0 - weights.z) * surface.emissive), 0.5 * mix);
             }
             if (weights.z < 1.0 || surface.lightmapped_reflection) {

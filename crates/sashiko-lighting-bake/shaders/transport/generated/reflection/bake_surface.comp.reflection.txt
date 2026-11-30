@@ -10,14 +10,14 @@
 ; Name                 Index   Mask Register SysValue  Format   Used
 ; -------------------- ----- ------ -------- -------- ------- ------
 ; no parameters
-; shader hash: 6c7f09a85c087439534f5dc01f25f1c4
+; shader hash: ee64bd561e83264904c737f53aa09541
 ;
 ; Pipeline Runtime Information:
 ;
 ;PSVRuntimeInfo:
 ; Compute Shader
 ; NumThreads=(32,1,1)
-; NumBytesGroupSharedMemory: 768
+; NumBytesGroupSharedMemory: 896
 ; MinimumExpectedWaveLaneCount: 0
 ; MaximumExpectedWaveLaneCount: 4294967295
 ; UsesViewID: false

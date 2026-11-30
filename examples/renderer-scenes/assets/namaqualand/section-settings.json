@@ -75,6 +75,7 @@
     0.76
   ],
   "lighting_bake": {
+    "metric_charts": true,
     "rays_per_texel": 1024,
     "reflection_probes": {
       "method": "floor",

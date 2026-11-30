@@ -217,6 +217,19 @@ pub(super) fn prepare(
         .map(|l| (l.source.hash, (l.reduced, l.min_pixels)))
         .collect();
     let metric_scales = metric::scales(scene, config, store, cache)?;
+    // Shared geometry must have one chart layout even when used with both kinds of material.
+    let mut thin_sheets = HashSet::new();
+    for primitive in &scene.primitives {
+        if metric_scales.contains_key(&primitive.mesh.hash)
+            && store
+                .load(&primitive.material)?
+                .material()?
+                .factors
+                .double_sided
+        {
+            thin_sheets.insert(primitive.mesh.hash);
+        }
+    }
     for (i, p) in scene.primitives.iter_mut().enumerate() {
         if !placed.contains(&i)
             || config.probe_primitives.contains(&i)
@@ -236,8 +249,29 @@ pub(super) fn prepare(
             .get(&original.hash)
             .map(|(r, _)| mesh(store, cache, *r))
             .transpose()?;
+        // A single-valued terrain tile already has continuous metric XZ coordinates
+        // and shared filtering gutters. Folded terrain needs an unwrap as usual.
+        if config.metric_charts
+            && terrain
+            && !plan(&high, true).needs_repair()
+            && low.as_ref().is_none_or(|m| !plan(m, true).needs_repair())
+        {
+            replaced.insert((original.hash, terrain), original);
+            continue;
+        }
         let ((m, chart), reduced) = if let Some(scale) = scale {
-            metric::pack(&high, low.as_deref(), scale)?
+            metric::pack(
+                &high,
+                low.as_deref(),
+                scale,
+                thin_sheets.contains(&original.hash),
+            )
+            .map_err(|e| {
+                format!(
+                    "primitive {i} ({} triangles, density {scale}): {e}",
+                    high.indices.len() / 3
+                )
+            })?
         } else {
             let mut high_plan = plan(&high, terrain);
             let mut low_plan = low.as_ref().map(|m| plan(m, terrain));

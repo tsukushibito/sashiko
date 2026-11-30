@@ -13,6 +13,7 @@ struct Surface {
     float occlusion;
     // In this mode emissive carries the receiver's indirect irradiance / pi.
     bool lightmapped_reflection;
+    float sky_visibility;
 };
 
 #endif

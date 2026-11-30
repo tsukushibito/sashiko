@@ -139,7 +139,7 @@ impl SurfacePageRecord {
         if integer(0)? != self.placements.len()
             || integer(1)? != self.scenarios
             || integer(2)? != start
-            || integer(3)? > 1
+            || integer(3)? > 3
         {
             return Err(invalid());
         }
@@ -164,10 +164,19 @@ impl SurfacePageRecord {
                 }
             }
         }
-        if bytes[start * 16..].as_chunks::<4>().0.iter().any(|v| {
-            let value = f32::from_le_bytes(*v);
-            !value.is_finite() || value < 0.
-        }) {
+        let directional = integer(3)? & 2 != 0;
+        if bytes[start * 16..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .any(|(i, v)| {
+                let value = f32::from_le_bytes(*v);
+                !value.is_finite()
+                    || value < 0.
+                    || (directional && i % 4 == 3 && (value > 16_777_215. || value.fract() != 0.))
+            })
+        {
             return Err(invalid());
         }
         Ok(())
@@ -376,13 +385,13 @@ mod tests {
     }
 
     #[test]
-    fn rough_reflection_page_flag_must_be_binary() {
+    fn surface_page_accepts_only_known_reflection_flags() {
         let (_, mut bytes) = page(4, 1.);
-        for flag in [0.0_f32, 1., 2., f32::NAN] {
+        for flag in [0.0_f32, 1., 2., 3., 4., f32::NAN] {
             bytes[12..16].copy_from_slice(&flag.to_le_bytes());
             assert_eq!(
                 SurfacePageRecord::from_texels(1, [5, 4], vec![4], &bytes).is_ok(),
-                flag == 0. || flag == 1.
+                (0.0..=3.0).contains(&flag)
             );
         }
     }

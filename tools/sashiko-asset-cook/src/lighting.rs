@@ -34,6 +34,7 @@ pub(crate) struct Settings {
     irradiance_probes: IrradianceProbes,
     reflection_probes: Option<ReflectionPlacement>,
     rough_reflection_lightmaps: bool,
+    metric_charts: bool,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
     rays_per_texel: Option<std::num::NonZeroU32>,
@@ -516,6 +517,7 @@ pub(crate) fn run(
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,
             "rough_reflection_lightmaps": settings.rough_reflection_lightmaps,
+            "metric_charts": settings.metric_charts,
             "rays_per_texel": settings.surface_rays(),
         });
         println!("{}", serde_json::to_string(&report)?);

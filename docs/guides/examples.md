@@ -162,7 +162,7 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 
-柱やひさしの細い面で隣の面の光がにじむ場合は、対象を囲む品質ボリュームで `"metric_charts": true`（エディターの **World-scale UV charts**）を選ぶ。交差する配置のメッシュに、実寸と指定密度に基づく三角形別のライトマップ UV とフィルタ用の余白を作る。材質 UV は維持する。同じメッシュを複数箇所で使うと全配置がチャートを共有するため、範囲を絞り、再ベイク前に `preview-lighting` の `surface_bytes` を確認する。
+3シーンは `lighting_bake.metric_charts` を true にして静的な表面ライトマップに実寸 UV を生成する。歪みや重なりを検査して隣接面をつなぎ、UV 島と LOD の間にフィルタ用の余白を設ける。片面の曲面では歪みの小さい既存のパラメーター化も実表面積に合わせて再スケールする。両面の布はほぼ同一平面の面だけをつなぐ。高さ場として使える地形の XZ 投影はタイル間で連続する。材質テクスチャの UV と、植生などのプローブ受光指定は維持する。全域設定を省いたレシピでは品質ボリュームの `metric_charts` で範囲を指定できる。共有メッシュの密度は配置の最大スケールを使うため、小さなインスタンスでは指定より細かくなる。再ベイク前に `preview-lighting` の `surface_bytes` と `surface_pages` を確認できる。[3シーンの計測](../verification/current.md#metric-sky-visibility)
 
 屋外につながるアーチや軒下で粗い面に空が強く映る場合は、シーンの `lighting_bake` に `"rough_reflection_lightmaps": true` を指定して再ベイクする。静的面でベイクした間接照度を使い、粗い鏡面反射の明るさを抑える。標準材質の AO 強度と発光係数がともにゼロの面が対象。鋭い反射を保つため、粗さ 0.25 から徐々に補正する。両設定の既定値は false。[Bistro 店先での効果と容量](../verification/current.md#bistro-storefront-lighting)
 
