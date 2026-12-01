@@ -121,14 +121,43 @@ def snapshot(root, patterns):
     return files
 
 
+def materialize_git_blobs(root, dest, files):
+    tracked = [(name, oid) for name, (kind, oid, _) in files.items() if kind == "git"]
+    if not tracked:
+        return
+    # Feed all requests from a file so neither of Git's pipes can block the other.
+    with tempfile.TemporaryFile() as requests:
+        for _, oid in tracked:
+            requests.write(oid.encode("ascii") + b"\n")
+        requests.seek(0)
+        with subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=requests,
+                              stdout=subprocess.PIPE) as proc, proc.stdout as blobs:
+            for name, oid in tracked:
+                header = blobs.readline().split()
+                if len(header) != 3 or header[:2] != [oid.encode("ascii"), b"blob"]:
+                    raise ValueError(f"missing Git blob for {name}")
+                remaining = int(header[2])
+                target = dest / relative(name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("wb") as stream:
+                    while remaining > 0:
+                        block = blobs.read(min(remaining, 1024 * 1024))
+                        if not block:
+                            raise ValueError(f"truncated Git blob for {name}")
+                        stream.write(block)
+                        remaining -= len(block)
+                if blobs.read(1) != b"\n":
+                    raise ValueError(f"invalid Git blob response for {name}")
+            if proc.wait():
+                raise subprocess.CalledProcessError(proc.returncode, proc.args)
+
+
 def materialize(root, dest, files, stats):
+    materialize_git_blobs(root, dest, files)
     for name, (kind, oid, mode) in files.items():
         target = dest / relative(name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "git":
-            with target.open("wb") as stream:
-                subprocess.run(["git", "cat-file", "blob", oid], cwd=root, stdout=stream, check=True)
-        else:
+        if kind != "git":
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, target)
             if digest(target) != oid:
                 raise ValueError(f"input changed during cook: {name}")
@@ -140,16 +169,20 @@ def materialize(root, dest, files, stats):
                 if not pointer:
                     raise ValueError(f"invalid LFS pointer: {name}")
                 source = root / name
-                if source.is_file() and source.stat().st_size == int(pointer[2]):
+                size = int(pointer[2])
+                expected = pointer[1].decode()
+                verified = False
+                if source.is_file() and source.stat().st_size == size:
                     shutil.copyfile(source, target)
-                if digest(target) != pointer[1].decode():
+                    verified = target.stat().st_size == size and digest(target) == expected
+                if not verified:
                     env = dict(os.environ)
                     env.pop("GIT_LFS_SKIP_SMUDGE", None)
                     with target.open("wb") as stream:
                         subprocess.run(["git", "lfs", "smudge", "--", name], cwd=root, env=env,
                                        input=data, stdout=stream, check=True)
-                if target.stat().st_size != int(pointer[2]) or digest(target) != pointer[1].decode():
-                    raise ValueError(f"LFS materialization failed: {name}")
+                    if target.stat().st_size != size or digest(target) != expected:
+                        raise ValueError(f"LFS materialization failed: {name}")
                 stats["lfs_materializations"] += 1
         if mode == "100755":
             target.chmod(0o755)

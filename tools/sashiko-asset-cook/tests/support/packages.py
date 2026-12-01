@@ -16,7 +16,7 @@ PROJECT = r'''
 version = 1
 [steps.dialogue]
 command = ["{python}", "{input}/convert.py", "{out}/dialogue.bin"]
-inputs = ["convert.py", "dialogue/**"]
+inputs = ["convert.py", "dialogue/**", "binary-input"]
 toolchain = ["{python}", "-c", "print(open('version.txt').read())"]
 outputs = ["dialogue.bin"]
 [steps.theme]
@@ -29,6 +29,7 @@ CONVERT = r'''
 from pathlib import Path
 import os, sys
 out = Path(sys.argv[1])
+assert Path("binary-input").read_bytes() == bytes(range(256)) * 4097
 text = "".join(p.read_text() for p in sorted(Path("dialogue").glob("*")))
 out.write_text(text)
 if "crash" in text:
@@ -69,6 +70,8 @@ def scenario(tmp):
     app = repo / "app"
     (app / "dialogue").mkdir(parents=True)
     (app / "dialogue/a").write_text("hello")
+    (app / "dialogue/empty").write_bytes(b"")
+    (app / "binary-input").write_bytes(bytes(range(256)) * 4097)
     (app / "convert.py").write_text(CONVERT)
     (app / "version.txt").write_text("1")
     (app / "sashiko-assets.toml").write_text(PROJECT)

@@ -19,6 +19,8 @@ $project = "examples/renderer-scenes/sashiko-assets.toml"
 & $cook run --project $project --target bistro --profile vulkan -- cargo run --release -p renderer-scenes --features scene-viewer --bin scene-viewer -- --api vulkan --package-from-env bistro-corner
 ```
 
+この起動方法では `run` が変更されたステップを準備し、選択したパッケージを環境変数で子プロセスのビューアーに渡す。Bistro のクック済みデータは Git 共通ディレクトリの `renderer-assets/v1` に保存する。ビューアーの Rust コードだけを編集したときは、同じクッカー・レシピ・入力ならアセットを再変換せずに起動できる。以下の `build/tasks/` は手動の生成・計測例で指定する出力先。[開発プロジェクトの保存場所](../design/asset-pipeline.md#worktree-で共有するプロジェクトパッケージ)
+
 Windows では次のように準備する。Python に NumPy が必要。Bistro は変換済みの屋外素材を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
 
 ```powershell
