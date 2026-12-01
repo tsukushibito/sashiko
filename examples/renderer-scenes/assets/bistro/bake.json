@@ -1,6 +1,7 @@
 {
   "lighting_bake": {
     "metric_charts": true,
+    "adaptive_surface_density": true,
     "texels_per_metre": 32,
     "rays_per_texel": 1024,
     "reflection_probes": {

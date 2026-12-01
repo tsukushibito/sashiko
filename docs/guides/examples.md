@@ -188,7 +188,7 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 
-Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の全域で実寸 UV を 32 texels/m、表面ベイクを 1024 rays/texel に設定する。配置後の実表面積を使い、非均一スケールとせん断も反映する。UV 島は隣接面をつなぎ、輪郭を使ってフィルタ用の余白を確保しながら配置する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
+Bistro の標準レシピは静的な受光面に 8・16・32 texels/m を割り当てる。Sponza と Namaqualand は全域 32 texels/m。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。UV 島は隣接面をつなぎ、輪郭を使ってフィルタ用の余白を確保しながら配置する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
 
 表面の密度を自動で選ぶには `lighting_bake.adaptive_surface_density` を `true` にする。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
 

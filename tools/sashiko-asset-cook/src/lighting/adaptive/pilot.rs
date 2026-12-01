@@ -144,16 +144,15 @@ fn decision(values: &[[[f32; 4]; 1]; 4], confirmed: bool) -> Result<Decision, Er
     if [a, b, c, centre].iter().flatten().any(|v| !v.is_finite()) {
         return Err("non-finite adaptive surface sample".into());
     }
-    // Resolve each direction before spatial interpolation. A fully missed
-    // direction is significant on its own. For partial misses the combined
-    // residual must reach one whole visibility direction (three corner votes).
+    // Resolve each direction before spatial interpolation. Two corner votes
+    // qualify even when the centre lies near the edge of an occluded region.
     let differences = [a, b, c].map(|v| v[3] as u32 ^ centre[3] as u32);
-    if differences.iter().map(|m| m.count_ones()).sum::<u32>() >= 3 {
+    if differences.iter().map(|m| m.count_ones()).sum::<u32>() >= 2 {
         return Ok(Decision::Refine);
     }
     for i in 0..3 {
         let prediction = (a[i] + b[i] + c[i]) / 3.;
-        let tolerance = 0.001 + 0.06 * prediction.max(centre[i]);
+        let tolerance = 0.001 + 0.04 * prediction.max(centre[i]);
         if (prediction - centre[i]).abs() > tolerance {
             return Ok(if confirmed {
                 Decision::Refine
@@ -228,10 +227,16 @@ mod tests {
         samples[3][0][3] = 16.;
         assert!(decision(&samples, false)? == Decision::Refine);
         samples[3][0][3] = 8.;
+        samples[0][0][3] = 9.;
+        assert!(decision(&samples, false)? == Decision::Coarse);
+        samples[1][0][3] = 9.;
+        assert!(decision(&samples, false)? == Decision::Refine);
+        samples[0][0][3] = 8.;
+        samples[1][0][3] = 8.;
         samples[0][0][1] = 0.;
         samples[2][0][1] = 2.;
         assert!(decision(&samples, false)? == Decision::Coarse);
-        samples[3][0][1] = 1.2;
+        samples[3][0][1] = 1.05;
         assert!(decision(&samples, false)? == Decision::Check);
         assert!(decision(&samples, true)? == Decision::Refine);
         Ok(())

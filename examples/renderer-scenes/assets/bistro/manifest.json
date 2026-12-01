@@ -2048,6 +2048,11 @@
       "sha256": "0d50e3c724c6c5da19f8eb99ad3f53e36fec37ffa2df9621f9ccf0603f3934e1"
     },
     {
+      "path": "docs/verification/bistro-adaptive-density-preview.png",
+      "size": 344510,
+      "sha256": "5626b62b365c4879a29723a22b339d7599735dcfd8b5cfa87b1eda998272b4c3"
+    },
+    {
       "path": "docs/verification/bistro-alpha-preview.png",
       "size": 730465,
       "sha256": "ce6057c51f5d9c62ce86a839360652b23ad2e3999a299dd714ecc7b2eb8d84de"
