@@ -89,6 +89,29 @@ impl BakeScene {
     }
 }
 impl<'a, const N: usize> SurfaceBake<'a, N> {
+    /// Evaluate world-space surface points with the same irradiance and 24 visibility
+    /// directions as the page rasterizer. The prepared scene is reused across batches.
+    pub fn sample_points(
+        &mut self,
+        points: &[crate::SurfaceSample],
+    ) -> Result<Vec<[[f32; 4]; N]>, Box<dyn Error>> {
+        let points = points
+            .iter()
+            .map(|point| {
+                if !crate::finite(point.position) {
+                    return Err(crate::BakeError("invalid receiver position"));
+                }
+                Ok(crate::SurfaceSample {
+                    position: point.position,
+                    normal: crate::unit(point.normal)?,
+                })
+            })
+            .collect::<Result<Vec<_>, crate::BakeError>>()?;
+        let mut values = Vec::with_capacity(points.len());
+        self.transport.trace(&points, &mut values)?;
+        Ok(values)
+    }
+
     pub fn execution(&self) -> &BakeExecution {
         &self.execution
     }

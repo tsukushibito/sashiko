@@ -151,27 +151,10 @@ impl BakeScene {
         light: crate::Lighting,
         settings: crate::ProbeSettings,
     ) -> Result<Vec<crate::Vec3>, Box<dyn Error>> {
-        let lights = self.lighting([light])?;
-        if settings.rays_per_probe == 0 {
-            return Err("zero transport samples".into());
-        }
-        let points = points
-            .iter()
-            .map(|p| {
-                if !crate::finite(p.position) {
-                    return Err(crate::BakeError("invalid receiver position"));
-                }
-                Ok(SurfaceSample {
-                    position: p.position,
-                    normal: crate::unit(p.normal)?,
-                })
-            })
-            .collect::<Result<Vec<_>, crate::BakeError>>()?;
-        let mut transport =
-            SurfaceTransport::new(self, lights, settings.backend, settings.rays_per_probe)?;
-        let mut output = Vec::with_capacity(points.len());
-        transport.trace(&points, &mut output)?;
-        transport.finish()?;
+        let mut bake =
+            self.prepare_surface_bake([light], settings.backend, settings.rays_per_probe)?;
+        let output = bake.sample_points(points)?;
+        bake.finish()?;
         Ok(output.into_iter().map(|[[r, g, b, _]]| [r, g, b]).collect())
     }
 }
@@ -199,8 +182,7 @@ mod tests {
         }];
         let mut bake =
             scene.prepare_surface_bake(crate::Lighting::uniform_sky([1.; 3]), backend, 4)?;
-        let mut result = Vec::new();
-        bake.transport.trace(&jobs, &mut result)?;
+        let result = bake.sample_points(&jobs)?;
         bake.finish()?;
         let mask = result[0][0][3] as u32;
         // Low eight bits are the +X and -X cube faces in that order.

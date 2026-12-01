@@ -190,6 +190,8 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の全域で実寸 UV を 32 texels/m、表面ベイクを 1024 rays/texel に設定する。配置後の実表面積を使い、非均一スケールとせん断も反映する。UV 島は隣接面をつなぎ、輪郭を使ってフィルタ用の余白を確保しながら配置する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
 
+表面の密度を自動で選ぶには `lighting_bake.adaptive_surface_density` を `true` にする。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
+
 不透明な面が材質境界をまたいで閉じ、外向きで内部に視点を含まないと判定できる部分は表面だけをベイクする。布・ひさしなど開いた両面材質や判定の曖昧な部分は両面を持つ。反射プローブとレイの遮蔽には分割前の形状を使う。
 
 保存時に間接照度の RGB を BC6H へ圧縮し、24 ビットの方向別遮蔽値を 8×8 テクセル単位で可逆圧縮する。一定値・パレット・生の24ビット値をタイル単位で選ぶ。BC6H の範囲を超えたり圧縮で容量が減らなかったりするページは RGBA32F を使う。`preview-lighting` は圧縮可能な場合の下限・上限を `surface_min_bytes`・`surface_bytes` に、全ページを非圧縮にした場合の容量を `surface_rgba32f_bytes` に出力する。`surface_audit` で各配置の LOD ごとの面積密度、UV 重なり、表裏の矩形数を確認できる。実際の保存容量はベイクログの `Surface page objects` に表示される。[3シーンの計測](../verification/current.md#metric-sky-visibility)

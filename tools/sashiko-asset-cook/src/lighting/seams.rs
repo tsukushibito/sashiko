@@ -18,6 +18,7 @@ pub(super) struct Seams {
 }
 
 impl Seams {
+    #[allow(clippy::too_many_arguments)]
     pub fn collect(
         &mut self,
         source: usize,
@@ -26,6 +27,7 @@ impl Seams {
         mesh: &MeshBlob,
         offset: u32,
         winding: [usize; 3],
+        cut_planes: Option<&HashSet<(usize, u32)>>,
     ) {
         let (min, max) = bounds(mesh.vertices.iter().map(|v| v.position.into()));
         for triangle in mesh.indices.as_chunks::<3>().0 {
@@ -34,18 +36,28 @@ impl Seams {
                 let indices = [face[k], face[(k + 1) % 3], face[(k + 2) % 3]];
                 let [a, b] = [indices[0], indices[1]].map(|i| mesh.vertices[i as usize].position);
                 for axis in 0..3 {
-                    if min[axis] == max[axis]
-                        || a[axis] != b[axis]
-                        || a[axis] != min[axis] && a[axis] != max[axis]
-                    {
+                    if a[axis] != b[axis] {
                         continue;
                     }
+                    let coord = if a[axis] == 0. { 0 } else { a[axis].to_bits() };
+                    let third = mesh.vertices[indices[2] as usize].position[axis];
+                    let boundary = a[axis] == min[axis] || a[axis] == max[axis];
+                    let lower = if let Some(planes) = cut_planes {
+                        if third == a[axis] || (!boundary && !planes.contains(&(axis, coord))) {
+                            continue;
+                        }
+                        third < a[axis]
+                    } else {
+                        if !boundary || min[axis] == max[axis] {
+                            continue;
+                        }
+                        a[axis] == max[axis]
+                    };
                     let ends = [a, b]
                         .map(|p| DVec2::new(p[(axis + 1) % 3] as f64, p[(axis + 2) % 3] as f64));
                     if ends[0] == ends[1] {
                         continue;
                     }
-                    let coord = if a[axis] == 0. { 0 } else { a[axis].to_bits() };
                     self.planes
                         .entry((source, level, axis, coord))
                         .or_default()
@@ -53,7 +65,7 @@ impl Seams {
                             ends,
                             face: indices.map(|i| offset + i),
                             receiver,
-                            lower: a[axis] == max[axis],
+                            lower,
                         });
                 }
             }

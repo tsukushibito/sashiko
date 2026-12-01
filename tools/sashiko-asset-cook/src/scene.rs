@@ -63,6 +63,17 @@ pub(crate) struct SkyInputs {
 }
 
 impl SkyInputs {
+    /// The backdrop supplies illumination only when the package has no environment.
+    pub(crate) fn for_lighting_preview(self, scene: &ScenePackage) -> Option<Self> {
+        let map = self
+            .lighting_sky
+            .or_else(|| self.backdrop.filter(|_| scene.environment.is_none()))?;
+        Some(Self {
+            lighting_sky: Some(map),
+            backdrop: None,
+        })
+    }
+
     pub(crate) fn apply(
         self,
         directory: &Path,

@@ -1,3 +1,4 @@
+mod adaptive;
 mod audit;
 mod charts;
 mod gutters;
@@ -39,6 +40,7 @@ pub(crate) struct Settings {
     irradiance_probes: IrradianceProbes,
     reflection_probes: Option<ReflectionPlacement>,
     rough_reflection_lightmaps: bool,
+    adaptive_surface_density: bool,
     metric_charts: bool,
     volumes: Vec<Volume>,
     texels_per_metre: Option<f32>,
@@ -238,7 +240,9 @@ pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Er
         crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
     let mut scene: ScenePackage = serde_json::from_slice(&original)?;
     scene.validate()?;
-    if !preview {
+    let scratch;
+    let mut preview_sky = None;
+    if !preview || settings.lighting_bake.adaptive_surface_density {
         match (settings.sun_direction, settings.sun_color, settings.sun_lux) {
             (Some(direction), Some(color), Some(lux)) => {
                 sashiko_renderer::pbr::Sun::from_lux(direction, color, lux)?;
@@ -249,10 +253,24 @@ pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Er
             (None, None, None) => (),
             _ => return Err("supply sun_direction, sun_color and sun_lux together".into()),
         }
-        settings.skies.apply(dir, recipe, &mut scene)?;
-        original = serde_json::to_vec(&scene)?;
+        if preview {
+            if let Some(sky) = settings.skies.for_lighting_preview(&scene) {
+                scratch = crate::store::Scratch::new(&std::env::temp_dir())?;
+                sky.apply(&scratch.0, recipe, &mut scene)?;
+                preview_sky = Some(ObjectStore::new(&scratch.0));
+            }
+        } else {
+            settings.skies.apply(dir, recipe, &mut scene)?;
+            original = serde_json::to_vec(&scene)?;
+        }
     }
-    run(dir, &mut scene, &settings.lighting_bake, preview)?;
+    run_with_sky(
+        dir,
+        &mut scene,
+        &settings.lighting_bake,
+        preview,
+        preview_sky.as_ref(),
+    )?;
     if !preview {
         scene.validate()?;
         publish(dir, &scene, &original)?;
@@ -380,11 +398,79 @@ fn transport_geometry(
     })
 }
 
+fn bake_backend() -> Result<BakeBackend, Error> {
+    Ok(match std::env::var("SASHIKO_BAKE_BACKEND").as_deref() {
+        Ok("cpu") => BakeBackend::Cpu,
+        Ok("auto") => BakeBackend::Auto,
+        Ok("vulkan-rt") => BakeBackend::VulkanRayQuery,
+        Err(std::env::VarError::NotPresent) if cfg!(feature = "bake-vulkan") => BakeBackend::Auto,
+        Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
+        _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),
+    })
+}
+
+struct BakeInputs {
+    world: BakeScene,
+    light: sashiko_lighting_bake::Lighting,
+    backend: BakeBackend,
+    geometry: Digest,
+    fallback: (Vec3, Vec3),
+    primitive_count: usize,
+    triangle_count: usize,
+    probe_receivers: Vec<bool>,
+}
+
+impl BakeInputs {
+    fn new(
+        scene: &ScenePackage,
+        settings: &Settings,
+        store: &ObjectStore,
+        sky_store: Option<&ObjectStore>,
+        transport: TransportGeometry,
+    ) -> Result<Self, Error> {
+        let TransportGeometry {
+            triangles,
+            bounds: fallback,
+            primitive_count,
+        } = transport;
+        let triangle_count = triangles.len();
+        let geometry = probe_cache::transport_digest(&triangles);
+        let (materials, textures) = materials::materials(scene, store)?;
+        let probe_receivers = materials
+            .iter()
+            .enumerate()
+            .map(|(i, m)| m.alpha_cutoff.is_some() || settings.probe_primitives.contains(&i))
+            .collect();
+        let mut world = BakeScene::new(triangles, materials, textures)?;
+        let light = materials::sky(scene, sky_store.unwrap_or(store), &mut world)?;
+        Ok(Self {
+            world,
+            light,
+            backend: bake_backend()?,
+            geometry,
+            fallback,
+            primitive_count,
+            triangle_count,
+            probe_receivers,
+        })
+    }
+}
+
 pub(crate) fn run(
     dir: &Path,
     scene: &mut ScenePackage,
     settings: &Settings,
     preview: bool,
+) -> Result<(), Error> {
+    run_with_sky(dir, scene, settings, preview, None)
+}
+
+fn run_with_sky(
+    dir: &Path,
+    scene: &mut ScenePackage,
+    settings: &Settings,
+    preview: bool,
+    sky_store: Option<&ObjectStore>,
 ) -> Result<(), Error> {
     settings.validate(scene.primitives.len())?;
     if scene.streaming.is_some() {
@@ -392,9 +478,23 @@ pub(crate) fn run(
     }
     let store = ObjectStore::new(dir);
     let mut meshes = MeshCache::new();
-    let transport = (!preview)
+    let original_primitives: Vec<_> = scene.placements.iter().map(|p| p.primitive).collect();
+    let mut transport = (!preview || settings.adaptive_surface_density)
         .then(|| transport_geometry(scene, &store, &mut meshes))
         .transpose()?;
+    // Fixed-density previews only need geometry. For a fixed bake retain the
+    // existing primitive IDs used for page batching and raster materials.
+    let pilot = if settings.adaptive_surface_density {
+        Some(BakeInputs::new(
+            scene,
+            settings,
+            &store,
+            sky_store,
+            transport.take().unwrap(),
+        )?)
+    } else {
+        None
+    };
     let mut surface_sources = sides::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
     let (mut terrain, mut tile_groups) =
         tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
@@ -408,7 +508,7 @@ pub(crate) fn run(
     for (&(parent, _, _), &tile) in &tile_groups {
         surface_sources[tile] = surface_sources[parent];
     }
-    let metrics = placement_metrics::prepare(
+    let mut metrics = placement_metrics::prepare(
         scene,
         &mut terrain,
         settings,
@@ -417,6 +517,22 @@ pub(crate) fn run(
         &mut meshes,
         preview,
     )?;
+    let mut roots: Vec<_> = (0..scene.placements.len()).collect();
+    let adaptive = if settings.adaptive_surface_density {
+        Some(adaptive::prepare(
+            scene,
+            pilot.as_ref().unwrap(),
+            &mut metrics,
+            &mut roots,
+            &surface_sources,
+            dir,
+            &mut meshes,
+            preview,
+        )?)
+    } else {
+        None
+    };
+    let uv_start = Instant::now();
     let (generated, chart_sources) = charts::prepare(
         scene,
         &terrain,
@@ -431,6 +547,7 @@ pub(crate) fn run(
     tile_groups.retain(|_, placement| {
         let primitive = &scene.primitives[scene.placements[*placement].primitive];
         !generated.contains_key(&primitive.mesh.hash)
+            && terrain.contains(&scene.placements[*placement].primitive)
     });
     let tile_cells: HashMap<_, _> = tile_groups
         .iter()
@@ -442,10 +559,11 @@ pub(crate) fn run(
         .map(|l| (l.source.hash, l.reduced))
         .collect();
     let mut seams = seams::Seams::default();
+    let no_cuts = HashSet::new();
     let divided: HashSet<_> = chart_sources
         .iter()
         .enumerate()
-        .filter_map(|(id, &source)| (id != source).then_some(source))
+        .filter_map(|(id, &source)| (id != roots[source]).then_some(roots[source]))
         .collect();
     let mut entries = Vec::new();
     let mut receivers = Vec::new();
@@ -561,14 +679,17 @@ pub(crate) fn run(
                 }
                 let uv = &uv_cache[&key][&reference.hash];
                 let offset = u32::try_from(vertices.len())?;
-                if !preview && divided.contains(&chart_sources[id]) {
+                if !preview && divided.contains(&roots[chart_sources[id]]) {
                     seams.collect(
-                        chart_sources[id],
+                        roots[chart_sources[id]],
                         level,
                         receivers.len(),
                         m,
                         offset,
                         winding,
+                        adaptive
+                            .as_ref()
+                            .map(|a| a.planes(roots[chart_sources[id]]).unwrap_or(&no_cuts)),
                     );
                 }
                 for face in m.indices.as_chunks::<3>().0 {
@@ -623,20 +744,30 @@ pub(crate) fn run(
                 vertices,
                 indices,
                 extent,
-                material: p.primitive,
-                double_sided: surface_sources[chart_sources[id]].back,
+                material: if pilot.is_some() {
+                    original_primitives[surface_sources[roots[chart_sources[id]]].placement]
+                } else {
+                    p.primitive
+                },
+                double_sided: surface_sources[roots[chart_sources[id]]].back,
             });
             p.lightmap = Some(u32::try_from(id)?);
         }
         entries.push(Entry {
             placement: id,
-            source_placement: surface_sources[chart_sources[id]].placement,
-            back_lightmap: surface && surface_sources[chart_sources[id]].back,
+            source_placement: surface_sources[roots[chart_sources[id]]].placement,
+            back_lightmap: surface && surface_sources[roots[chart_sources[id]]].back,
             terrain_tile: tile_cells.get(&id).copied(),
             min: min.to_array(),
             max: max.to_array(),
             extent,
-            multiplier: scale,
+            multiplier: if adaptive.is_some() {
+                metrics.world_density[chart_sources[id]].map_or(scale, |v| {
+                    (v / f64::from(settings.texels_per_metre.unwrap_or(16.))) as f32
+                })
+            } else {
+                scale
+            },
             method: if issue.is_some() {
                 "missing"
             } else if surface {
@@ -652,10 +783,18 @@ pub(crate) fn run(
         .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
     let [minimum, compact_maximum] = layout.directional_payload_bounds();
     let raw_bytes = layout.resident_bytes();
+    if adaptive.is_some() {
+        eprintln!(
+            "Adaptive UV layout: {:.3}s, {} pages",
+            uv_start.elapsed().as_secs_f64(),
+            layout.gpu_page_count()
+        );
+    }
     if preview {
         let report = serde_json::json!({
             "surface_bytes": compact_maximum, "surface_min_bytes": minimum,
             "surface_rgba32f_bytes": raw_bytes, "surface_pages": layout.gpu_page_count(),
+            "adaptive_surface_density": adaptive,
             "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.texels_per_metre.unwrap_or(16.)),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
@@ -675,35 +814,29 @@ pub(crate) fn run(
         )
         .into());
     }
-    let TransportGeometry {
-        triangles,
-        bounds: fallback,
+    let BakeInputs {
+        world,
+        light,
+        backend,
+        geometry,
+        fallback,
         primitive_count,
-    } = transport.expect("bake computes transport before splitting receivers");
+        triangle_count,
+        probe_receivers,
+    } = match pilot {
+        Some(inputs) => inputs,
+        None => BakeInputs::new(
+            scene,
+            settings,
+            &store,
+            None,
+            transport.expect("fixed bake retains source triangles"),
+        )?,
+    };
     eprintln!(
-        "{} transport triangles, {} lightmaps, {minimum}..{compact_maximum} bytes with compact pages",
-        triangles.len(),
+        "{triangle_count} transport triangles, {} lightmaps, {minimum}..{compact_maximum} bytes with compact pages",
         receivers.len()
     );
-    let (materials, textures) = materials::materials(scene, &store)?;
-    // Workspace feature unification may build additional backends in the bake
-    // library. Select acceleration only when requested by the cooker or host.
-    let backend = match std::env::var("SASHIKO_BAKE_BACKEND").as_deref() {
-        Ok("cpu") => BakeBackend::Cpu,
-        Ok("auto") => BakeBackend::Auto,
-        Ok("vulkan-rt") => BakeBackend::VulkanRayQuery,
-        Err(std::env::VarError::NotPresent) if cfg!(feature = "bake-vulkan") => BakeBackend::Auto,
-        Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
-        _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),
-    };
-    let geometry = probe_cache::transport_digest(&triangles);
-    let probe_receivers: Vec<_> = materials
-        .iter()
-        .enumerate()
-        .map(|(i, m)| m.alpha_cutoff.is_some() || settings.probe_primitives.contains(&i))
-        .collect();
-    let mut world = BakeScene::new(triangles, materials, textures)?;
-    let light = materials::sky(scene, &store, &mut world)?;
     // Ray queries accelerate surface samples. The irradiance octree uses a
     // separate compute transport with a smaller scene-address range.
     let probe_backend = match backend {

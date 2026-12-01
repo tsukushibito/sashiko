@@ -403,3 +403,92 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     );
     Ok(())
 }
+#[test]
+fn adaptive_receiver_splits_under_a_canopy_and_repeats_from_source() -> Result {
+    let Project(ref d) = Project::new()?;
+    let (mut gltf, mut recipe) = floor_fixture(d)?;
+    // Two copies of the same large receiver, only the first one has a canopy.
+    gltf["nodes"] = json!([
+        {"mesh":0,"scale":[4,1,1]},
+        {"mesh":0,"scale":[4,1,1],"translation":[0,0,30]},
+        {"mesh":0,"translation":[4.1,0.45,0]}
+    ]);
+    gltf["materials"][0]["doubleSided"] = json!(true);
+    gltf["scenes"][0]["nodes"] = json!([0, 1, 2]);
+    fs::write(d.join("adaptive.gltf"), serde_json::to_vec(&gltf)?)?;
+    fs::write(d.join("unlit.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["scene", "adaptive.gltf", "unlit.json", "out"])?);
+    recipe["lighting_bake"] = json!({"adaptive_surface_density":true,"texels_per_metre":32,
+        "rays_per_texel":1,"irradiance_probes":{"max_depth":1},
+        "reflection_probes":{"max_probes":1,"spacing_metres":16}
+    });
+    // An override in a preview must feed the pilot without publishing sky objects.
+    fs::write(d.join("sky.rgba16f"), [0x00, 0x3c].repeat(2 * 2 * 4))?;
+    recipe["lighting_sky"] =
+        json!({"width":2,"height":2,"mip_levels":1,"data":"sky.rgba16f","scale":2});
+    fs::write(d.join("adaptive.json"), serde_json::to_vec(&recipe)?)?;
+    let manifest = d.join("out/scene.json");
+    let original = fs::read(&manifest)?;
+    let objects = || fs::read_dir(d.join("out/objects")).map(Iterator::count);
+    let original_objects = objects()?;
+    let report: Value = serde_json::from_slice(&success(cook(
+        d,
+        &["preview-lighting", "out", "adaptive.json"],
+    )?))?;
+    assert_eq!(fs::read(&manifest)?, original);
+    assert_eq!(objects()?, original_objects);
+    let entries = report["entries"].as_array().unwrap();
+    let tiers = |id: u64| {
+        entries
+            .iter()
+            .filter(move |e| e["source_placement"] == id)
+            .map(|e| e["multiplier"].as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let covered = tiers(0);
+    assert!(
+        covered.contains(&0.25) && covered.iter().any(|&x| x > 0.25),
+        "{covered:?}"
+    );
+    assert_eq!(tiers(1), vec![0.25]);
+    assert!(entries.iter().all(|e| e["back_lightmap"] == true));
+    let footprints = report["surface_audit"]["placements"].as_array().unwrap();
+    assert!(
+        footprints
+            .iter()
+            .all(|f| f["high"]["below_target_faces"] == 0
+                && f["first_overlapping_faces"]["high"].is_null())
+    );
+    success(cook(d, &["bake-lighting", "out", "adaptive.json"])?);
+    let baked = fs::read(&manifest)?;
+    let scene: Value = serde_json::from_slice(&baked)?;
+    assert_eq!(scene["placements"].as_array().unwrap().len(), entries.len());
+    success(cook(d, &["bake-lighting", "out", "adaptive.json"])?);
+    assert_eq!(fs::read(&manifest)?, baked);
+    // An independently simplified canopy changes the pilot signal. All
+    // subdivided placements must still switch using the original LOD bounds.
+    gltf["accessors"][2]["count"] = json!(3);
+    fs::write(d.join("reduced.gltf"), serde_json::to_vec(&gltf)?)?;
+    recipe["reduced_gltf"] = json!({"path":"reduced.gltf","min_pixels":256});
+    fs::write(d.join("lod.json"), serde_json::to_vec(&recipe)?)?;
+    success(cook(d, &["scene", "adaptive.gltf", "lod.json", "lod"])?);
+    let low: Value = serde_json::from_slice(&fs::read(d.join("lod/scene.json"))?)?;
+    let preview: Value =
+        serde_json::from_slice(&success(cook(d, &["preview-lighting", "lod", "lod.json"])?))?;
+    let mut cuts = 0;
+    for entry in preview["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["source_placement"] == 0)
+    {
+        let id = entry["placement"].as_u64().unwrap() as usize;
+        let bounds = &low["placements"][id]["lod_world_bounds"];
+        assert!(bounds[0][0].as_f64().unwrap() <= -8.);
+        assert!(bounds[1][0].as_f64().unwrap() >= 8.);
+        assert_eq!(bounds, &low["placements"][0]["lod_world_bounds"]);
+        cuts += 1;
+    }
+    assert!(cuts > 1);
+    Ok(())
+}

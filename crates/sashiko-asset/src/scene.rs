@@ -47,7 +47,7 @@ pub struct SceneSettings {
     pub fxaa: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub primitive: usize,
     /// Stable key into the baked surface index, independent of spatial selection.

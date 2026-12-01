@@ -1,6 +1,6 @@
 use super::*;
 mod metric;
-mod split;
+pub(super) mod split;
 
 #[derive(Debug)]
 pub(super) struct PageOverflow;
@@ -487,7 +487,9 @@ pub(super) fn prepare(
                     if low.is_some() {
                         for &id in &placed[&i] {
                             let p = &mut scene.placements[id];
-                            p.lod_world_bounds = Some(lod_bounds(p, &high)?);
+                            if p.lod_world_bounds.is_none() {
+                                p.lod_world_bounds = Some(lod_bounds(p, &high)?);
+                            }
                         }
                     }
                     split::append(scene, i, parts, &mut chart_sources, &mut placed)?;

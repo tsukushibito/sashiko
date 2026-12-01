@@ -5,9 +5,9 @@ use sashiko_asset::{
 };
 
 #[derive(Clone, Copy)]
-struct Plane {
-    axis: usize,
-    edge: f32,
+pub(in crate::lighting) struct Plane {
+    pub(in crate::lighting) axis: usize,
+    pub(in crate::lighting) edge: f32,
 }
 
 impl Plane {
@@ -75,7 +75,7 @@ impl Plane {
     }
 }
 
-fn vertex_key(v: MeshVertex) -> [u32; 12] {
+pub(in crate::lighting) fn vertex_key(v: MeshVertex) -> [u32; 12] {
     let [x, y, z] = v.position;
     let [nx, ny, nz] = v.normal;
     let [tx, ty, tz, tw] = v.tangent;
@@ -83,7 +83,7 @@ fn vertex_key(v: MeshVertex) -> [u32; 12] {
     [x, y, z, nx, ny, nz, tx, ty, tz, tw, u, w].map(f32::to_bits)
 }
 
-pub(super) struct Parts {
+pub(in crate::lighting) struct Parts {
     pub mesh: BlobRef,
     pub lod: Option<(BlobRef, f32)>,
     pub shadows: Vec<BlobRef>,
@@ -98,6 +98,18 @@ pub(super) fn partition(
     preview: bool,
 ) -> Result<[Parts; 2], Error> {
     let plane = Plane::through(source)?;
+    partition_at(plane, source, reduced, shadow_parts, dir, cache, preview)
+}
+
+pub(in crate::lighting) fn partition_at(
+    plane: Plane,
+    source: &MeshBlob,
+    reduced: Option<(&MeshBlob, f32)>,
+    shadow_parts: &[BlobRef],
+    dir: &Path,
+    cache: &mut MeshCache,
+    preview: bool,
+) -> Result<[Parts; 2], Error> {
     let high = plane.cut(source)?;
     if high.iter().any(|m| m.indices.is_empty()) {
         return Err("metric receiver split produced an empty source half".into());
@@ -145,7 +157,41 @@ pub(super) fn partition(
     Ok([a, b])
 }
 
-pub(super) fn append(
+pub(in crate::lighting) fn register_part(
+    scene: &mut ScenePackage,
+    primitive: usize,
+    part: Parts,
+) -> Result<usize, Error> {
+    let mut child = scene.primitives[primitive].clone();
+    child.mesh = part.mesh;
+    let child_id = scene.primitives.len();
+    scene.primitives.push(child);
+    if let Some(physical) = &mut scene.physical {
+        physical.surfaces.push(physical.surfaces[primitive].clone());
+    }
+    if let Some((reduced, min_pixels)) = part.lod {
+        if let Some(lod) = scene.mesh_lods.iter_mut().find(|l| l.source == part.mesh) {
+            if lod.reduced != reduced {
+                return Err("split metric mesh has incompatible reduced LODs".into());
+            }
+            lod.min_pixels = lod.min_pixels.min(min_pixels);
+        } else {
+            scene.mesh_lods.push(MeshLod {
+                source: part.mesh,
+                reduced,
+                min_pixels,
+            });
+        }
+    }
+    if !part.shadows.is_empty() {
+        scene
+            .virtual_shadow_meshes
+            .insert(part.mesh.hash, part.shadows);
+    }
+    Ok(child_id)
+}
+
+pub(in crate::lighting) fn append(
     scene: &mut ScenePackage,
     primitive: usize,
     parts: [Parts; 2],
@@ -154,32 +200,7 @@ pub(super) fn append(
 ) -> Result<[usize; 2], Error> {
     let mut children = [0; 2];
     for (side, part) in parts.into_iter().enumerate() {
-        let mut child = scene.primitives[primitive].clone();
-        child.mesh = part.mesh;
-        children[side] = scene.primitives.len();
-        scene.primitives.push(child);
-        if let Some(physical) = &mut scene.physical {
-            physical.surfaces.push(physical.surfaces[primitive].clone());
-        }
-        if let Some((reduced, min_pixels)) = part.lod {
-            if let Some(lod) = scene.mesh_lods.iter_mut().find(|l| l.source == part.mesh) {
-                if lod.reduced != reduced {
-                    return Err("split metric mesh has incompatible reduced LODs".into());
-                }
-                lod.min_pixels = lod.min_pixels.min(min_pixels);
-            } else {
-                scene.mesh_lods.push(MeshLod {
-                    source: part.mesh,
-                    reduced,
-                    min_pixels,
-                });
-            }
-        }
-        if !part.shadows.is_empty() {
-            scene
-                .virtual_shadow_meshes
-                .insert(part.mesh.hash, part.shadows);
-        }
+        children[side] = register_part(scene, primitive, part)?;
     }
     for id in placed.remove(&primitive).unwrap() {
         let placement = &mut scene.placements[id];

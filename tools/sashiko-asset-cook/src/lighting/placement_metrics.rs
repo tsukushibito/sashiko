@@ -75,7 +75,10 @@ pub(super) fn prepare(
         placements: vec![None; scene.placements.len()],
         world_density: vec![None; scene.placements.len()],
     };
-    if !config.metric_charts && !config.volumes.iter().any(|v| v.metric_charts) {
+    if !config.adaptive_surface_density
+        && !config.metric_charts
+        && !config.volumes.iter().any(|v| v.metric_charts)
+    {
         return Ok(result);
     }
     let mut selected = HashSet::new();
@@ -102,7 +105,7 @@ pub(super) fn prepare(
                 .map(|v| t.transform_point(v.position).into()),
         );
         let mut multiplier = 1.0_f32;
-        let mut enabled = config.metric_charts;
+        let mut enabled = config.metric_charts || config.adaptive_surface_density;
         for vol in config.volumes.iter().filter(|v| v.touches(lo, hi)) {
             multiplier = multiplier.max(vol.multiplier);
             enabled |= vol.metric_charts;
