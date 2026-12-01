@@ -479,11 +479,19 @@ jobs:
         with:
           key: ${{ matrix.targets }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Set up the shared Rust compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
       - name: Test workspace integration targets
         if: matrix.targets == 'integration'
+        env: &workspace-compiler-cache
+          SCCACHE_GHA_ENABLED: "true"
+          RUSTC_WRAPPER: sccache
         run: cargo test --locked --release --workspace --no-default-features --features $env:FEATURES --test '*'
       - name: Test workspace unit targets
         if: matrix.targets == 'unit'
+        env: *workspace-compiler-cache
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $options = @('--locked', '--no-default-features', '--features', $env:FEATURES)

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -25,6 +26,10 @@ SUITES = [
 ]
 ALL = {"docs", "rust", "asset", "webgpu", "workers", "dependencies",
        "cpu", "vulkan", "d3d12", "presentation", "full"}
+# A portable source file can acquire a platform-specific branch in the same
+# change. Check both blobs; deleted code matters as much as newly added code.
+CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
+                         rb"\bfeature\s*=|#\s*\[\s*path\b|\binclude(?:_str|_bytes)?!")
 
 
 def impact(path):
@@ -52,12 +57,14 @@ def impact(path):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
     if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
         return {"asset"}
+    if path.startswith("crates/sashiko-physics/compat/"):
+        return ALL  # Local Cargo replacement for third-party geometry dependencies.
     if path.startswith(("tools/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
     if path.startswith(("tools/inspect/", "tools/editor/", "tools/inspector-door/",
                         "crates/sashiko-inspect/", "tools/cpu_profile/")):
         return {"rust", "cpu"}
-    if path.startswith("tools/run_webgpu_tests"):
+    if path == "tools/run_webgpu_tests.py":
         return {"webgpu"}
     if path.startswith(("crates/sashiko-math/", "crates/sashiko-physics/",
                         "crates/sashiko-animation-character/")):
@@ -70,7 +77,8 @@ def impact(path):
 def select(areas):
     configs = [{"os": os_name, "backend": backend}
                for os_name, backends in CONFIGS.items() for backend in backends
-               if areas.intersection(backend.split(","))]
+               if areas.intersection(backend.split(","))
+               or (os_name == LINUX and backend == "vulkan" and "presentation" in areas)]
     suites = [{"backend": backend, "suite": suite, "configs": configs}
               for backend, suite, configs in SUITES if areas.intersection(backend.split(","))]
     return {
@@ -106,9 +114,7 @@ def changed(base):
                 for rev in versions:
                     blob = subprocess.run(["git", "show", f"{rev}:{path}"],
                                           capture_output=True, check=False)
-                    if blob.returncode == 0 and any(token in blob.stdout for token in
-                            (b"target_os", b"target_arch", b"target_family", b"cfg(windows",
-                             b"cfg(unix", b"feature =", b"#[path", b"include!(")):
+                    if blob.returncode == 0 and CONDITIONAL.search(blob.stdout):
                         group = ALL
                         break
             areas.update(group)
