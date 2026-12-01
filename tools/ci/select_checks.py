@@ -1,0 +1,139 @@
+"""Select existing CI configurations from both sides of a Git change."""
+
+import argparse
+import json
+import os
+import subprocess
+from pathlib import Path, PurePosixPath
+
+
+LINUX = "ubuntu-24.04"
+WINDOWS = "windows-2022"
+CONFIGS = {
+    LINUX: ["cpu", "vulkan"],
+    WINDOWS: ["cpu", "vulkan", "presentation", "vulkan,presentation",
+              "d3d12,presentation", "vulkan,d3d12,presentation", "d3d12", "vulkan,d3d12"],
+}
+DUAL = "vulkan,d3d12"
+DIAGNOSTICS = "development-validation,graph-diagnostics"
+SUITES = [
+    (DUAL + ",presentation", "diagnostics", ""),
+    ("vulkan", "release", ""), ("d3d12", "release", ""), (DUAL, "release", ""),
+    ("vulkan", "tracy", f"vulkan,tracy vulkan,tracy,{DIAGNOSTICS}"),
+    (DUAL, "tracy-shipping", DUAL + ",tracy"),
+    (DUAL, "tracy-development", f"{DUAL},tracy,{DIAGNOSTICS}"),
+]
+ALL = {"docs", "rust", "asset", "webgpu", "workers", "dependencies",
+       "cpu", "vulkan", "d3d12", "presentation", "full"}
+
+
+def impact(path):
+    p = PurePosixPath(path)
+    if (path in {"README.md", "docs/README.md", "docs/verification/current.md"}
+            or (p.suffix == ".md" and p.parts[:2] in {("docs", "design"), ("docs", "guides")})
+            or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "tmp"))):
+        return {"docs"}
+    if path.startswith(("tools/docs/", "docs/theme/")) or path in {"docs/book.toml", "docs/SUMMARY.md"}:
+        return {"docs"}
+    if p.name in {"Cargo.toml", "Cargo.lock", "build.rs"}:
+        return ALL
+    core = "crates/sashiko-renderer-core/src/"
+    for api in ("vulkan", "d3d12", "presentation", "webgpu"):
+        for root in (core + api, core + "backends/" + api):
+            if path == root + ".rs" or path.startswith(root + "/"):
+                return {"rust", api}
+    if path.startswith(("examples/renderer-scenes/", "tools/renderer-scenes/")):
+        return {"rust", "asset", "vulkan", "d3d12", "presentation"}
+    if path.startswith(("tools/shaders/", "crates/sashiko-renderer/shaders/",
+                        "crates/sashiko-lighting-bake/shaders/")):
+        return {"rust", "asset", "vulkan", "d3d12", "presentation", "webgpu"}
+    if path.startswith(("crates/sashiko-asset/", "tools/sashiko-asset-cook/",
+                        "crates/sashiko-lighting-bake/")):
+        return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
+    if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
+        return {"asset"}
+    if path.startswith(("tools/jobs-web/", "crates/sashiko-animation/")):
+        return {"rust", "workers", "cpu"}
+    if path.startswith(("tools/inspect/", "tools/editor/", "tools/inspector-door/",
+                        "crates/sashiko-inspect/", "tools/cpu_profile/")):
+        return {"rust", "cpu"}
+    if path.startswith("tools/run_webgpu_tests"):
+        return {"webgpu"}
+    if path.startswith(("crates/sashiko-math/", "crates/sashiko-physics/",
+                        "crates/sashiko-animation-character/")):
+        return {"rust"}
+    # Includes shared renderer/Graph, heap/jobs, CI selectors, toolchains and
+    # evidence/fixtures that are also consumed by executable checks.
+    return ALL
+
+
+def select(areas):
+    configs = [{"os": os_name, "backend": backend}
+               for os_name, backends in CONFIGS.items() for backend in backends
+               if areas.intersection(backend.split(","))]
+    suites = [{"backend": backend, "suite": suite, "configs": configs}
+              for backend, suite, configs in SUITES if areas.intersection(backend.split(","))]
+    return {
+        "docs": "docs" in areas, "asset": "asset" in areas, "workers": "workers" in areas,
+        "webgpu": "webgpu" in areas, "dependencies": "dependencies" in areas,
+        "rust": "rust" in areas, "lint": "rust" in areas and not configs,
+        "linux_release": "vulkan" in areas, "check": bool(configs), "backend": bool(suites),
+        "check_matrix": {"include": configs}, "backend_matrix": {"include": suites},
+    }
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def changed(base):
+    if not base or not base.strip("0"):
+        return ALL, ["Comparison base unavailable"]
+    try:
+        if subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"]).returncode:
+            git("fetch", "--no-tags", "--depth=1", "origin", base)
+        # Deletions and additions both count, including cross-domain renames.
+        names = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split(b"\0")
+        paths = [os.fsdecode(name) for name in names if name]
+        areas = set()
+        reasons = []
+        for path in paths:
+            group = impact(path)
+            if group == {"rust"} and path.endswith(".rs"):
+                # Detect existing as well as removed platform/feature-specific
+                # code even when the edit is outside the cfg attribute itself.
+                versions = ("HEAD", base)
+                for rev in versions:
+                    blob = subprocess.run(["git", "show", f"{rev}:{path}"],
+                                          capture_output=True, check=False)
+                    if blob.returncode == 0 and any(token in blob.stdout for token in
+                            (b"target_os", b"target_arch", b"target_family", b"cfg(windows",
+                             b"cfg(unix", b"feature =", b"#[path", b"include!(")):
+                        group = ALL
+                        break
+            areas.update(group)
+            reasons.append(f"{path!r} -> {', '.join(sorted(group))}")
+        return (areas or ALL), reasons
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return ALL, [f"Cannot inspect diff: {exc}"]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", default="")
+    parser.add_argument("--full", action="store_true")
+    args = parser.parse_args()
+    areas, reasons = (ALL, ["Manual full verification"]) if args.full else changed(args.base)
+    result = select(areas)
+    print("\n".join(reasons))
+    if "GITHUB_OUTPUT" in os.environ:
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+            for key, value in result.items():
+                print(f"{key}={json.dumps(value, separators=(',', ':'))}", file=out)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+            print("Selected areas: " + ", ".join(sorted(areas)), file=out)
+
+
+if __name__ == "__main__":
+    main()

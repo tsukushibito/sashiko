@@ -3,6 +3,12 @@ name: Rust
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit to verify (defaults to the selected ref)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -11,41 +17,57 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
-      browser: ${{ steps.diff.outputs.browser }}
+      docs: ${{ steps.diff.outputs.docs }}
+      asset: ${{ steps.diff.outputs.asset }}
+      workers: ${{ steps.diff.outputs.workers }}
+      webgpu: ${{ steps.diff.outputs.webgpu }}
+      dependencies: ${{ steps.diff.outputs.dependencies }}
+      rust: ${{ steps.diff.outputs.rust }}
+      lint: ${{ steps.diff.outputs.lint }}
+      linux_release: ${{ steps.diff.outputs.linux_release }}
+      check: ${{ steps.diff.outputs.check }}
+      backend: ${{ steps.diff.outputs.backend }}
+      check_matrix: ${{ steps.diff.outputs.check_matrix }}
+      backend_matrix: ${{ steps.diff.outputs.backend_matrix }}
+      sha: ${{ steps.revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
           fetch-depth: 2
+      - name: Resolve the requested revision
+        if: inputs.sha != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          path: requested-revision
+          lfs: false
+      - id: revision
+        env:
+          REVISION_DIR: ${{ inputs.sha && 'requested-revision' || '.' }}
+        run: echo "sha=$(git -C "$REVISION_DIR" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test CI selection
+        run: python3 -B -m unittest discover -s tools/ci
       - name: Select checks from the changed paths
         id: diff
-        shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # A new branch or unavailable comparison base gets the full check.
-          browser=true
-          docs_only=false
-          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
-            if git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"; then
-              if git diff --quiet "$BASE" HEAD -- docs tools/docs .gitattributes .github/workflows/ci.yml; then
-                browser=false
-              elif [[ $? == 1 ]] && git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude,glob)docs/guides/*.md' ':(exclude)docs/verification/current.md'; then
-                docs_only=true
-              fi
-            fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 -B tools/ci/select_checks.py --full
+          else
+            python3 -B tools/ci/select_checks.py --base "$BASE"
           fi
-          echo "browser=$browser" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
   documentation:
     needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -71,7 +93,6 @@ jobs:
           .tools/mdbook-0.5.4/mdbook build docs
           python -B tools/docs/check_html.py build/docs
       - name: Verify the Mermaid bundle and render diagrams in Chromium
-        if: needs.changes.outputs.browser == 'true'
         run: |
           # Match tools/docs/package-lock.json; the image includes Chromium, fonts and OS libraries.
           docker run --rm --ipc=host --user "$(id -u):$(id -g)" --env HOME=/tmp \
@@ -88,12 +109,13 @@ jobs:
 
   asset-tools:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.asset == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -128,12 +150,13 @@ jobs:
 
   webgpu:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.webgpu == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -167,12 +190,13 @@ jobs:
         run: python -B tools/run_webgpu_tests.py --channel chromium --software --development-validation
   browser-jobs:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.workers == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -196,12 +220,13 @@ jobs:
 
   dependencies:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.dependencies == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - name: Check dependency advisories, licenses, versions, and sources
         # cargo-deny-action v2.1.1, containing cargo-deny 0.20.2.
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25
@@ -217,22 +242,29 @@ jobs:
 
   format:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - run: cargo fmt --all -- --check
+      - name: Cache representative lint dependencies
+        if: needs.changes.outputs.lint == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Lint the representative CPU configuration
+        if: needs.changes.outputs.lint == 'true'
+        run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - name: Check game physics and math dependencies
         run: python3 tools/check_game_dependencies.py
       - run: cargo fmt --manifest-path tools/d3d12-bindings/Cargo.toml -- --check
 
   check:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.check == 'true'
     name: ${{ matrix.os }} / ${{ matrix.backend }}
     runs-on: ${{ matrix.os }}
     env:
@@ -240,26 +272,12 @@ jobs:
       CARGO_INCREMENTAL: "0"
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022]
-        backend: [cpu, vulkan]
-        include:
-          - os: windows-2022
-            backend: presentation
-          - os: windows-2022
-            backend: vulkan,presentation
-          - os: windows-2022
-            backend: d3d12,presentation
-          - os: windows-2022
-            backend: vulkan,d3d12,presentation
-          - os: windows-2022
-            backend: d3d12
-          - os: windows-2022
-            backend: vulkan,d3d12
+      matrix: ${{ fromJSON(needs.changes.outputs.check_matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-python@v5
         if: matrix.backend == 'cpu'
         with:
@@ -408,7 +426,7 @@ jobs:
 
   linux-vulkan-release:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.linux_release == 'true'
     runs-on: ubuntu-24.04
     env:
       BACKEND: vulkan
@@ -417,6 +435,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - run: rustup show active-toolchain
       - name: Cache release and Tracy dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -439,7 +458,7 @@ jobs:
 
   windows-workspace-tests:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-2022
     name: Windows release workspace / ${{ matrix.targets }}
     strategy:
@@ -453,6 +472,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - run: rustup show active-toolchain
       - name: Cache workspace test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -485,26 +505,12 @@ jobs:
     # Let the long workspace and browser suites acquire runners first.
     # A formatting failure still leaves all backend checks available.
     needs: [changes, format]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' }}
     name: windows-2022 / ${{ matrix.backend }} / ${{ matrix.suite }}
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { backend: "vulkan,d3d12,presentation", suite: diagnostics }
-          - { backend: vulkan, suite: release }
-          - { backend: d3d12, suite: release }
-          - { backend: "vulkan,d3d12", suite: release }
-          - backend: vulkan
-            suite: tracy
-            configs: vulkan,tracy vulkan,tracy,development-validation,graph-diagnostics
-          - backend: vulkan,d3d12
-            suite: tracy-shipping
-            configs: vulkan,d3d12,tracy
-          - backend: vulkan,d3d12
-            suite: tracy-development
-            configs: vulkan,d3d12,tracy,development-validation,graph-diagnostics
+      matrix: ${{ fromJSON(needs.changes.outputs.backend_matrix) }}
     env:
       BACKEND: ${{ matrix.backend }}
       CARGO_INCREMENTAL: "0"
@@ -512,6 +518,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - *cargo-cache
