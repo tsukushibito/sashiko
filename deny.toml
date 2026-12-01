@@ -31,6 +31,12 @@ name = "foldhash"
 version = "=0.2.0"
 allow = ["Zlib"]
 
+# The OpenGL backend's glow dependency uses slotmap for resource handles on WebGL.
+[[licenses.exceptions]]
+name = "slotmap"
+version = "=1.1.1"
+allow = ["Zlib"]
+
 # The optional pinned Tracy client bundles the upstream BSD-3-Clause native
 # client/libbacktrace. Keep this allowance scoped to that reviewed package.
 [[licenses.exceptions]]
