@@ -3,7 +3,7 @@ version = 1
 input_root = "../.."
 
 [steps.scene]
-command = ["{python}", "{input}/tools/renderer-scenes/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}"]
+command = ["{python}", "{input}/tools/renderer-scenes/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}", "--cache", "{conversion_cache}"]
 inputs = ["tools/renderer-scenes/prepare_standard.py", "tools/renderer-scenes/daylight.py", "tools/renderer-scenes/daylight-fit.json", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**"]
 toolchain = ["{python}", "-c", "import sys, numpy; print(sys.version, numpy.__version__)"]
 outputs = ["scene/scene.json", "scene/objects"]

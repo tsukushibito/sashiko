@@ -26,6 +26,14 @@ pub(super) struct Report {
     pub generated_bytes: u64,
 }
 
+pub(super) struct Conversion {
+    pub object: BlobRef,
+    action: &'static str,
+    reason: &'static str,
+    input_sha256: Digest,
+    key: Digest,
+}
+
 pub(super) struct Cache<'a> {
     converter: Digest,
     directory: &'a Path,
@@ -67,6 +75,27 @@ impl<'a> Cache<'a> {
         inputs: &[u8],
         convert: impl FnOnce() -> Result<Vec<u8>, Error>,
     ) -> Result<BlobRef, Error> {
+        let result = self.resolve(stage, variant, inputs, convert)?;
+        self.events.push(Event {
+            asset_id: asset,
+            stage,
+            action: result.action,
+            reason: result.reason,
+            input_sha256: result.input_sha256,
+            recipe_sha256: result.key,
+            bytes: result.object.size,
+            hash: result.object.hash,
+        });
+        Ok(result.object)
+    }
+
+    pub fn resolve(
+        &mut self,
+        stage: &'static str,
+        variant: &str,
+        inputs: &[u8],
+        convert: impl FnOnce() -> Result<Vec<u8>, Error>,
+    ) -> Result<Conversion, Error> {
         // The recipe digest locates a candidate. Its output digest separately verifies bytes.
         let input_sha256 = Digest::of(inputs);
         let key = Digest::of(&serde_json::to_vec(&(
@@ -144,17 +173,13 @@ impl<'a> Cache<'a> {
             self.recipes.insert(key, reference);
             (reference, action, reason)
         };
-        self.events.push(Event {
-            asset_id: asset,
-            stage,
+        Ok(Conversion {
+            object,
             action,
             reason,
             input_sha256,
-            recipe_sha256: key,
-            bytes: object.size,
-            hash: object.hash,
-        });
-        Ok(object)
+            key,
+        })
     }
 
     pub fn report(self, generation: Digest) -> Report {

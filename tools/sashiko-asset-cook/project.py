@@ -338,6 +338,7 @@ class Project:
                 self.populate(vars["deps"], deps, link=False)
                 self.stats["step_executions"] += 1
                 self.stats["executed_steps"].append(name)
+                vars["conversion_cache"] = self.shared
                 subprocess.run(expand(args, vars), cwd=vars["input"], env=child_env, check=True)
                 result = {out: {p: self.install(f) for p, f in output_files(vars["out"], out).items()}
                           for out in spec["outputs"]}

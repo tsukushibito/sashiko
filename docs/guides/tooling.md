@@ -1273,6 +1273,7 @@ sashiko-asset-cook gc --project sashiko-assets.toml
 
 - `inputs` はマニフェスト基準の Git glob。モノレポでは同一 worktree 内を指す `input_root` を指定できる。スクリプト、設定、依存ロックも入力に含める。固定したローカル素材は `external = { "models/tree.bin" = { path = "/data/tree.bin", sha256 = "…" } }` の形でハッシュを指定できる。
 - `command` はシェルを介さず実行する引数配列。`{python}` は使用中の Python、`{cook}` は呼び出したクッカー、`{profile}` は CLI の `--profile`（省略時 `default`）。プロファイルを参照する入力や引数が変わったステップだけ再評価する。
+- `{conversion_cache}` は clone 内で共有する変換ストアのパス。`{cook} scene` の `--cache` に渡すと、ステップの入力が変わっても同じ変換済みオブジェクトを検証して再利用できる。[標準シーンの計測手順](examples.md#standard-daylight)
 - `dependencies = { base = "scene:package" }` は先行ステップのファイルまたはディレクトリを `{deps}/base` に配置する。`{out}` に作成した `outputs` だけを登録する。`targets.<name>.files` でゲーム側の相対パスへ割り当てる。ディレクトリ出力を `"."` に割り当てると、その中のファイルがパッケージのルートに並ぶ。
 - ツールやライブラリの版は `toolchain` の出力で識別する。変換に必要な環境変数は `env = ["名前"]` で渡す。未固定のサービスや任意のローカル状態に依存する処理は `cache = false` とする。外部コマンドには信頼済みのプロジェクトのツールを使う。
 - `run` と `export` は失敗を返す。対話用の `preview` は直前の選択を検証し、今回の変更が反映されていないことと原因を標準エラーに表示する。JSON の `executed_steps`、`lfs_materializations`、`object_bytes_written`、`manifest_bytes_written` で再変換、原本展開、実データと JSON 管理情報の書き込みを確認できる。

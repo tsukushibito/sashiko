@@ -34,6 +34,16 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook 
 python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
 ```
 
+ベイク前のクックだけを反復・計測する例。
+
+```powershell
+python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene-only --cook $cook --timings "$out/bistro/timings.json"
+```
+
+次回も同じ出力先を使うと、`scene-cache/` からメッシュ・材質・画像を再利用する。`--cache DIR` で別の保存先を指定できる。配布するのは `scene/`。プロジェクト起動では clone の共有変換ストアを使うので、照明を変更して別の作業ツリーでシーンを組み直す際にも利用できる。
+
+画像の並列数は利用可能な論理 CPU 数と 4 の小さい方。`--image-workers 1` で直列時の時間・メモリと比較できる。`timings.json` の `gltf_to_publish_s` は glTF 読み込みからシーン公開までの経過秒数、`stages_s` はワーカーごとの作業秒数の合計。画像変換 `image` の内訳が `decode`、`mips`、`bc_compress`。変換と再利用の件数は `conversions` に保存する。キャッシュ照合は変換器・入力内容・変換条件を使い、ヒット時に格納済みオブジェクトの内容ハッシュを検証する。
+
 太陽に正対した面の照度は両シーンとも **100,000 lx**。晴天モデルは Hošek–Wilkie 1.4a、大気混濁度 3、地表反射率 0.2。元の太陽方向を保つため、Sponza の太陽高度は約 69°、Bistro は約 29° になる。円盤の分光放射輝度を CIE 1931 の等色関数で積分し、直射が指定照度になるよう太陽と空の両方に同じ校正倍率を掛ける。下半球は太陽と空に照らされた水平な拡散地面として扱う。背景にだけ太陽円盤を入れ、照明・反射の環境マップには円盤周辺の明るい空を残す。アセットには半精度の格納倍率を記録し、描画・ベイク時に物理単位へ戻す。
 
 通常のクックには同梱のモデル係数を使う。再生成する場合は pbrt-v4 の `20e41fd83789f12550e2c31b2047898c9e20e46c` をチェックアウトし、Clang と NumPy が使える環境で `python tools/renderer-scenes/fit_daylight.py PBRT_CHECKOUT` を実行する。クック後に `python tools/renderer-scenes/verify_daylight.py sponza PACKAGE`（または `bistro`）で背景円盤の直射法線照度と照明マップの水平面天空照度を再測定できる。[モデルの原典](https://cgg.mff.cuni.cz/projects/SkylightModelling/)・[モデルのライセンス](../../tools/renderer-scenes/daylight-LICENSE.txt)

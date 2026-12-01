@@ -1,0 +1,140 @@
+#[path = "support/project.rs"]
+#[allow(dead_code)]
+mod project;
+
+use project::{Project, Result};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(root: &Path, output: &str, options: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+        .current_dir(root)
+        .args(["scene", "source/narrow.gltf", "recipe.json", output])
+        .args(options)
+        .output()?)
+}
+
+fn read_json(path: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+#[test]
+fn scene_static_assets_follow_their_inputs_and_survive_failed_recooks() -> Result {
+    let Project(ref root) = Project::new()?;
+    let mut recipe = json!({"views":{"front":{"position":[0,0,5],"forward":[0,0,-1],"up":[0,1,0],"vertical_fov_degrees":60,"mirror_x":false}}, "sun_direction":[0,1,0], "sun_color":[1,1,1],
+        "sun_lux":100000, "sky_color":[1,1,1], "shadow_resolution":16, "shadow_distance":10});
+    let recipe_path = root.join("recipe.json");
+    fs::write(&recipe_path, serde_json::to_vec(&recipe)?)?;
+    let source = root.join("source/narrow.gltf");
+    let mut model = read_json(&source)?;
+    model["images"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"uri":"normal.png"}));
+    model["textures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"sampler":0,"source":1}));
+    model["materials"][0]["normalTexture"] = json!({"index":1});
+    fs::write(&source, serde_json::to_vec(&model)?)?;
+    let options = [
+        "--image-workers",
+        "2",
+        "--timings",
+        "times.json",
+        "--cache",
+        "cache",
+    ];
+    let cached = || -> Result<(Value, Value)> {
+        let res = run(root, "out", &options)?;
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        Ok((
+            read_json(&root.join("out/scene.json"))?,
+            read_json(&root.join("times.json"))?["conversions"].take(),
+        ))
+    };
+    let compare_clean = || -> Result {
+        let res = run(root, "reference", &["--image-workers", "1"])?;
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        assert_eq!(
+            fs::read(root.join("out/scene.json"))?,
+            fs::read(root.join("reference/scene.json"))?
+        );
+        for entry in fs::read_dir(root.join("reference/objects"))? {
+            let entry = entry?;
+            assert_eq!(
+                fs::read(entry.path())?,
+                fs::read(root.join("out/objects").join(entry.file_name()))?
+            );
+        }
+        Ok(())
+    };
+    let (first, cold) = cached()?;
+    assert_eq!(cold["image"]["built"], 2);
+    compare_clean()?;
+    let (same, warm) = cached()?;
+    assert_eq!(first, same);
+    for stage in ["local_mesh", "material", "image"] {
+        assert_eq!(warm[stage]["built"], 0);
+    }
+    recipe["sun_lux"] = json!(50000);
+    fs::write(&recipe_path, serde_json::to_vec(&recipe)?)?;
+    let (relit, counts) = cached()?;
+    assert_ne!(relit, first);
+    assert_eq!(counts, warm);
+    compare_clean()?;
+
+    fs::copy(
+        root.join("source/cutout.png"),
+        root.join("source/paint.png"),
+    )?;
+    let (repainted, counts) = cached()?;
+    assert_ne!(repainted, relit);
+    assert_eq!(counts["image"], json!({"built":1,"reused":1}));
+    assert_eq!(counts["local_mesh"]["built"], 0);
+    assert_eq!(counts["material"]["built"], 0);
+    compare_clean()?;
+
+    let hash = repainted["primitives"][0]["images"][3]["hash"]
+        .as_str()
+        .unwrap();
+    fs::write(root.join("cache/objects").join(hash), b"broken")?;
+    fs::remove_file(root.join("out/objects").join(hash))?;
+    let (repaired, counts) = cached()?;
+    assert_eq!(repaired, repainted);
+    assert_eq!(counts["image"]["built"], 1);
+    compare_clean()?;
+
+    model["nodes"][0]["translation"] = json!([0, 1, 0]);
+    fs::write(&source, serde_json::to_vec(&model)?)?;
+    let (moved, counts) = cached()?;
+    assert_ne!(moved["placements"], repaired["placements"]);
+    assert_eq!(counts, warm);
+    model["materials"][0]["doubleSided"] = json!(false);
+    fs::write(&source, serde_json::to_vec(&model)?)?;
+    let mut geometry = fs::read(root.join("source/narrow.bin"))?;
+    geometry[160..164].copy_from_slice(&0.125f32.to_le_bytes());
+    fs::write(root.join("source/narrow.bin"), geometry)?;
+    let (edited, counts) = cached()?;
+    assert_ne!(edited["primitives"], moved["primitives"]);
+    assert_eq!(counts["local_mesh"]["built"], 1);
+    assert_eq!(counts["material"]["built"], 1);
+    assert_eq!(counts["image"]["built"], 0);
+    compare_clean()?;
+    fs::write(root.join("source/paint.png"), b"invalid PNG")?;
+    assert!(!run(root, "out", &options)?.status.success());
+    assert_eq!(read_json(&root.join("out/scene.json"))?, edited);
+    Ok(())
+}

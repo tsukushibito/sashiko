@@ -219,9 +219,7 @@ fn publish_catalog(output: &Path, cache: Cache<'_>, catalog: Catalog) -> Result<
 
 fn run(args: &[OsString]) -> Result<(), Error> {
     let (args, policy) = match args {
-        [cmd, .., flag, file]
-            if (cmd == "cook" || cmd == "scene") && flag == "--texture-policy" =>
-        {
+        [cmd, .., flag, file] if cmd == "cook" && flag == "--texture-policy" => {
             let policy = serde_json::from_slice(&fs::read(file)?)?;
             (&args[..args.len() - 2], Some(policy))
         }
@@ -243,14 +241,14 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, source] if cmd == "release" => development::release(Path::new(source), false)?,
         [cmd, source, opt] if cmd == "release" && opt == "--apply" => development::release(Path::new(source), true)?,
         [cmd, source] if cmd == "import" => println!("{}", import(Path::new(source))?),
-        [cmd, source, settings, directory] if cmd == "scene" => {
-            scene::cook(Path::new(source), Path::new(settings), Path::new(directory), policy)?;
+        [cmd, source, settings, directory, options @ ..] if cmd == "scene" => {
+            scene::run(Path::new(source), Path::new(settings), Path::new(directory), options)?;
         }
         [cmd, source, output, opt, cache] if cmd == "cook" && opt == "--cache" => {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source.gltf> <settings.json> <output> [--texture-policy <json>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
+        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
     }
     Ok(())
 }

@@ -98,7 +98,7 @@ def camera_views(conditions, bistro):
     return selected
 
 
-def prepare_scene(name, work, sponza, cook):
+def prepare_scene(name, work, sponza, cook, *, cache=None, timings=None, image_workers=None):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
@@ -119,12 +119,17 @@ def prepare_scene(name, work, sponza, cook):
         directory = Path(staging)
         model = (daylight_bistro(directory, conditions["lighting"]["ambient_occlusion"]["enabled"])
                  if bistro else daylight_sponza(sponza.resolve(), directory))
-        subprocess.run([cook, "scene", model, recipe_path, package], check=True)
+        args = [cook, "scene", model, recipe_path, package, "--cache", cache or work / "scene-cache"]
+        if timings is not None:
+            args.extend(["--timings", timings])
+        if image_workers is not None:
+            args.extend(["--image-workers", str(image_workers)])
+        subprocess.run(args, check=True)
 
 
-def prepare(name, work, sponza, cook, backends):
+def prepare(name, work, sponza, cook, backends, *, cache=None, timings=None, image_workers=None):
     work = work.resolve()
-    prepare_scene(name, work, sponza, cook)
+    prepare_scene(name, work, sponza, cook, cache=cache, timings=timings, image_workers=image_workers)
     package = work / "scene"
     from bake_standard import bake_scene
     bake = work / "bake.json"
@@ -146,12 +151,17 @@ if __name__ == "__main__":
     parser.add_argument("--sponza-source", type=Path, help="pinned Khronos Models/Sponza/glTF directory")
     parser.add_argument("--cook", type=Path, required=True)
     parser.add_argument("--scene-only", action="store_true")
+    parser.add_argument("--cache", type=Path, help="static asset conversion cache (default: OUTPUT/scene-cache)")
+    parser.add_argument("--timings", type=Path, help="write scene cook timings to JSON")
+    parser.add_argument("--image-workers", type=int, help="maximum concurrent texture conversions")
     parser.add_argument("--backend", action="append", choices=["vulkan", "d3d12"],
                         help="native shader target, repeat for a multi-backend viewer (default: vulkan)")
     args = parser.parse_args()
     if args.scene == "sponza" and not args.sponza_source:
         parser.error("sponza requires --sponza-source")
     if args.scene_only:
-        prepare_scene(args.scene, args.output, args.sponza_source, args.cook.resolve())
+        prepare_scene(args.scene, args.output, args.sponza_source, args.cook.resolve(),
+                      cache=args.cache, timings=args.timings, image_workers=args.image_workers)
     else:
-        prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"])
+        prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"],
+                cache=args.cache, timings=args.timings, image_workers=args.image_workers)

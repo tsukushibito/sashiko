@@ -1,9 +1,12 @@
+mod conversion;
 use crate::{Error, gltf::Source, store};
+use conversion::{Destination, Timings};
 use sashiko_asset::{
     BlobRef, Primitive,
     scene::{Environment, EnvironmentImage, Placement, ScenePackage, SceneSettings},
 };
 use std::{collections::HashMap, fs, path::Path};
+use std::{ffi::OsString, time::Instant};
 
 pub(crate) fn object(directory: &Path, bytes: &[u8]) -> Result<BlobRef, Error> {
     let reference = BlobRef::of(bytes);
@@ -91,12 +94,43 @@ struct ReducedGltf {
     material_min_pixels: HashMap<usize, f32>,
 }
 
-pub(super) fn cook(
+pub(super) fn run(
     source: &Path,
     settings: &Path,
     directory: &Path,
-    policy: Option<crate::texture::TexturePolicy>,
+    args: &[OsString],
 ) -> Result<(), Error> {
+    let mut workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut cache = None;
+    let mut report = None;
+    let mut policy = None;
+    let mut seen = std::collections::HashSet::new();
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return Err("expected a value for scene option".into());
+        };
+        if !seen.insert(flag) {
+            return Err(format!("duplicate scene option {flag:?}").into());
+        }
+        match flag.to_str() {
+            Some("--texture-policy") => policy = Some(serde_json::from_slice(&fs::read(value)?)?),
+            Some("--cache") => cache = Some(Path::new(value)),
+            Some("--timings") => report = Some(Path::new(value)),
+            Some("--image-workers") => {
+                workers = value
+                    .to_str()
+                    .ok_or("invalid image worker count")?
+                    .parse()?;
+                if workers == 0 {
+                    return Err("expected positive --image-workers".into());
+                }
+            }
+            _ => return Err(format!("unknown scene option {flag:?}").into()),
+        }
+    }
+    let mut timings = Timings::default();
+    let mut gltf_start = None;
+    let start = Instant::now();
     let _lock = store::lock(&directory.join("scene-cook.lock"))?;
     #[derive(serde::Deserialize)]
     struct Recipe {
@@ -184,6 +218,8 @@ pub(super) fn cook(
     } else {
         let mut texture_policy = policy.unwrap_or(recipe.texture_policy);
         texture_policy.diffuse = recipe.diffuse_policy;
+        let load_start = Instant::now();
+        gltf_start = Some(load_start);
         let src = Source::open(
             &source,
             source.parent().ok_or("missing source directory")?,
@@ -213,23 +249,50 @@ pub(super) fn cook(
                 ))
             })
             .transpose()?;
-        cook_gltf(src, alternate, directory, &mut scene)?;
+        timings.add("gltf_load", load_start.elapsed().as_secs_f64());
+        cook_gltf(
+            src,
+            alternate,
+            Destination::new(directory, cache)?,
+            workers,
+            &mut timings,
+            &mut scene,
+        )?;
     }
+    let env_start = Instant::now();
     recipe.skies.apply(directory, settings, &mut scene)?;
-    if let Some(policy) = recipe.lighting_bake {
+    timings.add("skies", env_start.elapsed().as_secs_f64());
+    let bake_input = if let Some(policy) = recipe.lighting_bake {
+        let bake_start = Instant::now();
         let original = serde_json::to_vec(&scene)?;
         crate::lighting::run(directory, &mut scene, &policy, false)?;
-        return crate::lighting::publish(directory, &scene, &original);
+        timings.add("lighting_bake", bake_start.elapsed().as_secs_f64());
+        Some(original)
+    } else {
+        None
+    };
+    let publish_start = Instant::now();
+    if let Some(original) = bake_input {
+        crate::lighting::publish(directory, &scene, &original)?;
+    } else {
+        scene.validate()?;
+        store::publish(&directory.join("scene.json"), &serde_json::to_vec(&scene)?)?;
     }
-    scene.validate()?;
-    store::publish(&directory.join("scene.json"), &serde_json::to_vec(&scene)?)?;
+    timings.add("publish", publish_start.elapsed().as_secs_f64());
+    timings.gltf_to_publish_s = gltf_start.map(|start| start.elapsed().as_secs_f64());
+    timings.elapsed_s = start.elapsed().as_secs_f64();
+    if let Some(path) = report {
+        store::publish(path, &serde_json::to_vec_pretty(&timings)?)?;
+    }
     Ok(())
 }
 
 fn cook_gltf(
     src: Source,
     alternate: Option<(Source, ReducedGltf)>,
-    directory: &Path,
+    dest: Destination,
+    workers: usize,
+    timings: &mut Timings,
     scene: &mut ScenePackage,
 ) -> Result<(), Error> {
     if alternate
@@ -241,7 +304,14 @@ fn cook_gltf(
     let mut alternates = HashMap::new();
     scene.placements.reserve(src.len());
     let mut primitive_ids = HashMap::new();
-    let mut textures = HashMap::new();
+    let textures = conversion::textures(&src, dest, workers, timings)?;
+    if textures
+        .keys()
+        .any(|(_, recipe)| recipe.codec != crate::texture::Codec::Rgba8)
+    {
+        scene.profile = sashiko_asset::scene::SceneProfile::PbrBcRgba16f;
+    }
+    let mut worker = dest.worker();
     for i in 0..src.len() {
         let key = src.local_primitive(i);
         if alternate
@@ -253,27 +323,11 @@ fn cook_gltf(
         let index = match primitive_ids.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let mut images = [None; 4];
-                for (slot, image) in src.images(i).into_iter().enumerate() {
-                    if let Some((index, role)) = image {
-                        let reference = match textures.entry((index, role)) {
-                            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                            std::collections::hash_map::Entry::Vacant(e) => {
-                                let bytes = src.cook_image(index, role)?;
-                                if role.codec != crate::texture::Codec::Rgba8 {
-                                    scene.profile =
-                                        sashiko_asset::scene::SceneProfile::PbrBcRgba16f;
-                                }
-                                *e.insert(object(directory, &bytes)?)
-                            }
-                        };
-                        images[slot] = Some(reference);
-                    }
-                }
+                let images = src.images(i).map(|key| key.map(|key| textures[&key]));
                 let index = scene.primitives.len();
-                let mesh = object(directory, &src.cook_local_mesh(i)?)?;
+                let mesh = worker.mesh(&src, i)?;
                 if let Some((reduced, recipe)) = &alternate {
-                    let low = object(directory, &reduced.cook_local_mesh(i)?)?;
+                    let low = worker.mesh(reduced, i)?;
                     let size = src
                         .material_index(i)
                         .and_then(|id| recipe.material_min_pixels.get(&id))
@@ -287,7 +341,7 @@ fn cook_gltf(
                 }
                 scene.primitives.push(Primitive {
                     mesh,
-                    material: object(directory, &src.cook_material(i)?)?,
+                    material: worker.material(&src, i)?,
                     images,
                 });
                 *entry.insert(index)
@@ -321,5 +375,6 @@ fn cook_gltf(
             .mesh_lods
             .sort_by_key(|lod| lod.source.hash.to_string());
     }
+    worker.finish(timings);
     Ok(())
 }

@@ -3,6 +3,7 @@ import concurrent.futures
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -140,5 +141,42 @@ def scenario(tmp):
                         "SASHIKO_TEST_EXPORT": str(distribution)})
 
 
+def scene_cache(tmp):
+    # The project runner materializes a different input and output tree for each edit.
+    app = tmp / "app"
+    app.mkdir()
+    fixture = Path(__file__).resolve().parents[1] / "equipment/source"
+    for name in ("narrow.gltf", "narrow.bin", "paint.png"):
+        shutil.copyfile(fixture / name, app / name)
+    recipe = dict(views={"front": dict(position=[0, 0, 5], forward=[0, 0, -1], up=[0, 1, 0],
+                                       vertical_fov_degrees=60, mirror_x=False)},
+                  sun_direction=[0, 1, 0], sun_color=[1, 1, 1], sun_lux=100000,
+                  sky_color=[1, 1, 1], shadow_resolution=16, shadow_distance=10)
+    (app / "recipe.json").write_text(json.dumps(recipe))
+    (app / "sashiko-assets.toml").write_text('''
+version = 1
+[steps.scene]
+command = ["{cook}", "scene", "{input}/narrow.gltf", "{input}/recipe.json", "{out}/scene", "--cache", "{conversion_cache}", "--timings", "{out}/times.json"]
+inputs = ["narrow.gltf", "narrow.bin", "paint.png", "recipe.json"]
+outputs = ["times.json", "scene/scene.json"]
+[targets.game]
+files = { "times.json" = "scene:times.json", "scene.json" = "scene:scene/scene.json" }
+''')
+    git(tmp, "init", "-q")
+    git(tmp, "add", "app")
+    for label, lux in (("first", 100000), ("relit", 50000)):
+        recipe["sun_lux"] = lux
+        (app / "recipe.json").write_text(json.dumps(recipe))
+        dest = tmp / label
+        result = invoke(tmp, "export", output=dest)
+        assert result["step_executions"] == 1
+        times = json.loads((dest / "times.json").read_bytes())
+        for counts in times["conversions"].values():
+            assert counts["built" if label == "first" else "reused"] == 1, times
+        assert json.loads((dest / "scene.json").read_bytes())["settings"]["sun_lux"] == lux
+
+
 with tempfile.TemporaryDirectory() as temp:
     scenario(Path(temp))
+with tempfile.TemporaryDirectory() as temp:
+    scene_cache(Path(temp))

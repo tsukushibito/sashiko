@@ -150,6 +150,12 @@ impl Source {
         geometry::cook(self.primitive(i), &self.buffers, Mat4::IDENTITY)
     }
 
+    pub(crate) fn local_mesh_inputs(&self, i: usize) -> Result<Vec<u8>> {
+        let mut hash = Sha256::new();
+        geometry::hash_inputs(self.primitive(i), &self.buffers, &mut hash)?;
+        Ok(hash.finalize().to_vec())
+    }
+
     pub(crate) fn material_inputs(&self, i: usize) -> Result<Vec<u8>> {
         self.parts[i].material.inputs()
     }

@@ -93,11 +93,25 @@ impl ImageRecipe {
     }
 
     pub fn cook(self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        self.cook_timed(bytes, |_, _| {})
+    }
+
+    pub fn cook_timed(
+        self,
+        bytes: &[u8],
+        mut record: impl FnMut(&'static str, f64),
+    ) -> Result<Vec<u8>, Error> {
+        use std::time::Instant;
+        let start = Instant::now();
         let image = image::decode(bytes)?;
+        record("decode", start.elapsed().as_secs_f64());
+        let start = Instant::now();
         let mut blob = image::pyramid(image.width, image.height, image.rgba, self.role, false);
+        record("mips", start.elapsed().as_secs_f64());
         if self.codec == Codec::Rgba8 {
             return Ok(blob.encode()?);
         }
+        let start = Instant::now();
         let has_alpha = || blob.pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
         let codec = match self.codec {
             Codec::Auto if has_alpha() => Codec::Bc3,
@@ -157,6 +171,7 @@ impl ImageRecipe {
             encoded.resize(offset + encoder.compressed_size(w, h), 0);
             encoder.compress(mip, w, h, params, &mut encoded[offset..]);
         }
+        record("bc_compress", start.elapsed().as_secs_f64());
         blob.pixels = encoded;
         blob.format = format;
         Ok(blob.encode()?)
