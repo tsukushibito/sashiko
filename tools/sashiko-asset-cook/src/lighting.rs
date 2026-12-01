@@ -697,6 +697,11 @@ pub(crate) fn run(
         _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),
     };
     let geometry = probe_cache::transport_digest(&triangles);
+    let probe_receivers: Vec<_> = materials
+        .iter()
+        .enumerate()
+        .map(|(i, m)| m.alpha_cutoff.is_some() || settings.probe_primitives.contains(&i))
+        .collect();
     let mut world = BakeScene::new(triangles, materials, textures)?;
     let light = materials::sky(scene, &store, &mut world)?;
     // Ray queries accelerate surface samples. The irradiance octree uses a
@@ -731,7 +736,9 @@ pub(crate) fn run(
                 },
             )?;
             eprintln!("Irradiance probe backend: {:?}", probes.execution().method);
-            probes.bake()?.write(&mut data)?;
+            probes
+                .bake_with_receiver_materials(&probe_receivers)?
+                .write(&mut data)?;
             object(dir, &data)
         },
     )?;

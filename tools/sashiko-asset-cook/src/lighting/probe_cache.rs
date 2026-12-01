@@ -55,7 +55,12 @@ impl Keys {
             .map(|b| &b.reflections);
         let views = authored.is_none().then_some(&s.views);
         Ok(Self {
-            irradiance: key(&(shared, &settings.irradiance_probes, format!("{backend:?}")))?,
+            irradiance: key(&(
+                shared,
+                &settings.irradiance_probes,
+                &settings.probe_primitives,
+                format!("{backend:?}"),
+            ))?,
             reflection: key(&(
                 shared,
                 policy,

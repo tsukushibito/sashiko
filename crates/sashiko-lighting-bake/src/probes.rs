@@ -5,6 +5,8 @@ use std::{
     f32::consts::{PI, TAU},
 };
 
+mod refinement;
+
 /// Controls placement and diffuse irradiance integration for a probe volume.
 #[derive(Clone, Copy)]
 pub struct ProbeSettings {
@@ -32,7 +34,18 @@ impl<const N: usize> ProbeBake<'_, N> {
         &self.execution
     }
     pub fn bake(self) -> Result<BakedLighting, Box<dyn std::error::Error>> {
-        self.scene.integrate_probe_volume(self)
+        self.scene.integrate_probe_volume(self, &[])
+    }
+    /// Prioritize directly probe-lit surfaces when refining and placing captures.
+    /// The mask follows the material order supplied to BakeScene::new.
+    pub fn bake_with_receiver_materials(
+        self,
+        mask: &[bool],
+    ) -> Result<BakedLighting, Box<dyn std::error::Error>> {
+        if mask.len() != self.scene.materials.len() {
+            return Err(BakeError("probe receiver mask must match bake materials").into());
+        }
+        self.scene.integrate_probe_volume(self, mask)
     }
 }
 impl Default for ProbeSettings {
@@ -224,16 +237,34 @@ impl BakeScene {
     /// Use signed first hits on six axes to move a probe off a nearby wall.
     /// Deeply buried probes are excluded; they cannot be relocated within
     /// their local interpolation cell.
-    fn place_probe(&self, p: Vec3, cell: f32) -> (Vec3, bool) {
+    fn place_probe(&self, p: Vec3, cell: f32, receivers: &[bool]) -> (Vec3, bool) {
         let clearance = cell * 0.06;
         let mut backfaces = 0;
         let mut nearest_back = None;
         let mut nearest_front = None;
+        let mut receiver_site: Option<(f32, Vec3)> = None;
         for axis in 0..3 {
             for sign in [-1., 1.] {
                 let mut d = [0.; 3];
                 d[axis] = sign;
-                if let Some(hit) = self.trace(p, d, f32::INFINITY) {
+                if let Some((hit, material)) = self.trace_probe_surface(p, d, f32::INFINITY) {
+                    if receivers.get(material).copied().unwrap_or(false)
+                        && hit.distance <= 0.35 * cell
+                        && receiver_site.is_none_or(|(distance, _)| hit.distance < distance)
+                    {
+                        // Stand off along the actual face normal, including for
+                        // grazing foliage, and keep the capture on its incident side.
+                        let offset = std::array::from_fn(|a| {
+                            hit.distance * d[a] + 0.02 * cell * hit.normal[a]
+                        });
+                        let travel = crate::dot(offset, offset).sqrt();
+                        if travel <= 0.35 * cell
+                            && (travel == 0.
+                                || self.trace(p, offset.map(|v| v / travel), travel).is_none())
+                        {
+                            receiver_site = Some((hit.distance, offset));
+                        }
+                    }
                     let candidate = if hit.backface {
                         backfaces += 1;
                         &mut nearest_back
@@ -255,6 +286,8 @@ impl BakeScene {
                 return ([0.; 3], false);
             }
             (d + clearance, ray)
+        } else if let Some((_, offset)) = receiver_site {
+            return (offset, true);
         } else if let Some((d, ray)) = nearest_front {
             // Capture the incident field on the air side of the nearest surface.
             // Fade the attraction to zero outside the local support and limit
@@ -326,6 +359,7 @@ impl BakeScene {
     fn integrate_probe_volume<const N: usize>(
         &self,
         prepared: ProbeBake<'_, N>,
+        receivers: &[bool],
     ) -> Result<BakedLighting, Box<dyn std::error::Error>> {
         let lights = prepared.lights;
         let settings = prepared.settings;
@@ -349,41 +383,59 @@ impl BakeScene {
         let mut ids = HashMap::new();
         let mut spacings = Vec::new();
         let stride = 2 + settings.sh_order.coefficient_count() * N;
-        let mut index = 0;
-        while index < cells.len() {
-            let cell = cells[index];
-            let size = cell.span as f32 * scale;
-            let mut node = [[0.; 4]; 3];
-            if cell.span > 1
-                && size > settings.spacing
-                && self.intersects_geometry(position(cell.origin), size)
-            {
-                node[0][0] = cells.len() as f32;
-                let span = cell.span / 2;
-                cells.extend((0..8).map(|i| Cell {
-                    origin: coords(cell.origin, span, i),
-                    span,
-                }));
-            } else {
-                for i in 0..8 {
-                    let key = coords(cell.origin, cell.span, i);
-                    let id = ids.entry(key).or_insert_with(|| {
-                        positions.push(position(key));
-                        spacings.push(size);
-                        positions.len() - 1
-                    });
-                    spacings[*id] = spacings[*id].min(size);
-                    node[1 + i / 4][i % 4] = *id as f32;
+        let mut first = 0;
+        while first < cells.len() {
+            let end = cells.len();
+            let mut splits = vec![false; end - first];
+            crate::reflections::parallel_fill(&mut splits, 16, |offset| {
+                let cell = cells[first + offset];
+                let size = cell.span as f32 * scale;
+                let lo = position(cell.origin);
+                cell.span > 1
+                    && size > settings.spacing
+                    && self.intersects_geometry(lo, size)
+                    && (size > 8. * settings.spacing.max(scale)
+                        || self.probe_cell_needs_detail(
+                            lo,
+                            size,
+                            &lights,
+                            receivers,
+                            cell.span == 2 || size * 0.5 <= settings.spacing,
+                            settings.sh_order,
+                        ))
+            });
+            for (index, split) in (first..end).zip(splits) {
+                let cell = cells[index];
+                let size = cell.span as f32 * scale;
+                let mut node = [[0.; 4]; 3];
+                if split {
+                    node[0][0] = cells.len() as f32;
+                    let span = cell.span / 2;
+                    cells.extend((0..8).map(|i| Cell {
+                        origin: coords(cell.origin, span, i),
+                        span,
+                    }));
+                } else {
+                    for i in 0..8 {
+                        let key = coords(cell.origin, cell.span, i);
+                        let id = ids.entry(key).or_insert_with(|| {
+                            positions.push(position(key));
+                            spacings.push(size);
+                            positions.len() - 1
+                        });
+                        spacings[*id] = spacings[*id].min(size);
+                        node[1 + i / 4][i % 4] = *id as f32;
+                    }
                 }
+                if 2 + N.max(2) + cells.len() * 3 + positions.len() * stride > 256 * 16384 {
+                    return Err(BakeError(
+                        "probe atlas exceeds capacity; increase spacing or reduce depth",
+                    )
+                    .into());
+                }
+                records.extend(node);
             }
-            if 2 + N.max(2) + cells.len() * 3 + positions.len() * stride > 256 * 16384 {
-                return Err(BakeError(
-                    "probe atlas exceeds capacity; increase spacing or reduce depth",
-                )
-                .into());
-            }
-            records.extend(node);
-            index += 1;
+            first = end;
         }
         let mut texels = vec![
             [origin[0], origin[1], origin[2], length],
@@ -403,7 +455,7 @@ impl BakeScene {
             .iter_mut()
             .zip(spacings)
             .map(|(p, span)| {
-                let (delta, valid) = self.place_probe(*p, span);
+                let (delta, valid) = self.place_probe(*p, span, receivers);
                 *p = std::array::from_fn(|i| p[i] + delta[i]);
                 (delta, valid)
             })
@@ -535,7 +587,7 @@ mod tests {
         )
         .unwrap();
         for y in [0.001, 0.01, 0.15, 0.4, 0.8] {
-            let ([x, dy, z], valid) = scene.place_probe([0., y, 0.], 1.);
+            let ([x, dy, z], valid) = scene.place_probe([0., y, 0.], 1., &[]);
             assert!(valid && x == 0. && z == 0.);
             assert!(y + dy >= 0.01999 && dy.abs() <= 0.35);
             if y <= 0.15 {
@@ -544,6 +596,22 @@ mod tests {
                 assert_eq!(dy, 0.);
             }
         }
+    }
+
+    #[test]
+    fn capture_near_a_sloped_probe_receiver_keeps_normal_clearance() {
+        let triangle = crate::Triangle {
+            positions: [[-2., -2., -2.], [0., 0., 2.], [2., 2., -2.]],
+            uv: [[0.; 2]; 3],
+            material: 0,
+        };
+        let normal = crate::unit(triangle.normal()).unwrap();
+        let scene = BakeScene::new(vec![triangle], vec![Default::default()], vec![]).unwrap();
+        let p = [0., 0.1, 0.];
+        let (offset, valid) = scene.place_probe(p, 1., &[true]);
+        let placed = std::array::from_fn(|a| p[a] + offset[a]);
+        assert!(valid);
+        assert!((crate::dot(placed, normal) - 0.02).abs() < 1e-6);
     }
 
     #[test]

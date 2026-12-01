@@ -131,7 +131,7 @@ target/release/scene-viewer.exe "$task/package" rock --walk-route examples/rende
 
 全域の1024レイ版は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
 
-Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は間接光の拡散成分に32 texels/mの表面ライトマップを使う。地表の植物と周囲の日なたの照度を区別するため、照度プローブの最大分割深度は7（この区画で最小セル約0.84 m）、反射プローブの自動配置間隔は8 mにしている。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
+Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は間接光の拡散成分に32 texels/mの表面ライトマップを使う。照度プローブは局所の補間誤差と形状に応じて配置し、Namaqualand の目標間隔は0.5 m、最大分割深度は8（この区画で最小セル約0.42 m）。反射プローブの自動配置間隔は8 m。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
 
 R で30秒の固定経路と自由移動を切り替える。Home で初期視点に戻り、L で通常と最高詳細を切り替える。F12 で現在のカメラの PNG を作業ディレクトリに保存する。自由移動では WASD で前後左右へ移動し、矢印キーで視線を変える。Esc で終了する。静止画の視点名は `rock`、`flowers`、`vista`。最高詳細は書き出した各配置の元形状、通常は同じ位置・材質・テクスチャで距離に応じて簡略形状を使う。どちらも対象資産を起動時に常駐させる。
 
@@ -161,6 +161,8 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 `supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` はシーン全体の配置予算（正の整数、既定 32）。`resident_probes` は描画に使う GPU 常駐枠（1～32、既定 32）、`blended_probes` は各地点の混合数（1～4、既定 4）。キャプチャごとに独立したオブジェクトを保存する。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
 
 `floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると、その設定で自動配置する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
+
+照度プローブは形状の近傍に粗い八分木を作る。細分化の候補では、実際の面で試算した間接照度と、周囲のプローブから補間した照度を比べる。平面で照度が滑らかなら粗いセルを使い、入り組んだ面や、分割により照度誤差を減らせる受光面に密度を割く。アルファマスク面と `probe_primitives` に指定した面は最細分化の優先対象になる。
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 

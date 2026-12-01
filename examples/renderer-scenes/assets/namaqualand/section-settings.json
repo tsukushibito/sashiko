@@ -79,7 +79,8 @@
     "texels_per_metre": 32,
     "rays_per_texel": 1024,
     "irradiance_probes": {
-      "max_depth": 7
+      "max_depth": 8,
+      "spacing_metres": 0.5
     },
     "reflection_probes": {
       "method": "floor",

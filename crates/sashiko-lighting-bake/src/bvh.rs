@@ -83,11 +83,15 @@ pub(crate) struct Hit {
 }
 impl BakeScene {
     pub(crate) fn trace(&self, o: Vec3, d: Vec3, limit: f32) -> Option<Hit> {
-        self.trace_mapped(o, d, limit, |hit, _, _, _| hit)
+        self.trace_mapped(o, d, limit, |hit, _, _, _, _| hit)
+    }
+
+    pub(crate) fn trace_probe_surface(&self, o: Vec3, d: Vec3, limit: f32) -> Option<(Hit, usize)> {
+        self.trace_mapped(o, d, limit, |hit, material, _, _, _| (hit, material))
     }
 
     pub(crate) fn trace_reflection_surface(&self, o: Vec3, d: Vec3) -> Option<(Hit, Vec3, f32)> {
-        self.trace_mapped(o, d, f32::INFINITY, |hit, m, tex, orm| {
+        self.trace_mapped(o, d, f32::INFINITY, |hit, _, m, tex, orm| {
             let metallic = m.metallic * orm[2].min(1.);
             let f0 = std::array::from_fn(|i| {
                 0.04 * (1. - metallic) + metallic * m.diffuse[i] * tex[i].min(1.)
@@ -101,7 +105,7 @@ impl BakeScene {
         o: Vec3,
         d: Vec3,
         mut limit: f32,
-        project: impl Fn(Hit, &crate::Material, [f32; 4], [f32; 4]) -> T,
+        project: impl Fn(Hit, usize, &crate::Material, [f32; 4], [f32; 4]) -> T,
     ) -> Option<T> {
         let mut hit = None;
         let mut index = 0;
@@ -156,6 +160,7 @@ impl BakeScene {
                         }),
                         emission: std::array::from_fn(|i| m.emissive_nits[i] * emitted[i]),
                     },
+                    t.material,
                     &m,
                     tex,
                     orm,
