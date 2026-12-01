@@ -372,7 +372,7 @@ jobs:
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
-          cargo check --locked -p renderer-scenes --bin scene-viewer --features scene-film,scene-stream-metrics,$env:BACKEND
+          cargo check --locked -p renderer-scenes --bin scene-viewer --features "scene-film,scene-stream-metrics,$env:BACKEND"
       - name: Build and test the PBR Forward example without GPU access
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
@@ -385,7 +385,7 @@ jobs:
         shell: pwsh
         run: |
           $features = "$env:BACKEND,tracy,development-validation,graph-diagnostics"
-          cargo test --locked -p renderer-scenes --no-default-features --features scene-viewer,$features --bin scene-viewer
+          cargo test --locked -p renderer-scenes --no-default-features --features "scene-viewer,$features" --bin scene-viewer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the CPU frame-memory workload
         if: matrix.backend == 'cpu'
