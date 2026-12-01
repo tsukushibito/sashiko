@@ -518,7 +518,9 @@ Tracyを有効にした構成では全targetをClippyで検査し、ReleaseのBi
 これは表示の実GPU受入をCIで実行するという意味ではありません。
 依存更新ではlockfile差分と両feature構成を確認します。
 
-ドキュメントはすべてのpushとPRでHTMLを生成し、ローカルリンク・アンカー・画像を検査してHTML成果物を保存します。`docs/`、`tools/docs/`、`.gitattributes`、CIワークフローの変更時と差分の比較元を取得できない場合には、Mermaidの再ビルドとChromiumでの描画検証も実行します。Playwright更新時は、CIの公式コンテナのバージョンとダイジェストをnpmのロックファイルに合わせて更新してください。
+Linux CPUの検証を選んだ場合、ワークスペースのDebugテストと並行して、書式検査ジョブのLinuxランナーでReleaseのパイプライン、構成例、フレームメモリを検証します。
+
+文書検証を選んだpushとPR、および手動の全構成検証では、HTMLを生成し、ローカルリンク・アンカー・画像を検査してHTML成果物を保存します。同じジョブでMermaidの再ビルドとChromiumでの描画検証も実行します。Playwright更新時は、CIの公式コンテナのバージョンとダイジェストをnpmのロックファイルに合わせて更新してください。
 
 <a id="public-api-comparison"></a>
 <a id="foundation-comparison"></a>

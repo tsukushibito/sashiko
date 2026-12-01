@@ -85,7 +85,8 @@ def select(areas):
         "docs": "docs" in areas, "asset": "asset" in areas, "workers": "workers" in areas,
         "webgpu": "webgpu" in areas, "dependencies": "dependencies" in areas,
         "rust": "rust" in areas, "lint": "rust" in areas and not configs,
-        "linux_release": "vulkan" in areas, "check": bool(configs), "backend": bool(suites),
+        "cpu_release": "cpu" in areas, "linux_release": "vulkan" in areas,
+        "check": bool(configs), "backend": bool(suites),
         "check_matrix": {"include": configs}, "backend_matrix": {"include": suites},
     }
 

@@ -28,12 +28,13 @@ class SelectionTests(unittest.TestCase):
             (DUAL, "release"), ("vulkan", "tracy"), (DUAL, "tracy-shipping"),
             (DUAL, "tracy-development")})
         self.assertTrue(all(result[k] for k in ("rust", "asset", "workers", "docs", "dependencies",
-                                                "linux_release", "webgpu", "backend", "check")))
+                                                "linux_release", "cpu_release", "webgpu", "backend", "check")))
 
     def test_representative_and_specialized_changes(self):
         ordinary = select(impact("crates/sashiko-physics/src/lib.rs"))
         self.assertTrue(ordinary["rust"] and ordinary["lint"])
-        self.assertFalse(ordinary["check"] or ordinary["backend"])
+        self.assertFalse(ordinary["check"] or ordinary["backend"] or ordinary["cpu_release"])
+        self.assertTrue(select(impact("tools/inspect/verify.py"))["cpu_release"])
         dx = select(impact("crates/sashiko-renderer-core/src/backends/d3d12/queue.rs"))
         self.assertEqual({r["backend"] for r in dx["check_matrix"]["include"]},
                          {"d3d12", "d3d12,presentation", DUAL, DUAL+",presentation"})
