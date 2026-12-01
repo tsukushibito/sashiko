@@ -34,7 +34,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     irradiance_probes: IrradianceProbes,
@@ -49,6 +49,25 @@ pub(crate) struct Settings {
     surface_budget_bytes: Option<u64>,
     terrain_primitives: Vec<usize>,
     probe_primitives: Vec<usize>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            irradiance_probes: IrradianceProbes::default(),
+            reflection_probes: None,
+            rough_reflection_lightmaps: false,
+            adaptive_surface_density: true,
+            metric_charts: false,
+            volumes: Vec::new(),
+            texels_per_metre: None,
+            rays_per_texel: None,
+            tile_metres: None,
+            surface_budget_bytes: None,
+            terrain_primitives: Vec::new(),
+            probe_primitives: Vec::new(),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -166,6 +185,15 @@ struct Entry {
     issue: Option<String>,
 }
 impl Settings {
+    fn surface_density(&self) -> f32 {
+        let default = if self.adaptive_surface_density {
+            32.
+        } else {
+            16.
+        };
+        self.texels_per_metre.unwrap_or(default)
+    }
+
     fn surface_rays(&self) -> u32 {
         self.rays_per_texel.map_or(1024, |rays| rays.get())
     }
@@ -191,8 +219,8 @@ impl Settings {
             .into());
         }
         let mut names = HashSet::new();
-        if !self.texels_per_metre.unwrap_or(16.).is_finite()
-            || self.texels_per_metre.unwrap_or(16.) <= 0.
+        if !self.surface_density().is_finite()
+            || self.surface_density() <= 0.
             || !self.tile_metres.unwrap_or(16.).is_finite()
             || self.tile_metres.unwrap_or(16.) <= 0.
         {
@@ -603,7 +631,7 @@ fn run_with_sky(
             let span = max - min;
             let mut size = [span.x, span.y, span.z];
             size.sort_by(|a, b| b.total_cmp(a));
-            let density = settings.texels_per_metre.unwrap_or(16.) * scale;
+            let density = settings.surface_density() * scale;
             extent = if ground {
                 [span.x, span.z]
             } else {
@@ -763,7 +791,7 @@ fn run_with_sky(
             extent,
             multiplier: if adaptive.is_some() {
                 metrics.world_density[chart_sources[id]].map_or(scale, |v| {
-                    (v / f64::from(settings.texels_per_metre.unwrap_or(16.))) as f32
+                    (v / f64::from(settings.surface_density())) as f32
                 })
             } else {
                 scale
@@ -795,7 +823,7 @@ fn run_with_sky(
             "surface_bytes": compact_maximum, "surface_min_bytes": minimum,
             "surface_rgba32f_bytes": raw_bytes, "surface_pages": layout.gpu_page_count(),
             "adaptive_surface_density": adaptive,
-            "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.texels_per_metre.unwrap_or(16.)),
+            "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.surface_density()),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
             "irradiance_probes": settings.irradiance_probes,
             "reflection_probes": settings.reflection_probes,

@@ -5,7 +5,7 @@
 シーン表示・測光は `scene-viewer` に統合した。Namaqualand の rock を Vulkan で保存済みの固定露出から再撮影し、統合前の PNG と SHA-256 が一致した（`3ad32a61bcc39de0bb2877012ea015b45b763307b6818f66e4df5b997986bf15`）。64×64 の線形 RGBA16F の取得は Vulkan Forward と D3D12 Deferred で確認した。[実行手順](../guides/examples.md#camera-display)
 
 
-最終確認日は2026-12-01。以下の比較元と実行範囲は各記録に従う。実行手順は[開発ガイド](../guides/development.md)、
+最終確認日は2026-12-02。以下の比較元と実行範囲は各記録に従う。実行手順は[開発ガイド](../guides/development.md)、
 現在の契約は[RenderGraph](../design/rendergraph.md)と[Vulkan設計](../design/vulkan.md)、
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
@@ -60,6 +60,10 @@
 Namaqualand の自動配置121個を再ベイクし、従来の RGBA32F キャプチャと、反射光を BC6H・遮蔽用の距離を R32F で保存したキャプチャを比較した。合計は32,710,656バイトから6,010,796バイトに減った（81.6%削減）。プローブの位置と範囲は一致し、各プローブから8,192方向に測った距離も合計991,232個すべてビット単位で一致した。照度プローブと表面ライトマップ全11ページのハッシュも一致した。ストリーミング時には読み込み時に展開するため、GPU上の反射アトラスは引き続き RGBA32F を使う。
 
 RTX 3060 の Vulkan と D3D12 で、花畑・岩場・遠景を各1920×1080、同一カメラ・固定EV・AgXで比較した。圧縮前後のRGB平均絶対差は8-bitの表示値で0.034～0.176階調。99パーセンタイルは花畑と岩場で2階調、遠景で1階調だった。局所的な最大差は66階調だった。[圧縮前後の原寸画像・各視点の測定値・検算スクリプト](evidence/namaqualand-reflection-compression-evidence.zip)
+
+### 表面ライトマップの標準密度
+
+Bistro・Sponza・Namaqualand の標準レシピの照明設定を同じ 16 m² の平面で検証した。3設定とも予備ベイクは全域を 8 texels/m に割り当て、本ベイクは1ページを生成した。設定を省略した CLI テストでは、同じ床の開けた配置は 8 texels/m、ひさしのある配置は局所的に高密度になり、再ベイクでも同じ結果を得た。以下の Bistro の結果は全景での実測。Sponza と Namaqualand の全景における適応版の画質・容量・時間は未計測。[レシピの設定](../guides/examples.md#lighting-bake-volumes)
 
 ### Bistro の表面ライトマップの適応密度
 

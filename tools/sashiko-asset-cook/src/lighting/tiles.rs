@@ -181,7 +181,7 @@ pub(super) fn prepare(
             .iter()
             .filter(|v| v.touches(lo, hi))
             .fold(1.0_f32, |value, v| value.max(v.multiplier));
-        let density = settings.texels_per_metre.unwrap_or(16.) * scale;
+        let density = settings.surface_density() * scale;
         let step = settings.tile_metres.unwrap_or(16.).min(2045. / density);
         let span = (hi.x - lo.x).max(hi.z - lo.z);
         if span * density <= 2046.

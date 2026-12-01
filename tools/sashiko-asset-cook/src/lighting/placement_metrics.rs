@@ -122,7 +122,7 @@ pub(super) fn prepare(
         let (basis, residual, scale) = similarity.map_or((linear, Mat3::IDENTITY, 1.), |s| {
             (Mat3::IDENTITY, linear, s)
         });
-        let target = f64::from(multiplier) * f64::from(config.texels_per_metre.unwrap_or(16.));
+        let target = f64::from(multiplier) * f64::from(config.surface_density());
         inputs.push((
             id,
             prim.mesh.hash,

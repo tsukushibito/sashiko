@@ -130,7 +130,7 @@ fn baked_metric_edges_follow_each_placements_world_size() -> Result {
     source["scenes"][0]["nodes"] = json!([0, 1, 2, 3]);
     fs::write(d.join("wall.gltf"), serde_json::to_vec(&source)?)?;
     recipe["lighting_bake"] =
-        json!({"metric_charts":true,"texels_per_metre":16,"rays_per_texel":1});
+        json!({"adaptive_surface_density":false,"metric_charts":true,"rays_per_texel":1});
     fs::write(d.join("metric.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(d, &["scene", "wall.gltf", "metric.json", "metric"])?);
     let preview: Value = serde_json::from_slice(&success(cook(
@@ -210,7 +210,7 @@ fn oversized_wall_keeps_original_lod_bounds_across_its_pages() -> Result {
     gltf["accessors"][2]["count"] = json!(3);
     fs::write(d.join("low.gltf"), serde_json::to_vec(&gltf)?)?;
     recipe["reduced_gltf"] = json!({"path":"low.gltf","min_pixels":256});
-    recipe["lighting_bake"] = json!({"metric_charts":true,"texels_per_metre":32,"rays_per_texel":1,
+    recipe["lighting_bake"] = json!({"adaptive_surface_density":false,"metric_charts":true,"texels_per_metre":32,"rays_per_texel":1,
         "irradiance_probes":{"spacing_metres":8,"max_depth":1},
         "reflection_probes":{"spacing_metres":20,"max_probes":1}});
     fs::write(d.join("metric.json"), serde_json::to_vec(&recipe)?)?;
@@ -266,12 +266,18 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     };
     let before = estimate(d)?;
     assert_eq!(before["rays_per_texel"], 1024);
+    assert!(
+        before["adaptive_surface_density"]["pilot_points"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     assert_eq!(before["entries"][0]["method"], "lightmap");
     assert_eq!(
         before["irradiance_probes"],
         json!({"spacing_metres":0.75, "max_depth":5, "sh_order":"l2"})
     );
-    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,"rays_per_texel":128,
+    recipe["lighting_bake"] = json!({"adaptive_surface_density":false,"tile_metres":2,"texels_per_metre":4,"rays_per_texel":128,
         "irradiance_probes":{"sh_order":"l1","spacing_metres":1.5},
         "reflection_probes":{"method":"supported","spacing_metres":2,"max_probes":1,"repair":true},
         "volumes":[{"name":"near","min":[-2,-1,-2],"max":[0,1,0],"multiplier":2},
@@ -279,6 +285,7 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     let quality = estimate(d)?;
     assert_eq!(quality["rays_per_texel"], 128);
+    assert!(quality["adaptive_surface_density"].is_null());
     assert_eq!(quality["reflection_probes"]["max_probes"], 1);
     let entries = quality["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 4);
@@ -383,7 +390,7 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
         .push(json!({"mesh":1,"translation":[0,0.25,0],"scale":[2,-1,-2]}));
     blocked["scenes"][0]["nodes"] = json!([0, 1]);
     fs::write(d.join("blocked.gltf"), serde_json::to_vec(&blocked)?)?;
-    recipe["lighting_bake"] = json!({"tile_metres":2,"texels_per_metre":4,"probe_primitives":[1],
+    recipe["lighting_bake"] = json!({"adaptive_surface_density":false,"tile_metres":2,"texels_per_metre":4,"probe_primitives":[1],
         "volumes":[{"name":"near","min":[-1.8,-0.1,-1.8],"max":[-0.2,0.1,-0.2],"multiplier":3}]});
     fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(
@@ -418,8 +425,7 @@ fn adaptive_receiver_splits_under_a_canopy_and_repeats_from_source() -> Result {
     fs::write(d.join("adaptive.gltf"), serde_json::to_vec(&gltf)?)?;
     fs::write(d.join("unlit.json"), serde_json::to_vec(&recipe)?)?;
     success(cook(d, &["scene", "adaptive.gltf", "unlit.json", "out"])?);
-    recipe["lighting_bake"] = json!({"adaptive_surface_density":true,"texels_per_metre":32,
-        "rays_per_texel":1,"irradiance_probes":{"max_depth":1},
+    recipe["lighting_bake"] = json!({"rays_per_texel":1,"irradiance_probes":{"max_depth":1},
         "reflection_probes":{"max_probes":1,"spacing_metres":16}
     });
     // An override in a preview must feed the pilot without publishing sky objects.
@@ -453,6 +459,13 @@ fn adaptive_receiver_splits_under_a_canopy_and_repeats_from_source() -> Result {
     assert_eq!(tiers(1), vec![0.25]);
     assert!(entries.iter().all(|e| e["back_lightmap"] == true));
     let footprints = report["surface_audit"]["placements"].as_array().unwrap();
+    for footprint in footprints {
+        let id = footprint["placement"].as_u64().unwrap() as usize;
+        assert_eq!(
+            footprint["target_texels_per_metre"],
+            32. * entries[id]["multiplier"].as_f64().unwrap()
+        );
+    }
     assert!(
         footprints
             .iter()
