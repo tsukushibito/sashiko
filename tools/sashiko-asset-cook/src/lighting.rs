@@ -3,6 +3,7 @@ mod audit;
 mod charts;
 mod gutters;
 mod materials;
+mod page_storage;
 mod placement_metrics;
 mod probe_cache;
 mod reflections;
@@ -925,14 +926,18 @@ fn run_with_sky(
         &tile_groups,
         &entries,
         |record, bytes| {
-            let (record, bytes) = record.encode_compact(bytes)?;
-            Ok((record, object(dir, &bytes)?))
+            page_storage::encode(record, bytes)?
+                .into_iter()
+                .map(|(record, bytes)| Ok((record, object(dir, &bytes)?)))
+                .collect::<Result<Vec<_>, Error>>()
         },
     )?
     .into_iter()
+    .flatten()
     .unzip();
     let stored_bytes: u64 = pages.iter().map(|p| p.size).sum();
     eprintln!("Surface page objects: {stored_bytes} bytes");
+    eprintln!("Stored surface pages: {}", pages.len());
     if let Some(budget) = settings.surface_budget_bytes
         && stored_bytes > budget
     {

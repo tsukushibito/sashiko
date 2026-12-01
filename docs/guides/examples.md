@@ -188,13 +188,13 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 
-Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の光の変化に応じて 8・16・32 texels/m を割り当てる。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。UV 島は隣接面をつなぎ、輪郭を使ってフィルタ用の余白を確保しながら配置する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
+Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の光の変化に応じて 8・16・32 texels/m を割り当てる。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。滑らかにつながる面は UV 島を共有する。L 字のように空きが大きい島は、分割後の外接矩形が余白込みで元の半分未満になる場合に面の辺で分ける。細長い島の向きと配置幅を調整し、別の島との間にはフィルター用の3テクセルを確保する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
 
 表面ライトマップのベイクは適応密度が既定。`lighting_bake.adaptive_surface_density` を `false` にすると固定密度を使う。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
 
 不透明な面が材質境界をまたいで閉じ、外向きで内部に視点を含まないと判定できる部分は表面だけをベイクする。布・ひさしなど開いた両面材質や判定の曖昧な部分は両面を持つ。反射プローブとレイの遮蔽には分割前の形状を使う。
 
-保存時に間接照度の RGB を BC6H へ圧縮し、24 ビットの方向別遮蔽値を 8×8 テクセル単位で可逆圧縮する。一定値・パレット・生の24ビット値をタイル単位で選ぶ。BC6H の範囲を超えたり圧縮で容量が減らなかったりするページは RGBA32F を使う。`preview-lighting` は圧縮可能な場合の下限・上限を `surface_min_bytes`・`surface_bytes` に、全ページを非圧縮にした場合の容量を `surface_rgba32f_bytes` に出力する。`surface_audit` で各配置の LOD ごとの面積密度、UV 重なり、表裏の矩形数を確認できる。実際の保存容量はベイクログの `Surface page objects` に表示される。[3シーンの計測](../verification/current.md#metric-sky-visibility)
+保存時に間接照度の RGB を BC6H へ圧縮し、24 ビットの方向別遮蔽値を 8×8 テクセル単位で可逆圧縮する。一定値・パレット・生の24ビット値をタイル単位で選ぶ。BC6H の上限を超える受光矩形は、表裏の外周も含めて RGBA32F で保存する。通常の矩形と同居するページは、分けたほうが小さくなるときだけ2ページに分ける。圧縮に利点のないページは RGBA32F を使う。`preview-lighting` は圧縮可能な場合の下限・上限を `surface_min_bytes`・`surface_bytes` に、全ページを非圧縮にした場合の容量を `surface_rgba32f_bytes` に出力する。`surface_audit` で各配置の LOD ごとの面積密度、UV 重なり、表裏の矩形数を確認できる。保存時に分けた分だけページ数はプレビューより増える。ベイクログには、実際のページ数を `Stored surface pages`、保存バイト数を `Surface page objects` として表示する。[3シーンの計測](../verification/current.md#metric-sky-visibility)
 
 屋外につながるアーチや軒下で粗い面に空が強く映る場合は、シーンの `lighting_bake` に `"rough_reflection_lightmaps": true` を指定して再ベイクする。静的面でベイクした間接照度を使い、粗い鏡面反射の明るさを抑える。標準材質の AO 強度と発光係数がともにゼロの面が対象。鋭い反射を保つため、粗さ 0.25 から徐々に補正する。両設定の既定値は false。[Bistro 店先での効果と容量](../verification/current.md#bistro-storefront-lighting)
 

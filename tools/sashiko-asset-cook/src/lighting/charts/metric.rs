@@ -221,13 +221,28 @@ fn islands(
         while robust(&faces[0].1) && next < faces.len() {
             let parent = faces[next].0;
             next += 1;
-            for &id in adjacent[parent].iter().flatten() {
+            for (edge, neighbour) in adjacent[parent].iter().enumerate() {
+                let Some(id) = *neighbour else { continue };
                 // Bound the quadratic overlap test on densely tessellated surfaces.
                 if assigned[id] || faces.len() >= 256 {
                     continue;
                 }
                 let [a, b, c] = points(id);
-                if (b - a).cross(c - a).normalize_or_zero().dot(normal) < 0.985 {
+                let face_normal = (b - a).cross(c - a).normalize_or_zero();
+                let alignment = face_normal.dot(normal);
+                // A gently curved, smoothly shaded surface can share a projection.
+                // Bound its area stretch and keep a gutter across hard normal seams.
+                // The shared area scale below compensates for foreshortening.
+                if alignment < 0.985
+                    && (alignment < 30_f64.to_radians().cos()
+                        || ![edge, (edge + 1) % 3].into_iter().all(|corner| {
+                            let vertex = mesh.vertices[triangles[parent][corner] as usize];
+                            triangles[id].iter().any(|&i| {
+                                let other = mesh.vertices[i as usize];
+                                vertex.position == other.position && vertex.normal == other.normal
+                            })
+                        }))
+                {
                     continue;
                 }
                 let uv = [a, b, c].map(project);
@@ -309,6 +324,7 @@ pub(super) fn pack(
             },
         ));
     }
+    packing::split_sparse(&mut all);
     let (size, placements) = loop {
         let (size, placements) = packing::layout(&mut all)?;
         if quantization::verify(&mut all, &placements, size, high, low, density)? {
@@ -357,6 +373,33 @@ pub(super) fn pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gentle_bend_shares_a_chart_only_when_the_edge_normals_match() {
+        let mut mesh = MeshBlob {
+            vertices: [
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [0., 1., 0.],
+                [1., 0., 0.],
+                [0., 0., 0.],
+                [0., -1., 0.4],
+            ]
+            .map(|position| sashiko_asset::MeshVertex {
+                position,
+                normal: [0., 0., 1.],
+                ..Default::default()
+            })
+            .to_vec(),
+            indices: (0..6).collect(),
+        };
+        let ((_, smooth), _) = pack(&mesh, None, 16., true).unwrap();
+        assert_eq!(smooth.metric_stats.islands, 1);
+        // A normal seam at even one endpoint must retain separate footprints.
+        mesh.vertices[3].normal = [0., 0.6, 0.8];
+        let ((_, crease), _) = pack(&mesh, None, 16., true).unwrap();
+        assert_eq!(crease.metric_stats.islands, 2);
+    }
 
     #[test]
     fn adjacent_coplanar_faces_share_an_edge_but_a_fold_has_a_gutter() {

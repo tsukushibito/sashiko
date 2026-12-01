@@ -62,6 +62,99 @@ fn orient(island: &mut Island) {
 }
 
 #[derive(Clone, Copy)]
+enum IslandCut {
+    Midpoint { axis: usize, at: f64 },
+    StripDirection,
+}
+
+impl IslandCut {
+    fn side(self, face: &[DVec2; 3]) -> usize {
+        let [a, b, c] = *face;
+        match self {
+            Self::Midpoint { axis, at } => usize::from((a + b + c)[axis] >= 3. * at),
+            Self::StripDirection => {
+                let span = a.max(b).max(c) - a.min(b).min(c);
+                usize::from(span.x > span.y)
+            }
+        }
+    }
+}
+
+// Large L-shaped strips can enclose much more empty space than their faces.
+// Cut only along mesh edges, and charge both child boxes for their gutters.
+pub(super) fn split_sparse(islands: &mut Vec<Island>) {
+    let mut i = 0;
+    while i < islands.len() {
+        let island = &islands[i];
+        let [w, h] = island.size;
+        let box_area = w * h;
+        if island.faces.len() < 2 || box_area < 64 * 64 {
+            i += 1;
+            continue;
+        }
+        let area: f64 = island
+            .faces
+            .iter()
+            .map(|(_, [a, b, c])| (*b - *a).perp_dot(*c - *a).abs() * 0.5)
+            .sum();
+        if 4. * area >= f64::from(box_area) {
+            i += 1;
+            continue;
+        }
+        let mut best = None;
+        let mut cost = box_area / 2;
+        for cut in [
+            IslandCut::Midpoint {
+                axis: 0,
+                at: 0.5 * f64::from(w - 4),
+            },
+            IslandCut::Midpoint {
+                axis: 1,
+                at: 0.5 * f64::from(h - 4),
+            },
+            IslandCut::StripDirection,
+        ] {
+            let mut lo = [DVec2::splat(f64::INFINITY); 2];
+            let mut hi = [DVec2::splat(f64::NEG_INFINITY); 2];
+            for (_, face) in &island.faces {
+                let side = cut.side(face);
+                for &p in face {
+                    lo[side] = lo[side].min(p);
+                    hi[side] = hi[side].max(p);
+                }
+            }
+            let spans = [hi[0] - lo[0], hi[1] - lo[1]];
+            if spans.iter().any(|s| s.min_element() < 1.) {
+                continue;
+            }
+            let sizes = spans.map(|s| s.to_array().map(|v| v.ceil() as u32 + 4));
+            let sum = sizes.iter().map(|[w, h]| w * h).sum();
+            if sum < cost {
+                best = Some((cut, lo, sizes));
+                cost = sum;
+            }
+        }
+        if let Some((cut, lo, sizes)) = best {
+            let mut children = sizes.map(|size| Island {
+                level: island.level,
+                size,
+                minimum_applied: island.minimum_applied,
+                faces: Vec::new(),
+            });
+            for (id, face) in islands[i].faces.drain(..) {
+                let side = cut.side(&face);
+                children[side].faces.push((id, face.map(|p| p - lo[side])));
+            }
+            let [first, second] = children;
+            islands[i] = first;
+            islands.push(second);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Placement {
     x: u32,
     y: u32,
@@ -194,6 +287,21 @@ fn fit(
 pub(super) fn layout(islands: &mut [Island]) -> Result<([u32; 2], Vec<Placement>), PageOverflow> {
     for island in &mut *islands {
         orient(island);
+        // Horizontal strips can stack without a tall skyline column blocking
+        // later islands. Use a rigid quarter turn to preserve density.
+        if island.size[1] > 4 * island.size[0] {
+            let width = island
+                .faces
+                .iter()
+                .flat_map(|(_, tri)| tri)
+                .fold(0_f64, |v, p| v.max(p.x));
+            for (_, tri) in &mut island.faces {
+                for p in tri {
+                    *p = dvec2(p.y, width - p.x);
+                }
+            }
+            island.size.swap(0, 1);
+        }
     }
     islands.sort_by_key(|i| (Reverse(i.size[1]), Reverse(i.size[0])));
     let shapes: Vec<_> = islands.iter().map(silhouette).collect();
@@ -204,19 +312,72 @@ pub(super) fn layout(islands: &mut [Island]) -> Result<([u32; 2], Vec<Placement>
         .sum();
     let widest = islands.iter().map(|i| i.size[0]).max().unwrap_or(1);
     let width = widest.max((area as f64).sqrt().ceil() as u32).min(LIMIT);
-    fit(islands, &shapes, width)
-        .or_else(|| {
-            (width < LIMIT)
-                .then(|| fit(islands, &shapes, LIMIT))
-                .flatten()
-        })
-        .ok_or(PageOverflow)
+    let mut best = fit(islands, &shapes, width);
+    // A square is often a poor fit for rows of long or irregular islands.
+    // Compare the actual occupied extents, including the same filter gutters.
+    for alternative in [(width * 3 / 4).max(widest), (width * 3 / 2).min(LIMIT)] {
+        if alternative != width
+            && let Some(candidate) = fit(islands, &shapes, alternative)
+            && best
+                .as_ref()
+                .is_none_or(|(size, _)| candidate.0[0] * candidate.0[1] < size[0] * size[1])
+        {
+            best = Some(candidate);
+        }
+    }
+    best.or_else(|| {
+        (width < LIMIT)
+            .then(|| fit(islands, &shapes, LIMIT))
+            .flatten()
+    })
+    .ok_or(PageOverflow)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lighting::MeshBlob;
+
+    #[test]
+    fn narrow_arms_pack_without_reserving_the_empty_middle_of_a_bend() {
+        let points = [
+            dvec2(0., 0.),
+            dvec2(4., 0.),
+            dvec2(4., 96.),
+            dvec2(0., 96.),
+            dvec2(100., 96.),
+            dvec2(100., 100.),
+            dvec2(0., 100.),
+        ];
+        let triangles =
+            [[0, 1, 2], [0, 2, 3], [3, 2, 6], [2, 4, 5], [2, 5, 6]].map(|t| t.map(|i| points[i]));
+        let mut islands = vec![Island {
+            level: 0,
+            size: [104; 2],
+            minimum_applied: false,
+            faces: triangles.into_iter().enumerate().collect(),
+        }];
+        split_sparse(&mut islands);
+        let (size, placements) = layout(&mut islands).unwrap();
+        assert!(size[0] * size[1] < 104 * 104 / 3);
+        let mut seen = [false; 5];
+        for (island, at) in islands.iter().zip(placements) {
+            for &(id, uv) in &island.faces {
+                assert!(!std::mem::replace(&mut seen[id], true));
+                let uv = uv.map(|p| at.map(p, island.size));
+                for edge in 0..3 {
+                    let next = (edge + 1) % 3;
+                    assert!(
+                        (uv[edge].distance(uv[next])
+                            - triangles[id][edge].distance(triangles[id][next]))
+                        .abs()
+                            < 1e-8
+                    );
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|v| v));
+    }
 
     #[test]
     fn a_t_junction_that_crosses_after_f32_storage_gets_its_own_gutter() {
