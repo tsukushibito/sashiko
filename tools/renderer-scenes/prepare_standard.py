@@ -98,7 +98,8 @@ def camera_views(conditions, bistro):
     return selected
 
 
-def prepare_scene(name, work, sponza, cook, *, cache=None, timings=None, image_workers=None):
+def prepare_scene(name, work, sponza, cook, *, cache=None, timings=None, image_workers=None,
+                  gpu_batch_images=None, gpu_batch_mib=None):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
@@ -124,12 +125,18 @@ def prepare_scene(name, work, sponza, cook, *, cache=None, timings=None, image_w
             args.extend(["--timings", timings])
         if image_workers is not None:
             args.extend(["--image-workers", str(image_workers)])
+        if gpu_batch_mib is not None:
+            args.extend(["--gpu-batch-mib", str(gpu_batch_mib)])
+        if gpu_batch_images is not None:
+            args.extend(["--gpu-batch-images", str(gpu_batch_images)])
         subprocess.run(args, check=True)
 
 
-def prepare(name, work, sponza, cook, backends, *, cache=None, timings=None, image_workers=None):
+def prepare(name, work, sponza, cook, backends, *, cache=None, timings=None, image_workers=None,
+            gpu_batch_images=None, gpu_batch_mib=None):
     work = work.resolve()
-    prepare_scene(name, work, sponza, cook, cache=cache, timings=timings, image_workers=image_workers)
+    prepare_scene(name, work, sponza, cook, cache=cache, timings=timings, image_workers=image_workers,
+                  gpu_batch_images=gpu_batch_images, gpu_batch_mib=gpu_batch_mib)
     package = work / "scene"
     from bake_standard import bake_scene
     bake = work / "bake.json"
@@ -153,6 +160,8 @@ if __name__ == "__main__":
     parser.add_argument("--scene-only", action="store_true")
     parser.add_argument("--cache", type=Path, help="static asset conversion cache (default: OUTPUT/scene-cache)")
     parser.add_argument("--timings", type=Path, help="write scene cook timings to JSON")
+    parser.add_argument("--gpu-batch-mib", type=int, help="GPU batch working set in MiB (default: 128)")
+    parser.add_argument("--gpu-batch-images", type=int, help="maximum ready images per GPU submission")
     parser.add_argument("--image-workers", type=int, help="maximum concurrent texture conversions")
     parser.add_argument("--backend", action="append", choices=["vulkan", "d3d12"],
                         help="native shader target, repeat for a multi-backend viewer (default: vulkan)")
@@ -161,7 +170,9 @@ if __name__ == "__main__":
         parser.error("sponza requires --sponza-source")
     if args.scene_only:
         prepare_scene(args.scene, args.output, args.sponza_source, args.cook.resolve(),
-                      cache=args.cache, timings=args.timings, image_workers=args.image_workers)
+                      cache=args.cache, timings=args.timings, image_workers=args.image_workers,
+                      gpu_batch_images=args.gpu_batch_images, gpu_batch_mib=args.gpu_batch_mib)
     else:
         prepare(args.scene, args.output, args.sponza_source, args.cook.resolve(), args.backend or ["vulkan"],
-                cache=args.cache, timings=args.timings, image_workers=args.image_workers)
+                cache=args.cache, timings=args.timings, image_workers=args.image_workers,
+                gpu_batch_images=args.gpu_batch_images, gpu_batch_mib=args.gpu_batch_mib)

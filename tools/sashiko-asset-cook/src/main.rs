@@ -234,7 +234,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
             lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;
         }
-        [cmd] if cmd == "scene-texture-encoder" => println!("{}", texture::Encoder::select()?.identity()),
+        [cmd] if cmd == "scene-texture-encoder" => println!("{}", texture::Encoder::select(Default::default())?.identity()),
         [cmd] if cmd == "setup" => setup::install()?,
         [cmd, source] if cmd == "dev" => development::serve(Path::new(source))?,
         [cmd, source] if cmd == "repair" => development::repair(Path::new(source))?,
@@ -249,7 +249,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
+        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
     }
     Ok(())
 }

@@ -101,6 +101,7 @@ pub(super) fn run(
     args: &[OsString],
 ) -> Result<(), Error> {
     let mut workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut batch = crate::texture::BatchLimits::default();
     let mut cache = None;
     let mut report = None;
     let mut policy = None;
@@ -116,6 +117,23 @@ pub(super) fn run(
             Some("--texture-policy") => policy = Some(serde_json::from_slice(&fs::read(value)?)?),
             Some("--cache") => cache = Some(Path::new(value)),
             Some("--timings") => report = Some(Path::new(value)),
+            Some("--gpu-batch-mib") => {
+                let mib = value
+                    .to_str()
+                    .ok_or("invalid GPU batch budget")?
+                    .parse::<std::num::NonZeroU64>()?;
+                batch.working_bytes = mib
+                    .get()
+                    .checked_mul(1024 * 1024)
+                    .ok_or("GPU batch budget too large")?;
+            }
+            Some("--gpu-batch-images") => {
+                batch.max_images = value
+                    .to_str()
+                    .ok_or("invalid GPU batch size")?
+                    .parse::<std::num::NonZeroUsize>()?
+                    .get();
+            }
             Some("--image-workers") => {
                 workers = value
                     .to_str()
@@ -255,6 +273,7 @@ pub(super) fn run(
             alternate,
             Destination::new(directory, cache)?,
             workers,
+            batch,
             &mut timings,
             &mut scene,
         )?;
@@ -292,6 +311,7 @@ fn cook_gltf(
     alternate: Option<(Source, ReducedGltf)>,
     dest: Destination,
     workers: usize,
+    batch: crate::texture::BatchLimits,
     timings: &mut Timings,
     scene: &mut ScenePackage,
 ) -> Result<(), Error> {
@@ -304,7 +324,9 @@ fn cook_gltf(
     let mut alternates = HashMap::new();
     scene.placements.reserve(src.len());
     let mut primitive_ids = HashMap::new();
-    let textures = conversion::textures(&src, dest, workers, timings)?;
+    let start = Instant::now();
+    let textures = conversion::textures(&src, dest, workers, batch, timings)?;
+    timings.image_wall_s = start.elapsed().as_secs_f64();
     if textures
         .keys()
         .any(|(_, recipe)| recipe.codec != crate::texture::Codec::Rgba8)

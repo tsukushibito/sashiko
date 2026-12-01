@@ -1,7 +1,7 @@
 use crate::{
     Cache, Error,
     gltf::Source,
-    texture::{Codec, Encoder, ImageRecipe},
+    texture::{BatchLimits, Codec, Encoder, ImageRecipe},
 };
 use sashiko_asset::{BlobRef, Digest};
 use serde::Serialize;
@@ -20,7 +20,10 @@ pub(super) struct Timings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gltf_to_publish_s: Option<f64>,
     pub image_workers: usize,
+    pub image_wall_s: f64,
     pub texture_encoder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_batches: Option<crate::texture::GpuTimings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback_reason: Option<String>,
     pub stages_s: BTreeMap<&'static str, f64>,
@@ -145,6 +148,7 @@ pub(super) fn textures(
     src: &Source,
     dest: Destination<'_>,
     workers: usize,
+    batch: BatchLimits,
     timings: &mut Timings,
 ) -> Result<HashMap<Texture, BlobRef>, Error> {
     let keys: BTreeSet<_> = (0..src.len())
@@ -158,7 +162,7 @@ pub(super) fn textures(
         .iter()
         .any(|((_, recipe), _)| recipe.codec != Codec::Rgba8)
     {
-        Encoder::select()?
+        Encoder::select(batch)?
     } else {
         Encoder::cpu()
     };
@@ -170,7 +174,13 @@ pub(super) fn textures(
         timings.texture_encoder = encoder.identity().into();
         let mut attempt = Timings::default();
         let start = Instant::now();
-        match encode_jobs(&jobs, dest, workers, &encoder, &mut attempt) {
+        let mut result = encode_jobs(&jobs, dest, workers, &encoder, &mut attempt);
+        match encoder.finish_gpu() {
+            Ok(Some(stats)) => timings.gpu_batches = Some(stats),
+            Ok(None) => (),
+            Err(error) => result = Err(error.into()),
+        }
+        match result {
             Ok(images) => {
                 timings.image_workers = attempt.image_workers;
                 timings.merge(attempt);

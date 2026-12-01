@@ -9,6 +9,29 @@ use std::{collections::BTreeMap, fs, path::Path};
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
 
+#[derive(Clone, Copy)]
+pub(crate) struct BatchLimits {
+    pub working_bytes: u64,
+    pub max_images: usize,
+}
+
+impl Default for BatchLimits {
+    fn default() -> Self {
+        Self {
+            working_bytes: 128 * 1024 * 1024,
+            max_images: usize::MAX,
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct GpuTimings {
+    pub submissions: usize,
+    pub peak_working_bytes: u64,
+    pub images_per_submission: BTreeMap<usize, usize>,
+    pub readback_wait_s: f64,
+}
+
 pub(crate) struct Encoder {
     #[cfg(not(target_arch = "wasm32"))]
     gpu: Option<gpu::Gpu>,
@@ -28,19 +51,19 @@ impl Encoder {
         }
     }
 
-    pub fn select() -> Result<Self, Error> {
+    pub fn select(batch: BatchLimits) -> Result<Self, Error> {
         let mode = std::env::var("SASHIKO_TEXTURE_ENCODER").unwrap_or_else(|_| "auto".into());
-        Self::for_mode(&mode)
+        Self::for_mode(&mode, batch)
     }
 
-    fn for_mode(mode: &str) -> Result<Self, Error> {
+    fn for_mode(mode: &str, batch: BatchLimits) -> Result<Self, Error> {
         match mode {
             "cpu" => return Ok(Self::cpu()),
             "auto" | "gpu" => (),
             _ => return Err(format!("unknown SASHIKO_TEXTURE_ENCODER {mode}").into()),
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let reason = match gpu::Gpu::open() {
+        let reason = match gpu::Gpu::open(batch) {
             Ok(gpu) => {
                 return Ok(Self {
                     gpu: Some(gpu),
@@ -68,6 +91,17 @@ impl Encoder {
             return &gpu.identity;
         }
         "cpu-texpresso"
+    }
+
+    pub fn finish_gpu(&mut self) -> Result<Option<GpuTimings>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(gpu) = &mut self.gpu {
+            return gpu.finish().map(Some).inspect_err(|_| {
+                self.failed
+                    .store(true, std::sync::atomic::Ordering::Relaxed)
+            });
+        }
+        Ok(None)
     }
 
     pub fn retry_on_cpu(&self) -> bool {
@@ -246,7 +280,7 @@ impl ImageRecipe {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let encoded = if let Some(gpu) = &backend.gpu {
-            gpu.encode(&blob, encoder).inspect_err(|_| {
+            gpu.encode(&mut blob, encoder).inspect_err(|_| {
                 backend
                     .failed
                     .store(true, std::sync::atomic::Ordering::Relaxed)
@@ -276,7 +310,7 @@ mod tests {
     #[test]
     #[ignore = "requires a hardware GPU BC encoder"]
     fn gpu_partial_blocks_preserve_alpha_and_normals() -> Result<(), Error> {
-        check_partial_blocks(&Encoder::for_mode("gpu")?)
+        check_partial_blocks(&Encoder::for_mode("gpu", BatchLimits::default())?)
     }
 
     fn check_partial_blocks(backend: &Encoder) -> Result<(), Error> {
