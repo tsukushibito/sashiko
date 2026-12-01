@@ -44,7 +44,7 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene
 
 シーンの BC1・BC3・BC5 圧縮には既定で GPU を使う。GPU を利用できない環境や圧縮に失敗した場合は CPU に切り替える。画像の並列数はプロセスが利用可能な論理 CPU 数に合わせ、画像数を上限にする。`--image-workers N` でメモリ使用量や並列数を調整できる。GPU 使用時もデコードとミップ生成は CPU で並列実行する。CPU 固定は環境変数 `SASHIKO_TEXTURE_ENCODER=cpu`、GPU 必須は `gpu`、自動選択は `auto`。クッカーの `scene-texture-encoder` コマンドで選択結果を確認できる。
 
-`--gpu-batch-mib N` で、1回の GPU 送信にまとめる画像の作業量を MiB で指定する（既定 128）。入力の全ミップ、圧縮出力、読み戻しを合算し、準備済みの画像から残容量に収まる組み合わせを選ぶ。追加の枚数上限は `--gpu-batch-images N` で指定でき、`1` で画像別送信と比較できる。キャッシュが空のときの実際の送信回数・枚数分布は計測 JSON の `gpu_batches.submissions` と `images_per_submission` に記録する。`peak_working_bytes` は最大バッチの推定作業バイト数、`readback_wait_s` は送信後の読み戻し待ちの合計秒数、`image_wall_s` はキャッシュ処理を含む画像工程の経過秒数。
+`--gpu-batch-mib N` で、1回の GPU 送信にまとめる画像の作業量を MiB で指定する（既定 128）。入力の全ミップ、圧縮出力、読み戻しを合算し、準備済みの画像から残容量に収まる組み合わせを選ぶ。追加の枚数上限は `--gpu-batch-images N` で指定でき、`1` で画像別送信と比較できる。キャッシュが空のときの実際の送信回数・枚数分布は計測 JSON の `gpu_batches.submissions` と `images_per_submission` に記録する。`peak_working_bytes` は最大バッチの推定作業バイト数、`readback_wait_s` は送信後の読み戻し待ちの合計秒数、`image_wall_s` はキャッシュ処理を含む画像工程の経過秒数。[Bistro のバッチ別計測](../verification/current.md#bistro-gpu-batches)
 
 `timings.json` の `texture_encoder` は実際に使ったエンコーダー、`fallback_reason` は CPU への切り替え理由。`gltf_to_publish_s` は glTF 読み込みからシーン公開までの経過秒数、`stages_s` は工程別の作業秒数で、画像処理ではワーカー間の合計。画像変換 `image` の内訳は `decode`、`mips`、`bc_compress`。変換と再利用の件数は `conversions` に保存する。キャッシュ照合には変換器・入力内容・変換条件を使い、ヒット時に格納済みオブジェクトの内容ハッシュを検証する。
 
