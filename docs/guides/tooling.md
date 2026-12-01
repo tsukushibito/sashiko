@@ -12,7 +12,7 @@
 | 用途 | 入口（`tools/` からの相対パス） |
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
-| 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。等面積 HDR の変換は `environment_map.py` を共有する。 |
+| 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
 | 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
@@ -513,7 +513,7 @@ bake_scene.set_point_lights(vec![bulb]);
 let lighting = sashiko_lighting_bake::Lighting::environment_map(sky_map, nits_per_unit).with_sun(sun);
 ```
 
-点光源は正対面に I/r² lx を与える。ゲーム描画では 0.1 m 未満の発散を抑え、指定した到達距離まで滑らかに減衰させる。ベイカーにも同じ距離則が適用され、静的な遮蔽物は反射光に影を落とす。絶対値の入ったライトマップや局所プローブには HDRI の校正倍率を重ねない。露出とトーンマッピングはこれらの光を加算した後に適用する。Sponza と Bistro の比較用プリセットは絵合わせの値を使っており、現場で測定した照度とは独立している。
+点光源は正対面に I/r² lx を与える。ゲーム描画では 0.1 m 未満の発散を抑え、指定した到達距離まで滑らかに減衰させる。ベイカーにも同じ距離則が適用され、静的な遮蔽物は反射光に影を落とす。絶対値の入ったライトマップや局所プローブには HDRI の校正倍率を重ねない。露出とトーンマッピングはこれらの光を加算した後に適用する。Sponza と Bistro の標準昼光は直射法線照度 100,000 lx で校正し、空の方向分布と色は各シーンの太陽高度から求める。[標準昼光の設定](examples.md#standard-daylight)
 
 ゲーム側の標準経路では、点光源と矩形光源を同じスライスに入れ、`SceneInput::with_lights` でビューに渡す。
 初期化時に `SceneAssets::with_lights` へ同じスライスを渡すと、その件数が自動で予約される。

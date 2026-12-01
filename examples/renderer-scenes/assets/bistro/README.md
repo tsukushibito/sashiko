@@ -25,7 +25,7 @@ Amazon Lumberyard Bistro（Amazon Lumberyard、2017年）、NVIDIA Open Research
 
 環境画像はGreg Zaalによる[San Giuseppe Bridge / Poly Haven](https://polyhaven.com/a/san_giuseppe_bridge)、
 [CC0](https://polyhaven.com/license)として出典を保持する。同梱版は現在の配布版とのbyte一致を検証していない。
-環境の高輝度源は元texelのRec.709輝度4で抑え、別太陽RGB 1・仰角30度、環境強度3・yaw 0、固定露出EV +1を使う。
+標準のシーンビューアーでは[100,000 lx の晴天モデル](../../../../docs/guides/examples.md#standard-daylight)を使う。旧ベンチマークでは環境の高輝度源は元texelのRec.709輝度4で抑え、別太陽RGB 1・仰角30度、環境強度3・yaw 0、固定露出EV +1を使う。
 camera背景は一定色とし、IBLは照明と反射へ残す。原本のbyteは変更せず、物理的な太陽分離や照度校正は主張しない。
 [固定設定と理由](../../../../docs/design/implementation-policy.md#bistro-conditions)、
 [再現入力](../../../../examples/renderer-scenes/assets/bistro/conditions.json)と[CPUプレビュー](../../../../docs/verification/bistro-conditions-preview.png)を参照する。

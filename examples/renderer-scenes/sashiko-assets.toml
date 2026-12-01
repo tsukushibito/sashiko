@@ -4,8 +4,8 @@ input_root = "../.."
 
 [steps.scene]
 command = ["{python}", "{input}/tools/renderer-scenes/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}"]
-inputs = ["tools/renderer-scenes/prepare_standard.py", "tools/environment_map.py", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**", "examples/renderer-scenes/assets/bistro/environment/san_giuseppe_bridge_4k.hdr"]
-toolchain = ["{python}", "-c", "import sys, cv2, numpy; print(sys.version, cv2.__version__, numpy.__version__)"]
+inputs = ["tools/renderer-scenes/prepare_standard.py", "tools/renderer-scenes/daylight.py", "tools/renderer-scenes/daylight-fit.json", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**"]
+toolchain = ["{python}", "-c", "import sys, numpy; print(sys.version, numpy.__version__)"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lighting]

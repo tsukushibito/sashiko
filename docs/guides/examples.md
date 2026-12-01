@@ -10,7 +10,7 @@
 
 Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Blender AgX Base sRGB と自動露出。クック時に Blender 4.5 の固定 LUT を取得する。オフラインでは環境変数 `SASHIKO_AGX_CUBE` に原本の絶対パスを指定する。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/current.md#standard-daylight)
 
-Bistro を複数の worktree で開発するときは次のように起動する。最初の worktree で作ったクッカーのパスを各 worktree で共通に使う。Python 3.11 以降と NumPy、OpenCV が必要。LFS ポインターだけの新しい worktree でも、同じ入力に対するシーンと照明を直接開ける。[プロジェクト宣言と配布方法](tooling.md#project-packages)
+Bistro を複数の worktree で開発するときは次のように起動する。最初の worktree で作ったクッカーのパスを各 worktree で共通に使う。Python 3.11 以降と NumPy が必要。LFS ポインターだけの新しい worktree でも、同じ入力に対するシーンと照明を直接開ける。[プロジェクト宣言と配布方法](tooling.md#project-packages)
 
 ```powershell
 cargo build --release -p sashiko-asset-cook --features bake-vulkan
@@ -19,11 +19,11 @@ $project = "examples/renderer-scenes/sashiko-assets.toml"
 & $cook run --project $project --target bistro --profile vulkan -- cargo run --release -p renderer-scenes --features scene-viewer --bin scene-viewer -- --api vulkan --package-from-env bistro-corner
 ```
 
-Windows では次のように準備する。Python に NumPy と OpenCV が必要。Bistro は変換済みの屋外素材と同梱 HDR を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
+Windows では次のように準備する。Python に NumPy が必要。Bistro は変換済みの屋外素材を Git LFS から取得する。Sponza は指定リビジョンの `Models/Sponza/glTF` を使う。[Bistro の出典とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)・[Sponza の出典とライセンス](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/Sponza)
 
 ```powershell
 $out = "build/tasks/sashiko-uxpp"
-git lfs pull --include="examples/renderer-scenes/assets/bistro/converted/**,examples/renderer-scenes/assets/bistro/environment/*.hdr"
+git lfs pull --include="examples/renderer-scenes/assets/bistro/converted/**"
 git clone --filter=blob:none --sparse https://github.com/KhronosGroup/glTF-Sample-Assets.git "$out/khronos"
 git -C "$out/khronos" sparse-checkout set Models/Sponza/glTF
 git -C "$out/khronos" checkout 4995a638c96dbc94376d3d6164e70fee3ac7f7a2
@@ -33,6 +33,10 @@ $cook = "target/release/sashiko-asset-cook.exe"
 python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook $cook
 python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
 ```
+
+太陽に正対した面の照度は両シーンとも **100,000 lx**。晴天モデルは Hošek–Wilkie 1.4a、大気混濁度 3、地表反射率 0.2。元の太陽方向を保つため、Sponza の太陽高度は約 69°、Bistro は約 29° になる。円盤の分光放射輝度を CIE 1931 の等色関数で積分し、直射が指定照度になるよう太陽と空の両方に同じ校正倍率を掛ける。下半球は太陽と空に照らされた水平な拡散地面として扱う。背景にだけ太陽円盤を入れ、照明・反射の環境マップには円盤周辺の明るい空を残す。アセットには半精度の格納倍率を記録し、描画・ベイク時に物理単位へ戻す。
+
+通常のクックには同梱のモデル係数を使う。再生成する場合は pbrt-v4 の `20e41fd83789f12550e2c31b2047898c9e20e46c` をチェックアウトし、Clang と NumPy が使える環境で `python tools/renderer-scenes/fit_daylight.py PBRT_CHECKOUT` を実行する。クック後に `python tools/renderer-scenes/verify_daylight.py sponza PACKAGE`（または `bistro`）で背景円盤の直射法線照度と照明マップの水平面天空照度を再測定できる。[モデルの原典](https://cgg.mff.cuni.cz/projects/SkylightModelling/)・[モデルのライセンス](../../tools/renderer-scenes/daylight-LICENSE.txt)
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
@@ -53,7 +57,7 @@ $viewer = "target/release/scene-viewer.exe"
 & $viewer --api vulkan "$out/sponza/scene" renderer --display-capture "$out/sponza/courtyard.png"
 ```
 
-レシピは元の三角形と配置を使い、不透明面を基準密度 4 texels/m でベイクする。
+レシピは元の三角形と配置を使い、静的受光面を基準密度 32 texels/m でベイクする。
 `lighting_bake.rays_per_texel` はライトマップの各テクセルで積分するレイ数（正の整数、既定 1024）。Sponza と Bistro はこの既定値を使う。試作では明示的に小さい値を指定できる。[1024 レイの画像とベイク時間](../verification/current.md#standard-probe-reuse)
 
 ライトマップの密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。

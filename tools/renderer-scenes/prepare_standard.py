@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -10,12 +9,11 @@ import subprocess
 import sys
 import tempfile
 
-import cv2
 import numpy as np
 
+from daylight import Daylight
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
-from environment_map import equal_area
 
 SPONZA_REV = "4995a638c96dbc94376d3d6164e70fee3ac7f7a2"
 
@@ -100,39 +98,19 @@ def camera_views(conditions, bistro):
     return selected
 
 
-def sky_maps(work, strength):
-    path = ROOT / "examples/renderer-scenes/assets/bistro/environment/san_giuseppe_bridge_4k.hdr"
-    hdr = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-    if hdr is None or not np.isfinite(hdr).all() or hdr.min() < 0:
-        raise ValueError("missing or invalid San Giuseppe Bridge panorama")
-    # Use the existing samples' Rec.709 luminance cap for illumination. Preserve
-    # chromaticity and use the original panorama for visible background rays.
-    y = hdr @ np.array([0.0722, 0.7152, 0.2126], dtype=np.float32)
-    lighting = hdr * (strength * np.minimum(1., 4. / np.maximum(y, 1e-8)))[:, :, None]
-    scale = 2. ** math.ceil(math.log2(max(1., float(hdr.max()) / 65504)))
-    return dict(
-        backdrop=equal_area(hdr, work / "display.rgba16f", 2048, scale),
-        lighting_sky=equal_area(lighting, work / "lighting.rgba16f", 1024, 1.),
-    )
-
-
 def prepare_scene(name, work, sponza, cook):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bistro = name == "bistro"
     conditions = json.loads((ROOT / f"examples/renderer-scenes/assets/{name}/conditions.json").read_bytes())
-    sun = (dict(direction_to_light=[0.519167, 0.4784949, -0.7081725], irradiance_rgb=[8.4, 8., 7.1])
-           if bistro else conditions["lighting"]["sun"])
-    rgb = np.array(sun["irradiance_rgb"])
     url = "https://developer.nvidia.com/orca/amazon-lumberyard-bistro" if bistro else (
         f"https://github.com/KhronosGroup/glTF-Sample-Assets/tree/{SPONZA_REV}/Models/Sponza")
-    recipe = dict(views=camera_views(conditions, bistro), sun_direction=sun["direction_to_light"], sun_color=(rgb / rgb.max()).tolist(),
-                  sun_lux=float(rgb @ [0.2126, 0.7152, 0.0722]), sky_color=[0.55, 0.68, 0.92],
+    recipe = dict(views=camera_views(conditions, bistro), sky_color=[0.55, 0.68, 0.92],
                   shadow_resolution=1024, shadow_distance=100., virtual_shadows=True, fxaa=True,
-                  **sky_maps(work, 0.92 if bistro else 1.0),
+                  **Daylight(name).recipe(work),
                   attribution=dict(title="Amazon Lumberyard Bistro Exterior" if bistro else "Sponza",
-                                   authors="Amazon Lumberyard; HDR by Greg Zaal" if bistro else "Crytek, Frank Meinl, Marko Dabrovic, Alexandre Pestana, Khronos; HDR by Greg Zaal",
-                                   source=url, license="CC BY 4.0; environment CC0" if bistro else "CRYENGINE Asset License Agreement; environment CC0",
+                                   authors="Amazon Lumberyard; sky by Hošek and Wilkie" if bistro else "Crytek, Frank Meinl, Marko Dabrovic, Alexandre Pestana, Khronos; sky by Hošek and Wilkie",
+                                   source=url, license="CC BY 4.0" if bistro else "CRYENGINE Asset License Agreement",
                                    changes="Cooked mesh and PBR textures, daylight lighting and baked GI for Sashiko."))
     recipe_path = work / "recipe.json"
     recipe_path.write_text(json.dumps(recipe, indent=2), encoding="utf8")
