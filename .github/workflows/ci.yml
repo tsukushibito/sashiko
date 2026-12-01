@@ -383,9 +383,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --release -p sashiko-renderer --example rust_pipeline --no-default-features
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test frame loop contracts without GPU access
-        if: runner.os == 'Linux' && matrix.backend == 'vulkan'
-        run: cargo test --locked -p sashiko-renderer-core --example frame_loop --release --no-default-features --features vulkan
       - name: Check the scene viewer on native backends
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
@@ -412,7 +409,7 @@ jobs:
         if: matrix.backend == 'vulkan,d3d12,presentation'
         run: cargo clippy --locked --workspace --all-targets --no-default-features --features vulkan,d3d12,presentation,memory-profiling -- -D warnings
       - name: Check independent diagnostic features
-        if: matrix.backend != 'vulkan,d3d12,presentation' && (matrix.backend == 'vulkan' || contains(matrix.backend, 'd3d12'))
+        if: runner.os == 'Windows' && matrix.backend != 'vulkan,d3d12,presentation' && (matrix.backend == 'vulkan' || contains(matrix.backend, 'd3d12'))
         shell: pwsh
         run: &diagnostic-checks |
           $diagnostics = @('graph-diagnostics', 'development-validation')
@@ -446,6 +443,11 @@ jobs:
         env:
           TEST_MODES: shipping development
         run: *native-release-tests
+      - name: Test frame loop contracts without GPU access
+        run: cargo test --locked -p sashiko-renderer-core --example frame_loop --release --no-default-features --features vulkan
+      - name: Check independent diagnostic features
+        shell: pwsh
+        run: *diagnostic-checks
       - name: Check optional Tracy instrumentation in shipping and development configurations
         shell: pwsh
         env:
@@ -468,21 +470,50 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics
+      CI_SCRIPTS: ${{ inputs.sha && 'ci-controller/tools/ci' || 'tools/ci' }}
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
           ref: ${{ needs.changes.outputs.sha }}
       - run: rustup show active-toolchain
+      - uses: actions/checkout@v4
+        if: inputs.sha != ''
+        with:
+          ref: ${{ github.sha }}
+          path: ci-controller
+          sparse-checkout: tools/ci
+          lfs: false
+      - name: Identify linked workspace artifacts
+        id: inputs
+        run: python -B "$env:CI_SCRIPTS/workspace_artifacts.py" key
       - name: Cache workspace test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.targets }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore linked workspace artifacts
+        id: linked
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            target/release
+            target/ci-workspace-inputs.json
+          key: linked-windows-${{ matrix.targets }}-${{ steps.inputs.outputs.digest }}
       - name: Set up the shared Rust compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: v0.20.1
+      - name: Prepare Cargo artifacts for this checkout
+        shell: bash
+        env:
+          LINKED_HIT: ${{ steps.linked.outputs.cache-hit }}
+        run: |
+          if [[ "$LINKED_HIT" == true ]]; then
+            python -B "$CI_SCRIPTS/workspace_artifacts.py" prepare --hit
+          else
+            python -B "$CI_SCRIPTS/workspace_artifacts.py" prepare
+          fi
       - name: Test workspace integration targets
         if: matrix.targets == 'integration'
         env: &workspace-compiler-cache
@@ -508,6 +539,14 @@ jobs:
             }
           }
           cargo test --workspace --release @options @targets
+      - name: Save validated linked workspace artifacts
+        if: steps.linked.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            target/release
+            target/ci-workspace-inputs.json
+          key: ${{ steps.linked.outputs.cache-primary-key }}
 
   windows-backend-tests:
     # Let the long workspace and browser suites acquire runners first.

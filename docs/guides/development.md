@@ -505,7 +505,9 @@ push・PRでは `changes` のログが変更パスごとの選択理由を示し
 
 全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
 
+ウォーム時の目安は文書2分、通常Rust変更3分、全構成5分です。計測は実行開始から最後の対象ジョブの完了までとし、ランナー待ちを含めます。Windows Releaseの単体・統合は並行し、それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
+再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
 各構成では全targetをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
