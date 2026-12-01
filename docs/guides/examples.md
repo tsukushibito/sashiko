@@ -34,7 +34,7 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook 
 python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
 ```
 
-ベイク前のクックだけを反復・計測する例。
+ベイク前のクックだけを反復・計測するには次のコマンドを使う。[Bistro の初回・照明変更時の所要時間と圧縮画質](../verification/current.md#bistro-scene-cook)
 
 ```powershell
 python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene-only --cook $cook --timings "$out/bistro/timings.json"

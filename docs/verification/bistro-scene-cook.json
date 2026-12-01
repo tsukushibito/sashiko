@@ -1,0 +1,871 @@
+{
+  "baseline_commit": "8c6d3e195ede39f9f87cb5b5212e33820ad1171a",
+  "cpu": "Intel Core i5-14600KF",
+  "os": "Windows x64",
+  "ram_gib": 32,
+  "build": "cargo build --locked --release -p sashiko-asset-cook",
+  "gi_bake": false,
+  "baseline_exe_sha256": "52a4a9015b734820e94c8d5444d20aef9410159d96e109635b00c4a15d9d7a41",
+  "optimized_exe_sha256": "9abdf6f692846714e90ad5b73a8ea8dd30e900687115d23a2d6c49f9ceb05e0e",
+  "measurements": {
+    "base1": {
+      "scene_s": 673.907,
+      "peak_mib": 863.551,
+      "cpu_s": 613.984,
+      "total_s": 675.883,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82"
+    },
+    "base2": {
+      "scene_s": 829.299,
+      "peak_mib": 863.637,
+      "cpu_s": 773.188,
+      "total_s": 835.528,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82"
+    },
+    "base3": {
+      "scene_s": 835.303,
+      "peak_mib": 862.0,
+      "cpu_s": 774.156,
+      "total_s": 840.632,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82"
+    },
+    "before-warm": {
+      "scene_s": 673.809,
+      "peak_mib": 863.121,
+      "cpu_s": 601.828,
+      "total_s": 675.852,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82"
+    },
+    "before-relit": {
+      "scene_s": 857.029,
+      "peak_mib": 863.0,
+      "cpu_s": 803.312,
+      "total_s": 864.348,
+      "scene_hash": "fb85def5ff11966ca609992ae14049209674bca462f9b875abefcbe6d20860d4",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82"
+    },
+    "one": {
+      "scene_s": 623.483,
+      "peak_mib": 858.0,
+      "cpu_s": 564.016,
+      "total_s": 634.459,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 1,
+      "gltf_to_publish_s": 623.356,
+      "stages_s": {
+        "bc_compress": 477.82,
+        "decode": 24.126,
+        "gltf_load": 0.315,
+        "hash_cache_io": 45.961,
+        "image": 560.563,
+        "local_mesh": 14.462,
+        "material": 0.0,
+        "mips": 57.581,
+        "publish": 0.025,
+        "skies": 1.975
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "two": {
+      "scene_s": 213.28,
+      "peak_mib": 889.672,
+      "cpu_s": 317.516,
+      "total_s": 217.176,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 2,
+      "gltf_to_publish_s": 213.254,
+      "stages_s": {
+        "bc_compress": 249.386,
+        "decode": 13.07,
+        "gltf_load": 0.307,
+        "hash_cache_io": 53.46,
+        "image": 293.514,
+        "local_mesh": 15.769,
+        "material": 0.0,
+        "mips": 30.322,
+        "publish": 0.014,
+        "skies": 2.093
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "eight": {
+      "scene_s": 86.687,
+      "peak_mib": 1033.316,
+      "cpu_s": 218.078,
+      "total_s": 93.411,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 8,
+      "gltf_to_publish_s": 86.606,
+      "stages_s": {
+        "bc_compress": 155.592,
+        "decode": 8.479,
+        "gltf_load": 0.288,
+        "hash_cache_io": 61.54,
+        "image": 183.292,
+        "local_mesh": 15.582,
+        "material": 0.0,
+        "mips": 18.715,
+        "publish": 0.016,
+        "skies": 3.114
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "fourteen": {
+      "scene_s": 79.452,
+      "peak_mib": 1175.762,
+      "cpu_s": 215.344,
+      "total_s": 85.045,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 14,
+      "gltf_to_publish_s": 79.42,
+      "stages_s": {
+        "bc_compress": 230.841,
+        "decode": 11.923,
+        "gltf_load": 0.317,
+        "hash_cache_io": 80.442,
+        "image": 270.137,
+        "local_mesh": 16.042,
+        "material": 0.0,
+        "mips": 26.843,
+        "publish": 0.015,
+        "skies": 2.501
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "twenty": {
+      "scene_s": 87.165,
+      "peak_mib": 1309.23,
+      "cpu_s": 217.266,
+      "total_s": 91.298,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 20,
+      "gltf_to_publish_s": 87.045,
+      "stages_s": {
+        "bc_compress": 399.728,
+        "decode": 21.499,
+        "gltf_load": 0.341,
+        "hash_cache_io": 127.098,
+        "image": 471.714,
+        "local_mesh": 15.586,
+        "material": 0.0,
+        "mips": 48.939,
+        "publish": 0.029,
+        "skies": 5.256
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "four1": {
+      "scene_s": 113.759,
+      "peak_mib": 936.746,
+      "cpu_s": 222.312,
+      "total_s": 116.132,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 113.71,
+      "stages_s": {
+        "bc_compress": 154.14,
+        "decode": 7.974,
+        "gltf_load": 0.297,
+        "hash_cache_io": 55.788,
+        "image": 180.183,
+        "local_mesh": 17.51,
+        "material": 0.0,
+        "mips": 17.725,
+        "publish": 0.052,
+        "skies": 3.993
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "four2": {
+      "scene_s": 114.661,
+      "peak_mib": 942.746,
+      "cpu_s": 226.109,
+      "total_s": 118.489,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 114.51,
+      "stages_s": {
+        "bc_compress": 156.001,
+        "decode": 8.271,
+        "gltf_load": 0.307,
+        "hash_cache_io": 54.468,
+        "image": 183.035,
+        "local_mesh": 16.984,
+        "material": 0.0,
+        "mips": 18.274,
+        "publish": 0.034,
+        "skies": 4.43
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "four3": {
+      "scene_s": 120.484,
+      "peak_mib": 937.617,
+      "cpu_s": 230.016,
+      "total_s": 125.394,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 120.371,
+      "stages_s": {
+        "bc_compress": 159.198,
+        "decode": 8.142,
+        "gltf_load": 0.397,
+        "hash_cache_io": 57.79,
+        "image": 185.964,
+        "local_mesh": 18.325,
+        "material": 0.0,
+        "mips": 18.177,
+        "publish": 0.018,
+        "skies": 4.346
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "warm": {
+      "scene_s": 2.271,
+      "peak_mib": 863.598,
+      "cpu_s": 3.359,
+      "total_s": 10.852,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 2.213,
+      "stages_s": {
+        "gltf_load": 0.293,
+        "hash_cache_io": 2.431,
+        "publish": 0.009,
+        "skies": 0.733
+      },
+      "conversions": {
+        "image": {
+          "built": 0,
+          "reused": 405
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "relit": {
+      "scene_s": 2.267,
+      "peak_mib": 863.57,
+      "cpu_s": 3.359,
+      "total_s": 11.514,
+      "scene_hash": "fb85def5ff11966ca609992ae14049209674bca462f9b875abefcbe6d20860d4",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 2.22,
+      "stages_s": {
+        "gltf_load": 0.331,
+        "hash_cache_io": 2.399,
+        "publish": 0.01,
+        "skies": 0.752
+      },
+      "conversions": {
+        "image": {
+          "built": 0,
+          "reused": 405
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "relit-reference": {
+      "scene_s": 118.111,
+      "peak_mib": 935.312,
+      "cpu_s": 220.156,
+      "total_s": 128.059,
+      "scene_hash": "fb85def5ff11966ca609992ae14049209674bca462f9b875abefcbe6d20860d4",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 4,
+      "gltf_to_publish_s": 117.935,
+      "stages_s": {
+        "bc_compress": 169.286,
+        "decode": 9.143,
+        "gltf_load": 0.338,
+        "hash_cache_io": 57.543,
+        "image": 199.226,
+        "local_mesh": 17.974,
+        "material": 0.0,
+        "mips": 20.23,
+        "publish": 0.019,
+        "skies": 4.136
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "dx1": {
+      "scene_s": 28.993,
+      "peak_mib": 1489.254,
+      "cpu_s": 48.359,
+      "total_s": 30.904,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 28.034,
+      "stages_s": {
+        "bc_compress": 8.806,
+        "decode": 9.742,
+        "gltf_load": 0.299,
+        "hash_cache_io": 29.282,
+        "image": 40.166,
+        "local_mesh": 7.014,
+        "material": 0.0,
+        "mips": 21.016,
+        "publish": 0.015,
+        "skies": 1.061
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "dx2": {
+      "scene_s": 29.589,
+      "peak_mib": 1495.223,
+      "cpu_s": 49.969,
+      "total_s": 39.834,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 29.395,
+      "stages_s": {
+        "bc_compress": 9.118,
+        "decode": 10.747,
+        "gltf_load": 0.331,
+        "hash_cache_io": 30.213,
+        "image": 43.558,
+        "local_mesh": 7.519,
+        "material": 0.0,
+        "mips": 22.77,
+        "publish": 0.009,
+        "skies": 1.232
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "dx3": {
+      "scene_s": 27.468,
+      "peak_mib": 1482.207,
+      "cpu_s": 47.391,
+      "total_s": 35.96,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 27.223,
+      "stages_s": {
+        "bc_compress": 8.94,
+        "decode": 10.892,
+        "gltf_load": 0.342,
+        "hash_cache_io": 31.049,
+        "image": 43.802,
+        "local_mesh": 5.335,
+        "material": 0.0,
+        "mips": 23.101,
+        "publish": 0.007,
+        "skies": 0.767
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "dx-warm": {
+      "scene_s": 3.477,
+      "peak_mib": 1149.922,
+      "cpu_s": 5.797,
+      "total_s": 7.878,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 3.304,
+      "stages_s": {
+        "gltf_load": 0.306,
+        "hash_cache_io": 4.916,
+        "publish": 0.006,
+        "skies": 0.838
+      },
+      "conversions": {
+        "image": {
+          "built": 0,
+          "reused": 405
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "dx-relit": {
+      "scene_s": 3.017,
+      "peak_mib": 1138.367,
+      "cpu_s": 6.0,
+      "total_s": 6.237,
+      "scene_hash": "ad3527995cb0e0eef63e59666276832e9c28159aff93e82457dc5374bd07bb04",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 2.858,
+      "stages_s": {
+        "gltf_load": 0.338,
+        "hash_cache_io": 4.778,
+        "publish": 0.007,
+        "skies": 0.735
+      },
+      "conversions": {
+        "image": {
+          "built": 0,
+          "reused": 405
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "dx-relit-reference": {
+      "scene_s": 35.231,
+      "peak_mib": 1485.004,
+      "cpu_s": 53.5,
+      "total_s": 40.52,
+      "scene_hash": "ad3527995cb0e0eef63e59666276832e9c28159aff93e82457dc5374bd07bb04",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 34.997,
+      "stages_s": {
+        "bc_compress": 10.951,
+        "decode": 13.822,
+        "gltf_load": 0.332,
+        "hash_cache_io": 37.666,
+        "image": 53.826,
+        "local_mesh": 8.3,
+        "material": 0.0,
+        "mips": 28.308,
+        "publish": 0.022,
+        "skies": 1.195
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "dx-cpu": {
+      "scene_s": 37.645,
+      "peak_mib": 1309.203,
+      "cpu_s": 191.938,
+      "total_s": 39.763,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1919,
+      "object_set": "9c9d7328e79162e91f87c7c0ebdf7ea03f63317c3f0b70ad75d95a8993c8a1c2",
+      "image_workers": 20,
+      "texture_encoder": "cpu-texpresso",
+      "gltf_to_publish_s": 37.404,
+      "stages_s": {
+        "bc_compress": 305.193,
+        "decode": 16.877,
+        "gltf_load": 0.297,
+        "hash_cache_io": 75.76,
+        "image": 359.878,
+        "mips": 36.793,
+        "publish": 0.083,
+        "skies": 4.662
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "dx-return": {
+      "scene_s": 2.873,
+      "peak_mib": 1153.824,
+      "cpu_s": 5.656,
+      "total_s": 4.718,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1919,
+      "object_set": "9c9d7328e79162e91f87c7c0ebdf7ea03f63317c3f0b70ad75d95a8993c8a1c2",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 2.704,
+      "stages_s": {
+        "gltf_load": 0.281,
+        "hash_cache_io": 4.673,
+        "publish": 0.008,
+        "skies": 0.744
+      },
+      "conversions": {
+        "image": {
+          "built": 0,
+          "reused": 405
+        },
+        "local_mesh": {
+          "built": 0,
+          "reused": 1591
+        },
+        "material": {
+          "built": 0,
+          "reused": 1591
+        }
+      }
+    },
+    "cpu-default": {
+      "scene_s": 80.824,
+      "peak_mib": 1294.848,
+      "cpu_s": 217.391,
+      "total_s": 82.938,
+      "scene_hash": "229a1cadc2dc1f0df394e82585ca898ee2a614ae16ce4fc8d05c1169877103d8",
+      "object_count": 1717,
+      "object_set": "57d3b66694f2a0c4c78132a6022bd7b830eaf4d02d4b9078d68798567b8e8d82",
+      "image_workers": 20,
+      "texture_encoder": "cpu-texpresso",
+      "gltf_to_publish_s": 79.832,
+      "stages_s": {
+        "bc_compress": 281.5,
+        "decode": 14.456,
+        "gltf_load": 0.305,
+        "hash_cache_io": 104.783,
+        "image": 329.375,
+        "local_mesh": 19.416,
+        "material": 0.0,
+        "mips": 32.778,
+        "publish": 0.045,
+        "skies": 4.74
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    },
+    "gpu-default": {
+      "scene_s": 30.619,
+      "peak_mib": 1474.426,
+      "cpu_s": 51.266,
+      "total_s": 32.468,
+      "scene_hash": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "object_count": 1717,
+      "object_set": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+      "image_workers": 20,
+      "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+      "gltf_to_publish_s": 30.463,
+      "stages_s": {
+        "bc_compress": 9.16,
+        "decode": 10.779,
+        "gltf_load": 0.298,
+        "hash_cache_io": 30.804,
+        "image": 44.048,
+        "local_mesh": 8.423,
+        "material": 0.0,
+        "mips": 23.248,
+        "publish": 0.005,
+        "skies": 1.016
+      },
+      "conversions": {
+        "image": {
+          "built": 203,
+          "reused": 202
+        },
+        "local_mesh": {
+          "built": 1505,
+          "reused": 86
+        },
+        "material": {
+          "built": 5,
+          "reused": 1586
+        }
+      }
+    }
+  },
+  "source_tree_sha256": "09829d6ee7ab444f79ce11f53a7cb3070b91c76f4568c3af37d9ff525d111e29",
+  "recipe_sha256": "e799580c230ba761ecd00255c402b30fc11c1d4ddc6171482c325fb740c13bf8",
+  "cpu_cache_commit": "f7d8debc7e28b98ced619aa3c8f27a51be7ae1f9",
+  "gpu": "NVIDIA GeForce RTX 3060 (12 GiB), driver 610.88, Direct3D 12",
+  "gpu_exe_sha256": "6cd37787b18381f03eba26174d49f95898ea487eb7da3d93fd20f90432192b66",
+  "scope": "scene_s: wall time of scene process from launch to exit. total_s: prepare_scene including sky generation and input staging. No shader packaging, GI bake, coverage analysis or viewer. Source and OS caches not flushed; cold means empty output and conversion cache.",
+  "cpu_s": "Process user + kernel time, sampled every 150 ms; peak_mib is the process peak working set. stages_s sums worker time including queueing; it is not elapsed scene time.",
+  "worker_default": 20,
+  "release_commit": "f9fd1a87e1b6d592649c0c7877fa59e1c235d267",
+  "release_exe_sha256": "229b623a28b702a6abbbd30fd8a4290e6df8893d170eeb51005e75904aeb8380",
+  "quality": {
+    "source_image_recipes": 203,
+    "stride_xy": 17,
+    "manifest_except_image_refs_equal": true,
+    "metrics": {
+      "cpu": {
+        "color_samples": 1347101,
+        "normal_samples": 1171281,
+        "orm_samples": 43926,
+        "alpha_samples": 161052,
+        "alpha_coverage_flips": 4,
+        "color_psnr_db": 60.587,
+        "orm_psnr_db": 68.5302,
+        "mean_normal_error_deg": 0.132408
+      },
+      "gpu": {
+        "color_samples": 1347101,
+        "normal_samples": 1171281,
+        "orm_samples": 43926,
+        "alpha_samples": 161052,
+        "alpha_coverage_flips": 24,
+        "color_psnr_db": 51.144,
+        "orm_psnr_db": 47.8184,
+        "mean_normal_error_deg": 0.178045
+      }
+    }
+  },
+  "viewer_comparison": {
+    "bistro-corner": {
+      "cpu_png_sha256": "11c5cf5604da7e80c6726883d481bf92ef83b8c87cecf249e3ddeaf9696d2f66",
+      "gpu_png_sha256": "082b5c4030dc7c97962947623d94b21285604b550d187e0d4e280db673501685",
+      "cpu_ev": -12.581192016601562,
+      "gpu_ev": -12.581192016601562,
+      "mean_abs_rgb_8bit": 0.9794322273662551,
+      "rgb_psnr_db": 43.28214738816463,
+      "p99_abs_rgb_8bit": 6,
+      "max_abs_rgb_8bit": 106
+    },
+    "street": {
+      "cpu_png_sha256": "d6250d24df8a348dad433bfad7b3b1df24b331e85c4108ee82d9cabb26913928",
+      "gpu_png_sha256": "3afd0ace76bb8a308edc7537d4ecc8a48529e31a6251871ab5b46a19c2c5acd7",
+      "cpu_ev": -13.387825012207031,
+      "gpu_ev": -13.390762329101562,
+      "mean_abs_rgb_8bit": 0.7156021733539094,
+      "rgb_psnr_db": 45.54107734415435,
+      "p99_abs_rgb_8bit": 4,
+      "max_abs_rgb_8bit": 97
+    }
+  }
+}
