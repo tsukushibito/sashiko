@@ -22,6 +22,30 @@ mod film;
 #[path = "scene_viewer/tracing.rs"]
 mod tracing;
 
+#[path = "scene_viewer/meter.rs"]
+mod meter;
+
+fn capture_programs(
+    package: &std::path::Path,
+    technique: sashiko_renderer::pipeline::Technique,
+    backend: sashiko_renderer::core::runtime::RuntimeConfig,
+) -> Result<sashiko_renderer::pipeline::GeometryPrograms, Box<dyn std::error::Error>> {
+    let format = backend.shader_format();
+    // DisplayScene supplies sunlight and baked lighting with no runtime local lights.
+    if technique != sashiko_renderer::pipeline::Technique::Deferred {
+        return Ok(sashiko_renderer::pipeline::GeometryPrograms::metadata(
+            technique, false,
+        ));
+    }
+    let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| package.join("shaders"));
+    let library = sashiko_asset::scene::SceneShaders::open(&root, format)?;
+    sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, |name| {
+        library.read(name)
+    })
+}
+
 static BACKEND: std::sync::OnceLock<RuntimeConfig> = std::sync::OnceLock::new();
 
 fn backend() -> RuntimeConfig {
@@ -256,6 +280,30 @@ fn main() -> PipelineResult<()> {
         None
     };
     let args = args.as_slice();
+    if let [
+        package,
+        view,
+        flag,
+        width,
+        height,
+        output,
+        technique,
+        rest @ ..,
+    ] = args
+        && flag == "--meter"
+    {
+        return meter::capture(
+            Path::new(package),
+            view.to_str().ok_or("invalid view")?,
+            [
+                width.to_str().ok_or("invalid width")?.parse()?,
+                height.to_str().ok_or("invalid height")?.parse()?,
+            ],
+            Path::new(output),
+            technique.to_str().ok_or("invalid technique")?,
+            rest,
+        );
+    }
     if let [package, view, flag, recipe, rest @ ..] = args
         && (flag == "--edit-lighting" || flag == "--preview-lighting")
     {

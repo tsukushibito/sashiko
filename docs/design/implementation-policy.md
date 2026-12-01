@@ -1220,7 +1220,7 @@ Bloomは同寸のシーンリニアRGBA16Fを返し、Compute Programと中間�
 `pbr::ShadowHistory`はカスケードの行列とアプリが供給するキャスター入力の世代で再利用を判定する。
 更新した画像の版とキーはsubmit受理後にまとめて反映する。次フレームは既存のGraphのimportとGPU寿命の契約に従って画像を参照する。
 履歴が持つ画像の登録は、解像度の変更や使用終了時にアプリが明示的に解除する。
-Vulkanのdescriptor予約はComputeのdispatch分を含める。`renderer-scenes`の`renderer-scenes-graph`は公開Graph APIを直接使う例である。
+Vulkanのdescriptor予約はComputeのdispatch分を含める。
 
 ## 12. エンジン統合とPresentation
 

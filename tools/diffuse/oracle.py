@@ -134,7 +134,7 @@ def run(args):
             for api in args.apis:
                 for tech in ("forward", "deferred"):
                     image, _ = capture(
-                        args.meter,
+                        args.viewer,
                         package,
                         "front",
                         api,
@@ -166,6 +166,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cooker", required=True, type=Path)
-    parser.add_argument("--meter", required=True, type=Path)
+    parser.add_argument("--viewer", required=True, type=Path)
     parser.add_argument("--apis", nargs="+", default=["vulkan", "d3d12"])
     run(parser.parse_args())

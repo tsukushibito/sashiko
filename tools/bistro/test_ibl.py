@@ -118,12 +118,6 @@ class IblTests(unittest.TestCase):
         self.assertGreater(value[0], .999)
         self.assertLess(value[1], 1e-6)
 
-    def test_small_runtime_brdf_fixture_matches_reviewed_cook(self):
-        root = Path(__file__).resolve().parents[2]
-        checked_in = root / "examples/renderer-scenes/src/shared/ibl-fixture-brdf.rgba16f"
-        generated = ibl.rgba16_bytes([ibl.brdf_lut(16, 16, samples=1024)])
-        self.assertEqual(checked_in.read_bytes(), generated)
-
     def test_roughness_one_keeps_directional_light_after_runtime_sampling(self):
         normals = np.array([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]],dtype=np.float64)
         source = .6 + ibl.directions(256,128)*np.array([.3,.2,.1])

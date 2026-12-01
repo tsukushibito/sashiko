@@ -384,89 +384,6 @@ if !boxes.is_empty() {
 }
 ```
 
-Bistro と Sponza のクック済みシーンでは、同じ CLI で配置の書き出しとベイクができます。次の例の間隔は 8 m です。生成された JSON を編集してから 2 行目を実行できます。
-
-```text
-renderer-scenes-bake --manifest SCENE/manifest.json --place-reflection-probes 8 --output layout.json
-renderer-scenes-bake --manifest SCENE/manifest.json --reflection-probes layout.json --day-only --output reflections.bin
-```
-
-既定の `floor` は水平な床や屋根から一定の高さに配置します。屋内に絞るには Rust API の `bounds` で高さを指定します。候補が予算を超えた場合は間隔を広げるか、探索範囲を絞ります。
-
-面の向きや階の高さを事前に指定せず、個数を制限する場合は `remedy` を使えます。例えば次のコマンドは、一辺 4 m のボクセルから最大 18 個を選びます。
-
-```text
-renderer-scenes-bake --manifest SCENE/manifest.json --place-reflection-probes 4 --placement-method remedy --max-probes 18 --output layout.json
-```
-
-Rust API では `method: ReflectionPlacementMethod::Remedy` と `max_probes` を設定します。三角形をボクセル境界で切り、向き別に面積と重心を集計します。面に隣接する空ボクセルの中心がキャプチャ候補です。候補から見える近傍の面について、面積、距離、影響ボックス内のフェードから重みを求め、すでに選んだプローブからの改善が最大の候補を順に採用します。配置予算の既定値は 32 です。単体アトラスへ出力する場合は最大 32 個です。
-
-通常の候補を追加する効果が最初の半分を下回るか、通常の候補を使い切り、個数予算に余裕があると、遮蔽を評価して全枠を選び直します。狭い通路では、三角形が通るセルにも、中心に空きがあり対向する面に囲まれた候補を追加します。囲まれたプローブは柱の脇や奥に直接見える面まで影響ボックスを広げます。既存のシーンに反映するには配置JSONを再生成して、そのJSONで反射プローブを再ベイクします。ライトマップは再利用できます。[配置時間と画質の比較](../verification/current.md#remedy-enclosure)
-
-品質チェックと自動修正を使う場合は、配置コマンドに `--repair-placement` を追加し、反射ベイクと同じ照明プリセットと環境を指定してください。次は Sponza の例です。
-
-```powershell
-renderer-scenes-bake --manifest SCENE/manifest.json --place-reflection-probes 2 --placement-method remedy --max-probes 22 --look o3de-atrium --ibl-manifest SKY/manifest.json --repair-placement --output layout.json > quality.json
-```
-
-`layout.json` はそのまま `--reflection-probes` に渡せます。標準出力の JSON には、採否と理由（`decision`）、判定用の受光点における当初・候補・採用後の誤差（`before`、`proposed`、`after`）、最大誤差の位置、品質チェックの秒数を記録します。`changed_probe_index` は0始まりです。`NoReceivers` は評価点が得られなかったことを表します。照明は昼の1条件です。Rust では生成した配置を `BakeScene::repair_reflection_placement` に渡します。[評価方法と実測値](../verification/current.md#reflection-placement-repair)
-
-配置は静的ジオメトリで決まり、カメラ、材質の反射率、部位名を入力に使いません。アルファマスクの可視性はレイで判定しますが、テクスチャに穴がある面もボクセルを占有します。細い通路や小さな張り出しを解像したい場合はボクセルを小さくします。軸方向の 6 本のレイで合わせた箱は、斜めの壁や出入口では実際の空間をまたぐことがあります。ベイク前に JSON で位置と箱を調整できます。
-
-### Bistro で試す
-
-拡散照度プローブは既定で一次 SH（L1、RGB 4 係数）を使います。二次 SH（L2、RGB 9 係数）でベイクするには、下の `renderer-scenes-bake` コマンドに `--probe-sh l2` を追加してください。Rust API ではベイク時に `ProbeSettings { sh_order: ProbeShOrder::L2, ..Default::default() }` を渡します。描画側はアセットから次数を読み取ります。ライトマップのテクセル数と鏡面プローブの設定は独立です。
-
-[Bistro の cook と IBL](development.md#bistro-b3) の後、以下をリポジトリのルートで実行します。
-
-```powershell
-cargo run --release -p renderer-scenes --features bake-tool,vulkan --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --output .tools/bistro.gi --samples 96
-cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --look lumberyard-day --view bistro-corner --baked-lighting .tools/bistro.gi --pipeline forward-plus --white-sphere -14 2.7 0.65 --time-sweep --frames 5 --width 800 --height 450 --output .tools/bistro-gi
-```
-
-`--output .tools/bistro.gi` は世代を示す JSON を書きます。同じディレクトリの `lighting-objects/` に配置索引、GPU 用ライトマップ各ページ、照度プローブが SHA-256 名で入ります。配布・コピー時は `bistro.gi` と `lighting-objects/` を一緒に渡してください。同じ出力先への再ベイクでは成果物の書き込み後に JSON を置き換えます。旧世代の JSON を保存しておけば、その参照先が残っている間は旧版を再度ロードできます。従来の単一ファイルを使っていた場合は別名で再ベイクしてください。
-
-昼の静的ライトマップを短時間で比較するには、通常の `renderer-scenes-bake` の manifest・IBL・look に `--day-only --backend vulkan --samples 128 --benchmark-seed 17 --output run-a.json` を加える。各ページを約 32,768 受光点の区画に分け、区画ごとに連続する最大 512 点を抽出する。通常のバッチ幅で積分し、全ページと照度プローブの書き出しは一時ファイルで計測する。出力 JSON に cook・照明の識別子、レイ数、抽出位置を決める seed、ページ別の件数、線形 RGB 照度、経過時間を記録する。比較する両実装で同じ seed を使い、採用候補を seed 43 でも確認する。`estimated_seconds` は、各ページの積分経過時間だけを受光点数で換算した値。GPU タイムスタンプとホストの完了待ちは重なる。どちらも積分経過時間に含まれる。
-
-`--backend vulkan` は対応 GPU で静的ライトマップに Ray Query を使う。`vulkan-rt` はその経路を要求し、`vulkan-software` は従来の Compute BVH を選ぶ。照度プローブは両方とも Vulkan Compute で焼く。`--diffuse-reference` にこれらのバックエンドを指定すると、少数の既知の受光点を同じ実装で評価できる。CPU 高サンプル参照には `--backend cpu` を指定する。
-
-`--fixture` は配布アセットなしでベイクと描画を試せます。`--backend cpu|vulkan|d3d12|auto` はベイクの実行先を選びます。Auto は利用可能な GPU を準備できなければ CPU を使います。`--spacing` と `--max-depth` は照度プローブを調整します。クックは有効な glTF TEXCOORD_1 を再利用し、欠損・重複する場合は xatlas で生成します。クック時の `--texels-per-metre` の既定値は 4、ベイクは 128 rays/受光テクセル、昼・中間・夕方の３条件です。`--estimate` は配置数、面数、ページ数、テクセル数、照度のデータ量を計算して終了します。`--lightmap-texels N` は条件ごとの全ページに対する上限です。超過時は書き出し前に停止します。旧形式の静的ライトマップを使っていたシーンはジオメトリから再クックしてください。`--endpoints-only` で同じ配置に昼と夕方だけを焼いて比較できます。出力には cook と照明プリセットの識別子を保存します。入力を変更したら再ベイクし、新しい出力名を指定してください。
-
-`--scenario-blend 0.5` は中間時刻を固定します。`--time-sweep` のオフスクリーン実行は先頭、中間、末尾を保存します。`--gi-debug sources` はライトマップを橙、プローブを青系で表示し、`irradiance` は拡散照度、`weights` は有効なプローブ重みの合計を表示します。[実機の比較画像](../verification/current.md#bistro-baked-lighting)
-
-### Bistro で局所的な鏡面反射を使う
-
-`examples/renderer-scenes/assets/bistro/reflection-probes.json` の各項目に、キャプチャ位置、箱の最小・最大座標、境界から内側へのフェード幅をメートルで指定します。ひさし下と奥の客席で 1 個ずつ使っています。アセットビルドでは `BakeScene::bake_reflection_probes(&placements, [day, dusk])?` を呼びます。
-
-```powershell
-cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes.json --output .tools/bistro.reflections
-cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --look lumberyard-day --view bistro-corner --reflection-probes .tools/bistro.reflections --baked-lighting .tools/bistro.gi --frames 5 --width 960 --height 530 --output .tools/bistro-local
-```
-
-拡散と鏡面は個別に有効化できます。局所反射だけなら `ProbeLighting { diffuse: None, reflections: Some(&reflections) }` をロードします。標準 PBR が BRDF LUT を用意します。大域反射も使う場合は `input.environment` を指定します。
-
-ベイク時の `--day-only` は昼だけを保存します。`--ibl-manifest FILE` は `lumberyard-day` の大域反射と同じ経緯度画像の先頭 mip と強度を使います。昼夕をベイクする場合、夕方の空は昼からの RGB 比で着色します。実行時は同じ IBL と look を指定してください。画像・向き・強度はロード時に照合されます。
-
-反射の配布形式は `cook.py --texture-policy` の JSON で `{"reflection_probes":"bc6h"}`（既定）または `"rgba32f"` を指定します。`renderer-scenes-bake` は cook 済み manifest から設定を読み、比較時は `--reflection-format rgba32f` で上書きできます。BC6H でベイクする端末では `python -m pip install -r tools/bistro/requirements.txt` を実行した環境を使ってください。実行時は両形式とも同じ `--reflection-probes FILE` で読み込みます。
-
-`--reflection-debug weights` は第 1 箱を赤、第 2 箱を緑、グローバル寄与を青で表示します。`--reflection-debug radiance --time-sweep` は材質 BRDF を掛ける前の HDR を昼・中間・夕方で保存します。`--reflection-spheres -10 0.85 0 --reflection-spheres-to 7 0.85 7` を標準の direct 描画に追加すると、粗さ 0.08 と 0.55 の金属球が路上からひさし下を通って客席へ移動します。通常表示、プローブ無効、重み表示、radiance の各出力を使う[数値比較と実機画像](../verification/current.md#bistro-local-reflections)も参照してください。
-
-### 動く物体でベイク済みの間接光を遮る
-
-標準 PBR で、歩く人物と移動する小物の影を床や壁のライトマップに落とせます。次のデモは外部アセット不要です。同じカメラとポーズで比較するには、次のコマンドで `full` を `half` または `off` に変えて出力先を分けます。
-
-```powershell
-cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --pipeline forward --indirect-shadow-demo full --width 960 --height 540 --frames 120 --output build/shadow-full
-```
-
-WebGPU ビューアは `?scene=indirect-shadow`、`indirect-shadow-half`、`indirect-shadow-off` に対応します。実行中はシーン選択で切り替えられます。ネイティブの `--shadow-layout prop|single|offscreen|spread|dense` は同じアニメーションで画面内の候補数と重なりを変えます。
-
-1. 資産の準備時に `MeshData::with_shadow_proxies` でカプセルを設定します。`pbr::ShadowProxy` にメッシュ空間の `ShadowCapsule` と、剛体なら `joint: None`、関節に追従する場合はジョイント番号を指定します。両端が同じなら球です。
-2. 通常どおり個体を `SceneAssets` に登録し、静的面に対応するライトマップと拡散プローブを `load_surface_lighting` でロードします。標準描画では各個体の変換とポーズから毎フレーム自動で収集します。`ModelInstance` は最細 LOD の先頭パーツにモデル全体の形状を持たせると、材質分割や LOD 切替でも一度だけ収集します。個別の `RenderObject` は `indirect_shadow_source` で無効化できます。
-3. カメラの `pbr::ViewInput::indirect_shadows` に `IndirectShadowMode::{Off, Full, Half}` のいずれかを指定します。Full が既定です。Half は単一サンプルで使えます。ビューごとの切替にレンダラーの再作成は不要です。
-
-遮蔽がかかるのはライトマップを持つ OPAQUE / MASK 面の拡散間接光です。プローブの照度に方向性がある場所では明るい側と反対に影が伸び、等方的な場所では接地部を中心に暗くなります。[実機比較と測定条件](../verification/current.md#directional-indirect-shadows)
-
 ## メッシュと材質からビューを描く
 
 ```powershell
@@ -544,122 +461,12 @@ cargo run --locked -p sashiko-renderer-core --no-default-features --features vul
 cargo run --locked -p sashiko-renderer-core --no-default-features --features d3d12,presentation --example windowed -- --api d3d12
 ```
 
-<a id="webgpu-scenes"></a>
-
-### Bistro と Sponza を Web ブラウザで開く
-
-Python 3.11 以降を使い、WASM と静的ページをビルドします。ビルド時の `wasm-bindgen` CLI は `Cargo.lock` と同じバージョンを使います。CLI のインストールコマンドはビルドスクリプトにも表示されます。
-
-```powershell
-rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-bindgen-cli --version 0.2.130
-python tools/renderer-scenes/build_web.py --out build/renderer-scenes-web
-```
-
-各シーンの UV 付き cook、IBL、対応する昼の GI と反射プローブを用意します。以下は各入力ディレクトリを `BISTRO` と `SPONZA` とした例です。シーン切り替えに必要な両方のパッケージを同じサイトに置きます。
-
-```powershell
-python tools/renderer-scenes/package_web_scene.py --scene bistro --manifest BISTRO/cooked/manifest.json --ibl-manifest BISTRO/ibl/manifest.json --baked-lighting BISTRO/day.gi --reflection-probes BISTRO/day.reflections --site build/renderer-scenes-web
-python tools/renderer-scenes/package_web_scene.py --scene sponza --manifest SPONZA/cooked/manifest.json --ibl-manifest SPONZA/ibl/manifest.json --baked-lighting SPONZA/day.gi --reflection-probes SPONZA/day.reflections --site build/renderer-scenes-web
-python -m http.server 8000 --bind 127.0.0.1 --directory build/renderer-scenes-web
-```
-
-Windows の Chrome または Edge で `http://localhost:8000/` を開きます。シーンと代表視点を上部で選べます。Canvas をドラッグして向きを変え、WASD で移動、Q / E で下降・上昇します。「Reset camera」で選択中の視点に戻ります。表示中の視点を共有する例は `?scene=sponza&view=gallery` です。小規模な組み込みシーンは素材の用意前でも `?scene=fixture` で開けます。別の端末に配信する場合は HTTPS を使います。
-
-既存ページには、生成した `viewer.js` と `pkg/` とシーンを配置し、表示サイズを CSS で指定した Canvas を渡します。ホストが描画周期を管理する場合は、前の呼び出しが完了した後で `await view.frame(timeInMilliseconds)` を呼びます。
-
-```js
-import { attachScene } from "./viewer.js";
-
-const canvas = document.querySelector("canvas");
-const statusElement = document.querySelector('[role="status"]');
-const view = await attachScene(canvas, "./scenes/sponza/scene.json", {
-    onProgress: message => { statusElement.textContent = message; },
-    onError: error => { statusElement.textContent = String(error); },
-});
-view.start();
-document.querySelector("#close").addEventListener("click", () => view.dispose(), { once: true });
-```
-
-`stop()` で自動描画を止め、`start()` で再開します。ホストが Canvas の描画解像度を直接決める場合は初期化時に `autoResize: false` を指定します。GPU を失った場合はエラー通知後に `dispose()` して同じ Canvas に接続し直します。[ブラウザホスト](../../examples/renderer-scenes/web/viewer.js)
-
-**Bistroの小さなシーンを描画する**
-
-`renderer-scenes`の`renderer-scenes-graph`は公開Graph APIを使い、Rustでパスを定義して描画パイプラインを組み立てます。
-同じパッケージの`renderer-scenes`は公開のPBR Forward、Forward+、Deferredと比較用の描画構成を組み立てます。どちらも`--fixture`で小さなシーンを描画し、
-レポートとキャプチャを出力します。実行ごとに新しい出力先を指定します。
-
-```powershell
-cargo run --locked --release -p renderer-scenes --no-default-features --features vulkan --bin renderer-scenes-graph -- --api vulkan --fixture --output .tools/bistro-rust-fixture
-cargo run --locked --release -p renderer-scenes --no-default-features --features vulkan --bin renderer-scenes -- --api vulkan --fixture --output .tools/bistro-pipeline-fixture
-```
-
-Bistroで全シーンを描画するには[Bistroのcook・描画手順](development.md#bistro-pbr)を参照してください。
-
 <a id="bistro-daylight"></a>
-
-### Bistro 屋外の昼景
-
-Bistro はフレームごとにカメラ行列、クリップ距離、太陽の方向・照度をまとめます。標準 PBR はその値からビューを組み立て、手動 Graph は GPU へ転送する境界で uniform に変換します。
-
-両方の実行例で `--look lumberyard-day` を指定できます。日向の石畳と日陰の店舗を一緒に比較できる視点が `bistro-corner` です。太陽、環境光の強さ、背景色はサンプルがロード時に設定し、各視点で共有します。露出は EV +1 です。省略時は検証用の `reference` を使います。
-
-[現行 Bistro と ORCA 公式画像の見開き・拡大比較](../verification/current.md#bistro-daylight)を再生成するには、上記のベイク手順で昼の HDR 環境から作成した 3 時刻の拡散アセットと局所反射アセットを使います。公式画像を `.tools/Bistro_Exterior_1.png` に保存して次を実行します。[ORCA 屋外画像 1](https://d29g4g2dyqv443.cloudfront.net/sites/default/files/akamai/Bistro_Exterior_1.png)
-
-```powershell
-cargo run --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake -- --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes.json --output .tools/bistro-hdr-day.reflections
-cargo run --release -p renderer-scenes --features vulkan --bin renderer-scenes -- --api vulkan --pipeline forward --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --baked-lighting .tools/bistro.gi --reflection-probes .tools/bistro-hdr-day.reflections --look lumberyard-day --view bistro-corner --scenario-blend 0 --width 1920 --height 1061 --output .tools/current-orca-day
-python tools/bistro/compare_daylight.py .tools/Bistro_Exterior_1.png .tools/current-orca-day .tools/orca-day.png --details .tools/orca-details.png
-```
-
 <a id="bistro-lighting-debug"></a>
-
-照明を分離するには、標準 Forward の `renderer-scenes` に `--lighting-pass base-color|direct|diffuse|diffuse-no-ao|specular|local-specular|emissive` のいずれかを指定します。省略時は通常の合成です。ロード時に入力を切り替え、通常と同じ標準シェーダーで材質、アルファ、影を評価します。間接照度を白い拡散面で見るには既存の `--gi-debug irradiance` を使います。各成分の比較にはトーンマッピング前の `hdr.bin` を使います。
-
-次のコマンドは同じカメラ・時刻で 10 回撮影し、照明の内訳、同じ HDR を使った露出とトーンカーブの比較、グローバル鏡面の寄与を変えた部分比較を保存します。標準出力に線形 RGB・輝度と表示 RGB・輝度の領域統計、成分再合成誤差を出します。既存キャプチャから再集計するときは最初の 3 引数だけを渡します。
-
-```powershell
-cargo build --release -p renderer-scenes --features vulkan --bin renderer-scenes
-python tools/bistro/diagnose_daylight.py .tools/Bistro_Exterior_1.png .tools/bistro-passes .tools/bistro-debug --bistro target/release/renderer-scenes.exe --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --baked-lighting .tools/bistro.gi --reflection-probes .tools/bistro-hdr-day.reflections
-```
-
 <a id="bistro-awning-reference"></a>
-
-中央のひさしの鏡面反射を実形状に照らして検証するには、上で撮った `beauty`、`base-color`、`specular` のキャプチャを使います。次のツールは同じ画素の受光位置と材質を復元し、CPU ベイカーで昼の HDR・太陽を使って鏡面を積分します。出力は 3 測定域の表示色見本と、空・形状別の線形 RGB、現行 GPU、形状なし対照、半分のサンプル数との比較を収めた JSON です。[実測結果](../verification/current.md#bistro-awning-rays)
-
-```powershell
-cargo build --locked --release -p renderer-scenes --features bake-tool --bin renderer-scenes-bake
-python tools/bistro/awning_reference.py .tools/bistro-cook/full-a3/manifest.json .tools/b3/ibl-final/manifest.json .tools/bistro-passes target/release/renderer-scenes-bake.exe .tools/Bistro_Exterior_1.png .tools/awning-reference
-```
-
 <a id="bistro-upper-probe"></a>
 
-ひさし上面の局所反射を試すには、元の 2 個に上面用を加えた配置から昼のアトラスを焼きます。次の例は上で作った `.tools/bistro-passes` を比較元に使い、通常色・鏡面・重みを 1920 × 1061 で取得します。比較ツールは GPU の深度・アセット識別子を照合し、3 地点の鏡面輝度、周辺の表示色差、比較図を出力します。[比較図と実測値](../verification/current.md#bistro-awning-probe-trial)
-
-```powershell
-$trial = '.tools/bistro-upper-awning'
-New-Item -ItemType Directory -Force -Path $trial | Out-Null
-target/release/renderer-scenes-bake.exe --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --day-only --reflection-probes examples/renderer-scenes/assets/bistro/reflection-probes-awning.json --output "$trial/day.reflections"
-$common = @('--api','vulkan','--pipeline','forward','--manifest','.tools/bistro-cook/full-a3/manifest.json','--ibl-manifest','.tools/b3/ibl-final/manifest.json','--baked-lighting','.tools/bistro.gi','--reflection-probes',"$trial/day.reflections",'--view','bistro-corner','--look','lumberyard-day','--width','1920','--height','1061','--warmup','1','--frames','1','--inflight','1','--aa-off')
-target/release/renderer-scenes.exe @common --lighting-pass beauty --output "$trial/beauty"
-target/release/renderer-scenes.exe @common --lighting-pass specular --output "$trial/specular"
-target/release/renderer-scenes.exe @common --reflection-debug weights --output "$trial/weights"
-python tools/bistro/compare_awning_probe.py .tools/Bistro_Exterior_1.png .tools/bistro-passes $trial docs/verification/bistro-awning-rays.json "$trial/comparison.jpg"
-```
-
-既定の描画設定と昼景プリセットを比較する場合は、次の 960 × 530 の手順を使います。
-
-```powershell
-target/release/renderer-scenes.exe --api vulkan --manifest .tools/bistro-cook/full-a3/manifest.json --ibl-manifest .tools/b3/ibl-final/manifest.json --look lumberyard-day --view bistro-corner --width 960 --height 530 --output .tools/daylight
-```
-
-同じコマンドを `--look reference --output .tools/daylight-before` に変更すると同一構図の比較元を取得できます。次の手順で、公式プレートと両方の SDR キャプチャを並べ、外壁、ひさし、植生、日向と日陰の石畳を計測します。[ORCA の屋外画像 1](https://d29g4g2dyqv443.cloudfront.net/sites/default/files/akamai/Bistro_Exterior_1.png)
-
-```powershell
-python tools/bistro/compare_daylight.py .tools/Bistro_Exterior_1.png .tools/daylight-before .tools/daylight .tools/daylight-comparison.png
-```
-
-移動確認は `--capture-route-clip` で既存ルートの先頭 2 秒を 30 fps で取得します。色・深度と撮影条件は出力先の `route/<frame>/` に入ります。フレーム番号は 60 Hz のルート時間です。[比較結果](../verification/current.md#bistro-daylight)
+Bistro の描画・撮影は[標準ビューアーの手順](#standard-daylight)を参照してください。
 
 ## Windows版に含めるバックエンドを選ぶ
 
@@ -689,8 +496,7 @@ cargo build --locked --release -p sashiko-renderer-core --no-default-features --
 | `pbr_forward` | [標準 PBR Forward](tooling.md#pbr-forward-recipe)で型付き頂点・既定の材質テクスチャ・1×／4×・Bloom・シャドウ再利用・独自HDRパスの接続を確認 | `vulkan`またはWindowsの`d3d12` |
 | `headless` | offscreen描画とPPMへの書き出し | `vulkan` |
 | `windowed` | Windowsの表示ループ、標準／独自Graph、カメラ操作 | Windows、`presentation` と `vulkan` または `d3d12` |
-| `renderer-scenes-graph` | 公開Graph APIを使ったRustのパス定義と合成 | `vulkan` またはWindowsの`d3d12` |
-| `renderer-scenes` | [シーン描画とシャドウ再利用](tooling.md#bistro-scene-pipeline)、Bloom、トーンマッピング、SDR出力、[材質Programの切り替え](tooling.md#material-shader-build) | `vulkan`またはWindowsの`d3d12`。表示はWindowsと`presentation`。全シーンはcook済み素材とIBLが必要 |
+| `scene-viewer` | パッケージ済みシーンの表示と撮影 | Vulkan または Windows の D3D12 |
 | `frame_loop` | [フレーム進行、履歴、アセット更新](development.md#frame-loop) | `vulkan`。計測モードはrelease |
 | `engine_workloads` | [大メッシュ、マルチView、アセット差し替え](development.md#engine-workloads) | `vulkan`。計測モードはrelease |
 | `profile_workload` | [CPUプロファイル用のヘッドレス転送負荷](development.md#cpu-profile-workload) | Windows、`vulkan` または `d3d12` |
@@ -706,11 +512,7 @@ Bistroの全シーン以外の実行には、リポジトリに含まれる小�
 実行済みの結果は[検証状況](../verification/current.md)に置いています。
 
 通常のCIでは、小さなCPU fixtureで準備APIとGraph構築を検証します。
-`pbr_forward`のCPUテストと両方のBistroサンプルのビルドは、LinuxのVulkan構成とWindowsの二API・表示構成で確認します。
-BistroのCLI、シェーダーとの接続、レシピのCPUテストはWindowsで各版を一度ずつ実行します。
-Bistroの実GPUテストは`cargo test -p renderer-scenes --lib`に対象featureと`-- --ignored`を指定して実行します。
-
-`rust_pipeline`と`pbr_forward`の入口は`crates/sashiko-renderer/examples/`、Bistroの2つの入口は`examples/renderer-scenes/src/bin/`にあります。
+`scene-viewer` は Linux の Vulkan 構成と Windows の Vulkan・D3D12 構成でビルドします。
 ほかの入口は`crates/sashiko-renderer-core/examples/`にあり、試験や計測と共用するfixtureのRustコードは`crates/sashiko-renderer-core/fixtures/`にあります。
 
 
@@ -734,4 +536,5 @@ scene-viewer PACKAGE a --display-capture game.png
 scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```
 
-比較撮影には従来の `--capture`、物理量には `--film` または `diffuse-meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、露出値の読み戻しを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)
+線形 RGBA16F の測光画像は `scene-viewer --api vulkan PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]` で保存できます。
+比較撮影には従来の `--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、露出値の読み戻しを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)

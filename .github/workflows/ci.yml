@@ -158,32 +158,13 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the shipping browser target
-        run: cargo check --locked --release --lib -p renderer-scenes --target wasm32-unknown-unknown --features webgpu
-      - name: Build the validation-enabled viewer
-        run: python -B tools/renderer-scenes/build_web.py --out build/webgpu --development-validation
+        run: cargo check --locked --release --lib -p sashiko-renderer --target wasm32-unknown-unknown --features webgpu
       - name: Install browser verification dependencies
         run: |
-          python -m pip install numpy==1.26.4 Pillow==11.1.0 psutil==7.0.0 playwright==1.65.0
+          python -m pip install playwright==1.65.0
           python -m playwright install chromium --no-shell
       - name: Test the public WebGPU runtime on Chromium with SwiftShader
         run: python -B tools/run_webgpu_tests.py --channel chromium --software --development-validation
-      - name: Run the packaged viewer on Chromium with SwiftShader
-        run: python -B tools/renderer-scenes/verify_web.py build/webgpu --channel chromium --software --output build/webgpu-result
-      - name: Compare the rendered fixture with its accepted SwiftShader image
-        run: python -B tools/diagnostics/visual_diff.py compare tools/diagnostics/fixture-shadowed.png build/webgpu-result/fixture-shadowed/canvas.png build/visual-comparison --channel-tolerance 2 --changed-fraction 0.001
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: diagnostic-visual-comparison
-          path: build/visual-comparison/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: webgpu-fixture
-          path: build/webgpu-result/
-          if-no-files-found: ignore
-
   browser-jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
@@ -387,11 +368,11 @@ jobs:
       - name: Test frame loop contracts without GPU access
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --locked -p sashiko-renderer-core --example frame_loop --release --no-default-features --features vulkan
-      - name: Check Bistro with its standalone dependency features
+      - name: Check the scene viewer on native backends
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
-          cargo check --locked -p renderer-scenes --all-targets --no-default-features --features $env:BACKEND
+          cargo check --locked -p renderer-scenes --bin scene-viewer --features scene-film,scene-stream-metrics,$env:BACKEND
       - name: Build and test the PBR Forward example without GPU access
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
@@ -399,12 +380,12 @@ jobs:
           cargo check --locked -p sashiko-renderer --example pbr_forward --no-default-features --features $env:BACKEND
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p sashiko-renderer --test pbr_gpu --no-default-features --features $env:BACKEND
-      - name: Test Bistro sample contracts once without GPU access
+      - name: Test the native scene viewer
         if: matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
           $features = "$env:BACKEND,tracy,development-validation,graph-diagnostics"
-          cargo test --locked -p renderer-scenes --no-default-features --features $features --lib --bins
+          cargo test --locked -p renderer-scenes --no-default-features --features scene-viewer,$features --bin scene-viewer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the CPU frame-memory workload
         if: matrix.backend == 'cpu'
@@ -453,8 +434,6 @@ jobs:
         run: &tracy-tests |
           foreach ($features in $env:TRACY_CONFIGS.Split(' ')) {
             cargo clippy --locked --workspace --all-targets --no-default-features --features $features -- -D warnings
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo test --locked -p renderer-scenes --lib --release --no-default-features --features $features -- shared::trace:: capture_handshake_is_only_available_with_tracy
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 

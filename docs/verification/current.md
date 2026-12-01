@@ -1071,7 +1071,7 @@ Vulkan 1080p の Full の CPU 時間は、人物＋小物 6.0 µs、画面外多
 
 Chrome 158 と Edge 158 の実機 WebGPU で 320 × 180 の Half と Vulkan Forward の SDR 平均絶対差はともに 0.000052 階調。321 × 181 の Forward+・Deferred では密集 256 カプセルで Half → Off → Full を切り替えた。SwiftShader は 16 枚のテクスチャ上限内で 3 描画経路を通過した。60 フレームで Off と Full はそれぞれ Rust の確保と解放が 1,320 回ずつ、Half は 1,380 回ずつ。再確保と測定対象の GPU 資源作成・破棄は全モードで 0 回だった。Half では固定版 wgpu 30.0.2 のブラウザ実装が追加ラスターパスのカラーアタッチメント配列を確保する。残るホスト確保は Beads の `sashiko-v8bk` で追跡する。ブラウザで GPU timestamp は計測していない。
 
-独立した半球積分と近似を `python tools/renderer-scenes/indirect_shadow_reference.py build/shadow-reference` で比較できる。黒球と明るい開口のケースで 16,384 方向を積分し、参照照度の低下が 2% を超える領域の平均絶対誤差を測った。広い開口で無効時 0.04645 → 有効時 0.01466、狭い開口で 0.00941 → 0.00501、左右二つの開口で 0.04097 → 0.02873。広い開口を左右反転すると影の重心の符号も反転した。絶対位置は参照 0.378、近似 0.518。薄壁の反対側で参照上の変化が 0 の領域にも、近似は最大 0.02476 の暗化を生じた。[デモの実行方法](../guides/examples.md#動く物体でベイク済みの間接光を遮る)
+独立した半球積分と近似を `python tools/renderer-scenes/indirect_shadow_reference.py build/shadow-reference` で比較できる。黒球と明るい開口のケースで 16,384 方向を積分し、参照照度の低下が 2% を超える領域の平均絶対誤差を測った。広い開口で無効時 0.04645 → 有効時 0.01466、狭い開口で 0.00941 → 0.00501、左右二つの開口で 0.04097 → 0.02873。広い開口を左右反転すると影の重心の符号も反転した。絶対位置は参照 0.378、近似 0.518。薄壁の反対側で参照上の変化が 0 の領域にも、近似は最大 0.02476 の暗化を生じた。[デモの実行方法](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#動く物体でベイク済みの間接光を遮る)
 
 ## Survivor の運搬箱と Rapier 3D
 
@@ -1448,7 +1448,7 @@ Edge の共有メモリ版では 4 スレッドすべてが参加し、逐次版
 
 ## WebGPU での Bistro・Sponza 表示
 
-Windows の GeForce RTX 3060（12 GiB）で、ホスト所有の Canvas に標準 Forward レシピを描画した。比較元は同じ cook、IBL、GI、反射プローブを使った検証有効の Vulkan。Bistro は `lumberyard-day`、Sponza は `o3de-atrium` を使った。カスケード影に使う行列配列は、WGSL 変換時の行優先設定を固定して CPU 側の格納順に合わせた。[起動と操作](../guides/examples.md#webgpu-scenes)・[比較の再現手順](../guides/development.md#webgpu-のブラウザ実機試験)
+Windows の GeForce RTX 3060（12 GiB）で、ホスト所有の Canvas に標準 Forward レシピを描画した。比較元は同じ cook、IBL、GI、反射プローブを使った検証有効の Vulkan。Bistro は `lumberyard-day`、Sponza は `o3de-atrium` を使った。カスケード影に使う行列配列は、WGSL 変換時の行優先設定を固定して CPU 側の格納順に合わせた。[起動と操作](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#webgpu-scenes)・[比較の再現手順](../guides/development.md#webgpu-のブラウザ実機試験)
 
 Chrome 158.0.8127.38 の製品構成と Edge 158.0.4370.33 の開発検証構成で、全 7 条件の判定と許容誤差を超えた画素数は一致した。影を有効にした標準状態の結果を示す。数値は既存の許容誤差を超えた画素数で、各面とも全画素の 0.1% 以内が合格条件。SDR は 3 コード値、HDR は絶対 0.005・相対 0.01、深度は絶対 0.000002 を使った。
 
@@ -1774,7 +1774,7 @@ Sponza の昼、同じ 9,355 プローブに 32 rays/probe で Vulkan ベイク�
 
 CPU の解析解テストで回転した二次の照明分布を照合し、CPU・Vulkan・D3D12 間では 1・2・3 条件の全 9 係数の RGB を絶対誤差 0.0005 以内で照合した。実機描画では傾いた法線に対して 5 個の二次項を評価し、3 条件・5 ブレンド位置の結果が参照値から表示色 1 段階以内に収まった。両 API のベイク・描画テストは最適化ビルドで開発検証を有効・無効にして実行し、いずれも通過した。
 
-ファイルの入出力は 1～16 条件で確認。CPU の既定設定で生成した `--fixture --max-depth 1 --samples 32` の GI は従来版と同一（SHA-256 `527594359b9894852df7b08169fb3eea5b9a1be6b05bd11c663788ff22d77a61`）。[ベイク時の指定方法](../guides/examples.md#bistro-で試す)
+ファイルの入出力は 1～16 条件で確認。CPU の既定設定で生成した `--fixture --max-depth 1 --samples 32` の GI は従来版と同一（SHA-256 `527594359b9894852df7b08169fb3eea5b9a1be6b05bd11c663788ff22d77a61`）。[ベイク時の指定方法](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#bistro-で試す)
 
 ## Bistro・Sponza の材質テクスチャ圧縮
 

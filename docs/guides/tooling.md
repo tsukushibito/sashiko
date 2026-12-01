@@ -124,28 +124,6 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 
 ## 実行時に外部シェーダーを読み込む
 
-Bistro の標準・参照レシピと `renderer-scenes-graph` の Neutral トーンマップと SDR 出力は、起動時に
-`--shader-assets DIR`（既定は作業ディレクトリから見た `crates/sashiko-renderer/standard-shaders`）から
-選択した API 用のフラグメントを読み込む。再生成するには、リポジトリのルートで
-`python tools/shaders/cook.py --backend vulkan --output crates/sashiko-renderer/standard-shaders output/tone_neutral.frag output/sdr.frag output/sdr_fxaa.frag`
-を実行する。これはオフスクリーン計測用の組み合わせで、FXAA 切替の比較にも使える。
-ウィンドウ表示では設定に応じて `output/sdr_linear.frag` または `output/sdr_fxaa_linear.frag` を含める。
-D3D12 配布には `--backend d3d12` を指定する。
-WebGPU アプリでは `--backend webgpu` で同じモジュール名から WGSL を生成できる。
-固定版 Naga CLI の場所は `--naga` で指定できる。
-ブラウザ配布には `output/tone_neutral.frag` と `output/sdr_fxaa.frag` の WGSL を含める。
-レビュー済みのハッシュとの照合は Program 作成時に行い、準備と描画で同じ Program を共有する。
-共通の全画面頂点ステージは renderer-core が供給する。
-
-Bistro の Deferred 描画では、標準レシピと手動 Graph のどちらも
-`gbuffer.vert`、`gbuffer.frag`、`deferred_lighting.frag` を取り込む。
-ローカルライトを使うレシピには `deferred_local_lights.frag` も必要になる。
-ブラウザー版は Deferred を選択したときに配布先の `shaders/webgpu/` から必要な WGSL を取得する。
-再生成時は上記の cook コマンドに対象のモジュール名を渡し、ブラウザー版では
-`--backend webgpu --output crates/sashiko-renderer/standard-shaders` を指定する。
-Forward+ でローカルライトを使う場合は、同じ手順で `forward_plus.comp` を追加する。
-標準レシピでは `max_local_lights` が 0 のとき、カリング用モジュールの読み込みと予約を省ける。
-
 アプリのアセット層で、選んだバックエンドのバイナリと、同じビルドで確認したABIを読み込む。
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、
 WebGPU 向けには UTF-8 の WGSL を使う。各ステージの entry は `main`。
@@ -684,51 +662,10 @@ python -B tools/shaders/build_material_programs.py --manifest examples/renderer-
 テンプレートや材質の変更時は該当する組をビルドし直す。実行時のresolverはその組のバイナリと、レビュー済みの
 頂点・定数・リソースのABIおよびアクセス契約を[既存の取込境界](#runtime-shader-import)で照合してProgramを返す。
 
-`renderer-scenes` の `--shader-manifest` は Forward の不透明・半透明描画とシャドウを対象とする。
-不透明と半透明は同じ外部ステージを使い、深度とブレンドの設定を個別に適用する。
-対象構成は Forward 1×、直接描画、インスタンシングなし。取込時に各ステージのバイト列を
-アプリのマニフェストと Renderer のレビュー済みダイジェストの両方で照合する。
-準備済みのProgram三種を`pbr_forward::prepare_with_programs`に渡すと、レシピが頂点・定数・binding・出力と
-ブレンド・深度の互換性を照合する。シェーダーのアクセス範囲と安全性は、取込時のレビュー済み契約に従う。
-
-```powershell
-cargo run --locked --release -p renderer-scenes --no-default-features --features vulkan,d3d12,development-validation --bin renderer-scenes -- --api vulkan --fixture --capture-shadow-maps --shader-manifest .tools/bistro-material-programs/manifest.json --output .tools/bistro-fixture-material-vulkan
-```
-
-D3D12では`--api d3d12`を指定する。全シーンの素材準備と追加の表示手順は[開発ガイド](development.md#bistro-b5)を参照する。
-
 <a id="bistro-scene-pipeline"></a>
-
-### Bistroの描画パイプラインを組み立てる
-
-`renderer-scenes`の`renderer-scenes`は、Forward、Forward+、Deferredに公開PBRレシピを使う。
-`--pipeline`でForward、Forward+、Forward-reference、Deferredを選び、対応するMSAAや描画形式を指定できる。
-Forward-referenceは全点光源を評価する比較用の経路で、サンプルが共通パスから構成する。
-各経路はシャドウからシーンのHDR、[BloomとSDR](#bistro-post-pipeline)までを同じGraphへ追加する。
-Bistroはカメラ、IBL、材質、描画候補とその順序を供給し、
-最終画像をキャプチャまたは表示する。描画寸法が変わるとレシピと一時画像を新しい寸法で準備する。
-
-```powershell
-cargo run --locked --release -p renderer-scenes --no-default-features --features vulkan,d3d12,development-validation --bin renderer-scenes -- --api vulkan --fixture --frames 8 --warmup 2 --capture-shadow-maps --output .tools/bistro-scene-vulkan
-```
-
-D3D12では`--api d3d12`を指定する。
-点光源を含む構成は`--pipeline forward-plus --msaa 4`、G-bufferを使う構成は`--pipeline deferred`を指定する。
-`--submission indirect`でGPU可視判定と不透明の間接描画、標準3方式の`--instances instanced`で直接インスタンシングを確認できる。
-
-Bistroは公開の`ShadowHistory`に遮蔽物の描画条件と光源行列を渡す。再利用できるカスケードの画像は
-前のフレームから取り込み、更新が必要なカスケードだけ深度パスを追加する。後続の照明パスは
-選択されたカスケードの画像を読む。更新した画像と判定キーはsubmit受理後に次フレームで使えるようにする。
-リサイズ時はキャッシュを破棄する。`--redraw-shadows`は各カスケードを毎フレーム更新する。
-
 <a id="bistro-post-pipeline"></a>
 
-#### BistroのHDRからSDRをつなぐ
-
-`--bloom tent`または`--bloom box`では、公開のBloomレシピが露出前のシーンHDRをComputeで抽出、縮小、ぼかし、合成する。
-`--bloom off`が既定である。標準の出力レシピはPBR Neutralと露出倍率2.0を適用し、
-`--aa-off`を指定するとFXAAを省く。最終画像はオフスクリーンではsRGB、ウィンドウではPresenterがsRGBへ変換するための
-線形出力になる。`--capture-bloom-bypass`はBloomを通さない参照画像も保存する。
+旧 Bistro サンプルの手順は[廃止時の記録](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/tooling.md)を参照。現在の表示と撮影は[標準ビューアー](examples.md#standard-daylight)を使う。
 
 <a id="bistro-tools"></a>
 
@@ -928,8 +865,8 @@ portable版を`.tools/tracy-0.14.1/bin/`へ展開し、通常権限のPowerShell
 OSのUAC・ETW・kernel設定やsampling intervalは変更しない。
 
 ```powershell
-python -B tools/cpu_profile/build.py --package renderer-scenes --bin renderer-scenes --features vulkan,d3d12 --profile release --output .tools/tracy/builds/normal
-python -B tools/cpu_profile/build.py --package renderer-scenes --bin renderer-scenes --features vulkan,d3d12 --profile release --instrumentation tracy --output .tools/tracy/builds/instrumented
+python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --output .tools/tracy/builds/normal
+python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --instrumentation tracy --output .tools/tracy/builds/instrumented
 ```
 
 `--instrumentation tracy`がfeatureを追加し、manifestの`artifact_class`を`tracy-instrumented`として、

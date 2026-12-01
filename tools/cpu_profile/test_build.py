@@ -15,7 +15,7 @@ class BuildTests(unittest.TestCase):
     def test_renderer_bistro_embedded_inputs_are_bound_to_the_build_source(self):
         snapshot = source_snapshot("renderer-scenes")
         for name in ("examples/renderer-scenes/Cargo.toml",
-                     "examples/renderer-scenes/src/shared/ibl-fixture-brdf.rgba16f",
+                     "examples/renderer-scenes/src/bin/scene-viewer.rs",
                      "tools/example-support/Cargo.toml",
                      "examples/renderer-scenes/assets/bistro/conditions.json",
                      "tools/bistro/ibl.py",

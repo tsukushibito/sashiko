@@ -135,7 +135,7 @@ def source_snapshot(package="sashiko-renderer-core"):
         # Bind compiled inputs without hashing the multi-gigabyte scene payloads.
         sources.extend([
             "examples/renderer-scenes/Cargo.toml", "examples/renderer-scenes/src",
-            "examples/renderer-scenes/shader-profiles", "examples/renderer-scenes/web",
+            "examples/renderer-scenes/shader-profiles", "crates/sashiko-asset",
             "examples/renderer-scenes/assets/namaqualand/walk.json",
             "examples/renderer-scenes/assets/bistro/conditions.json",
             "examples/renderer-scenes/assets/sponza/conditions.json", "tools/bistro/ibl.py",
@@ -272,9 +272,11 @@ def build(args):
     instrumentation = getattr(args, "instrumentation", "none")
     features = parse_features(args.features, instrumentation)
     if args.bin is not None or (args.example is None and args.package == "renderer-scenes"):
-        kind, name = "bin", args.bin or "renderer-scenes"
+        kind, name = "bin", args.bin or "scene-viewer"
     else:
         kind, name = "example", args.example or "windowed"
+    if args.package == "renderer-scenes" and name == "scene-viewer":
+        features = sorted(set(features) | {"scene-viewer"})
     command = ["cargo", "build", "--locked", "-p", args.package, "--no-default-features",
                "--profile", args.profile, f"--{kind}", name,
                "--features", ",".join(features), "--message-format=json"]
@@ -334,7 +336,7 @@ def main():
                         default="sashiko-renderer-core")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--example", help="Cargo example (defaults to windowed for sashiko-renderer-core)")
-    target.add_argument("--bin", help="Cargo binary (defaults to renderer-scenes for renderer-scenes)")
+    target.add_argument("--bin", help="Cargo binary (defaults to scene-viewer for renderer-scenes)")
     parser.add_argument("--features", default="vulkan,d3d12,presentation")
     parser.add_argument("--instrumentation", choices=("none", "tracy"), default="none",
                         help="Explicit opt-in; Tracy archives are never normal measurement artifacts")

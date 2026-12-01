@@ -1,48 +1,42 @@
 use sashiko_asset::scene::DisplayScene;
-use sashiko_renderer::core::{
-    runtime::{RuntimeConfig, VulkanConfig},
-    vulkan::ValidationMode,
-};
-use std::{path::Path, time::Duration};
-fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
-    let args: Vec<_> = std::env::args().collect();
-    if !(8..=10).contains(&args.len()) {
-        return Err("usage: diffuse-meter vulkan|d3d12 PACKAGE VIEW WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]".into());
+use std::{ffi::OsString, path::Path, time::Duration};
+
+pub(super) fn capture(
+    package: &Path,
+    view: &str,
+    extent: [u32; 2],
+    output: &Path,
+    technique: &str,
+    rest: &[OsString],
+) -> sashiko_renderer::pipeline::PipelineResult<()> {
+    if rest.len() > 2 {
+        return Err("expected optional frame count and display recipe".into());
     }
-    let api = match args[1].as_str() {
-        "vulkan" => RuntimeConfig::Vulkan(VulkanConfig {
-            validation: ValidationMode::Disabled,
-            ..Default::default()
-        }),
-        #[cfg(all(windows, feature = "d3d12"))]
-        "d3d12" => RuntimeConfig::D3D12(Default::default()),
-        _ => return Err("unknown API".into()),
-    };
-    let extent = [args[4].parse()?, args[5].parse()?];
-    let technique = match args[7].as_str() {
+    let api = super::backend();
+    let technique = match technique {
         "forward" => sashiko_renderer::pipeline::Technique::Forward,
         "deferred" => sashiko_renderer::pipeline::Technique::Deferred,
         _ => return Err("unknown technique".into()),
     };
-    let technique = renderer_scenes::capture_programs(Path::new(&args[2]), technique, api)?;
-    let samples = args
-        .get(8)
-        .map(|s| s.parse::<usize>())
+    let technique = super::capture_programs(package, technique, api)?;
+    let samples = rest
+        .first()
+        .map(|s| s.to_str().unwrap_or("").parse::<usize>())
         .transpose()?
         .unwrap_or(0);
-    let (mut scene, mut renderer) = if let Some(recipe) = args.get(9) {
+    let (mut scene, mut renderer) = if let Some(recipe) = rest.get(1) {
         DisplayScene::headless_display(
-            Path::new(&args[2]),
-            &args[3],
+            package,
+            view,
             extent,
             api,
             technique,
             Some(Path::new(recipe)),
         )?
     } else {
-        DisplayScene::headless_with_programs(Path::new(&args[2]), &args[3], extent, api, technique)?
+        DisplayScene::headless_with_programs(package, view, extent, api, technique)?
     };
-    let pose = scene.settings.views[&args[3]];
+    let pose = scene.settings.views[view];
     scene.select_lods(&pose, extent[1]);
     let mut bytes = vec![0; (extent[0] as usize) * (extent[1] as usize) * 8];
     renderer.set_capture_profiling(samples != 0)?;
@@ -65,7 +59,6 @@ fn main() -> sashiko_renderer::pipeline::PipelineResult<()> {
         }
     }
     println!("{}", serde_json::json!({"graph_gpu_us":gpu_us}));
-    std::fs::write(&args[6], bytes)?;
-    scene.release(&mut renderer.into_runtime()?)?;
-    Ok(())
+    std::fs::write(output, bytes)?;
+    super::finish(scene, renderer.into_runtime()?)
 }

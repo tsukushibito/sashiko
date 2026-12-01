@@ -99,9 +99,9 @@ def settings(distance, height, model):
     )
 
 
-def capture(meter, package, view, api, technique, extent, dest, frames):
+def capture(viewer, package, view, api, technique, extent, dest, frames):
     proc = subprocess.run(
-        [meter, api, package, view, *map(str, extent), dest, technique, str(frames)],
+        [viewer, "--api", api, package, view, "--meter", *map(str, extent), dest, technique, str(frames)],
         check=True,
         stdout=subprocess.PIPE,
         text=True,
@@ -136,7 +136,7 @@ def run(args):
                 for technique in ("forward", "deferred"):
                     key = f"{fixture}-{model}-{api}-{technique}"
                     image, samples = capture(
-                        args.meter,
+                        args.viewer,
                         package,
                         "front",
                         api,
@@ -170,7 +170,7 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cooker", required=True, type=Path)
-    parser.add_argument("--meter", required=True, type=Path)
+    parser.add_argument("--viewer", required=True, type=Path)
     parser.add_argument("--apis", nargs="+", default=["vulkan", "d3d12"])
     parser.add_argument("--frames", type=int, default=12)
     run(parser.parse_args())
