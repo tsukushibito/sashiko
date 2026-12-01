@@ -1,4 +1,8 @@
-use crate::{Cache, Error, gltf::Source, texture::ImageRecipe};
+use crate::{
+    Cache, Error,
+    gltf::Source,
+    texture::{Codec, Encoder, ImageRecipe},
+};
 use sashiko_asset::{BlobRef, Digest};
 use serde::Serialize;
 use std::{
@@ -16,6 +20,9 @@ pub(super) struct Timings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gltf_to_publish_s: Option<f64>,
     pub image_workers: usize,
+    pub texture_encoder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
     pub stages_s: BTreeMap<&'static str, f64>,
     pub conversions: BTreeMap<&'static str, Counts>,
 }
@@ -147,6 +154,68 @@ pub(super) fn textures(
         .into_iter()
         .map(|key| Ok((key, src.image_inputs(key.0)?)))
         .collect::<Result<Vec<_>, Error>>()?;
+    let mut encoder = if jobs
+        .iter()
+        .any(|((_, recipe), _)| recipe.codec != Codec::Rgba8)
+    {
+        Encoder::select()?
+    } else {
+        Encoder::cpu()
+    };
+    if let Some(reason) = &encoder.fallback_reason {
+        eprintln!("scene textures: CPU fallback ({reason})");
+        timings.fallback_reason = Some(reason.clone());
+    }
+    loop {
+        timings.texture_encoder = encoder.identity().into();
+        let mut attempt = Timings::default();
+        let start = Instant::now();
+        match encode_jobs(&jobs, dest, workers, &encoder, &mut attempt) {
+            Ok(images) => {
+                timings.image_workers = attempt.image_workers;
+                timings.merge(attempt);
+                if let Some(path) = std::env::var_os("SASHIKO_STEP_TOOLCHAIN_OUTPUT") {
+                    let probe = std::fs::read(path)?;
+                    let mismatch = String::from_utf8_lossy(&probe)
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("scene-texture-encoder="))
+                        .any(|expected| expected != encoder.identity());
+                    if mismatch {
+                        bypass_step_cache()?;
+                    }
+                }
+                return Ok(images);
+            }
+            Err(error) if encoder.retry_on_cpu() => {
+                eprintln!("GPU texture conversion failed, retrying on CPU: {error}");
+                timings.fallback_reason = Some(error.to_string());
+                timings.add("failed_gpu_attempt", start.elapsed().as_secs_f64());
+            }
+            Err(error) => return Err(error),
+        }
+        bypass_step_cache()?;
+        encoder = Encoder::cpu();
+    }
+}
+
+fn bypass_step_cache() -> Result<(), Error> {
+    if let Some(marker) = std::env::var_os("SASHIKO_STEP_CACHE_BYPASS") {
+        match std::fs::File::create_new(marker) {
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+fn encode_jobs(
+    jobs: &[(Texture, &[u8])],
+    dest: Destination<'_>,
+    workers: usize,
+    encoder: &Encoder,
+    timings: &mut Timings,
+) -> Result<HashMap<Texture, BlobRef>, Error> {
     let next = AtomicUsize::new(0);
     let mut images = HashMap::with_capacity(jobs.len());
     timings.image_workers = workers.min(jobs.len());
@@ -160,12 +229,19 @@ pub(super) fn textures(
                     while let Some(&((index, recipe), bytes)) =
                         jobs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
+                        let mut variant = recipe.key();
+                        if recipe.codec != Codec::Rgba8 {
+                            variant.push('/');
+                            variant.push_str(encoder.identity());
+                        }
                         let result = worker.convert(
                             "image",
-                            &recipe.key(),
+                            &variant,
                             || Ok(bytes.into()),
                             |timings| {
-                                recipe.cook_timed(bytes, |name, seconds| timings.add(name, seconds))
+                                recipe.cook_timed(bytes, encoder, |name, seconds| {
+                                    timings.add(name, seconds)
+                                })
                             },
                         );
                         match result {

@@ -100,7 +100,7 @@ pub(super) fn run(
     directory: &Path,
     args: &[OsString],
 ) -> Result<(), Error> {
-    let mut workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut workers = std::thread::available_parallelism().map_or(1, usize::from);
     let mut cache = None;
     let mut report = None;
     let mut policy = None;

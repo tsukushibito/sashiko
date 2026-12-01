@@ -293,7 +293,7 @@ class Project:
         probe = None
         if "toolchain" in spec:
             probe = subprocess.check_output(expand(spec["toolchain"], vars), cwd=self.root,
-                                            env=child_env, stderr=subprocess.STDOUT).hex()
+                                            env=child_env, stderr=subprocess.STDOUT)
         external = spec.get("external", {})
         for path, pin in external.items():
             relative(path)
@@ -308,10 +308,11 @@ class Project:
             if not executable:
                 raise ValueError(f"missing tool {args[0]}")
             tools["command"] = digest(Path(executable))
-        recipe = key([1, spec, command, inputs, deps, tools, probe, env,
+        recipe = key([1, spec, command, inputs, deps, tools, probe.hex() if probe is not None else None, env,
                       platform.system(), platform.machine()])
         record = self.store / "steps" / recipe
-        if spec.get("cache", True) and record.is_file():
+        cacheable = spec.get("cache", True)
+        if cacheable and record.is_file():
             saved = json.loads(record.read_bytes())
             result = saved["outputs"]
             if saved["checksum"] != key([recipe, result]):
@@ -339,13 +340,20 @@ class Project:
                 self.stats["step_executions"] += 1
                 self.stats["executed_steps"].append(name)
                 vars["conversion_cache"] = self.shared
+                bypass = scratch / "skip-step-cache"
+                child_env["SASHIKO_STEP_CACHE_BYPASS"] = str(bypass)
+                if probe is not None:
+                    probe_output = scratch / "toolchain-output"
+                    probe_output.write_bytes(probe)
+                    child_env["SASHIKO_STEP_TOOLCHAIN_OUTPUT"] = str(probe_output)
                 subprocess.run(expand(args, vars), cwd=vars["input"], env=child_env, check=True)
+                cacheable = cacheable and not bypass.exists()
                 result = {out: {p: self.install(f) for p, f in output_files(vars["out"], out).items()}
                           for out in spec["outputs"]}
-            if spec.get("cache", True):
+            if cacheable:
                 self.stats["manifest_bytes_written"] += publish(
                     record, {"outputs": result, "checksum": key([recipe, result])})
-        if spec.get("cache", True):
+        if cacheable:
             self.records.add(recipe)
         self.active.remove(name)
         self.steps[name] = result

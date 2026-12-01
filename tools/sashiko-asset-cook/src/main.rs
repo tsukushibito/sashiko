@@ -234,6 +234,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
             lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;
         }
+        [cmd] if cmd == "scene-texture-encoder" => println!("{}", texture::Encoder::select()?.identity()),
         [cmd] if cmd == "setup" => setup::install()?,
         [cmd, source] if cmd == "dev" => development::serve(Path::new(source))?,
         [cmd, source] if cmd == "repair" => development::repair(Path::new(source))?,

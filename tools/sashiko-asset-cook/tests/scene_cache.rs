@@ -13,6 +13,7 @@ use std::{
 fn run(root: &Path, output: &str, options: &[&str]) -> Result<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
         .current_dir(root)
+        .env("SASHIKO_TEXTURE_ENCODER", "cpu")
         .args(["scene", "source/narrow.gltf", "recipe.json", output])
         .args(options)
         .output()?)
@@ -20,6 +21,22 @@ fn run(root: &Path, output: &str, options: &[&str]) -> Result<Output> {
 
 fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+#[test]
+fn unavailable_gpu_uses_cpu_in_auto_mode_and_fails_in_gpu_mode() -> Result {
+    let probe = |mode: &str| {
+        Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+            .arg("scene-texture-encoder")
+            .env("SASHIKO_TEXTURE_ENCODER", mode)
+            .env("WGPU_BACKEND", "webgpu")
+            .output()
+    };
+    let result = probe("auto")?;
+    assert!(result.status.success());
+    assert_eq!(std::str::from_utf8(&result.stdout)?.trim(), "cpu-texpresso");
+    assert!(!probe("gpu")?.status.success());
+    Ok(())
 }
 
 #[test]

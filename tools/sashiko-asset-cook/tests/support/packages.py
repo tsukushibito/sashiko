@@ -35,6 +35,8 @@ if "crash" in text:
     os._exit(9)
 if "missing" in text:
     out.unlink()
+if "bypass" in text:
+    Path(os.environ["SASHIKO_STEP_CACHE_BYPASS"]).touch()
 '''
 
 
@@ -127,6 +129,9 @@ def scenario(tmp):
         invoke(repo, "export", output=tmp / "bad", success=False)
         assert not (tmp / "bad").exists()
         assert invoke(repo, "preview", text="edited")["generation"] == version["generation"]
+    (app / "dialogue/a").write_text("bypass")
+    for _ in range(2):
+        assert invoke(repo, text="bypass")["step_executions"] == 1
     (app / "dialogue/a").write_text("edited")
     distribution = tmp / "export"
     invoke(repo, "export", output=distribution)
@@ -174,6 +179,14 @@ files = { "times.json" = "scene:times.json", "scene.json" = "scene:scene/scene.j
         for counts in times["conversions"].values():
             assert counts["built" if label == "first" else "reused"] == 1, times
         assert json.loads((dest / "scene.json").read_bytes())["settings"]["sun_lux"] == lux
+
+    # A device can disappear after the toolchain probe. Publish the usable
+    # package without pinning the fallback output to the probed device.
+    manifest = app / "sashiko-assets.toml"
+    manifest.write_text(manifest.read_text().replace("[steps.scene]", """[steps.scene]
+toolchain = ["{python}", "-c", "print('scene-texture-encoder=missing-device')"]"""))
+    for index in range(2):
+        assert invoke(tmp, "export", output=tmp / f"fallback-{index}")["step_executions"] == 1
 
 
 with tempfile.TemporaryDirectory() as temp:

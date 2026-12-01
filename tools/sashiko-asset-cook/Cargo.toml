@@ -26,5 +26,10 @@ exr = { version = "1.7", default-features = false }
 texpresso = "2.0.2"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+block_compression = { version = "=0.11.0", default-features = false, features = ["bc15", "wgpu"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "dx12", "metal", "gles"] }
+pollster = "0.4"
+
 [lints]
 workspace = true

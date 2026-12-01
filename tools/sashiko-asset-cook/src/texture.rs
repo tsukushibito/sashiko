@@ -6,6 +6,75 @@ use sashiko_asset::{ImageBlobFormat, MaterialSlot};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod gpu;
+
+pub(crate) struct Encoder {
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu: Option<gpu::Gpu>,
+    required: bool,
+    pub fallback_reason: Option<String>,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl Encoder {
+    pub fn cpu() -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu: None,
+            required: false,
+            fallback_reason: None,
+            failed: false.into(),
+        }
+    }
+
+    pub fn select() -> Result<Self, Error> {
+        let mode = std::env::var("SASHIKO_TEXTURE_ENCODER").unwrap_or_else(|_| "auto".into());
+        Self::for_mode(&mode)
+    }
+
+    fn for_mode(mode: &str) -> Result<Self, Error> {
+        match mode {
+            "cpu" => return Ok(Self::cpu()),
+            "auto" | "gpu" => (),
+            _ => return Err(format!("unknown SASHIKO_TEXTURE_ENCODER {mode}").into()),
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let reason = match gpu::Gpu::open() {
+            Ok(gpu) => {
+                return Ok(Self {
+                    gpu: Some(gpu),
+                    required: mode == "gpu",
+                    fallback_reason: None,
+                    failed: false.into(),
+                });
+            }
+            Err(reason) => reason,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let reason = "native GPU encoder unavailable";
+        if mode == "gpu" {
+            return Err(reason.into());
+        }
+        Ok(Self {
+            fallback_reason: Some(reason.to_string()),
+            ..Self::cpu()
+        })
+    }
+
+    pub fn identity(&self) -> &str {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(gpu) = &self.gpu {
+            return &gpu.identity;
+        }
+        "cpu-texpresso"
+    }
+
+    pub fn retry_on_cpu(&self) -> bool {
+        !self.required && self.failed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 pub(crate) const POLICY_FILE: &str = "texture-policy.json";
 
 #[derive(
@@ -93,12 +162,13 @@ impl ImageRecipe {
     }
 
     pub fn cook(self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
-        self.cook_timed(bytes, |_, _| {})
+        self.cook_timed(bytes, &Encoder::cpu(), |_, _| {})
     }
 
     pub fn cook_timed(
         self,
         bytes: &[u8],
+        backend: &Encoder,
         mut record: impl FnMut(&'static str, f64),
     ) -> Result<Vec<u8>, Error> {
         use std::time::Instant;
@@ -151,26 +221,41 @@ impl ImageRecipe {
             },
             ..Default::default()
         };
-        let mut encoded = Vec::new();
-        let mut pixels = blob.pixels.as_mut_slice();
-        for level in 0..blob.mip_levels {
-            let w = (blob.width >> level).max(1) as usize;
-            let h = (blob.height >> level).max(1) as usize;
-            let (mip, rest) = pixels.split_at_mut(w * h * 4);
-            pixels = rest;
-            if self.codec == Codec::Bc5 {
-                // Match XYZ normalization before discarding the positive Z component.
-                for p in mip.as_chunks_mut::<4>().0 {
-                    let n = glam::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 127.5 - 1.;
-                    let unit = n.normalize_or(glam::Vec3::Z);
-                    p[0] = ((unit.x + 1.) * 127.5).round() as u8;
-                    p[1] = ((unit.y + 1.) * 127.5).round() as u8;
-                }
+        if self.codec == Codec::Bc5 {
+            // Match XYZ normalization before discarding the positive Z component.
+            for p in blob.pixels.as_chunks_mut::<4>().0 {
+                let n = glam::Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 127.5 - 1.;
+                let unit = n.normalize_or(glam::Vec3::Z);
+                p[0] = ((unit.x + 1.) * 127.5).round() as u8;
+                p[1] = ((unit.y + 1.) * 127.5).round() as u8;
             }
-            let offset = encoded.len();
-            encoded.resize(offset + encoder.compressed_size(w, h), 0);
-            encoder.compress(mip, w, h, params, &mut encoded[offset..]);
         }
+        let cpu = || {
+            let mut encoded = Vec::new();
+            let mut pixels = blob.pixels.as_slice();
+            for level in 0..blob.mip_levels {
+                let w = (blob.width >> level).max(1) as usize;
+                let h = (blob.height >> level).max(1) as usize;
+                let (mip, rest) = pixels.split_at(w * h * 4);
+                pixels = rest;
+                let offset = encoded.len();
+                encoded.resize(offset + encoder.compressed_size(w, h), 0);
+                encoder.compress(mip, w, h, params, &mut encoded[offset..]);
+            }
+            encoded
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let encoded = if let Some(gpu) = &backend.gpu {
+            gpu.encode(&blob, encoder).inspect_err(|_| {
+                backend
+                    .failed
+                    .store(true, std::sync::atomic::Ordering::Relaxed)
+            })?
+        } else {
+            cpu()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let encoded = cpu();
         record("bc_compress", start.elapsed().as_secs_f64());
         blob.pixels = encoded;
         blob.format = format;
@@ -185,6 +270,16 @@ mod tests {
     #[test]
     fn partial_blocks_preserve_alpha_and_normal_channels_through_the_mip_tail() -> Result<(), Error>
     {
+        check_partial_blocks(&Encoder::cpu())
+    }
+
+    #[test]
+    #[ignore = "requires a hardware GPU BC encoder"]
+    fn gpu_partial_blocks_preserve_alpha_and_normals() -> Result<(), Error> {
+        check_partial_blocks(&Encoder::for_mode("gpu")?)
+    }
+
+    fn check_partial_blocks(backend: &Encoder) -> Result<(), Error> {
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, 7, 3);
         encoder.set_color(png::ColorType::Rgba);
@@ -198,7 +293,9 @@ mod tests {
             (ImageRole::Color, Codec::Auto, texpresso::Format::Bc3),
             (ImageRole::Normal, Codec::Bc5, texpresso::Format::Bc5),
         ] {
-            let image = sashiko_asset::ImageBlob::decode(&ImageRecipe { role, codec }.cook(&png)?)?;
+            let image = sashiko_asset::ImageBlob::decode(
+                &ImageRecipe { role, codec }.cook_timed(&png, backend, |_, _| {})?,
+            )?;
             assert_eq!(
                 (
                     image.width,

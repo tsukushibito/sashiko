@@ -5,7 +5,8 @@ input_root = "../.."
 [steps.scene]
 command = ["{python}", "{input}/tools/renderer-scenes/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}", "--cache", "{conversion_cache}"]
 inputs = ["tools/renderer-scenes/prepare_standard.py", "tools/renderer-scenes/daylight.py", "tools/renderer-scenes/daylight-fit.json", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**"]
-toolchain = ["{python}", "-c", "import sys, numpy; print(sys.version, numpy.__version__)"]
+toolchain = ["{python}", "-c", "import subprocess, sys, numpy; print(sys.version, numpy.__version__); print('scene-texture-encoder=' + subprocess.check_output([sys.argv[1], 'scene-texture-encoder'], encoding='utf-8').strip())", "{cook}"]
+env = ["SASHIKO_TEXTURE_ENCODER", "WGPU_BACKEND"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lighting]
