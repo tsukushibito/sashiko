@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .tools/mdbook-0.5.4
-          curl --fail --location --retry 3 https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-musl.tar.gz --output .tools/mdbook-0.5.4/mdbook.tar.gz
+          curl --fail --location --retry 3 "https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-musl.tar.gz?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output .tools/mdbook-0.5.4/mdbook.tar.gz
           echo '5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89  .tools/mdbook-0.5.4/mdbook.tar.gz' | sha256sum --check
           tar -xzf .tools/mdbook-0.5.4/mdbook.tar.gz -C .tools/mdbook-0.5.4
           .tools/mdbook-0.5.4/mdbook --version
@@ -61,7 +61,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .tools/mdbook-mermaid-0.17.1
-          curl --fail --location --retry 3 https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.1/mdbook-mermaid-v0.17.1-x86_64-unknown-linux-musl.tar.gz --output .tools/mdbook-mermaid-0.17.1/mdbook-mermaid.tar.gz
+          curl --fail --location --retry 3 "https://github.com/badboy/mdbook-mermaid/releases/download/v0.17.1/mdbook-mermaid-v0.17.1-x86_64-unknown-linux-musl.tar.gz?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output .tools/mdbook-mermaid-0.17.1/mdbook-mermaid.tar.gz
           echo '42aca57eea8521971cc595fe4bb853c5b8b7d9f7138a2ec9f14a0a72c210922d  .tools/mdbook-mermaid-0.17.1/mdbook-mermaid.tar.gz' | sha256sum --check
           tar -xzf .tools/mdbook-mermaid-0.17.1/mdbook-mermaid.tar.gz -C .tools/mdbook-mermaid-0.17.1
           echo "$GITHUB_WORKSPACE/.tools/mdbook-mermaid-0.17.1" >> "$GITHUB_PATH"
@@ -146,7 +146,7 @@ jobs:
           $archive = "wasm-bindgen-$version-x86_64-pc-windows-msvc"
           $url = "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$archive.tar.gz"
           $download = Join-Path $env:RUNNER_TEMP "$archive.tar.gz"
-          curl.exe --fail --location --retry 3 $url --output $download
+          curl.exe --fail --location --retry 3 "${url}?run=$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --output $download
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-FileHash $download).Hash -ne '844d23f1b56097549b936dd2e0d561fadebc1e8c9e985d5068b6b919654104ad') {
             throw "Update the pinned SHA-256 when changing wasm-bindgen in Cargo.lock"

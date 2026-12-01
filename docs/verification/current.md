@@ -1,5 +1,8 @@
 # 現行実装の検証状況
 
+シーン表示・測光は `scene-viewer` に統合した。Namaqualand の rock を Vulkan で保存済みの固定露出から再撮影し、統合前の PNG と SHA-256 が一致した（`3ad32a61bcc39de0bb2877012ea015b45b763307b6818f66e4df5b997986bf15`）。64×64 の線形 RGBA16F の取得は Vulkan Forward と D3D12 Deferred で確認した。[実行手順](../guides/examples.md#camera-display)
+
+
 最終確認日は2026-12-01。以下の比較元と実行範囲は各記録に従う。実行手順は[開発ガイド](../guides/development.md)、
 現在の契約は[RenderGraph](../design/rendergraph.md)と[Vulkan設計](../design/vulkan.md)、
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
@@ -437,13 +440,13 @@ MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）�
 
 ### 再実行
 
-Python 3.11、NumPy 1.26.4、SciPy 1.15.3、Pillow 11.1.0を使用。上の配布元からMetalRoughSpheres.glbとCompareNormal.glbを入力ディレクトリに、MERL公式のBRDFDatabase.zipをローカルに置く。以下はWindowsのリポジトリルートでの例。packageの各カメラは `diffuse-meter API PACKAGE VIEW WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES]` で再撮影できる。
+Python 3.11、NumPy 1.26.4、SciPy 1.15.3、Pillow 11.1.0を使用。上の配布元からMetalRoughSpheres.glbとCompareNormal.glbを入力ディレクトリに、MERL公式のBRDFDatabase.zipをローカルに置く。以下はWindowsのリポジトリルートでの例。packageの各カメラは `scene-viewer --api API PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES]` で再撮影できる。
 
 ```powershell
 cargo build --release -p sashiko-asset-cook
-cargo build --release -p renderer-scenes --features diffuse-meter,d3d12 --bin diffuse-meter
+cargo build --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
 $d = 'build/tasks/sashiko-zsjs'
-$bins = @('--cooker','target/release/sashiko-asset-cook.exe','--meter','target/release/diffuse-meter.exe')
+$bins = @('--cooker','target/release/sashiko-asset-cook.exe','--viewer','target/release/scene-viewer.exe')
 python tools/diffuse/capture.py $d "$d/public" @bins
 python tools/diffuse/oracle.py "$d/oracle" @bins
 python tools/diffuse/furnace.py "$d/furnace.json"
