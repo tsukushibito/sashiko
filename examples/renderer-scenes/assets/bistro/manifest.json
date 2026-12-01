@@ -2078,6 +2078,11 @@
       "sha256": "170fb3251c537d723f4051d4dcdcd913d92c841680a0894068922fb87efa6bc7"
     },
     {
+      "path": "docs/verification/bistro-full-scene-bakers-preview.png",
+      "size": 3634589,
+      "sha256": "428fcf13cb9ace03d828f339aa53f5ed37bd5e6a3c257349a9d762ce40d8cdd9"
+    },
+    {
       "path": "docs/verification/bistro-lighting-preview.png",
       "size": 1120448,
       "sha256": "bfb69238600f25834bffa1d6aaa107b6c9d4e14ee741f7038e925471be5dd0f4"
