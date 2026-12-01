@@ -495,8 +495,17 @@ cargo test --locked --workspace --no-default-features --features vulkan
 [CI](../../.github/workflows/ci.yml)はWindows／LinuxとCPU／Vulkan featureを確認し、
 別jobで[cargo-deny](tooling.md#cargo-deny)の依存検査を実行します。
 ワークスペースのdoctestはLinuxのCPU構成（Debug、既定feature無効）で1回実行します。現在の3件は、公開APIから `FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることを確認します。
-`docs/guides/` 直下のMarkdownと `docs/verification/current.md` のいずれか、またはその両方だけを変更したpush・PRでは、HTMLの生成、リンク・画像の検査、Mermaidの再ビルドとChromiumでの描画検証を実行します。ほかのファイルが差分に含まれる場合や比較元を取得できない場合は、Rustとasset-toolsの検証も実行します。
-ワークスペースの単体・統合テスト一式は、Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）の3構成で実行します。
+push・PRでは `changes` のログが変更パスごとの選択理由を示します。[変更判定](../../tools/ci/select_checks.py)は追加・削除を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI・共通描画基盤・Cargo設定の変更は全構成で検証します。
+
+| 変更の例 | 実行する検証 |
+|---|---|
+| ガイド・設計のMarkdown、文書索引、設計PDF | HTML生成、リンク・画像検査、MermaidとChromiumの描画検証。テストfixture・検証用アセットは別途判定します。 |
+| 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成のClippy、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
+| ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
+
+全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
+
+
 各構成では全targetをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
