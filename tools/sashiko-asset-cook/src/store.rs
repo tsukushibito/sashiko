@@ -1,3 +1,4 @@
+use crate::timing::Meter;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -82,7 +83,7 @@ impl Drop for Staged {
     }
 }
 
-fn stage(path: &Path, bytes: &[u8]) -> io::Result<Staged> {
+fn stage(path: &Path, bytes: &[u8], meter: &mut Meter<'_>) -> io::Result<Staged> {
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("missing output directory"))?;
@@ -97,21 +98,25 @@ fn stage(path: &Path, bytes: &[u8]) -> io::Result<Staged> {
             Err(e) => return Err(e),
         };
         let staged = Staged(temp);
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        meter.time("write_all", |_| file.write_all(bytes))?;
+        meter.time("sync_all", |_| file.sync_all())?;
         drop(file);
         return Ok(staged);
     }
 }
 
 pub(super) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let staged = stage(path, bytes)?;
-    fs::rename(&staged.0, path)
+    publish_timed(path, bytes, &mut Meter::default())
+}
+
+pub(super) fn publish_timed(path: &Path, bytes: &[u8], meter: &mut Meter<'_>) -> io::Result<()> {
+    let staged = stage(path, bytes, meter)?;
+    meter.time("rename", |_| fs::rename(&staged.0, path))
 }
 
 /// Publish a new authoring ID once even when two importers start together.
 pub(super) fn create_sidecar(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let staged = stage(path, bytes)?;
+    let staged = stage(path, bytes, &mut Meter::default())?;
     match fs::hard_link(&staged.0, path) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         result => result,

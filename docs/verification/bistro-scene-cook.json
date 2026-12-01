@@ -867,5 +867,458 @@
       "p99_abs_rgb_8bit": 4,
       "max_abs_rgb_8bit": 97
     }
+  },
+  "serial_mesh_material_profile": {
+    "executable_sha256": "7acd35a4847fd9efd2d0cbe9cf1ef51635ec4e92b2f103372d9ecb2d1ce11453",
+    "source_gltf_sha256": "b315387a68be9e28c61cd613f20cc8416211d9cd14f4065b45d30b49583c1431",
+    "recipe_sha256": "e799580c230ba761ecd00255c402b30fc11c1d4ddc6171482c325fb740c13bf8",
+    "scene_sha256": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+    "object_set_sha256": "8b83aa0303b6c2e4a8dac2d57d24e845932ed80baa369b2d90f9875ea42df5bf",
+    "object_count": 1717,
+    "runs": [
+      {
+        "pair": 1,
+        "mode": "cold",
+        "process_s": 62.411251300014555,
+        "timings": {
+          "elapsed_s": 61.0166218,
+          "gltf_to_publish_s": 61.0137041,
+          "image_workers": 20,
+          "image_wall_s": 4.1362877000000005,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_publish": 8.548140199999995,
+              "cache_object_read": 0.2108437999999998,
+              "input_hash": 0.00037090000000000614,
+              "object_hash": 0.1990816999999997,
+              "object_lock": 1.3426717,
+              "output_object_publish": 8.987508199999995,
+              "output_object_read": 0.2289696000000003,
+              "prepare_inputs": 0.4076036999999994,
+              "recipe_key": 0.008168399999999985,
+              "recipe_lock": 1.3921384000000006,
+              "recipe_publish": 10.683573499999994,
+              "recipe_read": 0.22699790000000036,
+              "rename": 5.8285411000000025,
+              "sync_all": 14.387332500000024,
+              "write_all": 1.123161200000001
+            },
+            "material": {
+              "cache_object_publish": 0.0253968,
+              "cache_object_read": 0.0003466,
+              "input_hash": 0.0021399000000000027,
+              "object_hash": 3.7e-06,
+              "object_lock": 0.0025823999999999995,
+              "output_object_publish": 0.0300451,
+              "output_object_read": 0.0003959,
+              "prepare_inputs": 0.014927900000000043,
+              "recipe_key": 0.009941,
+              "recipe_lock": 0.0025594999999999997,
+              "recipe_publish": 0.028185599999999998,
+              "recipe_read": 0.0003497,
+              "rename": 0.0107072,
+              "sync_all": 0.060294000000000014,
+              "write_all": 0.0012346
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 118,
+            "peak_working_bytes": 128653376,
+            "images_per_submission": {
+              "1": 78,
+              "2": 12,
+              "3": 14,
+              "4": 11,
+              "5": 3
+            },
+            "readback_wait_s": 0.6640556000000001
+          },
+          "stages_s": {
+            "bc_compress": 13.342514899999998,
+            "decode": 12.1160185,
+            "gltf_load": 0.3250978,
+            "hash_cache_io": 49.2347766000001,
+            "image": 50.815099399999994,
+            "local_mesh": 19.096430300000023,
+            "material": 5.1099999999999995e-05,
+            "mesh_material_placements_wall": 51.7941067,
+            "mips": 25.040392200000003,
+            "publish": 0.023278,
+            "skies": 4.5873199
+          },
+          "conversions": {
+            "image": {
+              "built": 203,
+              "reused": 202
+            },
+            "local_mesh": {
+              "built": 1505,
+              "reused": 86
+            },
+            "material": {
+              "built": 5,
+              "reused": 1586
+            }
+          }
+        }
+      },
+      {
+        "pair": 1,
+        "mode": "warm",
+        "process_s": 2.6711437000194564,
+        "timings": {
+          "elapsed_s": 2.5704295999999998,
+          "gltf_to_publish_s": 2.5699664,
+          "image_workers": 20,
+          "image_wall_s": 0.8448813,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_read": 0.08890479999999987,
+              "input_hash": 0.00011020000000000181,
+              "object_hash": 0.1357029000000012,
+              "output_object_read": 0.08963539999999996,
+              "prepare_inputs": 0.08568450000000001,
+              "recipe_key": 0.001660199999999979,
+              "recipe_lock": 0.16646279999999988,
+              "recipe_read": 0.0550254999999999
+            },
+            "material": {
+              "cache_object_read": 0.0001728,
+              "input_hash": 0.00019220000000000356,
+              "object_hash": 3e-06,
+              "output_object_read": 0.0001994,
+              "prepare_inputs": 0.0016670000000000077,
+              "recipe_key": 0.001794399999999993,
+              "recipe_lock": 0.0006102999999999999,
+              "recipe_read": 0.0002173
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 0,
+            "peak_working_bytes": 0,
+            "images_per_submission": {},
+            "readback_wait_s": 0.0
+          },
+          "stages_s": {
+            "gltf_load": 0.2951738,
+            "hash_cache_io": 4.582270400000004,
+            "mesh_material_placements_wall": 0.6550078,
+            "publish": 0.0072401,
+            "skies": 0.720906
+          },
+          "conversions": {
+            "image": {
+              "built": 0,
+              "reused": 405
+            },
+            "local_mesh": {
+              "built": 0,
+              "reused": 1591
+            },
+            "material": {
+              "built": 0,
+              "reused": 1591
+            }
+          }
+        }
+      },
+      {
+        "pair": 2,
+        "mode": "cold",
+        "process_s": 48.515358999953605,
+        "timings": {
+          "elapsed_s": 48.3981603,
+          "gltf_to_publish_s": 48.3931869,
+          "image_workers": 20,
+          "image_wall_s": 3.6519955,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_publish": 7.481770599999992,
+              "cache_object_read": 0.1617397999999999,
+              "input_hash": 0.00027390000000000406,
+              "object_hash": 0.13830950000000033,
+              "object_lock": 1.0214742999999988,
+              "output_object_publish": 8.061306099999989,
+              "output_object_read": 0.17459479999999988,
+              "prepare_inputs": 0.3252602999999994,
+              "recipe_key": 0.005933599999999988,
+              "recipe_lock": 1.047285699999999,
+              "recipe_publish": 10.005097899999999,
+              "recipe_read": 0.17097610000000002,
+              "rename": 5.996950400000006,
+              "sync_all": 13.57120060000001,
+              "write_all": 0.8498183000000011
+            },
+            "material": {
+              "cache_object_publish": 0.0353175,
+              "cache_object_read": 0.0005768,
+              "input_hash": 0.0019246999999999982,
+              "object_hash": 6.2e-06,
+              "object_lock": 0.0043295,
+              "output_object_publish": 0.0294288,
+              "output_object_read": 0.0006028,
+              "prepare_inputs": 0.012805700000000014,
+              "recipe_key": 0.008549900000000013,
+              "recipe_lock": 0.0053422,
+              "recipe_publish": 0.0366985,
+              "recipe_read": 0.0007350999999999999,
+              "rename": 0.021504000000000002,
+              "sync_all": 0.05619270000000001,
+              "write_all": 0.0021389
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 129,
+            "peak_working_bytes": 128625936,
+            "images_per_submission": {
+              "1": 87,
+              "2": 22,
+              "3": 8,
+              "4": 12
+            },
+            "readback_wait_s": 0.6312572000000001
+          },
+          "stages_s": {
+            "bc_compress": 11.003485399999999,
+            "decode": 10.133702099999999,
+            "gltf_load": 0.2941204,
+            "hash_cache_io": 43.23600010000008,
+            "image": 43.351789100000005,
+            "local_mesh": 13.8530198,
+            "material": 0.0001331,
+            "mesh_material_placements_wall": 42.8542409,
+            "mips": 21.941894,
+            "publish": 0.0124838,
+            "skies": 1.5270947000000001
+          },
+          "conversions": {
+            "image": {
+              "built": 203,
+              "reused": 202
+            },
+            "local_mesh": {
+              "built": 1505,
+              "reused": 86
+            },
+            "material": {
+              "built": 5,
+              "reused": 1586
+            }
+          }
+        }
+      },
+      {
+        "pair": 2,
+        "mode": "warm",
+        "process_s": 2.7779887999640778,
+        "timings": {
+          "elapsed_s": 2.677997,
+          "gltf_to_publish_s": 2.6773376,
+          "image_workers": 20,
+          "image_wall_s": 0.8821358,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_read": 0.11342350000000029,
+              "input_hash": 0.00011810000000000196,
+              "object_hash": 0.13661760000000106,
+              "output_object_read": 0.11382470000000004,
+              "prepare_inputs": 0.08680629999999999,
+              "recipe_key": 0.0016837999999999745,
+              "recipe_lock": 0.17706089999999955,
+              "recipe_read": 0.08158219999999987
+            },
+            "material": {
+              "cache_object_read": 0.0002363,
+              "input_hash": 0.00020400000000000366,
+              "object_hash": 3.2000000000000003e-06,
+              "output_object_read": 0.0002608,
+              "prepare_inputs": 0.001983599999999994,
+              "recipe_key": 0.001901400000000003,
+              "recipe_lock": 0.0005969,
+              "recipe_read": 0.00030280000000000004
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 0,
+            "peak_working_bytes": 0,
+            "images_per_submission": {},
+            "readback_wait_s": 0.0
+          },
+          "stages_s": {
+            "gltf_load": 0.2895341,
+            "hash_cache_io": 4.703383499999997,
+            "mesh_material_placements_wall": 0.7453922,
+            "publish": 0.0092029,
+            "skies": 0.7123354
+          },
+          "conversions": {
+            "image": {
+              "built": 0,
+              "reused": 405
+            },
+            "local_mesh": {
+              "built": 0,
+              "reused": 1591
+            },
+            "material": {
+              "built": 0,
+              "reused": 1591
+            }
+          }
+        }
+      },
+      {
+        "pair": 3,
+        "mode": "cold",
+        "process_s": 59.15081420005299,
+        "timings": {
+          "elapsed_s": 59.0420989,
+          "gltf_to_publish_s": 59.0413641,
+          "image_workers": 20,
+          "image_wall_s": 4.3155883,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_publish": 9.602023099999995,
+              "cache_object_read": 0.1718530999999999,
+              "input_hash": 0.00028510000000000433,
+              "object_hash": 0.17000369999999992,
+              "object_lock": 1.0727816,
+              "output_object_publish": 9.431822700000001,
+              "output_object_read": 0.17768049999999988,
+              "prepare_inputs": 0.3125194999999997,
+              "recipe_key": 0.0060482999999999995,
+              "recipe_lock": 1.0386782000000017,
+              "recipe_publish": 11.963909400000007,
+              "recipe_read": 0.16949290000000022,
+              "rename": 10.910701299999952,
+              "sync_all": 13.716619899999959,
+              "write_all": 0.8945507000000011
+            },
+            "material": {
+              "cache_object_publish": 0.029340599999999998,
+              "cache_object_read": 0.00043020000000000005,
+              "input_hash": 0.0019455999999999998,
+              "object_hash": 6.7e-06,
+              "object_lock": 0.0032110999999999997,
+              "output_object_publish": 0.0312653,
+              "output_object_read": 0.0004937,
+              "prepare_inputs": 0.013397800000000015,
+              "recipe_key": 0.007956700000000006,
+              "recipe_lock": 0.0041930000000000005,
+              "recipe_publish": 0.0295615,
+              "recipe_read": 0.0004938,
+              "rename": 0.0185417,
+              "sync_all": 0.05435619999999999,
+              "write_all": 0.0015181
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 120,
+            "peak_working_bytes": 128627776,
+            "images_per_submission": {
+              "1": 77,
+              "2": 20,
+              "3": 8,
+              "4": 13,
+              "5": 2
+            },
+            "readback_wait_s": 0.6656197000000001
+          },
+          "stages_s": {
+            "bc_compress": 13.2659831,
+            "decode": 12.609122999999997,
+            "gltf_load": 0.2868831,
+            "hash_cache_io": 53.18334669999993,
+            "image": 51.8324254,
+            "local_mesh": 16.096370199999985,
+            "material": 7.43e-05,
+            "mesh_material_placements_wall": 50.5947141,
+            "mips": 25.6745339,
+            "publish": 0.0542452,
+            "skies": 3.7357477
+          },
+          "conversions": {
+            "image": {
+              "built": 203,
+              "reused": 202
+            },
+            "local_mesh": {
+              "built": 1505,
+              "reused": 86
+            },
+            "material": {
+              "built": 5,
+              "reused": 1586
+            }
+          }
+        }
+      },
+      {
+        "pair": 3,
+        "mode": "warm",
+        "process_s": 2.6810593999689445,
+        "timings": {
+          "elapsed_s": 2.5289595,
+          "gltf_to_publish_s": 2.5277637,
+          "image_workers": 20,
+          "image_wall_s": 0.8268241,
+          "serial_cache_s": {
+            "local_mesh": {
+              "cache_object_read": 0.09099969999999989,
+              "input_hash": 0.00011430000000000194,
+              "object_hash": 0.13679920000000093,
+              "output_object_read": 0.09308179999999988,
+              "prepare_inputs": 0.08575519999999998,
+              "recipe_key": 0.0016343999999999799,
+              "recipe_lock": 0.16483390000000017,
+              "recipe_read": 0.05719129999999992
+            },
+            "material": {
+              "cache_object_read": 0.00022380000000000002,
+              "input_hash": 0.0002867000000000035,
+              "object_hash": 3.100000000000001e-06,
+              "output_object_read": 0.0002181,
+              "prepare_inputs": 0.001734400000000006,
+              "recipe_key": 0.0017992999999999842,
+              "recipe_lock": 0.0006302,
+              "recipe_read": 0.0002519
+            }
+          },
+          "texture_encoder": "wgpu-bc15/Dx12/10de:2487/NVIDIA GeForce RTX 3060/32.0.16.1088/",
+          "gpu_batches": {
+            "submissions": 0,
+            "peak_working_bytes": 0,
+            "images_per_submission": {},
+            "readback_wait_s": 0.0
+          },
+          "stages_s": {
+            "gltf_load": 0.2882404,
+            "hash_cache_io": 4.542045200000005,
+            "mesh_material_placements_wall": 0.6621653,
+            "publish": 0.0075358,
+            "skies": 0.7117684
+          },
+          "conversions": {
+            "image": {
+              "built": 0,
+              "reused": 405
+            },
+            "local_mesh": {
+              "built": 0,
+              "reused": 1591
+            },
+            "material": {
+              "built": 0,
+              "reused": 1591
+            }
+          }
+        }
+      }
+    ]
   }
 }

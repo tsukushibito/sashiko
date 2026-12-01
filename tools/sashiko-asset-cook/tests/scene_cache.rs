@@ -100,8 +100,19 @@ fn scene_static_assets_follow_their_inputs_and_survive_failed_recooks() -> Resul
     };
     let (first, cold) = cached()?;
     assert_eq!(cold["image"]["built"], 2);
+    let cold_times = read_json(&root.join("times.json"))?;
+    let mesh = &cold_times["serial_cache_s"]["local_mesh"];
+    assert!(mesh["prepare_inputs"].is_number());
+    assert!(mesh["cache_object_publish"].is_number());
+    assert!(mesh["sync_all"].is_number());
+    assert!(cold_times["serial_cache_s"].get("image").is_none());
     compare_clean()?;
     let (same, warm) = cached()?;
+    let warm_times = read_json(&root.join("times.json"))?;
+    let mesh = &warm_times["serial_cache_s"]["local_mesh"];
+    assert!(mesh["cache_object_read"].is_number());
+    assert!(mesh.get("cache_object_publish").is_none());
+    assert!(mesh.get("sync_all").is_none());
     assert_eq!(first, same);
     for stage in ["local_mesh", "material", "image"] {
         assert_eq!(warm[stage]["built"], 0);

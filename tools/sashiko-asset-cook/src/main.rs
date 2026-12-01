@@ -15,6 +15,7 @@ mod setup;
 mod shader;
 mod store;
 mod texture;
+mod timing;
 mod workspace;
 
 use cache::{Cache, Report};

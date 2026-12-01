@@ -2,6 +2,7 @@ use crate::{
     Cache, Error,
     gltf::Source,
     texture::{BatchLimits, Codec, Encoder, ImageRecipe},
+    timing::{Meter, Seconds},
 };
 use sashiko_asset::{BlobRef, Digest};
 use serde::Serialize;
@@ -21,6 +22,8 @@ pub(super) struct Timings {
     pub gltf_to_publish_s: Option<f64>,
     pub image_workers: usize,
     pub image_wall_s: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial_cache_s: Option<BTreeMap<&'static str, Seconds>>,
     pub texture_encoder: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_batches: Option<crate::texture::GpuTimings>,
@@ -74,6 +77,7 @@ impl<'a> Destination<'a> {
                 .cache
                 .map(|(path, digest)| Cache::with_converter(path, self.output, digest)),
             timings: Timings::default(),
+            serial_cache_s: None,
         }
     }
 }
@@ -82,6 +86,7 @@ pub(super) struct Worker<'a> {
     output: &'a Path,
     cache: Option<Cache<'a>>,
     timings: Timings,
+    pub(super) serial_cache_s: Option<BTreeMap<&'static str, Seconds>>,
 }
 
 impl Worker<'_> {
@@ -103,7 +108,17 @@ impl Worker<'_> {
             Ok(bytes)
         };
         let object = match &mut self.cache {
-            Some(cache) => cache.resolve(stage, variant, &inputs()?, build)?.object,
+            Some(cache) => {
+                let mut meter = Meter(
+                    self.serial_cache_s
+                        .as_mut()
+                        .map(|s| s.entry(stage).or_default()),
+                );
+                let inputs = meter.time("prepare_inputs", |_| inputs())?;
+                cache
+                    .resolve(stage, variant, &inputs, &mut meter, build)?
+                    .object
+            }
             None => super::object(self.output, &build()?)?,
         };
         self.timings.add(
@@ -138,6 +153,7 @@ impl Worker<'_> {
     }
 
     pub fn finish(self, timings: &mut Timings) {
+        timings.serial_cache_s = self.serial_cache_s;
         timings.merge(self.timings);
     }
 }

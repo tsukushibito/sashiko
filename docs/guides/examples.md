@@ -48,6 +48,8 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene
 
 `timings.json` の `texture_encoder` は実際に使ったエンコーダー、`fallback_reason` は CPU への切り替え理由。`gltf_to_publish_s` は glTF 読み込みからシーン公開までの経過秒数、`stages_s` は工程別の作業秒数で、画像処理ではワーカー間の合計。画像変換 `image` の内訳は `decode`、`mips`、`bc_compress`。変換と再利用の件数は `conversions` に保存する。キャッシュ照合には変換器・入力内容・変換条件を使い、ヒット時に格納済みオブジェクトの内容ハッシュを検証する。
 
+`stages_s.mesh_material_placements_wall` は画像工程が終わってからメッシュ・材質・配置を組み立てる区間の経過秒数。glTF の `scene` に `--timings` と `--cache` を指定すると、`serial_cache_s` にメッシュ・材質別の内訳も出力する。`prepare_inputs` はメッシュ属性・インデックスなどの入力ハッシュ生成を含む。`cache_object_publish`、`recipe_publish`、`output_object_publish` は保存先別の経過秒数で、`write_all`、`sync_all`、`rename` はその内数。実行されなかった操作のキーは省略する。[Bistro の実測](../verification/current.md#bistro-serial-cook)
+
 太陽に正対した面の照度は両シーンとも **100,000 lx**。晴天モデルは Hošek–Wilkie 1.4a、大気混濁度 3、地表反射率 0.2。元の太陽方向を保つため、Sponza の太陽高度は約 69°、Bistro は約 29° になる。円盤の分光放射輝度を CIE 1931 の等色関数で積分し、直射が指定照度になるよう太陽と空の両方に同じ校正倍率を掛ける。下半球は太陽と空に照らされた水平な拡散地面として扱う。背景にだけ太陽円盤を入れ、照明・反射の環境マップには円盤周辺の明るい空を残す。アセットには半精度の格納倍率を記録し、描画・ベイク時に物理単位へ戻す。
 
 通常のクックには同梱のモデル係数を使う。再生成する場合は pbrt-v4 の `20e41fd83789f12550e2c31b2047898c9e20e46c` をチェックアウトし、Clang と NumPy が使える環境で `python tools/renderer-scenes/fit_daylight.py PBRT_CHECKOUT` を実行する。クック後に `python tools/renderer-scenes/verify_daylight.py sponza PACKAGE`（または `bistro`）で背景円盤の直射法線照度と照明マップの水平面天空照度を再測定できる。[モデルの原典](https://cgg.mff.cuni.cz/projects/SkylightModelling/)・[モデルのライセンス](../../tools/renderer-scenes/daylight-LICENSE.txt)

@@ -146,7 +146,12 @@ pub(super) fn run(
             _ => return Err(format!("unknown scene option {flag:?}").into()),
         }
     }
-    let mut timings = Timings::default();
+    let mut timings = Timings {
+        serial_cache_s: report
+            .filter(|_| cache.is_some())
+            .map(|_| Default::default()),
+        ..Default::default()
+    };
     let mut gltf_start = None;
     let start = Instant::now();
     let _lock = store::lock(&directory.join("scene-cook.lock"))?;
@@ -333,7 +338,9 @@ fn cook_gltf(
     {
         scene.profile = sashiko_asset::scene::SceneProfile::PbrBcRgba16f;
     }
+    let serial_start = Instant::now();
     let mut worker = dest.worker();
+    worker.serial_cache_s = timings.serial_cache_s.take();
     for i in 0..src.len() {
         let key = src.local_primitive(i);
         if alternate
@@ -398,5 +405,9 @@ fn cook_gltf(
             .sort_by_key(|lod| lod.source.hash.to_string());
     }
     worker.finish(timings);
+    timings.add(
+        "mesh_material_placements_wall",
+        serial_start.elapsed().as_secs_f64(),
+    );
     Ok(())
 }
