@@ -41,7 +41,7 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     surface.base_color = base.rgb;
     surface.normal = oct_decode(normal.xy);
     surface.geometric_normal = unpack_geometric_normal(normal.w);
-    surface.emissive = emitted.rgb;
+    surface.emissive = emitted.rgb / scene_gain(camera.light_color.w);
     surface.metallic = clamp(base.a, 0.0, 1.0);
     surface.roughness = clamp(normal.z, 0.0, 1.0);
     surface.occlusion = clamp(emitted.a, 0.0, 1.0);
@@ -55,5 +55,5 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
 #ifdef BISTRO_LOCAL_LIGHTS
     if (baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
-    return float4(clamp(color, 0.0, 65504.0), 1.0);
+    return float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), 1.0);
 }

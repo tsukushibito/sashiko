@@ -522,6 +522,8 @@ Bistroの全シーン以外の実行には、リポジトリに含まれる小�
 
 シーンビューアの既定の 3D ウィンドウは、自動露出、補正 0 EV、Khronos PBR Neutral で起動する。シーンビューアの `E` は現在の露出を固定・解除し、`[` と `]` は補正を 1/3 EV ずつ変える。`F12` で画像と同名の `.display.json` を保存する。撮影時の測光方式・固定状態・補正・実効倍率と、同じ露出を再現する固定 EV が入る。
 
+標準材質はシーン色を RGBA16F に格納する前に露出を掛ける。自動露出の範囲は −24〜+4 EV。線形フィルムの撮影・測光は格納倍率 1 で描画する。既存のシーンパッケージを使う場合は、標準シェーダーを更新してから開く。
+
 パッケージ直下の `display.json` でプロジェクトの表示を指定できる。次の例は AgX で自動測光する。固定するときは `"fixed_ev": 1.0` のように倍率の対数を指定する。+1 EV は倍率 2 に相当する。エンジンからはカメラの `StandardConfig.display` に `CameraDisplay` を渡す。
 
 ```json
@@ -537,4 +539,4 @@ scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```
 
 線形 RGBA16F の測光画像は `scene-viewer --api vulkan PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]` で保存できます。
-比較撮影には従来の `--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、露出値の読み戻しを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)
+比較撮影には従来の `--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、フレーム別の露出レポートを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)

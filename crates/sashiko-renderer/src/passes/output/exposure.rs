@@ -112,6 +112,8 @@ pub(crate) struct Eye {
     pub settings: CameraDisplay,
     images: [Option<ImportImage>; 2],
     last: usize,
+    feedback: Option<(u64, f32)>,
+    pub(crate) sequence: u64,
     pub cut: bool,
     pub locked: bool,
     clock: Option<Instant>,
@@ -151,12 +153,42 @@ impl Eye {
             settings,
             images: [None, None],
             last: 0,
+            feedback: None,
+            sequence: 0,
             cut: true,
             locked: false,
             clock: None,
             lut,
         })
     }
+    pub(crate) fn receive(&mut self, sequence: u64, base_ev: f32) {
+        if self.feedback.is_none_or(|(last, _)| sequence > last) {
+            self.feedback = Some((sequence, base_ev));
+        }
+    }
+
+    pub(crate) fn pre_exposure(&self, scale: f32, sun: crate::pbr::Sun) -> f32 {
+        let base = match self.settings.mode {
+            ExposureMode::Fixed(ev) => ev,
+            ExposureMode::Auto => {
+                // Bootstrap a daylight view before its first measurement retires.
+                let seed = || {
+                    let [r, g, b] = sun.rgb_lux();
+                    let lux = r * 0.2126 + g * 0.7152 + b * 0.0722;
+                    -(lux / std::f32::consts::PI).max(1.).log2()
+                };
+                if self.cut && !self.locked {
+                    seed()
+                } else {
+                    self.feedback.map_or_else(seed, |(_, ev)| ev)
+                }
+            }
+        };
+        (scale.log2() + self.settings.compensation_ev + base)
+            .clamp(-24., 24.)
+            .exp2()
+    }
+
     pub fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         for entry in &mut self.images {
             if let Some(image) = entry {
@@ -171,6 +203,7 @@ impl Eye {
         self.images[update.slot] = Some(submission.export_image(update.image)?);
         self.last = update.slot;
         self.clock = Some(update.now);
+        self.sequence += 1;
         self.cut = false;
         Ok(())
     }
@@ -180,9 +213,10 @@ impl Eye {
         hdr: ImageHandle,
         target: ImageHandle,
         scale: f32,
+        pre_exposure: f32,
         delta: Option<f32>,
     ) -> Result<Option<Update>, GraphError> {
-        let scale = scale * self.settings.compensation_ev.exp2();
+        let scale = (scale * self.settings.compensation_ev.exp2()) / pre_exposure;
         let mut update = None;
         let (gain, adapted) = match self.settings.mode {
             ExposureMode::Fixed(ev) => (scale * ev.exp2(), hdr),
@@ -220,7 +254,12 @@ impl Eye {
                     destination,
                     &self.programs.adapt,
                     &[binding(g, meter, 0, 0)?, binding(g, previous, 0, 1)?],
-                    &[dt.to_bits(), reset, u32::from(self.locked)],
+                    &[
+                        dt.to_bits(),
+                        reset,
+                        u32::from(self.locked),
+                        pre_exposure.log2().to_bits(),
+                    ],
                 )?;
                 g.export_image(destination)?;
                 update = Some(Update {

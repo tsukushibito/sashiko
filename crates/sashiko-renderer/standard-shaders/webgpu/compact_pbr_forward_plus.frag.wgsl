@@ -2922,6 +2922,20 @@ fn local_light_radiance_0( pixel_center_0 : vec2<f32>,  position_9 : vec3<f32>, 
     return result_6;
 }
 
+fn scene_gain_0( projection_gain_0 : f32) -> f32
+{
+    var _S294 : f32;
+    if(projection_gain_0 == 0.0f)
+    {
+        _S294 = 1.0f;
+    }
+    else
+    {
+        _S294 = abs(projection_gain_0);
+    }
+    return _S294;
+}
+
 struct pixelOutput_0
 {
     @location(0) output_0 : vec4<f32>,
@@ -2938,34 +2952,34 @@ struct pixelInput_0
 };
 
 @fragment
-fn main( _S294 : pixelInput_0, @builtin(position) pixel_1 : vec4<f32>, @builtin(front_facing) front_facing_1 : bool) -> pixelOutput_0
+fn main( _S295 : pixelInput_0, @builtin(position) pixel_1 : vec4<f32>, @builtin(front_facing) front_facing_1 : bool) -> pixelOutput_0
 {
-    var receiver_plane_1 : vec3<f32> = unit_or_0(cross(dpdx(_S294.world_position_0), dpdy(_S294.world_position_0)), vec3<f32>(0.0f, 0.0f, 0.0f));
-    var sampled_0 : MaterialSample_0 = sample_material_0(_S294.world_normal_1, _S294.world_tangent_1, _S294.texcoord_1, front_facing_1);
+    var receiver_plane_1 : vec3<f32> = unit_or_0(cross(dpdx(_S295.world_position_0), dpdy(_S295.world_position_0)), vec3<f32>(0.0f, 0.0f, 0.0f));
+    var sampled_0 : MaterialSample_0 = sample_material_0(_S295.world_normal_1, _S295.world_tangent_1, _S295.texcoord_1, front_facing_1);
     var surface_3 : Surface_0 = sampled_0.surface_0;
-    apply_lightmap_0(&(surface_3), _S294.lightmap_slot_0, front_facing_1, _S294.lightmap_uv_0, _S294.world_position_0);
-    var brdf_1 : BrdfInputs_0 = make_brdf_inputs_0(_S294.world_position_0, surface_3);
-    var color_0 : vec3<f32> = evaluate_lighting_0(_S294.world_position_0, surface_3, brdf_1, receiver_plane_1);
+    apply_lightmap_0(&(surface_3), _S295.lightmap_slot_0, front_facing_1, _S295.lightmap_uv_0, _S295.world_position_0);
+    var brdf_1 : BrdfInputs_0 = make_brdf_inputs_0(_S295.world_position_0, surface_3);
+    var color_0 : vec3<f32> = evaluate_lighting_0(_S295.world_position_0, surface_3, brdf_1, receiver_plane_1);
     var pixel_center_1 : vec2<f32> = pixel_1.xy;
-    var _S295 : bool;
+    var _S296 : bool;
     if((baked_debug_0()) == u32(0))
     {
-        _S295 = (abs(camera_0.environment_0.w)) < 4.0f;
+        _S296 = (abs(camera_0.environment_0.w)) < 4.0f;
     }
     else
     {
-        _S295 = false;
+        _S296 = false;
     }
     var color_1 : vec3<f32>;
-    if(_S295)
+    if(_S296)
     {
-        var _S296 : vec3<f32> = local_light_radiance_0(pixel_center_1, _S294.world_position_0, surface_3.normal_0, brdf_1.view_1, brdf_1.f0_0, brdf_1.diffuse_color_0, surface_3.roughness_0, surface_3.diffuse_model_0, surface_3.diffuse_roughness_0);
-        color_1 = color_0 + _S296;
+        var _S297 : vec3<f32> = local_light_radiance_0(pixel_center_1, _S295.world_position_0, surface_3.normal_0, brdf_1.view_1, brdf_1.f0_0, brdf_1.diffuse_color_0, surface_3.roughness_0, surface_3.diffuse_model_0, surface_3.diffuse_roughness_0);
+        color_1 = color_0 + _S297;
     }
     else
     {
         color_1 = color_0;
     }
-    var _S297 : pixelOutput_0 = pixelOutput_0( vec4<f32>(clamp(color_1, vec3<f32>(0.0f), vec3<f32>(65504.0f)), sampled_0.output_alpha_0) );
-    return _S297;
+    var _S298 : pixelOutput_0 = pixelOutput_0( vec4<f32>(clamp(color_1 * vec3<f32>(scene_gain_0(camera_0.light_color_0.w)), vec3<f32>(0.0f), vec3<f32>(65504.0f)), sampled_0.output_alpha_0) );
+    return _S298;
 }

@@ -72,7 +72,7 @@ pub(super) fn capture(
     let mut rgba = vec![0; pixels.checked_mul(8).ok_or("film size overflow")?];
     for view in views {
         renderer.set_camera(view.camera);
-        let mut frame = renderer.begin_frame()?;
+        let mut frame = renderer.begin_linear_frame()?;
         scene.draw(&mut frame)?;
         let ticket = frame.capture_linear()?;
         if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {

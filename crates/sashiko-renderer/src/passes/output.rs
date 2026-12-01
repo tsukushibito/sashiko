@@ -143,7 +143,7 @@ impl SdrOutput {
 pub(crate) struct Exposure(f32);
 
 impl Exposure {
-    fn new(value: f32, pass: &str) -> Result<Self, GraphError> {
+    pub(crate) fn new(value: f32, pass: &str) -> Result<Self, GraphError> {
         if !value.is_normal() || value <= 0.0 || value > f32::MAX / 65536.0 {
             return Err(GraphError::invalid_input(
                 "Neutral exposure must be a positive normal multiplier at most f32::MAX / 65536",

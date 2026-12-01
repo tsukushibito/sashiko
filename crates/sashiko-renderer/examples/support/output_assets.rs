@@ -18,7 +18,7 @@ pub fn load(config: RuntimeConfig, output: SdrOutput) -> PipelineResult<OutputPr
     )?)
 }
 
-fn root() -> std::path::PathBuf {
+pub(super) fn root() -> std::path::PathBuf {
     std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {

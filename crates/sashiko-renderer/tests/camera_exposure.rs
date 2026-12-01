@@ -24,6 +24,19 @@ mod validation;
 /// Full-screen, uniform emissive receivers make the expected EV independent of
 /// a particular histogram implementation. The red HUD patch is display-linear.
 fn response(backend: RuntimeConfig) -> PipelineResult<()> {
+    for technique in [
+        sashiko_renderer::pipeline::Technique::Forward,
+        sashiko_renderer::pipeline::Technique::Deferred,
+    ] {
+        check_camera(backend, technique)?;
+    }
+    Ok(())
+}
+
+fn check_camera(
+    backend: RuntimeConfig,
+    technique: sashiko_renderer::pipeline::Technique,
+) -> PipelineResult<()> {
     let extent = [32, 32];
     let camera = CameraView {
         id: ViewId(0),
@@ -70,12 +83,28 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     let edge = meshes.create(MeshData::pbr(&edge_vertices, &[0, 1, 2])?)?;
     objects.push(objects[0]);
     objects.push(RenderObject::new(edge, objects[4].material));
+    for y in [262144.0, 0.25] {
+        let mut p = PbrParams::color([0., 0., 0., 1.]);
+        p.factors.double_sided = true;
+        p.factors.emissive_nits = [y; 3];
+        objects.push(RenderObject::new(mesh, mats.create_pbr(p)?));
+    }
     let mut config = StandardConfig::new(extent);
     config.display = Some(Default::default());
-    let mut renderer = Renderer::headless_configured(
+    let format = backend.shader_format();
+    let programs =
+        sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, |name| {
+            Ok(std::fs::read(
+                output_assets::root()
+                    .join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        })?;
+    let mut renderer = Renderer::headless_with_programs(
         backend,
         camera,
-        config,
+        config.clone(),
+        programs,
         SceneAssets::new(&mut meshes, &mut mats, &objects)
             .with_pbr_shaders(output_assets::pbr(backend))
             .with_output_programs(output_assets::load(
@@ -94,11 +123,19 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
         (2, 0.5, false, false, 1., -0.25),
         (2, 0., true, false, 0., 4.),
         (3, 0.5, true, false, 0., 4.),
-        (4, 0., true, false, 0., -8.),
+        (4, 0., true, false, 0., (0.18_f32 / 128.).log2()),
     ]
     .into_iter()
-    .chain((1..=24).map(|i| (0, 0.0005, false, false, 0., -8. + i as f32 * 0.0005)))
-    {
+    .chain((1..=24).map(|i| {
+        (
+            0,
+            0.0005,
+            false,
+            false,
+            0.,
+            (0.18_f32 / 128.).log2() + i as f32 * 0.0005,
+        )
+    })) {
         if cut {
             renderer.cut_camera(camera.camera)?;
         }
@@ -139,7 +176,7 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     renderer.cut_camera(camera.camera)?;
     renderer.set_exposure_compensation(1.)?;
     let mut frame = renderer.begin_frame()?;
-    frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[5..]), 1.)?;
+    frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[5..7]), 1.)?;
     let ticket = frame.capture_with_exposure()?;
     let mut rgba = [0; 32 * 32 * 4];
     assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
@@ -152,6 +189,40 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     assert!(rgba[4 * (16 * 32 + 16)].abs_diff(153) <= 1);
     let e = renderer.last_capture_exposure().unwrap();
     assert!(e.base_ev.abs() < 0.002 && (e.effective_scale - 2.).abs() < 0.004);
+    // A value four times above binary16's maximum must retain the same gray as
+    // its unscaled reference. This also exercises emissive storage in Deferred.
+    renderer.set_exposure_compensation(0.)?;
+    let mut center = Vec::new();
+    for (index, ev) in [(7, -20.), (8, 0.)] {
+        renderer.set_exposure_mode(ExposureMode::Fixed(ev))?;
+        let mut frame = renderer.begin_frame()?;
+        frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[index..=index]), 1.)?;
+        let ticket = frame.capture()?;
+        assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+        center.push(rgba[4 * (16 * 32 + 16)]);
+    }
+    assert!(
+        center[1] > 100 && center[0].abs_diff(center[1]) <= 1,
+        "{center:?}"
+    );
+    // A daylight cut must meter the physical emissive luminance on its first
+    // frame, and retain it when the completed exposure becomes the storage gain.
+    let daylight = sashiko_renderer::pbr::Sun::from_lux([0., 0., 1.], [1.; 3], 100_000.)?;
+    renderer.set_exposure_mode(ExposureMode::Auto)?;
+    let expected = (0.18_f32 / 262144.).log2();
+    for _ in 0..2 {
+        let mut frame = renderer.begin_frame()?;
+        frame.set_display_delta(Duration::from_secs(1));
+        frame.draw_scene(
+            SceneInput::new(&meshes, &mats, &objects[7..8]).with_sun(daylight),
+            1.,
+        )?;
+        let ticket = frame.capture_with_exposure()?;
+        assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+        let measured = renderer.last_capture_exposure().unwrap();
+        assert!((measured.base_ev - expected).abs() < 0.02, "{measured:?}");
+        assert!(rgba[4 * (16 * 32 + 16)].abs_diff(104) <= 2);
+    }
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
     mats.clear(&mut rt)?;

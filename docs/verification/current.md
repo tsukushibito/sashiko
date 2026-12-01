@@ -1,5 +1,7 @@
 # 現行実装の検証状況
 
+標準材質の PreExposure を Vulkan・D3D12 の Forward・Deferred で検証した。262,144 cd/m² の発光面を −20 EV で撮影した中央画素は、0.25 cd/m² を 0 EV で撮影した結果と 8 bit 値で 1 以内。Sponza の `renderer` 視点（Vulkan、AgX、1920×1080）では既定照明の自動露出が変更前後とも +4 EV、RGB の平均絶対差は 0.012/255。太陽の照度だけを 7.033896 lx から 100,000 lx に上げた場合は −1.99 EV になった。既定照明の 64×64 線形フィルムは表示レシピの有無で同一だった。[カメラの設定](../guides/examples.md#camera-display)
+
 シーン表示・測光は `scene-viewer` に統合した。Namaqualand の rock を Vulkan で保存済みの固定露出から再撮影し、統合前の PNG と SHA-256 が一致した（`3ad32a61bcc39de0bb2877012ea015b45b763307b6818f66e4df5b997986bf15`）。64×64 の線形 RGBA16F の取得は Vulkan Forward と D3D12 Deferred で確認した。[実行手順](../guides/examples.md#camera-display)
 
 

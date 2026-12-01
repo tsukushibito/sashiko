@@ -712,11 +712,12 @@ impl StandardPipeline {
             MaterialInstance::Custom(p) => (p.definition().forward(), p.definition().shadow()),
             MaterialInstance::Pbr(_) => unreachable!(),
         };
-        let constants = |matrix| match instance {
-            MaterialInstance::Unlit(p) => {
-                RasterParameters::new(matrix, std::array::from_fn(|k| p.color[k] * draw.tint[k]))
-                    .map(Into::into)
-            }
+        let constants = |matrix, gain| match instance {
+            MaterialInstance::Unlit(p) => RasterParameters::new(
+                matrix,
+                std::array::from_fn(|k| p.color[k] * draw.tint[k] * if k < 3 { gain } else { 1.0 }),
+            )
+            .map(Into::into),
             MaterialInstance::Custom(p) => p.constants(matrix),
             MaterialInstance::Pbr(_) => unreachable!(),
         };
@@ -731,7 +732,7 @@ impl StandardPipeline {
                 self.forward.shadow[i].push(command(
                     program,
                     resolved.shadow,
-                    constants(product(*matrix, model))?,
+                    constants(product(*matrix, model), 1.)?,
                 ))
             }
         }
@@ -756,14 +757,14 @@ impl StandardPipeline {
                         ));
                     }
                     let matrix = product(pbr::rect_shadows::matrix(light, face), model);
-                    list.push(command(program, resolved.shadow, constants(matrix)?));
+                    list.push(command(program, resolved.shadow, constants(matrix, 1.)?));
                 }
             }
         }
         if !visible {
             return Ok(());
         }
-        let cmd = command(program, resolved.color, constants(clip)?);
+        let cmd = command(program, resolved.color, constants(clip, view.pre_exposure)?);
         if blend {
             self.forward.blend.push((self.transparent.len(), cmd))
         } else {

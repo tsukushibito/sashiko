@@ -256,7 +256,7 @@ impl DisplayPrograms {
 
 const ADAPT: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
-        size: 12,
+        size: 16,
         stages: ShaderStages::FRAGMENT,
     },
     bindings: &[sampled(0), sampled(1)],

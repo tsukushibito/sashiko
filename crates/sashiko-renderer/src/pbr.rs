@@ -187,6 +187,7 @@ pub struct PreparedView {
     pub(crate) sort_direction: [f64; 3],
     culling: Option<ViewCulling>,
     uniform: [u8; CAMERA_BYTES],
+    pub(crate) pre_exposure: f32,
     pub(crate) clear_override: Option<[f32; 4]>,
     environment: Environment,
     extent: [u32; 2],
@@ -232,6 +233,7 @@ impl PreparedView {
             sort_direction: view.forward(),
             virtual_input: None,
             uniform,
+            pre_exposure: view.pre_exposure,
             clear_override: None,
             shadow_limit: 0,
             shadow_light_tail: None,
@@ -244,6 +246,16 @@ impl PreparedView {
             extent,
             shadows,
         })
+    }
+
+    pub(crate) fn exposed_clear(&self, fallback: [f32; 4]) -> [f32; 4] {
+        let [r, g, b, a] = self.clear_override.unwrap_or(fallback);
+        [
+            r * self.pre_exposure,
+            g * self.pre_exposure,
+            b * self.pre_exposure,
+            a,
+        ]
     }
 
     /// Override this view's HDR clear at frame construction (for example a

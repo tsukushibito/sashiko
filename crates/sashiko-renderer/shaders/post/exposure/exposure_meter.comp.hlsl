@@ -41,6 +41,6 @@ void main(uint lane : SV_GroupIndex) {
             prefix = end;
         }
         float log_mean = weighted / max(high-low, 0.0001) / 1024.0 - 20;
-        target[uint2(0,0)] = float4(clamp(log2(0.18)-log_mean,-8.,4.),total>0?1.:0.,0.,1.);
+        target[uint2(0,0)] = float4(log2(0.18)-log_mean,total>0?1.:0.,0.,1.);
     }
 }

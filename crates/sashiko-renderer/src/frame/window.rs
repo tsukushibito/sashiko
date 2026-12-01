@@ -16,7 +16,7 @@ use std::{
 pub struct WindowRenderer {
     presenter: WindowPresenter,
     renderer: Renderer,
-    accepted: VecDeque<FrameId>,
+    accepted: VecDeque<(FrameId, Option<super::ExposureReadback>)>,
     max_accepted: usize,
     profile: Option<VecDeque<SubmissionMetrics>>,
     defer_for_asset_change: bool,
@@ -28,7 +28,6 @@ pub struct WindowRenderer {
 struct CaptureBuffer {
     plane: super::CapturePlane,
     exposure: Option<super::DisplayExposure>,
-    exposure_readback: Option<super::ExposureReadback>,
     bytes: Vec<u8>,
     pending: Option<(
         FrameId,
@@ -303,8 +302,8 @@ impl WindowRenderer {
 
     fn retire_graph(&mut self, timeout: Duration) -> PipelineResult<bool> {
         let start = Instant::now();
-        while let Some(&id) = self.accepted.front() {
-            let Some(result) = self
+        while let Some(&(id, feedback)) = self.accepted.front() {
+            let Some(mut result) = self
                 .renderer
                 .drawing
                 .runtime()
@@ -321,22 +320,19 @@ impl WindowRenderer {
                 samples.push_back(sample);
             }
             self.accepted.pop_front();
+            let _measured = super::resolve_feedback(&mut self.renderer.eye, feedback, &mut result)?;
             #[cfg(feature = "window-capture")]
             if let Some(buffer) = &mut self.capture
                 && buffer.pending.is_some_and(|pending| pending.0 == id)
                 && let Some((_, pixels, tag, extent)) = buffer.pending.take()
             {
-                let mut result = result;
                 let size = result.readback_len(pixels)?;
                 let out = buffer
                     .bytes
                     .get_mut(..size)
                     .ok_or("window capture exceeded preparation")?;
-                buffer.exposure = buffer
-                    .exposure_readback
-                    .take()
-                    .map(|e| e.resolve(&mut result))
-                    .transpose()?;
+                buffer.exposure =
+                    _measured.filter(|_| buffer.plane == super::CapturePlane::DisplayColor);
                 result.readback_into(pixels, out)?;
                 buffer.ready = Some((tag, extent, size));
             }
@@ -433,7 +429,6 @@ impl WindowRenderer {
         let mut buffer = CaptureBuffer {
             plane: super::CapturePlane::DisplayColor,
             exposure: None,
-            exposure_readback: None,
             bytes: Vec::new(),
             pending: None,
             ready: None,
@@ -530,7 +525,7 @@ impl WindowRenderer {
             }
             WindowReadiness::Ready { .. } => {}
         }
-        let mut receipt = {
+        let (mut receipt, feedback) = {
             let mut frame = self.renderer.begin_frame()?;
             draw(&mut frame)?;
             let image = frame.output()?;
@@ -547,15 +542,11 @@ impl WindowRenderer {
                     frame.graph().readback_image(super::READBACK, source)?,
                     tag,
                     size,
-                    if plane == super::CapturePlane::DisplayColor {
-                        frame.exposure_readback()?
-                    } else {
-                        None
-                    },
                 ))
             } else {
                 None
             };
+            let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
             let submission = frame.recording.submit()?;
             if let (Some(eye), Some(update)) = (frame.eye, frame.update) {
@@ -565,12 +556,11 @@ impl WindowRenderer {
             if let Some(readback) = readback {
                 let buffer = self.capture.as_mut().expect("capture prepared");
                 buffer.pending = Some((submission.id(), readback.0, readback.1, readback.2));
-                buffer.exposure_readback = readback.3;
                 buffer.plane = tag.expect("requested capture").1;
             }
-            submission
+            (submission, feedback)
         };
-        self.accepted.push_back(receipt.id());
+        self.accepted.push_back((receipt.id(), feedback));
         self.presenter.queue_frame(&mut receipt)?;
         self.present_pending()
     }

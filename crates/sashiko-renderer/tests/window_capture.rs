@@ -137,7 +137,7 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
                     .iter()
                     .all(|v| f32::from_le_bytes(*v) == 1.)
             );
-            let mut f = renderer.begin_frame()?;
+            let mut f = renderer.begin_linear_frame()?;
             f.draw_overlay(&[Layer {
                 rect: RasterRect::new(0, 0, extent[0], extent[1]),
                 clip: None,

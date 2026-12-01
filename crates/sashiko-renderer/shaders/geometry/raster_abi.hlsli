@@ -13,7 +13,7 @@ struct CameraData {
     row_major float4x4 view_projection;
     float4 eye;
     float4 light_direction;
-    float4 light_color; // linear sun RGB, orthographic view flag
+    float4 light_color; // RGB lux; w sign selects projection, magnitude is scene pre-exposure
     float4 environment; // strength, inverse-yaw input radians, specular max LOD, positive W enables shadows; abs(W)>=2 encodes local probe mode and scenario blend
     row_major float4x4 shadow_view_projection[4];
     float4 shadow_splits;
@@ -22,6 +22,11 @@ struct CameraData {
     float4 camera_forward_blend;
     float4 shadow_bias; // receiver constant/slope/normal offset in world-texel units
 };
+
+// Zero is the unscaled perspective projection in existing low-level camera buffers.
+float scene_gain(float projection_gain) {
+    return projection_gain == 0.0 ? 1.0 : abs(projection_gain);
+}
 
 struct MaterialData {
     float4 base_factor;

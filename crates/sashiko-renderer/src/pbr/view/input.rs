@@ -32,6 +32,7 @@ pub enum Projection {
 /// projection.
 #[derive(Clone, Copy, Debug)]
 pub struct ViewInput {
+    pub(crate) pre_exposure: f32,
     pub indirect_shadows: crate::pbr::IndirectShadowMode,
     pub(super) matrix: [[f32; 4]; 4],
     pub(super) eye: [f32; 3],
@@ -181,6 +182,7 @@ impl ViewInput {
             }
         };
         Ok(Self {
+            pre_exposure: 1.0,
             indirect_shadows: Default::default(),
             matrix: clip_from_world,
             eye,

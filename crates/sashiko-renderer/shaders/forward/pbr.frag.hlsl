@@ -69,6 +69,6 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
     // The ideal low-roughness peak may exceed binary16's finite range. Preserve
     // finite linear target values; final SDR clamping remains a separate pass.
-    return float4(clamp(color, 0.0, 65504.0), sampled.output_alpha);
+    return float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), sampled.output_alpha);
 #endif
 }

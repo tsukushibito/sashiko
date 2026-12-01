@@ -68,6 +68,7 @@ struct ExposureReadback {
     settings: output::CameraDisplay,
     locked: bool,
     scale: f32,
+    sequence: u64,
     pixels: Option<PassHandle>,
 }
 impl ExposureReadback {
@@ -271,6 +272,9 @@ impl Renderer {
                 programs.display()?,
             )?;
         }
+        if config.display.is_some() {
+            plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
+        }
         let prep = plan.preparation_mut();
         if canvas.image.is_some() {
             prep.reserve_sampler(canvas::IMAGE_SAMPLER);
@@ -320,9 +324,6 @@ impl Renderer {
         match destination {
             FrameDestination::Capture(_) => {
                 plan.reserve_readback(READBACK, readback_size)?;
-                if config.display.is_some() {
-                    plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
-                }
             }
             // Each outstanding present may still lease its source after the render
             // submission completes. The next Graph needs its own writable output.
@@ -340,9 +341,6 @@ impl Renderer {
             ))]
             FrameDestination::CaptureWindow(presentation) => {
                 prep.reserve_image(target, presentation.max_frames)?;
-                if config.display.is_some() {
-                    plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
-                }
                 plan.reserve_readback(READBACK, readback_size)?;
             }
         }
@@ -719,8 +717,25 @@ impl Renderer {
         self.drawing.prepare_assets_inner(assets)
     }
 
+    /// Record a physical RGBA16F measurement with unity storage gain, including
+    /// when a display recipe is active. A display gain could clip physical values
+    /// before readback, so select the film output before drawing geometry.
+    pub fn begin_linear_frame(&mut self) -> PipelineResult<Frame<'_>> {
+        if self.programs.film.is_none() || !matches!(self.destination, FrameDestination::Capture(_))
+        {
+            return Err("linear capture requires a prepared headless film output".into());
+        }
+        self.begin_frame_for_output(true)
+    }
+
     pub fn begin_frame(&mut self) -> PipelineResult<Frame<'_>> {
+        self.begin_frame_for_output(false)
+    }
+
+    fn begin_frame_for_output(&mut self, film_capture: bool) -> PipelineResult<Frame<'_>> {
         self.poll_abandoned_captures()?;
+        // Application-defined color shaders have no standard radiance output ABI.
+        let standard_radiance = self.drawing.definitions.is_empty();
         let recording = self.drawing.begin_frame()?;
         Ok(Frame {
             programs: &self.programs,
@@ -731,10 +746,10 @@ impl Renderer {
                 ..self.camera
             },
             output_extent: self.camera.extent,
-            film_capture: self.programs.film.is_some()
-                && matches!(self.destination, FrameDestination::Capture(_)),
+            film_capture,
             linear: None,
             raw_film: None,
+            standard_radiance,
             eye: self.eye.as_mut(),
             update: None,
             delta: None,
@@ -760,14 +775,12 @@ impl Renderer {
             if let Some(id) = slot.frame
                 && slot.abandoned.load(Ordering::Acquire)
             {
-                if self
-                    .drawing
-                    .runtime()
-                    .wait_for_frame(id, Duration::ZERO)?
-                    .is_some()
+                if let Some(mut completion) =
+                    self.drawing.runtime().wait_for_frame(id, Duration::ZERO)?
                 {
                     slot.frame = None;
                     slot.abandoned.store(false, Ordering::Relaxed);
+                    resolve_feedback(&mut self.eye, slot.feedback.take(), &mut completion)?;
                 } else {
                     pending += 1;
                 }
@@ -824,17 +837,31 @@ impl Renderer {
         capture.consumed.store(true, Ordering::Relaxed);
         slot.frame = None;
         self.capture_metrics = result.metrics().copied();
-        self.capture_exposure = capture
-            .exposure
-            .map(|e| e.resolve(&mut result))
-            .transpose()?;
+        let measured = resolve_feedback(&mut self.eye, slot.feedback.take(), &mut result)?;
+        self.capture_exposure = measured.filter(|_| capture.report_exposure);
         result.readback_into(capture.pixels, bytes)?;
         Ok(true)
     }
 }
 
+fn resolve_feedback(
+    eye: &mut Option<output::exposure::Eye>,
+    info: Option<ExposureReadback>,
+    result: &mut sashiko_renderer_core::runtime::FrameCompletion,
+) -> PipelineResult<Option<DisplayExposure>> {
+    let Some(info) = info else { return Ok(None) };
+    let exposure = info.resolve(result)?;
+    if info.pixels.is_some()
+        && let Some(eye) = eye
+    {
+        eye.receive(info.sequence, exposure.base_ev);
+    }
+    Ok(Some(exposure))
+}
+
 #[derive(Default)]
 struct CaptureSlot {
+    feedback: Option<ExposureReadback>,
     frame: Option<FrameId>,
     // Allocated once per slot. A ticket can signal abandonment from any thread.
     abandoned: Arc<AtomicBool>,
@@ -843,7 +870,7 @@ struct CaptureSlot {
 /// Dropping an unread ticket schedules its result for nonblocking collection.
 #[must_use]
 pub struct Capture {
-    exposure: Option<ExposureReadback>,
+    report_exposure: bool,
     frame: FrameId,
     pixels: PassHandle,
     extent: [u32; 2],
@@ -870,6 +897,7 @@ pub struct Frame<'a> {
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
     raw_film: Option<ImageHandle>,
+    standard_radiance: bool,
     delta: Option<f32>,
     scene_scale: Option<f32>,
     #[cfg(feature = "window-capture")]
@@ -911,6 +939,9 @@ impl Frame<'_> {
                 "scene exposure is outside the finite camera display range",
             ));
         }
+        if self.eye.is_none() {
+            output::Exposure::new(exposure, TONE_MAP)?;
+        }
         self.draw_with_output(input, exposure, None)
     }
 
@@ -940,13 +971,25 @@ impl Frame<'_> {
                 "draw the main scene before its overlays",
             ));
         }
-        let images = self.recording.draw_scene(&self.camera, input)?;
+        let mut camera = self.camera;
+        let gain = if self.film_capture || !self.standard_radiance {
+            1.
+        } else if let Some(eye) = &self.eye {
+            eye.pre_exposure(scale, input.sun)
+        } else {
+            scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
+        };
+        camera.camera.pre_exposure = gain;
+        let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
             self.depth = images.depth;
         }
         self.scene_scale = Some(scale);
         let hdr = images.color;
+        if self.film_capture {
+            self.raw_film = Some(hdr);
+        }
         let view = self.graph().image_view(hdr, 0, 0)?;
         let scaled = self.camera.extent != self.output_extent;
         let target = if scaled {
@@ -958,7 +1001,8 @@ impl Frame<'_> {
         };
         if let Some(eye) = self.eye.as_deref() {
             let g = self.recording.graph();
-            let source = if let Some((film, program)) = film {
+            let source = if let Some((mut film, program)) = film {
+                film.light_scale *= gain;
                 let [w, h] = self.camera.extent;
                 let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
                 output::film_composite(g, TONE_MAP, view, image, film, program)?;
@@ -967,16 +1011,19 @@ impl Frame<'_> {
             } else {
                 hdr
             };
-            self.update = eye.draw(g, source, target, scale, self.delta)?;
+            self.update = eye.draw(g, source, target, scale, gain, self.delta)?;
         } else if let Some((film, program)) = film {
             output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;
+            if self.film_capture {
+                self.raw_film = Some(target);
+            }
         } else {
             self.programs.output()?.tone_map(
                 self.recording.graph(),
                 TONE_MAP,
                 view,
                 target,
-                scale,
+                scale / gain,
             )?;
         }
         if scaled {
@@ -1029,12 +1076,14 @@ impl Frame<'_> {
         };
         let settings = eye.settings;
         let locked = eye.locked;
+        let sequence = eye.sequence + 1;
         let pixels = self
             .update
             .map(|u| self.graph().readback_image(EXPOSURE_READBACK, u.image))
             .transpose()?;
         Ok(Some(ExposureReadback {
             settings,
+            sequence,
             locked,
             scale,
             pixels,
@@ -1068,7 +1117,7 @@ impl Frame<'_> {
     /// display clipping and encoding. Prepared by headless physical-film views.
     pub fn capture_linear(self) -> PipelineResult<Capture> {
         if !self.film_capture {
-            return Err("linear film capture requires a prepared headless film output".into());
+            return Err("call begin_linear_frame before drawing a linear film capture".into());
         }
         let (image, extent) = match self.raw_film {
             Some(raw) => (raw, self.camera.extent),
@@ -1092,14 +1141,21 @@ impl Frame<'_> {
             .iter()
             .position(|slot| slot.frame.is_none())
             .ok_or("outstanding captures exhaust the prepared frame count")?;
+        let report_exposure = exposure.is_some();
+        let feedback = if exposure.is_none() && self.update.is_some() {
+            self.exposure_readback()?
+        } else {
+            exposure
+        };
         let pixels = self.graph().readback_image(READBACK, image)?;
         let accepted: FrameSubmission = self.recording.submit()?;
         if let (Some(eye), Some(update)) = (self.eye, self.update) {
             eye.accept(&accepted, update)?;
         }
         self.captures[slot].frame = Some(accepted.id());
+        self.captures[slot].feedback = feedback;
         Ok(Capture {
-            exposure,
+            report_exposure,
             abandoned: Arc::clone(&self.captures[slot].abandoned),
             consumed: AtomicBool::new(false),
             slot,

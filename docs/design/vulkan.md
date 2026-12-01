@@ -761,6 +761,8 @@ engineのupload jobは固定staging容量・cache atom整列・未回収submissi
 
 ## Windows Presentation
 
+自動露出のウィンドウは各フレームの 1×1 順応画像を予約済み領域に転送し、通常の退役時に readback を消費する。描画時は最後に完了した EV を使う。GPU 側の順応履歴はキュー上で更新し、PreExposure の決定のために追加の fence 待機を行わない。[露出の設計](implementation-policy.md#ゲームカメラの露出と表示変換)
+
 開発用 `window-capture` では、明示的な `prepare_capture` 時にウィンドウ寸法の readback と
 CPU バッファを一枠予約する。採取する Graph は UI と MSAA resolve 後の同じ RGBA8 出力を
 readback と表示へ渡す。Graph の転送・host read の依存、既存の submit 完了と invalidate を

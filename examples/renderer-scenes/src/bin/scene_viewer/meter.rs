@@ -43,7 +43,7 @@ pub(super) fn capture(
     let warmup = if samples == 0 { 1 } else { 5 };
     let mut gpu_us = Vec::with_capacity(samples);
     for index in 0..warmup + samples {
-        let mut frame = renderer.begin_frame()?;
+        let mut frame = renderer.begin_linear_frame()?;
         scene.draw(&mut frame)?;
         let ticket = frame.capture_linear()?;
         if !renderer.read_capture(&ticket, &mut bytes, Duration::from_secs(90))? {

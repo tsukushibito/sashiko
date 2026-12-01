@@ -49,7 +49,7 @@ GBuffer main(PixelInput input) {
     result.base_metallic = float4(surface.base_color, surface.metallic);
     result.normal_roughness = float4(
         oct_encode(surface.normal), surface.roughness, pack_geometric_normal(surface.geometric_normal));
-    result.emissive_occlusion = float4(min(surface.emissive, 65504.0), surface.occlusion);
+    result.emissive_occlusion = float4(min(surface.emissive * scene_gain(camera.light_color.w), 65504.0), surface.occlusion);
     uint r = uint(round(saturate(surface.diffuse_roughness)*65535.0));
     uint reflection = (surface.lightmapped_reflection ? 128u : 0u) + uint(round((1.0 - surface.sky_visibility) * 127.0));
     result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, reflection) / 255.0;

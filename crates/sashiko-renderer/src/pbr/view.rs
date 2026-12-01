@@ -171,7 +171,13 @@ pub(super) fn prepare(
     camera_words[7] = view.near_far[1];
     camera_words[8..11].copy_from_slice(&sun.rgb_lux);
     let orthographic = matches!(view.shape, input::Shape::Orthographic(_));
-    camera_words[11] = if orthographic { 1.0 } else { 0.0 };
+    camera_words[11] = if orthographic {
+        view.pre_exposure
+    } else if view.pre_exposure == 1.0 {
+        0.0
+    } else {
+        -view.pre_exposure
+    };
     camera_words[12..15].copy_from_slice(&environment);
     camera_words[15] = if shadow.is_some() { 1.0 } else { 0.0 };
     Ok(ViewData {

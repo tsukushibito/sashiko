@@ -779,6 +779,20 @@ fn pack_geometric_normal_0( direction_1 : vec3<f32>) -> f32
     return (unpack2x16float((u32(1024) + _S74.x + (((_S74.y) << (u32(7)))))).x);
 }
 
+fn scene_gain_0( projection_gain_0 : f32) -> f32
+{
+    var _S75 : f32;
+    if(projection_gain_0 == 0.0f)
+    {
+        _S75 = 1.0f;
+    }
+    else
+    {
+        _S75 = abs(projection_gain_0);
+    }
+    return _S75;
+}
+
 struct GBuffer_0
 {
     @location(0) base_metallic_0 : vec4<f32>,
@@ -812,37 +826,37 @@ struct PixelInput_0
 };
 
 @fragment
-fn main( _S75 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(front_facing) front_facing_2 : bool) -> GBuffer_0
+fn main( _S76 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(front_facing) front_facing_2 : bool) -> GBuffer_0
 {
-    var _S76 : PixelInput_0;
-    _S76.world_position_1 = _S75.world_position_0;
-    _S76.world_normal_2 = _S75.world_normal_1;
-    _S76.world_tangent_2 = _S75.world_tangent_1;
-    _S76.texcoord_2 = _S75.texcoord_1;
-    _S76.mirrored_1 = _S75.mirrored_0;
-    _S76.lightmap_uv_1 = _S75.lightmap_uv_0;
-    _S76.lightmap_slot_1 = _S75.lightmap_slot_0;
-    _S76.pixel_2 = pixel_3;
-    _S76.front_facing_1 = front_facing_2;
-    var _S77 : bool = (_S76.front_facing_1) != ((_S76.mirrored_1) != u32(0));
-    _S76.front_facing_1 = _S77;
-    var _S78 : MaterialSample_0 = sample_material_0(_S76.world_normal_2, _S76.world_tangent_2, _S76.texcoord_2, _S77);
-    var surface_1 : Surface_0 = _S78.surface_0;
-    apply_lightmap_0(&(surface_1), _S76.lightmap_slot_1, _S77, _S76.lightmap_uv_1, _S76.world_position_1, _S76.pixel_2.xyz);
+    var _S77 : PixelInput_0;
+    _S77.world_position_1 = _S76.world_position_0;
+    _S77.world_normal_2 = _S76.world_normal_1;
+    _S77.world_tangent_2 = _S76.world_tangent_1;
+    _S77.texcoord_2 = _S76.texcoord_1;
+    _S77.mirrored_1 = _S76.mirrored_0;
+    _S77.lightmap_uv_1 = _S76.lightmap_uv_0;
+    _S77.lightmap_slot_1 = _S76.lightmap_slot_0;
+    _S77.pixel_2 = pixel_3;
+    _S77.front_facing_1 = front_facing_2;
+    var _S78 : bool = (_S77.front_facing_1) != ((_S77.mirrored_1) != u32(0));
+    _S77.front_facing_1 = _S78;
+    var _S79 : MaterialSample_0 = sample_material_0(_S77.world_normal_2, _S77.world_tangent_2, _S77.texcoord_2, _S78);
+    var surface_1 : Surface_0 = _S79.surface_0;
+    apply_lightmap_0(&(surface_1), _S77.lightmap_slot_1, _S78, _S77.lightmap_uv_1, _S77.world_position_1, _S77.pixel_2.xyz);
     var result_2 : GBuffer_0;
     result_2.base_metallic_0 = vec4<f32>(surface_1.base_color_0, surface_1.metallic_0);
     result_2.normal_roughness_0 = vec4<f32>(oct_encode_0(surface_1.normal_0), surface_1.roughness_0, pack_geometric_normal_0(surface_1.geometric_normal_0));
-    result_2.emissive_occlusion_0 = vec4<f32>(min(surface_1.emissive_0, vec3<f32>(65504.0f)), surface_1.occlusion_0);
+    result_2.emissive_occlusion_0 = vec4<f32>(min(surface_1.emissive_0 * vec3<f32>(scene_gain_0(camera_0.light_color_0.w)), vec3<f32>(65504.0f)), surface_1.occlusion_0);
     var r_0 : u32 = u32(round(saturate(surface_1.diffuse_roughness_0) * 65535.0f));
-    var _S79 : u32;
+    var _S80 : u32;
     if(surface_1.lightmapped_reflection_0)
     {
-        _S79 = u32(128);
+        _S80 = u32(128);
     }
     else
     {
-        _S79 = u32(0);
+        _S80 = u32(0);
     }
-    result_2.diffuse_parameters_0 = vec4<f32>(f32(surface_1.diffuse_model_0), f32((r_0 & (u32(255)))), f32((r_0 >> (u32(8)))), f32(_S79 + u32(round((1.0f - surface_1.sky_visibility_0) * 127.0f)))) / vec4<f32>(255.0f);
+    result_2.diffuse_parameters_0 = vec4<f32>(f32(surface_1.diffuse_model_0), f32((r_0 & (u32(255)))), f32((r_0 >> (u32(8)))), f32(_S80 + u32(round((1.0f - surface_1.sky_visibility_0) * 127.0f)))) / vec4<f32>(255.0f);
     return result_2;
 }
