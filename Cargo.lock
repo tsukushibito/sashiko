@@ -2426,6 +2426,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-lightmap-bake"
+version = "0.1.0"
+
+[[package]]
 name = "sashiko-math"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,10 @@
+[package]
+name = "sashiko-lightmap-bake"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline static diffuse lightmap baking for Sashiko"
+
+[lints]
+workspace = true

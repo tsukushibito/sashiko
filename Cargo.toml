@@ -13,6 +13,7 @@ members = [
     "crates/sashiko-asset",
     "crates/sashiko-renderer-core",
     "crates/sashiko-lighting-bake",
+    "crates/sashiko-lightmap-bake",
     "tools/sashiko-asset-cook",
     "tools/worker-budget",
     "examples/renderer-scenes",
