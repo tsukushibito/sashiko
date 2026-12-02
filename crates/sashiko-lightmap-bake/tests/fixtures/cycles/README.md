@@ -44,6 +44,17 @@ Expand-Archive docs/verification/evidence/lightmap-seed-study.zip build/tasks/sa
 python build/tasks/sashiko-8l5a/replay/replay.py
 ```
 
+<a id="receiver-study"></a>
+
+### 床の追加サンプル配分と彫刻の面評価を再検証する
+
+リポジトリ直下で実行する。アーカイブに格納した12シード×4方式の床の出力、各表面点の16バッチの間接光、各テクセル内の4受光位置の法線から集計と図を再生成する。前節のシード検証と同じベースページを参照する。再ベイクは最終行に `--rebake` を追加する。基準ソースは `1a7999a0`。実験用クレートは既存のSPIR-Vを使用する。[条件と結果](../../../../../docs/verification/current.md#lucy-receiver-study)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-receiver-study.zip build/tasks/sashiko-r1oi/replay
+python build/tasks/sashiko-r1oi/replay/replay.py
+```
+
 ## 箱を使った M0・M1 の回帰シーン
 
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。
