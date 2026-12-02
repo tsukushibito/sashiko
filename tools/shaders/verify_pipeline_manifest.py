@@ -42,7 +42,9 @@ def verify_standard(root):
         sources.update(group["includes"])
     if sources != reviewed["sources"].keys():
         raise ValueError("standard source inventory differs")
-    inputs = reviewed["sources"] | reviewed["licenses"]
+    # The GLSL ray-query package is generated independently of standard HLSL/DXIL.
+    ddgi = load(tools / "ddgi-reviewed.json")
+    inputs = reviewed["sources"] | reviewed["licenses"] | {"ddgi/" + name: digest for name, digest in ddgi.items()}
     inventory(shader_root, set(inputs))
     for name, digest in inputs.items():
         check(shader_root / name, digest)

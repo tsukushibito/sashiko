@@ -39,9 +39,11 @@ class PipelineShaderManifestTest(unittest.TestCase):
         inputs = {source: self.write(STANDARD / source, b"source\n")}
         self.save(TOOLS / "standard-reviewed.json", {"toolchain_sha256": lock, "programs_sha256": pin,
                   "sources": inputs, "licenses": {}, "modules": {module: record}})
+        ddgi = STANDARD / "ddgi/trace.spv"
+        self.save(TOOLS / "ddgi-reviewed.json", {"trace.spv": self.write(ddgi, data)})
         self.write(STANDARD / source, b"source\r\n")
         verify_standard(self.root)
-        for path in [fixture, STANDARD / source, owner / "vulkan/output/test.frag.spv",
+        for path in [ddgi, fixture, STANDARD / source, owner / "vulkan/output/test.frag.spv",
                      TOOLS / "standard-programs.json", TOOLS / "dxil-toolchain.json"]:
             with self.subTest(path=path):
                 original = (self.root / path).read_bytes()
