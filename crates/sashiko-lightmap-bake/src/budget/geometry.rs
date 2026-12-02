@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 type PointKey = [u32; 3];
 type Edge = [PointKey; 2];
-fn key(p: Vec3) -> PointKey {
+pub(super) fn key(p: Vec3) -> PointKey {
     p.to_array().map(|v| if v == 0. { 0 } else { v.to_bits() })
 }
 fn edge(a: Vec3, b: Vec3) -> Edge {
@@ -24,6 +24,11 @@ pub(super) struct Face {
     pub area: f32,
 }
 impl Face {
+    pub fn atlas_uv(&self, origin: Vec2, dims: Vec2, page: Vec2) -> Option<[Vec2; 3]> {
+        let uv = self.uv.map(|v| (origin + v * dims) / page);
+        ((uv[1] - uv[0]).perp_dot(uv[2] - uv[0]) > 0.).then_some(uv)
+    }
+
     pub fn at(&self, b: Vec3) -> SurfaceSample {
         SurfaceSample {
             position: interpolate(self.world, b).to_array(),
@@ -65,7 +70,7 @@ pub(super) struct Island {
     pub projected_area: f32,
 }
 impl Island {
-    fn normalized(mut faces: Vec<Face>) -> Result<Self> {
+    pub(super) fn normalized(mut faces: Vec<Face>) -> Result<Self> {
         let lo = faces
             .iter()
             .flat_map(|f| f.uv)
@@ -201,79 +206,10 @@ pub(super) fn charts(meshes: &[Mesh]) -> Result<Vec<Island>> {
     Ok(charts)
 }
 
-// Red/green refinement: every incident triangle sees the same marked edge,
-// including a neighbour across a UV seam. Source barycentrics survive the split.
-pub(super) fn subdivide(input: &[Island], marked: &[bool]) -> Result<Vec<Island>> {
-    let mut edges = std::collections::HashSet::new();
-    for (chart, &split) in input.iter().zip(marked) {
-        if split {
-            for f in &chart.faces {
-                if f.area >= chart.area / 8. {
-                    for i in 0..3 {
-                        edges.insert((f.mesh, edge(f.world[i], f.world[(i + 1) % 3])));
-                    }
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (chart, &split) in input.iter().zip(marked) {
-        let mut parts: [Vec<Face>; 4] = Default::default();
-        for f in &chart.faces {
-            let mut child = vec![[0usize, 1, 2]];
-            let mut world = f.world.to_vec();
-            let mut uv = f.uv.to_vec();
-            let mut bary = f.bary.to_vec();
-            for i in 0..3 {
-                let j = (i + 1) % 3;
-                if !edges.contains(&(f.mesh, edge(f.world[i], f.world[j]))) {
-                    continue;
-                }
-                let mid = world.len();
-                world.push(f.world[i] * 0.5 + f.world[j] * 0.5);
-                uv.push((f.uv[i] + f.uv[j]) * 0.5);
-                bary.push((f.bary[i] + f.bary[j]) * 0.5);
-                let pos = child
-                    .iter()
-                    .position(|t| t.contains(&i) && t.contains(&j))
-                    .ok_or("missing shared edge")?;
-                let parent = child.swap_remove(pos);
-                let k = *parent.iter().find(|&&k| k != i && k != j).unwrap();
-                child.extend([[i, mid, k], [mid, j, k]]);
-            }
-            for t in child {
-                let coords = t.map(|k| uv[k]);
-                let centre = (coords[0] + coords[1] + coords[2]) / 3.;
-                let part = if split {
-                    usize::from(centre.x >= 0.5) + 2 * usize::from(centre.y >= 0.5)
-                } else {
-                    0
-                };
-                let points = t.map(|k| world[k]);
-                parts[part].push(Face {
-                    world: points,
-                    bary: t.map(|k| bary[k]),
-                    uv: coords.map(|p| p * chart.extent),
-                    area: (points[1] - points[0])
-                        .cross(points[2] - points[0])
-                        .length()
-                        * 0.5,
-                    ..f.clone()
-                });
-            }
-        }
-        for faces in parts {
-            if !faces.is_empty() {
-                out.push(Island::normalized(faces)?);
-            }
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::subdivision::{Cut, subdivide};
     #[test]
     fn refinement_preserves_shared_edges_and_source_coordinates() {
         let a = [0., 0., 0.];
@@ -287,10 +223,17 @@ mod tests {
         };
         let charts = charts(std::slice::from_ref(&m)).unwrap();
         assert_eq!(charts.len(), 2);
-        let split = subdivide(&charts, &[true, false]).unwrap();
+        let split = subdivide(
+            &charts,
+            &[
+                Some(Cut { axis: 0, at: 0.5 }),
+                Some(Cut { axis: 0, at: 0.25 }),
+            ],
+        )
+        .unwrap();
         let mut from = [0.; 2];
         let mut shared = HashMap::new();
-        for chart in split {
+        for chart in split.charts {
             for (i, f) in chart.faces.iter().enumerate() {
                 for prior in &chart.faces[..i] {
                     assert!(!overlaps(f.uv, prior.uv));
@@ -308,7 +251,7 @@ mod tests {
             }
         }
         assert_eq!(from, [0.5; 2]);
-        assert_eq!(shared.len(), 2);
+        assert_eq!(shared.len(), 3);
         assert!(shared.values().all(|&n| n == 2));
     }
 }

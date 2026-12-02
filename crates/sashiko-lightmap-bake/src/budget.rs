@@ -1,6 +1,7 @@
 mod geometry;
 mod packing;
 mod search;
+mod subdivision;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
 use half::f16;
@@ -66,21 +67,22 @@ fn encode(v: Vec3) -> Result<[u16; 4]> {
         f16::ONE.to_bits(),
     ])
 }
+fn extrapolate(outer: Vec3, inner: Vec3, third: Vec3) -> Vec3 {
+    // Extrapolate by at most one texel. A minmod slope retains a monotone
+    // edge gradient and falls back to a flat extension at a local extremum.
+    let (a, b) = (outer - inner, inner - third);
+    let slope = a.min(b).max(Vec3::ZERO) + a.max(b).min(Vec3::ZERO);
+    (outer + slope).clamp(Vec3::ZERO, Vec3::splat(f16::MAX.to_f32()))
+}
+
 fn guard_values(len: usize, at: impl Fn(usize) -> Vec3) -> (Vec3, Vec3) {
     let last = len - 1;
     if len < 3 {
         return (at(0), at(last));
     }
-    // Extrapolate by at most one texel. A minmod slope retains a monotone
-    // edge gradient and falls back to a flat extension at a local extremum.
-    let extend = |outer: Vec3, inner: Vec3, third: Vec3| {
-        let (a, b) = (outer - inner, inner - third);
-        let slope = a.min(b).max(Vec3::ZERO) + a.max(b).min(Vec3::ZERO);
-        (outer + slope).clamp(Vec3::ZERO, Vec3::splat(f16::MAX.to_f32()))
-    };
     (
-        extend(at(0), at(1), at(2)),
-        extend(at(last), at(last - 1), at(last - 2)),
+        extrapolate(at(0), at(1), at(2)),
+        extrapolate(at(last), at(last - 1), at(last - 2)),
     )
 }
 
@@ -170,19 +172,7 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
     let measure_time = measure.elapsed();
     let layout = Instant::now();
     let sizes = if let Some(probes) = probes {
-        let mut fit = search::optimize(&charts, &probes, &mut sample, size, options.samples)?;
-        if fit.refine.iter().any(|&s| s) {
-            let split = geometry::subdivide(&charts, &fit.refine)?;
-            if packing::pack(&vec![[1, 1]; split.len()], size).is_some() {
-                let candidate =
-                    search::optimize(&split, &probes, &mut sample, size, options.samples)?;
-                if candidate.loss < fit.loss {
-                    charts = split;
-                    fit = candidate;
-                }
-            }
-        }
-        fit.sizes
+        search::refine_layout(&mut charts, &probes, &mut sample, size, options.samples)?
     } else {
         packing::area_layout(&charts, size)
     };
@@ -232,10 +222,9 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
         let origin = Vec2::new(*x as f32, *y as f32);
         let extent = Vec2::new(size[0] as f32, size[1] as f32);
         for f in &chart.faces {
-            let uv = f.uv.map(|v| (origin + v * dims) / extent);
-            if (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]) <= 0. {
-                return Err("drawing triangle collapsed at FP32 atlas precision".into());
-            }
+            let uv = f
+                .atlas_uv(origin, dims, extent)
+                .ok_or("drawing triangle collapsed at FP32 atlas precision")?;
             let mut indices = [0; 3];
             for k in 0..3 {
                 let position = f.world[k].to_array();

@@ -1,7 +1,10 @@
+mod refinement;
 use super::geometry::{Island, interpolate};
 use super::packing::{Size, area_layout, pack};
+use super::subdivision::Cut;
 use crate::{Result, SurfaceSample};
 use glam::{Vec2, Vec3};
+pub(super) use refinement::refine_layout;
 use sashiko_lighting_bake::OpaqueSurfaceKernel;
 
 pub(super) fn trace(
@@ -179,7 +182,43 @@ impl Choice {
 pub(super) struct Fit {
     pub sizes: Vec<Size>,
     pub loss: f64,
-    pub refine: Vec<bool>,
+    pub refine: Vec<Option<Cut>>,
+    curves: Vec<Vec<Choice>>,
+}
+
+// Regression stump on area-weighted reconstruction error. Two regions can
+// receive different densities without introducing three additional charts.
+#[derive(Clone, Copy, Default)]
+struct ErrorBin {
+    area: f64,
+    error: f64,
+}
+
+fn propose_cut(bins: [[ErrorBin; 4]; 2]) -> Option<Cut> {
+    let mut best = None;
+    let mut best_gain = 0.;
+    for (axis, row) in bins.iter().enumerate() {
+        let area: f64 = row.iter().map(|v| v.area).sum();
+        let error: f64 = row.iter().map(|v| v.error).sum();
+        let mut left = ErrorBin::default();
+        for (i, v) in row[..3].iter().enumerate() {
+            left.area += v.area;
+            left.error += v.error;
+            let right = area - left.area;
+            if left.area > 0. && right > 0. {
+                let contrast = left.error / left.area - (error - left.error) / right;
+                let gain = left.area * right / area * contrast * contrast;
+                if gain > best_gain {
+                    best_gain = gain;
+                    best = Some(Cut {
+                        axis,
+                        at: (i + 1) as f32 / 4.,
+                    });
+                }
+            }
+        }
+    }
+    best
 }
 pub(super) fn optimize(
     charts: &[Island],
@@ -191,7 +230,7 @@ pub(super) fn optimize(
     let base = area_layout(charts, page);
     let local = localize(charts, probes)?;
     let mut curves = vec![Vec::new(); charts.len()];
-    let mut refine = vec![false; charts.len()];
+    let mut refine = vec![None; charts.len()];
     for scale in [0.5f32, 0.75, 0.875, 1., 1.25, 1.5, 2.] {
         let sizes: Vec<_> = base
             .iter()
@@ -231,22 +270,42 @@ pub(super) fn optimize(
                 continue;
             }
             let mut loss = 0.;
-            let mut quadrant = [0.; 4];
+            let mut squared = 0.;
+            let propose =
+                size == base[i] && size.iter().product::<usize>() >= 128 && c.faces.len() <= 16;
+            let mut bins = [[ErrorBin::default(); 4]; 2];
             for l in &local[i] {
                 let p = &probes.0[l.id];
                 let v = footprints.next().unwrap().interpolate(&values);
                 // Independent streams cancel the additive Monte Carlo variance in expectation.
-                let err = f64::from((v[0] - p.value[0]).dot(v[1] - p.value[1])) * p.weight;
+                let a = v[0] - p.value[0];
+                let b = v[1] - p.value[1];
+                let err = f64::from(a.dot(b)) * p.weight;
                 loss += err;
-                quadrant[usize::from(l.uv.x >= 0.5) + 2 * usize::from(l.uv.y >= 0.5)] += err;
+                squared += err * err;
+                if propose {
+                    for (axis, row) in bins.iter_mut().enumerate() {
+                        let bin = &mut row[((l.uv[axis] * 4.) as usize).min(3)];
+                        bin.area += p.weight;
+                        bin.error += err;
+                    }
+                }
             }
-            if scale == 1. && base[i].iter().product::<usize>() >= 128 && c.faces.len() <= 16 {
-                let peak = quadrant.into_iter().fold(0., f64::max);
-                refine[i] = loss > 1e-6 * f64::from(c.area) && peak > 0.42 * loss;
+            if propose && loss > 1e-6 * f64::from(c.area) {
+                refine[i] = propose_cut(bins);
             }
+            // One standard-error allowance on the integrated probe contributions.
+            // This discourages trusting an apparently cheap layout when its
+            // samples disagree strongly; it is a ranking heuristic.
+            let n = local[i].len() as f64;
+            let scatter = if n > 1. {
+                ((n * squared - loss * loss) / (n - 1.)).max(0.).sqrt()
+            } else {
+                0.
+            };
             curves[i].push(Choice {
                 size,
-                loss: loss.max(0.),
+                loss: (loss + scatter).max(0.),
             });
         }
     }
@@ -257,11 +316,8 @@ pub(super) fn optimize(
             .map(|(i, s)| curves[i].iter().find(|c| c.size == *s).unwrap().loss)
             .sum()
     };
-    let mut result = Fit {
-        loss: score(&base),
-        sizes: base,
-        refine,
-    };
+    let mut best_loss = score(&base);
+    let mut best_sizes = base;
     // Minimize measured error + lambda * occupied texels. Repack every trial,
     // retaining the best feasible layout, including the geometric control.
     let candidate = |lambda: f64| -> Vec<Size> {
@@ -299,9 +355,9 @@ pub(super) fn optimize(
                     .map(|&s| super::packing::Footprint::new(s).area())
                     .sum()
             };
-            if loss < result.loss || (loss == result.loss && area(&sizes) < area(&result.sizes)) {
-                result.loss = loss;
-                result.sizes = sizes;
+            if loss < best_loss || (loss == best_loss && area(&sizes) < area(&best_sizes)) {
+                best_loss = loss;
+                best_sizes = sizes;
             }
             high = mid;
             if mid == 0. {
@@ -311,7 +367,12 @@ pub(super) fn optimize(
             low = mid;
         }
     }
-    Ok(result)
+    Ok(Fit {
+        sizes: best_sizes,
+        loss: best_loss,
+        refine,
+        curves,
+    })
 }
 
 #[cfg(test)]
@@ -319,7 +380,7 @@ mod tests {
     use super::*;
     use crate::{
         Mesh,
-        budget::geometry::{charts, subdivide},
+        budget::{geometry::charts, subdivision::subdivide},
     };
 
     #[test]
@@ -364,17 +425,21 @@ mod tests {
                 let probes = Probes::new(&islands, &mut sample, page, 32).unwrap();
                 let fit = optimize(&islands, &probes, &mut sample, page, 32).unwrap();
                 if flat {
-                    assert!(!fit.refine.iter().any(|&v| v));
+                    assert!(fit.refine.iter().all(Option::is_none));
                     assert_eq!(fit.loss, 0.);
                 } else {
-                    assert!(fit.refine[0] && !fit.refine[1]);
+                    assert!(fit.refine[0].is_some() && fit.refine[1].is_none());
                     assert!(fit.sizes[0].iter().product::<usize>() > fit.sizes[1].iter().product());
                     let split = subdivide(&islands, &fit.refine).unwrap();
-                    let refined = optimize(&split, &probes, &mut sample, page, 32).unwrap();
+                    let refined = optimize(&split.charts, &probes, &mut sample, page, 32).unwrap();
                     assert!(
                         refined.loss < fit.loss,
                         "local refinement should improve reconstruction"
                     );
+                    let mut selected = islands.clone();
+                    let layout =
+                        refine_layout(&mut selected, &probes, &mut sample, page, 32).unwrap();
+                    assert_eq!(layout.len(), 3, "retain a beneficial binary cut");
                 }
             }
         }

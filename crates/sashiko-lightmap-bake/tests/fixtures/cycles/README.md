@@ -33,6 +33,17 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="lightmap-chart-cuts"></a>
+
+### 分割方法を変えたときの壁の縦線と像を比較する
+
+x64 の Visual Studio Developer PowerShell でリポジトリ直下から実行する。Windows SDK、Blender Python と OIDN 2.3.0 CUDA を使い、保存済みの実ページを GPU で LOD 0・2 で読み出す。旧境界両側の表示段差、天井との接合辺の色差、像の表面誤差を再計算し、保存値と照合して全景の比較画像を出力する。ベイク自体は上の容量指定コマンドを使う。[測定結果](../../../../../docs/verification/current.md#lightmap-chart-cuts)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-chart-cuts.zip build/tasks/sashiko-b7pb/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-b7pb/replay/study.py
+```
+
 <a id="hardware-lightmap-edge"></a>
 
 ### 奥壁・天井のエッジを通常の GPU サンプラーで追跡する
