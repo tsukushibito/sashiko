@@ -17,12 +17,19 @@ unsafe impl Send for StaticGeometry {}
 // SAFETY: Shared access only retains the geometry for read-only device traversal.
 unsafe impl Sync for StaticGeometry {}
 
+/// Prepared device, immutable scene and retained AS allocator bytes after scratch retirement.
+pub struct PreparedOpaqueScene {
+    pub runtime: VulkanRuntime,
+    pub scene: StaticRayQueryScene,
+    pub acceleration_allocation_bytes: u64,
+}
+
 /// Build a TLAS whose committed opaque primitive IDs index the supplied triangle slice.
 pub fn prepare_opaque_ray_query_scene(
     triangles: &[[[f32; 3]; 3]],
     config: RuntimeConfig,
     validation: ValidationMode,
-) -> Result<(VulkanRuntime, StaticRayQueryScene)> {
+) -> Result<PreparedOpaqueScene> {
     if triangles.is_empty()
         || triangles.len() > u32::MAX as usize / 3
         || triangles.iter().flatten().flatten().any(|x| !x.is_finite())
@@ -57,5 +64,9 @@ pub fn prepare_opaque_ray_query_scene(
             geometry,
         )
     };
-    Ok((runtime, scene))
+    Ok(PreparedOpaqueScene {
+        runtime,
+        scene,
+        acceleration_allocation_bytes: dev.allocation_bytes()?,
+    })
 }

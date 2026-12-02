@@ -28,7 +28,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 二つのクレートの使い分けと判断根拠を知りたい | [renderer と sashiko-renderer-core の責務と利用コード](design/implementation-policy.md#renderer-core-plan)、[訓練場と Bistro の実機結果](verification/current.md#engine-integration) |
 | 数学ライブラリの配置や差し替え方を決めたい | [座標変換の責務、公開型と trait の選び方、共通の挙動テスト](design/implementation-policy.md#math-library-policy) |
 | ライトマップと照度プローブを使いたい | [ベイクと描画](guides/examples.md#bistro-baked-lighting)、[Bistro の比較画像と精度](verification/current.md#bistro-baked-lighting) |
-| HWRT機と非RT機の両方に動的GIを届けたい | [DDGI の実装設計](design/ddgi.md)（共通プローブ、HWRT・SDFの選択、公開パッケージ、実機での受入条件） |
+| 動的GIを設計・評価したい | [DDGI の実装設計と HWRT・SDF 配布方針](design/ddgi.md)、[Lucy の実行手順](design/ddgi.md#lucy-evaluation)、[実機の誤差・減光応答・GPU時間](verification/current.md#lucy-ddgi) |
 | Examplesを動かしたい | [Examplesの実行と選び方](guides/examples.md) |
 | Rustで標準パスやレシピを使いたい | [`sashiko-renderer`の標準部品](design/rendergraph.md#公開標準パスと標準グラフ) |
 | PBR・Unlit・独自シェーダーを同じシーンで描きたい | [マテリアルの作成・共有・更新](guides/tooling.md#scene-materials) |

@@ -273,10 +273,10 @@ impl ComputePipeline {
                 let address = scene.address.get();
                 let low = (address as u32).to_ne_bytes();
                 let high = ((address >> 32) as u32).to_ne_bytes();
-                data = [low, high].concat();
+                data = [low, high];
                 specialization = vk::SpecializationInfo::default()
                     .map_entries(&entries)
-                    .data(&data);
+                    .data(data.as_flattened());
                 stage = stage.specialization_info(&specialization);
             }
             let infos = [vk::ComputePipelineCreateInfo::default()

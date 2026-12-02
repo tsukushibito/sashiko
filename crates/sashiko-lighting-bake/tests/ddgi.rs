@@ -12,11 +12,12 @@ use std::{error::Error, time::Duration};
 #[test]
 #[ignore = "requires Vulkan Ray Query and effective Core/SyncVal"]
 fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
-    let (mut rt, scene) = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+    let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &[[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
         Default::default(),
         ValidationMode::Required,
     )?;
+    let (mut rt, scene) = (prepared.runtime, prepared.scene);
     let monitor = rt.validation_monitor();
     let volume = FixedDdgi::new(scene, 1)?;
     let graph = GraphCapacity {

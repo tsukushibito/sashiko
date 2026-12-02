@@ -2,12 +2,13 @@
 use sashiko_renderer::{
     core::{
         GpuTiming,
-        graph::{BufferDesc, GraphCapacity, GraphPool},
-        vulkan::{FrameCapacity, ValidationMode},
+        graph::{BufferDesc, GraphCapacity, GraphPool, PassHandle},
+        vulkan::{FrameCapacity, Submission, ValidationMode},
     },
     ddgi::{ATLAS_BYTES, DdgiBuffers, FixedDdgi, RAY_BYTES},
 };
 use std::{
+    collections::VecDeque,
     error::Error,
     fs,
     io::Write,
@@ -16,6 +17,15 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+struct PendingSample {
+    frame: u32,
+    build_ms: f64,
+    update: Submission,
+    capture: Submission,
+    samples: PassHandle,
+    oracle: Option<(PassHandle, PassHandle)>,
+}
+
 const TIMEOUT: Duration = Duration::from_secs(60);
 fn main() -> Result<()> {
     let directory = std::env::args_os()
@@ -55,11 +65,12 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
     {
         return Err("invalid prepared DDGI inputs".into());
     }
-    let (mut rt, scene) = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+    let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &triangles,
         Default::default(),
         validation,
     )?;
+    let (mut rt, scene) = (prepared.runtime, prepared.scene);
     let monitor = rt.validation_monitor();
     let device = rt.device_info();
     let mut settings = fs::File::create(dir.join("device.txt"))?;
@@ -97,7 +108,7 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
     rt.prepare_compute_programs(volume.programs())?;
     // Upload provenance pins the immutable scene and receiver graphs. Allow
     // the previous frame parameter upload plus both current submissions.
-    let mut pool = GraphPool::new(graph, 6)?;
+    let mut pool = GraphPool::new(graph, 8)?;
     let sizes = [
         world.len() as u64,
         16,
@@ -128,8 +139,11 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
     let stats = rt.memory_stats()?;
     writeln!(
         settings,
-        "{}\n{}\n{}",
-        stats.registered_logical_bytes, stats.vma_allocation_bytes, stats.vma_block_bytes
+        "{}\n{}\n{}\n{}",
+        stats.registered_logical_bytes,
+        stats.vma_allocation_bytes,
+        stats.vma_block_bytes,
+        prepared.acceleration_allocation_bytes
     )?;
     rt.set_profiling(true)?;
     let mut series = fs::File::create(dir.join("patches.bin"))?;
@@ -139,7 +153,56 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
         "frame,gpu_ms,cpu_build_compile_ms,cpu_prepare_record_submit_ms"
     )?;
     let mut readback = vec![0; receivers.len()];
+    let mut retire = |sample: PendingSample| -> Result<()> {
+        let PendingSample {
+            frame,
+            build_ms,
+            mut update,
+            mut capture,
+            samples: token,
+            oracle,
+        } = sample;
+        let snapshot = frame == 119 || frame == 239;
+        let len = if snapshot {
+            readback.len()
+        } else {
+            patch_bytes
+        };
+        let done = update.wait(TIMEOUT)?.ok_or("DDGI update timeout")?;
+        let metrics = done.metrics().ok_or("missing DDGI metrics")?;
+        let GpuTiming::Available { elapsed, .. } = metrics.gpu else {
+            return Err("GPU timestamp unavailable".into());
+        };
+        let cpu = metrics.cpu_prepare + metrics.cpu_record + metrics.cpu_submit;
+        writeln!(
+            times,
+            "{frame},{:.6},{build_ms:.6},{:.6}",
+            elapsed.as_secs_f64() * 1000.,
+            cpu.as_secs_f64() * 1000.
+        )?;
+        let mut result = capture.wait(TIMEOUT)?.ok_or("DDGI capture timeout")?;
+        result.readback_into(token, &mut readback[..len])?;
+        if let Some((rays, atlas)) = oracle {
+            let mut ray_bytes = [0; 64 * 48];
+            let mut atlas_bytes = [0; 54 * 48];
+            result.readback_into(rays, &mut ray_bytes)?;
+            result.readback_into(atlas, &mut atlas_bytes)?;
+            fs::write(dir.join("oracle-rays.bin"), ray_bytes)?;
+            fs::write(dir.join("oracle-atlas.bin"), atlas_bytes)?;
+        }
+        series.write_all(&readback[..patch_bytes])?;
+        if snapshot {
+            fs::write(dir.join(format!("frame-{frame}.bin")), &readback)?;
+        }
+        Ok(())
+    };
+    // Keep two lighting generations in flight. The evaluation observer only
+    // waits to reclaim its bounded slots or consume the final measurements.
+    let mut pending = VecDeque::with_capacity(2);
     for frame in 0u32..240 {
+        if pending.len() == 2 {
+            retire(pending.pop_front().unwrap())?;
+        }
         let start = Instant::now();
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_> {
@@ -157,11 +220,14 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
         let words = [frame, intensity.to_bits(), 0, 0].map(u32::to_le_bytes);
         g.upload_buffer("DDGI frame parameters", b.frame, 0, words.as_flattened())?;
         volume.record(&mut g, b)?;
+        if frame == 0 {
+            g.export_buffer(b.rays)?;
+        }
         g.export_buffer(b.atlas)?;
         g.export_buffer(b.samples)?;
         let compiled = g.compile()?;
         let build_ms = start.elapsed().as_secs_f64() * 1000.;
-        let mut update = rt.submit(&compiled)?;
+        let update = rt.submit(&compiled)?;
         drop(compiled);
         let mut g = pool.begin()?;
         let samples = g.import_buffer("samples", &update.export_buffer(b.samples)?)?;
@@ -172,29 +238,29 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
             patch_bytes
         };
         let token = g.readback_buffer("capture receivers", samples, 0, len as u64)?;
-        let mut capture = rt.submit(&g.compile()?)?;
-        // Both graphs are queued before observing either fence. No pass or
-        // lighting generation needs a CPU round trip between trace and gather.
-        let done = update.wait(TIMEOUT)?.ok_or("DDGI update timeout")?;
-        let metrics = done.metrics().ok_or("missing DDGI metrics")?;
-        let GpuTiming::Available { elapsed, .. } = metrics.gpu else {
-            return Err("GPU timestamp unavailable".into());
+        let oracle = if frame == 0 {
+            const PROBE: u64 = 219;
+            let rays = g.import_buffer("trace samples", &update.export_buffer(b.rays)?)?;
+            let atlas = g.import_buffer("directional texels", &update.export_buffer(b.atlas)?)?;
+            Some((
+                g.readback_buffer("oracle rays", rays, PROBE * 64 * 48, 64 * 48)?,
+                g.readback_buffer("oracle atlas", atlas, PROBE * 54 * 48, 54 * 48)?,
+            ))
+        } else {
+            None
         };
-        let cpu = metrics.cpu_prepare + metrics.cpu_record + metrics.cpu_submit;
-        writeln!(
-            times,
-            "{frame},{:.6},{build_ms:.6},{:.6}",
-            elapsed.as_secs_f64() * 1000.,
-            cpu.as_secs_f64() * 1000.
-        )?;
-        capture
-            .wait(TIMEOUT)?
-            .ok_or("DDGI capture timeout")?
-            .readback_into(token, &mut readback[..len])?;
-        series.write_all(&readback[..patch_bytes])?;
-        if snapshot {
-            fs::write(dir.join(format!("frame-{frame}.bin")), &readback)?;
-        }
+        let capture = rt.submit(&g.compile()?)?;
+        pending.push_back(PendingSample {
+            frame,
+            build_ms,
+            update,
+            capture,
+            samples: token,
+            oracle,
+        });
+    }
+    for sample in pending {
+        retire(sample)?;
     }
     drop(volume);
     drop(rt);
