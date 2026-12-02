@@ -33,6 +33,17 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="seed-study"></a>
+
+### 本ベイクのシード依存性を再検証する
+
+リポジトリ直下の Windows PowerShell で実行する。保存した12ページから床・彫刻の指標と固定カメラ画像を再計算できる。GPU ベイクまで繰り返す場合は最終行に `--rebake` を付ける。再ベイクには既定の Rust ツールチェーンと依存キャッシュ、Vulkan SDK 1.4.341.1、RTX の Ray Query 実行環境、システム Python の SciPy 1.15.3 を使用した。スクリプトは課題ディレクトリ内のクレートに実験条件を適用する。比較の基準ソースは `450b8112`。[検証結果](../../../../../docs/verification/current.md#lucy-seed-study)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-seed-study.zip build/tasks/sashiko-8l5a/replay
+python build/tasks/sashiko-8l5a/replay/replay.py
+```
+
 ## 箱を使った M0・M1 の回帰シーン
 
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。
