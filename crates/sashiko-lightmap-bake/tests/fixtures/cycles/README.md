@@ -15,6 +15,18 @@
 
 Lucy のスキャンは Stanford University Computer Graphics Laboratory、簡略メッシュは Microsoft RenderFormer の `examples/objects/lucy/11k.obj`。固定コミットの OBJ を gzip で同梱し、展開した原本の SHA-256 を取込時に照合する。研究用の検証素材として使用し、商用利用は Stanford の許可条件に従う。[スキャンの出典・使用条件](https://graphics.stanford.edu/data/3Dscanrep/)・[使用した OBJ](https://github.com/microsoft/renderformer/blob/eec6a9b8d592303def45e458dd4ebd09d6572abc/examples/objects/lucy/11k.obj)
 
+<a id="budget"></a>
+
+## 容量指定のライトマップを測る
+
+Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。次のコマンドは新しい出力ディレクトリを作り、同一入力で面積比例配分と適応配分を順にベイクする。Glim は保存済みの同容量結果を参照する。
+
+```powershell
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/budget_compare.py build/tasks/sashiko-63dc/lucy --budget 699048 --samples 4096
+```
+
+開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/current.md#budget-lightmap)
+
 ## 箱を使った M0・M1 の回帰シーン
 
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。

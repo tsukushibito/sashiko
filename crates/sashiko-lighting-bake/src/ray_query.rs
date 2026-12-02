@@ -295,6 +295,15 @@ impl<const N: usize> Transport<N> {
         }))
     }
     pub fn trace(&mut self, jobs: &[SurfaceSample], values: &mut Vec<[[f32; 4]; N]>) -> Result<()> {
+        self.trace_with_parameters(jobs, values, [0; 2])
+    }
+
+    fn trace_with_parameters(
+        &mut self,
+        jobs: &[SurfaceSample],
+        values: &mut Vec<[[f32; 4]; N]>,
+        parameters: [u32; 2],
+    ) -> Result<()> {
         for chunk in jobs.chunks(BATCH) {
             let start = values.len();
             values.resize(start + chunk.len(), [[0.; 4]; N]);
@@ -305,13 +314,18 @@ impl<const N: usize> Transport<N> {
                     .as_ref()
                     .map(|_| std::time::Instant::now());
                 let mut bytes = Vec::with_capacity(chunk.len() * 32);
+                let [position_w, normal_w] = if parameters == [0; 2] {
+                    [0., first as f32]
+                } else {
+                    parameters.map(f32::from_bits)
+                };
                 for job in chunk {
                     for value in job
                         .position
                         .into_iter()
-                        .chain([0.])
+                        .chain([position_w])
                         .chain(job.normal)
-                        .chain([first as f32])
+                        .chain([normal_w])
                     {
                         bytes.extend_from_slice(&value.to_le_bytes());
                     }
@@ -414,6 +428,23 @@ impl OpaqueSurfaceKernel {
         })?
         .map(Self)
         .ok_or_else(|| "Vulkan ray query or required scene limits unavailable".into())
+    }
+
+    /// Pass two per-dispatch words in the unused position.w and normal.w lanes.
+    pub fn sample_with_parameters(
+        &mut self,
+        points: &[SurfaceSample],
+        parameters: [u32; 2],
+    ) -> Result<Vec<[[f32; 4]; 2]>> {
+        let mut output = Vec::with_capacity(points.len());
+        self.0
+            .trace_with_parameters(points, &mut output, parameters)?;
+        Ok(output)
+    }
+
+    /// Live VMA allocations after acceleration structure build scratch has retired.
+    pub fn allocation_bytes(&self) -> Result<u64> {
+        self.0.dev.allocation_bytes()
     }
 
     pub fn sample(&mut self, points: &[SurfaceSample]) -> Result<Vec<[[f32; 4]; 2]>> {

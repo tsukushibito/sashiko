@@ -1,11 +1,18 @@
 # sashiko-lightmap-bake
 
-静的な表面の拡散照明を開発環境でベイクする。M1 の `bake`（`vulkan` feature）はワールド空間の三角形、不透明な拡散材質、発光、均一な環境光を受け取り、均一密度の UV と線形 RGB の直接光・間接光ページを返す。`sample_points` で同じ光輸送を指定したワールド座標・法線でも評価できる。[M1 の実行手順](tests/fixtures/cycles/README.md#m1)
+静的な不透明 Lambert 面の拡散間接光を、指定したテクスチャ常駐バイト数に収める。Vulkan Ray Query を使い、全ミップ付き RGBA16F ページと描画用頂点・インデックス・元三角形への対応を返す。
+
+```rust
+let options = BakeOptions::new(699_048, 4096);
+let lightmap = bake(&meshes, sky, options)?;
+```
+
+容量は余白と空き領域を含む。描画メッシュと作業メモリは別に報告する。`Allocation::SurfaceArea` は同じ予算での面積比例配分。`sample_points` は任意の受光点で直接光と間接光を返し、`bake_uniform` は均一密度の M1 回帰比較に使う。[Lucy の画質・費用](../../docs/verification/current.md#budget-lightmap)・[再測定手順](tests/fixtures/cycles/README.md#budget)
 
 ## 目標機能
 
 - **光輸送**　静的シーンの材質・光源・遮蔽物を取り込み、Vulkan Ray Query で間接光と色移りを積算する。テクセルごとの収束に応じてサンプルを配分する。
-- **解像度**　同じ格納容量で細い影や照明の変化をどこまで再現できるかを評価する。解像度を決める方法とタイミングは設計上の検討事項とする。
+- **解像度**　3D表面で予備測定した照明を使い、同じ容量で補間誤差の小さいチャート配分を選ぶ。局所分割は描画用メッシュに適用する。
 - **アトラス**　一緒に読み込むチャートをまとめて配置する。境界の光漏れ、ミップ間のにじみ、HDR 圧縮後の誤差まで評価する。
 - **比較**　将来は `sashiko-asset-cook` から同一シーンを現行・新方式に渡し、所定の画質に達するまでの時間、ベイク中のピーク VRAM、完成アセットの容量を測る。
 

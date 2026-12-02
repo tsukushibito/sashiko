@@ -1,0 +1,314 @@
+use crate::{Mesh, Result, SurfaceSample};
+use glam::{Vec2, Vec3};
+use std::collections::{HashMap, VecDeque};
+
+type PointKey = [u32; 3];
+type Edge = [PointKey; 2];
+fn key(p: Vec3) -> PointKey {
+    p.to_array().map(|v| if v == 0. { 0 } else { v.to_bits() })
+}
+fn edge(a: Vec3, b: Vec3) -> Edge {
+    let mut pair = [key(a), key(b)];
+    pair.sort_unstable();
+    pair
+}
+
+#[derive(Clone)]
+pub(super) struct Face {
+    pub mesh: usize,
+    pub source: usize,
+    pub world: [Vec3; 3],
+    pub bary: [Vec3; 3],
+    pub uv: [Vec2; 3],
+    pub normal: Vec3,
+    pub area: f32,
+}
+impl Face {
+    pub fn at(&self, b: Vec3) -> SurfaceSample {
+        SurfaceSample {
+            position: interpolate(self.world, b).to_array(),
+            normal: self.normal.to_array(),
+        }
+    }
+}
+pub(super) fn interpolate<T>(v: [T; 3], b: Vec3) -> T
+where
+    T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>,
+{
+    v[0] * b.x + v[1] * b.y + v[2] * b.z
+}
+
+// Positive-area intersection on the separating axes. A shared edge is allowed.
+fn overlaps(a: [Vec2; 3], b: [Vec2; 3]) -> bool {
+    for t in [a, b] {
+        for i in 0..3 {
+            let axis = (t[(i + 1) % 3] - t[i]).perp();
+            let project = |tri: [Vec2; 3]| {
+                let v = tri.map(|p| (p - t[i]).dot(axis));
+                (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]))
+            };
+            let (lo, hi) = project(a);
+            let (other_lo, other_hi) = project(b);
+            if hi <= other_lo || other_hi <= lo {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[derive(Clone)]
+pub(super) struct Island {
+    pub faces: Vec<Face>,
+    pub extent: Vec2,
+    pub area: f32,
+    pub projected_area: f32,
+}
+impl Island {
+    fn normalized(mut faces: Vec<Face>) -> Result<Self> {
+        let lo = faces
+            .iter()
+            .flat_map(|f| f.uv)
+            .fold(Vec2::INFINITY, Vec2::min);
+        let hi = faces
+            .iter()
+            .flat_map(|f| f.uv)
+            .fold(Vec2::NEG_INFINITY, Vec2::max);
+        let extent = hi - lo;
+        if !extent.is_finite() || extent.min_element() <= 0. {
+            return Err("unrepresentable chart projection".into());
+        }
+        for f in &mut faces {
+            f.uv = f.uv.map(|u| (u - lo) / extent);
+        }
+        let projected_area: f32 = faces
+            .iter()
+            .map(|f| {
+                let [a, b, c] = f.uv;
+                (b - a).perp_dot(c - a) * 0.5 * extent.x * extent.y
+            })
+            .sum();
+        let area: f32 = faces.iter().map(|f| f.area).sum();
+        if !projected_area.is_normal() || projected_area <= 0. || !area.is_normal() {
+            return Err("unrepresentable surface area".into());
+        }
+        Ok(Self {
+            faces,
+            extent,
+            area,
+            projected_area,
+        })
+    }
+    // Extend an uncovered texel to the closest triangle within this chart.
+    pub fn receiver(&self, uv: Vec2) -> SurfaceSample {
+        let mut best = f32::INFINITY;
+        let mut owner = (&self.faces[0], Vec3::X);
+        for face in &self.faces {
+            let [a, b, c] = face.uv;
+            let ab = b - a;
+            let ac = c - a;
+            let ap = uv - a;
+            let det = ab.perp_dot(ac);
+            let y = ap.perp_dot(ac) / det;
+            let z = ab.perp_dot(ap) / det;
+            let bary = Vec3::new(1. - y - z, y, z);
+            if bary.min_element() >= 0. {
+                return face.at(bary);
+            }
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                let delta = (face.uv[j] - face.uv[i]) * self.extent;
+                let offset = (uv - face.uv[i]) * self.extent;
+                let t = (offset.dot(delta) / delta.length_squared()).clamp(0., 1.);
+                let dist = (offset - t * delta).length_squared();
+                if dist < best {
+                    best = dist;
+                    let mut b = Vec3::ZERO;
+                    b[i] = 1. - t;
+                    b[j] = t;
+                    owner = (face, b);
+                }
+            }
+        }
+        owner.0.at(owner.1)
+    }
+}
+
+pub(super) fn charts(meshes: &[Mesh]) -> Result<Vec<Island>> {
+    let mut charts = Vec::new();
+    for (mesh, m) in meshes.iter().enumerate() {
+        let tris: Vec<_> = m.triangles.iter().map(|t| t.map(Vec3::from)).collect();
+        let mut edges: HashMap<Edge, Vec<usize>> = HashMap::new();
+        let mut normals = Vec::new();
+        for (i, t) in tris.iter().enumerate() {
+            let cross = (t[1] - t[0]).cross(t[2] - t[0]);
+            normals.push(cross.try_normalize().ok_or("invalid triangle normal")?);
+            for k in 0..3 {
+                edges.entry(edge(t[k], t[(k + 1) % 3])).or_default().push(i);
+            }
+        }
+        let mut used = vec![false; tris.len()];
+        let mut order: Vec<_> = (0..tris.len()).collect();
+        order.sort_unstable_by_key(|&i| tris[i].map(key));
+        for seed in order {
+            if used[seed] {
+                continue;
+            }
+            let normal = normals[seed];
+            let anchor = tris[seed][0];
+            let axis = if normal.x.abs() < 0.9 {
+                Vec3::X
+            } else {
+                Vec3::Z
+            };
+            let u = (axis - normal * normal.dot(axis)).normalize();
+            let v = normal.cross(u);
+            let mut faces: Vec<Face> = Vec::new();
+            let mut pending = VecDeque::from([seed]);
+            while let Some(i) = pending.pop_front() {
+                if used[i] || faces.len() >= 128 || normal.dot(normals[i]) < 0.72 {
+                    continue;
+                }
+                let t = tris[i];
+                let uv = t.map(|p| Vec2::new((p - anchor).dot(u), (p - anchor).dot(v)));
+                if faces.iter().any(|f| overlaps(f.uv, uv)) {
+                    continue;
+                }
+                used[i] = true;
+                let area = (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5;
+                faces.push(Face {
+                    mesh,
+                    source: i,
+                    world: t,
+                    bary: [Vec3::X, Vec3::Y, Vec3::Z],
+                    uv,
+                    area,
+                    normal: normals[i],
+                });
+                for k in 0..3 {
+                    let linked = &edges[&edge(t[k], t[(k + 1) % 3])];
+                    if linked.len() == 2 {
+                        pending.extend(linked.iter().copied().filter(|&id| !used[id]));
+                    }
+                }
+            }
+            charts.push(Island::normalized(faces)?);
+        }
+    }
+    if charts.is_empty() {
+        return Err("empty lightmap scene".into());
+    }
+    Ok(charts)
+}
+
+// Red/green refinement: every incident triangle sees the same marked edge,
+// including a neighbour across a UV seam. Source barycentrics survive the split.
+pub(super) fn subdivide(input: &[Island], marked: &[bool]) -> Result<Vec<Island>> {
+    let mut edges = std::collections::HashSet::new();
+    for (chart, &split) in input.iter().zip(marked) {
+        if split {
+            for f in &chart.faces {
+                if f.area >= chart.area / 8. {
+                    for i in 0..3 {
+                        edges.insert((f.mesh, edge(f.world[i], f.world[(i + 1) % 3])));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (chart, &split) in input.iter().zip(marked) {
+        let mut parts: [Vec<Face>; 4] = Default::default();
+        for f in &chart.faces {
+            let mut child = vec![[0usize, 1, 2]];
+            let mut world = f.world.to_vec();
+            let mut uv = f.uv.to_vec();
+            let mut bary = f.bary.to_vec();
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                if !edges.contains(&(f.mesh, edge(f.world[i], f.world[j]))) {
+                    continue;
+                }
+                let mid = world.len();
+                world.push(f.world[i] * 0.5 + f.world[j] * 0.5);
+                uv.push((f.uv[i] + f.uv[j]) * 0.5);
+                bary.push((f.bary[i] + f.bary[j]) * 0.5);
+                let pos = child
+                    .iter()
+                    .position(|t| t.contains(&i) && t.contains(&j))
+                    .ok_or("missing shared edge")?;
+                let parent = child.swap_remove(pos);
+                let k = *parent.iter().find(|&&k| k != i && k != j).unwrap();
+                child.extend([[i, mid, k], [mid, j, k]]);
+            }
+            for t in child {
+                let coords = t.map(|k| uv[k]);
+                let centre = (coords[0] + coords[1] + coords[2]) / 3.;
+                let part = if split {
+                    usize::from(centre.x >= 0.5) + 2 * usize::from(centre.y >= 0.5)
+                } else {
+                    0
+                };
+                let points = t.map(|k| world[k]);
+                parts[part].push(Face {
+                    world: points,
+                    bary: t.map(|k| bary[k]),
+                    uv: coords.map(|p| p * chart.extent),
+                    area: (points[1] - points[0])
+                        .cross(points[2] - points[0])
+                        .length()
+                        * 0.5,
+                    ..f.clone()
+                });
+            }
+        }
+        for faces in parts {
+            if !faces.is_empty() {
+                out.push(Island::normalized(faces)?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refinement_preserves_shared_edges_and_source_coordinates() {
+        let a = [0., 0., 0.];
+        let b = [1., 0., 0.];
+        let c = [0., 1., 0.];
+        let d = [0., 0., 1.];
+        let m = Mesh {
+            triangles: vec![[a, b, c], [b, a, d]],
+            diffuse: [1.; 3],
+            emission: [0.; 3],
+        };
+        let charts = charts(std::slice::from_ref(&m)).unwrap();
+        assert_eq!(charts.len(), 2);
+        let split = subdivide(&charts, &[true, false]).unwrap();
+        let mut from = [0.; 2];
+        let mut shared = HashMap::new();
+        for chart in split {
+            for (i, f) in chart.faces.iter().enumerate() {
+                for prior in &chart.faces[..i] {
+                    assert!(!overlaps(f.uv, prior.uv));
+                }
+                from[f.source] += f.area;
+                for k in 0..3 {
+                    let t = m.triangles[f.source].map(Vec3::from);
+                    assert!(interpolate(t, f.bary[k]).distance(f.world[k]) < 1e-6);
+                    let q = f.world[k];
+                    let r = f.world[(k + 1) % 3];
+                    if q.y == 0. && r.y == 0. && q.z == 0. && r.z == 0. {
+                        *shared.entry(edge(q, r)).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(from, [0.5; 2]);
+        assert_eq!(shared.len(), 2);
+        assert!(shared.values().all(|&n| n == 2));
+    }
+}

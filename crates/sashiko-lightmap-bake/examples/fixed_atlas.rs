@@ -1,5 +1,5 @@
 //! Benchmark adapter. Writes linear RGB32F pages, row zero at V=0.
-use sashiko_lightmap_bake::{Mesh, Result, SurfaceSample, bake, sample_points};
+use sashiko_lightmap_bake::{Mesh, Result, SurfaceSample, bake_uniform, sample_points};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -81,7 +81,7 @@ fn main() -> Result<()> {
         fs::write("patches.json", serde_json::to_vec_pretty(&patches)?)?;
         return Ok(());
     }
-    let result = bake(&meshes, job.sky, job.samples, job.density)?;
+    let result = bake_uniform(&meshes, job.sky, job.samples, job.density)?;
     let baked = start.elapsed().as_secs_f64();
     let mut floor = None;
     let mut mapping = vec![];

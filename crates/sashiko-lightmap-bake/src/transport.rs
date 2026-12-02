@@ -13,7 +13,7 @@ pub struct Lightmap {
     pub driver: String,
 }
 
-fn kernel(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<OpaqueSurfaceKernel> {
+pub(crate) fn kernel(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<OpaqueSurfaceKernel> {
     if !(1..=4096).contains(&samples) || sky.iter().any(|&x| !x.is_finite() || x < 0.) {
         return Err("invalid fixed path count or sky radiance".into());
     }
@@ -108,7 +108,12 @@ pub fn sample_points(
 
 /// Generate a uniform-density UV atlas and trace fixed path counts per texel.
 /// Receiver albedo is excluded from both signals; later hits use their material.
-pub fn bake(meshes: &[Mesh], sky: [f32; 3], samples: u32, density: u32) -> Result<Lightmap> {
+pub fn bake_uniform(
+    meshes: &[Mesh],
+    sky: [f32; 3],
+    samples: u32,
+    density: u32,
+) -> Result<Lightmap> {
     let layout = Layout::new(meshes, density)?;
     let mut kernel = kernel(meshes, sky, samples)?;
     let device = kernel.execution().device.clone();
@@ -165,7 +170,7 @@ mod tests {
             emission: [0.; 3],
         };
         let sky = [0.25, 0.5, 1.];
-        let result = bake(&[mesh], sky, 65, 2).unwrap();
+        let result = bake_uniform(&[mesh], sky, 65, 2).unwrap();
         let [x, y] = result.layout.charts[0].origin;
         let i = y * result.layout.size[0] + x;
         assert_eq!(result.direct[i], sky);

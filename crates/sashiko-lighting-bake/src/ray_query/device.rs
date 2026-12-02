@@ -38,6 +38,14 @@ impl Device {
             acceleration,
         }))
     }
+    pub(super) fn allocation_bytes(&self) -> Result<u64> {
+        Ok(self
+            .allocator
+            .calculate_statistics()?
+            .total
+            .statistics
+            .allocationBytes)
+    }
     pub fn raw(&self) -> &ash::Device {
         self.host.device()
     }

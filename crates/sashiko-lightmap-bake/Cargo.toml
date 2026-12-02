@@ -12,6 +12,7 @@ development-validation = ["sashiko-lighting-bake/development-validation"]
 
 [dependencies]
 glam = "0.30"
+half = "2.7"
 sashiko-lighting-bake = { version = "0.1.0", path = "../sashiko-lighting-bake" }
 
 [dev-dependencies]
@@ -23,4 +24,8 @@ workspace = true
 
 [[example]]
 name = "fixed_atlas"
+required-features = ["vulkan"]
+
+[[example]]
+name = "budget_atlas"
 required-features = ["vulkan"]

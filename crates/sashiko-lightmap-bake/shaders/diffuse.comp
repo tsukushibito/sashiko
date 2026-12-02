@@ -122,8 +122,11 @@ void main() {
     Receiver r = receivers[id];
     uvec3 bits = floatBitsToUint(r.position.xyz);
     state = hash(bits.x ^ hash(bits.y ^ hash(bits.z)) ^ hash(lane));
+    uint count = floatBitsToUint(r.position.w);
+    count = count == 0 ? config.y : clamp(count, 1u, 4096u);
+    state ^= hash(floatBitsToUint(r.normal.w)) ^ hash(0u);
     vec3 direct = vec3(0), indirect = vec3(0);
-    for (uint i = lane; i < config.y; i += 64) integrate(r, direct, indirect);
+    for (uint i = lane; i < count; i += 64) integrate(r, direct, indirect);
     directSum[lane] = direct;
     indirectSum[lane] = indirect;
     for (uint step = 32; step > 0; step >>= 1) {
@@ -134,7 +137,7 @@ void main() {
         }
     }
     if (lane == 0) {
-        lighting[id].direct = vec4(directSum[0]/float(config.y), 1);
-        lighting[id].indirect = vec4(indirectSum[0]/float(config.y), 1);
+        lighting[id].direct = vec4(directSum[0]/float(count), 1);
+        lighting[id].indirect = vec4(indirectSum[0]/float(count), 1);
     }
 }
