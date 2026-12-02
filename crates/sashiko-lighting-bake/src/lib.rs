@@ -5,6 +5,8 @@
 mod gpu;
 #[cfg(feature = "vulkan")]
 mod ray_query;
+#[cfg(feature = "vulkan")]
+pub use ray_query::OpaqueSurfaceKernel;
 #[cfg(feature = "film")]
 pub use ray_query::film::{FilmIntersection, FilmLighting, FilmSampler, FilmTracer};
 

@@ -42,8 +42,8 @@ if __name__ == "__main__":
     scenes = {}
     for name, spec in data["scenes"].items():
         setup(data, spec, 1)
-        scene = export_scene(spec, 1, 0.002)
-        scenes[name] = dict(sky=scene["sky"], charts=charts(scene))
+        scene = export_scene(spec, 4, 0.002)
+        scenes[name] = dict(**scene, charts=charts(scene))
     Path(sys.argv[1]).write_text(json.dumps(scenes), encoding="utf-8")
     if sys.platform == "win32":
         os._exit(0)  # bpy 4.2 Windows teardown, as in cycles_reference.py

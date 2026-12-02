@@ -179,29 +179,46 @@ impl<const N: usize> Transport<N> {
         if samples == 0 || samples > 4096 {
             return Ok(None);
         }
-        let Some(runtime) =
-            VulkanRuntime::try_new_ray_query(Default::default(), Default::default())?
-        else {
-            return Ok(None);
-        };
-        let monitor = runtime.validation_monitor();
-        let execution = crate::BakeExecution::vulkan(
-            &runtime,
-            crate::BakeMethod::VulkanRayQuery,
-            include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv"),
-        );
-        let dev = Device::new(runtime.external_device())?;
-        drop(runtime);
-        let Some(alignment) = geometry::scratch_alignment(&dev, scene.triangles.len(), 2, 1) else {
-            return Ok(None);
-        };
-        let mut commands = Commands::new(&dev)?;
+        let shader =
+            include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv");
         let mut order: Vec<_> = (0..scene.triangles.len()).collect();
         order.sort_by_key(|&i| {
             scene.materials[scene.triangles[i].material]
                 .alpha_cutoff
                 .is_some()
         });
+        let opaque = order.partition_point(|&i| {
+            scene.materials[scene.triangles[i].material]
+                .alpha_cutoff
+                .is_none()
+        });
+        Self::prepare_kernel(
+            order.iter().map(|&i| scene.triangles[i].positions),
+            opaque,
+            shader,
+            |limit| Ok(crate::gpu::pack(scene, lights, samples, Some((&order, limit)))?.1),
+        )
+    }
+    fn prepare_kernel(
+        triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
+        opaque: usize,
+        shader: &'static [u8],
+        pack: impl FnOnce(u32) -> Result<Vec<u8>>,
+    ) -> Result<Option<Self>> {
+        let Some(runtime) =
+            VulkanRuntime::try_new_ray_query(Default::default(), Default::default())?
+        else {
+            return Ok(None);
+        };
+        let monitor = runtime.validation_monitor();
+        let execution =
+            crate::BakeExecution::vulkan(&runtime, crate::BakeMethod::VulkanRayQuery, shader);
+        let dev = Device::new(runtime.external_device())?;
+        drop(runtime);
+        let Some(alignment) = geometry::scratch_alignment(&dev, triangles.len(), 2, 1) else {
+            return Ok(None);
+        };
+        let mut commands = Commands::new(&dev)?;
         // SAFETY: Physical device belongs to the retained Vulkan instance.
         let limits = unsafe {
             dev.host
@@ -209,12 +226,10 @@ impl<const N: usize> Transport<N> {
                 .get_physical_device_properties(dev.host.physical_device())
         }
         .limits;
-        let (_, pixels) = crate::gpu::pack(
-            scene,
-            lights,
-            samples,
-            Some((&order, limits.max_storage_buffer_range)),
-        )?;
+        let pixels = pack(limits.max_storage_buffer_range)?;
+        if pixels.is_empty() || pixels.len() as u64 > u64::from(limits.max_storage_buffer_range) {
+            return Err("invalid ray query scene storage size".into());
+        }
         let size = pixels.len() as u64;
         let world = Buffer::new(
             &dev,
@@ -251,7 +266,7 @@ impl<const N: usize> Transport<N> {
                 );
             })?;
         }
-        let (tlas, blas) = geometry::scene(&dev, &mut commands, scene, &order, alignment)?;
+        let (tlas, blas) = geometry::scene(&dev, &mut commands, triangles, opaque, alignment)?;
         let input = Buffer::new(
             &dev,
             BATCH as u64 * 32,
@@ -264,12 +279,7 @@ impl<const N: usize> Transport<N> {
             Usage::STORAGE_BUFFER,
             Memory::HOST_ACCESS_RANDOM,
         )?;
-        let pipeline = Pipeline::new(
-            &dev,
-            [&world, &input, &output],
-            &tlas,
-            include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv"),
-        )?;
+        let pipeline = Pipeline::new(&dev, [&world, &input, &output], &tlas, shader)?;
         eprintln!("Baking surface lightmaps with Vulkan Ray Query");
         Ok(Some(Self {
             execution,
@@ -376,5 +386,47 @@ impl<const N: usize> Transport<N> {
             return Err(format!("Vulkan ray query validation: {:?}", monitor.report()).into());
         }
         Ok(())
+    }
+}
+
+/// Synchronous offline dispatch with opaque triangle IDs in source order.
+pub struct OpaqueSurfaceKernel(Transport<2>);
+
+impl OpaqueSurfaceKernel {
+    /// # Safety
+    /// The trusted SPIR-V must satisfy Vulkan 1.3 and the compute descriptor ABI:
+    /// packed read-only scene (0), two vec4s per receiver (1), two output vec4s
+    /// per receiver (2), and the scene TLAS (3). For every receiver value, a
+    /// workgroup must only access its own valid records and valid scene data.
+    /// Its local size and shared storage must fit Vulkan's minimum compute limits.
+    pub unsafe fn new(
+        triangles: &[[[f32; 3]; 3]],
+        data: Vec<u8>,
+        shader: &'static [u8],
+    ) -> Result<Self> {
+        if triangles.len() > u32::MAX as usize / 3
+            || triangles.iter().flatten().flatten().any(|v| !v.is_finite())
+        {
+            return Err("invalid opaque triangle buffer".into());
+        }
+        Transport::prepare_kernel(triangles.iter().copied(), triangles.len(), shader, |_| {
+            Ok(data)
+        })?
+        .map(Self)
+        .ok_or_else(|| "Vulkan ray query or required scene limits unavailable".into())
+    }
+
+    pub fn sample(&mut self, points: &[SurfaceSample]) -> Result<Vec<[[f32; 4]; 2]>> {
+        let mut output = Vec::with_capacity(points.len());
+        self.0.trace(points, &mut output)?;
+        Ok(output)
+    }
+
+    pub fn execution(&self) -> &crate::BakeExecution {
+        &self.0.execution
+    }
+
+    pub fn finish(self) -> Result<()> {
+        self.0.finish()
     }
 }

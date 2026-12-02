@@ -40,6 +40,22 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 
 床全面の参照画像は 64×64 の RGBA 32-bit float OpenEXR。RGB は受光側アルベドを除いた線形の拡散間接光 `E/π`、A は被覆（全床で1）。2 m 四方の床を UV [0,1]² に対応させ、U は Blender の +X、V は +Y に増加する。4シード各 2,048 samples/texel の平均を ZIP 可逆圧縮で保存する。再生成時には全画素の読み戻し一致と被覆を検査し、5か所で床テクセルと小パッチの値を照合する。床1テクセルは 31.25 mm 幅なので、小パッチと比較する検査には絶対 0.006 ＋相対 5% を使う。[一様環境の床 EXR](uniform-plane-indirect.exr)・[室内の床 EXR](diffuse-room-indirect.exr)
 
+<a id="m1"></a>
+
+## M1 の再測定
+
+上記の Blender Python 環境と、下記手順で配置した Glim を使う。次の1コマンドで新ベイカーを release ビルドし、両シーンの測定、Cycles との照合、Glim との比較を実行する。
+
+```powershell
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/compare_bakers.py build/tasks/sashiko-xsw3 --backend m1 --samples 4096 --density 32
+```
+
+`--backend sashiko --validation` を同じ設定で指定すると、Vulkan 開発検証を必須にして新ベイカーのみを測る。新ベイカーは同一実行で直接・間接の2ページを出力する。時間は両方の書き出しと UV 対応表までを含み、比較用 RGBA16F 変換は別計測。容量の比較には1照明成分の全ミップを使う。生の各ページは小端の RGB32F、行0が V=0。`mapping.json` はメッシュ番号と先頭三角形番号に対応する各頂点のページ UV を保持する。
+
+輸送単体は各 2 mm パッチの16受光点を別プロセスで直接評価する。完成ページでは同じ座標を双線形補間する。4,096 paths/texel・32 texels/m の受入では両方の直接・間接 RGB を Cycles に対し絶対0.002＋相対4%で判定する。間接光の64×64床全面では RGB 平均絶対誤差 ≤ 0.004、画素ごとの最大チャンネル絶対誤差の P95 ≤ 0.012 を要求する。結果と符号付き誤差画像は各実行ディレクトリに保存する。[実機結果](../../../../../docs/verification/current.md#m1-lightmap)
+
+シェーダーを変更した場合は Vulkan SDK 1.4.341.1 の `glslangValidator -V --target-env vulkan1.2 -Os crates/sashiko-lightmap-bake/shaders/diffuse.comp -o crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で再生成し、`spirv-val --target-env vulkan1.2 crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で検査する。
+
 <a id="external-bakers"></a>
 
 ## Glim と Godot の比較

@@ -140,18 +140,14 @@ pub(super) fn scratch_alignment(
 pub(super) fn scene(
     dev: &Arc<Device>,
     commands: &mut Commands,
-    scene: &crate::BakeScene,
-    indices: &[usize],
+    triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
+    opaque: usize,
     alignment: u64,
 ) -> Result<(Acceleration, Acceleration)> {
-    let opaque = indices.partition_point(|&i| {
-        scene.materials[scene.triangles[i].material]
-            .alpha_cutoff
-            .is_none()
-    });
-    let mut data = Vec::with_capacity(indices.len() * 36);
-    for &i in indices {
-        for p in scene.triangles[i].positions {
+    let count = triangles.len();
+    let mut data = Vec::with_capacity(count * 36);
+    for triangle in triangles {
+        for p in triangle {
             for x in p {
                 data.extend(x.to_le_bytes());
             }
@@ -167,7 +163,7 @@ pub(super) fn scene(
     )?;
     vertices.write(&data)?;
     drop(data);
-    let ranges = [(0, opaque), (opaque, indices.len() - opaque)];
+    let ranges = [(0, opaque), (opaque, count - opaque)];
     let geometry = ranges.map(|(start, n)| {
         let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
             .vertex_format(vk::Format::R32G32B32_SFLOAT)

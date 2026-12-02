@@ -6,10 +6,21 @@ rust-version.workspace = true
 publish = false
 description = "Offline static diffuse lightmap baking for Sashiko"
 
-[dev-dependencies]
+[features]
+vulkan = ["sashiko-lighting-bake/vulkan"]
+development-validation = ["sashiko-lighting-bake/development-validation"]
+
+[dependencies]
+glam = "0.30"
 sashiko-lighting-bake = { version = "0.1.0", path = "../sashiko-lighting-bake" }
+
+[dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "fixed_atlas"
+required-features = ["vulkan"]

@@ -2429,6 +2429,7 @@ dependencies = [
 name = "sashiko-lightmap-bake"
 version = "0.1.0"
 dependencies = [
+ "glam 0.30.10",
  "sashiko-lighting-bake",
  "serde",
  "serde_json",

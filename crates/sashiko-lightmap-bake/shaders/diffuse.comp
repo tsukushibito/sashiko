@@ -1,0 +1,140 @@
+#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x = 64) in;
+
+struct Triangle {
+    vec4 a; // area in w
+    vec4 b; // cumulative light selection probability
+    vec4 c; // probability of selecting this light
+    vec4 albedo;
+    vec4 emission;
+};
+layout(std430, binding=0) readonly buffer World {
+    vec4 sky;
+    uvec4 config; // triangle count, paths per texel
+    Triangle triangles[];
+};
+struct Receiver { vec4 position; vec4 normal; };
+layout(std430, binding=1) readonly buffer Input { Receiver receivers[]; };
+struct Lighting { vec4 direct; vec4 indirect; };
+layout(std430, binding=2) writeonly buffer Output { Lighting lighting[]; };
+layout(binding=3) uniform accelerationStructureEXT scene;
+
+const float pi = 3.141592654;
+const float epsilon = 0.00001; // metres for the M1 scenes
+uint state;
+uint hash(uint n) {
+    n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu;
+    return n ^ (n >> 16);
+}
+float uniform01() {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return float(((word >> 22u) ^ word) >> 8u) / 16777216.;
+}
+
+int trace(vec3 origin, vec3 direction, float limit, out float distance) {
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, 255,
+                          origin, epsilon, direction, limit);
+    while (rayQueryProceedEXT(query)) {}
+    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        distance = 0;
+        return -1;
+    }
+    distance = rayQueryGetIntersectionTEXT(query, true);
+    return rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+}
+
+vec3 normalOf(Triangle tri) {
+    return normalize(cross(tri.b.xyz - tri.a.xyz, tri.c.xyz - tri.a.xyz));
+}
+
+float lightPdf(Triangle tri, vec3 dir, float distance) {
+    return tri.c.w * distance * distance /
+           max(1e-20, tri.a.w * abs(dot(normalOf(tri), dir)));
+}
+
+// Power heuristic, evaluated as a ratio to avoid squaring large solid-angle PDFs.
+float mis(float pdf, float other) {
+    float ratio = other / max(1e-20, pdf);
+    return 1. / (1. + ratio * ratio);
+}
+
+vec3 sampleLight(vec3 origin, vec3 normal) {
+    float choice = uniform01();
+    uint lo = 0, hi = config.x;
+    while (lo < hi) {
+        uint mid = lo + (hi-lo)/2;
+        if (triangles[mid].b.w <= choice) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == config.x) return vec3(0);
+    Triangle tri = triangles[lo];
+    float u = sqrt(uniform01()), v = uniform01();
+    vec3 delta = (1.-u)*tri.a.xyz + u*((1.-v)*tri.b.xyz + v*tri.c.xyz) - origin;
+    float distance = length(delta);
+    if (distance <= 3.*epsilon) return vec3(0);
+    vec3 dir = delta / distance;
+    float cosinePdf = max(0., dot(normal, dir)) / pi;
+    float pdf = lightPdf(tri, dir, distance);
+    if (cosinePdf <= 0. || pdf <= 0.) return vec3(0);
+    float hitDistance;
+    if (trace(origin, dir, distance-2.*epsilon, hitDistance) >= 0) return vec3(0);
+    return tri.emission.rgb * ((cosinePdf / pdf) * mis(pdf, cosinePdf));
+}
+
+vec3 cosineDirection(vec3 n) {
+    vec3 t = normalize(cross(abs(n.z) < 0.9 ? vec3(0,0,1) : vec3(1,0,0), n));
+    float u = uniform01(), angle = 2.*pi*uniform01();
+    return sqrt(u)*(cos(angle)*t + sin(angle)*cross(n,t)) + sqrt(1.-u)*n;
+}
+
+void integrate(Receiver receiver, inout vec3 direct, inout vec3 indirect) {
+    vec3 normal = receiver.normal.xyz;
+    vec3 point = receiver.position.xyz, throughput = vec3(1);
+    for (int depth = 0; depth <= 8; ++depth) {
+        vec3 origin = point + normal*epsilon;
+        vec3 source = sampleLight(origin, normal);
+        vec3 dir = cosineDirection(normal);
+        float distance;
+        int hit = trace(origin, dir, 1e20, distance);
+        if (hit < 0) source += sky.rgb;
+        else {
+            Triangle tri = triangles[hit];
+            if (tri.c.w > 0.)
+                source += tri.emission.rgb * mis(max(0., dot(dir, normal))/pi,
+                                                lightPdf(tri, dir, distance));
+            point = origin + dir*distance;
+            normal = faceforward(normalOf(tri), dir, normalOf(tri));
+        }
+        if (depth == 0) direct += source;
+        else indirect += throughput * source;
+        if (hit < 0) break;
+        throughput *= triangles[hit].albedo.rgb;
+        if (all(equal(throughput, vec3(0)))) break;
+    }
+}
+
+shared vec3 directSum[64], indirectSum[64];
+void main() {
+    uint id = gl_WorkGroupID.x, lane = gl_LocalInvocationID.x;
+    Receiver r = receivers[id];
+    uvec3 bits = floatBitsToUint(r.position.xyz);
+    state = hash(bits.x ^ hash(bits.y ^ hash(bits.z)) ^ hash(lane));
+    vec3 direct = vec3(0), indirect = vec3(0);
+    for (uint i = lane; i < config.y; i += 64) integrate(r, direct, indirect);
+    directSum[lane] = direct;
+    indirectSum[lane] = indirect;
+    for (uint step = 32; step > 0; step >>= 1) {
+        barrier();
+        if (lane < step) {
+            directSum[lane] += directSum[lane+step];
+            indirectSum[lane] += indirectSum[lane+step];
+        }
+    }
+    if (lane == 0) {
+        lighting[id].direct = vec4(directSum[0]/float(config.y), 1);
+        lighting[id].indirect = vec4(indirectSum[0]/float(config.y), 1);
+    }
+}
