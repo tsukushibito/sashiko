@@ -26,7 +26,7 @@ RTX 3060（610.88）、同じ699,048 B、最終4,096サンプル、256角のRGBA
 
 適応配分の予備測定は0.20秒、初期化・候補評価を含む配置は2.82秒、本ベイク・ミップ生成は1.25秒、書き出しは0.08秒（各方式1回）。Lucyでは分割候補を検討した結果、元の11,302三角形を維持し、配分変更だけを採用した。両方式の描画メッシュは11,054頂点、33,906インデックス、356,704 B。メッシュごとに位置を共有した入力に対し、UV継ぎ目等で5,383頂点、UVを含め153,028 B増えた。輸送時のVMA確保量は両方2,227,200 B。プロセスのピーク常駐量は面積比例352,739,328 B、適応370,135,040 B。VMAの値は加速構造構築時の一時領域とドライバー内部メモリを含まない。
 
-比較画像は左から Sashiko 面積比例、Sashiko 適応、Glim 0.15.1。上段は間接光に面の反射率を掛け、全列を同じカメラと露出（+1 EV）で表示した。Glim の間接光は、保存済みの通常材質のページから直接光校正用のページを引いて求めた。下段は床と彫刻の参照が有効な領域で、Cycles に対する間接光の絶対 RGB 誤差を10倍して表示した。受入の数値は基底ミップでの測定で、縮小表示の誤差は未測定。[3方式のカメラ画像と誤差画像](evidence/lightmap-budget-lucy.png)・[Sashiko の計測 JSON、描画メッシュ、実ページ、差分](evidence/lightmap-budget.zip)・[Glim の計測 JSON と差分](evidence/lightmap-lucy.zip)・[実行手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)
+比較画像は左から Cycles、Sashiko 面積比例、Sashiko 適応、Glim 0.15.1。上段は間接光に面の反射率を掛け、全列を同じカメラと露出（+1 EV）で表示した。左端は Cycles CPU で拡散間接光パスと拡散色を掛けたカメラレンダー（2,048サンプル/画素、デノイズ無効）。Glim の間接光は、保存済みの通常材質のページから直接光校正用のページを引いて求めた。下段の3枚は、床と彫刻の有効領域で各ベイカーの間接光と Cycles の表面参照 EXR との絶対 RGB 誤差を10倍して表示した。受入の数値は基底ミップでの測定で、縮小表示の誤差は未測定。[Cycles と3方式のカメラ画像・誤差画像](evidence/lightmap-budget-lucy.png)・[Sashiko の計測 JSON、描画メッシュ、実ページ、差分](evidence/lightmap-budget.zip)・[Glim の計測 JSON と差分](evidence/lightmap-lucy.zip)・[実行手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)
 
 <a id="lucy-ddgi"></a>
 

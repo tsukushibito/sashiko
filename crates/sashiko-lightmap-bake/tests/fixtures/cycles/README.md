@@ -27,6 +27,12 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 
 開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/current.md#budget-lightmap)
 
+比較図の左端は Cycles の拡散間接光（`DiffInd`）と拡散色（`DiffCol`）を線形 RGB で掛けたカメラ画像。既存の固定カメラで CPU 2,048サンプル/画素、シード17、デノイズ無効とし、Standard・sRGB・露出+1 EV で保存する。
+
+```powershell
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
+```
+
 ## 箱を使った M0・M1 の回帰シーン
 
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。
