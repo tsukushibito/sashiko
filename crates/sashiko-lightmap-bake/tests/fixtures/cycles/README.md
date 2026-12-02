@@ -33,6 +33,19 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="uv-allocation"></a>
+
+### 配置変更と空きの再配分を検証する
+
+次節と同じ Windows の Blender Python、固定版 OIDN と CUDA を使う。リポジトリ直下で展開すると、保存済みの描画用 UV、各チャートのガター込み矩形、生のページから全20条件の品質・被覆・誤差画像を再計算できる。元の計時と照合用数値は `measured.json` に保持する。配置図の青は UV 三角形が中心を覆うテクセル、黄は矩形内の未被覆、灰はガター、暗灰は未配置。図は左から現行、移動のみ、現行パッカー＋再配分、詰め直し＋再配分。右下の切り抜きは彫刻の絶対 RGB 誤差を10倍表示したもの。[条件と結果](../../../../../docs/verification/current.md#uv-allocation)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-uv-allocation.zip build/tasks/sashiko-9rli/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-9rli/replay/replay.py
+```
+
+GPU ベイクから反復する場合は、同じ場所の `prepare.py`、`run.py`、`extra.py`、`analyze.py` をこの順で実行する。`prepare.py` はリポジトリのクレートから独立した試験バイナリをビルドする（測定元 `1ee2d284`）。`extra.py` は再配分のパッカー呼出回数上限を除いた感度確認。開発検証の照合には `prepare.py --validation` と `extra.py --validation` を順に実行する。予備測定のシードは固定、本ベイクは0、100、200を既定シードに加算した。
+
 <a id="denoise-study"></a>
 
 ### デノイズ前後を比較する
