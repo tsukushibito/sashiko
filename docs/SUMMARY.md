@@ -17,6 +17,7 @@
 - [実装方針と今後の計画](design/implementation-policy.md)
 - [ゲームエンジン向けアセットパイプラインの到達設計](design/asset-pipeline.md)
 - [静的サーフェスライトマップベイカーの目標設計](design/lightmap-baker.md)
+- [動的拡散GI（DDGI）の設計](design/ddgi.md)
 
 # 設計を読むための指針
 
