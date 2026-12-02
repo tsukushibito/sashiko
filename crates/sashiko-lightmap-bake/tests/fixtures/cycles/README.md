@@ -1,5 +1,22 @@
 # Cycles の拡散光輸送参照
 
+## 現在の検証室 · Stanford Lucy
+
+既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/current.md#lucy-lightmap)
+
+リポジトリ直下で Blender 4.2.0 の Python を使う。1行目は Cycles の4シード各2,048 samples/texelで参照値を再生成・照合し、床と彫刻の EXR、カメラ付き `.blend`、プレビュー、旧CPU測定を出力する。2行目は Sashiko と Glim を同じ入力で比較する。箱を使った過去の計測は下記の `--room box` で再現できる。
+
+```powershell
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-1xgv/reference --m0
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/compare_bakers.py build/tasks/sashiko-1xgv --backend m1 --samples 4096 --density 32
+```
+
+床は左右の色移り、台座付近、開けた正面の4パッチと64×64の全面を評価する。彫刻は128×128の専用UVに焼いた間接光を使う。参照テクセルの中心が三角形内部にあり、Cyclesで被覆された点を、その三角形の重心座標で各ベイカーの出力UVへ写す。`report.json` の `lucy_surface` はその点での RGB MAE と最大チャンネル誤差の P95。`lucy-surface-minus-cycles.npy` は符号付き差分で、評価外は NaN。彫刻の誤差は今後の密度配分を比較するベースラインで、床用の合否閾値は適用しない。プレビューだけ露出+1・デノイズありのカメラ画像を使う。[床パッチ参照](lucy/reference.json)・[床 EXR](lucy/lucy-room-indirect.exr)・[彫刻 EXR](lucy/lucy-surface-indirect.exr)
+
+Lucy のスキャンは Stanford University Computer Graphics Laboratory、簡略メッシュは Microsoft RenderFormer の `examples/objects/lucy/11k.obj`。固定コミットの OBJ を gzip で同梱し、展開した原本の SHA-256 を取込時に照合する。研究用の検証素材として使用し、商用利用は Stanford の許可条件に従う。[スキャンの出典・使用条件](https://graphics.stanford.edu/data/3Dscanrep/)・[使用した OBJ](https://github.com/microsoft/renderformer/blob/eec6a9b8d592303def45e458dd4ebd09d6572abc/examples/objects/lucy/11k.obj)
+
+## 箱を使った M0・M1 の回帰シーン
+
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。
 
 | シーン | 測定の目的 |
@@ -15,7 +32,7 @@
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
 $output = "build/tasks/sashiko-2n4s/regenerated"
 $reference = "crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json"
-& $python -B tools/lightmap/cycles_reference.py $output --compare $reference
+& $python -B tools/lightmap/cycles_reference.py $output --room box --compare $reference
 ```
 
 出力先に Blender で開ける 2 個の `.blend` と測定結果ができる。保存したシーンは床全面の UV を持つ。測定時にだけ UV を各受光点の周囲 2 mm 四方へ移し、4×4 テクセルをベイクして平均する。別ベイカーでも同じ面積と法線で照合できる。サンプル数を増やした確認には `--samples 4096` を追加する。
@@ -31,7 +48,7 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 リポジトリ直下で次のコマンドを実行する。上記の Blender 用 Python とワークスペースの Rust ツールチェーンを使う。Cycles の5パッチを再ベイクして固定参照値と照合し、両シーンの床全面の拡散間接光と現行 CPU ベイカーとの比較表を生成する。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-bg1e/m0 --m0
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-bg1e/m0 --room box --m0
 ```
 
 比較には Blender が読み込んだメッシュのワールド座標、三角形、拡散反射率、発光色を使う。現行の `prepare_surface_bake` と `sample_points` に、各 2 mm 四方のパッチを 4×4 に分けたセルの中心を与える。取得した照度を π で割る。今回の一様な空と発光メッシュでは、全拡散反射率をゼロにしても遮蔽と直接届く光は同じなので、そのベイク値を直接光、元のベイク値との差を間接光として記録できる。これはこの2シーンの測定方法である。
@@ -47,7 +64,7 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 上記の Blender Python 環境と、下記手順で配置した Glim を使う。次の1コマンドで新ベイカーを release ビルドし、両シーンの測定、Cycles との照合、Glim との比較を実行する。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/compare_bakers.py build/tasks/sashiko-xsw3 --backend m1 --samples 4096 --density 32
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/compare_bakers.py build/tasks/sashiko-xsw3 --room box --backend m1 --samples 4096 --density 32
 ```
 
 `--backend sashiko --validation` を同じ設定で指定すると、Vulkan 開発検証を必須にして新ベイカーのみを測る。新ベイカーは同一実行で直接・間接の2ページを出力する。時間は両方の書き出しと UV 対応表までを含み、比較用 RGBA16F 変換は別計測。容量の比較には1照明成分の全ミップを使う。生の各ページは小端の RGB32F、行0が V=0。`mapping.json` はメッシュ番号と先頭三角形番号に対応する各頂点のページ UV を保持する。
@@ -65,9 +82,9 @@ Windows x64、Python 3.11 と上記の Blender 環境を使う。Glim 0.15.1 は
 ```powershell
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
 & $python -B tools/lightmap/setup_compare.py
-& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 128 --density 32
-& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 1024 --density 32
-& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 1024 --density 64
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --room box --samples 128 --density 32
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --room box --samples 1024 --density 32
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --room box --samples 1024 --density 64
 ```
 
 各回の出力は新規の `comparison-*/` に保存する。`--backend glim` または `--backend godot` で片方を再測定できる。両方を実行する場合は同じ GPU 名を要求し、各パスの時間を順番に計測する。測定中は同じ GPU で別のベンチマークを実行しない。

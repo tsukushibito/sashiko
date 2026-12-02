@@ -1,6 +1,7 @@
 """Bake linear diffuse lighting over small, fixed floor patches with Blender 4.2."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -21,6 +22,50 @@ SIZE = 4
 PATCH_METRES = 0.002
 ABS_TOL = 0.002
 REL_TOL = 0.04
+
+
+def fixture_dir(room):
+    return FIXTURES / "lucy" if room == "lucy" else FIXTURES
+
+
+def load_lucy(spec):
+    raw = gzip.decompress((fixture_dir("lucy") / spec["file"]).read_bytes())
+    if hashlib.sha256(raw).hexdigest() != spec["obj_sha256"]:
+        raise ValueError("unexpected Stanford Lucy OBJ")
+    vertices = [Vector(tuple(map(float, line.split()[1:]))) for line in raw.splitlines() if line.startswith(b"v ")]
+    faces = [tuple(int(i)-1 for i in line.split()[1:]) for line in raw.splitlines() if line.startswith(b"f ")]
+    lo, hi = ([op(v[i] for v in vertices) for i in range(3)] for op in (min, max))
+    origin = Vector(((lo[0]+hi[0])/2, (lo[1]+hi[1])/2, lo[2]))
+    scale = spec["height_m"] / (hi[2]-lo[2])
+    mesh = bpy.data.meshes.new("Stanford Lucy")
+    mesh.from_pydata([(v-origin)*scale for v in vertices], [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new("Lucy", mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.append(material("Lucy grey", spec["rgb"]))
+    # A common nonoverlapping UV map for Cycles and the external bakers.
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(island_margin=0.012)
+    # Concave folds can project onto another face of the same island.
+    # Separate overlapping triangles before packing the reference UV sheet.
+    bpy.ops.uv.select_all(action="DESELECT")
+    bpy.ops.uv.select_overlap()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = mesh.uv_layers.active.data
+    separate = [p for p in mesh.polygons if all(uv[i].select for i in p.loop_indices)]
+    for index, face in enumerate(separate):
+        shift = Vector((2 + index % 32, 2 + index // 32))
+        for i in face.loop_indices:
+            uv[i].uv += shift
+    if separate:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=0.004, shape_method="CONCAVE")
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return obj
 
 
 def material(name, rgb, emission=False):
@@ -96,7 +141,18 @@ def setup(data, spec, samples):
     if "emitter" in spec:
         panel = spec["emitter"]
         quad("panel", panel["vertices"], material("panel", panel["rgb_radiance"], emission=True))
-        load_box(spec["occluder"])
+        if "height_m" in spec["occluder"]:
+            load_lucy(spec["occluder"])
+            camera = bpy.data.cameras.new("room camera")
+            scene.camera = bpy.data.objects.new("room camera", camera)
+            scene.collection.objects.link(scene.camera)
+            scene.camera.location = (0, -3.6, 1.14)
+            scene.camera.rotation_euler = (Vector((0, 0, 0.98)) - scene.camera.location).to_track_quat("-Z", "Y").to_euler()
+            camera.lens = 42
+            scene.render.resolution_x, scene.render.resolution_y = 640, 480
+            scene.render.resolution_percentage = 100
+        else:
+            load_box(spec["occluder"])
     bpy.ops.object.select_all(action="DESELECT")
     floor.select_set(True)
     bpy.context.view_layer.objects.active = floor
@@ -104,12 +160,13 @@ def setup(data, spec, samples):
     return floor
 
 
-def bake_pixels(image, mode):
+def bake_pixels(image, mode, full_coverage=True):
     result = bpy.ops.object.bake(type="DIFFUSE", pass_filter={mode}, margin=0, use_clear=True)
     if "FINISHED" not in result:
         raise RuntimeError(f"bake failed: {result}")
     rgba = list(image.pixels)
-    if any(not math.isfinite(x) for x in rgba) or min(rgba[3::4]) < 0.99:
+    if (any(not math.isfinite(x) for x in rgba) or max(rgba[3::4]) < 0.99
+            or (full_coverage and min(rgba[3::4]) < 0.99)):
         raise ValueError("invalid or uncovered reference texel")
     return rgba
 
@@ -144,14 +201,14 @@ def validate(scenes, world):
         for rgb in scenes["uniform-plane"]["centre"][mode]["per_seed"]:
             if any(abs(a - b) > ABS_TOL + REL_TOL * abs(b) for a, b in zip(rgb, expected)):
                 raise ValueError(f"plane {mode}: {rgb} vs {expected}")
-    room = scenes["diffuse-room"]
+    room = scenes.get("diffuse-room") or scenes["lucy-room"]
     for i in range(len(SEEDS)):
         left = room["left"]["indirect"]["per_seed"][i]
         right = room["right"]["indirect"]["per_seed"][i]
         if not (left[0] > left[1] and right[1] > right[0]):
             raise ValueError("missing red/green bleeding")
-        if (max(room["shadow"]["direct"]["per_seed"][i]) > ABS_TOL
-                or min(room["shadow"]["indirect"]["per_seed"][i]) < ABS_TOL
+        if ("shadow" in room and (max(room["shadow"]["direct"]["per_seed"][i]) > ABS_TOL
+                or min(room["shadow"]["indirect"]["per_seed"][i]) < ABS_TOL)
                 or min(room["front"]["direct"]["per_seed"][i]) < ABS_TOL):
             raise ValueError("unexpected lighting in shadow or exposed patch")
 
@@ -161,31 +218,55 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--samples", type=int, default=SAMPLES)
     parser.add_argument("--compare", type=Path, help="compare means with saved reference JSON")
+    parser.add_argument("--room", choices=["lucy", "box"], default="lucy")
+    parser.add_argument("--pages", action="store_true", help="write full reference maps alongside patch values")
     parser.add_argument("--m0", action="store_true", help="also bake full floors and compare the existing CPU baker")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     if args.m0 and not args.compare:
-        args.compare = FIXTURES / "reference.json"
+        args.compare = fixture_dir(args.room) / "reference.json"
     if bpy.app.version != (4, 2, 0):
         raise ValueError("reference requires bpy 4.2.0")
     args.output.mkdir(parents=True, exist_ok=True)
-    path = FIXTURES / "scenes.json"
+    path = fixture_dir(args.room) / "scenes.json"
     data = json.loads(path.read_bytes())
     scenes = {}
     legacy_scenes = {}
+    surface_uv_hash = None
     for name, spec in data["scenes"].items():
         floor = setup(data, spec, args.samples)
+        if name == "lucy-room":
+            from m0_baseline import lucy_uv
+            import numpy as np
+            surface_uv_hash = hashlib.sha256(np.asarray(lucy_uv(bpy.data.objects["Lucy"].data), dtype="<f4").tobytes()).hexdigest()
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str((args.output / (name + ".blend")).resolve()))
         scenes[name] = measure(floor, spec)
-        if args.m0:
+        if args.pages or args.m0:
             import m0_baseline
 
-            legacy_scenes[name] = m0_baseline.export_scene(spec, SIZE, PATCH_METRES)
+            if args.m0:
+                legacy_scenes[name] = m0_baseline.export_scene(spec, SIZE, PATCH_METRES)
             set_floor_uv(floor, (0, 0), 2)
             m0_baseline.bake_floor(floor, args.output / f"{name}-indirect.exr", spec,
                                    scenes[name], SEEDS, bake_pixels)
+            if name == "lucy-room":
+                lucy = bpy.data.objects["Lucy"]
+                bpy.ops.object.select_all(action="DESELECT")
+                lucy.select_set(True)
+                bpy.context.view_layer.objects.active = lucy
+                m0_baseline.bake_page(lucy, args.output / "lucy-surface-indirect.exr",
+                                      128, SEEDS, bake_pixels, full_coverage=False)
+                scene = bpy.context.scene
+                scene.render.image_settings.file_format = "PNG"
+                scene.render.image_settings.color_depth = "8"
+                scene.render.filepath = str((args.output / "lucy-room.png").resolve())
+                # Presentation only; every numerical reference was baked above.
+                scene.cycles.samples = 256
+                scene.cycles.use_denoising = True
+                scene.view_settings.exposure = 1
+                bpy.ops.render.render(write_still=True)
     validate(scenes, data["scenes"]["uniform-plane"]["world_radiance"])
     result = {"blender": bpy.app.version_string, "build": bpy.app.build_hash.decode(),
               "device": "Cycles CPU", "scene_sha256": hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
@@ -193,9 +274,11 @@ def main():
               "patch_texels_per_axis": SIZE, "max_bounces": 8, "diffuse_bounces": 8,
               "absolute_tolerance": ABS_TOL, "relative_tolerance": REL_TOL,
               "signal": "linear RGB E/pi, receiver albedo excluded", "scenes": scenes}
+    if surface_uv_hash:
+        result["lucy_surface_uv_sha256"] = surface_uv_hash
     if args.compare:
         reference = json.loads(args.compare.read_bytes())
-        if reference["scene_sha256"] != result["scene_sha256"]:
+        if reference["scene_sha256"] != result["scene_sha256"] or reference.get("lucy_surface_uv_sha256") != surface_uv_hash:
             raise ValueError("reference uses a different scene")
         for case, probes in scenes.items():
             for name, modes in probes.items():

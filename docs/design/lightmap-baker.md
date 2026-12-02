@@ -30,7 +30,7 @@
 
 ## 導入順と現行方式との比較
 
-光輸送の比較には、一様な環境光を受ける平面と、赤・緑の壁と遮蔽物を持つ拡散室内を使う。各方式が同一の床パッチで評価した線形 RGB の直接・間接成分を、解析値および Cycles CPU の参照値と照合する。[シーンと再生成手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md)・[実測結果](../verification/current.md#cycles-lightmap-reference)
+既定の検証シーンは、一様な環境光を受ける平面と、赤・緑の壁の間に Stanford Lucy を置いた拡散室内。床パッチで線形 RGB の直接・間接光を照合し、床全面と彫刻表面では Cycles CPU の拡散間接光との誤差を個別に測る。彫刻上では各ベイカーの UV 配置が異なるため、同じ三角形上の同じ位置でページを読み戻す。均一密度と将来の適応密度を比べる際には、床と彫刻の誤差を全ページ容量と組み合わせて評価する。箱で測った M0・M1 は `--room box` で再現できる。[シーンと再生成手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md)・[Lucy の実測結果](../verification/current.md#lucy-lightmap)
 
 M0 の比較基準は、解析平面、拡散室内の固定パッチ、Cycles の床全面の拡散間接光 EXR、現行 CPU サーフェスベイクの測定値で構成する。両シーンを1コマンドで再測定できる。M1 は同じ5パッチに新ベイカーの固定サンプル数での実 GPU 測定値を加え、平面の単位、室内の遮蔽・色移り、床全面の局所誤差を調べる。
 

@@ -34,7 +34,7 @@ def run(command, cwd, label, env=None):
     return time.perf_counter() - start
 
 
-def read_exr(path):
+def read_exr(path, with_alpha=False):
     import bpy
     image = bpy.data.images.load(str(path), check_existing=False)
     try:
@@ -42,7 +42,8 @@ def read_exr(path):
         w, h = image.size
         rgb = np.empty(w*h*4, dtype="f")
         image.pixels.foreach_get(rgb)
-        return rgb.reshape(h, w, 4)[:, :, :3].copy()
+        rgba = rgb.reshape(h, w, 4)
+        return rgba if with_alpha else rgba[:, :, :3].copy()
     finally:
         bpy.data.images.remove(image)
 
@@ -99,11 +100,11 @@ def run_pass(backend, out, job):
     return result
 
 
-def store_atlas(out, meta, filename_out="atlas.rgba16f"):
+def store_atlas(out, meta, filename_out="atlas.rgba16f", sculpture=False):
     """Serialize the same sampleable RGBA16F format for every page and mip."""
     path = out / filename_out
     layer = 0
-    floor = None
+    floor = lucy = None
     with path.open("wb") as stream:
         for filename, slices in meta["sources"]:
             if filename.endswith(".rgb32f"):
@@ -121,6 +122,8 @@ def store_atlas(out, meta, filename_out="atlas.rgba16f"):
                     raise ValueError("nonfinite RGBA16F")
                 if layer == meta["floor_layer"]:
                     floor = rgba[:, :, :3].astype("f")
+                if sculpture and layer == meta.get("lucy_mapping", {}).get("layer", 0):
+                    lucy = floor if layer == meta["floor_layer"] else rgba[:, :, :3].astype("f")
                 while True:
                     stream.write(rgba.tobytes())
                     h, w = rgba.shape[:2]
@@ -133,25 +136,31 @@ def store_atlas(out, meta, filename_out="atlas.rgba16f"):
                 layer += 1
     if floor is None or layer != len(meta["pages"]):
         raise ValueError("incomplete atlas")
-    return floor, path.stat().st_size
+    return floor, lucy, path.stat().st_size
 
 
-def evaluate(folder, result, ref, probes):
+def evaluate(folder, result, ref, probes, backend, surface):
     size = ref.shape[0]
     grid = (np.moveaxis(np.indices((size, size))[::-1], 0, -1) + 0.5) / size
     modes = {}
+    surface_signals = {}
     for mode, meta in result.items():
         start = time.perf_counter()
         if "indirect" in result:
-            image, stored = store_atlas(folder, meta, f"{mode}.rgba16f")
+            directory = folder
+            image, sculpture, stored = store_atlas(directory, meta, f"{mode}.rgba16f", surface is not None)
         else:
-            image, stored = store_atlas(folder / mode, meta)
+            directory = folder / mode
+            image, sculpture, stored = store_atlas(directory, meta, sculpture=surface is not None)
         meta["rgba16f_mipchain_bytes"] = stored
         meta["atlas_conversion_seconds"] = time.perf_counter() - start
         rect = np.array(meta["uv"])
         if not np.isfinite(image).all() or min(rect[2:]) <= 0:
             raise ValueError("invalid floor atlas")
         modes[mode] = (image, rect, meta["top_origin"])
+        if surface:
+            uv = surface.coordinates(backend, directory, meta)
+            surface_signals[mode] = sample(sculpture, uv, np.array([0, 0, 1, 1]), meta["top_origin"])
     def at(mode, uv):
         image, rect, top = modes[mode]
         return sample(image, uv, rect, top)
@@ -170,9 +179,12 @@ def evaluate(folder, result, ref, probes):
         direct = at("direct", uv).mean(axis=(0, 1))
         readings[name] = {"direct": direct.tolist(), "indirect": bounced(uv).mean(axis=(0, 1)).tolist()}
     full = result.get("full") or result["indirect"]
-    return dict(passes=result, patches=readings, floor_rgb_mae=float(error.mean()),
+    row = dict(passes=result, patches=readings, floor_rgb_mae=float(error.mean()),
                 floor_p95_max_channel=float(np.percentile(error.max(axis=2), 95)),
                 atlas_rgba16f_full_mip_bytes=full["rgba16f_mipchain_bytes"])
+    if surface:
+        row["lucy_surface"] = surface.compare(folder, surface_signals)
+    return row
 
 
 def build_sashiko(validation):
@@ -215,6 +227,7 @@ def main():
     parser.add_argument("--density", type=int, default=32, help="requested floor texels per metre for Godot")
     parser.add_argument("--backend", choices=["both", "godot", "glim", "sashiko", "m1"], default="both")
     parser.add_argument("--validation", action="store_true", help="require Vulkan validation for Sashiko")
+    parser.add_argument("--room", choices=["lucy", "box"], default="lucy")
     args = parser.parse_args()
     if not (16 <= args.samples <= 4096 and 8 <= args.density <= 256):
         parser.error("samples must be 16..4096, density 8..256")
@@ -229,11 +242,12 @@ def main():
     folder = Path(tempfile.mkdtemp(prefix="comparison-", dir=args.output.resolve()))
     print(folder, flush=True)
     fixture = folder / "fixtures.json"
-    run([sys.executable, "-B", HERE / "compare_fixture.py", fixture], folder, "export")
+    run([sys.executable, "-B", HERE / "compare_fixture.py", fixture, args.room], folder, "export")
     scenes = json.loads(fixture.read_text())
-    specs = json.loads((FIXTURES / "scenes.json").read_text())["scenes"]
-    reference = json.loads((FIXTURES / "reference.json").read_text())
-    scene_hash = hashlib.sha256((FIXTURES / "scenes.json").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    fixtures = FIXTURES / "lucy" if args.room == "lucy" else FIXTURES
+    specs = json.loads((fixtures / "scenes.json").read_text())["scenes"]
+    reference = json.loads((fixtures / "reference.json").read_text())
+    scene_hash = hashlib.sha256((fixtures / "scenes.json").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     if scene_hash != reference["scene_sha256"]:
         raise ValueError("Cycles reference scene hash differs")
     report = dict(samples=args.samples, density=args.density, platform=platform.platform(),
@@ -242,6 +256,11 @@ def main():
     if binary:
         report["sashiko_shader_sha256"] = digest(ROOT / "crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv")
     devices = set()
+    surfaces = {}
+    if "lucy-room" in scenes:
+        from lucy_surface import LucySurface
+        surfaces["lucy-room"] = LucySurface(scenes["lucy-room"],
+            read_exr(fixtures / "lucy-surface-indirect.exr", with_alpha=True), reference["lucy_surface_uv_sha256"])
     for backend in backends:
         rows = report["backends"][backend] = {}
         for scene, inputs in scenes.items():
@@ -254,14 +273,14 @@ def main():
                 result = sashiko_pass(binary, subdir, inputs, args)
             else:
                 for mode in ["full", "direct"]:
-                    job = dict(**inputs, direct=mode == "direct", density=args.density,
+                    job = dict(charts=inputs["charts"], sky=inputs["sky"], direct=mode == "direct", density=args.density,
                                atlas_size=size, samples=args.samples)
                     result[mode] = run_pass(backend, subdir / mode, job)
             devices.update(meta["gpu"] for meta in result.values())
             if len(devices) != 1:
                 raise RuntimeError(f"GPU selection differs: {devices}")
-            ref = read_exr(FIXTURES / f"{scene}-indirect.exr")
-            row = evaluate(subdir, result, ref, specs[scene]["floor_probes_xy"])
+            ref = read_exr(fixtures / f"{scene}-indirect.exr")
+            row = evaluate(subdir, result, ref, specs[scene]["floor_probes_xy"], backend, surfaces.get(scene))
             if backend == "sashiko":
                 row["transport_patches"] = json.loads((subdir / "patches.json").read_text())
             for patch, values in row["patches"].items():

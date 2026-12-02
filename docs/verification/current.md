@@ -10,9 +10,26 @@
 全体範囲は[実装方針](../design/implementation-policy.md)を参照する。
 過去の検証表・比較はGit履歴に残し、この文書は現在の確認範囲を示す。
 
+<a id="lucy-lightmap"></a>
+
+## Lucy 検証室の拡散間接光
+
+既定の室内シーンは、赤・緑の壁と天井の面光源を持つ2 m角の部屋に高さ1.55 mの Stanford Lucy を置く。Cycles CPU の床パッチでは、正面の直接光が各色0.11925、台座の右脇は各色0.04626だった。赤壁側の床では間接光の R が0.07114、G が0.03567となり、直接光の遮蔽と壁の色移りを個別に測れる。[Cycles プレビュー](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/lucy-room.png)・[各シードの参照値](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json)
+
+RTX 3060、4,096サンプル設定、目標32 texels/m。床は64×64点、Lucy は専用の128×128参照マップで三角形内部に入った5,014点。誤差は線形 RGB の拡散間接光 `E/π` で測り、P95 は各点の最大チャンネル絶対誤差から求めた。容量は1照明成分を RGBA16F で格納した全ミップの合計。
+
+独立した2回の Cycles 実行で、パッチ参照 JSON と3枚の間接光 EXR はバイト単位で一致した。旧 CPU ベイカーも同じ床パッチで再測定した。[旧 CPU の直接光・間接光と Cycles との差](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/legacy-comparison.json)
+
+| ベイカー | 床 MAE | 床 P95 | Lucy MAE | Lucy P95 | ページ寸法・容量 |
+|---|---:|---:|---:|---:|---:|
+| Sashiko M1 | 0.001703 | 0.005134 | 0.001662 | 0.006591 | 512×512・2.667 MiB |
+| Glim 0.15.1 | 0.001350 | 0.003756 | 0.003418 | 0.015768 | 256×256・0.667 MiB |
+
+Sashiko は Vulkan 開発検証を有効にして平面と室内の全5パッチ、床全面の M1 基準を通過した。同じ密度設定でもページ容量は4倍違う。彫刻上の誤差には輸送、UV 配置、双線形補間の影響が含まれる。Godot 4.6.3 でも128サンプル設定で同じ5,014点の読み戻しを確認した。[比較 JSON と符号付き差分](evidence/lightmap-lucy.zip)・[条件・再測定手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md)
+
 <a id="cycles-lightmap-reference"></a>
 
-## 新ライトマップベイカー用の Cycles 参照値
+## 箱を使った回帰シーンの Cycles 参照値
 
 Blender 4.2.0（bf738fd35afe）の Cycles CPU で、2 mm 四方の床パッチを4シード、各 2,048 samples/texel で測定した。表は受光側の反射率を除いた線形 RGB の `E/π`。平面の直接光の解析値は (0.25, 0.5, 1)、間接光の解析値は (0, 0, 0)。拡散室内では左右の壁の色が床に移り、遮蔽物の真下にも反射光が届いた。
 

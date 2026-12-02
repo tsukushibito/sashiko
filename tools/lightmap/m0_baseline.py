@@ -17,6 +17,12 @@ def y_up(p):
     return (p[0], p[2], -p[1])
 
 
+def lucy_uv(mesh):
+    mesh.calc_loop_triangles()
+    uv = mesh.uv_layers.active.data
+    return [list(uv[i].uv) for t in mesh.loop_triangles for i in t.loops]
+
+
 def export_scene(spec, patch_size, patch_metres):
     """Use the imported Blender mesh, including the GLB node transform."""
     meshes = []
@@ -37,20 +43,25 @@ def export_scene(spec, patch_size, patch_metres):
         vertices = [y_up(obj.matrix_world @ vertex.co) for vertex in mesh.vertices]
         meshes.append({"triangles": [[vertices[i] for i in t.vertices] for t in mesh.loop_triangles],
                        "diffuse": diffuse, "emission": emission})
+        if obj.name == "Lucy":
+            meshes[-1]["bake_uv"] = lucy_uv(mesh)
     offsets = [((i + 0.5) / patch_size - 0.5) * patch_metres for i in range(patch_size)]
     patches = {name: [y_up((x + dx, y + dy, 0)) for dy in offsets for dx in offsets]
                for name, (x, y) in spec["floor_probes_xy"].items()}
     return {"meshes": meshes, "sky": spec["world_radiance"], "patches": patches}
 
 
-def bake_floor(floor, path, spec, patches, seeds, bake_pixels):
+def bake_page(obj, path, size, seeds, bake_pixels, full_coverage):
     scene = bpy.context.scene
-    image = bpy.data.images.new("indirect floor", FLOOR_SIZE, FLOOR_SIZE, float_buffer=True, is_data=True)
-    floor.active_material.node_tree.nodes.active.image = image
-    sums = np.zeros((FLOOR_SIZE, FLOOR_SIZE, 4), dtype=np.float64)
+    image = bpy.data.images.new(path.stem, size, size, float_buffer=True, is_data=True)
+    nodes = obj.active_material.node_tree.nodes
+    target = nodes.new("ShaderNodeTexImage")
+    target.image = image
+    nodes.active = target
+    sums = np.zeros((size, size, 4), dtype=np.float64)
     for seed in seeds:
         scene.cycles.seed = seed
-        sums += np.reshape(bake_pixels(image, "INDIRECT"), sums.shape)
+        sums += np.reshape(bake_pixels(image, "INDIRECT", full_coverage), sums.shape)
     pixels = (sums / len(seeds)).astype(np.float32)
     image.pixels.foreach_set(pixels.ravel())
     settings = scene.render.image_settings
@@ -64,12 +75,17 @@ def bake_floor(floor, path, spec, patches, seeds, bake_pixels):
     actual = np.empty_like(pixels)
     stored.pixels.foreach_get(actual.ravel())
     np.testing.assert_array_equal(actual, pixels)
+    bpy.data.images.remove(stored)
+    return actual
+
+
+def bake_floor(floor, path, spec, patches, seeds, bake_pixels):
+    actual = bake_page(floor, path, FLOOR_SIZE, seeds, bake_pixels, full_coverage=True)
     # Blender image pixels start at the lower left. The floor spans [-1,1] m.
     for name, xy in spec["floor_probes_xy"].items():
         u, v = ((np.array(xy) + 1) * FLOOR_SIZE / 2).astype(int)
         np.testing.assert_allclose(actual[v, u, :3], patches[name]["indirect"]["mean"],
                                    atol=0.006, rtol=0.05, err_msg=f"{path.name} {name}")
-    bpy.data.images.remove(stored)
 
 
 def compare_legacy(fixtures, reference, output):
@@ -103,9 +119,10 @@ def compare_legacy(fixtures, reference, output):
         plane = run["uniform-plane"]["centre"]
         np.testing.assert_allclose(plane["direct"], fixtures["uniform-plane"]["sky"], rtol=1e-6)
         np.testing.assert_allclose(plane["indirect"], 0, atol=1e-7)
-        room = run["diffuse-room"]
-        np.testing.assert_allclose(room["shadow"]["direct"], 0, atol=1e-7)
-        if (min(room["shadow"]["indirect"]) <= 0 or min(room["front"]["direct"]) <= 0
+        room = run.get("diffuse-room") or run["lucy-room"]
+        if "shadow" in room:
+            np.testing.assert_allclose(room["shadow"]["direct"], 0, atol=1e-7)
+        if (("shadow" in room and min(room["shadow"]["indirect"]) <= 0) or min(room["front"]["direct"]) <= 0
                 or room["left"]["indirect"][0] <= room["left"]["indirect"][1]
                 or room["right"]["indirect"][1] <= room["right"]["indirect"][0]):
             raise ValueError("unexpected legacy shadow, exposed floor or colour bleeding")

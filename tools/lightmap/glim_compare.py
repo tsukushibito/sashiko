@@ -121,10 +121,19 @@ def bake(dll, job, out):
     start = time.perf_counter()
     size = job["atlas_size"]
     meshes = pack(dll, job, size)
+    for c, _, uv, _ in meshes:
+        if c["name"] == "Lucy":
+            np.save(out / "lucy-uv.npy", uv)
     albedo = np.zeros((size, size, 4), dtype="B")
     emission = np.zeros((size, size), dtype=np.uint32)
-    # Every M0 chart is an axis-aligned rectangle with constant material.
+    # Lucy has one constant material across an irregular UV layout. Fill the
+    # background first, then only overwrite the packed rectangular room charts.
+    for c, _, _, _ in meshes:
+        if "normals" in c:
+            albedo[:] = [*(np.zeros(3) if job["direct"] else np.round(np.array(c["diffuse"])*255)), 255]
     for c, _, uv, _ in meshes:
+        if "normals" in c:
+            continue
         lo = np.maximum(0, np.floor(uv.min(axis=0) * size).astype(int))
         hi = np.minimum(size, np.ceil(uv.max(axis=0) * size).astype(int))
         region = np.s_[lo[1]:hi[1], lo[0]:hi[0]]
@@ -146,7 +155,8 @@ def bake(dll, job, out):
                                    emission.nbytes, String.of("0"), String.of("1"), String.of("2"))
         for c, vertices, uv, indices in meshes:
             count = len(uv)
-            normal = np.tile(np.array(c["normal"], dtype="f"), (count, 1))
+            normal = (np.asarray(c["normals"], dtype="f") if "normals" in c else
+                      np.tile(np.array(c["normal"], dtype="f"), (count, 1)))
             tangent = np.tile(np.array([1, 0, 0, 1], dtype="f"), (count, 1))
             mesh = Mesh(vertices.ctypes.data, normal.ctypes.data, uv.ctypes.data, uv.ctypes.data,
                         tangent.ctypes.data, indices.ctypes.data, count, count)

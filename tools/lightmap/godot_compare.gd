@@ -14,7 +14,8 @@ func chart_mesh(c: Dictionary, density: float, direct: bool) -> ArrayMesh:
 		var j := i - i % 3 + [0, 2, 1][i % 3] as int
 		var p: Array = c.vertices[j]
 		vertices.append(Vector3(p[0], p[1], p[2]))
-		normals.append(Vector3(c.normal[0], c.normal[1], c.normal[2]))
+		var n: Array = c.normals[j] if c.has("normals") else c.normal
+		normals.append(Vector3(n[0], n[1], n[2]))
 		uvs.append(Vector2(c.uv[j][0], c.uv[j][1]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -92,10 +93,14 @@ func run() -> void:
 	var users: Array = gi.light_data.get("user_data")
 	var layer := -1
 	var rect := Rect2()
+	var lucy_mapping := {}
 	for i in range(0, users.size(), 4):
 		if str(users[i]).get_file() == "floor":
 			rect = users[i + 1]
 			layer = users[i + 2]
+		if str(users[i]).get_file() == "Lucy":
+			var region: Rect2 = users[i + 1]
+			lucy_mapping = {"layer": users[i + 2], "rect": [region.position.x, region.position.y, region.size.x, region.size.y]}
 	var pages := []
 	var sources := []
 	var textures := gi.light_data.lightmap_textures
@@ -112,6 +117,8 @@ func run() -> void:
 		"uv": [rect.position.x, rect.position.y, rect.size.x, rect.size.y],
 		"top_origin": true, "gpu": RenderingServer.get_video_adapter_name(),
 		"bake_seconds": (end-begin)/1e6, "prepare_and_bake_seconds": (end-start)/1e6}
+	if not lucy_mapping.is_empty():
+		report["lucy_mapping"] = lucy_mapping
 	FileAccess.open("res://measurement.json", FileAccess.WRITE).store_string(JSON.stringify(report))
 	print("Saved mesh mappings and timings")
 	EditorInterface.get_selection().clear()
