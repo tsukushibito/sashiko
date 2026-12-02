@@ -98,9 +98,12 @@ def pack(dll, job, size):
 def bake(dll, job, out):
     errors = []
     devices = []
+    denoise = job.get("denoise", False)
+    ran_denoiser = False
 
     @LogFn
     def log(event):
+        nonlocal ran_denoiser
         if event.kind != 2:
             # raw is a length-delimited Rust slice, not a C string
             raw = ct.c_void_p.from_address(ct.addressof(event.message)).value
@@ -110,6 +113,11 @@ def bake(dll, job, out):
                 devices.append(msg.split('"')[1])
             if event.kind == 1:
                 errors.append(msg)
+            if denoise:
+                if any(marker in msg for marker in ("Denoise Failed", "OIDN error", "failed to reserve")):
+                    errors.append(msg)
+                if msg.startswith("Benchmarks:") and '"Denoise Diffuse"' in msg:
+                    ran_denoiser = True
 
     cfg = Config()
     cfg.log, cfg.probes = log, ProbeFn(lambda _: None)
@@ -150,7 +158,7 @@ def bake(dll, job, out):
     if not app:
         raise RuntimeError("Glim device initialization failed")
     try:
-        dll.app_add_lightmap_group(app, Settings(size, size, True, False, False, False),
+        dll.app_add_lightmap_group(app, Settings(size, size, True, denoise, False, False),
                                    albedo.ctypes.data, albedo.nbytes, emission.ctypes.data,
                                    emission.nbytes, String.of("0"), String.of("1"), String.of("2"))
         for c, vertices, uv, indices in meshes:
@@ -171,6 +179,8 @@ def bake(dll, job, out):
     finally:
         dll.app_destroy(app)
     image = "Lightmap-0_Diffuse.exr"
+    if denoise and not ran_denoiser:
+        errors.append("Glim did not run its diffuse denoiser")
     if errors or len(devices) != 1 or not (out / image).is_file():
         raise RuntimeError(f"Glim bake failed: {errors}")
     return dict(sources=[[image, 1]], floor_layer=0, gpu=devices[0],

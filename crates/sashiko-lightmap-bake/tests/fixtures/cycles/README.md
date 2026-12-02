@@ -33,6 +33,26 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="denoise-study"></a>
+
+### デノイズ前後を比較する
+
+Windows のリポジトリ直下で実行する。上記の Blender 環境と固定版 Glim、CUDA 対応 GPU を使う。OIDN 2.3.0 の公式 Windows x64 ZIP（SHA-256 `272781c9398eec7aeef9cd1be5b5aad7bb3debfc574308ce930b8e55ee51effd`）を `.tools/` に展開する。同梱の CLI と Glim がロードする DLL は同じ配布物を指定する。Blender 同梱 DLL では今回の RTLightmap は実行時エラーになった。[OIDN 2.3.0 公式配布](https://github.com/RenderKit/oidn/releases/tag/v2.3.0)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-denoise-study.zip build/tasks/sashiko-nnha/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/analyze.py
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/combined.py
+```
+
+保存した計測を保持する場合は別ディレクトリに展開する。`analyze.py` は保存済み入力から filtered.rgba16f、間接光の指標・画像と事後処理の秒数を再生成する。`combined.py` は Glim の通常材質 EXR を直接評価する。元のベイクから反復する場合は次を実行し、その後に上記2本を実行する。直接光の参照は固定の Cycles CPU、各2,048サンプル・4シードの平均。[結果と計時範囲](../../../../../docs/verification/current.md#lucy-denoise)
+
+```powershell
+cargo build --release --locked -p sashiko-lightmap-bake --example budget_atlas --features vulkan
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/run.py
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/direct.py
+```
+
 <a id="seed-study"></a>
 
 ### 本ベイクのシード依存性を再検証する
