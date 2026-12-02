@@ -33,6 +33,17 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="chart-boundaries"></a>
+
+### チャート境界のデノイズ・縮小表示を再検証する
+
+固定版 OIDN 2.3.0、Blender Python、CUDA を使い、リポジトリ直下で次を実行する。前節群の Git 保管資料から現行配置と照明で選別した結合配置の生ページ・描画 UV・チャート矩形を復元する。ベイクを繰り返さず、同じ10入力に後処理を適用する。40個の全ミップ列のハッシュ、読み出しを含む80条件の品質指標を保存値と照合する。異なる単色を持つ隣接チャートでも要求 LOD 0〜8を検証する。[測定条件と判断](../../../../../docs/verification/current.md#chart-boundaries)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-chart-boundaries.zip build/tasks/sashiko-55jx/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-55jx/replay/replay.py
+```
+
 <a id="chart-merge"></a>
 
 ### 隣接チャートの結合と暗部・ミップを再検証する
