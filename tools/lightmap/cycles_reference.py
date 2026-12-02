@@ -104,14 +104,14 @@ def setup(data, spec, samples):
     return floor
 
 
-def bake(image, mode):
+def bake_pixels(image, mode):
     result = bpy.ops.object.bake(type="DIFFUSE", pass_filter={mode}, margin=0, use_clear=True)
     if "FINISHED" not in result:
         raise RuntimeError(f"bake failed: {result}")
     rgba = list(image.pixels)
     if any(not math.isfinite(x) for x in rgba) or min(rgba[3::4]) < 0.99:
         raise ValueError("invalid or uncovered reference texel")
-    return [statistics.mean(rgba[channel::4]) for channel in range(3)]
+    return rgba
 
 
 def measure(floor, spec):
@@ -128,7 +128,8 @@ def measure(floor, spec):
             values = []
             for seed in SEEDS:
                 bpy.context.scene.cycles.seed = seed
-                values.append(bake(image, mode))
+                rgba = bake_pixels(image, mode)
+                values.append([statistics.mean(rgba[channel::4]) for channel in range(3)])
             mean = [statistics.mean(channel) for channel in zip(*values)]
             for value in values:
                 for actual, expected in zip(value, mean):
@@ -160,20 +161,31 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--samples", type=int, default=SAMPLES)
     parser.add_argument("--compare", type=Path, help="compare means with saved reference JSON")
+    parser.add_argument("--m0", action="store_true", help="also bake full floors and compare the existing CPU baker")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
+    if args.m0 and not args.compare:
+        args.compare = FIXTURES / "reference.json"
     if bpy.app.version != (4, 2, 0):
         raise ValueError("reference requires bpy 4.2.0")
     args.output.mkdir(parents=True, exist_ok=True)
     path = FIXTURES / "scenes.json"
     data = json.loads(path.read_bytes())
     scenes = {}
+    legacy_scenes = {}
     for name, spec in data["scenes"].items():
         floor = setup(data, spec, args.samples)
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str((args.output / (name + ".blend")).resolve()))
         scenes[name] = measure(floor, spec)
+        if args.m0:
+            import m0_baseline
+
+            legacy_scenes[name] = m0_baseline.export_scene(spec, SIZE, PATCH_METRES)
+            set_floor_uv(floor, (0, 0), 2)
+            m0_baseline.bake_floor(floor, args.output / f"{name}-indirect.exr", spec,
+                                   scenes[name], SEEDS, bake_pixels)
     validate(scenes, data["scenes"]["uniform-plane"]["world_radiance"])
     result = {"blender": bpy.app.version_string, "build": bpy.app.build_hash.decode(),
               "device": "Cycles CPU", "scene_sha256": hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
@@ -193,6 +205,8 @@ def main():
                         if abs(actual - baseline) > ABS_TOL + REL_TOL * abs(baseline):
                             raise ValueError(f"reference mismatch: {case} {name} {mode}")
     (args.output / "reference.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.m0:
+        m0_baseline.compare_legacy(legacy_scenes, result, args.output)
     print("Validated all patches and saved reference.json", flush=True)
 
 

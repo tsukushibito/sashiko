@@ -2428,6 +2428,11 @@ dependencies = [
 [[package]]
 name = "sashiko-lightmap-bake"
 version = "0.1.0"
+dependencies = [
+ "sashiko-lighting-bake",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "sashiko-math"
