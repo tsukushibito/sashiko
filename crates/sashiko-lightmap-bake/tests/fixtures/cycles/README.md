@@ -33,6 +33,19 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="chart-merge"></a>
+
+### 隣接チャートの結合と暗部・ミップを再検証する
+
+リポジトリ直下の Windows PowerShell で実行する。固定版 Blender Python、OIDN 2.3.0 CUDA と本書の既存参照資料を使用する。`replay.py` は保存済みのページ・UV・矩形をハッシュ照合して復元し、3方式・15試行の数値と画像を再計算する。元の計時は `measured.json` に保持する。
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-chart-merge.zip build/tasks/sashiko-ldxb/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-ldxb/replay/replay.py
+```
+
+ベイクから再実行するには、同フォルダーの `prepare.py`、`run.py`、`analyze.py` を順に実行する。開発検証には `prepare.py --validation`、`validate.py` を使う。検証用クレートの元は `d83c81e9`。本ベイクのシードのみを変えた3反復と、4,096サンプルの照合・箱の対照を含む。[結果と評価範囲](../../../../../docs/verification/current.md#chart-merge)
+
 <a id="uv-allocation"></a>
 
 ### 配置変更と空きの再配分を検証する
