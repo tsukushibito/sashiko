@@ -15,6 +15,25 @@ LIGHTMAP = ROOT / "tools/lightmap"
 FIXTURE = ROOT / "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy"
 
 
+# Camera (x, y), dominant color channel, material-shaded linear Cycles value.
+# References come from the 2048-spp indirect camera, averaged in linear space.
+SPOTS = {
+    "ceiling": (65, 14, 0, 0.05915),
+    "left_wall": (33, 42, 0, 0.03222),
+    "floor": (219, 210, 0, 0.03021),
+    "right_wall": (259, 54, 1, 0.05120),
+    "back_wall": (129, 37, 0, 0.04769),
+}
+
+
+def spot_indices(camera):
+    mask = camera["mask"]
+    if not all(mask[y, x] for x, y, _, _ in SPOTS.values()):
+        raise ValueError("a regression pixel no longer hits the room")
+    indices = mask.cumsum().reshape(mask.shape) - 1
+    return [indices[y, x] for x, y, _, _ in SPOTS.values()]
+
+
 def build(validation):
     features = "vulkan,development-validation" if validation else "vulkan"
     command = [
@@ -70,8 +89,15 @@ def prepare(directory, scene, surface, camera):
     patches = np.concatenate(list(scene["patches"].values()))
     floor_v, floor_u = (np.indices((64, 64)).reshape(2, -1) + 0.5) / 64
     floor = np.stack((2 * floor_u - 1, np.zeros(4096), 1 - 2 * floor_v), axis=-1)
-    points = np.concatenate((patches, floor))
-    normals = np.broadcast_to([0, 1, 0], points.shape)
+    points = patches
+    normals = np.broadcast_to([0, 1, 0], patches.shape)
+    if camera is not None:
+        spots = spot_indices(camera)
+        points = np.concatenate((points, camera["positions"][spots]))
+        normals = np.concatenate((normals, camera["normals"][spots]))
+    prefix = len(points)
+    points = np.concatenate((points, floor))
+    normals = np.concatenate((normals, np.broadcast_to([0, 1, 0], floor.shape)))
     if surface is not None:
         tri = triangles[surface.mesh][surface.ids]
         points = np.concatenate((points, (surface.weights * tri).sum(axis=1)))
@@ -83,8 +109,8 @@ def prepare(directory, scene, surface, camera):
     data = np.zeros(((len(points) + 63) // 64 * 64, 2, 4), dtype="<f4")
     data[: len(points), 0, :3], data[: len(points), 1, :3] = points, normals
     data.tofile(directory / "receivers.bin")
-    (directory / "patch-count.txt").write_text(str(len(patches)))
-    return len(patches)
+    (directory / "patch-count.txt").write_text(str(prefix))
+    return prefix
 
 
 def errors(values, reference):
@@ -145,13 +171,14 @@ def evaluate(args):
         backend="Vulkan Ray Query",
         validation=args.validation,
         grid=[8] * 3,
-        spacing_m=0.25,
+        spacing_m=1.95 / 7,
+        boundary_inset_m=0.025,
         rays_per_probe=64,
         irradiance_units="linear RGB E/pi",
         frames=240,
         dim_at_frame=120,
         dim_scale=0.25,
-        seed=0,
+        seed=args.seed,
         reference_scene_sha256=scene_hash,
         scenes={},
     )
@@ -181,14 +208,14 @@ def evaluate(args):
             settings = directory / "vk_layer_settings.txt"
             settings.write_text("khronos_validation.syncval_shader_accesses_heuristic = true\n")
             environment["VK_LAYER_SETTINGS_PATH"] = str(directory)
-        subprocess.run([binary, directory], check=True, env=environment)
+        subprocess.run([binary, directory, str(args.seed)], check=True, env=environment)
         oracle_error = verify_probe(directory)
         samples = np.fromfile(directory / "frame-119.bin", "<f4").reshape(-1, 2, 4)[:, :, :3]
-        series = np.fromfile(directory / "patches.bin", "<f4").reshape(
-            240, len(scene["patches"]), 16, 2, 4
-        )
+        prefix = np.fromfile(directory / "patches.bin", "<f4").reshape(240, count, 2, 4)
+        patch_count = 16 * len(scene["patches"])
+        series = prefix[:, :patch_count].reshape(240, len(scene["patches"]), 16, 2, 4)
         dim = np.fromfile(directory / "frame-239.bin", "<f4").reshape(-1, 2, 4)
-        if not all(np.isfinite(x).all() for x in (samples, series, dim)):
+        if not all(np.isfinite(x).all() for x in (samples, prefix, dim)):
             raise ValueError("nonfinite GPU result")
         floor = samples[count : count + 4096, 0].reshape(64, 64, 3)
         floor_dim = dim[count : count + 4096, 0, :3].reshape(64, 64, 3)
@@ -276,17 +303,29 @@ def evaluate(args):
             # Independent area integral (240 x 240 Gauss-Legendre quadrature).
             np.testing.assert_allclose(ceiling, 6.8401, atol=0.005)
             rays = np.fromfile(directory / "probe-232-frame-101-rays.bin", "<f4").reshape(64, 2, 4)
-            direction, reflected = rays[62]
-            hit = [-0.875, 1.375, -0.125] + direction[:3] * abs(direction[3])
-            np.testing.assert_allclose(hit, [-0.23987895, 2, -0.08983849], atol=1e-5)
-            if not np.all((reflected[:3] >= 0) & (reflected[:3] < 8)):
-                raise ValueError("unbounded near-panel reflected radiance")
+            if not np.all((rays[:, 1, :3] >= 0) & (rays[:, 1, :3] < 8)):
+                raise ValueError("unbounded reflected radiance")
+            np.testing.assert_allclose(rays[:, 1, 3].sum(), 64, atol=1e-5)
+            result["camera_spots"] = {}
+            indices = spot_indices(camera)
+            for j, (spot_name, (x, y, channel, truth)) in enumerate(SPOTS.items()):
+                idx = indices[j]
+                albedo = camera["diffuse"][idx, channel]
+                steady = prefix[80:120, patch_count + j, 0, channel] * albedo
+                np.testing.assert_allclose(samples[first + idx, 0, channel] * albedo, steady[-1], atol=1e-7)
+                result["camera_spots"][spot_name] = dict(
+                    xy=[x, y], cycles=truth, frame_119=float(steady[-1]),
+                    mean=float(steady.mean()), temporal_std=float(steady.std()),
+                    peak_to_peak=float(np.ptp(steady)),
+                )
+                if abs(steady.mean() - truth) > 0.012 or np.ptp(steady) > 0.018:
+                    raise ValueError(f"steady-state indirect lighting at {spot_name}: {steady.min()}..{steady.max()}")
             result["lighting_regression"] = dict(
                 wall_pixel_xy=[57, 73],
                 direct_red=float(direct),
                 indirect_red=float(indirect),
                 ceiling_direct=float(ceiling),
-                ceiling_ray_reflected=reflected[:3].tolist(),
+                probe_peak_reflected=float(rays[:, 1, :3].max()),
             )
             camera_images(
                 camera,
@@ -315,7 +354,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--validation", action="store_true", help="require Vulkan Core and SyncVal")
+    parser.add_argument("--seed", type=int, default=0, help="32-bit probe sampling seed")
     args = parser.parse_args()
+    if not 0 <= args.seed <= 0xffffffff:
+        parser.error("--seed must fit in a u32")
     if importlib.util.find_spec("bpy") is None:
         common = subprocess.check_output(
             ["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],

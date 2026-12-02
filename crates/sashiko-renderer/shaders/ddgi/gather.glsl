@@ -4,7 +4,7 @@ vec3 irradiance(vec3 p, vec3 n) {
     float weightSum = 0.0;
     if (any(isnan(p)) || any(isinf(p)) || any(isnan(n)) || any(isinf(n)))
         return vec3(0);
-    vec3 biased = clamp(p, vec3(-2), vec3(3)) + n * 0.025;
+    vec3 biased = clamp(p, vec3(-2), vec3(3)) + n * surfaceBias;
     vec3 cell = clamp((biased - origin) / spacing, vec3(0), vec3(7));
     ivec3 base = min(ivec3(cell), ivec3(6));
     vec3 f = cell - base;

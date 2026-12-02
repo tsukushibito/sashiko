@@ -10,20 +10,21 @@ void main() {
     vec3 n = faceDirection(bin), indirect = vec3(0);
     vec2 moments = vec2(0);
     float norm = 0.0, visNorm = 0.0;
-    uint back = 0u;
+    float back = 0.0;
     for (uint i = 0u; i < raysPerProbe; ++i) {
         Ray ray = rays[probe * raysPerProbe + i];
         float cosine = max(0.0, dot(n, ray.directionDistance.xyz));
         float dist = abs(ray.directionDistance.w);
-        back += uint(ray.directionDistance.w < 0.0);
-        indirect += cosine * ray.indirect.rgb;
-        norm += cosine;
-        float w = pow(cosine, 24.0);
+        float area = ray.indirect.w;
+        back += ray.directionDistance.w < 0.0 ? area : 0.0;
+        indirect += area * cosine * ray.indirect.rgb;
+        norm += area * cosine;
+        float w = area * pow(cosine, 24.0);
         moments += w * vec2(dist, dist * dist);
         visNorm += w;
     }
     uint id = probe * bins + bin;
-    bool valid = back <= 16u;
+    bool valid = back <= 16.0;
     float keep = (valid && atlas[id].moments.z > 0.5 && frame.x != 0u) ? 0.9 : 0.0;
     atlas[id] =
         Texel(vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), 0),

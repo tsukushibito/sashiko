@@ -61,7 +61,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
                 radiance,
                 radiance,
                 radiance,
-                0.,
+                1.,
             ] {
                 one_probe.extend(word.to_le_bytes());
             }

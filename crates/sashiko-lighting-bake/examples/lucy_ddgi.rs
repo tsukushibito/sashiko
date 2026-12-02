@@ -28,12 +28,16 @@ struct PendingSample {
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 fn main() -> Result<()> {
-    let directory = std::env::args_os()
-        .nth(1)
-        .ok_or("expected fixture directory")?;
-    run(Path::new(&directory), ValidationMode::default())
+    let mut args = std::env::args_os().skip(1);
+    let directory = args.next().ok_or("expected fixture directory")?;
+    let seed = args
+        .next()
+        .map(|s| s.to_string_lossy().parse())
+        .transpose()?
+        .unwrap_or(0);
+    run(Path::new(&directory), ValidationMode::default(), seed)
 }
-fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
+fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
     let raw = fs::read(dir.join("triangles.bin"))?;
     let (records, tail) = raw.as_chunks::<36>();
     if !tail.is_empty() {
@@ -221,7 +225,7 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
             samples: import(5)?,
         };
         let intensity: f32 = if frame < 120 { 1.0 } else { 0.25 };
-        let words = [frame, intensity.to_bits(), 0, 0].map(u32::to_le_bytes);
+        let words = [frame, intensity.to_bits(), seed, 0].map(u32::to_le_bytes);
         g.upload_buffer("DDGI frame parameters", b.frame, 0, words.as_flattened())?;
         volume.record(&mut g, b)?;
         if matches!(frame, 0 | 101) {

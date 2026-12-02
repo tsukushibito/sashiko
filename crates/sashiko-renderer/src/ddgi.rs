@@ -26,7 +26,7 @@ pub struct DdgiBuffers {
     /// Four vec4s (sky, horizontal panel centre, X/Z size, emission), then
     /// normal, diffuse reflectance and emitted radiance vec4s per triangle.
     pub world: BufferHandle,
-    /// Frame number and panel intensity (f32 bits), plus two padding words.
+    /// Frame number, panel intensity (f32 bits), sampling seed and one padding word.
     pub frame: BufferHandle,
     pub rays: BufferHandle,
     /// Zero-initialize on reset. Preserved across submissions.
