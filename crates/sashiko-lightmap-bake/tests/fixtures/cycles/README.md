@@ -40,6 +40,28 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 
 床全面の参照画像は 64×64 の RGBA 32-bit float OpenEXR。RGB は受光側アルベドを除いた線形の拡散間接光 `E/π`、A は被覆（全床で1）。2 m 四方の床を UV [0,1]² に対応させ、U は Blender の +X、V は +Y に増加する。4シード各 2,048 samples/texel の平均を ZIP 可逆圧縮で保存する。再生成時には全画素の読み戻し一致と被覆を検査し、5か所で床テクセルと小パッチの値を照合する。床1テクセルは 31.25 mm 幅なので、小パッチと比較する検査には絶対 0.006 ＋相対 5% を使う。[一様環境の床 EXR](uniform-plane-indirect.exr)・[室内の床 EXR](diffuse-room-indirect.exr)
 
+<a id="external-bakers"></a>
+
+## Glim と Godot の比較
+
+Windows x64、Python 3.11 と上記の Blender 環境を使う。Glim 0.15.1 は公式 Unity パッケージのネイティブ DLL を直接呼び出す。Godot 4.6.3 は Vulkan Forward+ のエディターを最小化して起動し、作業用プロジェクトで標準の Bake Lightmaps を実行する。セットアップは公式配布 ZIP と実行ファイルの SHA-256 を検査して `.tools/` に配置する。[Glim](https://github.com/z3y/glim/releases/tag/v0.15.1)・[Godot](https://github.com/godotengine/godot-builds/releases/tag/4.6.3-stable)
+
+```powershell
+$python = ".tools/namaqualand-blender/Scripts/python.exe"
+& $python -B tools/lightmap/setup_compare.py
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 128 --density 32
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 1024 --density 32
+& $python -B tools/lightmap/compare_bakers.py build/tasks/sashiko-k6tj --samples 1024 --density 64
+```
+
+各回の出力は新規の `comparison-*/` に保存する。`--backend glim` または `--backend godot` で片方を再測定できる。両方を実行する場合は同じ GPU 名を要求し、各パスの時間を順番に計測する。測定中は同じ GPU で別のベンチマークを実行しない。
+
+- **入力と配置**　M0 と同じ Blender メッシュを三角形化し、平面チャート・面積・反射率・発光・空を共通入力にする。Godot には面の実寸と `--density`（texels/m）からサイズヒントを与える。Glim には全受光面積と密度から求めた正方形の辺を次の2の冪に切り上げて渡し、ネイティブの UV パッカーで配置する。実際の床密度は各出力のページ寸法と UV 矩形から分かる。
+- **光輸送**　非方向性、8 バウンス、デノイズ無効。Glim の直接光・発光・間接光のサンプル設定と Godot の Low 品質の ray count に指定値を渡す。両者の実際のレイ本数は異なる。通常材質と、反射率だけをゼロにした材質で個別に焼き、その差から拡散間接光を求める。この差には両パスの推定誤差が入る。
+- **画質**　各ベイカーの圧縮前の線形 EXR を共通の RGBA16F に変換する。実際の床スライスと UV 矩形を使い、ベースミップを双線形補間する。M0 の5パッチは各16点で平均し、床全面は64×64のテクセル中心で Cycles の間接光と比較する。`report.json` は RGB の平均絶対誤差と、画素ごとの最大チャンネル絶対誤差の P95 を記録する。`indirect-minus-cycles.npy` は下端が先頭行の符号付き RGB 差分。解析平面と箱の影で出力単位・読み取り位置の取り違えを検出する。
+- **時間**　`prepare_and_bake_seconds` は共通入力を渡した後の各ツール固有の準備からネイティブ出力まで。`bake_seconds` はそのうち Glim の `app_run`、Godot の Bake Lightmaps 操作にかかった秒数。Godot はエディターのテクスチャインポートも行う。通常材質の `full` を1回分の出力時間とし、校正用の `direct`、起動・終了を含む `process_seconds`、比較用の形式変換は別々に記録する。共通シーンの変換やパッケージ取得は計測外。
+- **容量**　`atlas.rgba16f` は各ページのレベル0から1×1までを順に格納した実データ。`atlas_rgba16f_full_mip_bytes` は全ページ・全ミップの合計バイト。GPU メモリのアラインメント、ネイティブ圧縮形式、UV メタデータ、プローブ等の容量はこの指標の範囲外。完成品の圧縮効率を調べるときは圧縮・復号後の誤差と容量を別途測る。
+
 ## 素材の出典
 
 `Box.glb` は Cesium © 2017、CC BY 4.0。KhronosGroup/glTF-Sample-Assets の固定コミットから原本を同梱した。室内シーンではインポート後に寸法・配置を設定し、材質を中立色の拡散面に置き換える。部屋と測定点はこの試験用に定義した。[原本](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/5bad5aaa0bbb5d0f9cdc934e626f27d0df1e79b8/Models/Box/glTF-Binary/Box.glb)・[素材クレジット](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Box)・[ライセンス](https://creativecommons.org/licenses/by/4.0/)
