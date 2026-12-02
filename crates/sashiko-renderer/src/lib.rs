@@ -57,6 +57,8 @@
 pub use sashiko_renderer_core as core;
 
 pub mod canvas;
+#[cfg(feature = "vulkan")]
+pub mod ddgi;
 mod frame;
 pub use frame::*;
 pub mod material;

@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+layout(local_size_x=54) in;
+layout(std430,binding=0) readonly buffer InputRays { Ray rays[]; };
+layout(std430,binding=1) buffer History { Texel atlas[]; };
+layout(std430,binding=2) readonly buffer Frame { uvec4 frame; };
+void main() {
+    uint probe=gl_WorkGroupID.x, bin=gl_LocalInvocationID.x;
+    vec3 n=faceDirection(bin), indirect=vec3(0), full=vec3(0);
+    vec2 moments=vec2(0); float norm=0.0, visNorm=0.0; uint back=0u;
+    for (uint i=0u;i<raysPerProbe;++i) {
+        Ray ray=rays[probe*raysPerProbe+i];
+        float cosine=max(0.0,dot(n,ray.directionDistance.xyz));
+        float dist=abs(ray.directionDistance.w);
+        back+=uint(ray.directionDistance.w<0.0);
+        indirect+=cosine*ray.indirect.rgb; full+=cosine*ray.full.rgb; norm+=cosine;
+        float w=pow(cosine,24.0);
+        moments+=w*vec2(dist,dist*dist); visNorm+=w;
+    }
+    uint id=probe*bins+bin;
+    bool valid=back<=16u;
+    float keep=(valid && atlas[id].moments.z>0.5 && frame.x!=0u) ? 0.9 : 0.0;
+    atlas[id]=Texel(vec4(mix(indirect/max(norm,1e-8),atlas[id].indirect.rgb,keep),0),
+                    vec4(mix(full/max(norm,1e-8),atlas[id].full.rgb,keep),0),
+                    vec4(mix(moments/max(visNorm,1e-8),atlas[id].moments.xy,keep),float(valid),0));
+}

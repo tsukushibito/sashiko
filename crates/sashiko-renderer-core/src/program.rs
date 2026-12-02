@@ -523,7 +523,48 @@ pub struct ComputeProgramDescriptor<'a, B = &'a [u8]> {
     pub shaders: ShaderBinaries<B>,
 }
 
+/// One immutable, completed TLAS and all BLAS backing its device address.
+#[cfg(feature = "vulkan")]
+#[derive(Clone)]
+pub struct StaticRayQueryScene {
+    pub(crate) device: crate::vulkan::VulkanExternalDevice,
+    pub(crate) address: std::num::NonZeroU64,
+    primitive_count: std::num::NonZeroU32,
+    pub(crate) lifetime: Arc<dyn Send + Sync>,
+}
+
+#[cfg(feature = "vulkan")]
+impl StaticRayQueryScene {
+    /// Exclusive upper bound on any committed triangle primitive index.
+    pub fn primitive_count(&self) -> std::num::NonZeroU32 {
+        self.primitive_count
+    }
+
+    /// # Safety
+    /// Every committed primitive index must be smaller than `primitive_count`.
+    /// The supplied device must have rayQuery, accelerationStructure and BDA enabled.
+    /// The address must identify its built TLAS. All builds must be complete
+    /// and visible to compute AS reads on the runtime queue. The guard must own
+    /// the TLAS and every referenced BLAS and allocation; none may be updated,
+    /// aliased, compacted or destroyed while any guard reference remains.
+    pub unsafe fn new(
+        device: crate::vulkan::VulkanExternalDevice,
+        address: std::num::NonZeroU64,
+        primitive_count: std::num::NonZeroU32,
+        lifetime: Arc<dyn Send + Sync>,
+    ) -> Self {
+        Self {
+            device,
+            address,
+            primitive_count,
+            lifetime,
+        }
+    }
+}
+
 struct OwnedComputeProgram {
+    #[cfg(feature = "vulkan")]
+    scene: Option<StaticRayQueryScene>,
     workgroup_size: [u32; 3],
     bindings: Box<[BindingLayout]>,
     workgroups: OwnedDispatchWorkgroups,
@@ -953,6 +994,52 @@ impl ManagedProgram {
     pub unsafe fn from_trusted_owned_descriptor<B: Into<Box<[u8]>>>(
         descriptor: ComputeProgramDescriptor<'_, B>,
     ) -> Result<Self, ShaderImportError> {
+        Self::import_compute(
+            descriptor,
+            #[cfg(feature = "vulkan")]
+            None,
+        )
+    }
+
+    /// Import a Vulkan-only compute kernel querying an immutable scene.
+    ///
+    /// # Safety
+    /// All owned descriptor requirements apply with one additional read-only
+    /// resource: the shader may use the TLAS address formed from uint
+    /// specialization constants 0 (low word) and 1 (high word) for ray queries.
+    /// No other shader-derived address is permitted. The caller must account
+    /// for this scene's possible hit IDs in its buffer access guarantees.
+    #[cfg(feature = "vulkan")]
+    pub unsafe fn from_trusted_ray_query_descriptor<B: Into<Box<[u8]>>>(
+        descriptor: ComputeProgramDescriptor<'_, B>,
+        scene: StaticRayQueryScene,
+    ) -> Result<Self, ShaderImportError> {
+        if descriptor.shaders.vulkan.is_none() || descriptor.shaders.d3d12.is_some() {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "ray query requires Vulkan only",
+            ));
+        }
+        #[cfg(feature = "webgpu")]
+        if descriptor.shaders.wgsl.is_some() {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "ray query requires Vulkan only",
+            ));
+        }
+        Self::import_compute(descriptor, Some(scene))
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn ray_query_scene(&self) -> Option<&StaticRayQueryScene> {
+        match &self.manifest {
+            ProgramAsset::Embedded(_) => None,
+            ProgramAsset::Loaded(p) => p.descriptor.scene.as_ref(),
+        }
+    }
+
+    fn import_compute<B: Into<Box<[u8]>>>(
+        descriptor: ComputeProgramDescriptor<'_, B>,
+        #[cfg(feature = "vulkan")] scene: Option<StaticRayQueryScene>,
+    ) -> Result<Self, ShaderImportError> {
         if descriptor.entry != "main" || descriptor.workgroup_size.contains(&0) {
             return Err(ShaderImportError::InvalidDescriptor(
                 "compute entry or local size",
@@ -980,11 +1067,13 @@ impl ManagedProgram {
         {
             return Err(ShaderImportError::InvalidWgsl(ShaderStages::COMPUTE));
         }
-        if shaders
-            .vulkan
-            .as_deref()
-            .is_some_and(|bytes| !binary::valid_spirv(bytes, binary::Stage::Compute))
-        {
+        if shaders.vulkan.as_deref().is_some_and(|bytes| {
+            #[cfg(feature = "vulkan")]
+            if scene.is_some() {
+                return !binary::valid_ray_query_spirv(bytes);
+            }
+            !binary::valid_spirv(bytes, binary::Stage::Compute)
+        }) {
             return Err(ShaderImportError::InvalidSpirv(ShaderStages::COMPUTE));
         }
         if shaders
@@ -996,6 +1085,8 @@ impl ManagedProgram {
         }
         Ok(Self {
             manifest: ProgramAsset::loaded(OwnedComputeProgram {
+                #[cfg(feature = "vulkan")]
+                scene,
                 workgroup_size: descriptor.workgroup_size,
                 bindings: descriptor.bindings.into(),
                 workgroups,

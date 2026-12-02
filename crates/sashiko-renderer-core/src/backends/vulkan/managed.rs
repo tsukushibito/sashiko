@@ -30,6 +30,7 @@ pub(super) fn descriptor_type(kind: BindingType) -> vk::DescriptorType {
 
 pub(super) struct ComputePipeline {
     owner: Arc<MemoryOwner>,
+    _scene_lifetime: Option<Arc<dyn Send + Sync>>,
     pub(super) set_layouts: Vec<vk::DescriptorSetLayout>,
     pub(super) layout: vk::PipelineLayout,
     pub(super) pipeline: vk::Pipeline,
@@ -165,7 +166,14 @@ impl ComputePipeline {
                 }
             }
         }
+        let scene = managed.ray_query_scene();
+        if scene.is_some_and(|s| s.device.device().handle() != owner.device.raw().handle()) {
+            return Err(RuntimeError::wrong_owner(
+                "ray query scene belongs to another Vulkan device",
+            ));
+        }
         let mut program = Self {
+            _scene_lifetime: scene.map(|s| s.lifetime.clone()),
             owner,
             set_layouts: Vec::new(),
             layout: vk::PipelineLayout::null(),
@@ -243,14 +251,37 @@ impl ComputePipeline {
                     .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
                     .map_err(|r| native(&self.owner, "vkCreateShaderModule(managed)", r))?,
             };
+            let mut stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::COMPUTE)
+                .module(module.handle)
+                .name(&entry);
+            let entries = [
+                vk::SpecializationMapEntry {
+                    constant_id: 0,
+                    offset: 0,
+                    size: 4,
+                },
+                vk::SpecializationMapEntry {
+                    constant_id: 1,
+                    offset: 4,
+                    size: 4,
+                },
+            ];
+            let data;
+            let specialization;
+            if let Some(scene) = managed.ray_query_scene() {
+                let address = scene.address.get();
+                let low = (address as u32).to_ne_bytes();
+                let high = ((address >> 32) as u32).to_ne_bytes();
+                data = [low, high].concat();
+                specialization = vk::SpecializationInfo::default()
+                    .map_entries(&entries)
+                    .data(&data);
+                stage = stage.specialization_info(&specialization);
+            }
             let infos = [vk::ComputePipelineCreateInfo::default()
                 .layout(self.layout)
-                .stage(
-                    vk::PipelineShaderStageCreateInfo::default()
-                        .stage(vk::ShaderStageFlags::COMPUTE)
-                        .module(module.handle)
-                        .name(&entry),
-                )];
+                .stage(stage)];
             #[cfg(feature = "memory-profiling")]
             crate::measurement::record_native(crate::measurement::NativeEvent::ObjectCreate, 1);
             self.pipeline =

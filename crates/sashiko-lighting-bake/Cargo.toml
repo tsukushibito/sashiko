@@ -25,3 +25,7 @@ sha2 = "0.10.9"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "lucy_ddgi"
+required-features = ["vulkan"]

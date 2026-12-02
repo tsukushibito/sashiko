@@ -1,0 +1,211 @@
+//! Driver for tools/ddgi/evaluate_lucy.py. Keep readback in separate submissions.
+use sashiko_renderer::{
+    core::{
+        GpuTiming,
+        graph::{BufferDesc, GraphCapacity, GraphPool},
+        vulkan::{FrameCapacity, ValidationMode},
+    },
+    ddgi::{ATLAS_BYTES, DdgiBuffers, FixedDdgi, RAY_BYTES},
+};
+use std::{
+    error::Error,
+    fs,
+    io::Write,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const TIMEOUT: Duration = Duration::from_secs(60);
+fn main() -> Result<()> {
+    let directory = std::env::args_os()
+        .nth(1)
+        .ok_or("expected fixture directory")?;
+    run(Path::new(&directory), ValidationMode::default())
+}
+fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
+    let raw = fs::read(dir.join("triangles.bin"))?;
+    let (records, tail) = raw.as_chunks::<36>();
+    if !tail.is_empty() {
+        return Err("truncated triangle".into());
+    }
+    let triangles: Vec<[[f32; 3]; 3]> = records
+        .iter()
+        .map(|r| {
+            std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let k = 12 * i + 4 * j;
+                    f32::from_le_bytes(r[k..k + 4].try_into().unwrap())
+                })
+            })
+        })
+        .collect();
+    let world = fs::read(dir.join("world.bin"))?;
+    let receivers = fs::read(dir.join("receivers.bin"))?;
+    let patch_bytes = fs::read_to_string(dir.join("patch-count.txt"))?
+        .trim()
+        .parse::<usize>()?
+        .checked_mul(32)
+        .ok_or("patch count overflow")?;
+    if world.len() != 64 + 48 * triangles.len()
+        || receivers.is_empty()
+        || !receivers.len().is_multiple_of(64 * 32)
+        || patch_bytes == 0
+        || patch_bytes > receivers.len()
+    {
+        return Err("invalid prepared DDGI inputs".into());
+    }
+    let (mut rt, scene) = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        Default::default(),
+        validation,
+    )?;
+    let monitor = rt.validation_monitor();
+    let device = rt.device_info();
+    let mut settings = fs::File::create(dir.join("device.txt"))?;
+    writeln!(
+        settings,
+        "{}\n{}\n{}",
+        device.name,
+        device.driver_info.as_deref().unwrap_or("unknown"),
+        device.driver_version_raw
+    )?;
+    let volume = FixedDdgi::new(scene, u32::try_from(receivers.len() / 2048)?)?;
+    let graph = GraphCapacity {
+        upload_bytes: world.len().max(ATLAS_BYTES as usize).max(receivers.len()),
+        resources: 8,
+        passes: 8,
+        accesses: 24,
+        bindings: 16,
+        draws: 0,
+        attachments: 0,
+        dependencies: 8,
+        initial_ranges: 16,
+        name_bytes: 512,
+        edges: 64,
+        segments: 64,
+        readers: 32,
+        raster_constant_words: Some(0),
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(volume.programs())?;
+    // Upload provenance pins the immutable scene and receiver graphs. Allow
+    // the previous frame parameter upload plus both current submissions.
+    let mut pool = GraphPool::new(graph, 6)?;
+    let sizes = [
+        world.len() as u64,
+        16,
+        RAY_BYTES,
+        ATLAS_BYTES,
+        receivers.len() as u64,
+        receivers.len() as u64,
+    ];
+    let names = ["scene", "frame", "rays", "atlas", "receivers", "samples"];
+    let buffers = names
+        .iter()
+        .zip(sizes)
+        .map(|(name, size)| rt.create_buffer(name, BufferDesc { size }))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (index, bytes) in [
+        (0, &world[..]),
+        (3, &vec![0; ATLAS_BYTES as usize][..]),
+        (4, &receivers[..]),
+    ] {
+        let mut g = pool.begin()?;
+        let dst = g.import_buffer(names[index], &buffers[index])?;
+        g.upload_buffer("initialize", dst, 0, bytes)?;
+        g.export_buffer(dst)?;
+        rt.submit(&g.compile()?)?
+            .wait(TIMEOUT)?
+            .ok_or("DDGI upload timeout")?;
+    }
+    let stats = rt.memory_stats()?;
+    writeln!(
+        settings,
+        "{}\n{}\n{}",
+        stats.registered_logical_bytes, stats.vma_allocation_bytes, stats.vma_block_bytes
+    )?;
+    rt.set_profiling(true)?;
+    let mut series = fs::File::create(dir.join("patches.bin"))?;
+    let mut times = fs::File::create(dir.join("frames.csv"))?;
+    writeln!(
+        times,
+        "frame,gpu_ms,cpu_build_compile_ms,cpu_prepare_record_submit_ms"
+    )?;
+    let mut readback = vec![0; receivers.len()];
+    for frame in 0u32..240 {
+        let start = Instant::now();
+        let mut g = pool.begin()?;
+        let mut import = |i: usize| -> Result<_> {
+            Ok(g.import_buffer(names[i], &rt.refresh_buffer(buffers[i].key())?)?)
+        };
+        let b = DdgiBuffers {
+            world: import(0)?,
+            frame: import(1)?,
+            rays: import(2)?,
+            atlas: import(3)?,
+            receivers: import(4)?,
+            samples: import(5)?,
+        };
+        let intensity: f32 = if frame < 120 { 1.0 } else { 0.25 };
+        let words = [frame, intensity.to_bits(), 0, 0].map(u32::to_le_bytes);
+        g.upload_buffer("DDGI frame parameters", b.frame, 0, words.as_flattened())?;
+        volume.record(&mut g, b)?;
+        g.export_buffer(b.atlas)?;
+        g.export_buffer(b.samples)?;
+        let compiled = g.compile()?;
+        let build_ms = start.elapsed().as_secs_f64() * 1000.;
+        let mut update = rt.submit(&compiled)?;
+        drop(compiled);
+        let mut g = pool.begin()?;
+        let samples = g.import_buffer("samples", &update.export_buffer(b.samples)?)?;
+        let snapshot = frame == 119 || frame == 239;
+        let len = if snapshot {
+            receivers.len()
+        } else {
+            patch_bytes
+        };
+        let token = g.readback_buffer("capture receivers", samples, 0, len as u64)?;
+        let mut capture = rt.submit(&g.compile()?)?;
+        // Both graphs are queued before observing either fence. No pass or
+        // lighting generation needs a CPU round trip between trace and gather.
+        let done = update.wait(TIMEOUT)?.ok_or("DDGI update timeout")?;
+        let metrics = done.metrics().ok_or("missing DDGI metrics")?;
+        let GpuTiming::Available { elapsed, .. } = metrics.gpu else {
+            return Err("GPU timestamp unavailable".into());
+        };
+        let cpu = metrics.cpu_prepare + metrics.cpu_record + metrics.cpu_submit;
+        writeln!(
+            times,
+            "{frame},{:.6},{build_ms:.6},{:.6}",
+            elapsed.as_secs_f64() * 1000.,
+            cpu.as_secs_f64() * 1000.
+        )?;
+        capture
+            .wait(TIMEOUT)?
+            .ok_or("DDGI capture timeout")?
+            .readback_into(token, &mut readback[..len])?;
+        series.write_all(&readback[..patch_bytes])?;
+        if snapshot {
+            fs::write(dir.join(format!("frame-{frame}.bin")), &readback)?;
+        }
+    }
+    drop(volume);
+    drop(rt);
+    let report = monitor.report();
+    if !report.is_clean()
+        || (validation == ValidationMode::Required
+            && (report.core_validation != Some(true)
+                || report.synchronization_validation != Some(true)))
+    {
+        return Err(format!("DDGI validation: {report:?}").into());
+    }
+    writeln!(settings, "{validation:?}")?;
+    Ok(())
+}

@@ -16,6 +16,15 @@ pub(super) fn valid_wgsl(bytes: &[u8], _stage: Stage) -> bool {
 }
 
 pub(super) fn valid_spirv(bytes: &[u8], stage: Stage) -> bool {
+    spirv_module(bytes, stage, 0x0001_0300)
+}
+
+#[cfg(feature = "vulkan")]
+pub(super) fn valid_ray_query_spirv(bytes: &[u8]) -> bool {
+    spirv_module(bytes, Stage::Compute, 0x0001_0500)
+}
+
+fn spirv_module(bytes: &[u8], stage: Stage, max_version: u32) -> bool {
     // https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
     const MAGIC: u32 = 0x0723_0203;
     const HEADER_BYTES: usize = 20;
@@ -27,10 +36,9 @@ pub(super) fn valid_spirv(bytes: &[u8], stage: Stage) -> bool {
     let reserved = word(bytes, 16);
     if !bytes.len().is_multiple_of(4)
         || word(bytes, 0) != Some(MAGIC)
-        || !matches!(
-            word(bytes, 4),
-            Some(0x0001_0000 | 0x0001_0100 | 0x0001_0200 | 0x0001_0300)
-        )
+        || !word(bytes, 4).is_some_and(|version| {
+            (0x0001_0000..=max_version).contains(&version) && version & 0xff == 0
+        })
         || id_bound == Some(0)
         || reserved != Some(0)
     {

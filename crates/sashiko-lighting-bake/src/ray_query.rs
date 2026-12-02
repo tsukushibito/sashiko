@@ -2,6 +2,8 @@
 //! with the software path; the native resources are private to one synchronous bake.
 #![allow(unsafe_code)]
 mod device;
+mod static_scene;
+pub use static_scene::prepare_opaque_ray_query_scene;
 #[cfg(feature = "film")]
 pub(crate) mod film;
 mod geometry;
