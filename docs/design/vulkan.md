@@ -15,7 +15,9 @@
 
 フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、公開用 RGBA16F ストレージ画像への書込みとラスターパスでのサンプリング、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)・[実機検証](../verification/current.md#lucy-ddgi)
 
-シェーダーを変更する場合は `crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2 trace.comp -o trace.spv` を実行する。同じ `--target-env vulkan1.2` で `sample.comp` をコンパイルする。`blend.comp` と `publish.comp` には `--target-env vulkan1.1` を指定し、それぞれ同名の `.spv` に出力する。4本を `spirv-val --target-env vulkan1.3` で検証し、距離モーメント・定数天空の試験と両構成の Lucy 評価を再実行する。
+カメラ追従時は、フレーム入力にセルの失効フラグと更新対象の双方向対応表を加える。同一バッファの全体を追跡系の SSBO、ヘッダを受光・公開時の UBO として宣言する。準備パスは履歴 SSBO の失効・配置を書き、追跡が読んでコンパクトなレイ列を書き、積分が選択した物理セルに書き戻す。積分シェーダーは逆引きも照合し、外部から任意のバッファが渡されても複数ワークグループが同じテクセルへ同時に書けないようにしている。各パス間、次フレーム、公開後のラスターパスの同期は Graph に宣言したアクセスから導出する。
+
+`crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2` を使い `trace.comp`、`sample.comp`、`prepare.comp` を同名の `.spv` にコンパイルする。`blend.comp` と `publish.comp` は `vulkan1.1` を指定する。さらに `trace.comp` と `blend.comp` は同じターゲットに `-DTRACKED=1` を加え、それぞれ `tracked-trace.spv`、`tracked-blend.spv` に出力する。7本を `spirv-val --target-env vulkan1.3` で検証し、DDGI マニフェストを照合する。[実機試験と測定範囲](../verification/current.md#ddgi-tracking)
 
 ## オフラインの拡散照明ベイク
 

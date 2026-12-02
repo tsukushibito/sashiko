@@ -28,17 +28,17 @@ void ddgi_face(float3 n, out uint4 ids, out float4 weights) {
     ids = 9u * face + 3u * cell.y + cell.x + uint4(0,1,3,4);
     weights = float4((1-f.x)*(1-f.y),f.x*(1-f.y),(1-f.x)*f.y,f.x*f.y);
 }
-float3 ddgi_diffuse(float3 p, float3 n, float3 geometric) {
-    uint2 dims;
-    irradiance_image.GetDimensions(dims.x,dims.y);
-    uint3 counts = (uint3)clamp(probe_load(0,dims).xyz,2,256);
-    float3 origin = float3(ddgi_header(1,dims),ddgi_header(2,dims),ddgi_header(3,dims));
-    float3 step_m = float3(ddgi_header(4,dims),ddgi_header(5,dims),ddgi_header(6,dims));
-    float bias = ddgi_header(7,dims), limit = ddgi_header(8,dims);
+float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,bool relocated,out float edge) {
+    edge=0;
+    float3 origin = float3(ddgi_header(header+1u,dims),ddgi_header(header+2u,dims),ddgi_header(header+3u,dims));
+    float3 step_m = float3(ddgi_header(header+4u,dims),ddgi_header(header+5u,dims),ddgi_header(header+6u,dims));
+    float bias = ddgi_header(header+7u,dims), limit = ddgi_header(header+8u,dims);
     float3 local = p - origin;
     float3 tolerance = max(step_m*1e-5,abs(origin)*2.4e-7);
     if (any(local < -bias-tolerance) || any(local > step_m*(counts-1u)+bias+tolerance))
         return 0;
+    float3 boundary=min(local+bias,step_m*(counts-1u)+bias-local)/max(step_m,1e-20);
+    edge=saturate(min(boundary.x,min(boundary.y,boundary.z)));
     float3 biased = local + geometric * bias;
     float3 cell = clamp(biased / max(step_m,1e-20),0,float3(counts-1u));
     uint3 base = min((uint3)cell,counts-2u);
@@ -50,9 +50,14 @@ float3 ddgi_diffuse(float3 p, float3 n, float3 geometric) {
     float norm = 0;
     [loop] for(uint i=0;i<8u;++i) {
         uint3 offset = uint3(i&1u,(i>>1u)&1u,i>>2u), ijk=base+offset;
-        uint start = 16u+108u*(ijk.x+counts.x*(ijk.y+counts.y*ijk.z));
+        uint start = header+16u+108u*(ijk.x+counts.x*(ijk.y+counts.y*ijk.z));
         if(probe_load(start+1u,dims).z<0.5) continue;
         float3 delta=biased-float3(ijk)*step_m;
+        if(relocated) {
+            float3 plane=float3(probe_load(start+7u,dims).w,probe_load(start+9u,dims).w,probe_load(start+11u,dims).w);
+            if(dot(plane,local/max(step_m,1e-20)-float3(ijk))<probe_load(start+13u,dims).w-0.0005)continue;
+            delta-=step_m*float3(probe_load(start+1u,dims).w,probe_load(start+3u,dims).w,probe_load(start+5u,dims).w);
+        }
         float dist=length(delta);
         float3 dir=delta/max(dist,1e-7);
         uint4 vi;
@@ -72,7 +77,20 @@ float3 ddgi_diffuse(float3 p, float3 n, float3 geometric) {
         sum+=w*light;
         norm+=w;
     }
-    return norm>1e-10 ? sum/norm : 0;
+    return norm>1e-10 ? float4(sum/norm,1) : 0;
+}
+float3 ddgi_diffuse(float3 p,float3 n,float3 geometric) {
+    uint2 dims;
+    irradiance_image.GetDimensions(dims.x,dims.y);
+    float4 desc=probe_load(0,dims);
+    uint3 counts=(uint3)clamp(desc.xyz,2,256);
+    float edge;
+    float4 nearLight=ddgi_level(p,n,geometric,dims,0u,counts,desc.w>2,edge);
+    if((desc.w!=2 && desc.w!=4) || (nearLight.w>0 && edge>=1))return nearLight.rgb;
+    float unused;
+    uint farHeader=16u+108u*counts.x*counts.y*counts.z;
+    float4 farLight=ddgi_level(p,n,geometric,dims,farHeader,counts,desc.w>2,unused);
+    return farLight.w>0 ? lerp(farLight.rgb,nearLight.rgb,edge*nearLight.w) : nearLight.rgb;
 }
 uint probe_index(float value, uint maximum) {
     return (uint)(value >= 0.0 ? min(value, (float)maximum) : 0.0);

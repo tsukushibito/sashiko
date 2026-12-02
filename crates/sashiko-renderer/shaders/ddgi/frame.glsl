@@ -4,20 +4,48 @@ struct Panel {
     vec4 v;
     vec4 radiance;
 };
+#ifndef DDGI_FRAME_BINDING
+#define DDGI_FRAME_BINDING 1
+#endif
+#ifdef TRACKED
+layout(std430, binding = DDGI_FRAME_BINDING) readonly buffer Frame {
+#else
 layout(std140, binding = 1) uniform Frame {
+#endif
     uvec4 frame;
     vec4 originBias;
     vec4 stepLimit;
     uvec4 counts;
     vec4 sky;
     Panel panels[8];
+    vec4 farOriginBias;
+    vec4 farStepLimit;
+    uvec4 nearRing, farRing;
+#ifdef TRACKED
+    uint plan[];
+#endif
 };
 uvec3 gridSize() { return clamp(counts.xyz, uvec3(2), uvec3(256)); }
 uint panelCount() { return min(counts.w, 8u); }
-vec3 gridPosition(uint probe) {
+uint levelSize() {
     uvec3 s = gridSize();
-    return originBias.xyz +
-           stepLimit.xyz * vec3(probe % s.x, (probe / s.x) % s.y, probe / (s.x * s.y));
+    return s.x * s.y * s.z;
+}
+vec4 levelOrigin(uint level) { return level == 0u ? originBias : farOriginBias; }
+vec4 levelStep(uint level) { return level == 0u ? stepLimit : farStepLimit; }
+uvec3 ring(uint level) { return (level == 0u ? nearRing : farRing).xyz % gridSize(); }
+uint physicalSlot(uvec3 logical, uint level) {
+    uvec3 s = gridSize();
+    if (frame.w == 0u)
+        return logical.x + s.x * (logical.y + s.y * logical.z);
+    uvec3 p = (logical + ring(level)) % s;
+    return level * levelSize() + p.x + s.x * (p.y + s.y * p.z);
+}
+vec3 gridPosition(uint slot) {
+    uint level = slot / levelSize();
+    uvec3 s = gridSize();
+    uvec3 p = uvec3(slot % s.x, (slot / s.x) % s.y, (slot / (s.x * s.y)) % s.z);
+    return levelOrigin(level).xyz + levelStep(level).xyz * vec3((p + s - ring(level)) % s);
 }
 bool validGrid() {
     return all(greaterThan(stepLimit, vec4(0))) && !any(isinf(stepLimit)) && originBias.w > 0 &&

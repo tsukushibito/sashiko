@@ -10,19 +10,30 @@ void main() {
     if (any(greaterThanEqual(pixel, size)))
         return;
     uint index = uint(pixel.y) * uint(size.x) + uint(pixel.x);
+    uint stride = 16u + 108u * levelSize(), level = index / stride;
+    index %= stride;
     vec4 value = vec4(0);
-    if (index == 0u)
-        value = vec4(gridSize(), 1);
-    else if (index <= 8u) {
-        vec4 header = index <= 4u ? vec4(originBias.xyz, stepLimit.x)
-                                  : vec4(stepLimit.yz, originBias.w, stepLimit.w);
-        uint bits = floatBitsToUint(header[(index - 1u) % 4u]);
-        value = vec4((uvec4(bits) >> uvec4(0, 8, 16, 24)) & 255u);
-    } else if (index >= 16u && (index - 16u) / 2u < uint(atlas.length())) {
-        Texel t = atlas[(index - 16u) / 2u];
-        value = index % 2u == 0u ? t.indirect
-                                 : vec4(t.moments.xy / vec2(stepLimit.w, stepLimit.w * stepLimit.w),
-                                        t.moments.z, 0);
+    if (level < clamp(frame.w, 1u, 2u)) {
+        vec4 origin = levelOrigin(level), stepM = levelStep(level);
+        if (index == 0u)
+            value = vec4(gridSize(), clamp(frame.w, 1u, 2u) + (frame.y != 0u ? 2u : 0u));
+        else if (index <= 8u) {
+            vec4 header =
+                index <= 4u ? vec4(origin.xyz, stepM.x) : vec4(stepM.yz, origin.w, stepM.w);
+            uint bits = floatBitsToUint(header[(index - 1u) % 4u]);
+            value = vec4((uvec4(bits) >> uvec4(0, 8, 16, 24)) & 255u);
+        } else if (index >= 16u) {
+            uint q = (index - 16u) / 2u, p = q / bins;
+            uvec3 s = gridSize();
+            uint slot = physicalSlot(uvec3(p % s.x, (p / s.x) % s.y, p / (s.x * s.y)), level);
+            uint src = slot * bins + q % bins;
+            if (src < uint(atlas.length())) {
+                Texel t = atlas[src];
+                value = index % 2u == 0u
+                            ? t.indirect
+                            : vec4(t.moments.xy / vec2(stepM.w, stepM.w * stepM.w), t.moments.zw);
+            }
+        }
     }
-    imageStore(result, pixel, clamp(value, -65504.0, 65504.0));
+    imageStore(result, pixel, clamp(value, -65504., 65504.));
 }

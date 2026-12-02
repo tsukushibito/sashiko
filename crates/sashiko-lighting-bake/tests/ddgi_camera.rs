@@ -6,7 +6,10 @@ use sashiko_renderer::{
         runtime::{Runtime, RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
-    ddgi::{DdgiBuffers, DdgiPanel, DdgiVolume, FRAME_BYTES, PreparedDdgi},
+    ddgi::{
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiTracking, DdgiVolume, FRAME_BYTES,
+        PreparedDdgi,
+    },
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
@@ -25,12 +28,13 @@ fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
         Technique::ForwardPlus,
         Technique::Deferred,
     ] {
-        compare(technique)?;
+        compare(technique, false)?;
+        compare(technique, true)?;
     }
     Ok(())
 }
 
-fn compare(technique: Technique) -> PipelineResult<()> {
+fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,
@@ -98,11 +102,30 @@ fn compare(technique: Technique) -> PipelineResult<()> {
         .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights))?;
 
     let grid = DdgiVolume::new([-1., -1., -0.75], [1., 1., 0.5], [4; 3])?;
-    let [w, h] = grid.image_extent();
+    let grid = if tracked {
+        DdgiVolume::new([-0.6, -1., -0.75], [0.6, 1., 1.75], [4; 3])?
+    } else {
+        grid
+    };
+    let tracking = DdgiTracking::new(grid, 48, Some((2, 20)), true)?;
+    let [w, h] = if tracked {
+        tracking.image_extent()
+    } else {
+        grid.image_extent()
+    };
     let image = ImageDesc::rgba16_float(w, h);
     let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
     plan.reserve_readback("linear HDR", hdr)?;
-    let sizes = [64, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()];
+    let sizes = if tracked {
+        [
+            64,
+            tracking.frame_bytes(),
+            tracking.ray_bytes(),
+            tracking.atlas_bytes(),
+        ]
+    } else {
+        [64, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()]
+    };
     let prep = plan.preparation_mut();
     for size in sizes {
         prep.reserve_buffer(BufferDesc { size }, 1)?;
@@ -110,9 +133,9 @@ fn compare(technique: Technique) -> PipelineResult<()> {
     prep.reserve_transient_image("DDGI camera image", image)?;
     prep.add_graph_requirements(GraphRequirements {
         resources: 4,
-        passes: 3,
-        accesses: 3,
-        upload_bytes: (64 + FRAME_BYTES + grid.atlas_bytes()) as usize,
+        passes: 4,
+        accesses: 4,
+        upload_bytes: (64 + sizes[1] + 2 * sizes[3]) as usize,
         name_bytes: 160,
         ..Default::default()
     })?;
@@ -123,7 +146,7 @@ fn compare(technique: Technique) -> PipelineResult<()> {
         _ => unreachable!(),
     };
     // Program layouts are available after constructing the TLAS on this device.
-    settings.max_shader_bindings += 3;
+    settings.max_shader_bindings += 4;
     let limits = plan.runtime_limits(Default::default())?;
     let mut runtime = Runtime::try_new_vulkan_ray_query(settings, limits, WorkingSet::default())?
         .ok_or("no Vulkan Ray Query")?;
@@ -138,7 +161,15 @@ fn compare(technique: Technique) -> PipelineResult<()> {
     ];
     let (scene, _) =
         sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &[[a, b, c], [a, c, d]])?;
-    let ddgi = PreparedDdgi::new(scene, grid, 1)?;
+    let mut ddgi = if tracked {
+        PreparedDdgi::tracking(scene, tracking, 1)?
+    } else {
+        PreparedDdgi::new(scene, grid, 1)?
+    };
+    if tracked {
+        plan.preparation_mut()
+            .reserve_dispatch("prepare DDGI slots", &ddgi.programs()[4])?;
+    }
     for (i, name) in [
         (0, "trace DDGI rays"),
         (1, "integrate DDGI probes"),
@@ -152,7 +183,31 @@ fn compare(technique: Technique) -> PipelineResult<()> {
     let world = [0f32, 0., 1., 0., 0.8, 0.8, 0.8, 0.].repeat(2);
     let materials_bytes: Vec<_> = world.into_iter().flat_map(f32::to_le_bytes).collect();
     let mut centers = Vec::new();
-    for mode in [DdgiView::Direct, DdgiView::Indirect, DdgiView::Shaded] {
+    for (index, mode) in [
+        DdgiView::Direct,
+        DdgiView::Indirect,
+        DdgiView::Shaded,
+        DdgiView::Indirect,
+        DdgiView::Indirect,
+    ]
+    .into_iter()
+    .take(if tracked { 5 } else { 3 })
+    .enumerate()
+    {
+        let camera_x = if index == 4 { 0.23 } else { 0. };
+        let grid_x = if index == 4 { 0.38 } else { 0. };
+        let mut matrix = IDENTITY;
+        matrix[3][0] = -camera_x;
+        let camera = CameraView {
+            camera: ViewInput::new(
+                matrix,
+                [camera_x, 0., -1.],
+                [0., 0., 1.],
+                [1., 2.],
+                Projection::Orthographic,
+            )?,
+            ..camera
+        };
         let mut frame = renderer.begin_frame()?;
         let g = frame.graph();
         let mut buffer = |i: usize| g.buffer("DDGI buffer", BufferDesc { size: sizes[i] });
@@ -163,13 +218,51 @@ fn compare(technique: Technique) -> PipelineResult<()> {
             atlas: buffer(3)?,
         };
         g.upload_buffer("wall material", b.world, 0, &materials_bytes)?;
-        g.upload_buffer(
-            "reset history",
-            b.atlas,
-            0,
-            &vec![0; grid.atlas_bytes() as usize],
-        )?;
-        ddgi.update(g, b, 0, 0, [0.; 3], &panels)?;
+        g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
+        if tracked {
+            let anchor = DdgiCamera {
+                previous: [0., 0., 0.5],
+                current: [camera_x, 0., 0.5],
+            };
+            ddgi.update_camera(
+                g,
+                b,
+                anchor,
+                DdgiLighting {
+                    frame: 0,
+                    seed: 0,
+                    sky: [0.; 3],
+                    panels: &panels,
+                },
+            )?;
+        } else {
+            ddgi.update(g, b, 0, 0, [0.; 3], &panels)?;
+        }
+        if index >= 3 {
+            // Known RGB fields isolate actual raster cascade interpolation from ray noise.
+            let mut atlas = Vec::new();
+            for light in [1f32, 0.25] {
+                for probe in 0..grid.probe_count() {
+                    for bin in 0..54 {
+                        let support = if index == 4 && light == 1. {
+                            match bin {
+                                3 => 1.,
+                                6 => {
+                                    (0.1 - (-0.57 + grid_x + 0.38 * ((probe + 3) % 4) as f32))
+                                        / 0.38
+                                }
+                                _ => 0.,
+                            }
+                        } else {
+                            0.
+                        };
+                        let texel = [light, light, light, 0., 4., 16., 1., support];
+                        atlas.extend(texel.into_iter().flat_map(f32::to_le_bytes));
+                    }
+                }
+            }
+            g.upload_buffer("cascade reference", b.atlas, 0, &atlas)?;
+        }
         let image = g.image("DDGI camera image", image)?;
         let published = ddgi.publish(g, b, image)?;
         let input = SceneInput::new(&meshes, &materials, &objects)
@@ -186,6 +279,31 @@ fn compare(technique: Technique) -> PipelineResult<()> {
         let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
         done.readback_into(token, &mut bytes)?;
         let at = ((VIEW[1] / 2 * VIEW[0] + VIEW[0] / 2) * 8) as usize;
+        if index >= 3 {
+            let channel = |x: usize| {
+                let i = ((VIEW[1] / 2 * VIEW[0]) as usize + x) * 8;
+                half::f16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()).to_f32()
+            };
+            let interior = channel(14);
+            assert!(interior > 0.1);
+            for x in 0..VIEW[0] as usize {
+                let pos = 2. * (x as f32 + 0.5) / VIEW[0] as f32 - 1. + camera_x;
+                if pos > 1. {
+                    continue;
+                }
+                let weight = ((0.6 - (pos - grid_x).abs()) / 0.38).clamp(0., 1.);
+                let expected = if index == 4 && pos < 0.1 {
+                    0.25
+                } else {
+                    0.25 + 0.75 * weight
+                };
+                assert!(
+                    (channel(x) / interior - expected).abs() < 0.003,
+                    "{technique:?} x={x} seam {}, expected {expected}",
+                    channel(x) / interior
+                );
+            }
+        }
         centers.push(std::array::from_fn::<_, 3, _>(|i| {
             half::f16::from_le_bytes(bytes[at + 2 * i..at + 2 * i + 2].try_into().unwrap()).to_f32()
         }));

@@ -1,0 +1,255 @@
+use super::{DdgiVolume, volume::FRAME_BYTES};
+use crate::core::graph::GraphError;
+
+/// Geometry and fixed ray budget for a camera-following near volume and optional
+/// coarser far volume. Each level has its own persistent set of probe slots.
+#[derive(Clone, Copy, Debug)]
+pub struct DdgiTracking {
+    pub(crate) near: DdgiVolume,
+    pub(crate) far: Option<DdgiVolume>,
+    pub(crate) budgets: [u32; 2],
+    pub(crate) relocate: bool,
+}
+
+impl DdgiTracking {
+    /// Both grids are centered on the supplied near volume at the reference
+    /// camera position. A far level has the same counts and an integer scale.
+    pub fn new(
+        near: DdgiVolume,
+        near_budget: u32,
+        far: Option<(u32, u32)>,
+        relocate: bool,
+    ) -> Result<Self, GraphError> {
+        let count = near.probe_count();
+        let (scale, far_budget) = far.unwrap_or((1, 0));
+        if !(1..=count).contains(&near_budget)
+            || far.is_some()
+                && (!(2..=16).contains(&scale)
+                    || !(1..=count).contains(&far_budget)
+                    || near.counts.contains(&2)
+                    || count > 32767)
+        {
+            return Err(GraphError::invalid_input(
+                "invalid DDGI cascade scale or probe budget",
+            ));
+        }
+        let far = if far.is_some() {
+            let mut v = near;
+            for i in 0..3 {
+                v.origin_bias[i] -=
+                    0.5 * (scale - 1) as f32 * near.step_limit[i] * (near.counts[i] - 1) as f32;
+            }
+            v.step_limit = v.step_limit.map(|n| n * scale as f32);
+            v.origin_bias[3] *= scale as f32;
+            if !(v.step_limit[3] * v.step_limit[3]).is_normal() {
+                return Err(GraphError::invalid_input("unrepresentable DDGI far level"));
+            }
+            Some(v)
+        } else {
+            None
+        };
+        Ok(Self {
+            near,
+            far,
+            budgets: [near_budget, far_budget],
+            relocate,
+        })
+    }
+    pub fn probes(self) -> u32 {
+        self.near.probe_count() * (1 + u32::from(self.far.is_some()))
+    }
+    pub fn updates(self) -> u32 {
+        self.budgets.iter().sum()
+    }
+    pub fn ray_bytes(self) -> u64 {
+        u64::from(self.updates()) * 64 * 32
+    }
+    pub fn atlas_bytes(self) -> u64 {
+        u64::from(self.probes()) * 54 * 32
+    }
+    pub fn frame_bytes(self) -> u64 {
+        FRAME_BYTES as u64 + 4 * u64::from(self.probes() + self.updates())
+    }
+    pub fn image_extent(self) -> [u32; 2] {
+        super::volume::image_extent(self.probes(), 1 + u32::from(self.far.is_some()))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct DdgiCamera {
+    /// Positions are absolute world coordinates. Supply the previous accepted
+    /// update's anchor, including when retrying after a rejected submission.
+    pub previous: [f32; 3],
+    pub current: [f32; 3],
+}
+
+fn anchor(volume: DdgiVolume, camera: [f32; 3]) -> Result<[i32; 3], GraphError> {
+    let mut result = [0; 3];
+    for i in 0..3 {
+        let step = f64::from(volume.step_limit[i]);
+        let center =
+            f64::from(volume.origin_bias[i]) + 0.5 * step * f64::from(volume.counts[i] - 1);
+        let cell = ((f64::from(camera[i]) - center) / step).round();
+        let first = (f64::from(volume.origin_bias[i]) + cell * step) as f32;
+        let last = first + volume.step_limit[i] * (volume.counts[i] - 1) as f32;
+        if !(-4194304.0..=4194304.0).contains(&cell)
+            || !last.is_finite()
+            || first - volume.origin_bias[3] >= first
+            || last + volume.origin_bias[3] <= last
+        {
+            return Err(GraphError::invalid_input(
+                "unrepresentable DDGI camera anchor",
+            ));
+        }
+        result[i] = cell as i32;
+    }
+    Ok(result)
+}
+
+/// First words describe physical slots (bit 31: reset, low bits: ray lane + 1).
+/// Following words map compact ray lanes back to physical slots. Both maps are
+/// built in preallocated upload storage. No state advances on record or retry.
+pub(super) fn schedule(
+    config: DdgiTracking,
+    camera: DdgiCamera,
+    frame: u32,
+    data: &mut [[u8; 4]],
+) -> Result<(), GraphError> {
+    let (header, maps) = data.split_at_mut(FRAME_BYTES / 4);
+    let (slots, lanes) = maps.split_at_mut(config.probes() as usize);
+    slots.fill([0; 4]);
+    // Frame, near origin, far origin/step, and near/far ring origins.
+    header[1] = u32::from(config.relocate).to_le_bytes();
+    header[3] = (1 + u32::from(config.far.is_some())).to_le_bytes();
+    let mut row = |word: usize, value: [u32; 4]| {
+        for (i, v) in value.into_iter().enumerate() {
+            header[word + i] = v.to_le_bytes();
+        }
+    };
+    let mut lane_base = 0;
+    for (level, volume) in [Some(config.near), config.far]
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let current = anchor(volume, camera.current)?;
+        let previous = anchor(volume, camera.previous)?;
+        let mut origin = volume.origin_bias;
+        let ring: [u32; 3] = std::array::from_fn(|i| {
+            origin[i] = (f64::from(origin[i])
+                + f64::from(current[i]) * f64::from(volume.step_limit[i]))
+                as f32;
+            current[i].rem_euclid(volume.counts[i] as i32) as u32
+        });
+        const EXTENSION: usize = FRAME_BYTES / 4 - 16;
+        row(
+            if level == 0 { 4 } else { EXTENSION },
+            origin.map(f32::to_bits),
+        );
+        if level == 1 {
+            row(EXTENSION + 4, volume.step_limit.map(f32::to_bits));
+        }
+        row(EXTENSION + 8 + 4 * level, [ring[0], ring[1], ring[2], 0]);
+        let n = volume.probe_count() as usize;
+        let budget = config.budgets[level] as usize;
+        let base = level * n;
+        let local = &mut slots[base..base + n];
+        if frame == 0 || current != previous {
+            for (p, word) in local.iter_mut().enumerate() {
+                let mut pos = p as u32;
+                let mut fresh = frame == 0;
+                for i in 0..3 {
+                    let size = volume.counts[i];
+                    let coord = (pos % size + size - ring[i]) % size;
+                    let before = current[i] - previous[i] + coord as i32;
+                    fresh |= !(0..size as i32).contains(&before);
+                    pos /= size;
+                }
+                if fresh {
+                    *word = 0x8000_0000u32.to_le_bytes();
+                }
+            }
+        }
+        // Guaranteed round-robin progress even during continuous scrolling.
+        // Use remaining lanes for newly exposed cells, then ordinary updates.
+        let fair = budget.div_ceil(2);
+        let first = (u64::from(frame) * fair as u64 % n as u64) as usize;
+        let mut used = 0;
+        let mut assign = |p: usize, word: &mut [u8; 4]| {
+            let lane = lane_base + used;
+            *word = (u32::from_le_bytes(*word) | (lane + 1) as u32).to_le_bytes();
+            lanes[lane] = ((base + p) as u32).to_le_bytes();
+            used += 1;
+        };
+        for j in 0..fair {
+            let p = (first + j) % n;
+            assign(p, &mut local[p]);
+        }
+        let mut left = budget - fair;
+        if current != previous {
+            for (p, word) in local.iter_mut().enumerate() {
+                if left == 0 {
+                    break;
+                }
+                if u32::from_le_bytes(*word) == 0x8000_0000 {
+                    assign(p, word);
+                    left -= 1;
+                }
+            }
+        }
+        for j in fair..n {
+            if left == 0 {
+                break;
+            }
+            let p = (first + j) % n;
+            if u32::from_le_bytes(local[p]) & 0x7fff_ffff == 0 {
+                assign(p, &mut local[p]);
+                left -= 1;
+            }
+        }
+        lane_base += budget;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn diagonal_scroll_preserves_world_cells_and_schedules_both_levels() {
+        let near = DdgiVolume::new([-1.; 3], [1.; 3], [5; 3]).unwrap();
+        let layout = DdgiTracking::new(near, 17, Some((2, 5)), true).unwrap();
+        let step = near.step_limit[0];
+        let camera = DdgiCamera {
+            previous: [0.; 3],
+            current: [step, -2. * step, 3. * step],
+        };
+        let mut data = vec![[0; 4]; layout.frame_bytes() as usize / 4];
+        schedule(layout, camera, 9, &mut data).unwrap();
+        let snapshot = data.clone();
+        schedule(layout, camera, 9, &mut data).unwrap();
+        assert_eq!(data, snapshot);
+        let maps = &data[FRAME_BYTES / 4..];
+        let word = |i: usize| u32::from_le_bytes(maps[i]);
+        let changed = (0..125).filter(|&i| word(i) >> 31 != 0).count();
+        assert_eq!(changed, 125 - 4 * 3 * 2);
+        for lane in 0..22 {
+            let physical = word(250 + lane) as usize;
+            assert_eq!(physical >= 125, lane >= 17);
+            assert_eq!((word(physical) & 0x7fff_ffff) as usize, lane + 1);
+        }
+        let mut seen = [false; 250];
+        for frame in 1..=42 {
+            schedule(layout, camera, frame, &mut data).unwrap();
+            for p in data[FRAME_BYTES / 4 + 250..].iter() {
+                seen[u32::from_le_bytes(*p) as usize] = true;
+            }
+        }
+        assert!(seen.into_iter().all(|v| v));
+        let invalid = DdgiCamera {
+            current: [f32::NAN; 3],
+            ..camera
+        };
+        assert!(schedule(layout, invalid, 2, &mut data).is_err());
+    }
+}

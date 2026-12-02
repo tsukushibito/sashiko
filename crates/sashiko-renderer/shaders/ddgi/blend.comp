@@ -4,15 +4,33 @@
 layout(local_size_x = 54) in;
 layout(std430, binding = 0) readonly buffer InputRays { Ray rays[]; };
 layout(std430, binding = 1) buffer History { Texel atlas[]; };
+#ifdef TRACKED
+#define DDGI_FRAME_BINDING 2
+#include "frame.glsl"
+#else
 layout(std430, binding = 2) readonly buffer Frame { uvec4 frame; };
+#endif
 void main() {
     uint probe = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x;
+    uint lane = probe;
+#ifdef TRACKED
+    uint slots = uint(atlas.length()) / bins;
+    if (slots + lane >= uint(plan.length()))
+        return;
+    probe = plan[slots + lane];
+    // Validate the inverse before scattering. Even arbitrary storage contents
+    // cannot make two workgroups write the same probe in a trusted dispatch.
+    if (probe >= slots || (plan[probe] & 0x7fffffffu) != lane + 1u)
+        return;
+    if (atlas[probe * bins + bin].indirect.w < 0.)
+        return;
+#endif
     vec3 n = faceDirection(bin), indirect = vec3(0);
     vec2 moments = vec2(0);
     float norm = 0.0, visNorm = 0.0;
     float back = 0.0;
     for (uint i = 0u; i < raysPerProbe; ++i) {
-        Ray ray = rays[probe * raysPerProbe + i];
+        Ray ray = rays[lane * raysPerProbe + i];
         float cosine = max(0.0, dot(n, ray.directionDistance.xyz));
         float dist = abs(ray.directionDistance.w);
         float area = ray.indirect.w;
@@ -25,8 +43,11 @@ void main() {
     }
     uint id = probe * bins + bin;
     bool valid = back <= 16.0;
+
     float keep = (valid && atlas[id].moments.z > 0.5 && frame.x != 0u) ? 0.9 : 0.0;
-    atlas[id] =
-        Texel(vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), 0),
-              vec4(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid), 0));
+    float offset = atlas[id].moments.w;
+    float state = atlas[id].indirect.w;
+    atlas[id] = Texel(
+        vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), state),
+        vec4(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid), offset));
 }

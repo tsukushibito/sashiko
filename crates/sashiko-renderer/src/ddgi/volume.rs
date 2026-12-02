@@ -1,7 +1,7 @@
 use crate::core::graph::GraphError;
 
 pub const MAX_PANELS: usize = 8;
-pub(crate) const FRAME_BYTES: usize = 80 + MAX_PANELS * 64;
+pub(crate) const FRAME_BYTES: usize = 144 + MAX_PANELS * 64;
 
 /// Axis-aligned world bounds in metres. The outer probes sit just inside the
 /// bounds at the same offset used to bias a surface receiver.
@@ -66,10 +66,13 @@ impl DdgiVolume {
     }
     /// Dimensions of the sampled RGBA16F PBR publication image.
     pub fn image_extent(self) -> [u32; 2] {
-        let texels = 16 + 108 * self.probe_count();
-        let width = texels.min(2048);
-        [width, texels.div_ceil(width)]
+        image_extent(self.probe_count(), 1)
     }
+}
+pub(super) fn image_extent(probes: u32, levels: u32) -> [u32; 2] {
+    let texels = 16 * levels + 108 * probes;
+    let width = texels.min(2048);
+    [width, texels.div_ceil(width)]
 }
 
 /// An opaque, two-sided rectangular emitter; half edges are world-space vectors.
