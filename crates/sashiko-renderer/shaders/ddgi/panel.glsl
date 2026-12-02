@@ -66,18 +66,44 @@ float tileWeight(vec3 center, vec3 u, vec3 vEdge, vec3 n) {
     return clamp(abs(sum) / (2.0 * pi), 0, 1);
 }
 
-float integratePanel(uint source, vec3 p, vec3 n) {
+// BRDF times pi, since the existing panel measure contains 1/pi.
+vec3 hitResponse(vec4 material, float roughnessTag, vec3 n, vec3 v, vec3 l) {
+    if (roughnessTag < 1.0)
+        return material.rgb; // Lambertian world record.
+    float roughness = clamp(roughnessTag - 1.0, 0.0, 1.0);
+    float metal = clamp(material.w, 0.0, 1.0);
+    float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 0.0);
+    vec3 halfVector = v + l;
+    vec3 h = halfVector * inversesqrt(max(dot(halfVector, halfVector), 1e-12));
+    float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
+    vec3 f0 = mix(vec3(0.04), material.rgb, metal);
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    // Each cube face has three directional samples per axis. Regularize
+    // the indirect lobe to the 45-degree centre-to-edge angular step:
+    // for GGX, half the slopes lie within atan(alpha) of the half-vector.
+    const float minAlpha = 0.41421356; // tan(pi / 8)
+    float alpha = max(roughness * roughness, minAlpha);
+    float a2 = alpha * alpha;
+    float denom = 1.0 + (a2 - 1.0) * nh * nh;
+    float visibility = 0.5 / max(nv * sqrt(a2 + (1.0 - a2) * nl * nl) +
+                                 nl * sqrt(a2 + (1.0 - a2) * nv * nv), 1e-6);
+    return (1.0 - fresnel) * (1.0 - metal) * material.rgb +
+           fresnel * (a2 / (denom * denom)) * visibility;
+}
+
+// Sum each visible tile's solid angle with its own incident direction.
+vec3 integratePanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag) {
     Panel light = panels[source];
     vec3 u = light.u.xyz / 4.0, v = light.v.xyz / 4.0;
     if (abs(dot(normalize(cross(u, v)), light.center.xyz - p)) < originBias.w * 0.00004)
-        return 0;
-    float total = 0;
+        return vec3(0);
+    vec3 total = vec3(0);
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             vec3 target = light.center.xyz + (2 * x - 3) * u + (2 * y - 3) * v;
             float weight = tileWeight(target - p, u, v, n);
             if (weight > 0 && panelVisible(source, p, n, target))
-                total += weight;
+                total += weight * hitResponse(material, roughnessTag, n, view, normalize(target - p));
         }
     return total;
 }

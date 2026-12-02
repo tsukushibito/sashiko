@@ -38,7 +38,10 @@ pub struct PreparedDdgi {
 }
 #[derive(Clone, Copy)]
 pub struct DdgiBuffers {
-    /// Normal and diffuse reflectance (two vec4s) per static TLAS primitive.
+    /// Two vec4s per TLAS primitive in build order. Lambertian hits use
+    /// (unit normal, 0) and (linear diffuse reflectance, 0). Metallic-roughness
+    /// hits use (unit normal, 1 + perceptual roughness) and (linear base color,
+    /// metallic). Each material channel and roughness/metallic is in [0, 1].
     pub world: BufferHandle,
     /// Capacity is FRAME_BYTES for a fixed grid or DdgiTracking::frame_bytes()
     /// for scrolling. The update publishes one immutable lighting and scheduling snapshot.

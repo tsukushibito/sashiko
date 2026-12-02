@@ -28,13 +28,15 @@ fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
         Technique::ForwardPlus,
         Technique::Deferred,
     ] {
-        compare(technique, false)?;
-        compare(technique, true)?;
+        compare(technique, false, false)?;
+        compare(technique, true, false)?;
     }
-    Ok(())
+    // A black dielectric hit can return light only through its gloss; a
+    // fully metallic receiver can see it only through scene reflection.
+    compare(Technique::Forward, true, true)
 }
 
-fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
+fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<()> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,
@@ -55,6 +57,10 @@ fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
     let mut materials = Materials::default();
     let mut white = PbrParams::color([1.; 4]);
     white.factors.double_sided = true;
+    if glossy {
+        white.factors.metallic = 1.;
+        white.factors.roughness = 0.8;
+    }
     let material = materials.create_pbr(white)?;
     let objects = [RenderObject::new(mesh, material)];
     let camera = CameraView {
@@ -180,7 +186,12 @@ fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
     }
     plan.prepare_runtime(&mut runtime)?;
     let mut renderer = plan.begin_with_runtime(runtime)?.wait()?;
-    let world = [0f32, 0., 1., 0., 0.8, 0.8, 0.8, 0.].repeat(2);
+    let wall: [f32; 8] = if glossy {
+        [0., 0., 1., 1.8, 0., 0., 0., 0.]
+    } else {
+        [0., 0., 1., 0., 0.8, 0.8, 0.8, 0.]
+    };
+    let world = wall.repeat(2);
     let materials_bytes: Vec<_> = world.into_iter().flat_map(f32::to_le_bytes).collect();
     let mut centers = Vec::new();
     for (index, mode) in [
@@ -267,7 +278,7 @@ fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
         let published = ddgi.publish(g, b, image)?;
         let input = SceneInput::new(&meshes, &materials, &objects)
             .with_ddgi(published, mode)
-            .with_lights(&lights);
+            .with_lights(if glossy { &[] } else { &lights });
         let bound = frame.bind_for_view(camera.id, input)?;
         let color = frame.draw_view(bound, &camera)?.color;
         let token = frame.graph().readback_image("linear HDR", color)?;
@@ -310,7 +321,11 @@ fn compare(technique: Technique, tracked: bool) -> PipelineResult<()> {
     }
     eprintln!("{technique:?} direct, indirect, shaded {centers:?}");
     for ((d, b), s) in centers[0].into_iter().zip(centers[1]).zip(centers[2]) {
-        assert!(d > 0.001 && b > 0.001 && (s - d - b).abs() < 0.003 * (1. + s));
+        if glossy {
+            assert!(d == 0. && b > 1e-6 && (s - b).abs() <= 0.002 * b);
+        } else {
+            assert!(d > 0.001 && b > 0.001 && (s - d - b).abs() < 0.003 * (1. + s));
+        }
     }
     let mut runtime = renderer.into_runtime()?;
     meshes.release_gpu(&mut runtime)?;

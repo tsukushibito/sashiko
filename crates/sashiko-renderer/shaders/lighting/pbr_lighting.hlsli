@@ -140,8 +140,6 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
 
 float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_inputs, float3 receiver_plane) {
     float3 n = surface.normal;
-    if (camera.shadow_bias.w == 17.0)
-        return ddgi_diffuse(position,n,surface.geometric_normal) * brdf_inputs.diffuse_color * surface.occlusion;
     if (baked_debug()>0u) {
         if(surface.occlusion==0.0)return surface.emissive;
         float3 value=probe_irradiance(position,n,surface.geometric_normal,baked_blend());
@@ -163,8 +161,9 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     [branch]
     if (camera.shadow_bias.w != 18.0 && (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0)) {
         float3 irradiance;
+        bool ddgi = camera.shadow_bias.w == 16.0 || camera.shadow_bias.w == 17.0;
         [branch]
-        if (camera.shadow_bias.w == 16.0) {
+        if (ddgi) {
             irradiance = PI * ddgi_diffuse(position,n,surface.geometric_normal);
         } else if (camera.shadow_bias.w >= 1.0) {
             irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
@@ -183,16 +182,24 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         // AO attenuates only diffuse environment light.
         float3 indirect_diffuse = irradiance * diffuse_color / PI * surface.occlusion;
         float3 split_sum = f0 * brdf.x + brdf.y;
+        // The DDGI field contains radiance reflected by scene surfaces. For
+        // broad lobes its cosine average approximates the incident radiance
+        // used by the split-sum BRDF. Sharp reflections still need a capture.
+        float3 scene_reflection = ddgi
+            ? (irradiance / PI) * smoothstep(0.25, 0.80, roughness) : 0.0;
+        if (camera.shadow_bias.w == 17.0)
+            return indirect_diffuse + scene_reflection * split_sum;
+        float3 reflection_fallback = prefiltered * environment_strength + scene_reflection;
         float3 indirect_specular = prefiltered * split_sum;
         indirect = camera.shadow_bias.w >= 1.0
-            ? indirect_diffuse + indirect_specular * environment_strength
+            ? indirect_diffuse + reflection_fallback * split_sum
             : (indirect_diffuse + indirect_specular) * environment_strength;
         float probe_parameter = abs(camera.environment.w);
         if (probe_parameter >= 2.0) {
             float3 weights;
             float3 facing_plane = dot(receiver_plane, v) < 0.0 ? -receiver_plane : receiver_plane;
             float3 radiance = local_specular(position, facing_plane, reflected, roughness,
-                prefiltered * environment_strength, probe_parameter, weights);
+                reflection_fallback, probe_parameter, weights);
             if (probe_parameter >= 6.0) return radiance;
             if (probe_parameter >= 4.0) return weights;
             if (surface.lightmapped_reflection) {

@@ -69,20 +69,21 @@ int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
     return rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
 }
 // Resolve the near-field form factor without a binary hemisphere hit.
-float hitPanel(uint source, vec3 p, vec3 n, vec2 random) {
+vec3 hitPanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag, vec2 random) {
     Panel panel = panels[source];
     vec3 u = panel.u.xyz, v = panel.v.xyz, center = panel.center.xyz;
     vec3 q = p - center;
     vec3 nearest =
         q - u * clamp(dot(q, u) / dot(u, u), -1, 1) - v * clamp(dot(q, v) / dot(v, v), -1, 1);
     if (dot(nearest, nearest) < max(dot(u, u), dot(v, v)))
-        return integratePanel(source, p, n);
+        return integratePanel(source, p, n, view, material, roughnessTag);
     vec3 target = center + (2 * random.x - 1) * u + (2 * random.y - 1) * v;
     vec3 delta = target - p;
     float r2 = dot(delta, delta);
     vec3 l = delta * inversesqrt(r2);
     float weight = 4.0 * max(dot(n, l), 0) * abs(dot(l, cross(u, v))) / (pi * r2);
-    return weight > 0 && panelVisible(source, p, n, target) ? weight : 0;
+    return weight > 0 && panelVisible(source, p, n, target)
+        ? weight * hitResponse(material, roughnessTag, n, view, l) : vec3(0);
 }
 
 void main() {
@@ -119,23 +120,27 @@ void main() {
     if (tri >= 0) {
         // The immutable TLAS uses the same triangle order as these records.
         uint base = 2u * uint(tri);
-        vec3 n = scene[base].xyz, rho = scene[base + 1].xyz;
+        vec3 n = scene[base].xyz;
+        float roughnessTag = scene[base].w;
+        vec4 material = scene[base + 1];
+        float metal = roughnessTag >= 1.0 ? clamp(material.w, 0.0, 1.0) : 0.0;
+        vec3 diffuse = material.rgb * (1.0 - metal);
         vec3 hit = pos + d * distance;
         bool back = dot(n, d) > 0;
         if (back)
             n = -n;
         vec3 bounce = frame.x == 0u ? vec3(0) : irradiance(hit, n);
-        vec3 direct = sky.rgb;
+        indirect = diffuse * (sky.rgb + bounce);
         if (abs(dot(n, n) - 1.0) < 0.001)
             for (uint i = 0u; i < panelCount(); ++i) {
                 if (!any(greaterThan(panels[i].radiance.rgb, vec3(0))))
                     continue;
                 uint seed =
                     hash((probe * 64u + id % 64u + frame.x * 32768u) ^ hash(frame.z) ^ hash(i));
-                direct +=
-                    panels[i].radiance.rgb * hitPanel(i, hit, n, vec2(rand(seed), rand(seed + 1u)));
+                indirect +=
+                    panels[i].radiance.rgb *
+                    hitPanel(i, hit, n, -d, material, roughnessTag, vec2(rand(seed), rand(seed + 1u)));
             }
-        indirect = rho * (direct + bounce);
         if (back)
             distance = -distance;
     }
