@@ -303,6 +303,23 @@ impl Runtime {
         match self.config {}
     }
 
+    /// Open the preferred Vulkan adapter with ray query enabled for compute and raster
+    /// work in the same Graph. None permits the caller to select another GI path.
+    #[cfg(feature = "vulkan")]
+    pub fn try_new_vulkan_ray_query(
+        settings: VulkanConfig,
+        limits: RuntimeLimits,
+        working_set: WorkingSet<'_>,
+    ) -> Result<Option<Self>, ExecutionError> {
+        limits.validate()?;
+        crate::vulkan::VulkanRuntime::try_new_ray_query(
+            limits.vulkan_config(settings, 0)?,
+            settings.validation,
+        )?
+        .map(|rt| Self::prepare_vulkan_runtime(rt, settings, limits, working_set))
+        .transpose()
+    }
+
     /// Create a headless runtime with a complete prepared execution working set.
     pub fn new(
         config: RuntimeConfig,

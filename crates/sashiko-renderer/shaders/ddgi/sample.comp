@@ -3,11 +3,10 @@
 #extension GL_EXT_ray_query : require
 #include "grid.glsl"
 layout(local_size_x = 64) in;
-layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
-layout(std140, binding = 1) uniform Frame { uvec4 frame; };
-layout(std430, binding = 2) readonly buffer History { Texel atlas[]; };
-layout(std430, binding = 3) readonly buffer Receivers { vec4 points[]; };
-layout(std430, binding = 4) writeonly buffer Samples { vec4 values[]; };
+layout(std430, binding = 0) readonly buffer History { Texel atlas[]; };
+#include "frame.glsl"
+layout(std430, binding = 2) readonly buffer Receivers { vec4 points[]; };
+layout(std430, binding = 3) writeonly buffer Samples { vec4 values[]; };
 #include "gather.glsl"
 #include "panel.glsl"
 
@@ -15,9 +14,12 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     vec3 p = points[2 * i].xyz, n = points[2 * i + 1].xyz;
     vec3 indirect = vec3(0), direct = vec3(0);
-    if (all(lessThanEqual(abs(p), vec3(3))) && abs(dot(n, n) - 1.0) < 0.001) {
+    if (validGrid() && !any(isinf(p)) && !any(isnan(p)) && abs(dot(n, n) - 1.0) < 0.001) {
         indirect = irradiance(p, n);
-        direct = scene[0].rgb + scene[3].rgb * uintBitsToFloat(frame.y) * integratePanel(p, n);
+        direct = sky.rgb;
+        for (uint j = 0u; j < panelCount(); ++j)
+            if (any(greaterThan(panels[j].radiance.rgb, vec3(0))))
+                direct += panels[j].radiance.rgb * integratePanel(j, p, n);
     }
     values[2 * i] = vec4(indirect, 0);
     values[2 * i + 1] = vec4(direct, 0);

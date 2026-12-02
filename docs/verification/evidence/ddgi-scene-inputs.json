@@ -1,0 +1,364 @@
+{
+  "backend": "Vulkan Ray Query",
+  "validation": false,
+  "grid": [
+    8,
+    8,
+    8
+  ],
+  "spacing_m": 0.2785714285714286,
+  "boundary_inset_m": 0.025,
+  "rays_per_probe": 64,
+  "irradiance_units": "linear RGB E/pi",
+  "frames": 240,
+  "dim_at_frame": 120,
+  "dim_scale": 0.25,
+  "seed": 0,
+  "reference_scene_sha256": "1e9dfcfb75592e6f73eafd3002aa6edecdc4912642f76cf635b70f03b3b5fd4a",
+  "scenes": {
+    "uniform-plane": {
+      "first_update_probe_max_error": 5.851883901897281e-06,
+      "device": "NVIDIA GeForce RTX 3060",
+      "driver": "610.88",
+      "driver_raw": "2559967232",
+      "validation": "Disabled",
+      "gpu_buffer_bytes": 2200208,
+      "renderer_vma_allocation_bytes": 10588864,
+      "renderer_vma_block_bytes": 100663296,
+      "as_vma_allocation_bytes": 4608,
+      "timing": {
+        "gpu_ms": {
+          "p50": 0.054672,
+          "p95": 0.0561152
+        },
+        "cpu_build_compile_ms": {
+          "p50": 0.0025,
+          "p95": 0.006364999999999998
+        },
+        "cpu_prepare_record_submit_ms": {
+          "p50": 0.01515,
+          "p95": 0.05362499999999999
+        }
+      },
+      "patches": {
+        "centre": {
+          "indirect": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "direct": [
+            0.25,
+            0.5,
+            1.0
+          ],
+          "full": [
+            0.25,
+            0.5,
+            1.0
+          ],
+          "cycles_indirect": [
+            1.8596266500026104e-05,
+            3.719253300005221e-05,
+            7.438506600010442e-05
+          ],
+          "cycles_direct": [
+            0.2499713897705078,
+            0.4999427795410156,
+            0.9998855590820312
+          ]
+        }
+      },
+      "floor": {
+        "samples": 4096,
+        "rgb_mae": 3.3899443252494166e-08,
+        "p95_max_channel": 0.0
+      },
+      "dim_floor": {
+        "samples": 4096,
+        "rgb_mae": 3.3899443252494166e-08,
+        "p95_max_channel": 0.0
+      }
+    },
+    "lucy-room": {
+      "first_update_probe_max_error": 6.2660203852260565e-06,
+      "device": "NVIDIA GeForce RTX 3060",
+      "driver": "610.88",
+      "driver_raw": "2559967232",
+      "validation": "Disabled",
+      "gpu_buffer_bytes": 7292624,
+      "renderer_vma_allocation_bytes": 15681280,
+      "renderer_vma_block_bytes": 100663296,
+      "as_vma_allocation_bytes": 798720,
+      "timing": {
+        "gpu_ms": {
+          "p50": 0.464384,
+          "p95": 0.47284160000000003
+        },
+        "cpu_build_compile_ms": {
+          "p50": 0.0032,
+          "p95": 0.007329999999999995
+        },
+        "cpu_prepare_record_submit_ms": {
+          "p50": 0.017750000000000002,
+          "p95": 0.04540999999999997
+        }
+      },
+      "patches": {
+        "left": {
+          "indirect": [
+            0.07011715322732925,
+            0.03531094267964363,
+            0.024736573919653893
+          ],
+          "direct": [
+            0.09657426923513412,
+            0.09657426923513412,
+            0.09657426923513412
+          ],
+          "full": [
+            0.16669142246246338,
+            0.13188521564006805,
+            0.12131084501743317
+          ],
+          "cycles_indirect": [
+            0.07114341878332198,
+            0.03566873265663162,
+            0.02525983878877014
+          ],
+          "cycles_direct": [
+            0.08731021569110453,
+            0.08731021569110453,
+            0.08731021569110453
+          ],
+          "response": {
+            "initial_luminance": 0.04218820331655443,
+            "target_luminance": 0.010547050829138607,
+            "final_luminance": 0.010811768514866708,
+            "frames_to_90_percent": 44,
+            "seconds_at_60_hz": 0.7333333333333333
+          }
+        },
+        "right": {
+          "indirect": [
+            0.035538818687200546,
+            0.0694149062037468,
+            0.02480597421526909
+          ],
+          "direct": [
+            0.07554526627063751,
+            0.07554526627063751,
+            0.07554526627063751
+          ],
+          "full": [
+            0.11108408868312836,
+            0.1449601650238037,
+            0.1003512442111969
+          ],
+          "cycles_indirect": [
+            0.03508974419673905,
+            0.06894231494516134,
+            0.02455975959310308
+          ],
+          "cycles_direct": [
+            0.07501372194383293,
+            0.07501372194383293,
+            0.07501372194383293
+          ],
+          "response": {
+            "initial_luminance": 0.05961761767137795,
+            "target_luminance": 0.014904404417844488,
+            "final_luminance": 0.014872807531699072,
+            "frames_to_90_percent": 43,
+            "seconds_at_60_hz": 0.7166666666666667
+          }
+        },
+        "near-base": {
+          "indirect": [
+            0.035246726125478745,
+            0.06298182904720306,
+            0.023441310971975327
+          ],
+          "direct": [
+            0.04666623845696449,
+            0.04666623845696449,
+            0.04666623845696449
+          ],
+          "full": [
+            0.08191296458244324,
+            0.10964806377887726,
+            0.07010754942893982
+          ],
+          "cycles_indirect": [
+            0.035936781321652234,
+            0.06118373607750982,
+            0.024075346707832068
+          ],
+          "cycles_direct": [
+            0.04626047087367624,
+            0.04626047087367624,
+            0.04626047087367624
+          ],
+          "response": {
+            "initial_luminance": 0.053755230776825924,
+            "target_luminance": 0.013438807694206481,
+            "final_luminance": 0.013759202497196383,
+            "frames_to_90_percent": 43,
+            "seconds_at_60_hz": 0.7166666666666667
+          }
+        },
+        "front": {
+          "indirect": [
+            0.03552631661295891,
+            0.034672681242227554,
+            0.01479654386639595
+          ],
+          "direct": [
+            0.11512421071529388,
+            0.11512421071529388,
+            0.11512421071529388
+          ],
+          "full": [
+            0.1506505310535431,
+            0.14979688823223114,
+            0.12992075085639954
+          ],
+          "cycles_indirect": [
+            0.03434597549494356,
+            0.03422892990056425,
+            0.01444331144739408
+          ],
+          "cycles_direct": [
+            0.11925293132662773,
+            0.11925293132662773,
+            0.11925293132662773
+          ],
+          "response": {
+            "initial_luminance": 0.033065857809281445,
+            "target_luminance": 0.008266464452320361,
+            "final_luminance": 0.008295116096327547,
+            "frames_to_90_percent": 41,
+            "seconds_at_60_hz": 0.6833333333333333
+          }
+        }
+      },
+      "floor": {
+        "samples": 4096,
+        "rgb_mae": 0.0026571499183773994,
+        "p95_max_channel": 0.007025820668786764
+      },
+      "dim_floor": {
+        "samples": 4096,
+        "rgb_mae": 0.000661323603708297,
+        "p95_max_channel": 0.0017366728279739618
+      },
+      "lucy": {
+        "samples": 5014,
+        "rgb_mae": 0.013998018577694893,
+        "p95_max_channel": 0.0623507477343082
+      },
+      "dim_lucy": {
+        "samples": 5014,
+        "rgb_mae": 0.003536525648087263,
+        "p95_max_channel": 0.015588412387296548
+      },
+      "camera_receivers": 68850,
+      "camera_spots": {
+        "ceiling": {
+          "xy": [
+            65,
+            14
+          ],
+          "cycles": 0.05915,
+          "frame_119": 0.05609694495797157,
+          "mean": 0.05576818063855171,
+          "temporal_std": 0.0007090921862982213,
+          "peak_to_peak": 0.003082443028688431
+        },
+        "left_wall": {
+          "xy": [
+            33,
+            42
+          ],
+          "cycles": 0.03222,
+          "frame_119": 0.031180473044514656,
+          "mean": 0.03226054459810257,
+          "temporal_std": 0.0007205658475868404,
+          "peak_to_peak": 0.0025564394891262054
+        },
+        "floor": {
+          "xy": [
+            219,
+            210
+          ],
+          "cycles": 0.03021,
+          "frame_119": 0.030577506870031357,
+          "mean": 0.029911529272794724,
+          "temporal_std": 0.00039093365194275975,
+          "peak_to_peak": 0.0013197194784879684
+        },
+        "right_wall": {
+          "xy": [
+            259,
+            54
+          ],
+          "cycles": 0.0512,
+          "frame_119": 0.04940386116504669,
+          "mean": 0.051171522587537766,
+          "temporal_std": 0.001405317336320877,
+          "peak_to_peak": 0.006023433059453964
+        },
+        "back_wall": {
+          "xy": [
+            129,
+            37
+          ],
+          "cycles": 0.04769,
+          "frame_119": 0.05289525166153908,
+          "mean": 0.0469624400138855,
+          "temporal_std": 0.0030615259893238544,
+          "peak_to_peak": 0.01169799268245697
+        }
+      },
+      "lighting_regression": {
+        "wall_pixel_xy": [
+          57,
+          73
+        ],
+        "direct_red": 0.20863239467144012,
+        "indirect_red": 0.06257092207670212,
+        "ceiling_direct": 6.840091705322266,
+        "probe_peak_reflected": 0.30133169889450073
+      }
+    }
+  },
+  "binary_sha256": "6e35e46dd24234c95e29ff9cb1064fb6205c2e54c7b426b2badba794c60bce93",
+  "shader_sha256": {
+    "blend.spv": "51acdd47705ccb9568b952cb06924a6e25ec706e3234a11d8dd5e6dd130e19c4",
+    "publish.spv": "e222df536a93a01f1efa3a322d294fc2db5ed14c2f4dae25b43091f7ad9d1407",
+    "sample.spv": "10a90594fbd07c649bb6d5d94b498ac31d0ccb4e548c2363e77cc256b0a14b05",
+    "trace.spv": "c5ab078ac78f3d54aefc83ddab5bfb942ff34fa724c18f22ff970b9963f6aa2e"
+  },
+  "build": {
+    "profile": "release",
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)"
+  },
+  "scene_changes": {
+    "translation_m": [
+      11.0,
+      5.0,
+      -7.0
+    ],
+    "direct_max_delta": 1.1734664440155029e-07,
+    "indirect_steady_max_delta": 2.5331974029541016e-07,
+    "two_light_grid": [
+      5,
+      6,
+      7
+    ],
+    "blue_direct_before": 0.07008685171604156,
+    "blue_direct_occluded": 0.0,
+    "blue_direct_restored": 0.07008685171604156,
+    "final_indirect_max_delta": 6.040770131221507e-06
+  }
+}

@@ -5,7 +5,7 @@ use sashiko_renderer::{
         graph::{BufferDesc, GraphCapacity, GraphPool, PassHandle},
         vulkan::{FrameCapacity, Submission, ValidationMode},
     },
-    ddgi::{ATLAS_BYTES, DdgiBuffers, FixedDdgi, RAY_BYTES},
+    ddgi::{DdgiBuffers, DdgiPanel, DdgiVolume, FRAME_BYTES, MAX_PANELS, PreparedDdgi},
 };
 use std::{
     collections::VecDeque,
@@ -61,7 +61,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         .parse::<usize>()?
         .checked_mul(32)
         .ok_or("patch count overflow")?;
-    if world.len() != 64 + 48 * triangles.len()
+    if world.len() != 32 * triangles.len()
         || receivers.is_empty()
         || !receivers.len().is_multiple_of(64 * 32)
         || patch_bytes == 0
@@ -85,9 +85,64 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         device.driver_info.as_deref().unwrap_or("unknown"),
         device.driver_version_raw
     )?;
-    let volume = FixedDdgi::new(scene, u32::try_from(receivers.len() / 2048)?)?;
+    let source = fs::read_to_string(dir.join("volume.txt"))?;
+    let mut fields = source.split_whitespace();
+    let mut corner = || -> Result<[f32; 3]> {
+        let mut result = [0.; 3];
+        for n in &mut result {
+            *n = fields.next().ok_or("missing volume bound")?.parse()?;
+        }
+        Ok(result)
+    };
+    let (min, max) = (corner()?, corner()?);
+    let mut counts = [0; 3];
+    for n in &mut counts {
+        *n = fields.next().ok_or("missing probe count")?.parse()?;
+    }
+    let grid = DdgiVolume::new(min, max, counts)?;
+    let grid = match fields.next() {
+        Some(distance) => grid.with_max_ray_distance(distance.parse()?)?,
+        None => grid,
+    };
+    if fields.next().is_some() {
+        return Err("extra volume fields".into());
+    }
+    let source = fs::read_to_string(dir.join("lights.txt"))?;
+    let snapshots = source
+        .lines()
+        .map(|line| -> Result<_> {
+            let floats: Vec<f32> = line
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()?;
+            let (sky, lights) = floats.split_at_checked(3).ok_or("missing sky")?;
+            let (records, tail) = lights.as_chunks::<12>();
+            if !tail.is_empty() || records.len() > MAX_PANELS {
+                return Err("invalid panel list".into());
+            }
+            let panels = records
+                .iter()
+                .map(|r| {
+                    DdgiPanel::new(
+                        r[..3].try_into().unwrap(),
+                        r[3..6].try_into().unwrap(),
+                        r[6..9].try_into().unwrap(),
+                        r[9..].try_into().unwrap(),
+                    )
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok((<[f32; 3]>::try_from(sky)?, panels))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if snapshots.len() != 240 {
+        return Err("expected 240 lighting snapshots".into());
+    }
+    let volume = PreparedDdgi::new(scene, grid, u32::try_from(receivers.len() / 2048)?)?;
     let graph = GraphCapacity {
-        upload_bytes: world.len().max(ATLAS_BYTES as usize).max(receivers.len()),
+        upload_bytes: world
+            .len()
+            .max(grid.atlas_bytes() as usize)
+            .max(receivers.len()),
         resources: 8,
         passes: 8,
         accesses: 24,
@@ -115,9 +170,9 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
     let mut pool = GraphPool::new(graph, 8)?;
     let sizes = [
         world.len() as u64,
-        16,
-        RAY_BYTES,
-        ATLAS_BYTES,
+        FRAME_BYTES,
+        grid.ray_bytes(),
+        grid.atlas_bytes(),
         receivers.len() as u64,
         receivers.len() as u64,
     ];
@@ -129,7 +184,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (index, bytes) in [
         (0, &world[..]),
-        (3, &vec![0; ATLAS_BYTES as usize][..]),
+        (3, &vec![0; grid.atlas_bytes() as usize][..]),
         (4, &receivers[..]),
     ] {
         let mut g = pool.begin()?;
@@ -221,24 +276,23 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
-            receivers: import(4)?,
-            samples: import(5)?,
         };
-        let intensity: f32 = if frame < 120 { 1.0 } else { 0.25 };
-        let words = [frame, intensity.to_bits(), seed, 0].map(u32::to_le_bytes);
-        g.upload_buffer("DDGI frame parameters", b.frame, 0, words.as_flattened())?;
-        volume.record(&mut g, b)?;
+        let receivers_buffer = import(4)?;
+        let output = import(5)?;
+        let (sky, panels) = &snapshots[frame as usize];
+        volume.update(&mut g, b, frame, seed, *sky, panels)?;
+        volume.sample(&mut g, b, receivers_buffer, output)?;
         if matches!(frame, 0 | 101) {
             g.export_buffer(b.rays)?;
         }
         g.export_buffer(b.atlas)?;
-        g.export_buffer(b.samples)?;
+        g.export_buffer(output)?;
         let compiled = g.compile()?;
         let build_ms = start.elapsed().as_secs_f64() * 1000.;
         let update = rt.submit(&compiled)?;
         drop(compiled);
         let mut g = pool.begin()?;
-        let samples = g.import_buffer("samples", &update.export_buffer(b.samples)?)?;
+        let samples = g.import_buffer("samples", &update.export_buffer(output)?)?;
         let snapshot = frame == 119 || frame == 239;
         let len = if snapshot {
             receivers.len()
@@ -247,7 +301,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         };
         let token = g.readback_buffer("capture receivers", samples, 0, len as u64)?;
         let oracle = if matches!(frame, 0 | 101) {
-            let probe = if frame == 0 { 219 } else { 232 };
+            let probe = u64::from((if frame == 0 { 219 } else { 232 }).min(grid.probe_count() - 1));
             let rays = g.import_buffer("trace samples", &update.export_buffer(b.rays)?)?;
             let atlas = g.import_buffer("directional texels", &update.export_buffer(b.atlas)?)?;
             Some((

@@ -1,0 +1,168 @@
+use crate::core::graph::GraphError;
+
+pub const MAX_PANELS: usize = 8;
+pub(crate) const FRAME_BYTES: usize = 80 + MAX_PANELS * 64;
+
+/// Axis-aligned world bounds in metres. The outer probes sit just inside the
+/// bounds at the same offset used to bias a surface receiver.
+#[derive(Clone, Copy, Debug)]
+pub struct DdgiVolume {
+    pub(crate) origin_bias: [f32; 4],
+    pub(crate) step_limit: [f32; 4],
+    pub(crate) counts: [u32; 3],
+}
+impl DdgiVolume {
+    pub fn new(min: [f32; 3], max: [f32; 3], counts: [u32; 3]) -> Result<Self, GraphError> {
+        let ext: [f32; 3] = std::array::from_fn(|i| max[i] - min[i]);
+        if counts.iter().any(|n| !(2..=256).contains(n))
+            || counts.iter().product::<u32>() > 65535
+            || ext.iter().any(|e| !e.is_normal() || *e <= 0.)
+        {
+            return Err(GraphError::invalid_input(
+                "invalid DDGI bounds or probe count",
+            ));
+        }
+        let bias = (0..3)
+            .map(|i| ext[i] / counts[i] as f32)
+            .fold(f32::INFINITY, f32::min)
+            * 0.1;
+        let limit = 2. * ext.into_iter().fold(0., f32::max);
+        let origin: [f32; 3] = std::array::from_fn(|i| min[i] + bias);
+        let step: [f32; 3] = std::array::from_fn(|i| (ext[i] - 2. * bias) / (counts[i] - 1) as f32);
+        if !(limit * limit).is_normal()
+            || !(bias * 0.004).is_normal()
+            || (0..3).any(|i| {
+                origin[i] <= min[i]
+                    || max[i] - bias >= max[i]
+                    || !(origin[i] + step[i]).is_finite()
+                    || origin[i] + step[i] <= origin[i]
+            })
+        {
+            return Err(GraphError::invalid_input("unrepresentable DDGI grid"));
+        }
+        Ok(Self {
+            origin_bias: [origin[0], origin[1], origin[2], bias],
+            step_limit: [step[0], step[1], step[2], limit],
+            counts,
+        })
+    }
+    /// Override the default of twice the longest bound. Distance moments store
+    /// metres and square metres, so both must fit the tracing representation.
+    pub fn with_max_ray_distance(mut self, metres: f32) -> Result<Self, GraphError> {
+        if !(metres * metres).is_normal() || metres <= self.origin_bias[3] * 0.004 {
+            return Err(GraphError::invalid_input("invalid DDGI ray distance"));
+        }
+        self.step_limit[3] = metres;
+        Ok(self)
+    }
+    pub fn probe_count(self) -> u32 {
+        self.counts.iter().product()
+    }
+    pub fn atlas_bytes(self) -> u64 {
+        u64::from(self.probe_count()) * 54 * 32
+    }
+    pub fn ray_bytes(self) -> u64 {
+        u64::from(self.probe_count()) * 64 * 32
+    }
+    /// Dimensions of the sampled RGBA16F PBR publication image.
+    pub fn image_extent(self) -> [u32; 2] {
+        let texels = 16 + 108 * self.probe_count();
+        let width = texels.min(2048);
+        [width, texels.div_ceil(width)]
+    }
+}
+
+/// An opaque, two-sided rectangular emitter; half edges are world-space vectors.
+/// Keep its geometry out of the static TLAS: trace and shadow queries intersect
+/// these rectangles analytically using the same snapshot as their lighting.
+#[derive(Clone, Copy, Debug)]
+pub struct DdgiPanel {
+    rows: [[f32; 4]; 4],
+}
+impl DdgiPanel {
+    /// Use the authored rectangle on both sides. Standard raster lights use
+    /// the original and reversed faces; this single panel is their trace geometry.
+    pub fn from_rect(light: crate::pbr::RectLight) -> Result<Self, GraphError> {
+        let [u, v] = light.half_edges();
+        Self::new(light.center(), u, v, light.rgb_nits())
+    }
+
+    pub fn new(
+        center: [f32; 3],
+        u: [f32; 3],
+        v: [f32; 3],
+        radiance: [f32; 3],
+    ) -> Result<Self, GraphError> {
+        let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+        let uu = dot(u, u);
+        let vv = dot(v, v);
+        if center
+            .iter()
+            .chain(&u)
+            .chain(&v)
+            .chain(&radiance)
+            .any(|v| !v.is_finite())
+            || radiance.iter().any(|v| *v < 0.)
+            || !(uu * vv).is_normal()
+            || dot(u, v).abs() > (uu * vv).sqrt() * 1e-4
+        {
+            return Err(GraphError::invalid_input("invalid DDGI panel"));
+        }
+        Ok(Self {
+            rows: [center, u, v, radiance].map(|[x, y, z]| [x, y, z, 0.]),
+        })
+    }
+}
+
+impl DdgiVolume {
+    pub(crate) fn frame_bytes(
+        self,
+        frame: u32,
+        seed: u32,
+        sky: [f32; 3],
+        panels: &[DdgiPanel],
+    ) -> Result<[u8; FRAME_BYTES], GraphError> {
+        if panels.len() > MAX_PANELS || sky.iter().any(|v| !v.is_finite() || *v < 0.) {
+            return Err(GraphError::invalid_input("invalid DDGI lighting snapshot"));
+        }
+        let mut data = [0; FRAME_BYTES];
+        let mut rows = data.as_chunks_mut::<16>().0.iter_mut();
+        let mut row = |words: [u32; 4]| {
+            rows.next()
+                .unwrap()
+                .copy_from_slice(words.map(u32::to_le_bytes).as_flattened())
+        };
+        row([frame, 0, seed, 0]);
+        row(self.origin_bias.map(f32::to_bits));
+        row(self.step_limit.map(f32::to_bits));
+        row([
+            self.counts[0],
+            self.counts[1],
+            self.counts[2],
+            panels.len() as u32,
+        ]);
+        row([sky[0], sky[1], sky[2], 0.].map(f32::to_bits));
+        for panel in panels {
+            for v in panel.rows {
+                row(v.map(f32::to_bits));
+            }
+        }
+        Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unrepresentable_grid_and_trace_ranges() {
+        assert!(DdgiVolume::new([0.; 3], [1.; 3], [256; 3]).is_err());
+        assert!(DdgiVolume::new([1e8; 3], [1e8 + 16.; 3], [8; 3]).is_err());
+        let grid = DdgiVolume::new([3., -7., 10.], [5., -4., 14.], [5, 6, 7]).unwrap();
+        assert_eq!(grid.probe_count(), 210);
+        assert_eq!(grid.with_max_ray_distance(5.).unwrap().step_limit[3], 5.);
+        for value in [0., -1., f32::NAN, f32::MAX] {
+            assert!(grid.with_max_ray_distance(value).is_err());
+        }
+    }
+}

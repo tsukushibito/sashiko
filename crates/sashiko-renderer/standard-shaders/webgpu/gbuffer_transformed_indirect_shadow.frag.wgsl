@@ -314,6 +314,10 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
 
 fn baked_debug_0() -> u32
 {
+    if((camera_0.shadow_bias_0.w) >= 16.0f)
+    {
+        return u32(0);
+    }
     return u32(clamp(floor((camera_0.shadow_bias_0.w - 1.0f) * 0.5f), 0.0f, 3.0f));
 }
 
@@ -543,6 +547,14 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
     else
     {
         _S58 = (camera_0.shadow_bias_0.w) == 0.0f;
+    }
+    if(_S58)
+    {
+        _S58 = true;
+    }
+    else
+    {
+        _S58 = (camera_0.shadow_bias_0.w) >= 16.0f;
     }
     if(_S58)
     {

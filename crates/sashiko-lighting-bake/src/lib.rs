@@ -8,7 +8,10 @@ mod ray_query;
 #[cfg(feature = "film")]
 pub use ray_query::film::{FilmIntersection, FilmLighting, FilmSampler, FilmTracer};
 #[cfg(feature = "vulkan")]
-pub use ray_query::{OpaqueSurfaceKernel, PreparedOpaqueScene, prepare_opaque_ray_query_scene};
+pub use ray_query::{
+    OpaqueSurfaceKernel, PreparedOpaqueScene, build_opaque_ray_query_scene,
+    prepare_opaque_ray_query_scene,
+};
 
 /// Automatic selection tries available GPU backends and falls back to CPU at
 /// device preparation. Explicit selections propagate setup and execution errors.

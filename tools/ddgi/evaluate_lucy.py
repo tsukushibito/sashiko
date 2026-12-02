@@ -1,4 +1,4 @@
-"""Evaluate the fixed Vulkan Ray Query DDGI volume against the Lucy Cycles fixtures."""
+"""Evaluate Vulkan Ray Query DDGI against Lucy Cycles and dynamic scene controls."""
 
 import argparse
 import csv
@@ -59,8 +59,7 @@ def build(validation):
 
 def prepare(directory, scene, surface, camera):
     triangles, materials = [], []
-    header = np.zeros((4, 4), dtype="<f4")
-    header[0, :3] = scene["sky"]
+    panels, static_triangles, surfaces = [], [], []
     for mesh in scene["meshes"]:
         tri = np.array(mesh["triangles"])
         triangles.append(tri)
@@ -76,16 +75,26 @@ def prepare(directory, scene, surface, camera):
         if any(mesh["emission"]):
             flat = tri.reshape(-1, 3)
             extent = np.ptp(flat, axis=0)
-            if header[2, 0] or extent[1] > 1e-6 or len(tri) != 2:
-                raise ValueError("expected a single horizontal rectangular panel")
-            header[1, :3] = (flat.min(axis=0) + flat.max(axis=0)) / 2
-            header[2, :2], header[3, :3] = extent[[0, 2]], mesh["emission"]
+            if extent[1] > 1e-6 or len(tri) != 2:
+                raise ValueError("expected horizontal rectangular fixture emitter")
+            panels.append(np.array([(flat.min(axis=0) + flat.max(axis=0)) / 2,
+                                    [extent[0]/2, 0, 0], [0, 0, extent[2]/2], mesh["emission"]]))
+        else:
+            static_triangles.append(tri)
+            surfaces.append(records[:, :2])
     if not all(np.isfinite(r).all() for r in materials):
         raise ValueError("invalid surface material or geometric normal")
-    np.concatenate(triangles).astype("<f4").tofile(directory / "triangles.bin")
-    with (directory / "world.bin").open("wb") as stream:
-        header.tofile(stream)
-        np.concatenate(materials).tofile(stream)
+    np.concatenate(static_triangles).astype("<f4").tofile(directory / "triangles.bin")
+    np.concatenate(surfaces).tofile(directory / "world.bin")
+    (directory / "volume.txt").write_text("-1 0 -1 1 2 1 8 8 8")
+    with (directory / "lights.txt").open("w") as stream:
+        for frame in range(240):
+            values = list(scene["sky"])
+            for panel in panels:
+                light = panel.copy()
+                light[3] *= 1.0 if frame < 120 else 0.25
+                values.extend(light.ravel())
+            print(*values, file=stream)
     patches = np.concatenate(list(scene["patches"].values()))
     floor_v, floor_u = (np.indices((64, 64)).reshape(2, -1) + 0.5) / 64
     floor = np.stack((2 * floor_u - 1, np.zeros(4096), 1 - 2 * floor_v), axis=-1)
@@ -346,6 +355,9 @@ def evaluate(args):
             ):
                 raise ValueError("uniform-plane full sky or reflected-only control failed")
         report["scenes"][name] = result
+    from scene_changes import check_scenes
+
+    report["scene_changes"] = check_scenes(out, binary, args.seed, args.validation, scenes["lucy-room"])
     (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(out / "report.json", flush=True)
 

@@ -1,9 +1,6 @@
 // Fixed Lucy volume, world metres, Y up. Store irradiance / pi in linear RGB.
 const uint raysPerProbe = 64u;
 const uint bins = 54u; // Six cube faces, each with corners, edge midpoints and centre.
-const float surfaceBias = 0.025;
-const vec3 origin = vec3(-1, 0, -1) + vec3(surfaceBias);
-const float spacing = (2.0 - 2.0 * surfaceBias) / 7.0;
 struct Texel {
     vec4 indirect;
     vec4 moments;
@@ -13,9 +10,6 @@ struct Ray {
     vec4 indirect; // RGB radiance and solid angle relative to an equal-area ray.
 };
 
-vec3 gridPosition(uint probe) {
-    return origin + spacing * vec3(probe % 8u, (probe / 8u) % 8u, probe / 64u);
-}
 vec3 faceDirection(uint bin) {
     uint face = bin / 9u;
     vec2 uv = vec2(bin % 3u, (bin / 3u) % 3u) - 1.0;

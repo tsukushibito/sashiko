@@ -2,7 +2,7 @@
 
 Sashiko は一つの世界空間プローブ格子に、三角形を追跡するハードウェアRT（HWRT）と、Global SDF を Sphere Tracing するソフトウェア追跡を接続する。ゲームは同じシーン、照明、受光マテリアルで両経路を使える。非RT機を含むPC向けの配布プロファイルには、ソフトウェア追跡用の資産とシェーダーも収録する。実行時は予算を満たす一経路を選ぶ。
 
-現行の標準描画は環境光・ベイク済み表面ページ・SHプローブを扱う。固定格子の Vulkan HWRT 経路は Lucy 評価器から RenderGraph に投入できる。以下の配布・広域化の方針はエンジンの実装目標である。[現在の照明設計](implementation-policy.md)・[方式の比較と一次資料](gi-systems-survey.md#practical-ddgi)・[現在の検証状況](../verification/current.md)
+現在は、シーンで指定した単一ボリュームの Vulkan HWRT 更新と標準 PBR カメラでの拡散間接光の描画を同じ RenderGraph で実行できる。以下の配布・広域化の方針はエンジンの実装目標である。[現在の照明設計](implementation-policy.md)・[方式の比較と一次資料](gi-systems-survey.md#practical-ddgi)・[現在の検証状況](../verification/current.md)
 
 <a id="lucy-evaluation"></a>
 
@@ -13,8 +13,8 @@ Sashiko は一つの世界空間プローブ格子に、三角形を追跡する
 リポジトリのルートから次を実行する。Rust、Ray Query 対応 Vulkan デバイス、Blender 4.2 の `bpy`、NumPy、Pillow が必要。通常の Python からも既設の `.tools/namaqualand-blender` を利用できる。シェーダーは生成済みの SPIR-V を同梱する。
 
 ```sh
-python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-7vsx/lucy
-python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-7vsx/lucy-validation --validation
+python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-vk48/lucy
+python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-vk48/lucy-validation --validation
 ```
 
 | 条件 | 固定した値・評価方法 |
@@ -29,7 +29,14 @@ python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-7vsx/lucy-valida
 
 `report.json` はデバイス、ドライバー、ビルドとシェーダーのハッシュ、容量、時間、誤差、減光応答を記録する。シーン別の `frames.csv` と `response.csv` で個々のフレームを確認できる。`--seed` で採光列を指定できる。`camera_spots` は天井・左右の壁・奥壁・床の固定画素で、点灯中のフレーム80～119における材質適用後の間接光を追う。Lucy の `camera-lighting.png` は左から直接成分、全光、間接成分を同一露出で表示する。直接成分は現在フレームの受光点と光源から計算する。全光は直接光とプローブの間接光を足したもの。直接成分と全光の表示では、カメラから見える発光面自身の放射輝度も加える。床と固定視点の `*-comparison.png` は Cycles、DDGI、絶対差の4倍を並べる。固定視点の誤差画像では、対応する参照テクセルのない画素を黒にした。定量評価はカメラ画像化前の受光点で行う。[実測結果と比較画像](../verification/current.md#lucy-ddgi)
 
-固定格子は `sashiko-renderer::ddgi::FixedDdgi` が Graph に記録する。評価器で CPU が完了を待つのは数値と画像を回収するためで、3つの計算パス間の待ち合わせは GPU 内で完結する。プローブやヒットの方向分布を検査しやすいよう、今回は方向ごとの独立バッファと全点更新を採用した。製品向けの圧縮アトラス、部分更新、再配置、動的ジオメトリ、SDF、および標準PBRへの合成は後続段階に置く。
+### シーンと標準カメラから使う
+
+1. ワールド空間の最小・最大座標（m）と各軸のプローブ数を `DdgiVolume::new` に渡す。各軸2～256点、合計65,535点までで、実際の容量は準備時に確保する。既定の追跡距離は最長辺の2倍。`with_max_ray_distance` で変更できる。外層の内寄せと受光バイアスには、各軸の「辺長÷点数」の最小値の10%を使う。範囲外の点への DDGI 寄与はゼロ。ボリュームの移動・リサイズや静的形状の差し替えは再準備境界で行い、履歴を初期化する。
+2. 固定の不透明三角形から TLAS を作り、同じ順序の法線・拡散反射率を確保する。発光パネルは中心、直交する2本の半辺、線形 RGB 放射輝度で表す両面の矩形で、最大8枚。毎フレーム `PreparedDdgi::update` に渡すスナップショットで追跡と影判定の位置がそろう。消灯は輝度ゼロで形状を残し、撤去は配列から除く。光源の編集では履歴を維持する。各ヒットでは全点灯パネルの寄与を足し、各プローブの方向サンプリングを誘導する矩形をフレームごとに巡回する。
+3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。発光面の編集元を `RectLight` にすれば、`DdgiPanel::from_rect` で同じ姿勢・色を使え、標準描画には元の面と `reversed()` の面を渡せる。標準の矩形直接光には既存の範囲減衰とシャドウ設定が適用される。評価器の `sample` は受光点で直接光をレイ評価するための別の消費者である。
+4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブの拡散反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_camera.rs)
+
+現段階は毎フレームの全点更新で、矩形以外の動的ジオメトリ、複数カスケード、部分更新、SDF トレースは後続段階とする。天空は一様入力で、開口部からの天空の遮蔽評価は扱っていない。Lucy の比較画像は数値評価用受光点から作り、標準カメラの描画は別の実機試験で検証する。
 
 ## ゲームから選べる経路
 

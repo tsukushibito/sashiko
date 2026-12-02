@@ -271,6 +271,11 @@ impl StandardPipeline {
                 GraphError::invalid_input("initialize the render pipeline before drawing a view")
             })?
             .import(graph)?;
+        let mut input = input;
+        if input.ddgi.is_some() {
+            input.surfaces = None;
+            input.baked_lighting = None;
+        }
         let mut environment = match (input.environment, input.baked_lighting) {
             (Some(env), Some(baked)) => env.import_diffuse(
                 graph,
@@ -295,7 +300,10 @@ impl StandardPipeline {
                 view: local.view,
             });
         }
-        if let Some(baked) = input.baked_lighting {
+        if let Some((image, mode)) = input.ddgi {
+            environment.irradiance = image;
+            environment.diffuse_lighting = pbr::DiffuseLighting::Ddgi(mode);
+        } else if let Some(baked) = input.baked_lighting {
             environment.diffuse_lighting = pbr::DiffuseLighting::BakedLighting {
                 blend: baked.blend,
                 view: baked.view,

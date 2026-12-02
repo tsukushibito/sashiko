@@ -21,6 +21,7 @@ vk-mem = {workspace=true,optional=true}
 sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer" }
 
 [dev-dependencies]
+half = "2.7.1"
 sha2 = "0.10.9"
 
 [lints]

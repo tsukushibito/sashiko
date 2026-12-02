@@ -337,6 +337,7 @@ impl Drop for Registration<'_> {
 /// A validation-required headless Vulkan 1.3 runtime. Graphs and imports contain
 /// no Vulkan handles. One mutable submit transaction serializes state planning.
 pub struct VulkanRuntime {
+    ray_query_enabled: bool,
     owner: Arc<MemoryOwner>,
     #[cfg(any(test, feature = "vulkan-diagnostics"))]
     diagnostics: DiagnosticsHandle,
@@ -928,7 +929,11 @@ impl VulkanRuntime {
         Self::new_with_validation(config, super::instance::ValidationMode::default())
     }
 
-    /// Open a dedicated compute runtime with acceleration structures, buffer addresses
+    pub fn ray_query_enabled(&self) -> bool {
+        self.ray_query_enabled
+    }
+
+    /// Open a graphics/compute runtime with acceleration structures, buffer addresses
     /// and inline ray queries enabled. No supported adapter returns None.
     pub fn try_new_ray_query(
         config: RuntimeConfig,
@@ -940,7 +945,9 @@ impl VulkanRuntime {
         let Some(device) = VulkanDevice::try_ray_queries(instance)? else {
             return Ok(None);
         };
-        Self::from_device(config, diagnostics, device).map(Some)
+        let mut runtime = Self::from_device(config, diagnostics, device)?;
+        runtime.ray_query_enabled = true;
+        Ok(Some(runtime))
     }
 
     /// Create Renderer-owned VMA, execution and staging resources on an existing
@@ -1042,6 +1049,7 @@ impl VulkanRuntime {
                 .map_err(|error| RuntimeError::with_source(RuntimeErrorKind::Native, error))?,
         );
         Ok(Self {
+            ray_query_enabled: false,
             owner,
             #[cfg(any(test, feature = "vulkan-diagnostics"))]
             diagnostics: _diagnostics,

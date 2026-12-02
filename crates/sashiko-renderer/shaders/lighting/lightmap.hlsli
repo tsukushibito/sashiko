@@ -171,7 +171,7 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 po
     s.lightmapped_reflection = false;
     s.sky_visibility = 1.0;
     if (baked_debug() > 0u) { s.occlusion = 1.0; s.emissive = 0.0; }
-    if (slot == 0u || camera.shadow_bias.w == 0.0) return;
+    if (slot == 0u || camera.shadow_bias.w == 0.0 || camera.shadow_bias.w >= 16.0) return;
     uint2 dims;
     irradiance_image.GetDimensions(dims.x, dims.y);
     uint last = dims.x * dims.y - 1u;

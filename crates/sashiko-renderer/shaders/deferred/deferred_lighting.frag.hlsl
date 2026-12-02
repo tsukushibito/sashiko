@@ -53,7 +53,7 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     BrdfInputs brdf = make_brdf_inputs(position, surface);
     float3 color = evaluate_lighting(position, surface, brdf, receiver_plane);
 #ifdef BISTRO_LOCAL_LIGHTS
-    if (baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
+    if (camera.shadow_bias.w != 17.0 && baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
     return float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), 1.0);
 }

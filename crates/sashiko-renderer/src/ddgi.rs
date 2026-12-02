@@ -1,7 +1,14 @@
-//! Fixed 2 m opaque-scene DDGI volume for the Lucy evaluation workload.
+//! Scene-configured DDGI for a static opaque TLAS and dynamic rectangular emitters.
 //! Coordinates are Y-up. Results are linear RGB irradiance divided by pi.
+mod volume;
+pub use volume::{DdgiPanel, DdgiVolume, MAX_PANELS};
+pub const FRAME_BYTES: u64 = volume::FRAME_BYTES as u64;
 use crate::core::{
-    graph::{Binding, BindingResource, BufferHandle, Graph, GraphError},
+    ImageFormat,
+    graph::{
+        Binding, BindingResource, BufferHandle, Graph, GraphError, ImageDesc, ImageHandle,
+        ImageView,
+    },
     program::{
         BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
         ManagedProgram, ShaderBinaries, ShaderImportError, ShaderStages, StaticRayQueryScene,
@@ -9,52 +16,53 @@ use crate::core::{
 };
 use BindingType::{StorageRead as Read, StorageReadWrite as Update, StorageWrite as Write};
 
-pub const ATLAS_BYTES: u64 = 512 * 54 * 32;
-pub const RAY_BYTES: u64 = 512 * 64 * 32;
 pub const RECEIVER_BYTES: u64 = 32;
-
-/// Sizes in bytes cover full fixed-dispatch footprints. Receivers are padded to
-/// complete 64-thread groups at preparation, including camera surface samples.
-pub struct FixedDdgi {
-    programs: [ManagedProgram; 3],
+pub struct PreparedDdgi {
+    programs: [ManagedProgram; 4],
+    volume: DdgiVolume,
     world_bytes: u64,
     receiver_bytes: u64,
 }
-
 #[derive(Clone, Copy)]
 pub struct DdgiBuffers {
-    /// Four vec4s (sky, horizontal panel centre, X/Z size, emission), then
-    /// normal, diffuse reflectance and emitted radiance vec4s per triangle.
+    /// Normal and diffuse reflectance (two vec4s) per static TLAS primitive.
     pub world: BufferHandle,
-    /// Frame number, panel intensity (f32 bits), sampling seed and one padding word.
+    /// Reserved frame snapshot; written by update before trace and sampling.
     pub frame: BufferHandle,
     pub rays: BufferHandle,
     /// Zero-initialize on reset. Preserved across submissions.
     pub atlas: BufferHandle,
-    /// Position and geometric normal, padded to two vec4s per receiver.
-    pub receivers: BufferHandle,
-    /// Indirect and receiver-evaluated direct E/pi, two vec4s per receiver.
-    pub samples: BufferHandle,
 }
-
-impl FixedDdgi {
+fn slot(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
+    Binding {
+        group: 0,
+        binding,
+        resource: BindingResource::Buffer {
+            buffer,
+            offset: 0,
+            size,
+        },
+    }
+}
+impl PreparedDdgi {
     /// Prepare fixed footprints using the primitive bound certified at AS construction.
     #[allow(unsafe_code)]
     pub fn new(
         scene: StaticRayQueryScene,
+        volume: DdgiVolume,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
         let triangles = scene.primitive_count().get();
-        if triangles > (u32::MAX - 4) / 3 || !(1..=65535).contains(&receiver_groups) {
+        if triangles > u32::MAX / 2 || !(1..=65535).contains(&receiver_groups) {
             return Err(ShaderImportError::InvalidDescriptor(
                 "DDGI scene or receiver count",
             ));
         }
-        let world_bytes = (4 + 3 * u64::from(triangles)) * 16;
+        let world_bytes = 32 * u64::from(triangles);
         let receiver_bytes = u64::from(receiver_groups) * 64 * RECEIVER_BYTES;
         let make = |shader: &'static [u8],
-                    local,
-                    groups,
+                    local: [u32; 3],
+                    workgroups: DispatchWorkgroups,
                     slots: &[(BindingType, u64)],
                     scene: Option<StaticRayQueryScene>| {
             let bindings: Vec<_> = slots
@@ -71,11 +79,11 @@ impl FixedDdgi {
             let bytes: Vec<_> = slots.iter().map(|s| s.1).collect();
             let desc = ComputeProgramDescriptor {
                 entry: "main",
-                workgroup_size: [local, 1, 1],
+                workgroup_size: local,
                 bindings: &bindings,
                 dispatch: DispatchContract {
                     bytes: &bytes,
-                    workgroups: DispatchWorkgroups::Fixed([groups, 1, 1]),
+                    workgroups,
                 },
                 shaders: ShaderBinaries::vulkan(shader),
             };
@@ -92,38 +100,56 @@ impl FixedDdgi {
         let programs = [
             make(
                 include_bytes!("../shaders/ddgi/trace.spv"),
-                64,
-                512,
+                [64, 1, 1],
+                DispatchWorkgroups::Fixed([volume.probe_count(), 1, 1]),
                 &[
                     (Read, world_bytes),
-                    (Read, 16),
-                    (Read, ATLAS_BYTES),
-                    (Write, RAY_BYTES),
+                    (BindingType::Uniform, FRAME_BYTES),
+                    (Read, volume.atlas_bytes()),
+                    (Write, volume.ray_bytes()),
                 ],
                 Some(scene.clone()),
             )?,
             make(
                 include_bytes!("../shaders/ddgi/blend.spv"),
-                54,
-                512,
-                &[(Read, RAY_BYTES), (Update, ATLAS_BYTES), (Read, 16)],
+                [54, 1, 1],
+                DispatchWorkgroups::Fixed([volume.probe_count(), 1, 1]),
+                &[
+                    (Read, volume.ray_bytes()),
+                    (Update, volume.atlas_bytes()),
+                    (Read, 16),
+                ],
                 None,
             )?,
             make(
                 include_bytes!("../shaders/ddgi/sample.spv"),
-                64,
-                receiver_groups,
+                [64, 1, 1],
+                DispatchWorkgroups::Fixed([receiver_groups, 1, 1]),
                 &[
-                    (Read, 64),
-                    (BindingType::Uniform, 16),
-                    (Read, ATLAS_BYTES),
+                    (Read, volume.atlas_bytes()),
+                    (BindingType::Uniform, FRAME_BYTES),
                     (Read, receiver_bytes),
                     (Write, receiver_bytes),
                 ],
                 Some(scene),
             )?,
+            make(
+                include_bytes!("../shaders/ddgi/publish.spv"),
+                [8, 8, 1],
+                DispatchWorkgroups::Image2d {
+                    group: 0,
+                    binding: 2,
+                },
+                &[
+                    (Read, volume.atlas_bytes()),
+                    (BindingType::Uniform, FRAME_BYTES),
+                    (BindingType::StorageImageWrite(ImageFormat::Rgba16Float), 0),
+                ],
+                None,
+            )?,
         ];
         Ok(Self {
+            volume,
             programs,
             world_bytes,
             receiver_bytes,
@@ -134,48 +160,84 @@ impl FixedDdgi {
         &self.programs
     }
 
-    /// Record all three passes. The caller retains/exports the atlas and consumes
-    /// the sample buffer, then reimports the accepted generation for the next frame.
-    pub fn record(&self, g: &mut Graph, b: DdgiBuffers) -> Result<(), GraphError> {
-        let slot = |binding, buffer, size| Binding {
-            group: 0,
-            binding,
-            resource: BindingResource::Buffer {
-                buffer,
-                offset: 0,
-                size,
-            },
-        };
+    /// Upload one immutable snapshot for all consumers. Reset the atlas when
+    /// replacing its volume or static scene; frame zero discards old history.
+    pub fn update(
+        &self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        frame: u32,
+        seed: u32,
+        sky: [f32; 3],
+        panels: &[DdgiPanel],
+    ) -> Result<(), GraphError> {
+        let snapshot = self.volume.frame_bytes(frame, seed, sky, panels)?;
+        g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
         g.dispatch(
             "trace DDGI rays",
             &self.programs[0],
             &[
                 slot(0, b.world, self.world_bytes),
-                slot(1, b.frame, 16),
-                slot(2, b.atlas, ATLAS_BYTES),
-                slot(3, b.rays, RAY_BYTES),
+                slot(1, b.frame, FRAME_BYTES),
+                slot(2, b.atlas, self.volume.atlas_bytes()),
+                slot(3, b.rays, self.volume.ray_bytes()),
             ],
         )?;
         g.dispatch(
             "integrate DDGI probes",
             &self.programs[1],
             &[
-                slot(0, b.rays, RAY_BYTES),
-                slot(1, b.atlas, ATLAS_BYTES),
+                slot(0, b.rays, self.volume.ray_bytes()),
+                slot(1, b.atlas, self.volume.atlas_bytes()),
                 slot(2, b.frame, 16),
             ],
         )?;
+        Ok(())
+    }
+
+    pub fn sample(
+        &self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        receivers: BufferHandle,
+        samples: BufferHandle,
+    ) -> Result<(), GraphError> {
         g.dispatch(
             "sample DDGI receivers",
             &self.programs[2],
             &[
-                slot(0, b.world, 64),
-                slot(1, b.frame, 16),
-                slot(2, b.atlas, ATLAS_BYTES),
-                slot(3, b.receivers, self.receiver_bytes),
-                slot(4, b.samples, self.receiver_bytes),
+                slot(0, b.atlas, self.volume.atlas_bytes()),
+                slot(1, b.frame, FRAME_BYTES),
+                slot(2, receivers, self.receiver_bytes),
+                slot(3, samples, self.receiver_bytes),
             ],
         )?;
         Ok(())
+    }
+
+    /// Publish the current generation for any standard camera in this Graph.
+    pub fn publish(
+        &self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        image: ImageHandle,
+    ) -> Result<ImageView, GraphError> {
+        let [w, h] = self.volume.image_extent();
+        g.require_image_desc(image, ImageDesc::rgba16_float(w, h))?;
+        let view = g.image_view(image, 0, 0)?;
+        g.dispatch(
+            "publish DDGI irradiance",
+            &self.programs[3],
+            &[
+                slot(0, b.atlas, self.volume.atlas_bytes()),
+                slot(1, b.frame, FRAME_BYTES),
+                Binding {
+                    group: 0,
+                    binding: 2,
+                    resource: BindingResource::ImageView(view),
+                },
+            ],
+        )?;
+        Ok(view)
     }
 }

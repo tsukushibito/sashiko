@@ -271,6 +271,10 @@ impl<'a> ReflectionProbeInput<'a> {
 /// Borrow the same object list for any number of cameras.
 #[derive(Clone, Copy)]
 pub struct SceneInput<'a> {
+    pub(super) ddgi: Option<(
+        sashiko_renderer_core::graph::ImageView,
+        crate::pbr::DdgiView,
+    )>,
     pub(super) surfaces: Option<(&'a ResidentBakedLighting, f32)>,
     pub(super) poses: Option<&'a std::cell::RefCell<crate::mesh::FramePoses>>,
     pub meshes: &'a Meshes,
@@ -291,6 +295,7 @@ pub struct SceneInput<'a> {
 impl<'a> SceneInput<'a> {
     pub fn new(meshes: &'a Meshes, materials: &'a Materials, objects: &'a [RenderObject]) -> Self {
         Self {
+            ddgi: None,
             surfaces: None,
             poses: None,
             meshes,
@@ -303,6 +308,16 @@ impl<'a> SceneInput<'a> {
             baked_lighting: None,
             reflection_probes: None,
         }
+    }
+    /// Use the graph-local image returned by PreparedDdgi::publish in this view.
+    #[must_use]
+    pub fn with_ddgi(
+        mut self,
+        image: sashiko_renderer_core::graph::ImageView,
+        view: crate::pbr::DdgiView,
+    ) -> Self {
+        self.ddgi = Some((image, view));
+        self
     }
     /// Apply the same scenario interpolation to diffuse and specular lighting.
     pub fn with_baked_lighting(mut self, lighting: &'a ResidentBakedLighting, blend: f32) -> Self {

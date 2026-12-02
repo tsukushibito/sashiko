@@ -140,6 +140,8 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
 
 float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_inputs, float3 receiver_plane) {
     float3 n = surface.normal;
+    if (camera.shadow_bias.w == 17.0)
+        return ddgi_diffuse(position,n,surface.geometric_normal) * brdf_inputs.diffuse_color * surface.occlusion;
     if (baked_debug()>0u) {
         if(surface.occlusion==0.0)return surface.emissive;
         float3 value=probe_irradiance(position,n,surface.geometric_normal,baked_blend());
@@ -159,10 +161,12 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float environment_strength = max(camera.environment.x, 0.0);
     float3 indirect = 0.0;
     [branch]
-    if (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0) {
+    if (camera.shadow_bias.w != 18.0 && (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0)) {
         float3 irradiance;
         [branch]
-        if (camera.shadow_bias.w >= 1.0) {
+        if (camera.shadow_bias.w == 16.0) {
+            irradiance = PI * ddgi_diffuse(position,n,surface.geometric_normal);
+        } else if (camera.shadow_bias.w >= 1.0) {
             irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
         } else {
             irradiance = irradiance_image.SampleLevel(environment_sampler, environment_uv(n), 0.0).rgb;

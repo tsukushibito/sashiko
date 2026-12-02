@@ -30,14 +30,30 @@ pub fn prepare_opaque_ray_query_scene(
     config: RuntimeConfig,
     validation: ValidationMode,
 ) -> Result<PreparedOpaqueScene> {
+    let runtime = VulkanRuntime::try_new_ray_query(config, validation)?
+        .ok_or("Vulkan hardware ray query unavailable")?;
+    let (scene, acceleration_allocation_bytes) = build_opaque_ray_query_scene(&runtime, triangles)?;
+    Ok(PreparedOpaqueScene {
+        runtime,
+        scene,
+        acceleration_allocation_bytes,
+    })
+}
+
+/// Build static geometry on the device that will draw the camera and update its probes.
+pub fn build_opaque_ray_query_scene(
+    runtime: &VulkanRuntime,
+    triangles: &[[[f32; 3]; 3]],
+) -> Result<(StaticRayQueryScene, u64)> {
+    if !runtime.ray_query_enabled() {
+        return Err("runtime requires enabled Vulkan ray queries".into());
+    }
     if triangles.is_empty()
         || triangles.len() > u32::MAX as usize / 3
         || triangles.iter().flatten().flatten().any(|x| !x.is_finite())
     {
         return Err("invalid opaque triangle vertices".into());
     }
-    let runtime = VulkanRuntime::try_new_ray_query(config, validation)?
-        .ok_or("Vulkan hardware ray query unavailable")?;
     let dev = Device::new(runtime.external_device())?;
     let alignment = geometry::scratch_alignment(&dev, triangles.len(), 2, 1)
         .ok_or("opaque scene exceeds device AS limits")?;
@@ -64,9 +80,5 @@ pub fn prepare_opaque_ray_query_scene(
             geometry,
         )
     };
-    Ok(PreparedOpaqueScene {
-        runtime,
-        scene,
-        acceleration_allocation_bytes: dev.allocation_bytes()?,
-    })
+    Ok((scene, dev.allocation_bytes()?))
 }

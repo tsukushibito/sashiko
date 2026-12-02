@@ -4,9 +4,15 @@ vec3 irradiance(vec3 p, vec3 n) {
     float weightSum = 0.0;
     if (any(isnan(p)) || any(isinf(p)) || any(isnan(n)) || any(isinf(n)))
         return vec3(0);
-    vec3 biased = clamp(p, vec3(-2), vec3(3)) + n * surfaceBias;
-    vec3 cell = clamp((biased - origin) / spacing, vec3(0), vec3(7));
-    ivec3 base = min(ivec3(cell), ivec3(6));
+    uvec3 size = gridSize();
+    vec3 local = p - originBias.xyz;
+    vec3 tolerance = max(stepLimit.xyz * 1e-5, abs(originBias.xyz) * 2.4e-7);
+    if (!validGrid() || any(lessThan(local, vec3(-originBias.w) - tolerance)) ||
+        any(greaterThan(local, stepLimit.xyz * vec3(size - 1u) + originBias.w + tolerance)))
+        return vec3(0);
+    vec3 biased = local + n * originBias.w;
+    vec3 cell = clamp(biased / stepLimit.xyz, vec3(0), vec3(size - 1u));
+    ivec3 base = min(ivec3(cell), ivec3(size - 2u));
     vec3 f = cell - base;
     uvec4 lightIds;
     vec4 lightWeights;
@@ -14,11 +20,12 @@ vec3 irradiance(vec3 p, vec3 n) {
     for (uint i = 0u; i < 8u; ++i) {
         ivec3 offset = ivec3(i & 1u, (i >> 1u) & 1u, i >> 2u);
         ivec3 ijk = base + offset;
-        uint probe = uint(ijk.x + 8 * ijk.y + 64 * ijk.z);
+        uint probe = min(uint(ijk.x) + size.x * (uint(ijk.y) + size.y * uint(ijk.z)),
+                         uint(atlas.length()) / bins - 1u);
         uint start = probe * bins;
         if (atlas[start].moments.z < 0.5)
             continue;
-        vec3 delta = biased - gridPosition(probe);
+        vec3 delta = biased - vec3(ijk) * stepLimit.xyz;
         float distanceToProbe = length(delta);
         vec3 dir = delta / max(distanceToProbe, 1e-7);
         uvec4 visIds;

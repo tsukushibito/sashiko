@@ -20,7 +20,7 @@ pub use surface_lightmaps::{
 };
 pub use surface_upload::{LightmapUpload, compact_auxiliary_desc};
 mod reflections;
-pub use probes::{BakedLighting, BakedLightingView, DiffuseLighting, ProbeShOrder};
+pub use probes::{BakedLighting, BakedLightingView, DdgiView, DiffuseLighting, ProbeShOrder};
 pub use reflections::{
     LocalReflections, ReflectionProbeDesc, ReflectionProbeView, ReflectionProbes,
 };

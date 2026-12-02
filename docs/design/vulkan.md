@@ -11,11 +11,11 @@
 
 ## 固定シーンの DDGI Ray Query
 
-Lucy の追跡パスは Ray Query、加速構造、Buffer Device Address を有効にした専用デバイスで動作する。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡・受光の両パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
+標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡・受光の両パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
 
-フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)・[実機検証](../verification/current.md#lucy-ddgi)
+フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、公開用 RGBA16F ストレージ画像への書込みとラスターパスでのサンプリング、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)・[実機検証](../verification/current.md#lucy-ddgi)
 
-シェーダーを変更する場合は `crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2 trace.comp -o trace.spv` を実行する。同じ `--target-env vulkan1.2` で `sample.comp` をコンパイルする。`blend.comp` には `--target-env vulkan1.1` を指定し、それぞれ同名の `.spv` に出力する。3本を `spirv-val --target-env vulkan1.3` で検証し、距離モーメント・定数天空の試験と両構成の Lucy 評価を再実行する。
+シェーダーを変更する場合は `crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2 trace.comp -o trace.spv` を実行する。同じ `--target-env vulkan1.2` で `sample.comp` をコンパイルする。`blend.comp` と `publish.comp` には `--target-env vulkan1.1` を指定し、それぞれ同名の `.spv` に出力する。4本を `spirv-val --target-env vulkan1.3` で検証し、距離モーメント・定数天空の試験と両構成の Lucy 評価を再実行する。
 
 ## オフラインの拡散照明ベイク
 

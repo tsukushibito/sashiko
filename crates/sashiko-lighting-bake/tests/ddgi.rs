@@ -5,7 +5,7 @@ use sashiko_renderer::{
         graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
     },
-    ddgi::{ATLAS_BYTES, FixedDdgi, RAY_BYTES},
+    ddgi::{DdgiVolume, PreparedDdgi},
 };
 use std::{error::Error, time::Duration};
 
@@ -19,9 +19,10 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
     )?;
     let (mut rt, scene) = (prepared.runtime, prepared.scene);
     let monitor = rt.validation_monitor();
-    let volume = FixedDdgi::new(scene, 1)?;
+    let grid = DdgiVolume::new([-1., 0., -1.], [1., 2., 1.], [8; 3])?;
+    let volume = PreparedDdgi::new(scene, grid, 1)?;
     let graph = GraphCapacity {
-        upload_bytes: (RAY_BYTES + ATLAS_BYTES + 16) as usize,
+        upload_bytes: (grid.ray_bytes() + grid.atlas_bytes() + 16) as usize,
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -33,8 +34,18 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
     )?;
     rt.prepare_compute_programs(volume.programs())?;
     let mut pool = GraphPool::new(graph, 4)?;
-    let rays = rt.create_buffer("rays", BufferDesc { size: RAY_BYTES })?;
-    let atlas = rt.create_buffer("history", BufferDesc { size: ATLAS_BYTES })?;
+    let rays = rt.create_buffer(
+        "rays",
+        BufferDesc {
+            size: grid.ray_bytes(),
+        },
+    )?;
+    let atlas = rt.create_buffer(
+        "history",
+        BufferDesc {
+            size: grid.atlas_bytes(),
+        },
+    )?;
     let frame = rt.create_buffer("frame", BufferDesc { size: 16 })?;
     // CPU oracle: E/pi = L for constant incident radiance. A known distance
     // gives (d,d²); an inside probe is invalid and must discard old history.
@@ -71,7 +82,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
         let a = g.import_buffer("a", &rt.refresh_buffer(atlas.key())?)?;
         let f = g.import_buffer("f", &rt.refresh_buffer(frame.key())?)?;
         if step == 0 {
-            g.upload_buffer("reset", a, 0, &vec![0; ATLAS_BYTES as usize])?;
+            g.upload_buffer("reset", a, 0, &vec![0; grid.atlas_bytes() as usize])?;
         }
         g.upload_buffer("rays", r, 0, &one_probe.repeat(512))?;
         g.upload_buffer(
@@ -93,8 +104,8 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             "integrate",
             &volume.programs()[1],
             &[
-                buffer(0, r, RAY_BYTES),
-                buffer(1, a, ATLAS_BYTES),
+                buffer(0, r, grid.ray_bytes()),
+                buffer(1, a, grid.atlas_bytes()),
                 buffer(2, f, 16),
             ],
         )?;

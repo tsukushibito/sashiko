@@ -139,6 +139,12 @@ impl RectLight {
         })
     }
 
+    /// The opposite emitting face of the same rectangle.
+    pub fn reversed(mut self) -> Self {
+        self.half_height = self.half_height.map(|v| -v);
+        self
+    }
+
     pub fn center(self) -> [f32; 3] {
         self.center
     }

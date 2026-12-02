@@ -52,17 +52,31 @@ impl ProbeShOrder {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub enum DdgiView {
+    #[default]
+    Shaded,
+    Indirect,
+    Direct,
+}
+
 /// Interpretation of the environment's diffuse image.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum DiffuseLighting {
     #[default]
     EnvironmentMap,
+    Ddgi(DdgiView),
     /// Static placements use lightmap pages. Other draws retain environment diffuse.
-    SurfacePages { blend: f32 },
+    SurfacePages {
+        blend: f32,
+    },
     /// Upload the diffuse texture from a validated BakedLighting. Zero selects
     /// the first baked scenario and one selects the last. Intermediate scenarios are evenly spaced. A single scenario
     /// supplies the same lighting for every blend value.
-    BakedLighting { blend: f32, view: BakedLightingView },
+    BakedLighting {
+        blend: f32,
+        view: BakedLightingView,
+    },
 }
 /// Diagnostic outputs from the same material and spatial lookup as shading.
 #[derive(Clone, Copy, Debug, Default)]
@@ -77,6 +91,7 @@ impl DiffuseLighting {
     pub(super) fn uniform(self) -> Result<f32, GraphError> {
         match self {
             Self::EnvironmentMap => Ok(0.),
+            Self::Ddgi(view) => Ok(16. + view as u32 as f32),
             Self::SurfacePages { blend } if (0.0..=1.0).contains(&blend) => Ok(-1. - blend),
             Self::BakedLighting { blend, view } if (0.0..=1.0).contains(&blend) => {
                 Ok(1. + 2. * (view as u32 as f32) + blend)

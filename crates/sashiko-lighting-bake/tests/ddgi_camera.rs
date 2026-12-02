@@ -1,0 +1,209 @@
+#![cfg(feature = "vulkan")]
+use sashiko_renderer::{
+    core::{
+        capacity::{GraphRequirements, WorkingSet},
+        graph::{BufferDesc, ImageDesc},
+        runtime::{Runtime, RuntimeConfig, VulkanConfig},
+        vulkan::ValidationMode,
+    },
+    ddgi::{DdgiBuffers, DdgiPanel, DdgiVolume, FRAME_BYTES, PreparedDdgi},
+    material::{Materials, PbrParams},
+    mesh::{MeshCapacity, MeshData, Meshes},
+    passes::pbr::PbrShaderAssets,
+    pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
+    pipeline::*,
+    unlit_forward::IDENTITY,
+};
+use std::{path::Path, time::Duration};
+const VIEW: [u32; 2] = [24, 16];
+
+#[test]
+#[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
+fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
+    for technique in [
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
+    ] {
+        compare(technique)?;
+    }
+    Ok(())
+}
+
+fn compare(technique: Technique) -> PipelineResult<()> {
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 1,
+    })?;
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let vertices: Vec<_> = uv
+        .iter()
+        .map(|&[u, v]| {
+            PbrVertex::new(
+                [2. * u - 1., 2. * v - 1., 0.5],
+                [0., 0., -1.],
+                [1., 0., 0., 1.],
+                [u, v],
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
+    let mut materials = Materials::default();
+    let mut white = PbrParams::color([1.; 4]);
+    white.factors.double_sided = true;
+    let material = materials.create_pbr(white)?;
+    let objects = [RenderObject::new(mesh, material)];
+    let camera = CameraView {
+        id: ViewId(0),
+        extent: VIEW,
+        camera: ViewInput::new(
+            IDENTITY,
+            [0., 0., -1.],
+            [0., 0., 1.],
+            [1., 2.],
+            Projection::Orthographic,
+        )?,
+    };
+    let mut config = RuntimeConfig::Vulkan(VulkanConfig {
+        validation: ValidationMode::Required,
+        ..Default::default()
+    });
+    let format = config.shader_format();
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../sashiko-renderer/standard-shaders");
+    let programs = GeometryPrograms::import(technique, format, true, |module| {
+        Ok(std::fs::read(
+            directory
+                .join(format.asset_directory())
+                .join(format!("{module}.{}", format.extension())),
+        )?)
+    })?;
+    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let group = CameraGroup::standard(
+        camera,
+        programs,
+        StandardConfig::new(VIEW).with_shader_assets(shaders),
+    );
+    let light = RectLight::from_lumens(
+        [0., 0., 0.],
+        [0.3, 0., 0.],
+        [0., 0.3, 0.],
+        [0.2, 0.7, 1.],
+        20.,
+        20.,
+    )?;
+    let panels = [DdgiPanel::from_rect(light)?];
+    let lights = [LocalLight::Rect(light), LocalLight::Rect(light.reversed())];
+    let mut plan = RendererSetup::new(group)
+        .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights))?;
+
+    let grid = DdgiVolume::new([-1., -1., -0.75], [1., 1., 0.5], [4; 3])?;
+    let [w, h] = grid.image_extent();
+    let image = ImageDesc::rgba16_float(w, h);
+    let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
+    plan.reserve_readback("linear HDR", hdr)?;
+    let sizes = [64, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()];
+    let prep = plan.preparation_mut();
+    for size in sizes {
+        prep.reserve_buffer(BufferDesc { size }, 1)?;
+    }
+    prep.reserve_transient_image("DDGI camera image", image)?;
+    prep.add_graph_requirements(GraphRequirements {
+        resources: 4,
+        passes: 3,
+        accesses: 3,
+        upload_bytes: (64 + FRAME_BYTES + grid.atlas_bytes()) as usize,
+        name_bytes: 160,
+        ..Default::default()
+    })?;
+    plan.fit_backend(&mut config)?;
+    #[allow(unreachable_patterns)]
+    let mut settings = match config {
+        RuntimeConfig::Vulkan(settings) => settings,
+        _ => unreachable!(),
+    };
+    // Program layouts are available after constructing the TLAS on this device.
+    settings.max_shader_bindings += 3;
+    let limits = plan.runtime_limits(Default::default())?;
+    let mut runtime = Runtime::try_new_vulkan_ray_query(settings, limits, WorkingSet::default())?
+        .ok_or("no Vulkan Ray Query")?;
+    let vk = runtime.as_vulkan().unwrap();
+    let monitor = vk.validation_monitor();
+    // A white wall in front of the camera receiver reflects the panel onto it.
+    let [a, b, c, d] = [
+        [-2., -2., -0.75],
+        [2., -2., -0.75],
+        [2., 2., -0.75],
+        [-2., 2., -0.75],
+    ];
+    let (scene, _) =
+        sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &[[a, b, c], [a, c, d]])?;
+    let ddgi = PreparedDdgi::new(scene, grid, 1)?;
+    for (i, name) in [
+        (0, "trace DDGI rays"),
+        (1, "integrate DDGI probes"),
+        (3, "publish DDGI irradiance"),
+    ] {
+        plan.preparation_mut()
+            .reserve_dispatch(name, &ddgi.programs()[i])?;
+    }
+    plan.prepare_runtime(&mut runtime)?;
+    let mut renderer = plan.begin_with_runtime(runtime)?.wait()?;
+    let world = [0f32, 0., 1., 0., 0.8, 0.8, 0.8, 0.].repeat(2);
+    let materials_bytes: Vec<_> = world.into_iter().flat_map(f32::to_le_bytes).collect();
+    let mut centers = Vec::new();
+    for mode in [DdgiView::Direct, DdgiView::Indirect, DdgiView::Shaded] {
+        let mut frame = renderer.begin_frame()?;
+        let g = frame.graph();
+        let mut buffer = |i: usize| g.buffer("DDGI buffer", BufferDesc { size: sizes[i] });
+        let b = DdgiBuffers {
+            world: buffer(0)?,
+            frame: buffer(1)?,
+            rays: buffer(2)?,
+            atlas: buffer(3)?,
+        };
+        g.upload_buffer("wall material", b.world, 0, &materials_bytes)?;
+        g.upload_buffer(
+            "reset history",
+            b.atlas,
+            0,
+            &vec![0; grid.atlas_bytes() as usize],
+        )?;
+        ddgi.update(g, b, 0, 0, [0.; 3], &panels)?;
+        let image = g.image("DDGI camera image", image)?;
+        let published = ddgi.publish(g, b, image)?;
+        let input = SceneInput::new(&meshes, &materials, &objects)
+            .with_ddgi(published, mode)
+            .with_lights(&lights);
+        let bound = frame.bind_for_view(camera.id, input)?;
+        let color = frame.draw_view(bound, &camera)?.color;
+        let token = frame.graph().readback_image("linear HDR", color)?;
+        let ticket = frame.submit()?;
+        let mut done = renderer
+            .runtime()
+            .wait_for_frame(ticket.id(), Duration::from_secs(30))?
+            .ok_or("camera timeout")?;
+        let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
+        done.readback_into(token, &mut bytes)?;
+        let at = ((VIEW[1] / 2 * VIEW[0] + VIEW[0] / 2) * 8) as usize;
+        centers.push(std::array::from_fn::<_, 3, _>(|i| {
+            half::f16::from_le_bytes(bytes[at + 2 * i..at + 2 * i + 2].try_into().unwrap()).to_f32()
+        }));
+    }
+    eprintln!("{technique:?} direct, indirect, shaded {centers:?}");
+    for ((d, b), s) in centers[0].into_iter().zip(centers[1]).zip(centers[2]) {
+        assert!(d > 0.001 && b > 0.001 && (s - d - b).abs() < 0.003 * (1. + s));
+    }
+    let mut runtime = renderer.into_runtime()?;
+    meshes.release_gpu(&mut runtime)?;
+    materials.clear(&mut runtime)?;
+    drop(runtime);
+    let report = monitor.report();
+    assert!(
+        report.is_clean()
+            && report.core_validation == Some(true)
+            && report.synchronization_validation == Some(true),
+        "{report:?}"
+    );
+    Ok(())
+}

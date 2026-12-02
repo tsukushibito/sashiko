@@ -3,7 +3,9 @@
 #![allow(unsafe_code)]
 mod device;
 mod static_scene;
-pub use static_scene::{PreparedOpaqueScene, prepare_opaque_ray_query_scene};
+pub use static_scene::{
+    PreparedOpaqueScene, build_opaque_ray_query_scene, prepare_opaque_ray_query_scene,
+};
 #[cfg(feature = "film")]
 pub(crate) mod film;
 mod geometry;
