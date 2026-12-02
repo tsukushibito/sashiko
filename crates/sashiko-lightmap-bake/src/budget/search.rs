@@ -173,7 +173,7 @@ struct Choice {
 }
 impl Choice {
     fn cost(self) -> usize {
-        (self.size[0] + 2) * (self.size[1] + 2)
+        super::packing::Footprint::new(self.size).area()
     }
 }
 pub(super) struct Fit {
@@ -291,7 +291,15 @@ pub(super) fn optimize(
         let sizes = candidate(mid);
         if pack(&sizes, page).is_some() {
             let loss = score(&sizes);
-            if loss < result.loss {
+            // A flat chart can be reduced without changing the measured loss.
+            // Prefer that feasible layout when both reconstruct equally well.
+            let area = |sizes: &[Size]| -> usize {
+                sizes
+                    .iter()
+                    .map(|&s| super::packing::Footprint::new(s).area())
+                    .sum()
+            };
+            if loss < result.loss || (loss == result.loss && area(&sizes) < area(&result.sizes)) {
                 result.loss = loss;
                 result.sizes = sizes;
             }

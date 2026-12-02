@@ -66,6 +66,49 @@ fn encode(v: Vec3) -> Result<[u16; 4]> {
         f16::ONE.to_bits(),
     ])
 }
+fn guard_values(len: usize, at: impl Fn(usize) -> Vec3) -> (Vec3, Vec3) {
+    let last = len - 1;
+    if len < 3 {
+        return (at(0), at(last));
+    }
+    // Extrapolate by at most one texel. A minmod slope retains a monotone
+    // edge gradient and falls back to a flat extension at a local extremum.
+    let extend = |outer: Vec3, inner: Vec3, third: Vec3| {
+        let (a, b) = (outer - inner, inner - third);
+        let slope = a.min(b).max(Vec3::ZERO) + a.max(b).min(Vec3::ZERO);
+        (outer + slope).clamp(Vec3::ZERO, Vec3::splat(f16::MAX.to_f32()))
+    };
+    (
+        extend(at(0), at(1), at(2)),
+        extend(at(last), at(last - 1), at(last - 2)),
+    )
+}
+
+fn extend_chart(page: &mut [Vec3], stride: usize, [x, y]: [usize; 2], size: [usize; 2]) {
+    let [w, h] = size;
+    let footprint = packing::Footprint::new(size);
+    let [outer_w, outer_h] = footprint.outer;
+    let left = x - footprint.guard;
+    let top = y - footprint.guard;
+    for row in y..y + h {
+        let row = &mut page[row * stride..][left..left + outer_w];
+        let start = footprint.guard;
+        let end = start + w;
+        let (first, last) = guard_values(w, |i| row[start + i]);
+        row[..start].fill(first);
+        row[end..].fill(last);
+    }
+    for col in left..left + outer_w {
+        let (first, last) = guard_values(h, |i| page[(y + i) * stride + col]);
+        for row in top..y {
+            page[row * stride + col] = first;
+        }
+        for row in y + h..top + outer_h {
+            page[row * stride + col] = last;
+        }
+    }
+}
+
 fn mips(mut page: Vec<Vec3>, [mut w, mut h]: [usize; 2]) -> Result<Vec<[u16; 4]>> {
     let mut out = Vec::with_capacity(packing::bytes([w, h]) / 8);
     loop {
@@ -230,15 +273,8 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
     }
     flush(&mut locations, &mut destinations)?;
     kernel.finish()?;
-    for ([x, y], [w, h]) in origins.into_iter().zip(sizes) {
-        for row in y..y + h {
-            page[row * size[0] + x - 1] = page[row * size[0] + x];
-            page[row * size[0] + x + w] = page[row * size[0] + x + w - 1];
-        }
-        for (src, dst) in [(y, y - 1), (y + h - 1, y + h)] {
-            let i = src * size[0] + x - 1;
-            page.copy_within(i..i + w + 2, dst * size[0] + x - 1);
-        }
+    for (origin, chart_size) in origins.into_iter().zip(sizes) {
+        extend_chart(&mut page, size[0], origin, chart_size);
     }
     Ok(BudgetLightmap {
         size,
@@ -257,6 +293,62 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guard_continues_consistent_slopes_and_preserves_extrema() {
+        let line = [
+            Vec3::new(1., 8., 3.),
+            Vec3::new(3., 5., 1.),
+            Vec3::new(4., 4., 2.),
+        ];
+        assert_eq!(
+            guard_values(line.len(), |i| line[i]),
+            (Vec3::new(0., 9., 3.), Vec3::new(5., 3., 2.))
+        );
+        assert_eq!(guard_values(2, |i| line[i]), (line[0], line[1]));
+    }
+
+    #[test]
+    fn ordinary_mip_filtering_preserves_each_guarded_chart_at_its_uv_edges() {
+        let size = [64, 128];
+        let charts = [[17, 35], [10, 13], [1, 5], [16, 32]];
+        let origins = packing::pack(&charts, size).unwrap();
+        let mut base = vec![Vec3::ZERO; size[0] * size[1]];
+        for (i, (&[w, h], &[x, y])) in charts.iter().zip(&origins).enumerate() {
+            for row in y..y + h {
+                let start = row * size[0] + x;
+                base[start..start + w].fill(Vec3::splat((i + 1) as f32));
+            }
+        }
+        for (&dims, &origin) in charts.iter().zip(&origins) {
+            extend_chart(&mut base, size[0], origin, dims);
+        }
+        let chain = mips(base, size).unwrap();
+        for (i, (&[w, h], &[x, y])) in charts.iter().zip(&origins).enumerate() {
+            let mut offset = 0;
+            for lod in 0..=[2, 1, 0, 2][i] {
+                let step = 1 << lod;
+                let [mw, mh] = size.map(|n| n / step);
+                for py in [y, y + h / 2, y + h] {
+                    for px in [x, x + w / 2, x + w] {
+                        let at = Vec2::new(px as f32, py as f32) / step as f32 - 0.5;
+                        // Every tap with nonzero weight must reproduce the chart,
+                        // including taps at the exact extremes of its UV domain.
+                        for ty in at.y.floor() as usize..=at.y.ceil() as usize {
+                            for tx in at.x.floor() as usize..=at.x.ceil() as usize {
+                                assert_eq!(
+                                    chain[offset + ty * mw + tx],
+                                    encode(Vec3::splat((i + 1) as f32)).unwrap()
+                                );
+                            }
+                        }
+                    }
+                }
+                offset += mw * mh;
+            }
+        }
+    }
+
     #[test]
     fn rectangular_mips_round_trip_and_reject_overflow() {
         let input = (0..8).map(|i| Vec3::splat(i as f32)).collect();

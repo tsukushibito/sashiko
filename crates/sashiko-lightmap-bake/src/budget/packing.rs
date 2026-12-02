@@ -25,21 +25,57 @@ fn pages() -> Vec<Size> {
     all
 }
 
-// Lowest skyline placement includes one guard texel on each side.
+/// Keep at least four interior samples on the shorter axis when reserving
+/// a coarser grid. Small receivers retain their one-texel base-level guard.
+#[derive(Clone, Copy)]
+pub(super) struct Footprint {
+    pub outer: Size,
+    pub guard: usize,
+    grid: usize,
+}
+
+impl Footprint {
+    pub fn new(size: Size) -> Self {
+        let short = size[0].min(size[1]);
+        let grid = match short {
+            16.. => 4,
+            8.. => 2,
+            _ => 1,
+        };
+        let guard = (grid / 2).max(1);
+        let outer = size.map(|n| (n + 2 * guard).next_multiple_of(grid));
+        Self { outer, guard, grid }
+    }
+
+    pub fn area(self) -> usize {
+        self.outer[0] * self.outer[1]
+    }
+}
+
+// Both ends of each UV interval must lie between the first and last
+// coarse texel centers. The full box-filter footprints then belong to it.
 pub(super) fn pack(sizes: &[Size], [width, height]: Size) -> Option<Vec<Size>> {
+    let footprints: Vec<_> = sizes.iter().copied().map(Footprint::new).collect();
     let mut order: Vec<_> = (0..sizes.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse((sizes[i][1], sizes[i][0])));
+    order.sort_by_key(|&i| {
+        let [w, h] = footprints[i].outer;
+        std::cmp::Reverse((h, w))
+    });
     let mut tops = vec![0usize; width];
     let mut origins = vec![[0; 2]; sizes.len()];
     for i in order {
-        let [w, h] = sizes[i].map(|n| n + 2);
+        let Footprint {
+            outer: [w, h],
+            guard,
+            grid,
+        } = footprints[i];
         if w > width || h > height {
             return None;
         }
         let mut best = None;
         let mut x = 0;
         while x + w <= width {
-            let y = *tops[x..x + w].iter().max()?;
+            let y = tops[x..x + w].iter().max()?.next_multiple_of(grid);
             if y + h <= height && best.is_none_or(|(_, by)| y < by) {
                 best = Some((x, y));
             }
@@ -51,10 +87,11 @@ pub(super) fn pack(sizes: &[Size], [width, height]: Size) -> Option<Vec<Size>> {
             while x + w <= width && tops[x] >= tops[x - 1] {
                 x += 1;
             }
+            x = x.next_multiple_of(grid);
         }
         let (x, y) = best?;
         tops[x..x + w].fill(y + h);
-        origins[i] = [x + 1, y + 1];
+        origins[i] = [x + guard, y + guard];
     }
     Some(origins)
 }

@@ -33,6 +33,17 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="hardware-lightmap-edge"></a>
+
+### 奥壁・天井のエッジを通常の GPU サンプラーで追跡する
+
+x64 の Visual Studio Developer PowerShell でリポジトリ直下から実行する。Windows SDK の D3D11 / D3DCompiler、既存の Blender Python と OIDN 2.3.0 CUDA 環境を使う。保存した新旧ページ・UV を読み、通常の線形サンプラーで LOD 0・0.5・1・1.5・2 および視点から求めた UV 勾配を検査する。記録した RTX 3060 環境での計測値と照合する。GPU ベイクを再実行するには同じ予算699,048 Bで本書の `budget_compare.py` を Lucy 4,096サンプル、箱1,024サンプルで使う。[条件・数値・画像](../../../../../docs/verification/current.md#hardware-lightmap-edge)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-hardware-edge.zip build/tasks/sashiko-wrrh/replay
+.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-wrrh/replay/replay.py
+```
+
 <a id="chart-boundaries"></a>
 
 ### チャート境界のデノイズ・縮小表示を再検証する
