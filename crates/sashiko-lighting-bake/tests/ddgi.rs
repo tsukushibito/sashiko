@@ -62,10 +62,6 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
                 radiance,
                 radiance,
                 0.,
-                radiance,
-                radiance,
-                radiance,
-                0.,
             ] {
                 one_probe.extend(word.to_le_bytes());
             }
@@ -103,14 +99,14 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             ],
         )?;
         g.export_buffer(a)?;
-        let read = g.readback_buffer("one complete probe", a, 0, 54 * 48)?;
+        let read = g.readback_buffer("one complete probe", a, 0, 54 * 32)?;
         let mut result = rt
             .submit(&g.compile()?)?
             .wait(Duration::from_secs(60))?
             .ok_or("test timeout")?;
-        let mut bytes = [0; 54 * 48];
+        let mut bytes = [0; 54 * 32];
         result.readback_into(read, &mut bytes)?;
-        for texel in bytes.as_chunks::<48>().0 {
+        for texel in bytes.as_chunks::<32>().0 {
             let data = texel
                 .as_chunks::<4>()
                 .0
@@ -118,11 +114,11 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
                 .copied()
                 .map(f32::from_le_bytes)
                 .collect::<Vec<_>>();
-            for channel in [0, 1, 2, 4, 5, 6] {
+            for channel in [0, 1, 2] {
                 assert!((data[channel] - expected).abs() < 1e-4);
             }
-            assert!((data[8] - 3.).abs() < 1e-4 && (data[9] - 9.).abs() < 1e-4);
-            assert_eq!(data[10], f32::from(valid));
+            assert!((data[4] - 3.).abs() < 1e-4 && (data[5] - 9.).abs() < 1e-4);
+            assert_eq!(data[6], f32::from(valid));
         }
     }
     drop(volume);

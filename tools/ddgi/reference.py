@@ -18,18 +18,17 @@ def integrate(rays):
     distance_weights = cosine**24
     distance_weights /= distance_weights.sum(axis=1, keepdims=True)
     distance = abs(rays[:, 0, 3])
-    result = np.zeros((54, 3, 4))
+    result = np.zeros((54, 2, 4))
     result[:, 0, :3] = weights @ rays[:, 1, :3]
-    result[:, 1, :3] = weights @ rays[:, 2, :3]
-    result[:, 2, 0] = distance_weights @ distance
-    result[:, 2, 1] = distance_weights @ (distance**2)
-    result[:, 2, 2] = (rays[:, 0, 3] < 0).sum() <= 16
+    result[:, 1, 0] = distance_weights @ distance
+    result[:, 1, 1] = distance_weights @ (distance**2)
+    result[:, 1, 2] = (rays[:, 0, 3] < 0).sum() <= 16
     return result
 
 
 def verify_probe(directory):
     def read(name):
-        return np.fromfile(directory / name, "<f4").astype(float).reshape(-1, 3, 4)
+        return np.fromfile(directory / name, "<f4").astype(float).reshape(-1, 2, 4)
 
     expected = integrate(read("oracle-rays.bin"))
     actual = read("oracle-atlas.bin")

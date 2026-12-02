@@ -183,12 +183,16 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
         let mut result = capture.wait(TIMEOUT)?.ok_or("DDGI capture timeout")?;
         result.readback_into(token, &mut readback[..len])?;
         if let Some((rays, atlas)) = oracle {
-            let mut ray_bytes = [0; 64 * 48];
-            let mut atlas_bytes = [0; 54 * 48];
+            let mut ray_bytes = [0; 64 * 32];
+            let mut atlas_bytes = [0; 54 * 32];
             result.readback_into(rays, &mut ray_bytes)?;
             result.readback_into(atlas, &mut atlas_bytes)?;
-            fs::write(dir.join("oracle-rays.bin"), ray_bytes)?;
-            fs::write(dir.join("oracle-atlas.bin"), atlas_bytes)?;
+            if frame == 0 {
+                fs::write(dir.join("oracle-rays.bin"), ray_bytes)?;
+                fs::write(dir.join("oracle-atlas.bin"), atlas_bytes)?;
+            } else {
+                fs::write(dir.join("probe-232-frame-101-rays.bin"), ray_bytes)?;
+            }
         }
         series.write_all(&readback[..patch_bytes])?;
         if snapshot {
@@ -220,7 +224,7 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
         let words = [frame, intensity.to_bits(), 0, 0].map(u32::to_le_bytes);
         g.upload_buffer("DDGI frame parameters", b.frame, 0, words.as_flattened())?;
         volume.record(&mut g, b)?;
-        if frame == 0 {
+        if matches!(frame, 0 | 101) {
             g.export_buffer(b.rays)?;
         }
         g.export_buffer(b.atlas)?;
@@ -238,13 +242,13 @@ fn run(dir: &Path, validation: ValidationMode) -> Result<()> {
             patch_bytes
         };
         let token = g.readback_buffer("capture receivers", samples, 0, len as u64)?;
-        let oracle = if frame == 0 {
-            const PROBE: u64 = 219;
+        let oracle = if matches!(frame, 0 | 101) {
+            let probe = if frame == 0 { 219 } else { 232 };
             let rays = g.import_buffer("trace samples", &update.export_buffer(b.rays)?)?;
             let atlas = g.import_buffer("directional texels", &update.export_buffer(b.atlas)?)?;
             Some((
-                g.readback_buffer("oracle rays", rays, PROBE * 64 * 48, 64 * 48)?,
-                g.readback_buffer("oracle atlas", atlas, PROBE * 54 * 48, 54 * 48)?,
+                g.readback_buffer("oracle rays", rays, probe * 64 * 32, 64 * 32)?,
+                g.readback_buffer("oracle atlas", atlas, probe * 54 * 32, 54 * 32)?,
             ))
         } else {
             None

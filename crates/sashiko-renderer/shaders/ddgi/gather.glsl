@@ -1,9 +1,9 @@
 // Included by trace (previous generation) and evaluation (updated generation).
-void irradiance(vec3 p, vec3 n, out vec3 indirect, out vec3 full) {
-    indirect = full = vec3(0);
+vec3 irradiance(vec3 p, vec3 n) {
+    vec3 indirect = vec3(0);
     float weightSum = 0.0;
     if (any(isnan(p)) || any(isinf(p)) || any(isnan(n)) || any(isinf(n)))
-        return;
+        return vec3(0);
     vec3 biased = clamp(p, vec3(-2), vec3(3)) + n * 0.025;
     vec3 cell = clamp((biased - origin) / spacing, vec3(0), vec3(7));
     ivec3 base = min(ivec3(cell), ivec3(6));
@@ -25,11 +25,10 @@ void irradiance(vec3 p, vec3 n, out vec3 indirect, out vec3 full) {
         vec4 visWeights;
         faceWeights(dir, visIds, visWeights);
         vec2 moments = vec2(0);
-        vec3 bounce = vec3(0), total = vec3(0);
+        vec3 bounce = vec3(0);
         for (uint j = 0u; j < 4u; ++j) {
             moments += visWeights[j] * atlas[start + visIds[j]].moments.xy;
             bounce += lightWeights[j] * atlas[start + lightIds[j]].indirect.rgb;
-            total += lightWeights[j] * atlas[start + lightIds[j]].full.rgb;
         }
         float variance = max(1e-6, moments.y - moments.x * moments.x);
         float beyond = max(0.0, distanceToProbe - moments.x);
@@ -38,11 +37,7 @@ void irradiance(vec3 p, vec3 n, out vec3 indirect, out vec3 full) {
         float w = trilinear.x * trilinear.y * trilinear.z * visibility *
                   max(0.02, 0.5 - 0.5 * dot(dir, n));
         indirect += w * bounce;
-        full += w * total;
         weightSum += w;
     }
-    if (weightSum > 1e-10) {
-        indirect /= weightSum;
-        full /= weightSum;
-    }
+    return weightSum > 1e-10 ? indirect / weightSum : vec3(0);
 }

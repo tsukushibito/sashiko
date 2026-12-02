@@ -3,13 +3,12 @@
 #extension GL_EXT_ray_query : require
 #include "grid.glsl"
 layout(local_size_x = 64) in;
-layout(constant_id = 0) const uint tlasLow = 0u;
-layout(constant_id = 1) const uint tlasHigh = 0u;
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 layout(std430, binding = 1) readonly buffer Frame { uvec4 frame; };
 layout(std430, binding = 2) readonly buffer History { Texel atlas[]; };
 layout(std430, binding = 3) writeonly buffer Result { Ray rays[]; };
 #include "gather.glsl"
+#include "panel.glsl"
 uint hash(uint v) {
     v ^= v >> 16;
     v *= 0x7feb352du;
@@ -40,43 +39,62 @@ int intersect(vec3 p, vec3 d, float limit, out float distance) {
     distance = rayQueryGetIntersectionTEXT(query, true);
     return rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
 }
+// Near the emitter sample the cosine hemisphere: a visible panel hit has
+// unit weight. Far away, uniform area sampling concentrates rays on the panel;
+// its geometric weight is bounded by 4/pi at this distance threshold.
+float hitPanel(vec3 p, vec3 n, vec2 u) {
+    vec2 size = scene[2].xy;
+    vec3 center = scene[1].xyz;
+    vec2 edge = max(abs(center.xz - p.xz) - 0.5 * size, vec2(0));
+    float height = center.y - p.y;
+    if (abs(height) < 1e-6) return 0;
+    vec3 target;
+    float weight;
+    if (dot(edge, edge) + height * height < 0.25 * pow(max(size.x, size.y), 2)) {
+        vec3 axis = abs(n.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0);
+        vec3 tangent = normalize(cross(axis, n));
+        float angle = 2.0 * pi * u.y;
+        vec3 l = sqrt(u.x) * (cos(angle) * tangent + sin(angle) * cross(n, tangent))
+               + sqrt(1.0 - u.x) * n;
+        if (l.y * height <= 0) return 0;
+        target = p + l * (height / l.y);
+        if (any(greaterThan(abs(target.xz - center.xz), 0.5 * size))) return 0;
+        weight = 1.0;
+    } else {
+        vec2 offset = (u - 0.5) * size;
+        target = center + vec3(offset.x, 0, offset.y);
+        vec3 delta = target - p;
+        float r2 = dot(delta, delta);
+        vec3 l = delta * inversesqrt(r2);
+        weight = size.x * size.y * max(dot(n, l), 0) * abs(l.y) / (pi * r2);
+    }
+    return weight > 0 && panelVisible(p, n, target) ? weight : 0;
+}
+
 void main() {
     uint id = gl_GlobalInvocationID.x, probe = id / 64u;
     vec3 pos = gridPosition(probe), d = direction(probe, id % 64u);
     float distance;
     int tri = intersect(pos, d, 4.0, distance);
-    vec3 indirect = vec3(0), full = scene[0].xyz;
+    vec3 indirect = vec3(0);
     if (tri >= 0) {
         // The immutable TLAS uses the same triangle order as these records.
         uint base = 4u + 3u * uint(tri);
         vec3 n = scene[base].xyz, rho = scene[base + 1].xyz;
-        vec3 emitted = scene[base + 2].xyz * uintBitsToFloat(frame.y);
         vec3 hit = pos + d * distance;
         bool back = dot(n, d) > 0;
         if (back)
             n = -n;
-        vec3 bounce = vec3(0), unused;
-        if (frame.x != 0u)
-            irradiance(hit, n, bounce, unused);
-        vec3 direct = scene[0].rgb; // The uniform-sky control has a single unobstructed plane.
-        uint seed = hash(id + frame.x * 32768u);
-        vec2 uv = vec2(rand(seed), rand(seed + 1u)) - 0.5;
-        vec3 lamp = scene[1].xyz + vec3(uv.x * scene[2].x, 0, uv.y * scene[2].y);
-        vec3 delta = lamp - hit;
-        float r = length(delta);
-        if (r > 0.002 && r < 5.0 && all(lessThan(abs(n), vec3(1.001)))) {
-            vec3 l = delta / r;
-            float cosine = max(dot(n, l), 0.0) * abs(l.y);
-            float shadow;
-            if (cosine > 0.0 && any(greaterThan(scene[3].rgb, vec3(0))) &&
-                intersect(hit + n * 0.0003, l, r - 0.001, shadow) < 0)
-                direct += scene[3].rgb * uintBitsToFloat(frame.y) * scene[2].x * scene[2].y *
-                          cosine / (3.14159265 * r * r);
+        vec3 bounce = frame.x == 0u ? vec3(0) : irradiance(hit, n);
+        vec3 direct = scene[0].rgb; // Unobstructed uniform-plane control.
+        if (hasPanel() && abs(dot(n, n) - 1.0) < 0.001) {
+            uint seed = hash(id + frame.x * 32768u);
+            float weight = hitPanel(hit, n, vec2(rand(seed), rand(seed + 1u)));
+            direct += weight * scene[3].rgb * uintBitsToFloat(frame.y);
         }
         indirect = rho * (direct + bounce);
-        full = indirect + emitted;
         if (back)
             distance = -distance;
     }
-    rays[id] = Ray(vec4(d, distance), vec4(indirect, 0), vec4(full, 0));
+    rays[id] = Ray(vec4(d, distance), vec4(indirect, 0));
 }

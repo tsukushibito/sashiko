@@ -77,8 +77,9 @@ def prepare(directory, scene, surface, camera):
         points = np.concatenate((points, (surface.weights * tri).sum(axis=1)))
         normals = np.concatenate((normals, materials[surface.mesh][surface.ids, 0, :3]))
     if camera is not None:
-        points = np.concatenate((points, camera["positions"]))
-        normals = np.concatenate((normals, camera["normals"]))
+        # Ceiling hit of frame 101, probe 232, ray 62, 1 cm above the emitter.
+        points = np.concatenate((points, camera["positions"], [[-0.23987895, 2, -0.08983849]]))
+        normals = np.concatenate((normals, camera["normals"], [[0, -1, 0]]))
     data = np.zeros(((len(points) + 63) // 64 * 64, 2, 4), dtype="<f4")
     data[: len(points), 0, :3], data[: len(points), 1, :3] = points, normals
     data.tofile(directory / "receivers.bin")
@@ -198,7 +199,8 @@ def evaluate(args):
             signal = mean[119]
             patches[patch] = dict(
                 indirect=signal[0].tolist(),
-                full=signal[1].tolist(),
+                direct=signal[1].tolist(),
+                full=(signal[0] + signal[1]).tolist(),
                 cycles_indirect=ref["scenes"][name][patch]["indirect"]["mean"],
                 cycles_direct=ref["scenes"][name][patch]["direct"]["mean"],
             )
@@ -256,6 +258,36 @@ def evaluate(args):
             )
             first = count + 4096 + len(surface.ids)
             result["camera_receivers"] = len(camera["positions"])
+            # Static receivers and geometry: only the authored light intensity changes.
+            direct_series = series[:, :, :, 1, :3]
+            for block, scale in ((direct_series[:120], 1), (direct_series[120:], 0.25)):
+                expected = np.broadcast_to(direct_series[0] * scale, block.shape)
+                np.testing.assert_array_equal(block, expected)
+            # Linear red-channel E/pi, before multiplying by the wall material.
+            # The two Cycles 2048-spp seeds gave 0.06312 and 0.06402 indirect.
+            pixel = first + np.count_nonzero(camera["mask"].ravel()[: 73 * 320 + 57])
+            np.testing.assert_allclose(
+                camera["positions"][pixel - first], [-1, 1.431492, -0.058827], atol=1e-5
+            )
+            indirect, direct = samples[pixel, :, 0]
+            np.testing.assert_allclose(direct, 0.20863, atol=0.003)
+            np.testing.assert_allclose(indirect, 0.06357, atol=0.02)
+            ceiling = samples[first + len(camera["positions"]), 1, 0]
+            # Independent area integral (240 x 240 Gauss-Legendre quadrature).
+            np.testing.assert_allclose(ceiling, 6.8401, atol=0.005)
+            rays = np.fromfile(directory / "probe-232-frame-101-rays.bin", "<f4").reshape(64, 2, 4)
+            direction, reflected = rays[62]
+            hit = [-0.875, 1.375, -0.125] + direction[:3] * abs(direction[3])
+            np.testing.assert_allclose(hit, [-0.23987895, 2, -0.08983849], atol=1e-5)
+            if not np.all((reflected[:3] >= 0) & (reflected[:3] < 8)):
+                raise ValueError("unbounded near-panel reflected radiance")
+            result["lighting_regression"] = dict(
+                wall_pixel_xy=[57, 73],
+                direct_red=float(direct),
+                indirect_red=float(indirect),
+                ceiling_direct=float(ceiling),
+                ceiling_ray_reflected=reflected[:3].tolist(),
+            )
             camera_images(
                 camera,
                 samples[first : first + len(camera["positions"])],

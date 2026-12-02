@@ -5,13 +5,11 @@ const vec3 origin = vec3(-0.875, 0.125, -0.875);
 const float spacing = 0.25;
 struct Texel {
     vec4 indirect;
-    vec4 full;
     vec4 moments;
 };
 struct Ray {
     vec4 directionDistance;
     vec4 indirect;
-    vec4 full;
 };
 
 vec3 gridPosition(uint probe) {

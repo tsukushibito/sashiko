@@ -9,8 +9,8 @@ use crate::core::{
 };
 use BindingType::{StorageRead as Read, StorageReadWrite as Update, StorageWrite as Write};
 
-pub const ATLAS_BYTES: u64 = 512 * 54 * 48;
-pub const RAY_BYTES: u64 = 512 * 64 * 48;
+pub const ATLAS_BYTES: u64 = 512 * 54 * 32;
+pub const RAY_BYTES: u64 = 512 * 64 * 32;
 pub const RECEIVER_BYTES: u64 = 32;
 
 /// Sizes in bytes cover full fixed-dispatch footprints. Receivers are padded to
@@ -33,7 +33,7 @@ pub struct DdgiBuffers {
     pub atlas: BufferHandle,
     /// Position and geometric normal, padded to two vec4s per receiver.
     pub receivers: BufferHandle,
-    /// Reflected-only and full E/pi, two vec4s per receiver.
+    /// Indirect and receiver-evaluated direct E/pi, two vec4s per receiver.
     pub samples: BufferHandle,
 }
 
@@ -100,7 +100,7 @@ impl FixedDdgi {
                     (Read, ATLAS_BYTES),
                     (Write, RAY_BYTES),
                 ],
-                Some(scene),
+                Some(scene.clone()),
             )?,
             make(
                 include_bytes!("../shaders/ddgi/blend.spv"),
@@ -114,11 +114,13 @@ impl FixedDdgi {
                 64,
                 receiver_groups,
                 &[
+                    (Read, 64),
+                    (BindingType::Uniform, 16),
                     (Read, ATLAS_BYTES),
                     (Read, receiver_bytes),
                     (Write, receiver_bytes),
                 ],
-                None,
+                Some(scene),
             )?,
         ];
         Ok(Self {
@@ -167,9 +169,11 @@ impl FixedDdgi {
             "sample DDGI receivers",
             &self.programs[2],
             &[
-                slot(0, b.atlas, ATLAS_BYTES),
-                slot(1, b.receivers, self.receiver_bytes),
-                slot(2, b.samples, self.receiver_bytes),
+                slot(0, b.world, 64),
+                slot(1, b.frame, 16),
+                slot(2, b.atlas, ATLAS_BYTES),
+                slot(3, b.receivers, self.receiver_bytes),
+                slot(4, b.samples, self.receiver_bytes),
             ],
         )?;
         Ok(())

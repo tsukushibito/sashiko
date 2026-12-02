@@ -72,7 +72,7 @@ def camera_images(
 ):
     mask = camera["mask"]
     height, width = mask.shape
-    indirect, full = samples[:, 0], samples[:, 1]
+    indirect, direct = samples[:, 0], samples[:, 1]
 
     def lit_image(irradiance, include_emitter):
         image = np.zeros((height, width, 3))
@@ -86,8 +86,8 @@ def camera_images(
         directory / "camera-lighting.png",
         np.concatenate(
             (
-                lit_image(np.maximum(0, full - indirect), True),
-                lit_image(full, True),
+                lit_image(direct, True),
+                lit_image(direct + indirect, True),
                 lit_image(indirect, False),
             ),
             axis=1,
