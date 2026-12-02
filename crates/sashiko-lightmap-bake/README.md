@@ -12,3 +12,5 @@
 クレートの担当範囲はシーンのスナップショットから表面ライトマップの生成までとする。現行方式の比較には [sashiko-lighting-bake](../sashiko-lighting-bake/) を使う。同クレートが担うプローブや反射のベイクは独立した機能である。
 
 [詳細設計・導入順・受け入れ条件](../../docs/design/lightmap-baker.md)
+
+[光輸送の検証シーンと Blender Cycles の線形参照値](tests/fixtures/cycles/README.md)
