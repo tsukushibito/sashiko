@@ -30,3 +30,7 @@ workspace = true
 [[example]]
 name = "lucy_ddgi"
 required-features = ["vulkan"]
+
+[[example]]
+name = "sponza_ddgi"
+required-features = ["film"]

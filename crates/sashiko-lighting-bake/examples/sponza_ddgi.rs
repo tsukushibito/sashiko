@@ -1,0 +1,239 @@
+//! Offline matched-camera Sponza evaluation. Observer time is separate from the GI update.
+#[path = "sponza_ddgi/raster.rs"]
+mod raster;
+use sashiko_renderer::{
+    core::{
+        GpuTiming,
+        graph::{BufferDesc, GraphCapacity, GraphPool},
+        vulkan::{FrameCapacity, ValidationMode},
+    },
+    ddgi::{
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiTracking, DdgiVolume, PreparedDdgi,
+    },
+};
+use std::{error::Error, fs, io::Write, path::Path, time::Duration};
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const WAIT: Duration = Duration::from_secs(60);
+const PIXELS: usize = 144 * 111;
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let raster = args.last().is_some_and(|s| s == "--raster");
+    let [src, out, mode] = &args[..args.len() - usize::from(raster)] else {
+        return Err("expected fixture, output and full|budget".into());
+    };
+    let src = Path::new(src);
+    let out = Path::new(out);
+    fs::create_dir_all(out)?;
+    let bytes = fs::read(src.join("triangles.bin"))?;
+    let (records, tail) = bytes.as_chunks::<36>();
+    if !tail.is_empty() {
+        return Err("invalid triangle input".into());
+    }
+    let triangles: Vec<_> = records
+        .iter()
+        .map(|r| {
+            std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let k = 12 * i + 4 * j;
+                    f32::from_le_bytes(r[k..k + 4].try_into().unwrap())
+                })
+            })
+        })
+        .collect();
+    let world = fs::read(src.join("world.bin"))?;
+    let receivers = fs::read(src.join("receivers.bin"))?;
+    if world.len() != triangles.len() * 32
+        || receivers.len() != (5 * PIXELS).next_multiple_of(64) * 32
+    {
+        return Err("invalid input size".into());
+    }
+    let timeline = fs::read_to_string(src.join("route.txt"))?
+        .lines()
+        .map(|line| -> Result<[f32; 4]> {
+            let row: Vec<f32> = line
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()?;
+            Ok(row.try_into().map_err(|_| "invalid camera snapshot")?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if timeline.len() != 1500 {
+        return Err("expected 1500 frames".into());
+    }
+    let validation = ValidationMode::default();
+    let grid =
+        DdgiVolume::new([-6., -4., -5.], [6., 4., 5.], [13, 9, 11])?.with_max_ray_distance(35.)?;
+    let (near, far) = match mode.as_str() {
+        "full" => (grid.probe_count(), grid.probe_count()),
+        "budget" => (256, 96),
+        _ => return Err("unknown budget".into()),
+    };
+    let config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
+    if raster {
+        return raster::measure(out, &triangles, &world, &timeline, config, validation);
+    }
+    let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        sashiko_renderer::core::vulkan::RuntimeConfig {
+            staging_bytes: world.len().max(receivers.len()) as u64,
+            ..Default::default()
+        },
+        validation,
+    )?;
+    let mut rt = prepared.runtime;
+    let monitor = rt.validation_monitor();
+    let device = rt.device_info();
+    fs::write(
+        out.join("device.txt"),
+        format!(
+            "{}\n{}\n{validation:?}\n",
+            device.name,
+            device.driver_info.as_deref().unwrap_or("unknown")
+        ),
+    )?;
+    let mut ddgi =
+        PreparedDdgi::tracking(prepared.scene, config, (receivers.len() / 2048).try_into()?)?;
+    let cap = GraphCapacity {
+        upload_bytes: world
+            .len()
+            .max(config.atlas_bytes() as usize)
+            .max(receivers.len()),
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(ddgi.programs())?;
+    let mut pool = GraphPool::new(cap, 8)?;
+    let buffers = [
+        world.len() as u64,
+        config.frame_bytes(),
+        config.ray_bytes(),
+        config.atlas_bytes(),
+        receivers.len() as u64,
+        receivers.len() as u64,
+    ]
+    .into_iter()
+    .map(|size| rt.create_buffer("Sponza evaluation", BufferDesc { size }))
+    .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (i, data) in [
+        (0, &world[..]),
+        (3, &vec![0; config.atlas_bytes() as usize]),
+        (4, &receivers[..]),
+    ] {
+        let mut g = pool.begin()?;
+        let dst = g.import_buffer("initial state", &buffers[i])?;
+        g.upload_buffer("initialize", dst, 0, data)?;
+        g.export_buffer(dst)?;
+        rt.submit(&g.compile()?)?
+            .wait(WAIT)?
+            .ok_or("upload timeout")?;
+    }
+    rt.set_profiling(true)?;
+    let mut metrics = fs::File::create(out.join("frames.csv"))?;
+    writeln!(metrics, "frame,update_gpu_ms")?;
+    let mut history = fs::File::create(out.join("response.bin"))?;
+    let mut pixels = vec![0; 5 * PIXELS * 32];
+    for (index, &[x, y, z, enabled]) in timeline.iter().enumerate() {
+        let frame = index as u32;
+        let make_panel = |x, scale| {
+            DdgiPanel::new(
+                [x, 10.431109, -0.559192],
+                [2.5, 0., 0.],
+                [0., 0., 0.5],
+                [16. * scale; 3],
+            )
+        };
+        let panels = [make_panel(-4.739024, enabled)?, make_panel(2.899622, 1.)?];
+        let previous = timeline[index.saturating_sub(1)][..3].try_into()?;
+        let mut g = pool.begin()?;
+        let mut import = |i: usize| -> Result<_> {
+            Ok(g.import_buffer("DDGI", &rt.refresh_buffer(buffers[i].key())?)?)
+        };
+        let b = DdgiBuffers {
+            world: import(0)?,
+            frame: import(1)?,
+            rays: import(2)?,
+            atlas: import(3)?,
+        };
+        ddgi.update_camera(
+            &mut g,
+            b,
+            DdgiCamera {
+                previous,
+                current: [x, y, z],
+            },
+            DdgiLighting {
+                frame,
+                seed: 0,
+                sky: [0.; 3],
+                panels: &panels,
+            },
+        )?;
+        g.export_buffer(b.frame)?;
+        g.export_buffer(b.atlas)?;
+        let mut update = rt.submit(&g.compile()?)?;
+        let done = update.wait(WAIT)?.ok_or("update timeout")?;
+        let GpuTiming::Available { elapsed, .. } = done.metrics().ok_or("missing metrics")?.gpu
+        else {
+            return Err("no GPU timestamp".into());
+        };
+        writeln!(metrics, "{frame},{:.6}", elapsed.as_secs_f64() * 1000.)?;
+        let mut g = pool.begin()?;
+        let mut import = |i: usize| -> Result<_> {
+            Ok(g.import_buffer("DDGI", &rt.refresh_buffer(buffers[i].key())?)?)
+        };
+        let b = DdgiBuffers {
+            world: import(0)?,
+            frame: import(1)?,
+            rays: import(2)?,
+            atlas: import(3)?,
+        };
+        let r = import(4)?;
+        let s = import(5)?;
+        ddgi.sample(&mut g, b, r, s)?;
+        let capture = g.readback_buffer("camera samples", s, 0, pixels.len() as u64)?;
+        let mut observed = rt
+            .submit(&g.compile()?)?
+            .wait(WAIT)?
+            .ok_or("observer timeout")?;
+        observed.readback_into(capture, &mut pixels)?;
+        for p in pixels[4 * PIXELS * 32..]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .step_by(17)
+        {
+            history.write_all(&p[..12])?;
+        }
+        if let Some(view) = match frame {
+            119 => Some(0),
+            134 => Some(1),
+            149 => Some(2),
+            164 => Some(3),
+            179 | 299 | 539 | 1499 => Some(4),
+            _ => None,
+        } {
+            fs::write(
+                out.join(format!("frame-{frame}.bin")),
+                &pixels[view * PIXELS * 32..(view + 1) * PIXELS * 32],
+            )?;
+        }
+    }
+    drop(ddgi);
+    drop(rt);
+    let report = monitor.report();
+    if !report.is_clean()
+        || (validation == ValidationMode::Required
+            && (report.core_validation != Some(true)
+                || report.synchronization_validation != Some(true)))
+    {
+        return Err(format!("{report:?}").into());
+    }
+    Ok(())
+}

@@ -36,6 +36,49 @@ python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-vk48/lucy-valida
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。発光面の編集元を `RectLight` にすれば、`DdgiPanel::from_rect` で同じ姿勢・色を使え、標準描画には元の面と `reversed()` の面を渡せる。標準の矩形直接光には既存の範囲減衰とシャドウ設定が適用される。評価器の `sample` は受光点で直接光をレイ評価するための別の消費者である。
 4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブの拡散反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_camera.rs)
 
+<a id="sponza-evaluation"></a>
+
+### Sponza の2視点・移動・消灯を再現する
+
+[標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)
+
+リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
+
+```powershell
+$run = "build/tasks/sashiko-qu67"
+$fixture = "$run/fixture"
+& .tools/namaqualand-blender/Scripts/python.exe -B tools/ddgi/sponza_fixture.py $gltf $fixture
+foreach ($mode in "full","budget") {
+    cargo run --release --locked -p sashiko-lighting-bake --features film --example sponza_ddgi -- $fixture "$run/$mode" $mode
+    cargo run --release --locked -p sashiko-lighting-bake --features film --example sponza_ddgi -- $fixture "$run/$mode" $mode --raster
+}
+python -B tools/ddgi/sponza_report.py $run "$run/report"
+```
+
+Vulkan 検証を有効にする実行は features を `film,development-validation` に、出力先を `$run/core-$mode` に置き換える。実機タイムスタンプは診断無効の実行を用いる。幾何の登録、BLAS/TLAS 構築、バッファ・パイプラインの準備は測定前に完了する。初期化と監査用読戻しの完了を待つのはこのオフライン評価器で、製品の描画 API は変更していない。
+
+**O3DE。** Windows ポータブル SDK 26.10 の ScriptOnlyProject を使う。SDK はローカルの `.tools/`、生成プロジェクトとキャプチャは `$run` に置く。以下の `$sdk` は展開先の `o3de_26.10` の絶対パス。初回は SDK 同梱手順に従って Python の準備とエンジン登録を行う。専用プロジェクトの Registry に DiffuseProbeGrid のモジュールとアセット検索フォルダを登録する。[公式配布ページ](https://o3de.org/download/)・[Atom の Diffuse Probe Grid](https://docs.o3de.org/docs/user-guide/components/reference/atom/diffuse-probe-grid/)
+
+```powershell
+$project = "$((Resolve-Path $run).Path)/AtomTest"
+$bin = "$sdk/bin/Windows/profile/Default"
+& "$sdk/scripts/o3de.bat" create-project --project-path $project --template-name ScriptOnlyProject
+python -B tools/ddgi/sponza_atom.py model $project $fixture
+& "$bin/AssetProcessorBatch.exe" "--project-path=$project" --platforms=pc | Out-Host
+foreach ($mode in "full","batched") {
+    $opts = @()
+    if ($mode -eq "batched") { $opts = @("--batched") }
+    python -B tools/ddgi/sponza_atom.py level $project $fixture @opts
+    & "$bin/AssetProcessorBatch.exe" "--project-path=$project" --platforms=pc | Out-Host
+    $env:SPONZA_ATOM_OUTPUT = (New-Item -ItemType Directory -Path "$run/atom-$mode" -Force).FullName
+    $script = (Resolve-Path tools/ddgi/sponza_atom_capture.py).Path
+    Start-Process -Wait -FilePath "$bin/Editor.exe" -WorkingDirectory $bin -ArgumentList @("--project-path=`"$project`"","-rhi=dx12","-NoWelcomeScreen","-autotest_mode","--runpython","`"$script`"")
+}
+python -B tools/ddgi/sponza_atom_report.py $run "$run/report" "$run/atom-full" "$run/atom-batched"
+```
+
+キャプチャ先は各実行で空のディレクトリを指定する。`capture.log` で面光源・格子の実効設定と消灯を確認する。GPU 測定は他方のエンジンを停止して行う。O3DE は主カメラの深度と1/4解像度の照度パスを DDS に書き、2灯とも消す対照も記録する。プローブ数、各点のレイ数、更新周期が違うので、時間と応答・画質を併記する。
+
 <a id="scrolling-volumes"></a>
 
 ### カメラ追従、更新予算と再配置
