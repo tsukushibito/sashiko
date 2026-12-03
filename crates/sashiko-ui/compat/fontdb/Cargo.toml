@@ -1,0 +1,16 @@
+[package]
+name = "fontdb"
+version = "0.23.1"
+edition = "2024"
+publish = false
+description = "Use upstream fontdb 0.24 for cosmic-text 0.19"
+
+[features]
+default = ["std", "fs", "memmap", "fontconfig"]
+std = ["fontdb-upstream/std"]
+fs = ["fontdb-upstream/fs"]
+memmap = ["fontdb-upstream/memmap"]
+fontconfig = ["fontdb-upstream/fontconfig"]
+
+[dependencies]
+fontdb-upstream = { package = "fontdb", version = "=0.24.0", default-features = false }
