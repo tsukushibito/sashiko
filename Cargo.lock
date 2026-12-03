@@ -2635,6 +2635,7 @@ name = "sashiko-ui-renderer"
 version = "0.1.0"
 dependencies = [
  "sashiko-renderer",
+ "sashiko-renderer-core",
  "sashiko-ui",
 ]
 

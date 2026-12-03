@@ -16,3 +16,6 @@ sashiko-renderer = { path = "../sashiko-renderer", version = "0.1.0", default-fe
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+sashiko-renderer-core = { path = "../sashiko-renderer-core", version = "0.1.0", default-features = false }
