@@ -2635,9 +2635,11 @@ dependencies = [
 name = "sashiko-ui-renderer"
 version = "0.1.0"
 dependencies = [
+ "png",
  "sashiko-renderer",
  "sashiko-renderer-core",
  "sashiko-ui",
+ "winit",
 ]
 
 [[package]]

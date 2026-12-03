@@ -4,6 +4,18 @@
 [必要なツール](development.md#必要なツール)、GPUの検証設定は
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
 
+<a id="gui-hud-terminal"></a>
+
+## HUD と壁の操作端末
+
+Windows で次を実行すると、左上の HUD と、室内の斜め向きの端末が同じ HP を表示する。どちらの「回復」ボタンでも HP が 1 増える。10 に達するとボタンが無効になる。Space で端末の前の壁を切り替え、R で HP を 3 に戻し、Esc で終了する。
+
+```powershell
+cargo run --release -p sashiko-ui-renderer --features vulkan,presentation --example gui-hud-terminal -- vulkan --window
+```
+
+D3D12 では機能名と引数の `vulkan` をともに `d3d12` にする。`--window` を省くと、固定座標の押下、共有 HP、両画面のラベル変化、遮蔽と満タンを実機で検査する。`--capture-dir <保存先>` を付けると初期画面、HUD 操作後、端末操作後、遮蔽時の PNG を保存する。初版の API と検証範囲は[GUI 設計](../design/gui-framework.md)・[実機結果](../verification/current.md#gui-hud-terminal)を参照。
+
 <a id="budget-scene"></a>
 
 ## Lucy と実シーンのライトマップ

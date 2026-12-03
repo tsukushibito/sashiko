@@ -8,6 +8,8 @@ publish = false
 [features]
 vulkan = ["sashiko-renderer/vulkan"]
 d3d12 = ["sashiko-renderer/d3d12"]
+presentation = ["sashiko-renderer/presentation"]
+memory-profiling = ["sashiko-renderer/memory-profiling"]
 development-validation = ["sashiko-renderer/development-validation"]
 
 [dependencies]
@@ -18,4 +20,8 @@ sashiko-renderer = { path = "../sashiko-renderer", version = "0.1.0", default-fe
 workspace = true
 
 [dev-dependencies]
+png = "0.18"
 sashiko-renderer-core = { path = "../sashiko-renderer-core", version = "0.1.0", default-features = false }
+
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

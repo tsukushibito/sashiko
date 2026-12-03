@@ -4,6 +4,10 @@ HUD、メニュー、インベントリ、設定画面は、Rust の型付き Bu
 
 ## クレートの依存方向と呼び出し元
 
+初版は `sashiko-ui` と `sashiko-ui-renderer` に実装した。画面は親インデックスと兄弟内 Key を持つ `Element<Action>` 列を `Screen::update` に渡す。入力を一件ずつ適用し、確定した `Screen::paint` の命令を `UiRenderer::record` で指定画像へ記録する。Taffy の Flexbox が親子の配置を計算し、cosmic-text で準備した `TextLayout` を計測と描画に共有する。初版で実装したレイアウトは行・列と明示寸法で、後述する絶対配置・スタイルの拡張は今後の段階に属する。
+
+アトラスは準備時に作る不変の配置世代である。Display List はグリフ ID を保持し、描画時にその世代の UV を解決する。デモの Graph はアップロード時に画素を所有するので、CPU 側で新世代を準備しても投入済みフレームの画像は変わらない。静止画面と数値更新中の計測では固定寸法・準備済み文字列を用いた。新しい文字列の shaping、アトラス再作成、レイアウトの再構築は割り当てを伴う。[起動と操作](../guides/examples.md#gui-hud-terminal)・[測定条件](../verification/current.md#gui-hud-terminal)
+
 Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-renderer` とする。矢印の先が依存先である。
 
 | クレート | 所有する契約と役割 |
