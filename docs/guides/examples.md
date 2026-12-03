@@ -34,7 +34,7 @@ D3D12 では機能名と引数の `vulkan` をともに `d3d12` にする。`--w
 
 ## Lucy と実シーンのライトマップ
 
-新ベイカーは既定で表面照度の各ページに BC6H 圧縮を試す。RGBA32F で比較する場合は `"bc6h": false` を指定する。`max_surface_bytes` を省略すると表面全体の容量上限はなく、必須の `texels_per_metre` と受光面積からページを決める。Namaqualand は 117,278,544 B を上限に指定している。この上限は余白・配置表を含む非圧縮ページの見積もりと、実際に格納する全ページの両方に適用し、超過するとベイクを終了する。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[容量と3視点の画質](../verification/current.md#compact-namaqualand)
+新ベイカーは既定で表面照度の各ページに BC6H 圧縮を試す。RGBA32F で比較する場合は `"bc6h": false` を指定する。`max_surface_bytes` を省略すると表面全体の容量上限はなく、必須の `texels_per_metre` と受光面積からページを決める。Namaqualand は 232,755,648 B を上限に指定している。この上限は余白・配置表を含む非圧縮ページの見積もりと、実際に格納する全ページの両方に適用し、超過するとベイクを終了する。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[32 texels/m の容量](../verification/current.md#lightmap-size-32)・[8 texels/m での3視点の画質](../verification/current.md#compact-namaqualand)
 
 Vulkan Ray Query 対応 GPU と NumPy が必要。Lucy は同梱の Cycles 用 OBJ と室内定義から生成する。`room` 視点で表示できる。ほかのシーンと同様に AgX LUT の入力を用意してから実行する。
 
@@ -47,7 +47,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 既存の Sponza・Bistro・Namaqualand の cook 済みパッケージでは評価用コピーを用意する。再ベイク用の元マニフェストを指すパッケージでは、その `lighting-inputs` もコピーする。`$atlas` には新しい出力ディレクトリ、`$recipe` には `examples/renderer-scenes/assets/<scene>/budget.json` を指定する。次のレシピは Sponza と Bistro の設定。Namaqualand のレシピにはプローブで受光する植生のプリミティブ番号も含まれる。`evaluate` を有効にすると、各ページで別シードの4,096サンプル参照を計測する。
 
 ```json
-{"samples": 2048, "texels_per_metre": 8, "evaluate": true}
+{"samples": 2048, "texels_per_metre": 32, "evaluate": true}
 ```
 
 ```powershell
@@ -249,9 +249,9 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
 
-Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の光の変化に応じて 8・16・32 texels/m を割り当てる。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。滑らかにつながる面は UV 島を共有する。L 字のように空きが大きい島は、分割後の外接矩形が余白込みで元の半分未満になる場合に面の辺で分ける。細長い島の向きと配置幅を調整し、別の島との間にはフィルター用の3テクセルを確保する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
+旧方式の `bake-lighting` 用の Bistro・Sponza・Namaqualand レシピは、静的な受光面の光の変化に応じて 8・16・32 texels/m を割り当てる。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。滑らかにつながる面は UV 島を共有する。L 字のように空きが大きい島は、分割後の外接矩形が余白込みで元の半分未満になる場合に面の辺で分ける。細長い島の向きと配置幅を調整し、別の島との間にはフィルター用の3テクセルを確保する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
 
-表面ライトマップのベイクは適応密度が既定。`lighting_bake.adaptive_surface_density` を `false` にすると固定密度を使う。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
+この旧方式では適応密度が既定。`lighting_bake.adaptive_surface_density` を `false` にすると固定密度を使う。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
 
 不透明な面が材質境界をまたいで閉じ、外向きで内部に視点を含まないと判定できる部分は表面だけをベイクする。布・ひさしなど開いた両面材質や判定の曖昧な部分は両面を持つ。反射プローブとレイの遮蔽には分割前の形状を使う。
 

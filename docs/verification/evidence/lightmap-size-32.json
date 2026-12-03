@@ -1,0 +1,99 @@
+{
+  "sponza": {
+    "scene": "sponza",
+    "view": "gallery",
+    "texels_per_metre": 32,
+    "samples": 2048,
+    "pages": 17,
+    "bc6h_pages": 17,
+    "gpu_image_bytes": 6504976,
+    "unique_page_object_bytes": 6499700,
+    "index_bytes": 1364,
+    "uncompressed_budget_estimate_bytes": 96903776,
+    "previous_limit": null,
+    "limit_for_attach": null,
+    "timings": {
+      "bake": 265.17,
+      "attach": 489.11,
+      "capture": 1.41
+    },
+    "source_sha256": "af57430390a372ede4dc98a6ae74e13ca19bc2cade5c35f8664274c97e1f6275",
+    "packed_base_page_dimensions": {
+      "64x64": 1,
+      "128x128": 3,
+      "256x256": 7,
+      "512x512": 1,
+      "1024x1024": 5
+    },
+    "unique_page_objects": 17,
+    "index_sha256": "5a2c3d0e8c30e5ed9f8fcdde9e2c85943b20c423c7e93ceefb357e0140cee4a5",
+    "rgba32f_pages": 0
+  },
+  "bistro": {
+    "scene": "bistro",
+    "view": "bistro-corner",
+    "texels_per_metre": 32,
+    "samples": 2048,
+    "pages": 186,
+    "bc6h_pages": 178,
+    "gpu_image_bytes": 209191904,
+    "unique_page_object_bytes": 209130584,
+    "index_bytes": 16324,
+    "uncompressed_budget_estimate_bytes": 1237933504,
+    "previous_limit": null,
+    "limit_for_attach": null,
+    "timings": {
+      "bake": 4536.11,
+      "attach": 679.22,
+      "capture": 7.02
+    },
+    "source_sha256": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+    "packed_base_page_dimensions": {
+      "64x64": 2,
+      "128x128": 24,
+      "256x128": 32,
+      "256x256": 39,
+      "512x512": 26,
+      "1024x1024": 63
+    },
+    "unique_page_objects": 186,
+    "index_sha256": "dc9db99d945301b8df5f94c6c190d7c0e65bf8d99fb1847bf76622c17038388d",
+    "rgba32f_pages": 8
+  },
+  "namaqualand": {
+    "scene": "namaqualand",
+    "view": "flowers",
+    "texels_per_metre": 32,
+    "samples": 2048,
+    "pages": 1370,
+    "bc6h_pages": 1370,
+    "gpu_image_bytes": 16430752,
+    "unique_page_object_bytes": 16304592,
+    "index_bytes": 86676,
+    "uncompressed_budget_estimate_bytes": 232755648,
+    "previous_limit": 117278544,
+    "limit_for_attach": 232755648,
+    "timings": {
+      "bake": 409.7,
+      "attach": 289.95,
+      "capture": 7.3
+    },
+    "source_sha256": "bd105933df2ba215497cbb657b9e4089a1d313b37f60e2b0edfffa91e32d0472",
+    "packed_base_page_dimensions": {
+      "32x32": 293,
+      "64x32": 422,
+      "64x64": 312,
+      "128x16": 11,
+      "128x64": 131,
+      "128x128": 135,
+      "256x16": 20,
+      "256x128": 22,
+      "256x256": 2,
+      "512x512": 20,
+      "1024x1024": 2
+    },
+    "unique_page_objects": 1354,
+    "index_sha256": "8a952c62459edc142b9a0d29cf63bbe13ea142210b78cf8ccfa5a869af28cf61",
+    "rgba32f_pages": 0
+  }
+}
