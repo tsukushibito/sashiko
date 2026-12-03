@@ -86,7 +86,9 @@ impl SurfacePageRecord {
             return Ok((self, bytes));
         }
         let peak = bytes[start * 16..]
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|p| raw_float(p, 0).max(raw_float(p, 1)).max(raw_float(p, 2)))
             .fold(0., f32::max);
         let mut exponent = 0;
@@ -410,7 +412,7 @@ mod tests {
     fn hdr_scale_round_trips_rgb_without_scaling_masks_or_flags() {
         for (peak, exponent) in [(65_504f32, 0), (81_132., 1), (131_009., 2)] {
             let (_, mut bytes) = page();
-            for p in bytes[48..].chunks_exact_mut(16) {
+            for p in bytes[48..].as_chunks_mut::<16>().0 {
                 p[..4].copy_from_slice(&peak.to_le_bytes());
             }
             let raw = SurfacePageRecord::from_texels(2, [40, 13], vec![13], &bytes).unwrap();
@@ -421,8 +423,10 @@ mod tests {
             let expanded = compact.expand(record.extent);
             assert_eq!(&expanded[..48], &bytes[..48]);
             for (before, after) in bytes[48..]
-                .chunks_exact(16)
-                .zip(expanded[48..].chunks_exact(16))
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .zip(expanded[48..].as_chunks::<16>().0.iter())
             {
                 assert_eq!(before[12..], after[12..]);
                 assert!((raw_float(after, 0) - peak).abs() < 0.03 * peak);
