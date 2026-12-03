@@ -1,7 +1,10 @@
 //! Device-independent paint commands in logical UI coordinates.
 
+pub mod editor;
 pub mod text;
+pub mod virtual_view;
 pub mod widgets;
+pub use taffy;
 
 /// Half-open rectangle measured from the top left.
 #[derive(Clone, Copy, Debug, PartialEq)]

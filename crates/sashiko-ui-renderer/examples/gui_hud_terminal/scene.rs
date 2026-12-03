@@ -1,4 +1,4 @@
-use super::model::{Game, PANEL, hud_viewport, terminal_transform, wall_transform};
+use super::model::{Game, PANEL, terminal_transform, wall_transform};
 use super::{output_assets, shaders};
 use sashiko_renderer::{
     canvas::{self, CanvasFragment, Layer},
@@ -85,7 +85,7 @@ impl Scene {
             hdr_image,
             hdr_fill,
             output,
-            ui: UiRenderer::with_capacity(16),
+            ui: UiRenderer::with_capacity(64),
             raster,
             resources,
             samplers,
@@ -151,7 +151,7 @@ impl Scene {
         let scene_view = graph.image_view(scene, 0, 0)?;
         self.output
             .tone_map(graph, "tone map world", scene_view, linear, 1.)?;
-        let [x, y, width, height] = hud_viewport(extent, scale);
+        let [x, y, width, height] = game.viewport(extent, scale);
         if width > 0 && height > 0 {
             self.ui
                 .record(

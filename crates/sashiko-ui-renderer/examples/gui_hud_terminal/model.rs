@@ -1,6 +1,9 @@
 use sashiko_ui::{
+    Rect,
+    editor::TextEditor,
     text::{TextEngine, TextLayout},
-    widgets::{Axis, Element, Input, Screen},
+    virtual_view::VirtualGrid,
+    widgets::{Axis, ControlKind, Direction, Element, Input, Screen, ValueControl, Widget},
 };
 use sashiko_ui_renderer::atlas::GlyphAtlas;
 use std::sync::Arc;
@@ -74,9 +77,33 @@ pub enum Place {
 #[derive(Clone, Copy)]
 pub enum Action {
     Heal,
+    Select(usize),
+    Wall(bool),
+    Columns(std::num::NonZeroUsize),
+    Intensity(usize),
 }
 
 pub struct Game {
+    pub moving_hud: bool,
+    hud_position: Option<[f32; 2]>,
+    hud_grab: Option<[f32; 2]>,
+    thumb_grab: Option<f32>,
+    pub editing: bool,
+    pub editor: TextEditor,
+    pub caret: [f32; 2],
+    fonts: TextEngine,
+    edited_layout: Option<Arc<TextLayout>>,
+    settings: bool,
+    settings_actions: [Arc<[Action]>; 3],
+    settings_labels: [Arc<TextLayout>; 3],
+    intensity: usize,
+    inventory: Option<VirtualGrid>,
+    columns: std::num::NonZeroUsize,
+    cells: Vec<Element<Action>>,
+    selected: Option<usize>,
+    items: Vec<u64>,
+    drag: Option<usize>,
+    pickup: Option<usize>,
     pub hud: Screen<Action>,
     pub terminal: Screen<Action>,
     pub atlas: GlyphAtlas,
@@ -102,11 +129,47 @@ impl Game {
             |s: &str| Arc::new(fonts.prepare(s, "Noto Sans JP", 14., 20., None).unwrap());
         let hp_labels: Vec<_> = (0..=10).map(|hp| label(&format!("HP {hp}/10"))).collect();
         let heal = label("回復");
-        let atlas =
-            GlyphAtlas::prepare(128, 64, hp_labels.iter().chain([&heal]).map(Arc::as_ref)).unwrap();
+        let settings_labels = ["Wall", "Columns", "Intensity"].map(&mut label);
+        let atlas = GlyphAtlas::prepare(
+            128,
+            64,
+            hp_labels
+                .iter()
+                .chain([&heal])
+                .chain(&settings_labels)
+                .map(Arc::as_ref),
+        )
+        .unwrap();
         let mut game = Self {
-            hud: Screen::with_capacity(4, 16),
-            terminal: Screen::with_capacity(4, 16),
+            moving_hud: false,
+            hud_position: None,
+            hud_grab: None,
+            thumb_grab: None,
+            editing: false,
+            editor: TextEditor::default(),
+            caret: [0.; 2],
+            fonts,
+            edited_layout: None,
+            settings: false,
+            settings_actions: [
+                Arc::new([Action::Wall(false), Action::Wall(true)]),
+                Arc::new([
+                    Action::Columns(4.try_into().unwrap()),
+                    Action::Columns(6.try_into().unwrap()),
+                ]),
+                (0..5).map(Action::Intensity).collect(),
+            ],
+            settings_labels,
+            intensity: 4,
+            inventory: None,
+            columns: std::num::NonZeroUsize::new(6).unwrap(),
+            cells: Vec::with_capacity(64),
+            selected: None,
+            items: (0..10_000).collect(),
+            drag: None,
+            pickup: None,
+            hud: Screen::with_capacity(64, 64),
+            terminal: Screen::with_capacity(64, 64),
             hp_labels,
             heal,
             atlas,
@@ -117,7 +180,288 @@ impl Game {
         game.refresh();
         game
     }
+    pub fn toggle_inventory(&mut self) {
+        self.cancel();
+        self.editing = false;
+        self.settings = false;
+        self.inventory = if self.inventory.is_some() {
+            None
+        } else {
+            VirtualGrid::new(self.items.len(), self.columns, 24., PANEL)
+        };
+        self.refresh();
+    }
+
+    pub fn scroll(&mut self, delta: f64) {
+        if let Some(grid) = &mut self.inventory {
+            grid.scroll_to(grid.offset() + delta);
+            self.refresh();
+        }
+    }
+
+    pub fn reflow(&mut self) {
+        let Some(old) = self.inventory else { return };
+        let anchor = old.anchor(|i| self.items[i]);
+        self.columns =
+            std::num::NonZeroUsize::new(if self.columns.get() == 6 { 4 } else { 6 }).unwrap();
+        let mut grid = VirtualGrid::new(self.items.len(), self.columns, 24., PANEL).unwrap();
+        if let Some(anchor) = anchor {
+            grid.restore(anchor, |key| {
+                self.items.iter().position(|&item| item == key)
+            });
+        }
+        self.inventory = Some(grid);
+        self.refresh();
+    }
+
+    pub fn toggle_settings(&mut self) {
+        self.cancel();
+        self.editing = false;
+        self.settings = !self.settings;
+        self.inventory = None;
+        self.refresh();
+        if self.settings {
+            self.hud.input(Input::FocusNext);
+        }
+    }
+
+    pub fn navigate(&mut self, horizontal: isize, vertical: isize) {
+        if self.settings {
+            let input = if horizontal != 0 {
+                Input::Adjust(horizontal as i32)
+            } else if vertical < 0 {
+                Input::Navigate(Direction::Up)
+            } else {
+                Input::Navigate(Direction::Down)
+            };
+            if let Some(a) = self.hud.input(input).action {
+                self.apply(a);
+            }
+            return;
+        }
+        let Some(grid) = &mut self.inventory else {
+            return;
+        };
+        let from = self.selected.unwrap_or_else(|| grid.visible(0).start);
+        let next = from
+            .saturating_add_signed(horizontal + vertical * self.columns.get() as isize)
+            .min(self.items.len() - 1);
+        grid.reveal(next);
+        self.selected = Some(next);
+        self.refresh();
+    }
+
+    pub fn confirm(&mut self) {
+        if self.settings {
+            if let Some(a) = self.hud.input(Input::Activate).action {
+                self.apply(a);
+            }
+            return;
+        }
+        if let (Some(grid), Some(slot)) = (self.inventory, self.selected) {
+            if !grid.visible(0).contains(&slot) {
+                return;
+            }
+            if let Some(from) = self.pickup.take() {
+                self.items.swap(from, slot);
+            } else {
+                self.pickup = Some(slot);
+            }
+            self.refresh();
+        }
+    }
+
+    pub fn toggle_editor(&mut self) {
+        self.cancel();
+        self.settings = false;
+        self.inventory = None;
+        self.editing = !self.editing;
+        if self.editing {
+            self.edit(|e| e.set_preedit(""));
+        } else {
+            self.refresh();
+        }
+    }
+
+    /// Prepare the edited text and atlas together, keeping the previous view
+    /// if the sample font, atlas or retained screen cannot hold the new text.
+    pub fn edit(&mut self, change: impl FnOnce(&mut TextEditor)) -> bool {
+        let mut next = self.editor.clone();
+        change(&mut next);
+        let [before, composition, after] = next.display_parts();
+        let display = [before, composition, after].concat();
+        let (anchor, caret) = next.display_selection();
+        let Ok(layout) = self.fonts.prepare_editor(
+            &display,
+            "Noto Sans JP",
+            [12., 15.],
+            PANEL[0] - 2.,
+            anchor,
+            caret,
+        ) else {
+            return false;
+        };
+        if layout.glyphs().len().max(1) + layout.selection().len() + 2 > 64 {
+            return false;
+        }
+        let Ok(atlas) = GlyphAtlas::prepare(
+            128,
+            64,
+            self.hp_labels
+                .iter()
+                .chain([&self.heal])
+                .chain(&self.settings_labels)
+                .map(Arc::as_ref)
+                .chain([&layout]),
+        ) else {
+            return false;
+        };
+        self.edited_layout = Some(Arc::new(layout));
+        self.atlas = atlas;
+        self.editor = next;
+        self.refresh();
+        true
+    }
+
     fn refresh(&mut self) {
+        if self.editing
+            && let Some(layout) = &self.edited_layout
+        {
+            let caret = layout.caret().unwrap_or(Rect {
+                min: [0., 0.],
+                max: [1., 15.],
+            });
+            let scroll = (caret.max[1] - PANEL[1]).max(0.);
+            let translate = |mut r: Rect| {
+                r.min[1] -= scroll;
+                r.max[1] -= scroll;
+                r
+            };
+            self.cells.clear();
+            self.cells.push(Element::panel(
+                0,
+                None,
+                PANEL,
+                Axis::Column,
+                [0.025, 0.04, 0.06, 1.],
+            ));
+            for (i, rect) in layout.selection().iter().enumerate() {
+                self.cells.push(
+                    Element::panel(
+                        i as u64 + 3,
+                        Some(0),
+                        [0.; 2],
+                        Axis::Row,
+                        [0.12, 0.32, 0.6, 1.],
+                    )
+                    .placed(translate(*rect)),
+                );
+            }
+            self.cells
+                .push(Element::text(1, 0, layout.clone()).placed(translate(Rect {
+                    min: [0.; 2],
+                    max: [PANEL[0], layout.size()[1]],
+                })));
+            let caret = translate(caret);
+            self.caret = caret.min;
+            self.cells
+                .push(Element::panel(2, Some(0), [0.; 2], Axis::Row, [1.; 4]).placed(caret));
+            for view in [&mut self.hud, &mut self.terminal] {
+                view.update(&self.cells, PANEL).unwrap();
+            }
+            return;
+        }
+        if self.settings {
+            self.cells.clear();
+            self.cells.push(Element::panel(
+                0,
+                None,
+                PANEL,
+                Axis::Column,
+                [0.025, 0.04, 0.06, 1.],
+            ));
+            let values = [
+                usize::from(self.wall),
+                usize::from(self.columns.get() == 6),
+                self.intensity,
+            ];
+            for (i, kind) in [
+                ControlKind::Checkbox,
+                ControlKind::Select,
+                ControlKind::Slider,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let parent = self.cells.len();
+                let control = Widget::Control(ValueControl {
+                    kind,
+                    actions: self.settings_actions[i].clone(),
+                    selected: values[i],
+                    enabled: true,
+                });
+                self.cells
+                    .push(Element::leaf(i as u64, 0, [96., 16.], control));
+                self.cells
+                    .push(Element::text(0, parent, self.settings_labels[i].clone()));
+            }
+            for view in [&mut self.hud, &mut self.terminal] {
+                view.update(&self.cells, PANEL).unwrap();
+            }
+            return;
+        }
+        if let Some(grid) = self.inventory {
+            self.cells.clear();
+            self.cells.push(Element::panel(
+                0,
+                None,
+                PANEL,
+                Axis::Row,
+                [0.025, 0.04, 0.06, 1.],
+            ));
+            for i in grid.visible(1) {
+                let item = self.items[i];
+                let mut bounds = grid.bounds(i).unwrap();
+                bounds.min[0] *= (PANEL[0] - 5.) / PANEL[0];
+                bounds.max[0] *= (PANEL[0] - 5.) / PANEL[0];
+                bounds.max = bounds.max.map(|v| v - 1.);
+                let parent = self.cells.len();
+                self.cells.push(
+                    Element::button(item, 0, [0.; 2], Action::Select(i), true).placed(bounds),
+                );
+                let color = if self.pickup == Some(i) {
+                    [0.1, 0.8, 0.8, 1.]
+                } else if self.selected == Some(i) {
+                    [0.9, 0.75, 0.1, 1.]
+                } else {
+                    [
+                        0.2 + (item % 3) as f32 * 0.16,
+                        0.18 + (item % 5) as f32 * 0.10,
+                        0.08 + self.intensity as f32 * 0.06,
+                        1.,
+                    ]
+                };
+                self.cells.push(
+                    Element::panel(0, Some(parent), [0.; 2], Axis::Row, color).placed(Rect {
+                        min: [3., 4.],
+                        max: [bounds.max[0] - bounds.min[0] - 3., 17.],
+                    }),
+                );
+            }
+            let [top, height] = grid.thumb(5.);
+            self.cells.push(
+                Element::panel(u64::MAX, Some(0), [0.; 2], Axis::Row, [0.6, 0.7, 0.8, 1.]).placed(
+                    Rect {
+                        min: [PANEL[0] - 4., top],
+                        max: [PANEL[0], top + height],
+                    },
+                ),
+            );
+            for view in [&mut self.hud, &mut self.terminal] {
+                view.update(&self.cells, PANEL).unwrap();
+            }
+            return;
+        }
         let mut hp = Element::text(1, 0, Arc::clone(&self.hp_labels[self.hp]));
         hp.size = [96., 24.];
         let elements = [
@@ -130,11 +474,19 @@ impl Game {
             view.update(&elements, PANEL).unwrap();
         }
     }
-    pub fn pointer(&mut self, p: [f32; 2], extent: [u32; 2], hud_scale: f32, pressed: bool) {
-        if extent.contains(&0) {
-            return;
+    pub fn viewport(&self, extent: [u32; 2], scale: f32) -> [u32; 4] {
+        let [mut x, mut y, w, h] = hud_viewport(extent, scale);
+        if let Some([u, v]) = self.hud_position {
+            x = (u * (extent[0] - w) as f32).round() as u32;
+            y = (v * (extent[1] - h) as f32).round() as u32;
         }
-        let [x, y, width, height] = hud_viewport(extent, hud_scale);
+        [x, y, w, h]
+    }
+    fn target(&self, p: [f32; 2], extent: [u32; 2], scale: f32) -> Option<(Place, [f32; 2])> {
+        if extent.contains(&0) {
+            return None;
+        }
+        let [x, y, width, height] = self.viewport(extent, scale);
         let logical = [
             (p[0] - x as f32) * PANEL[0] / width as f32,
             (p[1] - y as f32) * PANEL[1] / height as f32,
@@ -143,14 +495,80 @@ impl Game {
             2. * p[0] / extent[0] as f32 - 1.,
             2. * p[1] / extent[1] as f32 - 1.,
         ];
-        let target = if (0..2).all(|a| logical[a] >= 0. && logical[a] < PANEL[a]) {
+        if (0..2).all(|a| logical[a] >= 0. && logical[a] < PANEL[a]) {
             Some((Place::Hud, logical))
         } else {
             terminal_hit(ndc, extent[0] as f32 / extent[1] as f32, self.wall)
                 .map(|p| (Place::Terminal, p))
+        }
+    }
+    pub fn scroll_drag(&mut self, p: [f32; 2], extent: [u32; 2], scale: f32, elapsed: f64) {
+        if self.drag.is_none() {
+            return;
+        }
+        let Some((_, local)) = self
+            .target(p, extent, scale)
+            .filter(|(place, _)| Some(*place) == self.captured)
+        else {
+            return;
         };
+        let edge = 6.;
+        let speed = ((local[1] - (PANEL[1] - edge)).max(0.) - (edge - local[1]).max(0.)) / edge;
+        if speed != 0. {
+            self.scroll(f64::from(speed) * 96. * elapsed.min(0.1));
+        }
+    }
+    pub fn motion(&mut self, p: [f32; 2], extent: [u32; 2], scale: f32) {
+        if let Some(grab) = self.hud_grab {
+            let [_, _, w, h] = self.viewport(extent, scale);
+            let travel = [extent[0] - w, extent[1] - h];
+            self.hud_position = Some(std::array::from_fn(|i| {
+                ((p[i] - grab[i]) / travel[i].max(1) as f32).clamp(0., 1.)
+            }));
+        } else if let Some((place, local)) = self
+            .target(p, extent, scale)
+            .filter(|(place, _)| Some(*place) == self.captured)
+        {
+            if let (Some(grab), Some(grid)) = (self.thumb_grab, &mut self.inventory) {
+                grid.drag_thumb(local[1] - grab, 5.);
+                self.refresh();
+            } else {
+                let screen = match place {
+                    Place::Hud => &mut self.hud,
+                    Place::Terminal => &mut self.terminal,
+                };
+                if let Some(a) = screen.input(Input::Move(local)).action {
+                    self.apply(a);
+                }
+            }
+        }
+    }
+    pub fn pointer(&mut self, p: [f32; 2], extent: [u32; 2], hud_scale: f32, pressed: bool) {
+        let target = self.target(p, extent, hud_scale);
         if pressed {
             self.cancel();
+            if self.moving_hud && matches!(target, Some((Place::Hud, _))) {
+                let [x, y, _, _] = self.viewport(extent, hud_scale);
+                self.hud_grab = Some([p[0] - x as f32, p[1] - y as f32]);
+                return;
+            }
+            if let (Some((place, local)), Some(grid)) = (target, self.inventory)
+                && local[0] >= PANEL[0] - 5.
+            {
+                let [top, h] = grid.thumb(5.);
+                self.thumb_grab = Some(if (top..top + h).contains(&local[1]) {
+                    local[1] - top
+                } else {
+                    h * 0.5
+                });
+                self.captured = Some(place);
+                self.motion(p, extent, hud_scale);
+                return;
+            }
+        } else if self.hud_grab.is_some() || self.thumb_grab.is_some() {
+            self.motion(p, extent, hud_scale);
+            self.cancel();
+            return;
         }
         let place = if pressed {
             target.map(|(place, _)| place)
@@ -170,15 +588,47 @@ impl Game {
             None => Input::Cancel,
         };
         let response = screen.input(event);
+        match event {
+            Input::Press(p) => {
+                self.drag = match screen.action_at(p) {
+                    Some(Action::Select(i)) => Some(i),
+                    _ => None,
+                };
+            }
+            Input::Release(p) => {
+                if let (Some(from), Some(Action::Select(to))) =
+                    (self.drag.take(), screen.action_at(p))
+                {
+                    self.items.swap(from, to);
+                    self.selected = Some(to);
+                    self.refresh();
+                    return;
+                }
+            }
+            _ => self.drag = None,
+        }
         if pressed && response.consumed {
             self.captured = Some(place);
         }
-        if let Some(Action::Heal) = response.action {
-            self.hp = (self.hp + 1).min(10);
-            self.refresh();
+        if let Some(action) = response.action {
+            self.apply(action);
         }
     }
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Heal => self.hp = (self.hp + 1).min(10),
+            Action::Select(i) => self.selected = Some(i),
+            Action::Wall(wall) => self.wall = wall,
+            Action::Columns(columns) => self.columns = columns,
+            Action::Intensity(value) => self.intensity = value,
+        }
+        self.refresh();
+    }
     pub fn cancel(&mut self) {
+        self.hud_grab = None;
+        self.thumb_grab = None;
+        self.drag = None;
+        self.pickup = None;
         self.captured = None;
         self.hud.input(Input::Cancel);
         self.terminal.input(Input::Cancel);

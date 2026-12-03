@@ -19,6 +19,17 @@ allow = ["Apache-2.0", "ISC", "MIT", "Unicode-3.0"]
 # This does not exempt any third-party dependency or assign the project a license.
 ignore = true
 
+# The Windows GUI example uses the Boost-licensed clipboard binding and its error type.
+[[licenses.exceptions]]
+name = "clipboard-win"
+version = "=5.4.3"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+name = "error-code"
+version = "=3.4.0"
+allow = ["BSL-1.0"]
+
 # The offline tangent generator retains the original MikkTSpace Zlib license.
 [[licenses.exceptions]]
 name = "bevy_mikktspace"

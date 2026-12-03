@@ -12,5 +12,6 @@ development-validation = []
 workspace = true
 
 [dependencies]
+unicode-segmentation = "1.13"
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
-taffy = { version = "=0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+taffy = { version = "=0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }

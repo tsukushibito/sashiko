@@ -17,6 +17,7 @@ pub struct TextEngine {
 
 #[derive(Debug)]
 pub enum TextError {
+    InvalidCursor,
     NoFontFaces,
     InvalidMetrics,
     MissingGlyph,
@@ -53,11 +54,19 @@ pub struct PositionedGlyph {
 }
 
 pub struct TextLayout {
+    caret: Option<Rect>,
+    selection: Vec<Rect>,
     size: [f32; 2],
     glyphs: Vec<PositionedGlyph>,
 }
 
 impl TextLayout {
+    pub fn caret(&self) -> Option<Rect> {
+        self.caret
+    }
+    pub fn selection(&self) -> &[Rect] {
+        &self.selection
+    }
     /// Visit paint commands without rebuilding the shaped run.
     pub fn draws(&self, origin: [f32; 2], clip: Option<Rect>) -> impl Iterator<Item = Draw> + '_ {
         self.glyphs.iter().map(move |glyph| {
@@ -108,6 +117,41 @@ impl TextEngine {
         line_height: f32,
         wrap_width: Option<f32>,
     ) -> Result<TextLayout, TextError> {
+        self.shape(text, family, font_size, line_height, wrap_width, None)
+    }
+
+    /// Byte offsets refer to the LF-separated display text after IME composition.
+    pub fn prepare_editor(
+        &mut self,
+        text: &str,
+        family: &str,
+        metrics: [f32; 2],
+        width: f32,
+        anchor: usize,
+        caret: usize,
+    ) -> Result<TextLayout, TextError> {
+        if !text.is_char_boundary(anchor) || !text.is_char_boundary(caret) {
+            return Err(TextError::InvalidCursor);
+        }
+        self.shape(
+            text,
+            family,
+            metrics[0],
+            metrics[1],
+            Some(width),
+            Some([anchor, caret]),
+        )
+    }
+
+    fn shape(
+        &mut self,
+        text: &str,
+        family: &str,
+        font_size: f32,
+        line_height: f32,
+        wrap_width: Option<f32>,
+        selection: Option<[usize; 2]>,
+    ) -> Result<TextLayout, TextError> {
         if [font_size, line_height]
             .into_iter()
             .chain(wrap_width)
@@ -125,10 +169,39 @@ impl TextEngine {
         );
         buffer.shape_until_scroll(&mut self.fonts, false);
         let mut layout = TextLayout {
+            caret: None,
+            selection: Vec::new(),
             size: [0.0; 2],
             glyphs: Vec::new(),
         };
+        let cursors = selection.map(|offsets| {
+            offsets.map(|offset| {
+                let before = &text[..offset];
+                let line = before.bytes().filter(|&b| b == b'\n').count();
+                let index = before.rsplit('\n').next().unwrap_or_default().len();
+                cosmic_text::Cursor::new(line, index)
+            })
+        });
+        if let Some([_, caret]) = cursors
+            && let Some((x, y)) = buffer.cursor_position(&caret)
+        {
+            layout.caret = Some(Rect {
+                min: [x, y],
+                max: [x + 1., y + line_height],
+            });
+        }
         for run in buffer.layout_runs() {
+            if let Some([a, b]) = cursors {
+                let (start, end) = (a.min(b), a.max(b));
+                if start != end && (start.line..=end.line).contains(&run.line_i) {
+                    layout
+                        .selection
+                        .extend(run.highlight(start, end).map(|(x, w)| Rect {
+                            min: [x, run.line_top],
+                            max: [x + w, run.line_top + run.line_height],
+                        }));
+                }
+            }
             layout.size[0] = layout.size[0].max(run.line_w);
             layout.size[1] = layout.size[1].max(run.line_top + run.line_height);
             for glyph in run.glyphs {

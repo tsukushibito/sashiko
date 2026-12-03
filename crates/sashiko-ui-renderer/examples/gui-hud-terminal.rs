@@ -88,6 +88,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 assert!(delta.is_allocation_free());
             }
         }
+        game.toggle_inventory();
+        for _ in 0..4 {
+            game.scroll(11.);
+            capture_into(&mut game, &mut pixels)?;
+        }
+        let start = Snapshot::now();
+        for _ in 0..20 {
+            game.scroll(11.);
+            capture_into(&mut game, &mut pixels)?;
+        }
+        let delta = Snapshot::now().since(start);
+        println!("scrolling inventory: {delta:?}");
+        assert!(delta.is_allocation_free());
         return validation::check_validation(runtime);
     }
     let mut capture = |game: &mut model::Game| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -160,6 +173,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(game.hp, 10);
     game.reset();
     assert_eq!(game.hp, 3);
+    game.wall = false;
+    game.toggle_inventory();
+    let inventory = capture(&mut game)?;
+    game.pointer([12., 12.], extent, 1., true);
+    game.scroll_drag([12., 53.], extent, 1., 0.1);
+    game.pointer([35., 40.], extent, 1., false);
+    game.scroll(5011.);
+    game.reflow();
+    game.navigate(0, 1);
+    game.confirm();
+    game.navigate(1, 0);
+    game.confirm();
+    let reflowed = capture(&mut game)?;
+    assert!(changed(&inventory, &reflowed, [6, 6, 102, 54]));
+    assert!(changed(&inventory, &reflowed, [125, 50, 225, 100]));
+    game.toggle_settings();
+    game.navigate(0, 1);
+    game.confirm();
+    let settings = capture(&mut game)?;
+    assert!(changed(&settings, &reflowed, [6, 6, 102, 54]));
+    game.toggle_editor();
+    assert!(game.edit(|e| e.insert("HP 10/10\n回復")));
+    assert!(game.edit(|e| e.select_all()));
+    let editing = capture(&mut game)?;
+    assert!(changed(&editing, &settings, [6, 6, 102, 54]));
+    game.moving_hud = true;
+    game.pointer([20., 20.], extent, 1., true);
+    game.motion([80., 70.], extent, 1.);
+    game.pointer([80., 70.], extent, 1., false);
+    assert_eq!(game.viewport(extent, 1.)[..2], [66, 56]);
     println!("HUD, perspective terminal, occlusion and full HP verified");
     validation::check_validation(runtime)
 }

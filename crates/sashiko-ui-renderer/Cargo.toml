@@ -24,4 +24,6 @@ png = "0.18"
 sashiko-renderer-core = { path = "../sashiko-renderer-core", version = "0.1.0", default-features = false }
 
 [target.'cfg(windows)'.dev-dependencies]
+clipboard-win = "5.4"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_XboxController"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

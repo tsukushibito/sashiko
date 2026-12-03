@@ -111,6 +111,9 @@ impl Display {
     }
 }
 struct Host {
+    last_input_tick: std::time::Instant,
+    modifiers: winit::keyboard::ModifiersState,
+    pad_buttons: u16,
     #[cfg(feature = "memory-profiling")]
     measure: Option<[sashiko_renderer::core::measurement::Snapshot; 2]>,
     smoke: bool,
@@ -139,6 +142,75 @@ impl ApplicationHandler for Host {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(d) = &mut self.display else { return };
         match event {
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::Ime(event) if self.game.editing => {
+                use winit::event::Ime;
+                match event {
+                    Ime::Commit(s) => {
+                        self.game.edit(|e| e.insert(&s));
+                    }
+                    Ime::Preedit(s, selection) => {
+                        self.game.edit(|e| e.compose(&s, selection));
+                    }
+                    Ime::Disabled => {
+                        self.game.edit(|e| e.set_preedit(""));
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && self.game.editing =>
+            {
+                let shift = self.modifiers.shift_key();
+                let ctrl = self.modifiers.control_key();
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Escape | KeyCode::F2) => {
+                        self.game.toggle_editor();
+                        d.window.set_ime_allowed(false);
+                    }
+                    PhysicalKey::Code(KeyCode::KeyA) if ctrl => {
+                        self.game.edit(|e| e.select_all());
+                    }
+                    PhysicalKey::Code(KeyCode::KeyC | KeyCode::KeyX) if ctrl => {
+                        if !self.game.editor.selected().is_empty()
+                            && clipboard_win::set_clipboard_string(self.game.editor.selected())
+                                .is_ok()
+                            && event.physical_key == PhysicalKey::Code(KeyCode::KeyX)
+                        {
+                            self.game.edit(|e| e.insert(""));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::KeyV) if ctrl => {
+                        if let Ok(s) = clipboard_win::get_clipboard_string() {
+                            self.game.edit(|e| e.insert(&s.replace("\r\n", "\n")));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
+                        self.game.edit(|e| {
+                            e.move_grapheme(
+                                event.physical_key == PhysicalKey::Code(KeyCode::ArrowRight),
+                                shift,
+                            )
+                        });
+                    }
+                    PhysicalKey::Code(KeyCode::Backspace | KeyCode::Delete) => {
+                        self.game.edit(|e| {
+                            e.delete(event.physical_key == PhysicalKey::Code(KeyCode::Delete))
+                        });
+                    }
+                    PhysicalKey::Code(KeyCode::Enter) => {
+                        self.game.edit(|e| e.insert("\n"));
+                    }
+                    _ if !ctrl => {
+                        if let Some(s) = event.text
+                            && s.chars().all(|c| !c.is_control())
+                        {
+                            self.game.edit(|e| e.insert(&s));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
@@ -150,7 +222,14 @@ impl ApplicationHandler for Host {
                 d.presenter.resize(size.width, size.height);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Some([position.x as f32, position.y as f32])
+                let p = [position.x as f32, position.y as f32];
+                self.cursor = Some(p);
+                let size = d.window.inner_size();
+                self.game.motion(
+                    p,
+                    [size.width, size.height],
+                    d.window.scale_factor() as f32 * 2.,
+                );
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -167,6 +246,15 @@ impl ApplicationHandler for Host {
                     );
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let pixels = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 24.,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => {
+                        p.y / (d.window.scale_factor() * 2.)
+                    }
+                };
+                self.game.scroll(-pixels);
+            }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
@@ -176,11 +264,82 @@ impl ApplicationHandler for Host {
                         self.game.cancel();
                     }
                     PhysicalKey::Code(KeyCode::KeyR) => self.game.reset(),
+                    PhysicalKey::Code(KeyCode::KeyI) => self.game.toggle_inventory(),
+                    PhysicalKey::Code(KeyCode::F3) => {
+                        self.game.cancel();
+                        self.game.moving_hud = !self.game.moving_hud;
+                    }
+                    PhysicalKey::Code(KeyCode::KeyS) => self.game.toggle_settings(),
+                    PhysicalKey::Code(KeyCode::F2) => {
+                        self.game.toggle_editor();
+                        d.window.set_ime_allowed(true);
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => self.game.navigate(-1, 0),
+                    PhysicalKey::Code(KeyCode::ArrowRight) => self.game.navigate(1, 0),
+                    PhysicalKey::Code(KeyCode::ArrowUp) => self.game.navigate(0, -1),
+                    PhysicalKey::Code(KeyCode::ArrowDown) => self.game.navigate(0, 1),
+                    PhysicalKey::Code(KeyCode::Enter) => self.game.confirm(),
+                    PhysicalKey::Code(KeyCode::KeyG) => self.game.reflow(),
+                    PhysicalKey::Code(KeyCode::PageDown) => self.game.scroll(48.),
+                    PhysicalKey::Code(KeyCode::PageUp) => self.game.scroll(-48.),
                     PhysicalKey::Code(KeyCode::Escape) => events.exit(),
                     _ => {}
                 }
             }
             WindowEvent::RedrawRequested => {
+                let now = std::time::Instant::now();
+                let elapsed = now.duration_since(self.last_input_tick).as_secs_f64();
+                self.last_input_tick = now;
+                if let Some(cursor) = self.cursor {
+                    self.game.scroll_drag(
+                        cursor,
+                        d.extent,
+                        d.window.scale_factor() as f32 * 2.,
+                        elapsed,
+                    );
+                }
+                if self.game.editing {
+                    let [x, y, w, h] = self
+                        .game
+                        .viewport(d.extent, d.window.scale_factor() as f32 * 2.);
+                    let [cx, cy] = self.game.caret;
+                    d.window.set_ime_cursor_area(
+                        winit::dpi::PhysicalPosition::new(
+                            x as f32 + cx * w as f32 / super::model::PANEL[0],
+                            y as f32 + cy * h as f32 / super::model::PANEL[1],
+                        ),
+                        winit::dpi::PhysicalSize::new(
+                            1u32,
+                            (15. * h as f32 / super::model::PANEL[1]).ceil() as u32,
+                        ),
+                    );
+                }
+                use windows_sys::Win32::UI::Input::XboxController::*;
+                let mut state = XINPUT_STATE::default();
+                // SAFETY: slot zero writes one XINPUT_STATE to a live local.
+                let connected = unsafe { XInputGetState(0, &mut state) } == 0;
+                let buttons = if connected { state.Gamepad.wButtons } else { 0 };
+                let pressed = buttons & !self.pad_buttons;
+                self.pad_buttons = buttons;
+                if d.window.has_focus() && !self.game.editing {
+                    if pressed & XINPUT_GAMEPAD_Y != 0 {
+                        self.game.toggle_inventory();
+                    }
+                    if pressed & XINPUT_GAMEPAD_START != 0 {
+                        self.game.toggle_settings();
+                    }
+                    let axis = |pos, neg| {
+                        isize::from(pressed & pos != 0) - isize::from(pressed & neg != 0)
+                    };
+                    let dx = axis(XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_LEFT);
+                    let dy = axis(XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_UP);
+                    if dx != 0 || dy != 0 {
+                        self.game.navigate(dx, dy);
+                    }
+                    if pressed & XINPUT_GAMEPAD_A != 0 {
+                        self.game.confirm();
+                    }
+                }
                 #[cfg(feature = "memory-profiling")]
                 let sample = self.measure.as_ref().and_then(|_| {
                     (d.presented >= 20).then(|| {
@@ -238,6 +397,9 @@ impl ApplicationHandler for Host {
 pub fn run(config: RuntimeConfig) -> Result<()> {
     let events = EventLoop::new()?;
     let mut host = Host {
+        last_input_tick: std::time::Instant::now(),
+        modifiers: Default::default(),
+        pad_buttons: 0,
         #[cfg(feature = "memory-profiling")]
         measure: std::env::args()
             .any(|arg| arg == "--measure")
