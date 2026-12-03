@@ -2498,6 +2498,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-ui"
+version = "0.1.0"
+
+[[package]]
+name = "sashiko-ui-renderer"
+version = "0.1.0"
+dependencies = [
+ "sashiko-renderer",
+ "sashiko-ui",
+]
+
+[[package]]
 name = "sashiko-worker-budget"
 version = "0.1.0"
 dependencies = [

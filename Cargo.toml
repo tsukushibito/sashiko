@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/sashiko",
+    "crates/sashiko-ui",
+    "crates/sashiko-ui-renderer",
     "crates/sashiko-math",
     "crates/sashiko-physics",
     "crates/sashiko-inspect",
