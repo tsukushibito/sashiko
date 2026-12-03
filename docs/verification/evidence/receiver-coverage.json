@@ -1,0 +1,186 @@
+{
+  "revision": "eaf72d6a2fabb2f2ad0646eae6696d0f6b3b0adb",
+  "samples": 2048,
+  "backend": "Vulkan",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "metrics": {
+    "awning_pixels": 23314,
+    "sky_only_previous_pct": 100.0,
+    "sky_only_adopted_pct": 0.0,
+    "ground_mae_previous": 13.524485463442717,
+    "ground_mae_adopted": 11.166666666666666
+  },
+  "awning_mask_vertices_1920x1080": [
+    [
+      699,
+      210
+    ],
+    [
+      984,
+      201
+    ],
+    [
+      1068,
+      273
+    ],
+    [
+      756,
+      288
+    ]
+  ],
+  "ground_box_512x288": [
+    55,
+    110,
+    248,
+    206
+  ],
+  "scenes": {
+    "lucy": {
+      "camera_comparison": {
+        "pixel_count": 98482,
+        "coverage": 0.6678738064236112,
+        "exposure_scale": 2.6684751510620117,
+        "cycles_half_seed_mae": 2.3347058345687537,
+        "area": {
+          "mae": 5.243990441569695,
+          "mae_per_seed": [
+            5.726965333766577,
+            5.727848743932902
+          ],
+          "bias": -3.4349424260270913,
+          "p95_max_rgb": 16.0
+        },
+        "control": {
+          "mae": 5.19746078809664,
+          "mae_per_seed": [
+            5.687293109400703,
+            5.6896996405434495
+          ],
+          "bias": -3.4211903359666405,
+          "p95_max_rgb": 16.0
+        }
+      },
+      "views": {
+        "room": {
+          "fixed_ev": 1.416015625,
+          "png_sha256": "12997b9c388dd2da8e78e995c2c2c194a2f7a2a9734a369472ce55e966f56924"
+        }
+      }
+    },
+    "bistro": {
+      "camera_comparison": {
+        "pixel_count": 147452,
+        "coverage": 0.9999728732638888,
+        "exposure_scale": 0.0006994095165282488,
+        "cycles_half_seed_mae": 5.467276356599662,
+        "area": {
+          "mae": 12.80947472171735,
+          "mae_per_seed": [
+            14.040614346815687,
+            14.061861939252548
+          ],
+          "bias": -6.801087811626834,
+          "p95_max_rgb": 46.0
+        },
+        "control": {
+          "mae": 13.148911736248632,
+          "mae_per_seed": [
+            14.462039624194087,
+            14.474131694834025
+          ],
+          "bias": -2.130790584958721,
+          "p95_max_rgb": 47.0
+        }
+      },
+      "views": {
+        "bistro-corner": {
+          "fixed_ev": -10.481575012207031,
+          "png_sha256": "bf9d5dc9c7a9a551235aad521c2ab6e11d828dfecb2129d9e3f85bb50f694c2e"
+        },
+        "street": {
+          "fixed_ev": -9.837051391601562,
+          "png_sha256": "b7b12da9aa614ec8b830dea7f384055a60de76cc76abbf31d6745d8233a94621"
+        }
+      }
+    },
+    "namaqualand": {
+      "camera_comparison": {
+        "pixel_count": 141376,
+        "coverage": 0.9587673611111112,
+        "exposure_scale": 7.032902717590332,
+        "cycles_half_seed_mae": 2.9504418477440773,
+        "area": {
+          "mae": 17.308836011770033,
+          "mae_per_seed": [
+            17.62044477138977,
+            17.638217707861777
+          ],
+          "bias": 12.490592462652785,
+          "p95_max_rgb": 59.0
+        },
+        "control": {
+          "mae": 18.668427927418136,
+          "mae_per_seed": [
+            18.960042722951563,
+            18.97381215104874
+          ],
+          "bias": 13.419696412403802,
+          "p95_max_rgb": 61.0
+        }
+      },
+      "views": {
+        "flowers": {
+          "fixed_ev": 2.814120292663574,
+          "png_sha256": "f17ad1128944d9a039b92bd2ee59cb06735ed79c66a6e62872311d97d89140f6"
+        },
+        "rock": {
+          "fixed_ev": 2.728179931640625,
+          "png_sha256": "5cf30703f9f8efa1d993864f3139196439d143756d2da1034514a9fc8ac1b0e1"
+        },
+        "vista": {
+          "fixed_ev": 0.0035724639892578125,
+          "png_sha256": "12ac7010184dabfddd76e565d63f271866588e26c0cd206e00b65c1c4b6e4bb5"
+        }
+      }
+    },
+    "sponza": {
+      "camera_comparison": {
+        "pixel_count": 147456,
+        "coverage": 1.0,
+        "exposure_scale": 0.06978411227464676,
+        "cycles_half_seed_mae": 18.709912335431135,
+        "area": {
+          "mae": 31.37294967086227,
+          "mae_per_seed": [
+            38.680076316550924,
+            38.86205376519097
+          ],
+          "bias": 10.608237937644676,
+          "p95_max_rgb": 116.0
+        },
+        "control": {
+          "mae": 33.28145118995949,
+          "mae_per_seed": [
+            40.388712565104164,
+            40.44342041015625
+          ],
+          "bias": 10.929450141059029,
+          "p95_max_rgb": 110.0
+        }
+      },
+      "views": {
+        "gallery": {
+          "fixed_ev": -3.8409576416015625,
+          "png_sha256": "4f8c800c50e942cbd222b53d32c46b6629c7c06a1640ac628d62493adfe67b42"
+        },
+        "renderer": {
+          "fixed_ev": -9.255016326904297,
+          "png_sha256": "a3fe8d34c1afd946d70959c944ca31dc298ae02f59e5c432ee087e1b12cfde37"
+        }
+      }
+    }
+  }
+}

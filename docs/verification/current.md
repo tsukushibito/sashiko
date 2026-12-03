@@ -174,6 +174,10 @@ renderer-scenes の4シーンで面積比例と2,048サンプルを採用した�
 | 2,048 | 3.97% | 5.17% | 31.37 | 27.2秒 |
 | 4,096 | 3.27% | 5.27% | 31.18 | 36.0秒 |
 
+同じ視点・露出の旧本番版と採用版で、2シードの Cycles 参照に対する前景 RGB MAE を比較した。Lucy の室内は 5.20 → 5.24、Bistro の店先は 13.15 → 12.81、Namaqualand の花は 18.67 → 17.31、Sponza の回廊は 33.28 → 31.37。旧本番版との比較にはサンプル数、受光点、境界補正、プローブの変更が含まれる。ほかの視点は固定露出で撮影し、目視で確認した。[Lucy・Bistro・Namaqualand の6視点](evidence/receiver-coverage-views.jpg)
+
+Bistro の中央のひさし上面では、測定した23,314画素のうち天空反射だけを使う画素が100%から0%になった。反射の常駐枠は32個。Namaqualand の花の視点では、地表の黒い縁が薄くなり、同じ地表領域の Cycles に対する RGB MAE は 13.52 → 11.17。隣接する土の色の境界は残る。ビューアーの表面ライトマップ画像は BC6H の1,370ページ、合計8,581,344 B。[修正前後の拡大](evidence/receiver-coverage-details.jpg)・[撮影条件と測定値](evidence/receiver-coverage.json)
+
 <a id="four-scene-lightmaps"></a>
 
 ### 4シーンでの面積比例ライトマップ
