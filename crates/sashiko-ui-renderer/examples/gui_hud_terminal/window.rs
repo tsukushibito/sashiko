@@ -295,7 +295,8 @@ impl ApplicationHandler for Host {
             }
             WindowEvent::RedrawRequested => {
                 let now = std::time::Instant::now();
-                let elapsed = now.duration_since(self.last_input_tick).as_secs_f64();
+                let frame_time = now.duration_since(self.last_input_tick);
+                let elapsed = frame_time.as_secs_f64();
                 self.last_input_tick = now;
                 if let Some(cursor) = self.cursor {
                     self.game.scroll_drag(
@@ -370,6 +371,7 @@ impl ApplicationHandler for Host {
                     self.game.pointer(p, d.extent, scale, true);
                     self.game.pointer(p, d.extent, scale, false);
                 }
+                self.game.advance(frame_time);
                 if let Err(e) = d.draw(&mut self.game, self.config) {
                     self.error = Some(e);
                     events.exit();

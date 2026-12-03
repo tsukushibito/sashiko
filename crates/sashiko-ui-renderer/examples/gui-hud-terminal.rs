@@ -88,6 +88,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 assert!(delta.is_allocation_free());
             }
         }
+        game.reset();
+        game.pointer([20., 40.], extent, 1., true);
+        game.pointer([20., 40.], extent, 1., false);
+        let start = Snapshot::now();
+        for _ in 0..20 {
+            game.advance(std::time::Duration::from_millis(16));
+            capture_into(&mut game, &mut pixels)?;
+        }
+        let delta = Snapshot::now().since(start);
+        println!("heal tween: {delta:?}");
+        assert!(delta.is_allocation_free());
         game.toggle_inventory();
         for _ in 0..4 {
             game.scroll(11.);
@@ -139,6 +150,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "terminal label unchanged"
         );
     }
+    game.advance(std::time::Duration::from_millis(160));
+    let middle = capture(&mut game)?;
+    game.advance(std::time::Duration::from_millis(160));
+    let settled = capture(&mut game)?;
+    for rect in [[6, 6, 102, 30], [155, 75, 195, 88]] {
+        assert!(changed(&after_terminal, &middle, rect));
+        assert!(changed(&middle, &settled, rect));
+    }
+    assert_eq!(game.hp, 5);
     game.wall = true;
     click(&mut game, p);
     assert_eq!(game.hp, 5);

@@ -2,6 +2,7 @@ use sashiko_ui::{
     Rect,
     editor::TextEditor,
     text::{TextEngine, TextLayout},
+    tween::{Easing, Tween},
     virtual_view::{CollectionTarget, VirtualGrid},
     widgets::{Axis, ControlKind, Direction, Element, Input, Screen, ValueControl, Widget},
 };
@@ -9,6 +10,7 @@ use sashiko_ui_renderer::atlas::GlyphAtlas;
 use std::sync::Arc;
 
 pub const PANEL: [f32; 2] = [96., 48.];
+const PANEL_COLOR: [f32; 4] = [0.025, 0.04, 0.06, 1.];
 pub const HUD_ORIGIN: [f32; 2] = [6., 6.];
 pub fn hud_viewport(extent: [u32; 2], scale: f32) -> [u32; 4] {
     let scale = scale
@@ -98,6 +100,7 @@ struct PreviousView {
 }
 
 pub struct Game {
+    heal_feedback: Tween<[f32; 4]>,
     pub edit_notice: Option<&'static str>,
     pub moving_hud: bool,
     hud_position: Option<[f32; 2]>,
@@ -132,6 +135,7 @@ pub struct Game {
 
 impl Game {
     pub fn reset(&mut self) {
+        self.heal_feedback = Tween::new(PANEL_COLOR);
         self.cancel();
         self.hp = 3;
         self.refresh();
@@ -157,6 +161,7 @@ impl Game {
         )
         .unwrap();
         let mut game = Self {
+            heal_feedback: Tween::new(PANEL_COLOR),
             edit_notice: None,
             moving_hud: false,
             hud_position: None,
@@ -480,6 +485,16 @@ impl Game {
         Ok(())
     }
 
+    pub fn advance(&mut self, elapsed: std::time::Duration) {
+        if self.heal_feedback.advance(elapsed)
+            && self.inventory.is_none()
+            && !self.settings
+            && !self.editing
+        {
+            self.refresh();
+        }
+    }
+
     fn refresh(&mut self) {
         if self.editing
             && let Some(layout) = &self.edited_layout
@@ -627,7 +642,7 @@ impl Game {
         let mut hp = Element::text(1, 0, Arc::clone(&self.hp_labels[self.hp]));
         hp.size = [96., 24.];
         let elements = [
-            Element::panel(0, None, PANEL, Axis::Column, [0.025, 0.04, 0.06, 1.]),
+            Element::panel(0, None, PANEL, Axis::Column, self.heal_feedback.value()),
             hp,
             Element::button(2, 0, [96., 24.], Action::Heal, self.hp < 10),
             Element::text(3, 2, Arc::clone(&self.heal)),
@@ -777,7 +792,15 @@ impl Game {
     }
     fn apply(&mut self, action: Action) {
         match action {
-            Action::Heal => self.hp = (self.hp + 1).min(10),
+            Action::Heal => {
+                self.hp = (self.hp + 1).min(10);
+                self.heal_feedback = Tween::new([0.06, 0.50, 0.18, 1.]);
+                self.heal_feedback.retarget(
+                    PANEL_COLOR,
+                    std::time::Duration::from_millis(320),
+                    Easing::EaseOut,
+                );
+            }
             Action::Select(i) => self.selected = self.target_at(i),
             Action::Wall(wall) => self.wall = wall,
             Action::Columns(columns) => self.columns = columns,

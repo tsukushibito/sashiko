@@ -2,6 +2,7 @@
 
 pub mod editor;
 pub mod text;
+pub mod tween;
 pub mod virtual_view;
 pub mod widgets;
 pub use taffy;
