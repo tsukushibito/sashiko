@@ -7,6 +7,7 @@
 # 現在の設計
 
 - [Sashiko ゲームエンジン設計](design/game-engine.md)
+- [ゲーム本編の GUI フレームワーク設計方針](design/gui-framework.md)
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
 
