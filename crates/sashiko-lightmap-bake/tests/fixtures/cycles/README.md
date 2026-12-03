@@ -44,6 +44,23 @@ Expand-Archive docs/verification/evidence/lightmap-chart-density.zip build/tasks
 & ./build/tasks/sashiko-1dmc-density/replay.ps1
 ```
 
+<a id="lightmap-density-pilot"></a>
+
+### 保存した輸送データで密度候補を再採点する
+
+上の「チャート内で行・列の密度を変える実験」で生成した3面×3予算の NPZ を使う。リポジトリ直下で次を実行する。採点と再確認はCPUのみ。従来の選択と独立参照の面全体 MAE を元のアーカイブに照合し、新しい選択を含む結果を出力する。
+
+```powershell
+$out = 'build/tasks/sashiko-ujmp'
+$python = './.tools/namaqualand-blender/Scripts/python.exe'
+& $python -m zipfile -e docs/verification/evidence/lightmap-density-pilot.zip $out
+if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+& $python -B "$out/rescore.py" build/tasks/sashiko-1dmc-density "$out/replay.json"
+if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
+& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay.json" "$out/results.json"
+if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
+```
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
