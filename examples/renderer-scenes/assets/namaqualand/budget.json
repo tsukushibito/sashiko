@@ -1,6 +1,8 @@
 {
   "samples": 1024,
   "texels_per_metre": 8,
+  "max_surface_bytes": 117278544,
+  "bc6h": true,
   "probe_primitives": [
     0,
     1,

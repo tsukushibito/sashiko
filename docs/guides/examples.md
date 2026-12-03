@@ -8,6 +8,8 @@
 
 ## Lucy と実シーンのライトマップ
 
+Namaqualand の評価レシピは `max_surface_bytes` に117,278,544 B、`bc6h` に `true` を指定する。前者は余白・配置表を含む非圧縮ページの見積もりと実際に格納する全ページの両方に適用する。後者はビューアー用の表面照度をBC6Hで格納する。他のシーンも同じ設定を使える。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[容量と3視点の画質](../verification/current.md#compact-namaqualand)
+
 Vulkan Ray Query 対応 GPU と NumPy が必要。Lucy は同梱の Cycles 用 OBJ と室内定義から生成する。`room` 視点で表示できる。ほかのシーンと同様に AgX LUT の入力を用意してから実行する。
 
 ```powershell

@@ -11,6 +11,11 @@ struct Recipe {
     samples: u32,
     /// Nominal linear texels per metre, before chart guards and mip storage.
     texels_per_metre: f32,
+    /// Cap the combined renderer page payload, including its border and lookup table.
+    #[serde(default)]
+    max_surface_bytes: Option<u64>,
+    #[serde(default)]
+    bc6h: bool,
     #[serde(default)]
     adaptive: bool,
     /// Trace independent high-sample receivers for offline quality measurement.
@@ -23,6 +28,7 @@ struct Recipe {
 struct Receiver {
     placement: usize,
     sources: Vec<u32>,
+    uvs: Vec<[[f32; 2]; 3]>,
 }
 
 fn evaluate(
@@ -155,7 +161,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     scene.validate()?;
     let store = ObjectStore::new(dir);
     let mut cache = MeshCache::new();
-    let transport = transport_geometry(&scene, &store, &mut cache)?;
+    let transport = transport_geometry(&scene, &store, &mut cache, Some(&recipe.probe_primitives))?;
     let triangle_count = transport.triangles.len();
     let (materials, textures) = materials::materials(&scene, &store)?;
     // Keep explicit emitter sampling for the constant-material model. The
@@ -213,11 +219,12 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     let mut pending = 0;
     let mut zero_area = 0;
     let mut comparisons = Vec::new();
+    let mut surface_bytes = 0u64;
     let mut flush = |batch: &mut Vec<(Receiver, Mesh)>| -> Result<(), Error> {
         if batch.is_empty() {
             return Ok(());
         }
-        let (receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
+        let (mut receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
         let area: f64 = meshes
             .iter()
             .flat_map(|m| &m.triangles)
@@ -234,22 +241,54 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         {
             side *= 2;
         }
+        let uvs: Vec<_> = receivers
+            .iter_mut()
+            .map(|r| std::mem::take(&mut r.uvs))
+            .collect();
+        let mut compact = meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > side * side;
+        let mut texture_bytes = (side * side * 32 - 8) / 3;
         let result = loop {
-            let mut options = BakeOptions::new((side * side * 32 - 8) / 3, recipe.samples);
+            let mut options = BakeOptions::new(texture_bytes, recipe.samples);
             if recipe.adaptive {
                 options.allocation = Allocation::Adaptive;
             }
-            match baker.bake(&meshes, options) {
-                Err(e)
-                    if side < 4096
-                        && e.is::<sashiko_lightmap_bake::InsufficientTextureBudget>() =>
-                {
-                    side *= 2;
+            let result = if compact {
+                baker.bake_with_uvs(&meshes, &uvs, options)
+            } else {
+                baker.bake(&meshes, options)
+            };
+            match result {
+                Ok(page) => break page,
+                Err(e) => {
+                    let Some(limit) =
+                        e.downcast_ref::<sashiko_lightmap_bake::InsufficientTextureBudget>()
+                    else {
+                        return Err(e);
+                    };
+                    if compact {
+                        if limit.minimum <= texture_bytes {
+                            return Err(e);
+                        }
+                        texture_bytes = limit.minimum;
+                    }
+                    compact = true;
                 }
-                other => break other?,
             }
         };
         let index = pages.len();
+        let placements = receivers
+            .iter()
+            .map(|r| r.placement)
+            .collect::<HashSet<_>>()
+            .len();
+        let [pitch, rows] = super::budget_attach::payload_extent(result.size, placements)?;
+        surface_bytes += (pitch * rows * 16) as u64;
+        if recipe
+            .max_surface_bytes
+            .is_some_and(|budget| surface_bytes > budget)
+        {
+            return Err(format!("surface pages exceed the configured byte budget at page {index}: {surface_bytes} bytes").into());
+        }
         write_page(out, index, &result, &receivers)?;
         if recipe.evaluate {
             comparisons.extend(evaluate(&result, &mut baker, &receivers, &meshes)?);
@@ -291,6 +330,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             }
             let mut triangles = Vec::new();
             let mut sources = Vec::new();
+            let mut uvs = Vec::new();
             for (i, tri) in indices.iter().enumerate() {
                 let t =
                     winding.map(|k| tr.transform_point(source.vertices[tri[k] as usize].position));
@@ -301,6 +341,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 }
                 sources.push(u32::try_from(chunk * chunk_faces + i)?);
                 triangles.push(t);
+                uvs.push(winding.map(|k| source.vertices[tri[k] as usize].uv));
             }
             if !sources.is_empty() {
                 pending += sources.len();
@@ -308,6 +349,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                     Receiver {
                         placement: id,
                         sources,
+                        uvs,
                     },
                     Mesh {
                         triangles,
@@ -330,7 +372,8 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         out.join("atlas.json"),
         serde_json::to_vec_pretty(
             &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
-        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"pages":pages}),
+        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"bc6h":recipe.bc6h,
+        "max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
     )?;
     fs::rename(out, destination)?;

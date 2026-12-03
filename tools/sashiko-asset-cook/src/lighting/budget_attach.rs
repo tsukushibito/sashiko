@@ -10,6 +10,9 @@ use sashiko_renderer::pbr::SurfacePageRecord;
 #[derive(Deserialize)]
 struct Atlas {
     source: String,
+    #[serde(default)]
+    bc6h: bool,
+    max_surface_bytes: Option<u64>,
     pages: Vec<Page>,
 }
 #[derive(Deserialize)]
@@ -86,22 +89,31 @@ fn vertex(src: [MeshVertex; 3], b: [f32; 3], tr: Transform, matrix: Mat4) -> Mes
     }
 }
 
+pub(super) fn payload_extent([w, h]: [usize; 2], placements: usize) -> Result<[usize; 2], Error> {
+    if w == 0 || h == 0 || w > 2046 || h > 2048 {
+        return Err("budget atlas exceeds renderer page addressing".into());
+    }
+    let pitch = w + 2;
+    Ok([pitch, h + 2 + (1 + 2 * placements).div_ceil(pitch)])
+}
+
 fn page_payload(
     raw: &[u8],
     direct: &[u8],
     [w, h]: [usize; 2],
     ids: Vec<u32>,
+    bc6h: bool,
 ) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
-    if w == 0 || h == 0 || w > 2046 || h > 2048 {
-        return Err("budget atlas exceeds renderer page addressing".into());
+    let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
+    if bc6h {
+        pitch = pitch.next_multiple_of(4);
+        height = h + 2 + (1 + 2 * ids.len()).div_ceil(pitch);
     }
     let base = raw.get(..w * h * 8).ok_or("truncated base mip")?;
     if direct.len() != w * h * 12 {
         return Err("invalid unreflected lighting mip".into());
     }
-    let pitch = w + 2;
     let start = 1 + 2 * ids.len();
-    let height = (start + pitch * (h + 2)).div_ceil(pitch);
     let mut bytes = Vec::with_capacity(height * pitch * 16);
     let mut push = |p: [f32; 4]| bytes.extend(p.into_iter().flat_map(f32::to_le_bytes));
     push([ids.len() as f32, 1., start as f32, 0.]);
@@ -126,6 +138,9 @@ fn page_payload(
     }
     bytes.resize(height * pitch * 16, 0);
     let record = SurfacePageRecord::from_texels(1, [pitch as u32, height as u32], ids, &bytes)?;
+    if bc6h {
+        return Ok(record.encode_compact(bytes)?);
+    }
     Ok((record, bytes))
 }
 
@@ -148,7 +163,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     let (diffuse, reflections) = if let Some(old) = previous.baked.take() {
         (old.diffuse, old.reflections)
     } else {
-        let transport = transport_geometry(&scene, &store, &mut cache)?;
+        let transport = transport_geometry(&scene, &store, &mut cache, None)?;
         let bounds = transport.bounds;
         let settings = Settings::default();
         let input = BakeInputs::new(&scene, &settings, &store, None, transport)?;
@@ -184,6 +199,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     let mut records = Vec::new();
     let mut pages = Vec::new();
     let mut page_hashes = HashSet::new();
+    let mut encoded_bytes = 0u64;
     for (page, info) in metadata.pages.iter().enumerate() {
         let bytes = fs::read(atlas.join(format!("{page}.faces")))?;
         let (faces, tail) = bytes.as_chunks::<68>();
@@ -257,7 +273,18 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             &fs::read(atlas.join(format!("{page}.static.rgb32f")))?,
             info.size,
             ids,
+            metadata.bc6h,
         )?;
+        encoded_bytes += bytes.len() as u64;
+        if metadata
+            .max_surface_bytes
+            .is_some_and(|cap| encoded_bytes > cap)
+        {
+            return Err(format!(
+                "encoded surface pages exceed the configured byte budget at page {page}"
+            )
+            .into());
+        }
         let blob = object(dir, &bytes)?;
         if page_hashes.insert(blob.hash) {
             pages.push(blob);
