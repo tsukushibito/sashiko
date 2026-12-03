@@ -30,6 +30,7 @@ pub struct PerspectiveView {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SceneSettings {
+    #[serde(default)]
     pub views: BTreeMap<String, PerspectiveView>,
     pub sun_direction: [f32; 3],
     pub sun_color: [f32; 3],
@@ -348,7 +349,7 @@ impl ScenePackage {
     }
 
     pub fn validate(&self) -> io::Result<()> {
-        if self.version != 1 || self.settings.views.is_empty() || self.placements.is_empty() {
+        if self.version != 1 || self.placements.is_empty() {
             return Err(invalid("unsupported or empty scene package"));
         }
         if !(-7..=7).contains(&self.settings.virtual_shadow_lod_bias) {

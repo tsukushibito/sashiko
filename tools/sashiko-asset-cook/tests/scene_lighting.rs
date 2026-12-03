@@ -404,10 +404,26 @@ fn lighting_volume_does_not_clip_receivers_and_failed_recook_preserves_scene() -
     let changed = cook(d, &["scene", "blocked.gltf", "recipe.json", "blocked"])?;
     let log = String::from_utf8_lossy(&changed.stderr);
     assert!(changed.status.success(), "{log}");
+    assert!(log.contains("joint probes: baked"), "{log}");
+    let placed: Value = serde_json::from_slice(&fs::read(d.join("blocked/scene.json"))?)?;
+    recipe.as_object_mut().unwrap().remove("views");
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let no_views = cook(d, &["scene", "blocked.gltf", "recipe.json", "blocked"])?;
+    let log = String::from_utf8_lossy(&no_views.stderr);
     assert!(
-        log.contains("irradiance probes: baked") && log.contains("reflection probes: baked"),
+        no_views.status.success() && log.contains("joint probes: reused"),
         "{log}"
     );
+    let scene_file = d.join("blocked/scene.json");
+    let committed = fs::read(&scene_file)?;
+    let no_views: Value = serde_json::from_slice(&committed)?;
+    assert_eq!(placed["baked"], no_views["baked"]);
+    recipe["lighting_bake"]["probe_budget"] = json!({"resident_bytes":4096});
+    fs::write(d.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let rejected = cook(d, &["bake-probes", "blocked", "recipe.json"])?;
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("minimum probe layout"));
+    assert_eq!(fs::read(&scene_file)?, committed);
     Ok(())
 }
 #[test]

@@ -5,7 +5,10 @@ use std::{
     f32::consts::{PI, TAU},
 };
 
+mod allocation;
 mod refinement;
+mod validation;
+pub use allocation::ProbeBudget;
 
 /// Controls placement and diffuse irradiance integration for a probe volume.
 #[derive(Clone, Copy)]
@@ -34,7 +37,9 @@ impl<const N: usize> ProbeBake<'_, N> {
         &self.execution
     }
     pub fn bake(self) -> Result<BakedLighting, Box<dyn std::error::Error>> {
-        self.scene.integrate_probe_volume(self, &[])
+        self.scene
+            .integrate_probe_volume(self, &[], None)
+            .map(|v| v.0)
     }
     /// Prioritize directly probe-lit surfaces when refining and placing captures.
     /// The mask follows the material order supplied to BakeScene::new.
@@ -45,7 +50,25 @@ impl<const N: usize> ProbeBake<'_, N> {
         if mask.len() != self.scene.materials.len() {
             return Err(BakeError("probe receiver mask must match bake materials").into());
         }
-        self.scene.integrate_probe_volume(self, mask)
+        self.scene
+            .integrate_probe_volume(self, mask, None)
+            .map(|v| v.0)
+    }
+    /// Allocate octree splits and the supplied ordered reflection gains under shared byte caps.
+    pub fn bake_budgeted(
+        self,
+        mask: &[bool],
+        budget: ProbeBudget,
+        gains: &[f64],
+    ) -> Result<(BakedLighting, usize), Box<dyn std::error::Error>> {
+        if mask.len() != self.scene.materials.len()
+            || gains.is_empty()
+            || gains.iter().any(|g| !g.is_finite() || *g < 0.)
+        {
+            return Err(BakeError("invalid joint probe inputs").into());
+        }
+        self.scene
+            .integrate_probe_volume(self, mask, Some((budget, gains)))
     }
 }
 impl Default for ProbeSettings {
@@ -59,7 +82,7 @@ impl Default for ProbeSettings {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 struct Cell {
     origin: [u32; 3],
     span: u32,
@@ -360,7 +383,8 @@ impl BakeScene {
         &self,
         prepared: ProbeBake<'_, N>,
         receivers: &[bool],
-    ) -> Result<BakedLighting, Box<dyn std::error::Error>> {
+        budget: Option<(ProbeBudget, &[f64])>,
+    ) -> Result<(BakedLighting, usize), Box<dyn std::error::Error>> {
         let lights = prepared.lights;
         let settings = prepared.settings;
         let bounds = self.bvh.0.first();
@@ -383,12 +407,22 @@ impl BakeScene {
         let mut ids = HashMap::new();
         let mut spacings = Vec::new();
         let stride = 2 + settings.sh_order.coefficient_count() * N;
+        let allocation = budget
+            .map(|(budget, gains)| {
+                allocation::plan(
+                    self, &lights, settings, receivers, origin, length, budget, gains,
+                )
+            })
+            .transpose()?;
         let mut first = 0;
         while first < cells.len() {
             let end = cells.len();
             let mut splits = vec![false; end - first];
             crate::reflections::parallel_fill(&mut splits, 16, |offset| {
                 let cell = cells[first + offset];
+                if let Some((splits, _)) = &allocation {
+                    return splits.contains(&cell);
+                }
                 let size = cell.span as f32 * scale;
                 let lo = position(cell.origin);
                 cell.span > 1
@@ -540,6 +574,7 @@ impl BakeScene {
             .flat_map(f32::to_le_bytes)
             .collect();
         BakedLighting::from_texels(bytes)
+            .map(|out| (out, allocation.map_or(0, |a| a.1)))
             .map_err(|_| BakeError("invalid computed probe atlas").into())
     }
 }

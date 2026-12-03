@@ -4,14 +4,6 @@
     "adaptive_surface_density": true,
     "texels_per_metre": 32,
     "rays_per_texel": 1024,
-    "reflection_probes": {
-      "method": "supported",
-      "spacing_metres": 4,
-      "max_probes": 96,
-      "resident_probes": 32,
-      "blended_probes": 4,
-      "repair": true
-    },
     "rough_reflection_lightmaps": true
   }
 }

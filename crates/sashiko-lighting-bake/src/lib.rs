@@ -43,10 +43,12 @@ mod probes;
 mod reflection_placement;
 mod reflection_quality;
 pub use reflection_quality::{PlacementDecision, PlacementQuality, QualityMetrics};
+mod probe_reference;
 mod reflection_reference;
+pub use probe_reference::ProbeReference;
 mod reflections;
 
-pub use probes::ProbeSettings;
+pub use probes::{ProbeBudget, ProbeSettings};
 pub use reflection_placement::{ReflectionPlacementMethod, ReflectionPlacementSettings};
 pub use reflection_reference::{ReflectionReceiver, ReflectionReference};
 pub use sashiko_renderer::pbr::{PointLight, ProbeShOrder, RectLight, ReflectionProbeDesc, Sun};

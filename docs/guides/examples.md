@@ -132,7 +132,9 @@ $viewer = "target/release/scene-viewer.exe"
 
 ライトマップの密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
-Bistro と Sponza は反射プローブも自動配置する。設置座標の入力は不要。Bistro は間隔 4 m・最大 96 個、Sponza は 2 m・最大 32 個を配置する。描画には最大 32 個を常駐させ、各地点で最大 4 個を混ぜる。両方でベイク時の品質検査を有効にしている。
+Lucy、Bistro、Sponza、Namaqualand は同じ自動配置を使う。既定の拡散・反射プローブの合計予算は保存32 MiB、GPU常駐ピーク64 MiB。変更する場合は通常のレシピの `lighting_bake.probe_budget`、面積予算ベイカーのレシピでは直下の `probe_budget` に、たとえば `{"stored_bytes": 16777216, "resident_bytes": 33554432}` を設定する。必要なプローブ数はシーンから求め、反射は描画時に最大32個を常駐させ、各地点で最大4個を混ぜる。
+
+既存の表面ページを保ってプローブを更新するには、元の `lighting-inputs` を持つパッケージで `sashiko-asset-cook bake-probes <package> <lighting-recipe>` を実行する。プローブで受光する不透明物を含むシーンでは、通常のクック時と同じ `probe_primitives` を渡す。初回のログには保存量、GPUペイロード、キャプチャ数と常駐枠数が出る。照明・形状・材質・予算を保って表面設定やカメラだけを変更すると `joint probes: reused` で再利用できる。
 
 `supported` で `repair` を有効にすると、登録視点から見える材質の鏡面反射も評価し、同じ個数予算の中で候補を入れ替える。暗い客席やひさしを重視する場合は、そこが見える視点をシーンに登録して再ベイクする。[Bistro の手調整と自動配置を同じ予算で比較](../verification/current.md#bistro-reflection-fit)
 
@@ -205,7 +207,7 @@ target/release/scene-viewer.exe "$task/package" rock --walk-route examples/rende
 
 全域の1024レイ版は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
 
-Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は間接光の拡散成分に32 texels/mの表面ライトマップを使う。照度プローブは局所の補間誤差と形状に応じて配置し、Namaqualand の目標間隔は0.5 m、最大分割深度は8（この区画で最小セル約0.42 m）。反射プローブの自動配置間隔は8 m。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
+Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は表面ライトマップを使う。植生の受光指定をベイカーに渡し、照度の分割と反射の配置には共通の容量上限を使う。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
 
 R で30秒の固定経路と自由移動を切り替える。Home で初期視点に戻り、L で通常と最高詳細を切り替える。F12 で現在のカメラの PNG を作業ディレクトリに保存する。自由移動では WASD で前後左右へ移動し、矢印キーで視線を変える。Esc で終了する。静止画の視点名は `rock`、`flowers`、`vista`。最高詳細は書き出した各配置の元形状、通常は同じ位置・材質・テクスチャで距離に応じて簡略形状を使う。どちらも対象資産を起動時に常駐させる。
 
@@ -226,7 +228,7 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 シーンのクックレシピに `"lighting_bake": {}` を指定すると、全配置が対象になる。Namaqualand の `prepare.py` は既定でこれを設定し、地形・岩をライトマップ、植生を照度プローブに割り当てる。独自の元設定は `--settings <設定.json>` で渡せる。汎用の設定では不透明面がライトマップ、アルファマスク・ブレンド面がプローブ受光になる。動かす不透明物は `probe_primitives`、地形は `terrain_primitives` に元プリミティブ番号を指定できる。ベイクには静的に配置した形状を用いる。
 
-**反射プローブの配置**は `lighting_bake.reflection_probes` で設定する。歩行できる建築シーンの設定例を示す。
+反射プローブは設定を省略すると、シーン全体の受光面で予測した反射誤差に応じて影響範囲と配置数が決まる。歩行できる建築シーンで登録カメラを優先する場合は、次のように `lighting_bake.reflection_probes` を明示する。
 
 ```json
 {"lighting_bake":{"reflection_probes":{"method":"supported","spacing_metres":4,"max_probes":96,"resident_probes":32,"blended_probes":4,"repair":true}}}
@@ -248,7 +250,7 @@ Bistro・Sponza・Namaqualand の標準レシピは、静的な受光面の光�
 
 保存時に間接照度の RGB を BC6H へ圧縮し、24 ビットの方向別遮蔽値を 8×8 テクセル単位で可逆圧縮する。一定値・パレット・生の24ビット値をタイル単位で選ぶ。BC6H の上限を超える受光矩形は、表裏の外周も含めて RGBA32F で保存する。通常の矩形と同居するページは、分けたほうが小さくなるときだけ2ページに分ける。圧縮に利点のないページは RGBA32F を使う。`preview-lighting` は圧縮可能な場合の下限・上限を `surface_min_bytes`・`surface_bytes` に、全ページを非圧縮にした場合の容量を `surface_rgba32f_bytes` に出力する。`surface_audit` で各配置の LOD ごとの面積密度、UV 重なり、表裏の矩形数を確認できる。保存時に分けた分だけページ数はプレビューより増える。ベイクログには、実際のページ数を `Stored surface pages`、保存バイト数を `Surface page objects` として表示する。[3シーンの計測](../verification/current.md#metric-sky-visibility)
 
-屋外につながるアーチや軒下で粗い面に空が強く映る場合は、シーンの `lighting_bake` に `"rough_reflection_lightmaps": true` を指定して再ベイクする。静的面でベイクした間接照度を使い、粗い鏡面反射の明るさを抑える。標準材質の AO 強度と発光係数がともにゼロの面が対象。鋭い反射を保つため、粗さ 0.25 から徐々に補正する。両設定の既定値は false。[Bistro 店先での効果と容量](../verification/current.md#bistro-storefront-lighting)
+新しく生成する表面ページでは、通常クッカーと面積予算ベイカーの両方で `rough_reflection_lightmaps` が既定で有効になる。旧動作と比較する場合は、通常のレシピの `lighting_bake` または面積予算レシピの直下で `false` を指定する。静的面でベイクした間接照度を使い、粗い鏡面反射の明るさを抑える。標準材質の AO 強度と発光係数がともにゼロの面が対象。鋭い反射を保つため、粗さ 0.25 から徐々に補正する。[Bistro 店先での効果と容量](../verification/current.md#bistro-storefront-lighting)
 
 次の例では照度プローブを 1.5 m・L1 にし、歩行エリアの表面ライトマップだけを高精細にする。座標とタイル幅はワールド空間のメートル、Y が上。重複する範囲では最大倍率を使う。密度を省略した場合、適応モードの上限は 32 texels/m、固定モードは 16 texels/m。地形の既定タイル幅は 16 m。地形では交差するタイル、岩などでは交差する配置全体の解像度が上がる。
 
@@ -272,7 +274,7 @@ $viewer = "target/release/scene-viewer.exe"
 & $cook bake-lighting "$task/package" "$task/recipe.json"
 ```
 
-エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。同じ作業パッケージで再ベイクするときは `lighting-inputs/` と `objects/` を保持する。初回に照度・反射プローブを保存し、以後は入力が一致した種類だけを再利用する。表面のレイ数や密度だけを変えた場合、ログで両方の `probes: reused` を確認できる。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
+エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。同じ作業パッケージで再ベイクするときは `lighting-inputs/` と `objects/` を保持する。初回に照度・反射プローブを保存し、以後は入力が一致した種類だけを再利用する。表面のレイ数や密度だけを変えた場合、自動配置ではログに `joint probes: reused` と表示される。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
 
 GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_BACKEND=cpu` を指定できる。通常ビルドは CPU、`bake-vulkan` 付きのビルドは自動選択を既定とする。GPU の Ray Query を必須とする実機検証では `SASHIKO_BAKE_BACKEND=vulkan-rt` を指定する。
 

@@ -15,6 +15,10 @@ struct Recipe {
     #[serde(default)]
     max_surface_bytes: Option<u64>,
     #[serde(default)]
+    probe_budget: super::probe_plan::Budget,
+    #[serde(default)]
+    rough_reflection_lightmaps: Option<bool>,
+    #[serde(default)]
     bc6h: bool,
     #[serde(default)]
     adaptive: bool,
@@ -373,7 +377,8 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         serde_json::to_vec_pretty(
             &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
         "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"bc6h":recipe.bc6h,
-        "max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
+        "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or_else(|| Settings::default().rough_reflection_lightmaps),
+        "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
     )?;
     fs::rename(out, destination)?;

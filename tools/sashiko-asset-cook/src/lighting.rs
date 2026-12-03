@@ -10,6 +10,7 @@ mod materials;
 mod page_storage;
 mod placement_metrics;
 mod probe_cache;
+pub(crate) mod probe_plan;
 mod reflections;
 mod seams;
 mod sides;
@@ -42,7 +43,8 @@ use std::{
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    irradiance_probes: IrradianceProbes,
+    probe_budget: probe_plan::Budget,
+    irradiance_probes: Option<IrradianceProbes>,
     reflection_probes: Option<ReflectionPlacement>,
     rough_reflection_lightmaps: bool,
     adaptive_surface_density: bool,
@@ -59,9 +61,10 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            irradiance_probes: IrradianceProbes::default(),
+            probe_budget: Default::default(),
+            irradiance_probes: None,
             reflection_probes: None,
-            rough_reflection_lightmaps: false,
+            rough_reflection_lightmaps: true,
             adaptive_surface_density: true,
             metric_charts: false,
             volumes: Vec::new(),
@@ -127,7 +130,7 @@ impl ReflectionPlacement {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct IrradianceProbes {
     spacing_metres: f32,
@@ -212,7 +215,7 @@ impl Settings {
                 return Err("resident_probes must be 1..32 and blended_probes must be 1..4".into());
             }
         }
-        let probes = &self.irradiance_probes;
+        let probes = self.irradiance_probes.unwrap_or_default();
         if !probes.spacing_metres.is_normal() || probes.spacing_metres <= 0. {
             return Err("irradiance_probes.spacing_metres must be a positive normal number".into());
         }
@@ -454,7 +457,6 @@ struct BakeInputs {
     geometry: Digest,
     fallback: (Vec3, Vec3),
     primitive_count: usize,
-    triangle_count: usize,
     probe_receivers: Vec<bool>,
 }
 
@@ -471,7 +473,6 @@ impl BakeInputs {
             bounds: fallback,
             primitive_count,
         } = transport;
-        let triangle_count = triangles.len();
         let geometry = probe_cache::transport_digest(&triangles);
         let (materials, textures) = materials::materials(scene, store)?;
         let probe_receivers = materials
@@ -488,7 +489,6 @@ impl BakeInputs {
             geometry,
             fallback,
             primitive_count,
-            triangle_count,
             probe_receivers,
         })
     }
@@ -835,7 +835,8 @@ fn run_with_sky(
             "adaptive_surface_density": adaptive,
             "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.surface_density()),
             "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
-            "irradiance_probes": settings.irradiance_probes,
+            "probe_budget": settings.probe_budget,
+            "irradiance_probes": settings.irradiance_probes.unwrap_or_default(),
             "reflection_probes": settings.reflection_probes,
             "rough_reflection_lightmaps": settings.rough_reflection_lightmaps,
             "metric_charts": settings.metric_charts,
@@ -852,79 +853,23 @@ fn run_with_sky(
         )
         .into());
     }
-    let BakeInputs {
-        world,
-        light,
-        backend,
-        geometry,
-        fallback,
-        primitive_count,
-        triangle_count,
-        probe_receivers,
-    } = match pilot {
+    let input = match pilot {
         Some(inputs) => inputs,
         None => BakeInputs::new(
             scene,
             settings,
             &store,
-            None,
+            sky_store,
             transport.expect("fixed bake retains source triangles"),
         )?,
     };
-    eprintln!(
-        "{triangle_count} transport triangles, {} lightmaps, {minimum}..{compact_maximum} bytes with compact pages",
-        receivers.len()
-    );
-    // Ray queries accelerate surface samples. The irradiance octree uses a
-    // separate compute transport with a smaller scene-address range.
-    let probe_backend = match backend {
-        BakeBackend::VulkanRayQuery => BakeBackend::Auto,
-        other => other,
-    };
-    let keys = probe_cache::Keys::new(
-        scene,
-        settings,
-        geometry,
-        probe_backend,
-        fallback,
-        primitive_count,
-    )?;
-    let diffuse = probe_cache::get_or_bake(
-        dir,
-        "irradiance",
-        keys.irradiance,
-        |blob| store.load(blob).is_ok(),
-        || {
-            let mut data = Vec::new();
-            let probes = world.prepare_probe_bake(
-                [light],
-                ProbeSettings {
-                    backend: probe_backend,
-                    spacing: settings.irradiance_probes.spacing_metres,
-                    max_depth: settings.irradiance_probes.max_depth,
-                    rays_per_probe: 256,
-                    sh_order: settings.irradiance_probes.sh_order,
-                },
-            )?;
-            eprintln!("Irradiance probe backend: {:?}", probes.execution().method);
-            probes
-                .bake_with_receiver_materials(&probe_receivers)?
-                .write(&mut data)?;
-            object(dir, &data)
-        },
-    )?;
-    let reflections = probe_cache::get_or_bake(
-        dir,
-        "reflection",
-        keys.reflection,
-        |catalog: &sashiko_asset::scene::ReflectionCatalog| {
-            catalog
-                .captures
-                .iter()
-                .all(|p| store.load(&p.radiance_depth).is_ok())
-        },
-        || reflections::bake(dir, scene, settings, &store, &world, light, fallback),
-    )?;
+    let (diffuse, reflections) = probe_plan::products(dir, scene, settings, &store, &input)?;
+    let BakeInputs {
+        world,
+        light,
+        backend,
+        ..
+    } = input;
     let surface_start = Instant::now();
     let bake = world.prepare_surface_bake([light], backend, settings.surface_rays())?;
     eprintln!("Surface bake backend: {:?}", bake.execution().method);

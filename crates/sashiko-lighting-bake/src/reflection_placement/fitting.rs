@@ -6,6 +6,7 @@ use crate::{
 };
 use std::collections::HashSet;
 
+#[derive(Clone, Copy)]
 struct Sample {
     position: Vec3,
     normal: Vec3,
@@ -98,7 +99,60 @@ struct Candidate {
     terms: Vec<(usize, Term)>,
 }
 
+/// Stop at the traced world (including the fade at its outer surfaces).
+/// Preserve asymmetric clearance around a capture and never shrink a face.
+fn expanded_box(p: ReflectionProbeDesc, lo: Vec3, hi: Vec3) -> Option<ReflectionProbeDesc> {
+    let mut next = p;
+    for k in 0..3 {
+        let x = p.position[k];
+        next.min[k] = (p.min[k] - (x - p.min[k]).max(p.blend_distance))
+            .max(lo[k] - p.blend_distance)
+            .min(p.min[k]);
+        next.max[k] = (p.max[k] + (p.max[k] - x).max(p.blend_distance))
+            .min(hi[k] + p.blend_distance)
+            .max(p.max[k]);
+    }
+    (next != p).then_some(next)
+}
+
 impl Candidate {
+    fn gain(&self, sites: &[Sample], blends: &[Blend], errors: &[f32], slot: usize) -> [f64; 2] {
+        let mut gain = [0.; 2];
+        for &(j, t) in &self.terms {
+            let mut blend = blends[j];
+            blend.add(Term { slot, ..t }, 4);
+            gain[sites[j].holdout] += f64::from(errors[j] - blend.error(&sites[j]));
+        }
+        gain
+    }
+
+    fn fit_extent(
+        &mut self,
+        bounds: Option<(Vec3, Vec3)>,
+        sites: &[Sample],
+        blends: &[Blend],
+        errors: &[f32],
+        slot: usize,
+        evaluate: impl Fn(ReflectionProbeDesc) -> Candidate,
+    ) -> ([f64; 2], usize) {
+        let mut gain = self.gain(sites, blends, errors, slot);
+        let mut accepted = 0;
+        if let Some((lo, hi)) = bounds {
+            let mut extent = self.probe;
+            while let Some(next) = expanded_box(extent, lo, hi) {
+                let proposal = evaluate(next);
+                let next_gain = proposal.gain(sites, blends, errors, slot);
+                if (0..2).all(|half| next_gain[half] > gain[half]) {
+                    gain = next_gain;
+                    *self = proposal;
+                    accepted += 1;
+                }
+                extent = next;
+            }
+        }
+        (gain, accepted)
+    }
+
     fn new(
         scene: &BakeScene,
         probe: ReflectionProbeDesc,
@@ -157,6 +211,253 @@ impl Candidate {
 }
 
 impl BakeScene {
+    fn fit_sites(
+        &self,
+        spacing: f32,
+        light: Lighting,
+        rays: impl IntoIterator<Item = (Vec3, Vec3)>,
+    ) -> Result<(Vec<Sample>, Vec<Vec3>), BakeError> {
+        let rays: Vec<_> = rays.into_iter().collect();
+        let sample = |i: usize| -> Result<Option<Sample>, BakeError> {
+            let (eye, ray) = rays[i];
+            let dir = unit(ray)?;
+            let Some((hit, f0, roughness)) = self.trace_reflection_surface(eye, dir) else {
+                return Ok(None);
+            };
+            let normal = hit.normal;
+            let view = dir.map(|x| -x);
+            let nv = dot(normal, view);
+            if hit.backface || nv <= 0. || hit.distance <= 0.01 {
+                return Ok(None);
+            }
+            let p = std::array::from_fn(|k| eye[k] + dir[k] * hit.distance);
+            let r = ReflectionReceiver {
+                position: p,
+                geometric_normal: normal,
+                shading_normal: normal,
+                view,
+                f0,
+                roughness,
+            };
+            let reference = self.reflection_reference(&r, light, 32)?;
+            let holdout = i % 2;
+            Ok(Some(Sample {
+                position: p,
+                normal,
+                roughness,
+                reflected: std::array::from_fn(|k| 2. * nv * normal[k] - view[k]),
+                expected: std::array::from_fn(|k| {
+                    reference.from_geometry[k] + reference.from_sky[k]
+                }),
+                sky: reference.unobstructed,
+                response: reference.unit_response,
+                holdout,
+            }))
+        };
+        let mut samples = vec![Ok(None); rays.len()];
+        crate::reflections::parallel_fill(&mut samples, 64, sample);
+        let mut sites = Vec::new();
+        let mut positions = Vec::new();
+        let mut cells = HashSet::new();
+        for result in samples {
+            let Some(site) = result? else { continue };
+            let (p, normal) = (site.position, site.normal);
+            sites.push(site);
+            if site.holdout != 0 {
+                continue;
+            }
+            // Keep the candidate on the receiving side. Limit stand-off in a
+            // narrow passage so the proposed capture cannot cross its other wall.
+            let start = std::array::from_fn(|k| p[k] + 0.002 * normal[k]);
+            let inset = spacing * 0.25;
+            let inset = self
+                .trace(start, normal, inset)
+                .map_or(inset, |hit| hit.distance * 0.5);
+            if inset < 0.01 {
+                continue;
+            }
+            let pos: Vec3 = std::array::from_fn(|k| start[k] + inset * normal[k]);
+            let cell = pos.map(|x| (x / (spacing * 0.5)).floor() as i32);
+            if cells.insert(cell) {
+                positions.push(pos);
+            }
+        }
+        Ok((sites, positions))
+    }
+
+    pub(crate) fn area_receiver_rays(
+        &self,
+        spacing: f32,
+        count: usize,
+        salt: usize,
+    ) -> Result<Vec<(Vec3, Vec3)>, BakeError> {
+        let areas = self.triangles.iter().map(|t| {
+            let [a, b, c] = t.positions;
+            let n = crate::cross(sub(b, a), sub(c, a));
+            f64::from(dot(n, n)).sqrt() * 0.5
+        });
+        let total: f64 = areas.clone().sum();
+        let mut rays = Vec::with_capacity(count);
+        let mut end = 0.;
+        let mut index = 0usize;
+        for (t, area) in self.triangles.iter().zip(areas) {
+            end += area;
+            while index < count && (index as f64 + 0.5) * total < end * count as f64 {
+                let i = index + 1 + salt;
+                index += 1;
+                let u = ((i as f64 * 0.7548776662466927).fract().sqrt()) as f32;
+                let v = (i as f64 * 0.5698402909980532).fract() as f32;
+                let [a, b, c] = t.positions;
+                let p = std::array::from_fn(|k| a[k] * (1. - u) + u * (b[k] * (1. - v) + c[k] * v));
+                let n = t.normal();
+                let dir = crate::probes::probe_ray(((index + salt) % count) as u32, count as u32);
+                let view = unit(std::array::from_fn(|k| n[k] + 0.7 * dir[k]))?;
+                let start = crate::transport::offset(p, n);
+                let gap = self
+                    .trace(start, view, spacing)
+                    .map_or(spacing, |h| h.distance * 0.5);
+                if gap > 0.012 {
+                    rays.push((
+                        std::array::from_fn(|k| start[k] + gap * view[k]),
+                        view.map(|x| -x),
+                    ));
+                }
+            }
+        }
+        Ok(rays)
+    }
+
+    /// Estimate the marginal radiometric gain of captures throughout the world.
+    /// Sample triangles in proportion to world area and trace from their air side.
+    /// Receiver rays and their held-out partners do not depend on landmark cameras.
+    pub fn ranked_reflection_captures(
+        &self,
+        light: Lighting,
+        spacing: f32,
+        limit: usize,
+        seed: &[ReflectionProbeDesc],
+    ) -> Result<Vec<(ReflectionProbeDesc, f64)>, BakeError> {
+        light.validate(self)?;
+        if !spacing.is_normal() || spacing <= 0. || limit == 0 {
+            return Err(BakeError("invalid reflection fit settings"));
+        }
+        for probe in seed {
+            probe
+                .validate()
+                .map_err(|_| BakeError("invalid reflection fit box"))?;
+        }
+        let complexity = self.triangles.len().max(seed.len()).min(limit);
+        let count = complexity.saturating_mul(32).clamp(1024, 16384);
+        let mut rays = self.area_receiver_rays(spacing, count / 2, 0)?;
+        // In a passage, much of the visible wall is seen at grazing incidence.
+        // Stratify directions from supported free space as well as by surface
+        // area, so an exterior facade cannot consume all of the training sites.
+        if !seed.is_empty() {
+            let per_eye = (count / 2).div_ceil(seed.len()).clamp(16, 256);
+            for (i, eye) in seed.iter().enumerate() {
+                for k in 0..per_eye {
+                    let mut ray = crate::probes::probe_ray(k as u32, per_eye as u32);
+                    let angle = 2.3999631 * i as f32;
+                    let (s, c) = angle.sin_cos();
+                    // Alternate a full sphere and directions along the horizon.
+                    let y = if k % 2 == 0 { ray[1] } else { 0.25 * ray[1] };
+                    ray = unit([c * ray[0] - s * ray[2], y, s * ray[0] + c * ray[2]])?;
+                    rays.push((eye.position, ray));
+                }
+            }
+        }
+        let (sites, positions) = self.fit_sites(spacing, light, rays)?;
+        let bounds = self.bvh.0.first().map(|root| (root.lo, root.hi));
+        // A small box can have zero local benefit in an already-covered room,
+        // while the same capture sees unrepresented surfaces down a passage.
+        // Seed long-range alternatives too, so these origins can enter the fit.
+        let wide = seed.iter().filter_map(|p| {
+            let (lo, hi) = bounds?;
+            let mut wide = *p;
+            for _ in 0..3 {
+                if let Some(next) = expanded_box(wide, lo, hi) {
+                    wide = next;
+                } else {
+                    break;
+                }
+            }
+            (wide != *p).then_some(wide)
+        });
+        let mut candidates: Vec<_> = seed
+            .iter()
+            .copied()
+            .chain(wide)
+            .chain(
+                positions
+                    .into_iter()
+                    .filter_map(|p| self.receiver_box(p, spacing)),
+            )
+            .map(|p| Candidate::new(self, p, &sites, light))
+            .filter(|c| !c.terms.is_empty())
+            .collect();
+        let mut blends = vec![Blend::default(); sites.len()];
+        let mut errors: Vec<_> = sites.iter().map(|s| Blend::default().error(s)).collect();
+        let baseline: f64 = errors.iter().map(|&e| f64::from(e)).sum();
+        let mut result = Vec::new();
+        let mut gains = vec![None; candidates.len()];
+        let mut changed = vec![false; sites.len()];
+        let mut expansions = 0;
+        let mut used_positions = HashSet::new();
+        while result.len() < limit {
+            let slot = result.len();
+            let mut best = None;
+            let mut best_gain = 0.;
+            for (i, c) in candidates.iter().enumerate() {
+                let confirmed = gains[i].get_or_insert_with(|| {
+                    let gain = c.gain(&sites, &blends, &errors, slot);
+                    2. * gain[0].min(gain[1])
+                });
+                let confirmed = *confirmed;
+                if confirmed > best_gain {
+                    best = Some(i);
+                    best_gain = confirmed;
+                }
+            }
+            let Some(i) = best else { break };
+            gains.swap_remove(i);
+            let mut c = candidates.swap_remove(i);
+            // Grow this capture before spending another slot. Recompute box
+            // projection as well as visibility on exactly the same receivers.
+            let (gain, grown) = c.fit_extent(bounds, &sites, &blends, &errors, slot, |probe| {
+                Candidate::new(self, probe, &sites, light)
+            });
+            expansions += grown;
+            best_gain = 2. * gain[0].min(gain[1]);
+            changed.fill(false);
+            for (j, t) in c.terms {
+                blends[j].add(Term { slot, ..t }, 4);
+                errors[j] = blends[j].error(&sites[j]);
+                changed[j] = true;
+            }
+            used_positions.insert(c.probe.position.map(f32::to_bits));
+            for (other, cached) in candidates.iter().zip(&mut gains) {
+                if used_positions.contains(&other.probe.position.map(f32::to_bits)) {
+                    *cached = Some(0.);
+                } else if other.terms.iter().any(|(j, _)| changed[*j]) {
+                    *cached = None;
+                }
+            }
+            result.push((c.probe, best_gain / baseline.max(f64::EPSILON)));
+        }
+        // A long tail of barely positive changes overfits individual sampled
+        // receivers and crowds the streamed local set. Keep 99% of the measured gain.
+        let target = result.iter().map(|(_, gain)| gain).sum::<f64>() * 0.99;
+        let mut sum = 0.;
+        if let Some(last) = result.iter().position(|(_, gain)| {
+            sum += gain;
+            sum >= target
+        }) {
+            result.truncate(last + 1);
+        }
+        eprintln!("Reflection fit accepted {expansions} influence expansions");
+        Ok(result)
+    }
+
     /// Fit the observation-dependent quarter of a supported layout against traced
     /// receiver radiance. Each accepted swap must improve independent rays too.
     /// Returns the number of capture slots replaced.
@@ -180,62 +481,7 @@ impl BakeScene {
         if movable == 0 {
             return Ok(0);
         }
-        let mut sites = Vec::new();
-        let mut positions = Vec::new();
-        let mut cells = HashSet::new();
-        for (i, (eye, ray)) in rays.into_iter().enumerate() {
-            let dir = unit(ray)?;
-            let Some((hit, f0, roughness)) = self.trace_reflection_surface(eye, dir) else {
-                continue;
-            };
-            let normal = hit.normal;
-            let view = dir.map(|x| -x);
-            let nv = dot(normal, view);
-            if hit.backface || nv <= 0. || hit.distance <= 0.01 {
-                continue;
-            }
-            let p = std::array::from_fn(|k| eye[k] + dir[k] * hit.distance);
-            let r = ReflectionReceiver {
-                position: p,
-                geometric_normal: normal,
-                shading_normal: normal,
-                view,
-                f0,
-                roughness,
-            };
-            let reference = self.reflection_reference(&r, light, 32)?;
-            let holdout = i % 2;
-            sites.push(Sample {
-                position: p,
-                normal,
-                roughness,
-                reflected: std::array::from_fn(|k| 2. * nv * normal[k] - view[k]),
-                expected: std::array::from_fn(|k| {
-                    reference.from_geometry[k] + reference.from_sky[k]
-                }),
-                sky: reference.unobstructed,
-                response: reference.unit_response,
-                holdout,
-            });
-            if holdout != 0 {
-                continue;
-            }
-            // Keep the candidate on the receiving side. Limit stand-off in a
-            // narrow passage so the proposed capture cannot cross its other wall.
-            let start = std::array::from_fn(|k| p[k] + 0.002 * normal[k]);
-            let inset = spacing * 0.25;
-            let inset = self
-                .trace(start, normal, inset)
-                .map_or(inset, |hit| hit.distance * 0.5);
-            if inset < 0.01 {
-                continue;
-            }
-            let pos: Vec3 = std::array::from_fn(|k| start[k] + inset * normal[k]);
-            let cell = pos.map(|x| (x / (spacing * 0.5)).floor() as i32);
-            if cells.insert(cell) {
-                positions.push(pos);
-            }
-        }
+        let (sites, positions) = self.fit_sites(spacing, light, rays)?;
         if sites.is_empty() {
             return Ok(0);
         }
@@ -293,6 +539,51 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capture_spans_a_uniform_region_and_stops_at_a_radiance_change() {
+        let scene = BakeScene::new(vec![], vec![], vec![]).unwrap();
+        let probe = ReflectionProbeDesc {
+            position: [0., 1., 0.],
+            min: [-1., -0.1, -1.],
+            max: [1., 2., 1.],
+            blend_distance: 0.1,
+        };
+        // Each half observes each distance. Local capture radiance is zero;
+        // the sky returns white. Only the distant receivers change between trials.
+        let fit = |far: f32| {
+            let mut sites = Vec::new();
+            for x in [0.5, 1.5, 3.5] {
+                for holdout in 0..2 {
+                    sites.push(Sample {
+                        position: [x, 0., 0.],
+                        normal: [0., 1., 0.],
+                        reflected: [0., 1., 0.],
+                        roughness: 0.5,
+                        expected: [if x > 2. { far } else { 0. }; 3],
+                        sky: [1.; 3],
+                        response: [1.; 3],
+                        holdout,
+                    });
+                }
+            }
+            let blends = vec![Blend::default(); sites.len()];
+            let errors: Vec<_> = sites.iter().zip(&blends).map(|(s, b)| b.error(s)).collect();
+            let evaluate = |p| Candidate::new(&scene, p, &sites, Lighting::uniform_sky([0.; 3]));
+            let mut c = evaluate(probe);
+            c.fit_extent(
+                Some(([-4., 0., -1.], [4., 2., 1.])),
+                &sites,
+                &blends,
+                &errors,
+                0,
+                evaluate,
+            );
+            c.probe.max[0]
+        };
+        assert!(fit(0.) >= 3.5);
+        assert!((1.5..3.5).contains(&fit(1.)));
+    }
 
     #[test]
     fn grazing_fold_is_visible_but_a_wall_in_front_or_behind_rejects_the_capture() {

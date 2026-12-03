@@ -1,0 +1,410 @@
+{
+  "limits_bytes": {
+    "storage": 33554432,
+    "gpu_peak": 67108864
+  },
+  "cycles_seeds": [
+    17,
+    41
+  ],
+  "scenes": {
+    "lucy": {
+      "storage_bytes": 110927,
+      "gpu_peak_bytes": 337696,
+      "captures": 1,
+      "resident_slots": 1,
+      "influence_box_diagonal_m_p10_median_p90": [
+        3.112474899497183,
+        3.112474899497183,
+        3.112474899497183
+      ],
+      "probe_bake_seconds": 4.167,
+      "world_full_catalog": {
+        "receivers": 1823,
+        "samples": 1024,
+        "old": {
+          "diffuse": {
+            "mae": 0.14103634572292892,
+            "p95": 0.3134866612082819
+          },
+          "reflection": {
+            "mae": 0.0012977162412600004,
+            "p95": 0.002400820725597441
+          }
+        },
+        "new": {
+          "diffuse": {
+            "mae": 0.14103634572292892,
+            "p95": 0.3134866612082819
+          },
+          "reflection": {
+            "mae": 0.001114606015731236,
+            "p95": 0.0022475026004637275
+          }
+        }
+      },
+      "views": {
+        "room": {
+          "pixels": 98482,
+          "exposure": 2.6684751510620117,
+          "cycles_half_seed_mae": 2.3347058345687537,
+          "previous": {
+            "mae": 5.3350121511206785,
+            "mae_per_seed": [
+              5.79182320965591,
+              5.793112785415947
+            ],
+            "bias": -3.846394941884473,
+            "p95_max_rgb": 16.0
+          },
+          "adaptive_only": {
+            "mae": 5.19746078809664,
+            "mae_per_seed": [
+              5.687293109400703,
+              5.6896996405434495
+            ],
+            "bias": -3.4211903359666405,
+            "p95_max_rgb": 16.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 5.3350121511206785,
+            "mae_per_seed": [
+              5.79182320965591,
+              5.793112785415947
+            ],
+            "bias": -3.846394941884473,
+            "p95_max_rgb": 16.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 5.19746078809664,
+            "mae_per_seed": [
+              5.687293109400703,
+              5.6896996405434495
+            ],
+            "bias": -3.4211903359666405,
+            "p95_max_rgb": 16.0
+          }
+        }
+      }
+    },
+    "sponza": {
+      "storage_bytes": 10440183,
+      "gpu_peak_bytes": 21014304,
+      "captures": 135,
+      "resident_slots": 32,
+      "influence_box_diagonal_m_p10_median_p90": [
+        6.939837484325426,
+        13.93360000489792,
+        37.54581993517655
+      ],
+      "probe_bake_seconds": 204.74,
+      "world_full_catalog": {
+        "receivers": 1776,
+        "samples": 1024,
+        "old": {
+          "diffuse": {
+            "mae": 1067.2259332361712,
+            "p95": 4625.805392227248
+          },
+          "reflection": {
+            "mae": 134.29864383063725,
+            "p95": 312.6580673476371
+          }
+        },
+        "new": {
+          "diffuse": {
+            "mae": 699.7665179765633,
+            "p95": 2499.5580307635273
+          },
+          "reflection": {
+            "mae": 15.840615862388075,
+            "p95": 73.7659526203022
+          }
+        }
+      },
+      "views": {
+        "gallery": {
+          "pixels": 147456,
+          "exposure": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "previous": {
+            "mae": 32.15711805555556,
+            "mae_per_seed": [
+              39.047731752748845,
+              39.076841001157405
+            ],
+            "bias": 9.140150282118055,
+            "p95_max_rgb": 105.0
+          },
+          "adaptive_only": {
+            "mae": 39.396278663917826,
+            "mae_per_seed": [
+              46.621469003182874,
+              46.70272940176505
+            ],
+            "bias": 20.218159993489582,
+            "p95_max_rgb": 134.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 29.97163447627315,
+            "mae_per_seed": [
+              36.56440565321181,
+              36.58082863136574
+            ],
+            "bias": 4.028446903935185,
+            "p95_max_rgb": 99.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 33.28145118995949,
+            "mae_per_seed": [
+              40.388712565104164,
+              40.44342041015625
+            ],
+            "bias": 10.929450141059029,
+            "p95_max_rgb": 110.0
+          }
+        }
+      }
+    },
+    "bistro": {
+      "storage_bytes": 33516457,
+      "gpu_peak_bytes": 43591456,
+      "captures": 145,
+      "resident_slots": 32,
+      "influence_box_diagonal_m_p10_median_p90": [
+        24.811710077707513,
+        73.7756630797016,
+        200.36608284035862
+      ],
+      "probe_bake_seconds": 531.05,
+      "world_full_catalog": {
+        "receivers": 1752,
+        "samples": 1024,
+        "old": {
+          "diffuse": {
+            "mae": 4659.7898605486735,
+            "p95": 19219.52180635775
+          },
+          "reflection": {
+            "mae": 137.25749773669727,
+            "p95": 289.9509048461914
+          }
+        },
+        "new": {
+          "diffuse": {
+            "mae": 1663.1302129874668,
+            "p95": 8798.530519163229
+          },
+          "reflection": {
+            "mae": 74.72975755042232,
+            "p95": 237.94526129608732
+          }
+        }
+      },
+      "views": {
+        "bistro-corner": {
+          "pixels": 147452,
+          "exposure": 0.0006994095165282488,
+          "cycles_half_seed_mae": 5.467276356599662,
+          "previous": {
+            "mae": 17.376563220573473,
+            "mae_per_seed": [
+              18.576456519183644,
+              18.6183526390509
+            ],
+            "bias": 5.327571006157936,
+            "p95_max_rgb": 75.0
+          },
+          "adaptive_only": {
+            "mae": 17.67998173416886,
+            "mae_per_seed": [
+              18.873938637658355,
+              18.87602519237899
+            ],
+            "bias": 5.968930002079773,
+            "p95_max_rgb": 72.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 12.600260875855646,
+            "mae_per_seed": [
+              13.902198681604862,
+              13.957721834902205
+            ],
+            "bias": -2.537334183327456,
+            "p95_max_rgb": 46.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 13.148911736248632,
+            "mae_per_seed": [
+              14.462039624194087,
+              14.474131694834025
+            ],
+            "bias": -2.130790584958721,
+            "p95_max_rgb": 47.0
+          }
+        }
+      }
+    },
+    "namaqualand": {
+      "storage_bytes": 13072864,
+      "gpu_peak_bytes": 26892064,
+      "captures": 70,
+      "resident_slots": 32,
+      "influence_box_diagonal_m_p10_median_p90": [
+        7.709612358678621,
+        21.405015173023557,
+        60.99906954191634
+      ],
+      "probe_bake_seconds": 36.102,
+      "world_full_catalog": {
+        "receivers": 1613,
+        "samples": 1024,
+        "old": {
+          "diffuse": {
+            "mae": 0.17726394973635448,
+            "p95": 0.7241167138937841
+          },
+          "reflection": {
+            "mae": 0.0022100974993385903,
+            "p95": 0.008898156498368346
+          }
+        },
+        "new": {
+          "diffuse": {
+            "mae": 0.17726394973635448,
+            "p95": 0.7241167138937841
+          },
+          "reflection": {
+            "mae": 0.0013911545610841693,
+            "p95": 0.005628824453821563
+          }
+        }
+      },
+      "views": {
+        "flowers": {
+          "pixels": 141376,
+          "exposure": 7.032902717590332,
+          "cycles_half_seed_mae": 2.9504418477440773,
+          "previous": {
+            "mae": 19.757393994265882,
+            "mae_per_seed": [
+              20.027345518334087,
+              20.045594726120417
+            ],
+            "bias": 16.194964727629394,
+            "p95_max_rgb": 64.0
+          },
+          "adaptive_only": {
+            "mae": 19.356397125396107,
+            "mae_per_seed": [
+              19.637684849856647,
+              19.652510562848953
+            ],
+            "bias": 14.664742719179115,
+            "p95_max_rgb": 62.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 18.544448845631507,
+            "mae_per_seed": [
+              18.8373462728233,
+              18.853143390674514
+            ],
+            "bias": 13.535715633016448,
+            "p95_max_rgb": 62.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 18.668427927418136,
+            "mae_per_seed": [
+              18.960042722951563,
+              18.97381215104874
+            ],
+            "bias": 13.419696412403802,
+            "p95_max_rgb": 61.0
+          }
+        },
+        "rock": {
+          "pixels": 127504,
+          "exposure": 6.62619161605835,
+          "cycles_half_seed_mae": 3.2529502342410175,
+          "previous": {
+            "mae": 21.213640356380978,
+            "mae_per_seed": [
+              21.552170912285106,
+              21.547300476847784
+            ],
+            "bias": 15.322306228301334,
+            "p95_max_rgb": 68.0
+          },
+          "adaptive_only": {
+            "mae": 21.46443510268959,
+            "mae_per_seed": [
+              21.80796419458736,
+              21.806110657966286
+            ],
+            "bias": 15.526221399590078,
+            "p95_max_rgb": 70.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 19.23132869034174,
+            "mae_per_seed": [
+              19.593027146860752,
+              19.595131656000333
+            ],
+            "bias": 9.674650729911741,
+            "p95_max_rgb": 66.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 19.560766721044047,
+            "mae_per_seed": [
+              19.921639059689632,
+              19.92964142301418
+            ],
+            "bias": 10.20336094031037,
+            "p95_max_rgb": 68.0
+          }
+        },
+        "vista": {
+          "pixels": 76015,
+          "exposure": 1.0024793148040771,
+          "cycles_half_seed_mae": 1.899357582933193,
+          "previous": {
+            "mae": 13.927908965335789,
+            "mae_per_seed": [
+              14.113258348133044,
+              14.107005196342827
+            ],
+            "bias": 8.422986691223224,
+            "p95_max_rgb": 56.0
+          },
+          "adaptive_only": {
+            "mae": 13.19334780416146,
+            "mae_per_seed": [
+              13.39598324892017,
+              13.386037843408099
+            ],
+            "bias": 6.992071740226709,
+            "p95_max_rgb": 56.0
+          },
+          "previous_with_rough_reflection_lightmaps": {
+            "mae": 13.30787783112982,
+            "mae_per_seed": [
+              13.507996228814488,
+              13.500585410774189
+            ],
+            "bias": 6.937108903944397,
+            "p95_max_rgb": 57.0
+          },
+          "adaptive_with_rough_reflection_lightmaps": {
+            "mae": 13.036720822644654,
+            "mae_per_seed": [
+              13.243153763511588,
+              13.23265583547107
+            ],
+            "bias": 6.477769738428819,
+            "p95_max_rgb": 56.0
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,10 +1,7 @@
 //! Convert budget atlas mip zero to the renderer's addressable irradiance pages.
 use super::*;
 use glam::{Mat4, Vec4};
-use sashiko_asset::{
-    MeshVertex,
-    scene::{Placement, SceneReflections},
-};
+use sashiko_asset::{MeshVertex, scene::Placement};
 use sashiko_renderer::pbr::SurfacePageRecord;
 
 #[derive(Deserialize)]
@@ -12,7 +9,12 @@ struct Atlas {
     source: String,
     #[serde(default)]
     bc6h: bool,
+    rough_reflection_lightmaps: Option<bool>,
     max_surface_bytes: Option<u64>,
+    #[serde(default)]
+    probe_budget: super::probe_plan::Budget,
+    #[serde(default)]
+    probe_primitives: Vec<usize>,
     pages: Vec<Page>,
 }
 #[derive(Deserialize)]
@@ -103,6 +105,7 @@ fn page_payload(
     [w, h]: [usize; 2],
     ids: Vec<u32>,
     bc6h: bool,
+    rough_reflection_lightmaps: bool,
 ) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
     let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
     if bc6h {
@@ -116,7 +119,12 @@ fn page_payload(
     let start = 1 + 2 * ids.len();
     let mut bytes = Vec::with_capacity(height * pitch * 16);
     let mut push = |p: [f32; 4]| bytes.extend(p.into_iter().flat_map(f32::to_le_bytes));
-    push([ids.len() as f32, 1., start as f32, 0.]);
+    push([
+        ids.len() as f32,
+        1.,
+        start as f32,
+        u8::from(rough_reflection_lightmaps) as f32,
+    ]);
     let origin = (pitch + 1) as f32;
     for _ in &ids {
         push([origin, pitch as f32, origin, pitch as f32]);
@@ -147,7 +155,6 @@ fn page_payload(
 pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     let _lock = crate::store::lock(&dir.join("scene-cook.lock"))?;
     let manifest = fs::read(dir.join("scene.json"))?;
-    let mut previous: ScenePackage = serde_json::from_slice(&manifest)?;
     let original =
         crate::store::read_if_present(&source_record(dir, &manifest))?.unwrap_or(manifest);
     let mut scene: ScenePackage = serde_json::from_slice(&original)?;
@@ -158,41 +165,13 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     }
     let store = ObjectStore::new(dir);
     let mut cache = MeshCache::new();
-    // Surface pages do not contain volume or specular lighting. Reuse the
-    // package's independent probe products, or produce them on the source world.
-    let (diffuse, reflections) = if let Some(old) = previous.baked.take() {
-        (old.diffuse, old.reflections)
-    } else {
-        let transport = transport_geometry(&scene, &store, &mut cache, None)?;
-        let bounds = transport.bounds;
-        let settings = Settings::default();
-        let input = BakeInputs::new(&scene, &settings, &store, None, transport)?;
-        let mut data = Vec::new();
-        input
-            .world
-            .prepare_probe_bake(
-                [input.light],
-                ProbeSettings {
-                    backend: BakeBackend::Auto,
-                    spacing: settings.irradiance_probes.spacing_metres,
-                    max_depth: settings.irradiance_probes.max_depth,
-                    rays_per_probe: 256,
-                    sh_order: ProbeShOrder::L2,
-                },
-            )?
-            .bake_with_receiver_materials(&input.probe_receivers)?
-            .write(&mut data)?;
-        let reflections = reflections::bake(
-            dir,
-            &scene,
-            &settings,
-            &store,
-            &input.world,
-            input.light,
-            bounds,
-        )?;
-        (object(dir, &data)?, SceneReflections::Catalog(reflections))
+    let settings = Settings {
+        probe_budget: metadata.probe_budget,
+        probe_primitives: metadata.probe_primitives,
+        ..Default::default()
     };
+    let (diffuse, reflections) =
+        super::probe_plan::on_source(dir, &scene, &settings, &store, &mut cache)?;
     let mut uv_objects = BTreeMap::new();
     let mut mapped = HashSet::new();
     let mut placements = Vec::new();
@@ -274,6 +253,9 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             info.size,
             ids,
             metadata.bc6h,
+            metadata
+                .rough_reflection_lightmaps
+                .unwrap_or(settings.rough_reflection_lightmaps),
         )?;
         encoded_bytes += bytes.len() as u64;
         if metadata

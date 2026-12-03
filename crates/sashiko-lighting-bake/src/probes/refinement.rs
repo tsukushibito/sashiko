@@ -230,6 +230,18 @@ impl BakeScene {
         finest: bool,
         order: crate::ProbeShOrder,
     ) -> bool {
+        self.probe_cell_gain(lo, size, lights, receivers, finest, order) > 0.
+    }
+
+    pub(super) fn probe_cell_gain<const N: usize>(
+        &self,
+        lo: Vec3,
+        size: f32,
+        lights: &[Lighting; N],
+        receivers: &[bool],
+        finest: bool,
+        order: crate::ProbeShOrder,
+    ) -> f64 {
         let mut gains = [[Gain::default(); 8]; N];
         let pilot = Pilot::new(self, lights, lo, size, receivers, order);
         let children = Default::default();
@@ -250,23 +262,32 @@ impl BakeScene {
                 false
             });
         if crease {
-            return true;
+            return 1.;
         }
-        gains.iter().any(|octants| {
-            if finest {
+        gains
+            .iter()
+            .map(|octants| {
                 let sum: f64 = octants.iter().map(|g| g.squared).sum();
                 let energy: f64 = octants.iter().map(|g| g.energy).sum();
                 let coverage: i32 = octants.iter().map(|g| g.coverage_change).sum();
-                (coverage >= 0 && sum > FINE_RMS_GAIN.powi(2) * energy)
-                    || octants
+                let admitted = if finest {
+                    (coverage >= 0 && sum > FINE_RMS_GAIN.powi(2) * energy)
+                        || octants
+                            .iter()
+                            .any(|g| g.receiver_gain && g.coverage_change >= 0 && g.squared > 0.)
+                } else {
+                    octants
                         .iter()
-                        .any(|g| g.receiver_gain && g.coverage_change >= 0 && g.squared > 0.)
-            } else {
-                octants
-                    .iter()
-                    .any(|g| g.squared > COARSE_RMS_GAIN.powi(2) * g.energy)
-            }
-        })
+                        .any(|g| g.squared > COARSE_RMS_GAIN.powi(2) * g.energy)
+                };
+                if admitted {
+                    octants.iter().map(|g| g.squared.max(0.)).sum::<f64>()
+                        / energy.max(f64::EPSILON)
+                } else {
+                    0.
+                }
+            })
+            .fold(0., f64::max)
     }
 
     fn visit_probe_receivers(
