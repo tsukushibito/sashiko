@@ -53,7 +53,7 @@
 /tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
 /docs/verification/evidence/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
-/docs/verification/evidence/sponza-ddgi-static-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
+/docs/verification/evidence/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
 
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
