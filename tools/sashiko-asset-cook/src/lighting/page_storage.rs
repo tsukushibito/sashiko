@@ -40,7 +40,7 @@ impl Rectangle {
 }
 
 // Called after terrain stitching for a validated, single-scenario directional page.
-// A single HDR sample otherwise forces every co-resident receiver into RGBA32F.
+// Try page-wide HDR scaling first, then isolate bright receivers if the page still needs RGBA32F.
 pub(super) fn encode(record: SurfacePageRecord, bytes: Vec<u8>) -> Result<Vec<Page>, Error> {
     let (record, bytes) = record.encode_compact(bytes)?;
     if record.is_compact()
@@ -156,7 +156,8 @@ mod tests {
     use sashiko_renderer::pbr::SurfaceLightmapIndex;
 
     #[test]
-    fn only_the_receiver_with_an_hdr_back_gutter_stays_float() -> Result<(), Error> {
+    fn scale_hdr_back_gutters_and_isolate_only_when_the_page_cannot_be_encoded() -> Result<(), Error>
+    {
         let mut bytes = vec![0; 32 * 12 * 16];
         // A shared 6x6 front/back, then two distinct 4x4 sides.
         write_table(
@@ -174,6 +175,11 @@ mod tests {
             write_table(pixel, &[16, 32, 64, i % 31]);
         }
         bytes[105 * 16..][..4].copy_from_slice(&70_000_f32.to_le_bytes());
+        let record = SurfacePageRecord::from_texels(1, [32, 12], vec![7, 19], &bytes)?;
+        let scaled = encode(record, bytes.clone())?;
+        assert_eq!(scaled.len(), 1);
+        assert!(scaled[0].0.is_compact());
+        bytes[105 * 16..][..4].copy_from_slice(&f32::MAX.to_le_bytes());
         let record = SurfacePageRecord::from_texels(1, [32, 12], vec![7, 19], &bytes)?;
         let pages = encode(record, bytes.clone())?;
         assert_eq!(pages.len(), 2);
