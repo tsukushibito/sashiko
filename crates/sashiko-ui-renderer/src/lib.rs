@@ -9,6 +9,14 @@ use sashiko_renderer::{
 };
 use sashiko_ui::{DisplayList, ImageId, Paint, Rect};
 
+pub mod atlas;
+
+pub struct ResolvedImage {
+    pub view: ImageView,
+    /// Normalized source rectangle. The full image spans zero to one.
+    pub uv: Rect,
+}
+
 pub struct Target {
     pub image: ImageHandle,
     pub viewport: RasterRect,
@@ -48,7 +56,7 @@ impl UiRenderer {
         target: Target,
         list: &DisplayList,
         programs: Programs<'_>,
-        mut resolve: impl FnMut(ImageId) -> Option<ImageView>,
+        mut resolve: impl FnMut(ImageId) -> Option<ResolvedImage>,
     ) -> Result<(), RecordError> {
         if list.draws().len() > self.limit {
             return Err(RecordError::Capacity {
@@ -83,12 +91,30 @@ impl UiRenderer {
             let (paint, rect) = match draw.paint {
                 Paint::Fill(color) => (canvas::Paint::Color(color), scissor),
                 Paint::Image(id) => {
-                    let Some(rect) = pixel_rect(&target, draw.bounds)? else {
-                        continue;
-                    };
+                    let source = resolve(id).ok_or(RecordError::MissingImage(id))?;
+                    let mut origin = [0.; 2];
+                    let mut size = [0.; 2];
+                    for axis in 0..2 {
+                        let delta = source.uv.max[axis] - source.uv.min[axis];
+                        let extent = [target.viewport.width, target.viewport.height][axis] as f32;
+                        let scale = extent / target.logical_size[axis];
+                        size[axis] =
+                            (draw.bounds.max[axis] - draw.bounds.min[axis]) * scale / delta;
+                        origin[axis] = [target.viewport.x, target.viewport.y][axis] as f32
+                            + draw.bounds.min[axis] * scale
+                            - source.uv.min[axis] * size[axis];
+                        if !(size[axis].is_finite() && size[axis] > 0. && origin[axis].is_finite())
+                        {
+                            return Err(RecordError::InvalidGeometry);
+                        }
+                    }
                     (
-                        canvas::Paint::Image(resolve(id).ok_or(RecordError::MissingImage(id))?),
-                        rect,
+                        canvas::Paint::MappedImage {
+                            view: source.view,
+                            origin,
+                            size,
+                        },
+                        scissor,
                     )
                 }
             };

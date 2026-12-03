@@ -1,5 +1,7 @@
 //! Device-independent paint commands in logical UI coordinates.
 
+pub mod text;
+
 /// Half-open rectangle measured from the top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -19,7 +21,10 @@ impl Rect {
 
 /// Application-owned image identity, resolved for each graph recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ImageId(pub u64);
+pub enum ImageId {
+    Asset(u64),
+    Glyph(text::GlyphId),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint {
@@ -83,7 +88,7 @@ mod tests {
                 max: [1.0; 2],
             },
             clip: None,
-            paint: Paint::Image(ImageId(12)),
+            paint: Paint::Image(ImageId::Asset(12)),
         };
         let mut list = DisplayList::with_capacity(1);
         list.replace(&[draw]).unwrap();

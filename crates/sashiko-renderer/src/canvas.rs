@@ -19,6 +19,13 @@ use sashiko_renderer_core::{
 #[derive(Clone, Copy)]
 pub enum Paint {
     Image(ImageView),
+    /// Full-image origin and size in target pixels, independent of the visible viewport.
+    /// Allows a clipped stamp to sample a subrectangle of an atlas.
+    MappedImage {
+        view: ImageView,
+        origin: [f32; 2],
+        size: [f32; 2],
+    },
     /// Premultiplied linear RGBA.
     Color([f32; 4]),
 }
@@ -213,8 +220,16 @@ pub(crate) fn record_layers(
                 let rect = layer.rect;
                 pass.set_viewport(Some(rect))?;
                 pass.set_scissor(layer.clip)?;
-                let source = match layer.paint {
-                    Paint::Image(view) => view,
+                let (source, mapping) = match layer.paint {
+                    Paint::Image(view) => (
+                        view,
+                        [rect.x, rect.y, rect.width, rect.height].map(|v| v as f32),
+                    ),
+                    Paint::MappedImage {
+                        view,
+                        origin: [x, y],
+                        size: [w, h],
+                    } => (view, [x, y, w, h]),
                     Paint::Color(rgba) => {
                         pass.draw_fullscreen(
                             fill.ok_or_else(|| {
@@ -226,7 +241,7 @@ pub(crate) fn record_layers(
                         continue;
                     }
                 };
-                let words = [rect.x, rect.y, rect.width, rect.height].map(|v| (v as f32).to_bits());
+                let words = mapping.map(f32::to_bits);
                 pass.draw_fullscreen(
                     image.ok_or_else(|| {
                         GraphError::invalid_input("canvas image program is missing")
