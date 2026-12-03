@@ -4,6 +4,8 @@ use half::f16;
 
 const CONSTANT: u32 = 0xf000_0000;
 const ADDRESS_MASK: u32 = 0x0fff_ffff;
+// Even the largest decoded BC6H value must remain finite after scaling.
+pub(super) const MAX_SCALE_EXPONENT: u32 = 112;
 
 /// Borrowed native BC6H_UF16 irradiance and its little-endian u32 lookup buffer.
 /// The image is tightly packed in row-major 4x4 blocks with one mip level.
@@ -67,8 +69,8 @@ fn encode_tile(tile: &[u32; 64], aux: &mut Vec<u32>) -> u32 {
 
 impl SurfacePageRecord {
     /// Convert a baked, validated interleaved image into its storage/GPU format.
-    /// Preserve RGBA32F when irradiance exceeds unsigned FP16 or the auxiliary
-    /// channel cannot be represented exactly as a 24-bit unsigned integer.
+    /// Scale RGB by a shared power of two. Preserve RGBA32F when the compact
+    /// representation cannot safely encode the page or would increase its size.
     pub fn encode_compact(mut self, bytes: Vec<u8>) -> Result<(Self, Vec<u8>), GraphError> {
         if self.compact
             || bytes.len() as u64 != self.byte_len
@@ -83,6 +85,20 @@ impl SurfacePageRecord {
         if !width.is_multiple_of(4) {
             return Ok((self, bytes));
         }
+        let peak = bytes[start * 16..]
+            .chunks_exact(16)
+            .map(|p| raw_float(p, 0).max(raw_float(p, 1)).max(raw_float(p, 2)))
+            .fold(0., f32::max);
+        let mut exponent = 0;
+        let mut scale = 1.;
+        while peak > f16::MAX.to_f32() * scale {
+            if exponent == MAX_SCALE_EXPONENT {
+                return Ok((self, bytes));
+            }
+            exponent += 1;
+            scale *= 2.;
+        }
+        let inverse_scale = 1. / scale;
         let padded = height.next_multiple_of(4);
         let mut output = Vec::with_capacity(width * padded);
         for by in (0..padded).step_by(4) {
@@ -97,10 +113,7 @@ impl SurfacePageRecord {
                         }
                         for (c, bits) in rgb.iter_mut().enumerate() {
                             let f = raw_float(&bytes, pixel * 4 + c);
-                            if f > 65504. {
-                                return Ok((self, bytes));
-                            }
-                            *bits = f16::from_f32(f.abs()).to_bits();
+                            *bits = f16::from_f32(f.abs() * inverse_scale).to_bits();
                         }
                     }
                 }
@@ -112,6 +125,8 @@ impl SurfacePageRecord {
         let mut aux: Vec<u32> = (0..start * 4)
             .map(|i| raw_float(&bytes, i) as u32)
             .collect();
+        // Bits 0..1 retain the reflection and directional-visibility flags.
+        aux[3] |= exponent << 2;
         aux.resize(start * 4 + tile_width * tile_height, 0);
         for y in 0..tile_height {
             for x in 0..tile_width {
@@ -225,6 +240,8 @@ impl<'a> CompactSurfacePage<'a> {
     pub(super) fn expand(self, extent: [u32; 2]) -> Vec<u8> {
         let [width, height] = extent.map(|v| v as usize);
         let start = word(self.auxiliary, 2) as usize;
+        let flags = word(self.auxiliary, 3);
+        let scale = 2f32.powi((flags >> 2) as i32);
         let mut bytes = vec![0; width * height * 16];
         for (i, target) in bytes[..start * 16]
             .as_chunks_mut::<4>()
@@ -232,7 +249,12 @@ impl<'a> CompactSurfacePage<'a> {
             .iter_mut()
             .enumerate()
         {
-            target.copy_from_slice(&(word(self.auxiliary, i) as f32).to_le_bytes());
+            let value = if i == 3 {
+                flags & 3
+            } else {
+                word(self.auxiliary, i)
+            };
+            target.copy_from_slice(&(value as f32).to_le_bytes());
         }
         for (block_index, block) in self.bc6h.as_chunks::<16>().0.iter().enumerate() {
             let bx = block_index % (width / 4) * 4;
@@ -249,7 +271,12 @@ impl<'a> CompactSurfacePage<'a> {
                     continue;
                 }
                 let mask = self.mask(descriptor, y % 8 * 8 + x % 8);
-                for (c, v) in rgb.into_iter().chain([mask as f32]).enumerate() {
+                for (c, v) in rgb
+                    .map(|v| v * scale)
+                    .into_iter()
+                    .chain([mask as f32])
+                    .enumerate()
+                {
                     let offset = pixel * 16 + c * 4;
                     bytes[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
                 }
@@ -365,18 +392,49 @@ mod tests {
             let index = SurfaceLightmapIndex::new(2, vec![bad], [0; 32]).unwrap();
             assert!(index.load([0], None, |_| Ok(broken.clone())).is_err());
         }
+        let mut invalid_scale = bytes.clone();
+        invalid_scale[blocks + 12..blocks + 16]
+            .copy_from_slice(&((MAX_SCALE_EXPONENT + 1) << 2).to_le_bytes());
+        assert!(
+            CompactSurfacePage::split(record.extent, &invalid_scale)
+                .unwrap()
+                .validate(&record)
+                .is_err()
+        );
         let mut truncated = record.clone();
         truncated.byte_len = truncated.extent.into_iter().map(u64::from).product();
         assert!(SurfaceLightmapIndex::new(2, vec![truncated], [0; 32]).is_err());
     }
 
     #[test]
-    fn out_of_range_irradiance_keeps_the_original_float_page() {
+    fn hdr_scale_round_trips_rgb_without_scaling_masks_or_flags() {
+        for (peak, exponent) in [(65_504f32, 0), (81_132., 1), (131_009., 2)] {
+            let (_, mut bytes) = page();
+            for p in bytes[48..].chunks_exact_mut(16) {
+                p[..4].copy_from_slice(&peak.to_le_bytes());
+            }
+            let raw = SurfacePageRecord::from_texels(2, [40, 13], vec![13], &bytes).unwrap();
+            let (record, saved) = raw.encode_compact(bytes.clone()).unwrap();
+            let compact = CompactSurfacePage::split(record.extent, &saved).unwrap();
+            compact.validate(&record).unwrap();
+            assert_eq!(word(compact.auxiliary, 3), 3 | (exponent << 2));
+            let expanded = compact.expand(record.extent);
+            assert_eq!(&expanded[..48], &bytes[..48]);
+            for (before, after) in bytes[48..]
+                .chunks_exact(16)
+                .zip(expanded[48..].chunks_exact(16))
+            {
+                assert_eq!(before[12..], after[12..]);
+                assert!((raw_float(after, 0) - peak).abs() < 0.03 * peak);
+            }
+        }
+    }
+
+    #[test]
+    fn retain_raw_if_decoding_the_maximum_block_value_could_overflow() {
         let (_, mut bytes) = page();
-        bytes[48..52].copy_from_slice(&100_000f32.to_le_bytes());
+        bytes[48..52].copy_from_slice(&f32::MAX.to_le_bytes());
         let raw = SurfacePageRecord::from_texels(2, [40, 13], vec![13], &bytes).unwrap();
-        let (record, saved) = raw.encode_compact(bytes.clone()).unwrap();
-        assert!(!record.is_compact());
-        assert_eq!(saved, bytes);
+        assert_eq!(raw.encode_compact(bytes.clone()).unwrap().1, bytes);
     }
 }

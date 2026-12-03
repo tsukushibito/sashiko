@@ -195,6 +195,11 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 po
     float4 p11 = surface_texel(i+pitch+1u,dims,keys,phase,start);
     float2 t = frac(coord);
     float3 irradiance = lerp(lerp(p00.rgb,p10.rgb,t.x),lerp(p01.rgb,p11.rgb,t.x),t.y);
+#ifdef COMPACT_LIGHTMAP
+    uint flags = uint(header.w);
+    irradiance *= asfloat((127u + (flags >> 2u)) << 23u);
+    header.w = float(flags & 3u);
+#endif
     if (header.w == 2.0 || header.w == 3.0) {
         uint4 masks = uint4(clamp(float4(p00.a,p10.a,p01.a,p11.a),0.0,16777215.0));
         float3 view = camera.light_color.w > 0.0 ? -camera.camera_forward_blend.xyz : camera.eye.xyz-position;

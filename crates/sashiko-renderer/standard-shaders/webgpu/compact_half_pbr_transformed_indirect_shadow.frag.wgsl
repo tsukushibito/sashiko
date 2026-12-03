@@ -856,15 +856,16 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
     dims_4[i32(0)] = _S102;
     dims_4[i32(1)] = _S103;
     var last_0 : u32 = dims_4.x * dims_4.y - u32(1);
-    var header_1 : vec4<f32> = surface_table_0(u32(0), dims_4);
-    if(slot_0 > (probe_index_0(header_1.x, last_0 / u32(2))))
+    var _S104 : vec4<f32> = surface_table_0(u32(0), dims_4);
+    var header_1 : vec4<f32> = _S104;
+    if(slot_0 > (probe_index_0(_S104.x, last_0 / u32(2))))
     {
         return;
     }
     var keys_1 : u32 = clamp(probe_index_0(header_1.y, u32(16)), u32(1), u32(16));
     var start_1 : u32 = probe_index_0(header_1.z, last_0);
-    var _S104 : u32 = u32(2) * slot_0;
-    var rect_0 : vec4<f32> = surface_table_0(_S104 - u32(1), dims_4);
+    var _S105 : u32 = u32(2) * slot_0;
+    var rect_0 : vec4<f32> = surface_table_0(_S105 - u32(1), dims_4);
     var blend_0 : f32;
     if(front_0)
     {
@@ -884,10 +885,10 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
         blend_0 = rect_0.w;
     }
     var pitch_0 : u32 = probe_index_0(blend_0, u32(2048));
-    var _S105 : vec4<f32> = surface_table_0(_S104, dims_4);
-    var coord_0 : vec2<f32> = saturate(uv_0) * clamp(_S105.xy, vec2<f32>(1.0f), vec2<f32>(2048.0f)) - vec2<f32>(0.5f);
-    var _S106 : vec2<i32> = vec2<i32>(floor(coord_0));
-    var i_1 : u32 = u32(i32(origin_0) + _S106.x + _S106.y * i32(pitch_0));
+    var _S106 : vec4<f32> = surface_table_0(_S105, dims_4);
+    var coord_0 : vec2<f32> = saturate(uv_0) * clamp(_S106.xy, vec2<f32>(1.0f), vec2<f32>(2048.0f)) - vec2<f32>(0.5f);
+    var _S107 : vec2<i32> = vec2<i32>(floor(coord_0));
+    var i_1 : u32 = u32(i32(origin_0) + _S107.x + _S107.y * i32(pitch_0));
     if((camera_0.shadow_bias_0.w) < 0.0f)
     {
         blend_0 = saturate(-1.0f - camera_0.shadow_bias_0.w);
@@ -899,20 +900,21 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
     var phase_1 : f32 = blend_0 * f32(keys_1 - u32(1));
     var p00_0 : vec4<f32> = surface_texel_0(i_1, dims_4, keys_1, phase_1, start_1);
     var p10_0 : vec4<f32> = surface_texel_0(i_1 + u32(1), dims_4, keys_1, phase_1, start_1);
-    var _S107 : u32 = i_1 + pitch_0;
-    var p01_0 : vec4<f32> = surface_texel_0(_S107, dims_4, keys_1, phase_1, start_1);
-    var p11_0 : vec4<f32> = surface_texel_0(_S107 + u32(1), dims_4, keys_1, phase_1, start_1);
+    var _S108 : u32 = i_1 + pitch_0;
+    var p01_0 : vec4<f32> = surface_texel_0(_S108, dims_4, keys_1, phase_1, start_1);
+    var p11_0 : vec4<f32> = surface_texel_0(_S108 + u32(1), dims_4, keys_1, phase_1, start_1);
     var t_2 : vec2<f32> = fract(coord_0);
-    var _S108 : vec3<f32> = vec3<f32>(t_2.x);
-    var irradiance_0 : vec3<f32> = mix(mix(p00_0.xyz, p10_0.xyz, _S108), mix(p01_0.xyz, p11_0.xyz, _S108), vec3<f32>(t_2.y));
-    var _S109 : f32 = header_1.w;
-    if(_S109 == 2.0f)
+    var _S109 : vec3<f32> = vec3<f32>(t_2.x);
+    var flags_1 : u32 = u32(header_1.w);
+    var irradiance_0 : vec3<f32> = mix(mix(p00_0.xyz, p10_0.xyz, _S109), mix(p01_0.xyz, p11_0.xyz, _S109), vec3<f32>(t_2.y)) * vec3<f32>((bitcast<f32>((((u32(127) + ((flags_1 >> (u32(2))))) << (u32(23)))))));
+    header_1[i32(3)] = f32((flags_1 & (u32(3))));
+    if((header_1.w) == 2.0f)
     {
         _S101 = true;
     }
     else
     {
-        _S101 = _S109 == 3.0f;
+        _S101 = (header_1.w) == 3.0f;
     }
     var view_0 : vec3<f32>;
     if(_S101)
@@ -940,13 +942,13 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
     }
     if(_S101)
     {
-        if(_S109 == 1.0f)
+        if((header_1.w) == 1.0f)
         {
             _S101 = true;
         }
         else
         {
-            _S101 = _S109 == 3.0f;
+            _S101 = (header_1.w) == 3.0f;
         }
     }
     else

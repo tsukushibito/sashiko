@@ -201,10 +201,15 @@ impl SurfacePageRecord {
     ) -> Result<(), GraphError> {
         let count = self.pixel_count()?;
         let start = self.placements.len() * 2 + 1;
+        let max_exponent = if self.compact {
+            compact::MAX_SCALE_EXPONENT as usize
+        } else {
+            0
+        };
         if integer(0)? != self.placements.len()
             || integer(1)? != self.scenarios
             || integer(2)? != start
-            || integer(3)? > 3
+            || integer(3)? >> 2 > max_exponent
         {
             return Err(invalid());
         }

@@ -1,0 +1,181 @@
+{
+  "sponza": {
+    "page_count": 17,
+    "stored_page_bytes": 6499700,
+    "scale_counts": {
+      "1": 17
+    },
+    "scaled_pages": [],
+    "views": {
+      "gallery": {
+        "ev": -3.8409576416015625,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.0,
+        "max_rgb_delta": 0,
+        "p99_9_rgb_delta": 0.0,
+        "dark_rgb_mae": 0.0,
+        "bright_rgb_mae": 0.0
+      },
+      "renderer": {
+        "ev": -9.255016326904297,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.0,
+        "max_rgb_delta": 0,
+        "p99_9_rgb_delta": 0.0,
+        "dark_rgb_mae": 0.0,
+        "bright_rgb_mae": 0.0
+      }
+    },
+    "gpu_image_bytes": 6504976
+  },
+  "bistro": {
+    "page_count": 186,
+    "stored_page_bytes": 83014440,
+    "scale_counts": {
+      "1": 178,
+      "2": 8
+    },
+    "scaled_pages": [
+      {
+        "page": 62,
+        "exponent": 1,
+        "max_rgb": 76554.328125,
+        "high_count": 6,
+        "high_rgb_mae": 3051.873046875,
+        "dark_count": 13350,
+        "dark_rgb_mae": 0.07478094100952148
+      },
+      {
+        "page": 63,
+        "exponent": 1,
+        "max_rgb": 81132.0546875,
+        "high_count": 28,
+        "high_rgb_mae": 2679.321044921875,
+        "dark_count": 19888,
+        "dark_rgb_mae": 0.10714904963970184
+      },
+      {
+        "page": 64,
+        "exponent": 1,
+        "max_rgb": 76864.953125,
+        "high_count": 8,
+        "high_rgb_mae": 692.7412109375,
+        "dark_count": 17772,
+        "dark_rgb_mae": 0.0995836853981018
+      },
+      {
+        "page": 65,
+        "exponent": 1,
+        "max_rgb": 79922.1171875,
+        "high_count": 24,
+        "high_rgb_mae": 2912.903564453125,
+        "dark_count": 32475,
+        "dark_rgb_mae": 0.0749744176864624
+      },
+      {
+        "page": 66,
+        "exponent": 1,
+        "max_rgb": 66668.0859375,
+        "high_count": 4,
+        "high_rgb_mae": 129.4348907470703,
+        "dark_count": 26064,
+        "dark_rgb_mae": 0.0915410965681076
+      },
+      {
+        "page": 73,
+        "exponent": 1,
+        "max_rgb": 71459.8515625,
+        "high_count": 27,
+        "high_rgb_mae": 4834.638671875,
+        "dark_count": 18142,
+        "dark_rgb_mae": 0.05836455151438713
+      },
+      {
+        "page": 74,
+        "exponent": 1,
+        "max_rgb": 65979.328125,
+        "high_count": 2,
+        "high_rgb_mae": 638.78125,
+        "dark_count": 12955,
+        "dark_rgb_mae": 0.10163909941911697
+      },
+      {
+        "page": 75,
+        "exponent": 1,
+        "max_rgb": 68411.3203125,
+        "high_count": 4,
+        "high_rgb_mae": 852.9108276367188,
+        "dark_count": 34616,
+        "dark_rgb_mae": 0.04129370301961899
+      }
+    ],
+    "views": {
+      "bistro-corner": {
+        "ev": -10.481575012207031,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.0017547582304526749,
+        "max_rgb_delta": 31,
+        "p99_9_rgb_delta": 1.0,
+        "dark_rgb_mae": 1.598542129577825e-05,
+        "bright_rgb_mae": 0.0020669499994952502
+      },
+      "street": {
+        "ev": -9.837051391601562,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.005756655092592593,
+        "max_rgb_delta": 35,
+        "p99_9_rgb_delta": 1.0,
+        "dark_rgb_mae": 0.0,
+        "bright_rgb_mae": 0.03633006494333376
+      }
+    },
+    "gpu_image_bytes": 83082848
+  },
+  "namaqualand": {
+    "page_count": 1370,
+    "stored_page_bytes": 16304592,
+    "scale_counts": {
+      "1": 1370
+    },
+    "scaled_pages": [],
+    "views": {
+      "flowers": {
+        "ev": 2.814120292663574,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.0,
+        "max_rgb_delta": 0,
+        "p99_9_rgb_delta": 0.0,
+        "dark_rgb_mae": 0.0,
+        "bright_rgb_mae": 0.0
+      },
+      "vista": {
+        "ev": 0.0035724639892578125,
+        "image_size": [
+          1920,
+          1080
+        ],
+        "rgb_mae": 0.0,
+        "max_rgb_delta": 0,
+        "p99_9_rgb_delta": 0.0,
+        "dark_rgb_mae": 0.0,
+        "bright_rgb_mae": 0.0
+      }
+    },
+    "gpu_image_bytes": 16430752
+  }
+}

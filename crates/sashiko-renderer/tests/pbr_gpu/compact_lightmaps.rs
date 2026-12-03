@@ -38,7 +38,15 @@ fn surface_pages() -> PipelineResult<[SurfaceLightmaps; 2]> {
                         4 => (lane % 16) * 0x0ce721,
                         _ => (lane * 0x125887) & 0xffffff,
                     };
-                    let rgb = if x < 16 { 1. } else { 0.1 + x as f32 / 10. };
+                    // A bright padding texel forces scale two for the entire page;
+                    // native sampling must restore the visible, low-intensity texels.
+                    let rgb = if x == WIDTH - 1 && y == HEIGHT - 1 {
+                        81_132.
+                    } else if x < 16 {
+                        1.
+                    } else {
+                        0.1 + x as f32 / 10.
+                    };
                     [rgb, 0.5 * rgb, 0.25 * rgb, pattern as f32]
                 }
             };
@@ -50,6 +58,8 @@ fn surface_pages() -> PipelineResult<[SurfaceLightmaps; 2]> {
     assert!(record.is_compact());
     let compact = load(record, bytes)?;
     let page = &compact.pages()[0];
+    let aux = page.compact().unwrap().auxiliary;
+    assert_eq!(u32::from_le_bytes(aux[12..16].try_into().unwrap()) >> 2, 1);
     let legacy = page.upload_images(false)?;
     assert!(legacy.auxiliary.is_none());
     let decoded = legacy.irradiance.1.into_owned();
