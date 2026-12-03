@@ -82,6 +82,20 @@ pub(crate) struct Hit {
     pub emission: Vec3,
 }
 impl BakeScene {
+    /// Move a texel sample out from under a nearly coincident, co-oriented sheet.
+    /// The first facing surface remains an occluder, including a thin closed shell.
+    pub fn exposed_receiver(&self, position: Vec3, normal: Vec3, reach: f32) -> Vec3 {
+        let origin = crate::transport::offset(position, normal);
+        if let Some(hit) = self.trace(origin, normal, reach)
+            && hit.backface
+            && dot(hit.normal, normal) < -0.95
+        {
+            let surface = std::array::from_fn(|i| origin[i] + normal[i] * hit.distance);
+            return crate::transport::offset(surface, normal);
+        }
+        origin
+    }
+
     pub(crate) fn trace(&self, o: Vec3, d: Vec3, limit: f32) -> Option<Hit> {
         self.trace_mapped(o, d, limit, |hit, _, _, _, _| hit)
     }
@@ -169,5 +183,34 @@ impl BakeScene {
             }
         }
         hit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Material, Triangle};
+
+    #[test]
+    fn receiver_moves_only_through_a_close_cooriented_sheet() {
+        let position = [0., 0., 0.];
+        let up = [0., 1., 0.];
+        let sheet = [[-1., 0.005, -1.], [0., 0.005, 1.], [1., 0.005, -1.]];
+        let world = |positions| {
+            BakeScene::new(
+                vec![Triangle {
+                    positions,
+                    uv: [[0.; 2]; 3],
+                    material: 0,
+                }],
+                vec![Material::default()],
+                vec![],
+            )
+            .unwrap()
+        };
+        assert!(world(sheet).exposed_receiver(position, up, 0.01)[1] > 0.005);
+        assert!(world(sheet).exposed_receiver(position, up, 0.001)[1] < 0.001);
+        let [a, b, c] = sheet;
+        assert!(world([a, c, b]).exposed_receiver(position, up, 0.01)[1] < 0.001);
     }
 }

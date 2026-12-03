@@ -128,6 +128,7 @@ pub(super) fn bake(
             min: p.min,
             max: p.max,
             blend_distance: p.blend_distance,
+            receivers: Vec::new(),
             radiance_depth: object(dir, &world.bake_reflection_capture(p, light)?)?,
         });
     }

@@ -139,8 +139,7 @@ def prepare(name, work, sponza, cook, backends, *, cache=None, timings=None, ima
                   gpu_batch_images=gpu_batch_images, gpu_batch_mib=gpu_batch_mib)
     package = work / "scene"
     from bake_standard import bake_scene
-    bake = work / "bake.json"
-    shutil.copyfile(ROOT / f"examples/renderer-scenes/assets/{name}/bake.json", bake)
+    bake = ROOT / f"examples/renderer-scenes/assets/{name}/budget.json"
     bake_scene(package, bake, work, cook)
     subprocess.run([sys.executable, ROOT / "tools/shaders/pack_agx.py", "--package", package], check=True)
     for backend in dict.fromkeys(backends):

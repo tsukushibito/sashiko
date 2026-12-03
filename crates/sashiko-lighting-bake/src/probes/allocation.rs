@@ -19,6 +19,9 @@ impl Default for ProbeBudget {
 }
 
 impl ProbeBudget {
+    /// Digest, box, blend distance and up to eight world-space receiver points in JSON.
+    pub const CAPTURE_RECORD_BYTES: usize = 1024;
+
     /// Two complete images can coexist during a change of the resident set.
     pub fn reflection_residency(count: usize, slots: usize) -> u64 {
         let images = if count > slots { 2 } else { 1 };
@@ -52,12 +55,13 @@ fn usage(budget: ProbeBudget, texels: usize, captures: usize) -> Option<Usage> {
     }) as u64
         * 16;
     let slots = budget.resident_slots(captures, diffuse)?;
-    // JSON catalog records hold ten finite f32s, a digest and a length. Reserve
+    // Reserve space for the bounded receiver samples and box metadata, including
     // room for their longest serialized spelling. The cooker checks the encoded catalog too.
     let stored = 8
         + texels as u64 * 16
         + 96
-        + captures as u64 * (ReflectionProbes::CAPTURE_BYTES as u64 + 512);
+        + captures as u64
+            * (ReflectionProbes::CAPTURE_BYTES as u64 + ProbeBudget::CAPTURE_RECORD_BYTES as u64);
     (stored <= budget.stored_bytes).then_some(Usage {
         stored,
         resident: diffuse + ProbeBudget::reflection_residency(captures, slots),
@@ -93,7 +97,7 @@ pub(super) fn plan<const N: usize>(
     let mut texels = 2 + N.max(2) + 3 + 8 * stride;
     let mut count = 1;
     let mut used = usage(budget, texels, count).ok_or_else(|| {
-        let minimum_stored = 8 + texels * 16 + 96 + ReflectionProbes::CAPTURE_BYTES + 512;
+        let minimum_stored = 8 + texels * 16 + 96 + ReflectionProbes::CAPTURE_BYTES + ProbeBudget::CAPTURE_RECORD_BYTES;
         let minimum_resident = texels as u64 * 16 + ProbeBudget::reflection_residency(1, 1);
         format!("minimum probe layout needs {minimum_stored} stored bytes (including catalog reserve) and {minimum_resident} resident bytes")
     })?;

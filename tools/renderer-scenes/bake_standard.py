@@ -1,18 +1,15 @@
-"""Validate lighting coverage and bake a prepared scene."""
-import json
+"""Bake and attach the budgeted lightmap and probe products for a prepared scene."""
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
 
 
 def bake_scene(package, bake, work, cook):
-    coverage = work / "coverage.json"
-    with coverage.open("w", encoding="utf8") as report:
-        subprocess.run([cook, "preview-lighting", package, bake], check=True, stdout=report)
-    for entry in json.loads(coverage.read_bytes())["entries"]:
-        if entry["method"] == "missing":
-            raise ValueError(entry["issue"])
-    subprocess.run([cook, "bake-lighting", package, bake], check=True)
+    with tempfile.TemporaryDirectory(dir=work) as scratch:
+        atlas = Path(scratch) / "atlas"
+        subprocess.run([cook, "bake-budget", package, bake, atlas], check=True)
+        subprocess.run([cook, "attach-budget", package, atlas], check=True)
 
 
 if __name__ == "__main__":

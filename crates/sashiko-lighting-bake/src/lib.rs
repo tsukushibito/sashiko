@@ -49,7 +49,9 @@ pub use probe_reference::ProbeReference;
 mod reflections;
 
 pub use probes::{ProbeBudget, ProbeSettings};
-pub use reflection_placement::{ReflectionPlacementMethod, ReflectionPlacementSettings};
+pub use reflection_placement::{
+    RankedCapture, ReflectionPlacementMethod, ReflectionPlacementSettings,
+};
 pub use reflection_reference::{ReflectionReceiver, ReflectionReference};
 pub use sashiko_renderer::pbr::{PointLight, ProbeShOrder, RectLight, ReflectionProbeDesc, Sun};
 mod transport;

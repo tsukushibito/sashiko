@@ -32,6 +32,7 @@ struct Recipe {
 struct Receiver {
     placement: usize,
     sources: Vec<u32>,
+    normals: Vec<[[f32; 3]; 3]>,
     uvs: Vec<[[f32; 2]; 3]>,
 }
 
@@ -70,7 +71,12 @@ fn evaluate(
         let [a, b, c] = meshes[id.0].triangles[id.1].map(Vec3::from);
         points.push(SurfaceSample {
             position: ((a + b + c) / 3.).into(),
-            normal: (b - a).cross(c - a).normalize().into(),
+            normal: rec.normals[id.1]
+                .map(Vec3::from)
+                .into_iter()
+                .sum::<Vec3>()
+                .normalize_or((b - a).cross(c - a).normalize())
+                .into(),
         });
         let uv: Vec2 = face
             .indices
@@ -178,6 +184,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 && m.emission_texture.is_none()
                 && m.orm_texture.is_none()
         });
+    let mut world;
     let mut baker = if constant {
         let mut meshes: Vec<_> = materials
             .iter()
@@ -195,7 +202,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         }
         SceneBaker::diffuse(&meshes, scene.settings.sky_color, recipe.samples)?
     } else {
-        let mut world = BakeScene::new(transport.triangles, materials, textures)?;
+        world = BakeScene::new(transport.triangles, materials, textures)?;
         let light = materials::sky(&scene, &store, &mut world)?;
         SceneBaker::new(&world, light, recipe.samples)?
     };
@@ -245,6 +252,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         {
             side *= 2;
         }
+        let normals: Vec<_> = receivers.iter().map(|r| r.normals.clone()).collect();
         let uvs: Vec<_> = receivers
             .iter_mut()
             .map(|r| std::mem::take(&mut r.uvs))
@@ -256,11 +264,12 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             if recipe.adaptive {
                 options.allocation = Allocation::Adaptive;
             }
-            let result = if compact {
-                baker.bake_with_uvs(&meshes, &uvs, options)
-            } else {
-                baker.bake(&meshes, options)
-            };
+            let result = baker.bake_with_attributes(
+                &meshes,
+                &normals,
+                compact.then_some(uvs.as_slice()),
+                options,
+            );
             match result {
                 Ok(page) => break page,
                 Err(e) => {
@@ -335,6 +344,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             let mut triangles = Vec::new();
             let mut sources = Vec::new();
             let mut uvs = Vec::new();
+            let mut normals = Vec::new();
             for (i, tri) in indices.iter().enumerate() {
                 let t =
                     winding.map(|k| tr.transform_point(source.vertices[tri[k] as usize].position));
@@ -345,6 +355,11 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 }
                 sources.push(u32::try_from(chunk * chunk_faces + i)?);
                 triangles.push(t);
+                normals.push(winding.map(|k| {
+                    Vec3::from(tr.transform_normal(source.vertices[tri[k] as usize].normal))
+                        .normalize_or_zero()
+                        .into()
+                }));
                 uvs.push(winding.map(|k| source.vertices[tri[k] as usize].uv));
             }
             if !sources.is_empty() {
@@ -353,6 +368,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                     Receiver {
                         placement: id,
                         sources,
+                        normals,
                         uvs,
                     },
                     Mesh {

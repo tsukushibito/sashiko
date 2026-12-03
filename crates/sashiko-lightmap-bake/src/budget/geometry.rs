@@ -21,6 +21,7 @@ pub(super) struct Face {
     pub bary: [Vec3; 3],
     pub uv: [Vec2; 3],
     pub normal: Vec3,
+    pub source_normals: [Vec3; 3],
     pub area: f32,
 }
 impl Face {
@@ -32,7 +33,11 @@ impl Face {
     pub fn at(&self, b: Vec3) -> SurfaceSample {
         SurfaceSample {
             position: interpolate(self.world, b).to_array(),
-            normal: self.normal.to_array(),
+            normal: interpolate(self.source_normals, interpolate(self.bary, b))
+                .try_normalize()
+                .filter(|n| n.dot(self.normal) > 0.)
+                .unwrap_or(self.normal)
+                .to_array(),
         }
     }
 }
@@ -106,6 +111,11 @@ impl Island {
     }
     // Extend an uncovered texel to the closest triangle within this chart.
     pub fn receiver(&self, uv: Vec2) -> SurfaceSample {
+        let (f, b) = self.receiver_face(uv);
+        f.at(b)
+    }
+
+    pub fn receiver_face(&self, uv: Vec2) -> (&Face, Vec3) {
         let mut best = f32::INFINITY;
         let mut owner = (&self.faces[0], Vec3::X);
         for face in &self.faces {
@@ -118,7 +128,7 @@ impl Island {
             let z = ab.perp_dot(ap) / det;
             let bary = Vec3::new(1. - y - z, y, z);
             if bary.min_element() >= 0. {
-                return face.at(bary);
+                return (face, bary);
             }
             for i in 0..3 {
                 let j = (i + 1) % 3;
@@ -135,7 +145,7 @@ impl Island {
                 }
             }
         }
-        owner.0.at(owner.1)
+        owner
     }
 }
 
@@ -216,6 +226,7 @@ pub(super) fn build_charts(meshes: &[Mesh], isolate_slivers: bool) -> Result<Vec
                     uv,
                     area,
                     normal: normals[i],
+                    source_normals: [normals[i]; 3],
                 });
                 for k in 0..3 {
                     let linked = &edges[&edge(t[k], t[(k + 1) % 3])];
@@ -263,6 +274,24 @@ pub(super) fn build_charts(meshes: &[Mesh], isolate_slivers: bool) -> Result<Vec
 mod tests {
     use super::*;
     use crate::budget::subdivision::{Cut, subdivide};
+    #[test]
+    fn split_receivers_interpolate_original_corner_normals() {
+        let mut face = Face {
+            mesh: 0,
+            source: 0,
+            world: [Vec3::ZERO, Vec3::X, Vec3::Y],
+            bary: [Vec3::X, (Vec3::X + Vec3::Y) * 0.5, Vec3::Z],
+            uv: [Vec2::ZERO, Vec2::X, Vec2::Y],
+            normal: Vec3::Z,
+            source_normals: [Vec3::Z, (Vec3::X + Vec3::Z).normalize(), Vec3::Z],
+            area: 0.5,
+        };
+        let expected = (face.source_normals[0] + face.source_normals[1]).normalize();
+        assert!(Vec3::from(face.at(Vec3::Y).normal).abs_diff_eq(expected, 1e-6));
+        face.source_normals = [-Vec3::Z; 3];
+        assert_eq!(face.at(Vec3::Y).normal, Vec3::Z.to_array());
+    }
+
     #[test]
     fn sliver_uses_full_chart_height_at_the_edge_of_a_large_atlas() {
         let triangles = vec![[[0., 0., 0.], [1., 1., 0.], [0.5000001, 0.5, 0.]]];

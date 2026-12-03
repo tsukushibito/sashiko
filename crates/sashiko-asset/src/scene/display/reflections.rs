@@ -68,6 +68,13 @@ impl ReflectionStream {
         }
         for c in &catalog.captures {
             descriptor(c).validate()?;
+            if c.receivers.len() > 8
+                || c.receivers
+                    .iter()
+                    .any(|p| (0..3).any(|k| !(c.min[k]..=c.max[k]).contains(&p[k])))
+            {
+                return Err("invalid reflection receiver samples".into());
+            }
             if c.radiance_depth.size != ReflectionProbes::CAPTURE_BYTES as u64
                 && c.radiance_depth.size != ReflectionProbes::RAW_CAPTURE_BYTES as u64
             {

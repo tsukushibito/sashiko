@@ -178,59 +178,105 @@ fn mips(mut page: Vec<Vec3>, [mut w, mut h]: [usize; 2]) -> Result<Vec<[u16; 4]>
 /// Bake diffuse indirect E/pi. Placement and UV refinement never affect the ray scene.
 pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<BudgetLightmap> {
     let mut kernel = kernel(meshes, sky, options.samples)?;
-    let result = bake_with_kernel(meshes, options, &mut kernel, false, None)?;
+    let result = bake_with_kernel(
+        meshes,
+        options,
+        &mut kernel,
+        false,
+        ReceiverInputs::default(),
+    )?;
     kernel.finish()?;
     Ok(result)
 }
 
 /// Allocate receiver charts and trace textured scene transport independently of their layout.
-pub struct SceneBaker(sashiko_lighting_bake::OpaqueSurfaceKernel);
+pub struct SceneBaker<'a>(
+    sashiko_lighting_bake::OpaqueSurfaceKernel,
+    Option<&'a sashiko_lighting_bake::BakeScene>,
+);
 
-impl SceneBaker {
+#[derive(Clone, Copy, Default)]
+struct ReceiverInputs<'a> {
+    normals: &'a [Vec<[[f32; 3]; 3]>],
+    uvs: Option<&'a [Vec<[[f32; 2]; 3]>]>,
+    world: Option<&'a sashiko_lighting_bake::BakeScene>,
+}
+
+impl<'a> SceneBaker<'a> {
     /// Importance-sampled emissive triangles for opaque, untextured diffuse scenes.
     pub fn diffuse(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<Self> {
-        Ok(Self(kernel(meshes, sky, samples)?))
+        Ok(Self(kernel(meshes, sky, samples)?, None))
     }
     pub fn new(
-        scene: &sashiko_lighting_bake::BakeScene,
+        scene: &'a sashiko_lighting_bake::BakeScene,
         light: sashiko_lighting_bake::Lighting,
         samples: u32,
     ) -> Result<Self> {
         // SAFETY: scene.comp.hlsl shares the packer's guarded table addressing,
         // one workgroup per receiver and two vec4 output records per group.
-        Ok(Self(unsafe {
-            sashiko_lighting_bake::OpaqueSurfaceKernel::from_scene(
-                scene,
-                light,
-                samples,
-                include_bytes!("../shaders/scene.comp.spv"),
-            )?
-        }))
+        Ok(Self(
+            unsafe {
+                sashiko_lighting_bake::OpaqueSurfaceKernel::from_scene(
+                    scene,
+                    light,
+                    samples,
+                    include_bytes!("../shaders/scene.comp.spv"),
+                )?
+            },
+            Some(scene),
+        ))
     }
     pub fn bake(&mut self, receivers: &[Mesh], options: BakeOptions) -> Result<BudgetLightmap> {
         if !(1..=4096).contains(&options.samples) {
             return Err("unsupported path count".into());
         }
-        bake_with_kernel(receivers, options, &mut self.0, true, None)
+        bake_with_kernel(
+            receivers,
+            options,
+            &mut self.0,
+            true,
+            ReceiverInputs {
+                world: self.1,
+                ..Default::default()
+            },
+        )
     }
     /// Use connected nonoverlapping input UVs on receivers with subtexel triangles.
     /// Corners are in the same winding and source order as the world triangles.
-    pub fn bake_with_uvs(
+    pub fn bake_with_attributes(
         &mut self,
         receivers: &[Mesh],
-        uvs: &[Vec<[[f32; 2]; 3]>],
+        normals: &[Vec<[[f32; 3]; 3]>],
+        uvs: Option<&[Vec<[[f32; 2]; 3]>]>,
         options: BakeOptions,
     ) -> Result<BudgetLightmap> {
         if !(1..=4096).contains(&options.samples)
-            || receivers.len() != uvs.len()
+            || receivers.len() != normals.len()
+            || uvs.is_some_and(|u| {
+                u.len() != receivers.len()
+                    || receivers
+                        .iter()
+                        .zip(u)
+                        .any(|(m, a)| m.triangles.len() != a.len())
+            })
             || receivers
                 .iter()
-                .zip(uvs)
+                .zip(normals)
                 .any(|(m, u)| m.triangles.len() != u.len())
         {
             return Err("invalid textured lightmap receivers".into());
         }
-        bake_with_kernel(receivers, options, &mut self.0, true, Some(uvs))
+        bake_with_kernel(
+            receivers,
+            options,
+            &mut self.0,
+            true,
+            ReceiverInputs {
+                normals,
+                uvs,
+                world: self.1,
+            },
+        )
     }
     pub fn indirect(
         &mut self,
@@ -256,11 +302,11 @@ fn bake_with_kernel(
     options: BakeOptions,
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     keep_direct: bool,
-    uvs: Option<&[Vec<[[f32; 2]; 3]>]>,
+    inputs: ReceiverInputs<'_>,
 ) -> Result<BudgetLightmap> {
-    match bake_layout(meshes, options, kernel, false, keep_direct, uvs) {
+    match bake_layout(meshes, options, kernel, false, keep_direct, inputs) {
         Err(e) if e.is::<CollapsedChart>() => {
-            bake_layout(meshes, options, kernel, true, keep_direct, uvs)
+            bake_layout(meshes, options, kernel, true, keep_direct, inputs)
         }
         other => other,
     }
@@ -272,16 +318,21 @@ fn bake_layout(
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     isolate_slivers: bool,
     keep_direct: bool,
-    uvs: Option<&[Vec<[[f32; 2]; 3]>]>,
+    inputs: ReceiverInputs<'_>,
 ) -> Result<BudgetLightmap> {
     let start = Instant::now();
-    let mut charts = if let Some(uvs) = uvs {
+    let mut charts = if let Some(uvs) = inputs.uvs {
         uv_charts::build(meshes, uvs, isolate_slivers)?
     } else if isolate_slivers {
         geometry::build_charts(meshes, true)?
     } else {
         geometry::charts(meshes)?
     };
+    if !inputs.normals.is_empty() {
+        for f in charts.iter_mut().flat_map(|c| &mut c.faces) {
+            f.source_normals = inputs.normals[f.mesh][f.source].map(Vec3::from);
+        }
+    }
     let size = packing::page(charts.len(), options.max_texture_bytes)?;
     let gpu_workspace_bytes = kernel.allocation_bytes()?;
     let device = kernel.execution().device.clone();
@@ -338,7 +389,20 @@ fn bake_layout(
             };
             let points: Vec<_> = locations
                 .iter()
-                .map(|(c, cell, dims)| c.receiver((*cell + offset) / *dims))
+                .map(|(c, cell, dims)| {
+                    let (f, bary) = c.receiver_face((*cell + offset) / *dims);
+                    let mut sample = f.at(bary);
+                    if let Some(world) = inputs.world {
+                        let texel_area =
+                            c.area / c.projected_area * (c.extent / *dims).element_product();
+                        sample.position = world.exposed_receiver(
+                            sample.position,
+                            f.normal.into(),
+                            0.25 * texel_area.sqrt(),
+                        );
+                    }
+                    sample
+                })
                 .collect();
             let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
             let weight = paths as f32 / options.samples as f32;

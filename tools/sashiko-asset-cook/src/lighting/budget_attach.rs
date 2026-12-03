@@ -1,4 +1,5 @@
 //! Convert budget atlas mip zero to the renderer's addressable irradiance pages.
+mod seams;
 use super::*;
 use glam::{Mat4, Vec4};
 use sashiko_asset::{MeshVertex, scene::Placement};
@@ -106,6 +107,7 @@ fn page_payload(
     ids: Vec<u32>,
     bc6h: bool,
     rough_reflection_lightmaps: bool,
+    seams: &[seams::Seam],
 ) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
     let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
     if bc6h {
@@ -116,6 +118,20 @@ fn page_payload(
     if direct.len() != w * h * 12 {
         return Err("invalid unreflected lighting mip".into());
     }
+    let mut irradiance: Vec<_> = base
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(direct.as_chunks::<12>().0)
+        .map(|(indirect, sky)| {
+            Vec3::from_array(std::array::from_fn(|c| {
+                let sky = f32::from_le_bytes(sky[4 * c..4 * c + 4].try_into().unwrap());
+                (sky + half::f16::from_le_bytes([indirect[2 * c], indirect[2 * c + 1]]).to_f32())
+                    * std::f32::consts::PI
+            }))
+        })
+        .collect();
+    seams::reconcile(&mut irradiance, [w, h], seams);
     let start = 1 + 2 * ids.len();
     let mut bytes = Vec::with_capacity(height * pitch * 16);
     let mut push = |p: [f32; 4]| bytes.extend(p.into_iter().flat_map(f32::to_le_bytes));
@@ -132,16 +148,9 @@ fn page_payload(
     }
     for y in 0..h + 2 {
         for x in 0..pitch {
-            let i = (y.saturating_sub(1).min(h - 1) * w + x.saturating_sub(1).min(w - 1)) * 8;
-            let mut pixel = [1.; 4];
-            for (c, v) in pixel[..3].iter_mut().enumerate() {
-                let k = i + 2 * c;
-                let j = (i / 8 * 3 + c) * 4;
-                let sky = f32::from_le_bytes(direct[j..j + 4].try_into()?);
-                *v = (sky + half::f16::from_le_bytes([base[k], base[k + 1]]).to_f32())
-                    * std::f32::consts::PI;
-            }
-            push(pixel);
+            let col = x.saturating_sub(1).min(w - 1);
+            let row = y.saturating_sub(1).min(h - 1);
+            push(irradiance[row * w + col].extend(1.).to_array());
         }
     }
     bytes.resize(height * pitch * 16, 0);
@@ -222,7 +231,9 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             }
         }
         let mut ids = Vec::new();
+        let mut seams = Vec::new();
         for (source, drawing) in drawings {
+            seams::collect(&drawing, info.size, &mut seams);
             mapped.insert(source);
             let geometry = MeshBlob {
                 vertices: drawing.vertices,
@@ -256,6 +267,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             metadata
                 .rough_reflection_lightmaps
                 .unwrap_or(settings.rough_reflection_lightmaps),
+            &seams,
         )?;
         encoded_bytes += bytes.len() as u64;
         if metadata

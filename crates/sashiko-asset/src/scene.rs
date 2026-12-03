@@ -112,13 +112,15 @@ pub struct ReflectionCatalog {
     pub captures: Vec<ReflectionCapture>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReflectionCapture {
     pub position: [f32; 3],
     pub min: [f32; 3],
     pub max: [f32; 3],
     pub blend_distance: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receivers: Vec<[f32; 3]>,
     pub radiance_depth: BlobRef,
 }
 

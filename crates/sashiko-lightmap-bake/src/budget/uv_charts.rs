@@ -105,6 +105,7 @@ pub(super) fn build(
                 world,
                 uv,
                 normal,
+                source_normals: [normal; 3],
                 area: cross.length() * 0.5,
                 bary: [Vec3::X, Vec3::Y, Vec3::Z],
             };
@@ -183,6 +184,7 @@ mod tests {
             world: uv.map(|p| p.extend(0.)),
             uv,
             normal: Vec3::Z,
+            source_normals: [Vec3::Z; 3],
             area: 0.5,
             bary: [Vec3::X, Vec3::Y, Vec3::Z],
         };

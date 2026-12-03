@@ -85,6 +85,7 @@ impl Index {
                 eye.distance_squared(eye.clamp(lo, hi)),
             )
         };
+        let clip = glam::Mat4::from_cols_array_2d(&view.clip_from_world()).as_dmat4();
         self.ranked.clear();
         // Depth is bounded by median splits of a usize-indexed array.
         let mut stack = [0usize; usize::BITS as usize + 1];
@@ -115,11 +116,28 @@ impl Index {
                 let behind = (-(DVec3::from(b.center().map(f64::from)) - eye).dot(forward)
                     - half.length())
                 .max(0.);
-                let key = (
-                    hidden,
-                    distance + 0.125 * delta.length_squared() + 4. * behind * behind,
-                    i,
-                );
+                // A broad box may intersect the eye while its capture only sees a different room.
+                // Score the fitted surfaces visible in this frustum; keep the box metric for authored catalogs.
+                let mut receiver_distance = f64::INFINITY;
+                for receiver in &captures[i].receivers {
+                    let p = DVec3::from(receiver.map(f64::from));
+                    let q = clip * p.extend(1.);
+                    if q.w > 0.
+                        && q.x.abs() <= q.w
+                        && q.y.abs() <= q.w
+                        && (0. ..=q.w).contains(&q.z)
+                    {
+                        receiver_distance = receiver_distance.min(eye.distance_squared(p));
+                    }
+                }
+                let local = if captures[i].receivers.is_empty() {
+                    0.125 * delta.length_squared()
+                } else if receiver_distance.is_finite() {
+                    0.0625 * receiver_distance + 0.015625 * delta.length_squared()
+                } else {
+                    delta.length_squared()
+                };
+                let key = (hidden, distance + local + 4. * behind * behind, i);
                 let at = self.ranked.partition_point(|other| *other < key);
                 if at < limit {
                     self.ranked.insert(at, key);
@@ -138,6 +156,37 @@ mod tests {
     use crate::{BlobRef, scene::PerspectiveView};
 
     #[test]
+    fn visible_receivers_distinguish_overlapping_influence_boxes() {
+        let capture = |z, receiver| ReflectionCapture {
+            position: [0., 0., z],
+            min: [-10.; 3],
+            max: [10.; 3],
+            blend_distance: 1.,
+            radiance_depth: BlobRef::of(&[]),
+            receivers: vec![receiver],
+        };
+        let captures = [capture(-2., [0., 0., -5.]), capture(3., [0., 0., 5.])];
+        let mut index = Index::new(&captures, 1);
+        let mut wanted = Vec::with_capacity(1);
+        for (z, expected) in [(1., 1), (-1., 0)] {
+            let pose = PerspectiveView {
+                position: [0.; 3],
+                forward: [0., 0., z],
+                up: [0., 1., 0.],
+                vertical_fov_degrees: 50.,
+                mirror_x: false,
+            };
+            index.select(
+                pose.camera([640, 360], [0.1, 100.]).unwrap().camera,
+                &captures,
+                1,
+                &mut wanted,
+            );
+            assert_eq!(wanted, [expected]);
+        }
+    }
+
+    #[test]
     fn visible_distant_boxes_win_over_close_offscreen_boxes_across_residency_changes() {
         let captures: Vec<_> = (0..80)
             .map(|i| {
@@ -151,6 +200,7 @@ mod tests {
                     min: [-1., -1., z - 0.5],
                     max: [1., 1., z + 0.5],
                     blend_distance: 0.1,
+                    receivers: Vec::new(),
                     radiance_depth: BlobRef::of(&[]),
                 }
             })

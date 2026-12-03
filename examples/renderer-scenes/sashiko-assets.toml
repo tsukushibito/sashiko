@@ -10,9 +10,9 @@ env = ["SASHIKO_TEXTURE_ENCODER", "WGPU_BACKEND"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lighting]
-command = ["{python}", "{input}/tools/renderer-scenes/bake_standard.py", "{cook}", "{deps}/base", "{input}/examples/renderer-scenes/assets/bistro/bake.json", "{out}"]
+command = ["{python}", "{input}/tools/renderer-scenes/bake_standard.py", "{cook}", "{deps}/base", "{input}/examples/renderer-scenes/assets/bistro/budget.json", "{out}"]
 dependencies = { "base/scene.json" = "scene:scene/scene.json", "base/objects" = "scene:scene/objects" }
-inputs = ["tools/renderer-scenes/bake_standard.py", "examples/renderer-scenes/assets/bistro/bake.json"]
+inputs = ["tools/renderer-scenes/bake_standard.py", "examples/renderer-scenes/assets/bistro/budget.json"]
 env = ["SASHIKO_BAKE_BACKEND"]
 outputs = ["scene/scene.json", "scene/objects"]
 

@@ -210,6 +210,13 @@ impl Candidate {
     }
 }
 
+/// Capture with marginal quality gain and representative visible receivers in each octant.
+pub struct RankedCapture {
+    pub probe: ReflectionProbeDesc,
+    pub gain: f64,
+    pub receivers: Vec<[f32; 3]>,
+}
+
 impl BakeScene {
     fn fit_sites(
         &self,
@@ -278,7 +285,12 @@ impl BakeScene {
             }
             let pos: Vec3 = std::array::from_fn(|k| start[k] + inset * normal[k]);
             let cell = pos.map(|x| (x / (spacing * 0.5)).floor() as i32);
-            if cells.insert(cell) {
+            // Distinguish opposing sides inside the same spatial cell.
+            let axis = (0..3)
+                .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+                .unwrap();
+            let side = 2 * axis + usize::from(normal[axis] > 0.);
+            if cells.insert((cell, side)) {
                 positions.push(pos);
             }
         }
@@ -327,6 +339,61 @@ impl BakeScene {
         Ok(rays)
     }
 
+    // Stratify by surface orientation, material and location. In particular, a small
+    // ledge above the street can occupy very little area and be invisible from floor seeds.
+    fn stratified_surface_rays(
+        &self,
+        spacing: f32,
+        budget: usize,
+    ) -> Result<Vec<(Vec3, Vec3)>, BakeError> {
+        let mut cells = std::collections::BTreeMap::new();
+        for (index, t) in self.triangles.iter().enumerate() {
+            let [a, b, c] = t.positions;
+            let centre: Vec3 = std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3.);
+            let n = t.normal();
+            let area2 = dot(n, n);
+            let axis = (0..3)
+                .max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs()))
+                .unwrap();
+            let side = 2 * axis + usize::from(n[axis] > 0.);
+            let key = (
+                centre.map(|x| (x / spacing).floor() as i32),
+                side,
+                t.material,
+            );
+            let best = cells.entry(key).or_insert((area2, index));
+            if area2 > best.0 {
+                *best = (area2, index);
+            }
+        }
+        let count = cells.len().min(budget / 2);
+        let mut rays = Vec::with_capacity(2 * count);
+        let len = cells.len();
+        for (i, (_, index)) in cells.into_values().enumerate() {
+            if (i + 1) * count / len == i * count / len {
+                continue;
+            }
+            let t = &self.triangles[index];
+            let n = unit(t.normal())?;
+            let [a, b, c] = t.positions;
+            for bary in [[0.5, 0.25, 0.25], [0.2, 0.4, 0.4]] {
+                let p = std::array::from_fn(|k| a[k] * bary[0] + b[k] * bary[1] + c[k] * bary[2]);
+                let start = crate::transport::offset(p, n);
+                let reach = spacing * 0.25;
+                let gap = self
+                    .trace(start, n, reach)
+                    .map_or(reach, |h| 0.5 * h.distance);
+                if gap > 0.012 {
+                    rays.push((
+                        std::array::from_fn(|k| start[k] + gap * n[k]),
+                        n.map(|x| -x),
+                    ));
+                }
+            }
+        }
+        Ok(rays)
+    }
+
     /// Estimate the marginal radiometric gain of captures throughout the world.
     /// Sample triangles in proportion to world area and trace from their air side.
     /// Receiver rays and their held-out partners do not depend on landmark cameras.
@@ -336,7 +403,7 @@ impl BakeScene {
         spacing: f32,
         limit: usize,
         seed: &[ReflectionProbeDesc],
-    ) -> Result<Vec<(ReflectionProbeDesc, f64)>, BakeError> {
+    ) -> Result<Vec<RankedCapture>, BakeError> {
         light.validate(self)?;
         if !spacing.is_normal() || spacing <= 0. || limit == 0 {
             return Err(BakeError("invalid reflection fit settings"));
@@ -366,6 +433,7 @@ impl BakeScene {
                 }
             }
         }
+        rays.extend(self.stratified_surface_rays(spacing, count / 2)?);
         let (sites, positions) = self.fit_sites(spacing, light, rays)?;
         let bounds = self.bvh.0.first().map(|root| (root.lo, root.hi));
         // A small box can have zero local benefit in an already-covered room,
@@ -429,10 +497,23 @@ impl BakeScene {
             expansions += grown;
             best_gain = 2. * gain[0].min(gain[1]);
             changed.fill(false);
+            let mut representatives = [None; 8];
             for (j, t) in c.terms {
+                let before = errors[j];
                 blends[j].add(Term { slot, ..t }, 4);
                 errors[j] = blends[j].error(&sites[j]);
                 changed[j] = true;
+                let reduction = before - errors[j];
+                if reduction > 0. {
+                    let offset = sub(sites[j].position, c.probe.position);
+                    let sector = usize::from(offset[0] >= 0.)
+                        | (usize::from(offset[1] >= 0.) << 1)
+                        | (usize::from(offset[2] >= 0.) << 2);
+                    let entry = &mut representatives[sector];
+                    if entry.is_none_or(|(gain, _)| reduction > gain) {
+                        *entry = Some((reduction, sites[j].position));
+                    }
+                }
             }
             used_positions.insert(c.probe.position.map(f32::to_bits));
             for (other, cached) in candidates.iter().zip(&mut gains) {
@@ -442,14 +523,22 @@ impl BakeScene {
                     *cached = None;
                 }
             }
-            result.push((c.probe, best_gain / baseline.max(f64::EPSILON)));
+            result.push(RankedCapture {
+                probe: c.probe,
+                gain: best_gain / baseline.max(f64::EPSILON),
+                receivers: representatives
+                    .into_iter()
+                    .flatten()
+                    .map(|(_, p)| p)
+                    .collect(),
+            });
         }
         // A long tail of barely positive changes overfits individual sampled
         // receivers and crowds the streamed local set. Keep 99% of the measured gain.
-        let target = result.iter().map(|(_, gain)| gain).sum::<f64>() * 0.99;
+        let target = result.iter().map(|c| c.gain).sum::<f64>() * 0.99;
         let mut sum = 0.;
-        if let Some(last) = result.iter().position(|(_, gain)| {
-            sum += gain;
+        if let Some(last) = result.iter().position(|c| {
+            sum += c.gain;
             sum >= target
         }) {
             result.truncate(last + 1);

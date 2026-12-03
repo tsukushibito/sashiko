@@ -47,7 +47,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 既存の Sponza・Bistro・Namaqualand の cook 済みパッケージでは評価用コピーを用意する。再ベイク用の元マニフェストを指すパッケージでは、その `lighting-inputs` もコピーする。`$atlas` には新しい出力ディレクトリ、`$recipe` には `examples/renderer-scenes/assets/<scene>/budget.json` を指定する。次のレシピは Sponza と Bistro の設定。Namaqualand のレシピにはプローブで受光する植生のプリミティブ番号も含まれる。`evaluate` を有効にすると、各ページで別シードの4,096サンプル参照を計測する。
 
 ```json
-{"samples": 1024, "texels_per_metre": 8, "evaluate": true}
+{"samples": 2048, "texels_per_metre": 8, "evaluate": true}
 ```
 
 ```powershell
@@ -56,7 +56,9 @@ $cook = "target/release/sashiko-asset-cook.exe"
 python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
 ```
 
-面積比例が既定。可変密度を比較するときはレシピに `"adaptive": true` を加える。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
+4シーンとも標準設定は面積比例、2,048サンプル、滑らかなチャート境界の補正を使う。[採用設定での画面比較](../verification/current.md#receiver-coverage-2048)
+
+可変密度を比較するときはレシピに `"adaptive": true` を加える。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
 
 <a id="standard-daylight"></a>
 
@@ -202,12 +204,15 @@ npm install --prefix .tools/namaqualand-meshopt meshoptimizer@0.23.0
 ```powershell
 & $python tools/namaqualand/export.py "$source/Namaqualand.blend" "$task/gltf"
 & $python tools/namaqualand/prepare.py $task "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
-cargo build --locked --release -p sashiko-asset-cook -p renderer-scenes --features renderer-scenes/scene-viewer --bin sashiko-asset-cook --bin scene-viewer
-target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$task/package"
+cargo build --locked --release -p sashiko-asset-cook -p renderer-scenes --features sashiko-asset-cook/bake-vulkan,renderer-scenes/scene-viewer --bin sashiko-asset-cook --bin scene-viewer
+$cook = "target/release/sashiko-asset-cook.exe"
+& $cook scene "$task/gltf/section.gltf" "$task/scene-only.json" "$task/package"
+& $cook bake-budget "$task/package" "$task/budget.json" "$task/atlas"
+& $cook attach-budget "$task/package" "$task/atlas"
 target/release/scene-viewer.exe "$task/package" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
-全域の1024レイ版は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
+旧方式の全域1024レイ版を再現する場合は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
 
 Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は表面ライトマップを使う。植生の受光指定をベイカーに渡し、照度の分割と反射の配置には共通の容量上限を使う。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
 

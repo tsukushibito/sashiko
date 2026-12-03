@@ -44,7 +44,7 @@ pub(super) fn products(
             .map(|p| (p.material, p.images[0], p.images[2], p.images[3]))
             .collect();
         let key = Digest::of(&serde_json::to_vec(&(
-            "joint-probes-v1",
+            "joint-probes-surface-coverage-v2",
             crate::cache::Cache::converter()?,
             input.geometry,
             material_inputs,
@@ -179,7 +179,8 @@ fn auto(
     let coverage_spacing = (extent / (2. * (slots as f32).sqrt())).max(0.5);
     let detail_spacing = (extent / 40.).max(0.5);
     let spacing = (coverage_spacing * detail_spacing).sqrt();
-    let limit = (budget.stored_bytes / (ReflectionProbes::CAPTURE_BYTES as u64 + 512))
+    let limit = (budget.stored_bytes
+        / (ReflectionProbes::CAPTURE_BYTES as u64 + ProbeBudget::CAPTURE_RECORD_BYTES as u64))
         .clamp(1, 16384) as usize;
     let policy = ReflectionPlacementSettings {
         method: ReflectionPlacementMethod::Supported,
@@ -214,9 +215,13 @@ fn auto(
             max: (hi + Vec3::ONE).to_array(),
             blend_distance: 0.5,
         };
-        ranked.push((seed.first().copied().unwrap_or(fallback), 0.));
+        ranked.push(sashiko_lighting_bake::RankedCapture {
+            probe: seed.first().copied().unwrap_or(fallback),
+            gain: 0.,
+            receivers: Vec::new(),
+        });
     }
-    let gains: Vec<_> = ranked.iter().map(|p| p.1).collect();
+    let gains: Vec<_> = ranked.iter().map(|p| p.gain).collect();
     let integrate = |spacing, depth| {
         world
             .prepare_probe_bake(
@@ -253,12 +258,14 @@ fn auto(
     volume.write(&mut data)?;
     let diffuse = object(dir, &data)?;
     let mut captures = Vec::new();
-    for (p, _) in ranked.into_iter().take(count) {
+    for fitted in ranked.into_iter().take(count) {
+        let p = fitted.probe;
         captures.push(ReflectionCapture {
             position: p.position,
             min: p.min,
             max: p.max,
             blend_distance: p.blend_distance,
+            receivers: fitted.receivers,
             radiance_depth: object(dir, &world.bake_reflection_capture(p, input.light)?)?,
         });
     }

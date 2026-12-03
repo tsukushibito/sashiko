@@ -53,6 +53,13 @@ def main():
     recipe.update(**solar,
                   reduced_gltf=dict(path="gltf/reduced.gltf", min_pixels=3000, material_min_pixels=thresholds))
     (args.directory / "recipe.json").write_text(json.dumps(recipe), encoding="utf8")
+    # Keep the monolithic recipe for lighting comparisons. The standard pipeline
+    # cooks geometry once and bakes the budgeted surface and probe products.
+    lighting = recipe.pop("lighting_bake")
+    (args.directory / "scene-only.json").write_text(json.dumps(recipe), encoding="utf8")
+    budget = json.loads((repo / "examples/renderer-scenes/assets/namaqualand/budget.json").read_bytes())
+    budget["probe_primitives"] = lighting["probe_primitives"]
+    (args.directory / "budget.json").write_text(json.dumps(budget), encoding="utf8")
 
 
 if __name__ == "__main__":
