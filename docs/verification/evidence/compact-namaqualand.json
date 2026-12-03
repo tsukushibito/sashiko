@@ -1,0 +1,232 @@
+{
+  "source_sha256": "bd105933df2ba215497cbb657b9e4089a1d313b37f60e2b0edfffa91e32d0472",
+  "new_package_sha256": "e7f9415375f37cfd54904870f2a17be5672192babbade22a4102810ba834e33f",
+  "previous_package_sha256": "46de5b60b1238fa2a403a10b7a069338d85ab5a92229c94f0fc83145587ba0af",
+  "same_probes": true,
+  "recipe": "examples/renderer-scenes/assets/namaqualand/budget.json",
+  "samples": 1024,
+  "previous_timing_seconds": 932.6066792999627,
+  "timings_seconds": {
+    "detail-bake": 499.63,
+    "attach": 51.72,
+    "capture-flowers": 25.84,
+    "quality-flowers": 0.69,
+    "capture-rock": 29.77,
+    "quality-rock": 0.69,
+    "capture-vista": 20.07,
+    "quality-vista": 0.7
+  },
+  "previous_baked_bytes": 1442349504,
+  "new_baked_bytes": 8421480,
+  "previous": {
+    "samples": 1024,
+    "reference_samples": 4096,
+    "reference_receivers": 688803,
+    "pages": 1370,
+    "source_triangles": 5298115,
+    "zero_area": 0,
+    "drawing_faces": 20359675,
+    "mip_bytes": 943015696,
+    "reference_mean": 0.011911712765398822,
+    "mae": 0.0054750066862851,
+    "relative_mae": 0.4596321951440028,
+    "p95_max_rgb": 0.04596909545362004,
+    "mean_bias": 3.894467604998246e-05,
+    "trace_seconds": 588.0489509999991
+  },
+  "surface": {
+    "samples": 1024,
+    "reference_samples": 4096,
+    "reference_receivers": 688803,
+    "pages": 1370,
+    "source_triangles": 23979468,
+    "zero_area": 0,
+    "drawing_faces": 20359675,
+    "mip_bytes": 72594384,
+    "reference_mean": 0.02121338201320742,
+    "mae": 0.00836904807474294,
+    "relative_mae": 0.39451738857728497,
+    "p95_max_rgb": 0.06867278739809991,
+    "mean_bias": -0.0002250072913165594,
+    "trace_seconds": 250.05378220000054
+  },
+  "views": {
+    "flowers": {
+      "pixel_count": 141376,
+      "coverage": 0.9587673611111112,
+      "exposure_scale": 7.032902717590332,
+      "cycles_half_seed_mae": 2.9504418477440773,
+      "area": {
+        "mae": 19.757393994265882,
+        "mae_per_seed": [
+          20.027345518334087,
+          20.045594726120417
+        ],
+        "bias": 16.194964727629394,
+        "p95_max_rgb": 64.0
+      },
+      "control": {
+        "mae": 23.36899945299532,
+        "mae_per_seed": [
+          23.608398879583522,
+          23.61783942583371
+        ],
+        "bias": 2.038424720838992,
+        "p95_max_rgb": 69.0
+      },
+      "mean_abs_rgb_difference_from_uncompressed_full_frame": 0.613563850308642
+    },
+    "rock": {
+      "pixel_count": 127504,
+      "coverage": 0.8646918402777778,
+      "exposure_scale": 6.62619161605835,
+      "cycles_half_seed_mae": 3.2529502342410175,
+      "area": {
+        "mae": 21.213640356380978,
+        "mae_per_seed": [
+          21.552170912285106,
+          21.547300476847784
+        ],
+        "bias": 15.322306228301334,
+        "p95_max_rgb": 68.0
+      },
+      "control": {
+        "mae": 24.411140042665327,
+        "mae_per_seed": [
+          24.698639519805916,
+          24.683923641611244
+        ],
+        "bias": 2.2492889111975574,
+        "p95_max_rgb": 75.0
+      },
+      "mean_abs_rgb_difference_from_uncompressed_full_frame": 0.7303422389403292
+    },
+    "vista": {
+      "pixel_count": 76015,
+      "coverage": 0.5155097113715278,
+      "exposure_scale": 1.0024793148040771,
+      "cycles_half_seed_mae": 1.899357582933193,
+      "area": {
+        "mae": 13.927908965335789,
+        "mae_per_seed": [
+          14.113258348133044,
+          14.107005196342827
+        ],
+        "bias": 8.422986691223224,
+        "p95_max_rgb": 56.0
+      },
+      "control": {
+        "mae": 14.605433138196409,
+        "mae_per_seed": [
+          14.771812580850272,
+          14.75552632155934
+        ],
+        "bias": 2.4469994957135652,
+        "p95_max_rgb": 56.0
+      },
+      "mean_abs_rgb_difference_from_uncompressed_full_frame": 0.2150659079218107
+    }
+  },
+  "base_texels": 6805504,
+  "surface_uv_texel_area": 721960.3518977029,
+  "page_extents": {
+    "128x64": 136,
+    "128x128": 145,
+    "64x64": 147,
+    "64x32": 497,
+    "256x16": 21,
+    "256x128": 22,
+    "256x256": 3,
+    "128x16": 22,
+    "32x32": 376,
+    "512x512": 1
+  },
+  "uncompressed_package_sha256": "524ddfe78e37e8af2353220636788e53f64ce1c3858c7dc2515bbcee5062b260",
+  "uncompressed_baked_bytes": 114977024,
+  "uncompressed_surface_image_bytes": 116247488,
+  "bc6h_surface_image_bytes": 8581344,
+  "bc6h_pages": 1370,
+  "uncompressed_views": {
+    "flowers": {
+      "pixel_count": 141376,
+      "coverage": 0.9587673611111112,
+      "exposure_scale": 7.032902717590332,
+      "cycles_half_seed_mae": 2.9504418477440773,
+      "area": {
+        "mae": 19.58922778029274,
+        "mae_per_seed": [
+          19.86191904330768,
+          19.878484797042404
+        ],
+        "bias": 16.04608042854987,
+        "p95_max_rgb": 63.0
+      },
+      "control": {
+        "mae": 23.36899945299532,
+        "mae_per_seed": [
+          23.608398879583522,
+          23.61783942583371
+        ],
+        "bias": 2.038424720838992,
+        "p95_max_rgb": 69.0
+      }
+    },
+    "rock": {
+      "pixel_count": 127504,
+      "coverage": 0.8646918402777778,
+      "exposure_scale": 6.62619161605835,
+      "cycles_half_seed_mae": 3.2529502342410175,
+      "area": {
+        "mae": 21.13093184004685,
+        "mae_per_seed": [
+          21.469812711758063,
+          21.465799765758984
+        ],
+        "bias": 15.262242753168527,
+        "p95_max_rgb": 68.0
+      },
+      "control": {
+        "mae": 24.411140042665327,
+        "mae_per_seed": [
+          24.698639519805916,
+          24.683923641611244
+        ],
+        "bias": 2.2492889111975574,
+        "p95_max_rgb": 75.0
+      }
+    },
+    "vista": {
+      "pixel_count": 76015,
+      "coverage": 0.5155097113715278,
+      "exposure_scale": 1.0024793148040771,
+      "cycles_half_seed_mae": 1.899357582933193,
+      "area": {
+        "mae": 13.878559056326603,
+        "mae_per_seed": [
+          14.065908044464908,
+          14.058365673441646
+        ],
+        "bias": 8.373356135850381,
+        "p95_max_rgb": 56.0
+      },
+      "control": {
+        "mae": 14.605433138196409,
+        "mae_per_seed": [
+          14.771812580850272,
+          14.75552632155934
+        ],
+        "bias": 2.4469994957135652,
+        "p95_max_rgb": 56.0
+      }
+    }
+  },
+  "bc6h_timings_seconds": {
+    "attach": 36.02,
+    "capture-flowers": 25.71,
+    "quality-flowers": 0.9,
+    "capture-rock": 26.15,
+    "quality-rock": 0.71,
+    "capture-vista": 23.19,
+    "quality-vista": 0.59
+  }
+}

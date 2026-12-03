@@ -67,8 +67,8 @@ fn encode_tile(tile: &[u32; 64], aux: &mut Vec<u32>) -> u32 {
 
 impl SurfacePageRecord {
     /// Convert a baked, validated interleaved image into its storage/GPU format.
-    /// Non-directional legacy pages and values outside unsigned FP16 retain the
-    /// lossless RGBA32F representation. Padding only extends the last scanline rows.
+    /// Preserve RGBA32F when irradiance exceeds unsigned FP16 or the auxiliary
+    /// channel cannot be represented exactly as a 24-bit unsigned integer.
     pub fn encode_compact(mut self, bytes: Vec<u8>) -> Result<(Self, Vec<u8>), GraphError> {
         if self.compact
             || bytes.len() as u64 != self.byte_len
@@ -80,7 +80,7 @@ impl SurfacePageRecord {
         let start = 1 + self.placements.len() * 2;
         let width = self.extent[0] as usize;
         let height = self.extent[1] as usize;
-        if !width.is_multiple_of(4) || (raw_float(&bytes, 3) as u32 & 2) == 0 {
+        if !width.is_multiple_of(4) {
             return Ok((self, bytes));
         }
         let padded = height.next_multiple_of(4);
@@ -91,6 +91,10 @@ impl SurfacePageRecord {
                 for (i, rgb) in samples.iter_mut().enumerate() {
                     let pixel = (by + i / 4) * width + bx + i % 4;
                     if (start..width * height).contains(&pixel) {
+                        let alpha = raw_float(&bytes, pixel * 4 + 3);
+                        if alpha > 16_777_215. || alpha.fract() != 0. {
+                            return Ok((self, bytes));
+                        }
                         for (c, bits) in rgb.iter_mut().enumerate() {
                             let f = raw_float(&bytes, pixel * 4 + c);
                             if f > 65504. {
@@ -165,9 +169,6 @@ impl<'a> CompactSurfacePage<'a> {
             return Err(invalid());
         }
         record.check_metadata(|at| Ok(word(aux, at) as usize))?;
-        if word(aux, 3) & 2 == 0 {
-            return Err(invalid());
-        }
         for n in 0..tile_count {
             let desc = word(aux, header_words + n);
             let mode = desc >> 28;
@@ -323,6 +324,31 @@ mod tests {
                         < 0.02 * raw_float(before, c)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn scalar_visibility_keeps_its_flag_and_fractional_values() {
+        let (_, mut input) = page();
+        input[12..16].copy_from_slice(&0f32.to_le_bytes());
+        for alpha in [1f32, 0.5] {
+            for pixel in input[48..].as_chunks_mut::<16>().0 {
+                pixel[12..].copy_from_slice(&alpha.to_le_bytes());
+            }
+            let raw = SurfacePageRecord::from_texels(2, [40, 13], vec![13], &input).unwrap();
+            let (record, bytes) = raw.encode_compact(input.clone()).unwrap();
+            assert_eq!(record.is_compact(), alpha == 1.);
+            let index = SurfaceLightmapIndex::new(2, vec![record], [0; 32]).unwrap();
+            let pages = index.load([0], None, |_| Ok(bytes.clone())).unwrap();
+            let expanded = pages.pages()[0].rgba32f();
+            assert_eq!(raw_float(expanded, 3), 0.);
+            assert!(
+                expanded[48..input.len()]
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .all(|p| raw_float(p, 3) == alpha)
+            );
         }
     }
 

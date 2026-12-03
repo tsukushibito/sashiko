@@ -2,6 +2,7 @@ mod geometry;
 mod packing;
 mod search;
 mod subdivision;
+mod uv_charts;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
 use half::f16;
@@ -177,7 +178,7 @@ fn mips(mut page: Vec<Vec3>, [mut w, mut h]: [usize; 2]) -> Result<Vec<[u16; 4]>
 /// Bake diffuse indirect E/pi. Placement and UV refinement never affect the ray scene.
 pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<BudgetLightmap> {
     let mut kernel = kernel(meshes, sky, options.samples)?;
-    let result = bake_with_kernel(meshes, options, &mut kernel, false)?;
+    let result = bake_with_kernel(meshes, options, &mut kernel, false, None)?;
     kernel.finish()?;
     Ok(result)
 }
@@ -210,7 +211,26 @@ impl SceneBaker {
         if !(1..=4096).contains(&options.samples) {
             return Err("unsupported path count".into());
         }
-        bake_with_kernel(receivers, options, &mut self.0, true)
+        bake_with_kernel(receivers, options, &mut self.0, true, None)
+    }
+    /// Use connected nonoverlapping input UVs on receivers with subtexel triangles.
+    /// Corners are in the same winding and source order as the world triangles.
+    pub fn bake_with_uvs(
+        &mut self,
+        receivers: &[Mesh],
+        uvs: &[Vec<[[f32; 2]; 3]>],
+        options: BakeOptions,
+    ) -> Result<BudgetLightmap> {
+        if !(1..=4096).contains(&options.samples)
+            || receivers.len() != uvs.len()
+            || receivers
+                .iter()
+                .zip(uvs)
+                .any(|(m, u)| m.triangles.len() != u.len())
+        {
+            return Err("invalid textured lightmap receivers".into());
+        }
+        bake_with_kernel(receivers, options, &mut self.0, true, Some(uvs))
     }
     pub fn indirect(
         &mut self,
@@ -236,10 +256,11 @@ fn bake_with_kernel(
     options: BakeOptions,
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     keep_direct: bool,
+    uvs: Option<&[Vec<[[f32; 2]; 3]>]>,
 ) -> Result<BudgetLightmap> {
-    match bake_layout(meshes, options, kernel, false, keep_direct) {
+    match bake_layout(meshes, options, kernel, false, keep_direct, uvs) {
         Err(e) if e.is::<CollapsedChart>() => {
-            bake_layout(meshes, options, kernel, true, keep_direct)
+            bake_layout(meshes, options, kernel, true, keep_direct, uvs)
         }
         other => other,
     }
@@ -251,9 +272,12 @@ fn bake_layout(
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     isolate_slivers: bool,
     keep_direct: bool,
+    uvs: Option<&[Vec<[[f32; 2]; 3]>]>,
 ) -> Result<BudgetLightmap> {
     let start = Instant::now();
-    let mut charts = if isolate_slivers {
+    let mut charts = if let Some(uvs) = uvs {
+        uv_charts::build(meshes, uvs, isolate_slivers)?
+    } else if isolate_slivers {
         geometry::build_charts(meshes, true)?
     } else {
         geometry::charts(meshes)?

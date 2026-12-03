@@ -139,7 +139,7 @@ impl Island {
     }
 }
 
-fn sliver(mut face: Face) -> Island {
+pub(super) fn sliver(mut face: Face) -> Island {
     let world = face.world.map(|p| p.as_dvec3());
     let lengths = std::array::from_fn::<_, 3, _>(|i| world[i].distance_squared(world[(i + 1) % 3]));
     let i = (0..3)

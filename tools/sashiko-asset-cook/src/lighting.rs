@@ -376,6 +376,7 @@ fn transport_geometry(
     scene: &ScenePackage,
     store: &ObjectStore,
     cache: &mut MeshCache,
+    probe_only: Option<&[usize]>,
 ) -> Result<TransportGeometry, Error> {
     let lods: HashMap<_, _> = scene
         .mesh_lods
@@ -410,7 +411,11 @@ fn transport_geometry(
         if mode == AlphaMode::Blend {
             continue;
         }
-        let low = match lods.get(&primitive.mesh) {
+        // A reduced caster can sit outside a detailed receiver, trapping its
+        // outgoing rays. Match the actual receiving surface in a budget bake.
+        let detail =
+            mode == AlphaMode::Opaque && probe_only.is_some_and(|ids| !ids.contains(&p.primitive));
+        let low = match lods.get(&primitive.mesh).filter(|_| !detail) {
             Some(&r) => mesh(store, cache, r)?,
             None => source,
         };
@@ -513,7 +518,7 @@ fn run_with_sky(
     let mut meshes = MeshCache::new();
     let original_primitives: Vec<_> = scene.placements.iter().map(|p| p.primitive).collect();
     let mut transport = (!preview || settings.adaptive_surface_density)
-        .then(|| transport_geometry(scene, &store, &mut meshes))
+        .then(|| transport_geometry(scene, &store, &mut meshes, None))
         .transpose()?;
     // Fixed-density previews only need geometry. For a fixed bake retain the
     // existing primitive IDs used for page batching and raster materials.
