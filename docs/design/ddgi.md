@@ -42,6 +42,8 @@ python tools/ddgi/evaluate_lucy.py --output build/tasks/sashiko-vk48/lucy-valida
 
 上限は履歴の `indirect.w` に FP32 で保持する。ゼロは初期化待ち、負値は配置できなかったセルを表す。静的シーン・格子の再初期化と追従セルの再割当てで再計算する。毎更新の矩形光源と影、光の反射、裏面分類には引き続き実際のレイを使う。カメラは従来の距離モーメントを読む。初回は有効なプローブ当たり最大54本の短い追加レイが必要で、格子・配置が安定した後の追加レイはゼロ。方向ビンの間の細い遮蔽物を取りこぼすことや、ビンの一部分だけを覆う面の影を広げることはある。[元材質の布・床での測定](../verification/current.md#sponza-gallery-visibility)
 
+Sponza回廊の64レイ全更新では、ガンマ5で符号化して照度履歴を平均すると、静止時の揺れとともに天井の平均間接光が大きく低下した。製品の履歴は線形照度のままとし、時間フィルターを評価するときは、Cyclesに対する平均照度と遮蔽物が動いたときの入退場の両方を比較する。[方向別の履歴調整と局所遮蔽の測定](../verification/current.md#ddgi-directional-history)
+
 <a id="ddgi-material-response"></a>
 
 ### DDGI ヒット材質と広い光沢ローブ
