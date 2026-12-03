@@ -141,6 +141,7 @@ impl ApplicationHandler for Host {
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(d) = &mut self.display else { return };
+        let previous_notice = self.game.edit_notice;
         match event {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Ime(event) if self.game.editing => {
@@ -164,7 +165,11 @@ impl ApplicationHandler for Host {
                 let shift = self.modifiers.shift_key();
                 let ctrl = self.modifiers.control_key();
                 match event.physical_key {
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::F2) => {
+                    PhysicalKey::Code(KeyCode::Escape) => {
+                        self.game.back();
+                        d.window.set_ime_allowed(self.game.editing);
+                    }
+                    PhysicalKey::Code(KeyCode::F2) => {
                         self.game.toggle_editor();
                         d.window.set_ime_allowed(false);
                     }
@@ -183,6 +188,8 @@ impl ApplicationHandler for Host {
                     PhysicalKey::Code(KeyCode::KeyV) if ctrl => {
                         if let Ok(s) = clipboard_win::get_clipboard_string() {
                             self.game.edit(|e| e.insert(&s.replace("\r\n", "\n")));
+                        } else {
+                            self.game.edit_notice = Some("クリップボードを読み取れませんでした");
                         }
                     }
                     PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
@@ -282,7 +289,7 @@ impl ApplicationHandler for Host {
                     PhysicalKey::Code(KeyCode::KeyG) => self.game.reflow(),
                     PhysicalKey::Code(KeyCode::PageDown) => self.game.scroll(48.),
                     PhysicalKey::Code(KeyCode::PageUp) => self.game.scroll(-48.),
-                    PhysicalKey::Code(KeyCode::Escape) => events.exit(),
+                    PhysicalKey::Code(KeyCode::Escape) if !self.game.back() => events.exit(),
                     _ => {}
                 }
             }
@@ -321,7 +328,10 @@ impl ApplicationHandler for Host {
                 let buttons = if connected { state.Gamepad.wButtons } else { 0 };
                 let pressed = buttons & !self.pad_buttons;
                 self.pad_buttons = buttons;
-                if d.window.has_focus() && !self.game.editing {
+                if d.window.has_focus() && pressed & XINPUT_GAMEPAD_B != 0 {
+                    self.game.back();
+                    d.window.set_ime_allowed(self.game.editing);
+                } else if d.window.has_focus() && !self.game.editing {
                     if pressed & XINPUT_GAMEPAD_Y != 0 {
                         self.game.toggle_inventory();
                     }
@@ -390,6 +400,13 @@ impl ApplicationHandler for Host {
                 }
             }
             _ => {}
+        }
+        if self.game.edit_notice != previous_notice {
+            d.window.set_title(
+                self.game
+                    .edit_notice
+                    .unwrap_or("Sashiko GUI — click Heal · Space: wall · R: reset"),
+            );
         }
     }
 }

@@ -2,7 +2,7 @@ use sashiko_ui::{
     Rect,
     editor::TextEditor,
     text::{TextEngine, TextLayout},
-    virtual_view::VirtualGrid,
+    virtual_view::{CollectionTarget, VirtualGrid},
     widgets::{Axis, ControlKind, Direction, Element, Input, Screen, ValueControl, Widget},
 };
 use sashiko_ui_renderer::atlas::GlyphAtlas;
@@ -83,7 +83,22 @@ pub enum Action {
     Intensity(usize),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    Hud,
+    Inventory,
+    Settings,
+    Editor,
+}
+
+struct PreviousView {
+    menu: Menu,
+    grid: Option<VirtualGrid>,
+    focus: [Option<Vec<u64>>; 2],
+}
+
 pub struct Game {
+    pub edit_notice: Option<&'static str>,
     pub moving_hud: bool,
     hud_position: Option<[f32; 2]>,
     hud_grab: Option<[f32; 2]>,
@@ -100,10 +115,11 @@ pub struct Game {
     inventory: Option<VirtualGrid>,
     columns: std::num::NonZeroUsize,
     cells: Vec<Element<Action>>,
-    selected: Option<usize>,
-    items: Vec<u64>,
-    drag: Option<usize>,
-    pickup: Option<usize>,
+    selected: Option<CollectionTarget<u64>>,
+    history: Vec<PreviousView>,
+    items: Vec<Option<u64>>,
+    drag: Option<u64>,
+    pickup: Option<u64>,
     pub hud: Screen<Action>,
     pub terminal: Screen<Action>,
     pub atlas: GlyphAtlas,
@@ -141,6 +157,7 @@ impl Game {
         )
         .unwrap();
         let mut game = Self {
+            edit_notice: None,
             moving_hud: false,
             hud_position: None,
             hud_grab: None,
@@ -165,7 +182,10 @@ impl Game {
             columns: std::num::NonZeroUsize::new(6).unwrap(),
             cells: Vec::with_capacity(64),
             selected: None,
-            items: (0..10_000).collect(),
+            history: Vec::with_capacity(3),
+            items: (0..10_000)
+                .map(|id| (id % 17 != 16).then_some(id))
+                .collect(),
             drag: None,
             pickup: None,
             hud: Screen::with_capacity(64, 64),
@@ -180,15 +200,91 @@ impl Game {
         game.refresh();
         game
     }
+    fn enter(&mut self, destination: Menu) -> bool {
+        if let Some(index) = self.history.iter().position(|v| v.menu == destination) {
+            self.history.truncate(index + 1);
+            self.close_view();
+            return false;
+        }
+        let menu = if self.settings {
+            Menu::Settings
+        } else if self.editing {
+            Menu::Editor
+        } else if self.inventory.is_some() {
+            Menu::Inventory
+        } else {
+            Menu::Hud
+        };
+        self.history.push(PreviousView {
+            menu,
+            grid: self.inventory,
+            focus: [self.hud.focus_path(), self.terminal.focus_path()],
+        });
+        true
+    }
+
+    fn close_view(&mut self) {
+        self.edit_notice = None;
+        self.cancel();
+        let previous = self.history.pop().expect("open menu has a return view");
+        self.editing = previous.menu == Menu::Editor;
+        self.settings = previous.menu == Menu::Settings;
+        self.inventory = previous.grid.and_then(|old| {
+            let mut grid = VirtualGrid::new(self.items.len(), self.columns, 24., PANEL)?;
+            if let Some(anchor) = old.anchor(|i| self.cell_key(i)) {
+                grid.restore(anchor, |key| {
+                    (0..self.items.len()).find(|&i| self.cell_key(i) == key)
+                });
+            }
+            Some(grid)
+        });
+        self.refresh();
+        for (screen, path) in [&mut self.hud, &mut self.terminal]
+            .into_iter()
+            .zip(previous.focus)
+        {
+            if !path.is_some_and(|p| screen.restore_focus(&p)) {
+                screen.input(Input::FocusNext);
+            }
+        }
+    }
+
+    pub fn back(&mut self) -> bool {
+        if self.pickup.is_some()
+            || self.drag.is_some()
+            || self.captured.is_some()
+            || self.hud_grab.is_some()
+        {
+            self.cancel();
+            return true;
+        }
+        if self.hud.input(Input::Back).consumed || self.terminal.input(Input::Back).consumed {
+            return true;
+        }
+        if self.inventory.is_some() || self.settings || self.editing {
+            self.close_view();
+            return true;
+        }
+        false
+    }
+
     pub fn toggle_inventory(&mut self) {
+        if self.inventory.is_some() {
+            self.close_view();
+            return;
+        }
+        if !self.enter(Menu::Inventory) {
+            return;
+        }
         self.cancel();
         self.editing = false;
         self.settings = false;
-        self.inventory = if self.inventory.is_some() {
-            None
-        } else {
-            VirtualGrid::new(self.items.len(), self.columns, 24., PANEL)
-        };
+        self.inventory = VirtualGrid::new(self.items.len(), self.columns, 24., PANEL);
+        let slot = self.selected_slot().unwrap_or(0);
+        self.selected = self.target_at(slot);
+        if let Some(grid) = &mut self.inventory {
+            grid.reveal(slot);
+        }
         self.refresh();
     }
 
@@ -201,13 +297,13 @@ impl Game {
 
     pub fn reflow(&mut self) {
         let Some(old) = self.inventory else { return };
-        let anchor = old.anchor(|i| self.items[i]);
+        let anchor = old.anchor(|i| self.cell_key(i));
         self.columns =
             std::num::NonZeroUsize::new(if self.columns.get() == 6 { 4 } else { 6 }).unwrap();
         let mut grid = VirtualGrid::new(self.items.len(), self.columns, 24., PANEL).unwrap();
         if let Some(anchor) = anchor {
             grid.restore(anchor, |key| {
-                self.items.iter().position(|&item| item == key)
+                (0..self.items.len()).find(|&i| self.cell_key(i) == key)
             });
         }
         self.inventory = Some(grid);
@@ -215,6 +311,13 @@ impl Game {
     }
 
     pub fn toggle_settings(&mut self) {
+        if self.settings {
+            self.close_view();
+            return;
+        }
+        if !self.enter(Menu::Settings) {
+            return;
+        }
         self.cancel();
         self.editing = false;
         self.settings = !self.settings;
@@ -222,6 +325,33 @@ impl Game {
         self.refresh();
         if self.settings {
             self.hud.input(Input::FocusNext);
+        }
+    }
+
+    fn selected_slot(&self) -> Option<usize> {
+        self.selected?.resolve(self.items.len(), |key| {
+            self.items.iter().position(|item| *item == Some(*key))
+        })
+    }
+
+    fn target_at(&self, i: usize) -> Option<CollectionTarget<u64>> {
+        self.items
+            .get(i)
+            .map(|item| item.map_or(CollectionTarget::Slot(i), CollectionTarget::Item))
+    }
+
+    fn cell_key(&self, i: usize) -> u64 {
+        self.items[i].map_or(2 * i as u64, |item| 2 * item + 1)
+    }
+
+    fn drop_item(&mut self, key: u64, to: usize) {
+        if let Some(from) = self.items.iter().position(|&item| item == Some(key))
+            && to < self.items.len()
+        {
+            self.items.swap(from, to);
+            self.selected = Some(CollectionTarget::Item(key));
+        } else {
+            self.selected = None;
         }
     }
 
@@ -239,39 +369,56 @@ impl Game {
             }
             return;
         }
+        let selected = self.selected_slot();
         let Some(grid) = &mut self.inventory else {
+            self.hud.input(Input::FocusNext);
             return;
         };
-        let from = self.selected.unwrap_or_else(|| grid.visible(0).start);
+        if self.items.is_empty() {
+            return;
+        }
+        let from = selected.unwrap_or_else(|| grid.visible(0).start);
         let next = from
             .saturating_add_signed(horizontal + vertical * self.columns.get() as isize)
             .min(self.items.len() - 1);
         grid.reveal(next);
-        self.selected = Some(next);
+        self.selected = Some(if self.pickup.is_some() {
+            CollectionTarget::Slot(next)
+        } else {
+            self.items[next].map_or(CollectionTarget::Slot(next), CollectionTarget::Item)
+        });
         self.refresh();
     }
 
     pub fn confirm(&mut self) {
-        if self.settings {
+        if self.inventory.is_none() && !self.editing {
             if let Some(a) = self.hud.input(Input::Activate).action {
                 self.apply(a);
             }
             return;
         }
-        if let (Some(grid), Some(slot)) = (self.inventory, self.selected) {
+        if let (Some(grid), Some(slot)) = (self.inventory, self.selected_slot()) {
             if !grid.visible(0).contains(&slot) {
                 return;
             }
             if let Some(from) = self.pickup.take() {
-                self.items.swap(from, slot);
+                self.drop_item(from, slot);
             } else {
-                self.pickup = Some(slot);
+                self.pickup = self.items[slot];
+                self.selected = Some(CollectionTarget::Slot(slot));
             }
             self.refresh();
         }
     }
 
     pub fn toggle_editor(&mut self) {
+        if self.editing {
+            self.close_view();
+            return;
+        }
+        if !self.enter(Menu::Editor) {
+            return;
+        }
         self.cancel();
         self.settings = false;
         self.inventory = None;
@@ -286,41 +433,51 @@ impl Game {
     /// Prepare the edited text and atlas together, keeping the previous view
     /// if the sample font, atlas or retained screen cannot hold the new text.
     pub fn edit(&mut self, change: impl FnOnce(&mut TextEditor)) -> bool {
-        let mut next = self.editor.clone();
-        change(&mut next);
-        let [before, composition, after] = next.display_parts();
-        let display = [before, composition, after].concat();
-        let (anchor, caret) = next.display_selection();
-        let Ok(layout) = self.fonts.prepare_editor(
-            &display,
-            "Noto Sans JP",
-            [12., 15.],
-            PANEL[0] - 2.,
-            anchor,
-            caret,
-        ) else {
-            return false;
-        };
-        if layout.glyphs().len().max(1) + layout.selection().len() + 2 > 64 {
-            return false;
-        }
-        let Ok(atlas) = GlyphAtlas::prepare(
-            128,
-            64,
-            self.hp_labels
-                .iter()
-                .chain([&self.heal])
-                .chain(&self.settings_labels)
-                .map(Arc::as_ref)
-                .chain([&layout]),
-        ) else {
-            return false;
-        };
+        let result = self.prepare_edit(change);
+        self.edit_notice = result.err().map(EditFailure::message);
+        self.edit_notice.is_none()
+    }
+
+    fn prepare_edit(&mut self, change: impl FnOnce(&mut TextEditor)) -> Result<(), EditFailure> {
+        let (next, (layout, atlas)) = self.editor.prepare_edit(change, |next| {
+            let [before, composition, after] = next.display_parts();
+            let display = [before, composition, after].concat();
+            let (anchor, caret) = next.display_selection();
+            if display.chars().count() > 256 {
+                return Err(EditFailure::Length);
+            }
+            let layout = self
+                .fonts
+                .prepare_editor(
+                    &display,
+                    "Noto Sans JP",
+                    [12., 15.],
+                    PANEL[0] - 2.,
+                    anchor,
+                    caret,
+                )
+                .map_err(EditFailure::Text)?;
+            if layout.glyphs().len().max(1) + layout.selection().len() + 2 > 64 {
+                return Err(EditFailure::DrawCapacity);
+            }
+            let atlas = GlyphAtlas::prepare(
+                128,
+                64,
+                self.hp_labels
+                    .iter()
+                    .chain([&self.heal])
+                    .chain(&self.settings_labels)
+                    .map(Arc::as_ref)
+                    .chain([&layout]),
+            )
+            .map_err(|_| EditFailure::AtlasCapacity)?;
+            Ok((layout, atlas))
+        })?;
         self.edited_layout = Some(Arc::new(layout));
         self.atlas = atlas;
         self.editor = next;
         self.refresh();
-        true
+        Ok(())
     }
 
     fn refresh(&mut self) {
@@ -427,19 +584,24 @@ impl Game {
                 bounds.max = bounds.max.map(|v| v - 1.);
                 let parent = self.cells.len();
                 self.cells.push(
-                    Element::button(item, 0, [0.; 2], Action::Select(i), true).placed(bounds),
+                    Element::button(self.cell_key(i), 0, [0.; 2], Action::Select(i), true)
+                        .placed(bounds),
                 );
-                let color = if self.pickup == Some(i) {
+                let color = if item.is_some() && self.pickup == item {
                     [0.1, 0.8, 0.8, 1.]
-                } else if self.selected == Some(i) {
+                } else if self.selected == self.target_at(i)
+                    || self.selected == Some(CollectionTarget::Slot(i))
+                {
                     [0.9, 0.75, 0.1, 1.]
-                } else {
+                } else if let Some(item) = item {
                     [
                         0.2 + (item % 3) as f32 * 0.16,
                         0.18 + (item % 5) as f32 * 0.10,
                         0.08 + self.intensity as f32 * 0.06,
                         1.,
                     ]
+                } else {
+                    [0.05, 0.07, 0.08, 1.]
                 };
                 self.cells.push(
                     Element::panel(0, Some(parent), [0.; 2], Axis::Row, color).placed(Rect {
@@ -591,7 +753,7 @@ impl Game {
         match event {
             Input::Press(p) => {
                 self.drag = match screen.action_at(p) {
-                    Some(Action::Select(i)) => Some(i),
+                    Some(Action::Select(i)) => self.items.get(i).copied().flatten(),
                     _ => None,
                 };
             }
@@ -599,8 +761,7 @@ impl Game {
                 if let (Some(from), Some(Action::Select(to))) =
                     (self.drag.take(), screen.action_at(p))
                 {
-                    self.items.swap(from, to);
-                    self.selected = Some(to);
+                    self.drop_item(from, to);
                     self.refresh();
                     return;
                 }
@@ -617,7 +778,7 @@ impl Game {
     fn apply(&mut self, action: Action) {
         match action {
             Action::Heal => self.hp = (self.hp + 1).min(10),
-            Action::Select(i) => self.selected = Some(i),
+            Action::Select(i) => self.selected = self.target_at(i),
             Action::Wall(wall) => self.wall = wall,
             Action::Columns(columns) => self.columns = columns,
             Action::Intensity(value) => self.intensity = value,
@@ -628,16 +789,83 @@ impl Game {
         self.hud_grab = None;
         self.thumb_grab = None;
         self.drag = None;
-        self.pickup = None;
+        if let Some(key) = self.pickup.take() {
+            self.selected = Some(CollectionTarget::Item(key));
+            let slot = self.selected_slot();
+            if let (Some(grid), Some(i)) = (&mut self.inventory, slot) {
+                grid.reveal(i);
+            }
+            self.refresh();
+        }
         self.captured = None;
         self.hud.input(Input::Cancel);
         self.terminal.input(Input::Cancel);
     }
 }
 
+#[derive(Debug)]
+enum EditFailure {
+    Length,
+    Text(sashiko_ui::text::TextError),
+    DrawCapacity,
+    AtlasCapacity,
+}
+
+impl EditFailure {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Length => "入力は256文字までです",
+            Self::Text(sashiko_ui::text::TextError::MissingGlyph) => {
+                "このフォントで表示できない文字があります"
+            }
+            Self::Text(_) => "文字を描画用に準備できませんでした",
+            Self::DrawCapacity => "表示できる文字・選択範囲の描画数を超えました",
+            Self::AtlasCapacity => "文字画像の格納容量を超えました",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn back_unwinds_pickup_then_restores_the_hud() {
+        let mut game = Game::new();
+        game.hud.input(Input::FocusNext);
+        let origin = game.hud.focus_path();
+        game.toggle_inventory();
+        game.confirm();
+        assert_eq!(game.pickup, Some(0));
+        game.navigate(1, 0);
+        game.items.swap(0, 5);
+        assert_eq!(game.selected_slot(), Some(1));
+        assert!(game.back());
+        assert_eq!(game.selected_slot(), Some(5));
+        assert!(game.inventory.is_some());
+        game.confirm();
+        game.navigate(1, 0);
+        game.items.swap(5, 8);
+        game.confirm();
+        assert_eq!(game.items[6], Some(0));
+        game.drop_item(0, 16);
+        assert_eq!(game.items[6], None);
+        assert_eq!(game.selected_slot(), Some(16));
+        assert!(game.back());
+        assert_eq!(game.hud.focus_path(), origin);
+        assert!(!game.back());
+    }
+
+    #[test]
+    fn rejected_paste_preserves_text_and_reports_the_limit() {
+        let mut game = Game::new();
+        game.toggle_editor();
+        assert!(game.edit(|e| e.insert("HP")));
+        assert!(!game.edit(|e| e.insert(&"A".repeat(257))));
+        assert_eq!(game.editor.text(), "HP");
+        assert_eq!(game.edit_notice, Some(EditFailure::Length.message()));
+        assert!(game.edit(|e| e.insert("1")));
+        assert!(game.edit_notice.is_none());
+    }
     #[test]
     fn pointer_tracks_the_rendered_hud_when_dpi_or_extent_changes() {
         let mut game = Game::new();

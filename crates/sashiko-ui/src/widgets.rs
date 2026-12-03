@@ -203,6 +203,8 @@ impl Default for ButtonTheme {
 
 #[derive(Clone, Copy)]
 pub enum Input {
+    /// Cancel capture, then dismiss the active modal, otherwise bubble to the host.
+    Back,
     Press([f32; 2]),
     Release([f32; 2]),
     Move([f32; 2]),
@@ -421,6 +423,41 @@ impl<A: Copy> Screen<A> {
         self.nodes.iter().position(|n| Some(n.serial) == self.focus)
     }
 
+    /// Bookmark a focus target across replacement of the whole view.
+    pub fn focus_path(&self) -> Option<Vec<u64>> {
+        let mut index = self.focused()?;
+        let mut path = Vec::new();
+        loop {
+            let element = &self.nodes[index].element;
+            path.push(element.key);
+            let Some(parent) = element.parent else { break };
+            index = parent;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    pub fn restore_focus(&mut self, path: &[u64]) -> bool {
+        let mut parent = None;
+        for key in path {
+            let Some(index) = self
+                .nodes
+                .iter()
+                .position(|n| n.element.parent == parent && n.element.key == *key)
+            else {
+                return false;
+            };
+            parent = Some(index);
+        }
+        let Some(i) = parent.filter(|&i| self.in_modal(i) && self.nodes[i].button().is_some())
+        else {
+            return false;
+        };
+        self.focus = Some(self.nodes[i].serial);
+        self.paint_dirty = true;
+        true
+    }
+
     /// Development inspection in paint order. Parent indices reconstruct each key path.
     #[cfg(feature = "development-validation")]
     pub fn dump_tree(&self, mut out: impl std::io::Write) -> std::io::Result<()> {
@@ -544,6 +581,17 @@ impl<A: Copy> Screen<A> {
     pub fn input(&mut self, event: Input) -> Response<A> {
         let before = (self.pressed, self.focus);
         let (consumed, action) = match event {
+            Input::Back => {
+                if self.pressed.take().is_some() {
+                    (true, None)
+                } else if self.modal.is_some() {
+                    self.set_modal(None)
+                        .expect("clearing a modal needs no target");
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
             Input::Move(p) => {
                 let capture = self
                     .pressed

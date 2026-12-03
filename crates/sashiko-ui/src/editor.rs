@@ -12,6 +12,19 @@ pub struct TextEditor {
 }
 
 impl TextEditor {
+    /// Stage an edit and its dependent resources. A rejected edit leaves the
+    /// current text, selection and composition intact and returns the caller's error.
+    pub fn prepare_edit<T, E>(
+        &self,
+        change: impl FnOnce(&mut Self),
+        prepare: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<(Self, T), E> {
+        let mut candidate = self.clone();
+        change(&mut candidate);
+        let resources = prepare(&candidate)?;
+        Ok((candidate, resources))
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

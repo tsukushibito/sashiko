@@ -198,6 +198,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(game.edit(|e| e.select_all()));
     let editing = capture(&mut game)?;
     assert!(changed(&editing, &settings, [6, 6, 102, 54]));
+    assert!(game.back());
+    assert!(game.back());
+    assert!(game.back());
+    assert!(!game.back());
     game.moving_hud = true;
     game.pointer([20., 20.], extent, 1., true);
     game.motion([80., 70.], extent, 1.);

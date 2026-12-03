@@ -2,6 +2,23 @@
 //! The application owns the items and their stable keys. Only materialized
 //! items need an Element, text layout, or entry in the retained tree.
 use crate::Rect;
+
+/// What a selection follows when a collection changes its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectionTarget<K> {
+    Item(K),
+    Slot(usize),
+}
+
+impl<K> CollectionTarget<K> {
+    pub fn resolve(&self, len: usize, locate: impl FnOnce(&K) -> Option<usize>) -> Option<usize> {
+        match self {
+            Self::Item(key) => locate(key),
+            Self::Slot(slot) => Some(*slot),
+        }
+        .filter(|&i| i < len)
+    }
+}
 use std::{num::NonZeroUsize, ops::Range};
 
 #[derive(Clone, Copy, Debug)]
