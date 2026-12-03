@@ -70,6 +70,8 @@ pub struct DrawFace {
 }
 pub struct BudgetLightmap {
     pub size: [usize; 2],
+    /// Interior texel rectangles (x, y, width, height), excluding their packing guards.
+    pub chart_rects: Vec<[usize; 4]>,
     /// Row zero corresponds to V=0. Mips are consecutive, largest first.
     pub rgba16f: Vec<[u16; 4]>,
     /// Optional base mip of unreflected static sky/emitter E/pi for the renderer.
@@ -464,7 +466,9 @@ fn bake_layout(
         }
     }
     flush(&mut locations, &mut destinations)?;
+    let mut chart_rects = Vec::with_capacity(sizes.len());
     for (origin, chart_size) in origins.into_iter().zip(sizes) {
+        chart_rects.push([origin[0], origin[1], chart_size[0], chart_size[1]]);
         extend_chart(&mut page, size[0], origin, chart_size);
         if let Some(extra) = static_direct.as_mut() {
             extend_chart(extra, size[0], origin, chart_size);
@@ -472,6 +476,7 @@ fn bake_layout(
     }
     Ok(BudgetLightmap {
         size,
+        chart_rects,
         rgba16f: mips(page, size)?,
         static_direct: static_direct.map(|v| v.into_iter().map(|p| p.to_array()).collect()),
         vertices,

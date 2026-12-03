@@ -10,6 +10,8 @@ struct Atlas {
     source: String,
     #[serde(default = "super::budget::default_bc6h")]
     bc6h: bool,
+    #[serde(default = "super::budget::default_denoise")]
+    denoise: bool,
     rough_reflection_lightmaps: Option<bool>,
     max_surface_bytes: Option<u64>,
     #[serde(default)]
@@ -100,25 +102,36 @@ pub(super) fn payload_extent([w, h]: [usize; 2], placements: usize) -> Result<[u
     Ok([pitch, h + 2 + (1 + 2 * placements).div_ceil(pitch)])
 }
 
-fn page_payload(
-    raw: &[u8],
-    direct: &[u8],
+fn read_irradiance(
+    atlas: &Path,
+    filtered: Option<&crate::store::Scratch>,
+    page: usize,
     [w, h]: [usize; 2],
-    ids: Vec<u32>,
-    bc6h: bool,
-    rough_reflection_lightmaps: bool,
-    seams: &[seams::Seam],
-) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
-    let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
-    if bc6h {
-        pitch = pitch.next_multiple_of(4);
-        height = h + 2 + (1 + 2 * ids.len()).div_ceil(pitch);
+) -> Result<Vec<Vec3>, Error> {
+    payload_extent([w, h], 0)?;
+    if let Some(scratch) = filtered {
+        let bytes = fs::read(scratch.0.join(format!("{page}.rgb32f")))?;
+        if bytes.len() != w * h * 12 {
+            return Err("invalid denoised lightmap size".into());
+        }
+        return Ok(bytes
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|p| {
+                Vec3::from_array(std::array::from_fn(|i| {
+                    f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap())
+                })) * std::f32::consts::PI
+            })
+            .collect());
     }
+    let raw = fs::read(atlas.join(format!("{page}.rgba16f")))?;
+    let direct = fs::read(atlas.join(format!("{page}.static.rgb32f")))?;
     let base = raw.get(..w * h * 8).ok_or("truncated base mip")?;
     if direct.len() != w * h * 12 {
         return Err("invalid unreflected lighting mip".into());
     }
-    let mut irradiance: Vec<_> = base
+    Ok(base
         .as_chunks::<8>()
         .0
         .iter()
@@ -130,7 +143,22 @@ fn page_payload(
                     * std::f32::consts::PI
             }))
         })
-        .collect();
+        .collect())
+}
+
+fn page_payload(
+    mut irradiance: Vec<Vec3>,
+    [w, h]: [usize; 2],
+    ids: Vec<u32>,
+    bc6h: bool,
+    rough_reflection_lightmaps: bool,
+    seams: &[seams::Seam],
+) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
+    let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
+    if bc6h {
+        pitch = pitch.next_multiple_of(4);
+        height = h + 2 + (1 + 2 * ids.len()).div_ceil(pitch);
+    }
     seams::reconcile(&mut irradiance, [w, h], seams);
     let start = 1 + 2 * ids.len();
     let mut bytes = Vec::with_capacity(height * pitch * 16);
@@ -172,6 +200,26 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     if metadata.source != Digest::of(&original).to_string() {
         return Err("atlas source manifest mismatch".into());
     }
+    let filtered = if metadata.denoise {
+        let scratch = crate::store::Scratch::new(dir)?;
+        let python = std::env::var_os("PYTHON")
+            .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
+        let status = std::process::Command::new(python)
+            .args([
+                "-B",
+                "-c",
+                include_str!("../../../lightmap/denoise_budget.py"),
+            ])
+            .arg(atlas)
+            .arg(&scratch.0)
+            .status()?;
+        if !status.success() {
+            return Err(format!("OIDN lightmap denoising failed ({status})").into());
+        }
+        Some(scratch)
+    } else {
+        None
+    };
     let store = ObjectStore::new(dir);
     let mut cache = MeshCache::new();
     let settings = Settings {
@@ -259,8 +307,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             ids.push(id);
         }
         let (record, bytes) = page_payload(
-            &fs::read(atlas.join(format!("{page}.rgba16f")))?,
-            &fs::read(atlas.join(format!("{page}.static.rgb32f")))?,
+            read_irradiance(atlas, filtered.as_ref(), page, info.size)?,
             info.size,
             ids,
             metadata.bc6h,

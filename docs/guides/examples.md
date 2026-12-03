@@ -36,7 +36,9 @@ D3D12 では機能名と引数の `vulkan` をともに `d3d12` にする。`--w
 
 新ベイカーは既定で表面照度の各ページに BC6H 圧縮を試す。RGBA32F で比較する場合は `"bc6h": false` を指定する。`max_surface_bytes` を省略すると表面全体の容量上限はなく、必須の `texels_per_metre` と受光面積からページを決める。Namaqualand は 232,755,648 B を上限に指定している。この上限は余白・配置表を含む非圧縮ページの見積もりと、実際に格納する全ページの両方に適用し、超過するとベイクを終了する。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[32 texels/m の容量](../verification/current.md#scaled-lightmap-pages)・[8 texels/m での3視点の画質](../verification/current.md#compact-namaqualand)
 
-Vulkan Ray Query 対応 GPU と NumPy が必要。Lucy は同梱の Cycles 用 OBJ と室内定義から生成する。`room` 視点で表示できる。ほかのシーンと同様に AgX LUT の入力を用意してから実行する。
+標準ベイクには Vulkan Ray Query 対応 GPU、Python 3 と NumPy、Intel Open Image Denoise 2 のランタイムが必要。OIDN をシステムのライブラリ検索パスにインストールするか、共有ライブラリの絶対パスを `OIDN_LIBRARY` に指定する。Windows の公式 2.3.0 配布物なら `bin/OpenImageDenoise.dll`。任意で `OIDN_DEFAULT_DEVICE` に `cpu` や `cuda` を指定できる。標準ではチャートごとに OIDN RTLightmap を適用し、余白を再構築してから共有辺の照度を補正する。比較用にレシピで `"denoise": false` を指定すると共有辺の補正だけを使う。デノイズに必要な範囲情報は `bake-budget` で生成する。以前の中間アトラスを使う場合はこの段階から再生成する。
+
+Lucy は同梱の Cycles 用 OBJ と室内定義から生成する。`room` 視点で表示できる。ほかのシーンと同様に AgX LUT の入力を用意してから実行する。
 
 ```powershell
 cargo build --release -p sashiko-asset-cook --features bake-vulkan

@@ -1,4 +1,5 @@
 """Bake and attach the budgeted lightmap and probe products for a prepared scene."""
+import os
 import tempfile
 from pathlib import Path
 import subprocess
@@ -9,7 +10,8 @@ def bake_scene(package, bake, work, cook):
     with tempfile.TemporaryDirectory(dir=work) as scratch:
         atlas = Path(scratch) / "atlas"
         subprocess.run([cook, "bake-budget", package, bake, atlas], check=True)
-        subprocess.run([cook, "attach-budget", package, atlas], check=True)
+        subprocess.run([cook, "attach-budget", package, atlas],
+                       env={**os.environ, "PYTHON": sys.executable}, check=True)
 
 
 if __name__ == "__main__":

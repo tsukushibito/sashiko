@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-import tempfile
+from bake_standard import bake_scene
 
 import numpy as np
 
@@ -114,7 +114,4 @@ if __name__ == "__main__":
     if args.bake:
         package = args.output.resolve() / "scene"
         recipe = ROOT / "examples/renderer-scenes/assets/lucy/budget.json"
-        with tempfile.TemporaryDirectory(dir=args.output) as scratch:
-            atlas = Path(scratch).resolve() / "atlas"
-            subprocess.run([args.cook.resolve(), "bake-budget", package, recipe, atlas], check=True)
-            subprocess.run([args.cook.resolve(), "attach-budget", package, atlas], check=True)
+        bake_scene(package, recipe, args.output, args.cook.resolve())

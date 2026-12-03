@@ -20,6 +20,8 @@ struct Recipe {
     rough_reflection_lightmaps: Option<bool>,
     #[serde(default = "default_bc6h")]
     bc6h: bool,
+    #[serde(default = "default_denoise")]
+    denoise: bool,
     #[serde(default)]
     adaptive: bool,
     /// Trace independent high-sample receivers for offline quality measurement.
@@ -30,6 +32,10 @@ struct Recipe {
 }
 
 pub(super) fn default_bc6h() -> bool {
+    true
+}
+
+pub(super) fn default_denoise() -> bool {
     true
 }
 
@@ -316,7 +322,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             result.faces.len(),
             result.final_time.as_secs_f64()
         );
-        pages.push(serde_json::json!({"size":result.size,"faces":result.faces.len(),"bytes":result.rgba16f.len()*8,
+        pages.push(serde_json::json!({"size":result.size,"charts":result.chart_rects,"faces":result.faces.len(),"bytes":result.rgba16f.len()*8,
             "device":result.device,"layout_seconds":result.layout_time.as_secs_f64(),"probe_seconds":result.measure_time.as_secs_f64(),"trace_seconds":result.final_time.as_secs_f64()}));
         Ok(())
     };
@@ -396,7 +402,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         out.join("atlas.json"),
         serde_json::to_vec_pretty(
             &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
-        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"bc6h":recipe.bc6h,
+        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
         "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or_else(|| Settings::default().rough_reflection_lightmaps),
         "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
@@ -420,5 +426,14 @@ mod tests {
         );
         recipe["bc6h"] = json!(false);
         assert!(!serde_json::from_value::<Recipe>(recipe).unwrap().bc6h);
+    }
+
+    #[test]
+    fn denoising_defaults_on_independently_of_compression() {
+        let recipe = |options| serde_json::from_value::<Recipe>(options).unwrap();
+        assert!(recipe(json!({"samples": 128, "texels_per_metre": 8, "bc6h": false})).denoise);
+        let raw = recipe(json!({"samples": 128, "texels_per_metre": 8, "denoise": false}));
+        assert!(raw.bc6h);
+        assert!(!raw.denoise);
     }
 }
