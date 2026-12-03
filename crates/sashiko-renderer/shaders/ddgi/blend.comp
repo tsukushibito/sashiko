@@ -1,15 +1,47 @@
-#version 450
+#version 460
+#extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
 #include "grid.glsl"
 layout(local_size_x = 54) in;
 layout(std430, binding = 0) readonly buffer InputRays { Ray rays[]; };
-layout(std430, binding = 1) buffer History { Texel atlas[]; };
-#ifdef TRACKED
+// Same 32-byte layout as Texel. Placement metadata is read by neighbouring
+// invocations and written only by the separate preparation dispatch.
+struct BlendTexel {
+    vec4 indirect;
+    vec3 moments;
+    float placement;
+};
+layout(std430, binding = 1) buffer History { BlendTexel atlas[]; };
 #define DDGI_FRAME_BINDING 2
 #include "frame.glsl"
-#else
-layout(std430, binding = 2) readonly buffer Frame { uvec4 frame; };
-#endif
+layout(constant_id = 0) const uint tlasLow = 0;
+layout(constant_id = 1) const uint tlasHigh = 0;
+
+// A sample near a depth discontinuity can see far beyond a wall intersecting
+// the bin's central direction. Bound its visibility distance by the first
+// static hit in the region where this probe can contribute to interpolation.
+float visibilityLimit(uint probe, vec3 direction) {
+    uint level = probe / levelSize();
+    vec4 spacing = levelStep(level);
+    uint first = probe * bins;
+    vec3 offset = frame.y == 0u ? vec3(0) : vec3(atlas[first].placement,
+            atlas[first + 1u].placement, atlas[first + 2u].placement);
+    vec3 start = gridPosition(probe) + offset * spacing.xyz;
+    vec3 span = (1.0 - sign(direction) * offset) * spacing.xyz;
+    vec3 inverseRange = abs(direction) / span;
+    float end = min(spacing.w, 1.0 / max(inverseRange.x, max(inverseRange.y, inverseRange.z)));
+    float epsilon = levelOrigin(level).w * 0.004;
+    if (!validGrid() || any(isnan(start)) || any(isinf(start)) ||
+        !all(greaterThan(span, vec3(0))) || !(epsilon >= 0.0 && end > epsilon) || isinf(end))
+        return spacing.w;
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
+                          gl_RayFlagsOpaqueEXT, 255, start, epsilon, direction, end);
+    while (rayQueryProceedEXT(query)) {
+    }
+    return rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT
+               ? spacing.w : rayQueryGetIntersectionTEXT(query, true);
+}
 void main() {
     uint probe = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x;
     uint lane = probe;
@@ -28,11 +60,15 @@ void main() {
     vec3 n = faceDirection(bin), indirect = vec3(0);
     vec2 moments = vec2(0);
     float norm = 0.0, visNorm = 0.0;
+    uint id = probe * bins + bin;
+    float limit = atlas[id].indirect.w;
+    if (frame.x == 0u || limit == 0.0)
+        limit = visibilityLimit(probe, n);
     float back = 0.0;
     for (uint i = 0u; i < raysPerProbe; ++i) {
         Ray ray = rays[lane * raysPerProbe + i];
         float cosine = max(0.0, dot(n, ray.directionDistance.xyz));
-        float dist = abs(ray.directionDistance.w);
+        float dist = min(abs(ray.directionDistance.w), limit);
         float area = ray.indirect.w;
         back += ray.directionDistance.w < 0.0 ? area : 0.0;
         indirect += area * cosine * ray.indirect.rgb;
@@ -41,13 +77,9 @@ void main() {
         moments += w * vec2(dist, dist * dist);
         visNorm += w;
     }
-    uint id = probe * bins + bin;
     bool valid = back <= 16.0;
 
     float keep = (valid && atlas[id].moments.z > 0.5 && frame.x != 0u) ? 0.9 : 0.0;
-    float offset = atlas[id].moments.w;
-    float state = atlas[id].indirect.w;
-    atlas[id] = Texel(
-        vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), state),
-        vec4(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid), offset));
+    atlas[id].indirect = vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), limit);
+    atlas[id].moments = vec3(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid));
 }

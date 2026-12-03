@@ -10,7 +10,7 @@ struct Panel {
 #ifdef TRACKED
 layout(std430, binding = DDGI_FRAME_BINDING) readonly buffer Frame {
 #else
-layout(std140, binding = 1) uniform Frame {
+layout(std140, binding = DDGI_FRAME_BINDING) uniform Frame {
 #endif
     uvec4 frame;
     vec4 originBias;

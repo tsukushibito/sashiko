@@ -87,7 +87,7 @@ impl PreparedDdgi {
         let probes = tracking.map_or(volume.probe_count(), DdgiTracking::probes);
         let updates = tracking.map_or(probes, DdgiTracking::updates);
         let full_frame = tracking.map_or(FRAME_BYTES, DdgiTracking::frame_bytes);
-        let trace_frame = if tracking.is_some() {
+        let frame_binding = if tracking.is_some() {
             Read
         } else {
             BindingType::Uniform
@@ -133,6 +133,8 @@ impl PreparedDdgi {
             // atlas bins and receivers. Tracked blend validates both directions of
             // the slot/lane map before scattering; even forged bytes cannot alias
             // two workgroups. Scene IDs are bounded by the static TLAS contract.
+            // Each bin queries the bound TLAS at a finite origin over a positive finite
+            // interval. Blend writes no placement words read by sibling invocations.
             // Publication checks its image extent and source indices.
             unsafe {
                 match scene {
@@ -152,7 +154,7 @@ impl PreparedDdgi {
                 DispatchWorkgroups::Fixed([updates, 1, 1]),
                 &[
                     (Read, world_bytes),
-                    (trace_frame, full_frame),
+                    (frame_binding, full_frame),
                     (Read, atlas_bytes),
                     (Write, ray_bytes),
                 ],
@@ -169,9 +171,9 @@ impl PreparedDdgi {
                 &[
                     (Read, ray_bytes),
                     (Update, atlas_bytes),
-                    (Read, if tracking.is_some() { full_frame } else { 16 }),
+                    (frame_binding, full_frame),
                 ],
-                None,
+                Some(scene.clone()),
             )?,
             make(
                 include_bytes!("../shaders/ddgi/sample.spv"),
@@ -254,7 +256,7 @@ impl PreparedDdgi {
         }
         let snapshot = self.volume.frame_bytes(frame, seed, sky, panels)?;
         g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
-        self.record(g, b, FRAME_BYTES, 16)
+        self.record(g, b, FRAME_BYTES)
     }
 
     /// Record a bounded update. A failed recording or submission can be retried
@@ -295,22 +297,16 @@ impl PreparedDdgi {
                 slot(2, b.atlas, self.atlas_bytes),
             ],
         )?;
-        self.record(g, b, bytes, bytes)
+        self.record(g, b, bytes)
     }
 
-    fn record(
-        &self,
-        g: &mut Graph,
-        b: DdgiBuffers,
-        trace_frame: u64,
-        blend_frame: u64,
-    ) -> Result<(), GraphError> {
+    fn record(&self, g: &mut Graph, b: DdgiBuffers, frame_bytes: u64) -> Result<(), GraphError> {
         g.dispatch(
             "trace DDGI rays",
             &self.programs[0],
             &[
                 slot(0, b.world, self.world_bytes),
-                slot(1, b.frame, trace_frame),
+                slot(1, b.frame, frame_bytes),
                 slot(2, b.atlas, self.atlas_bytes),
                 slot(3, b.rays, self.ray_bytes),
             ],
@@ -321,7 +317,7 @@ impl PreparedDdgi {
             &[
                 slot(0, b.rays, self.ray_bytes),
                 slot(1, b.atlas, self.atlas_bytes),
-                slot(2, b.frame, blend_frame),
+                slot(2, b.frame, frame_bytes),
             ],
         )?;
         Ok(())

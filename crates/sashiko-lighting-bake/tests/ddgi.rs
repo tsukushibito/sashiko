@@ -5,7 +5,7 @@ use sashiko_renderer::{
         graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
     },
-    ddgi::{DdgiVolume, PreparedDdgi},
+    ddgi::{DdgiVolume, FRAME_BYTES, PreparedDdgi},
 };
 use std::{error::Error, time::Duration};
 
@@ -13,7 +13,8 @@ use std::{error::Error, time::Duration};
 #[ignore = "requires Vulkan Ray Query and effective Core/SyncVal"]
 fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
     let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
-        &[[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
+        // A small wall intersects only the first probe's +X bin centre.
+        &[[[-0.85, 0., -1.], [-0.85, 0.06, -1.], [-0.85, 0.025, -0.94]]],
         Default::default(),
         ValidationMode::Required,
     )?;
@@ -22,7 +23,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
     let grid = DdgiVolume::new([-1., 0., -1.], [1., 2., 1.], [8; 3])?;
     let volume = PreparedDdgi::new(scene, grid, 1)?;
     let graph = GraphCapacity {
-        upload_bytes: (grid.ray_bytes() + grid.atlas_bytes() + 16) as usize,
+        upload_bytes: (grid.ray_bytes() + grid.atlas_bytes() + FRAME_BYTES) as usize,
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -46,7 +47,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             size: grid.atlas_bytes(),
         },
     )?;
-    let frame = rt.create_buffer("frame", BufferDesc { size: 16 })?;
+    let frame = rt.create_buffer("frame", BufferDesc { size: FRAME_BYTES })?;
     // CPU oracle: E/pi = L for constant incident radiance. A known distance
     // gives (d,d²); an inside probe is invalid and must discard old history.
     for (step, (frame_number, radiance, distance, expected, valid)) in [
@@ -85,11 +86,17 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             g.upload_buffer("reset", a, 0, &vec![0; grid.atlas_bytes() as usize])?;
         }
         g.upload_buffer("rays", r, 0, &one_probe.repeat(512))?;
+        let mut snapshot = [0u32; FRAME_BYTES as usize / 4];
+        snapshot[0] = frame_number;
+        snapshot[4..8].copy_from_slice(&[-0.975f32, 0.025, -0.975, 0.025].map(f32::to_bits));
+        let spacing = 1.95f32 / 7.;
+        snapshot[8..12].copy_from_slice(&[spacing, spacing, spacing, 4.].map(f32::to_bits));
+        snapshot[12..15].fill(8);
         g.upload_buffer(
-            "index",
+            "snapshot",
             f,
             0,
-            [frame_number, 0, 0, 0].map(u32::to_le_bytes).as_flattened(),
+            snapshot.map(u32::to_le_bytes).as_flattened(),
         )?;
         let buffer = |binding, buffer, size| Binding {
             group: 0,
@@ -106,7 +113,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             &[
                 buffer(0, r, grid.ray_bytes()),
                 buffer(1, a, grid.atlas_bytes()),
-                buffer(2, f, 16),
+                buffer(2, f, FRAME_BYTES),
             ],
         )?;
         g.export_buffer(a)?;
@@ -117,7 +124,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             .ok_or("test timeout")?;
         let mut bytes = [0; 54 * 32];
         result.readback_into(read, &mut bytes)?;
-        for texel in bytes.as_chunks::<32>().0 {
+        for (bin, texel) in bytes.as_chunks::<32>().0.iter().enumerate() {
             let data = texel
                 .as_chunks::<4>()
                 .0
@@ -128,7 +135,8 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             for channel in [0, 1, 2] {
                 assert!((data[channel] - expected).abs() < 1e-4);
             }
-            assert!((data[4] - 3.).abs() < 1e-4 && (data[5] - 9.).abs() < 1e-4);
+            let depth = if bin == 4 { 0.125 } else { 3. };
+            assert!((data[4] - depth).abs() < 1e-4 && (data[5] - depth * depth).abs() < 1e-4);
             assert_eq!(data[6], f32::from(valid));
         }
     }

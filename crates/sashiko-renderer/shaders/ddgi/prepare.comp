@@ -101,15 +101,10 @@ void main() {
     if (frame.y != 0u && (entry & 0x7fffffffu) != 0u) {
         uint level = p / levelSize();
         change = placement(gridPosition(p), levelStep(level), levelOrigin(level).w * 0.004, plane);
-        if (change.w == 0.)
-            change.w = 1.;
     }
-    vec3 prev =
-        vec3(atlas[first].moments.w, atlas[first + 1u].moments.w, atlas[first + 2u].moments.w);
-    if (reset || any(notEqual(prev, change.xyz)) || atlas[first].indirect.w != change.w) {
-        for (uint bin = 0u; bin < bins; ++bin) {
-            float offset = bin < 3u ? change[bin] : bin < 7u ? plane[bin - 3u] : 0.;
-            atlas[first + bin] = Texel(vec4(0, 0, 0, change.w), vec4(0, 0, 0, offset));
-        }
+    // A reset or new placement invalidates the per-bin visibility limits.
+    for (uint bin = 0u; bin < bins; ++bin) {
+        float offset = bin < 3u ? change[bin] : bin < 7u ? plane[bin - 3u] : 0.;
+        atlas[first + bin] = Texel(vec4(0, 0, 0, change.w), vec4(0, 0, 0, offset));
     }
 }

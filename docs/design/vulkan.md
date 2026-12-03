@@ -11,15 +11,17 @@
 
 ## 固定シーンの DDGI Ray Query
 
-標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡・受光の両パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
+標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡・積分・受光の各パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
 
 ヒット材質の粗さ・金属度には既存の2つの vec4 の w 成分を使う。色の解釈は[DDGI の材質 ABI](ddgi.md#ddgi-material-response)に従う。固定・追従の両 compute program で同じ記録を読み、Graph のアクセス、ストライド、レイ予算、資源寿命を共有する。
+
+固定・追従ともに積分パスは初回に静的 TLAS を参照し、方向別の局所遮蔽距離を履歴バッファの既存 FP32 成分に保持する。追従時の再配置座標は準備パスが書き、積分パスはその成分を読み取る。定常時は保存済みの距離を再利用する。
 
 フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、公開用 RGBA16F ストレージ画像への書込みとラスターパスでのサンプリング、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)・[実機検証](../verification/current.md#lucy-ddgi)
 
 カメラ追従時は、フレーム入力にセルの失効フラグと更新対象の双方向対応表を加える。同一バッファの全体を追跡系の SSBO、ヘッダを受光・公開時の UBO として宣言する。準備パスは履歴 SSBO の失効・配置を書き、追跡が読んでコンパクトなレイ列を書き、積分が選択した物理セルに書き戻す。積分シェーダーは逆引きも照合し、外部から任意のバッファが渡されても複数ワークグループが同じテクセルへ同時に書けないようにしている。各パス間、次フレーム、公開後のラスターパスの同期は Graph に宣言したアクセスから導出する。
 
-`crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2` を使い `trace.comp`、`sample.comp`、`prepare.comp` を同名の `.spv` にコンパイルする。`blend.comp` と `publish.comp` は `vulkan1.1` を指定する。さらに `trace.comp` と `blend.comp` は同じターゲットに `-DTRACKED=1` を加え、それぞれ `tracked-trace.spv`、`tracked-blend.spv` に出力する。7本を `spirv-val --target-env vulkan1.3` で検証し、DDGI マニフェストを照合する。[実機試験と測定範囲](../verification/current.md#ddgi-tracking)
+`crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2` を使い `trace.comp`、`sample.comp`、`prepare.comp`、`blend.comp` を同名の `.spv` にコンパイルする。`publish.comp` は `vulkan1.1` を指定する。さらに `trace.comp` と `blend.comp` は同じターゲットに `-DTRACKED=1` を加え、それぞれ `tracked-trace.spv`、`tracked-blend.spv` に出力する。7本を `spirv-val --target-env vulkan1.3` で検証し、DDGI マニフェストを照合する。[実機試験と測定範囲](../verification/current.md#ddgi-tracking)
 
 ## オフラインの拡散照明ベイク
 
