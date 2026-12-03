@@ -61,6 +61,23 @@ if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
 ```
 
+<a id="lightmap-surface-mips"></a>
+
+### 表面積と補間を考慮したミップを実機で比較する
+
+上の「チャート内で行・列の密度を変える実験」で生成した Lucy の本ベイク3シード、独立参照と D3D11 読み戻し実行ファイルを使う。リポジトリ直下から実行する。既存のボックスミップ測定に照合してから、新しいページの読み戻し、各ページの SHA-256、誤差画像を出力する。末尾の照合は記録環境（RTX 3060、610.88、OIDN 2.3.0 CUDA）での完全再現用。別の worktree にツールを導入済みの場合は `--tool-root` にそのチェックアウトを指定できる。[実測結果](../../../../../docs/verification/current.md#lightmap-surface-mips)
+
+```powershell
+$out = 'build/tasks/sashiko-wssy'
+$python = './.tools/namaqualand-blender/Scripts/python.exe'
+& $python -m zipfile -e docs/verification/evidence/lightmap-surface-mips.zip $out
+if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+& $python -B "$out/study_mips.py" build/tasks/sashiko-1dmc-density "$out/replay"
+if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
+& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
+if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
+```
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
