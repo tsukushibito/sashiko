@@ -33,6 +33,17 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+<a id="lightmap-chart-density"></a>
+
+### チャート内で行・列の密度を変える実験を再現する
+
+RTX 3060、OIDN 2.3.0 CUDA、Blender Python と Windows SDK を使った。x64 Visual Studio Developer PowerShell でリポジトリ直下から実行する。出力先は `build/tasks/` の直下に置く。保存した2室内の入力から予備測定・本ベイク・独立参照を生成し、解析信号、固定カメラ、2方向の縮小を再評価して6つの結果 JSON を照合する。[測定結果](../../../../../docs/verification/current.md#lightmap-chart-density)
+
+```powershell
+Expand-Archive docs/verification/evidence/lightmap-chart-density.zip build/tasks/sashiko-1dmc-density
+& ./build/tasks/sashiko-1dmc-density/replay.ps1
+```
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
