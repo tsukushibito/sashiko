@@ -185,6 +185,14 @@ impl<const N: usize> Transport<N> {
         }
         let shader =
             include_bytes!("../shaders/transport/generated/vulkan/bake_surface_rt.comp.spv");
+        Self::prepare_scene(scene, lights, samples, shader)
+    }
+    fn prepare_scene<const S: usize>(
+        scene: &BakeScene,
+        lights: [Lighting; S],
+        samples: u32,
+        shader: &'static [u8],
+    ) -> Result<Option<Self>> {
         let mut order: Vec<_> = (0..scene.triangles.len()).collect();
         order.sort_by_key(|&i| {
             scene.materials[scene.triangles[i].material]
@@ -432,6 +440,26 @@ impl OpaqueSurfaceKernel {
         })?
         .map(Self)
         .ok_or_else(|| "Vulkan ray query or required scene limits unavailable".into())
+    }
+
+    /// Dispatch a two-term surface estimator against the packed, textured bake scene.
+    ///
+    /// # Safety
+    /// The shader must satisfy the descriptor, workgroup and access contracts of
+    /// `new` and the ray-query scene table ABI in gpu::pack.
+    pub unsafe fn from_scene(
+        scene: &BakeScene,
+        light: Lighting,
+        samples: u32,
+        shader: &'static [u8],
+    ) -> Result<Self> {
+        light.validate(scene)?;
+        if !(1..=4096).contains(&samples) {
+            return Err("unsupported path count".into());
+        }
+        Transport::prepare_scene(scene, [light], samples, shader)?
+            .map(Self)
+            .ok_or_else(|| "Vulkan ray query or required scene limits unavailable".into())
     }
 
     /// Pass two per-dispatch words in the unused position.w and normal.w lanes.

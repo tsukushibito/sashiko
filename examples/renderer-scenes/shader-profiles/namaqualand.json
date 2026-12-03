@@ -10,7 +10,7 @@
         "display_fxaa": [false],
         "capture_fxaa": [false],
         "film": true,
-        "display_curves": ["neutral"],
+        "display_curves": ["neutral", "agx"],
         "virtual_shadows": false
       }
     }

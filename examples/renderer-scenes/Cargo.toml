@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 default-run = "scene-viewer"
-description = "Reference scene applications for Bistro, Sponza and Namaqualand"
+description = "Reference scene applications for Lucy, Sponza, Bistro and Namaqualand"
 
 [features]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]

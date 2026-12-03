@@ -4,6 +4,32 @@
 [必要なツール](development.md#必要なツール)、GPUの検証設定は
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
 
+<a id="budget-scene"></a>
+
+## Lucy と実シーンのライトマップ
+
+Vulkan Ray Query 対応 GPU と NumPy が必要。Lucy は同梱の Cycles 用 OBJ と室内定義から生成する。`room` 視点で表示できる。ほかのシーンと同様に AgX LUT の入力を用意してから実行する。
+
+```powershell
+cargo build --release -p sashiko-asset-cook --features bake-vulkan
+$cook = "target/release/sashiko-asset-cook.exe"
+& $cook export --project examples/renderer-scenes/sashiko-assets.toml --target lucy --profile vulkan --output "$out/lucy"
+```
+
+既存の Sponza・Bistro・Namaqualand の cook 済みパッケージでは評価用コピーを用意する。再ベイク用の元マニフェストを指すパッケージでは、その `lighting-inputs` もコピーする。`$atlas` には新しい出力ディレクトリ、`$recipe` には `examples/renderer-scenes/assets/<scene>/budget.json` を指定する。次のレシピは Sponza と Bistro の設定。Namaqualand のレシピにはプローブで受光する植生のプリミティブ番号も含まれる。`evaluate` を有効にすると、各ページで別シードの4,096サンプル参照を計測する。
+
+```json
+{"samples": 1024, "texels_per_metre": 8, "evaluate": true}
+```
+
+```powershell
+& $cook bake-budget $package $recipe $atlas
+& $cook attach-budget $package $atlas
+python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
+```
+
+面積比例が既定。可変密度を比較するときはレシピに `"adaptive": true` を加える。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
+
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く

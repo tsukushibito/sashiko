@@ -139,7 +139,34 @@ impl Island {
     }
 }
 
+fn sliver(mut face: Face) -> Island {
+    let world = face.world.map(|p| p.as_dvec3());
+    let lengths = std::array::from_fn::<_, 3, _>(|i| world[i].distance_squared(world[(i + 1) % 3]));
+    let i = (0..3)
+        .max_by(|&i, &j| lengths[i].total_cmp(&lengths[j]))
+        .unwrap();
+    let j = (i + 1) % 3;
+    let k = (i + 2) % 3;
+    let base = world[j] - world[i];
+    let offset = world[k] - world[i];
+    face.uv[i] = Vec2::ZERO;
+    face.uv[j] = Vec2::X;
+    face.uv[k] = Vec2::new((offset.dot(base) / lengths[i]).clamp(0., 1.) as f32, 1.);
+    let length = lengths[i].sqrt();
+    let extent = Vec2::new(length as f32, (offset.cross(base).length() / length) as f32);
+    Island {
+        area: face.area,
+        projected_area: face.area,
+        extent,
+        faces: vec![face],
+    }
+}
+
 pub(super) fn charts(meshes: &[Mesh]) -> Result<Vec<Island>> {
+    build_charts(meshes, false)
+}
+
+pub(super) fn build_charts(meshes: &[Mesh], isolate_slivers: bool) -> Result<Vec<Island>> {
     let mut charts = Vec::new();
     for (mesh, m) in meshes.iter().enumerate() {
         let tris: Vec<_> = m.triangles.iter().map(|t| t.map(Vec3::from)).collect();
@@ -197,7 +224,33 @@ pub(super) fn charts(meshes: &[Mesh]) -> Result<Vec<Island>> {
                     }
                 }
             }
-            charts.push(Island::normalized(faces)?);
+            if !isolate_slivers {
+                charts.push(Island::normalized(faces)?);
+                continue;
+            }
+            let lo = faces
+                .iter()
+                .flat_map(|f| f.uv)
+                .fold(Vec2::INFINITY, Vec2::min);
+            let hi = faces
+                .iter()
+                .flat_map(|f| f.uv)
+                .fold(Vec2::NEG_INFINITY, Vec2::max);
+            faces.retain_mut(|f| {
+                let [a, b, c] = f.uv.map(|p| (p - lo) / (hi - lo));
+                let u = b - a;
+                let v = c - a;
+                // Bound FP32 edge-rounding error at the largest atlas offset
+                // with a one-texel chart. Give unresolved slivers their own axes.
+                if u.perp_dot(v) > 0.001 * (u.abs() + v.abs()).element_sum() + 1e-6 {
+                    return true;
+                }
+                charts.push(sliver(f.clone()));
+                false
+            });
+            if !faces.is_empty() {
+                charts.push(Island::normalized(faces)?);
+            }
         }
     }
     if charts.is_empty() {
@@ -210,6 +263,23 @@ pub(super) fn charts(meshes: &[Mesh]) -> Result<Vec<Island>> {
 mod tests {
     use super::*;
     use crate::budget::subdivision::{Cut, subdivide};
+    #[test]
+    fn sliver_uses_full_chart_height_at_the_edge_of_a_large_atlas() {
+        let triangles = vec![[[0., 0., 0.], [1., 1., 0.], [0.5000001, 0.5, 0.]]];
+        let m = Mesh {
+            triangles,
+            diffuse: [1.; 3],
+            emission: [0.; 3],
+        };
+        let charts = build_charts(&[m], true).unwrap();
+        let face = &charts[0].faces[0];
+        assert!(
+            face.atlas_uv(Vec2::splat(4092.), Vec2::ONE, Vec2::splat(4096.))
+                .is_some()
+        );
+        assert!(charts[0].extent.min_element() > 0.);
+    }
+
     #[test]
     fn refinement_preserves_shared_edges_and_source_coordinates() {
         let a = [0., 0., 0.];

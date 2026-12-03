@@ -1,0 +1,338 @@
+//! Produce budgeted surface pages from a cooked scene's immutable transport inputs.
+use super::*;
+use sashiko_lightmap_bake::{
+    Allocation, BakeOptions, BudgetLightmap, Mesh, SceneBaker, SurfaceSample,
+};
+use std::io::{BufWriter, Write};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recipe {
+    samples: u32,
+    /// Nominal linear texels per metre, before chart guards and mip storage.
+    texels_per_metre: f32,
+    #[serde(default)]
+    adaptive: bool,
+    /// Trace independent high-sample receivers for offline quality measurement.
+    #[serde(default)]
+    evaluate: bool,
+    #[serde(default)]
+    probe_primitives: Vec<usize>,
+}
+
+struct Receiver {
+    placement: usize,
+    sources: Vec<u32>,
+}
+
+fn evaluate(
+    page: &BudgetLightmap,
+    baker: &mut SceneBaker,
+    receivers: &[Receiver],
+    meshes: &[Mesh],
+) -> Result<Vec<serde_json::Value>, Error> {
+    // A fixed set of source triangle centres, independent of any adaptive splits.
+    let stride = receivers
+        .iter()
+        .map(|r| r.sources.len())
+        .sum::<usize>()
+        .div_ceil(512)
+        .max(1);
+    let mut points = Vec::new();
+    let mut estimates = Vec::new();
+    let mut ids = HashSet::new();
+    for face in &page.faces {
+        let id = (face.mesh, face.source_triangle);
+        if !face.source_triangle.is_multiple_of(stride) || ids.contains(&id) {
+            continue;
+        }
+        let [a, b, c] = face.barycentric.map(|p| Vec2::new(p[1], p[2]));
+        let p = Vec2::splat(1. / 3.) - a;
+        let det = (b - a).perp_dot(c - a);
+        let v = p.perp_dot(c - a) / det;
+        let w = (b - a).perp_dot(p) / det;
+        let weights = [1. - v - w, v, w];
+        if weights.iter().any(|&x| x < -1e-5) {
+            continue;
+        }
+        ids.insert(id);
+        let rec = &receivers[id.0];
+        let [a, b, c] = meshes[id.0].triangles[id.1].map(Vec3::from);
+        points.push(SurfaceSample {
+            position: ((a + b + c) / 3.).into(),
+            normal: (b - a).cross(c - a).normalize().into(),
+        });
+        let uv: Vec2 = face
+            .indices
+            .into_iter()
+            .zip(weights)
+            .map(|(i, w)| Vec2::from(page.vertices[i as usize].uv) * w)
+            .sum();
+        let [width, height] = page.size;
+        let xy = uv * Vec2::new(width as f32, height as f32) - 0.5;
+        let lo = xy.floor();
+        let frac = xy - lo;
+        let at = |dx: usize, dy: usize| {
+            let p = page.rgba16f[(lo.y as usize + dy).min(height - 1) * width
+                + (lo.x as usize + dx).min(width - 1)];
+            Vec3::from_array(std::array::from_fn(|i| half::f16::from_bits(p[i]).to_f32()))
+        };
+        let estimate = at(0, 0)
+            .lerp(at(1, 0), frac.x)
+            .lerp(at(0, 1).lerp(at(1, 1), frac.x), frac.y);
+        estimates.push((rec.placement, rec.sources[id.1], estimate.to_array()));
+    }
+    let reference = baker.indirect(&points, 4096, 0x51ab)?;
+    Ok(estimates
+        .into_iter()
+        .zip(reference)
+        .map(|((placement, triangle, estimate), reference)| {
+            serde_json::json!([placement, triangle, estimate, reference])
+        })
+        .collect())
+}
+
+fn write_page(
+    out: &Path,
+    index: usize,
+    result: &BudgetLightmap,
+    receivers: &[Receiver],
+) -> Result<(), Error> {
+    let mut atlas = BufWriter::new(fs::File::create(out.join(format!("{index}.rgba16f")))?);
+    for p in &result.rgba16f {
+        for c in p {
+            atlas.write_all(&c.to_le_bytes())?;
+        }
+    }
+    atlas.flush()?;
+    let mut direct = BufWriter::new(fs::File::create(
+        out.join(format!("{index}.static.rgb32f")),
+    )?);
+    for rgb in result
+        .static_direct
+        .as_ref()
+        .ok_or("missing static direct mip")?
+    {
+        for c in rgb {
+            direct.write_all(&c.to_le_bytes())?;
+        }
+    }
+    direct.flush()?;
+    // Fixed-size face records: placement, source triangle, then each corner's
+    // barycentric coordinates and lightmap UV. Material UVs remain in the source.
+    let mut draw = BufWriter::new(fs::File::create(out.join(format!("{index}.faces")))?);
+    for f in &result.faces {
+        let r = &receivers[f.mesh];
+        draw.write_all(&u32::try_from(r.placement)?.to_le_bytes())?;
+        draw.write_all(&r.sources[f.source_triangle].to_le_bytes())?;
+        for (i, b) in f.indices.iter().zip(f.barycentric) {
+            for v in b.into_iter().chain(result.vertices[*i as usize].uv) {
+                draw.write_all(&v.to_le_bytes())?;
+            }
+        }
+    }
+    draw.flush()?;
+    Ok(())
+}
+
+pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), Error> {
+    // Publish all pages, drawing records and measurements as one generation.
+    // A failed retry cannot leave an existing manifest pointing at new pages.
+    if destination.exists() {
+        return Err("choose a new directory for the budget atlas generation".into());
+    }
+    let root = destination.parent().ok_or("missing atlas output parent")?;
+    let scratch = crate::store::Scratch::new(root)?;
+    let out = &scratch.0;
+    let recipe: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
+    if !recipe.texels_per_metre.is_normal() || recipe.texels_per_metre <= 0. {
+        return Err("invalid texel density".into());
+    }
+    let published = fs::read(dir.join("scene.json"))?;
+    let original =
+        crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
+    let scene: ScenePackage = serde_json::from_slice(&original)?;
+    scene.validate()?;
+    let store = ObjectStore::new(dir);
+    let mut cache = MeshCache::new();
+    let transport = transport_geometry(&scene, &store, &mut cache)?;
+    let triangle_count = transport.triangles.len();
+    let (materials, textures) = materials::materials(&scene, &store)?;
+    // Keep explicit emitter sampling for the constant-material model. The
+    // textured estimator samples emissive hits on its cosine paths instead.
+    let constant = scene.environment.is_none()
+        && scene.settings.sun_lux == 0.
+        && materials.iter().all(|m| {
+            m.alpha_cutoff.is_none()
+                && m.base_texture.is_none()
+                && m.emission_texture.is_none()
+                && m.orm_texture.is_none()
+        });
+    let mut baker = if constant {
+        let mut meshes: Vec<_> = materials
+            .iter()
+            .map(|m| Mesh {
+                diffuse: m.diffuse.map(|v| v * (1. - m.metallic)),
+                emission: m.emissive_nits,
+                triangles: Vec::new(),
+            })
+            .collect();
+        for t in transport.triangles {
+            let [a, b, c] = t.positions.map(Vec3::from);
+            if (b - a).cross(c - a).try_normalize().is_some() {
+                meshes[t.material].triangles.push(t.positions);
+            }
+        }
+        SceneBaker::diffuse(&meshes, scene.settings.sky_color, recipe.samples)?
+    } else {
+        let mut world = BakeScene::new(transport.triangles, materials, textures)?;
+        let light = materials::sky(&scene, &store, &mut world)?;
+        SceneBaker::new(&world, light, recipe.samples)?
+    };
+    if recipe
+        .probe_primitives
+        .iter()
+        .any(|&i| i >= scene.primitives.len())
+    {
+        return Err("unknown probe primitive".into());
+    }
+    let modes = scene
+        .primitives
+        .iter()
+        .map(|p| {
+            Ok(store
+                .load(&p.material)?
+                .material()?
+                .parameters()?
+                .factors
+                .alpha_mode)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let mut pages = Vec::new();
+    let mut receivers = Vec::new();
+    let mut pending = 0;
+    let mut zero_area = 0;
+    let mut comparisons = Vec::new();
+    let mut flush = |batch: &mut Vec<(Receiver, Mesh)>| -> Result<(), Error> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let (receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
+        let area: f64 = meshes
+            .iter()
+            .flat_map(|m| &m.triangles)
+            .map(|t| {
+                let [a, b, c] = t.map(Vec3::from);
+                f64::from((b - a).cross(c - a).length()) * 0.5
+            })
+            .sum();
+        // Size each page for its world area. Increase the budget only where
+        // the minimum chart interiors and their mandatory guards require it.
+        let mut side = 32usize;
+        while side < 1024
+            && ((side * side) as f64) < area * f64::from(recipe.texels_per_metre).powi(2)
+        {
+            side *= 2;
+        }
+        let result = loop {
+            let mut options = BakeOptions::new((side * side * 32 - 8) / 3, recipe.samples);
+            if recipe.adaptive {
+                options.allocation = Allocation::Adaptive;
+            }
+            match baker.bake(&meshes, options) {
+                Err(e)
+                    if side < 4096
+                        && e.is::<sashiko_lightmap_bake::InsufficientTextureBudget>() =>
+                {
+                    side *= 2;
+                }
+                other => break other?,
+            }
+        };
+        let index = pages.len();
+        write_page(out, index, &result, &receivers)?;
+        if recipe.evaluate {
+            comparisons.extend(evaluate(&result, &mut baker, &receivers, &meshes)?);
+        }
+        eprintln!(
+            "Page {index}: {:?}, {} faces, {:.2}s",
+            result.size,
+            result.faces.len(),
+            result.final_time.as_secs_f64()
+        );
+        pages.push(serde_json::json!({"size":result.size,"faces":result.faces.len(),"bytes":result.rgba16f.len()*8,
+            "device":result.device,"layout_seconds":result.layout_time.as_secs_f64(),"probe_seconds":result.measure_time.as_secs_f64(),"trace_seconds":result.final_time.as_secs_f64()}));
+        Ok(())
+    };
+    let chunk_faces = if triangle_count <= 16384 { 16384 } else { 8192 };
+    for (id, placement) in scene.placements.iter().enumerate() {
+        if modes[placement.primitive] != AlphaMode::Opaque
+            || recipe.probe_primitives.contains(&placement.primitive)
+        {
+            continue;
+        }
+        let source = mesh(
+            &store,
+            &mut cache,
+            scene.primitives[placement.primitive].mesh,
+        )?;
+        let tr = transform(placement.transform)?;
+        let winding = if tr.mirrored() { [0, 2, 1] } else { [0, 1, 2] };
+        for (chunk, indices) in source
+            .indices
+            .as_chunks::<3>()
+            .0
+            .chunks(chunk_faces)
+            .enumerate()
+        {
+            if pending + indices.len() > 16384 {
+                flush(&mut receivers)?;
+                pending = 0;
+            }
+            let mut triangles = Vec::new();
+            let mut sources = Vec::new();
+            for (i, tri) in indices.iter().enumerate() {
+                let t =
+                    winding.map(|k| tr.transform_point(source.vertices[tri[k] as usize].position));
+                let [a, b, c] = t.map(Vec3::from);
+                if (b - a).cross(c - a).try_normalize().is_none() {
+                    zero_area += 1;
+                    continue;
+                }
+                sources.push(u32::try_from(chunk * chunk_faces + i)?);
+                triangles.push(t);
+            }
+            if !sources.is_empty() {
+                pending += sources.len();
+                receivers.push((
+                    Receiver {
+                        placement: id,
+                        sources,
+                    },
+                    Mesh {
+                        triangles,
+                        diffuse: [0.; 3],
+                        emission: [0.; 3],
+                    },
+                ));
+            }
+        }
+    }
+    flush(&mut receivers)?;
+    baker.finish()?;
+    if recipe.evaluate {
+        fs::write(
+            out.join("comparison.json"),
+            serde_json::to_vec(&comparisons)?,
+        )?;
+    }
+    fs::write(
+        out.join("atlas.json"),
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
+        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"pages":pages}),
+        )?,
+    )?;
+    fs::rename(out, destination)?;
+    Ok(())
+}

@@ -114,14 +114,16 @@ def camera_images(folder, page, world, uv, faces, scene, targets):
         Image.fromarray((image.clip(0, 1) * 255).round().astype("uint8")).save(folder / (name + ".png"))
 
 
-def evaluate(folder, scene, fixture, room, camera=True):
-    meta = json.loads((folder / "measurement.json").read_bytes())
-    drawing = json.loads((folder / "drawing.json").read_bytes())
+def evaluate(folder, scene, fixture, room, camera=True, *, meta=None, drawing=None, texture="indirect.rgba16f"):
+    if meta is None:
+        meta = json.loads((folder / "measurement.json").read_bytes())
+    if drawing is None:
+        drawing = json.loads((folder / "drawing.json").read_bytes())
     world = np.asarray([v[0] for v in drawing["vertices"]])
     uv = np.asarray([v[1] for v in drawing["vertices"]])
     faces = drawing["faces"]
     w, h = meta["page"]
-    raw = np.fromfile(folder / "indirect.rgba16f", dtype="<f2")
+    raw = np.fromfile(folder / texture, dtype="<f2")
     if raw.nbytes != meta["resident_bytes"]:
         raise ValueError("serialized texture size mismatch")
     page = raw[: w * h * 4].reshape(h, w, 4).astype(float)[:, :, :3]
@@ -264,7 +266,7 @@ def main():
             samples=args.samples,
         )
         (folder / "job.json").write_text(json.dumps(job))
-        peak_bytes = run_baker([binary] + (["--area"] if mode == "area" else []), folder)
+        peak_bytes = run_baker([binary] + (["--adaptive"] if mode == "adaptive" else []), folder)
         result[mode] = evaluate(folder, scene, fixture, room)
         result[mode]["process_peak_bytes"] = peak_bytes
         if result[mode]["resident_bytes"] > args.budget:

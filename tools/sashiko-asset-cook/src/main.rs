@@ -232,6 +232,14 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             workspace::project(args)?;
         }
         [cmd, rest @ ..] if cmd == "shader" => shader::run(rest)?,
+        #[cfg(feature = "bake-vulkan")]
+        [cmd, package, atlas] if cmd == "attach-budget" => {
+            lighting::budget_attach::attach(Path::new(package),Path::new(atlas))?;
+        }
+        #[cfg(feature = "bake-vulkan")]
+        [cmd, package, recipe, output] if cmd == "bake-budget" => {
+            lighting::budget::run(Path::new(package),Path::new(recipe),Path::new(output))?;
+        }
         [cmd, package, recipe] if cmd == "bake-lighting" || cmd == "preview-lighting" => {
             lighting::package(Path::new(package),Path::new(recipe),cmd == "preview-lighting")?;
         }
@@ -250,7 +258,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json>".into()),
+        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | preview-lighting <package> <recipe.json> | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir>".into()),
     }
     Ok(())
 }

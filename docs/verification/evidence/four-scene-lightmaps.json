@@ -1,0 +1,495 @@
+{
+  "device": "NVIDIA GeForce RTX 3060",
+  "driver": "610.88",
+  "capture": "Vulkan, AgX; RGB in 0..255; foreground alpha >= 0.999 in both seeds",
+  "reference": "Cycles CPU, linear mean of seeds 17 and 41, no denoising; 512x288. Held-out indirect receivers use 4096 independent paths in SceneBaker.",
+  "scenes": {
+    "lucy": {
+      "view": "room",
+      "recipe": {
+        "samples": 4096,
+        "texels_per_metre": 40,
+        "evaluate": true
+      },
+      "camera_reference_spp_per_seed": 128,
+      "source_manifest_sha256": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+      "baked_manifest_sha256": "855b1f6d89d29a8e0c56f29248beda4d67ca5312334530c7175648065f34146a",
+      "control_manifest_sha256": "960c1a739bc27f4baac5c33f6312022ddb5d05e6da39e28f7ac07f9821f96ed6",
+      "control": "adaptive",
+      "camera_receipt": {
+        "capture": {
+          "base_ev": 1.416015625,
+          "effective_scale": 2.6684751510620117,
+          "locked": false,
+          "mode": "auto"
+        },
+        "compensation_ev": 0.0,
+        "curve": "agx",
+        "fixed_ev": 1.416015625
+      },
+      "camera_sha256": "beecd71285b1532345a5bf886d0c2cb8f595423a313916d4906eca97f4db7b82",
+      "control_camera_sha256": "39dc28971bcc8a2a7ac711cfc8e6ddc5dda300b8e16a7112d69f500e43e021bf",
+      "exr_sha256": [
+        "70da860207bc30b3688aa8c946bbb174d30097d1db60e6f9db73c38d6560771c",
+        "f672387fbda04d9eef18daf3feab78a37efbd1da4d37917effaed06ac8b4fbb5"
+      ],
+      "preset_lightmap_bytes": {
+        "area": 1069152,
+        "control": 1069152
+      },
+      "timing": {
+        "bake": {
+          "seconds": 1.9291194999823347,
+          "exit": 0
+        },
+        "attach": {
+          "seconds": 0.13673050003126264,
+          "exit": 0
+        },
+        "capture": {
+          "seconds": 3.701491400017403,
+          "exit": 0
+        }
+      },
+      "surface": {
+        "samples": 4096,
+        "reference_samples": 4096,
+        "reference_receivers": 497,
+        "pages": 1,
+        "source_triangles": 11302,
+        "zero_area": 0,
+        "drawing_faces": 11302,
+        "mip_bytes": 699048,
+        "reference_mean": 0.04978655888083549,
+        "mae": 0.0038849210648392693,
+        "relative_mae": 0.07803152401309474,
+        "p95_max_rgb": 0.015947830677032468,
+        "mean_bias": -0.00020204017167379715,
+        "trace_seconds": 0.7308864
+      },
+      "camera": {
+        "pixel_count": 98482,
+        "coverage": 0.6678738064236112,
+        "exposure_scale": 2.6684751510620117,
+        "cycles_half_seed_mae": 2.3347058345687537,
+        "area": {
+          "mae": 5.335452163847201,
+          "mae_per_seed": [
+            5.7921752198371275,
+            5.793708494953393
+          ],
+          "bias": -3.8469635737156707,
+          "p95_max_rgb": 16.0
+        },
+        "control": {
+          "mae": 5.294727293650955,
+          "mae_per_seed": [
+            5.747700087325603,
+            5.7505330923417475
+          ],
+          "bias": -3.901301760727849,
+          "p95_max_rgb": 16.0
+        }
+      },
+      "cycles_surface": {
+        "floor": {
+          "mae": 0.0017174230008420676,
+          "p95": 0.005268457345664501,
+          "receivers": 4096
+        },
+        "sculpture": {
+          "mae": 0.003346243248420792,
+          "p95": 0.014778016774469245,
+          "receivers": 5014
+        }
+      },
+      "adaptive_comparison": {
+        "area": {
+          "floor": {
+            "mae": 0.0017174230008420676,
+            "p95": 0.005268457345664501,
+            "receivers": 4096
+          },
+          "sculpture": {
+            "mae": 0.003346243248420792,
+            "p95": 0.014778016774469245,
+            "receivers": 5014
+          },
+          "total_seconds": 1.0362307,
+          "resident_bytes": 699048
+        },
+        "adaptive": {
+          "floor": {
+            "mae": 0.0014173572022624416,
+            "p95": 0.004299934953451157,
+            "receivers": 4096
+          },
+          "sculpture": {
+            "mae": 0.002919335106656907,
+            "p95": 0.012498511077564374,
+            "receivers": 5014
+          },
+          "total_seconds": 4.4419231,
+          "resident_bytes": 699048
+        }
+      }
+    },
+    "sponza": {
+      "view": "gallery",
+      "recipe": {
+        "samples": 1024,
+        "texels_per_metre": 8,
+        "evaluate": true
+      },
+      "camera_reference_spp_per_seed": 1024,
+      "source_manifest_sha256": "af57430390a372ede4dc98a6ae74e13ca19bc2cade5c35f8664274c97e1f6275",
+      "baked_manifest_sha256": "4f6f6a9307828d00be9f300cc6e2e3313a4db0bc8eb0e1acf5ffd9fae0925818",
+      "control_manifest_sha256": "7bdb298d7382f8d2b9c8c8b14635dbe204d244ee8bcde2330ca2fcf307342c47",
+      "control": "previous surface bake",
+      "camera_receipt": {
+        "capture": {
+          "base_ev": -3.8409576416015625,
+          "effective_scale": 0.06978411227464676,
+          "locked": false,
+          "mode": "auto"
+        },
+        "compensation_ev": 0.0,
+        "curve": "agx",
+        "fixed_ev": -3.8409576416015625
+      },
+      "camera_sha256": "cbbb65ca95f51f4944b345b99c7e9b68ac1c085d240d5f382b3bf31abc9cc309",
+      "control_camera_sha256": "e7ff12aac88708a5083ef91cd0aa7faebcb54a0fb7eb949749a26e0dc500e982",
+      "exr_sha256": [
+        "0fe9a623d1dc1890d0633ff67aab3c3a7d55430dfaeb85e4e07abd07628b16b2",
+        "8fa6cbffa09886f2c10f6016193855706a1b195bdff068f90eaec67aae57db7e"
+      ],
+      "preset_lightmap_bytes": {
+        "area": 20504160,
+        "control": 10630688
+      },
+      "timing": {
+        "bake": {
+          "seconds": 13.701405599946156,
+          "exit": 0
+        },
+        "attach": {
+          "seconds": 0.5227974000154063,
+          "exit": 0
+        },
+        "capture": {
+          "seconds": 7.042671100003645,
+          "exit": 0
+        }
+      },
+      "surface": {
+        "samples": 1024,
+        "reference_samples": 4096,
+        "reference_receivers": 8581,
+        "pages": 17,
+        "source_triangles": 262267,
+        "zero_area": 1,
+        "drawing_faces": 227326,
+        "mip_bytes": 13456680,
+        "reference_mean": 239.05107282265342,
+        "mae": 44.88056859232395,
+        "relative_mae": 0.18774468594675509,
+        "p95_max_rgb": 265.72802734375,
+        "mean_bias": -5.420684772500823,
+        "trace_seconds": 10.076554300000002
+      },
+      "camera": {
+        "pixel_count": 147456,
+        "coverage": 1.0,
+        "exposure_scale": 0.06978411227464676,
+        "cycles_half_seed_mae": 18.709912335431135,
+        "area": {
+          "mae": 32.147775155526624,
+          "mae_per_seed": [
+            39.036575882523145,
+            39.06507477936921
+          ],
+          "bias": 9.11369945384838,
+          "p95_max_rgb": 105.0
+        },
+        "control": {
+          "mae": 29.99865496600116,
+          "mae_per_seed": [
+            36.355550130208336,
+            36.42884431061921
+          ],
+          "bias": 3.2509562174479165,
+          "p95_max_rgb": 100.0
+        }
+      }
+    },
+    "bistro": {
+      "view": "bistro-corner",
+      "recipe": {
+        "samples": 1024,
+        "texels_per_metre": 8,
+        "evaluate": true
+      },
+      "camera_reference_spp_per_seed": 128,
+      "source_manifest_sha256": "b54e2f1597ddff710cd578b4151fe3637d192befb01e6baddc6fcf8ca9ff4b80",
+      "baked_manifest_sha256": "57a46ccad5663c2964b034b85320ec5d50ba6bdb0bbadc42814501237aecaef6",
+      "control_manifest_sha256": "b4104b58190c75dd498d061039b77d8a81ffa85bb776fdd82a9f9a1397d83085",
+      "control": "previous surface bake",
+      "camera_receipt": {
+        "capture": {
+          "base_ev": -10.481575012207031,
+          "effective_scale": 0.0006994095165282488,
+          "locked": false,
+          "mode": "fixed"
+        },
+        "compensation_ev": 0.0,
+        "curve": "agx",
+        "fixed_ev": -10.481575012207031
+      },
+      "camera_sha256": "2d21779bdef4dc062e7bfc325367cf605cb01013ef1b5de684d536a019b265e1",
+      "control_camera_sha256": "762cfaca5792bce4567ff306b384c09b47ffa3c3f46494223779079238287e91",
+      "exr_sha256": [
+        "39a2cf9d6c63e045f58b173ce65a41f3154e8e059205ac681256920412087b33",
+        "b020753fa16c7ecf325faba6e1b00d374c0a099e3e45e77d53fef70ab0dc42e9"
+      ],
+      "preset_lightmap_bytes": {
+        "area": 446193088,
+        "control": 1034494176
+      },
+      "timing": {
+        "bake": {
+          "seconds": 400.5101842000149,
+          "exit": 0
+        },
+        "attach": {
+          "seconds": 9.206306199892424,
+          "exit": 0
+        },
+        "capture": {
+          "seconds": 22.122671299963258,
+          "exit": 0
+        }
+      },
+      "surface": {
+        "samples": 1024,
+        "reference_samples": 4096,
+        "reference_receivers": 94376,
+        "pages": 186,
+        "source_triangles": 2824204,
+        "zero_area": 18,
+        "drawing_faces": 2544908,
+        "mip_bytes": 294125072,
+        "reference_mean": 439.8360593593565,
+        "mae": 101.83084788762862,
+        "relative_mae": 0.23152000778642481,
+        "p95_max_rgb": 518.0718879699707,
+        "mean_bias": -2.170655588982602,
+        "trace_seconds": 336.03774419999996
+      },
+      "camera": {
+        "pixel_count": 147452,
+        "coverage": 0.9999728732638888,
+        "exposure_scale": 0.0006994095165282488,
+        "cycles_half_seed_mae": 5.467276356599662,
+        "area": {
+          "mae": 17.376563220573473,
+          "mae_per_seed": [
+            18.576456519183644,
+            18.6183526390509
+          ],
+          "bias": 5.327571006157936,
+          "p95_max_rgb": 75.0
+        },
+        "control": {
+          "mae": 11.059895197533208,
+          "mae_per_seed": [
+            12.467110200833718,
+            12.496505077358508
+          ],
+          "bias": -4.189939777012181,
+          "p95_max_rgb": 40.0
+        }
+      }
+    },
+    "namaqualand": {
+      "view": "flowers",
+      "recipe": {
+        "samples": 1024,
+        "texels_per_metre": 8,
+        "probe_primitives": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107
+        ],
+        "evaluate": true
+      },
+      "camera_reference_spp_per_seed": 128,
+      "source_manifest_sha256": "bd105933df2ba215497cbb657b9e4089a1d313b37f60e2b0edfffa91e32d0472",
+      "baked_manifest_sha256": "46de5b60b1238fa2a403a10b7a069338d85ab5a92229c94f0fc83145587ba0af",
+      "control_manifest_sha256": "7f426066400be2537325ac7fff3189c31d5d9bfc921e732491d2775015d60e85",
+      "control": "previous surface bake",
+      "camera_receipt": {
+        "capture": {
+          "base_ev": 2.814120292663574,
+          "effective_scale": 7.032902717590332,
+          "locked": false,
+          "mode": "auto"
+        },
+        "compensation_ev": 0.0,
+        "curve": "agx",
+        "fixed_ev": 2.814120292663574
+      },
+      "camera_sha256": "7727811f06135de4a6ed91ac17806df2c63e50ea5c21b2daebb40198f2b94bf4",
+      "control_camera_sha256": "5da067014e164afc0bc669d54f710c01d018adeb3285edbd54150ad9ada1f7a4",
+      "exr_sha256": [
+        "e695f1664355de2077e23272926ea04407243dc1b430bb80676989ac30c7d141",
+        "36eb99ec79e8fda075595ba8ca5db1b848c31fae7317e89b596b225057da30ce"
+      ],
+      "preset_lightmap_bytes": {
+        "area": 1442349504,
+        "control": 530567952
+      },
+      "timing": {
+        "bake": {
+          "seconds": 932.6066792999627,
+          "exit": 0
+        },
+        "attach": {
+          "seconds": 131.05265460000373,
+          "exit": 0
+        },
+        "capture": {
+          "seconds": 39.3918014,
+          "exit": 0
+        }
+      },
+      "surface": {
+        "samples": 1024,
+        "reference_samples": 4096,
+        "reference_receivers": 688803,
+        "pages": 1370,
+        "source_triangles": 5298115,
+        "zero_area": 0,
+        "drawing_faces": 20359675,
+        "mip_bytes": 943015696,
+        "reference_mean": 0.011911712765398822,
+        "mae": 0.0054750066862851,
+        "relative_mae": 0.4596321951440028,
+        "p95_max_rgb": 0.04596909545362004,
+        "mean_bias": 3.894467604998246e-05,
+        "trace_seconds": 588.0489509999991
+      },
+      "camera": {
+        "pixel_count": 141376,
+        "coverage": 0.9587673611111112,
+        "exposure_scale": 7.032902717590332,
+        "cycles_half_seed_mae": 2.9504418477440773,
+        "area": {
+          "mae": 23.36899945299532,
+          "mae_per_seed": [
+            23.608398879583522,
+            23.61783942583371
+          ],
+          "bias": 2.038424720838992,
+          "p95_max_rgb": 69.0
+        },
+        "control": {
+          "mae": 34.49296674588803,
+          "mae_per_seed": [
+            34.67752895352346,
+            34.69185953297118
+          ],
+          "bias": -7.592526312811227,
+          "p95_max_rgb": 115.0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,291 @@
+//! Convert budget atlas mip zero to the renderer's addressable irradiance pages.
+use super::*;
+use glam::{Mat4, Vec4};
+use sashiko_asset::{
+    MeshVertex,
+    scene::{Placement, SceneReflections},
+};
+use sashiko_renderer::pbr::SurfacePageRecord;
+
+#[derive(Deserialize)]
+struct Atlas {
+    source: String,
+    pages: Vec<Page>,
+}
+#[derive(Deserialize)]
+struct Page {
+    size: [usize; 2],
+    faces: usize,
+}
+#[derive(Default)]
+struct Drawing {
+    vertices: Vec<MeshVertex>,
+    indices: Vec<u32>,
+    coordinates: Vec<u8>,
+    lookup: HashMap<[u32; 14], u32>,
+}
+
+impl Drawing {
+    fn corner(&mut self, v: MeshVertex, uv: [f32; 2]) -> Result<(), Error> {
+        let mut key = [0; 14];
+        for (dst, x) in key.iter_mut().zip(
+            v.position
+                .into_iter()
+                .chain(v.normal)
+                .chain(v.tangent)
+                .chain(v.uv)
+                .chain(uv),
+        ) {
+            *dst = x.to_bits();
+        }
+        let index = match self.lookup.entry(key) {
+            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let id = u32::try_from(self.vertices.len())?;
+                self.vertices.push(v);
+                self.coordinates
+                    .extend(uv.into_iter().flat_map(f32::to_le_bytes));
+                *e.insert(id)
+            }
+        };
+        self.indices.push(index);
+        Ok(())
+    }
+}
+
+fn vertex(src: [MeshVertex; 3], b: [f32; 3], tr: Transform, matrix: Mat4) -> MeshVertex {
+    let weighted = |a: [Vec3; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let normal =
+        Vec3::from(tr.transform_normal(weighted(src.map(|v| Vec3::from(v.normal))).into()))
+            .try_normalize()
+            .unwrap_or_else(|| {
+                let [a, b, c] = src.map(|v| Vec3::from(tr.transform_point(v.position)));
+                (b - a).cross(c - a).normalize_or(Vec3::Y)
+            });
+    let tangent = matrix.transform_vector3(weighted(src.map(|v| Vec4::from(v.tangent).truncate())));
+    let tangent = (tangent - normal * normal.dot(tangent))
+        .try_normalize()
+        .unwrap_or_else(|| normal.any_orthonormal_vector());
+    let sign = src
+        .iter()
+        .zip(b)
+        .map(|(v, w)| v.tangent[3] * w)
+        .sum::<f32>();
+    let uv = src
+        .iter()
+        .zip(b)
+        .map(|(v, w)| Vec2::from(v.uv) * w)
+        .sum::<Vec2>();
+    MeshVertex {
+        position: tr.transform_point(weighted(src.map(|v| Vec3::from(v.position))).into()),
+        normal: normal.into(),
+        uv: uv.into(),
+        tangent: tangent
+            .extend(if (sign < 0.) ^ tr.mirrored() { -1. } else { 1. })
+            .into(),
+    }
+}
+
+fn page_payload(
+    raw: &[u8],
+    direct: &[u8],
+    [w, h]: [usize; 2],
+    ids: Vec<u32>,
+) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
+    if w == 0 || h == 0 || w > 2046 || h > 2048 {
+        return Err("budget atlas exceeds renderer page addressing".into());
+    }
+    let base = raw.get(..w * h * 8).ok_or("truncated base mip")?;
+    if direct.len() != w * h * 12 {
+        return Err("invalid unreflected lighting mip".into());
+    }
+    let pitch = w + 2;
+    let start = 1 + 2 * ids.len();
+    let height = (start + pitch * (h + 2)).div_ceil(pitch);
+    let mut bytes = Vec::with_capacity(height * pitch * 16);
+    let mut push = |p: [f32; 4]| bytes.extend(p.into_iter().flat_map(f32::to_le_bytes));
+    push([ids.len() as f32, 1., start as f32, 0.]);
+    let origin = (pitch + 1) as f32;
+    for _ in &ids {
+        push([origin, pitch as f32, origin, pitch as f32]);
+        push([w as f32, h as f32, 0., 0.]);
+    }
+    for y in 0..h + 2 {
+        for x in 0..pitch {
+            let i = (y.saturating_sub(1).min(h - 1) * w + x.saturating_sub(1).min(w - 1)) * 8;
+            let mut pixel = [1.; 4];
+            for (c, v) in pixel[..3].iter_mut().enumerate() {
+                let k = i + 2 * c;
+                let j = (i / 8 * 3 + c) * 4;
+                let sky = f32::from_le_bytes(direct[j..j + 4].try_into()?);
+                *v = (sky + half::f16::from_le_bytes([base[k], base[k + 1]]).to_f32())
+                    * std::f32::consts::PI;
+            }
+            push(pixel);
+        }
+    }
+    bytes.resize(height * pitch * 16, 0);
+    let record = SurfacePageRecord::from_texels(1, [pitch as u32, height as u32], ids, &bytes)?;
+    Ok((record, bytes))
+}
+
+pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
+    let _lock = crate::store::lock(&dir.join("scene-cook.lock"))?;
+    let manifest = fs::read(dir.join("scene.json"))?;
+    let mut previous: ScenePackage = serde_json::from_slice(&manifest)?;
+    let original =
+        crate::store::read_if_present(&source_record(dir, &manifest))?.unwrap_or(manifest);
+    let mut scene: ScenePackage = serde_json::from_slice(&original)?;
+    scene.validate()?;
+    let metadata: Atlas = serde_json::from_slice(&fs::read(atlas.join("atlas.json"))?)?;
+    if metadata.source != Digest::of(&original).to_string() {
+        return Err("atlas source manifest mismatch".into());
+    }
+    let store = ObjectStore::new(dir);
+    let mut cache = MeshCache::new();
+    // Surface pages do not contain volume or specular lighting. Reuse the
+    // package's independent probe products, or produce them on the source world.
+    let (diffuse, reflections) = if let Some(old) = previous.baked.take() {
+        (old.diffuse, old.reflections)
+    } else {
+        let transport = transport_geometry(&scene, &store, &mut cache)?;
+        let bounds = transport.bounds;
+        let settings = Settings::default();
+        let input = BakeInputs::new(&scene, &settings, &store, None, transport)?;
+        let mut data = Vec::new();
+        input
+            .world
+            .prepare_probe_bake(
+                [input.light],
+                ProbeSettings {
+                    backend: BakeBackend::Auto,
+                    spacing: settings.irradiance_probes.spacing_metres,
+                    max_depth: settings.irradiance_probes.max_depth,
+                    rays_per_probe: 256,
+                    sh_order: ProbeShOrder::L2,
+                },
+            )?
+            .bake_with_receiver_materials(&input.probe_receivers)?
+            .write(&mut data)?;
+        let reflections = reflections::bake(
+            dir,
+            &scene,
+            &settings,
+            &store,
+            &input.world,
+            input.light,
+            bounds,
+        )?;
+        (object(dir, &data)?, SceneReflections::Catalog(reflections))
+    };
+    let mut uv_objects = BTreeMap::new();
+    let mut mapped = HashSet::new();
+    let mut placements = Vec::new();
+    let mut records = Vec::new();
+    let mut pages = Vec::new();
+    let mut page_hashes = HashSet::new();
+    for (page, info) in metadata.pages.iter().enumerate() {
+        let bytes = fs::read(atlas.join(format!("{page}.faces")))?;
+        let (faces, tail) = bytes.as_chunks::<68>();
+        if !tail.is_empty() || faces.len() != info.faces {
+            return Err("invalid budget drawing size".into());
+        }
+        let mut drawings = BTreeMap::<usize, Drawing>::new();
+        for f in faces {
+            let word = |off: usize| u32::from_le_bytes(f[off..off + 4].try_into().unwrap());
+            let id = word(0) as usize;
+            let triangle = word(4) as usize;
+            let p = scene
+                .placements
+                .get(id)
+                .ok_or("invalid drawing placement")?;
+            let source = mesh(&store, &mut cache, scene.primitives[p.primitive].mesh)?;
+            let tr = transform(p.transform)?;
+            let mat = Mat4::from_cols_array_2d(&p.transform);
+            let tri = source
+                .indices
+                .as_chunks::<3>()
+                .0
+                .get(triangle)
+                .ok_or("invalid source triangle")?;
+            let winding = if tr.mirrored() { [0, 2, 1] } else { [0, 1, 2] };
+            let source = winding.map(|k| source.vertices[tri[k] as usize]);
+            let draw = drawings.entry(id).or_default();
+            for corner in 0..3 {
+                let floats: [f32; 5] =
+                    std::array::from_fn(|i| f32::from_bits(word(8 + 20 * corner + 4 * i)));
+                let [a, b, c, u, v] = floats;
+                if !floats.iter().all(|x| x.is_finite())
+                    || [a, b, c].iter().any(|w| !(-1e-4..=1.0001).contains(w))
+                    || !(0.0..=1.).contains(&u)
+                    || !(0.0..=1.).contains(&v)
+                    || (a + b + c - 1.).abs() > 1e-4
+                {
+                    return Err("invalid drawing coordinates".into());
+                }
+                draw.corner(vertex(source, [a, b, c], tr, mat), [u, v])?;
+            }
+        }
+        let mut ids = Vec::new();
+        for (source, drawing) in drawings {
+            mapped.insert(source);
+            let geometry = MeshBlob {
+                vertices: drawing.vertices,
+                indices: drawing.indices,
+            };
+            let mut primitive = scene.primitives[scene.placements[source].primitive].clone();
+            primitive.mesh = object(dir, &geometry.encode()?)?;
+            let coordinates = object(dir, &drawing.coordinates)?;
+            if uv_objects
+                .insert(primitive.mesh.hash, coordinates)
+                .is_some_and(|old| old != coordinates)
+            {
+                return Err("inconsistent lightmap UVs for identical drawing meshes".into());
+            }
+            let id = u32::try_from(placements.len())?;
+            placements.push(Placement {
+                primitive: scene.primitives.len(),
+                lightmap: Some(id),
+                lod_world_bounds: None,
+                transform: Mat4::IDENTITY.to_cols_array_2d(),
+            });
+            scene.primitives.push(primitive);
+            ids.push(id);
+        }
+        let (record, bytes) = page_payload(
+            &fs::read(atlas.join(format!("{page}.rgba16f")))?,
+            &fs::read(atlas.join(format!("{page}.static.rgb32f")))?,
+            info.size,
+            ids,
+        )?;
+        let blob = object(dir, &bytes)?;
+        if page_hashes.insert(blob.hash) {
+            pages.push(blob);
+        }
+        records.push(record);
+    }
+    placements.extend(
+        scene
+            .placements
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !mapped.contains(i))
+            .map(|(_, mut p)| {
+                p.lightmap = None;
+                p
+            }),
+    );
+    scene.placements = placements;
+    let index = object(
+        dir,
+        &SurfaceLightmapIndex::new(1, records, diffuse.hash.to_bytes())?.to_bytes(),
+    )?;
+    scene.baked = Some(SceneBake {
+        index,
+        pages,
+        diffuse,
+        reflections,
+        mesh_uvs: uv_objects,
+    });
+    publish(dir, &scene, &original)
+}

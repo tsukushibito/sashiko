@@ -53,6 +53,12 @@ impl SourceMaterial {
         {
             return Err(format!("material {:?}: invalid emissive factor", source.index()).into());
         }
+        if let Some(strength) = source.emissive_strength() {
+            if !strength.is_finite() || strength < 0. {
+                return Err("invalid emissive strength".into());
+            }
+            factors.emissive_nits = factors.emissive_nits.map(|v| v * strength);
+        }
         let mut images = [None; 4];
         let mut samplers = [None; 4];
         for slot in MaterialSlot::ALL {

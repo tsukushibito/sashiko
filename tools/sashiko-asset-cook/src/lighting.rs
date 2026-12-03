@@ -1,5 +1,9 @@
 mod adaptive;
 mod audit;
+#[cfg(feature = "bake-vulkan")]
+pub(crate) mod budget;
+#[cfg(feature = "bake-vulkan")]
+pub(crate) mod budget_attach;
 mod charts;
 mod gutters;
 mod materials;

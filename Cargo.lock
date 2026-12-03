@@ -2362,6 +2362,7 @@ dependencies = [
  "pollster",
  "sashiko-asset",
  "sashiko-lighting-bake",
+ "sashiko-lightmap-bake",
  "sashiko-renderer",
  "serde",
  "serde_json",

@@ -47,7 +47,10 @@ impl Source {
             )
             .into());
         }
-        if let Some(extension) = document.extensions_required().next() {
+        if let Some(extension) = document
+            .extensions_required()
+            .find(|name| *name != "KHR_materials_emissive_strength")
+        {
             return Err(format!("unsupported required extension {extension}").into());
         }
         if document.animations().next().is_some() || document.skins().next().is_some() {

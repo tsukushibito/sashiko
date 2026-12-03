@@ -10,11 +10,37 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Debug)]
+pub struct InsufficientTextureBudget {
+    pub requested: usize,
+    pub minimum: usize,
+}
+impl std::fmt::Display for InsufficientTextureBudget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "texture budget {} B is too small; minimum layout requires {} B",
+            self.requested, self.minimum
+        )
+    }
+}
+impl std::error::Error for InsufficientTextureBudget {}
+
+#[derive(Debug)]
+struct CollapsedChart;
+impl std::fmt::Display for CollapsedChart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("drawing triangle collapsed at FP32 atlas precision")
+    }
+}
+impl std::error::Error for CollapsedChart {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Allocation {
     Adaptive,
     SurfaceArea,
 }
+#[derive(Clone, Copy)]
 pub struct BakeOptions {
     /// Bytes of the resident indirect RGBA16F texture, including every mip.
     pub max_texture_bytes: usize,
@@ -26,7 +52,7 @@ impl BakeOptions {
         Self {
             max_texture_bytes,
             samples,
-            allocation: Allocation::Adaptive,
+            allocation: Allocation::SurfaceArea,
         }
     }
 }
@@ -45,6 +71,9 @@ pub struct BudgetLightmap {
     pub size: [usize; 2],
     /// Row zero corresponds to V=0. Mips are consecutive, largest first.
     pub rgba16f: Vec<[u16; 4]>,
+    /// Optional base mip of unreflected static sky/emitter E/pi for the renderer.
+    /// Solar and punctual lighting at the receiver are evaluated during drawing.
+    pub static_direct: Option<Vec<[f32; 3]>>,
     pub vertices: Vec<DrawVertex>,
     pub faces: Vec<DrawFace>,
     pub device: String,
@@ -147,18 +176,96 @@ fn mips(mut page: Vec<Vec3>, [mut w, mut h]: [usize; 2]) -> Result<Vec<[u16; 4]>
 
 /// Bake diffuse indirect E/pi. Placement and UV refinement never affect the ray scene.
 pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<BudgetLightmap> {
-    let start = Instant::now();
-    let mut charts = geometry::charts(meshes)?;
-    let size = packing::page(charts.len(), options.max_texture_bytes)?;
     let mut kernel = kernel(meshes, sky, options.samples)?;
+    let result = bake_with_kernel(meshes, options, &mut kernel, false)?;
+    kernel.finish()?;
+    Ok(result)
+}
+
+/// Allocate receiver charts and trace textured scene transport independently of their layout.
+pub struct SceneBaker(sashiko_lighting_bake::OpaqueSurfaceKernel);
+
+impl SceneBaker {
+    /// Importance-sampled emissive triangles for opaque, untextured diffuse scenes.
+    pub fn diffuse(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<Self> {
+        Ok(Self(kernel(meshes, sky, samples)?))
+    }
+    pub fn new(
+        scene: &sashiko_lighting_bake::BakeScene,
+        light: sashiko_lighting_bake::Lighting,
+        samples: u32,
+    ) -> Result<Self> {
+        // SAFETY: scene.comp.hlsl shares the packer's guarded table addressing,
+        // one workgroup per receiver and two vec4 output records per group.
+        Ok(Self(unsafe {
+            sashiko_lighting_bake::OpaqueSurfaceKernel::from_scene(
+                scene,
+                light,
+                samples,
+                include_bytes!("../shaders/scene.comp.spv"),
+            )?
+        }))
+    }
+    pub fn bake(&mut self, receivers: &[Mesh], options: BakeOptions) -> Result<BudgetLightmap> {
+        if !(1..=4096).contains(&options.samples) {
+            return Err("unsupported path count".into());
+        }
+        bake_with_kernel(receivers, options, &mut self.0, true)
+    }
+    pub fn indirect(
+        &mut self,
+        points: &[crate::SurfaceSample],
+        paths: u32,
+        seed: u32,
+    ) -> Result<Vec<[f32; 3]>> {
+        if !(1..=4096).contains(&paths) {
+            return Err("unsupported path count".into());
+        }
+        Ok(search::trace(&mut self.0, points, paths, seed)?
+            .into_iter()
+            .map(|v| v.to_array())
+            .collect())
+    }
+    pub fn finish(self) -> Result<()> {
+        self.0.finish()
+    }
+}
+
+fn bake_with_kernel(
+    meshes: &[Mesh],
+    options: BakeOptions,
+    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    keep_direct: bool,
+) -> Result<BudgetLightmap> {
+    match bake_layout(meshes, options, kernel, false, keep_direct) {
+        Err(e) if e.is::<CollapsedChart>() => {
+            bake_layout(meshes, options, kernel, true, keep_direct)
+        }
+        other => other,
+    }
+}
+
+fn bake_layout(
+    meshes: &[Mesh],
+    options: BakeOptions,
+    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    isolate_slivers: bool,
+    keep_direct: bool,
+) -> Result<BudgetLightmap> {
+    let start = Instant::now();
+    let mut charts = if isolate_slivers {
+        geometry::build_charts(meshes, true)?
+    } else {
+        geometry::charts(meshes)?
+    };
+    let size = packing::page(charts.len(), options.max_texture_bytes)?;
     let gpu_workspace_bytes = kernel.allocation_bytes()?;
     let device = kernel.execution().device.clone();
     let driver = kernel.execution().driver.clone();
     let mut layout_time = start.elapsed();
     let measure = Instant::now();
-    let mut sample = |points: &[crate::SurfaceSample], paths, seed| {
-        search::trace(&mut kernel, points, paths, seed)
-    };
+    let mut sample =
+        |points: &[crate::SurfaceSample], paths, seed| search::trace(kernel, points, paths, seed);
     let probes = if options.allocation == Allocation::Adaptive {
         Some(search::Probes::new(
             &charts,
@@ -180,6 +287,7 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
     layout_time += layout.elapsed();
     let final_start = Instant::now();
     let mut page = vec![Vec3::ZERO; size[0] * size[1]];
+    let mut static_direct = keep_direct.then(|| vec![Vec3::ZERO; page.len()]);
     let mut vertices = Vec::new();
     let mut faces = Vec::new();
     let mut vertex_map = HashMap::new();
@@ -208,9 +316,18 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
                 .iter()
                 .map(|(c, cell, dims)| c.receiver((*cell + offset) / *dims))
                 .collect();
-            let values = search::trace(&mut kernel, &points, paths, 51 + i as u32)?;
-            for (&dst, value) in destinations.iter().zip(values) {
-                page[dst] += value * (paths as f32 / options.samples as f32);
+            let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
+            let weight = paths as f32 / options.samples as f32;
+            for (&dst, [d, b]) in destinations.iter().zip(values) {
+                let indirect = Vec3::new(b[0], b[1], b[2]);
+                let direct = Vec3::new(d[0], d[1], d[2]);
+                if !indirect.is_finite() || !direct.is_finite() {
+                    return Err("nonfinite surface light".into());
+                }
+                page[dst] += indirect * weight;
+                if let Some(extra) = static_direct.as_mut() {
+                    extra[dst] += direct * weight;
+                }
             }
         }
         locations.clear();
@@ -222,9 +339,7 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
         let origin = Vec2::new(*x as f32, *y as f32);
         let extent = Vec2::new(size[0] as f32, size[1] as f32);
         for f in &chart.faces {
-            let uv = f
-                .atlas_uv(origin, dims, extent)
-                .ok_or("drawing triangle collapsed at FP32 atlas precision")?;
+            let uv = f.atlas_uv(origin, dims, extent).ok_or(CollapsedChart)?;
             let mut indices = [0; 3];
             for k in 0..3 {
                 let position = f.world[k].to_array();
@@ -261,13 +376,16 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
         }
     }
     flush(&mut locations, &mut destinations)?;
-    kernel.finish()?;
     for (origin, chart_size) in origins.into_iter().zip(sizes) {
         extend_chart(&mut page, size[0], origin, chart_size);
+        if let Some(extra) = static_direct.as_mut() {
+            extend_chart(extra, size[0], origin, chart_size);
+        }
     }
     Ok(BudgetLightmap {
         size,
         rgba16f: mips(page, size)?,
+        static_direct: static_direct.map(|v| v.into_iter().map(|p| p.to_array()).collect()),
         vertices,
         faces,
         device,
@@ -347,6 +465,108 @@ mod tests {
         assert_eq!(stored[9], encode(Vec3::splat(4.5)).unwrap());
         assert_eq!(stored[10], encode(Vec3::splat(3.5)).unwrap());
         assert!(encode(Vec3::splat(70000.)).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan ray-query device"]
+    fn sunlight_bounces_from_textured_lambertian_surface() {
+        use sashiko_lighting_bake::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
+        let material = Material {
+            diffuse: [0.8, 0.6, 0.4],
+            metallic: 0.5,
+            base_texture: Some(0),
+            orm_texture: Some(1),
+            ..Default::default()
+        };
+        let floor = Triangle {
+            positions: [
+                [-10000., 0., -10000.],
+                [0., 0., 10000.],
+                [10000., 0., -10000.],
+            ],
+            uv: [[0.5; 2]; 3],
+            material: 0,
+        };
+        let scene = BakeScene::new(
+            vec![floor],
+            vec![material],
+            vec![
+                Texture::new(1, 1, vec![[0.25, 0.5, 1., 1.]]).unwrap(),
+                Texture::new(1, 1, vec![[1., 1., 0.4, 1.]]).unwrap(),
+            ],
+        )
+        .unwrap();
+        let light = Lighting::uniform_sky([0.; 3])
+            .with_sun(Sun::from_lux([0., 1., 0.], [1.; 3], std::f32::consts::PI).unwrap());
+        let mut baker = SceneBaker::new(&scene, light, 128).unwrap();
+        let rgb = baker
+            .indirect(
+                &[crate::SurfaceSample {
+                    position: [0., 1., 0.],
+                    normal: [0., -1., 0.],
+                }],
+                128,
+                37,
+            )
+            .unwrap()[0];
+        for (v, expected) in rgb.into_iter().zip([0.16, 0.24, 0.32]) {
+            assert!(
+                (v - expected).abs() < 1e-5,
+                "measured {rgb:?}, expected channel {expected}"
+            );
+        }
+        baker.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan ray-query device"]
+    fn masked_blocker_preserves_hdr_sky_and_excludes_receiver_sun() {
+        use sashiko_lighting_bake::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
+        for alpha in [0., 1.] {
+            // The blocker is above the receiver and covers its solar ray.
+            let mat = Material {
+                base_texture: Some(0),
+                alpha_cutoff: Some(0.5),
+                diffuse: [0.; 3],
+                ..Default::default()
+            };
+            let blocker = Triangle {
+                positions: [[-1., 1., -1.], [0., 1., 1.], [1., 1., -1.]],
+                uv: [[0.5; 2]; 3],
+                material: 0,
+            };
+            let mut scene = BakeScene::new(
+                vec![blocker],
+                vec![mat],
+                vec![Texture::new(1, 1, vec![[1., 1., 1., alpha]]).unwrap()],
+            )
+            .unwrap();
+            let sky = scene
+                .add_sky_map(
+                    Texture::new(2, 1, vec![[0.25, 0.5, 1., 1.]; 2]).unwrap(),
+                    0.4,
+                )
+                .unwrap();
+            let light = Lighting::environment_map(sky, 2.)
+                .with_sun(Sun::from_lux([0., 1., 0.], [1.; 3], std::f32::consts::PI).unwrap());
+            let mut baker = SceneBaker::new(&scene, light, 128).unwrap();
+            let [d, i] = baker
+                .0
+                .sample(&[crate::SurfaceSample {
+                    position: [0.; 3],
+                    normal: [0., 1., 0.],
+                }])
+                .unwrap()[0];
+            assert_eq!(&i[..3], &[0.; 3]);
+            if alpha == 0. {
+                for (actual, expected) in d[..3].iter().zip([0.5, 1., 2.]) {
+                    assert!((actual - expected).abs() < 1e-5);
+                }
+            } else {
+                assert!(d[2] > 0. && d[2] < 2. && d[0] < 0.5);
+            }
+            baker.finish().unwrap();
+        }
     }
 
     #[test]

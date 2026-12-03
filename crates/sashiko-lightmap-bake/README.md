@@ -7,7 +7,9 @@ let options = BakeOptions::new(699_048, 4096);
 let lightmap = bake(&meshes, sky, options)?;
 ```
 
-容量は余白と空き領域を含む。描画メッシュと作業メモリは別に報告する。`Allocation::SurfaceArea` は同じ予算での面積比例配分。`sample_points` は任意の受光点で直接光と間接光を返し、`bake_uniform` は均一密度の M1 回帰比較に使う。[Lucy の画質・費用](../../docs/verification/current.md#budget-lightmap)・[再測定手順](tests/fixtures/cycles/README.md#budget)
+容量は余白と空き領域を含む。描画メッシュと作業メモリは別に報告する。`Allocation::SurfaceArea` は既定の面積比例配分。照明の予備測定による可変密度は `options.allocation = Allocation::Adaptive`（比較用 CLI では `--adaptive`）で選べる。`sample_points` は任意の受光点で直接光と間接光を返し、`bake_uniform` は均一密度の M1 回帰比較に使う。[Lucy の画質・費用](../../docs/verification/current.md#budget-lightmap)・[再測定手順](tests/fixtures/cycles/README.md#budget)
+
+`SceneBaker` は cook 済みシーンをページ単位で処理する。テクスチャ、アルファマスク、HDR 天空、太陽と局所光の輸送に使うシェーダーは `shaders/scene.comp.hlsl`。クレートのディレクトリで `dxc -spirv -fspv-target-env=vulkan1.3 -T cs_6_6 -E main shaders/scene.comp.hlsl -Fo shaders/scene.comp.spv` で再生成し、`spirv-val --target-env vulkan1.3 shaders/scene.comp.spv` で検査する。[cook・表示・比較の手順](../../docs/guides/examples.md#budget-scene)
 
 ## 目標機能
 

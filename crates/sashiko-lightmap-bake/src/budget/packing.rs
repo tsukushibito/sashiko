@@ -111,8 +111,11 @@ pub(super) fn page(n: usize, budget: usize) -> Result<Size> {
         .filter(|&p| bytes(p) <= budget && fits(&p))
         .max_by_key(|&[w, h]| (w * h, std::cmp::Reverse(w.abs_diff(h)), w))
         .ok_or_else(|| {
-            format!("texture budget {budget} B is too small; minimum layout requires {min} B")
-                .into()
+            super::InsufficientTextureBudget {
+                requested: budget,
+                minimum: min,
+            }
+            .into()
         })
 }
 

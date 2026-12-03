@@ -32,11 +32,12 @@ fn main() -> Result<()> {
         })
         .collect();
     let mut options = BakeOptions::new(job.budget, job.samples);
-    if let Some(arg) = std::env::args().nth(1) {
-        if arg != "--area" {
-            return Err(format!("unknown argument {arg}").into());
-        }
-        options.allocation = Allocation::SurfaceArea;
+    for arg in std::env::args().skip(1) {
+        options.allocation = match arg.as_str() {
+            "--area" => Allocation::SurfaceArea,
+            "--adaptive" => Allocation::Adaptive,
+            _ => return Err(format!("unknown argument {arg}").into()),
+        };
     }
     let result = bake(&meshes, job.sky, options)?;
     let save = Instant::now();

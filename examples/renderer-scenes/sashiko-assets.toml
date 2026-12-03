@@ -29,3 +29,17 @@ outputs = ["agx-base.rgba16f", "display.json"]
 
 [targets.bistro]
 files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display:agx-base.rgba16f", "scene.json" = "lighting:scene/scene.json", objects = "lighting:scene/objects", shaders = "shaders:shaders" }
+
+[steps.lucy]
+toolchain = ["{python}", "-c", "import sys,numpy; print(sys.version,numpy.__version__)"]
+command = ["{python}", "{input}/tools/renderer-scenes/prepare_lucy.py", "{out}", "--cook", "{cook}", "--bake"]
+inputs = ["tools/renderer-scenes/prepare_lucy.py", "examples/renderer-scenes/assets/lucy/**", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
+outputs = ["scene/scene.json", "scene/objects"]
+
+[steps.lucy_shaders]
+command = ["{cook}", "shader", "package", "--profile", "{input}/examples/renderer-scenes/shader-profiles/lucy.json", "--backend", "{profile}", "--source", "{input}/crates/sashiko-renderer/standard-shaders", "--output", "{out}/shaders"]
+inputs = ["examples/renderer-scenes/shader-profiles/lucy.json", "crates/sashiko-renderer/standard-shaders/{profile}/**"]
+outputs = ["shaders"]
+
+[targets.lucy]
+files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display:agx-base.rgba16f", "scene.json" = "lucy:scene/scene.json", objects = "lucy:scene/objects", shaders = "lucy_shaders:shaders" }

@@ -1,0 +1,49 @@
+{
+  "views": {
+    "room": {
+      "position": [
+        0,
+        1.14,
+        3.6
+      ],
+      "forward": [
+        0.0,
+        -0.04440061362072038,
+        -0.9990138064662087
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "vertical_fov_degrees": 35.63777782904556,
+      "mirror_x": false
+    }
+  },
+  "sun_direction": [
+    0,
+    1,
+    0
+  ],
+  "sun_color": [
+    1,
+    1,
+    1
+  ],
+  "sun_lux": 0,
+  "sky_color": [
+    0,
+    0,
+    0
+  ],
+  "shadow_resolution": 1024,
+  "shadow_distance": 10,
+  "fxaa": true,
+  "attribution": {
+    "title": "Stanford Lucy diffuse room",
+    "authors": "Stanford Computer Graphics Laboratory; simplified mesh from Microsoft RenderFormer",
+    "source": "https://graphics.stanford.edu/data/3Dscanrep/",
+    "license": "Stanford 3D Scanning Repository research and education terms",
+    "changes": "Scaled to 1.55 m and placed in the diffuse reference room."
+  }
+}

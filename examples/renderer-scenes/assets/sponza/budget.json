@@ -1,0 +1,5 @@
+{
+  "samples": 1024,
+  "texels_per_metre": 8,
+  "evaluate": true
+}
