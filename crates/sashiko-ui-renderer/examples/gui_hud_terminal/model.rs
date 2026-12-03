@@ -100,6 +100,8 @@ struct PreviousView {
 }
 
 pub struct Game {
+    inventory_x: Tween<f32>,
+    closing_inventory: bool,
     heal_feedback: Tween<[f32; 4]>,
     pub edit_notice: Option<&'static str>,
     pub moving_hud: bool,
@@ -161,6 +163,8 @@ impl Game {
         )
         .unwrap();
         let mut game = Self {
+            inventory_x: Tween::new(PANEL[0]),
+            closing_inventory: false,
             heal_feedback: Tween::new(PANEL_COLOR),
             edit_notice: None,
             moving_hud: false,
@@ -229,6 +233,7 @@ impl Game {
     }
 
     fn close_view(&mut self) {
+        self.closing_inventory = false;
         self.edit_notice = None;
         self.cancel();
         let previous = self.history.pop().expect("open menu has a return view");
@@ -243,6 +248,8 @@ impl Game {
             }
             Some(grid)
         });
+        // Restore focus against the fully visible layout before accepting input.
+        self.inventory_x = Tween::new(0.);
         self.refresh();
         for (screen, path) in [&mut self.hud, &mut self.terminal]
             .into_iter()
@@ -255,6 +262,9 @@ impl Game {
     }
 
     pub fn back(&mut self) -> bool {
+        if self.closing_inventory {
+            return true;
+        }
         if self.pickup.is_some()
             || self.drag.is_some()
             || self.captured.is_some()
@@ -266,7 +276,11 @@ impl Game {
         if self.hud.input(Input::Back).consumed || self.terminal.input(Input::Back).consumed {
             return true;
         }
-        if self.inventory.is_some() || self.settings || self.editing {
+        if self.inventory.is_some() {
+            self.slide_inventory(false);
+            return true;
+        }
+        if self.settings || self.editing {
             self.close_view();
             return true;
         }
@@ -275,7 +289,7 @@ impl Game {
 
     pub fn toggle_inventory(&mut self) {
         if self.inventory.is_some() {
-            self.close_view();
+            self.slide_inventory(self.closing_inventory);
             return;
         }
         if !self.enter(Menu::Inventory) {
@@ -285,6 +299,8 @@ impl Game {
         self.editing = false;
         self.settings = false;
         self.inventory = VirtualGrid::new(self.items.len(), self.columns, 24., PANEL);
+        self.inventory_x = Tween::new(PANEL[0]);
+        self.slide_inventory(true);
         let slot = self.selected_slot().unwrap_or(0);
         self.selected = self.target_at(slot);
         if let Some(grid) = &mut self.inventory {
@@ -293,7 +309,33 @@ impl Game {
         self.refresh();
     }
 
+    fn slide_inventory(&mut self, open: bool) {
+        self.cancel();
+        self.closing_inventory = !open;
+        let target = if open { 0. } else { PANEL[0] };
+        let fraction = (target - self.inventory_x.value()).abs() / PANEL[0];
+        self.inventory_x.retarget(
+            target,
+            std::time::Duration::from_secs_f32(0.32 * fraction),
+            if open {
+                Easing::EaseOut
+            } else {
+                Easing::EaseIn
+            },
+        );
+        if !open && fraction == 0. {
+            self.close_view();
+        }
+    }
+
+    fn sliding(&self) -> bool {
+        self.inventory.is_some() && (self.closing_inventory || self.inventory_x.value() != 0.)
+    }
+
     pub fn scroll(&mut self, delta: f64) {
+        if self.sliding() {
+            return;
+        }
         if let Some(grid) = &mut self.inventory {
             grid.scroll_to(grid.offset() + delta);
             self.refresh();
@@ -301,6 +343,9 @@ impl Game {
     }
 
     pub fn reflow(&mut self) {
+        if self.sliding() {
+            return;
+        }
         let Some(old) = self.inventory else { return };
         let anchor = old.anchor(|i| self.cell_key(i));
         self.columns =
@@ -316,6 +361,9 @@ impl Game {
     }
 
     pub fn toggle_settings(&mut self) {
+        if self.sliding() {
+            return;
+        }
         if self.settings {
             self.close_view();
             return;
@@ -361,6 +409,9 @@ impl Game {
     }
 
     pub fn navigate(&mut self, horizontal: isize, vertical: isize) {
+        if self.sliding() {
+            return;
+        }
         if self.settings {
             let input = if horizontal != 0 {
                 Input::Adjust(horizontal as i32)
@@ -396,6 +447,9 @@ impl Game {
     }
 
     pub fn confirm(&mut self) {
+        if self.sliding() {
+            return;
+        }
         if self.inventory.is_none() && !self.editing {
             if let Some(a) = self.hud.input(Input::Activate).action {
                 self.apply(a);
@@ -417,6 +471,9 @@ impl Game {
     }
 
     pub fn toggle_editor(&mut self) {
+        if self.sliding() {
+            return;
+        }
         if self.editing {
             self.close_view();
             return;
@@ -486,6 +543,13 @@ impl Game {
     }
 
     pub fn advance(&mut self, elapsed: std::time::Duration) {
+        if self.inventory.is_some() && self.inventory_x.advance(elapsed) {
+            if self.closing_inventory && self.inventory_x.value() == PANEL[0] {
+                self.close_view();
+            } else {
+                self.refresh();
+            }
+        }
         if self.heal_feedback.advance(elapsed)
             && self.inventory.is_none()
             && !self.settings
@@ -591,6 +655,7 @@ impl Game {
                 Axis::Row,
                 [0.025, 0.04, 0.06, 1.],
             ));
+            self.cells[0].origin = Some([self.inventory_x.value(), 0.]);
             for i in grid.visible(1) {
                 let item = self.items[i];
                 let mut bounds = grid.bounds(i).unwrap();
@@ -721,6 +786,9 @@ impl Game {
         }
     }
     pub fn pointer(&mut self, p: [f32; 2], extent: [u32; 2], hud_scale: f32, pressed: bool) {
+        if self.sliding() {
+            return;
+        }
         let target = self.target(p, extent, hud_scale);
         if pressed {
             self.cancel();
@@ -852,11 +920,36 @@ impl EditFailure {
 mod tests {
     use super::*;
     #[test]
+    fn reversing_slide_keeps_position_and_does_not_push_another_menu() {
+        use std::time::Duration;
+        let mut game = Game::new();
+        game.toggle_inventory();
+        game.advance(Duration::from_millis(80));
+        let opening = game.inventory_x.value();
+        assert!(opening > 0. && opening < PANEL[0]);
+        game.confirm();
+        assert!(game.pickup.is_none());
+        game.toggle_inventory();
+        assert_eq!(game.inventory_x.value(), opening);
+        game.advance(Duration::from_millis(20));
+        let closing = game.inventory_x.value();
+        assert!(closing > opening);
+        game.toggle_inventory();
+        assert_eq!(game.inventory_x.value(), closing);
+        game.advance(Duration::from_secs(1));
+        assert_eq!(game.inventory_x.value(), 0.);
+        assert_eq!(game.history.len(), 1);
+        game.back();
+        game.advance(Duration::from_secs(1));
+        assert!(game.inventory.is_none() && game.history.is_empty());
+    }
+    #[test]
     fn back_unwinds_pickup_then_restores_the_hud() {
         let mut game = Game::new();
         game.hud.input(Input::FocusNext);
         let origin = game.hud.focus_path();
         game.toggle_inventory();
+        game.advance(std::time::Duration::from_secs(1));
         game.confirm();
         assert_eq!(game.pickup, Some(0));
         game.navigate(1, 0);
@@ -874,6 +967,7 @@ mod tests {
         assert_eq!(game.items[6], None);
         assert_eq!(game.selected_slot(), Some(16));
         assert!(game.back());
+        game.advance(std::time::Duration::from_secs(1));
         assert_eq!(game.hud.focus_path(), origin);
         assert!(!game.back());
     }

@@ -100,6 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("heal tween: {delta:?}");
         assert!(delta.is_allocation_free());
         game.toggle_inventory();
+        game.advance(std::time::Duration::from_secs(1));
         for _ in 0..4 {
             game.scroll(11.);
             capture_into(&mut game, &mut pixels)?;
@@ -120,6 +121,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(pixels)
     };
     let initial = capture(&mut game)?;
+    if let Some(path) = std::env::args_os()
+        .skip_while(|a| a != "--inventory-frames")
+        .nth(1)
+    {
+        use std::io::Write;
+        let mut frames = std::io::BufWriter::new(std::fs::File::create(path)?);
+        for frame in 0..250 {
+            game.advance(std::time::Duration::from_millis(20));
+            if matches!(frame, 35 | 95 | 155 | 165 | 174 | 210) {
+                game.toggle_inventory();
+            }
+            frames.write_all(&capture(&mut game)?)?;
+        }
+        frames.flush()?;
+        return validation::check_validation(runtime);
+    }
     let click = |game: &mut model::Game, p| {
         game.pointer(p, extent, 1., true);
         game.pointer(p, extent, 1., false);
@@ -195,7 +212,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(game.hp, 3);
     game.wall = false;
     game.toggle_inventory();
+    let hidden = capture(&mut game)?;
+    game.advance(std::time::Duration::from_millis(160));
+    let sliding = capture(&mut game)?;
+    game.advance(std::time::Duration::from_millis(160));
     let inventory = capture(&mut game)?;
+    for rect in [[6, 6, 102, 54], [155, 75, 195, 88]] {
+        assert!(changed(&hidden, &sliding, rect));
+        assert!(changed(&sliding, &inventory, rect));
+    }
     game.pointer([12., 12.], extent, 1., true);
     game.scroll_drag([12., 53.], extent, 1., 0.1);
     game.pointer([35., 40.], extent, 1., false);
@@ -221,6 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(game.back());
     assert!(game.back());
     assert!(game.back());
+    game.advance(std::time::Duration::from_secs(1));
     assert!(!game.back());
     game.moving_hud = true;
     game.pointer([20., 20.], extent, 1., true);

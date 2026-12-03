@@ -279,7 +279,7 @@ impl ApplicationHandler for Host {
                     PhysicalKey::Code(KeyCode::KeyS) => self.game.toggle_settings(),
                     PhysicalKey::Code(KeyCode::F2) => {
                         self.game.toggle_editor();
-                        d.window.set_ime_allowed(true);
+                        d.window.set_ime_allowed(self.game.editing);
                     }
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.game.navigate(-1, 0),
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.game.navigate(1, 0),
