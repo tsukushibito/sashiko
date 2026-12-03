@@ -125,6 +125,28 @@ if ($LASTEXITCODE -ne 0) { throw 'Hardware replay failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
 ```
 
+<a id="lightmap-four-texel-mips"></a>
+
+### 4テクセル間隔で BC6H の全段・基底のみ・LOD 2上限を比較する
+
+Git LFS のアーカイブに面積比例と適応のベイク入力・基底を含む実ページ・描画メッシュ・全シードの結果を保存した。再測定には上のチャート密度実験でビルドした `target/release/chart-signal-study.exe`、OIDN 2.3.0 CUDA と BC6H UF16 をサンプリングできる D3D11 デバイスを使う。エンコーダーは Intel ISPC Texture Compressor の BC6H basic。記録環境は O3DE 26.10 SDK 付属の DLL、結果 JSON に SHA-256 を含む。元の4シードの参照 EXR は直前のカメラ実験のアーカイブにある。リポジトリ直下の x64 Visual Studio Developer PowerShell で実行する。[実測結果](../../../../../docs/verification/current.md#lightmap-four-texel-mips)
+
+```powershell
+$out = 'build/tasks/sashiko-bjfx'
+$python = './.tools/namaqualand-blender/Scripts/python.exe'
+$dll = './.tools/o3de-26.10-portable/sdk/o3de_26.10/bin/Windows/profile/Default/ispc_texcomp.dll'
+& $python -m zipfile -e docs/verification/evidence/lightmap-four-texel-mips-evidence.zip $out
+if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+Push-Location $out
+try { cl /nologo /EHsc /std:c++17 /O2 sample_bc.cpp /Fe:sample.exe; if ($LASTEXITCODE -ne 0) { throw 'Reader build failed' } } finally { Pop-Location }
+& $python -B "$out/compare_mips.py" "$out/bakes" "$out/replay" "$out/sample.exe" $dll
+if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
+& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
+if ($LASTEXITCODE -ne 0) { throw 'Measurements differ' }
+```
+
+容量指定ベイカーから再生成する場合は、空の出力先で `tools/lightmap/budget_compare.py <出力先> --budget 699048 --samples 4096 --validation` を実行し、そのディレクトリを `compare_mips.py` の第1引数に渡す。上のカメラ実験までの測定は当時の余白と配置に対応する。当時の容量指定ベイカーから再現する場合はコミット `74c25dda` を使用する。
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する

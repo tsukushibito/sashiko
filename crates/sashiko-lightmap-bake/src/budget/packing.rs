@@ -26,7 +26,8 @@ fn pages() -> Vec<Size> {
 }
 
 /// Keep at least four interior samples on the shorter axis when reserving
-/// a coarser grid. Small receivers retain their one-texel base-level guard.
+/// a coarser grid. Every chart owns two base texels per side so that
+/// neighboring interiors are at least four texels apart before compression.
 #[derive(Clone, Copy)]
 pub(super) struct Footprint {
     pub outer: Size,
@@ -42,7 +43,7 @@ impl Footprint {
             8.. => 2,
             _ => 1,
         };
-        let guard = (grid / 2).max(1);
+        let guard = 2;
         let outer = size.map(|n| (n + 2 * guard).next_multiple_of(grid));
         Self { outer, guard, grid }
     }
@@ -97,7 +98,8 @@ pub(super) fn pack(sizes: &[Size], [width, height]: Size) -> Option<Vec<Size>> {
 }
 pub(super) fn page(n: usize, budget: usize) -> Result<Size> {
     let all = pages();
-    let fits = |&[w, h]: &Size| (w / 3) * (h / 3) >= n;
+    let [min_w, min_h] = Footprint::new([1, 1]).outer;
+    let fits = |&[w, h]: &Size| (w / min_w) * (h / min_h) >= n;
     let min = all
         .iter()
         .filter(|p| fits(p))
@@ -147,7 +149,8 @@ mod tests {
         assert_eq!(bytes([256, 256]), 699048);
         assert_eq!(page(42, 699048).unwrap(), [256, 256]);
         assert!(bytes(page(42, 699047).unwrap()) <= 699047);
-        assert!(page(1, bytes([4, 4]) - 1).is_err());
-        assert_eq!(page(1, bytes([4, 4])).unwrap(), [4, 4]);
+        assert!(page(1, bytes([8, 8]) - 1).is_err());
+        assert_eq!(page(1, bytes([8, 8])).unwrap(), [8, 8]);
+        assert_eq!(pack(&[[1, 1]; 2], [10, 5]).unwrap(), [[2, 2], [7, 2]]);
     }
 }

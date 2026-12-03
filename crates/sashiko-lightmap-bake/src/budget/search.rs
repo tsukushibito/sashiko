@@ -406,7 +406,8 @@ mod tests {
                 }
             };
             let islands = charts(&[make(0.), make(2.)]).unwrap();
-            let page = [32, 32];
+            // Leave room for the additional padded chart in the split case.
+            let page = [64, 64];
             for flat in [true, false] {
                 let mut sample = |p: &[SurfaceSample], _, _| {
                     Ok(p.iter()
