@@ -9,6 +9,17 @@ layout(std430, binding = 2) readonly buffer History { Texel atlas[]; };
 layout(std430, binding = 3) writeonly buffer Result { Ray rays[]; };
 #include "gather.glsl"
 #include "panel.glsl"
+#ifdef VARIABILITY
+#include "variability.glsl"
+#ifdef PILOT
+layout(std430, binding = 4) buffer Convergence { uint state[]; };
+#else
+layout(std430, binding = 4) readonly buffer Convergence { uint state[]; };
+#endif
+#ifdef ADGI
+#include "adgi.glsl"
+#endif
+#endif
 uint hash(uint v) {
     v ^= v >> 16;
     v *= 0x7feb352du;
@@ -90,8 +101,24 @@ void main() {
     uint id = gl_GlobalInvocationID.x, probe = id / 64u;
 #ifdef TRACKED
     uint slots = uint(atlas.length()) / bins;
+#ifdef ADGI
+    uint total=gl_NumWorkGroups.x, lane=probe, octant=id%64u;
+    if (!validAdaptive(slots,total)) return;
+#ifdef PILOT
+    if(octant>=8u) return;
+    probe=pilotProbe(lane,total);
+    if(!pilotVisible(probe,lane,total)) return;
+#else
+    if(octant>=56u) return;
+    probe=chosenProbe(slots,lane,total);
+#endif
+#else
     uint at = slots + probe;
     probe = at < uint(plan.length()) ? min(plan[at], slots - 1u) : 0u;
+#endif
+#ifdef VARIABILITY
+    if (state[control(probe)] != 0u) return;
+#endif
 #endif
     float solidAngleWeight;
     uint level = probe / levelSize();
@@ -99,7 +126,31 @@ void main() {
     vec3 pos = gridPosition(probe);
     if (frame.y != 0u)
         pos += probeOffset(probe * bins) * stepM.xyz;
+#ifdef ADGI
+    uint pairSeed=hash(probe^hash(frame.x/2u)^hash(frame.z)^hash(octant));
+    float a=rand(pairSeed), b=rand(pairSeed+1u);
+#ifdef PILOT
+    solidAngleWeight=1.;
+#else
+    bool dynamic=((frame.x+lane)&3u)==0u;
+    // Sample the conditional direction at the selected Markov position.
+    // Targets are piecewise constant within equal-area octants, allowing an
+    // exact stationary initial draw before symmetric Metropolis proposals.
+    float weights[8]; float sum=0.;
+    for(uint o=0u;o<8u;++o) {weights[o]=targetWeight(slots,probe,o,dynamic);sum+=weights[o];}
+    float ticket=rand(pairSeed+2u)*sum;
+    octant=0u;
+    while(octant<7u && ticket>=weights[octant]) {ticket-=weights[octant];octant++;}
+    for(uint k=0u;k<2u;++k) {
+        uint candidate=hash(pairSeed+3u+2u*k)&7u;
+        if(rand(pairSeed+4u+2u*k)*weights[octant]<=weights[candidate]) octant=candidate;
+    }
+    solidAngleWeight=sum/(8.*weights[octant]);
+#endif
+    vec3 d=octantDirection(octant,a,b);
+#else
     vec3 d = direction(probe, id % 64u, pos, solidAngleWeight);
+#endif
     float distance;
     if (!validGrid() || any(isnan(pos)) || any(isinf(pos)) || !(abs(dot(d, d) - 1) < 0.001) ||
         !(stepM.w > 0.) || isinf(stepM.w) ||
@@ -144,5 +195,21 @@ void main() {
         if (back)
             distance = -distance;
     }
+#ifdef PILOT
+    uint at=octantBase(slots,probe,octant);
+    float lum=dot(indirect,vec3(.2126,.7152,.0722));
+    float span=max(1e-4,length(stepM.xyz));
+    float previousDistance=uintBitsToFloat(state[at]);
+    float previousLight=uintBitsToFloat(state[at+1u]);
+    if((frame.x&1u)!=0u) {
+        float visibilityChange=min(1.,abs(distance-previousDistance)/span);
+        float lightChange=min(1.,abs(lum-previousLight)/max(0.001,max(lum,previousLight)));
+        state[at+3u]=floatBitsToUint(max(max(visibilityChange,lightChange),
+                                      exp2(-2.*float(stratumCount(lane,total))*uintBitsToFloat(plan[uint(plan.length())-177u+163u])/.1)*uintBitsToFloat(state[at+3u])));
+    }
+    state[at]=floatBitsToUint(distance);
+    state[at+1u]=floatBitsToUint(lum);
+    state[at+2u]=floatBitsToUint(1./(1.+abs(distance)/span));
+#endif
     rays[id] = Ray(vec4(d, distance), vec4(indirect, solidAngleWeight));
 }

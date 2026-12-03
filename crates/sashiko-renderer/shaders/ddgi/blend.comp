@@ -14,6 +14,15 @@ struct BlendTexel {
 layout(std430, binding = 1) buffer History { BlendTexel atlas[]; };
 #define DDGI_FRAME_BINDING 2
 #include "frame.glsl"
+#ifdef VARIABILITY
+#include "variability.glsl"
+layout(std430, binding = 3) buffer Convergence { uint state[]; };
+#ifdef ADGI
+#include "adgi.glsl"
+#endif
+shared float variation[54];
+shared uint rejectedPlacement;
+#endif
 layout(constant_id = 0) const uint tlasLow = 0;
 layout(constant_id = 1) const uint tlasHigh = 0;
 
@@ -47,6 +56,15 @@ void main() {
     uint lane = probe;
 #ifdef TRACKED
     uint slots = uint(atlas.length()) / bins;
+#ifdef ADGI
+    if(!validAdaptive(slots, gl_NumWorkGroups.x)) return;
+#ifdef PILOT
+    probe=pilotProbe(lane,gl_NumWorkGroups.x);
+    if(!pilotVisible(probe,lane,gl_NumWorkGroups.x)) return;
+#else
+    probe=chosenProbe(slots,lane,gl_NumWorkGroups.x);
+#endif
+#else
     if (slots + lane >= uint(plan.length()))
         return;
     probe = plan[slots + lane];
@@ -54,8 +72,20 @@ void main() {
     // cannot make two workgroups write the same probe in a trusted dispatch.
     if (probe >= slots || (plan[probe] & 0x7fffffffu) != lane + 1u)
         return;
+#endif
+#ifdef VARIABILITY
+    uint record = observation(probe);
+    if (record + 2u >= uint(state.length()) || state[control(probe)] != 0u) return;
+    if (bin == 0u) rejectedPlacement = uint(atlas[probe * bins].indirect.w < 0.);
+    barrier();
+    if (rejectedPlacement != 0u) {
+        if (bin == 0u) state[record] = 0xffffffffu;
+        return;
+    }
+#else
     if (atlas[probe * bins + bin].indirect.w < 0.)
         return;
+#endif
 #endif
     vec3 n = faceDirection(bin), indirect = vec3(0);
     vec2 moments = vec2(0);
@@ -65,7 +95,14 @@ void main() {
     if (frame.x == 0u || limit == 0.0)
         limit = visibilityLimit(probe, n);
     float back = 0.0;
-    for (uint i = 0u; i < raysPerProbe; ++i) {
+#ifdef PILOT
+    const uint samples=8u;
+#elif defined(ADGI)
+    const uint samples=56u;
+#else
+    const uint samples=raysPerProbe;
+#endif
+    for (uint i = 0u; i < samples; ++i) {
         Ray ray = rays[lane * raysPerProbe + i];
         float cosine = max(0.0, dot(n, ray.directionDistance.xyz));
         float dist = min(abs(ray.directionDistance.w), limit);
@@ -77,9 +114,27 @@ void main() {
         moments += w * vec2(dist, dist * dist);
         visNorm += w;
     }
-    bool valid = back <= 16.0;
+    bool valid = back <= 0.25 * float(samples);
 
     float keep = (valid && atlas[id].moments.z > 0.5 && frame.x != 0u) ? 0.9 : 0.0;
-    atlas[id].indirect = vec4(mix(indirect / max(norm, 1e-8), atlas[id].indirect.rgb, keep), limit);
+#ifdef PILOT
+    // Eight pilot paths carry one eighth of the standard update's history weight.
+    keep=pow(keep,0.125);
+#endif
+    vec3 sampleValue = indirect / max(norm, 1e-8);
+    vec3 previous = atlas[id].indirect.rgb;
+    vec3 filtered = mix(sampleValue, previous, keep);
+    atlas[id].indirect = vec4(filtered, limit);
     atlas[id].moments = vec3(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid));
+#ifdef VARIABILITY
+    variation[bin] = coefficientOfVariation(sampleValue, previous, filtered);
+    barrier();
+    if (bin == 0u) {
+        float sum = 0.0;
+        for (uint i = 0u; i < bins; ++i) sum += variation[i];
+        state[record] = min(state[record], 65534u) + 1u;
+        state[record+2u] = uint(valid);
+        state[record+1u] = floatBitsToUint(sum / float(bins));
+    }
+#endif
 }

@@ -14,7 +14,7 @@ use sashiko_renderer::{
     pipeline::*,
 };
 const VIEW: [u32; 2] = [576, 444];
-fn camera(pos: [f32; 3], index: usize) -> Result<CameraView> {
+pub(super) fn camera(pos: [f32; 3], index: usize) -> Result<CameraView> {
     let t = ((index as f32 - 119.) / 60.).clamp(0., 1.);
     let target = Vec3::new(1.6, 3.15, 1.4).lerp(Vec3::new(5.138153, 3.570651, -0.5171925), t);
     let eye = Vec3::from(pos);
@@ -106,26 +106,29 @@ pub(super) fn measure(
     setup.frames_in_flight = 4.try_into()?;
     let mut plan = setup
         .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights))?;
-    let sizes = [
+    let mut sizes = vec![
         world.len() as u64,
         tracking.frame_bytes(),
         tracking.ray_bytes(),
         tracking.atlas_bytes(),
     ];
+    if tracking.convergence_bytes() > 0 {
+        sizes.push(tracking.convergence_bytes());
+    }
     let [w, h] = tracking.image_extent();
     let image = ImageDesc::rgba16_float(w, h);
     let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
     plan.reserve_readback("check raster camera", hdr)?;
     let prep = plan.preparation_mut();
-    for size in sizes {
+    for &size in &sizes {
         prep.reserve_buffer(BufferDesc { size }, 1)?;
     }
     prep.reserve_transient_image("publish GI", image)?;
     prep.add_graph_requirements(GraphRequirements {
-        resources: 4,
-        passes: 6,
-        accesses: 8,
-        upload_bytes: (sizes[0] + sizes[1] + sizes[3]) as usize,
+        resources: 4 + usize::from(tracking.convergence_bytes() > 0),
+        passes: 6 + 2 * usize::from(tracking.convergence_bytes() > 0),
+        accesses: 8 + 2 * usize::from(tracking.convergence_bytes() > 0),
+        upload_bytes: (sizes[0] + sizes[1] + sizes[3] + tracking.convergence_bytes()) as usize,
         name_bytes: 256,
         ..Default::default()
     })?;
@@ -135,7 +138,11 @@ pub(super) fn measure(
         RuntimeConfig::Vulkan(v) => v,
         _ => unreachable!(),
     };
-    settings.max_shader_bindings += 4;
+    settings.max_shader_bindings += if tracking.convergence_bytes() > 0 {
+        5
+    } else {
+        4
+    };
     settings.staging_bytes = settings
         .staging_bytes
         .max(sizes.iter().sum::<u64>() + hdr.byte_len().unwrap());
@@ -149,14 +156,11 @@ pub(super) fn measure(
     let monitor = vk.validation_monitor();
     let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, triangles)?;
     let mut ddgi = PreparedDdgi::tracking(scene, tracking, 1)?;
-    for (i, name) in [
-        (4, "prepare DDGI slots"),
-        (0, "trace DDGI rays"),
-        (1, "integrate DDGI probes"),
-        (3, "publish DDGI irradiance"),
-    ] {
-        plan.preparation_mut()
-            .reserve_dispatch(name, &ddgi.programs()[i])?;
+    for (name, program) in ddgi.update_programs().chain(std::iter::once((
+        "publish DDGI irradiance",
+        &ddgi.programs()[3],
+    ))) {
+        plan.preparation_mut().reserve_dispatch(name, program)?;
     }
     plan.prepare_runtime(&mut rt)?;
     let mut renderer = plan.begin_with_runtime(rt)?.wait()?;
@@ -188,25 +192,51 @@ pub(super) fn measure(
             rays: import(2)?,
             atlas: import(3)?,
         };
+        let state = if tracking.convergence_bytes() > 0 {
+            Some(import(4)?)
+        } else {
+            None
+        };
         if index == 0 {
+            if let Some(handle) = state {
+                g.upload_buffer(
+                    "clear convergence",
+                    handle,
+                    0,
+                    &vec![0; tracking.convergence_bytes() as usize],
+                )?;
+            }
             g.upload_buffer("world", b.world, 0, world)?;
             g.upload_buffer("clear", b.atlas, 0, &zero)?;
             g.export_buffer(b.world)?;
         }
-        ddgi.update_camera(
-            g,
-            b,
-            DdgiCamera {
-                previous: timeline[index.saturating_sub(1)][..3].try_into()?,
-                current: pos,
-            },
-            DdgiLighting {
-                frame: index as u32,
-                seed: 0,
-                sky: [0.; 3],
-                panels: &panels,
-            },
-        )?;
+        let anchor = DdgiCamera {
+            previous: timeline[index.saturating_sub(1)][..3].try_into()?,
+            current: pos,
+        };
+        let lighting = DdgiLighting {
+            frame: index as u32,
+            seed: 0,
+            sky: [0.; 3],
+            panels: &panels,
+        };
+        if let Some(convergence) = state {
+            ddgi.update_observed_camera(
+                g,
+                b,
+                anchor,
+                lighting,
+                DdgiObservation {
+                    convergence,
+                    view_projection: view.camera.clip_from_world(),
+                    scene_revision: 0,
+                    delta_seconds: 1. / 60.,
+                },
+            )?;
+            g.export_buffer(convergence)?;
+        } else {
+            ddgi.update_camera(g, b, anchor, lighting)?;
+        }
         g.export_buffer(b.atlas)?;
         let published = g.image("publish GI", image)?;
         let field = ddgi.publish(g, b, published)?;

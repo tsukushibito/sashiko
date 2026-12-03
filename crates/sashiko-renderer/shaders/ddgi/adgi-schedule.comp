@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACKED
+#define DDGI_FRAME_BINDING 0
+#include "frame.glsl"
+#include "grid.glsl"
+#include "variability.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Samples { uint state[]; };
+layout(std430, binding = 2) readonly buffer History { Texel atlas[]; };
+#include "adgi.glsl"
+uint mixBits(uint v) {
+    v ^= v >> 16;
+    v *= 0x7feb352du;
+    v ^= v >> 15;
+    v *= 0x846ca68bu;
+    return v ^ (v >> 16);
+}
+float random01(inout uint seed) {
+    seed = mixBits(seed + 0x9e3779b9u);
+    return float(seed >> 8u) / 16777216.0;
+}
+float marginal(uint slots, uint probe, bool dynamic, mat4 view) {
+    float cameraWeight = cameraPriority(gridPosition(probe), view);
+    float importance = 0.;
+    for (uint o = 0u; o < 8u; o++)
+        importance += targetWeight(slots, probe, o, dynamic);
+    float feedback = dot(atlas[probe * bins].indirect.rgb, vec3(.2126, .7152, .0722));
+    float target = cameraWeight * importance;
+    return target * exp(clamp(feedback / max(target, 1e-6), 0., 1.));
+}
+void main() {
+    uint lane = gl_GlobalInvocationID.x;
+    if (uint(plan.length()) < 177u)
+        return;
+    uint key = uint(plan.length()) - 177u;
+    uint total = plan[key + 161u], slots = uint(atlas.length()) / bins;
+    if (total > 65535u || lane >= total || !validAdaptive(slots, total))
+        return;
+    uint first = stratumFirst(lane, total), stride = stratumStride(lane, total),
+         count = stratumCount(lane, total);
+    if (state[control(first)] != 0u)
+        return;
+    mat4 view = clipFromWorld();
+    bool dynamic = ((frame.x + lane) & 3u) == 0u;
+    uint at = chainBase(slots, lane);
+    uint index = min(state[at + uint(dynamic)], count - 1u);
+    uint seed = mixBits(frame.z ^ mixBits(frame.x) ^ mixBits(lane));
+    float weight = marginal(slots, first + index * stride, dynamic, view);
+    for (uint step = 0u; step < 4u; ++step) {
+        float u = random01(seed);
+        uint candidate = u < 0.5 ? min(uint(random01(seed) * float(count)), count - 1u)
+                                 : (index + (u < 0.75 ? 1u : count - 1u)) % count;
+        float next = marginal(slots, first + candidate * stride, dynamic, view);
+        if (random01(seed) * weight <= next) {
+            index = candidate;
+            weight = next;
+        }
+    }
+    state[at + uint(dynamic)] = index;
+    state[at + 2u] = index;
+}

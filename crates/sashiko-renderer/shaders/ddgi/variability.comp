@@ -1,0 +1,94 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACKED
+#define DDGI_FRAME_BINDING 0
+#include "frame.glsl"
+#include "variability.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Convergence { uint state[]; };
+// Immutable snapshot copied by the host into the tail of the frame buffer:
+// sky/panels, grid origins, view matrix, revision and seed. Excludes frame index.
+const uint keyWords = 176u;
+shared uint changed;
+shared float cvSum[64];
+shared uint observed[64];
+shared uint contributingCount[64];
+
+void main() {
+    uint level = gl_WorkGroupID.x, thread = gl_LocalInvocationID.x;
+    uint header = level * controlWords;
+    uint n = levelSize();
+    uint levels = gl_NumWorkGroups.x;
+    if (levels > 2u || uint(state.length()) < headerWords ||
+        n > (uint(state.length()) - headerWords) / (3u * levels) ||
+        uint(plan.length()) < keyWords + 1u)
+        return;
+    uint key = uint(plan.length()) - keyWords - 1u;
+    if (key < n * levels)
+        return;
+    if (thread == 0u)
+        changed = uint(frame.x == 0u);
+    barrier();
+    for (uint i = thread; i < keyWords; i += 64u) {
+        uint value = plan[key + i];
+        if (i != 163u && state[header + 4u + i] != value)
+            atomicOr(changed, 1u);
+        state[header + 4u + i] = value;
+    }
+    barrier();
+    if (changed != 0u) {
+        // Clear observations on reset, including frame counter wrap and retries of
+        // a previously recorded first frame. Each level owns disjoint slots.
+        for (uint i = thread; i < n; i += 64u) {
+            uint at = observation(level * n + i);
+            state[at] = 0u;
+            state[at + 1u] = 0u;
+            state[at + 2u] = 0u;
+            uint probe = level * n + i;
+            if (plan[key + 162u] != 0u && (frame.x == 0u || (plan[probe] & 0x80000000u) != 0u)) {
+                uint base = headerWords + 3u * n * levels + 32u * probe;
+                if (base + 32u <= uint(state.length())) {
+                    for (uint j = 0u; j < 32u; ++j)
+                        state[base + j] = 0u;
+                }
+            }
+        }
+        if (thread == 0u) {
+            state[header] = 0u;
+            state[header + 1u] = 0u;
+            state[header + 2u] = 0u;
+        }
+        return;
+    }
+    if (state[header] != 0u || uintBitsToFloat(plan[key + keyWords]) < 0.)
+        return;
+    float sum = 0.0;
+    uint ready = 0u, contributing = 0u;
+    for (uint i = thread; i < n; i += 64u) {
+        uint at = observation(level * n + i);
+        uint count = state[at];
+        ready += uint(count >= 16u);
+        if (count != 0xffffffffu && state[at + 2u] != 0u) {
+            sum += uintBitsToFloat(state[at + 1u]);
+            contributing++;
+        }
+    }
+    observed[thread] = ready;
+    contributingCount[thread] = contributing;
+    cvSum[thread] = sum;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (thread < stride) {
+            cvSum[thread] += cvSum[thread + stride];
+            observed[thread] += observed[thread + stride];
+            contributingCount[thread] += contributingCount[thread + stride];
+        }
+        barrier();
+    }
+    if (thread == 0u) {
+        float average = cvSum[0] / max(1.0, float(contributingCount[0]));
+        state[header + 1u] = floatBitsToUint(average);
+        state[header + 2u] = observed[0];
+        state[header] = uint(observed[0] == n && average <= uintBitsToFloat(plan[key + keyWords]));
+    }
+}

@@ -21,7 +21,7 @@
 
 カメラ追従時は、フレーム入力にセルの失効フラグと更新対象の双方向対応表を加える。同一バッファの全体を追跡系の SSBO、ヘッダを受光・公開時の UBO として宣言する。準備パスは履歴 SSBO の失効・配置を書き、追跡が読んでコンパクトなレイ列を書き、積分が選択した物理セルに書き戻す。積分シェーダーは逆引きも照合し、外部から任意のバッファが渡されても複数ワークグループが同じテクセルへ同時に書けないようにしている。各パス間、次フレーム、公開後のラスターパスの同期は Graph に宣言したアクセスから導出する。
 
-`crates/sashiko-renderer/shaders/ddgi/` で `glslangValidator -V --target-env vulkan1.2` を使い `trace.comp`、`sample.comp`、`prepare.comp`、`blend.comp` を同名の `.spv` にコンパイルする。`publish.comp` は `vulkan1.1` を指定する。さらに `trace.comp` と `blend.comp` は同じターゲットに `-DTRACKED=1` を加え、それぞれ `tracked-trace.spv`、`tracked-blend.spv` に出力する。7本を `spirv-val --target-env vulkan1.3` で検証し、DDGI マニフェストを照合する。[実機試験と測定範囲](../verification/current.md#ddgi-tracking)
+固定・追従・適応モードの GLSL と SPIR-V は `python tools/shaders/build_ddgi.py` で再生成・検証し、レビュー済みハッシュと照合する。Ray Query は Vulkan 1.2、公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は集約、配置、探索と積分、更新先選択、本更新の追跡と積分を別の Graph dispatch にする。各段の物理スロットを更新レーンごとに分割し、照度・探索履歴の同時書き込みを防ぐ。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/current.md#adaptive-ddgi)
 
 ## オフラインの拡散照明ベイク
 

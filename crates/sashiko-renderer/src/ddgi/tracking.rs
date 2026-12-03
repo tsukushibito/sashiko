@@ -9,6 +9,8 @@ pub struct DdgiTracking {
     pub(crate) far: Option<DdgiVolume>,
     pub(crate) budgets: [u32; 2],
     pub(crate) relocate: bool,
+    pub(super) variability: Option<f32>,
+    pub(super) adgi: bool,
 }
 
 impl DdgiTracking {
@@ -53,7 +55,41 @@ impl DdgiTracking {
             far,
             budgets: [near_budget, far_budget],
             relocate,
+            variability: None,
+            adgi: false,
         })
+    }
+    /// Enable per-level sleep once all placed probes have been observed and
+    /// their mean irradiance coefficient of variation meets the threshold.
+    pub fn with_variability(mut self, threshold: f32) -> Result<Self, GraphError> {
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(GraphError::invalid_input("DDGI variability threshold"));
+        }
+        self.variability = Some(threshold);
+        Ok(self)
+    }
+    /// Allocate pilot and static/dynamic Markov-chain histories. May be combined
+    /// with variability, or measured independently at the same total ray budget.
+    pub fn with_adaptive_sampling(mut self) -> Self {
+        self.adgi = true;
+        self
+    }
+    pub(super) fn observes(self) -> bool {
+        self.variability.is_some() || self.adgi
+    }
+    /// Persistent zero-initialized storage owned by this tracked atlas.
+    pub fn convergence_bytes(self) -> u64 {
+        if self.observes() {
+            4 * (384
+                + 3 * u64::from(self.probes())
+                + if self.adgi {
+                    32 * u64::from(self.probes()) + 3 * u64::from(self.updates())
+                } else {
+                    0
+                })
+        } else {
+            0
+        }
     }
     pub fn probes(self) -> u32 {
         self.near.probe_count() * (1 + u32::from(self.far.is_some()))
@@ -68,7 +104,9 @@ impl DdgiTracking {
         u64::from(self.probes()) * 54 * 32
     }
     pub fn frame_bytes(self) -> u64 {
-        FRAME_BYTES as u64 + 4 * u64::from(self.probes() + self.updates())
+        FRAME_BYTES as u64
+            + 4 * u64::from(self.probes() + self.updates())
+            + if self.observes() { 177 * 4 } else { 0 }
     }
     pub fn image_extent(self) -> [u32; 2] {
         super::volume::image_extent(self.probes(), 1 + u32::from(self.far.is_some()))
@@ -215,6 +253,23 @@ pub(super) fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adaptive_histories_fit_each_configuration_and_reject_invalid_thresholds() {
+        let grid = DdgiVolume::new([-1.; 3], [1.; 3], [4; 3]).unwrap();
+        let baseline = DdgiTracking::new(grid, 8, Some((2, 4)), true).unwrap();
+        assert_eq!(baseline.convergence_bytes(), 0);
+        let variable = baseline.with_variability(0.05).unwrap();
+        let adaptive = baseline.with_adaptive_sampling();
+        let both = adaptive.with_variability(0.05).unwrap();
+        assert_eq!(both.ray_bytes(), baseline.ray_bytes());
+        assert_eq!(adaptive.convergence_bytes(), both.convergence_bytes());
+        assert!(both.convergence_bytes() > variable.convergence_bytes());
+        assert_eq!(both.frame_bytes(), variable.frame_bytes());
+        for threshold in [-0.01, 1.01, f32::INFINITY, f32::NAN] {
+            assert!(baseline.with_variability(threshold).is_err());
+        }
+    }
+
     #[test]
     fn diagonal_scroll_preserves_world_cells_and_schedules_both_levels() {
         let near = DdgiVolume::new([-1.; 3], [1.; 3], [5; 3]).unwrap();

@@ -8,7 +8,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiTracking, DdgiVolume, PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiTracking,
+        DdgiVolume, PreparedDdgi,
     },
 };
 use std::{error::Error, fs, io::Write, path::Path, time::Duration};
@@ -20,7 +21,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let raster = args.last().is_some_and(|s| s == "--raster");
     let [src, out, mode] = &args[..args.len() - usize::from(raster)] else {
-        return Err("expected fixture, output and full|budget".into());
+        return Err("expected fixture, output and full|budget|adgi|variability|combined".into());
     };
     let src = Path::new(src);
     let out = Path::new(out);
@@ -66,10 +67,16 @@ fn main() -> Result<()> {
         DdgiVolume::new([-6., -4., -5.], [6., 4., 5.], [13, 9, 11])?.with_max_ray_distance(35.)?;
     let (near, far) = match mode.as_str() {
         "full" => (grid.probe_count(), grid.probe_count()),
-        "budget" => (256, 96),
+        "budget" | "adgi" | "variability" | "combined" => (256, 96),
         _ => return Err("unknown budget".into()),
     };
     let config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
+    let config = match mode.as_str() {
+        "adgi" => config.with_adaptive_sampling(),
+        "variability" => config.with_variability(0.05)?,
+        "combined" => config.with_adaptive_sampling().with_variability(0.05)?,
+        _ => config,
+    };
     if raster {
         return raster::measure(out, &triangles, &world, &timeline, config, validation);
     }
@@ -110,22 +117,30 @@ fn main() -> Result<()> {
     )?;
     rt.prepare_compute_programs(ddgi.programs())?;
     let mut pool = GraphPool::new(cap, 8)?;
-    let buffers = [
+    let mut sizes = vec![
         world.len() as u64,
         config.frame_bytes(),
         config.ray_bytes(),
         config.atlas_bytes(),
         receivers.len() as u64,
         receivers.len() as u64,
-    ]
-    .into_iter()
-    .map(|size| rt.create_buffer("Sponza evaluation", BufferDesc { size }))
-    .collect::<std::result::Result<Vec<_>, _>>()?;
+    ];
+    if config.convergence_bytes() > 0 {
+        sizes.push(config.convergence_bytes());
+    }
+    let buffers = sizes
+        .into_iter()
+        .map(|size| rt.create_buffer("Sponza evaluation", BufferDesc { size }))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let initial_convergence = vec![0; config.convergence_bytes() as usize];
     for (i, data) in [
         (0, &world[..]),
         (3, &vec![0; config.atlas_bytes() as usize]),
         (4, &receivers[..]),
-    ] {
+    ]
+    .into_iter()
+    .chain((!initial_convergence.is_empty()).then_some((6, initial_convergence.as_slice())))
+    {
         let mut g = pool.begin()?;
         let dst = g.import_buffer("initial state", &buffers[i])?;
         g.upload_buffer("initialize", dst, 0, data)?;
@@ -161,20 +176,35 @@ fn main() -> Result<()> {
             rays: import(2)?,
             atlas: import(3)?,
         };
-        ddgi.update_camera(
-            &mut g,
-            b,
-            DdgiCamera {
-                previous,
-                current: [x, y, z],
-            },
-            DdgiLighting {
-                frame,
-                seed: 0,
-                sky: [0.; 3],
-                panels: &panels,
-            },
-        )?;
+        let camera = DdgiCamera {
+            previous,
+            current: [x, y, z],
+        };
+        let lighting = DdgiLighting {
+            frame,
+            seed: 0,
+            sky: [0.; 3],
+            panels: &panels,
+        };
+        if config.convergence_bytes() > 0 {
+            let convergence = import(6)?;
+            let view = raster::camera([x, y, z], index)?.camera;
+            ddgi.update_observed_camera(
+                &mut g,
+                b,
+                camera,
+                lighting,
+                DdgiObservation {
+                    convergence,
+                    view_projection: view.clip_from_world(),
+                    scene_revision: 0,
+                    delta_seconds: 1. / 60.,
+                },
+            )?;
+            g.export_buffer(convergence)?;
+        } else {
+            ddgi.update_camera(&mut g, b, camera, lighting)?;
+        }
         g.export_buffer(b.frame)?;
         g.export_buffer(b.atlas)?;
         let mut update = rt.submit(&g.compile()?)?;

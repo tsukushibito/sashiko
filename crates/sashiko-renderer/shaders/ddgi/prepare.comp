@@ -95,10 +95,20 @@ void main() {
     bool reset = (entry & 0x80000000u) != 0u;
     // Geometry is immutable. Keep both successful placements and trapped states
     // until the physical slot is recycled for another world cell.
+#ifdef ADGI
+    // Assignment is decided on GPU after pilots. Resolve newly exposed geometry
+    // once on reset so both pilot and chain locations have a valid placement.
+    if (!reset) return;
+#else
     if (!reset && (frame.y == 0u || entry == 0u || atlas[first].indirect.w != 0.))
         return;
+    #endif
     vec4 change = vec4(0), plane = vec4(0);
+#ifdef ADGI
+    if (frame.y != 0u) {
+#else
     if (frame.y != 0u && (entry & 0x7fffffffu) != 0u) {
+#endif
         uint level = p / levelSize();
         change = placement(gridPosition(p), levelStep(level), levelOrigin(level).w * 0.004, plane);
     }
