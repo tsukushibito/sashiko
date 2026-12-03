@@ -78,6 +78,23 @@ if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
 ```
 
+<a id="lightmap-smooth-density"></a>
+
+### 同じ行数を割り当てて密度の切り替え方を比較する
+
+上の「チャート内で行・列の密度を変える実験」で作成した `lucy-back.npz` の独立参照、`sample.exe` と `target/release/chart-signal-study.exe` を使用する。リポジトリ直下から実行すると、7配分の輸送を3シードで再計算し、各シードのページと、ノイズ除去前に3シードを平均したページを実機で測定する。既存2配分の各シードについて、面積加重最小二乗ミップの全ページのハッシュと4指標を過去の測定に照合する。完全一致の照合は記録環境（RTX 3060、OIDN 2.3.0 CUDA）用。実行ファイルと OIDN が別のチェックアウトにある場合は `--tool-root` でそのルートを指定する。[測定結果](../../../../../docs/verification/current.md#lightmap-smooth-density)
+
+```powershell
+$out = 'build/tasks/sashiko-qznh'
+$python = './.tools/namaqualand-blender/Scripts/python.exe'
+& $python -m zipfile -e docs/verification/evidence/lightmap-smooth-density.zip $out
+if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+& $python -B "$out/smooth.py" build/tasks/sashiko-1dmc-density "$out/replay"
+if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
+& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
+if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
+```
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
