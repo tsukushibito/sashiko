@@ -18,7 +18,7 @@ struct Recipe {
     probe_budget: super::probe_plan::Budget,
     #[serde(default)]
     rough_reflection_lightmaps: Option<bool>,
-    #[serde(default)]
+    #[serde(default = "default_bc6h")]
     bc6h: bool,
     #[serde(default)]
     adaptive: bool,
@@ -27,6 +27,10 @@ struct Recipe {
     evaluate: bool,
     #[serde(default)]
     probe_primitives: Vec<usize>,
+}
+
+pub(super) fn default_bc6h() -> bool {
+    true
 }
 
 struct Receiver {
@@ -399,4 +403,22 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     )?;
     fs::rename(out, destination)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Recipe;
+    use serde_json::json;
+
+    #[test]
+    fn surface_compression_defaults_on_and_can_be_disabled() {
+        let mut recipe = json!({ "samples": 128, "texels_per_metre": 8 });
+        assert!(
+            serde_json::from_value::<Recipe>(recipe.clone())
+                .unwrap()
+                .bc6h
+        );
+        recipe["bc6h"] = json!(false);
+        assert!(!serde_json::from_value::<Recipe>(recipe).unwrap().bc6h);
+    }
 }

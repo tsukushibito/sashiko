@@ -8,7 +8,7 @@ use sashiko_renderer::pbr::SurfacePageRecord;
 #[derive(Deserialize)]
 struct Atlas {
     source: String,
-    #[serde(default)]
+    #[serde(default = "super::budget::default_bc6h")]
     bc6h: bool,
     rough_reflection_lightmaps: Option<bool>,
     max_surface_bytes: Option<u64>,
