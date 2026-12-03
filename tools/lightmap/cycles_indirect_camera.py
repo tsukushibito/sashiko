@@ -12,14 +12,15 @@ from cycles_reference import SAMPLES, SEEDS, fixture_dir, setup
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("png", type=Path)
+    parser.add_argument("output", type=Path, help="PNG path, or a directory with --linear-seeds")
+    parser.add_argument("--linear-seeds", action="store_true",
+                        help="write a scene-linear float EXR for each reference seed")
     args = parser.parse_args()
     if bpy.app.version != (4, 2, 0):
         raise ValueError("reference requires Blender 4.2.0")
     data = json.loads((fixture_dir("lucy") / "scenes.json").read_bytes())
     setup(data, data["scenes"]["lucy-room"], SAMPLES)
     scene = bpy.context.scene
-    scene.cycles.seed = SEEDS[0]
     layer = bpy.context.view_layer
     layer.use_pass_diffuse_indirect = True
     layer.use_pass_diffuse_color = True
@@ -45,10 +46,19 @@ def main():
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.image_settings.color_depth = "8"
-    args.png.parent.mkdir(exist_ok=True, parents=True)
-    scene.render.filepath = str(args.png.resolve())
-    if "FINISHED" not in bpy.ops.render.render(write_still=True):
-        raise RuntimeError("Cycles did not finish the indirect camera render")
+    if args.linear_seeds:
+        scene.render.image_settings.file_format = "OPEN_EXR"
+        scene.render.image_settings.color_depth = "32"
+        scene.view_settings.exposure = 0
+        outputs = [(seed, args.output / f"camera-{seed}.exr") for seed in SEEDS]
+    else:
+        outputs = [(SEEDS[0], args.output)]
+    for seed, path in outputs:
+        scene.cycles.seed = seed
+        path.parent.mkdir(exist_ok=True, parents=True)
+        scene.render.filepath = str(path.resolve())
+        if "FINISHED" not in bpy.ops.render.render(write_still=True):
+            raise RuntimeError(f"Cycles did not finish the indirect camera render for seed {seed}")
 
 
 if __name__ == "__main__":

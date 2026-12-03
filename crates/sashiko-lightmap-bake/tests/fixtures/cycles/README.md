@@ -95,6 +95,36 @@ if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
 ```
 
+<a id="lightmap-camera-padding"></a>
+
+### 4シードのカメラ参照で再採点し、余白を変えて実ページを比較する
+
+リポジトリ直下で以下を実行すると、保存した線形 RGB の接合辺（4×328画素）と各候補の GPU 読み戻しから採点できる。Git LFS の ZIP には `camera/camera-{17,41,73,101}.exr` の全画面、デノイズした平均参照の接合辺、ページ別の実測値も収録した。[検証結果](../../../../../docs/verification/current.md#lightmap-camera-padding)
+
+```powershell
+$out = 'build/tasks/sashiko-38u1'
+$python = './.tools/namaqualand-blender/Scripts/python.exe'
+& $python -m zipfile -e docs/verification/evidence/lightmap-camera-padding-evidence.zip $out
+if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+& $python -B "$out/score.py" score $out "$out/references.npz" "$out/rescored.json"
+if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
+& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/rescored.json" "$out/scores.json"
+if ($LASTEXITCODE -ne 0) { throw 'Scores differ' }
+```
+
+画像生成から再測定する場合は次を実行する。上のチャート密度実験でビルドした実機用 `sample.exe` と `target/release/chart-signal-study.exe`、Blender 4.2.0 CPU、OpenCV 4.11（EXR 対応）、OIDN 2.3.0 CUDA を使う。カメラは各シードを全画面の32 bit 浮動小数点 EXR に出力する。以前の単一 PNG を生成するコマンドも引き続き使用できる。
+
+```powershell
+& $python -B tools/lightmap/cycles_indirect_camera.py --linear-seeds "$out/camera"
+if ($LASTEXITCODE -ne 0) { throw 'Cycles render failed' }
+& $python -B "$out/score.py" prepare "$out/camera" "$out/rebuilt-refs.npz"
+if ($LASTEXITCODE -ne 0) { throw 'Reference preparation failed' }
+& $python -B "$out/measure.py" "$out/rebuilt" build/tasks/sashiko-1dmc-density/sample.exe
+if ($LASTEXITCODE -ne 0) { throw 'Hardware replay failed' }
+& $python -B "$out/score.py" score "$out/rebuilt" "$out/rebuilt-refs.npz" "$out/rebuilt/scores.json"
+if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
+```
+
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
