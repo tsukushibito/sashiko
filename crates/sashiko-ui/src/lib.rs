@@ -1,6 +1,7 @@
 //! Device-independent paint commands in logical UI coordinates.
 
 pub mod text;
+pub mod widgets;
 
 /// Half-open rectangle measured from the top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
