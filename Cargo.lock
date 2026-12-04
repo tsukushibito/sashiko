@@ -2507,6 +2507,7 @@ dependencies = [
  "jpeg-decoder",
  "png",
  "pollster",
+ "rayon",
  "sashiko-asset",
  "sashiko-lighting-bake",
  "sashiko-lightmap-bake",

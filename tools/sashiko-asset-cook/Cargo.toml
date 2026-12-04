@@ -10,6 +10,7 @@ description = "Offline cook and publication of static equipment assets"
 bake-vulkan = ["sashiko-lighting-bake/vulkan", "dep:sashiko-lightmap-bake", "sashiko-lightmap-bake/vulkan"]
 
 [dependencies]
+rayon = "1.12"
 sashiko-lightmap-bake = { version = "0.1.0", path = "../../crates/sashiko-lightmap-bake", optional = true }
 sashiko-lighting-bake = { version = "0.1.0", path = "../../crates/sashiko-lighting-bake" }
 half = "2.7.1"

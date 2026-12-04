@@ -1,5 +1,6 @@
 //! Shared probe cooking and publication for surface bakes and probe-only updates.
 use super::*;
+use rayon::prelude::*;
 use sashiko_asset::scene::{ReflectionCapture, ReflectionCatalog, SceneReflections};
 use sashiko_lighting_bake::ProbeBudget;
 
@@ -257,17 +258,31 @@ fn auto(
     let mut data = Vec::new();
     volume.write(&mut data)?;
     let diffuse = object(dir, &data)?;
-    let mut captures = Vec::new();
-    for fitted in ranked.into_iter().take(count) {
-        let p = fitted.probe;
-        captures.push(ReflectionCapture {
-            position: p.position,
-            min: p.min,
-            max: p.max,
-            blend_distance: p.blend_distance,
-            receivers: fitted.receivers,
-            radiance_depth: object(dir, &world.bake_reflection_capture(p, input.light)?)?,
-        });
+    ranked.truncate(count);
+    let mut captures = Vec::with_capacity(ranked.len());
+    // Bound the number of in-flight atlases. Indexed collection preserves the
+    // placement ranking, and only the caller publishes content-addressed blobs.
+    for batch in ranked.chunks_mut(8) {
+        let blobs: Result<Vec<_>, String> = batch
+            .par_iter()
+            .map(|fitted| {
+                world
+                    .bake_reflection_capture(fitted.probe, input.light)
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        for (fitted, blob) in batch.iter_mut().zip(blobs?) {
+            let p = fitted.probe;
+            let reference = object(dir, &blob)?;
+            captures.push(ReflectionCapture {
+                position: p.position,
+                min: p.min,
+                max: p.max,
+                blend_distance: p.blend_distance,
+                receivers: std::mem::take(&mut fitted.receivers),
+                radiance_depth: reference,
+            });
+        }
     }
     let catalog = ReflectionCatalog {
         captures,

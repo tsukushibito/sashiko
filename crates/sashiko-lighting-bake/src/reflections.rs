@@ -80,6 +80,20 @@ pub(crate) fn parallel_fill<T: Send>(
     });
 }
 
+// Capture and pixel jobs share Rayon's pool so that a batch cannot
+// multiply the number of tracing threads by the number of captures.
+fn fill_capture<T: Send>(output: &mut [T], sample: impl Fn(usize) -> T + Sync) {
+    use rayon::prelude::*;
+    output
+        .par_chunks_mut(128)
+        .enumerate()
+        .for_each(|(chunk, pixels)| {
+            for (offset, pixel) in pixels.iter_mut().enumerate() {
+                *pixel = sample(128 * chunk + offset);
+            }
+        });
+}
+
 impl BakeScene {
     /// Bake one range-addressable static capture with BC6H radiance and a separate
     /// level-zero plane of radial distances in metres. Misses use the box diagonal.
@@ -96,7 +110,7 @@ impl BakeScene {
             .sqrt()
             .min(f32::MAX as f64) as f32;
         let mut depths = vec![far; W * H];
-        parallel_fill(&mut depths, 128, |i| {
+        fill_capture(&mut depths, |i| {
             self.trace(probe.position, direction(i % W, i / W, W, H), far)
                 .map_or(far, |hit| hit.distance)
         });
@@ -126,7 +140,7 @@ impl BakeScene {
         let mut filtered = vec![[0.; 3]; W * (H / 2)];
         for p in probes {
             for light in lights {
-                parallel_fill(&mut capture, 128, |i| {
+                fill_capture(&mut capture, |i| {
                     let ray = direction(i % W, i / W, W, H);
                     let mut sum = [0.; 3];
                     for j in 0..8 {
@@ -144,7 +158,7 @@ impl BakeScene {
                         capture.as_slice()
                     } else {
                         let values = &mut filtered[..W * height];
-                        parallel_fill(values, 128, |i| {
+                        fill_capture(values, |i| {
                             filter(
                                 &capture,
                                 W,
