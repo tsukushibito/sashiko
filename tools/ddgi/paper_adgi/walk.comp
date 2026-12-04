@@ -1,0 +1,54 @@
+#include "simple-header.glsl"
+float weight(uint cell, bool dynamic) {
+  return dynamic ? groupWeight[cell] : guide[cell / 8u].x;
+}
+// Symmetric wrapped proposals in voxel coordinates and equal-area angular
+// coordinates.
+uint proposal(uint cell, bool dynamic, uint seed) {
+  uvec3 size = dynamic ? groupDims : dims;
+  uint binsPerSite = dynamic ? 8u : 64u;
+  if (uniform01(seed) < .08)
+    return hash(seed + 1u) % (size.x * size.y * size.z * binsPerSite);
+  ivec3 q = ivec3(coords(cell / binsPerSite, size));
+  int span = dynamic ? 3 : 1;
+  for (uint j = 0u; j < 3u; ++j)
+    q[j] += int(hash(seed + 2u + j) % uint(2 * span + 1)) - span;
+  q = (q + ivec3(size)) % ivec3(size);
+  uint oct = (cell % binsPerSite) / (dynamic ? 1u : 8u);
+  int cols = dynamic ? 4 : 8, rows = dynamic ? 2 : 8;
+  int u = int(oct % 4u) * (cols / 4) + (dynamic ? 0 : int(cell % 2u));
+  int v = int(oct / 4u) * (rows / 2) + (dynamic ? 0 : int(cell % 8u) / 2);
+  int stepSize = dynamic ? 6 : 1;
+  u = (u + int(hash(seed + 5u) % uint(2 * stepSize + 1)) - stepSize +
+       cols * 4) %
+      cols;
+  v = (v + int(hash(seed + 6u) % uint(2 * stepSize + 1)) - stepSize +
+       rows * 4) %
+      rows;
+  oct = uint(u / (cols / 4) + 4 * (v / (rows / 2)));
+  uint target = dynamic ? oct : oct * 8u + uint(2 * (v % 4) + u % 2);
+  return linearIndex(uvec3(q), size) * binsPerSite + target;
+}
+void main() {
+  uint lane = gl_GlobalInvocationID.x;
+  bool dynamic = lane >= 4096u;
+  uint seed = hash(lane ^ hash(frame.z >> 8) ^ hash(frame.x));
+  uint cell = frame.x == 0u ? seed % (dynamic ? 8u * groups : 64u * sites)
+                            : chain[lane];
+  float current = weight(cell, dynamic);
+  for (uint j = 0u; j < 18u; ++j) {
+    uint k = hash(seed ^ j), next = proposal(cell, dynamic, k);
+    float w = weight(next, dynamic);
+    if (current == 0. || uniform01(k + 7u) * current < w) {
+      cell = next;
+      current = w;
+    }
+    if (j < 2u || current <= 0.)
+      continue;
+    if (dynamic)
+      atomicOr(marked[cell / 8u], 1u << (cell % 8u));
+    else
+      atomicAdd(requests[cell], 1u);
+  }
+  chain[lane] = cell;
+}

@@ -1,0 +1,38 @@
+#include "project-header.glsl"
+shared vec4 radiance[64], depth[64];
+shared vec3 dirs[64];
+void main() {
+  uint p = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x, s = physical(p);
+  if (work[p].x == 0u)
+    return;
+  radiance[bin] = lightCache[p * 64u + bin];
+  depth[bin] = depthCache[p * 64u + (bin ^ 48u)];
+  dirs[bin] = direction(bin, vec2(.5));
+  barrier();
+  if (bin >= bins)
+    return;
+  uint i = s * bins + bin;
+  vec3 normal = faceDirection(bin), rgb = vec3(0);
+  float limit = atlas[i].indirect.w;
+  if (limit == 0.)
+    limit = visibilityLimit(s, normal);
+  vec2 m = vec2(0);
+  float norm = 0., vis = 0., back = 0., known = 0.;
+  for (uint j = 0u; j < 64u; ++j) {
+    float cosine = max(dot(normal, dirs[j]), 0.);
+    if (radiance[j].w > 0.) {
+      norm += cosine;
+      rgb += cosine * radiance[j].rgb;
+    }
+    if (depth[j].w > 0.) {
+      float w = pow(cosine, 24.);
+      m += w * min(depth[j].xy, vec2(limit, limit * limit));
+      vis += w;
+      back += depth[j].z;
+      known += 1.;
+    }
+  }
+  atlas[i].indirect = vec4(rgb / max(norm, 1e-8), limit);
+  atlas[i].moments =
+      vec3(m / max(vis, 1e-8), float(known > 0. && back <= known * .25));
+}

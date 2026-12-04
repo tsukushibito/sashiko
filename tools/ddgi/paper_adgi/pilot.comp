@@ -1,0 +1,28 @@
+#include "trace-header.glsl"
+void main() {
+  uint i = gl_GlobalInvocationID.x, p = i / 8u;
+  if (p >= sites)
+    return;
+  uint slot = physical(p);
+  bool valid = atlas[slot * bins].indirect.w >= 0.;
+  if (i % 8u == 0u)
+    work[p] = uvec4(valid ? 8u : 0u, 0u, 0u, 0u);
+  if (!valid) {
+    observation[i] = vec4(0);
+    return;
+  }
+  uint k = pilotSeed(i), cell = (i % 8u) * 8u + (k % 8u);
+  vec3 d = direction(cell, vec2(uniform01(k + 1u), uniform01(k + 2u)));
+  float dist, y;
+  vec3 light = sampleRay(p, d, k, dist, y, (frame.x & 1u) != 0u);
+  vec4 old = observation[i];
+  float v = 1. / (1. + abs(dist));
+  float pulse =
+      (frame.x & 1u) == 0u ? 0. : abs(v - old.x) + 2. * abs(y - old.y);
+  float trigger = max(clamp(pulse, 0., 1.), max(0., old.z - 1. / 32.));
+  vec3 camera = (frame.z & 128u) == 0u ? vec3(-8.5, 2.1, -4.)
+                                       : vec3(-4.787248, 4.366606, .40631977);
+  float cameraWeight = 1. / (1. + length(gridPosition(slot) - camera) / 10.);
+  observation[i] = vec4(v, y, trigger, cameraWeight * v);
+  pilotLight[i] = vec4(light, dist);
+}

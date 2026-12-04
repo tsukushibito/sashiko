@@ -1,0 +1,16 @@
+#include "simple-header.glsl"
+void main() {
+  uint i = gl_GlobalInvocationID.x, g = i / 8u, oct = i % 8u;
+  if (g >= groups)
+    return;
+  if (oct == 0u)
+    marked[g] = 0u;
+  uvec3 origin = coords(g, groupDims) * 3u;
+  float peak = 0.;
+  for (uint j = 0u; j < 27u; ++j) {
+    uvec3 q = origin + coords(j, uvec3(3));
+    if (all(lessThan(q, dims)))
+      peak = max(peak, guide[linearIndex(q, dims) * 8u + oct].y);
+  }
+  groupWeight[i] = peak;
+}

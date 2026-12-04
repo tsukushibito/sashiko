@@ -1,0 +1,60 @@
+#include "trace-header.glsl"
+float visibility(uint p, vec3 d) {
+  uint s = physical(p);
+  vec3 pos = gridPosition(s) + probeOffset(s * bins) * stepLimit.xyz;
+  float dist;
+  int tri = intersect(pos, d, stepLimit.w, originBias.w * .004, dist);
+  float limit = plateHit(pos, d, dist);
+  for (uint i = 0u; i < panelCount(); ++i)
+    limit = min(limit, panelDistance(panels[i], pos, d, limit));
+  return limit == dist && tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.
+             ? -dist
+             : limit;
+}
+void accumulate(inout vec4 value, vec3 sampleValue, float cap) {
+  float count = min(cap, value.w);
+  value = vec4(mix(value.rgb, sampleValue, 1. / (count + 1.)),
+               min(cap, count + 1.));
+}
+vec3 moments(float dist) {
+  return vec3(abs(dist), dist * dist, float(dist < 0.));
+}
+void main() {
+  uint p = gl_WorkGroupID.x, cell = gl_LocalInvocationID.x,
+       idx = p * 64u + cell, oct = cell / 8u;
+  uint count = requests[idx];
+  requests[idx] = 0u;
+  if (work[p].x == 0u)
+    return;
+  uint pi = p * 8u + oct, opposite = p * 8u + (oct ^ 6u);
+  bool dynamic = (marked[proxy(p)] & (1u << oct)) != 0u;
+  bool quantized = guide[pi].y > 0.;
+  vec4 light = lightCache[idx], depth = depthCache[idx];
+  if ((frame.x & 1u) != 0u) {
+    if (pilotSeed(pi) % 8u == cell % 8u)
+      accumulate(light, pilotLight[pi].rgb, 63.);
+    if (pilotSeed(opposite) % 8u == cell % 8u)
+      accumulate(depth, moments(pilotLight[opposite].w), 63.);
+  }
+  for (uint j = 0u; j < count + uint(dynamic); ++j) {
+    bool lastDynamic = dynamic && j == count;
+    bool center = quantized || lastDynamic;
+    uint k = center ? hash(idx ^ hash(frame.z >> 8))
+                    : hash(idx ^ hash(frame.z >> 8) ^ hash(frame.x) ^ hash(j));
+    vec3 d = direction(
+        cell, center ? vec2(.5) : vec2(uniform01(k + 1u), uniform01(k + 2u)));
+    float distance, direct;
+    vec3 rgb = sampleRay(p, d, k, distance, direct, true);
+    float cap = lastDynamic ? 10. : 63.;
+    accumulate(light, rgb, cap);
+    accumulate(depth, moments(visibility(p, -d)), cap);
+  }
+  lightCache[idx] = light;
+  depthCache[idx] = depth;
+  if (count != 0u)
+    atomicAdd(work[p].y, count);
+  if (dynamic)
+    atomicAdd(work[p].z, 1u);
+  if (quantized && cell % 8u == 0u)
+    atomicAdd(work[p].w, 1u);
+}

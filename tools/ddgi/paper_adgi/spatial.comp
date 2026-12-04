@@ -1,0 +1,36 @@
+#include "simple-header.glsl"
+void main() {
+  uint i = gl_GlobalInvocationID.x, p = i / 8u, oct = i % 8u;
+  if (p >= sites)
+    return;
+  ivec3 q = ivec3(coords(p, dims));
+  float sum = 0.;
+  for (int d = -2; d <= 2; ++d) {
+    ivec3 n = q;
+    n[AXIS] += d;
+    if (n[AXIS] < 0 || n[AXIS] >= int(dims[AXIS]))
+      continue;
+    uint b = linearIndex(uvec3(n), dims) * 8u;
+#if AXIS == 0
+    sum += observation[b + oct].z +
+           .25 * (observation[b + (oct ^ 4u)].z +
+                  observation[b + (oct & 4u) + (oct + 1u) % 4u].z +
+                  observation[b + (oct & 4u) + (oct + 3u) % 4u].z);
+#elif AXIS == 1
+    sum += smoothX[b + oct];
+#else
+    sum += smoothY[b + oct];
+#endif
+  }
+#if AXIS == 0
+  smoothX[i] = sum;
+#elif AXIS == 1
+  smoothY[i] = sum;
+#else
+  float prior = observation[i].w, feedback = 0.;
+  for (uint j = 0u; j < 8u; ++j)
+    feedback += dot(lightCache[i * 8u + j].rgb, luma) * .125;
+  guide[i] = vec2(prior * exp(min(feedback / max(prior, 1e-8), 1.)),
+                  prior * sum / 218.75);
+#endif
+}
