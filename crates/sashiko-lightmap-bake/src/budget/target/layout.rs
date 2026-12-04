@@ -233,10 +233,14 @@ pub(super) fn choose(
     if let Some(cap) = policy.max_raw_bytes
         && best.0 > 0
     {
+        let mut extents = std::collections::BTreeMap::new();
+        for sheet in &winner {
+            *extents.entry(sheet.extent).or_insert(0usize) += 1;
+        }
         return Err(format!(
-            "surface plan requires {} bytes, exceeding {cap} by {} bytes",
+            "surface plan requires {} bytes, exceeding {cap} by {} bytes; {} stored bytes, {} pages (extent: count): {extents:?}",
             cap + best.0,
-            best.0
+            best.0, best.1, best.2
         )
         .into());
     }

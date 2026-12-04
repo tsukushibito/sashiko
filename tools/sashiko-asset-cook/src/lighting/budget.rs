@@ -23,7 +23,7 @@ struct Recipe {
     #[serde(default = "default_denoise")]
     denoise: bool,
     #[serde(default)]
-    adaptive: bool,
+    adaptive: Option<bool>,
     #[serde(default)]
     surface_error_target: Option<f32>,
     #[serde(default)]
@@ -35,6 +35,13 @@ struct Recipe {
     probe_primitives: Vec<usize>,
 }
 
+impl Recipe {
+    fn target(&self) -> Option<f32> {
+        self.surface_error_target
+            .or_else(|| self.adaptive.is_none().then_some(0.1))
+    }
+}
+
 #[derive(Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct ExperimentalCriteria {
@@ -43,6 +50,18 @@ struct ExperimentalCriteria {
     extra_sites: Sites,
     seed_offset: u32,
     audit: bool,
+}
+
+impl ExperimentalCriteria {
+    fn standard() -> Self {
+        Self {
+            direct: true,
+            contrast_weight: 0.,
+            extra_sites: Sites::Uniform,
+            seed_offset: 2027,
+            audit: true,
+        }
+    }
 }
 
 #[derive(Default, Deserialize, serde::Serialize)]
@@ -211,7 +230,7 @@ fn budgeted_page(
     let mut texture_bytes = (side * side * 32 - 8) / 3;
     loop {
         let mut options = BakeOptions::new(texture_bytes, recipe.samples);
-        if recipe.adaptive {
+        if recipe.adaptive == Some(true) {
             options.allocation = Allocation::Adaptive;
         }
         let result = baker.bake_with_attributes(
@@ -253,14 +272,15 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     if !recipe.texels_per_metre.is_normal() || recipe.texels_per_metre <= 0. {
         return Err("invalid texel density".into());
     }
-    if let Some(target) = recipe.surface_error_target
-        && (!target.is_normal() || target <= 0. || recipe.adaptive)
+    let target = recipe.target();
+    if let Some(target) = target
+        && (!target.is_normal() || target <= 0. || recipe.adaptive == Some(true))
     {
         return Err(
             "surface_error_target requires a finite positive fraction and adaptive=false".into(),
         );
     }
-    if recipe.experimental_surface_criteria.is_some() && recipe.surface_error_target.is_none() {
+    if recipe.experimental_surface_criteria.is_some() && target.is_none() {
         return Err("experimental_surface_criteria requires surface_error_target".into());
     }
     let published = fs::read(dir.join("scene.json"))?;
@@ -372,7 +392,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             return Ok(());
         }
         let (mut receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
-        if let Some(target) = recipe.surface_error_target {
+        if let Some(target) = target {
             let normals = receivers
                 .iter_mut()
                 .map(|r| std::mem::take(&mut r.normals))
@@ -382,21 +402,22 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 .map(|r| std::mem::take(&mut r.uvs))
                 .collect::<Vec<_>>();
             use sashiko_lightmap_bake::{ExtraSites, SurfaceCriteria};
-            let criteria = recipe
+            let standard = ExperimentalCriteria::standard();
+            let c = recipe
                 .experimental_surface_criteria
                 .as_ref()
-                .map(|c| SurfaceCriteria {
-                    direct: c.direct,
-                    contrast_weight: c.contrast_weight,
-                    extra_sites: match c.extra_sites {
-                        Sites::None => ExtraSites::None,
-                        Sites::Uniform => ExtraSites::Uniform,
-                        Sites::NormalVariation => ExtraSites::NormalVariation,
-                    },
-                    seed_offset: c.seed_offset,
-                    audit: c.audit,
-                })
-                .unwrap_or_default();
+                .unwrap_or(&standard);
+            let criteria = SurfaceCriteria {
+                direct: c.direct,
+                contrast_weight: c.contrast_weight,
+                extra_sites: match c.extra_sites {
+                    Sites::None => ExtraSites::None,
+                    Sites::Uniform => ExtraSites::Uniform,
+                    Sites::NormalVariation => ExtraSites::NormalVariation,
+                },
+                seed_offset: c.seed_offset,
+                audit: c.audit,
+            };
             let placement_ids: Vec<_> = receivers.iter().map(|r| r.placement).collect();
             let packing = sashiko_lightmap_bake::SurfacePacking {
                 mesh_placements: &placement_ids,
@@ -434,7 +455,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             eprintln!("Surface error target {target}: planned {required} uncompressed bytes");
             let r = &plan.report;
             target_report = Some(
-                serde_json::json!({"target":target,"experimental_criteria":recipe.experimental_surface_criteria,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"rotated_charts":r.rotated_charts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
+                serde_json::json!({"target":target,"experimental_criteria":c,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"rotated_charts":r.rotated_charts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
             );
             while let Some(page) = baker.bake_next_surface_page(&mut plan)? {
                 store_page(page, &receivers, &meshes, &mut baker)?;
@@ -470,7 +491,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 for (r, _) in &mut receivers[measurement_start..] {
                     r.evaluation_stride = pending.div_ceil(512).max(1);
                 }
-                if recipe.surface_error_target.is_none() {
+                if target.is_none() {
                     flush(&mut receivers)?;
                 }
                 measurement_start = receivers.len();
@@ -531,7 +552,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         out.join("atlas.json"),
         serde_json::to_vec_pretty(
             &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
-        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"surface_error_target":target_report,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
+        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive.unwrap_or(false),"surface_error_target":target_report,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
         "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or_else(|| Settings::default().rough_reflection_lightmaps),
         "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
@@ -544,6 +565,19 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
 mod tests {
     use super::Recipe;
     use serde_json::json;
+
+    #[test]
+    fn omitted_allocation_uses_ten_percent_and_explicit_modes_are_preserved() {
+        let mut options = json!({"samples": 2048, "texels_per_metre": 32});
+        let target = |options| serde_json::from_value::<Recipe>(options).unwrap().target();
+        assert_eq!(target(options.clone()), Some(0.1));
+        for adaptive in [true, false] {
+            options["adaptive"] = json!(adaptive);
+            assert_eq!(target(options.clone()), None);
+        }
+        options["surface_error_target"] = json!(0.05);
+        assert_eq!(target(options), Some(0.05));
+    }
 
     #[test]
     fn surface_compression_defaults_on_and_can_be_disabled() {
