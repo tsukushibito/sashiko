@@ -94,6 +94,44 @@ fn fill_capture<T: Send>(output: &mut [T], sample: impl Fn(usize) -> T + Sync) {
         });
 }
 
+pub(crate) fn capture_range(probe: ReflectionProbeDesc) -> f32 {
+    (0..3)
+        .map(|axis| f64::from(probe.max[axis]) - f64::from(probe.min[axis]))
+        .map(|extent| extent * extent)
+        .sum::<f64>()
+        .sqrt()
+        .min(f32::MAX as f64) as f32
+}
+
+pub(crate) fn append_levels(capture: &[Vec3], filtered: &mut [Vec3], bytes: &mut Vec<u8>) {
+    for level in 0..ReflectionProbes::LEVELS {
+        let height = H >> level;
+        let colors = if level == 0 {
+            capture
+        } else {
+            let values = &mut filtered[..W * height];
+            fill_capture(values, |i| {
+                filter(
+                    capture,
+                    W,
+                    direction(i % W, i / W, W, height),
+                    level as f32 / (ReflectionProbes::LEVELS - 1) as f32,
+                )
+            });
+            &*values
+        };
+        for color in colors {
+            for v in color.iter().copied().chain([1.]) {
+                bytes.extend(v.to_le_bytes());
+            }
+        }
+        let last_row = bytes.len() - W * 16..bytes.len();
+        for _ in height..height.next_multiple_of(4) {
+            bytes.extend_from_within(last_row.clone());
+        }
+    }
+}
+
 impl BakeScene {
     /// Bake one range-addressable static capture with BC6H radiance and a separate
     /// level-zero plane of radial distances in metres. Misses use the box diagonal.
@@ -103,12 +141,7 @@ impl BakeScene {
         light: crate::Lighting,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let atlas = self.bake_reflection_probes(&[probe], [light])?;
-        let far = (0..3)
-            .map(|axis| f64::from(probe.max[axis]) - f64::from(probe.min[axis]))
-            .map(|extent| extent * extent)
-            .sum::<f64>()
-            .sqrt()
-            .min(f32::MAX as f64) as f32;
+        let far = capture_range(probe);
         let mut depths = vec![far; W * H];
         fill_capture(&mut depths, |i| {
             self.trace(probe.position, direction(i % W, i / W, W, H), far)
@@ -152,32 +185,7 @@ impl BakeScene {
                     }
                     sum
                 });
-                for level in 0..ReflectionProbes::LEVELS {
-                    let height = H >> level;
-                    let colors = if level == 0 {
-                        capture.as_slice()
-                    } else {
-                        let values = &mut filtered[..W * height];
-                        fill_capture(values, |i| {
-                            filter(
-                                &capture,
-                                W,
-                                direction(i % W, i / W, W, height),
-                                level as f32 / (ReflectionProbes::LEVELS - 1) as f32,
-                            )
-                        });
-                        &*values
-                    };
-                    for color in colors {
-                        for v in color.iter().copied().chain([1.]) {
-                            bytes.extend(v.to_le_bytes());
-                        }
-                    }
-                    let last_row = bytes.len() - W * 16..bytes.len();
-                    for _ in height..height.next_multiple_of(4) {
-                        bytes.extend_from_within(last_row.clone());
-                    }
-                }
+                append_levels(&capture, &mut filtered, &mut bytes);
             }
         }
         Ok(ReflectionProbes::new(

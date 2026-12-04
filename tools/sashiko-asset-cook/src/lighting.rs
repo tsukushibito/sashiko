@@ -443,7 +443,8 @@ fn bake_backend() -> Result<BakeBackend, Error> {
     Ok(match std::env::var("SASHIKO_BAKE_BACKEND").as_deref() {
         Ok("cpu") => BakeBackend::Cpu,
         Ok("auto") => BakeBackend::Auto,
-        Ok("vulkan-rt") => BakeBackend::VulkanRayQuery,
+        Ok("vulkan-rt") if cfg!(feature = "bake-vulkan") => BakeBackend::VulkanRayQuery,
+        Ok("vulkan-rt") => return Err("vulkan-rt requires the bake-vulkan feature".into()),
         Err(std::env::VarError::NotPresent) if cfg!(feature = "bake-vulkan") => BakeBackend::Auto,
         Err(std::env::VarError::NotPresent) => BakeBackend::Cpu,
         _ => return Err("SASHIKO_BAKE_BACKEND must be cpu, auto, or vulkan-rt".into()),

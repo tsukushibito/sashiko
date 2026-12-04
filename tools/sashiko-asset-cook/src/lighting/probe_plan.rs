@@ -1,7 +1,7 @@
 //! Shared probe cooking and publication for surface bakes and probe-only updates.
 use super::*;
-use rayon::prelude::*;
-use sashiko_asset::scene::{ReflectionCapture, ReflectionCatalog, SceneReflections};
+
+use sashiko_asset::scene::{ReflectionCatalog, SceneReflections};
 use sashiko_lighting_bake::ProbeBudget;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -57,7 +57,7 @@ pub(super) fn products(
             &input.probe_receivers[..input.primitive_count],
             settings.probe_budget,
             &settings.irradiance_probes,
-            format!("{probe_backend:?}"),
+            format!("{:?}", input.backend),
         ))?);
         return probe_cache::get_or_bake(
             dir,
@@ -80,7 +80,7 @@ pub(super) fn products(
         scene,
         settings,
         input.geometry,
-        probe_backend,
+        input.backend,
         input.fallback,
         input.primitive_count,
     )?;
@@ -118,7 +118,7 @@ pub(super) fn products(
                 .iter()
                 .all(|p| store.load(&p.radiance_depth).is_ok())
         },
-        || reflections::bake(dir, scene, settings, store, world, light, input.fallback),
+        || reflections::bake(dir, scene, settings, store, input),
     )?;
     check_budget(settings.probe_budget, diffuse, &reflections)?;
     Ok((diffuse, reflections))
@@ -259,31 +259,7 @@ fn auto(
     volume.write(&mut data)?;
     let diffuse = object(dir, &data)?;
     ranked.truncate(count);
-    let mut captures = Vec::with_capacity(ranked.len());
-    // Bound the number of in-flight atlases. Indexed collection preserves the
-    // placement ranking, and only the caller publishes content-addressed blobs.
-    for batch in ranked.chunks_mut(8) {
-        let blobs: Result<Vec<_>, String> = batch
-            .par_iter()
-            .map(|fitted| {
-                world
-                    .bake_reflection_capture(fitted.probe, input.light)
-                    .map_err(|error| error.to_string())
-            })
-            .collect();
-        for (fitted, blob) in batch.iter_mut().zip(blobs?) {
-            let p = fitted.probe;
-            let reference = object(dir, &blob)?;
-            captures.push(ReflectionCapture {
-                position: p.position,
-                min: p.min,
-                max: p.max,
-                blend_distance: p.blend_distance,
-                receivers: std::mem::take(&mut fitted.receivers),
-                radiance_depth: reference,
-            });
-        }
-    }
+    let captures = reflections::bake_ranked(dir, input, &mut ranked)?;
     let catalog = ReflectionCatalog {
         captures,
         resident_probes,

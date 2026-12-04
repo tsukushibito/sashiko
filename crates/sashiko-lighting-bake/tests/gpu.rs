@@ -371,3 +371,55 @@ fn vulkan_visibility_masks_and_distances() {
 fn d3d12_visibility_masks_and_distances() {
     check_visibility(BakeBackend::D3D12);
 }
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires Vulkan ray queries"]
+fn reflection_capture_preserves_radiance_and_radial_depth() {
+    use sashiko_lighting_bake::{ReflectionProbeDesc, ReflectionTracer, Sun};
+    use sashiko_renderer::pbr::ReflectionProbes;
+
+    let scene = BakeScene::new(
+        vec![Triangle {
+            positions: [[-2., 1., -2.], [2., 1., -2.], [0., 1., 2.]],
+            uv: [[0.; 2]; 3],
+            material: 0,
+        }],
+        vec![Material {
+            diffuse: [0.; 3],
+            emissive_nits: [2., 1., 0.5],
+            ..Default::default()
+        }],
+        vec![],
+    )
+    .unwrap();
+    let light = Lighting {
+        sun: Sun::OFF,
+        environment: None,
+        sky_rgb_nits: [0.125; 3],
+    };
+    let mut tracer = ReflectionTracer::prepare(&scene, light)
+        .unwrap()
+        .expect("Vulkan Ray Query");
+    for x in [0., 0.75] {
+        let p = ReflectionProbeDesc {
+            position: [x, 0., 0.],
+            min: [-2.; 3],
+            max: [2.; 3],
+            blend_distance: 0.5,
+        };
+        let cpu = scene.bake_reflection_capture(p, light).unwrap();
+        let gpu = tracer.bake(p).unwrap();
+        let expected = ReflectionProbes::decode_capture(&cpu).unwrap();
+        let actual = ReflectionProbes::decode_capture(&gpu).unwrap();
+        for (a, b) in actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0)
+        {
+            assert!((f32::from_le_bytes(*a) - f32::from_le_bytes(*b)).abs() < 1e-4);
+        }
+    }
+    tracer.finish().unwrap();
+}

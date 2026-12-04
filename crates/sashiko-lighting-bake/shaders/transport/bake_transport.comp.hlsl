@@ -23,6 +23,27 @@ float3 incoming(Table t, float3 o, float3 d, uint scenario, uint seed) {
     }
     return val + (trace_ray(t, o, d, 3.402823e38, true, hit) ? 0 : weight * sky_radiance(t,d,sky,yaw));
 }
+#ifdef BAKE_REFLECTION
+// One pixel per group. Preserve the CPU sample sequence and accumulation order.
+groupshared float3 samples_rgb[8];
+[numthreads(8, 1, 1)]
+void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    Table t = table();
+    Receiver pixel = jobs[group.x];
+    uint index = asuint(pixel.normal.w) + group.x;
+    samples_rgb[lane] = incoming(t, pixel.p.xyz, pixel.normal.xyz, 0, index * 8 + lane);
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) {
+        float3 sum = 0;
+        [unroll] for (uint i = 0; i < 8; i++) sum += samples_rgb[i] * 0.125;
+        Hit hit;
+        float depth = pixel.p.w;
+        if (trace_ray(t, pixel.p.xyz, pixel.normal.xyz, depth, false, hit)) depth = hit.dist;
+        result[2 * group.x] = float4(sum, depth);
+        result[2 * group.x + 1] = 0;
+    }
+}
+#else
 #ifdef BAKE_SURFACE
 static const uint COEFFICIENTS = 1;
 #elif defined(BAKE_L2)
@@ -128,3 +149,4 @@ groupshared float3 sums[32][TERMS];
     }
 #endif
 }
+#endif

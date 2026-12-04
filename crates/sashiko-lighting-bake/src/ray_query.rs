@@ -9,10 +9,12 @@ pub use static_scene::{
 #[cfg(feature = "film")]
 pub(crate) mod film;
 mod geometry;
+mod reflection;
 use crate::{BakeScene, Lighting, SurfaceSample};
 use ash::vk;
 use device::{Buffer, Commands, Device, barrier};
 use geometry::Acceleration;
+pub use reflection::ReflectionTracer;
 use sashiko_renderer::core::vulkan::{ValidationMonitor, VulkanRuntime};
 use std::{error::Error, sync::Arc};
 use vk::BufferUsageFlags as Usage;
@@ -292,7 +294,7 @@ impl<const N: usize> Transport<N> {
             Memory::HOST_ACCESS_RANDOM,
         )?;
         let pipeline = Pipeline::new(&dev, [&world, &input, &output], &tlas, shader)?;
-        eprintln!("Baking surface lightmaps with Vulkan Ray Query");
+        eprintln!("Baking with Vulkan Ray Query");
         Ok(Some(Self {
             execution,
             pipeline,

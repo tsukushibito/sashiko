@@ -19,6 +19,15 @@ $variants = @(
         SpirvVersion = 0x00010500
     }
     @{
+        Name = 'bake_reflection_rt.comp'
+        Source = $source
+        Defines = @('BAKE_REFLECTION=1', 'BAKE_RAY_QUERY=1')
+        Profile = 'cs_6_5'
+        SpirvTarget = 'vulkan1.2'
+        SpirvOptions = @('-fspv-extension=SPV_KHR_ray_query', '-fvk-use-dx-layout')
+        SpirvVersion = 0x00010500
+    }
+    @{
         Name = 'film_primary.comp'
         Source = 'film_primary.comp.hlsl'
         Defines = @()

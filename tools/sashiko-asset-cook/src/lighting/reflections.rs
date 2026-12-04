@@ -1,16 +1,17 @@
 use super::*;
-use sashiko_asset::scene::ReflectionCatalog;
-use sashiko_lighting_bake::Lighting;
+use rayon::prelude::*;
+use sashiko_asset::scene::{ReflectionCapture, ReflectionCatalog};
+use sashiko_lighting_bake::RankedCapture;
 
 pub(super) fn bake(
     dir: &Path,
     scene: &ScenePackage,
     settings: &Settings,
     store: &ObjectStore,
-    world: &BakeScene,
-    light: Lighting,
-    fallback: (Vec3, Vec3),
+    input: &BakeInputs,
 ) -> Result<ReflectionCatalog, Error> {
+    let world = &input.world;
+    let light = input.light;
     let probes = if let Some(b) = scene
         .baked
         .as_ref()
@@ -94,7 +95,7 @@ pub(super) fn bake(
         probes
     };
     let probes = if probes.is_empty() {
-        let (lo, hi) = fallback;
+        let (lo, hi) = input.fallback;
         vec![ReflectionProbeDesc {
             min: (lo - Vec3::ONE).to_array(),
             max: (hi + Vec3::ONE).to_array(),
@@ -121,20 +122,87 @@ pub(super) fn bake(
     {
         return Err("resident_probes must be 1..32 and blended_probes must be 1..4".into());
     }
-    let mut captures = Vec::with_capacity(probes.len());
-    for p in probes {
-        captures.push(sashiko_asset::scene::ReflectionCapture {
-            position: p.position,
-            min: p.min,
-            max: p.max,
-            blend_distance: p.blend_distance,
+    let mut ranked: Vec<_> = probes
+        .into_iter()
+        .map(|probe| RankedCapture {
+            probe,
+            gain: 0.,
             receivers: Vec::new(),
-            radiance_depth: object(dir, &world.bake_reflection_capture(p, light)?)?,
-        });
-    }
+        })
+        .collect();
+    let captures = bake_ranked(dir, input, &mut ranked)?;
     Ok(ReflectionCatalog {
         resident_probes,
         blended_probes,
         captures,
     })
+}
+
+pub(super) fn bake_ranked(
+    dir: &Path,
+    input: &BakeInputs,
+    ranked: &mut [RankedCapture],
+) -> Result<Vec<ReflectionCapture>, Error> {
+    #[cfg(feature = "bake-vulkan")]
+    let mut gpu = if matches!(
+        input.backend,
+        BakeBackend::Auto | BakeBackend::Vulkan | BakeBackend::VulkanRayQuery
+    ) {
+        match sashiko_lighting_bake::ReflectionTracer::prepare(&input.world, input.light) {
+            Ok(None) if input.backend == BakeBackend::VulkanRayQuery => {
+                return Err("reflection ray queries unavailable".into());
+            }
+            Ok(tracer) => tracer,
+            Err(error) if input.backend == BakeBackend::Auto => {
+                eprintln!("Reflection ray query initialization: {error}");
+                None
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let mut captures = Vec::with_capacity(ranked.len());
+    // Bound the number of in-flight atlases. Indexed collection preserves the
+    // placement ranking, and only the caller publishes content-addressed blobs.
+    for batch in ranked.chunks_mut(8) {
+        let cpu = || -> Result<Vec<_>, String> {
+            batch
+                .par_iter()
+                .map(|fitted| {
+                    input
+                        .world
+                        .bake_reflection_capture(fitted.probe, input.light)
+                        .map_err(|error| error.to_string())
+                })
+                .collect()
+        };
+        #[cfg(feature = "bake-vulkan")]
+        let blobs = match &mut gpu {
+            Some(tracer) => batch
+                .iter()
+                .map(|p| tracer.bake(p.probe))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => cpu()?,
+        };
+        #[cfg(not(feature = "bake-vulkan"))]
+        let blobs = cpu()?;
+        for (fitted, blob) in batch.iter_mut().zip(blobs) {
+            let p = fitted.probe;
+            let reference = object(dir, &blob)?;
+            captures.push(ReflectionCapture {
+                position: p.position,
+                min: p.min,
+                max: p.max,
+                blend_distance: p.blend_distance,
+                receivers: std::mem::take(&mut fitted.receivers),
+                radiance_depth: reference,
+            });
+        }
+    }
+    #[cfg(feature = "bake-vulkan")]
+    if let Some(tracer) = gpu {
+        tracer.finish()?;
+    }
+    Ok(captures)
 }
