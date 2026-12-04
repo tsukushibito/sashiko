@@ -4,6 +4,7 @@ use crate::{
     reflections::{direction, filter},
     sub, unit,
 };
+use rayon::prelude::*;
 use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
@@ -120,6 +121,10 @@ impl Candidate {
         let mut gain = [0.; 2];
         for &(j, t) in &self.terms {
             let mut blend = blends[j];
+            // The new slot follows every occupied slot, so a tie cannot displace it.
+            if t.weight <= blend.0[3].weight {
+                continue;
+            }
             blend.add(Term { slot, ..t }, 4);
             gain[sites[j].holdout] += f64::from(errors[j] - blend.error(&sites[j]));
         }
@@ -133,7 +138,7 @@ impl Candidate {
         blends: &[Blend],
         errors: &[f32],
         slot: usize,
-        evaluate: impl Fn(ReflectionProbeDesc) -> Candidate,
+        mut evaluate: impl FnMut(ReflectionProbeDesc) -> Candidate,
     ) -> ([f64; 2], usize) {
         let mut gain = self.gain(sites, blends, errors, slot);
         let mut accepted = 0;
@@ -159,54 +164,88 @@ impl Candidate {
         sites: &[Sample],
         light: Lighting,
     ) -> Self {
+        CaptureObservations::default().evaluate(scene, probe, sites, light, &[])
+    }
+}
+
+// All trial boxes for one origin see the same scene. Only box projection and
+// edge fade change. Cache visibility lazily as larger boxes reach new sites.
+#[derive(Default)]
+struct CaptureObservations {
+    capture: Option<Vec<Vec3>>,
+    depths: std::collections::HashMap<(usize, usize), f32>,
+    visibility: Vec<Option<f32>>,
+}
+
+impl CaptureObservations {
+    fn evaluate(
+        &mut self,
+        scene: &BakeScene,
+        probe: ReflectionProbeDesc,
+        sites: &[Sample],
+        light: Lighting,
+        blends: &[Blend],
+    ) -> Candidate {
         let mut terms = Vec::new();
-        let mut capture = None;
-        let mut depths = std::collections::HashMap::new();
         for (j, site) in sites.iter().enumerate() {
             let p = site.position;
             let edge = (0..3)
                 .map(|k| (p[k] - probe.min[k]).min(probe.max[k] - p[k]))
                 .fold(f32::INFINITY, f32::min);
+            let fade = (edge / probe.blend_distance).min(1.);
             if edge <= 0. || dot(sub(probe.position, p), site.normal) <= 0. {
                 continue;
             }
-            let start = std::array::from_fn(|k| p[k] + 0.002 * site.normal[k]);
-            let delta = sub(probe.position, start);
-            let distance = dot(delta, delta).sqrt();
-            if distance > 0.002
-                && scene
-                    .trace(start, delta.map(|x| x / distance), distance - 0.002)
-                    .is_some()
-            {
-                continue;
-            }
-            let visibility = visibility(sub(p, probe.position), site.normal, |x, y, tap| {
-                *depths.entry((x, y)).or_insert_with(|| {
-                    scene
-                        .trace(probe.position, tap, f32::INFINITY)
-                        .map_or(f32::INFINITY, |hit| hit.distance)
+            let mut trace = || {
+                let start = std::array::from_fn(|k| p[k] + 0.002 * site.normal[k]);
+                let delta = sub(probe.position, start);
+                let distance = dot(delta, delta).sqrt();
+                if distance > 0.002
+                    && scene
+                        .trace(start, delta.map(|x| x / distance), distance - 0.002)
+                        .is_some()
+                {
+                    return 0.;
+                }
+                visibility(sub(p, probe.position), site.normal, |x, y, tap| {
+                    *self.depths.entry((x, y)).or_insert_with(|| {
+                        scene
+                            .trace(probe.position, tap, f32::INFINITY)
+                            .map_or(f32::INFINITY, |hit| hit.distance)
+                    })
                 })
-            });
-            if visibility <= 0. {
+            };
+            let visible = match self.visibility.get_mut(j) {
+                Some(v) => *v.get_or_insert_with(trace),
+                None => trace(),
+            };
+            let weight = fade * visible;
+            if visible <= 0. || blends.get(j).is_some_and(|b| weight <= b.0[3].weight) {
                 continue;
             }
-            let pixels = capture.get_or_insert_with(|| sharp_preview(scene, probe.position, light));
-            let color = filter(
-                pixels,
-                WIDTH,
-                projected_ray(&probe, p, site.reflected),
-                site.roughness,
-            );
             terms.push((
                 j,
                 Term {
-                    weight: (edge / probe.blend_distance).min(1.) * visibility,
-                    color,
-                    slot: 0,
+                    weight,
+                    ..Term::default()
                 },
             ));
         }
-        Self { probe, terms }
+        if !terms.is_empty() {
+            let pixels = self
+                .capture
+                .get_or_insert_with(|| sharp_preview(scene, probe.position, light));
+            terms.par_iter_mut().with_min_len(32).for_each(|(j, t)| {
+                let site = &sites[*j];
+                t.color = filter(
+                    pixels,
+                    WIDTH,
+                    projected_ray(&probe, site.position, site.reflected),
+                    site.roughness,
+                );
+            });
+        }
+        Candidate { probe, terms }
     }
 }
 
@@ -451,7 +490,7 @@ impl BakeScene {
             }
             (wide != *p).then_some(wide)
         });
-        let mut candidates: Vec<_> = seed
+        let boxes: Vec<_> = seed
             .iter()
             .copied()
             .chain(wide)
@@ -460,6 +499,9 @@ impl BakeScene {
                     .into_iter()
                     .filter_map(|p| self.receiver_box(p, spacing)),
             )
+            .collect();
+        let mut candidates: Vec<_> = boxes
+            .into_par_iter()
             .map(|p| Candidate::new(self, p, &sites, light))
             .filter(|c| !c.terms.is_empty())
             .collect();
@@ -475,12 +517,17 @@ impl BakeScene {
             let slot = result.len();
             let mut best = None;
             let mut best_gain = 0.;
-            for (i, c) in candidates.iter().enumerate() {
-                let confirmed = gains[i].get_or_insert_with(|| {
-                    let gain = c.gain(&sites, &blends, &errors, slot);
-                    2. * gain[0].min(gain[1])
+            candidates
+                .par_iter()
+                .zip(&mut gains)
+                .for_each(|(c, cached)| {
+                    cached.get_or_insert_with(|| {
+                        let gain = c.gain(&sites, &blends, &errors, slot);
+                        2. * gain[0].min(gain[1])
+                    });
                 });
-                let confirmed = *confirmed;
+            for (i, confirmed) in gains.iter().enumerate() {
+                let confirmed = confirmed.unwrap();
                 if confirmed > best_gain {
                     best = Some(i);
                     best_gain = confirmed;
@@ -489,16 +536,21 @@ impl BakeScene {
             let Some(i) = best else { break };
             gains.swap_remove(i);
             let mut c = candidates.swap_remove(i);
-            // Grow this capture before spending another slot. Recompute box
-            // projection as well as visibility on exactly the same receivers.
+            let mut observations = CaptureObservations {
+                visibility: vec![None; sites.len()],
+                ..Default::default()
+            };
             let (gain, grown) = c.fit_extent(bounds, &sites, &blends, &errors, slot, |probe| {
-                Candidate::new(self, probe, &sites, light)
+                observations.evaluate(self, probe, &sites, light, &blends)
             });
             expansions += grown;
             best_gain = 2. * gain[0].min(gain[1]);
             changed.fill(false);
             let mut representatives = [None; 8];
             for (j, t) in c.terms {
+                if t.weight <= blends[j].0[3].weight {
+                    continue;
+                }
                 let before = errors[j];
                 blends[j].add(Term { slot, ..t }, 4);
                 errors[j] = blends[j].error(&sites[j]);
@@ -658,15 +710,19 @@ mod tests {
             }
             let blends = vec![Blend::default(); sites.len()];
             let errors: Vec<_> = sites.iter().zip(&blends).map(|(s, b)| b.error(s)).collect();
-            let evaluate = |p| Candidate::new(&scene, p, &sites, Lighting::uniform_sky([0.; 3]));
-            let mut c = evaluate(probe);
+            let light = Lighting::uniform_sky([0.; 3]);
+            let mut c = Candidate::new(&scene, probe, &sites, light);
+            let mut observations = CaptureObservations {
+                visibility: vec![None; sites.len()],
+                ..Default::default()
+            };
             c.fit_extent(
                 Some(([-4., 0., -1.], [4., 2., 1.])),
                 &sites,
                 &blends,
                 &errors,
                 0,
-                evaluate,
+                |p| observations.evaluate(&scene, p, &sites, light, &blends),
             );
             c.probe.max[0]
         };

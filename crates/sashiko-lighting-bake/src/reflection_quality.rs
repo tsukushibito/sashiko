@@ -112,12 +112,15 @@ fn receivers(
 }
 
 pub(crate) fn sharp_preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {
-    let mut sharp = vec![[0.; 3]; WIDTH * WIDTH / 2];
-    parallel_fill(&mut sharp, 128, |i| {
-        let ray = direction(i % WIDTH, i / WIDTH, WIDTH, WIDTH / 2);
-        scene.incoming(position, ray, light, &mut (i as u32))
-    });
-    sharp
+    use rayon::prelude::*;
+    (0..WIDTH * WIDTH / 2)
+        .into_par_iter()
+        .with_min_len(128)
+        .map(|i| {
+            let ray = direction(i % WIDTH, i / WIDTH, WIDTH, WIDTH / 2);
+            scene.incoming(position, ray, light, &mut (i as u32))
+        })
+        .collect()
 }
 
 fn preview(scene: &BakeScene, position: Vec3, light: Lighting) -> Vec<Vec3> {

@@ -2567,6 +2567,7 @@ dependencies = [
  "ash",
  "glam 0.30.10",
  "half",
+ "rayon",
  "sashiko-asset",
  "sashiko-renderer",
  "sha2",
