@@ -24,6 +24,8 @@ struct Recipe {
     denoise: bool,
     #[serde(default)]
     adaptive: bool,
+    #[serde(default)]
+    surface_error_target: Option<f32>,
     /// Trace independent high-sample receivers for offline quality measurement.
     #[serde(default)]
     evaluate: bool,
@@ -41,6 +43,7 @@ pub(super) fn default_denoise() -> bool {
 
 struct Receiver {
     placement: usize,
+    evaluation_stride: usize,
     sources: Vec<u32>,
     normals: Vec<[[f32; 3]; 3]>,
     uvs: Vec<[[f32; 2]; 3]>,
@@ -51,20 +54,17 @@ fn evaluate(
     baker: &mut SceneBaker,
     receivers: &[Receiver],
     meshes: &[Mesh],
+    measured: &mut HashSet<(usize, u32)>,
 ) -> Result<Vec<serde_json::Value>, Error> {
     // A fixed set of source triangle centres, independent of any adaptive splits.
-    let stride = receivers
-        .iter()
-        .map(|r| r.sources.len())
-        .sum::<usize>()
-        .div_ceil(512)
-        .max(1);
     let mut points = Vec::new();
     let mut estimates = Vec::new();
-    let mut ids = HashSet::new();
     for face in &page.faces {
         let id = (face.mesh, face.source_triangle);
-        if !face.source_triangle.is_multiple_of(stride) || ids.contains(&id) {
+        let rec = &receivers[id.0];
+        let source = (rec.placement, rec.sources[id.1]);
+        if !face.source_triangle.is_multiple_of(rec.evaluation_stride) || measured.contains(&source)
+        {
             continue;
         }
         let [a, b, c] = face.barycentric.map(|p| Vec2::new(p[1], p[2]));
@@ -76,8 +76,7 @@ fn evaluate(
         if weights.iter().any(|&x| x < -1e-5) {
             continue;
         }
-        ids.insert(id);
-        let rec = &receivers[id.0];
+        measured.insert(source);
         let [a, b, c] = meshes[id.0].triangles[id.1].map(Vec3::from);
         points.push(SurfaceSample {
             position: ((a + b + c) / 3.).into(),
@@ -161,6 +160,65 @@ fn write_page(
     Ok(())
 }
 
+fn budgeted_page(
+    baker: &mut SceneBaker<'_>,
+    recipe: &Recipe,
+    receivers: &mut [Receiver],
+    meshes: &[Mesh],
+) -> Result<BudgetLightmap, Error> {
+    let area: f64 = meshes
+        .iter()
+        .flat_map(|m| &m.triangles)
+        .map(|t| {
+            let [a, b, c] = t.map(Vec3::from);
+            f64::from((b - a).cross(c - a).length()) * 0.5
+        })
+        .sum();
+    // Size each page for its world area. Increase the budget only where
+    // the minimum chart interiors and their mandatory guards require it.
+    let mut side = 32usize;
+    while side < 1024 && ((side * side) as f64) < area * f64::from(recipe.texels_per_metre).powi(2)
+    {
+        side *= 2;
+    }
+    let normals: Vec<_> = receivers.iter().map(|r| r.normals.clone()).collect();
+    let uvs: Vec<_> = receivers
+        .iter_mut()
+        .map(|r| std::mem::take(&mut r.uvs))
+        .collect();
+    let mut compact = meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > side * side;
+    let mut texture_bytes = (side * side * 32 - 8) / 3;
+    loop {
+        let mut options = BakeOptions::new(texture_bytes, recipe.samples);
+        if recipe.adaptive {
+            options.allocation = Allocation::Adaptive;
+        }
+        let result = baker.bake_with_attributes(
+            meshes,
+            &normals,
+            compact.then_some(uvs.as_slice()),
+            options,
+        );
+        match result {
+            Ok(page) => return Ok(page),
+            Err(e) => {
+                let Some(limit) =
+                    e.downcast_ref::<sashiko_lightmap_bake::InsufficientTextureBudget>()
+                else {
+                    return Err(e);
+                };
+                if compact {
+                    if limit.minimum <= texture_bytes {
+                        return Err(e);
+                    }
+                    texture_bytes = limit.minimum;
+                }
+                compact = true;
+            }
+        }
+    }
+}
+
 pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), Error> {
     // Publish all pages, drawing records and measurements as one generation.
     // A failed retry cannot leave an existing manifest pointing at new pages.
@@ -173,6 +231,13 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     let recipe: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
     if !recipe.texels_per_metre.is_normal() || recipe.texels_per_metre <= 0. {
         return Err("invalid texel density".into());
+    }
+    if let Some(target) = recipe.surface_error_target
+        && (!target.is_normal() || target <= 0. || recipe.adaptive)
+    {
+        return Err(
+            "surface_error_target requires a finite positive fraction and adaptive=false".into(),
+        );
     }
     let published = fs::read(dir.join("scene.json"))?;
     let original =
@@ -236,72 +301,24 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let mut pages = Vec::new();
-    let mut receivers = Vec::new();
+    let mut receivers: Vec<(Receiver, Mesh)> = Vec::new();
+    let mut measurement_start = 0;
+    let mut measured = HashSet::new();
     let mut pending = 0;
     let mut zero_area = 0;
     let mut comparisons = Vec::new();
     let mut surface_bytes = 0u64;
-    let mut flush = |batch: &mut Vec<(Receiver, Mesh)>| -> Result<(), Error> {
-        if batch.is_empty() {
-            return Ok(());
-        }
-        let (mut receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
-        let area: f64 = meshes
-            .iter()
-            .flat_map(|m| &m.triangles)
-            .map(|t| {
-                let [a, b, c] = t.map(Vec3::from);
-                f64::from((b - a).cross(c - a).length()) * 0.5
-            })
-            .sum();
-        // Size each page for its world area. Increase the budget only where
-        // the minimum chart interiors and their mandatory guards require it.
-        let mut side = 32usize;
-        while side < 1024
-            && ((side * side) as f64) < area * f64::from(recipe.texels_per_metre).powi(2)
-        {
-            side *= 2;
-        }
-        let normals: Vec<_> = receivers.iter().map(|r| r.normals.clone()).collect();
-        let uvs: Vec<_> = receivers
-            .iter_mut()
-            .map(|r| std::mem::take(&mut r.uvs))
-            .collect();
-        let mut compact = meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > side * side;
-        let mut texture_bytes = (side * side * 32 - 8) / 3;
-        let result = loop {
-            let mut options = BakeOptions::new(texture_bytes, recipe.samples);
-            if recipe.adaptive {
-                options.allocation = Allocation::Adaptive;
-            }
-            let result = baker.bake_with_attributes(
-                &meshes,
-                &normals,
-                compact.then_some(uvs.as_slice()),
-                options,
-            );
-            match result {
-                Ok(page) => break page,
-                Err(e) => {
-                    let Some(limit) =
-                        e.downcast_ref::<sashiko_lightmap_bake::InsufficientTextureBudget>()
-                    else {
-                        return Err(e);
-                    };
-                    if compact {
-                        if limit.minimum <= texture_bytes {
-                            return Err(e);
-                        }
-                        texture_bytes = limit.minimum;
-                    }
-                    compact = true;
-                }
-            }
-        };
+    let mut target_report = None;
+    let mut store_page = |result: BudgetLightmap,
+                          receivers: &[Receiver],
+                          meshes: &[Mesh],
+                          baker: &mut SceneBaker<'_>|
+     -> Result<(), Error> {
         let index = pages.len();
-        let placements = receivers
+        let placements = result
+            .faces
             .iter()
-            .map(|r| r.placement)
+            .map(|f| receivers[f.mesh].placement)
             .collect::<HashSet<_>>()
             .len();
         let [pitch, rows] = super::budget_attach::payload_extent(result.size, placements)?;
@@ -312,9 +329,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         {
             return Err(format!("surface pages exceed the configured byte budget at page {index}: {surface_bytes} bytes").into());
         }
-        write_page(out, index, &result, &receivers)?;
+        write_page(out, index, &result, receivers)?;
         if recipe.evaluate {
-            comparisons.extend(evaluate(&result, &mut baker, &receivers, &meshes)?);
+            comparisons.extend(evaluate(&result, baker, receivers, meshes, &mut measured)?);
         }
         eprintln!(
             "Page {index}: {:?}, {} faces, {:.2}s",
@@ -324,6 +341,67 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         );
         pages.push(serde_json::json!({"size":result.size,"charts":result.chart_rects,"faces":result.faces.len(),"bytes":result.rgba16f.len()*8,
             "device":result.device,"layout_seconds":result.layout_time.as_secs_f64(),"probe_seconds":result.measure_time.as_secs_f64(),"trace_seconds":result.final_time.as_secs_f64()}));
+        Ok(())
+    };
+    let mut flush = |batch: &mut Vec<(Receiver, Mesh)>| -> Result<(), Error> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let (mut receivers, meshes): (Vec<_>, Vec<_>) = batch.drain(..).unzip();
+        if let Some(target) = recipe.surface_error_target {
+            let normals = receivers
+                .iter_mut()
+                .map(|r| std::mem::take(&mut r.normals))
+                .collect::<Vec<_>>();
+            let uvs = receivers
+                .iter_mut()
+                .map(|r| std::mem::take(&mut r.uvs))
+                .collect::<Vec<_>>();
+            let mut plan = baker.plan_surface(
+                &meshes,
+                &normals,
+                &uvs,
+                recipe.texels_per_metre,
+                target,
+                recipe.samples,
+            )?;
+            if recipe.evaluate {
+                for (r, n) in receivers.iter_mut().zip(normals) {
+                    r.normals = n;
+                }
+            } else {
+                drop(normals);
+            }
+            drop(uvs);
+            let mut required = 0u64;
+            for (extent, charts) in plan.layouts() {
+                let placements = charts
+                    .map(|mesh| receivers[mesh].placement)
+                    .collect::<HashSet<_>>();
+                let [pitch, rows] = super::budget_attach::payload_extent(extent, placements.len())?;
+                required += (pitch * rows * 16) as u64;
+            }
+            eprintln!("Surface error target {target}: planned {required} uncompressed bytes");
+            if let Some(cap) = recipe.max_surface_bytes
+                && required > cap
+            {
+                return Err(format!(
+                    "surface plan requires {required} bytes, exceeding {cap} by {} bytes",
+                    required - cap
+                )
+                .into());
+            }
+            let r = &plan.report;
+            target_report = Some(
+                serde_json::json!({"target":target,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
+            );
+            while let Some(page) = baker.bake_next_surface_page(&mut plan)? {
+                store_page(page, &receivers, &meshes, &mut baker)?;
+            }
+        } else {
+            let page = budgeted_page(&mut baker, &recipe, &mut receivers, &meshes)?;
+            store_page(page, &receivers, &meshes, &mut baker)?;
+        }
         Ok(())
     };
     let chunk_faces = if triangle_count <= 16384 { 16384 } else { 8192 };
@@ -348,7 +426,13 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             .enumerate()
         {
             if pending + indices.len() > 16384 {
-                flush(&mut receivers)?;
+                for (r, _) in &mut receivers[measurement_start..] {
+                    r.evaluation_stride = pending.div_ceil(512).max(1);
+                }
+                if recipe.surface_error_target.is_none() {
+                    flush(&mut receivers)?;
+                }
+                measurement_start = receivers.len();
                 pending = 0;
             }
             let mut triangles = Vec::new();
@@ -377,6 +461,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 receivers.push((
                     Receiver {
                         placement: id,
+                        evaluation_stride: 1,
                         sources,
                         normals,
                         uvs,
@@ -390,6 +475,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             }
         }
     }
+    for (r, _) in &mut receivers[measurement_start..] {
+        r.evaluation_stride = pending.div_ceil(512).max(1);
+    }
     flush(&mut receivers)?;
     baker.finish()?;
     if recipe.evaluate {
@@ -402,7 +490,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         out.join("atlas.json"),
         serde_json::to_vec_pretty(
             &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
-        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
+        "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive,"surface_error_target":target_report,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
         "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or_else(|| Settings::default().rough_reflection_lightmaps),
         "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,

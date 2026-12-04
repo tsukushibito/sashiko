@@ -109,7 +109,7 @@ fn reconstruct(uv: Vec2, [w, h]: Size, mut read: impl FnMut(usize) -> Vec3) -> V
     top.lerp(bottom, frac.y)
 }
 
-fn seam_loss(
+pub(in crate::budget) fn seam_loss(
     split: &Subdivision,
     sizes: &[Size],
     sample: &mut Sampler<'_>,

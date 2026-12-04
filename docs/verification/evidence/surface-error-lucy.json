@@ -1,0 +1,273 @@
+{
+  "area": {
+    "bake_seconds": 1.9369999999180436,
+    "attach_seconds": 24.141000000061467,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 1069152,
+    "stored_bytes": 73268,
+    "density": null,
+    "trace_seconds": 0.3014279,
+    "layout_seconds": 0.0142451,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 5.220747615469493,
+        "mae_per_seed": [
+          5.712035363484359,
+          5.712945851356931
+        ],
+        "bias": -3.4122276151987165,
+        "p95_max_rgb": 16.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.8": {
+    "bake_seconds": 0.7189999999245629,
+    "attach_seconds": 0.7189999999245629,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 1099872,
+    "stored_bytes": 77012,
+    "density": {
+      "area_m2_by_density": [
+        22.450736431793302,
+        0.014711928321048617,
+        0.0,
+        0.0020142815192230046,
+        0.15549506756360643,
+        0.0
+      ],
+      "cuts": 0,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0210307,
+      "measure_seconds": 0.1528939,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.800000011920929,
+      "unmet_area_m2": 0.0
+    },
+    "trace_seconds": 0.086765,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 8.16606418770266,
+        "mae_per_seed": [
+          8.569261387867833,
+          8.577814558328765
+        ],
+        "bias": -1.0368222957833242,
+        "p95_max_rgb": 25.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.4": {
+    "bake_seconds": 0.7820000000065193,
+    "attach_seconds": 0.6720000000204891,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 2150496,
+    "stored_bytes": 147060,
+    "density": {
+      "area_m2_by_density": [
+        21.99198726677332,
+        0.2325578979216516,
+        0.16351059020962566,
+        0.05649423028808087,
+        0.16387572157691466,
+        0.014532002427586121
+      ],
+      "cuts": 0,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0211906,
+      "measure_seconds": 0.1520266,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.4000000059604645,
+      "unmet_area_m2": 0.0037472596122825053
+    },
+    "trace_seconds": 0.1144676,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 8.051332561618706,
+        "mae_per_seed": [
+          8.455531636915037,
+          8.465370998422724
+        ],
+        "bias": -1.1877297374139437,
+        "p95_max_rgb": 24.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.2": {
+    "bake_seconds": 1.3900000000139698,
+    "attach_seconds": 0.8599999999860302,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 4251744,
+    "stored_bytes": 287156,
+    "density": {
+      "area_m2_by_density": [
+        21.045382601528217,
+        0.26074149378109723,
+        0.44000250479439273,
+        0.30806643750111107,
+        0.18017170042730868,
+        0.3885929711650533
+      ],
+      "cuts": 0,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0212416,
+      "measure_seconds": 0.1602633,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.20000000298023224,
+      "unmet_area_m2": 0.12027249274251517
+    },
+    "trace_seconds": 0.7515986,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 7.675558308455691,
+        "mae_per_seed": [
+          8.086756970817001,
+          8.098701623985432
+        ],
+        "bias": -1.3223363998835658,
+        "p95_max_rgb": 22.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.1": {
+    "bake_seconds": 1.984000000054948,
+    "attach_seconds": 1.0150000000139698,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 8454240,
+    "stored_bytes": 567348,
+    "density": {
+      "area_m2_by_density": [
+        8.362367402687596,
+        4.132262197381351,
+        4.421403651882429,
+        0.4553584664608934,
+        4.371008032863756,
+        0.8805579579211553
+      ],
+      "cuts": 1,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0210406,
+      "measure_seconds": 0.1278281,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.10000000149011612,
+      "unmet_area_m2": 0.5477023202229248
+    },
+    "trace_seconds": 1.3684895,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 5.47181549250963,
+        "mae_per_seed": [
+          5.945590734008922,
+          5.954942696804154
+        ],
+        "bias": -3.425404304001408,
+        "p95_max_rgb": 17.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.05": {
+    "bake_seconds": 5.375,
+    "attach_seconds": 1.0929999999934807,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 16859232,
+    "stored_bytes": 1127732,
+    "density": {
+      "area_m2_by_density": [
+        2.2615008145967295,
+        4.026960131537635,
+        7.106414735375438,
+        0.45539050438674167,
+        0.23502944251231384,
+        8.537662080788323
+      ],
+      "cuts": 3,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0211128,
+      "measure_seconds": 0.1591097,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.05000000074505806,
+      "unmet_area_m2": 7.075312641359233
+    },
+    "trace_seconds": 4.6226657,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 5.176773420523547,
+        "mae_per_seed": [
+          5.663011176323254,
+          5.664957386459793
+        ],
+        "bias": -3.4726447472634594,
+        "p95_max_rgb": 16.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  },
+  "0.02": {
+    "bake_seconds": 8.437000000034459,
+    "attach_seconds": 1.1099999999860302,
+    "source": "bc272026e72c3a44c95d6f09f325f99adef7c9b98293b2cda174ab0c0bdbfd26",
+    "page_count": 1,
+    "uncompressed_bytes": 16859232,
+    "stored_bytes": 1127732,
+    "density": {
+      "area_m2_by_density": [
+        0.24822443071570888,
+        6.024529232701752,
+        4.072488727106247,
+        0.38424557870894205,
+        0.1691104137498769,
+        11.724359326214653
+      ],
+      "cuts": 2,
+      "dimension_limited_area_m2": 0.0,
+      "layout_seconds": 0.0214607,
+      "measure_seconds": 0.1565969,
+      "nominal_texels_per_metre": 40.0,
+      "target": 0.019999999552965164,
+      "unmet_area_m2": 11.285537705339266
+    },
+    "trace_seconds": 7.5282538,
+    "layout_seconds": 0.0,
+    "samples": 2048,
+    "views": {
+      "room": {
+        "mae": 5.115868889746349,
+        "mae_per_seed": [
+          5.6029325155866045,
+          5.606679393188603
+        ],
+        "bias": -3.6351854484406627,
+        "p95_max_rgb": 16.0,
+        "reference_half_seed_mae": 2.3347058345687537,
+        "exposure": 2.6684751510620117
+      }
+    }
+  }
+}

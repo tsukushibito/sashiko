@@ -5,6 +5,7 @@ use super::subdivision::Cut;
 use crate::{Result, SurfaceSample};
 use glam::{Vec2, Vec3};
 pub(super) use refinement::refine_layout;
+pub(super) use refinement::seam_loss;
 use sashiko_lighting_bake::OpaqueSurfaceKernel;
 
 pub(super) fn trace(
@@ -27,7 +28,7 @@ pub(super) fn trace(
     Ok(out)
 }
 
-type Sampler<'a> = dyn FnMut(&[SurfaceSample], u32, u32) -> Result<Vec<Vec3>> + 'a;
+pub(super) type Sampler<'a> = dyn FnMut(&[SurfaceSample], u32, u32) -> Result<Vec<Vec3>> + 'a;
 
 struct Probe {
     mesh: usize,
@@ -142,12 +143,12 @@ fn localize(charts: &[Island], probes: &Probes) -> Result<Vec<Vec<Local>>> {
     Ok(local)
 }
 
-struct Footprint {
-    cells: [usize; 4],
+pub(super) struct Footprint {
+    pub(super) cells: [usize; 4],
     frac: Vec2,
 }
 impl Footprint {
-    fn new(size: Size, uv: Vec2) -> Self {
+    pub(super) fn new(size: Size, uv: Vec2) -> Self {
         let [w, h] = size;
         let xy = (uv * Vec2::new(w as f32, h as f32) - Vec2::splat(0.5))
             .clamp(Vec2::ZERO, Vec2::new((w - 1) as f32, (h - 1) as f32));
@@ -160,7 +161,7 @@ impl Footprint {
             frac: xy.fract(),
         }
     }
-    fn interpolate(&self, values: &[[Vec3; 2]]) -> [Vec3; 2] {
+    pub(super) fn interpolate(&self, values: &[[Vec3; 2]]) -> [Vec3; 2] {
         let [a, b, c, d] = self.cells.map(|i| values[i]);
         std::array::from_fn(|i| {
             a[i].lerp(b[i], self.frac.x)
@@ -189,12 +190,12 @@ pub(super) struct Fit {
 // Regression stump on area-weighted reconstruction error. Two regions can
 // receive different densities without introducing three additional charts.
 #[derive(Clone, Copy, Default)]
-struct ErrorBin {
-    area: f64,
-    error: f64,
+pub(super) struct ErrorBin {
+    pub(super) area: f64,
+    pub(super) error: f64,
 }
 
-fn propose_cut(bins: [[ErrorBin; 4]; 2]) -> Option<Cut> {
+pub(super) fn propose_cut(bins: [[ErrorBin; 4]; 2]) -> Option<Cut> {
     let mut best = None;
     let mut best_gain = 0.;
     for (axis, row) in bins.iter().enumerate() {

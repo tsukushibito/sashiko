@@ -13,7 +13,7 @@ mod budget;
 #[cfg(feature = "vulkan")]
 pub use budget::{
     Allocation, BakeOptions, BudgetLightmap, DrawFace, DrawVertex, InsufficientTextureBudget,
-    SceneBaker, bake,
+    SceneBaker, SurfacePlan, SurfaceTargetReport, bake,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

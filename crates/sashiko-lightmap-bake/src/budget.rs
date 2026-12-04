@@ -2,6 +2,8 @@ mod geometry;
 mod packing;
 mod search;
 mod subdivision;
+mod target;
+pub use target::{SurfacePlan, SurfaceTargetReport};
 mod uv_charts;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
@@ -336,9 +338,6 @@ fn bake_layout(
         }
     }
     let size = packing::page(charts.len(), options.max_texture_bytes)?;
-    let gpu_workspace_bytes = kernel.allocation_bytes()?;
-    let device = kernel.execution().device.clone();
-    let driver = kernel.execution().driver.clone();
     let mut layout_time = start.elapsed();
     let measure = Instant::now();
     let mut sample =
@@ -362,6 +361,35 @@ fn bake_layout(
     };
     let origins = packing::pack(&sizes, size).ok_or("selected layout does not fit")?;
     layout_time += layout.elapsed();
+    let mut page = trace_page(
+        &charts,
+        size,
+        sizes,
+        origins,
+        kernel,
+        options.samples,
+        keep_direct,
+        inputs.world,
+    )?;
+    page.measure_time = measure_time;
+    page.layout_time = layout_time;
+    Ok(page)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_page(
+    charts: &[geometry::Island],
+    size: packing::Size,
+    sizes: Vec<packing::Size>,
+    origins: Vec<packing::Size>,
+    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    samples: u32,
+    keep_direct: bool,
+    world: Option<&sashiko_lighting_bake::BakeScene>,
+) -> Result<BudgetLightmap> {
+    let gpu_workspace_bytes = kernel.allocation_bytes()?;
+    let device = kernel.execution().device.clone();
+    let driver = kernel.execution().driver.clone();
     let final_start = Instant::now();
     let mut page = vec![Vec3::ZERO; size[0] * size[1]];
     let mut static_direct = keep_direct.then(|| vec![Vec3::ZERO; page.len()]);
@@ -377,13 +405,12 @@ fn bake_layout(
         Vec2::new(0.25, 0.75),
         Vec2::new(0.75, 0.75),
     ];
-    let strata = if options.samples >= 4 { 4 } else { 1 };
+    let strata = if samples >= 4 { 4 } else { 1 };
     let mut flush = |locations: &mut Vec<(&geometry::Island, Vec2, Vec2)>,
                      destinations: &mut Vec<usize>|
      -> Result<()> {
         for (i, &offset) in offsets.iter().take(strata).enumerate() {
-            let paths = options.samples / strata as u32
-                + u32::from((i as u32) < options.samples % strata as u32);
+            let paths = samples / strata as u32 + u32::from((i as u32) < samples % strata as u32);
             let offset = if strata == 1 {
                 Vec2::splat(0.5)
             } else {
@@ -394,7 +421,7 @@ fn bake_layout(
                 .map(|(c, cell, dims)| {
                     let (f, bary) = c.receiver_face((*cell + offset) / *dims);
                     let mut sample = f.at(bary);
-                    if let Some(world) = inputs.world {
+                    if let Some(world) = world {
                         let texel_area =
                             c.area / c.projected_area * (c.extent / *dims).element_product();
                         sample.position = world.exposed_receiver(
@@ -407,7 +434,7 @@ fn bake_layout(
                 })
                 .collect();
             let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
-            let weight = paths as f32 / options.samples as f32;
+            let weight = paths as f32 / samples as f32;
             for (&dst, [d, b]) in destinations.iter().zip(values) {
                 let indirect = Vec3::new(b[0], b[1], b[2]);
                 let direct = Vec3::new(d[0], d[1], d[2]);
@@ -484,8 +511,8 @@ fn bake_layout(
         device,
         driver,
         gpu_workspace_bytes,
-        measure_time,
-        layout_time,
+        measure_time: Duration::ZERO,
+        layout_time: Duration::ZERO,
         final_time: final_start.elapsed(),
     })
 }

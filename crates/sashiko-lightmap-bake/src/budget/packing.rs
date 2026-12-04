@@ -32,7 +32,7 @@ fn pages() -> Vec<Size> {
 pub(super) struct Footprint {
     pub outer: Size,
     pub guard: usize,
-    grid: usize,
+    pub(super) grid: usize,
 }
 
 impl Footprint {
