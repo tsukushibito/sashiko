@@ -1,0 +1,1185 @@
+{
+  "batch": {
+    "records": [
+      {
+        "round": 0,
+        "width": 2048,
+        "seconds": 11.512943799956702
+      },
+      {
+        "round": 0,
+        "width": 4096,
+        "seconds": 7.792470099986531
+      },
+      {
+        "round": 0,
+        "width": 8192,
+        "seconds": 8.549498799955472
+      },
+      {
+        "round": 1,
+        "width": 2048,
+        "seconds": 7.829249599948525
+      },
+      {
+        "round": 1,
+        "width": 4096,
+        "seconds": 8.01510399999097
+      },
+      {
+        "round": 1,
+        "width": 8192,
+        "seconds": 7.703649599920027
+      },
+      {
+        "round": 2,
+        "width": 4096,
+        "seconds": 7.320324100088328
+      },
+      {
+        "round": 2,
+        "width": 8192,
+        "seconds": 6.880910099949688
+      },
+      {
+        "round": 2,
+        "width": 2048,
+        "seconds": 8.928243599948473
+      },
+      {
+        "round": 3,
+        "width": 8192,
+        "seconds": 7.479385699960403
+      },
+      {
+        "round": 3,
+        "width": 2048,
+        "seconds": 8.486962599912658
+      },
+      {
+        "round": 3,
+        "width": 4096,
+        "seconds": 8.77015819994267
+      },
+      {
+        "round": 4,
+        "width": 2048,
+        "seconds": 8.998054999974556
+      },
+      {
+        "round": 4,
+        "width": 4096,
+        "seconds": 8.771119100041687
+      },
+      {
+        "round": 4,
+        "width": 8192,
+        "seconds": 7.123135700006969
+      }
+    ],
+    "medians": {
+      "2048": 8.486962599912658,
+      "4096": 8.01510399999097,
+      "8192": 7.479385699960403
+    },
+    "chosen": 8192
+  },
+  "profile": {
+    "2048": [
+      "Surface plan transport: GPU Some(1.204613024s), host wait 1.3163617s, host transfer 31.9585ms",
+      "Page 0 transport: GPU Some(1.767413792s), host wait 1.8423647s, host transfer 71.7543ms, live VMA 83903344 bytes"
+    ],
+    "4096": [
+      "Surface plan transport: GPU Some(1.206346496s), host wait 1.3220008s, host transfer 33.2529ms",
+      "Page 0 transport: GPU Some(1.714063168s), host wait 1.7642045s, host transfer 67.7006ms, live VMA 83903344 bytes"
+    ],
+    "8192": [
+      "Surface plan transport: GPU Some(1.206554912s), host wait 1.3352846s, host transfer 35.3236ms",
+      "Page 0 transport: GPU Some(1.692920992s), host wait 1.7181325s, host transfer 35.671ms, live VMA 83903344 bytes"
+    ]
+  },
+  "density": {
+    "lucy": {
+      "baseline": [
+        {
+          "seconds": 1.0304059999762103,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0422584,
+            "measure_seconds": 0.2569198,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 3.293683800031431,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.17555492374241,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.0149442755825735,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9850948509485096,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7173132183908044,
+                "p95": 14.25
+              },
+              "wall": {
+                "mae": 4.198268398268398,
+                "p95": 13.0
+              },
+              "ceiling": {
+                "mae": 5.420775663206459,
+                "p95": 18.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.29884669999592,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0510698,
+            "measure_seconds": 0.3709625,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.3505445000482723,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.1755515390291285,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.038120567375887,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9533041484260996,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.6447557471264367,
+                "p95": 14.0
+              },
+              "wall": {
+                "mae": 4.024242424242424,
+                "p95": 15.0
+              },
+              "ceiling": {
+                "mae": 5.263696655132641,
+                "p95": 17.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.2906274000415578,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.051898,
+            "measure_seconds": 0.3292964,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.6921585000818595,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.172383447398171,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 3.9839159067882473,
+                "p95": 19.0
+              },
+              "cloth": {
+                "mae": 3.9761309151553053,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7270114942528734,
+                "p95": 15.0
+              },
+              "wall": {
+                "mae": 4.385627705627706,
+                "p95": 14.0
+              },
+              "ceiling": {
+                "mae": 5.418757208765859,
+                "p95": 18.0
+              }
+            }
+          }
+        }
+      ],
+      "A": [
+        {
+          "seconds": 1.2824545999756083,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0444228,
+            "measure_seconds": 0.4747119,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.4167786999605596,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.17555492374241,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.0149442755825735,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9850948509485096,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7173132183908044,
+                "p95": 14.25
+              },
+              "wall": {
+                "mae": 4.198268398268398,
+                "p95": 13.0
+              },
+              "ceiling": {
+                "mae": 5.420775663206459,
+                "p95": 18.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.1575145000824705,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0457998,
+            "measure_seconds": 0.4417581,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.370031900005415,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.1755515390291285,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.038120567375887,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9533041484260996,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.6447557471264367,
+                "p95": 14.0
+              },
+              "wall": {
+                "mae": 4.024242424242424,
+                "p95": 15.0
+              },
+              "ceiling": {
+                "mae": 5.263696655132641,
+                "p95": 17.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.2875123999547213,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0451851,
+            "measure_seconds": 0.3959403,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.4822431000648066,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.172383447398171,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 3.9839159067882473,
+                "p95": 19.0
+              },
+              "cloth": {
+                "mae": 3.9761309151553053,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7270114942528734,
+                "p95": 15.0
+              },
+              "wall": {
+                "mae": 4.385627705627706,
+                "p95": 14.0
+              },
+              "ceiling": {
+                "mae": 5.418757208765859,
+                "p95": 18.0
+              }
+            }
+          }
+        }
+      ],
+      "B": [
+        {
+          "seconds": 1.3778119999915361,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0437965,
+            "measure_seconds": 0.4360095,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.4645767000038177,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.17555492374241,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.0149442755825735,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9850948509485096,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7173132183908044,
+                "p95": 14.25
+              },
+              "wall": {
+                "mae": 4.198268398268398,
+                "p95": 13.0
+              },
+              "ceiling": {
+                "mae": 5.420775663206459,
+                "p95": 18.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.4019702000077814,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0463544,
+            "measure_seconds": 0.4616621,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.3698685000417754,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.1755515390291285,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 4.038120567375887,
+                "p95": 18.0
+              },
+              "cloth": {
+                "mae": 3.9533041484260996,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.6447557471264367,
+                "p95": 14.0
+              },
+              "wall": {
+                "mae": 4.024242424242424,
+                "p95": 15.0
+              },
+              "ceiling": {
+                "mae": 5.263696655132641,
+                "p95": 17.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 1.3733223000308499,
+          "texels": 144034,
+          "bytes": 4235360,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              0.3235024507948765,
+              8.064846137072891,
+              0.09802578971721232,
+              12.22677961019508,
+              0.4116133138340956,
+              1.4981904075830244
+            ],
+            "audit_unmet_area_m2": 17.761728753840544,
+            "cuts": 0,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.0466062,
+            "measure_seconds": 0.4504062,
+            "nominal_texels_per_metre": 40.0,
+            "rotated_charts": 314,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 1.1143969192526129
+          },
+          "attach": 1.3443686000537127,
+          "stored": 361556,
+          "views": {
+            "room": {
+              "full": {
+                "mae": 5.172383447398171,
+                "p95": 16.0
+              },
+              "wing": {
+                "mae": 3.9839159067882473,
+                "p95": 19.0
+              },
+              "cloth": {
+                "mae": 3.9761309151553053,
+                "p95": 15.0
+              },
+              "base": {
+                "mae": 3.7270114942528734,
+                "p95": 15.0
+              },
+              "wall": {
+                "mae": 4.385627705627706,
+                "p95": 14.0
+              },
+              "ceiling": {
+                "mae": 5.418757208765859,
+                "p95": 18.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sponza": {
+      "baseline": [
+        {
+          "seconds": 8.137829400016926,
+          "texels": 475831,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              2920.534437529041,
+              39.250707022845745,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4738.754563392908
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 1,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2567813,
+            "measure_seconds": 1.9094687000000001,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4352.445473703499
+          },
+          "attach": 59.988413400016725,
+          "stored": 1257364,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.7186437536169,
+                "p95": 112.0
+              },
+              "arch": {
+                "mae": 28.475501336898397,
+                "p95": 101.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.869102195457176,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.522627005347594,
+                "p95": 50.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.601037499960512,
+          "texels": 475831,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              2920.534437529041,
+              39.250707022845745,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4738.754563392908
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 1,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2620503,
+            "measure_seconds": 2.309543,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4352.445473703499
+          },
+          "attach": 14.053634600015357,
+          "stored": 1257364,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.24145281756366,
+                "p95": 110.0
+              },
+              "arch": {
+                "mae": 28.872504456327984,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.980457447193286,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.50684046345811,
+                "p95": 50.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.481752199935727,
+          "texels": 475831,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              2920.534437529041,
+              39.250707022845745,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4738.754563392908
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 1,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2706045,
+            "measure_seconds": 2.3720385,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4352.445473703499
+          },
+          "attach": 14.175375199993141,
+          "stored": 1257364,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.65839527271412,
+                "p95": 110.0
+              },
+              "arch": {
+                "mae": 28.63521613190731,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.815352828414351,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.50889037433155,
+                "p95": 50.0
+              }
+            }
+          }
+        }
+      ],
+      "A": [
+        {
+          "seconds": 7.275117899989709,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2647448,
+            "measure_seconds": 2.5667402,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.334990700008348,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.88012469256366,
+                "p95": 112.0
+              },
+              "arch": {
+                "mae": 28.51518493761141,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.895555284288195,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.555425579322637,
+                "p95": 50.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.17855850001797,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.263752,
+            "measure_seconds": 2.4366139,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.771775800036266,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.297148527922452,
+                "p95": 111.0
+              },
+              "arch": {
+                "mae": 28.70863413547237,
+                "p95": 103.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 14.003481264467593,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.58545008912656,
+                "p95": 51.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.427948199911043,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2527067,
+            "measure_seconds": 2.5905608,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.108536100015044,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.772544578269677,
+                "p95": 111.0
+              },
+              "arch": {
+                "mae": 28.82874331550802,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.867546929253471,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.604567736185384,
+                "p95": 50.0
+              }
+            }
+          }
+        }
+      ],
+      "B": [
+        {
+          "seconds": 8.31672120001167,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2492461,
+            "measure_seconds": 2.6152028,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.122841999982484,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.88012469256366,
+                "p95": 112.0
+              },
+              "arch": {
+                "mae": 28.51518493761141,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.895555284288195,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.555425579322637,
+                "p95": 50.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.215993799967691,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.2541676,
+            "measure_seconds": 2.4024432,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.243740699952468,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.297148527922452,
+                "p95": 111.0
+              },
+              "arch": {
+                "mae": 28.70863413547237,
+                "p95": 103.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 14.003481264467593,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.58545008912656,
+                "p95": 51.0
+              }
+            }
+          }
+        },
+        {
+          "seconds": 8.518781499937177,
+          "texels": 448417,
+          "bytes": 16859232,
+          "pages": 1,
+          "criteria": {
+            "area_m2_by_density": [
+              3112.1522658981817,
+              64.86481034010649,
+              46.33918836712837,
+              288.52652873378247,
+              38.34791312685843,
+              4521.522629799158
+            ],
+            "audit_unmet_area_m2": 4630.706044839607,
+            "cuts": 2,
+            "dimension_limited_area_m2": 0.0,
+            "experimental_criteria": {
+              "audit": true,
+              "contrast_weight": 0.0,
+              "direct": true,
+              "extra_sites": "uniform",
+              "seed_offset": 2027
+            },
+            "layout_seconds": 0.263238,
+            "measure_seconds": 2.7992714,
+            "nominal_texels_per_metre": 2.0,
+            "rotated_charts": 0,
+            "target": 0.10000000149011612,
+            "unmet_area_m2": 4135.213540109749
+          },
+          "attach": 14.599313600105233,
+          "stored": 1259508,
+          "views": {
+            "gallery": {
+              "full": {
+                "mae": 30.772544578269677,
+                "p95": 111.0
+              },
+              "arch": {
+                "mae": 28.82874331550802,
+                "p95": 102.0
+              }
+            },
+            "renderer": {
+              "full": {
+                "mae": 13.867546929253471,
+                "p95": 49.0
+              },
+              "shadow": {
+                "mae": 16.604567736185384,
+                "p95": 50.0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "parent_census": {
+    "lucy": "Parent charts (reason, density level): (count, interior texels): {(\"existing candidate\", 1): (2, 800), (\"existing candidate\", 3): (3, 19200), (\"faces>64\", 1): (1, 6), (\"faces>64\", 2): (1, 24), (\"faces>64\", 3): (4, 553), (\"faces>64\", 4): (10, 6099), (\"faces>64\", 5): (27, 56829), (\"minimum\", 0): (1, 9), (\"new candidate\", 1): (1, 8), (\"new candidate\", 4): (1, 665), (\"new candidate\", 5): (1, 2565), (\"small\", 0): (204, 204), (\"small\", 1): (5, 19), (\"small\", 2): (19, 89), (\"small\", 3): (75, 665), (\"small\", 4): (118, 3882), (\"small\", 5): (421, 52417)}",
+    "sponza": "Parent charts (reason, density level): (count, interior texels): {(\"existing candidate\", 5): (6, 213070), (\"faces>64\", 0): (21, 24), (\"faces>64\", 1): (1, 3), (\"faces>64\", 2): (4, 18), (\"faces>64\", 3): (11, 279), (\"faces>64\", 4): (6, 159), (\"faces>64\", 5): (446, 83817), (\"minimum\", 0): (3, 293), (\"new candidate\", 3): (1, 882), (\"new candidate\", 5): (6, 97850), (\"small\", 0): (572, 630), (\"small\", 1): (11, 36), (\"small\", 2): (13, 74), (\"small\", 3): (49, 255), (\"small\", 4): (81, 814), (\"small\", 5): (2296, 79286)}"
+  }
+}

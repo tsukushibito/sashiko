@@ -407,7 +407,7 @@ fn trace_page(
     let mut faces = Vec::new();
     let mut vertex_map = HashMap::new();
     // Batch across chart boundaries. Small charts should not each need a GPU fence.
-    const RECEIVER_BATCH: usize = 2048;
+    const RECEIVER_BATCH: usize = 8192;
     let mut locations = Vec::with_capacity(RECEIVER_BATCH);
     let mut destinations = Vec::with_capacity(RECEIVER_BATCH);
     let mut points = Vec::with_capacity(RECEIVER_BATCH);
