@@ -14,6 +14,7 @@ use crate::{BakeScene, Lighting, SurfaceSample};
 use ash::vk;
 use device::{Buffer, Commands, Device, barrier};
 use geometry::Acceleration;
+pub(crate) use reflection::PlacementTracer;
 pub use reflection::ReflectionTracer;
 use sashiko_renderer::core::vulkan::{ValidationMonitor, VulkanRuntime};
 use std::{error::Error, sync::Arc};

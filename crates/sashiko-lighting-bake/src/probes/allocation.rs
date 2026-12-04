@@ -119,7 +119,7 @@ pub(super) fn plan<const N: usize>(
     }
     let mut splits = HashSet::new();
     let mut corners: HashSet<_> = (0..8).map(|i| coords(root.origin, span, i)).collect();
-    let score = |cell: Cell| {
+    let score = |cell: Cell, fields: &super::refinement::PilotFields| {
         let size = cell.span as f32 * scale;
         let lo = std::array::from_fn(|a| origin[a] + scale * cell.origin[a] as f32);
         if cell.span <= 1 || size <= settings.spacing || !scene.intersects_geometry(lo, size) {
@@ -135,6 +135,7 @@ pub(super) fn plan<const N: usize>(
                 receivers,
                 cell.span == 2 || size * 0.5 <= settings.spacing,
                 settings.sh_order,
+                Some(fields),
             )
         };
         gain * f64::from(size / length).powi(2)
@@ -146,7 +147,8 @@ pub(super) fn plan<const N: usize>(
     loop {
         if !pending.is_empty() && (pending.len() >= 128 || queue.is_empty()) {
             let mut scores = vec![0f64; pending.len()];
-            crate::reflections::parallel_fill(&mut scores, 1, |i| score(pending[i]));
+            let fields = Default::default();
+            crate::reflections::parallel_fill(&mut scores, 1, |i| score(pending[i], &fields));
             for (cell, gain) in pending.drain(..).zip(scores) {
                 if gain > 0. {
                     queue.push((gain.to_bits(), cell));

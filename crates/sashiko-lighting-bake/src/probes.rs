@@ -407,6 +407,7 @@ impl BakeScene {
         let mut ids = HashMap::new();
         let mut spacings = Vec::new();
         let stride = 2 + settings.sh_order.coefficient_count() * N;
+        let start = std::time::Instant::now();
         let allocation = budget
             .map(|(budget, gains)| {
                 allocation::plan(
@@ -414,6 +415,7 @@ impl BakeScene {
                 )
             })
             .transpose()?;
+        let planned = std::time::Instant::now();
         let mut first = 0;
         while first < cells.len() {
             let end = cells.len();
@@ -485,6 +487,7 @@ impl BakeScene {
             texels.push([PI * sky[0], PI * sky[1], PI * sky[2], 0.]);
         }
         texels.extend(records);
+        let laid_out = std::time::Instant::now();
         let offsets = positions
             .iter_mut()
             .zip(spacings)
@@ -494,6 +497,7 @@ impl BakeScene {
                 (delta, valid)
             })
             .collect::<Vec<_>>();
+        let relocated = std::time::Instant::now();
         let probe_start = texels.len();
         #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
         let gpu_result = if let Some(mut gpu) = prepared.gpu {
@@ -559,6 +563,7 @@ impl BakeScene {
                 }
             });
         }
+        let integrated = std::time::Instant::now();
         for ((offset, valid), p) in offsets
             .into_iter()
             .zip(texels[probe_start..].chunks_exact_mut(stride))
@@ -573,9 +578,21 @@ impl BakeScene {
             .flatten()
             .flat_map(f32::to_le_bytes)
             .collect();
-        BakedLighting::from_texels(bytes)
-            .map(|out| (out, allocation.map_or(0, |a| a.1)))
-            .map_err(|_| BakeError("invalid computed probe atlas").into())
+        let lighting = BakedLighting::from_texels(bytes)
+            .map_err(|_| BakeError("invalid computed probe atlas"))?;
+        if budget.is_some() {
+            eprintln!(
+                "Grid spacing {:.3} m ({} probes): allocation {:.3}s, layout {:.3}s, relocation {:.3}s, transport/readback {:.3}s, packing {:.3}s",
+                settings.spacing,
+                positions.len(),
+                (planned - start).as_secs_f64(),
+                (laid_out - planned).as_secs_f64(),
+                (relocated - laid_out).as_secs_f64(),
+                (integrated - relocated).as_secs_f64(),
+                integrated.elapsed().as_secs_f64()
+            );
+        }
+        Ok((lighting, allocation.map_or(0, |a| a.1)))
     }
 }
 #[cfg(test)]

@@ -1,5 +1,10 @@
 use super::{BakeScene, Lighting, Vec3, corner, probe_ray};
-use std::{cell::OnceCell, sync::LazyLock};
+use std::{
+    cell::OnceCell,
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{LazyLock, Mutex},
+};
 
 // Compare the incident field using the same directions and bounce seeds at
 // every position, so independent sampling noise does not drive subdivision.
@@ -20,6 +25,32 @@ struct Gain {
 }
 
 type Radiance = [Vec3; PILOT_RAYS];
+
+// Only shared within one scoring frontier, where scene, lights and pilot
+// directions are fixed. Adjacent cells sample many identical world positions.
+type FieldKey = ([u32; 3], usize);
+#[derive(Default)]
+pub(super) struct PilotFields([Mutex<HashMap<FieldKey, Radiance>>; 32]);
+
+impl PilotFields {
+    fn sample(
+        &self,
+        position: Vec3,
+        scenario: usize,
+        trace: impl FnOnce() -> Radiance,
+    ) -> Radiance {
+        let key = (position.map(f32::to_bits), scenario);
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        let shard = &self.0[hash.finish() as usize % self.0.len()];
+        if let Some(value) = shard.lock().unwrap().get(&key) {
+            return *value;
+        }
+        let value = trace();
+        shard.lock().unwrap().insert(key, value);
+        value
+    }
+}
 
 struct Support {
     position: Vec3,
@@ -78,14 +109,22 @@ struct Pilot<'a, const N: usize> {
     supports: [OnceCell<Support>; 8],
     size: f32,
     fields: [[OnceCell<Radiance>; 8]; N],
+    shared: Option<&'a PilotFields>,
 }
 
 impl<const N: usize> Pilot<'_, N> {
-    fn sample(&self, p: Vec3, light: Lighting) -> Radiance {
-        std::array::from_fn(|i| {
-            let mut seed = i as u32;
-            self.scene.incoming(p, DIRECTIONS[i], light, &mut seed)
-        })
+    fn sample(&self, p: Vec3, scenario: usize) -> Radiance {
+        let trace = || {
+            std::array::from_fn(|i| {
+                let mut seed = i as u32;
+                self.scene
+                    .incoming(p, DIRECTIONS[i], self.lights[scenario], &mut seed)
+            })
+        };
+        match self.shared {
+            Some(fields) => fields.sample(p, scenario, trace),
+            None => trace(),
+        }
     }
 
     fn estimate(
@@ -111,8 +150,8 @@ impl<const N: usize> Pilot<'_, N> {
                 continue;
             }
             total += f64::from(w);
-            let field = self.fields[scenario][i]
-                .get_or_init(|| self.sample(support.position, self.lights[scenario]));
+            let field =
+                self.fields[scenario][i].get_or_init(|| self.sample(support.position, scenario));
             for (channel, value) in sum.iter_mut().zip(irradiance(field, cosines)) {
                 *channel += f64::from(w) * value;
             }
@@ -139,9 +178,11 @@ impl<'a, const N: usize> Pilot<'a, N> {
         size: f32,
         receivers: &'a [bool],
         order: crate::ProbeShOrder,
+        shared: Option<&'a PilotFields>,
     ) -> Self {
         Self {
             scene,
+            shared,
             lights,
             receivers,
             order,
@@ -180,9 +221,9 @@ impl<'a, const N: usize> Pilot<'a, N> {
             };
             (1. + 2. * d + quadratic) * 0.25
         });
-        for (scenario, &light) in self.lights.iter().enumerate() {
+        for (scenario, octants) in gains.iter_mut().enumerate() {
             let actual = irradiance(
-                &self.sample(crate::transport::offset(p, normal), light),
+                &self.sample(crate::transport::offset(p, normal), scenario),
                 &cosines,
             );
             let (coarse, supported) = self.estimate(p, normal, local, scenario, &kernel);
@@ -205,11 +246,12 @@ impl<'a, const N: usize> Pilot<'a, N> {
                     self.size * 0.5,
                     self.receivers,
                     self.order,
+                    self.shared,
                 )
             });
             let (fine, fine_supported) = child.estimate(p, normal, child_local, scenario, &kernel);
             let after = error(fine);
-            let gain = &mut gains[scenario][child_id];
+            let gain = &mut octants[child_id];
             gain.receiver_gain |= receiver && before - after > 0.18 * peak;
             if receiver {
                 gain.coverage_change += i32::from(fine_supported) - i32::from(supported);
@@ -230,9 +272,10 @@ impl BakeScene {
         finest: bool,
         order: crate::ProbeShOrder,
     ) -> bool {
-        self.probe_cell_gain(lo, size, lights, receivers, finest, order) > 0.
+        self.probe_cell_gain(lo, size, lights, receivers, finest, order, None) > 0.
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn probe_cell_gain<const N: usize>(
         &self,
         lo: Vec3,
@@ -241,13 +284,15 @@ impl BakeScene {
         receivers: &[bool],
         finest: bool,
         order: crate::ProbeShOrder,
+        shared: Option<&PilotFields>,
     ) -> f64 {
         let mut gains = [[Gain::default(); 8]; N];
-        let pilot = Pilot::new(self, lights, lo, size, receivers, order);
+        let pilot = Pilot::new(self, lights, lo, size, receivers, order, shared);
         let children = Default::default();
         let mut plane: Option<(Vec3, Vec3)> = None;
         // Keep folds and separate layers represented on the coarser levels.
         // At the final level require a measured improvement in irradiance.
+        let mut samples = Vec::new();
         let crease =
             self.visit_probe_receivers(lo, size, receivers, |p, normal, local, receiver| {
                 if !finest {
@@ -258,11 +303,14 @@ impl BakeScene {
                         return true;
                     }
                 }
-                pilot.measure_gain(p, normal, local, &children, &mut gains, receiver);
+                samples.push((p, normal, local, receiver));
                 false
             });
         if crease {
             return 1.;
+        }
+        for (p, normal, local, receiver) in samples {
+            pilot.measure_gain(p, normal, local, &children, &mut gains, receiver);
         }
         gains
             .iter()

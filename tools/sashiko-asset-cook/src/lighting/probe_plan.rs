@@ -203,7 +203,8 @@ fn auto(
         seed.len(),
         start.elapsed().as_secs_f64()
     );
-    let mut ranked = world.ranked_reflection_captures(input.light, spacing, limit, &seed)?;
+    let mut ranked =
+        world.ranked_reflection_captures(input.light, spacing, limit, &seed, input.backend)?;
     eprintln!(
         "Probe placement: {} ranked captures in {:.2}s",
         ranked.len(),
@@ -224,23 +225,30 @@ fn auto(
     }
     let gains: Vec<_> = ranked.iter().map(|p| p.gain).collect();
     let integrate = |spacing, depth| {
-        world
-            .prepare_probe_bake(
-                [input.light],
-                ProbeSettings {
-                    backend,
-                    sh_order: irradiance.sh_order,
-                    spacing,
-                    max_depth: depth,
-                    rays_per_probe: 256,
-                },
-            )?
-            .bake_budgeted(&input.probe_receivers, budget, &gains)
+        let prepare = Instant::now();
+        let grid = world.prepare_probe_bake(
+            [input.light],
+            ProbeSettings {
+                backend,
+                sh_order: irradiance.sh_order,
+                spacing,
+                max_depth: depth,
+                rays_per_probe: 256,
+            },
+        )?;
+        eprintln!(
+            "Grid spacing {spacing:.3} m: preparation {:.3}s",
+            prepare.elapsed().as_secs_f64()
+        );
+        grid.bake_budgeted(&input.probe_receivers, budget, &gains)
     };
     let (coarse, n_coarse) = integrate(irradiance.spacing_metres, irradiance.max_depth)?;
     let (volume, count, layout) = if settings.irradiance_probes.is_none() {
         let (fine, n_fine) = integrate((extent / 256.).max(0.5), 8)?;
-        if world.prefer_finer_volume(&coarse, &fine, input.light)? {
+        let compare = Instant::now();
+        let prefer_fine = world.prefer_finer_volume(&coarse, &fine, input.light)?;
+        eprintln!("Grid comparison {:.3}s", compare.elapsed().as_secs_f64());
+        if prefer_fine {
             (fine, n_fine, "fine")
         } else {
             (coarse, n_coarse, "coarse")

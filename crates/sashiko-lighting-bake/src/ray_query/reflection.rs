@@ -61,3 +61,37 @@ impl ReflectionTracer {
         self.transport.finish()
     }
 }
+
+/// Receiver line-of-sight and four level-zero radial depths used for placement.
+pub(crate) struct PlacementTracer(Transport<1>);
+
+impl PlacementTracer {
+    pub(crate) fn prepare(scene: &BakeScene, light: Lighting) -> Result<Option<Self>> {
+        let shader =
+            include_bytes!("../../shaders/transport/generated/vulkan/bake_visibility_rt.comp.spv");
+        Ok(Transport::prepare_scene(scene, [light], 1, shader)?.map(Self))
+    }
+
+    pub(crate) fn depths(
+        &mut self,
+        capture: crate::Vec3,
+        receivers: &[SurfaceSample],
+    ) -> Result<Vec<[f32; 4]>> {
+        let mut depths = Vec::with_capacity(receivers.len());
+        for batch in receivers.chunks(BATCH - 1) {
+            let mut jobs = Vec::with_capacity(batch.len() + 1);
+            jobs.push(SurfaceSample {
+                position: capture,
+                normal: [0.; 3],
+            });
+            jobs.extend_from_slice(batch);
+            let mut output = Vec::with_capacity(jobs.len());
+            self.0.trace(&jobs, &mut output)?;
+            depths.extend(output.into_iter().skip(1).map(|[d]| d));
+        }
+        Ok(depths)
+    }
+    pub(crate) fn finish(self) -> Result<()> {
+        self.0.finish()
+    }
+}

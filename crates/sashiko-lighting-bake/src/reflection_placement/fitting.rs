@@ -6,6 +6,7 @@ use crate::{
 };
 use rayon::prelude::*;
 use std::collections::HashSet;
+type FitResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Clone, Copy)]
 struct Sample {
@@ -138,19 +139,19 @@ impl Candidate {
         blends: &[Blend],
         errors: &[f32],
         slot: usize,
-        observe: impl FnOnce(ReflectionProbeDesc) -> CaptureObservations,
-    ) -> ([f64; 2], usize) {
+        observe: impl FnOnce(ReflectionProbeDesc) -> FitResult<CaptureObservations>,
+    ) -> FitResult<([f64; 2], usize)> {
         let mut gain = self.gain(sites, blends, errors, slot);
         let mut accepted = 0;
         let Some((lo, hi)) = bounds else {
-            return (gain, accepted);
+            return Ok((gain, accepted));
         };
         let trials: Vec<_> = std::iter::successors(expanded_box(self.probe, lo, hi), |&p| {
             expanded_box(p, lo, hi)
         })
         .collect();
         if let Some(&largest) = trials.last() {
-            let observations = observe(largest);
+            let observations = observe(largest)?;
             // Even a rejected box is expanded further. All trial scores therefore
             // depend on the same prior blend. Bound live proposals and compare in order.
             for batch in trials.chunks(4) {
@@ -171,7 +172,7 @@ impl Candidate {
                 }
             }
         }
-        (gain, accepted)
+        Ok((gain, accepted))
     }
 
     fn new(
@@ -227,6 +228,15 @@ impl CaptureObservations {
             })
             .flatten_iter()
             .collect();
+        Self::from_visible(scene, probe, light, visible)
+    }
+
+    fn from_visible(
+        scene: &BakeScene,
+        probe: ReflectionProbeDesc,
+        light: Lighting,
+        visible: Vec<(usize, f32)>,
+    ) -> Self {
         let pixels = if visible.is_empty() {
             Vec::new()
         } else {
@@ -270,6 +280,43 @@ impl CaptureObservations {
             .collect();
         Candidate { probe, terms }
     }
+}
+
+#[cfg(feature = "vulkan")]
+fn gpu_visible(
+    tracer: &mut crate::ray_query::PlacementTracer,
+    probe: ReflectionProbeDesc,
+    sites: &[Sample],
+) -> FitResult<Vec<(usize, f32)>> {
+    let indices: Vec<_> = sites
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| (edge_distance(&probe, s.position) > 0.).then_some(i))
+        .collect();
+    let jobs: Vec<_> = indices
+        .iter()
+        .map(|&i| crate::SurfaceSample {
+            position: sites[i].position,
+            normal: sites[i].normal,
+        })
+        .collect();
+    let depths = tracer.depths(probe.position, &jobs)?;
+    Ok(indices
+        .into_iter()
+        .zip(depths)
+        .filter_map(|(i, taps)| {
+            if taps[0] < 0. {
+                return None;
+            }
+            let mut taps = taps.into_iter();
+            let weight = visibility(
+                sub(sites[i].position, probe.position),
+                sites[i].normal,
+                |_, _, _| taps.next().unwrap(),
+            );
+            (weight > 0.).then_some((i, weight))
+        })
+        .collect())
 }
 
 /// Capture with marginal quality gain and representative visible receivers in each octant.
@@ -465,10 +512,11 @@ impl BakeScene {
         spacing: f32,
         limit: usize,
         seed: &[ReflectionProbeDesc],
-    ) -> Result<Vec<RankedCapture>, BakeError> {
+        backend: crate::BakeBackend,
+    ) -> FitResult<Vec<RankedCapture>> {
         light.validate(self)?;
         if !spacing.is_normal() || spacing <= 0. || limit == 0 {
-            return Err(BakeError("invalid reflection fit settings"));
+            return Err(BakeError("invalid reflection fit settings").into());
         }
         for probe in seed {
             probe
@@ -523,11 +571,66 @@ impl BakeScene {
                     .filter_map(|p| self.receiver_box(p, spacing)),
             )
             .collect();
-        let mut candidates: Vec<_> = boxes
-            .into_par_iter()
-            .map(|p| Candidate::new(self, p, &sites, light))
-            .filter(|c| !c.terms.is_empty())
-            .collect();
+        #[cfg(feature = "vulkan")]
+        let mut tracer = if matches!(
+            backend,
+            crate::BakeBackend::Auto
+                | crate::BakeBackend::Vulkan
+                | crate::BakeBackend::VulkanRayQuery
+        ) {
+            match crate::ray_query::PlacementTracer::prepare(self, light) {
+                Ok(None) if backend == crate::BakeBackend::VulkanRayQuery => {
+                    return Err("placement ray queries unavailable".into());
+                }
+                Ok(value) => value,
+                Err(e) if backend == crate::BakeBackend::Auto => {
+                    eprintln!("Placement Ray Query initialization: {e}");
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "vulkan"))]
+        if backend == crate::BakeBackend::VulkanRayQuery {
+            return Err("placement ray queries unavailable".into());
+        }
+        let cpu_candidates = || {
+            boxes
+                .par_iter()
+                .map(|&p| Candidate::new(self, p, &sites, light))
+                .filter(|c| !c.terms.is_empty())
+                .collect::<Vec<_>>()
+        };
+        #[cfg(feature = "vulkan")]
+        let mut candidates =
+            if let Some(tracer) = &mut tracer {
+                eprintln!("Reflection placement visibility: Vulkan Ray Query");
+                let mut candidates = Vec::new();
+                for batch in boxes.chunks(16) {
+                    let visible = batch
+                        .iter()
+                        .map(|&p| gpu_visible(tracer, p, &sites))
+                        .collect::<FitResult<Vec<_>>>()?;
+                    candidates.extend(
+                        batch
+                            .par_iter()
+                            .zip(visible)
+                            .map(|(&p, visible)| {
+                                CaptureObservations::from_visible(self, p, light, visible)
+                                    .candidate(p, &sites, &[])
+                            })
+                            .filter(|c| !c.terms.is_empty())
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                candidates
+            } else {
+                cpu_candidates()
+            };
+        #[cfg(not(feature = "vulkan"))]
+        let mut candidates = cpu_candidates();
         let mut blends = vec![Blend::default(); sites.len()];
         let mut errors: Vec<_> = sites.iter().map(|s| Blend::default().error(s)).collect();
         let baseline: f64 = errors.iter().map(|&e| f64::from(e)).sum();
@@ -560,8 +663,17 @@ impl BakeScene {
             gains.swap_remove(i);
             let mut c = candidates.swap_remove(i);
             let (gain, grown) = c.fit_extent(bounds, &sites, &blends, &errors, slot, |probe| {
-                CaptureObservations::new(self, probe, &sites, light)
-            });
+                #[cfg(feature = "vulkan")]
+                if let Some(tracer) = &mut tracer {
+                    return Ok(CaptureObservations::from_visible(
+                        self,
+                        probe,
+                        light,
+                        gpu_visible(tracer, probe, &sites)?,
+                    ));
+                }
+                Ok(CaptureObservations::new(self, probe, &sites, light))
+            })?;
             expansions += grown;
             best_gain = 2. * gain[0].min(gain[1]);
             changed.fill(false);
@@ -616,6 +728,10 @@ impl BakeScene {
             sum >= target
         }) {
             result.truncate(last + 1);
+        }
+        #[cfg(feature = "vulkan")]
+        if let Some(tracer) = tracer {
+            tracer.finish()?;
         }
         eprintln!("Reflection fit accepted {expansions} influence expansions");
         Ok(result)
@@ -703,6 +819,62 @@ impl BakeScene {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "vulkan")]
+    #[test]
+    #[ignore = "requires Vulkan ray queries"]
+    fn placement_visibility_matches_cpu_across_receiver_batches() {
+        let scene = BakeScene::new(
+            vec![crate::Triangle {
+                positions: [[1., -2., -2.], [1., 2., -2.], [1., 0., 2.]],
+                uv: [[0.; 2]; 3],
+                material: 0,
+            }],
+            vec![crate::Material::default()],
+            vec![],
+        )
+        .unwrap();
+        let light = Lighting {
+            environment: None,
+            sky_rgb_nits: [1.; 3],
+            sun: crate::Sun::OFF,
+        };
+        let probe = ReflectionProbeDesc {
+            position: [0.; 3],
+            min: [-3.; 3],
+            max: [3.; 3],
+            blend_distance: 0.1,
+        };
+        let sites: Vec<_> = (0..8201)
+            .map(|i| {
+                let (x, n) = match i % 4 {
+                    0 => (2., -1.),  // behind the triangle
+                    1 => (-2., 1.),  // visible through the longitude seam
+                    2 => (-2., -1.), // facing away
+                    _ => (0.5, -1.), // in front of the triangle
+                };
+                Sample {
+                    position: [x, 0., 0.],
+                    normal: [n, 0., 0.],
+                    reflected: [n, 0., 0.],
+                    roughness: 0.5,
+                    expected: [0.; 3],
+                    sky: [0.; 3],
+                    response: [1.; 3],
+                    holdout: 0,
+                }
+            })
+            .collect();
+        let reference = CaptureObservations::new(&scene, probe, &sites, light).visible;
+        assert!(reference.iter().all(|&(i, _)| i % 2 == 1));
+        assert_eq!(reference.len(), 4100);
+        let mut tracer = crate::ray_query::PlacementTracer::prepare(&scene, light)
+            .unwrap()
+            .expect("Vulkan Ray Query");
+        let visible = gpu_visible(&mut tracer, probe, &sites).unwrap();
+        assert_eq!(visible, reference);
+        tracer.finish().unwrap();
+    }
+
     #[test]
     fn a_capture_spans_a_uniform_region_and_stops_at_a_radiance_change() {
         let scene = BakeScene::new(vec![], vec![], vec![]).unwrap();
@@ -740,8 +912,9 @@ mod tests {
                 &blends,
                 &errors,
                 0,
-                |p| CaptureObservations::new(&scene, p, &sites, light),
-            );
+                |p| Ok(CaptureObservations::new(&scene, p, &sites, light)),
+            )
+            .unwrap();
             c.probe.max[0]
         };
         assert!(fit(0.) >= 3.5);
