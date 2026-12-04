@@ -3,7 +3,7 @@ mod packing;
 mod search;
 mod subdivision;
 mod target;
-pub use target::{SurfacePlan, SurfaceTargetReport};
+pub use target::{ExtraSites, SurfaceCriteria, SurfacePlan, SurfaceTargetReport};
 mod uv_charts;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
@@ -364,8 +364,8 @@ fn bake_layout(
     let mut page = trace_page(
         &charts,
         size,
-        sizes,
-        origins,
+        &sizes,
+        &origins,
         kernel,
         options.samples,
         keep_direct,
@@ -380,8 +380,8 @@ fn bake_layout(
 fn trace_page(
     charts: &[geometry::Island],
     size: packing::Size,
-    sizes: Vec<packing::Size>,
-    origins: Vec<packing::Size>,
+    sizes: &[packing::Size],
+    origins: &[packing::Size],
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     samples: u32,
     keep_direct: bool,
@@ -451,7 +451,7 @@ fn trace_page(
         destinations.clear();
         Ok(())
     };
-    for ((chart, [w, h]), [x, y]) in charts.iter().zip(&sizes).zip(&origins) {
+    for ((chart, [w, h]), [x, y]) in charts.iter().zip(sizes).zip(origins) {
         let dims = Vec2::new(*w as f32, *h as f32);
         let origin = Vec2::new(*x as f32, *y as f32);
         let extent = Vec2::new(size[0] as f32, size[1] as f32);
@@ -494,7 +494,7 @@ fn trace_page(
     }
     flush(&mut locations, &mut destinations)?;
     let mut chart_rects = Vec::with_capacity(sizes.len());
-    for (origin, chart_size) in origins.into_iter().zip(sizes) {
+    for (&origin, &chart_size) in origins.iter().zip(sizes) {
         chart_rects.push([origin[0], origin[1], chart_size[0], chart_size[1]]);
         extend_chart(&mut page, size[0], origin, chart_size);
         if let Some(extra) = static_direct.as_mut() {

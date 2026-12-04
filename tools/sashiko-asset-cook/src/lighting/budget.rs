@@ -26,11 +26,32 @@ struct Recipe {
     adaptive: bool,
     #[serde(default)]
     surface_error_target: Option<f32>,
+    #[serde(default)]
+    experimental_surface_criteria: Option<ExperimentalCriteria>,
     /// Trace independent high-sample receivers for offline quality measurement.
     #[serde(default)]
     evaluate: bool,
     #[serde(default)]
     probe_primitives: Vec<usize>,
+}
+
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct ExperimentalCriteria {
+    direct: bool,
+    contrast_weight: f32,
+    extra_sites: Sites,
+    seed_offset: u32,
+    audit: bool,
+}
+
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Sites {
+    #[default]
+    None,
+    Uniform,
+    NormalVariation,
 }
 
 pub(super) fn default_bc6h() -> bool {
@@ -239,6 +260,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             "surface_error_target requires a finite positive fraction and adaptive=false".into(),
         );
     }
+    if recipe.experimental_surface_criteria.is_some() && recipe.surface_error_target.is_none() {
+        return Err("experimental_surface_criteria requires surface_error_target".into());
+    }
     let published = fs::read(dir.join("scene.json"))?;
     let original =
         crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
@@ -357,6 +381,22 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 .iter_mut()
                 .map(|r| std::mem::take(&mut r.uvs))
                 .collect::<Vec<_>>();
+            use sashiko_lightmap_bake::{ExtraSites, SurfaceCriteria};
+            let criteria = recipe
+                .experimental_surface_criteria
+                .as_ref()
+                .map(|c| SurfaceCriteria {
+                    direct: c.direct,
+                    contrast_weight: c.contrast_weight,
+                    extra_sites: match c.extra_sites {
+                        Sites::None => ExtraSites::None,
+                        Sites::Uniform => ExtraSites::Uniform,
+                        Sites::NormalVariation => ExtraSites::NormalVariation,
+                    },
+                    seed_offset: c.seed_offset,
+                    audit: c.audit,
+                })
+                .unwrap_or_default();
             let mut plan = baker.plan_surface(
                 &meshes,
                 &normals,
@@ -364,6 +404,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 recipe.texels_per_metre,
                 target,
                 recipe.samples,
+                criteria,
             )?;
             if recipe.evaluate {
                 for (r, n) in receivers.iter_mut().zip(normals) {
@@ -393,7 +434,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
             }
             let r = &plan.report;
             target_report = Some(
-                serde_json::json!({"target":target,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
+                serde_json::json!({"target":target,"experimental_criteria":recipe.experimental_surface_criteria,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
             );
             while let Some(page) = baker.bake_next_surface_page(&mut plan)? {
                 store_page(page, &receivers, &meshes, &mut baker)?;

@@ -12,8 +12,8 @@ pub use transport::{Lightmap as UniformLightmap, bake_uniform, sample_points};
 mod budget;
 #[cfg(feature = "vulkan")]
 pub use budget::{
-    Allocation, BakeOptions, BudgetLightmap, DrawFace, DrawVertex, InsufficientTextureBudget,
-    SceneBaker, SurfacePlan, SurfaceTargetReport, bake,
+    Allocation, BakeOptions, BudgetLightmap, DrawFace, DrawVertex, ExtraSites,
+    InsufficientTextureBudget, SceneBaker, SurfaceCriteria, SurfacePlan, SurfaceTargetReport, bake,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

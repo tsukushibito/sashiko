@@ -6,6 +6,7 @@ use super::{
     packing::{Footprint, Size},
     search, subdivision, trace_page, uv_charts,
 };
+use crate::SurfaceSample;
 use crate::{Mesh, Result};
 use glam::Vec3;
 use std::time::{Duration, Instant};
@@ -14,10 +15,32 @@ const SCALES: [f32; 6] = [0.125, 0.25, 0.5, 1., 2., 4.];
 // Power-of-two pages supported by the renderer, including its addressing header.
 const LIMIT: Size = [1024, 2048];
 
+/// Offline chart reconstruction criteria. A zero contrast weight disables the pair test.
+#[derive(Clone, Copy, Default)]
+pub struct SurfaceCriteria {
+    pub direct: bool,
+    pub contrast_weight: f32,
+    pub extra_sites: ExtraSites,
+    pub seed_offset: u32,
+    /// Measure the chosen dimensions at a separate set of sites after selection.
+    pub audit: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExtraSites {
+    #[default]
+    None,
+    Uniform,
+    NormalVariation,
+}
+
+type LightingSampler<'a> = dyn FnMut(&[SurfaceSample], u32, u32) -> Result<Vec<[Vec3; 2]>> + 'a;
+
 #[derive(Default)]
 pub struct SurfaceTargetReport {
     pub area_by_density: [f64; 6],
     pub unmet_area: f64,
+    pub audit_unmet_area: Option<f64>,
     pub dimension_limited_area: f64,
     pub accepted_cuts: usize,
     pub measure_time: Duration,
@@ -113,6 +136,7 @@ fn pages(mut assigned: Vec<Assigned>) -> Vec<Page> {
 impl SceneBaker<'_> {
     /// Select all receiver charts before global packing. Mesh indices in the
     /// resulting draw records refer to the supplied receiver array.
+    #[allow(clippy::too_many_arguments)]
     pub fn plan_surface(
         &mut self,
         meshes: &[Mesh],
@@ -121,8 +145,11 @@ impl SceneBaker<'_> {
         density: f32,
         target: f32,
         samples: u32,
+        criteria: SurfaceCriteria,
     ) -> Result<SurfacePlan> {
-        if !(1..=4096).contains(&samples)
+        if !criteria.contrast_weight.is_finite()
+            || criteria.contrast_weight < 0.
+            || !(1..=4096).contains(&samples)
             || !target.is_normal()
             || target <= 0.
             || !density.is_normal()
@@ -145,10 +172,20 @@ impl SceneBaker<'_> {
         }
         let mut report = SurfaceTargetReport::default();
         let pilot_start = Instant::now();
-        let mut sample = |points: &[crate::SurfaceSample], paths, seed| {
-            search::trace(&mut self.0, points, paths, seed)
+        let mut sample = |points: &[SurfaceSample], paths, seed| {
+            let mut values = Vec::with_capacity(points.len());
+            for chunk in points.chunks(512) {
+                for pair in self.0.sample_with_parameters(chunk, [paths, seed])? {
+                    let rgb = pair.map(|p| Vec3::new(p[0], p[1], p[2]));
+                    if rgb.iter().any(|v| !v.is_finite()) {
+                        return Err("nonfinite pilot lighting".into());
+                    }
+                    values.push([rgb[1], rgb[0]]);
+                }
+            }
+            Ok(values)
         };
-        let curves = pilot::measure(&charts, density, samples, &mut sample)?;
+        let curves = pilot::measure(&charts, density, samples, criteria, &mut sample)?;
         let area = charts.iter().map(|c| f64::from(c.area)).sum::<f64>();
         let mean = curves
             .iter()
@@ -184,14 +221,27 @@ impl SceneBaker<'_> {
                 let Some(split) = subdivision::subdivide(&group, &cuts) else {
                     break;
                 };
-                let children = pilot::measure(&split.charts, density, samples, &mut sample)?;
+                let children =
+                    pilot::measure(&split.charts, density, samples, criteria, &mut sample)?;
                 let sizes: Vec<_> = split
                     .charts
                     .iter()
                     .zip(&children)
                     .map(|(c, m)| dimensions(c, density * SCALES[m.level(target, floor)]).0)
                     .collect();
-                let seams = search::seam_loss(&split, &sizes, &mut sample, samples.min(256))?;
+                let mut seams = vec![0.; group.len()];
+                for component in 0..=usize::from(criteria.direct) {
+                    let mut channel = |p: &[SurfaceSample], paths, seed: u32| {
+                        Ok(sample(p, paths, seed.wrapping_add(criteria.seed_offset))?
+                            .iter()
+                            .map(|rgb| rgb[component])
+                            .collect())
+                    };
+                    let losses = search::seam_loss(&split, &sizes, &mut channel, samples.min(256))?;
+                    for (total, loss) in seams.iter_mut().zip(losses) {
+                        *total = f64::max(*total, loss);
+                    }
+                }
                 let mut rejected = false;
                 for (i, range) in split.children.iter().enumerate() {
                     if cuts[i].is_none() {
@@ -227,9 +277,31 @@ impl SceneBaker<'_> {
                     break;
                 }
             }
-            for (c, m) in group.into_iter().zip(measures) {
+            let audit = if criteria.audit {
+                let independent = SurfaceCriteria {
+                    extra_sites: ExtraSites::None,
+                    seed_offset: criteria.seed_offset.wrapping_add(3079),
+                    ..criteria
+                };
+                Some(pilot::measure(
+                    &group,
+                    density,
+                    samples,
+                    independent,
+                    &mut sample,
+                )?)
+            } else {
+                None
+            };
+            for (i, (c, m)) in group.into_iter().zip(measures).enumerate() {
                 let level = m.level(target, floor);
                 let area = f64::from(c.area);
+                if let Some(check) = &audit {
+                    let unmet = report.audit_unmet_area.get_or_insert(0.);
+                    if !check[i].meets(level, target, floor) {
+                        *unmet += area;
+                    }
+                }
                 report.area_by_density[level] += area;
                 if !m.meets(level, target, floor) {
                     report.unmet_area += area;
@@ -254,21 +326,21 @@ impl SceneBaker<'_> {
         &mut self,
         plan: &mut SurfacePlan,
     ) -> Result<Option<BudgetLightmap>> {
-        plan.pages
-            .next()
-            .map(|p| {
-                trace_page(
-                    &p.charts,
-                    p.extent,
-                    p.sizes,
-                    p.origins,
-                    &mut self.0,
-                    plan.samples,
-                    true,
-                    self.1,
-                )
-            })
-            .transpose()
+        let Some(p) = plan.pages.as_slice().first() else {
+            return Ok(None);
+        };
+        let page = trace_page(
+            &p.charts,
+            p.extent,
+            &p.sizes,
+            &p.origins,
+            &mut self.0,
+            plan.samples,
+            true,
+            self.1,
+        )?;
+        plan.pages.next();
+        Ok(Some(page))
     }
 }
 
@@ -303,15 +375,52 @@ mod tests {
                     } else {
                         0.
                     };
-                    Vec3::splat(1. + band)
+                    [Vec3::splat(1. + band), Vec3::ZERO]
                 })
                 .collect())
         };
-        let measures = pilot::measure(&charts, 32., 128, &mut light).unwrap();
+        let measures =
+            pilot::measure(&charts, 32., 128, SurfaceCriteria::default(), &mut light).unwrap();
         assert_eq!(measures[0].level(0.02, 0.01), 0);
         assert!(measures[1].level(0.02, 0.01) > 0);
         assert!(measures[1].cut.is_some());
     }
+    #[test]
+    fn combined_criteria_distinguish_flat_ramps_colored_bands_and_direct_edges() {
+        let mesh = charts(&[square(0.)]).unwrap();
+        let level = |criteria, signal: fn(f32, f32) -> [Vec3; 2]| {
+            let mut sampler = |points: &[SurfaceSample], _, _| {
+                Ok(points
+                    .iter()
+                    .map(|p| signal(p.position[0], p.position[1]))
+                    .collect())
+            };
+            pilot::measure(&mesh, 32., 128, criteria, &mut sampler).unwrap()[0].level(0.1, 0.01)
+        };
+        let combined = SurfaceCriteria {
+            direct: true,
+            contrast_weight: 4.,
+            ..Default::default()
+        };
+        assert_eq!(level(combined, |_, _| [Vec3::ONE; 2]), 0);
+        assert_eq!(level(combined, |x, _| [Vec3::splat(1. + 0.05 * x); 2]), 0);
+        let stripes = |x: f32, _: f32| {
+            let t = if (x * 20.).fract() < 0.35 { 0.3 } else { -0.3 };
+            [Vec3::new(1. + t, 1. - t, 1.), Vec3::ONE]
+        };
+        assert!(level(combined, stripes) > 0);
+        let edge = |x: f32, _: f32| [Vec3::ONE, Vec3::splat(if x < 0.48 { 0. } else { 2. })];
+        assert_eq!(level(SurfaceCriteria::default(), edge), 0);
+        assert!(level(combined, edge) > 0);
+        let narrow = |x: f32, _: f32| {
+            [
+                Vec3::splat(if (0.45..0.55).contains(&x) { 2. } else { 1. }),
+                Vec3::ONE,
+            ]
+        };
+        assert!(level(combined, narrow) > 0);
+    }
+
     #[test]
     fn separate_pages_keep_original_faces_and_aligned_guards() {
         let charts = charts(&[square(0.), square(2.), square(4.)]).unwrap();
@@ -369,7 +478,15 @@ mod tests {
         ];
         let mut baker = SceneBaker::diffuse(&meshes, [0.; 3], 32).unwrap();
         let mut plan = baker
-            .plan_surface(&meshes, &normals, &uvs, 32., 0.02, 32)
+            .plan_surface(
+                &meshes,
+                &normals,
+                &uvs,
+                32.,
+                0.02,
+                32,
+                SurfaceCriteria::default(),
+            )
             .unwrap();
         assert_eq!(plan.report.area_by_density, [2., 0., 0., 0., 0., 0.]);
         assert_eq!(plan.report.unmet_area, 0.);

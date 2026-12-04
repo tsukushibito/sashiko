@@ -39,6 +39,29 @@ def display_agx(hdr, lut, exposure):
     return np.rint(255 * np.clip(srgb, 0, 1)).astype(np.uint8)
 
 
+def region_contrast(error, mask, capture_size, regions):
+    """Mean absolute error in signed RGB differences at 1, 2 and 4 reference pixels."""
+    height, width = mask.shape
+    sx, sy = width / capture_size[0], height / capture_size[1]
+    scores = {}
+    for name, (x, y, w, h) in regions.items():
+        if min(x, y) < 0 or min(w, h) <= 0 or x + w > capture_size[0] or y + h > capture_size[1]:
+            raise ValueError(f"region outside the source capture: {name}")
+        rows = slice(round(y * sy), round((y + h) * sy))
+        cols = slice(round(x * sx), round((x + w) * sx))
+        losses = []
+        for axis in (0, 1):
+            residual = np.moveaxis(error[rows, cols], axis, 0)
+            covered = np.moveaxis(mask[rows, cols], axis, 0)
+            for lag in (1, 2, 4):
+                valid = covered[lag:] & covered[:-lag]
+                if not valid.any():
+                    raise ValueError(f"region lacks covered pairs at lag {lag}: {name}")
+                losses.append(np.abs((residual[lag:] - residual[:-lag])[valid]).mean())
+        scores[name] = float(np.mean(losses))
+    return scores
+
+
 def compare(args):
     os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
     import cv2
@@ -84,6 +107,7 @@ def compare(args):
         if not np.isclose(receipt(path), exposure, rtol=1e-6, atol=0):
             raise ValueError("exposures differ")
         with Image.open(path) as src:
+            capture_size = src.size
             image = np.array(
                 src.convert("RGB").resize((ref.shape[1], ref.shape[0]), Image.Resampling.LANCZOS)
             )
@@ -94,6 +118,8 @@ def compare(args):
             bias=float(error[mask].mean()),
             p95_max_rgb=float(np.percentile(abs(error[mask]).max(axis=1), 95)),
         )
+        if regions := getattr(args, "regions", None):
+            result[label]["contrast"] = region_contrast(error, mask, capture_size, regions)
         if args.images:
             Image.fromarray(np.where(mask[..., None], image, 0)).save(args.images / (label + ".png"))
             if label == "area":
@@ -111,7 +137,10 @@ if __name__ == "__main__":
     parser.add_argument("--control", type=Path)
     parser.add_argument("--images", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--regions", type=Path, help="JSON map of names to [x, y, width, height] in capture pixels")
     args = parser.parse_args()
+    if args.regions:
+        args.regions = json.loads(args.regions.read_bytes().decode("utf-8-sig"))
     payload = json.dumps(compare(args), indent=2, allow_nan=False)
     if args.output:
         args.output.write_text(payload + "\n", encoding="utf-8")
