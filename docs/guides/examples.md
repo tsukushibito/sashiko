@@ -64,7 +64,19 @@ python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.jso
 
 比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
 
-表面誤差目標を使うベイクでは、配置完了時に総ページ数と寸法別の枚数を表示する。各ページの書き出し・評価後に表示する残り時間は、完了したページの面積と実時間から求めた表面ベイクの概算。取り込み・撮影は別工程。環境変数 `SASHIKO_PROFILE_SURFACE_BAKE` を設定すると、クッカーは既存の Vulkan タイムスタンプとホスト計時を有効にし、予備計測と各ページの GPU 区間、フェンス待ち、転送時間を出力する。GPU 区間とホスト待ちは重なる。
+表面誤差目標を使うベイクでは、配置完了時に総ページ数と寸法別の枚数を表示する。各ページの書き出し・評価後に表示する残り時間は、完了したページの面積と実時間から求めた表面ベイクの概算。取り込み・撮影は別工程。
+
+PowerShell で `$env:SASHIKO_PROFILE_SURFACE_BAKE = '1'` を設定して `bake-budget` を起動すると、工程ごとの JSON を標準エラーとアトラスの `profile.jsonl` に書く。秒数は `_s`、ページ番号は0始まり。計測を終えたら `Remove-Item Env:SASHIKO_PROFILE_SURFACE_BAKE` で通常実行に戻せる。
+
+| 行 | 計測区間 |
+|---|---|
+| `scene_setup` | シーン読込、材質・輸送ジオメトリの展開、GPU初期化 |
+| `plan` | 誤差目標に基づく予備計測、チャートの配置とその合計。予備のGPU投入数と受光点数も記録する |
+| `page` | `final_s` はページ生成全体。その内側で三角形探索、受光点の補間・露出位置補正、輸送呼び出し、結果加算、ガードと符号化を測る。`write_s` はページ生成後のファイル出力 |
+| `evaluation` | レシピで有効にした独立参照との比較 |
+| `total` | レシピ読込前からマニフェスト書出しまでの実時間。受光メッシュの構築など上記以外の作業も含む |
+
+`transport` にはCPU上での入力の詰め替え・書込み、記録とsubmit、フェンス待ち、読戻し・復号を記録する。`gpu_s` はGPUタイムスタンプが利用可能なときの実行時間で、フェンス待ちと重なる。`fence_return_to_next_submit_s` は同じ工程内で前回の完了をCPUが確認してから次の投入を開始するまでの合計で、受光点準備や転送も含む。この値はベイカーの投入間隔を見る指標で、GPU全体のアイドル時間を直接測るものではない。三角形探索と補間・露出補正を分けるため、計測時のみ並列ループを二段に分ける。速度比較には計測を無効にした実時間も使う。
 
 <a id="standard-daylight"></a>
 

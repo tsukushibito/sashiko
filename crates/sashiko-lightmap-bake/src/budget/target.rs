@@ -165,7 +165,7 @@ impl SceneBaker<'_> {
         let pilot_start = Instant::now();
         let mut sample = |points: &[SurfaceSample], paths, seed| {
             let mut values = Vec::with_capacity(points.len());
-            for chunk in points.chunks(512) {
+            for chunk in points.chunks(super::RECEIVER_BATCH) {
                 for pair in self.0.sample_with_parameters(chunk, [paths, seed])? {
                     let rgb = pair.map(|p| Vec3::new(p[0], p[1], p[2]));
                     if rgb.iter().any(|v| !v.is_finite()) {

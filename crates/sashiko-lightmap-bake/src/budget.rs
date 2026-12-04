@@ -88,6 +88,16 @@ pub struct BudgetLightmap {
     pub measure_time: Duration,
     pub layout_time: Duration,
     pub final_time: Duration,
+    pub profile: Option<PageProfile>,
+}
+/// Wall-clock intervals inside final_time, including parallel worker joins.
+#[derive(Default)]
+pub struct PageProfile {
+    pub triangle_lookup: Duration,
+    pub receiver_setup: Duration,
+    pub transport: Duration,
+    pub accumulate: Duration,
+    pub guards_and_encode: Duration,
 }
 fn encode(v: Vec3) -> Result<[u16; 4]> {
     let c = v.to_array().map(f16::from_f32);
@@ -309,6 +319,9 @@ impl<'a> SceneBaker<'a> {
     }
 }
 
+// Bound both pilot and final receiver batches to the native transport's dispatch capacity.
+const RECEIVER_BATCH: usize = 8192;
+
 fn bake_with_kernel(
     meshes: &[Mesh],
     options: BakeOptions,
@@ -407,10 +420,10 @@ fn trace_page(
     let mut faces = Vec::new();
     let mut vertex_map = HashMap::new();
     // Batch across chart boundaries. Small charts should not each need a GPU fence.
-    const RECEIVER_BATCH: usize = 8192;
     let mut locations = Vec::with_capacity(RECEIVER_BATCH);
     let mut destinations = Vec::with_capacity(RECEIVER_BATCH);
     let mut points = Vec::with_capacity(RECEIVER_BATCH);
+    let mut profile = kernel.timing_enabled().then(PageProfile::default);
     let offsets = [
         Vec2::new(0.25, 0.25),
         Vec2::new(0.75, 0.25),
@@ -421,6 +434,9 @@ fn trace_page(
     let mut flush = |locations: &mut Vec<(&geometry::Island, Vec2, Vec2)>,
                      destinations: &mut Vec<usize>|
      -> Result<()> {
+        if locations.is_empty() {
+            return Ok(());
+        }
         for (i, &offset) in offsets.iter().take(strata).enumerate() {
             let paths = samples / strata as u32 + u32::from((i as u32) < samples % strata as u32);
             let offset = if strata == 1 {
@@ -429,25 +445,54 @@ fn trace_page(
                 offset
             };
             use rayon::prelude::*;
-            locations
-                .par_iter()
-                .with_min_len(64)
-                .map(|(c, cell, dims)| {
-                    let (f, bary) = c.receiver_face((*cell + offset) / *dims);
-                    let mut sample = f.at(bary);
-                    if let Some(world) = world {
-                        let texel_area =
-                            c.area / c.projected_area * (c.extent / *dims).element_product();
-                        sample.position = world.exposed_receiver(
-                            sample.position,
-                            f.normal.into(),
-                            0.25 * texel_area.sqrt(),
-                        );
-                    }
-                    sample
-                })
-                .collect_into_vec(&mut points);
+            let prepare = |c: &geometry::Island, dims: Vec2, f: &geometry::Face, bary| {
+                let mut sample = f.at(bary);
+                if let Some(world) = world {
+                    let texel_area =
+                        c.area / c.projected_area * (c.extent / dims).element_product();
+                    sample.position = world.exposed_receiver(
+                        sample.position,
+                        f.normal.into(),
+                        0.25 * texel_area.sqrt(),
+                    );
+                }
+                sample
+            };
+            if let Some(t) = &mut profile {
+                // Separate parallel passes only for profiling, avoiding a clock read per receiver.
+                let begin = Instant::now();
+                let hits: Vec<_> = locations
+                    .par_iter()
+                    .with_min_len(64)
+                    .map(|(c, cell, dims)| {
+                        let (f, bary) = c.receiver_face((*cell + offset) / *dims);
+                        (*c, *dims, f, bary)
+                    })
+                    .collect();
+                t.triangle_lookup += begin.elapsed();
+                let begin = Instant::now();
+                hits.into_par_iter()
+                    .with_min_len(64)
+                    .map(|(c, dims, f, bary)| prepare(c, dims, f, bary))
+                    .collect_into_vec(&mut points);
+                t.receiver_setup += begin.elapsed();
+            } else {
+                locations
+                    .par_iter()
+                    .with_min_len(64)
+                    .map(|(c, cell, dims)| {
+                        let (f, bary) = c.receiver_face((*cell + offset) / *dims);
+                        prepare(c, *dims, f, bary)
+                    })
+                    .collect_into_vec(&mut points);
+            }
+            let begin = profile.as_ref().map(|_| Instant::now());
             let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
+            let accumulate = begin.map(|begin| {
+                let now = Instant::now();
+                profile.as_mut().unwrap().transport += now - begin;
+                now
+            });
             let weight = paths as f32 / samples as f32;
             for (&dst, [d, b]) in destinations.iter().zip(values) {
                 let indirect = Vec3::new(b[0], b[1], b[2]);
@@ -459,6 +504,9 @@ fn trace_page(
                 if let Some(extra) = static_direct.as_mut() {
                     extra[dst] += direct * weight;
                 }
+            }
+            if let (Some(t), Some(begin)) = (&mut profile, accumulate) {
+                t.accumulate += begin.elapsed();
             }
         }
         locations.clear();
@@ -515,6 +563,7 @@ fn trace_page(
         }
     }
     flush(&mut locations, &mut destinations)?;
+    let encode_start = profile.as_ref().map(|_| Instant::now());
     let mut chart_rects = Vec::with_capacity(sizes.len());
     for (i, (&origin, &local_size)) in origins.iter().zip(sizes).enumerate() {
         let mut chart_size = local_size;
@@ -527,11 +576,16 @@ fn trace_page(
             extend_chart(extra, size[0], origin, chart_size);
         }
     }
+    let rgba16f = mips(page, size)?;
+    let static_direct = static_direct.map(|v| v.into_iter().map(|p| p.to_array()).collect());
+    if let (Some(t), Some(begin)) = (&mut profile, encode_start) {
+        t.guards_and_encode = begin.elapsed();
+    }
     Ok(BudgetLightmap {
         size,
         chart_rects,
-        rgba16f: mips(page, size)?,
-        static_direct: static_direct.map(|v| v.into_iter().map(|p| p.to_array()).collect()),
+        rgba16f,
+        static_direct,
         vertices,
         faces,
         device,
@@ -540,6 +594,7 @@ fn trace_page(
         measure_time: Duration::ZERO,
         layout_time: Duration::ZERO,
         final_time: final_start.elapsed(),
+        profile,
     })
 }
 

@@ -152,6 +152,7 @@ pub(super) struct Commands {
     period_ns: f64,
     valid_bits: u32,
     pub timing: Option<crate::lightmaps::DispatchTiming>,
+    last_fence_return: Option<std::time::Instant>,
     dev: Arc<Device>,
     pool: vk::CommandPool,
     pub cmd: vk::CommandBuffer,
@@ -170,6 +171,7 @@ impl Commands {
                 period_ns: 0.,
                 valid_bits: 0,
                 timing: None,
+                last_fence_return: None,
                 cmd: vk::CommandBuffer::null(),
                 fence: vk::Fence::null(),
             };
@@ -213,6 +215,7 @@ impl Commands {
     }
     pub fn run(&mut self, record: impl FnOnce(vk::CommandBuffer)) -> Result<()> {
         let vk = self.dev.raw();
+        let recording = self.timing.as_ref().map(|_| std::time::Instant::now());
         // SAFETY: Exclusive primary buffer, reset only after its previous submission completed.
         unsafe {
             vk.reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())?;
@@ -245,6 +248,12 @@ impl Commands {
             vk.end_command_buffer(self.cmd)?;
             let cmds = [self.cmd];
             self.dev.host.with_queue(|q| {
+                if let Some(t) = &mut self.timing
+                    && t.ray_query.dispatches > 0
+                    && let Some(last) = self.last_fence_return
+                {
+                    t.ray_query.between_submits += last.elapsed();
+                }
                 vk.queue_submit(
                     q,
                     &[vk::SubmitInfo::default().command_buffers(&cmds)],
@@ -252,6 +261,10 @@ impl Commands {
                 )
             })??;
             let waiting = self.timing.as_ref().map(|_| std::time::Instant::now());
+            if let (Some(t), Some(begin), Some(end)) = (&mut self.timing, recording, waiting) {
+                t.ray_query.record_submit += end - begin;
+                t.ray_query.dispatches += 1;
+            }
             if let Err(e) = vk.wait_for_fences(&[self.fence], true, u64::MAX) {
                 // A non-device-lost wait error (e.g. host OOM) does not retire a
                 // submitted command. Keep its borrowed resources live until the
@@ -267,7 +280,9 @@ impl Commands {
                 return Err(e.into());
             }
             if let (Some(t), Some(start)) = (&mut self.timing, waiting) {
-                t.wait += start.elapsed();
+                let end = std::time::Instant::now();
+                t.wait += end - start;
+                self.last_fence_return = Some(end);
                 if let Some(since) = lifetime
                     && since.elapsed().as_secs_f64()
                         < (2f64).powi(self.valid_bits as i32) * self.period_ns * 1e-9

@@ -1,0 +1,379 @@
+{
+  "sponza": [
+    {
+      "round": 0,
+      "width": 512,
+      "wall": 9.050275900051929,
+      "pilot": 1.9505583
+    },
+    {
+      "round": 0,
+      "width": 8192,
+      "wall": 9.838347799959593,
+      "pilot": 1.7085249999999998
+    },
+    {
+      "round": 1,
+      "width": 8192,
+      "wall": 8.070082399994135,
+      "pilot": 2.0035948
+    },
+    {
+      "round": 1,
+      "width": 512,
+      "wall": 6.917225599987432,
+      "pilot": 2.3371808
+    },
+    {
+      "round": 2,
+      "width": 512,
+      "wall": 7.755970899946988,
+      "pilot": 2.1977804
+    },
+    {
+      "round": 2,
+      "width": 8192,
+      "wall": 7.794477400020696,
+      "pilot": 1.7126318999999999
+    },
+    {
+      "round": 3,
+      "width": 8192,
+      "wall": 8.052744599990547,
+      "pilot": 1.9795677
+    },
+    {
+      "round": 3,
+      "width": 512,
+      "wall": 8.232096699997783,
+      "pilot": 2.0469692
+    },
+    {
+      "round": 4,
+      "width": 512,
+      "wall": 8.058224399923347,
+      "pilot": 1.9438042
+    },
+    {
+      "round": 4,
+      "width": 8192,
+      "wall": 8.272137099993415,
+      "pilot": 2.0421768
+    },
+    {
+      "round": 5,
+      "width": 512,
+      "wall": 8.631410300033167,
+      "pilot": 2.3529089,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4542674
+        },
+        {
+          "layout_s": 0.2589296,
+          "measure_s": 2.3529089,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 1542,
+            "fence_return_to_next_submit_s": 0.9295465,
+            "fence_wait_s": 1.3337613,
+            "gpu_s": 1.201044384,
+            "readback_s": 0.0048814,
+            "receivers": 663510,
+            "record_submit_s": 0.1385647,
+            "upload_s": 0.0286917
+          },
+          "wall_s": 2.6118425
+        },
+        {
+          "accumulate_s": 0.017707,
+          "final_s": 4.5719177,
+          "guards_and_encode_s": 0.0185971,
+          "page": 0,
+          "receiver_setup_s": 2.1416976,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 2.8180937,
+            "fence_wait_s": 1.7130711,
+            "gpu_s": 1.68158096,
+            "readback_s": 0.0092325,
+            "receivers": 1903324,
+            "record_submit_s": 0.0288503,
+            "upload_s": 0.0516221
+          },
+          "transport_wall_s": 1.8133991,
+          "triangle_lookup_s": 0.4487876,
+          "write_s": 0.0317889
+        },
+        {
+          "stage": "total",
+          "wall_s": 8.4926506
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "width": 8192,
+      "wall": 8.240325700026006,
+      "pilot": 1.9467514000000001,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4436429
+        },
+        {
+          "layout_s": 0.2659668,
+          "measure_s": 1.9467514000000001,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 418,
+            "fence_return_to_next_submit_s": 0.8161814,
+            "fence_wait_s": 1.1006464,
+            "gpu_s": 1.053347296,
+            "readback_s": 0.0045124,
+            "receivers": 663510,
+            "record_submit_s": 0.0456091,
+            "upload_s": 0.0266761
+          },
+          "wall_s": 2.2127219
+        },
+        {
+          "accumulate_s": 0.0177833,
+          "final_s": 4.6230775,
+          "guards_and_encode_s": 0.017864,
+          "page": 0,
+          "receiver_setup_s": 2.1731393,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 2.8646687,
+            "fence_wait_s": 1.7178565,
+            "gpu_s": 1.686039104,
+            "readback_s": 0.0091767,
+            "receivers": 1903324,
+            "record_submit_s": 0.0296457,
+            "upload_s": 0.0534558
+          },
+          "transport_wall_s": 1.8200522000000001,
+          "triangle_lookup_s": 0.453764,
+          "write_s": 0.0332815
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 17,
+            "fence_return_to_next_submit_s": 0.0027808,
+            "fence_wait_s": 0.7098245,
+            "gpu_s": 0.704258528,
+            "readback_s": 9.68e-05,
+            "receivers": 8581,
+            "record_submit_s": 0.0042344,
+            "upload_s": 0.0004962
+          },
+          "wall_s": 0.7269013
+        },
+        {
+          "stage": "total",
+          "wall_s": 8.1213865
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "width": 8192,
+      "wall": 8.333022199920379,
+      "pilot": 2.0286436,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4491173
+        },
+        {
+          "layout_s": 0.2626114,
+          "measure_s": 2.0286436,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 418,
+            "fence_return_to_next_submit_s": 0.887887,
+            "fence_wait_s": 1.1074543000000001,
+            "gpu_s": 1.052488608,
+            "readback_s": 0.0044203,
+            "receivers": 663510,
+            "record_submit_s": 0.0506182,
+            "upload_s": 0.0266259
+          },
+          "wall_s": 2.2912585
+        },
+        {
+          "accumulate_s": 0.0194507,
+          "final_s": 4.5792787,
+          "guards_and_encode_s": 0.0197368,
+          "page": 0,
+          "receiver_setup_s": 2.1306045,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 2.8135828,
+            "fence_wait_s": 1.7191600999999999,
+            "gpu_s": 1.688285056,
+            "readback_s": 0.0096511,
+            "receivers": 1903324,
+            "record_submit_s": 0.0335172,
+            "upload_s": 0.05978
+          },
+          "transport_wall_s": 1.8340338,
+          "triangle_lookup_s": 0.4293709,
+          "write_s": 0.0460088
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 17,
+            "fence_return_to_next_submit_s": 0.0025123,
+            "fence_wait_s": 0.7303946,
+            "gpu_s": 0.724530912,
+            "readback_s": 9.47e-05,
+            "receivers": 8581,
+            "record_submit_s": 0.0038707,
+            "upload_s": 0.0004324
+          },
+          "wall_s": 0.7470979
+        },
+        {
+          "stage": "total",
+          "wall_s": 8.2107532
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "width": 512,
+      "wall": 8.61246229999233,
+      "pilot": 2.3680621,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4475967
+        },
+        {
+          "layout_s": 0.2548236,
+          "measure_s": 2.3680621,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 1542,
+            "fence_return_to_next_submit_s": 0.944928,
+            "fence_wait_s": 1.3360706,
+            "gpu_s": 1.2015872,
+            "readback_s": 0.0049696,
+            "receivers": 663510,
+            "record_submit_s": 0.1314789,
+            "upload_s": 0.0283966
+          },
+          "wall_s": 2.62289
+        },
+        {
+          "accumulate_s": 0.0176468,
+          "final_s": 4.5692042,
+          "guards_and_encode_s": 0.0238688,
+          "page": 0,
+          "receiver_setup_s": 2.1283351,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 2.8115684,
+            "fence_wait_s": 1.7129337,
+            "gpu_s": 1.6824372159999998,
+            "readback_s": 0.0089939,
+            "receivers": 1903324,
+            "record_submit_s": 0.0267378,
+            "upload_s": 0.0510748
+          },
+          "transport_wall_s": 1.8102030999999998,
+          "triangle_lookup_s": 0.4487655,
+          "write_s": 0.0407257
+        },
+        {
+          "stage": "total",
+          "wall_s": 8.5053822
+        }
+      ]
+    }
+  ],
+  "verified_payloads": {
+    "0.faces": "3636db02cdbf41c0e13b57ed6209d8b0770271dfd34dc1f724c784dbd661cc02",
+    "0.rgba16f": "c68fa0f6f4f6fcd85970cfdf81bcc4a1056708d87f5eab6dd585bbd1afa24ce9",
+    "0.static.rgb32f": "dba4798d21646ec27503c6bd65b29350361417701c7653ddc54efdb47c9b6292"
+  },
+  "bistro": {
+    "width": 8192,
+    "elapsed": 188.01428000000305,
+    "progress": "Surface pages 1/41, estimated remaining surface bake 2025s",
+    "profile": [
+      {
+        "stage": "scene_setup",
+        "wall_s": 2.519343
+      },
+      {
+        "layout_s": 5.3048532,
+        "measure_s": 128.3139119,
+        "stage": "plan",
+        "transport": {
+          "dispatches": 17570,
+          "fence_return_to_next_submit_s": 36.6222543,
+          "fence_wait_s": 89.9809193,
+          "gpu_s": 87.448088224,
+          "readback_s": 0.3032133,
+          "receivers": 39122526,
+          "record_submit_s": 2.8170178,
+          "upload_s": 2.218173
+        },
+        "wall_s": 133.620743
+      },
+      {
+        "accumulate_s": 0.1605223,
+        "final_s": 51.1559055,
+        "guards_and_encode_s": 0.0308534,
+        "page": 0,
+        "receiver_setup_s": 3.4619884,
+        "stage": "page",
+        "transport": {
+          "dispatches": 928,
+          "fence_return_to_next_submit_s": 33.8500514,
+          "fence_wait_s": 17.1734928,
+          "gpu_s": 16.870828384,
+          "readback_s": 0.0461183,
+          "receivers": 7570016,
+          "record_submit_s": 0.1327679,
+          "upload_s": 0.2041602
+        },
+        "transport_wall_s": 17.7627667,
+        "triangle_lookup_s": 29.7097151,
+        "write_s": 0.0600216
+      },
+      {
+        "page": 0,
+        "stage": "evaluation",
+        "transport": {
+          "dispatches": 1,
+          "fence_return_to_next_submit_s": 0.0,
+          "fence_wait_s": 0.0367566,
+          "gpu_s": 0.036527328,
+          "readback_s": 2.2e-06,
+          "receivers": 113,
+          "record_submit_s": 0.0001023,
+          "upload_s": 2.2e-06
+        },
+        "wall_s": 0.0371025
+      }
+    ],
+    "verified_payloads": {
+      "0.faces": "a60ccc574b26ad5a15e6231ea96ff802acfda3e7910dcf0aa41beb953b4ec9d4",
+      "0.rgba16f": "6e11235e608f96dcf359558bddefa92c74eccd241b173689dce43d115ae64f8c",
+      "0.static.rgb32f": "fac8982a4ecfa0469e43f3ecbd593a46d751938cd29f66ec929c4cf7397f0cc1"
+    }
+  }
+}

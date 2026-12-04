@@ -347,7 +347,10 @@ impl<const N: usize> Transport<N> {
                 }
                 self.input.write(&bytes)?;
                 if let (Some(start), Some(t)) = (upload, &mut self.commands.timing) {
-                    t.transfer += start.elapsed();
+                    let elapsed = start.elapsed();
+                    t.transfer += elapsed;
+                    t.ray_query.upload += elapsed;
+                    t.ray_query.receivers += chunk.len() as u64;
                 }
                 let p = &self.pipeline;
                 self.commands.run(|cmd| {
@@ -393,7 +396,9 @@ impl<const N: usize> Transport<N> {
                     }
                 }
                 if let (Some(start), Some(t)) = (readback, &mut self.commands.timing) {
-                    t.transfer += start.elapsed();
+                    let elapsed = start.elapsed();
+                    t.transfer += elapsed;
+                    t.ray_query.readback += elapsed;
                 }
             }
         }
@@ -487,6 +492,10 @@ impl OpaqueSurfaceKernel {
 
     pub fn take_timing(&mut self) -> Option<crate::DispatchTiming> {
         self.0.commands.timing.as_mut().map(std::mem::take)
+    }
+
+    pub fn timing_enabled(&self) -> bool {
+        self.0.commands.timing.is_some()
     }
 
     /// Live VMA allocations after acceleration structure build scratch has retired.

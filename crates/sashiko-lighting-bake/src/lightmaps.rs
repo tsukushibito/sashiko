@@ -57,6 +57,18 @@ pub struct DispatchTiming {
     pub wait: std::time::Duration,
     pub transfer: std::time::Duration,
     pub missing_gpu: bool,
+    /// Extra counters for the synchronous Vulkan ray-query executor.
+    pub ray_query: RayQueryTiming,
+}
+#[derive(Default, Clone, Copy)]
+pub struct RayQueryTiming {
+    pub dispatches: u64,
+    pub receivers: u64,
+    pub upload: std::time::Duration,
+    pub readback: std::time::Duration,
+    pub record_submit: std::time::Duration,
+    /// Host-observed time from fence return to the next queue submission in this period.
+    pub between_submits: std::time::Duration,
 }
 pub(crate) enum SurfaceTransport<'a, const N: usize> {
     Cpu(&'a BakeScene, [crate::Lighting; N], u32),

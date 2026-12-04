@@ -259,7 +259,26 @@ fn budgeted_page(
     }
 }
 
+fn transport_profile(t: sashiko_lighting_bake::DispatchTiming) -> serde_json::Value {
+    let r = t.ray_query;
+    serde_json::json!({
+        "dispatches": r.dispatches, "receivers": r.receivers,
+        "gpu_s": (!t.missing_gpu).then_some(t.gpu.as_secs_f64()),
+        "upload_s": r.upload.as_secs_f64(), "readback_s": r.readback.as_secs_f64(),
+        "record_submit_s": r.record_submit.as_secs_f64(), "fence_wait_s": t.wait.as_secs_f64(),
+        "fence_return_to_next_submit_s": r.between_submits.as_secs_f64(),
+    })
+}
+
+fn profile_row(mut file: &fs::File, row: serde_json::Value) -> Result<(), Error> {
+    writeln!(file, "{row}")?;
+    eprintln!("Surface profile {row}");
+    Ok(())
+}
+
 pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), Error> {
+    let profiling = std::env::var_os("SASHIKO_PROFILE_SURFACE_BAKE").is_some();
+    let start = profiling.then(std::time::Instant::now);
     // Publish all pages, drawing records and measurements as one generation.
     // A failed retry cannot leave an existing manifest pointing at new pages.
     if destination.exists() {
@@ -268,6 +287,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     let root = destination.parent().ok_or("missing atlas output parent")?;
     let scratch = crate::store::Scratch::new(root)?;
     let out = &scratch.0;
+    let profile = profiling
+        .then(|| fs::File::create(out.join("profile.jsonl")))
+        .transpose()?;
     let recipe: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
     if !recipe.texels_per_metre.is_normal() || recipe.texels_per_metre <= 0. {
         return Err("invalid texel density".into());
@@ -325,8 +347,12 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         let light = materials::sky(&scene, &store, &mut world)?;
         SceneBaker::new(&world, light, recipe.samples)?
     };
-    if std::env::var_os("SASHIKO_PROFILE_SURFACE_BAKE").is_some() {
+    if let (Some(file), Some(start)) = (&profile, start) {
         baker.enable_timing()?;
+        profile_row(
+            file,
+            serde_json::json!({"stage":"scene_setup","wall_s":start.elapsed().as_secs_f64()}),
+        )?;
     }
     if recipe
         .probe_primitives
@@ -362,7 +388,8 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                           baker: &mut SceneBaker<'_>|
      -> Result<(), Error> {
         let index = pages.len();
-        if let Some(t) = baker.take_timing() {
+        let transport = baker.take_timing();
+        if let Some(t) = transport {
             eprintln!(
                 "Page {index} transport: GPU {:?}, host wait {:?}, host transfer {:?}, live VMA {} bytes",
                 (!t.missing_gpu).then_some(t.gpu),
@@ -385,10 +412,37 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         {
             return Err(format!("surface pages exceed the configured byte budget at page {index}: {surface_bytes} bytes").into());
         }
+        let writing = profiling.then(std::time::Instant::now);
         write_page(out, index, &result, receivers)?;
+        let write_time = writing.map(|start| start.elapsed());
+        if let (Some(file), Some(write_time), Some(p), Some(t)) =
+            (&profile, write_time, &result.profile, transport)
+        {
+            profile_row(
+                file,
+                serde_json::json!({
+                    "stage":"page", "page":index, "final_s":result.final_time.as_secs_f64(),
+                    "page_measure_s":result.measure_time.as_secs_f64(), "page_layout_s":result.layout_time.as_secs_f64(),
+                    "triangle_lookup_s":p.triangle_lookup.as_secs_f64(),
+                    "receiver_setup_s":p.receiver_setup.as_secs_f64(),
+                    "transport_wall_s":p.transport.as_secs_f64(), "accumulate_s":p.accumulate.as_secs_f64(),
+                    "guards_and_encode_s":p.guards_and_encode.as_secs_f64(),
+                    "write_s":write_time.as_secs_f64(), "transport":transport_profile(t),
+                }),
+            )?;
+        }
         if recipe.evaluate {
+            let begin = profiling.then(std::time::Instant::now);
             comparisons.extend(evaluate(&result, baker, receivers, meshes, &mut measured)?);
-            baker.take_timing();
+            if let (Some(file), Some(begin), Some(t)) = (&profile, begin, baker.take_timing()) {
+                profile_row(
+                    file,
+                    serde_json::json!({
+                        "stage":"evaluation", "page":index, "wall_s":begin.elapsed().as_secs_f64(),
+                        "transport":transport_profile(t),
+                    }),
+                )?;
+            }
         }
         eprintln!(
             "Page {index}: {:?}, {} faces, {:.2}s",
@@ -439,6 +493,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                     super::budget_attach::page_bytes(size, count, recipe.bc6h)
                 },
             };
+            let planning = profiling.then(std::time::Instant::now);
             let mut plan = baker.plan_surface(
                 &meshes,
                 &normals,
@@ -449,6 +504,16 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 criteria,
                 packing,
             )?;
+            if let (Some(file), Some(begin), Some(t)) = (&profile, planning, baker.take_timing()) {
+                profile_row(
+                    file,
+                    serde_json::json!({
+                        "stage":"plan", "wall_s":begin.elapsed().as_secs_f64(),
+                        "measure_s":plan.report.measure_time.as_secs_f64(),
+                        "layout_s":plan.report.layout_time.as_secs_f64(), "transport":transport_profile(t),
+                    }),
+                )?;
+            }
             if recipe.evaluate {
                 for (r, n) in receivers.iter_mut().zip(normals) {
                     r.normals = n;
@@ -457,14 +522,6 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 drop(normals);
             }
             drop(uvs);
-            if let Some(t) = baker.take_timing() {
-                eprintln!(
-                    "Surface plan transport: GPU {:?}, host wait {:?}, host transfer {:?}",
-                    (!t.missing_gpu).then_some(t.gpu),
-                    t.wait,
-                    t.transfer
-                );
-            }
             let mut required = 0u64;
             let mut extents = std::collections::BTreeMap::new();
             let mut planned_texels = 0u64;
@@ -597,6 +654,12 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
     )?;
+    if let (Some(file), Some(start)) = (profile, start) {
+        profile_row(
+            &file,
+            serde_json::json!({"stage":"total","wall_s":start.elapsed().as_secs_f64()}),
+        )?;
+    }
     fs::rename(out, destination)?;
     Ok(())
 }
