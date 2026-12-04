@@ -23,6 +23,10 @@ class SelectionTests(unittest.TestCase):
                          {(WINDOWS, api) for api in ("cpu", "presentation", "vulkan", "d3d12",
                           DUAL, "vulkan,presentation", "d3d12,presentation", DUAL+",presentation")})
         suites = result["backend_matrix"]["include"]
+        diagnostics = [feature for lane in suites if lane["backend"] == DUAL
+                       for feature in lane.get("diagnostics", "").split()]
+        self.assertCountEqual(diagnostics, ["vulkan-diagnostics", "d3d12-diagnostics",
+                                            "graph-diagnostics", "development-validation"])
         self.assertEqual({(s["backend"], s["suite"]) for s in suites}, {
             (DUAL+",presentation", "diagnostics"), ("vulkan", "release"), ("d3d12", "release"),
             (DUAL, "release"), ("vulkan", "tracy"), (DUAL, "tracy-shipping"),

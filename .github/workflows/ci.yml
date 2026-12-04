@@ -333,7 +333,7 @@ jobs:
           }
       - name: Run workspace tests on Linux CPU
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
-        run: cargo test --locked --workspace --tests --no-default-features
+        run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features
       - name: Exercise persistent game inspection through stdio
         if: matrix.backend == 'cpu'
         shell: pwsh
@@ -357,7 +357,7 @@ jobs:
           python -B tools/editor/verify.py --inspector "target/debug/scene-editor-fixture$suffix"
       - name: Run workspace tests on Linux Vulkan with development validation
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
-        run: cargo test --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
+        run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
       - name: Test optimized native backend execution
         if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12'))
         shell: pwsh
@@ -415,13 +415,15 @@ jobs:
         if: matrix.backend == 'vulkan,d3d12,presentation'
         run: cargo clippy --locked --workspace --all-targets --no-default-features --features vulkan,d3d12,presentation,memory-profiling -- -D warnings
       - name: Check independent diagnostic features
-        if: runner.os == 'Windows' && matrix.backend != 'vulkan,d3d12,presentation' && (matrix.backend == 'vulkan' || contains(matrix.backend, 'd3d12'))
+        if: runner.os == 'Windows' && (matrix.backend == 'vulkan' || matrix.backend == 'd3d12' || matrix.backend == 'd3d12,presentation')
         shell: pwsh
         run: &diagnostic-checks |
           $diagnostics = @('graph-diagnostics', 'development-validation')
           if ($env:BACKEND.Contains('vulkan')) { $diagnostics += 'vulkan-diagnostics' }
           if ($env:BACKEND.Contains('d3d12')) { $diagnostics += 'd3d12-diagnostics' }
+          if ($env:DIAGNOSTICS) { $diagnostics = $env:DIAGNOSTICS.Split(' ') }
           foreach ($diagnostic in $diagnostics) {
+            Write-Host "Checking $env:BACKEND with $diagnostic"
             $features = "$($env:BACKEND),$diagnostic"
             cargo check --locked --workspace --all-targets --no-default-features --features $features
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -582,7 +584,9 @@ jobs:
           TEST_MODES: development
         run: *native-release-tests
       - name: Check independent diagnostic features
-        if: matrix.suite == 'diagnostics'
+        if: matrix.suite == 'diagnostics' || matrix.diagnostics
+        env:
+          DIAGNOSTICS: ${{ matrix.diagnostics }}
         shell: pwsh
         run: *diagnostic-checks
       - name: Test Tracy configuration

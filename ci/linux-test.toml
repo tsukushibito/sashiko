@@ -1,0 +1,15 @@
+# Keep test-profile assertions while speeding up repeated offline cooks.
+[profile.test.package.sashiko-asset-cook]
+opt-level = 1
+
+[profile.test.package.sashiko-lighting-bake]
+opt-level = 1
+
+[profile.test.package.glam]
+opt-level = 2
+
+[profile.test.package.sha2]
+opt-level = 2
+
+[profile.test.package.png]
+opt-level = 2

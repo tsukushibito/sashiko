@@ -81,6 +81,11 @@ def select(areas):
                or (os_name == LINUX and backend == "vulkan" and "presentation" in areas)]
     suites = [{"backend": backend, "suite": suite, "configs": configs}
               for backend, suite, configs in SUITES if areas.intersection(backend.split(","))]
+    for lane in suites:
+        if lane["suite"] == "tracy-shipping":
+            lane["diagnostics"] = "vulkan-diagnostics d3d12-diagnostics"
+        elif lane["suite"] == "tracy-development":
+            lane["diagnostics"] = "graph-diagnostics development-validation"
     return {
         "docs": "docs" in areas, "asset": "asset" in areas, "workers": "workers" in areas,
         "webgpu": "webgpu" in areas, "dependencies": "dependencies" in areas,

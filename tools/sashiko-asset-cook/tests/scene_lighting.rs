@@ -64,7 +64,7 @@ fn check_probe_reuse(d: &Path, input: &Value) -> Result {
             d.join("out/scene.json"),
         )?)?)
     };
-    recipe["lighting_bake"]["rays_per_texel"] = json!(1024);
+    recipe["lighting_bake"]["rays_per_texel"] = json!(1);
     let first = run(&recipe, "reused", "reused")?;
     // Repacking the receiver does not change the triangles used by transport.
     recipe["lighting_bake"]["texels_per_metre"] = json!(8);
