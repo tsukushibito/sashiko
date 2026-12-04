@@ -1,6 +1,6 @@
 ---
 name: sashiko-job-wakeup
-description: Sashikoの長時間ベイクや検証を開始し、終了時に元のCodexスレッドで成果物の確認を再開する。定期的なモデル呼び出しを避けたい場合に使う。
+description: SashikoのCI完了待ち、長時間ベイク、検証で使う。完了時に元のCodexスレッドを再開し、待機中の定期的なモデル呼び出しを省く。
 ---
 
 # 長時間ジョブの完了通知
@@ -25,7 +25,18 @@ description: Sashikoの長時間ベイクや検証を開始し、終了時に元
 
 3. 完了メッセージを受けたら、対象の `result.json` の終了コード、ログと実際の成果物を確認し、元の依頼の範囲で結果を伝える。0以外の終了やラッパーの途中終了も通知対象。
 
+## GitHub Actions の完了待ち
+
+push または手動起動に対応するリポジトリ・workflow・コミット・run ID を確認する。既に完了していれば結論をその場で確認する。実行中なら、手順1の子コマンドに既存 run の監視を指定する。
+
+```powershell
+python tools/jobs/thread_completion.py run build/tasks/<Beads ID>/ci-<run ID> -- gh run watch <run ID> --repo tsukushibito/sashiko --exit-status --interval 30
+```
+
+手順2の通知を一度登録し、待機だけが残ったらターンを終了する。状態の定期取得はバックグラウンドの `gh` が担当する。通知後は同じ run の結論を確認し、失敗したジョブの調査や必要な再検証を元のスレッドで続ける。監視コマンド自体が失敗した場合も、同じ run の状態を確認する。
+
 ## CLIとDesktop
+
 
 起動時の `CODEX_THREAD_ID` と祖先の `codex app-server --listen` を使う。共有デーモンなどの接続可能な所有元には公式の `codex queue --remote … --thread … --resume` を使う。専用のstdioサーバーには、同じユーザーの共有デーモン経由で元スレッドのキューに追加し、ロード中の所有元に処理を任せる。この経路ではDesktopのスレッドを開いたままにする。接続環境や所有元が異なるときは通知先を推測しない。既知のローカル所有元なら `run --server <endpoint>`、同一プロファイルでロード中の専用所有元なら `run --shared-inbox` を選べる。
 

@@ -44,6 +44,12 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
 
 # CI execution time
 
+- When CI is still running and its result is needed, use the
+  [sashiko-job-wakeup skill](.agents/skills/sashiko-job-wakeup/SKILL.md)
+  to watch the specific Actions run and notify the originating thread once.
+  End the turn when only the wait remains. On wakeup, verify the conclusion
+  and continue the task, including any required failure investigation.
+
 - Aim for full CI on `main` to finish within **5 minutes with warm caches**.
   Measure wall time from workflow start until the last required check finishes,
   including time spent waiting for runners.
