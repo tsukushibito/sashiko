@@ -25,8 +25,22 @@ pub(super) struct Face {
     pub area: f32,
 }
 impl Face {
-    pub fn atlas_uv(&self, origin: Vec2, dims: Vec2, page: Vec2) -> Option<[Vec2; 3]> {
-        let uv = self.uv.map(|v| (origin + v * dims) / page);
+    pub fn atlas_uv(
+        &self,
+        origin: Vec2,
+        dims: Vec2,
+        page: Vec2,
+        rotated: bool,
+    ) -> Option<[Vec2; 3]> {
+        let uv = self.uv.map(|v| {
+            let local = v * dims;
+            let pixel = if rotated {
+                Vec2::new(dims.y - local.y, local.x)
+            } else {
+                local
+            };
+            (origin + pixel) / page
+        });
         ((uv[1] - uv[0]).perp_dot(uv[2] - uv[0]) > 0.).then_some(uv)
     }
 
@@ -303,7 +317,7 @@ mod tests {
         let charts = build_charts(&[m], true).unwrap();
         let face = &charts[0].faces[0];
         assert!(
-            face.atlas_uv(Vec2::splat(4092.), Vec2::ONE, Vec2::splat(4096.))
+            face.atlas_uv(Vec2::splat(4092.), Vec2::ONE, Vec2::splat(4096.), false)
                 .is_some()
         );
         assert!(charts[0].extent.min_element() > 0.);

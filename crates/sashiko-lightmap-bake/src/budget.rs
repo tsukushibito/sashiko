@@ -3,7 +3,7 @@ mod packing;
 mod search;
 mod subdivision;
 mod target;
-pub use target::{ExtraSites, SurfaceCriteria, SurfacePlan, SurfaceTargetReport};
+pub use target::{ExtraSites, SurfaceCriteria, SurfacePacking, SurfacePlan, SurfaceTargetReport};
 mod uv_charts;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
@@ -366,6 +366,7 @@ fn bake_layout(
         size,
         &sizes,
         &origins,
+        None,
         kernel,
         options.samples,
         keep_direct,
@@ -382,6 +383,7 @@ fn trace_page(
     size: packing::Size,
     sizes: &[packing::Size],
     origins: &[packing::Size],
+    rotations: Option<&[bool]>,
     kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
     samples: u32,
     keep_direct: bool,
@@ -451,12 +453,15 @@ fn trace_page(
         destinations.clear();
         Ok(())
     };
-    for ((chart, [w, h]), [x, y]) in charts.iter().zip(sizes).zip(origins) {
+    for (i, ((chart, [w, h]), [x, y])) in charts.iter().zip(sizes).zip(origins).enumerate() {
+        let rotated = rotations.is_some_and(|r| r[i]);
         let dims = Vec2::new(*w as f32, *h as f32);
         let origin = Vec2::new(*x as f32, *y as f32);
         let extent = Vec2::new(size[0] as f32, size[1] as f32);
         for f in &chart.faces {
-            let uv = f.atlas_uv(origin, dims, extent).ok_or(CollapsedChart)?;
+            let uv = f
+                .atlas_uv(origin, dims, extent, rotated)
+                .ok_or(CollapsedChart)?;
             let mut indices = [0; 3];
             for k in 0..3 {
                 let position = f.world[k].to_array();
@@ -484,7 +489,12 @@ fn trace_page(
         }
         for row in 0..*h {
             for col in 0..*w {
-                destinations.push((y + row) * size[0] + x + col);
+                let [dx, dy] = if rotated {
+                    [h - 1 - row, col]
+                } else {
+                    [col, row]
+                };
+                destinations.push((y + dy) * size[0] + x + dx);
                 locations.push((chart, Vec2::new(col as f32, row as f32), dims));
                 if locations.len() == 512 {
                     flush(&mut locations, &mut destinations)?;
@@ -494,7 +504,11 @@ fn trace_page(
     }
     flush(&mut locations, &mut destinations)?;
     let mut chart_rects = Vec::with_capacity(sizes.len());
-    for (&origin, &chart_size) in origins.iter().zip(sizes) {
+    for (i, (&origin, &local_size)) in origins.iter().zip(sizes).enumerate() {
+        let mut chart_size = local_size;
+        if rotations.is_some_and(|r| r[i]) {
+            chart_size.swap(0, 1);
+        }
         chart_rects.push([origin[0], origin[1], chart_size[0], chart_size[1]]);
         extend_chart(&mut page, size[0], origin, chart_size);
         if let Some(extra) = static_direct.as_mut() {
@@ -681,6 +695,22 @@ mod tests {
             if alpha == 0. {
                 for (actual, expected) in d[..3].iter().zip([0.5, 1., 2.]) {
                     assert!((actual - expected).abs() < 1e-5);
+                }
+                let receiver = Mesh {
+                    triangles: vec![[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]],
+                    diffuse: [1.; 3],
+                    emission: [0.; 3],
+                };
+                let page = baker
+                    .bake(&[receiver], BakeOptions::new(packing::bytes([16, 16]), 128))
+                    .unwrap();
+                let [x, y, w, h] = page.chart_rects[0];
+                let direct = page.static_direct.unwrap();
+                for row in y..y + h {
+                    let start = row * page.size[0] + x;
+                    assert!(direct[start][2] > 0.);
+                    assert_eq!(direct[start - 1], direct[start]);
+                    assert_eq!(direct[start + w], direct[start + w - 1]);
                 }
             } else {
                 assert!(d[2] > 0. && d[2] < 2. && d[0] < 0.5);

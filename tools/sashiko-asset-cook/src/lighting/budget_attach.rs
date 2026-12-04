@@ -102,6 +102,55 @@ pub(super) fn payload_extent([w, h]: [usize; 2], placements: usize) -> Result<[u
     Ok([pitch, h + 2 + (1 + 2 * placements).div_ceil(pitch)])
 }
 
+fn storage_extent(size: [usize; 2], placements: usize, bc6h: bool) -> Result<[usize; 2], Error> {
+    let [pitch, rows] = payload_extent(size, placements)?;
+    if !bc6h {
+        return Ok([pitch, rows]);
+    }
+    let pitch = pitch.next_multiple_of(4);
+    Ok([pitch, size[1] + 2 + (1 + 2 * placements).div_ceil(pitch)])
+}
+
+/// Budget pages encode a run of mask ones between a zero-mask header and tail.
+/// Mixed 8x8 mask tiles take two palette words and two one-bit index words.
+pub(super) fn page_bytes(
+    size: [usize; 2],
+    placements: usize,
+    bc6h: bool,
+) -> Result<(u64, u64), Error> {
+    let [w, h] = payload_extent(size, placements)?;
+    let raw = (w * h * 16) as u64;
+    if !bc6h {
+        return Ok((raw, raw));
+    }
+    let [pitch, rows] = storage_extent(size, placements, true)?;
+    let padded = rows.next_multiple_of(4);
+    let first = 1 + 2 * placements;
+    let end = first + pitch * (size[1] + 2);
+    let tiles = pitch.div_ceil(8) * padded.div_ceil(8);
+    let mut mixed = 0;
+    for y in (0..padded).step_by(8) {
+        for x in (0..pitch).step_by(8) {
+            let cols = (pitch - x).min(8);
+            // The whole tile is uniform, except for the run's ends and partial edge tiles.
+            let start = y * pitch + x;
+            let last = start + 7 * pitch + cols;
+            if last <= first || start >= end || (first <= start && last <= end && cols == 8) {
+                continue;
+            }
+            let ones: usize = (0..8)
+                .map(|dy| {
+                    let at = start + dy * pitch;
+                    (at + cols).min(end).saturating_sub(at.max(first))
+                })
+                .sum();
+            mixed += usize::from(ones > 0 && ones < 64);
+        }
+    }
+    let encoded = pitch * padded + first * 16 + 4 * tiles + 16 * mixed;
+    Ok((encoded.min(pitch * rows * 16) as u64, raw))
+}
+
 fn read_irradiance(
     atlas: &Path,
     filtered: Option<&crate::store::Scratch>,
@@ -154,11 +203,7 @@ fn page_payload(
     rough_reflection_lightmaps: bool,
     seams: &[seams::Seam],
 ) -> Result<(SurfacePageRecord, Vec<u8>), Error> {
-    let [mut pitch, mut height] = payload_extent([w, h], ids.len())?;
-    if bc6h {
-        pitch = pitch.next_multiple_of(4);
-        height = h + 2 + (1 + 2 * ids.len()).div_ceil(pitch);
-    }
+    let [pitch, height] = storage_extent([w, h], ids.len(), bc6h)?;
     seams::reconcile(&mut irradiance, [w, h], seams);
     let start = 1 + 2 * ids.len();
     let mut bytes = Vec::with_capacity(height * pitch * 16);
@@ -356,4 +401,36 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
         mesh_uvs: uv_objects,
     });
     publish(dir, &scene, &original)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packing_cost_matches_encoded_budget_pages() {
+        for (size, count) in [
+            ([8, 16], 1),
+            ([32, 8], 24),
+            ([16, 64], 7),
+            ([64, 16], 180),
+            ([1, 1], 1),
+        ] {
+            for compact in [false, true] {
+                let (_, payload) = page_payload(
+                    vec![Vec3::ONE; size[0] * size[1]],
+                    size,
+                    (0..count as u32).collect(),
+                    compact,
+                    false,
+                    &[],
+                )
+                .unwrap();
+                let (stored, raw) = page_bytes(size, count, compact).unwrap();
+                assert_eq!(payload.len() as u64, stored);
+                let [pitch, rows] = payload_extent(size, count).unwrap();
+                assert_eq!(raw, (16 * pitch * rows) as u64);
+            }
+        }
+    }
 }

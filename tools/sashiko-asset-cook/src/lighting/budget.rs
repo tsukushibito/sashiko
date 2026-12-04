@@ -397,6 +397,14 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                     audit: c.audit,
                 })
                 .unwrap_or_default();
+            let placement_ids: Vec<_> = receivers.iter().map(|r| r.placement).collect();
+            let packing = sashiko_lightmap_bake::SurfacePacking {
+                mesh_placements: &placement_ids,
+                max_raw_bytes: recipe.max_surface_bytes,
+                page_bytes: &|size, count| {
+                    super::budget_attach::page_bytes(size, count, recipe.bc6h)
+                },
+            };
             let mut plan = baker.plan_surface(
                 &meshes,
                 &normals,
@@ -405,6 +413,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 target,
                 recipe.samples,
                 criteria,
+                packing,
             )?;
             if recipe.evaluate {
                 for (r, n) in receivers.iter_mut().zip(normals) {
@@ -423,18 +432,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 required += (pitch * rows * 16) as u64;
             }
             eprintln!("Surface error target {target}: planned {required} uncompressed bytes");
-            if let Some(cap) = recipe.max_surface_bytes
-                && required > cap
-            {
-                return Err(format!(
-                    "surface plan requires {required} bytes, exceeding {cap} by {} bytes",
-                    required - cap
-                )
-                .into());
-            }
             let r = &plan.report;
             target_report = Some(
-                serde_json::json!({"target":target,"experimental_criteria":recipe.experimental_surface_criteria,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
+                serde_json::json!({"target":target,"experimental_criteria":recipe.experimental_surface_criteria,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"rotated_charts":r.rotated_charts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
             );
             while let Some(page) = baker.bake_next_surface_page(&mut plan)? {
                 store_page(page, &receivers, &meshes, &mut baker)?;

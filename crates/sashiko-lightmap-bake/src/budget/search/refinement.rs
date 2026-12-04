@@ -211,9 +211,10 @@ pub(in crate::budget) fn refine_layout(
                 .zip(origins)
                 .zip(&candidate.sizes)
                 .all(|((c, o), &s)| {
-                    c.faces
-                        .iter()
-                        .all(|f| f.atlas_uv(to_vec(o), to_vec(s), to_vec(page)).is_some())
+                    c.faces.iter().all(|f| {
+                        f.atlas_uv(to_vec(o), to_vec(s), to_vec(page), false)
+                            .is_some()
+                    })
                 })
             {
                 break;

@@ -1,0 +1,163 @@
+{
+  "recipe": {
+    "samples": 2048,
+    "texels_per_metre": 40,
+    "surface_error_target": 0.1,
+    "experimental_surface_criteria": {
+      "direct": true,
+      "contrast_weight": 0,
+      "extra_sites": "uniform",
+      "seed_offset": 2027,
+      "audit": true
+    }
+  },
+  "real_bake": {
+    "charts": 894,
+    "rotations": 314,
+    "source_triangles": 11302,
+    "matched_interior_texels": 144034,
+    "max_uv_difference_in_texels": 3.0517578125e-05,
+    "old_size": [
+      1024,
+      512
+    ],
+    "new_size": [
+      512,
+      512
+    ],
+    "old_bytes": 567348,
+    "new_bytes": 285492,
+    "whole": {
+      "pixel_count": 98482,
+      "coverage": 0.6678738064236112,
+      "exposure_scale": 2.6684751510620117,
+      "cycles_half_seed_mae": 2.3347058345687537,
+      "area": {
+        "mae": 5.100505676164172,
+        "mae_per_seed": [
+          5.584462135212526,
+          5.591438029284539
+        ],
+        "bias": -3.6482335181386785,
+        "p95_max_rgb": 16.0,
+        "contrast": {
+          "wing": 5.360317058664961,
+          "cloth": 5.258559126689115,
+          "base": 4.888445757617954,
+          "wall": 5.306154709575152,
+          "ceiling": 6.519965803179216
+        }
+      },
+      "control": {
+        "mae": 5.102248803503855,
+        "mae_per_seed": [
+          5.585846482944429,
+          5.593451933686698
+        ],
+        "bias": -3.647113178042688,
+        "p95_max_rgb": 16.0,
+        "contrast": {
+          "wing": 5.380824867703628,
+          "cloth": 5.198870944582217,
+          "base": 4.899548486408635,
+          "wall": 5.305609457871816,
+          "ceiling": 6.522194481026241
+        }
+      }
+    },
+    "frame_rgb_mae": 0.04397312242798354,
+    "changed_pixels": 74989,
+    "max_rgb_difference": 38,
+    "packing_seconds": 0.0479746
+  },
+  "layout_replay": {
+    "lucy": {
+      "shelf": {
+        "charts": 894,
+        "pages": 1,
+        "stored": 567348,
+        "rotations": 0,
+        "padded": 223821,
+        "allocated": 524288,
+        "raw": 8454240,
+        "ms": 0.1019,
+        "extents": [
+          [
+            1024,
+            512
+          ]
+        ]
+      },
+      "search": {
+        "charts": 894,
+        "pages": 1,
+        "stored": 285492,
+        "rotations": 295,
+        "padded": 223821,
+        "allocated": 262144,
+        "raw": 4235360,
+        "ms": 19.8538,
+        "extents": [
+          [
+            512,
+            512
+          ]
+        ]
+      }
+    },
+    "sponza": {
+      "shelf": {
+        "charts": 13058,
+        "pages": 3,
+        "stored": 6748972,
+        "rotations": 0,
+        "padded": 5306526,
+        "allocated": 6291456,
+        "raw": 101007648,
+        "ms": 2.619,
+        "extents": [
+          [
+            1024,
+            2048
+          ],
+          [
+            1024,
+            2048
+          ],
+          [
+            1024,
+            2048
+          ]
+        ]
+      },
+      "search": {
+        "charts": 13058,
+        "pages": 3,
+        "stored": 6748892,
+        "rotations": 4652,
+        "padded": 5306526,
+        "allocated": 6291456,
+        "raw": 101007648,
+        "ms": 234.9567,
+        "extents": [
+          [
+            1024,
+            2048
+          ],
+          [
+            1024,
+            2048
+          ],
+          [
+            1024,
+            2048
+          ]
+        ]
+      }
+    }
+  },
+  "max_surface_bytes": {
+    "rejected_before_atlas_write": 4235359,
+    "accepted_and_byte_identical_to_uncapped_repeat_on_same_inputs": 4235360
+  }
+}

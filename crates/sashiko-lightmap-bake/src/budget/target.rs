@@ -1,4 +1,5 @@
 //! Estimate chart dimensions in world units before assigning any page addresses.
+mod layout;
 mod pilot;
 use super::{
     BudgetLightmap, SceneBaker,
@@ -9,6 +10,7 @@ use super::{
 use crate::SurfaceSample;
 use crate::{Mesh, Result};
 use glam::Vec3;
+pub use layout::SurfacePacking;
 use std::time::{Duration, Instant};
 
 const SCALES: [f32; 6] = [0.125, 0.25, 0.5, 1., 2., 4.];
@@ -43,6 +45,7 @@ pub struct SurfaceTargetReport {
     pub audit_unmet_area: Option<f64>,
     pub dimension_limited_area: f64,
     pub accepted_cuts: usize,
+    pub rotated_charts: usize,
     pub measure_time: Duration,
     pub layout_time: Duration,
 }
@@ -55,6 +58,7 @@ struct Assigned {
 struct Page {
     charts: Vec<Island>,
     origins: Vec<Size>,
+    rotated: Vec<bool>,
     sizes: Vec<Size>,
     extent: Size,
 }
@@ -91,46 +95,31 @@ fn dimensions(chart: &Island, density: f32) -> (Size, bool) {
     )
 }
 
-// Pack height-sorted shelves across the entire scene. Only final extents are
-// rounded to powers of two; a sparse last page need not pay for a full page.
-fn pages(mut assigned: Vec<Assigned>) -> Vec<Page> {
-    assigned.sort_by_cached_key(|c| {
-        let [w, h] = Footprint::new(c.size).outer;
-        std::cmp::Reverse((h, w))
-    });
-    let mut pages = vec![];
-    let mut page = Page::default();
-    let (mut x, mut y, mut height) = (0usize, 0usize, 0usize);
-    for a in assigned {
-        let footprint = Footprint::new(a.size);
-        let [w, h] = footprint.outer;
-        x = x.next_multiple_of(footprint.grid);
-        if x + w > LIMIT[0] {
-            y += height;
-            x = 0;
-            height = 0;
-        }
-        let mut top = y.next_multiple_of(footprint.grid);
-        if top + h > LIMIT[1] {
-            pages.push(std::mem::take(&mut page));
-            x = 0;
-            y = 0;
-            top = 0;
-            height = 0;
-        }
-        page.origins
-            .push([x + footprint.guard, top + footprint.guard]);
-        page.charts.push(a.chart);
-        page.sizes.push(a.size);
-        x += w;
-        height = height.max(top + h - y);
-        page.extent[0] = page.extent[0].max(x.next_power_of_two());
-        page.extent[1] = page.extent[1].max((top + h).next_power_of_two());
-    }
-    if !page.charts.is_empty() {
-        pages.push(page);
-    }
-    pages
+fn pages(assigned: Vec<Assigned>, policy: &SurfacePacking<'_>) -> Result<Vec<Page>> {
+    let sizes = assigned.iter().map(|a| a.size).collect::<Vec<_>>();
+    let owners = assigned
+        .iter()
+        .map(|a| policy.mesh_placements[a.chart.faces[0].mesh])
+        .collect::<Vec<_>>();
+    let layout = layout::choose(&sizes, &owners, policy)?;
+    let mut assigned = assigned.into_iter().map(Some).collect::<Vec<_>>();
+    Ok(layout
+        .into_iter()
+        .map(|sheet| {
+            let mut page = Page {
+                extent: sheet.extent,
+                ..Default::default()
+            };
+            for slot in sheet.slots {
+                let a = assigned[slot.chart].take().unwrap();
+                page.charts.push(a.chart);
+                page.origins.push(slot.origin);
+                page.sizes.push(a.size);
+                page.rotated.push(slot.rotated);
+            }
+            page
+        })
+        .collect())
 }
 
 impl SceneBaker<'_> {
@@ -146,6 +135,7 @@ impl SceneBaker<'_> {
         target: f32,
         samples: u32,
         criteria: SurfaceCriteria,
+        packing: SurfacePacking<'_>,
     ) -> Result<SurfacePlan> {
         if !criteria.contrast_weight.is_finite()
             || criteria.contrast_weight < 0.
@@ -155,6 +145,7 @@ impl SceneBaker<'_> {
             || !density.is_normal()
             || density <= 0.
             || !(density * 4.).is_finite()
+            || meshes.len() != packing.mesh_placements.len()
             || meshes.len() != normals.len()
             || meshes.len() != uvs.len()
             || meshes
@@ -314,7 +305,12 @@ impl SceneBaker<'_> {
             }
         }
         report.measure_time = pilot_start.elapsed();
-        let pages = pages(assigned);
+        let pages = pages(assigned, &packing)?;
+        report.rotated_charts = pages
+            .iter()
+            .flat_map(|p| &p.rotated)
+            .filter(|&&r| r)
+            .count();
         report.layout_time = start.elapsed() - report.measure_time;
         Ok(SurfacePlan {
             pages: pages.into_iter(),
@@ -334,6 +330,7 @@ impl SceneBaker<'_> {
             p.extent,
             &p.sizes,
             &p.origins,
+            Some(&p.rotated),
             &mut self.0,
             plan.samples,
             true,
@@ -421,6 +418,13 @@ mod tests {
         assert!(level(combined, narrow) > 0);
     }
 
+    fn test_policy(ids: &[usize]) -> SurfacePacking<'_> {
+        SurfacePacking {
+            mesh_placements: ids,
+            max_raw_bytes: None,
+            page_bytes: &|[w, h], _| Ok(((w * h) as u64, (w * h * 16) as u64)),
+        }
+    }
     #[test]
     fn separate_pages_keep_original_faces_and_aligned_guards() {
         let charts = charts(&[square(0.), square(2.), square(4.)]).unwrap();
@@ -438,12 +442,19 @@ mod tests {
                     size: [800, 900],
                 })
                 .collect(),
-        );
+            &test_policy(&[0, 1, 2]),
+        )
+        .unwrap();
         assert_eq!(pages.len(), 2);
         let mut areas = [[0.; 2]; 3];
         for p in pages {
             let mut occupied = vec![false; p.extent[0] * p.extent[1]];
-            for ((chart, size), origin) in p.charts.iter().zip(p.sizes).zip(p.origins) {
+            for (((chart, mut size), origin), rotated) in
+                p.charts.iter().zip(p.sizes).zip(p.origins).zip(p.rotated)
+            {
+                if rotated {
+                    size.swap(0, 1);
+                }
                 let f = Footprint::new(size);
                 let [x, y] = origin.map(|v| v - f.guard);
                 assert_eq!([x % f.grid, y % f.grid], [0, 0]);
@@ -486,6 +497,7 @@ mod tests {
                 0.02,
                 32,
                 SurfaceCriteria::default(),
+                test_policy(&[0, 1]),
             )
             .unwrap();
         assert_eq!(plan.report.area_by_density, [2., 0., 0., 0., 0., 0.]);

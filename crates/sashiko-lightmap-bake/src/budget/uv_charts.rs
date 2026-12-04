@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(charts.len(), 1);
         assert_eq!(charts[0].faces.len(), 2);
         assert!(charts[0].faces.iter().all(|f| {
-            f.atlas_uv(Vec2::ZERO, Vec2::splat(8.), Vec2::splat(32.))
+            f.atlas_uv(Vec2::ZERO, Vec2::splat(8.), Vec2::splat(32.), false)
                 .is_some()
         }));
     }
