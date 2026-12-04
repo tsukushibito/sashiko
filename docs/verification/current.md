@@ -7375,3 +7375,7 @@ WSI能力の元情報は`.tools/m3/preflight-vulkaninfo.log`、第二API probe�
 `.tools/`はGit対象外で、再実行方法は開発ガイドに記載する。
 性能runの生ログは`.tools/m3/gates/frame-baseline.log`、Gitで共有する基準データは
 [current-metrics.json](current-metrics.json)を正とする。
+
+## 長時間ジョブ完了時のCodexスレッド再開
+
+Windowsで共有App Serverと、Desktop同梱バイナリを独立起動したstdioサーバーにそれぞれ検証用スレッドを用意した。終了通知の受付後、対象スレッドで新しい `turn/started` と同じターンの `turn/completed` を確認した。stdio側では成功時と終了コード7の両方を検証し、同じ実行記録での再送は受付前に止まった。Desktopのウィンドウ表示は検証対象外。[リポジトリ専用スキル](../../.agents/skills/sashiko-job-wakeup/SKILL.md)
