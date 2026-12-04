@@ -52,7 +52,7 @@ impl BakeScene {
 }
 
 #[derive(Default, Clone, Copy)]
-pub(crate) struct DispatchTiming {
+pub struct DispatchTiming {
     pub gpu: std::time::Duration,
     pub wait: std::time::Duration,
     pub transfer: std::time::Duration,

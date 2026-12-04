@@ -64,6 +64,8 @@ python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.jso
 
 比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
 
+表面誤差目標を使うベイクでは、配置完了時に総ページ数と寸法別の枚数を表示する。各ページの書き出し・評価後に表示する残り時間は、完了したページの面積と実時間から求めた表面ベイクの概算。取り込み・撮影は別工程。環境変数 `SASHIKO_PROFILE_SURFACE_BAKE` を設定すると、クッカーは既存の Vulkan タイムスタンプとホスト計時を有効にし、予備計測と各ページの GPU 区間、フェンス待ち、転送時間を出力する。GPU 区間とホスト待ちは重なる。
+
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く

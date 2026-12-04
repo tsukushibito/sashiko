@@ -325,6 +325,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         let light = materials::sky(&scene, &store, &mut world)?;
         SceneBaker::new(&world, light, recipe.samples)?
     };
+    if std::env::var_os("SASHIKO_PROFILE_SURFACE_BAKE").is_some() {
+        baker.enable_timing()?;
+    }
     if recipe
         .probe_primitives
         .iter()
@@ -359,6 +362,15 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                           baker: &mut SceneBaker<'_>|
      -> Result<(), Error> {
         let index = pages.len();
+        if let Some(t) = baker.take_timing() {
+            eprintln!(
+                "Page {index} transport: GPU {:?}, host wait {:?}, host transfer {:?}, live VMA {} bytes",
+                (!t.missing_gpu).then_some(t.gpu),
+                t.wait,
+                t.transfer,
+                result.gpu_workspace_bytes
+            );
+        }
         let placements = result
             .faces
             .iter()
@@ -376,6 +388,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
         write_page(out, index, &result, receivers)?;
         if recipe.evaluate {
             comparisons.extend(evaluate(&result, baker, receivers, meshes, &mut measured)?);
+            baker.take_timing();
         }
         eprintln!(
             "Page {index}: {:?}, {} faces, {:.2}s",
@@ -444,21 +457,48 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                 drop(normals);
             }
             drop(uvs);
+            if let Some(t) = baker.take_timing() {
+                eprintln!(
+                    "Surface plan transport: GPU {:?}, host wait {:?}, host transfer {:?}",
+                    (!t.missing_gpu).then_some(t.gpu),
+                    t.wait,
+                    t.transfer
+                );
+            }
             let mut required = 0u64;
+            let mut extents = std::collections::BTreeMap::new();
+            let mut planned_texels = 0u64;
             for (extent, charts) in plan.layouts() {
+                *extents.entry(extent).or_insert(0usize) += 1;
+                planned_texels += extent[0] as u64 * extent[1] as u64;
                 let placements = charts
                     .map(|mesh| receivers[mesh].placement)
                     .collect::<HashSet<_>>();
                 let [pitch, rows] = super::budget_attach::payload_extent(extent, placements.len())?;
                 required += (pitch * rows * 16) as u64;
             }
-            eprintln!("Surface error target {target}: planned {required} uncompressed bytes");
+            let total: usize = extents.values().sum();
+            eprintln!(
+                "Surface error target {target}: planned {required} uncompressed bytes, {total} pages (extent: count): {extents:?}"
+            );
             let r = &plan.report;
             target_report = Some(
                 serde_json::json!({"target":target,"experimental_criteria":c,"nominal_texels_per_metre":recipe.texels_per_metre,"area_m2_by_density":r.area_by_density,"audit_unmet_area_m2":r.audit_unmet_area,"unmet_area_m2":r.unmet_area,"dimension_limited_area_m2":r.dimension_limited_area,"cuts":r.accepted_cuts,"rotated_charts":r.rotated_charts,"measure_seconds":r.measure_time.as_secs_f64(),"layout_seconds":r.layout_time.as_secs_f64()}),
             );
-            while let Some(page) = baker.bake_next_surface_page(&mut plan)? {
+            let start = std::time::Instant::now();
+            let mut completed_texels = 0u64;
+            for completed in 1..=total {
+                let page = baker
+                    .bake_next_surface_page(&mut plan)?
+                    .ok_or("missing planned page")?;
+                completed_texels += page.size[0] as u64 * page.size[1] as u64;
                 store_page(page, &receivers, &meshes, &mut baker)?;
+                let remaining = start.elapsed().as_secs_f64()
+                    * (planned_texels - completed_texels) as f64
+                    / completed_texels as f64;
+                eprintln!(
+                    "Surface pages {completed}/{total}, estimated remaining surface bake {remaining:.0}s"
+                );
             }
         } else {
             let page = budgeted_page(&mut baker, &recipe, &mut receivers, &meshes)?;

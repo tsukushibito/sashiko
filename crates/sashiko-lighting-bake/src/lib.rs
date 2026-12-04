@@ -34,6 +34,8 @@ pub use probes::ProbeBake;
 
 mod bvh;
 mod lightmaps;
+#[cfg(feature = "vulkan")]
+pub use lightmaps::DispatchTiming;
 mod sky_sampling;
 mod surface_pages;
 pub use surface_pages::{

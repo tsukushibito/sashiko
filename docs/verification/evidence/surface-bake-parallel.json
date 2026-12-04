@@ -1,0 +1,599 @@
+{
+  "scene": "Sponza",
+  "texels_per_metre": 2,
+  "target": 0.1,
+  "samples": 1024,
+  "parallel": {
+    "0-parallel": {
+      "times": {
+        "bake": 19.29700000002049,
+        "attach": 117.84399999992456,
+        "gallery": 12.672000000020489,
+        "renderer": 1.1560000000754371
+      },
+      "total": 150.96900000004098,
+      "matches": {
+        "gallery": true,
+        "renderer": true
+      }
+    },
+    "1-baseline": {
+      "times": {
+        "bake": 60.10900000005495,
+        "attach": 47.0,
+        "gallery": 1.7809999999590218,
+        "renderer": 1.1559999999590218
+      },
+      "total": 110.04599999997299,
+      "matches": {
+        "gallery": true,
+        "renderer": true
+      }
+    },
+    "2-parallel": {
+      "times": {
+        "bake": 14.905999999959022,
+        "attach": 29.40700000000652,
+        "gallery": 1.187000000034459,
+        "renderer": 1.125
+      },
+      "total": 46.625,
+      "matches": {
+        "gallery": true,
+        "renderer": true
+      }
+    },
+    "3-parallel": {
+      "times": {
+        "bake": 15.812999999965541,
+        "attach": 32.0,
+        "gallery": 1.1400000000139698,
+        "renderer": 1.2190000000409782
+      },
+      "total": 50.17200000002049,
+      "matches": {
+        "gallery": true,
+        "renderer": true
+      }
+    },
+    "4-baseline": {
+      "times": {
+        "bake": 69.76600000006147,
+        "attach": 29.405999999959022,
+        "gallery": 1.1410000000614673,
+        "renderer": 1.140999999945052
+      },
+      "total": 101.45400000002701,
+      "matches": {
+        "gallery": true,
+        "renderer": true
+      }
+    }
+  },
+  "sampling": {
+    "adaptive-0": {
+      "times": {
+        "bake": 60.39099999994505,
+        "attach": 142.81200000003446,
+        "gallery": 1.75,
+        "renderer": 1.125,
+        "total": 206.0779999999795
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.31675437644676,
+            "mae_per_seed": [
+              37.678554958767364,
+              37.87566460503472
+            ],
+            "bias": 10.020539460358796,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.75973849826389,
+            "mae_per_seed": [
+              15.533035843460649,
+              15.575694896556714
+            ],
+            "bias": -4.568567346643518,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "785e98b0c55b64d18099232b7de7e0439da8fa49f0951aa506f764a70f0ed18f"
+      ]
+    },
+    "adaptive-2027": {
+      "times": {
+        "bake": 57.53200000000652,
+        "attach": 142.8279999999795,
+        "gallery": 2.094000000040978,
+        "renderer": 1.1400000000139698,
+        "total": 203.59400000004098
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.4959558557581,
+            "mae_per_seed": [
+              37.88441297743056,
+              38.07293249059607
+            ],
+            "bias": 9.911487720630786,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.814039442274305,
+            "mae_per_seed": [
+              15.58810085720486,
+              15.62160011574074
+            ],
+            "bias": -4.567719636140047,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "bbe7c015a821674abc954ae069dc2c9b48bfbfb5a1bc6e0691a769d47e760aff"
+      ]
+    },
+    "adaptive-97": {
+      "times": {
+        "bake": 55.53200000000652,
+        "attach": 123.15600000007544,
+        "gallery": 7.015999999945052,
+        "renderer": 1.375,
+        "total": 187.079000000027
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.416472258391202,
+            "mae_per_seed": [
+              37.78712067780671,
+              37.96240234375
+            ],
+            "bias": 9.85618308738426,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.86968994140625,
+            "mae_per_seed": [
+              15.617429380063657,
+              15.65304904513889
+            ],
+            "bias": -4.701287163628472,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "9341eb6c96208bc3da2f3e8bd7d6ec8f3c7842f5dc7f7df3e01c5c7a04960d26"
+      ]
+    },
+    "baseline-0": {
+      "times": {
+        "bake": 66.51600000006147,
+        "attach": 156.34399999992456,
+        "gallery": 13.375,
+        "renderer": 1.202999999979511,
+        "total": 237.43799999996554
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.34739402488426,
+            "mae_per_seed": [
+              37.73002794053819,
+              37.92509856047454
+            ],
+            "bias": 10.207017686631945,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.76064724392361,
+            "mae_per_seed": [
+              15.533582899305555,
+              15.57682517722801
+            ],
+            "bias": -4.568006727430555,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "bb4ec3f966958c3bade45b0b9cda28984bafa19a2233d17c685d076c8671700c"
+      ]
+    },
+    "fixed-0": {
+      "times": {
+        "bake": 71.64100000006147,
+        "attach": 152.0779999999795,
+        "gallery": 1.827999999979511,
+        "renderer": 1.140999999945052,
+        "total": 226.68799999996554
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.34739402488426,
+            "mae_per_seed": [
+              37.73002794053819,
+              37.92509856047454
+            ],
+            "bias": 10.207017686631945,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.76064724392361,
+            "mae_per_seed": [
+              15.533582899305555,
+              15.57682517722801
+            ],
+            "bias": -4.568006727430555,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "bb4ec3f966958c3bade45b0b9cda28984bafa19a2233d17c685d076c8671700c"
+      ]
+    },
+    "fixed-2027": {
+      "times": {
+        "bake": 57.53200000000652,
+        "attach": 138.3279999999795,
+        "gallery": 1.625,
+        "renderer": 1.187000000034459,
+        "total": 198.6720000000205
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.617524323640048,
+            "mae_per_seed": [
+              38.038755063657405,
+              38.22798439308449
+            ],
+            "bias": 10.31888156467014,
+            "p95_max_rgb": 112.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.81398292824074,
+            "mae_per_seed": [
+              15.587890625,
+              15.621728967737269
+            ],
+            "bias": -4.567355685763889,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "f3c0274628f5cbd05dd2a04b68c0c69d4b219375bf01a3562b90a89fbb2b78f7"
+      ]
+    },
+    "fixed-97": {
+      "times": {
+        "bake": 56.93799999996554,
+        "attach": 101.89000000001397,
+        "gallery": 1.9849999999860302,
+        "renderer": 1.1400000000139698,
+        "total": 161.9529999999795
+      },
+      "scores": {
+        "gallery": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.06978411227464676,
+          "cycles_half_seed_mae": 18.709912335431135,
+          "area": {
+            "mae": 30.46703423394097,
+            "mae_per_seed": [
+              37.863498263888886,
+              38.038675944010414
+            ],
+            "bias": 10.06818531177662,
+            "p95_max_rgb": 111.0
+          }
+        },
+        "renderer": {
+          "pixel_count": 147456,
+          "coverage": 1.0,
+          "exposure_scale": 0.0016366750933229923,
+          "cycles_half_seed_mae": 6.862590648509838,
+          "area": {
+            "mae": 13.871505172164351,
+            "mae_per_seed": [
+              15.618738245081019,
+              15.654163501880786
+            ],
+            "bias": -4.704029224537037,
+            "p95_max_rgb": 49.0
+          }
+        }
+      },
+      "pages": [
+        [
+          1024,
+          1024
+        ]
+      ],
+      "objects": [
+        "e3b9894923962b83434537daece1653157b6c3aae9b2c4f491dff305b2429200"
+      ]
+    }
+  },
+  "regions": {
+    "adaptive-0": {
+      "gallery": {
+        "dark": [
+          45.18288349382883,
+          152.0
+        ],
+        "edges": [
+          39.13045345630454,
+          124.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          14.780653211805555,
+          45.0
+        ],
+        "edges": [
+          24.181608571816085,
+          75.0
+        ]
+      }
+    },
+    "adaptive-2027": {
+      "gallery": {
+        "dark": [
+          45.74625435146255,
+          152.0
+        ],
+        "edges": [
+          39.2971201229712,
+          122.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          14.811577690972221,
+          46.0
+        ],
+        "edges": [
+          24.096726795967268,
+          74.0
+        ]
+      }
+    },
+    "adaptive-97": {
+      "gallery": {
+        "dark": [
+          45.21475654414756,
+          150.0
+        ],
+        "edges": [
+          39.259550612595504,
+          123.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          15.000560619212964,
+          46.0
+        ],
+        "edges": [
+          24.16870111668701,
+          75.0
+        ]
+      }
+    },
+    "baseline-0": {
+      "gallery": {
+        "dark": [
+          45.369058275690584,
+          152.0
+        ],
+        "edges": [
+          39.15154392151544,
+          124.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          14.779125072337964,
+          45.0
+        ],
+        "edges": [
+          24.174307156743073,
+          75.0
+        ]
+      }
+    },
+    "fixed-0": {
+      "gallery": {
+        "dark": [
+          45.369058275690584,
+          152.0
+        ],
+        "edges": [
+          39.15154392151544,
+          124.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          14.779125072337964,
+          45.0
+        ],
+        "edges": [
+          24.174307156743073,
+          75.0
+        ]
+      }
+    },
+    "fixed-2027": {
+      "gallery": {
+        "dark": [
+          46.273882182738824,
+          152.0
+        ],
+        "edges": [
+          39.43885347438854,
+          123.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          14.81272605613426,
+          46.0
+        ],
+        "edges": [
+          24.09505402595054,
+          74.0
+        ]
+      }
+    },
+    "fixed-97": {
+      "gallery": {
+        "dark": [
+          45.55614629956146,
+          151.0
+        ],
+        "edges": [
+          39.3202902482029,
+          123.0
+        ]
+      },
+      "renderer": {
+        "dark": [
+          15.00197120949074,
+          46.0
+        ],
+        "edges": [
+          24.17695194176952,
+          75.0
+        ]
+      }
+    }
+  },
+  "bistro_baseline_device_peak_MiB": 2065.0,
+  "bistro_first_page": {
+    "setting": {
+      "samples": 1024,
+      "texels_per_metre": 2,
+      "surface_error_target": 0.1
+    },
+    "completed_pages": 1,
+    "planned_pages": 14,
+    "baseline_page_seconds": 204.89,
+    "parallel_page_seconds": 64.72,
+    "parallel_elapsed_to_first_page_seconds": 274.344,
+    "estimated_remaining_seconds": {
+      "baseline": 2562,
+      "parallel": 810
+    },
+    "completed_full_bake": false
+  }
+}

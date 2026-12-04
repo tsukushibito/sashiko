@@ -207,6 +207,14 @@ struct ReceiverInputs<'a> {
 }
 
 impl<'a> SceneBaker<'a> {
+    pub fn enable_timing(&mut self) -> Result<()> {
+        self.0.enable_timing()
+    }
+
+    pub fn take_timing(&mut self) -> Option<sashiko_lighting_bake::DispatchTiming> {
+        self.0.take_timing()
+    }
+
     /// Importance-sampled emissive triangles for opaque, untextured diffuse scenes.
     pub fn diffuse(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<Self> {
         Ok(Self(kernel(meshes, sky, samples)?, None))
@@ -399,8 +407,10 @@ fn trace_page(
     let mut faces = Vec::new();
     let mut vertex_map = HashMap::new();
     // Batch across chart boundaries. Small charts should not each need a GPU fence.
-    let mut locations = Vec::with_capacity(512);
-    let mut destinations = Vec::with_capacity(512);
+    const RECEIVER_BATCH: usize = 2048;
+    let mut locations = Vec::with_capacity(RECEIVER_BATCH);
+    let mut destinations = Vec::with_capacity(RECEIVER_BATCH);
+    let mut points = Vec::with_capacity(RECEIVER_BATCH);
     let offsets = [
         Vec2::new(0.25, 0.25),
         Vec2::new(0.75, 0.25),
@@ -418,8 +428,10 @@ fn trace_page(
             } else {
                 offset
             };
-            let points: Vec<_> = locations
-                .iter()
+            use rayon::prelude::*;
+            locations
+                .par_iter()
+                .with_min_len(64)
                 .map(|(c, cell, dims)| {
                     let (f, bary) = c.receiver_face((*cell + offset) / *dims);
                     let mut sample = f.at(bary);
@@ -434,7 +446,7 @@ fn trace_page(
                     }
                     sample
                 })
-                .collect();
+                .collect_into_vec(&mut points);
             let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
             let weight = paths as f32 / samples as f32;
             for (&dst, [d, b]) in destinations.iter().zip(values) {
@@ -496,7 +508,7 @@ fn trace_page(
                 };
                 destinations.push((y + dy) * size[0] + x + dx);
                 locations.push((chart, Vec2::new(col as f32, row as f32), dims));
-                if locations.len() == 512 {
+                if locations.len() == RECEIVER_BATCH {
                     flush(&mut locations, &mut destinations)?;
                 }
             }

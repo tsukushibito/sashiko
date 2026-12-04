@@ -477,6 +477,18 @@ impl OpaqueSurfaceKernel {
         Ok(output)
     }
 
+    /// Start aggregate GPU, host wait and transfer timing for offline profiling.
+    pub fn enable_timing(&mut self) -> Result<()> {
+        if self.0.commands.timing.is_none() {
+            self.0.enable_timing()?;
+        }
+        Ok(())
+    }
+
+    pub fn take_timing(&mut self) -> Option<crate::DispatchTiming> {
+        self.0.commands.timing.as_mut().map(std::mem::take)
+    }
+
     /// Live VMA allocations after acceleration structure build scratch has retired.
     pub fn allocation_bytes(&self) -> Result<u64> {
         self.0.dev.allocation_bytes()
