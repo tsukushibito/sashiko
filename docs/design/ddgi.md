@@ -119,6 +119,8 @@ python -B tools/ddgi/sponza_atom_report.py $run "$run/report" "$run/atom-full" "
 
 ### 適応サンプリングと収束休止
 
+巡回順・本数を固定し、過去の方向別照度で方位配分だけを変えた試験では、回廊の画面平均の明暗幅は縮小した。隣接フレームの揺れはシードによって増減し、照度参照との誤差にも一律の改善は見られなかった。試作の分布と適用範囲は[64レイの方向配分比較](../verification/current.md#ddgi-round-robin-directions)に記す。
+
 追従格子は `with_adaptive_sampling()` と `with_variability(threshold)` を個別または併用して指定できる。既定の部分更新は巡回を使う。観測を使う場合は、照度アトラスと組で `convergence_bytes()` バイトの永続バッファをゼロ初期化する。`update_programs()` で更新パスを予約し、`update_observed_camera` にジッターを除いた列優先の clip-from-world 行列、経過秒、シーン世代、状態バッファを渡す。画像への公開と受光側のシェーダーは共通。Sponza 評価器は `budget`、`adgi`、`variability`、`combined`、`full` を選べる。
 
 - **ADGI** は拡張視野内を優先し、各点で八分空間ごとに1本の探索レイを飛ばす。同じ方向を2フレーム続けて観測し、初回ヒット距離と入射輝度の差を用いる。視野外にも低頻度の巡回を残す。探索レイも照度・距離の更新に使う。1枠の公称上限は探索8本と本更新56本。影レイと再配置時の照会は別に数える。
