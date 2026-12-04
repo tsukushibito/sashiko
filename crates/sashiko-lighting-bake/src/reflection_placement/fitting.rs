@@ -211,17 +211,8 @@ impl CaptureObservations {
             .with_min_len(256)
             .map_init(std::collections::HashMap::new, |depths, (j, site)| {
                 let p = site.position;
-                if edge_distance(&probe, p) <= 0. || dot(sub(probe.position, p), site.normal) <= 0.
-                {
-                    return None;
-                }
-                let start = std::array::from_fn(|k| p[k] + 0.002 * site.normal[k]);
-                let delta = sub(probe.position, start);
-                let distance = dot(delta, delta).sqrt();
-                if distance > 0.002
-                    && scene
-                        .trace(start, delta.map(|x| x / distance), distance - 0.002)
-                        .is_some()
+                if edge_distance(&probe, p) <= 0.
+                    || !scene.receiver_sees_capture(p, site.normal, probe.position)
                 {
                     return None;
                 }

@@ -344,7 +344,13 @@ pub(crate) fn references(
     previous: &Path,
     output: &Path,
     view: Option<&str>,
+    pixel_file: Option<&Path>,
 ) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct PixelList {
+        extent: [u32; 2],
+        pixels: Vec<[u32; 2]>,
+    }
     let manifest = fs::read(dir.join("scene.json"))?;
     let source = fs::read(source_record(dir, &manifest))?;
     let baseline = fs::read(previous)?;
@@ -358,33 +364,75 @@ pub(crate) fn references(
     let transport = transport_geometry(&src, &store, &mut MeshCache::new(), None)?;
     let input = BakeInputs::new(&src, &Settings::default(), &store, None, transport)?;
     let mut sites = Vec::new();
+    let mut diagnostic = None;
     let reference = if let Some(name) = view {
         let pose = src.view(name)?;
         let forward = Vec3::from(pose.forward).normalize();
         let right = forward.cross(Vec3::from(pose.up)).normalize();
         let up = right.cross(forward);
         let half = (pose.vertical_fov_degrees.to_radians() * 0.5).tan();
-        let rays = (0..36).flat_map(|y| {
-            (0..64).map(move |x| {
-                let dx = (2. * (x as f32 + 0.5) / 64. - 1.) * half * 64. / 36.;
-                let dy = (1. - 2. * (y as f32 + 0.5) / 36.) * half;
-                (
-                    pose.position,
-                    (forward + dx * right + dy * up).normalize().to_array(),
-                )
-            })
+        let selection: PixelList = match pixel_file {
+            Some(path) => serde_json::from_slice(&fs::read(path)?)?,
+            None => PixelList {
+                extent: [64, 36],
+                pixels: (0..36).flat_map(|y| (0..64).map(move |x| [x, y])).collect(),
+            },
+        };
+        let [w, h] = selection.extent;
+        if w == 0 || h == 0 || selection.pixels.iter().any(|&[x, y]| x >= w || y >= h) {
+            return Err("invalid probe reference pixel coordinates".into());
+        }
+        let half_x = half * w as f32 / h as f32 * if pose.mirror_x { -1. } else { 1. };
+        let rays = selection.pixels.iter().copied().map(|[x, y]| {
+            let dx = (2. * (x as f32 + 0.5) / w as f32 - 1.) * half_x;
+            let dy = (1. - 2. * (y as f32 + 0.5) / h as f32) * half;
+            (
+                pose.position,
+                (forward + dx * right + dy * up).normalize().to_array(),
+            )
         });
-        input
+        let sites = input
             .world
-            .probe_references_along_rays(input.light, rays, 1024)?
+            .probe_references_along_rays(input.light, rays, 1024)?;
+        if pixel_file.is_some() {
+            let scene: ScenePackage = serde_json::from_slice(&manifest)?;
+            let Some(SceneReflections::Catalog(catalog)) = scene.baked.map(|b| b.reflections)
+            else {
+                return Err("pixel reference needs a reflection catalog".into());
+            };
+            diagnostic = Some((selection.pixels, catalog));
+        }
+        sites
     } else {
         input.world.probe_references(input.light, 2048, 1024)?
     };
     for site in reference {
         let r = site.receiver;
         let sp = site.specular;
-        sites.push(serde_json::json!({"p":r.position,"n":r.geometric_normal,"v":r.view,"rough":r.roughness,"diffuse":site.diffuse,
-        "reflection":std::array::from_fn::<_,3,_>(|i|sp.from_geometry[i]+sp.from_sky[i]),"sky":sp.unobstructed,"response":sp.unit_response}));
+        let mut record = serde_json::json!({"p":r.position,"n":r.geometric_normal,"v":r.view,"rough":r.roughness,"diffuse":site.diffuse,
+        "reflection":std::array::from_fn::<_,3,_>(|i|sp.from_geometry[i]+sp.from_sky[i]),"sky":sp.unobstructed,"response":sp.unit_response});
+        if let Some((pixels, catalog)) = &diagnostic {
+            record["traced_sky"] = serde_json::json!(sp.from_sky);
+            record["sky_mask"] = serde_json::json!(input.world.surface_sky_mask(
+                sashiko_lighting_bake::SurfaceSample {
+                    position: r.position,
+                    normal: r.geometric_normal,
+                }
+            ));
+            record["pixel"] = serde_json::json!(pixels[site.ray_index]);
+            record["visible"] = serde_json::json!(
+                catalog
+                    .captures
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| input
+                        .world
+                        .receiver_sees_capture(r.position, r.geometric_normal, c.position)
+                        .then_some(i))
+                    .collect::<Vec<_>>()
+            );
+        }
+        sites.push(record);
     }
     if sites.is_empty() {
         return Err("no valid held-out receivers".into());

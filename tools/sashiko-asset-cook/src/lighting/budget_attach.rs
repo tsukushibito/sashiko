@@ -1,5 +1,6 @@
 //! Convert budget atlas mip zero to the renderer's addressable irradiance pages.
 mod seams;
+mod visibility;
 use super::*;
 use glam::{Mat4, Vec4};
 use sashiko_asset::{MeshVertex, scene::Placement};
@@ -111,7 +112,8 @@ fn storage_extent(size: [usize; 2], placements: usize, bc6h: bool) -> Result<[us
     Ok([pitch, size[1] + 2 + (1 + 2 * placements).div_ceil(pitch)])
 }
 
-/// Budget pages encode a run of mask ones between a zero-mask header and tail.
+/// Layout cost estimate before tracing scene-dependent sky masks. Use a uniform
+/// nonzero mask across the atlas, between the zero-mask header and tail.
 /// Mixed 8x8 mask tiles take two palette words and two one-bit index words.
 pub(super) fn page_bytes(
     size: [usize; 2],
@@ -197,6 +199,7 @@ fn read_irradiance(
 
 fn page_payload(
     mut irradiance: Vec<Vec3>,
+    sky: &[u32],
     [w, h]: [usize; 2],
     ids: Vec<u32>,
     bc6h: bool,
@@ -212,7 +215,7 @@ fn page_payload(
         ids.len() as f32,
         1.,
         start as f32,
-        u8::from(rough_reflection_lightmaps) as f32,
+        (2 + u8::from(rough_reflection_lightmaps)) as f32,
     ]);
     let origin = (pitch + 1) as f32;
     for _ in &ids {
@@ -223,7 +226,8 @@ fn page_payload(
         for x in 0..pitch {
             let col = x.saturating_sub(1).min(w - 1);
             let row = y.saturating_sub(1).min(h - 1);
-            push(irradiance[row * w + col].extend(1.).to_array());
+            let i = row * w + col;
+            push(irradiance[i].extend(sky[i] as f32).to_array());
         }
     }
     bytes.resize(height * pitch * 16, 0);
@@ -274,6 +278,10 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     };
     let (diffuse, reflections) =
         super::probe_plan::on_source(dir, &scene, &settings, &store, &mut cache)?;
+    let transport =
+        transport_geometry(&scene, &store, &mut cache, Some(&settings.probe_primitives))?;
+    let (materials, textures) = materials::materials(&scene, &store)?;
+    let visibility_world = BakeScene::new(transport.triangles, materials, textures)?;
     let mut uv_objects = BTreeMap::new();
     let mut mapped = HashSet::new();
     let mut placements = Vec::new();
@@ -323,9 +331,12 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
                 draw.corner(vertex(source, [a, b, c], tr, mat), [u, v])?;
             }
         }
+        payload_extent(info.size, drawings.len())?;
+        let mut receivers = visibility::Receivers::new(info.size);
         let mut ids = Vec::new();
         let mut seams = Vec::new();
         for (source, drawing) in drawings {
+            receivers.add(&drawing);
             seams::collect(&drawing, info.size, &mut seams);
             mapped.insert(source);
             let geometry = MeshBlob {
@@ -353,6 +364,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
         }
         let (record, bytes) = page_payload(
             read_irradiance(atlas, filtered.as_ref(), page, info.size)?,
+            &receivers.trace(&visibility_world),
             info.size,
             ids,
             metadata.bc6h,
@@ -408,7 +420,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn packing_cost_matches_encoded_budget_pages() {
+    fn packing_estimate_matches_a_uniform_visibility_page() {
         for (size, count) in [
             ([8, 16], 1),
             ([32, 8], 24),
@@ -419,6 +431,7 @@ mod tests {
             for compact in [false, true] {
                 let (_, payload) = page_payload(
                     vec![Vec3::ONE; size[0] * size[1]],
+                    &vec![1; size[0] * size[1]],
                     size,
                     (0..count as u32).collect(),
                     compact,
