@@ -49,7 +49,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 既存の Sponza・Bistro・Namaqualand の cook 済みパッケージでは評価用コピーを用意する。再ベイク用の元マニフェストを指すパッケージでは、その `lighting-inputs` もコピーする。`$atlas` には新しい出力ディレクトリ、`$recipe` には `examples/renderer-scenes/assets/<scene>/budget.json` を指定する。次のレシピは Sponza と Bistro の設定。Namaqualand のレシピにはプローブで受光する植生のプリミティブ番号も含まれる。`evaluate` を有効にすると、各ページで別シードの4,096サンプル参照を計測する。
 
 ```json
-{"samples": 2048, "texels_per_metre": 32, "evaluate": true}
+{"samples": 512, "texels_per_metre": 32, "evaluate": true}
 ```
 
 ```powershell
@@ -58,7 +58,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
 ```
 
-4シーンの標準ベイクは2,048サンプルで、間接光と静的直接光の補間誤差をそれぞれ10%まで許容してチャート密度を選ぶ。面積に応じて測定点を追加し、密度決定後に独立系列で再測定する。チャートは90度回転を許してページに詰める。`texels_per_metre` はシーンごとの探索の起点で、Lucyは40、Sponzaは32。標準設定は上記のレシピで有効になる。[Lucyの配置と画質](../verification/current.md#surface-chart-packing)
+4シーンの標準ベイクは512サンプルで、間接光と静的直接光の補間誤差をそれぞれ10%まで許容してチャート密度を選ぶ。面積に応じて測定点を追加し、密度決定後に独立系列で再測定する。チャートは90度回転を許してページに詰める。`texels_per_metre` はシーンごとの探索の起点で、Lucyは40、Sponzaは32。標準設定は上記のレシピで有効になる。[Lucyの配置と画質](../verification/current.md#surface-chart-packing)
 
 許容誤差を5%にするには `"surface_error_target": 0.05` を指定する。密度別面積、未達面積、実際に使った判定条件と計測秒数は `atlas.json` の `surface_error_target` に記録する。`max_surface_bytes` を超える場合は、本ベイク前に必要容量・格納見積もり・ページ寸法別の枚数を表示して終了する。[密度と容量の決定方法](../design/lightmap-baker.md#surface-error-target)
 

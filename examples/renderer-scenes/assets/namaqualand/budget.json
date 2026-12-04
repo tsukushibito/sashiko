@@ -1,5 +1,5 @@
 {
-  "samples": 2048,
+  "samples": 512,
   "texels_per_metre": 32,
   "max_surface_bytes": 232755648,
   "probe_primitives": [
