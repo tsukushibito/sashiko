@@ -359,11 +359,11 @@ jobs:
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
       - name: Test optimized native backend execution
-        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12'))
+        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && !(needs.changes.outputs.rust == 'true' && matrix.backend == 'vulkan,d3d12,presentation')
         shell: pwsh
         env:
           # The single-backend presentation lanes have room for both sets of tests.
-          TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || matrix.backend == 'd3d12,presentation') && 'shipping development' || 'shipping' }}
+          TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || (matrix.backend == 'd3d12,presentation' && needs.changes.outputs.rust != 'true')) && 'shipping development' || 'shipping' }}
         run: &native-release-tests |
           foreach ($mode in $env:TEST_MODES.Split(' ')) {
             $features = $env:BACKEND
@@ -547,6 +547,20 @@ jobs:
             }
           }
           cargo test --workspace --release @options @targets
+      - name: Test optimized dual-backend presentation in shipping
+        if: matrix.targets == 'unit' && contains(fromJSON(needs.changes.outputs.check_matrix).include.*.backend, 'vulkan,d3d12,presentation')
+        shell: pwsh
+        env:
+          BACKEND: vulkan,d3d12,presentation
+          TEST_MODES: shipping
+        run: *native-release-tests
+      - name: Test optimized D3D12 presentation with development validation
+        if: matrix.targets == 'integration' && contains(fromJSON(needs.changes.outputs.check_matrix).include.*.backend, 'd3d12,presentation')
+        shell: pwsh
+        env:
+          BACKEND: d3d12,presentation
+          TEST_MODES: development
+        run: *native-release-tests
       - name: Save validated linked workspace artifacts
         if: steps.linked.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
