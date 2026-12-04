@@ -1,6 +1,7 @@
 //! Geometry-only, budgeted coverage of visible surface patches.
 use super::ReflectionPlacementSettings;
 use crate::{BakeError, BakeScene, ReflectionProbeDesc, Vec3, dot, sub};
+use rayon::prelude::*;
 use std::collections::HashMap;
 
 mod supported;
@@ -340,24 +341,29 @@ fn candidate(
 // candidate comparisons reuse this signature and the existing box-fit rays.
 fn classify_patches(scene: &BakeScene, grid: &mut Grid, spacing: f32) {
     let reach = spacing * RADIUS as f32;
-    for index in 0..grid.patches.len() {
-        let patch = &grid.patches[index];
-        let face = patch.face;
-        let mut origin = grid.world(patch.centroid);
-        origin[face / 2] += if face % 2 == 1 { 1. } else { -1. } * spacing * 0.02;
-        let mut blocked = 0;
-        for direction in 0..6 {
-            if direction == (face ^ 1) {
-                continue;
+    let world = grid.origin;
+    let scale = grid.spacing;
+    grid.patches
+        .par_iter_mut()
+        .with_min_len(32)
+        .for_each(|patch| {
+            let face = patch.face;
+            let mut origin: Vec3 =
+                std::array::from_fn(|i| (world[i] + patch.centroid[i] * scale) as f32);
+            origin[face / 2] += if face % 2 == 1 { 1. } else { -1. } * spacing * 0.02;
+            let mut blocked = 0;
+            for direction in 0..6 {
+                if direction == (face ^ 1) {
+                    continue;
+                }
+                let mut ray = [0.; 3];
+                ray[direction / 2] = if direction % 2 == 1 { 1. } else { -1. };
+                if scene.trace(origin, ray, reach).is_some() {
+                    blocked |= 1 << direction;
+                }
             }
-            let mut ray = [0.; 3];
-            ray[direction / 2] = if direction % 2 == 1 { 1. } else { -1. };
-            if scene.trace(origin, ray, reach).is_some() {
-                blocked |= 1 << direction;
-            }
-        }
-        grid.patches[index].blocked = blocked;
-    }
+            patch.blocked = blocked;
+        });
 }
 
 fn append_candidates(

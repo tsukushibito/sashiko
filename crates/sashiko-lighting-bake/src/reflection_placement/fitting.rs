@@ -283,27 +283,37 @@ impl CaptureObservations {
 }
 
 #[cfg(feature = "vulkan")]
-fn gpu_visible(
-    tracer: &mut crate::ray_query::PlacementTracer,
+fn visibility_jobs(
     probe: ReflectionProbeDesc,
     sites: &[Sample],
-) -> FitResult<Vec<(usize, f32)>> {
-    let indices: Vec<_> = sites
+) -> (Vec<usize>, Vec<crate::SurfaceSample>) {
+    sites
         .iter()
         .enumerate()
-        .filter_map(|(i, s)| (edge_distance(&probe, s.position) > 0.).then_some(i))
-        .collect();
-    let jobs: Vec<_> = indices
-        .iter()
-        .map(|&i| crate::SurfaceSample {
-            position: sites[i].position,
-            normal: sites[i].normal,
+        .filter(|(_, s)| edge_distance(&probe, s.position) > 0.)
+        .map(|(i, s)| {
+            (
+                i,
+                crate::SurfaceSample {
+                    position: s.position,
+                    normal: s.normal,
+                },
+            )
         })
-        .collect();
-    let depths = tracer.depths(probe.position, &jobs)?;
-    Ok(indices
-        .into_iter()
+        .unzip()
+}
+
+#[cfg(feature = "vulkan")]
+fn visibility_weights(
+    probe: ReflectionProbeDesc,
+    sites: &[Sample],
+    indices: Vec<usize>,
+    depths: Vec<[f32; 4]>,
+) -> Vec<(usize, f32)> {
+    indices
+        .into_par_iter()
         .zip(depths)
+        .with_min_len(1024)
         .filter_map(|(i, taps)| {
             if taps[0] < 0. {
                 return None;
@@ -316,7 +326,18 @@ fn gpu_visible(
             );
             (weight > 0.).then_some((i, weight))
         })
-        .collect())
+        .collect()
+}
+
+#[cfg(feature = "vulkan")]
+fn gpu_visible(
+    tracer: &mut crate::ray_query::PlacementTracer,
+    probe: ReflectionProbeDesc,
+    sites: &[Sample],
+) -> FitResult<Vec<(usize, f32)>> {
+    let (indices, jobs) = visibility_jobs(probe, sites);
+    let depths = tracer.depths(probe.position, &jobs)?;
+    Ok(visibility_weights(probe, sites, indices, depths))
 }
 
 /// Capture with marginal quality gain and representative visible receivers in each octant.
@@ -370,8 +391,11 @@ impl BakeScene {
                 holdout,
             }))
         };
-        let mut samples = vec![Ok(None); rays.len()];
-        crate::reflections::parallel_fill(&mut samples, 64, sample);
+        let samples: Vec<_> = (0..rays.len())
+            .into_par_iter()
+            .with_min_len(32)
+            .map(sample)
+            .collect();
         let mut sites = Vec::new();
         let mut positions = Vec::new();
         let mut cells = HashSet::new();
@@ -561,16 +585,13 @@ impl BakeScene {
             }
             (wide != *p).then_some(wide)
         });
-        let boxes: Vec<_> = seed
-            .iter()
-            .copied()
-            .chain(wide)
-            .chain(
-                positions
-                    .into_iter()
-                    .filter_map(|p| self.receiver_box(p, spacing)),
-            )
-            .collect();
+        let mut boxes: Vec<_> = seed.iter().copied().chain(wide).collect();
+        boxes.par_extend(
+            positions
+                .into_par_iter()
+                .with_min_len(8)
+                .filter_map(|p| self.receiver_box(p, spacing)),
+        );
         #[cfg(feature = "vulkan")]
         let mut tracer = if matches!(
             backend,
@@ -604,31 +625,39 @@ impl BakeScene {
                 .collect::<Vec<_>>()
         };
         #[cfg(feature = "vulkan")]
-        let mut candidates =
-            if let Some(tracer) = &mut tracer {
-                eprintln!("Reflection placement visibility: Vulkan Ray Query");
-                let mut candidates = Vec::new();
-                for batch in boxes.chunks(16) {
-                    let visible = batch
-                        .iter()
-                        .map(|&p| gpu_visible(tracer, p, &sites))
-                        .collect::<FitResult<Vec<_>>>()?;
-                    candidates.extend(
-                        batch
-                            .par_iter()
-                            .zip(visible)
-                            .map(|(&p, visible)| {
-                                CaptureObservations::from_visible(self, p, light, visible)
-                                    .candidate(p, &sites, &[])
-                            })
-                            .filter(|c| !c.terms.is_empty())
-                            .collect::<Vec<_>>(),
-                    );
-                }
-                candidates
-            } else {
-                cpu_candidates()
-            };
+        let mut candidates = if let Some(tracer) = &mut tracer {
+            eprintln!("Reflection placement visibility: Vulkan Ray Query");
+            let mut candidates = Vec::new();
+            for batch in boxes.chunks(16) {
+                let jobs: Vec<_> = batch
+                    .par_iter()
+                    .map(|&p| visibility_jobs(p, &sites))
+                    .collect();
+                let depths = batch
+                    .iter()
+                    .zip(jobs)
+                    .map(|(p, (indices, jobs))| Ok((indices, tracer.depths(p.position, &jobs)?)))
+                    .collect::<FitResult<Vec<_>>>()?;
+                candidates.extend(
+                    batch
+                        .par_iter()
+                        .zip(depths)
+                        .map(|(&p, (indices, depths))| {
+                            let visible = visibility_weights(p, &sites, indices, depths);
+                            CaptureObservations::from_visible(self, p, light, visible).candidate(
+                                p,
+                                &sites,
+                                &[],
+                            )
+                        })
+                        .filter(|c| !c.terms.is_empty())
+                        .collect::<Vec<_>>(),
+                );
+            }
+            candidates
+        } else {
+            cpu_candidates()
+        };
         #[cfg(not(feature = "vulkan"))]
         let mut candidates = cpu_candidates();
         let mut blends = vec![Blend::default(); sites.len()];

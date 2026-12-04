@@ -1,4 +1,5 @@
 use crate::{BakeError, BakeScene, Lighting, ProbeShOrder, Vec3};
+use rayon::prelude::*;
 use sashiko_renderer::pbr::BakedLighting;
 use std::{
     collections::HashMap,
@@ -489,8 +490,9 @@ impl BakeScene {
         texels.extend(records);
         let laid_out = std::time::Instant::now();
         let offsets = positions
-            .iter_mut()
+            .par_iter_mut()
             .zip(spacings)
+            .with_min_len(32)
             .map(|(p, span)| {
                 let (delta, valid) = self.place_probe(*p, span, receivers);
                 *p = std::array::from_fn(|i| p[i] + delta[i]);

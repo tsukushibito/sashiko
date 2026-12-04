@@ -15,7 +15,7 @@ use ash::vk;
 use device::{Buffer, Commands, Device, barrier};
 use geometry::Acceleration;
 pub(crate) use reflection::PlacementTracer;
-pub use reflection::ReflectionTracer;
+pub use reflection::{ReflectionReadback, ReflectionTracer};
 use sashiko_renderer::core::vulkan::{ValidationMonitor, VulkanRuntime};
 use std::{error::Error, sync::Arc};
 use vk::BufferUsageFlags as Usage;

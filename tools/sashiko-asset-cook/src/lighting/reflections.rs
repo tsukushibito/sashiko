@@ -163,8 +163,7 @@ pub(super) fn bake_ranked(
         None
     };
     let mut captures = Vec::with_capacity(ranked.len());
-    // Bound the number of in-flight atlases. Indexed collection preserves the
-    // placement ranking, and only the caller publishes content-addressed blobs.
+    // Bound the readbacks and atlases in flight and retain placement order.
     for batch in ranked.chunks_mut(8) {
         let cpu = || -> Result<Vec<_>, String> {
             batch
@@ -179,17 +178,26 @@ pub(super) fn bake_ranked(
         };
         #[cfg(feature = "bake-vulkan")]
         let blobs = match &mut gpu {
-            Some(tracer) => batch
-                .iter()
-                .map(|p| tracer.bake(p.probe))
-                .collect::<Result<Vec<_>, _>>()?,
+            Some(tracer) => {
+                let readbacks = batch
+                    .iter()
+                    .map(|p| tracer.capture(p.probe))
+                    .collect::<Result<Vec<_>, _>>()?;
+                readbacks
+                    .into_par_iter()
+                    .map(|capture| capture.encode())
+                    .collect::<Result<Vec<_>, _>>()?
+            }
             None => cpu()?,
         };
         #[cfg(not(feature = "bake-vulkan"))]
         let blobs = cpu()?;
-        for (fitted, blob) in batch.iter_mut().zip(blobs) {
+        let references = blobs
+            .par_iter()
+            .map(|blob| object(dir, blob).map_err(|error| error.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (fitted, reference) in batch.iter_mut().zip(references) {
             let p = fitted.probe;
-            let reference = object(dir, &blob)?;
             captures.push(ReflectionCapture {
                 position: p.position,
                 min: p.min,

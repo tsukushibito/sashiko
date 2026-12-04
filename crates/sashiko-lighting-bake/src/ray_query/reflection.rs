@@ -11,6 +11,12 @@ pub struct ReflectionTracer {
     pixels: Vec<SurfaceSample>,
 }
 
+/// Completed level-zero readback. Filtering and encoding can run on another worker.
+pub struct ReflectionReadback {
+    probe: ReflectionProbeDesc,
+    values: Vec<[[f32; 4]; 1]>,
+}
+
 impl ReflectionTracer {
     /// Prepare the scene once for all captures under this lighting condition.
     pub fn prepare(scene: &BakeScene, light: Lighting) -> Result<Option<Self>> {
@@ -30,7 +36,7 @@ impl ReflectionTracer {
         Ok(Some(Self { transport, pixels }))
     }
 
-    pub fn bake(&mut self, probe: ReflectionProbeDesc) -> Result<Vec<u8>> {
+    pub fn capture(&mut self, probe: ReflectionProbeDesc) -> Result<ReflectionReadback> {
         probe.validate()?;
         let far = reflections::capture_range(probe);
         self.pixels
@@ -44,6 +50,17 @@ impl ReflectionTracer {
                 [far.to_bits(), (index * BATCH) as u32],
             )?;
         }
+        Ok(ReflectionReadback { probe, values })
+    }
+
+    pub fn finish(self) -> Result<()> {
+        self.transport.finish()
+    }
+}
+
+impl ReflectionReadback {
+    pub fn encode(self) -> std::result::Result<Vec<u8>, sashiko_renderer::core::graph::GraphError> {
+        let Self { probe, values } = self;
         let (rgb, depths): (Vec<_>, Vec<_>) = values
             .into_iter()
             .map(|[[r, g, b, d]]| ([r, g, b], d))
@@ -51,14 +68,8 @@ impl ReflectionTracer {
         let mut bytes = Vec::with_capacity(ReflectionProbes::RAW_CAPTURE_BYTES);
         let mut filtered = vec![[0.; 3]; rgb.len() / 2];
         reflections::append_levels(&rgb, &mut filtered, &mut bytes);
-        Ok(
-            ReflectionProbes::new(vec![probe], 1, ImageFormat::Rgba32Float, bytes)?
-                .encode_capture(&depths)?,
-        )
-    }
-
-    pub fn finish(self) -> Result<()> {
-        self.transport.finish()
+        ReflectionProbes::new(vec![probe], 1, ImageFormat::Rgba32Float, bytes)?
+            .encode_capture(&depths)
     }
 }
 

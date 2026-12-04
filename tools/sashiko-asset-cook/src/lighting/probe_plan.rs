@@ -192,12 +192,17 @@ fn auto(
         ..Default::default()
     };
     let start = std::time::Instant::now();
-    let mut seed = world.place_reflection_probes(policy)?;
-    let wide = world.place_reflection_probes(ReflectionPlacementSettings {
-        spacing: coverage_spacing * 1.5,
-        ..policy
-    })?;
-    seed.extend(wide);
+    let (seed, wide) = rayon::join(
+        || world.place_reflection_probes(policy),
+        || {
+            world.place_reflection_probes(ReflectionPlacementSettings {
+                spacing: coverage_spacing * 1.5,
+                ..policy
+            })
+        },
+    );
+    let mut seed = seed?;
+    seed.extend(wide?);
     eprintln!(
         "Probe placement: {} geometric candidates in {:.2}s",
         seed.len(),

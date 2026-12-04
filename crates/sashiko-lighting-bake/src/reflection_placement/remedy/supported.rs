@@ -4,6 +4,7 @@ use super::{
     BakeError, BakeScene, Cell, Grid, RADIUS, ReflectionPlacementSettings, ReflectionProbeDesc,
     classify_patches, visible_patch,
 };
+use rayon::prelude::*;
 
 #[derive(Clone, Copy, Default)]
 struct Blend {
@@ -149,7 +150,8 @@ pub(super) fn place(
     classify_patches(scene, &mut grid, settings.spacing);
     let importance: Vec<_> = grid
         .patches
-        .iter()
+        .par_iter()
+        .with_min_len(128)
         .map(|patch| {
             let target = grid.world(patch.centroid);
             let visibility = settings
@@ -179,8 +181,14 @@ pub(super) fn place(
     floors.sort_unstable();
     let mut proposals = Vec::new();
     let mut total = 0;
-    for (cell, id) in floors {
-        if let Some(p) = proposal(scene, &grid, cell, id, settings)? {
+    // Bound speculative visibility work, and apply the budget in floor order.
+    for batch in floors.chunks(32) {
+        let batch: Vec<_> = batch
+            .par_iter()
+            .map(|&(cell, id)| proposal(scene, &grid, cell, id, settings))
+            .collect();
+        for item in batch {
+            let Some(p) = item? else { continue };
             total += p.samples.len();
             if total > 4_194_304 {
                 return Err(BakeError(

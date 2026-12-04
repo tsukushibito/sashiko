@@ -1,4 +1,5 @@
 use super::{BakeScene, Cell, Lighting, ProbeSettings, Vec3, coords};
+use rayon::prelude::*;
 use sashiko_renderer::pbr::ReflectionProbes;
 use std::collections::{BinaryHeap, HashSet};
 
@@ -146,9 +147,11 @@ pub(super) fn plan<const N: usize>(
     let mut pending = vec![root];
     loop {
         if !pending.is_empty() && (pending.len() >= 128 || queue.is_empty()) {
-            let mut scores = vec![0f64; pending.len()];
             let fields = Default::default();
-            crate::reflections::parallel_fill(&mut scores, 1, |i| score(pending[i], &fields));
+            let scores: Vec<_> = pending
+                .par_iter()
+                .map(|&cell| score(cell, &fields))
+                .collect();
             for (cell, gain) in pending.drain(..).zip(scores) {
                 if gain > 0. {
                     queue.push((gain.to_bits(), cell));
