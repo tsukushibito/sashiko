@@ -1,0 +1,106 @@
+{
+  "lucy": {
+    "attach_seconds": 7.796999999904074,
+    "image_bytes": 73488,
+    "compressed": 1,
+    "pages": 1,
+    "filtered_charts": 462,
+    "constant_charts": 432,
+    "stored_page_bytes": 73268,
+    "samples": 2048,
+    "texels_per_metre": 40,
+    "index_sha256": "f98ff5d844560d353e2aaedaf89ac6cd2b6e9f17bd2290b891dd558c2ec6d3a5",
+    "views": {
+      "room": {
+        "fixed_ev": 1.416015625,
+        "mean_absolute_rgb": 0.44798128858024694,
+        "p99_absolute_rgb": 3.0,
+        "max_absolute_rgb": 43
+      }
+    }
+  },
+  "sponza": {
+    "attach_seconds": 540.109999999986,
+    "image_bytes": 6504976,
+    "compressed": 17,
+    "pages": 17,
+    "filtered_charts": 10536,
+    "constant_charts": 2522,
+    "stored_page_bytes": 6499700,
+    "samples": 2048,
+    "texels_per_metre": 32,
+    "index_sha256": "f5c98f2e449cd3d995aa058b36b56c011340bc714f66a919c71108ad8f3ffd8e",
+    "views": {
+      "gallery": {
+        "fixed_ev": -3.8409576416015625,
+        "mean_absolute_rgb": 3.84815731095679,
+        "p99_absolute_rgb": 22.0,
+        "max_absolute_rgb": 72
+      },
+      "renderer": {
+        "fixed_ev": -9.255016326904297,
+        "mean_absolute_rgb": 0.8099684927983539,
+        "p99_absolute_rgb": 6.0,
+        "max_absolute_rgb": 69
+      }
+    }
+  },
+  "bistro": {
+    "attach_seconds": 786.640000000014,
+    "image_bytes": 83082848,
+    "compressed": 186,
+    "pages": 186,
+    "filtered_charts": 189682,
+    "constant_charts": 89056,
+    "stored_page_bytes": 83014440,
+    "samples": 2048,
+    "texels_per_metre": 32,
+    "index_sha256": "bc12d9257f8b7457b894e961524645d0dbfe40e2fb82eef10538d817aa87ce0e",
+    "views": {
+      "bistro-corner": {
+        "fixed_ev": -10.481575012207031,
+        "mean_absolute_rgb": 0.599879436728395,
+        "p99_absolute_rgb": 5.0,
+        "max_absolute_rgb": 81
+      },
+      "street": {
+        "fixed_ev": -9.837051391601562,
+        "mean_absolute_rgb": 0.879808867026749,
+        "p99_absolute_rgb": 6.0,
+        "max_absolute_rgb": 77
+      }
+    }
+  },
+  "namaqualand": {
+    "attach_seconds": 425.39099999994505,
+    "image_bytes": 16430752,
+    "compressed": 1370,
+    "pages": 1370,
+    "filtered_charts": 28095,
+    "constant_charts": 135870,
+    "stored_page_bytes": 16317544,
+    "samples": 2048,
+    "texels_per_metre": 32,
+    "index_sha256": "8634b00b67f1154e92da1a2d1298ab7cddab95992795c28c6e988dacc8ca76cf",
+    "views": {
+      "flowers": {
+        "fixed_ev": 2.814120292663574,
+        "mean_absolute_rgb": 0.3797670717592593,
+        "p99_absolute_rgb": 4.0,
+        "max_absolute_rgb": 73
+      },
+      "rock": {
+        "fixed_ev": 2.728179931640625,
+        "mean_absolute_rgb": 0.6666311406893004,
+        "p99_absolute_rgb": 7.0,
+        "max_absolute_rgb": 42
+      },
+      "vista": {
+        "fixed_ev": 0.0035724639892578125,
+        "mean_absolute_rgb": 0.24191550925925925,
+        "p99_absolute_rgb": 3.0,
+        "max_absolute_rgb": 34
+      }
+    }
+  }
+}
