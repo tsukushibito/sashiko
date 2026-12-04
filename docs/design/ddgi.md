@@ -119,6 +119,8 @@ python -B tools/ddgi/sponza_atom_report.py $run "$run/report" "$run/atom-full" "
 
 ### 適応サンプリングと収束休止
 
+更新するプローブを変える試作では、まず各点を256レイに固定し、最後の観測で得た輝度変化スコアで更新枠を割り当てた。スコア順だけで選ぶと低スコアの点を長期間再観測できず、古い推定値が順位に残る。半数を巡回に予約すると再観測までの上限を設けられるが、静止した回廊と中庭では巡回より隣接フレームの揺れが増えた。方向の学習と休止はこの試作では無効とした。[固定256レイから可変本数に切り替えた比較](../verification/current.md#ddgi-probe-scheduling)
+
 巡回順・本数を固定し、過去の方向別照度で方位配分だけを変えた試験では、回廊の画面平均の明暗幅は縮小した。隣接フレームの揺れはシードによって増減し、照度参照との誤差にも一律の改善は見られなかった。試作の分布と適用範囲は[64レイの方向配分比較](../verification/current.md#ddgi-round-robin-directions)に記す。
 
 追従格子は `with_adaptive_sampling()` と `with_variability(threshold)` を個別または併用して指定できる。既定の部分更新は巡回を使う。観測を使う場合は、照度アトラスと組で `convergence_bytes()` バイトの永続バッファをゼロ初期化する。`update_programs()` で更新パスを予約し、`update_observed_camera` にジッターを除いた列優先の clip-from-world 行列、経過秒、シーン世代、状態バッファを渡す。画像への公開と受光側のシェーダーは共通。Sponza 評価器は `budget`、`adgi`、`variability`、`combined`、`full` を選べる。
