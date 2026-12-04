@@ -508,6 +508,10 @@ push・PRでは `changes` のログが変更パスごとの選択理由を示し
 ウォーム時の目安は文書2分、通常Rust変更3分、全構成5分です。計測は実行開始から最後の対象ジョブの完了までとし、ランナー待ちを含めます。Windows Releaseの単体・統合は並行し、それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
 再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
+フルCIでは Windows の両API併用時の独立診断4構成を既存のTracyジョブに2構成ずつ配分します。両API＋presentationのshipping試験とD3D12＋presentationの開発試験は、それぞれWindows Releaseの単体・統合ジョブでリンク済み成果物を再利用します。LinuxのCPU・Vulkanでは `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、testプロファイルのアサーションを有効にしたまま同じワークスペース試験を実行します。
+
+`sashiko-iodj` の全27ジョブ実測では、[変更前](https://github.com/tsukushibito/sashiko/actions/runs/47289890151)は17分36秒で、Windows両APIの診断が10分22秒でした。[最終構成の初回](https://github.com/tsukushibito/sashiko/actions/runs/47298219415)は5分13秒でWindows Release単体が最後でした。[同一SHAのウォーム実行](https://github.com/tsukushibito/sashiko/actions/runs/47299010374)はランナー待ち込み4分36秒で、最後はLinux Vulkanでした。開始から同ジョブ開始まで21秒、Cargo依存復元17秒、Clippy 42秒、ワークスペース試験156秒（ビルド98秒）でした。Windowsで移した2試験のビルドは復元後に0.21秒・0.23秒でした。
+
 各構成では全targetをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
