@@ -354,4 +354,30 @@ mod tests {
         }
         assert_eq!(areas, [[1.; 2]; 3]);
     }
+
+    #[test]
+    #[ignore = "requires a Vulkan ray-query device"]
+    fn dark_receivers_share_a_page_at_the_coarsest_density() {
+        let meshes = [square(0.), square(2.)];
+        let normals = vec![vec![[Vec3::Z.to_array(); 3]; 2]; 2];
+        let uvs = vec![
+            vec![
+                [[0., 0.], [1., 0.], [1., 1.]],
+                [[0., 0.], [1., 1.], [0., 1.]]
+            ];
+            2
+        ];
+        let mut baker = SceneBaker::diffuse(&meshes, [0.; 3], 32).unwrap();
+        let mut plan = baker
+            .plan_surface(&meshes, &normals, &uvs, 32., 0.02, 32)
+            .unwrap();
+        assert_eq!(plan.report.area_by_density, [2., 0., 0., 0., 0., 0.]);
+        assert_eq!(plan.report.unmet_area, 0.);
+        assert_eq!(plan.layouts().count(), 1);
+        let page = baker.bake_next_surface_page(&mut plan).unwrap().unwrap();
+        assert_eq!(page.faces.len(), 4);
+        assert!(page.rgba16f.iter().all(|v| v[..3] == [0; 3]));
+        assert!(baker.bake_next_surface_page(&mut plan).unwrap().is_none());
+        baker.finish().unwrap();
+    }
 }

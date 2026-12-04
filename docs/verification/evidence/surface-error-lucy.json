@@ -10,6 +10,8 @@
     "trace_seconds": 0.3014279,
     "layout_seconds": 0.0142451,
     "samples": 2048,
+    "bake_and_attach_seconds": 26.07799999997951,
+    "measure_seconds": 0.0,
     "views": {
       "room": {
         "mae": 5.220747615469493,
@@ -49,8 +51,10 @@
       "unmet_area_m2": 0.0
     },
     "trace_seconds": 0.086765,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0210307,
     "samples": 2048,
+    "bake_and_attach_seconds": 1.4379999998491257,
+    "measure_seconds": 0.1528939,
     "views": {
       "room": {
         "mae": 8.16606418770266,
@@ -61,7 +65,14 @@
         "bias": -1.0368222957833242,
         "p95_max_rgb": 25.0,
         "reference_half_seed_mae": 2.3347058345687537,
-        "exposure": 2.6684751510620117
+        "exposure": 2.6684751510620117,
+        "crop_xywh": [
+          960,
+          0,
+          256,
+          256
+        ],
+        "crop_delta_vs_area": 25.65555318196614
       }
     }
   },
@@ -90,8 +101,10 @@
       "unmet_area_m2": 0.0037472596122825053
     },
     "trace_seconds": 0.1144676,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0211906,
     "samples": 2048,
+    "bake_and_attach_seconds": 1.4540000000270084,
+    "measure_seconds": 0.1520266,
     "views": {
       "room": {
         "mae": 8.051332561618706,
@@ -131,8 +144,10 @@
       "unmet_area_m2": 0.12027249274251517
     },
     "trace_seconds": 0.7515986,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0212416,
     "samples": 2048,
+    "bake_and_attach_seconds": 2.25,
+    "measure_seconds": 0.1602633,
     "views": {
       "room": {
         "mae": 7.675558308455691,
@@ -172,8 +187,10 @@
       "unmet_area_m2": 0.5477023202229248
     },
     "trace_seconds": 1.3684895,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0210406,
     "samples": 2048,
+    "bake_and_attach_seconds": 2.999000000068918,
+    "measure_seconds": 0.1278281,
     "views": {
       "room": {
         "mae": 5.47181549250963,
@@ -213,8 +230,10 @@
       "unmet_area_m2": 7.075312641359233
     },
     "trace_seconds": 4.6226657,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0211128,
     "samples": 2048,
+    "bake_and_attach_seconds": 6.467999999993481,
+    "measure_seconds": 0.1591097,
     "views": {
       "room": {
         "mae": 5.176773420523547,
@@ -254,8 +273,10 @@
       "unmet_area_m2": 11.285537705339266
     },
     "trace_seconds": 7.5282538,
-    "layout_seconds": 0.0,
+    "layout_seconds": 0.0214607,
     "samples": 2048,
+    "bake_and_attach_seconds": 9.547000000020489,
+    "measure_seconds": 0.1565969,
     "views": {
       "room": {
         "mae": 5.115868889746349,
