@@ -29,6 +29,7 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
   completion; report any unresolved external blocker explicitly.
 - Only one agent may modify, merge into, or push `main` at a time.
 - For parallel work that edits files, give each worker a dedicated worktree and
+  place it under `<main-checkout>/.worktrees/<work-name>/`. Use
   a `codex/<task>` branch based on the intended `main` commit. Do not check out
   `main` in multiple worktrees. Read-only investigation and review may share a
   checkout.
@@ -183,8 +184,13 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
 - Reserve `.tools/` for locally installed third-party tools and their bundled
   dependencies. Put one-off scripts and captures alongside the task outputs.
   Keep reusable project scripts in version control under `tools/`.
-- Put new task-specific generated files under `build/tasks/<beads-id>/` in
-  the working checkout. Reuse `target/` for Cargo builds. Keep outputs for
+- Put new task-specific generated files under `<main-checkout>/task-runs/<beads-id>/`,
+  shared by all worktrees of the clone. Keep both `.worktrees/` and `task-runs/`
+  out of version control. For a normal clone, resolve the main checkout as the
+  parent of `git rev-parse --path-format=absolute --git-common-dir`.
+  The current job notification tool still requires its run directory under
+  `build/tasks/<beads-id>/` in the checkout containing the tool.
+  Reuse `target/` for Cargo builds. Keep outputs for
   open or paused work, including background jobs that outlive a session.
 - Before closing an issue, preserve any evidence needed later in Git or a
   durable location linked from Beads and the relevant document. Once all
