@@ -8,8 +8,10 @@ use std::io::{BufWriter, Write};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Recipe {
+    #[serde(default = "default_samples")]
     samples: u32,
     /// Nominal linear texels per metre, before chart guards and mip storage.
+    #[serde(default = "default_texels_per_metre")]
     texels_per_metre: f32,
     /// Cap the combined renderer page payload, including its border and lookup table.
     #[serde(default)]
@@ -33,6 +35,14 @@ struct Recipe {
     evaluate: bool,
     #[serde(default)]
     probe_primitives: Vec<usize>,
+}
+
+fn default_samples() -> u32 {
+    1024
+}
+
+fn default_texels_per_metre() -> f32 {
+    4.
 }
 
 impl Recipe {
@@ -670,6 +680,27 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
 mod tests {
     use super::Recipe;
     use serde_json::json;
+
+    #[test]
+    fn omitted_surface_settings_use_standard_bake() {
+        let standard: Recipe = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            (
+                standard.samples,
+                standard.texels_per_metre,
+                standard.target()
+            ),
+            (1024, 4., Some(0.1))
+        );
+        let custom: Recipe = serde_json::from_value(
+            json!({"samples":512,"texels_per_metre":8,"surface_error_target":0.05}),
+        )
+        .unwrap();
+        assert_eq!(
+            (custom.samples, custom.texels_per_metre, custom.target()),
+            (512, 8., Some(0.05))
+        );
+    }
 
     #[test]
     fn omitted_allocation_uses_ten_percent_and_explicit_modes_are_preserved() {

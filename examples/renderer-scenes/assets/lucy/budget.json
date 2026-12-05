@@ -1,4 +1,4 @@
 {
-  "samples": 512,
-  "texels_per_metre": 40
+  "samples": 1024,
+  "texels_per_metre": 4
 }
