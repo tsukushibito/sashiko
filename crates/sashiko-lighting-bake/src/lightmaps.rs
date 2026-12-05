@@ -58,8 +58,10 @@ pub struct DispatchTiming {
     pub transfer: std::time::Duration,
     pub missing_gpu: bool,
     /// Extra counters for the synchronous Vulkan ray-query executor.
+    #[cfg(feature = "vulkan")]
     pub ray_query: RayQueryTiming,
 }
+#[cfg(feature = "vulkan")]
 #[derive(Default, Clone, Copy)]
 pub struct RayQueryTiming {
     pub dispatches: u64,
