@@ -427,6 +427,7 @@ fn trace_page(
     let mut locations = Vec::with_capacity(RECEIVER_BATCH);
     let mut destinations = Vec::with_capacity(RECEIVER_BATCH);
     let mut points = Vec::with_capacity(RECEIVER_BATCH);
+    let mut next_points = Vec::new();
     let mut profile = kernel.timing_enabled().then(PageProfile::default);
     let build_start = profile.as_ref().map(|_| Instant::now());
     let indices: Vec<_> = charts.iter().map(uv_index::UvIndex::new).collect();
@@ -460,13 +461,8 @@ fn trace_page(
         if locations.is_empty() {
             return Ok(());
         }
-        for (i, &offset) in offsets.iter().take(strata).enumerate() {
-            let paths = samples / strata as u32 + u32::from((i as u32) < samples % strata as u32);
-            let offset = if strata == 1 {
-                Vec2::splat(0.5)
-            } else {
-                offset
-            };
+        let timed = profile.is_some();
+        let prepare_layer = |offset: Vec2, output: &mut Vec<crate::SurfaceSample>| {
             use rayon::prelude::*;
             let prepare = |c: &geometry::Island, dims: Vec2, f: &geometry::Face, bary| {
                 let mut sample = f.at(bary);
@@ -481,7 +477,7 @@ fn trace_page(
                 }
                 sample
             };
-            if let Some(t) = &mut profile {
+            if timed {
                 // Separate parallel passes only for profiling, avoiding a clock read per receiver.
                 let begin = Instant::now();
                 let hits: Vec<_> = locations
@@ -492,13 +488,13 @@ fn trace_page(
                         (&charts[id], dims, f, bary)
                     })
                     .collect();
-                t.triangle_lookup += begin.elapsed();
+                let lookup_time = begin.elapsed();
                 let begin = Instant::now();
                 hits.into_par_iter()
                     .with_min_len(64)
                     .map(|(c, dims, f, bary)| prepare(c, dims, f, bary))
-                    .collect_into_vec(&mut points);
-                t.receiver_setup += begin.elapsed();
+                    .collect_into_vec(output);
+                (lookup_time, begin.elapsed())
             } else {
                 locations
                     .par_iter()
@@ -507,10 +503,17 @@ fn trace_page(
                         let (f, bary) = lookup(id, (cell + offset) / dims);
                         prepare(&charts[id], dims, f, bary)
                     })
-                    .collect_into_vec(&mut points);
+                    .collect_into_vec(output);
+                (Duration::ZERO, Duration::ZERO)
             }
+        };
+        let mut trace_layer = |i: usize,
+                               input: &[crate::SurfaceSample],
+                               profile: &mut Option<PageProfile>|
+         -> Result<()> {
+            let paths = samples / strata as u32 + u32::from((i as u32) < samples % strata as u32);
             let begin = profile.as_ref().map(|_| Instant::now());
-            let values = kernel.sample_with_parameters(&points, [paths, 51 + i as u32])?;
+            let values = kernel.sample_with_parameters(input, [paths, 51 + i as u32])?;
             let accumulate = begin.map(|begin| {
                 let now = Instant::now();
                 profile.as_mut().unwrap().transport += now - begin;
@@ -528,8 +531,32 @@ fn trace_page(
                     extra[dst] += direct * weight;
                 }
             }
-            if let (Some(t), Some(begin)) = (&mut profile, accumulate) {
+            if let (Some(t), Some(begin)) = (profile, accumulate) {
                 t.accumulate += begin.elapsed();
+            }
+            Ok(())
+        };
+        let first = if strata == 1 {
+            Vec2::splat(0.5)
+        } else {
+            offsets[0]
+        };
+        let mut prep_time = prepare_layer(first, &mut points);
+        for i in 0..strata {
+            if let Some(p) = &mut profile {
+                p.triangle_lookup += prep_time.0;
+                p.receiver_setup += prep_time.1;
+            }
+            if i + 1 == strata {
+                trace_layer(i, &points, &mut profile)?;
+            } else {
+                // Stage the next stratum on Rayon. Only the caller touches the
+                // Vulkan executor, and the scope joins before either buffer is reused.
+                rayon::in_place_scope(|scope| {
+                    scope.spawn(|_| prep_time = prepare_layer(offsets[i + 1], &mut next_points));
+                    trace_layer(i, &points, &mut profile)
+                })?;
+                std::mem::swap(&mut points, &mut next_points);
             }
         }
         locations.clear();

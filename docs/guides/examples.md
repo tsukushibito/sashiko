@@ -78,6 +78,8 @@ PowerShell で `$env:SASHIKO_PROFILE_SURFACE_BAKE = '1'` を設定して `bake-b
 
 ページの `index_build_s` は全チャートのUV索引を用意する実時間、`indexed_charts` は索引を構築したチャート数。`index_bytes` はページの索引配列と保持中のノード・面番号配列の確保容量をバイトで表し、構築時の一時領域は含まない。
 
+複数の層を使う最終ベイクでは、次層のCPU準備と現層の光輸送が重なる。`triangle_lookup_s`、`receiver_setup_s`、`transport_wall_s` には並行した区間をそれぞれ含む。ページ生成全体の経過時間は `final_s` で確認する。
+
 `transport` にはCPU上での入力の詰め替え・書込み、記録とsubmit、フェンス待ち、読戻し・復号を記録する。`gpu_s` はGPUタイムスタンプが利用可能なときの実行時間で、フェンス待ちと重なる。`fence_return_to_next_submit_s` は同じ工程内で前回の完了をCPUが確認してから次の投入を開始するまでの合計で、受光点準備や転送も含む。この値はベイカーの投入間隔を見る指標で、GPU全体のアイドル時間を直接測るものではない。三角形探索と補間・露出補正を分けるため、計測時のみ並列ループを二段に分ける。速度比較には計測を無効にした実時間も使う。
 
 <a id="standard-daylight"></a>

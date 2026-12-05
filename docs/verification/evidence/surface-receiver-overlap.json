@@ -1,0 +1,414 @@
+{
+  "records": [
+    {
+      "scene": "sponza",
+      "variant": "serial-control",
+      "phase": "warmup",
+      "page_s": 3.5853228,
+      "wall_s": 7.966858999920078
+    },
+    {
+      "scene": "sponza",
+      "variant": "overlap",
+      "phase": "warmup",
+      "page_s": 2.6002781,
+      "wall_s": 7.077626999933273
+    },
+    {
+      "scene": "sponza",
+      "variant": "overlap",
+      "phase": "trial1",
+      "page_s": 2.565709,
+      "wall_s": 6.392304699984379
+    },
+    {
+      "scene": "sponza",
+      "variant": "serial-control",
+      "phase": "trial1",
+      "page_s": 4.2999299,
+      "wall_s": 8.184045900008641
+    },
+    {
+      "scene": "sponza",
+      "variant": "serial-control",
+      "phase": "trial2",
+      "page_s": 3.7527989,
+      "wall_s": 7.645583300036378
+    },
+    {
+      "scene": "sponza",
+      "variant": "overlap",
+      "phase": "trial2",
+      "page_s": 2.3591659,
+      "wall_s": 6.269119400065392
+    },
+    {
+      "scene": "sponza",
+      "variant": "overlap",
+      "phase": "trial3",
+      "page_s": 2.2954806,
+      "wall_s": 5.935053699999116
+    },
+    {
+      "scene": "sponza",
+      "variant": "serial-control",
+      "phase": "trial3",
+      "page_s": 4.2551304,
+      "wall_s": 7.937080999952741
+    },
+    {
+      "scene": "sponza",
+      "variant": "serial-control",
+      "phase": "profile",
+      "page_s": 3.3426959,
+      "wall_s": 7.0960176000371575,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4704401
+        },
+        {
+          "layout_s": 0.2385107,
+          "measure_s": 1.953498,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 418,
+            "fence_return_to_next_submit_s": 0.8200358,
+            "fence_wait_s": 1.1036972,
+            "gpu_s": 1.05842688,
+            "readback_s": 0.0039084,
+            "receivers": 663510,
+            "record_submit_s": 0.0426757,
+            "upload_s": 0.0213762
+          },
+          "wall_s": 2.192012
+        },
+        {
+          "accumulate_s": 0.0088315,
+          "final_s": 3.3426959,
+          "guards_and_encode_s": 0.0209656,
+          "index_build_s": 0.0128068,
+          "index_bytes": 6076800,
+          "indexed_charts": 1028,
+          "page": 0,
+          "page_layout_s": 0.0,
+          "page_measure_s": 0.0,
+          "receiver_setup_s": 1.3134892,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 1.5644322000000002,
+            "fence_wait_s": 1.726181,
+            "gpu_s": 1.701074176,
+            "readback_s": 0.0063871,
+            "receivers": 1903324,
+            "record_submit_s": 0.0238894,
+            "upload_s": 0.0350515
+          },
+          "transport_wall_s": 1.7972584999999999,
+          "triangle_lookup_s": 0.0844028,
+          "write_s": 0.0422021
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 17,
+            "fence_return_to_next_submit_s": 0.0027102,
+            "fence_wait_s": 0.7227034,
+            "gpu_s": 0.716112928,
+            "readback_s": 9.59e-05,
+            "receivers": 8581,
+            "record_submit_s": 0.0041474,
+            "upload_s": 0.0004855
+          },
+          "wall_s": 0.740952
+        },
+        {
+          "stage": "total",
+          "wall_s": 6.8863119
+        }
+      ]
+    },
+    {
+      "scene": "sponza",
+      "variant": "overlap",
+      "phase": "profile",
+      "page_s": 2.5091129,
+      "wall_s": 6.326787500060163,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 0.4401386
+        },
+        {
+          "layout_s": 0.2579838,
+          "measure_s": 2.1625656,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 418,
+            "fence_return_to_next_submit_s": 1.0166111,
+            "fence_wait_s": 1.1145894,
+            "gpu_s": 1.06057472,
+            "readback_s": 0.004129,
+            "receivers": 663510,
+            "record_submit_s": 0.0449231,
+            "upload_s": 0.0240306
+          },
+          "wall_s": 2.4205522999999998
+        },
+        {
+          "accumulate_s": 0.0135699,
+          "final_s": 2.5091129,
+          "guards_and_encode_s": 0.0142276,
+          "index_build_s": 0.0127732,
+          "index_bytes": 6076800,
+          "indexed_charts": 1028,
+          "page": 0,
+          "page_layout_s": 0.0,
+          "page_measure_s": 0.0,
+          "receiver_setup_s": 1.5517726,
+          "stage": "page",
+          "transport": {
+            "dispatches": 236,
+            "fence_return_to_next_submit_s": 0.7506621,
+            "fence_wait_s": 1.7146558,
+            "gpu_s": 1.6958327039999999,
+            "readback_s": 0.0077168,
+            "receivers": 1903324,
+            "record_submit_s": 0.0201248,
+            "upload_s": 0.0431156
+          },
+          "transport_wall_s": 1.7909534,
+          "triangle_lookup_s": 0.0794367,
+          "write_s": 0.0317691
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 17,
+            "fence_return_to_next_submit_s": 0.0025803,
+            "fence_wait_s": 0.7112335,
+            "gpu_s": 0.708189216,
+            "readback_s": 8.86e-05,
+            "receivers": 8581,
+            "record_submit_s": 0.0045315,
+            "upload_s": 0.0005225
+          },
+          "wall_s": 0.7264566
+        },
+        {
+          "stage": "total",
+          "wall_s": 6.2031985
+        }
+      ]
+    },
+    {
+      "scene": "bistro",
+      "variant": "serial-control",
+      "phase": "warmup",
+      "page_s": 18.08,
+      "wall_s": 158.09651409997605
+    },
+    {
+      "scene": "bistro",
+      "variant": "overlap",
+      "phase": "warmup",
+      "page_s": 13.03,
+      "wall_s": 150.6998193000909
+    },
+    {
+      "scene": "bistro",
+      "variant": "overlap",
+      "phase": "trial1",
+      "page_s": 12.69,
+      "wall_s": 152.48927290004212
+    },
+    {
+      "scene": "bistro",
+      "variant": "serial-control",
+      "phase": "trial1",
+      "page_s": 18.65,
+      "wall_s": 157.5739873999264
+    },
+    {
+      "scene": "bistro",
+      "variant": "serial-control",
+      "phase": "trial2",
+      "page_s": 18.55,
+      "wall_s": 158.51237110001966
+    },
+    {
+      "scene": "bistro",
+      "variant": "overlap",
+      "phase": "trial2",
+      "page_s": 12.48,
+      "wall_s": 151.39846940001007
+    },
+    {
+      "scene": "bistro",
+      "variant": "overlap",
+      "phase": "trial3",
+      "page_s": 13.03,
+      "wall_s": 153.0093161999248
+    },
+    {
+      "scene": "bistro",
+      "variant": "serial-control",
+      "phase": "trial3",
+      "page_s": 18.39,
+      "wall_s": 156.71756779996213
+    },
+    {
+      "scene": "bistro",
+      "variant": "serial-control",
+      "phase": "profile",
+      "page_s": 18.66,
+      "wall_s": 159.18754250009079,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 2.4951164
+        },
+        {
+          "layout_s": 5.3473344,
+          "measure_s": 132.0826683,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 17570,
+            "fence_return_to_next_submit_s": 40.4993142,
+            "fence_wait_s": 89.89391,
+            "gpu_s": 87.478995072,
+            "readback_s": 0.296169,
+            "receivers": 39122526,
+            "record_submit_s": 2.7789026,
+            "upload_s": 2.1177264
+          },
+          "wall_s": 137.4308458
+        },
+        {
+          "accumulate_s": 0.1883327,
+          "final_s": 18.6551279,
+          "guards_and_encode_s": 0.047312,
+          "index_build_s": 0.0003086,
+          "index_bytes": 109672,
+          "indexed_charts": 2,
+          "page": 0,
+          "page_layout_s": 0.0,
+          "page_measure_s": 0.0,
+          "receiver_setup_s": 6.2883197,
+          "stage": "page",
+          "transport": {
+            "dispatches": 928,
+            "fence_return_to_next_submit_s": 8.2681241,
+            "fence_wait_s": 10.2353757,
+            "gpu_s": 9.97153856,
+            "readback_s": 0.0519044,
+            "receivers": 7570016,
+            "record_submit_s": 0.1600146,
+            "upload_s": 0.2973596
+          },
+          "transport_wall_s": 10.9454837,
+          "triangle_lookup_s": 1.1480152000000001,
+          "write_s": 0.0382618
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 1,
+            "fence_return_to_next_submit_s": 0.0,
+            "fence_wait_s": 0.0329117,
+            "gpu_s": 0.032717312,
+            "readback_s": 2.1e-06,
+            "receivers": 113,
+            "record_submit_s": 8.25e-05,
+            "upload_s": 2e-06
+          },
+          "wall_s": 0.0334126
+        }
+      ]
+    },
+    {
+      "scene": "bistro",
+      "variant": "overlap",
+      "phase": "profile",
+      "page_s": 13.21,
+      "wall_s": 152.3915008000331,
+      "profile": [
+        {
+          "stage": "scene_setup",
+          "wall_s": 2.2762636
+        },
+        {
+          "layout_s": 5.2323146,
+          "measure_s": 131.0720393,
+          "stage": "plan",
+          "transport": {
+            "dispatches": 17570,
+            "fence_return_to_next_submit_s": 39.5724009,
+            "fence_wait_s": 89.8697255,
+            "gpu_s": 87.321807168,
+            "readback_s": 0.2798123,
+            "receivers": 39122526,
+            "record_submit_s": 2.6987885,
+            "upload_s": 2.1444446
+          },
+          "wall_s": 136.3052036
+        },
+        {
+          "accumulate_s": 0.1652461,
+          "final_s": 13.2103372,
+          "guards_and_encode_s": 0.0367869,
+          "index_build_s": 0.0003027,
+          "index_bytes": 109672,
+          "indexed_charts": 2,
+          "page": 0,
+          "page_layout_s": 0.0,
+          "page_measure_s": 0.0,
+          "receiver_setup_s": 5.6204125000000005,
+          "stage": "page",
+          "transport": {
+            "dispatches": 928,
+            "fence_return_to_next_submit_s": 2.8799126,
+            "fence_wait_s": 10.1910241,
+            "gpu_s": 9.97999312,
+            "readback_s": 0.0467873,
+            "receivers": 7570016,
+            "record_submit_s": 0.155502,
+            "upload_s": 0.4232682
+          },
+          "transport_wall_s": 10.9917656,
+          "triangle_lookup_s": 1.0551186,
+          "write_s": 0.0500841
+        },
+        {
+          "page": 0,
+          "stage": "evaluation",
+          "transport": {
+            "dispatches": 1,
+            "fence_return_to_next_submit_s": 0.0,
+            "fence_wait_s": 0.0332492,
+            "gpu_s": 0.032877376,
+            "readback_s": 3.3e-06,
+            "receivers": 113,
+            "record_submit_s": 8.26e-05,
+            "upload_s": 1.9e-06
+          },
+          "wall_s": 0.0336595
+        }
+      ]
+    }
+  ],
+  "medians": {
+    "serial-control": {
+      "sponza": 7.937080999952741,
+      "bistro": 18.55
+    },
+    "overlap": {
+      "sponza": 6.269119400065392,
+      "bistro": 12.69
+    }
+  }
+}
