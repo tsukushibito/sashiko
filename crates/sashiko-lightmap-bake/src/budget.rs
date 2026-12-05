@@ -5,6 +5,7 @@ mod subdivision;
 mod target;
 pub use target::{ExtraSites, SurfaceCriteria, SurfacePacking, SurfacePlan, SurfaceTargetReport};
 mod uv_charts;
+mod uv_index;
 use crate::{Mesh, Result, transport::kernel};
 use glam::{Vec2, Vec3};
 use half::f16;
@@ -93,6 +94,9 @@ pub struct BudgetLightmap {
 /// Wall-clock intervals inside final_time, including parallel worker joins.
 #[derive(Default)]
 pub struct PageProfile {
+    pub index_build: Duration,
+    pub indexed_charts: usize,
+    pub index_bytes: usize,
     pub triangle_lookup: Duration,
     pub receiver_setup: Duration,
     pub transport: Duration,
@@ -424,6 +428,25 @@ fn trace_page(
     let mut destinations = Vec::with_capacity(RECEIVER_BATCH);
     let mut points = Vec::with_capacity(RECEIVER_BATCH);
     let mut profile = kernel.timing_enabled().then(PageProfile::default);
+    let build_start = profile.as_ref().map(|_| Instant::now());
+    let indices: Vec<_> = charts.iter().map(uv_index::UvIndex::new).collect();
+    if let (Some(p), Some(start)) = (&mut profile, build_start) {
+        p.index_build = start.elapsed();
+        p.indexed_charts = indices.iter().flatten().count();
+        p.index_bytes = indices.capacity() * size_of::<Option<uv_index::UvIndex>>()
+            + indices
+                .iter()
+                .flatten()
+                .map(uv_index::UvIndex::heap_bytes)
+                .sum::<usize>();
+    }
+    let lookup = |id: usize, uv| {
+        let chart = &charts[id];
+        match &indices[id] {
+            Some(index) => index.receiver(chart, uv),
+            None => chart.receiver_face(uv),
+        }
+    };
     let offsets = [
         Vec2::new(0.25, 0.25),
         Vec2::new(0.75, 0.25),
@@ -431,7 +454,7 @@ fn trace_page(
         Vec2::new(0.75, 0.75),
     ];
     let strata = if samples >= 4 { 4 } else { 1 };
-    let mut flush = |locations: &mut Vec<(&geometry::Island, Vec2, Vec2)>,
+    let mut flush = |locations: &mut Vec<(usize, Vec2, Vec2)>,
                      destinations: &mut Vec<usize>|
      -> Result<()> {
         if locations.is_empty() {
@@ -464,9 +487,9 @@ fn trace_page(
                 let hits: Vec<_> = locations
                     .par_iter()
                     .with_min_len(64)
-                    .map(|(c, cell, dims)| {
-                        let (f, bary) = c.receiver_face((*cell + offset) / *dims);
-                        (*c, *dims, f, bary)
+                    .map(|&(id, cell, dims)| {
+                        let (f, bary) = lookup(id, (cell + offset) / dims);
+                        (&charts[id], dims, f, bary)
                     })
                     .collect();
                 t.triangle_lookup += begin.elapsed();
@@ -480,9 +503,9 @@ fn trace_page(
                 locations
                     .par_iter()
                     .with_min_len(64)
-                    .map(|(c, cell, dims)| {
-                        let (f, bary) = c.receiver_face((*cell + offset) / *dims);
-                        prepare(c, *dims, f, bary)
+                    .map(|&(id, cell, dims)| {
+                        let (f, bary) = lookup(id, (cell + offset) / dims);
+                        prepare(&charts[id], dims, f, bary)
                     })
                     .collect_into_vec(&mut points);
             }
@@ -555,7 +578,7 @@ fn trace_page(
                     [col, row]
                 };
                 destinations.push((y + dy) * size[0] + x + dx);
-                locations.push((chart, Vec2::new(col as f32, row as f32), dims));
+                locations.push((i, Vec2::new(col as f32, row as f32), dims));
                 if locations.len() == RECEIVER_BATCH {
                     flush(&mut locations, &mut destinations)?;
                 }

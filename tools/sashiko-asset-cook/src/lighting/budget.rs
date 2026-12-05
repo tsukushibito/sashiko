@@ -424,6 +424,8 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
                     "stage":"page", "page":index, "final_s":result.final_time.as_secs_f64(),
                     "page_measure_s":result.measure_time.as_secs_f64(), "page_layout_s":result.layout_time.as_secs_f64(),
                     "triangle_lookup_s":p.triangle_lookup.as_secs_f64(),
+                    "index_build_s":p.index_build.as_secs_f64(), "indexed_charts":p.indexed_charts,
+                    "index_bytes":p.index_bytes,
                     "receiver_setup_s":p.receiver_setup.as_secs_f64(),
                     "transport_wall_s":p.transport.as_secs_f64(), "accumulate_s":p.accumulate.as_secs_f64(),
                     "guards_and_encode_s":p.guards_and_encode.as_secs_f64(),

@@ -25,6 +25,36 @@ pub(super) struct Face {
     pub area: f32,
 }
 impl Face {
+    pub(super) fn containing_barycentric(&self, uv: Vec2) -> Option<Vec3> {
+        let [a, b, c] = self.uv;
+        let ab = b - a;
+        let ac = c - a;
+        let ap = uv - a;
+        let det = ab.perp_dot(ac);
+        let y = ap.perp_dot(ac) / det;
+        let z = ab.perp_dot(ap) / det;
+        let bary = Vec3::new(1. - y - z, y, z);
+        (bary.min_element() >= 0.).then_some(bary)
+    }
+
+    pub(super) fn nearest_edge(&self, uv: Vec2, extent: Vec2) -> (f32, Vec3) {
+        let mut best = f32::INFINITY;
+        let mut bary = Vec3::X;
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let delta = (self.uv[j] - self.uv[i]) * extent;
+            let offset = (uv - self.uv[i]) * extent;
+            let t = (offset.dot(delta) / delta.length_squared()).clamp(0., 1.);
+            let dist = (offset - t * delta).length_squared();
+            if dist < best {
+                best = dist;
+                bary = Vec3::ZERO;
+                bary[i] = 1. - t;
+                bary[j] = t;
+            }
+        }
+        (best, bary)
+    }
     pub fn atlas_uv(
         &self,
         origin: Vec2,
@@ -133,30 +163,13 @@ impl Island {
         let mut best = f32::INFINITY;
         let mut owner = (&self.faces[0], Vec3::X);
         for face in &self.faces {
-            let [a, b, c] = face.uv;
-            let ab = b - a;
-            let ac = c - a;
-            let ap = uv - a;
-            let det = ab.perp_dot(ac);
-            let y = ap.perp_dot(ac) / det;
-            let z = ab.perp_dot(ap) / det;
-            let bary = Vec3::new(1. - y - z, y, z);
-            if bary.min_element() >= 0. {
+            if let Some(bary) = face.containing_barycentric(uv) {
                 return (face, bary);
             }
-            for i in 0..3 {
-                let j = (i + 1) % 3;
-                let delta = (face.uv[j] - face.uv[i]) * self.extent;
-                let offset = (uv - face.uv[i]) * self.extent;
-                let t = (offset.dot(delta) / delta.length_squared()).clamp(0., 1.);
-                let dist = (offset - t * delta).length_squared();
-                if dist < best {
-                    best = dist;
-                    let mut b = Vec3::ZERO;
-                    b[i] = 1. - t;
-                    b[j] = t;
-                    owner = (face, b);
-                }
+            let (dist, bary) = face.nearest_edge(uv, self.extent);
+            if dist < best {
+                best = dist;
+                owner = (face, bary);
             }
         }
         owner
