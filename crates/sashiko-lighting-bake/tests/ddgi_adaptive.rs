@@ -71,7 +71,7 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         [8.; 3],
     )?];
     let mut lit_peak = 0f32;
-    for frame in 0..129 {
+    for frame in 0u32..368 {
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
             Ok(g.import_buffer("state", &rt.refresh_buffer(buffers[i].key())?)?)
@@ -92,7 +92,7 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
             }
         }
         let mut vp = IDENTITY;
-        if frame >= 96 {
+        if frame >= 320 {
             vp[0][0] = -1.;
             vp[2][2] = -1.;
         }
@@ -103,14 +103,14 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         let observation = DdgiObservation {
             view_projection: vp,
             delta_seconds: if frame % 2 == 0 { 0.016 } else { 0.017 },
-            scene_revision: u32::from(frame >= 120),
+            scene_revision: u32::from(frame >= 344),
             convergence,
         };
         let lighting = DdgiLighting {
             frame,
             seed: 0,
             sky: [0.; 3],
-            panels: if (32..64).contains(&frame) {
+            panels: if (32..288).contains(&frame) {
                 &panels
             } else {
                 &[]
@@ -149,7 +149,7 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         g.export_buffer(b.atlas)?;
         let near = g.readback_buffer("near sleep", convergence, 0, 4)?;
         let far = g.readback_buffer("far sleep", convergence, 192 * 4, 4)?;
-        let atlas = if frame == 63 {
+        let atlas = if frame == 287 {
             Some(g.readback_buffer("lit response", b.atlas, 0, tracking.atlas_bytes())?)
         } else {
             None
@@ -162,20 +162,25 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
             let mut bytes = [0u8; 4];
             done.readback_into(token, &mut bytes)?;
             let sleep = u32::from_le_bytes(bytes);
-            if matches!(frame, 25 | 31 | 63) {
+            if matches!(frame, 25 | 31 | 287) {
                 assert_eq!(
                     sleep, 1,
                     "volume did not settle before the next event at {frame}"
                 );
             }
-            if matches!(frame, 0 | 32 | 64 | 96 | 120) {
+            if matches!(frame, 0 | 32 | 288 | 320 | 344) {
                 assert_eq!(sleep, 0, "stale sleep at {frame}");
             }
         }
         if let Some(token) = atlas {
             let mut bytes = vec![0; sizes[3] as usize];
             done.readback_into(token, &mut bytes)?;
-            for bin in bytes.as_chunks::<32>().0 {
+            for bin in bytes
+                .as_chunks::<{ 321 * 16 }>()
+                .0
+                .iter()
+                .flat_map(|probe| probe[..64 * 16].as_chunks::<16>().0)
+            {
                 let value = f32::from_le_bytes(bin[..4].try_into()?);
                 assert!(value.is_finite());
                 lit_peak = lit_peak.max(value);

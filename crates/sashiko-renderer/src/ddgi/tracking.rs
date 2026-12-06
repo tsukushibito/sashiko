@@ -98,10 +98,10 @@ impl DdgiTracking {
         self.budgets.iter().sum()
     }
     pub fn ray_bytes(self) -> u64 {
-        u64::from(self.updates()) * 64 * 32
+        u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32
     }
     pub fn atlas_bytes(self) -> u64 {
-        u64::from(self.probes()) * 54 * 32
+        u64::from(self.probes()) * u64::from(super::volume::PROBE_TEXELS) * 16
     }
     pub fn frame_bytes(self) -> u64 {
         FRAME_BYTES as u64

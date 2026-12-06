@@ -160,7 +160,7 @@ def evaluate(args):
     from compare_bakers import read_exr
     from lucy_surface import LucySurface
     from camera import camera_receivers, camera_images
-    from reference import verify_probe
+    from reference import verify_directions, verify_probe
 
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -182,13 +182,16 @@ def evaluate(args):
         grid=[8] * 3,
         spacing_m=1.95 / 7,
         boundary_inset_m=0.025,
-        rays_per_probe=64,
+        rays_per_probe=256,
+        fixed_rays=32,
+        warmup=args.warmup,
         irradiance_units="linear RGB E/pi",
         frames=240,
         dim_at_frame=120,
         dim_scale=0.25,
         seed=args.seed,
         reference_scene_sha256=scene_hash,
+        quality_failures=[],
         scenes={},
     )
     report["binary_sha256"] = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
@@ -217,8 +220,8 @@ def evaluate(args):
             settings = directory / "vk_layer_settings.txt"
             settings.write_text("khronos_validation.syncval_shader_accesses_heuristic = true\n")
             environment["VK_LAYER_SETTINGS_PATH"] = str(directory)
-        subprocess.run([binary, directory, str(args.seed)], check=True, env=environment)
-        oracle_error = verify_probe(directory)
+        subprocess.run([binary, directory, str(args.seed), str(args.warmup)], check=True, env=environment)
+        oracle_error = verify_probe(directory, args.seed)
         samples = np.fromfile(directory / "frame-119.bin", "<f4").reshape(-1, 2, 4)[:, :, :3]
         prefix = np.fromfile(directory / "patches.bin", "<f4").reshape(240, count, 2, 4)
         patch_count = 16 * len(scene["patches"])
@@ -307,14 +310,16 @@ def evaluate(args):
             )
             indirect, direct = samples[pixel, :, 0]
             np.testing.assert_allclose(direct, 0.20863, atol=0.003)
-            np.testing.assert_allclose(indirect, 0.06357, atol=0.02)
+            if not np.isclose(indirect, 0.06357, atol=0.02, rtol=1e-7):
+                report["quality_failures"].append(f"wall indirect red at frame 119: {indirect}")
             ceiling = samples[first + len(camera["positions"]), 1, 0]
             # Independent area integral (240 x 240 Gauss-Legendre quadrature).
             np.testing.assert_allclose(ceiling, 6.8401, atol=0.005)
-            rays = np.fromfile(directory / "probe-232-frame-101-rays.bin", "<f4").reshape(64, 2, 4)
+            rays = np.fromfile(directory / "probe-232-frame-101-rays.bin", "<f4").reshape(256, 2, 4)
+            verify_directions(rays, 101 + args.warmup, args.seed)
             if not np.all((rays[:, 1, :3] >= 0) & (rays[:, 1, :3] < 8)):
                 raise ValueError("unbounded reflected radiance")
-            np.testing.assert_allclose(rays[:, 1, 3].sum(), 64, atol=1e-5)
+            np.testing.assert_allclose(rays[:, 1, 3].sum(), 224, atol=1e-5)
             result["camera_spots"] = {}
             indices = spot_indices(camera)
             for j, (spot_name, (x, y, channel, truth)) in enumerate(SPOTS.items()):
@@ -328,7 +333,9 @@ def evaluate(args):
                     peak_to_peak=float(np.ptp(steady)),
                 )
                 if abs(steady.mean() - truth) > 0.012 or np.ptp(steady) > 0.018:
-                    raise ValueError(f"steady-state indirect lighting at {spot_name}: {steady.min()}..{steady.max()}")
+                    report["quality_failures"].append(
+                        f"steady-state indirect lighting at {spot_name}: {steady.min()}..{steady.max()}"
+                    )
             result["lighting_regression"] = dict(
                 wall_pixel_xy=[57, 73],
                 direct_red=float(direct),
@@ -357,17 +364,28 @@ def evaluate(args):
         report["scenes"][name] = result
     from scene_changes import check_scenes
 
-    report["scene_changes"] = check_scenes(out, binary, args.seed, args.validation, scenes["lucy-room"])
+    changes = check_scenes(out, binary, args.seed, args.validation, scenes["lucy-room"], args.warmup)
+    report["scene_changes"] = changes
+    for key in ("red_after_40", "green_after_40"):
+        if changes[key] <= 0.001:
+            report["quality_failures"].append(f"indirect lighting did not follow {key}: {changes[key]}")
+    if changes["final_indirect_max_delta"] > 0.001:
+        report["quality_failures"].append(f"removed emitter history persists: {changes['final_indirect_max_delta']}")
     (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(out / "report.json", flush=True)
+    if report["quality_failures"]:
+        raise ValueError("\n".join(report["quality_failures"]))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--validation", action="store_true", help="require Vulkan Core and SyncVal")
+    parser.add_argument("--warmup", type=int, default=768, help="initial-lighting updates after the frame-zero oracle")
     parser.add_argument("--seed", type=int, default=0, help="32-bit probe sampling seed")
     args = parser.parse_args()
+    if args.warmup < 0:
+        parser.error("--warmup must be nonnegative")
     if not 0 <= args.seed <= 0xffffffff:
         parser.error("--seed must fit in a u32")
     if importlib.util.find_spec("bpy") is None:

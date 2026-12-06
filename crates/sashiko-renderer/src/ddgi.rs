@@ -3,7 +3,7 @@
 mod tracking;
 mod volume;
 pub use tracking::{DdgiCamera, DdgiTracking};
-pub use volume::{DdgiPanel, DdgiVolume, MAX_PANELS};
+pub use volume::{DdgiPanel, DdgiVolume, MAX_PANELS, PROBE_TEXELS, RAYS_PER_PROBE};
 pub const FRAME_BYTES: u64 = volume::FRAME_BYTES as u64;
 use crate::core::{
     ImageFormat,
@@ -142,11 +142,11 @@ impl PreparedDdgi {
                 shaders: ShaderBinaries::vulkan(shader),
             };
             // SAFETY: Dispatch footprints bound compact rays, per-slot preparation,
-            // atlas bins and receivers. Tracked blend validates both directions of
+            // bordered tiles and receivers. Tracked blend validates both directions of
             // the slot/lane map before scattering; even forged bytes cannot alias
             // two workgroups. Scene IDs are bounded by the static TLAS contract.
-            // Each bin queries the bound TLAS at a finite origin over a positive finite
-            // interval. Blend writes no placement words read by sibling invocations.
+            // Trace uses finite ray origins and intervals. Blend shares the old placement
+            // within its workgroup and publishes borders after all interior writes.
             // Publication checks its image extent and source indices. Adaptive kernels
             // validate the state extent and partition each cascade into disjoint
             // lane strata. GPU-proposed indices are bounded within their owner's
@@ -204,10 +204,10 @@ impl PreparedDdgi {
                 } else {
                     include_bytes!("../shaders/ddgi/blend.spv")
                 },
-                [54, 1, 1],
+                [64, 1, 1],
                 DispatchWorkgroups::Fixed([updates, 1, 1]),
                 &blend_slots,
-                Some(scene.clone()),
+                None,
             )?,
             make(
                 include_bytes!("../shaders/ddgi/sample.spv"),
@@ -238,19 +238,11 @@ impl PreparedDdgi {
         ];
         if tracking.is_some() {
             programs.push(make(
-                if adaptive {
-                    include_bytes!("../shaders/ddgi/adgi-prepare.spv")
-                } else {
-                    include_bytes!("../shaders/ddgi/prepare.spv")
-                },
+                include_bytes!("../shaders/ddgi/prepare.spv"),
                 [64, 1, 1],
                 DispatchWorkgroups::Fixed([probes.div_ceil(64), 1, 1]),
-                &[
-                    (Read, world_bytes),
-                    (Read, full_frame),
-                    (Update, atlas_bytes),
-                ],
-                Some(scene.clone()),
+                &[(Read, full_frame), (Update, atlas_bytes)],
+                None,
             )?);
         }
         if let Some(config) = tracking.filter(|_| observed) {
@@ -274,10 +266,10 @@ impl PreparedDdgi {
             )?);
             programs.push(make(
                 include_bytes!("../shaders/ddgi/adgi-pilot-blend.spv"),
-                [54, 1, 1],
+                [64, 1, 1],
                 DispatchWorkgroups::Fixed([updates, 1, 1]),
                 &blend_slots,
-                Some(scene),
+                None,
             )?);
             programs.push(make(
                 include_bytes!("../shaders/ddgi/adgi-schedule.spv"),
@@ -448,11 +440,7 @@ impl PreparedDdgi {
         g.dispatch(
             "prepare DDGI slots",
             &self.programs[4],
-            &[
-                slot(0, b.world, self.world_bytes),
-                slot(1, b.frame, bytes),
-                slot(2, b.atlas, self.atlas_bytes),
-            ],
+            &[slot(0, b.frame, bytes), slot(1, b.atlas, self.atlas_bytes)],
         )?;
         self.record(
             g,

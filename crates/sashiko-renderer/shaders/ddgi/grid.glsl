@@ -1,29 +1,46 @@
-// Fixed Lucy volume, world metres, Y up. Store irradiance / pi in linear RGB.
-const uint raysPerProbe = 64u;
-const uint bins = 54u; // Six cube faces, each with corners, edge midpoints and centre.
-struct Texel {
-    vec4 indirect;
-    vec4 moments;
-};
+// Per-probe FP32 update storage. Both tiles include a one-texel folded border.
+const uint raysPerProbe = 256u;
+const uint fixedRayCount = 32u;
+const uint lightInterior = 6u, distanceInterior = 14u;
+const uint distanceBase = 64u, metadata = 320u, probeStride = 321u;
 struct Ray {
     vec4 directionDistance;
-    vec4 indirect; // RGB radiance and solid angle relative to an equal-area ray.
+    vec4 indirect; // Incident radiance and inverse relative sampling density.
 };
-
-vec3 faceDirection(uint bin) {
-    uint face = bin / 9u;
-    vec2 uv = vec2(bin % 3u, (bin / 3u) % 3u) - 1.0;
-    float s = (face % 2u == 0u) ? 1.0 : -1.0;
-    return normalize(face < 2u ? vec3(s, uv) : face < 4u ? vec3(uv.x, s, uv.y) : vec3(uv, s));
+vec2 nonzeroSign(vec2 v) { return mix(vec2(-1), vec2(1), greaterThanEqual(v, vec2(0))); }
+vec2 octEncode(vec3 n) {
+    n /= max(dot(abs(n), vec3(1)), 1e-10);
+    return n.z < 0. ? (1. - abs(n.yx)) * nonzeroSign(n.xy) : n.xy;
 }
-void faceWeights(vec3 n, out uvec4 indices, out vec4 weights) {
-    vec3 a = abs(n);
-    uint axis = a.x >= max(a.y, a.z) ? 0u : a.y >= a.z ? 1u : 2u;
-    uint face = 2u * axis + uint(n[axis] < 0.0);
-    vec2 uv = (axis == 0u ? n.yz : axis == 1u ? n.xz : n.xy) / max(a[axis], 1e-8);
-    vec2 p = clamp(uv + 1.0, 0.0, 2.0);
-    uvec2 base = min(uvec2(p), uvec2(1));
-    vec2 f = p - base;
-    indices = (face * 9u + base.y * 3u + base.x) + uvec4(0, 1, 3, 4);
-    weights = vec4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
+vec3 octDecode(vec2 uv) {
+    vec3 n = vec3(uv, 1. - abs(uv.x) - abs(uv.y));
+    if (n.z < 0.)
+        n.xy = (1. - abs(n.yx)) * nonzeroSign(n.xy);
+    return normalize(n);
+}
+vec3 texelDirection(uint index, uint size) {
+    return octDecode((vec2(index % size, index / size) + 0.5) * (2. / float(size)) - 1.);
+}
+uint interiorIndex(uint index, uint size) {
+    return (index / size + 1u) * (size + 2u) + index % size + 1u;
+}
+// Map a border pixel to the adjacent octahedron face, including the four poles.
+uint foldedIndex(uvec2 p, uint size) {
+    uint last = size + 1u;
+    bool xBorder = p.x == 0u || p.x == last, yBorder = p.y == 0u || p.y == last;
+    if (xBorder && yBorder)
+        p = clamp(last - p, uvec2(1), uvec2(size));
+    else if (xBorder)
+        p = uvec2(clamp(p.x, 1u, size), last - p.y);
+    else if (yBorder)
+        p = uvec2(last - p.x, clamp(p.y, 1u, size));
+    return p.x + (size + 2u) * p.y;
+}
+void octWeights(vec3 n, uint size, out uvec4 ids, out vec4 weights) {
+    vec2 p = (octEncode(n) * 0.5 + 0.5) * float(size) + 0.5;
+    uvec2 lo = uvec2(p);
+    vec2 f = fract(p);
+    uint stride = size + 2u;
+    ids = lo.x + stride * lo.y + uvec4(0u, 1u, stride, stride + 1u);
+    weights = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y);
 }

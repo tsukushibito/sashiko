@@ -20,7 +20,7 @@ def main():
     variants = {
         "trace": ["", "tracked", "variability", "adgi", "adgi-pilot"],
         "blend": ["", "tracked", "variability", "adgi", "adgi-pilot"],
-        "prepare": ["", "adgi"],
+        "prepare": [""],
         "publish": [""],
         "sample": [""],
         "variability": [""],
@@ -40,7 +40,7 @@ def main():
     for stage, prefixes in variants.items():
         target = (
             "vulkan1.1"
-            if stage in ("publish", "variability", "adgi-schedule")
+            if stage not in ("trace", "sample")
             else "vulkan1.2"
         )
         for prefix in prefixes:

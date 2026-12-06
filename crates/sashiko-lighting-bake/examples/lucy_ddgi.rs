@@ -35,9 +35,19 @@ fn main() -> Result<()> {
         .map(|s| s.to_string_lossy().parse())
         .transpose()?
         .unwrap_or(0);
-    run(Path::new(&directory), ValidationMode::default(), seed)
+    let warmup = args
+        .next()
+        .map(|s| s.to_string_lossy().parse())
+        .transpose()?
+        .unwrap_or(0);
+    run(
+        Path::new(&directory),
+        ValidationMode::default(),
+        seed,
+        warmup,
+    )
 }
-fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
+fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result<()> {
     let raw = fs::read(dir.join("triangles.bin"))?;
     let (records, tail) = raw.as_chunks::<36>();
     if !tail.is_empty() {
@@ -242,8 +252,8 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         let mut result = capture.wait(TIMEOUT)?.ok_or("DDGI capture timeout")?;
         result.readback_into(token, &mut readback[..len])?;
         if let Some((rays, atlas)) = oracle {
-            let mut ray_bytes = [0; 64 * 32];
-            let mut atlas_bytes = [0; 54 * 32];
+            let mut ray_bytes = [0; 256 * 32];
+            let mut atlas_bytes = [0; 321 * 16];
             result.readback_into(rays, &mut ray_bytes)?;
             result.readback_into(atlas, &mut atlas_bytes)?;
             if frame == 0 {
@@ -262,7 +272,10 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
     // Keep two lighting generations in flight. The evaluation observer only
     // waits to reclaim its bounded slots or consume the final measurements.
     let mut pending = VecDeque::with_capacity(2);
-    for frame in 0u32..240 {
+    for update_index in 0..240u32.checked_add(warmup).ok_or("warmup overflow")? {
+        // Capture the cleared-atlas oracle first. Settle the field under the
+        // initial lighting before the measured static and dimming windows.
+        let frame = update_index.saturating_sub(warmup);
         if pending.len() == 2 {
             retire(pending.pop_front().unwrap())?;
         }
@@ -280,7 +293,14 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
         let receivers_buffer = import(4)?;
         let output = import(5)?;
         let (sky, panels) = &snapshots[frame as usize];
-        volume.update(&mut g, b, frame, seed, *sky, panels)?;
+        volume.update(&mut g, b, update_index, seed, *sky, panels)?;
+        if update_index != 0 && frame == 0 {
+            g.export_buffer(b.atlas)?;
+            rt.submit(&g.compile()?)?
+                .wait(TIMEOUT)?
+                .ok_or("warmup timeout")?;
+            continue;
+        }
         volume.sample(&mut g, b, receivers_buffer, output)?;
         if matches!(frame, 0 | 101) {
             g.export_buffer(b.rays)?;
@@ -305,8 +325,8 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32) -> Result<()> {
             let rays = g.import_buffer("trace samples", &update.export_buffer(b.rays)?)?;
             let atlas = g.import_buffer("directional texels", &update.export_buffer(b.atlas)?)?;
             Some((
-                g.readback_buffer("oracle rays", rays, probe * 64 * 32, 64 * 32)?,
-                g.readback_buffer("oracle atlas", atlas, probe * 54 * 32, 54 * 32)?,
+                g.readback_buffer("oracle rays", rays, probe * 256 * 32, 256 * 32)?,
+                g.readback_buffer("oracle atlas", atlas, probe * 321 * 16, 321 * 16)?,
             ))
         } else {
             None

@@ -1,0 +1,554 @@
+{
+  "legacy64-gallery-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0017305860183333332,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.895315852298963,
+        "display_mean_range": 6.932345779999999,
+        "display_delta": 0.9380839574500001,
+        "display_temporal_std": 1.3676853261120114,
+        "frame2048_relative_rgb_mae": 0.3938031484524601
+      },
+      "ceiling": {
+        "mean_Y": 0.00025466422833333335,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.5912075802307454,
+        "display_mean_range": 39.10136222,
+        "display_delta": 1.7432666207666667,
+        "display_temporal_std": 7.31207821307178,
+        "frame2048_relative_rgb_mae": 0.6702227790070291
+      }
+    },
+    "gpu_p50_p95_ms": [
+      6.667135999999999,
+      8.5364192
+    ]
+  },
+  "legacy64-gallery-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0017306357766666669,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.8953415946915085,
+        "display_mean_range": 9.513743549999997,
+        "display_delta": 0.9759602831499999,
+        "display_temporal_std": 1.6248381878555331,
+        "frame2048_relative_rgb_mae": 0.39115264742768163
+      },
+      "ceiling": {
+        "mean_Y": 0.0002640500466666667,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.6129969260750792,
+        "display_mean_range": 39.78555866000001,
+        "display_delta": 1.8505344073166665,
+        "display_temporal_std": 7.90893386101945,
+        "frame2048_relative_rgb_mae": 0.6612898473751688
+      }
+    },
+    "gpu_p50_p95_ms": [
+      7.205344,
+      8.3696896
+    ]
+  },
+  "legacy64-gallery-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.001736418055,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.8983330469506824,
+        "display_mean_range": 8.600645440000001,
+        "display_delta": 1.0016740001166666,
+        "display_temporal_std": 1.7007629552048324,
+        "frame2048_relative_rgb_mae": 0.3868491079655116
+      },
+      "ceiling": {
+        "mean_Y": 0.00030603023500000003,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.7104546873186216,
+        "display_mean_range": 41.57051957,
+        "display_delta": 1.980081322716667,
+        "display_temporal_std": 8.633690125011814,
+        "frame2048_relative_rgb_mae": 0.2709864480649636
+      }
+    },
+    "gpu_p50_p95_ms": [
+      5.273136000000001,
+      6.9764048
+    ]
+  },
+  "rtxgi-gallery-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.00144722717,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.748720614550344,
+        "display_mean_range": 0.3589458299999997,
+        "display_delta": 0.0599417063,
+        "display_temporal_std": 0.07027622122460521,
+        "frame2048_relative_rgb_mae": 0.46735276923916347
+      },
+      "ceiling": {
+        "mean_Y": 1.3081655e-05,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.030369297048819646,
+        "display_mean_range": 0.8830324500000002,
+        "display_delta": 0.025191430983333332,
+        "display_temporal_std": 0.12661039719531092,
+        "frame2048_relative_rgb_mae": 0.9737955783971562
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.292432,
+      8.5932752
+    ]
+  },
+  "rtxgi-gallery-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.001447727385,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.748979399964252,
+        "display_mean_range": 0.3310092600000001,
+        "display_delta": 0.06051654111666667,
+        "display_temporal_std": 0.07789754752151612,
+        "frame2048_relative_rgb_mae": 0.46757404261873436
+      },
+      "ceiling": {
+        "mean_Y": 1.3491416666666668e-05,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.03132056611792592,
+        "display_mean_range": 0.9571795400000003,
+        "display_delta": 0.032432065733333335,
+        "display_temporal_std": 0.2799847513459534,
+        "frame2048_relative_rgb_mae": 0.9711610971962918
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.326672,
+      9.035603199999999
+    ]
+  },
+  "rtxgi-gallery-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0014470713083333336,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.7486399797714577,
+        "display_mean_range": 0.30251750000000044,
+        "display_delta": 0.05992625393333333,
+        "display_temporal_std": 0.052553409781752304,
+        "frame2048_relative_rgb_mae": 0.467848843953905
+      },
+      "ceiling": {
+        "mean_Y": 1.3591503333333333e-05,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.03155291911230057,
+        "display_mean_range": 0.8441155999999999,
+        "display_delta": 0.0303133055,
+        "display_temporal_std": 0.15141221412580813,
+        "frame2048_relative_rgb_mae": 0.9700930634850512
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.382992,
+      9.110929599999999
+    ]
+  },
+  "adgi-gallery-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0011863544950000001,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.6137585618786878,
+        "display_mean_range": 0.6258719199999998,
+        "display_delta": 0.042750253433333336,
+        "display_temporal_std": 0.15224118792734606,
+        "frame2048_relative_rgb_mae": 0.5865025385066814
+      },
+      "ceiling": {
+        "mean_Y": 3.40755e-07,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.0007910688529754483,
+        "display_mean_range": 0.0,
+        "display_delta": 0.0,
+        "display_temporal_std": 0.0,
+        "frame2048_relative_rgb_mae": 0.9994129887697424
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.59624,
+      10.3626544
+    ]
+  },
+  "adgi-gallery-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.00118847526,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.6148557361903868,
+        "display_mean_range": 0.7292316400000001,
+        "display_delta": 0.04233635908333334,
+        "display_temporal_std": 0.1564961147752023,
+        "frame2048_relative_rgb_mae": 0.5818881447198572
+      },
+      "ceiling": {
+        "mean_Y": 3.3323666666666667e-07,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.0007736149071014711,
+        "display_mean_range": 0.0,
+        "display_delta": 0.0,
+        "display_temporal_std": 0.0,
+        "frame2048_relative_rgb_mae": 0.9993445077890802
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.829536000000001,
+      10.4218128
+    ]
+  },
+  "adgi-gallery-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0011871879933333333,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.6141897708811832,
+        "display_mean_range": 0.5883204499999999,
+        "display_delta": 0.0425411362,
+        "display_temporal_std": 0.13179253220745749,
+        "frame2048_relative_rgb_mae": 0.5839823996486122
+      },
+      "ceiling": {
+        "mean_Y": 3.471566666666667e-07,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.0008059304371257356,
+        "display_mean_range": 0.0,
+        "display_delta": 0.0,
+        "display_temporal_std": 0.0,
+        "frame2048_relative_rgb_mae": 0.9991445298461928
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.625344,
+      10.0633344
+    ]
+  },
+  "linear-history-gallery-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.00163769585,
+        "cycles_Y": 0.0019329335160207322,
+        "mean_ratio": 0.8472592753068257,
+        "display_mean_range": 1.8390645499999998,
+        "display_delta": 0.18161995039999998,
+        "display_temporal_std": 0.39557638685952656,
+        "frame2048_relative_rgb_mae": 0.3867701374775565
+      },
+      "ceiling": {
+        "mean_Y": 0.00022279387166666665,
+        "cycles_Y": 0.0004307526439933993,
+        "mean_ratio": 0.5172199747892451,
+        "display_mean_range": 8.70203005,
+        "display_delta": 0.42347075771666665,
+        "display_temporal_std": 1.771853642448347,
+        "frame2048_relative_rgb_mae": 0.4216104472059679
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.778383999999999,
+      11.615352
+    ]
+  },
+  "legacy64-renderer-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.04560215561666667,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.997156633066988,
+        "display_mean_range": 1.9564324900000116,
+        "display_delta": 1.0202693185,
+        "display_temporal_std": 0.3433831352220443,
+        "frame2048_relative_rgb_mae": 0.20557280277030243
+      }
+    },
+    "gpu_p50_p95_ms": [
+      5.595664,
+      7.1139152
+    ]
+  },
+  "legacy64-renderer-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.04559863680833333,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9970796892685506,
+        "display_mean_range": 2.0758839800000146,
+        "display_delta": 1.0157028812333333,
+        "display_temporal_std": 0.3679430651415182,
+        "frame2048_relative_rgb_mae": 0.20498713023761
+      }
+    },
+    "gpu_p50_p95_ms": [
+      6.303072,
+      9.6876752
+    ]
+  },
+  "legacy64-renderer-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.045599010646666674,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9970878637806707,
+        "display_mean_range": 1.8151697099999922,
+        "display_delta": 1.0183230396166665,
+        "display_temporal_std": 0.2774070141017317,
+        "frame2048_relative_rgb_mae": 0.20518052222576122
+      }
+    },
+    "gpu_p50_p95_ms": [
+      7.477168,
+      9.9933056
+    ]
+  },
+  "rtxgi-renderer-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.04494221368666667,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9827260548620836,
+        "display_mean_range": 0.5707446199999993,
+        "display_delta": 0.1533619639,
+        "display_temporal_std": 0.11172193938255566,
+        "frame2048_relative_rgb_mae": 0.20815862707743893
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.571984,
+      11.1790112
+    ]
+  },
+  "rtxgi-renderer-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.0449426779,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9827362055533883,
+        "display_mean_range": 0.6178748499999926,
+        "display_delta": 0.15329514885,
+        "display_temporal_std": 0.12889359027716557,
+        "frame2048_relative_rgb_mae": 0.20765994250689634
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.992352,
+      10.0359744
+    ]
+  },
+  "rtxgi-renderer-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.044941536356666666,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9827112440687528,
+        "display_mean_range": 0.585574440000002,
+        "display_delta": 0.15313686956666667,
+        "display_temporal_std": 0.1059515434538176,
+        "frame2048_relative_rgb_mae": 0.20797061189561997
+      }
+    },
+    "gpu_p50_p95_ms": [
+      8.957135999999998,
+      10.0778832
+    ]
+  },
+  "adgi-renderer-73": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.04185678241666667,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9152586683943188,
+        "display_mean_range": 3.474198770000001,
+        "display_delta": 0.3392003249,
+        "display_temporal_std": 0.6781056837410089,
+        "frame2048_relative_rgb_mae": 0.25462158503255
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.59568,
+      10.0272512
+    ]
+  },
+  "adgi-renderer-91": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.04186680517333334,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.9154778303649898,
+        "display_mean_range": 3.195590260000003,
+        "display_delta": 0.3367615412166666,
+        "display_temporal_std": 0.6049612351567585,
+        "frame2048_relative_rgb_mae": 0.2537741332304455
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.758016000000001,
+      10.622368
+    ]
+  },
+  "adgi-renderer-113": {
+    "regions": {
+      "all": {
+        "mean_Y": 0.041865630364999996,
+        "cycles_Y": 0.04573218901067387,
+        "mean_ratio": 0.915452141493349,
+        "display_mean_range": 3.2208868999999964,
+        "display_delta": 0.33456903658333337,
+        "display_temporal_std": 0.6299278340339788,
+        "frame2048_relative_rgb_mae": 0.25293925434244235
+      }
+    },
+    "gpu_p50_p95_ms": [
+      9.595792000000001,
+      10.3824368
+    ]
+  },
+  "legacy64-events": {
+    "off90_full": 27,
+    "off90_ceiling": 30,
+    "green_plateau": 5.55754921875e-05,
+    "green_drop": 0.4959435487160038,
+    "entry90": 62,
+    "exit90": 32
+  },
+  "rtxgi-events": {
+    "off90_full": 39,
+    "off90_ceiling": 57,
+    "green_plateau": 1.0291132812500001e-05,
+    "green_drop": 0.6518609682616975,
+    "entry90": 110,
+    "exit90": 266
+  },
+  "memory,diagnostics-adgi": "[0, 0, 0, 0] [0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0, 96] false",
+  "memory,diagnostics-rtxgi": "[0, 0, 0, 0] [0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0, 96] false",
+  "memory-adgi": "[0, 0, 0, 0] [0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0, 96] false",
+  "memory-rtxgi": "[0, 0, 0, 0] [0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0, 96] false",
+  "lucy": {
+    "73": {
+      "seed": 73,
+      "validation": true,
+      "warmup": 768,
+      "scene_changes": {
+        "translation_m": [
+          11.0,
+          5.0,
+          -7.0
+        ],
+        "direct_max_delta": 1.1734664440155029e-07,
+        "indirect_steady_max_delta": 3.986060619354248e-07,
+        "two_light_grid": [
+          5,
+          6,
+          7
+        ],
+        "red_after_40": 0.05177941918373108,
+        "green_after_40": 3.208809357602149e-05,
+        "blue_direct_before": 0.07008685171604156,
+        "blue_direct_occluded": 0.0,
+        "blue_direct_restored": 0.07008685171604156,
+        "final_indirect_max_delta": 0.0011543591972440481
+      },
+      "quality_failures": [
+        "indirect lighting did not follow green_after_40: 3.208809357602149e-05",
+        "removed emitter history persists: 0.0011543591972440481"
+      ],
+      "wall": {
+        "wall_pixel_xy": [
+          57,
+          73
+        ],
+        "direct_red": 0.20863239467144012,
+        "indirect_red": 0.05602957680821419,
+        "ceiling_direct": 6.840091705322266,
+        "probe_peak_reflected": 0.2854560613632202
+      }
+    },
+    "91": {
+      "seed": 91,
+      "validation": false,
+      "warmup": 768,
+      "scene_changes": {
+        "translation_m": [
+          11.0,
+          5.0,
+          -7.0
+        ],
+        "direct_max_delta": 1.1734664440155029e-07,
+        "indirect_steady_max_delta": 1.4901161193847656e-07,
+        "two_light_grid": [
+          5,
+          6,
+          7
+        ],
+        "red_after_40": 0.05524075776338577,
+        "green_after_40": 3.10566792904865e-05,
+        "blue_direct_before": 0.07008685171604156,
+        "blue_direct_occluded": 0.0,
+        "blue_direct_restored": 0.07008685171604156,
+        "final_indirect_max_delta": 0.0011556121753528714
+      },
+      "quality_failures": [
+        "indirect lighting did not follow green_after_40: 3.10566792904865e-05",
+        "removed emitter history persists: 0.0011556121753528714"
+      ],
+      "wall": {
+        "wall_pixel_xy": [
+          57,
+          73
+        ],
+        "direct_red": 0.20863239467144012,
+        "indirect_red": 0.05582423135638237,
+        "ceiling_direct": 6.840091705322266,
+        "probe_peak_reflected": 0.29096660017967224
+      }
+    },
+    "113": {
+      "seed": 113,
+      "validation": false,
+      "warmup": 768,
+      "scene_changes": {
+        "translation_m": [
+          11.0,
+          5.0,
+          -7.0
+        ],
+        "direct_max_delta": 1.1734664440155029e-07,
+        "indirect_steady_max_delta": 2.7194619178771973e-07,
+        "two_light_grid": [
+          5,
+          6,
+          7
+        ],
+        "red_after_40": 0.055785492062568665,
+        "green_after_40": 3.222592931706458e-05,
+        "blue_direct_before": 0.07008685171604156,
+        "blue_direct_occluded": 0.0,
+        "blue_direct_restored": 0.07008685171604156,
+        "final_indirect_max_delta": 0.0011489354074001312
+      },
+      "quality_failures": [
+        "indirect lighting did not follow green_after_40: 3.222592931706458e-05",
+        "removed emitter history persists: 0.0011489354074001312"
+      ],
+      "wall": {
+        "wall_pixel_xy": [
+          57,
+          73
+        ],
+        "direct_red": 0.20863239467144012,
+        "indirect_red": 0.05571756139397621,
+        "ceiling_direct": 6.840091705322266,
+        "probe_peak_reflected": 0.2909117341041565
+      }
+    }
+  }
+}

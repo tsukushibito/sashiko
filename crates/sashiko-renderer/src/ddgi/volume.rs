@@ -1,5 +1,8 @@
 use crate::core::graph::GraphError;
 
+pub const RAYS_PER_PROBE: u64 = 256;
+/// Bordered 6x6 irradiance, bordered 14x14 distance, world offset and state.
+pub const PROBE_TEXELS: u32 = 8 * 8 + 16 * 16 + 1;
 pub const MAX_PANELS: usize = 8;
 pub(crate) const FRAME_BYTES: usize = 144 + MAX_PANELS * 64;
 
@@ -59,10 +62,10 @@ impl DdgiVolume {
         self.counts.iter().product()
     }
     pub fn atlas_bytes(self) -> u64 {
-        u64::from(self.probe_count()) * 54 * 32
+        u64::from(self.probe_count()) * u64::from(PROBE_TEXELS) * 16
     }
     pub fn ray_bytes(self) -> u64 {
-        u64::from(self.probe_count()) * 64 * 32
+        u64::from(self.probe_count()) * RAYS_PER_PROBE * 32
     }
     /// Dimensions of the sampled RGBA16F PBR publication image.
     pub fn image_extent(self) -> [u32; 2] {
@@ -70,7 +73,7 @@ impl DdgiVolume {
     }
 }
 pub(super) fn image_extent(probes: u32, levels: u32) -> [u32; 2] {
-    let texels = 16 * levels + 108 * probes;
+    let texels = 16 * levels + PROBE_TEXELS * probes;
     let width = texels.min(2048);
     [width, texels.div_ceil(width)]
 }

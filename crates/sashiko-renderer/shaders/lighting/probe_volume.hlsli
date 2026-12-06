@@ -11,24 +11,24 @@ float4 probe_load(uint index, uint2 dims) {
     index = min(index, dims.x * dims.y - 1u);
     return irradiance_image.Load(int3(index % dims.x, index / dims.x, 0));
 }
-// The DDGI publication image stores two RGBA16F texels per directional bin.
+// The DDGI publication image stores bordered octahedral irradiance and distance tiles.
 // Header float components are four exact bytes each so translation and small
 // spacing do not lose precision at large world coordinates.
 float ddgi_header(uint i, uint2 dims) {
     uint4 b = (uint4)clamp(probe_load(i, dims),0,255);
     return asfloat(b.x | b.y << 8 | b.z << 16 | b.w << 24);
 }
-void ddgi_face(float3 n, out uint4 ids, out float4 weights) {
-    float3 a = abs(n);
-    uint axis = a.x >= max(a.y,a.z) ? 0u : a.y >= a.z ? 1u : 2u;
-    uint face = 2u * axis + (n[axis] < 0 ? 1u : 0u);
-    float2 p = clamp((axis == 0u ? n.yz : axis == 1u ? n.xz : n.xy) / max(a[axis],1e-8) + 1,0,2);
-    uint2 cell = min((uint2)p,1u);
-    float2 f = p - cell;
-    ids = 9u * face + 3u * cell.y + cell.x + uint4(0,1,3,4);
+void ddgi_oct(float3 n, uint size, out uint4 ids, out float4 weights) {
+    n /= max(dot(abs(n),float3(1,1,1)),1e-10);
+    float2 uv = n.z < 0 ? (1-abs(n.yx))*float2(n.x<0 ? -1:1,n.y<0 ? -1:1) : n.xy;
+    float2 pixel = (uv*0.5+0.5)*size+0.5;
+    uint2 cell = (uint2)pixel;
+    float2 f = frac(pixel);
+    uint stride = size+2u;
+    ids = cell.x + stride*cell.y + uint4(0,1,stride,stride+1u);
     weights = float4((1-f.x)*(1-f.y),f.x*(1-f.y),(1-f.x)*f.y,f.x*f.y);
 }
-float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,bool relocated,out float edge) {
+float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,out float edge) {
     edge=0;
     float3 origin = float3(ddgi_header(header+1u,dims),ddgi_header(header+2u,dims),ddgi_header(header+3u,dims));
     float3 step_m = float3(ddgi_header(header+4u,dims),ddgi_header(header+5u,dims),ddgi_header(header+6u,dims));
@@ -39,45 +39,48 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         return 0;
     float3 boundary=min(local+bias,step_m*(counts-1u)+bias-local)/max(step_m,1e-20);
     edge=saturate(min(boundary.x,min(boundary.y,boundary.z)));
-    float3 biased = local + geometric * bias;
+    float3 view = camera.light_color.w > 0 ? -camera.camera_forward_blend.xyz : camera.eye.xyz-p;
+    float3 biased = local + (geometric + view/max(length(view),1e-8))*bias;
     float3 cell = clamp(biased / max(step_m,1e-20),0,float3(counts-1u));
     uint3 base = min((uint3)cell,counts-2u);
     float3 f = cell - base;
     uint4 li;
     float4 lw;
-    ddgi_face(n,li,lw);
+    ddgi_oct(n,6u,li,lw);
     float3 sum = 0;
     float norm = 0;
     [loop] for(uint i=0;i<8u;++i) {
         uint3 offset = uint3(i&1u,(i>>1u)&1u,i>>2u), ijk=base+offset;
-        uint start = header+16u+108u*(ijk.x+counts.x*(ijk.y+counts.y*ijk.z));
-        if(probe_load(start+1u,dims).z<0.5) continue;
-        float3 delta=biased-float3(ijk)*step_m;
-        if(relocated) {
-            float3 plane=float3(probe_load(start+7u,dims).w,probe_load(start+9u,dims).w,probe_load(start+11u,dims).w);
-            if(dot(plane,local/max(step_m,1e-20)-float3(ijk))<probe_load(start+13u,dims).w-0.0005)continue;
-            delta-=step_m*float3(probe_load(start+1u,dims).w,probe_load(start+3u,dims).w,probe_load(start+5u,dims).w);
-        }
+        uint start = header+16u+321u*(ijk.x+counts.x*(ijk.y+counts.y*ijk.z));
+        float4 data = probe_load(start+320u,dims);
+        if(data.w<=0.) continue;
+        float3 probeLocal = (float3(ijk)+data.xyz)*step_m;
+        float3 delta = biased-probeLocal;
         float dist=length(delta);
         float3 dir=delta/max(dist,1e-7);
         uint4 vi;
         float4 vw;
-        ddgi_face(dir,vi,vw);
+        ddgi_oct(dir,14u,vi,vw);
         float2 m=0;
         float3 light=0;
         [unroll] for(uint j=0;j<4u;++j) {
-            m+=vw[j]*probe_load(start+2u*vi[j]+1u,dims).xy;
-            light+=lw[j]*probe_load(start+2u*li[j],dims).rgb;
+            m+=vw[j]*probe_load(start+64u+vi[j],dims).xy;
+            light+=lw[j]*probe_load(start+li[j],dims).rgb;
         }
-        m*=float2(limit,limit*limit);
-        float variance=max(1e-6,m.y-m.x*m.x), beyond=max(0,dist-m.x);
-        float v=variance/(variance+beyond*beyond);
-        float3 trilinear=lerp(1-f,f,float3(offset));
-        float w=trilinear.x*trilinear.y*trilinear.z*v*v*v*max(0.02,0.5-0.5*dot(dir,geometric));
-        sum+=w*light;
+        m*=2*float2(limit,limit*limit);
+        float variance=abs(m.y-m.x*m.x), beyond=max(0,dist-m.x);
+        float visibility=beyond==0 ? 1 : pow(variance/(variance+beyond*beyond),3);
+        float3 trilinear=max(0.001,lerp(1-f,f,float3(offset)));
+        float3 toProbe=probeLocal-local;
+        float wrap=0.5+0.5*dot(toProbe/max(length(toProbe),1e-8),n);
+        float w=max(1e-6,(wrap*wrap+0.2)*max(0.05,visibility));
+        if(w<0.2) w*=w*w*25;
+        w*=trilinear.x*trilinear.y*trilinear.z;
+        sum+=w*pow(max(light,0),2.5);
         norm+=w;
     }
-    return norm>1e-10 ? float4(sum/norm,1) : 0;
+    float3 mean=sum/max(norm,1e-20);
+    return norm>0 ? float4(2*mean*mean,1) : 0;
 }
 float3 ddgi_diffuse(float3 p,float3 n,float3 geometric) {
     uint2 dims;
@@ -85,11 +88,11 @@ float3 ddgi_diffuse(float3 p,float3 n,float3 geometric) {
     float4 desc=probe_load(0,dims);
     uint3 counts=(uint3)clamp(desc.xyz,2,256);
     float edge;
-    float4 nearLight=ddgi_level(p,n,geometric,dims,0u,counts,desc.w>2,edge);
+    float4 nearLight=ddgi_level(p,n,geometric,dims,0u,counts,edge);
     if((desc.w!=2 && desc.w!=4) || (nearLight.w>0 && edge>=1))return nearLight.rgb;
     float unused;
-    uint farHeader=16u+108u*counts.x*counts.y*counts.z;
-    float4 farLight=ddgi_level(p,n,geometric,dims,farHeader,counts,desc.w>2,unused);
+    uint farHeader=16u+321u*counts.x*counts.y*counts.z;
+    float4 farLight=ddgi_level(p,n,geometric,dims,farHeader,counts,unused);
     return farLight.w>0 ? lerp(farLight.rgb,nearLight.rgb,edge*nearLight.w) : nearLight.rgb;
 }
 uint probe_index(float value, uint maximum) {

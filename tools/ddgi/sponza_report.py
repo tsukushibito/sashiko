@@ -48,9 +48,9 @@ def report(root, out):
         .reshape(5, h, w, 2, 4)
     )
     mask = points[:, :, :, 1, :3].any(axis=-1)
-    modes = ("full", "budget")
+    modes = ("full", "adgi")
     result = dict(fixture=spec, modes={}, regions={}, motion={}, raster={})
-    columns = ["Cycles", "Full", "Budget", "4x |Full - Cycles|", "4x |Budget - Cycles|"]
+    columns = ["Cycles", "DDGI", "DDGI + ADGI", "4x |DDGI - Cycles|", "4x |ADGI - Cycles|"]
     rows = [
         ("gallery", 119, 0, 1),
         ("moving 25%", 134, 1, 1),
@@ -105,9 +105,9 @@ def report(root, out):
             [
                 c,
                 d["full"],
-                d["budget"],
+                d["adgi"],
                 4 * abs(d["full"] - c),
-                4 * abs(d["budget"] - c),
+                4 * abs(d["adgi"] - c),
             ]
         ):
             canvas.paste(
@@ -186,8 +186,8 @@ def report(root, out):
             )
     with (out / "sponza-ddgi-response.csv").open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["frame", "full", "budget"])
-        writer.writerows(zip(range(1500), curves["full"], curves["budget"]))
+        writer.writerow(["frame", "full", "adgi"])
+        writer.writerows(zip(range(1500), curves["full"], curves["adgi"]))
     result["device"] = (root / "full/device.txt").read_text().splitlines()
     (out / "sponza-ddgi.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n"

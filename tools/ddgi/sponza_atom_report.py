@@ -103,14 +103,14 @@ def summarize(root, out, full, batched):
     result = {}
     im = Image.new("RGB", (5 * w * 2, len(rows) * (2 * h + 18) + 20), (20, 20, 20))
     pen = ImageDraw.Draw(im)
-    for i, label in enumerate(["Cycles", "Sashiko / full", "Sashiko / budget", *runs]):
+    for i, label in enumerate(["Cycles", "Sashiko / full", "Sashiko / ADGI", *runs]):
         pen.text((i * w * 2 + 5, 4), label, fill="white")
     for i, (label, frame, v, on) in enumerate(rows):
         y = 20 + i * (2 * h + 18)
         pen.text((5, y), f"{label}    frame {frame}", fill="white")
         ref = np.load(fv / f"reference-{v}-{on}.npy")
         array = [ref]
-        for mode in ("full", "budget"):
+        for mode in ("full", "adgi"):
             data = np.fromfile(root / mode / f"frame-{frame}.bin", "<f4").reshape(
                 h, w, 2, 4
             )

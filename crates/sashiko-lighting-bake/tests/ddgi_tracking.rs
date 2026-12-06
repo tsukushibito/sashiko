@@ -151,7 +151,11 @@ fn run(
         83.. => [0.24 * (4. - ((frame - 83) % 16).abs_diff(8) as f32), 0., 0.],
         _ => [0.; 3],
     };
-    for frame in 0u32..147 {
+    // At 25 of 125 slots per frame, 16 visits are still in the SDK's
+    // brightness-limited startup. Measure leakage after 256 visits per slot.
+    let warmup = 256 * 125 / budget;
+    for update in 0u32..warmup + 147 {
+        let frame = update.saturating_sub(warmup);
         let current = anchor(frame);
         let previous = anchor(frame.saturating_sub(1));
         let mut g = pool.begin()?;
@@ -169,7 +173,7 @@ fn run(
             b,
             DdgiCamera { previous, current },
             DdgiLighting {
-                frame,
+                frame: update,
                 seed: 0,
                 sky: [0.; 3],
                 panels: &[panel],
@@ -182,6 +186,9 @@ fn run(
         let GpuTiming::Available { elapsed, .. } = done.metrics().ok_or("no metrics")?.gpu else {
             return Err("missing timing".into());
         };
+        if update < warmup {
+            continue;
+        }
         if (16..80).contains(&frame) {
             times.push(elapsed.as_secs_f64() * 1000.);
         }
@@ -229,22 +236,22 @@ fn run(
         complete.readback_into(receiver, &mut values)?;
         let number =
             |data: &[u8], i: usize| f32::from_le_bytes(data[4 * i..4 * i + 4].try_into().unwrap());
-        let probe_words = 54 * 8;
+        let probe_words = 321 * 4;
         if frame == 79 {
             for (p, name) in [(62, "wall"), (88, "column")] {
                 let offset: [f32; 3] =
-                    std::array::from_fn(|i| number(&bytes, p * probe_words + 8 * i + 7));
-                let valid = number(&bytes, p * probe_words + 6);
+                    std::array::from_fn(|i| number(&bytes, p * probe_words + 320 * 4 + i));
+                let valid = number(&bytes, p * probe_words + 320 * 4 + 3);
                 eprintln!("{name} relocation={relocate} offset={offset:?} valid={valid}");
                 if relocate {
                     assert!(
-                        offset.iter().map(|x| x * x).sum::<f32>() <= 0.45 * 0.45
-                            && offset.iter().any(|x| x.abs() > 0.1)
+                        offset.iter().map(|x| (x / 0.48).powi(2)).sum::<f32>() <= 0.45 * 0.45
+                            && offset.iter().any(|x| x.abs() > 0.01)
                     );
                     assert_eq!(valid, 1.);
                 } else {
                     assert_eq!(offset, [0.; 3]);
-                    assert_eq!(valid, 0.);
+                    assert_eq!(valid, -1.);
                 }
             }
             for i in 0..64 {
@@ -258,7 +265,7 @@ fn run(
         } else {
             let mut retained = 0;
             let mut reset = 0;
-            for (p, cell) in bytes.as_chunks::<{ 54 * 32 }>().0.iter().enumerate() {
+            for (p, cell) in bytes.as_chunks::<{ 321 * 16 }>().0.iter().enumerate() {
                 let begin = 4 * p + sashiko_renderer::ddgi::FRAME_BYTES as usize;
                 let entry = u32::from_le_bytes(params[begin..begin + 4].try_into().unwrap());
                 let new = frame != 80 || p % 5 == 0;
@@ -270,7 +277,7 @@ fn run(
                     assert!(cell.iter().all(|v| *v == 0));
                     reset += 1;
                 } else {
-                    assert_eq!(cell, &previous_atlas[p * 54 * 32..(p + 1) * 54 * 32]);
+                    assert_eq!(cell, &previous_atlas[p * 321 * 16..(p + 1) * 321 * 16]);
                     retained += 1;
                 }
             }

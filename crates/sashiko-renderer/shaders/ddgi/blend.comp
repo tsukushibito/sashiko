@@ -1,17 +1,9 @@
 #version 460
-#extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
 #include "grid.glsl"
-layout(local_size_x = 54) in;
+layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer InputRays { Ray rays[]; };
-// Same 32-byte layout as Texel. Placement metadata is read by neighbouring
-// invocations and written only by the separate preparation dispatch.
-struct BlendTexel {
-    vec4 indirect;
-    vec3 moments;
-    float placement;
-};
-layout(std430, binding = 1) buffer History { BlendTexel atlas[]; };
+layout(std430, binding = 1) buffer History { vec4 atlas[]; };
 #define DDGI_FRAME_BINDING 2
 #include "frame.glsl"
 #ifdef VARIABILITY
@@ -20,49 +12,67 @@ layout(std430, binding = 3) buffer Convergence { uint state[]; };
 #ifdef ADGI
 #include "adgi.glsl"
 #endif
-shared float variation[54];
-shared uint rejectedPlacement;
+shared float variation[36];
 #endif
-layout(constant_id = 0) const uint tlasLow = 0;
-layout(constant_id = 1) const uint tlasHigh = 0;
+shared vec4 oldData;
+shared vec4 rayDirection[256], rayLight[256];
+float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
-// A sample near a depth discontinuity can see far beyond a wall intersecting
-// the bin's central direction. Bound its visibility distance by the first
-// static hit in the region where this probe can contribute to interpolation.
-float visibilityLimit(uint probe, vec3 direction) {
-    uint level = probe / levelSize();
-    vec4 spacing = levelStep(level);
-    uint first = probe * bins;
-    vec3 offset = frame.y == 0u ? vec3(0) : vec3(atlas[first].placement,
-            atlas[first + 1u].placement, atlas[first + 2u].placement);
-    vec3 start = gridPosition(probe) + offset * spacing.xyz;
-    vec3 span = (1.0 - sign(direction) * offset) * spacing.xyz;
-    vec3 inverseRange = abs(direction) / span;
-    float end = min(spacing.w, 1.0 / max(inverseRange.x, max(inverseRange.y, inverseRange.z)));
-    float epsilon = levelOrigin(level).w * 0.004;
-    if (!validGrid() || any(isnan(start)) || any(isinf(start)) ||
-        !all(greaterThan(span, vec3(0))) || !(epsilon >= 0.0 && end > epsilon) || isinf(end))
-        return spacing.w;
-    rayQueryEXT query;
-    rayQueryInitializeEXT(query, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
-                          gl_RayFlagsOpaqueEXT, 255, start, epsilon, direction, end);
-    while (rayQueryProceedEXT(query)) {
+vec4 classifyAndRelocate(uint source, vec3 spacing, vec3 offset, float minFront) {
+    float nearestBack = 1e30, nearestFront = 1e30, farthestFront = 0.;
+    vec3 backDir = vec3(0), nearDir = vec3(0), farDir = vec3(0);
+    uint backCount = 0u;
+    bool nearby = false;
+    for (uint i = 0u; i < fixedRayCount; ++i) {
+        vec4 path = rays[source + i].directionDistance;
+        if (path.w < 0.) {
+            ++backCount;
+            float t = -5. * path.w;
+            if (t < nearestBack) {
+                nearestBack = t;
+                backDir = path.xyz;
+            }
+        } else {
+            vec3 cellHit = abs(path.xyz) * path.w;
+            nearby = nearby || all(lessThanEqual(cellHit, spacing));
+            if (path.w < nearestFront) {
+                nearestFront = path.w;
+                nearDir = path.xyz;
+            } else if (path.w > farthestFront) {
+                farthestFront = path.w;
+                farDir = path.xyz;
+            }
+        }
     }
-    return rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT
-               ? spacing.w : rayQueryGetIntersectionTEXT(query, true);
+    bool inside = float(backCount) / float(fixedRayCount) > 16383. / 65535.;
+    if (frame.w == 0u || frame.y != 0u) {
+        vec3 candidate = offset;
+        if (inside)
+            candidate += backDir * (nearestBack + 0.5 * minFront);
+        else if (nearestFront < minFront && dot(nearDir, farDir) <= 0.)
+            candidate += farDir;
+        else if (nearestFront > minFront && length(offset) > 0.)
+            candidate -= normalize(offset) * min(nearestFront - minFront, length(offset));
+        vec3 normalized = candidate / spacing;
+        if (dot(normalized, normalized) < 0.2025)
+            offset = candidate;
+    }
+    return vec4(offset, (!inside && nearby) ? 1. : -1.);
 }
 void main() {
     uint probe = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x;
     uint lane = probe;
 #ifdef TRACKED
-    uint slots = uint(atlas.length()) / bins;
+    uint slots = uint(atlas.length()) / probeStride;
 #ifdef ADGI
-    if(!validAdaptive(slots, gl_NumWorkGroups.x)) return;
+    if (!validAdaptive(slots, gl_NumWorkGroups.x))
+        return;
 #ifdef PILOT
-    probe=pilotProbe(lane,gl_NumWorkGroups.x);
-    if(!pilotVisible(probe,lane,gl_NumWorkGroups.x)) return;
+    probe = pilotProbe(lane, gl_NumWorkGroups.x);
+    if (!pilotVisible(probe, lane, gl_NumWorkGroups.x))
+        return;
 #else
-    probe=chosenProbe(slots,lane,gl_NumWorkGroups.x);
+    probe = chosenProbe(slots, lane, gl_NumWorkGroups.x);
 #endif
 #else
     if (slots + lane >= uint(plan.length()))
@@ -75,66 +85,119 @@ void main() {
 #endif
 #ifdef VARIABILITY
     uint record = observation(probe);
-    if (record + 2u >= uint(state.length()) || state[control(probe)] != 0u) return;
-    if (bin == 0u) rejectedPlacement = uint(atlas[probe * bins].indirect.w < 0.);
-    barrier();
-    if (rejectedPlacement != 0u) {
-        if (bin == 0u) state[record] = 0xffffffffu;
-        return;
-    }
-#else
-    if (atlas[probe * bins + bin].indirect.w < 0.)
+    if (record + 2u >= uint(state.length()) || state[control(probe)] != 0u)
         return;
 #endif
 #endif
-    vec3 n = faceDirection(bin), indirect = vec3(0);
-    vec2 moments = vec2(0);
-    float norm = 0.0, visNorm = 0.0;
-    uint id = probe * bins + bin;
-    float limit = atlas[id].indirect.w;
-    if (frame.x == 0u || limit == 0.0)
-        limit = visibilityLimit(probe, n);
-    float back = 0.0;
-#ifdef PILOT
-    const uint samples=8u;
-#elif defined(ADGI)
-    const uint samples=56u;
-#else
-    const uint samples=raysPerProbe;
-#endif
-    for (uint i = 0u; i < samples; ++i) {
-        Ray ray = rays[lane * raysPerProbe + i];
-        float cosine = max(0.0, dot(n, ray.directionDistance.xyz));
-        float dist = min(abs(ray.directionDistance.w), limit);
-        float area = ray.indirect.w;
-        back += ray.directionDistance.w < 0.0 ? area : 0.0;
-        indirect += area * cosine * ray.indirect.rgb;
-        norm += area * cosine;
-        float w = area * pow(cosine, 24.0);
-        moments += w * vec2(dist, dist * dist);
-        visNorm += w;
-    }
-    bool valid = back <= 0.25 * float(samples);
-
-    float keep = (valid && atlas[id].moments.z > 0.5 && frame.x != 0u) ? 0.9 : 0.0;
-#ifdef PILOT
-    // Eight pilot paths carry one eighth of the standard update's history weight.
-    keep=pow(keep,0.125);
-#endif
-    vec3 sampleValue = indirect / max(norm, 1e-8);
-    vec3 previous = atlas[id].indirect.rgb;
-    vec3 filtered = mix(sampleValue, previous, keep);
-    atlas[id].indirect = vec4(filtered, limit);
-    atlas[id].moments = vec3(mix(moments / max(visNorm, 1e-8), atlas[id].moments.xy, keep), float(valid));
-#ifdef VARIABILITY
-    variation[bin] = coefficientOfVariation(sampleValue, previous, filtered);
-    barrier();
+    uint base = probe * probeStride;
+    uint source = lane * raysPerProbe;
+    vec3 spacing = levelStep(probe / levelSize()).xyz;
     if (bin == 0u) {
-        float sum = 0.0;
-        for (uint i = 0u; i < bins; ++i) sum += variation[i];
-        state[record] = min(state[record], 65534u) + 1u;
-        state[record+2u] = uint(valid);
-        state[record+1u] = floatBitsToUint(sum / float(bins));
+        oldData = frame.x == 0u ? vec4(0) : atlas[base + metadata];
+#ifndef PILOT
+        atlas[base + metadata] =
+            classifyAndRelocate(source, spacing, oldData.xyz, levelOrigin(probe / levelSize()).w);
+#endif
+    }
+    barrier();
+    if (oldData.w < 0.) {
+#ifdef VARIABILITY
+        if (bin == 0u) {
+            state[record] = atlas[base + metadata].w > 0. ? 0u : 0xffffffffu;
+            state[record + 2u] = 0u;
+        }
+#endif
+        return;
+    }
+#ifdef PILOT
+    const uint first = 0u, end = 8u;
+    const float history = 0.9989091; // pow(0.97, 8 / 224)
+#elif defined(ADGI)
+    const uint first = fixedRayCount, end = raysPerProbe - 8u;
+    const float history = 0.97;
+#else
+    const uint first = fixedRayCount, end = raysPerProbe;
+    const float history = 0.97;
+#endif
+    for (uint i = bin + first; i < end; i += gl_WorkGroupSize.x) {
+        Ray ray = rays[source + i];
+        rayDirection[i] = ray.directionDistance;
+        rayLight[i] = ray.indirect;
+    }
+    barrier();
+    uint backs = 0u;
+    for (uint i = first; i < end; ++i)
+        backs += uint(rayDirection[i].w < 0.);
+    bool lit = backs < max(1u, uint(0.10 * float(end - first)));
+    float maxDistance = length(spacing) * 1.5;
+    for (uint tile = 0u; tile < 2u; ++tile) {
+        bool light = tile == 0u;
+        uint size = light ? lightInterior : distanceInterior;
+        uint start = base + (light ? 0u : distanceBase);
+        for (uint i = bin; i < size * size; i += gl_WorkGroupSize.x) {
+            uint where = start + interiorIndex(i, size);
+            vec3 previous = frame.x == 0u ? vec3(0) : atlas[where].rgb;
+            vec3 next = previous;
+            float cv = 0.;
+            if (!light || lit) {
+                vec3 n = texelDirection(i, size), sum = vec3(0);
+                float weightSum = 0.;
+                for (uint r = first; r < end; ++r) {
+                    vec4 path = rayDirection[r];
+                    float cosine = max(0., dot(n, path.xyz));
+                    if (light && path.w < 0.)
+                        continue;
+                    float w = rayLight[r].w * (light ? cosine : pow(cosine, 50.));
+                    float t = min(abs(path.w), maxDistance);
+                    sum += w * (light ? rayLight[r].rgb : vec3(t, t * t, 0));
+                    weightSum += w;
+                }
+                vec3 sampleValue = sum * (0.5 / max(weightSum, float(end - first) * 1e-9));
+                float keep = dot(previous, previous) == 0. ? 0. : history;
+                if (light) {
+                    sampleValue = pow(max(sampleValue, vec3(0)), vec3(0.2));
+                    vec3 delta = sampleValue - previous;
+                    if (maximum(-delta) > 0.25)
+                        keep = max(0., keep - 0.75);
+                    if (dot(delta, vec3(.2126, .7152, .0722)) > 0.1)
+                        delta *= 0.25;
+                    vec3 stepValue = delta * (1. - keep);
+                    if (maximum(sampleValue) < maximum(previous))
+                        stepValue =
+                            sign(delta) * min(abs(delta), max(abs(stepValue), vec3(1. / 1024.)));
+                    next = previous + stepValue;
+#ifdef VARIABILITY
+                    cv = coefficientOfVariation(sampleValue, previous, next);
+#endif
+                } else
+                    next = mix(sampleValue, previous, keep);
+            }
+            atlas[where] = vec4(next, 1);
+#ifdef VARIABILITY
+            if (light)
+                variation[i] = cv;
+#endif
+        }
+    }
+    memoryBarrierBuffer();
+    barrier();
+    for (uint tile = 0u; tile < 2u; ++tile) {
+        uint size = tile == 0u ? lightInterior : distanceInterior;
+        uint stride = size + 2u, start = base + (tile == 0u ? 0u : distanceBase);
+        for (uint i = bin; i < stride * stride; i += gl_WorkGroupSize.x) {
+            uint src = foldedIndex(uvec2(i % stride, i / stride), size);
+            if (src != i)
+                atlas[start + i] = atlas[start + src];
+        }
+    }
+#ifdef VARIABILITY
+    if (bin == 0u) {
+        float sum = 0.;
+        for (uint i = 0u; i < 36u; ++i)
+            sum += variation[i];
+        state[record] = (state[record] == 0xffffffffu ? 0u : min(state[record], 65534u)) + 1u;
+        state[record + 1u] = floatBitsToUint(sum / 36.);
+        state[record + 2u] = uint(atlas[base + metadata].w > 0.);
     }
 #endif
 }

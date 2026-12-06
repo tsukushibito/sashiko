@@ -11,7 +11,7 @@
 
 ## 固定シーンの DDGI Ray Query
 
-標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡・積分・受光の各パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
+標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡と直接光を評価する受光パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
 
 ヒット材質の粗さ・金属度には既存の2つの vec4 の w 成分を使う。色の解釈は[DDGI の材質 ABI](ddgi.md#ddgi-material-response)に従う。固定・追従の両 compute program で同じ記録を読み、Graph のアクセス、ストライド、レイ予算、資源寿命を共有する。
 
@@ -21,7 +21,7 @@
 
 カメラ追従時は、フレーム入力にセルの失効フラグと更新対象の双方向対応表を加える。同一バッファの全体を追跡系の SSBO、ヘッダを受光・公開時の UBO として宣言する。準備パスは履歴 SSBO の失効・配置を書き、追跡が読んでコンパクトなレイ列を書き、積分が選択した物理セルに書き戻す。積分シェーダーは逆引きも照合し、外部から任意のバッファが渡されても複数ワークグループが同じテクセルへ同時に書けないようにしている。各パス間、次フレーム、公開後のラスターパスの同期は Graph に宣言したアクセスから導出する。
 
-固定・追従・適応モードの GLSL と SPIR-V は `python tools/shaders/build_ddgi.py` で再生成・検証し、レビュー済みハッシュと照合する。Ray Query は Vulkan 1.2、公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は集約、配置、探索と積分、更新先選択、本更新の追跡と積分を別の Graph dispatch にする。各段の物理スロットを更新レーンごとに分割し、照度・探索履歴の同時書き込みを防ぐ。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/current.md#adaptive-ddgi)
+固定・追従・適応モードの GLSL と SPIR-V は `python tools/shaders/build_ddgi.py` で再生成・検証し、レビュー済みハッシュと照合する。Ray Query は Vulkan 1.2、配置初期化・積分・公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は集約、配置、探索と積分、更新先選択、本更新の追跡と積分を別の Graph dispatch にする。各段の物理スロットを更新レーンごとに分割し、照度・探索履歴の同時書き込みを防ぐ。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/current.md#adaptive-ddgi)
 
 ## オフラインの拡散照明ベイク
 

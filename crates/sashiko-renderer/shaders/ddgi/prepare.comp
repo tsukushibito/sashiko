@@ -1,120 +1,20 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#extension GL_EXT_ray_query : require
+#define DDGI_FRAME_BINDING 0
 #define TRACKED
 #include "grid.glsl"
 #include "frame.glsl"
 layout(local_size_x = 64) in;
-layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
-layout(std430, binding = 2) buffer History { Texel atlas[]; };
-layout(constant_id = 0) const uint tlasLow = 0;
-layout(constant_id = 1) const uint tlasHigh = 0;
+layout(std430, binding = 1) buffer History { vec4 atlas[]; };
 
-// Signed distances along six fixed axes keep relocations stable across lighting
-// samples. The static TLAS is the geometry contract; light panels are transient.
-float axisHit(vec3 pos, vec3 dir, float eps, float limit, out vec3 normal) {
-    normal = vec3(0);
-    rayQueryEXT q;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
-                          gl_RayFlagsOpaqueEXT, 255, pos, eps, dir, limit);
-    while (rayQueryProceedEXT(q)) {
-    }
-    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT)
-        return limit;
-    uint id = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
-    float t = rayQueryGetIntersectionTEXT(q, true);
-    normal = scene[2u * id].xyz;
-    return dot(normal, dir) > 0. ? -t : t;
-}
-vec3 axis(uint i) {
-    vec3 d = vec3(0);
-    d[i / 2u] = (i % 2u == 0u) ? 1. : -1.;
-    return d;
-}
-// Return an offset in cell units. A negative w excludes a trapped probe.
-vec4 exclusionPlane(vec3 normal, vec3 stepM, vec3 surface) {
-    // In normalized cell coordinates the support plane has normal n * spacing.
-    vec3 scaled = normal * stepM;
-    float lengthM = length(scaled);
-    if (!(lengthM > 0.) || isinf(lengthM))
-        return vec4(0);
-    scaled /= lengthM;
-    return vec4(scaled, dot(scaled, surface));
-}
-vec4 placement(vec3 pos, vec4 stepM, float eps, out vec4 plane) {
-    plane = vec4(0);
-    if (any(isnan(pos)) || any(isinf(pos)) || !all(greaterThan(stepM, vec4(0))) ||
-        any(isinf(stepM)) || !(eps >= 0. && eps < stepM.w))
-        return vec4(0, 0, 0, -1);
-    vec3 normals[6];
-    float hit[6];
-    uint back = 0u, exitDir = 0u, nearDir = 0u;
-    float exitDistance = 1e30, nearest = 1e30;
-    for (uint i = 0u; i < 6u; ++i) {
-        hit[i] = axisHit(pos, axis(i), eps, stepM.w, normals[i]) / stepM[i / 2u];
-        if (hit[i] < 0.) {
-            ++back;
-            if (-hit[i] < exitDistance) {
-                exitDistance = -hit[i];
-                exitDir = i;
-            }
-        } else if (any(notEqual(normals[i], vec3(0))) && hit[i] < nearest) {
-            nearest = hit[i];
-            nearDir = i;
-        }
-    }
-    const float margin = 0.12;
-    if (back >= 2u) {
-        if (exitDistance + margin > 0.45)
-            return vec4(0, 0, 0, -1);
-        // Check the free interval beyond the exit to avoid stepping through a second thin wall.
-        vec3 d = axis(exitDir);
-        float scale = stepM[exitDir / 2u];
-        vec3 outside = pos + d * (exitDistance * scale + 2. * eps);
-        if (any(isnan(outside)) || any(isinf(outside)))
-            return vec4(0, 0, 0, -1);
-        vec3 unused;
-        float room = axisHit(outside, d, eps, stepM.w, unused) / scale;
-        if (room <= 0.)
-            return vec4(0, 0, 0, -1);
-        plane = exclusionPlane(normals[exitDir], stepM.xyz, d * exitDistance);
-        return vec4(d * (exitDistance + min(margin, room * 0.5)), 0);
-    }
-    if (nearest < margin) {
-        float room = max(hit[nearDir ^ 1u], 0.);
-        plane = exclusionPlane(normals[nearDir], stepM.xyz, axis(nearDir) * nearest);
-        return vec4(-axis(nearDir) * min(margin - nearest, room * 0.5), 0);
-    }
-    return vec4(0);
-}
+// Scrolled-in slots cannot expose the previous occupant, even when no ray
+// budget is available for these cells in the current frame.
 void main() {
-    uint p = gl_GlobalInvocationID.x, first = p * bins;
-    if (p >= uint(atlas.length()) / bins || p >= uint(plan.length()))
+    uint p = gl_GlobalInvocationID.x;
+    if (p >= uint(atlas.length()) / probeStride || p >= uint(plan.length()))
         return;
-    uint entry = plan[p];
-    bool reset = (entry & 0x80000000u) != 0u;
-    // Geometry is immutable. Keep both successful placements and trapped states
-    // until the physical slot is recycled for another world cell.
-#ifdef ADGI
-    // Assignment is decided on GPU after pilots. Resolve newly exposed geometry
-    // once on reset so both pilot and chain locations have a valid placement.
-    if (!reset) return;
-#else
-    if (!reset && (frame.y == 0u || entry == 0u || atlas[first].indirect.w != 0.))
+    if (frame.x != 0u && (plan[p] & 0x80000000u) == 0u)
         return;
-    #endif
-    vec4 change = vec4(0), plane = vec4(0);
-#ifdef ADGI
-    if (frame.y != 0u) {
-#else
-    if (frame.y != 0u && (entry & 0x7fffffffu) != 0u) {
-#endif
-        uint level = p / levelSize();
-        change = placement(gridPosition(p), levelStep(level), levelOrigin(level).w * 0.004, plane);
-    }
-    // A reset or new placement invalidates the per-bin visibility limits.
-    for (uint bin = 0u; bin < bins; ++bin) {
-        float offset = bin < 3u ? change[bin] : bin < 7u ? plane[bin - 3u] : 0.;
-        atlas[first + bin] = Texel(vec4(0, 0, 0, change.w), vec4(0, 0, 0, offset));
-    }
+    for (uint i = 0u; i < probeStride; ++i)
+        atlas[p * probeStride + i] = vec4(0);
 }

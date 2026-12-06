@@ -19,10 +19,21 @@ const PIXELS: usize = 144 * 111;
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let raster = args.last().is_some_and(|s| s == "--raster");
-    let [src, out, mode] = &args[..args.len() - usize::from(raster)] else {
-        return Err("expected fixture, output and full|budget|adgi|variability|combined".into());
+    let [src, out, options @ ..] = args.as_slice() else {
+        return Err(
+            "expected fixture, output and optional --adgi --budget --variability --raster".into(),
+        );
     };
+    let (mut raster, mut adgi, mut budgeted, mut variability) = (false, false, false, false);
+    for option in options {
+        match option.as_str() {
+            "--raster" => raster = true,
+            "--adgi" => adgi = true,
+            "--budget" => budgeted = true,
+            "--variability" => variability = true,
+            _ => return Err(format!("unknown option {option}").into()),
+        }
+    }
     let src = Path::new(src);
     let out = Path::new(out);
     fs::create_dir_all(out)?;
@@ -65,25 +76,25 @@ fn main() -> Result<()> {
     let validation = ValidationMode::default();
     let grid =
         DdgiVolume::new([-6., -4., -5.], [6., 4., 5.], [13, 9, 11])?.with_max_ray_distance(35.)?;
-    let (near, far) = match mode.as_str() {
-        "full" => (grid.probe_count(), grid.probe_count()),
-        "budget" | "adgi" | "variability" | "combined" => (256, 96),
-        _ => return Err("unknown budget".into()),
+    let (near, far) = if budgeted {
+        (256, 96)
+    } else {
+        (grid.probe_count(), grid.probe_count())
     };
-    let config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
-    let config = match mode.as_str() {
-        "adgi" => config.with_adaptive_sampling(),
-        "variability" => config.with_variability(0.05)?,
-        "combined" => config.with_adaptive_sampling().with_variability(0.05)?,
-        _ => config,
-    };
+    let mut config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
+    if adgi {
+        config = config.with_adaptive_sampling();
+    }
+    if variability {
+        config = config.with_variability(0.05)?;
+    }
     if raster {
         return raster::measure(out, &triangles, &world, &timeline, config, validation);
     }
     let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &triangles,
         sashiko_renderer::core::vulkan::RuntimeConfig {
-            staging_bytes: world.len().max(receivers.len()) as u64,
+            staging_bytes: (world.len().max(receivers.len()) as u64).max(config.atlas_bytes()),
             ..Default::default()
         },
         validation,

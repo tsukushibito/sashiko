@@ -7,7 +7,7 @@
 #include "variability.glsl"
 layout(local_size_x = 64) in;
 layout(std430, binding = 1) buffer Samples { uint state[]; };
-layout(std430, binding = 2) readonly buffer History { Texel atlas[]; };
+layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 #include "adgi.glsl"
 uint mixBits(uint v) {
     v ^= v >> 16;
@@ -25,7 +25,8 @@ float marginal(uint slots, uint probe, bool dynamic, mat4 view) {
     float importance = 0.;
     for (uint o = 0u; o < 8u; o++)
         importance += targetWeight(slots, probe, o, dynamic);
-    float feedback = dot(atlas[probe * bins].indirect.rgb, vec3(.2126, .7152, .0722));
+    float feedback =
+        dot((2. * pow(atlas[probe * probeStride + 9u].rgb, vec3(5.))), vec3(.2126, .7152, .0722));
     float target = cameraWeight * importance;
     return target * exp(clamp(feedback / max(target, 1e-6), 0., 1.));
 }
@@ -34,7 +35,7 @@ void main() {
     if (uint(plan.length()) < 177u)
         return;
     uint key = uint(plan.length()) - 177u;
-    uint total = plan[key + 161u], slots = uint(atlas.length()) / bins;
+    uint total = plan[key + 161u], slots = uint(atlas.length()) / probeStride;
     if (total > 65535u || lane >= total || !validAdaptive(slots, total))
         return;
     uint first = stratumFirst(lane, total), stride = stratumStride(lane, total),

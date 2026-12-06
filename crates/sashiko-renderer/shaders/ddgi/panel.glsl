@@ -78,8 +78,7 @@ vec3 hitResponse(vec4 material, float roughnessTag, vec3 n, vec3 v, vec3 l) {
     float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
     vec3 f0 = mix(vec3(0.04), material.rgb, metal);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    // Each cube face has three directional samples per axis. Regularize
-    // the indirect lobe to the 45-degree centre-to-edge angular step:
+    // Keep the hit-material lobe used in the matched 64-ray reference:
     // for GGX, half the slopes lie within atan(alpha) of the half-vector.
     const float minAlpha = 0.41421356; // tan(pi / 8)
     float alpha = max(roughness * roughness, minAlpha);

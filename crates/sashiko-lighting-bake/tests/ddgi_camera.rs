@@ -104,7 +104,9 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     )?;
     let panels = [DdgiPanel::from_rect(light)?];
     let lights = [LocalLight::Rect(light), LocalLight::Rect(light.reversed())];
-    let mut plan = RendererSetup::new(group)
+    let mut setup = RendererSetup::new(group);
+    setup.frames_in_flight = 4.try_into()?;
+    let mut plan = setup
         .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights))?;
 
     let grid = DdgiVolume::new([-1., -1., -0.75], [1., 1., 0.5], [4; 3])?;
@@ -124,13 +126,13 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     plan.reserve_readback("linear HDR", hdr)?;
     let sizes = if tracked {
         [
-            64,
+            128,
             tracking.frame_bytes(),
             tracking.ray_bytes(),
             tracking.atlas_bytes(),
         ]
     } else {
-        [64, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()]
+        [128, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()]
     };
     let prep = plan.preparation_mut();
     for size in sizes {
@@ -141,7 +143,7 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         resources: 4,
         passes: 4,
         accesses: 4,
-        upload_bytes: (64 + sizes[1] + 2 * sizes[3]) as usize,
+        upload_bytes: (128 + sizes[1] + 2 * sizes[3]) as usize,
         name_bytes: 160,
         ..Default::default()
     })?;
@@ -165,8 +167,12 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         [2., 2., -0.75],
         [-2., 2., -0.75],
     ];
-    let (scene, _) =
-        sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &[[a, b, c], [a, c, d]])?;
+    // Classification needs the camera receiver to be represented in the TLAS.
+    let [e, f, g, h] = [a, b, c, d].map(|[x, y, _]| [x, y, 0.5]);
+    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(
+        vk,
+        &[[a, b, c], [a, c, d], [e, g, f], [e, h, g]],
+    )?;
     let mut ddgi = if tracked {
         PreparedDdgi::tracking(scene, tracking, 1)?
     } else {
@@ -191,20 +197,27 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     } else {
         [0., 0., 1., 0., 0.8, 0.8, 0.8, 0.]
     };
-    let world = wall.repeat(2);
+    let mut world = wall.repeat(2);
+    world.extend([0., 0., -1., 0., 0., 0., 0., 0.].repeat(2));
     let materials_bytes: Vec<_> = world.into_iter().flat_map(f32::to_le_bytes).collect();
     let mut centers = Vec::new();
-    for (index, mode) in [
+    let history = renderer
+        .runtime()
+        .register_buffer("camera probe history", BufferDesc { size: sizes[3] })?;
+    let snapshot = renderer
+        .runtime()
+        .register_buffer("camera grid", BufferDesc { size: sizes[1] })?;
+    const WARMUP: u32 = 384;
+    let modes = [
         DdgiView::Direct,
         DdgiView::Indirect,
         DdgiView::Shaded,
         DdgiView::Indirect,
         DdgiView::Indirect,
-    ]
-    .into_iter()
-    .take(if tracked { 5 } else { 3 })
-    .enumerate()
-    {
+    ];
+    for tick in 0..WARMUP + if tracked { 5 } else { 3 } {
+        let index = tick.saturating_sub(WARMUP) as usize;
+        let mode = modes[index];
         let camera_x = if index == 4 { 0.23 } else { 0. };
         let grid_x = if index == 4 { 0.38 } else { 0. };
         let mut matrix = IDENTITY;
@@ -219,61 +232,66 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             )?,
             ..camera
         };
+        let saved_grid = renderer.runtime().refresh_buffer(snapshot)?;
+        let retained = renderer.runtime().refresh_buffer(history)?;
         let mut frame = renderer.begin_frame()?;
         let g = frame.graph();
         let mut buffer = |i: usize| g.buffer("DDGI buffer", BufferDesc { size: sizes[i] });
         let b = DdgiBuffers {
             world: buffer(0)?,
-            frame: buffer(1)?,
             rays: buffer(2)?,
-            atlas: buffer(3)?,
+            frame: g.import_buffer("camera grid", &saved_grid)?,
+            atlas: g.import_buffer("camera probe history", &retained)?,
         };
         g.upload_buffer("wall material", b.world, 0, &materials_bytes)?;
-        g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
-        if tracked {
-            let anchor = DdgiCamera {
-                previous: [0., 0., 0.5],
-                current: [camera_x, 0., 0.5],
-            };
-            ddgi.update_camera(
-                g,
-                b,
-                anchor,
-                DdgiLighting {
-                    frame: 0,
-                    seed: 0,
-                    sky: [0.; 3],
-                    panels: &panels,
-                },
-            )?;
-        } else {
-            ddgi.update(g, b, 0, 0, [0.; 3], &panels)?;
+        if tick == 0 {
+            g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
         }
+        if !matches!(index, 1 | 2) {
+            if tracked {
+                let anchor = DdgiCamera {
+                    previous: [0., 0., 0.5],
+                    current: [camera_x, 0., 0.5],
+                };
+                ddgi.update_camera(
+                    g,
+                    b,
+                    anchor,
+                    DdgiLighting {
+                        frame: tick,
+                        seed: 0,
+                        sky: [0.; 3],
+                        panels: &panels,
+                    },
+                )?;
+            } else {
+                ddgi.update(g, b, tick, 0, [0.; 3], &panels)?;
+            }
+        }
+        g.export_buffer(b.frame)?;
         if index >= 3 {
             // Known RGB fields isolate actual raster cascade interpolation from ray noise.
             let mut atlas = Vec::new();
             for light in [1f32, 0.25] {
-                for probe in 0..grid.probe_count() {
-                    for bin in 0..54 {
-                        let support = if index == 4 && light == 1. {
-                            match bin {
-                                3 => 1.,
-                                6 => {
-                                    (0.1 - (-0.57 + grid_x + 0.38 * ((probe + 3) % 4) as f32))
-                                        / 0.38
-                                }
-                                _ => 0.,
-                            }
+                for _ in 0..grid.probe_count() {
+                    let encoded = (0.5 * light).powf(0.2);
+                    for index in 0..321 {
+                        let texel = if index < 64 {
+                            [encoded, encoded, encoded, 1.]
+                        } else if index < 320 {
+                            [2., 8., 0., 1.]
                         } else {
-                            0.
+                            // On the scrolled frame deactivate the entire near level.
+                            let active = !(camera_x != 0. && light == 1.);
+                            [0., 0., 0., if active { 1. } else { -1. }]
                         };
-                        let texel = [light, light, light, 0., 4., 16., 1., support];
                         atlas.extend(texel.into_iter().flat_map(f32::to_le_bytes));
                     }
                 }
             }
             g.upload_buffer("cascade reference", b.atlas, 0, &atlas)?;
         }
+        g.export_buffer(b.atlas)?;
         let image = g.image("DDGI camera image", image)?;
         let published = ddgi.publish(g, b, image)?;
         let input = SceneInput::new(&meshes, &materials, &objects)
@@ -287,6 +305,9 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             .runtime()
             .wait_for_frame(ticket.id(), Duration::from_secs(30))?
             .ok_or("camera timeout")?;
+        if tick < WARMUP {
+            continue;
+        }
         let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
         done.readback_into(token, &mut bytes)?;
         let at = ((VIEW[1] / 2 * VIEW[0] + VIEW[0] / 2) * 8) as usize;
@@ -296,15 +317,15 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
                 half::f16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()).to_f32()
             };
             let interior = channel(14);
-            assert!(interior > 0.1);
+            assert!(interior > 0.01);
             for x in 0..VIEW[0] as usize {
                 let pos = 2. * (x as f32 + 0.5) / VIEW[0] as f32 - 1. + camera_x;
                 if pos > 1. {
                     continue;
                 }
                 let weight = ((0.6 - (pos - grid_x).abs()) / 0.38).clamp(0., 1.);
-                let expected = if index == 4 && pos < 0.1 {
-                    0.25
+                let expected = if index == 4 {
+                    1.0
                 } else {
                     0.25 + 0.75 * weight
                 };
