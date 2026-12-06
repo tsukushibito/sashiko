@@ -1,6 +1,5 @@
 #include "variability.glsl"
 #include "adgi-layout.glsl"
-#include "adgi-cache.glsl"
 uint probeCount() { return levelSize() * clamp(frame.w, 1u, 2u); }
 uint laneCount() { return plan[uint(plan.length()) - 177u + 161u]; }
 bool paperReady() {

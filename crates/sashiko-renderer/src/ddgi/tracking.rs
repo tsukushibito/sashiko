@@ -70,7 +70,7 @@ impl DdgiTracking {
         self.variability = Some(threshold);
         Ok(self)
     }
-    /// Use packed directional caches and static/dynamic Markov chains. Each
+    /// Use floating-point directional caches and static/dynamic Markov chains. Each
     /// level's update budget sets its number of static chains. Actual ray counts
     /// also depend on scene changes and shadow tests. May be combined with sleep.
     pub fn with_adaptive_sampling(mut self) -> Self {
@@ -95,7 +95,7 @@ impl DdgiTracking {
             4 * (384
                 + 3 * u64::from(self.probes())
                 + if self.adgi {
-                    402 * u64::from(self.probes()) + 4 * u64::from(self.updates())
+                    1106 * u64::from(self.probes()) + 4 * u64::from(self.updates())
                 } else {
                     0
                 })

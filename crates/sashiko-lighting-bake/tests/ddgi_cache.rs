@@ -10,20 +10,11 @@ use sashiko_renderer::core::{
     vulkan::ValidationMode,
 };
 
-fn code(value: f64, beta: f64, gamma: f64, max: u32, floor: bool) -> u32 {
-    let scaled = ((gamma * value).ln_1p() / beta).clamp(0., 1.) * f64::from(max);
-    (if floor {
-        scaled.floor()
-    } else {
-        scaled.round()
-    }) as u32
-}
-
 #[test]
 #[ignore = "requires a Vulkan device with validation"]
-fn packed_directional_samples_match_reference_and_accumulate_concurrently()
+fn float_directional_samples_match_reference_and_accumulate_concurrently()
 -> Result<(), Box<dyn std::error::Error>> {
-    const WORDS: usize = 99;
+    const WORDS: usize = 267;
     const BYTES: u64 = WORDS as u64 * 4;
     let binding = BindingLayout {
         group: 0,
@@ -32,15 +23,15 @@ fn packed_directional_samples_match_reference_and_accumulate_concurrently()
         min_size: BYTES,
         stages: ShaderStages::COMPUTE,
     };
-    // SAFETY: One group of 32 invocations reads and writes the disjoint ranges
-    // specified by the fixture. Its two shared destinations use only atomics.
+    // SAFETY: Both groups read the same 32 immutable inputs. Group zero owns
+    // the per-input outputs. Each shared texel serializes its writers.
     let program = unsafe {
         ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
             entry: "main",
             workgroup_size: [32, 1, 1],
             bindings: &[binding],
             dispatch: DispatchContract {
-                workgroups: DispatchWorkgroups::Fixed([1, 1, 1]),
+                workgroups: DispatchWorkgroups::Fixed([2, 1, 1]),
                 bytes: &[BYTES],
             },
             shaders: ShaderBinaries::vulkan(
@@ -91,26 +82,35 @@ fn packed_directional_samples_match_reference_and_accumulate_concurrently()
             },
         }],
     )?;
-    let token = graph.readback_buffer("packed words", buffer, 0, BYTES)?;
+    let token = graph.readback_buffer("directional cache", buffer, 0, BYTES)?;
     let id = runtime.submit(&graph.compile()?)?.id();
     let mut result = runtime
         .wait_for_frame(id, std::time::Duration::from_secs(30))?
         .ok_or("timeout")?;
     result.readback_into(token, &mut upload)?;
     let word = |i: usize| u32::from_le_bytes(upload[4 * i..4 * i + 4].try_into().unwrap());
+    let value = |i| f32::from_bits(word(i));
     for (i, v) in values.into_iter().enumerate() {
-        let x = f64::from(v);
-        let light = code(x, 5., 15., 511, true)
-            | (code(x * 0.5, 5., 15., 511, true) << 9)
-            | (code(x * 0.25, 5., 15., 255, true) << 18);
-        assert_eq!(word(32 + i), light | (1 << 26), "light {v}");
-        let depth = code(x, 5., 15., 8191, false) | (code(x * x, 8., 20., 8191, false) << 13);
-        assert_eq!(word(64 + i), depth | (1 << 26), "moments {v}");
+        let light = 32 + 4 * i;
+        assert_eq!(word(light), 1);
+        assert_eq!(
+            [value(light + 1), value(light + 2), value(light + 3)],
+            [v, v * 0.5, v * 0.25]
+        );
+        let distance = 160 + 3 * i;
+        assert_eq!(word(distance), 1);
+        assert_eq!([value(distance + 1), value(distance + 2)], [v, v * v]);
     }
-    assert_eq!(word(96) >> 26, 32);
-    assert_eq!(word(97) >> 26, 10);
-    assert_eq!(word(98) >> 26, 63);
-    assert!((word(98) & 511) < code(1., 5., 15., 511, true));
+    assert_eq!(word(256), 63); // 64 observations with confidence capped at 63.
+    let mean = values.iter().sum::<f32>() / 32.;
+    for (channel, scale) in [1., 0.5, 0.25].into_iter().enumerate() {
+        assert!((value(257 + channel) - mean * scale).abs() < mean * 1e-5);
+    }
+    assert_eq!(word(260), 10);
+    assert!((value(261) - 0.75).abs() < 1e-6);
+    assert!((value(262) - 0.75 * 0.75).abs() < 1e-6);
+    assert_eq!(word(263), 63);
+    assert!((value(264) - (63.0_f32 / 64.).powi(128)).abs() < 1e-6);
     assert!(monitor.report().is_clean(), "{:?}", monitor.report());
     Ok(())
 }

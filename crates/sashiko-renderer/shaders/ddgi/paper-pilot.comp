@@ -40,10 +40,10 @@ void main() {
     state[base + activeWord] = uint(activeProbe);
   if (outerOnly && activeProbe) {
     // Lower confidence while retaining unseen entries as empty.
-    for (uint j = lightCache + i; j < feedbackMip; j += 32u) {
-      uint word = state[base + j];
-      state[base + j] = min(word, (16u << 26u) | (word & 0x03ffffffu));
-    }
+    for (uint j = i; j < 64u; j += 32u)
+      state[lightAddress(base, j)] = min(state[lightAddress(base, j)], 16u);
+    for (uint j = i; j < 256u; j += 32u)
+      state[depthAddress(base, j)] = min(state[depthAddress(base, j)], 16u);
   }
   memoryBarrierBuffer();
   barrier();
@@ -70,8 +70,8 @@ void main() {
   if ((frame.x & 1u) != 0u) {
     trigger = max(trigger, abs(vec2(v, light) - uintBitsToFloat(uvec2(state[at], state[at + 1u]))));
     uint cap = outerOnly ? 16u : 63u;
-    adgiStoreLight(base + lightCache + directionTexel(d, 8u), rgb, cap);
-    adgiStoreDistance(base + depthCache + directionTexel(d, 16u), t / span, cap);
+    adgiStoreLight(lightAddress(base, directionTexel(d, 8u)), rgb, cap);
+    adgiStoreDistance(depthAddress(base, directionTexel(d, 16u)), t / span, cap);
   }
   state[at] = floatBitsToUint(v);
   state[at + 1u] = floatBitsToUint(light);

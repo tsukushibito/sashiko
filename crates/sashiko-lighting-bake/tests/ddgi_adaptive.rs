@@ -309,8 +309,8 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
                 g.readback_buffer(
                     "center cache",
                     convergence,
-                    4 * (384 + 3 * 27 + 402 * 13),
-                    4 * 402,
+                    4 * (384 + 3 * 27 + 1106 * 13),
+                    4 * 1106,
                 )
             })
             .transpose()?;
@@ -345,9 +345,9 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
             assert_ne!(u32::from_le_bytes(mask), 0);
         }
         if let Some(token) = record {
-            let mut bytes = [0u8; 4 * 402];
+            let mut bytes = [0u8; 4 * 1106];
             done.readback_into(token, &mut bytes)?;
-            let words: [u32; 402] =
+            let words: [u32; 1106] =
                 std::array::from_fn(|i| u32::from_le_bytes(bytes.as_chunks::<4>().0[i]));
             let scalar = |i: usize| f32::from_bits(words[i]);
             assert_eq!(words[73], 1);
@@ -359,20 +359,21 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
                 "static guide must favor +X"
             );
             assert!(
-                hemisphere(394, 1) > hemisphere(394, 0),
+                hemisphere(1098, 1) > hemisphere(1098, 0),
                 "the lit wall must appear on -X"
             );
             let depths = |column: usize| {
                 // Equatorial ±X texels on the 16x16 octahedron.
                 let observed: Vec<_> = (6..10)
-                    .flat_map(|row| [column, column + 1].map(|col| words[138 + 16 * row + col]))
-                    .filter(|w| w >> 26 > 0)
+                    .flat_map(|row| [column, column + 1].map(|col| 330 + 3 * (16 * row + col)))
+                    .filter(|&addr| words[addr] > 0)
+                    .map(|addr| scalar(addr + 1))
                     .collect();
                 assert!(
                     !observed.is_empty(),
                     "missing visibility at column {column}"
                 );
-                observed.iter().map(|w| w & 8191).sum::<u32>() / observed.len() as u32
+                observed.iter().sum::<f32>() / observed.len() as f32
             };
             assert!(
                 depths(0) < depths(14),

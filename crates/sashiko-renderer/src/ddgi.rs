@@ -148,7 +148,8 @@ impl PreparedDdgi {
             // Publication checks its image extent and source indices. ADGI
             // checks the grid and cache extent before indexing a probe. Pilot
             // records and chain states have unique writers. Adaptive samples
-            // that hit the same directional texel accumulate with 32-bit CAS.
+            // that hit the same directional texel serialize their FP32 updates
+            // with a 32-bit atomic count/lock word.
             // The guide reads a frozen feedback mip. Dispatch boundaries order
             // filtering, selection, sampling, resolution and future readers.
             // Placement reads the previous atlas and writes one proposal per slot.

@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define PAPER_RESOLVE
 #include "adgi-pass.glsl"
+#include "adgi-cache.glsl"
 layout(local_size_x = 64) in;
 shared vec4 radiance[64];
 shared vec3 directions[64];
@@ -34,12 +35,12 @@ void main() {
     return;
   }
   float span = length(levelStep(p / levelSize()).xyz);
-  uint light = state[base + lightCache + i];
-  radiance[i] = vec4(adgiDecodeLight(light), light >> 26u != 0u ? solidAngle(i) : 0.);
+  uint light = lightAddress(base, i);
+  radiance[i] = vec4(adgiLight(light), state[light] != 0u ? solidAngle(i) : 0.);
   directions[i] = texelDirection(i, 8u);
   for (uint j = i; j < 256u; j += 64u) {
-    uint m = state[base + depthCache + j];
-    visibility[j] = vec3(adgiDecodeMoments(m) * vec2(span, span * span), float(m >> 26u != 0u));
+    uint m = depthAddress(base, j);
+    visibility[j] = vec3(adgiMoments(m) * vec2(span, span * span), float(state[m] != 0u));
   }
   barrier();
   if (i < 8u) {

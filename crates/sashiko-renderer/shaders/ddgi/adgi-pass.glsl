@@ -2,7 +2,7 @@
 #include "grid.glsl"
 #ifdef PAPER_TRACE
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
-layout(std430, binding = 3) buffer Samples { uint state[]; };
+layout(std430, binding = 3) coherent buffer Samples { uint state[]; };
 #else
 #define DDGI_FRAME_BINDING 0
 layout(std430, binding = 1) buffer Samples { uint state[]; };
@@ -76,8 +76,8 @@ void paperSample(uint p, vec3 d, uint seed, uint cap) {
 #endif
   paperIntersect(p, pos, -d, t);
   uint base = recordBase(p);
-  adgiStoreLight(base + lightCache + directionTexel(d, 8u), light, cap);
-  adgiStoreDistance(base + depthCache + directionTexel(-d, 16u),
+  adgiStoreLight(lightAddress(base, directionTexel(d, 8u)), light, cap);
+  adgiStoreDistance(depthAddress(base, directionTexel(-d, 16u)),
                     t / length(levelStep(p / levelSize()).xyz), cap);
 }
 #endif
