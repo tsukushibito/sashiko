@@ -1,8 +1,8 @@
 use super::{DdgiVolume, volume::FRAME_BYTES};
 use crate::core::graph::GraphError;
 
-/// Geometry and fixed ray budget for a camera-following near volume and optional
-/// coarser far volume. Each level has its own persistent set of probe slots.
+/// Geometry and update budgets for a camera-following near volume and optional
+/// coarser far volume. Each level owns a persistent set of probe slots.
 #[derive(Clone, Copy, Debug)]
 pub struct DdgiTracking {
     pub(crate) near: DdgiVolume,
@@ -11,6 +11,7 @@ pub struct DdgiTracking {
     pub(crate) relocate: bool,
     pub(super) variability: Option<f32>,
     pub(super) adgi: bool,
+    pub(super) chain_samples: u32,
 }
 
 impl DdgiTracking {
@@ -57,6 +58,7 @@ impl DdgiTracking {
             relocate,
             variability: None,
             adgi: false,
+            chain_samples: 16,
         })
     }
     /// Enable per-level sleep once all placed probes have been observed and
@@ -68,11 +70,21 @@ impl DdgiTracking {
         self.variability = Some(threshold);
         Ok(self)
     }
-    /// Allocate pilot and static/dynamic Markov-chain histories. May be combined
-    /// with variability, or measured independently at the same total ray budget.
+    /// Use packed directional caches and static/dynamic Markov chains. Each
+    /// level's update budget sets its number of static chains. Actual ray counts
+    /// also depend on scene changes and shadow tests. May be combined with sleep.
     pub fn with_adaptive_sampling(mut self) -> Self {
         self.adgi = true;
         self
+    }
+    /// Set the number of post-burn-in samples per ADGI chain per frame.
+    /// Dynamic samples request groups of deterministic rays, so this is not a ray count.
+    pub fn with_adaptive_chain_samples(mut self, samples: u32) -> Result<Self, GraphError> {
+        if !(1..=256).contains(&samples) {
+            return Err(GraphError::invalid_input("ADGI samples per chain"));
+        }
+        self.chain_samples = samples;
+        Ok(self.with_adaptive_sampling())
     }
     pub(super) fn observes(self) -> bool {
         self.variability.is_some() || self.adgi
@@ -83,7 +95,7 @@ impl DdgiTracking {
             4 * (384
                 + 3 * u64::from(self.probes())
                 + if self.adgi {
-                    32 * u64::from(self.probes()) + 3 * u64::from(self.updates())
+                    402 * u64::from(self.probes()) + 4 * u64::from(self.updates())
                 } else {
                     0
                 })
@@ -98,7 +110,13 @@ impl DdgiTracking {
         self.budgets.iter().sum()
     }
     pub fn ray_bytes(self) -> u64 {
-        u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32
+        if self.adgi {
+            // The common buffer bundle requires a nonempty range. ADGI stores
+            // samples in the directional caches during tracing.
+            4
+        } else {
+            u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32
+        }
     }
     pub fn atlas_bytes(self) -> u64 {
         u64::from(self.probes()) * u64::from(super::volume::PROBE_TEXELS) * 16
@@ -261,7 +279,9 @@ mod tests {
         let variable = baseline.with_variability(0.05).unwrap();
         let adaptive = baseline.with_adaptive_sampling();
         let both = adaptive.with_variability(0.05).unwrap();
-        assert_eq!(both.ray_bytes(), baseline.ray_bytes());
+        assert!(both.ray_bytes() < baseline.ray_bytes());
+        assert!(adaptive.with_adaptive_chain_samples(0).is_err());
+        assert!(adaptive.with_adaptive_chain_samples(257).is_err());
         assert_eq!(adaptive.convergence_bytes(), both.convergence_bytes());
         assert!(both.convergence_bytes() > variable.convergence_bytes());
         assert_eq!(both.frame_bytes(), variable.frame_bytes());

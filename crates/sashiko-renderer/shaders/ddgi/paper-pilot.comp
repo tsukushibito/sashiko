@@ -1,0 +1,80 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#define PAPER_TRACE
+#include "adgi-pass.glsl"
+layout(local_size_x = 32) in;
+shared uint backCount, nearby;
+void main() {
+  uint p = gl_WorkGroupID.x, i = gl_LocalInvocationID.x;
+  if (!paperReady() || p >= probeCount() || state[control(p)] != 0u)
+    return;
+  uint base = recordBase(p), level = p / levelSize();
+  vec3 pos = gridPosition(p) + atlas[p * probeStride + metadata].xyz;
+  mat4 view = paperView();
+  float cameraWeight = cameraPrior(view, pos, level);
+  bool visible = cameraWeight >= .5 && inFrustum(view, pos, 1.4);
+  bool outerOnly = visible && (cameraWeight < .75 || !inFrustum(view, pos, 1.2));
+  if (i == 0u) {
+    backCount = 0u;
+    nearby = 0u;
+    state[base + proxyMask] = 0u;
+  }
+  barrier();
+  // Sashiko's scene classification is common to both rendering modes.
+  float z = 1. - (2. * float(i) + 1.) / 32., a = 2. * pi * fract(float(i) * .61803399);
+  vec3 d = vec3(sqrt(max(0., 1. - z * z)) * vec2(cos(a), sin(a)), z);
+  float t;
+#ifdef DDGI_METRICS
+  metricProbe = p;
+  metricKind = 0u;
+#endif
+  int tri = paperIntersect(p, pos, d, t);
+  if (tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.)
+    atomicAdd(backCount, 1u);
+  else if (t < levelStep(level).w && all(lessThanEqual(abs(t * d), levelStep(level).xyz)))
+    atomicOr(nearby, 1u);
+  barrier();
+  bool activeProbe = backCount < 8u && nearby != 0u;
+  if (i == 0u)
+    state[base + activeWord] = uint(activeProbe);
+  if (outerOnly && activeProbe) {
+    // Lower confidence while retaining unseen entries as empty.
+    for (uint j = lightCache + i; j < feedbackMip; j += 32u) {
+      uint word = state[base + j];
+      state[base + j] = min(word, (16u << 26u) | (word & 0x03ffffffu));
+    }
+  }
+  memoryBarrierBuffer();
+  barrier();
+  if (i >= 8u)
+    return;
+  uint at = base + 4u * i;
+  if (!visible || !activeProbe) {
+    for (uint j = 0u; j < 4u; ++j)
+      state[at + j] = 0u;
+    return;
+  }
+  uint seed = hash(hash(p) ^ hash(i) ^ hash(frame.x / 2u) ^ frame.z);
+  d = octantSample(i, rand(seed), rand(seed + 1u));
+  float directY;
+#ifdef DDGI_METRICS
+  metricKind = 1u;
+#endif
+  vec3 rgb = paperRadiance(p, pos, d, seed, t, directY);
+  float span = length(levelStep(level).xyz);
+  float v = exp(-2. * t / span), light = min(directY / 5., 1.);
+  uint key = uint(plan.length()) - 177u;
+  float decay = uintBitsToFloat(plan[key + 163u]) / .1;
+  vec2 trigger = max(vec2(0), uintBitsToFloat(uvec2(state[at + 2u], state[at + 3u])) - decay);
+  if ((frame.x & 1u) != 0u) {
+    trigger = max(trigger, abs(vec2(v, light) - uintBitsToFloat(uvec2(state[at], state[at + 1u]))));
+    uint cap = outerOnly ? 16u : 63u;
+    adgiStoreLight(base + lightCache + directionTexel(d, 8u), rgb, cap);
+    adgiStoreDistance(base + depthCache + directionTexel(d, 16u), t / span, cap);
+  }
+  state[at] = floatBitsToUint(v);
+  state[at + 1u] = floatBitsToUint(light);
+  state[at + 2u] = floatBitsToUint(trigger.x);
+  state[at + 3u] = floatBitsToUint(trigger.y);
+}

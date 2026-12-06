@@ -18,15 +18,21 @@ def main():
     tools = Path(__file__).resolve().parent
     shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
     variants = {
-        "trace": ["", "tracked", "variability", "adgi", "adgi-pilot"],
-        "blend": ["", "tracked", "variability", "adgi", "adgi-pilot"],
+        "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics"],
+        "blend": ["", "tracked", "variability"],
         "prepare": [""],
         "relocate": ["", "tracked", "metrics", "tracked-metrics"],
         "commit-placement": ["", "tracked", "variability", "adgi"],
         "publish": [""],
         "sample": [""],
         "variability": [""],
-        "adgi-schedule": [""],
+        "paper-pilot": ["", "metrics"],
+        "paper-guide": ["x", "y", "z"],
+        "paper-proxy": [""],
+        "paper-walk": ["", "metrics", "dynamic"],
+        "paper-dynamic": ["", "metrics"],
+        "paper-resolve": [""],
+        "adgi-cache-check": [""],
     }
     files = {stage + ".comp" for stage in variants}
     files.update(
@@ -37,28 +43,35 @@ def main():
             "panel.glsl",
             "rectangle.glsl",
             "placement.glsl",
-            "adgi.glsl",
+            "hit.glsl",
+            "ray-metrics.glsl",
+            "adgi-layout.glsl",
+            "adgi-domain.glsl",
+            "adgi-pass.glsl",
+            "adgi-cache.glsl",
+            "adgi-accumulate.glsl",
             "variability.glsl",
         }
     )
     for stage, prefixes in variants.items():
-        target = (
-            "vulkan1.1"
-            if stage not in ("trace", "sample", "relocate")
-            else "vulkan1.2"
-        )
         for prefix in prefixes:
             defs = []
-            if prefix and prefix != "metrics" and stage != "prepare":
+            traces = stage in ("trace", "sample", "relocate", "paper-pilot", "paper-dynamic") or (
+                stage == "paper-walk" and prefix != "dynamic"
+            )
+            target = "vulkan1.2" if traces else "vulkan1.1"
+            if stage == "paper-guide":
+                defs.append(f"-DAXIS={'xyz'.index(prefix)}")
+            elif prefix == "dynamic":
+                defs.append("-DDYNAMIC_WALK=1")
+            elif prefix and prefix != "metrics" and stage != "prepare":
                 defs.append("-DTRACKED=1")
             if prefix.endswith("metrics"):
-                defs.append("-DPLACEMENT_METRICS=1")
-            if prefix in ("variability", "adgi", "adgi-pilot") and stage != "prepare":
+                defs.append("-DPLACEMENT_METRICS=1" if stage == "relocate" else "-DDDGI_METRICS=1")
+            if prefix.startswith("variability") or prefix == "adgi":
                 defs.append("-DVARIABILITY=1")
             if prefix.startswith("adgi"):
                 defs.append("-DADGI=1")
-            if prefix == "adgi-pilot":
-                defs.append("-DPILOT=1")
             output = (prefix + "-" if prefix else "") + stage + ".spv"
             files.add(output)
             subprocess.run(

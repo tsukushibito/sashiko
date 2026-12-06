@@ -7,18 +7,19 @@ layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 #include "frame.glsl"
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 3) writeonly buffer Result { Ray rays[]; };
+#ifdef DDGI_METRICS
+#ifdef VARIABILITY
+#define METRICS_BINDING 5
+#else
+#define METRICS_BINDING 4
+#endif
+#include "ray-metrics.glsl"
+#endif
 #include "gather.glsl"
 #include "panel.glsl"
 #ifdef VARIABILITY
 #include "variability.glsl"
-#ifdef PILOT
-layout(std430, binding = 4) buffer Convergence { uint state[]; };
-#else
 layout(std430, binding = 4) readonly buffer Convergence { uint state[]; };
-#endif
-#ifdef ADGI
-#include "adgi.glsl"
-#endif
 #endif
 uint hash(uint v) {
     v ^= v >> 16;
@@ -42,60 +43,14 @@ vec3 direction(uint index, bool fixedRay) {
     vec4 q = vec4(sqrt(1. - u) * vec2(sin(a), cos(a)), sqrt(u) * vec2(sin(b), cos(b)));
     return normalize(d + 2. * cross(q.xyz, cross(q.xyz, d) - q.w * d));
 }
-int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
-    rayQueryEXT query;
-    rayQueryInitializeEXT(query, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
-                          gl_RayFlagsOpaqueEXT, 255, p, epsilon, d, limit);
-    while (rayQueryProceedEXT(query)) {
-    }
-    distance = limit;
-    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
-        return -1;
-    distance = rayQueryGetIntersectionTEXT(query, true);
-    return rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
-}
-// Resolve the near-field form factor without a binary hemisphere hit.
-vec3 hitPanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag,
-              vec2 random) {
-    Panel panel = panels[source];
-    vec3 u = panel.u.xyz, v = panel.v.xyz, center = panel.center.xyz;
-    vec3 q = p - center;
-    vec3 nearest =
-        q - u * clamp(dot(q, u) / dot(u, u), -1, 1) - v * clamp(dot(q, v) / dot(v, v), -1, 1);
-    if (dot(nearest, nearest) < max(dot(u, u), dot(v, v)))
-        return integratePanel(source, p, n, view, material, roughnessTag);
-    vec3 target = center + (2 * random.x - 1) * u + (2 * random.y - 1) * v;
-    vec3 delta = target - p;
-    float r2 = dot(delta, delta);
-    vec3 l = delta * inversesqrt(r2);
-    float weight = 4.0 * max(dot(n, l), 0) * abs(dot(l, cross(u, v))) / (pi * r2);
-    return weight > 0 && panelVisible(source, p, n, target)
-               ? weight * hitResponse(material, roughnessTag, n, view, l)
-               : vec3(0);
-}
-
+#include "hit.glsl"
 void traceSample(uint rayIndex) {
     uint lane = gl_WorkGroupID.x, probe = lane, id = lane * raysPerProbe + rayIndex;
     bool fixedRay = rayIndex < fixedRayCount;
 #ifdef TRACKED
     uint slots = uint(atlas.length()) / probeStride;
-#ifdef ADGI
-    uint total = gl_NumWorkGroups.x, octant = rayIndex;
-    if (!validAdaptive(slots, total))
-        return;
-#ifdef PILOT
-    fixedRay = false;
-    probe = pilotProbe(lane, total);
-    if (!pilotVisible(probe, lane, total))
-        return;
-#else
-    octant = fixedRay ? 0u : rayIndex - fixedRayCount;
-    probe = chosenProbe(slots, lane, total);
-#endif
-#else
     uint at = slots + probe;
     probe = at < uint(plan.length()) ? min(plan[at], slots - 1u) : 0u;
-#endif
 #ifdef VARIABILITY
     if (state[control(probe)] != 0u)
         return;
@@ -113,39 +68,7 @@ void traceSample(uint rayIndex) {
     if (fixedRay)
         d = direction(rayIndex, true);
     else {
-#ifdef ADGI
-        uint pairSeed = hash(probe ^ hash(frame.x / 2u) ^ hash(frame.z) ^ hash(octant));
-        float a = rand(pairSeed), b = rand(pairSeed + 1u);
-#ifdef PILOT
-        solidAngleWeight = 1.;
-#else
-        bool dynamic = ((frame.x + lane) & 3u) == 0u;
-        // Sample the conditional direction at the selected Markov position.
-        // Targets are piecewise constant within equal-area octants, allowing an
-        // exact stationary initial draw before symmetric Metropolis proposals.
-        float weights[8];
-        float sum = 0.;
-        for (uint o = 0u; o < 8u; ++o) {
-            weights[o] = targetWeight(slots, probe, o, dynamic);
-            sum += weights[o];
-        }
-        float ticket = rand(pairSeed + 2u) * sum;
-        octant = 0u;
-        while (octant < 7u && ticket >= weights[octant]) {
-            ticket -= weights[octant];
-            octant++;
-        }
-        for (uint k = 0u; k < 2u; ++k) {
-            uint candidate = hash(pairSeed + 3u + 2u * k) & 7u;
-            if (rand(pairSeed + 4u + 2u * k) * weights[octant] <= weights[candidate])
-                octant = candidate;
-        }
-        solidAngleWeight = sum / (8. * weights[octant]);
-#endif
-        d = octantDirection(octant, a, b);
-#else
         d = direction(rayIndex - fixedRayCount, false);
-#endif
     }
     float distance;
     if (!validGrid() || any(isnan(pos)) || any(isinf(pos)) || !(abs(dot(d, d) - 1) < 0.001) ||
@@ -154,6 +77,10 @@ void traceSample(uint rayIndex) {
         rays[id] = Ray(vec4(0, 1, 0, 0), vec4(0, 0, 0, 1));
         return;
     }
+#ifdef DDGI_METRICS
+    metricProbe=probe;
+    metricKind=fixedRay?0u:2u;
+#endif
     int tri = intersect(pos, d, stepM.w, levelOrigin(level).w * 0.004, distance);
     for (uint i = 0u; i < panelCount(); ++i) {
         float t = panelDistance(panels[i], pos, d, distance);
@@ -196,36 +123,11 @@ void traceSample(uint rayIndex) {
         if (back)
             distance *= -0.2;
     }
-#ifdef PILOT
-    uint at = octantBase(slots, probe, octant);
-    float lum = dot(indirect, vec3(.2126, .7152, .0722));
-    float span = max(1e-4, length(stepM.xyz));
-    float previousDistance = uintBitsToFloat(state[at]);
-    float previousLight = uintBitsToFloat(state[at + 1u]);
-    if ((frame.x & 1u) != 0u) {
-        float visibilityChange = min(1., abs(distance - previousDistance) / span);
-        float lightChange = min(1., abs(lum - previousLight) / max(0.001, max(lum, previousLight)));
-        state[at + 3u] = floatBitsToUint(
-            max(max(visibilityChange, lightChange),
-                exp2(-2. * float(stratumCount(lane, total)) *
-                     uintBitsToFloat(plan[uint(plan.length()) - 177u + 163u]) / .1) *
-                    uintBitsToFloat(state[at + 3u])));
-    }
-    state[at] = floatBitsToUint(distance);
-    state[at + 1u] = floatBitsToUint(lum);
-    state[at + 2u] = floatBitsToUint(1. / (1. + abs(distance) / span));
-#endif
     rays[id] = Ray(vec4(d, distance), vec4(indirect, solidAngleWeight));
 }
 
 void main() {
-#ifdef PILOT
-    const uint count = 8u;
-#elif defined(ADGI)
-    const uint count = raysPerProbe - 8u;
-#else
     const uint count = raysPerProbe;
-#endif
     for (uint i = gl_LocalInvocationID.x; i < count; i += gl_WorkGroupSize.x)
         traceSample(i);
 }

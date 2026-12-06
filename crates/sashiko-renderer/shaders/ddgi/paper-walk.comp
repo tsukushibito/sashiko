@@ -1,0 +1,82 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#ifndef DYNAMIC_WALK
+#extension GL_EXT_ray_query : require
+#define PAPER_TRACE
+#endif
+#include "adgi-pass.glsl"
+layout(local_size_x = 64) in;
+vec2 gaussian(uint seed) {
+  float radius = sqrt(-2. * log(max(rand(seed), 5.96046448e-8)));
+  float a = 6.2831853 * rand(seed + 1u);
+  return radius * vec2(cos(a), sin(a));
+}
+float weight(uint p, vec3 d) {
+#ifdef DYNAMIC_WALK
+  return uintBitsToFloat(state[recordBase(proxyOf(p)) + proxyWeight + octantOf(d)]);
+#else
+  return uintBitsToFloat(state[recordBase(p) + staticGuide + octantOf(d)]);
+#endif
+}
+void main() {
+  uint lane = gl_GlobalInvocationID.x;
+  if (!paperReady() || lane >= laneCount())
+    return;
+  uint key = uint(plan.length()) - 177u, near = clamp(plan[key + 160u], 1u, laneCount());
+  uint level = uint(lane >= near);
+  if (level >= frame.w || state[level * controlWords] != 0u)
+    return;
+  uint local = level == 0u ? lane : lane - near;
+  uint budget = level == 0u ? near : laneCount() - near;
+  uint base = paperChain(probeCount(), lane);
+  float sigma = 1.;
+#ifdef DYNAMIC_WALK
+  if (local >= (budget + 3u) / 4u)
+    return;
+  base += 2u;
+  sigma = 6.;
+#endif
+  uint seed = hash(lane ^ hash(frame.x) ^ hash(frame.z));
+  uint p = frame.x == 0u ? level * levelSize() + hash(seed) % levelSize()
+                         : level * levelSize() + state[base] % levelSize();
+  vec3 d = frame.x == 0u ? octantSample(hash(seed + 4u) & 7u, rand(seed + 1u), rand(seed + 2u))
+                         : octDecode(unpackSnorm2x16(state[base + 1u]));
+  float current = weight(p, d);
+  uint samples = clamp(plan[key + 164u], 1u, 256u);
+  for (uint i = 0u; i < samples + 2u; ++i) {
+    uint k = hash(seed ^ hash(i));
+    vec2 g = gaussian(k), h = gaussian(k + 2u), angle = gaussian(k + 4u) * (.11077837 * sigma);
+    ivec3 delta = ivec3(round(vec3(g, h.x)));
+#ifdef DYNAMIC_WALK
+    delta *= 3;
+#endif
+    ivec3 q = ivec3(logicalCoordOf(p)) + delta;
+    vec3 tangent = normalize(cross(abs(d.z) < .9 ? vec3(0, 0, 1) : vec3(1, 0, 0), d));
+    vec3 candidateDir = normalize(d + tangent * angle.x + cross(d, tangent) * angle.y);
+    uint candidate = p;
+    bool inside = all(greaterThanEqual(q, ivec3(0))) && all(lessThan(q, ivec3(gridSize())));
+    if (current <= 0.) {
+      candidate = level * levelSize() + hash(k + 6u) % levelSize();
+      candidateDir = octantSample(hash(k + 7u) & 7u, rand(k + 8u), rand(k + 9u));
+      inside = true;
+    } else if (inside)
+      candidate = physicalSlot(uvec3(q), level);
+    float next = inside ? weight(candidate, candidateDir) : 0.;
+    if (inside && (current <= 0. || rand(k + 10u) * current < next)) {
+      p = candidate;
+      d = candidateDir;
+      current = next;
+    }
+    if (i < 2u || current <= 0.)
+      continue;
+#ifdef DYNAMIC_WALK
+    atomicOr(state[recordBase(proxyOf(p)) + proxyMask], 1u << octantOf(d));
+#else
+    bool changing = uintBitsToFloat(state[recordBase(p) + dynamicGuide + octantOf(d)]) > 0.;
+    vec3 ray = changing ? texelDirection(directionTexel(d, 8u), 8u) : d;
+    paperSample(p, ray, k, 63u);
+#endif
+  }
+  state[base] = p % levelSize();
+  state[base + 1u] = packSnorm2x16(octEncode(d));
+}

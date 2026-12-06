@@ -1,0 +1,63 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "adgi-pass.glsl"
+layout(local_size_x = 8) in;
+float change(uint base, uint oct) {
+  return uintBitsToFloat(state[base + 4u * (oct ^ 7u) + 2u]) +
+         2. * uintBitsToFloat(state[base + 4u * oct + 3u]);
+}
+// A 3x3 angular filter on four longitude sectors and two latitude bands.
+float angularChange(uint base, uint oct) {
+  const uint sectors[4] = uint[](0u, 1u, 3u, 2u);
+  uint longitude = sectors[oct & 3u], hemisphere = oct >> 2u;
+  float sum = 0.;
+  for (int dy = -1; dy <= 1; ++dy) {
+    int row = int(hemisphere) + dy;
+    bool pole = row < 0 || row > 1;
+    for (int dx = -1; dx <= 1; ++dx) {
+      uint col = (longitude + uint(dx + 4) + (pole ? 2u : 0u)) % 4u;
+      sum += change(base, sectors[col] + 4u * uint(clamp(row, 0, 1)));
+    }
+  }
+  return sum / 9.;
+}
+void main() {
+  uint p = gl_WorkGroupID.x, o = gl_LocalInvocationID.x;
+  if (!paperReady() || p >= probeCount() || state[control(p)] != 0u)
+    return;
+  uint base = recordBase(p), level = p / levelSize();
+  ivec3 coord = ivec3(logicalCoordOf(p));
+  float sum = 0., n = 0.;
+  for (int k = -2; k <= 2; ++k) {
+    ivec3 q = coord;
+    q[AXIS] += k;
+    if (any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, ivec3(gridSize()))))
+      continue;
+    uint other = recordBase(physicalSlot(uvec3(q), level));
+#if AXIS == 0
+    sum += angularChange(other, o);
+#elif AXIS == 1
+    sum += uintBitsToFloat(state[other + smoothX + o]);
+#else
+    sum += uintBitsToFloat(state[other + smoothY + o]);
+#endif
+    n += 1.;
+  }
+#if AXIS == 0
+  state[base + smoothX + o] = floatBitsToUint(sum / n);
+#elif AXIS == 1
+  state[base + smoothY + o] = floatBitsToUint(sum / n);
+#else
+  vec3 pos = gridPosition(p) + atlas[p * probeStride + metadata].xyz;
+  mat4 view = paperView();
+  float cameraWeight = cameraPrior(view, pos, level);
+  float prior = cameraWeight * uintBitsToFloat(state[base + 4u * (o ^ 7u)]);
+  if (state[base + activeWord] == 0u || cameraWeight < .75 ||
+      !inFrustum(view, pos, 1.2))
+    prior = 0.;
+  float feedback = uintBitsToFloat(state[base + feedbackMip + o]);
+  state[base + staticGuide + o] =
+      floatBitsToUint(prior * exp(min(feedback / max(prior, 1e-20), 1.)));
+  state[base + dynamicGuide + o] = floatBitsToUint(prior * sum / n);
+#endif
+}

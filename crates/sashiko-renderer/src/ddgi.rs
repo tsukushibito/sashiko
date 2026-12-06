@@ -1,5 +1,6 @@
 //! Scene-configured DDGI for a static opaque TLAS and dynamic rectangular emitters.
 //! Coordinates are Y-up. Results are linear RGB irradiance divided by pi.
+mod adaptive;
 mod placement;
 pub use placement::DdgiPlacement;
 mod tracking;
@@ -144,16 +145,16 @@ impl PreparedDdgi {
             // two workgroups. Scene IDs are bounded by the static TLAS contract.
             // Trace uses finite ray origins and intervals. Blend shares the old placement
             // within its workgroup and publishes borders after all interior writes.
-            // Publication checks its image extent and source indices. Adaptive kernels
-            // validate the state extent and partition each cascade into disjoint
-            // lane strata. GPU-proposed indices are bounded within their owner's
-            // stratum before atlas writes. Pilot history, chain state, and cascade
-            // reductions occupy disjoint ranges. Graph dispatch boundaries order
-            // pilot feedback, selection, integration, and the next history read.
+            // Publication checks its image extent and source indices. ADGI
+            // checks the grid and cache extent before indexing a probe. Pilot
+            // records and chain states have unique writers. Adaptive samples
+            // that hit the same directional texel accumulate with 32-bit CAS.
+            // The guide reads a frozen feedback mip. Dispatch boundaries order
+            // filtering, selection, sampling, resolution and future readers.
             // Placement reads the previous atlas and writes one proposal per slot.
             // Cell table offsets are range-checked beyond all mutable slot records.
             // Commit clears disjoint tiles and uses atomics for shared neighbour
-            // dirty flags, convergence wakeups and chains.
+            // dirty flags and convergence wakeups.
             unsafe {
                 match scene {
                     Some(scene) => ManagedProgram::from_trusted_ray_query_descriptor(desc, scene),
@@ -178,38 +179,95 @@ impl PreparedDdgi {
             trace_slots.push((Read, convergence_bytes));
             blend_slots.push((Update, convergence_bytes));
         }
+        const METRICS: usize = cfg!(feature = "vulkan-diagnostics") as usize;
+        if METRICS != 0 {
+            trace_slots.push((Update, placement_bytes));
+        }
         let adaptive = tracking.is_some_and(|v| v.adgi);
+        let paper = |stage: &adaptive::Stage| {
+            let cache = (Update, convergence_bytes);
+            let workgroups = if stage.walks {
+                updates.div_ceil(stage.local)
+            } else {
+                probes
+            };
+            let atlas = (
+                if stage.index == adaptive::RESOLVE.index {
+                    Update
+                } else {
+                    Read
+                },
+                atlas_bytes,
+            );
+            let ray_slots = [
+                (Read, world_bytes),
+                (Read, full_frame),
+                atlas,
+                cache,
+                (Update, placement_bytes),
+            ];
+            let other_slots = [(Read, full_frame), cache, atlas];
+            let shader = stage.shader;
+            #[cfg(feature = "vulkan-diagnostics")]
+            let shader: &[u8] = match stage.index {
+                0 => include_bytes!("../shaders/ddgi/metrics-paper-walk.spv"),
+                6 => include_bytes!("../shaders/ddgi/metrics-paper-pilot.spv"),
+                12 => include_bytes!("../shaders/ddgi/metrics-paper-dynamic.spv"),
+                _ => shader,
+            };
+            make(
+                shader,
+                [stage.local, 1, 1],
+                DispatchWorkgroups::Fixed([workgroups, 1, 1]),
+                if stage.traces {
+                    &ray_slots[..4 + METRICS]
+                } else {
+                    &other_slots[..]
+                },
+                stage.traces.then(|| scene.clone()),
+            )
+        };
         let mut programs = vec![
-            make(
-                if adaptive {
-                    include_bytes!("../shaders/ddgi/adgi-trace.spv")
-                } else if observed {
-                    include_bytes!("../shaders/ddgi/variability-trace.spv")
-                } else if tracking.is_some() {
-                    include_bytes!("../shaders/ddgi/tracked-trace.spv")
-                } else {
-                    include_bytes!("../shaders/ddgi/trace.spv")
-                },
-                [64, 1, 1],
-                DispatchWorkgroups::Fixed([updates, 1, 1]),
-                &trace_slots,
-                Some(scene.clone()),
-            )?,
-            make(
-                if adaptive {
-                    include_bytes!("../shaders/ddgi/adgi-blend.spv")
-                } else if observed {
-                    include_bytes!("../shaders/ddgi/variability-blend.spv")
-                } else if tracking.is_some() {
-                    include_bytes!("../shaders/ddgi/tracked-blend.spv")
-                } else {
-                    include_bytes!("../shaders/ddgi/blend.spv")
-                },
-                [64, 1, 1],
-                DispatchWorkgroups::Fixed([updates, 1, 1]),
-                &blend_slots,
-                None,
-            )?,
+            if adaptive {
+                paper(&adaptive::STATIC)?
+            } else {
+                make(
+                    if METRICS != 0 && observed {
+                        include_bytes!("../shaders/ddgi/variability-metrics-trace.spv")
+                    } else if METRICS != 0 && tracking.is_some() {
+                        include_bytes!("../shaders/ddgi/tracked-metrics-trace.spv")
+                    } else if METRICS != 0 {
+                        include_bytes!("../shaders/ddgi/metrics-trace.spv")
+                    } else if observed {
+                        include_bytes!("../shaders/ddgi/variability-trace.spv")
+                    } else if tracking.is_some() {
+                        include_bytes!("../shaders/ddgi/tracked-trace.spv")
+                    } else {
+                        include_bytes!("../shaders/ddgi/trace.spv")
+                    },
+                    [64, 1, 1],
+                    DispatchWorkgroups::Fixed([updates, 1, 1]),
+                    &trace_slots,
+                    Some(scene.clone()),
+                )?
+            },
+            if adaptive {
+                paper(&adaptive::RESOLVE)?
+            } else {
+                make(
+                    if observed {
+                        include_bytes!("../shaders/ddgi/variability-blend.spv")
+                    } else if tracking.is_some() {
+                        include_bytes!("../shaders/ddgi/tracked-blend.spv")
+                    } else {
+                        include_bytes!("../shaders/ddgi/blend.spv")
+                    },
+                    [64, 1, 1],
+                    DispatchWorkgroups::Fixed([updates, 1, 1]),
+                    &blend_slots,
+                    None,
+                )?
+            },
             make(
                 include_bytes!("../shaders/ddgi/sample.spv"),
                 [64, 1, 1],
@@ -256,33 +314,9 @@ impl PreparedDdgi {
             )?);
         }
         if adaptive {
-            let mut pilot_slots = trace_slots.clone();
-            pilot_slots[4].0 = Update;
-            programs.push(make(
-                include_bytes!("../shaders/ddgi/adgi-pilot-trace.spv"),
-                [64, 1, 1],
-                DispatchWorkgroups::Fixed([updates, 1, 1]),
-                &pilot_slots,
-                Some(scene.clone()),
-            )?);
-            programs.push(make(
-                include_bytes!("../shaders/ddgi/adgi-pilot-blend.spv"),
-                [64, 1, 1],
-                DispatchWorkgroups::Fixed([updates, 1, 1]),
-                &blend_slots,
-                None,
-            )?);
-            programs.push(make(
-                include_bytes!("../shaders/ddgi/adgi-schedule.spv"),
-                [64, 1, 1],
-                DispatchWorkgroups::Fixed([updates.div_ceil(64), 1, 1]),
-                &[
-                    (Read, full_frame),
-                    (Update, convergence_bytes),
-                    (Read, atlas_bytes),
-                ],
-                None,
-            )?);
+            for stage in &adaptive::STAGES {
+                programs.push(paper(stage)?);
+            }
         }
         let placement_groups = DispatchWorkgroups::Fixed([probes.div_ceil(64), 1, 1]);
         programs.push(make(
@@ -358,14 +392,22 @@ impl PreparedDdgi {
             (4, "prepare DDGI slots", placement > 4),
             (placement, "evaluate DDGI placement", true),
             (placement + 1, "commit DDGI placement", true),
-            (6, "trace DDGI pilots", placement > 6),
-            (7, "integrate DDGI pilots", placement > 6),
-            (8, "select DDGI chains", placement > 6),
-            (0, "trace DDGI rays", true),
-            (1, "integrate DDGI probes", true),
         ]
         .into_iter()
         .filter(|entry| entry.2)
+        .chain(
+            adaptive::ordered()
+                .filter(move |_| placement > 6)
+                .map(|s| (s.index, s.name, true)),
+        )
+        .chain(
+            [
+                (0, "trace DDGI rays", placement <= 6),
+                (1, "integrate DDGI probes", placement <= 6),
+            ]
+            .into_iter()
+            .filter(|entry| entry.2),
+        )
         .map(|(i, name, _)| (name, &self.programs[i]))
     }
     /// Upload one immutable snapshot for all consumers. Reset the atlas when
@@ -464,6 +506,9 @@ impl PreparedDdgi {
             key[161] = config.updates().to_le_bytes();
             key[162] = u32::from(config.adgi).to_le_bytes();
             key[163] = obs.delta_seconds.to_le_bytes();
+            if config.adgi {
+                key[164] = config.chain_samples.to_le_bytes();
+            }
             key[176] = config.variability.unwrap_or(-1.).to_le_bytes();
         }
         let bytes = config.frame_bytes();
@@ -535,6 +580,7 @@ impl PreparedDdgi {
             slot(2, b.atlas, self.atlas_bytes),
             slot(3, b.rays, self.ray_bytes),
             slot(4, b.rays, self.ray_bytes),
+            slot(5, b.placement, self.placement_bytes),
         ];
         let mut blend = [
             slot(0, b.rays, self.ray_bytes),
@@ -543,6 +589,10 @@ impl PreparedDdgi {
             slot(3, b.rays, self.ray_bytes),
         ];
         let extra = usize::from(convergence.is_some());
+        const METRICS: usize = cfg!(feature = "vulkan-diagnostics") as usize;
+        if METRICS != 0 && extra == 0 {
+            trace[4] = slot(4, b.placement, self.placement_bytes);
+        }
         if let Some((buffer, size)) = convergence {
             trace[4] = slot(4, buffer, size);
             blend[3] = slot(3, buffer, size);
@@ -550,19 +600,33 @@ impl PreparedDdgi {
         if let Some((buffer, size)) =
             convergence.filter(|_| self.tracking.is_some_and(|config| config.adgi))
         {
-            g.dispatch("trace DDGI pilots", &self.programs[6], &trace)?;
-            g.dispatch("integrate DDGI pilots", &self.programs[7], &blend)?;
-            g.dispatch(
-                "select DDGI chains",
-                &self.programs[8],
-                &[
-                    slot(0, b.frame, frame_bytes),
-                    slot(1, buffer, size),
-                    slot(2, b.atlas, self.atlas_bytes),
-                ],
-            )?;
+            let simple = [
+                slot(0, b.frame, frame_bytes),
+                slot(1, buffer, size),
+                slot(2, b.atlas, self.atlas_bytes),
+            ];
+            let tracing = [
+                slot(0, b.world, self.world_bytes),
+                slot(1, b.frame, frame_bytes),
+                slot(2, b.atlas, self.atlas_bytes),
+                slot(3, buffer, size),
+                slot(4, b.placement, self.placement_bytes),
+            ];
+            for stage in adaptive::ordered() {
+                let bindings = if stage.traces {
+                    &tracing[..4 + METRICS]
+                } else {
+                    &simple[..]
+                };
+                g.dispatch(stage.name, &self.programs[stage.index], bindings)?;
+            }
+            return Ok(());
         }
-        g.dispatch("trace DDGI rays", &self.programs[0], &trace[..4 + extra])?;
+        g.dispatch(
+            "trace DDGI rays",
+            &self.programs[0],
+            &trace[..4 + extra + METRICS],
+        )?;
         g.dispatch(
             "integrate DDGI probes",
             &self.programs[1],

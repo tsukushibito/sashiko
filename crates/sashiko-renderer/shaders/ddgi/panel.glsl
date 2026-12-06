@@ -10,6 +10,9 @@ bool panelVisible(uint source, vec3 p, vec3 n, vec3 target) {
         if (i != source && panelDistance(panels[i], start, d, r - eps) < r - eps)
             return false;
     rayQueryEXT q;
+#ifdef DDGI_METRICS
+    countRay(5u);
+#endif
     rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
                           gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 255, start, eps,
                           d, r - eps);

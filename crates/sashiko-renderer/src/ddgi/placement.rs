@@ -28,6 +28,16 @@ impl DdgiPlacement {
     pub fn initial_data(&self) -> &[u8] {
         self.data.as_flattened()
     }
+    /// Offset of eight u32 counters per physical probe: classification, pilot,
+    /// static lighting, dynamic lighting, reverse visibility, shadow, placement,
+    /// and one reserved word. Reset at every placement dispatch.
+    #[cfg(feature = "vulkan-diagnostics")]
+    pub fn ray_count_offset(&self) -> u64 {
+        let probes = self
+            .tracking
+            .map_or(self.volume.probe_count(), DdgiTracking::probes);
+        self.initial_data().len() as u64 - u64::from(probes) * 32
+    }
 
     fn build(
         volume: DdgiVolume,
@@ -85,6 +95,8 @@ impl DdgiPlacement {
             }
             data[row * 4 + 3] = (end as u32).to_le_bytes();
         }
+        #[cfg(feature = "vulkan-diagnostics")]
+        data.resize(data.len() + 8 * probes as usize, [0; 4]);
         Ok(Self {
             volume,
             tracking,

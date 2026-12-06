@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 32) in;
+layout(std430, binding = 0) buffer Words { uint state[]; };
+#include "adgi-cache.glsl"
+#include "adgi-accumulate.glsl"
+void main() {
+  uint i = gl_LocalInvocationID.x;
+  float value = uintBitsToFloat(state[i]);
+  state[32u + i] = adgiUpdateLight(0u, value * vec3(1., .5, .25), 63u);
+  state[64u + i] = adgiUpdateMoments(0u, value, 63u);
+  adgiStoreLight(96u, vec3(.75), 63u);
+  adgiStoreDistance(97u, .75, 10u);
+  if (i == 0u) {
+    uint word = 0u;
+    for (uint j = 0u; j < 192u; ++j)
+      word = adgiUpdateLight(word, vec3(j < 64u ? 1. : 0.), 63u);
+    state[98u] = word;
+  }
+}

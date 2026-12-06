@@ -103,9 +103,10 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
             vp[0][0] = -1.;
             vp[2][2] = -1.;
         }
+        let anchor = |step| if step >= 364 { [2., 0., 0.] } else { [0.; 3] };
         let camera = DdgiCamera {
-            previous: [0.; 3],
-            current: [0.; 3],
+            previous: anchor(frame.saturating_sub(1)),
+            current: anchor(frame),
         };
         let observation = DdgiObservation {
             view_projection: vp,
@@ -182,7 +183,7 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
                     "volume did not settle before the next event at {frame}"
                 );
             }
-            if matches!(frame, 0 | 32 | 288 | 320 | 344) {
+            if matches!(frame, 0 | 32 | 288 | 320 | 344 | 364) {
                 assert_eq!(sleep, 0, "stale sleep at {frame}");
             }
         }
@@ -202,6 +203,197 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         }
     }
     assert!(lit_peak > 0., "lighting change failed to reach the atlas");
+    drop(ddgi);
+    drop(rt);
+    assert!(monitor.report().is_clean(), "{:?}", monitor.report());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
+-> Result<(), Box<dyn Error>> {
+    let triangles = [
+        [[-0.35, -5., -5.], [-0.35, 5., -5.], [-0.35, 5., 5.]],
+        [[-0.35, -5., -5.], [-0.35, 5., 5.], [-0.35, -5., 5.]],
+    ];
+    let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        Default::default(),
+        ValidationMode::Required,
+    )?;
+    let mut rt = scene.runtime;
+    let monitor = rt.validation_monitor();
+    let grid = DdgiVolume::new([-1.; 3], [1.; 3], [3; 3])?.with_max_ray_distance(8.)?;
+    let tracking = DdgiTracking::new(grid, 27, None, false)?.with_adaptive_sampling();
+    let placement = DdgiPlacement::tracked(tracking, &triangles)?;
+    let mut ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
+    let sizes = [
+        64,
+        tracking.frame_bytes(),
+        tracking.ray_bytes(),
+        tracking.atlas_bytes(),
+        tracking.convergence_bytes(),
+        placement.initial_data().len() as u64,
+    ];
+    let cap = GraphCapacity {
+        upload_bytes: sizes.iter().sum::<u64>() as usize,
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(ddgi.programs())?;
+    let mut pool = GraphPool::new(cap, 8)?;
+    let buffers = sizes
+        .map(|size| rt.create_buffer("directional fixture", BufferDesc { size }))
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let materials: Vec<u8> = [1f32, 0., 0., 0., 1., 1., 1., 0.]
+        .repeat(2)
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let mut directions = [0u32; 2];
+    for frame in 0..56 {
+        let mut g = pool.begin()?;
+        let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
+            Ok(g.import_buffer("directional fixture", &rt.refresh_buffer(buffers[i].key())?)?)
+        };
+        let b = DdgiBuffers {
+            world: import(0)?,
+            frame: import(1)?,
+            rays: import(2)?,
+            atlas: import(3)?,
+            placement: import(5)?,
+        };
+        let convergence = import(4)?;
+        if frame == 0 {
+            g.upload_buffer("materials", b.world, 0, &materials)?;
+            g.export_buffer(b.world)?;
+            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
+            for (buffer, size) in [(b.atlas, sizes[3]), (convergence, sizes[4])] {
+                g.upload_buffer("clear", buffer, 0, &vec![0; size as usize])?;
+            }
+        }
+        ddgi.update_observed_camera(
+            &mut g,
+            b,
+            DdgiCamera {
+                previous: [0.; 3],
+                current: [0.; 3],
+            },
+            DdgiLighting {
+                frame,
+                seed: 73,
+                sky: [if frame == 55 { 1. } else { 0.2 }; 3],
+                panels: &[],
+            },
+            DdgiObservation {
+                view_projection: IDENTITY,
+                delta_seconds: 1. / 60.,
+                scene_revision: 0,
+                convergence,
+            },
+        )?;
+        g.export_buffer(convergence)?;
+        g.export_buffer(b.atlas)?;
+        // Center site in the 3³ grid. Read the prior, raw cache and frozen feedback
+        // together, so an accidentally reversed ray or cache lookup is observable.
+        let record = (frame >= 54)
+            .then(|| {
+                g.readback_buffer(
+                    "center cache",
+                    convergence,
+                    4 * (384 + 3 * 27 + 402 * 13),
+                    4 * 402,
+                )
+            })
+            .transpose()?;
+        let chains = g.readback_buffer(
+            "accepted chain endpoints",
+            convergence,
+            sizes[4] - 27 * 16,
+            27 * 16,
+        )?;
+        let proxy =
+            g.readback_buffer("selected octants", convergence, 4 * (384 + 3 * 27 + 72), 4)?;
+        let mut done = rt
+            .submit(&g.compile()?)?
+            .wait(Duration::from_secs(30))?
+            .ok_or("ADGI timeout")?;
+        let mut endpoints = [0u8; 27 * 16];
+        done.readback_into(chains, &mut endpoints)?;
+        if (8..55).contains(&frame) {
+            for chain in endpoints.as_chunks::<16>().0 {
+                if u32::from_le_bytes(chain[..4].try_into()?) == 13 {
+                    let x = i16::from_le_bytes(chain[4..6].try_into()?);
+                    directions[usize::from(x < 0)] += 1;
+                }
+            }
+        }
+        let mut mask = [0u8; 4];
+        done.readback_into(proxy, &mut mask)?;
+        if frame == 54 {
+            assert_eq!(u32::from_le_bytes(mask), 0);
+        }
+        if frame == 55 {
+            assert_ne!(u32::from_le_bytes(mask), 0);
+        }
+        if let Some(token) = record {
+            let mut bytes = [0u8; 4 * 402];
+            done.readback_into(token, &mut bytes)?;
+            let words: [u32; 402] =
+                std::array::from_fn(|i| u32::from_le_bytes(bytes.as_chunks::<4>().0[i]));
+            let scalar = |i: usize| f32::from_bits(words[i]);
+            assert_eq!(words[73], 1);
+            let hemisphere = |start: usize, side: usize| {
+                (0..4).map(|o| scalar(start + 2 * o + side)).sum::<f32>()
+            };
+            assert!(
+                hemisphere(56, 0) > hemisphere(56, 1),
+                "static guide must favor +X"
+            );
+            assert!(
+                hemisphere(394, 1) > hemisphere(394, 0),
+                "the lit wall must appear on -X"
+            );
+            let depths = |column: usize| {
+                // Equatorial ±X texels on the 16x16 octahedron.
+                let observed: Vec<_> = (6..10)
+                    .flat_map(|row| [column, column + 1].map(|col| words[138 + 16 * row + col]))
+                    .filter(|w| w >> 26 > 0)
+                    .collect();
+                assert!(
+                    !observed.is_empty(),
+                    "missing visibility at column {column}"
+                );
+                observed.iter().map(|w| w & 8191).sum::<u32>() / observed.len() as u32
+            };
+            assert!(
+                depths(0) < depths(14),
+                "visibility must preserve the wall on -X"
+            );
+            let change = (0..8).map(|o| scalar(4 * o + 3)).fold(0.0f32, f32::max);
+            if frame == 54 {
+                assert_eq!(change, 0.);
+            } else {
+                assert!(
+                    change > 0.1,
+                    "lighting-only change must trigger within the pilot pair"
+                );
+            }
+        }
+    }
+    eprintln!("center chain endpoints [+X, -X] = {directions:?}");
+    assert!(
+        directions[0] > directions[1],
+        "accepted distribution must favor the open hemisphere"
+    );
     drop(ddgi);
     drop(rt);
     assert!(monitor.report().is_clean(), "{:?}", monitor.report());

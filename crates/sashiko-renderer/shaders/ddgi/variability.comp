@@ -4,6 +4,7 @@
 #define DDGI_FRAME_BINDING 0
 #include "frame.glsl"
 #include "variability.glsl"
+#include "adgi-layout.glsl"
 layout(local_size_x = 64) in;
 layout(std430, binding = 1) buffer Convergence { uint state[]; };
 // Immutable snapshot copied by the host into the tail of the frame buffer:
@@ -46,9 +47,9 @@ void main() {
             state[at + 2u] = 0u;
             uint probe = level * n + i;
             if (plan[key + 162u] != 0u && (frame.x == 0u || (plan[probe] & 0x80000000u) != 0u)) {
-                uint base = headerWords + 3u * n * levels + 32u * probe;
-                if (base + 32u <= uint(state.length())) {
-                    for (uint j = 0u; j < 32u; ++j)
+                uint base = paperBase(n * levels, probe);
+                if (base + adgiWords <= uint(state.length())) {
+                    for (uint j = 0u; j < adgiWords; ++j)
                         state[base + j] = 0u;
                 }
             }

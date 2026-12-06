@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "adgi-pass.glsl"
+layout(local_size_x = 8) in;
+void main() {
+  uint p = gl_WorkGroupID.x, o = gl_LocalInvocationID.x;
+  if (!paperReady() || p >= probeCount() || state[control(p)] != 0u || proxyOf(p) != p)
+    return;
+  uvec3 first = logicalCoordOf(p);
+  float peak = 0.;
+  for (uint i = 0u; i < 27u; ++i) {
+    uvec3 q = first + uvec3(i % 3u, i / 3u % 3u, i / 9u);
+    if (any(greaterThanEqual(q, gridSize())))
+      continue;
+    uint base = recordBase(physicalSlot(q, p / levelSize()));
+    peak = max(peak, uintBitsToFloat(state[base + dynamicGuide + o]));
+  }
+  state[recordBase(p) + proxyWeight + o] = floatBitsToUint(peak);
+}

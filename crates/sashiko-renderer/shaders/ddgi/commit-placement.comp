@@ -11,7 +11,7 @@ layout(std430, binding = 2) buffer Placement { uvec4 rows[]; };
 #include "variability.glsl"
 layout(std430, binding = 3) buffer Convergence { uint state[]; };
 #ifdef ADGI
-#include "adgi.glsl"
+#include "adgi-layout.glsl"
 #endif
 #endif
 void main() {
@@ -58,21 +58,9 @@ void main() {
 #ifdef ADGI
   if (uint(plan.length()) < 177u)
     return;
-  uint total = plan[uint(plan.length()) - 177u + 161u];
-  if (total > 65535u || !validAdaptive(slots, total))
-    return;
-  uint base = octantBase(slots, p, 0u);
-  for (uint i = 0u; i < 32u; ++i)
-    state[base + i] = 0u;
-  uint near = nearBudget(total);
-  uint lane = p < levelSize()
-                  ? p % near
-                  : near + (p - levelSize()) % max(1u, total - near);
-  if (lane < total) {
-    base = chainBase(slots, lane);
-    for (uint i = 0u; i < 3u; ++i)
-      atomicExchange(state[base + i], 0u);
-  }
+  uint base = paperBase(slots,p);
+  if (base+adgiWords > uint(state.length())) return;
+  for (uint i=0u;i<adgiWords;++i) state[base+i]=0u;
 #endif
 #endif
 }

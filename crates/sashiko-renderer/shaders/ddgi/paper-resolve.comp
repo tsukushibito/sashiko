@@ -1,0 +1,106 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define PAPER_RESOLVE
+#include "adgi-pass.glsl"
+layout(local_size_x = 64) in;
+shared vec4 radiance[64];
+shared vec3 directions[64];
+shared vec3 visibility[256];
+shared float variation[36];
+float triangleArea(vec3 a, vec3 b, vec3 c) {
+  return 2. * atan(abs(dot(a, cross(b, c))), 1. + dot(a, b) + dot(b, c) + dot(c, a));
+}
+float solidAngle(uint i) {
+  vec2 uv = vec2(i % 8u, i / 8u) * .25 - 1.;
+  vec3 a = octDecode(uv), b = octDecode(uv + vec2(.25, 0)), c = octDecode(uv + vec2(.25)),
+       d = octDecode(uv + vec2(0, .25));
+  // Split along the octahedron's fold where it crosses a texel.
+  return uv.x * uv.y >= 0. ? triangleArea(a, b, d) + triangleArea(b, c, d)
+                           : triangleArea(a, b, c) + triangleArea(a, c, d);
+}
+void main() {
+  uint p = gl_WorkGroupID.x, i = gl_LocalInvocationID.x;
+  if (!paperReady() || p >= probeCount() || state[control(p)] != 0u)
+    return;
+  uint base = recordBase(p), dst = p * probeStride;
+  if (state[base + activeWord] == 0u) {
+    if (i == 0u) {
+      atlas[dst + metadata].w = -1.;
+      uint at = observation(p);
+      state[at] = min(state[at], 65534u) + 1u;
+      state[at + 1u] = 0u;
+      state[at + 2u] = 0u;
+    }
+    return;
+  }
+  float span = length(levelStep(p / levelSize()).xyz);
+  uint light = state[base + lightCache + i];
+  radiance[i] = vec4(adgiDecodeLight(light), light >> 26u != 0u ? solidAngle(i) : 0.);
+  directions[i] = texelDirection(i, 8u);
+  for (uint j = i; j < 256u; j += 64u) {
+    uint m = state[base + depthCache + j];
+    visibility[j] = vec3(adgiDecodeMoments(m) * vec2(span, span * span), float(m >> 26u != 0u));
+  }
+  barrier();
+  if (i < 8u) {
+    float sum = 0., norm = 0.;
+    for (uint j = 0u; j < 64u; ++j)
+      if (octantOf(directions[j]) == i) {
+        sum += radiance[j].w * dot(radiance[j].rgb, vec3(.2126, .7152, .0722));
+        norm += radiance[j].w;
+      }
+    state[base + feedbackMip + i] = floatBitsToUint(sum / max(norm, 1e-12));
+  }
+  // Convert to the shared RTXGI receiver ABI only after updating the native
+  // caches. The published tiles do not feed their history into the cache.
+  if (i < lightInterior * lightInterior) {
+    vec3 n = texelDirection(i, lightInterior), sum = vec3(0);
+    float norm = 0.;
+    for (uint j = 0u; j < 64u; ++j) {
+      float w = max(0., dot(n, directions[j])) * radiance[j].w;
+      sum += w * radiance[j].rgb;
+      norm += w;
+    }
+    uint address = dst + interiorIndex(i, lightInterior);
+    vec3 value = pow(sum / max(2. * norm, 1e-12), vec3(.2));
+    variation[i] = length(value - atlas[address].rgb) / max(length(value), .001);
+    atlas[address] = vec4(value, 1);
+  }
+  for (uint j = i; j < distanceInterior * distanceInterior; j += 64u) {
+    uvec4 ids;
+    vec4 w;
+    octWeights(texelDirection(j, distanceInterior), 16u, ids, w);
+    vec2 moments = vec2(0);
+    float norm = 0.;
+    for (uint k = 0u; k < 4u; ++k) {
+      uint folded = foldedIndex(uvec2(ids[k] % 18u, ids[k] / 18u), 16u);
+      uint bin = (folded / 18u - 1u) * 16u + folded % 18u - 1u;
+      vec3 sampleValue = visibility[bin];
+      moments += w[k] * sampleValue.z * sampleValue.xy;
+      norm += w[k] * sampleValue.z;
+    }
+    moments = norm > 0. ? moments / norm : vec2(span, span * span);
+    atlas[dst + distanceBase + interiorIndex(j, distanceInterior)] = vec4(.5 * moments, 0, 1);
+  }
+  memoryBarrierBuffer();
+  barrier();
+  for (uint tile = 0u; tile < 2u; ++tile) {
+    uint width = tile == 0u ? lightInterior : distanceInterior, stride = width + 2u;
+    uint start = dst + (tile == 0u ? 0u : distanceBase);
+    for (uint j = i; j < stride * stride; j += 64u) {
+      uint from = foldedIndex(uvec2(j % stride, j / stride), width);
+      if (j != from)
+        atlas[start + j] = atlas[start + from];
+    }
+  }
+  if (i == 0u) {
+    atlas[dst + metadata].w = 1.;
+    float sum = 0.;
+    for (uint j = 0u; j < 36u; ++j)
+      sum += variation[j];
+    uint at = observation(p);
+    state[at] = min(state[at], 65534u) + 1u;
+    state[at + 1u] = floatBitsToUint(sum / 36.);
+    state[at + 2u] = 1u;
+  }
+}

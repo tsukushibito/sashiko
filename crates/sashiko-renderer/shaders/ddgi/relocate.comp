@@ -99,6 +99,9 @@ bool before(ivec3 a, ivec3 b) {
 }
 uvec2 witnesses(uint level, ivec3 cell, uint slots) {
   uint first = rows[level].w, count = rows[2][level], cap = uint(rows.length());
+#ifdef PLACEMENT_METRICS
+  cap -= 2u * slots;
+#endif
   if (first < proposal(slots) || first >= cap || count >= cap - first)
     return uvec2(0);
   uint lo = 0u, hi = count;
@@ -148,6 +151,10 @@ void main() {
   uint at = proposal(probe), level = probe / levelSize();
   rows[at].w = 0u;
 #ifdef PLACEMENT_METRICS
+  if (uint(rows.length()) < proposal(slots) + 2u * slots) return;
+  uint counterRow = uint(rows.length()) - 2u * (slots - probe);
+  rows[counterRow] = uvec4(0);
+  rows[counterRow + 1u] = uvec4(0);
   rows[at + 1u].w = 0u;
 #endif
   if (level > 1u || !validGrid() || (frame.w != 0u && frame.y == 0u))
@@ -299,5 +306,6 @@ void main() {
   }
 #ifdef PLACEMENT_METRICS
   rows[at + 1u].w = queries;
+  rows[counterRow + 1u].z = queries;
 #endif
 }

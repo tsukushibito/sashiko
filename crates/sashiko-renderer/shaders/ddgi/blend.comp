@@ -9,9 +9,6 @@ layout(std430, binding = 1) buffer History { vec4 atlas[]; };
 #ifdef VARIABILITY
 #include "variability.glsl"
 layout(std430, binding = 3) buffer Convergence { uint state[]; };
-#ifdef ADGI
-#include "adgi.glsl"
-#endif
 shared float variation[36];
 #endif
 shared vec4 oldData;
@@ -33,17 +30,6 @@ void main() {
     uint lane = probe;
 #ifdef TRACKED
     uint slots = uint(atlas.length()) / probeStride;
-#ifdef ADGI
-    if (!validAdaptive(slots, gl_NumWorkGroups.x))
-        return;
-#ifdef PILOT
-    probe = pilotProbe(lane, gl_NumWorkGroups.x);
-    if (!pilotVisible(probe, lane, gl_NumWorkGroups.x))
-        return;
-#else
-    probe = chosenProbe(slots, lane, gl_NumWorkGroups.x);
-#endif
-#else
     if (slots + lane >= uint(plan.length()))
         return;
     probe = plan[slots + lane];
@@ -51,7 +37,6 @@ void main() {
     // cannot make two workgroups write the same probe in a trusted dispatch.
     if (probe >= slots || (plan[probe] & 0x7fffffffu) != lane + 1u)
         return;
-#endif
 #ifdef VARIABILITY
     uint record = observation(probe);
     if (record + 2u >= uint(state.length()) || state[control(probe)] != 0u)
@@ -63,10 +48,8 @@ void main() {
     vec3 spacing = levelStep(probe / levelSize()).xyz;
     if (bin == 0u) {
         oldData = atlas[base + metadata];
-#ifndef PILOT
         float activeStatus = classify(source, spacing);
         atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
-#endif
     }
     barrier();
     if (oldData.w < 0.) {
@@ -78,16 +61,8 @@ void main() {
 #endif
         return;
     }
-#ifdef PILOT
-    const uint first = 0u, end = 8u;
-    const float history = 0.9989091; // pow(0.97, 8 / 224)
-#elif defined(ADGI)
-    const uint first = fixedRayCount, end = raysPerProbe - 8u;
-    const float history = 0.97;
-#else
     const uint first = fixedRayCount, end = raysPerProbe;
     const float history = 0.97;
-#endif
     for (uint i = bin + first; i < end; i += gl_WorkGroupSize.x) {
         Ray ray = rays[source + i];
         rayDirection[i] = ray.directionDistance;
