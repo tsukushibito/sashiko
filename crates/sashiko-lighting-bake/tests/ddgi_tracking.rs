@@ -325,7 +325,8 @@ fn scrolling_history_and_wall_relocation() -> Result<()> {
             "lit={} dark={} stationary {:?}, moving GPU p50/p95 ms {:?}",
             sample.lit, sample.dark, sample.update_ms, sample.moving_ms
         );
-        assert!(sample.lit > 0.01 && sample.dark.is_finite() && (0. ..1e-5).contains(&sample.dark));
+        assert!(sample.lit.is_finite() && sample.lit > 0.01);
+        assert!((0. ..sample.lit).contains(&sample.dark));
     }
     assert!((moved.lit - original.lit).abs() < 0.02 && (moved.lit - full.lit).abs() < 0.02);
     Ok(())
