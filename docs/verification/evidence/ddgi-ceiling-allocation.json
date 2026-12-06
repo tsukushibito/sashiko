@@ -1,0 +1,750 @@
+{
+  "factorial": {
+    "target": 2342423.296875,
+    "calibration": {
+      "96": 1963411.140625,
+      "119": 2332228.796875
+    },
+    "balanced_steps": 119,
+    "guided_budget": [
+      67,
+      11911
+    ],
+    "runs": {
+      "guided-float-73": {
+        "mean": 0.00014897972666666666,
+        "cycles_ratio": 0.34585911135800146,
+        "linear_mad": 2.1096488350131776e-05,
+        "relative_linear_mad": 0.1416064374808119,
+        "display_mad": 1.4106375596833334,
+        "luminance_p10_p50_p90": [
+          4.6601200000000004e-05,
+          0.0001157115,
+          0.00028771870000000025
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          335813.89,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2343927.89,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.258333333333,
+        "effective_static_probes": 2269.857828537427,
+        "max_static_per_probe": 1127.6766666666667
+      },
+      "balanced-float-73": {
+        "mean": 0.00018888312333333333,
+        "cycles_ratio": 0.4384955634450562,
+        "linear_mad": 1.714191140219721e-05,
+        "relative_linear_mad": 0.09075406579308758,
+        "display_mad": 1.1554835985333334,
+        "luminance_p10_p50_p90": [
+          0.0001244905,
+          0.00017709349999999997,
+          0.0002722595
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342748.7833333333,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332252.783333333,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "balanced-packed-73": {
+        "mean": 1.469178e-05,
+        "cycles_ratio": 0.03410723115660117,
+        "linear_mad": 1.12419789914594e-05,
+        "relative_linear_mad": 0.7651883564455362,
+        "display_mad": 1.1650516167166667,
+        "luminance_p10_p50_p90": [
+          1.9590000000000003e-07,
+          2.5505e-06,
+          4.321720000000001e-05
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342748.7833333333,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332252.783333333,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "guided-packed-73": {
+        "mean": 3.1357334999999994e-05,
+        "cycles_ratio": 0.07279661642768814,
+        "linear_mad": 1.4183600555361071e-05,
+        "relative_linear_mad": 0.4523216196580824,
+        "display_mad": 1.2649309696166666,
+        "luminance_p10_p50_p90": [
+          1.386e-07,
+          3.375e-06,
+          0.00011011610000000008
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          334309.39,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342423.39,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.4616666666666,
+        "effective_static_probes": 2262.3544066473182,
+        "max_static_per_probe": 1135.03
+      },
+      "off-73": {
+        "mean": 1.2707616666666667e-05,
+        "cycles_ratio": 0.02950096033969183,
+        "linear_mad": 2.974115469852125e-07,
+        "relative_linear_mad": 0.02340419567151033,
+        "display_mad": 0.020723315833333335,
+        "luminance_p10_p50_p90": [
+          1.10324e-05,
+          1.27935e-05,
+          1.43151e-05
+        ],
+        "rays": [
+          382976.0,
+          0.0,
+          1414784.0,
+          0.0,
+          0.0,
+          544561.8216666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342321.821666667,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 6316.0,
+        "effective_static_probes": 6316.0,
+        "max_static_per_probe": 224.0
+      },
+      "guided-float-91": {
+        "mean": 0.00019010615666666664,
+        "cycles_ratio": 0.4413348572959189,
+        "linear_mad": 3.0387581884806675e-05,
+        "relative_linear_mad": 0.1598453328267977,
+        "display_mad": 1.8205780352833332,
+        "luminance_p10_p50_p90": [
+          6.81597e-05,
+          0.00016200900000000001,
+          0.00036785670000000003
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          335668.93166666664,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2343782.9316666666,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.3933333333334,
+        "effective_static_probes": 2269.9952098379317,
+        "max_static_per_probe": 1130.9
+      },
+      "balanced-float-91": {
+        "mean": 0.00017867963499999998,
+        "cycles_ratio": 0.41480798200913194,
+        "linear_mad": 1.5760424296603208e-05,
+        "relative_linear_mad": 0.08820492775577479,
+        "display_mad": 1.09744744315,
+        "luminance_p10_p50_p90": [
+          0.0001178103,
+          0.0001696545,
+          0.0002533196
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342739.96166666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332243.9616666664,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "balanced-packed-91": {
+        "mean": 1.2768623333333333e-05,
+        "cycles_ratio": 0.029642588412130546,
+        "linear_mad": 1.0028880452582201e-05,
+        "relative_linear_mad": 0.7854316155134083,
+        "display_mad": 1.0446035347333336,
+        "luminance_p10_p50_p90": [
+          1.777e-07,
+          2.468e-06,
+          3.3227100000000006e-05
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342739.96166666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332243.9616666664,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "guided-packed-91": {
+        "mean": 5.897172666666668e-05,
+        "cycles_ratio": 0.13690392267811674,
+        "linear_mad": 2.404854008553409e-05,
+        "relative_linear_mad": 0.40779779472062405,
+        "display_mad": 1.9197146832833332,
+        "luminance_p10_p50_p90": [
+          3.286000000000002e-07,
+          1.05455e-05,
+          0.00018580670000000002
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          334202.52166666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342316.5216666665,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.3783333333336,
+        "effective_static_probes": 2260.441521147823,
+        "max_static_per_probe": 1135.9666666666667
+      },
+      "off-91": {
+        "mean": 1.3159498333333333e-05,
+        "cycles_ratio": 0.030550011745337037,
+        "linear_mad": 3.105589145536308e-07,
+        "relative_linear_mad": 0.023599601343994813,
+        "display_mad": 0.031140215699999998,
+        "luminance_p10_p50_p90": [
+          1.1003700000000001e-05,
+          1.2443e-05,
+          1.65413e-05
+        ],
+        "rays": [
+          382976.0,
+          0.0,
+          1414784.0,
+          0.0,
+          0.0,
+          544564.1383333333,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342324.138333333,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 6316.0,
+        "effective_static_probes": 6316.0,
+        "max_static_per_probe": 224.0
+      },
+      "guided-float-113": {
+        "mean": 0.00016867794666666666,
+        "cycles_ratio": 0.39158888289784105,
+        "linear_mad": 2.4475665505807206e-05,
+        "relative_linear_mad": 0.14510293722139536,
+        "display_mad": 1.5630042362166667,
+        "luminance_p10_p50_p90": [
+          5.82622e-05,
+          0.000124717,
+          0.0003386441000000001
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          336034.44,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2344148.44,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.23,
+        "effective_static_probes": 2269.011898473573,
+        "max_static_per_probe": 1130.0166666666667
+      },
+      "balanced-float-113": {
+        "mean": 0.00020844280166666665,
+        "cycles_ratio": 0.4839037080173111,
+        "linear_mad": 1.9441916770653108e-05,
+        "relative_linear_mad": 0.0932721908130166,
+        "display_mad": 1.2435022330166665,
+        "luminance_p10_p50_p90": [
+          0.0001398717,
+          0.0002026145,
+          0.00028331280000000003
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342757.9066666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332261.9066666667,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "balanced-packed-113": {
+        "mean": 1.6051305e-05,
+        "cycles_ratio": 0.037263392863227475,
+        "linear_mad": 1.3095775118794108e-05,
+        "relative_linear_mad": 0.8158698073953556,
+        "display_mad": 1.3595273403333334,
+        "luminance_p10_p50_p90": [
+          1.446e-07,
+          3.3865e-06,
+          4.21228e-05
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          788732.0,
+          0.0,
+          788732.0,
+          342757.9066666667,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2332261.9066666667,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3314.0,
+        "effective_static_probes": 3314.0,
+        "max_static_per_probe": 238.0
+      },
+      "guided-packed-113": {
+        "mean": 4.3510575e-05,
+        "cycles_ratio": 0.10101058137826947,
+        "linear_mad": 2.2257869037057757e-05,
+        "relative_linear_mad": 0.5115507905160471,
+        "display_mad": 1.8818656746833335,
+        "luminance_p10_p50_p90": [
+          2.6250000000000003e-07,
+          6.076e-06,
+          0.00013811650000000007
+        ],
+        "rays": [
+          382976.0,
+          29064.0,
+          798037.0,
+          0.0,
+          798037.0,
+          334462.43833333335,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342576.4383333335,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 3302.295,
+        "effective_static_probes": 2258.392772672892,
+        "max_static_per_probe": 1142.6283333333333
+      },
+      "off-113": {
+        "mean": 1.3237520000000001e-05,
+        "cycles_ratio": 0.030731140445890908,
+        "linear_mad": 3.0178168592461435e-07,
+        "relative_linear_mad": 0.022797448912229356,
+        "display_mad": 0.026994362350000002,
+        "luminance_p10_p50_p90": [
+          1.19102e-05,
+          1.3048499999999999e-05,
+          1.47833e-05
+        ],
+        "rays": [
+          382976.0,
+          0.0,
+          1414784.0,
+          0.0,
+          0.0,
+          544536.4483333334,
+          0.0,
+          0.0
+        ],
+        "total_rays": 2342296.4483333332,
+        "max_dynamic": 0.0,
+        "max_relocation": 0.0,
+        "distinct_static_probes": 6316.0,
+        "effective_static_probes": 6316.0,
+        "max_static_per_probe": 224.0
+      }
+    },
+    "effects": {
+      "display_mad-73": {
+        "packing_guided": -0.14570659006666675,
+        "packing_balanced": 0.009568018183333304,
+        "guiding_packed": 0.09987935289999994,
+        "guiding_float": 0.25515396115,
+        "interaction": -0.15527460825000006
+      },
+      "linear_mad-73": {
+        "packing_guided": -6.912887794770705e-06,
+        "packing_balanced": -5.899932410737809e-06,
+        "guiding_packed": 2.941621563901671e-06,
+        "guiding_float": 3.954576947934567e-06,
+        "interaction": -1.0129553840328956e-06
+      },
+      "relative_linear_mad-73": {
+        "packing_guided": 0.31071518217727045,
+        "packing_balanced": 0.6744342906524486,
+        "guiding_packed": -0.3128667367874538,
+        "guiding_float": 0.050852371687724315,
+        "interaction": -0.3637191084751782
+      },
+      "mean-73": {
+        "packing_guided": -0.00011762239166666666,
+        "packing_balanced": -0.00017419134333333333,
+        "guiding_packed": 1.6665554999999995e-05,
+        "guiding_float": -3.990339666666668e-05,
+        "interaction": 5.656895166666667e-05
+      },
+      "display_mad-91": {
+        "packing_guided": 0.099136648,
+        "packing_balanced": -0.05284390841666653,
+        "guiding_packed": 0.8751111485499996,
+        "guiding_float": 0.7231305921333331,
+        "interaction": 0.15198055641666652
+      },
+      "linear_mad-91": {
+        "packing_guided": -6.339041799272585e-06,
+        "packing_balanced": -5.731543844021007e-06,
+        "guiding_packed": 1.4019659632951889e-05,
+        "guiding_float": 1.4627157588203467e-05,
+        "interaction": -6.074979552515781e-07
+      },
+      "relative_linear_mad-91": {
+        "packing_guided": 0.24795246189382636,
+        "packing_balanced": 0.6972266877576335,
+        "guiding_packed": -0.3776338207927843,
+        "guiding_float": 0.0716404050710229,
+        "interaction": -0.44927422586380716
+      },
+      "mean-91": {
+        "packing_guided": -0.00013113442999999997,
+        "packing_balanced": -0.00016591101166666666,
+        "guiding_packed": 4.620310333333335e-05,
+        "guiding_float": 1.142652166666666e-05,
+        "interaction": 3.477658166666669e-05
+      },
+      "display_mad-113": {
+        "packing_guided": 0.3188614384666668,
+        "packing_balanced": 0.11602510731666693,
+        "guiding_packed": 0.5223383343500001,
+        "guiding_float": 0.3195020032000002,
+        "interaction": 0.20283633114999988
+      },
+      "linear_mad-113": {
+        "packing_guided": -2.2177964687494493e-06,
+        "packing_balanced": -6.3461416518589995e-06,
+        "guiding_packed": 9.162093918263648e-06,
+        "guiding_float": 5.033748735154098e-06,
+        "interaction": 4.12834518310955e-06
+      },
+      "relative_linear_mad-113": {
+        "packing_guided": 0.3664478532946518,
+        "packing_balanced": 0.722597616582339,
+        "guiding_packed": -0.3043190168793085,
+        "guiding_float": 0.05183074640837876,
+        "interaction": -0.3561497632876872
+      },
+      "mean-113": {
+        "packing_guided": -0.00012516737166666666,
+        "packing_balanced": -0.00019239149666666665,
+        "guiding_packed": 2.745927e-05,
+        "guiding_float": -3.976485499999999e-05,
+        "interaction": 6.7224125e-05
+      }
+    }
+  },
+  "fixed_directions": {
+    "packed-73": {
+      "mean": 0.0004449143949999999,
+      "cycles_ratio": 1.0328767593283017,
+      "linear_mad": 1.7690520025863652e-06,
+      "relative_linear_mad": 0.00397616265615853,
+      "display_mad": 0.0702496609,
+      "luminance_p10_p50_p90": [
+        0.000443777,
+        0.000444099,
+        0.0004493408
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342498.0966666667,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332002.0966666667,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    },
+    "float-73": {
+      "mean": 0.0008983519150000001,
+      "cycles_ratio": 2.0855401064323265,
+      "linear_mad": 2.723709528694714e-06,
+      "relative_linear_mad": 0.0030318959454711174,
+      "display_mad": 0.07334850371666667,
+      "luminance_p10_p50_p90": [
+        0.0008787584,
+        0.0008976209999999999,
+        0.0009141724
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342498.0966666667,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332002.0966666667,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    },
+    "packed-91": {
+      "mean": 5.652833333333334e-08,
+      "cycles_ratio": 0.00013123154116774163,
+      "linear_mad": 6.057332613315075e-08,
+      "relative_linear_mad": 1.071556908921498,
+      "display_mad": 0.005850579566666667,
+      "luminance_p10_p50_p90": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342820.11333333334,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332324.1133333333,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    },
+    "float-91": {
+      "mean": 1.625055e-05,
+      "cycles_ratio": 0.03772594370946918,
+      "linear_mad": 1.9096418177486922e-07,
+      "relative_linear_mad": 0.011751244220956782,
+      "display_mad": 0.0226752341,
+      "luminance_p10_p50_p90": [
+        1.4052600000000002e-05,
+        1.51845e-05,
+        1.82415e-05
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342820.11333333334,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332324.1133333333,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    },
+    "packed-113": {
+      "mean": 1.0168683333333335e-06,
+      "cycles_ratio": 0.0023606781003273785,
+      "linear_mad": 2.900205625081654e-07,
+      "relative_linear_mad": 0.285209552703315,
+      "display_mad": 0.032444370683333335,
+      "luminance_p10_p50_p90": [
+        6.679e-07,
+        8.53e-07,
+        1.0631e-06
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342617.9483333333,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332121.9483333332,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    },
+    "float-113": {
+      "mean": 2.2188933333333334e-05,
+      "cycles_ratio": 0.051512007280153455,
+      "linear_mad": 8.284123018580568e-07,
+      "relative_linear_mad": 0.03733448063560469,
+      "display_mad": 0.08646155998333334,
+      "luminance_p10_p50_p90": [
+        1.78029e-05,
+        1.9134e-05,
+        3.0668000000000005e-05
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        788732.0,
+        0.0,
+        788732.0,
+        342617.9483333333,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2332121.9483333332,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3314.0,
+      "effective_static_probes": 3314.0,
+      "max_static_per_probe": 238.0
+    }
+  },
+  "repeat": {
+    "guided-packed": {
+      "mean": 3.078911e-05,
+      "cycles_ratio": 0.07147747188400728,
+      "linear_mad": 1.6418116237009575e-05,
+      "relative_linear_mad": 0.5332442619162936,
+      "display_mad": 1.5008412608833333,
+      "luminance_p10_p50_p90": [
+        2.8240000000000004e-07,
+        3.894e-06,
+        0.00010654390000000002
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        798037.0,
+        0.0,
+        798037.0,
+        334511.12,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2342625.12,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3302.455,
+      "effective_static_probes": 2258.627540489356,
+      "max_static_per_probe": 1133.1133333333332
+    },
+    "guided-float": {
+      "mean": 0.00015457529333333332,
+      "cycles_ratio": 0.35884931987951296,
+      "linear_mad": 2.4054241195287095e-05,
+      "relative_linear_mad": 0.15561504478866112,
+      "display_mad": 1.5523169999166664,
+      "luminance_p10_p50_p90": [
+        5.38924e-05,
+        0.000117046,
+        0.00032108369999999997
+      ],
+      "rays": [
+        382976.0,
+        29064.0,
+        798037.0,
+        0.0,
+        798037.0,
+        335659.2633333333,
+        0.0,
+        0.0
+      ],
+      "total_rays": 2343773.263333333,
+      "max_dynamic": 0.0,
+      "max_relocation": 0.0,
+      "distinct_static_probes": 3302.26,
+      "effective_static_probes": 2270.588596905919,
+      "max_static_per_probe": 1128.3266666666666
+    }
+  }
+}
