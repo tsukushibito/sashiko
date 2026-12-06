@@ -5,7 +5,9 @@ use sashiko_renderer::{
         graph::{BufferDesc, GraphCapacity, GraphPool, PassHandle},
         vulkan::{FrameCapacity, Submission, ValidationMode},
     },
-    ddgi::{DdgiBuffers, DdgiPanel, DdgiVolume, FRAME_BYTES, MAX_PANELS, PreparedDdgi},
+    ddgi::{
+        DdgiBuffers, DdgiPanel, DdgiPlacement, DdgiVolume, FRAME_BYTES, MAX_PANELS, PreparedDdgi,
+    },
 };
 use std::{
     collections::VecDeque,
@@ -147,19 +149,21 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
     if snapshots.len() != 240 {
         return Err("expected 240 lighting snapshots".into());
     }
-    let volume = PreparedDdgi::new(scene, grid, u32::try_from(receivers.len() / 2048)?)?;
+    let placement = DdgiPlacement::fixed(grid, &triangles)?;
+    let volume = PreparedDdgi::new(scene, &placement, u32::try_from(receivers.len() / 2048)?)?;
     let graph = GraphCapacity {
         upload_bytes: world
             .len()
             .max(grid.atlas_bytes() as usize)
-            .max(receivers.len()),
-        resources: 8,
-        passes: 8,
-        accesses: 24,
-        bindings: 16,
+            .max(receivers.len())
+            .max(placement.initial_data().len()),
+        resources: 10,
+        passes: 12,
+        accesses: 40,
+        bindings: 32,
         draws: 0,
         attachments: 0,
-        dependencies: 8,
+        dependencies: 20,
         initial_ranges: 16,
         name_bytes: 512,
         edges: 64,
@@ -177,7 +181,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
     rt.prepare_compute_programs(volume.programs())?;
     // Upload provenance pins the immutable scene and receiver graphs. Allow
     // the previous frame parameter upload plus both current submissions.
-    let mut pool = GraphPool::new(graph, 8)?;
+    let mut pool = GraphPool::new(graph, 9)?;
     let sizes = [
         world.len() as u64,
         FRAME_BYTES,
@@ -185,8 +189,17 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         grid.atlas_bytes(),
         receivers.len() as u64,
         receivers.len() as u64,
+        placement.initial_data().len() as u64,
     ];
-    let names = ["scene", "frame", "rays", "atlas", "receivers", "samples"];
+    let names = [
+        "scene",
+        "frame",
+        "rays",
+        "atlas",
+        "receivers",
+        "samples",
+        "placement",
+    ];
     let buffers = names
         .iter()
         .zip(sizes)
@@ -194,6 +207,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (index, bytes) in [
         (0, &world[..]),
+        (6, placement.initial_data()),
         (3, &vec![0; grid.atlas_bytes() as usize][..]),
         (4, &receivers[..]),
     ] {
@@ -286,6 +300,7 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         };
         let b = DdgiBuffers {
             world: import(0)?,
+            placement: import(6)?,
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,

@@ -8,8 +8,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiTracking,
-        DdgiVolume, PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiTracking, DdgiVolume, PreparedDdgi,
     },
 };
 use std::{error::Error, fs, io::Write, path::Path, time::Duration};
@@ -91,10 +91,15 @@ fn main() -> Result<()> {
     if raster {
         return raster::measure(out, &triangles, &world, &timeline, config, validation);
     }
+    let placement = DdgiPlacement::tracked(config, &triangles)?;
     let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &triangles,
         sashiko_renderer::core::vulkan::RuntimeConfig {
-            staging_bytes: (world.len().max(receivers.len()) as u64).max(config.atlas_bytes()),
+            staging_bytes: (world
+                .len()
+                .max(receivers.len())
+                .max(placement.initial_data().len()) as u64)
+                .max(config.atlas_bytes()),
             ..Default::default()
         },
         validation,
@@ -110,13 +115,17 @@ fn main() -> Result<()> {
             device.driver_info.as_deref().unwrap_or("unknown")
         ),
     )?;
-    let mut ddgi =
-        PreparedDdgi::tracking(prepared.scene, config, (receivers.len() / 2048).try_into()?)?;
+    let mut ddgi = PreparedDdgi::new(
+        prepared.scene,
+        &placement,
+        (receivers.len() / 2048).try_into()?,
+    )?;
     let cap = GraphCapacity {
         upload_bytes: world
             .len()
             .max(config.atlas_bytes() as usize)
-            .max(receivers.len()),
+            .max(receivers.len())
+            .max(placement.initial_data().len()),
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -135,6 +144,7 @@ fn main() -> Result<()> {
         config.atlas_bytes(),
         receivers.len() as u64,
         receivers.len() as u64,
+        placement.initial_data().len() as u64,
     ];
     if config.convergence_bytes() > 0 {
         sizes.push(config.convergence_bytes());
@@ -146,11 +156,12 @@ fn main() -> Result<()> {
     let initial_convergence = vec![0; config.convergence_bytes() as usize];
     for (i, data) in [
         (0, &world[..]),
+        (6, placement.initial_data()),
         (3, &vec![0; config.atlas_bytes() as usize]),
         (4, &receivers[..]),
     ]
     .into_iter()
-    .chain((!initial_convergence.is_empty()).then_some((6, initial_convergence.as_slice())))
+    .chain((!initial_convergence.is_empty()).then_some((7, initial_convergence.as_slice())))
     {
         let mut g = pool.begin()?;
         let dst = g.import_buffer("initial state", &buffers[i])?;
@@ -186,6 +197,7 @@ fn main() -> Result<()> {
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
+            placement: import(6)?,
         };
         let camera = DdgiCamera {
             previous,
@@ -198,7 +210,7 @@ fn main() -> Result<()> {
             panels: &panels,
         };
         if config.convergence_bytes() > 0 {
-            let convergence = import(6)?;
+            let convergence = import(7)?;
             let view = raster::camera([x, y, z], index)?.camera;
             ddgi.update_observed_camera(
                 &mut g,
@@ -234,6 +246,7 @@ fn main() -> Result<()> {
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
+            placement: import(6)?,
         };
         let r = import(4)?;
         let s = import(5)?;

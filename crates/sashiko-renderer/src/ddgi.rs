@@ -1,5 +1,7 @@
 //! Scene-configured DDGI for a static opaque TLAS and dynamic rectangular emitters.
 //! Coordinates are Y-up. Results are linear RGB irradiance divided by pi.
+mod placement;
+pub use placement::DdgiPlacement;
 mod tracking;
 mod volume;
 pub use tracking::{DdgiCamera, DdgiTracking};
@@ -42,6 +44,7 @@ pub struct PreparedDdgi {
     programs: Vec<ManagedProgram>,
     tracking: Option<DdgiTracking>,
     upload: Vec<[u8; 4]>,
+    placement_bytes: u64,
     ray_bytes: u64,
     atlas_bytes: u64,
     volume: DdgiVolume,
@@ -55,6 +58,8 @@ pub struct DdgiBuffers {
     /// hits use (unit normal, 1 + perceptual roughness) and (linear base color,
     /// metallic). Each material channel and roughness/metallic is in [0, 1].
     pub world: BufferHandle,
+    /// Persistent per-atlas placement state, initialized with DdgiPlacement::initial_data().
+    pub placement: BufferHandle,
     /// Capacity is FRAME_BYTES for a fixed grid or DdgiTracking::frame_bytes()
     /// for scrolling. The update publishes one immutable lighting and scheduling snapshot.
     pub frame: BufferHandle,
@@ -74,28 +79,20 @@ fn slot(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
     }
 }
 impl PreparedDdgi {
-    /// Prepare a stationary, full-update volume.
+    #[allow(unsafe_code)]
     pub fn new(
         scene: StaticRayQueryScene,
-        volume: DdgiVolume,
+        placement: &DdgiPlacement,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
-        Self::prepare(scene, volume, receiver_groups, None)
-    }
-    pub fn tracking(
-        scene: StaticRayQueryScene,
-        config: DdgiTracking,
-        receiver_groups: u32,
-    ) -> Result<Self, ShaderImportError> {
-        Self::prepare(scene, config.near, receiver_groups, Some(config))
-    }
-    #[allow(unsafe_code)]
-    fn prepare(
-        scene: StaticRayQueryScene,
-        volume: DdgiVolume,
-        receiver_groups: u32,
-        tracking: Option<DdgiTracking>,
-    ) -> Result<Self, ShaderImportError> {
+        let volume = placement.volume;
+        let tracking = placement.tracking;
+        let placement_bytes = placement.initial_data().len() as u64;
+        if placement.triangles != scene.primitive_count().get() as usize {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "DDGI surface geometry count",
+            ));
+        }
         let probes = tracking.map_or(volume.probe_count(), DdgiTracking::probes);
         let updates = tracking.map_or(probes, DdgiTracking::updates);
         let full_frame = tracking.map_or(FRAME_BYTES, DdgiTracking::frame_bytes);
@@ -153,6 +150,10 @@ impl PreparedDdgi {
             // stratum before atlas writes. Pilot history, chain state, and cascade
             // reductions occupy disjoint ranges. Graph dispatch boundaries order
             // pilot feedback, selection, integration, and the next history read.
+            // Placement reads the previous atlas and writes one proposal per slot.
+            // Cell table offsets are range-checked beyond all mutable slot records.
+            // Commit clears disjoint tiles and uses atomics for shared neighbour
+            // dirty flags, convergence wakeups and chains.
             unsafe {
                 match scene {
                     Some(scene) => ManagedProgram::from_trusted_ray_query_descriptor(desc, scene),
@@ -283,11 +284,53 @@ impl PreparedDdgi {
                 None,
             )?);
         }
+        let placement_groups = DispatchWorkgroups::Fixed([probes.div_ceil(64), 1, 1]);
+        programs.push(make(
+            match (tracking.is_some(), cfg!(feature = "vulkan-diagnostics")) {
+                (true, true) => include_bytes!("../shaders/ddgi/tracked-metrics-relocate.spv"),
+                (false, true) => include_bytes!("../shaders/ddgi/metrics-relocate.spv"),
+                (true, false) => include_bytes!("../shaders/ddgi/tracked-relocate.spv"),
+                (false, false) => include_bytes!("../shaders/ddgi/relocate.spv"),
+            },
+            [64, 1, 1],
+            placement_groups,
+            &[
+                (Read, world_bytes),
+                (frame_binding, full_frame),
+                (Read, atlas_bytes),
+                (Update, placement_bytes),
+            ],
+            Some(scene),
+        )?);
+        let mut commit_slots = vec![
+            (frame_binding, full_frame),
+            (Update, atlas_bytes),
+            (Update, placement_bytes),
+        ];
+        if observed {
+            commit_slots.push((Update, convergence_bytes));
+        }
+        programs.push(make(
+            if adaptive {
+                include_bytes!("../shaders/ddgi/adgi-commit-placement.spv")
+            } else if observed {
+                include_bytes!("../shaders/ddgi/variability-commit-placement.spv")
+            } else if tracking.is_some() {
+                include_bytes!("../shaders/ddgi/tracked-commit-placement.spv")
+            } else {
+                include_bytes!("../shaders/ddgi/commit-placement.spv")
+            },
+            [64, 1, 1],
+            placement_groups,
+            &commit_slots,
+            None,
+        )?);
         Ok(Self {
             volume,
             programs,
             tracking,
             ray_bytes,
+            placement_bytes,
             atlas_bytes,
             upload: vec![
                 [0; 4];
@@ -306,21 +349,24 @@ impl PreparedDdgi {
         &self.programs
     }
 
-    /// Dispatches recorded by a tracked update, in execution order. Use these
+    /// Dispatches recorded by an update, in execution order. Use these
     /// names and contracts when reserving a renderer's frame working set.
     pub fn update_programs(&self) -> impl Iterator<Item = (&'static str, &ManagedProgram)> {
-        const ORDER: [(usize, &str); 7] = [
-            (5, "reduce DDGI probe variability"),
-            (4, "prepare DDGI slots"),
-            (6, "trace DDGI pilots"),
-            (7, "integrate DDGI pilots"),
-            (8, "select DDGI chains"),
-            (0, "trace DDGI rays"),
-            (1, "integrate DDGI probes"),
-        ];
-        ORDER
-            .into_iter()
-            .filter_map(|(index, name)| self.programs.get(index).map(|p| (name, p)))
+        let placement = self.programs.len() - 2;
+        [
+            (5, "reduce DDGI probe variability", placement > 5),
+            (4, "prepare DDGI slots", placement > 4),
+            (placement, "evaluate DDGI placement", true),
+            (placement + 1, "commit DDGI placement", true),
+            (6, "trace DDGI pilots", placement > 6),
+            (7, "integrate DDGI pilots", placement > 6),
+            (8, "select DDGI chains", placement > 6),
+            (0, "trace DDGI rays", true),
+            (1, "integrate DDGI probes", true),
+        ]
+        .into_iter()
+        .filter(|entry| entry.2)
+        .map(|(i, name, _)| (name, &self.programs[i]))
     }
     /// Upload one immutable snapshot for all consumers. Reset the atlas when
     /// replacing its volume or static scene; frame zero discards old history.
@@ -457,6 +503,32 @@ impl PreparedDdgi {
         frame_bytes: u64,
         convergence: Option<(BufferHandle, u64)>,
     ) -> Result<(), GraphError> {
+        let placement = self.programs.len() - 2;
+        g.dispatch(
+            "evaluate DDGI placement",
+            &self.programs[placement],
+            &[
+                slot(0, b.world, self.world_bytes),
+                slot(1, b.frame, frame_bytes),
+                slot(2, b.atlas, self.atlas_bytes),
+                slot(3, b.placement, self.placement_bytes),
+            ],
+        )?;
+        let mut commit = [
+            slot(0, b.frame, frame_bytes),
+            slot(1, b.atlas, self.atlas_bytes),
+            slot(2, b.placement, self.placement_bytes),
+            slot(3, b.placement, self.placement_bytes),
+        ];
+        if let Some((buffer, size)) = convergence {
+            commit[3] = slot(3, buffer, size);
+        }
+        g.dispatch(
+            "commit DDGI placement",
+            &self.programs[placement + 1],
+            &commit[..3 + usize::from(convergence.is_some())],
+        )?;
+        g.export_buffer(b.placement)?;
         let mut trace = [
             slot(0, b.world, self.world_bytes),
             slot(1, b.frame, frame_bytes),

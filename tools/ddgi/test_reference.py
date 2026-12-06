@@ -15,14 +15,14 @@ class ProbeIntegration(unittest.TestCase):
         rays[:, 0, 3] = 2
         rays[:32, 0, 3] = 0.1
         rays[:32, 1] = 100
-        result = integrate(rays, np.ones(3), 0.05)
+        result = integrate(rays, np.ones(3))
         # Undo first-frame brightness limiting and decode E/pi for constant L.
         decoded = 2 * (result[:64, :3] * 4)**5
         np.testing.assert_allclose(decoded, np.tile([0.25, 0.5, 1], (64, 1)))
         np.testing.assert_allclose(2 * result[64:320, :2], np.tile([2, 4], (256, 1)))
         self.assertEqual(result[-1, 3], 1)
         rays[:9, 0, 3] = -0.01
-        self.assertEqual(integrate(rays, np.ones(3), 0.05)[-1, 3], -1)
+        self.assertEqual(integrate(rays, np.ones(3))[-1, 3], -1)
 
 
 if __name__ == "__main__":

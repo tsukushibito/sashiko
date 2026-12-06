@@ -1,0 +1,78 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define DDGI_FRAME_BINDING 0
+#include "frame.glsl"
+#include "grid.glsl"
+#include "placement.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer History { vec4 atlas[]; };
+layout(std430, binding = 2) buffer Placement { uvec4 rows[]; };
+#ifdef VARIABILITY
+#include "variability.glsl"
+layout(std430, binding = 3) buffer Convergence { uint state[]; };
+#ifdef ADGI
+#include "adgi.glsl"
+#endif
+#endif
+void main() {
+  uint p = gl_GlobalInvocationID.x, slots = uint(atlas.length()) / probeStride;
+  if (p >= slots || proposal(slots) > uint(rows.length()))
+    return;
+  if (p == 0u) {
+    rows[3].x = panelCount();
+    for (uint i = 0u; i < panelCount(); ++i) {
+      uint at = 4u + 3u * i;
+      rows[at] = floatBitsToUint(panels[i].center);
+      rows[at + 1u] = floatBitsToUint(panels[i].u);
+      rows[at + 2u] = floatBitsToUint(panels[i].v);
+    }
+  }
+  uint at = proposal(p);
+  uint flags = rows[at].w;
+  if (flags != 0u) {
+    ivec3 logical = logicalCoord(p);
+    for (int z = -1; z <= 1; ++z)
+      for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+          ivec3 neighbour = logical + ivec3(x, y, z);
+          if (!inGrid(neighbour))
+            continue;
+          uint other = physicalSlot(uvec3(neighbour), p / levelSize());
+          if (other < slots && other != p)
+            atomicOr(rows[proposal(other) + 1u].x, 1u);
+        }
+  }
+  if ((flags & 1u) == 0u && frame.x != 0u)
+    return;
+  for (uint i = 0u; i < metadata; ++i)
+    atlas[p * probeStride + i] = vec4(0);
+  atlas[p * probeStride + metadata] =
+      vec4((flags & 1u) != 0u ? uintBitsToFloat(rows[at].xyz) : vec3(0), 0);
+#ifdef VARIABILITY
+  uint record = observation(p);
+  if (record + 2u >= uint(state.length()))
+    return;
+  for (uint i = 0u; i < 3u; ++i)
+    state[record + i] = 0u;
+  atomicExchange(state[control(p)], 0u);
+#ifdef ADGI
+  if (uint(plan.length()) < 177u)
+    return;
+  uint total = plan[uint(plan.length()) - 177u + 161u];
+  if (total > 65535u || !validAdaptive(slots, total))
+    return;
+  uint base = octantBase(slots, p, 0u);
+  for (uint i = 0u; i < 32u; ++i)
+    state[base + i] = 0u;
+  uint near = nearBudget(total);
+  uint lane = p < levelSize()
+                  ? p % near
+                  : near + (p - levelSize()) % max(1u, total - near);
+  if (lane < total) {
+    base = chainBase(slots, lane);
+    for (uint i = 0u; i < 3u; ++i)
+      atomicExchange(state[base + i], 0u);
+  }
+#endif
+#endif
+}

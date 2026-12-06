@@ -50,7 +50,7 @@ def bordered(interior):
     return tile.reshape(-1, tile.shape[-1])
 
 
-def integrate(rays, spacing, clearance):
+def integrate(rays, spacing):
     fixed, lighting = rays[:32], rays[32:]
     radiance = lighting[:, 1, :3]
     weight = lighting[:, 1, 3]
@@ -81,23 +81,6 @@ def integrate(rays, spacing, clearance):
     inside = back.mean() > 16383 / 65535
     nearby = np.all(abs(paths[:, :3]) * paths[:, 3:] <= spacing, axis=1)
     result[-1, 3] = 1 if not inside and np.any(nearby & ~back) else -1
-    candidate = np.zeros(3)
-    if inside:
-        path = paths[back][paths[back, 3].argmax()]
-        candidate = path[:3] * (-5 * path[3] + clearance / 2)
-    else:
-        nearest, farthest = 1e27, 0.
-        near_dir = far_dir = np.zeros(3)
-        for direction in paths[~back]:
-            d = direction[3]
-            if d < nearest:
-                nearest, near_dir = d, direction[:3]
-            elif d > farthest:
-                farthest, far_dir = d, direction[:3]
-        if nearest < clearance and near_dir @ far_dir <= 0:
-            candidate = far_dir
-    if np.linalg.norm(candidate / spacing) < 0.45:
-        result[-1, :3] = candidate
     return result
 
 
@@ -111,6 +94,13 @@ def verify_probe(directory, seed):
     spacing = (extent - 2 * bias) / (counts - 1)
     probe = min(219, counts.prod() - 1)
     position = volume[:3] + bias + spacing * np.unravel_index(probe, counts, order="F")
+    actual = np.fromfile(directory / "oracle-atlas.bin", "<f4").reshape(321, 4)
+    radius = np.linalg.norm(actual[-1, :3] / spacing)
+    if not np.isfinite(radius) or radius > 0.45:
+        raise ValueError("probe escaped its placement ellipsoid")
+    position += actual[-1, :3]
+    first_lighting = (directory / "lights.txt").read_text().splitlines()[0]
+    lights = np.fromstring(first_lighting, sep=" ")[3:].reshape(-1, 4, 3)
     vertices = np.fromfile(directory / "triangles.bin", "<f4").reshape(-1, 3)
     triangles = np.arange(len(vertices)).reshape(-1, 3)
     bvh = BVHTree.FromPolygons(vertices.tolist(), triangles.tolist(), all_triangles=True)
@@ -125,9 +115,20 @@ def verify_probe(directory, seed):
         direction = np.array([x, y, z])
         np.testing.assert_allclose(direction, [radius*np.cos(angle),radius*np.sin(angle),polar], atol=2e-5)
         _, normal, hit, distance = bvh.ray_cast(position + epsilon*direction, direction, far-epsilon)
-        expected = 1e27 if hit is None else (distance+epsilon) * (-0.2 if direction @ normal > 0 else 1)
+        closest = far if hit is None else distance + epsilon
+        expected = 1e27 if hit is None else closest * (-0.2 if direction @ normal > 0 else 1)
+        for center, u, v, _ in lights:
+            n = np.cross(u, v)
+            denom = n @ direction
+            if abs(denom) < 1e-12:
+                continue
+            t = n @ (center - position) / denom
+            q = position + t * direction - center
+            if epsilon < t < closest and abs(q @ u) <= u @ u and abs(q @ v) <= v @ v:
+                closest = expected = t
         np.testing.assert_allclose(signed, expected, atol=1e-4, rtol=1e-5)
-    expected = integrate(rays, spacing, bias)
-    actual = np.fromfile(directory / "oracle-atlas.bin", "<f4").reshape(321, 4)
-    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-5)
-    return float(abs(actual - expected).max())
+    expected = integrate(rays, spacing)
+    # The earlier placement pass owns xyz. Its origin was checked against the BVH rays above.
+    np.testing.assert_equal(actual[-1, 3], expected[-1, 3])
+    np.testing.assert_allclose(actual[:-1], expected[:-1], rtol=1e-5, atol=1e-5)
+    return float(abs(actual[:-1] - expected[:-1]).max())

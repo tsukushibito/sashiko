@@ -1,0 +1,303 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#include "frame.glsl"
+#include "grid.glsl"
+#include "placement.glsl"
+#include "rectangle.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
+layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
+layout(std430, binding = 3) buffer Placement { uvec4 rows[]; };
+#ifdef PLACEMENT_METRICS
+uint queries = 0u;
+#endif
+float eps, traceLimit;
+vec3 spacing, anchor;
+bool finite3(vec3 v) { return !any(isnan(v)) && !any(isinf(v)); }
+float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
+  back = false;
+  if (!finite3(p) || !finite3(d) || !(limit > eps) || isinf(limit))
+    return limit;
+  for (uint i = 0; i < panelCount(); ++i)
+    limit = panelDistance(panels[i], p, d, limit);
+  if (!(limit > eps))
+    return limit;
+  rayQueryEXT q;
+#ifdef PLACEMENT_METRICS
+  ++queries;
+#endif
+  rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
+                        gl_RayFlagsOpaqueEXT, 255, p, eps, d, limit);
+  while (rayQueryProceedEXT(q)) {
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) ==
+      gl_RayQueryCommittedIntersectionNoneEXT)
+    return limit;
+  uint tri = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+  back = dot(scene[2u * tri].xyz, d) > 0.;
+  return rayQueryGetIntersectionTEXT(q, true);
+}
+bool covers(vec3 offsetPos, vec3 point, vec3 normal) {
+  vec3 delta = offsetPos - point;
+  if (!(dot(delta, normal) > eps))
+    return false;
+  float distance = length(delta);
+  if (!(distance > 2. * eps) || isinf(distance))
+    return false;
+  bool back;
+  return tracePlacement(point, delta / distance, distance - eps, back) >=
+         distance - eps;
+}
+struct Clearance {
+  bool valid;
+  bool clear;
+  vec3 escape;
+};
+Clearance inspect(vec3 p, float inset) {
+  uint backs = 0u;
+  float nearBack = 1e30, nearFront = 1e30, farFront = 0.;
+  vec3 backDir = vec3(0), frontDir = vec3(0), farDir = vec3(0);
+  float limit = traceLimit;
+  bool nearby = false;
+  for (uint i = 0; i < fixedRayCount; ++i) {
+    float z = 1. - (2. * float(i) + 1.) / float(fixedRayCount);
+    float a = 2. * pi * fract(float(i) * 0.61803399);
+    vec3 d = vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z);
+    bool back;
+    float t = tracePlacement(p, d, limit, back);
+    if (back) {
+      ++backs;
+      if (t < nearBack) {
+        nearBack = t;
+        backDir = d;
+      }
+    } else {
+      nearby = nearby || (t < limit && all(lessThanEqual(abs(d)*t,spacing)));
+      if (t < nearFront) {
+        nearFront = t;
+        frontDir = d;
+      } else if (t > farFront) {
+        farFront = t;
+        farDir = d;
+      }
+    }
+  }
+  bool unused;
+  if (nearFront < inset) {
+    float opposite = tracePlacement(p, -frontDir, 2. * inset, unused);
+    inset = min(inset, 0.5 * (nearFront + opposite));
+  }
+  bool inside = backs >= 8u;
+  vec3 escape = inside ? backDir * (nearBack + 0.5 * inset) : vec3(0);
+  if (!inside && nearFront < inset && dot(frontDir, farDir) <= 0.)
+    escape = farDir;
+  return Clearance(!inside && nearby, nearFront >= inset, escape);
+}
+bool before(ivec3 a, ivec3 b) {
+  return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
+}
+uvec2 witnesses(uint level, ivec3 cell, uint slots) {
+  uint first = rows[level].w, count = rows[2][level], cap = uint(rows.length());
+  if (first < proposal(slots) || first >= cap || count >= cap - first)
+    return uvec2(0);
+  uint lo = 0u, hi = count;
+  while (lo < hi) {
+    uint mid = lo + (hi - lo) / 2u;
+    if (before(ivec3(rows[first + mid].xyz), cell))
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  if (lo == count || ivec3(rows[first + lo].xyz) != cell)
+    return uvec2(0);
+  uint start = rows[first + lo].w, end = rows[first + lo + 1u].w;
+  if (start <= first + count || end > cap || end < start)
+    return uvec2(0);
+  return uvec2(start, min((end - start) / 2u, 48u));
+}
+bool touches(vec3 center, vec3 u, vec3 v) {
+  return all(
+      lessThanEqual(abs(anchor - center), abs(u) + abs(v) + 2. * spacing));
+}
+bool geometryChanged() {
+  uint oldCount = min(rows[3].x, 8u);
+  for (uint i = 0; i < max(panelCount(), oldCount); ++i) {
+    uint at = 4u + 3u * i;
+    Panel p = panels[i];
+    vec3 c = uintBitsToFloat(rows[at].xyz),
+         u = uintBitsToFloat(rows[at + 1u].xyz),
+         v = uintBitsToFloat(rows[at + 2u].xyz);
+    if (i < panelCount() && i < oldCount && p.center.xyz == c && p.u.xyz == u &&
+        p.v.xyz == v)
+      continue;
+    if ((i < oldCount && touches(c, u, v)) ||
+        (i < panelCount() && touches(p.center.xyz, p.u.xyz, p.v.xyz)))
+      return true;
+  }
+  return false;
+}
+vec3 boundOffset(vec3 v) {
+  return v * min(1., 0.44999 / max(length(v / spacing), 1e-12));
+}
+void main() {
+  uint probe = gl_GlobalInvocationID.x,
+       slots = uint(atlas.length()) / probeStride;
+  if (probe >= slots || proposal(slots) > uint(rows.length()))
+    return;
+  uint at = proposal(probe), level = probe / levelSize();
+  rows[at].w = 0u;
+#ifdef PLACEMENT_METRICS
+  rows[at + 1u].w = 0u;
+#endif
+  if (level > 1u || !validGrid() || (frame.w != 0u && frame.y == 0u))
+    return;
+  vec4 grid = levelStep(level);
+  spacing = grid.xyz;
+  traceLimit = grid.w;
+  anchor = gridPosition(probe);
+  eps = levelOrigin(level).w * .004;
+  if (!finite3(anchor) || !finite3(spacing) ||
+      any(lessThanEqual(spacing, vec3(0))) || !(eps > 0.) || isinf(eps))
+    return;
+  ivec3 logical = logicalCoord(probe);
+  // Use the immutable lattice origin, including when the ring wraps at odd
+  // dimensions.
+  vec3 origin = uintBitsToFloat(rows[level].xyz);
+  vec3 translation = round((levelOrigin(level).xyz - origin) / spacing);
+  if (!finite3(translation) ||
+      any(greaterThan(abs(translation), vec3(4194304.))))
+    return;
+  ivec3 absolute = ivec3(translation) + logical;
+  uint parity = uint(absolute.x & 1) + 2u * uint(absolute.y & 1) +
+                4u * uint(absolute.z & 1);
+  uint border = 0u;
+  for (uint k = 0u; k < 3u; ++k) {
+    if (logical[k] == 0)
+      border |= 1u << (2u * k);
+    if (logical[k] == int(gridSize()[k]) - 1)
+      border |= 2u << (2u * k);
+  }
+  bool fresh = frame.x == 0u;
+#ifdef TRACKED
+  fresh = fresh ||
+          (probe < uint(plan.length()) && (plan[probe] & 0x80000000u) != 0u);
+#endif
+  if (fresh || border != rows[at + 1u].y || geometryChanged())
+    rows[at + 1u].x = 1u;
+  rows[at + 1u].y = border;
+  uint activeState =
+      uint(!fresh && atlas[probe * probeStride + metadata].w > 0.);
+  if (activeState != rows[at + 1u].z)
+    rows[at].w = 2u;
+  rows[at + 1u].z = activeState;
+  if (parity != (frame.x & 7u) || rows[at + 1u].x == 0u)
+    return;
+  rows[at + 1u].x = 0u;
+  vec3 old = atlas[probe * probeStride + metadata].xyz;
+  if (fresh || !finite3(old))
+    old = vec3(0);
+  float inset = levelOrigin(level).w;
+  Clearance current = inspect(anchor + old, inset);
+  uvec2 ranges[8], required[8];
+  float topArea[2] = float[](0., 0.);
+  vec3 targets[2];
+  targets[0] = old;
+  targets[1] = old;
+  bool uncovered = false;
+  for (uint c = 0u; c < 8u; ++c) {
+    ivec3 base = logical - corner(c);
+    ranges[c] = uvec2(0);
+    required[c] = uvec2(0);
+    if (!inGrid(base) || !inGrid(base + ivec3(1)))
+      continue;
+    ranges[c] = witnesses(level, absolute - corner(c), slots);
+    for (uint i = 0u; i < ranges[c].y; ++i) {
+      uint w = ranges[c].x + 2u * i;
+      vec4 pt = uintBitsToFloat(rows[w]);
+      vec3 normal = uintBitsToFloat(rows[w + 1u].xyz);
+      bool sharedCoverage = false;
+      for (uint j = 0u; j < 8u && !sharedCoverage; ++j) {
+        if (j == c)
+          continue;
+        uint other = physicalSlot(uvec3(base + corner(j)), level);
+        if (other >= slots)
+          continue;
+        vec4 data = atlas[other * probeStride + metadata];
+        if (frame.x != 0u && data.w > 0.)
+          sharedCoverage =
+              covers(gridPosition(other) + data.xyz, pt.xyz, normal);
+      }
+      if (sharedCoverage)
+        continue;
+      required[c][i / 32u] |= 1u << (i % 32u);
+      if (current.valid && covers(anchor + old, pt.xyz, normal))
+        continue;
+      uncovered = true;
+      if (pt.w <= topArea[1])
+        continue;
+      bool back;
+      float clearance = tracePlacement(pt.xyz, normal, 2. * inset, back) * .5;
+      vec3 target = boundOffset(pt.xyz + normal * clearance - anchor);
+      if (pt.w > topArea[0]) {
+        targets[1] = targets[0];
+        topArea[1] = topArea[0];
+        targets[0] = target;
+        topArea[0] = pt.w;
+      } else {
+        targets[1] = target;
+        topArea[1] = pt.w;
+      }
+    }
+  }
+  if (uncovered || !current.valid || !current.clear) {
+    vec3 escape = old + current.escape;
+    if (length(escape/spacing) >= 0.45) escape=old;
+    vec3 candidates[5] = vec3[](old, vec3(0), escape,
+                                targets[0], targets[1]);
+    float best = -1.;
+    bool bestClear = false;
+    vec3 chosen = old;
+    for (uint k = 0u; k < 5u; ++k) {
+      vec3 offset = candidates[k];
+      bool duplicate = false;
+      for (uint j = 0u; j < k; ++j)
+        duplicate = duplicate || offset == candidates[j];
+      if (duplicate)
+        continue;
+      Clearance test = current;
+      if (k != 0u)
+        test = inspect(anchor + offset, inset);
+      if (!test.valid)
+        continue;
+      float score = 0.;
+      for (uint c = 0u; c < 8u; ++c)
+        for (uint i = 0u; i < ranges[c].y; ++i) {
+          if ((required[c][i / 32u] & (1u << (i % 32u))) == 0u)
+            continue;
+          uint w = ranges[c].x + 2u * i;
+          vec4 pt = uintBitsToFloat(rows[w]);
+          if (covers(anchor + offset, pt.xyz,
+                     uintBitsToFloat(rows[w + 1u].xyz)))
+            score += pt.w;
+        }
+      // Prefer feasible clearance, then marginal area, current position and shortest offset.
+      bool better = best < 0. || (test.clear && !bestClear);
+      if (test.clear == bestClear) {
+        better = score > best ||
+                 (score == best && chosen != old &&
+                  length(offset / spacing) < length(chosen / spacing));
+      }
+      if (better) {
+        best = score;
+        chosen = offset;
+        bestClear = test.clear;
+      }
+    }
+    if (chosen != old)
+      rows[at] = uvec4(floatBitsToUint(chosen), 1u);
+  }
+#ifdef PLACEMENT_METRICS
+  rows[at + 1u].w = queries;
+#endif
+}

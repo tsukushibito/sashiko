@@ -7,8 +7,8 @@ use sashiko_renderer::{
         vulkan::ValidationMode,
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiTracking, DdgiVolume, FRAME_BYTES,
-        PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiTracking, DdgiVolume,
+        FRAME_BYTES, PreparedDdgi,
     },
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
@@ -134,16 +134,35 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     } else {
         [128, FRAME_BYTES, grid.ray_bytes(), grid.atlas_bytes()]
     };
+    // A white wall in front of the camera receiver reflects the panel onto it.
+    let [a, b, c, d] = [
+        [-2., -2., -0.75],
+        [2., -2., -0.75],
+        [2., 2., -0.75],
+        [-2., 2., -0.75],
+    ];
+    // Classification needs the camera receiver to be represented in the TLAS.
+    let [e, f, g, h] = [a, b, c, d].map(|[x, y, _]| [x, y, 0.5]);
+    let triangles = [[a, b, c], [a, c, d], [e, g, f], [e, h, g]];
+    let placement = if tracked {
+        DdgiPlacement::tracked(tracking, &triangles)?
+    } else {
+        DdgiPlacement::fixed(grid, &triangles)?
+    };
+    let placement_desc = BufferDesc {
+        size: placement.initial_data().len() as u64,
+    };
     let prep = plan.preparation_mut();
+    prep.reserve_buffer(placement_desc, 1)?;
     for size in sizes {
         prep.reserve_buffer(BufferDesc { size }, 1)?;
     }
     prep.reserve_transient_image("DDGI camera image", image)?;
     prep.add_graph_requirements(GraphRequirements {
-        resources: 4,
-        passes: 4,
-        accesses: 4,
-        upload_bytes: (128 + sizes[1] + 2 * sizes[3]) as usize,
+        resources: 5,
+        passes: 5,
+        accesses: 5,
+        upload_bytes: (128 + sizes[1] + 2 * sizes[3] + placement_desc.size) as usize,
         name_bytes: 160,
         ..Default::default()
     })?;
@@ -160,35 +179,13 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         .ok_or("no Vulkan Ray Query")?;
     let vk = runtime.as_vulkan().unwrap();
     let monitor = vk.validation_monitor();
-    // A white wall in front of the camera receiver reflects the panel onto it.
-    let [a, b, c, d] = [
-        [-2., -2., -0.75],
-        [2., -2., -0.75],
-        [2., 2., -0.75],
-        [-2., 2., -0.75],
-    ];
-    // Classification needs the camera receiver to be represented in the TLAS.
-    let [e, f, g, h] = [a, b, c, d].map(|[x, y, _]| [x, y, 0.5]);
-    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(
-        vk,
-        &[[a, b, c], [a, c, d], [e, g, f], [e, h, g]],
-    )?;
-    let mut ddgi = if tracked {
-        PreparedDdgi::tracking(scene, tracking, 1)?
-    } else {
-        PreparedDdgi::new(scene, grid, 1)?
-    };
-    if tracked {
-        plan.preparation_mut()
-            .reserve_dispatch("prepare DDGI slots", &ddgi.programs()[4])?;
-    }
-    for (i, name) in [
-        (0, "trace DDGI rays"),
-        (1, "integrate DDGI probes"),
-        (3, "publish DDGI irradiance"),
-    ] {
-        plan.preparation_mut()
-            .reserve_dispatch(name, &ddgi.programs()[i])?;
+    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &triangles)?;
+    let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
+    for (name, program) in ddgi.update_programs().chain(std::iter::once((
+        "publish DDGI irradiance",
+        &ddgi.programs()[3],
+    ))) {
+        plan.preparation_mut().reserve_dispatch(name, program)?;
     }
     plan.prepare_runtime(&mut runtime)?;
     let mut renderer = plan.begin_with_runtime(runtime)?.wait()?;
@@ -204,6 +201,9 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     let history = renderer
         .runtime()
         .register_buffer("camera probe history", BufferDesc { size: sizes[3] })?;
+    let placement_key = renderer
+        .runtime()
+        .register_buffer("placement", placement_desc)?;
     let snapshot = renderer
         .runtime()
         .register_buffer("camera grid", BufferDesc { size: sizes[1] })?;
@@ -233,6 +233,7 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             ..camera
         };
         let saved_grid = renderer.runtime().refresh_buffer(snapshot)?;
+        let placement_state = renderer.runtime().refresh_buffer(placement_key)?;
         let retained = renderer.runtime().refresh_buffer(history)?;
         let mut frame = renderer.begin_frame()?;
         let g = frame.graph();
@@ -241,10 +242,12 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             world: buffer(0)?,
             rays: buffer(2)?,
             frame: g.import_buffer("camera grid", &saved_grid)?,
+            placement: g.import_buffer("placement", &placement_state)?,
             atlas: g.import_buffer("camera probe history", &retained)?,
         };
         g.upload_buffer("wall material", b.world, 0, &materials_bytes)?;
         if tick == 0 {
+            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
             g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
         }
         if !matches!(index, 1 | 2) {

@@ -6,8 +6,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiTracking,
-        DdgiVolume, PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiTracking, DdgiVolume, PreparedDdgi,
     },
     unlit_forward::IDENTITY,
 };
@@ -23,21 +23,25 @@ fn sleeping_cascades_wake_on_lighting_view_and_scene_changes() -> Result<(), Box
 }
 
 fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
+    let triangles = [[[-4., -2., -4.], [-4., -2., 4.], [4., -2., 4.]]];
     let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
-        &[[[-4., -2., -4.], [-4., -2., 4.], [4., -2., 4.]]],
+        &triangles,
         Default::default(),
         ValidationMode::Required,
     )?;
     let mut rt = scene.runtime;
     let monitor = rt.validation_monitor();
     let grid = DdgiVolume::new([-1.; 3], [1.; 3], [3; 3])?;
-    let mut tracking = DdgiTracking::new(grid, 27, Some((2, 27)), false)?.with_variability(1.0)?;
+    let mut tracking = DdgiTracking::new(grid, 27, Some((2, 27)), true)?.with_variability(1.0)?;
     if adaptive {
         tracking = tracking.with_adaptive_sampling();
     }
-    let mut ddgi = PreparedDdgi::tracking(scene.scene, tracking, 1)?;
+    let placement = DdgiPlacement::tracked(tracking, &triangles)?;
+    let mut ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
     let cap = GraphCapacity {
-        upload_bytes: (tracking.atlas_bytes() + tracking.convergence_bytes()) as usize + 8192,
+        upload_bytes: (tracking.atlas_bytes() + tracking.convergence_bytes()) as usize
+            + placement.initial_data().len()
+            + 8192,
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -55,6 +59,7 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         tracking.ray_bytes(),
         tracking.atlas_bytes(),
         tracking.convergence_bytes(),
+        placement.initial_data().len() as u64,
     ];
     let buffers = sizes
         .map(|size| rt.create_buffer("adaptive test", BufferDesc { size }))
@@ -82,9 +87,11 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
+            placement: import(5)?,
         };
         let convergence = import(4)?;
         if frame == 0 {
+            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
             g.upload_buffer("wall", world, 0, &wall)?;
             g.export_buffer(world)?;
             for (handle, size) in [(b.atlas, sizes[3]), (convergence, sizes[4])] {
@@ -129,13 +136,20 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
                 frame: load(1)?,
                 rays: load(2)?,
                 atlas: load(3)?,
+                placement: load(5)?,
             };
             let convergence = load(4)?;
             ddgi.update_observed_camera(
                 &mut canceled,
                 canceled_buffers,
-                camera,
-                lighting,
+                DdgiCamera {
+                    current: [1., 0., 0.],
+                    ..camera
+                },
+                DdgiLighting {
+                    panels: &panels,
+                    ..lighting
+                },
                 DdgiObservation {
                     convergence,
                     scene_revision: 99,

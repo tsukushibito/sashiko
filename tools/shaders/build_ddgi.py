@@ -21,6 +21,8 @@ def main():
         "trace": ["", "tracked", "variability", "adgi", "adgi-pilot"],
         "blend": ["", "tracked", "variability", "adgi", "adgi-pilot"],
         "prepare": [""],
+        "relocate": ["", "tracked", "metrics", "tracked-metrics"],
+        "commit-placement": ["", "tracked", "variability", "adgi"],
         "publish": [""],
         "sample": [""],
         "variability": [""],
@@ -33,6 +35,8 @@ def main():
             "gather.glsl",
             "grid.glsl",
             "panel.glsl",
+            "rectangle.glsl",
+            "placement.glsl",
             "adgi.glsl",
             "variability.glsl",
         }
@@ -40,13 +44,15 @@ def main():
     for stage, prefixes in variants.items():
         target = (
             "vulkan1.1"
-            if stage not in ("trace", "sample")
+            if stage not in ("trace", "sample", "relocate")
             else "vulkan1.2"
         )
         for prefix in prefixes:
             defs = []
-            if prefix and stage != "prepare":
+            if prefix and prefix != "metrics" and stage != "prepare":
                 defs.append("-DTRACKED=1")
+            if prefix.endswith("metrics"):
+                defs.append("-DPLACEMENT_METRICS=1")
             if prefix in ("variability", "adgi", "adgi-pilot") and stage != "prepare":
                 defs.append("-DVARIABILITY=1")
             if prefix.startswith("adgi"):

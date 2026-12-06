@@ -105,7 +105,7 @@ void traceSample(uint rayIndex) {
     uint level = probe / levelSize();
     vec4 stepM = levelStep(level);
     vec3 pos = gridPosition(probe);
-    vec4 data = frame.x == 0u ? vec4(0) : atlas[probe * probeStride + metadata];
+    vec4 data = atlas[probe * probeStride + metadata];
     if (!fixedRay && data.w < 0.)
         return;
     pos += data.xyz;
@@ -155,19 +155,19 @@ void traceSample(uint rayIndex) {
         return;
     }
     int tri = intersect(pos, d, stepM.w, levelOrigin(level).w * 0.004, distance);
-    if (fixedRay) {
-        float t = tri < 0 ? 1e27 : distance;
-        if (tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.)
-            t *= -0.2;
-        rays[id] = Ray(vec4(d, t), vec4(0));
-        return;
-    }
     for (uint i = 0u; i < panelCount(); ++i) {
         float t = panelDistance(panels[i], pos, d, distance);
         if (t < distance) {
             distance = t;
             tri = -1;
         }
+    }
+    if (fixedRay) {
+        float t = tri < 0 && distance == stepM.w ? 1e27 : distance;
+        if (tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.)
+            t *= -0.2;
+        rays[id] = Ray(vec4(d, t), vec4(0));
+        return;
     }
     vec3 indirect = vec3(0);
     if (tri >= 0) {

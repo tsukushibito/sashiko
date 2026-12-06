@@ -106,11 +106,13 @@ pub(super) fn measure(
     setup.frames_in_flight = 4.try_into()?;
     let mut plan = setup
         .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights))?;
+    let placement = DdgiPlacement::tracked(tracking, triangles)?;
     let mut sizes = vec![
         world.len() as u64,
         tracking.frame_bytes(),
         tracking.ray_bytes(),
         tracking.atlas_bytes(),
+        placement.initial_data().len() as u64,
     ];
     if tracking.convergence_bytes() > 0 {
         sizes.push(tracking.convergence_bytes());
@@ -125,10 +127,11 @@ pub(super) fn measure(
     }
     prep.reserve_transient_image("publish GI", image)?;
     prep.add_graph_requirements(GraphRequirements {
-        resources: 4 + usize::from(tracking.convergence_bytes() > 0),
-        passes: 6 + 2 * usize::from(tracking.convergence_bytes() > 0),
-        accesses: 8 + 2 * usize::from(tracking.convergence_bytes() > 0),
-        upload_bytes: (sizes[0] + sizes[1] + sizes[3] + tracking.convergence_bytes()) as usize,
+        resources: 5 + usize::from(tracking.convergence_bytes() > 0),
+        passes: 8 + 2 * usize::from(tracking.convergence_bytes() > 0),
+        accesses: 10 + 2 * usize::from(tracking.convergence_bytes() > 0),
+        upload_bytes: (sizes[0] + sizes[1] + sizes[3] + sizes[4] + tracking.convergence_bytes())
+            as usize,
         name_bytes: 256,
         ..Default::default()
     })?;
@@ -155,7 +158,7 @@ pub(super) fn measure(
     let vk = rt.as_vulkan().unwrap();
     let monitor = vk.validation_monitor();
     let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, triangles)?;
-    let mut ddgi = PreparedDdgi::tracking(scene, tracking, 1)?;
+    let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
     for (name, program) in ddgi.update_programs().chain(std::iter::once((
         "publish DDGI irradiance",
         &ddgi.programs()[3],
@@ -191,9 +194,10 @@ pub(super) fn measure(
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
+            placement: import(4)?,
         };
         let state = if tracking.convergence_bytes() > 0 {
-            Some(import(4)?)
+            Some(import(5)?)
         } else {
             None
         };
@@ -206,6 +210,7 @@ pub(super) fn measure(
                     &vec![0; tracking.convergence_bytes() as usize],
                 )?;
             }
+            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
             g.upload_buffer("world", b.world, 0, world)?;
             g.upload_buffer("clear", b.atlas, 0, &zero)?;
             g.export_buffer(b.world)?;

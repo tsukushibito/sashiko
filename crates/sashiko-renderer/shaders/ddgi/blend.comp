@@ -18,46 +18,15 @@ shared vec4 oldData;
 shared vec4 rayDirection[256], rayLight[256];
 float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
-vec4 classifyAndRelocate(uint source, vec3 spacing, vec3 offset, float minFront) {
-    float nearestBack = 1e30, nearestFront = 1e30, farthestFront = 0.;
-    vec3 backDir = vec3(0), nearDir = vec3(0), farDir = vec3(0);
-    uint backCount = 0u;
+float classify(uint source, vec3 spacing) {
+    uint backs = 0u;
     bool nearby = false;
     for (uint i = 0u; i < fixedRayCount; ++i) {
         vec4 path = rays[source + i].directionDistance;
-        if (path.w < 0.) {
-            ++backCount;
-            float t = -5. * path.w;
-            if (t < nearestBack) {
-                nearestBack = t;
-                backDir = path.xyz;
-            }
-        } else {
-            vec3 cellHit = abs(path.xyz) * path.w;
-            nearby = nearby || all(lessThanEqual(cellHit, spacing));
-            if (path.w < nearestFront) {
-                nearestFront = path.w;
-                nearDir = path.xyz;
-            } else if (path.w > farthestFront) {
-                farthestFront = path.w;
-                farDir = path.xyz;
-            }
-        }
+        backs += uint(path.w < 0.);
+        nearby = nearby || (path.w >= 0. && all(lessThanEqual(abs(path.xyz) * path.w, spacing)));
     }
-    bool inside = float(backCount) / float(fixedRayCount) > 16383. / 65535.;
-    if (frame.w == 0u || frame.y != 0u) {
-        vec3 candidate = offset;
-        if (inside)
-            candidate += backDir * (nearestBack + 0.5 * minFront);
-        else if (nearestFront < minFront && dot(nearDir, farDir) <= 0.)
-            candidate += farDir;
-        else if (nearestFront > minFront && length(offset) > 0.)
-            candidate -= normalize(offset) * min(nearestFront - minFront, length(offset));
-        vec3 normalized = candidate / spacing;
-        if (dot(normalized, normalized) < 0.2025)
-            offset = candidate;
-    }
-    return vec4(offset, (!inside && nearby) ? 1. : -1.);
+    return backs < 8u && nearby ? 1. : -1.;
 }
 void main() {
     uint probe = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x;
@@ -93,10 +62,10 @@ void main() {
     uint source = lane * raysPerProbe;
     vec3 spacing = levelStep(probe / levelSize()).xyz;
     if (bin == 0u) {
-        oldData = frame.x == 0u ? vec4(0) : atlas[base + metadata];
+        oldData = atlas[base + metadata];
 #ifndef PILOT
-        atlas[base + metadata] =
-            classifyAndRelocate(source, spacing, oldData.xyz, levelOrigin(probe / levelSize()).w);
+        float activeStatus = classify(source, spacing);
+        atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
 #endif
     }
     barrier();

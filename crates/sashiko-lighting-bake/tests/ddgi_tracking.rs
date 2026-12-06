@@ -1,4 +1,6 @@
 #![cfg(feature = "vulkan")]
+#[path = "ddgi_tracking/coverage.rs"]
+mod coverage;
 use sashiko_renderer::{
     core::{
         GpuTiming,
@@ -6,7 +8,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiTracking, DdgiVolume, PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiTracking, DdgiVolume,
+        PreparedDdgi,
     },
 };
 use std::{error::Error, time::Duration};
@@ -90,9 +93,10 @@ fn run(
     let monitor = rt.validation_monitor();
     let grid = DdgiVolume::new([-1.; 3], [1.; 3], [5; 3])?;
     let config = DdgiTracking::new(grid, budget, far_budget.map(|b| (2, b)), relocate)?;
-    let mut ddgi = PreparedDdgi::tracking(scene, config, 1)?;
+    let placement = DdgiPlacement::tracked(config, &triangles)?;
+    let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
     let cap = GraphCapacity {
-        upload_bytes: config.atlas_bytes() as usize + 8192,
+        upload_bytes: config.atlas_bytes() as usize + placement.initial_data().len() + 8192,
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -111,6 +115,7 @@ fn run(
         config.atlas_bytes(),
         2048,
         2048,
+        placement.initial_data().len() as u64,
     ];
     let buffers = sizes
         .into_iter()
@@ -129,6 +134,7 @@ fn run(
     let mut g = pool.begin()?;
     for (id, bytes) in [
         (0, &world[..]),
+        (6, placement.initial_data()),
         (3, &vec![0; config.atlas_bytes() as usize]),
         (4, &receivers),
     ] {
@@ -164,6 +170,7 @@ fn run(
         };
         let b = DdgiBuffers {
             world: import(0)?,
+            placement: import(6)?,
             frame: import(1)?,
             rays: import(2)?,
             atlas: import(3)?,
@@ -209,6 +216,7 @@ fn run(
         let s = import(5)?;
         let world = import(0)?;
         let rays = import(2)?;
+        let placement = import(6)?;
         // sample() consumes atlas and frame only.
         ddgi.sample(
             &mut g,
@@ -217,6 +225,7 @@ fn run(
                 frame: f,
                 world,
                 rays,
+                placement,
             },
             r,
             s,
@@ -274,10 +283,15 @@ fn run(
                     continue;
                 }
                 if new {
-                    assert!(cell.iter().all(|v| *v == 0));
+                    assert!(cell[..320 * 16].iter().all(|v| *v == 0));
+                    assert_eq!(number(cell, 320 * 4 + 3), 0.);
                     reset += 1;
                 } else {
-                    assert_eq!(cell, &previous_atlas[p * 321 * 16..(p + 1) * 321 * 16]);
+                    if cell != &previous_atlas[p * 321 * 16..(p + 1) * 321 * 16] {
+                        // A retained cell may move in response to newly exposed neighbours.
+                        assert!(relocate && cell[..320 * 16].iter().all(|v| *v == 0));
+                        assert_eq!(number(cell, 320 * 4 + 3), 0.);
+                    }
                     retained += 1;
                 }
             }

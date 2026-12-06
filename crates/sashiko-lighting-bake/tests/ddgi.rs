@@ -5,23 +5,24 @@ use sashiko_renderer::{
         graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
     },
-    ddgi::{DdgiVolume, FRAME_BYTES, PreparedDdgi},
+    ddgi::{DdgiPlacement, DdgiVolume, FRAME_BYTES, PreparedDdgi},
 };
 use std::{error::Error, time::Duration};
 
 #[test]
 #[ignore = "requires Vulkan Ray Query and effective Core/SyncVal"]
 fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
+    let triangles = [[[-0.85, 0., -1.], [-0.85, 0.06, -1.], [-0.85, 0.025, -0.94]]];
     let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         // Dispatch the integration and lookup stages with synthetic ray records.
-        &[[[-0.85, 0., -1.], [-0.85, 0.06, -1.], [-0.85, 0.025, -0.94]]],
+        &triangles,
         Default::default(),
         ValidationMode::Required,
     )?;
     let (mut rt, scene) = (prepared.runtime, prepared.scene);
     let monitor = rt.validation_monitor();
     let grid = DdgiVolume::new([-1., 0., -1.], [1., 2., 1.], [2; 3])?;
-    let volume = PreparedDdgi::new(scene, grid, 1)?;
+    let volume = PreparedDdgi::new(scene, &DdgiPlacement::fixed(grid, &triangles)?, 1)?;
     let graph = GraphCapacity {
         upload_bytes: (grid.ray_bytes() + grid.atlas_bytes() + FRAME_BYTES + 2048) as usize,
         ..Default::default()
@@ -180,7 +181,16 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
         let mut sample_bytes = [0; 16];
         result.readback_into(sample, &mut sample_bytes)?;
         let e_over_pi = f32::from_le_bytes(sample_bytes[..4].try_into()?);
-        assert!((e_over_pi - if front { 2. * expected.powi(5) } else { 0. }).abs() < 1e-4);
+        assert!(
+            (e_over_pi
+                - if front && enabled {
+                    2. * expected.powi(5)
+                } else {
+                    0.
+                })
+            .abs()
+                < 1e-4
+        );
         let mut bytes = [0; 321 * 16];
         result.readback_into(read, &mut bytes)?;
         for (index, texel) in bytes.as_chunks::<16>().0.iter().enumerate() {
@@ -197,7 +207,16 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
             } else if index < 320 {
                 assert!((f(0) - 0.1).abs() < 1e-4 && (f(1) - 0.02).abs() < 1e-4);
             } else {
-                assert_eq!(f(3), if front { 1. } else { -1. });
+                assert_eq!(
+                    f(3),
+                    if !front {
+                        -1.
+                    } else if enabled {
+                        1.
+                    } else {
+                        0.
+                    }
+                );
             }
         }
     }
