@@ -92,7 +92,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 ## 更新方針
 
 - コマンドや導入方法は`guides/`、仕様・制約・設計の理由は`design/`へ反映します。
-- 最新の検証結果は`verification/current.md`を更新します。未実行の確認を成功として扱いません。
+- 最新の検証結果は `verification/current.md` を更新し、未実行の確認はその旨を記します。資料の追加・置き換え・削除には[検証資料を Git に残す基準](guides/development.md#verification-retention)を使います。
 - 段階別のbaselineや日付順のADRファイルは増やさず、現在の文書へ内容を統合します。
   置き換える前の内容はコミットへ残します。
 - 新しい文書が必要な場合も、まず既存の文書にまとめられるかを確認します。

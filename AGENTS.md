@@ -196,6 +196,9 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
   durable location linked from Beads and the relevant document. Once all
   consumers finish, the closed task's output directory is disposable.
   See the [retention workflow](docs/guides/development.md#課題別の生成物の保管と削除).
+- Apply the [verification evidence retention rules](docs/guides/development.md#verification-retention)
+  when adding evidence or retiring a baseline. Keep the minimum needed for a
+  current decision or regression comparison, and check consumers before removal.
 
 - Keep current documentation under `docs/guides/` and `docs/design/`, with the
   latest verification results in `docs/verification/current.md`.
