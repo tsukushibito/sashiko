@@ -275,7 +275,7 @@ RTX 3060（610.88）、Vulkan、576×444。基準格子は11,968点、1/4予算�
 
 ![Sponzaの巡回、併用、全更新](sponza-adaptive-ddgi.jpg)
 
-[動画・生の時間系列・照度画像・再計算データ](evidence/sponza-adaptive-ddgi-evidence.zip)・[実装と原論文からの変更](../design/ddgi.md#adaptive-ddgi)
+[動画・生の時間系列・照度画像・再計算データ（履歴）](https://github.com/tsukushibito/sashiko/blob/4f1dc1dbe7d7b83586c0d5761baa42508f30e29b/docs/verification/evidence/sponza-adaptive-ddgi-evidence.zip)・[実装と原論文からの変更](../design/ddgi.md#adaptive-ddgi)
 
 <a id="ddgi-paper-adgi-prototype"></a>
 
@@ -373,7 +373,7 @@ RTX 3060（610.88）、576×444。各条件4,096フレームのうち末尾256�
 
 画面平均の明暗幅は3シードすべてで縮小した。隣接差は2シードで減少し、113では23.7%増えた。天井の明暗幅も113では23.85から28.93階調に広がった。GPU時間は別の512フレームの先頭128を除いた更新・公開・1画素コピーの計測で、試作で約0.06 ms増えた。静止した1視点の結果で、プローブ別の本数選択、代表方向の固定、動的遮蔽への応答は今回の比較範囲外。製品の既定は巡回のままとする。
 
-SPIR-Vを検査し、両方式をKhronos検証レイヤーと同期検証付きで各256更新再実行した。最終実行の警告・エラーは0。[方向選択の試作、入力ハッシュ、画像・時間系列、再集計スクリプトと検証ログ](evidence/sponza-round-robin-directions.zip)
+SPIR-Vを検査し、両方式をKhronos検証レイヤーと同期検証付きで各256更新再実行した。最終実行の警告・エラーは0。[方向選択の試作、入力ハッシュ、画像・時間系列、再集計スクリプトと検証ログ（履歴）](https://github.com/tsukushibito/sashiko/blob/4f1dc1dbe7d7b83586c0d5761baa42508f30e29b/docs/verification/evidence/sponza-round-robin-directions.zip)
 
 <a id="compact-namaqualand"></a>
 
