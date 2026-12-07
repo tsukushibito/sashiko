@@ -1,3 +1,4 @@
+mod decision_test;
 mod reduce;
 use sashiko_renderer::ddgi;
 pub use sashiko_renderer::{core, pbr};
@@ -28,7 +29,7 @@ fn main() -> Result<()> {
         time::{Duration, Instant},
     };
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 9 {
+    if !(9..=10).contains(&args.len()) {
         return Err("expected fixture view seed samples mode output checkpoint masks".into());
     }
     let seed: u32 = args[3].parse()?;
@@ -39,7 +40,32 @@ fn main() -> Result<()> {
     let masks = fs::read(&args[8])?;
     assert_eq!(masks.len(), reduce::N * 4);
     assert!([8, 12, 16].contains(&samples));
-    assert!(["continuous", "restore", "audit", "timing"].contains(&op.as_str()));
+    assert!(
+        [
+            "continuous",
+            "restore",
+            "audit",
+            "timing",
+            "movie",
+            "wake",
+            "decision-test"
+        ]
+        .contains(&op.as_str())
+    );
+    let policy = match args.get(9).map(String::as_str) {
+        None | Some("constant") => 0u32,
+        Some("direct") => 1,
+        Some("staged") => 2,
+        _ => return Err("unknown sleep policy".into()),
+    };
+    let movie = op == "movie";
+    let wake = op == "wake";
+    let test = op == "decision-test";
+    if (policy != 0 && (samples != 16 || !(movie || wake || test || op == "timing")))
+        || ((wake || test) && policy == 0)
+    {
+        return Err("invalid sleep policy/mode combination".into());
+    }
     let cold = op == "continuous";
     let timing = op == "timing";
     let audit = op == "audit";
@@ -127,6 +153,7 @@ fn main() -> Result<()> {
         HISTORY,
         PARTIAL,
         ROWS,
+        if policy != 0 { reduce::WINDOWS } else { 4 },
     ];
     let [w, h] = tracking.image_extent();
     let image = ImageDesc::rgba16_float(w, h);
@@ -148,6 +175,18 @@ fn main() -> Result<()> {
         ..Default::default()
     })?;
     let programs = reduce::programs(sizes[1], sizes[4])?;
+    let controller = if policy != 0 {
+        let programs = reduce::policy_programs(&sizes, !timing)?;
+        for (name, p) in ["window snapshot", "window observation", "window decision"]
+            .iter()
+            .zip(&programs)
+        {
+            prep.reserve_dispatch(name, p)?;
+        }
+        Some(programs)
+    } else {
+        None
+    };
     if !timing {
         prep.reserve_dispatch("measure pixels", &programs[0])?;
         prep.reserve_dispatch("reduce counts", &programs[1])?;
@@ -201,10 +240,20 @@ fn main() -> Result<()> {
             } else {
                 0
             };
-            assert_eq!(file.len(), init[i].len() + extra);
-            let n = init[i].len();
-            init[i].copy_from_slice(&file[..n]);
+            // Earlier static180 checkpoints end immediately after the chain records.
+            let n = if i == 5 && file.len() + reduce::PROBES as usize * 4 == init[i].len() {
+                file.len()
+            } else {
+                init[i].len()
+            };
+            assert_eq!(file.len(), n + extra);
+            init[i][..n].copy_from_slice(&file[..n]);
         }
+    }
+    init[5][183 * 4..184 * 4].copy_from_slice(&policy.to_le_bytes());
+    if wake {
+        init[5][0..4].copy_from_slice(&1u32.to_le_bytes());
+        init[5][180 * 4..181 * 4].copy_from_slice(&3u32.to_le_bytes());
     }
     let imports = keys
         .iter()
@@ -229,7 +278,19 @@ fn main() -> Result<()> {
     let mut queue = std::collections::VecDeque::new();
     let start = Instant::now();
     let mut boundary = start;
-    for index in (if cold { 0 } else { 180 })..360u32 {
+    let expected = if policy == 1 {
+        decision_test::EXPECT_DIRECT
+    } else {
+        decision_test::EXPECT_STAGED
+    };
+    let end = if wake {
+        182
+    } else if test {
+        180 + expected.len() as u32
+    } else {
+        360
+    };
+    for index in (if cold { 0 } else { 180 })..end {
         let imports = keys
             .iter()
             .map(|&key| renderer.runtime().refresh_buffer(key))
@@ -262,6 +323,46 @@ fn main() -> Result<()> {
             sky: [0.; 3],
             panels: &panels,
         };
+        let policy_bindings = [
+            buf(0, ids[3], sizes[3]),
+            buf(1, ids[5], sizes[5]),
+            buf(2, ids[1], sizes[1]),
+            buf(3, ids[10], sizes[10]),
+        ];
+        if test {
+            let step = (index - 180) as usize;
+            let number = 195 + 16 * step as u32;
+            g.upload_buffer("synthetic frame", ids[1], 0, &number.to_le_bytes())?;
+            g.upload_buffer(
+                "synthetic window",
+                ids[10],
+                0,
+                &decision_test::fixture(step),
+            )?;
+            g.dispatch(
+                "window decision",
+                &controller.as_ref().unwrap()[2],
+                &policy_bindings,
+            )?;
+            g.export_buffer(ids[5])?;
+            let token = g.readback_buffer("selected mode", ids[5], 180 * 4, 4)?;
+            let ticket = frame.submit()?;
+            let mut done = renderer
+                .runtime()
+                .wait_for_frame(ticket.id(), Duration::from_secs(60))?
+                .ok_or("decision check timeout")?;
+            let mut data = [0; 4];
+            done.readback_into(token, &mut data)?;
+            if u32::from_le_bytes(data) != expected[step] {
+                return Err(format!("decision mismatch at window {}", step + 1).into());
+            }
+            continue;
+        }
+        if let Some(p) = &controller
+            && (index - 180) % 16 == 0
+        {
+            g.dispatch("window snapshot", &p[0], &policy_bindings)?;
+        }
         ddgi.update_observed_camera(
             g,
             b,
@@ -270,10 +371,17 @@ fn main() -> Result<()> {
             ddgi::DdgiObservation {
                 convergence: ids[5],
                 view_projection: view.camera.clip_from_world(),
-                scene_revision: 0,
+                scene_revision: u32::from(wake && index >= 181),
                 delta_seconds: 1. / 60.,
             },
         )?;
+        if let Some(p) = &controller {
+            g.dispatch("window observation", &p[1], &policy_bindings)?;
+            if (index - 180) % 16 == 15 {
+                g.dispatch("window decision", &p[2], &policy_bindings)?;
+            }
+            g.export_buffer(ids[10])?;
+        }
         for i in [3, 4, 5] {
             g.export_buffer(ids[i])?;
         }
@@ -287,6 +395,20 @@ fn main() -> Result<()> {
                 frame.bind_for_view(view.id, display.input().with_ddgi(field, DdgiView::Shaded))?;
             let color = frame.draw_view(bound, &view)?.color;
             let g = frame.graph();
+            if movie {
+                reads.push((
+                    folder.join(format!("frame-{index}.hdr")),
+                    hdr.byte_len().unwrap(),
+                    g.readback_image("audit hdr", color)?,
+                ));
+            }
+            if policy != 0 && (wake || (index - 180) % 16 == 15) {
+                reads.push((
+                    folder.join(format!("policy-{index}.bin")),
+                    48,
+                    g.readback_buffer("policy status", ids[5], 180 * 4, 48)?,
+                ));
+            }
             if index >= 179 {
                 let v = g.image_view(color, 0, 0)?;
                 g.dispatch(
@@ -361,7 +483,7 @@ fn main() -> Result<()> {
         let ticket = frame.submit()?;
         queue.push_back((index, ticket, reads));
         // Bound frames in flight. Read back only at the checkpoint, audit or final frame.
-        while queue.len() >= 3 || ((index == 179 || index == 359) && !queue.is_empty()) {
+        while queue.len() >= 3 || ((index == 179 || index + 1 == end) && !queue.is_empty()) {
             let (number, ticket, reads) = queue.pop_front().unwrap();
             let mut result = renderer
                 .runtime()
@@ -398,6 +520,22 @@ fn main() -> Result<()> {
     )?;
     if timing {
         fs::write(folder.join("gpu-ms.csv"), times)?;
+        if policy != 0 {
+            renderer.runtime().set_profiling(false)?;
+            let cache = renderer.runtime().refresh_buffer(keys[5])?;
+            let mut final_frame = renderer.begin_frame()?;
+            let graph = final_frame.graph();
+            let id = graph.import_buffer("final policy", &cache)?;
+            let token = graph.readback_buffer("sleep frame", id, 191 * 4, 4)?;
+            let ticket = final_frame.submit()?;
+            let mut result = renderer
+                .runtime()
+                .wait_for_frame(ticket.id(), Duration::from_secs(60))?
+                .ok_or("final policy readback timeout")?;
+            let mut data = [0; 4];
+            result.readback_into(token, &mut data)?;
+            fs::write(folder.join("sleep-frame.bin"), data)?;
+        }
     }
     let mut rt = renderer.into_runtime()?;
     display.release(&mut rt)?;

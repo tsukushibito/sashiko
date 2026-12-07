@@ -4,12 +4,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = ROOT / "task-runs/sashiko-ygej/short"
-SRC = OUT / "src"
 EVIDENCE = ROOT / "docs/verification/lighting/ddgi"
 
 
@@ -30,6 +30,10 @@ def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
 
 
 def main():
+    out = OUT.parent / "sleep180" if sys.argv[1:] == ["--sleep"] else OUT
+    if sys.argv[1:] not in ([], ["--sleep"]):
+        raise SystemExit("usage: build.py [--sleep]")
+    src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
         (ROOT / "Cargo.toml")
@@ -38,7 +42,7 @@ def main():
         .split("# Retain release")[0]
     )
     for name in packages:
-        dest = SRC / "crates" / name
+        dest = src / "crates" / name
         shutil.copytree(ROOT / "crates" / name, dest, dirs_exist_ok=True)
         manifest = dest / "Cargo.toml"
 
@@ -46,7 +50,7 @@ def main():
             dep = match[1].split("/")[-1]
             return (
                 'path = "'
-                + ((SRC if dep in packages else ROOT) / "crates" / dep).as_posix()
+                + ((src if dep in packages else ROOT) / "crates" / dep).as_posix()
                 + '"'
             )
 
@@ -61,7 +65,7 @@ def main():
         )
     # A private experiment slot changes only static post-burn-in samples.
     # Keep scene invalidation and the dynamic chain at the production value.
-    renderer = SRC / "crates/sashiko-renderer"
+    renderer = src / "crates/sashiko-renderer"
     replace(
         renderer / "src/ddgi.rs",
         "key[164] = config.chain_samples.to_le_bytes();",
@@ -69,6 +73,35 @@ def main():
     )
     shaders = renderer / "shaders/ddgi"
     replace(shaders / "paper-walk.comp", "plan[key + 164u]", "plan[key + 165u]")
+    # Keep the fixed-budget measurement's cache and inner ray loop intact.
+    if out != OUT:
+        replace(
+            renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "1107 * u64::from"
+        )
+        replace(
+            shaders / "paper-walk.comp",
+            "for (uint i = 0u; i < samples",
+            """
+  if (state[level * controlWords + 180u] == 1u) samples = 8u;
+  for (uint i = 0u; i < samples""",
+        )
+        replace(
+            shaders / "paper-walk.comp",
+            "    paperSample(p, ray,",
+            """
+    if (state[level * controlWords + 183u] != 0u)
+      atomicMax(state[paperChain(probeCount(), laneCount()) + p], frame.x + 1u);
+    paperSample(p, ray,""",
+        )
+        replace(
+            shaders / "variability.comp",
+            "state[header + 2u] = 0u;",
+            """state[header + 2u] = 0u;
+            state[header + 180u] = 0u;
+            state[header + 181u] = 0u;
+            state[header + 182u] = frame.x;
+            state[header + 191u] = 0u;""",
+        )
     replace(
         shaders / "variability.comp",
         "if (i != 163u &&",
@@ -80,15 +113,15 @@ def main():
         ("metrics-paper-walk", ["-DDDGI_METRICS=1"]),
     ):
         compile_shader(shaders, "paper-walk.comp", name + ".spv", *flags)
-    driver = SRC / "capture"
+    driver = src / "capture"
     with zipfile.ZipFile(EVIDENCE / "ddgi-adaptive-sampling-evidence.zip") as archive:
         for name in archive.namelist():
             if name.startswith("capture/"):
-                archive.extract(name, SRC)
+                archive.extract(name, src)
     for manifest in (driver / "Cargo.toml", driver / "asset/Cargo.toml"):
         text = re.sub(
             r'path\s*=\s*"[^"]*/crates/(sashiko-[^"]+)"',
-            lambda m: 'path = "' + (SRC / "crates" / m[1]).as_posix() + '"',
+            lambda m: 'path = "' + (src / "crates" / m[1]).as_posix() + '"',
             manifest.read_text(),
         )
         manifest.write_text(text)
@@ -97,7 +130,21 @@ def main():
         compile_shader(
             driver / "src", name + ".comp", name + ".spv", target="vulkan1.1"
         )
-    for name in ("main.rs", "reduce.rs"):
+    for name, flags in (
+        ("snapshot", ["-DSNAPSHOT"]),
+        ("observe", []),
+        ("decide", ["-DDECIDE"]),
+        ("decide-log", ["-DDECIDE", "-DLOG"]),
+    ):
+        compile_shader(
+            driver / "src",
+            HERE / "sleep.comp",
+            name + ".spv",
+            "-I" + str(shaders),
+            *flags,
+            target="vulkan1.1",
+        )
+    for name in ("main.rs", "reduce.rs", "decision_test.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
         subprocess.run(
@@ -114,7 +161,7 @@ def main():
             ],
             check=True,
         )
-        shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", OUT / (name + ".exe"))
+        shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", out / (name + ".exe"))
 
 
 if __name__ == "__main__":

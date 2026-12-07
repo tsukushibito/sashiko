@@ -1,0 +1,125 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+// The capture fixture is a single 34 x 16 x 22 level.
+const uint probes = 11968u, headerWords = 384u;
+#include "adgi-layout.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Atlas { vec4 atlas[]; };
+layout(std430, binding = 1) buffer Cache { uint state[]; };
+layout(std430, binding = 2) readonly buffer Frame { uint frame; };
+struct Window {
+    vec4 start[36];
+    uint eligible, changed, reached;
+    float delta;
+};
+layout(std430, binding = 3) buffer Windows { Window window[]; };
+// Spare words after the production variability key (words 4..179).
+const uint mode = 180u, streak = 181u, invalidated = 182u, policy = 183u;
+const uint full = 0u, low = 1u, confirm = 2u, asleep = 3u;
+
+#ifdef DECIDE
+shared uvec4 counts[64];
+shared uint bins[256];
+shared uint prefix, rank;
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    if (state[0] != 0u) return;
+    uvec4 part = uvec4(0);
+    for (uint p = lane; p < probes; p += 64u) {
+        part += uvec4(window[p].eligible, window[p].reached, window[p].changed, 0);
+    }
+    counts[lane] = part;
+    barrier();
+    for (uint step = 32u; step > 0u; step >>= 1u) {
+        if (lane < step) counts[lane] += counts[lane + step];
+        barrier();
+    }
+    uint total = counts[0].x;
+    // Nearest-rank p95. Four radix passes over nonnegative float bit patterns.
+    if (lane == 0u) {
+        rank = (total * 95u + 99u) / 100u;
+        prefix = 0u;
+    }
+    barrier();
+    uint mask = 0u;
+    for (int shift = 24; shift >= 0 && total > 0u; shift -= 8) {
+        for (uint i = lane; i < 256u; i += 64u) bins[i] = 0u;
+        barrier();
+        for (uint p = lane; p < probes; p += 64u) {
+            uint bits = floatBitsToUint(window[p].delta);
+            if (window[p].eligible != 0u && (bits & mask) == prefix)
+                atomicAdd(bins[(bits >> shift) & 255u], 1u);
+        }
+        barrier();
+        if (lane == 0u) {
+            for (uint i = 0u; i < 256u; ++i) {
+                if (rank <= bins[i]) { prefix |= i << shift; break; }
+                rank -= bins[i];
+            }
+        }
+        mask |= 255u << shift;
+        barrier();
+    }
+    if (lane != 0u) return;
+    float delta = uintBitsToFloat(prefix);
+    bool valid = total > 0u && counts[0].z == 0u && state[invalidated] <= frame - 15u;
+    bool stable = valid && delta <= .02 && counts[0].y * 100u >= total * 95u;
+    uint previous = state[mode], next = previous;
+    uint consecutive = stable ? state[streak] + 1u : 0u;
+    if (valid) {
+        if (state[policy] == 1u) {
+            if (consecutive >= 2u) next = asleep;
+        } else if (previous == full) {
+            if (delta <= .05 && counts[0].y * 100u >= total * 90u) next = low;
+        } else if (previous == low) {
+            if (delta > .08) next = full;
+            else if (consecutive >= 2u) next = confirm;
+        } else if (previous == confirm) {
+            next = stable ? asleep : full;
+        }
+    }
+    state[streak] = next == previous ? consecutive : 0u;
+    state[mode] = next;
+    state[0] = uint(next == asleep);
+    if (next == asleep) state[191] = frame + 1u;
+#ifdef LOG
+    state[184] = total;
+    state[185] = counts[0].y;
+    state[186] = counts[0].z;
+    state[187] = prefix;
+    state[188] = uint(valid);
+    state[189] = frame + 1u;
+    state[190] = previous;
+#endif
+}
+#else
+void main() {
+    uint p = gl_GlobalInvocationID.x;
+    if (p >= probes || state[0] != 0u) return;
+    uint base = paperBase(probes, p);
+    uint guide = 0u;
+    for (uint o = 0u; o < 8u; ++o)
+        guide |= uint(uintBitsToFloat(state[base + staticGuide + o]) > 0.);
+    uint member = uint(state[base + activeWord] != 0u && guide != 0u);
+#ifdef SNAPSHOT
+    window[p].eligible = member;
+    window[p].changed = 0u;
+    for (uint i = 0u; i < 36u; ++i)
+        window[p].start[i] = atlas[p * probeStride + interiorIndex(i, lightInterior)];
+#else
+    if (member != window[p].eligible) window[p].changed = 1u;
+    if ((frame - 180u) % 16u != 15u) return;
+    uint last = state[paperChain(probes, probes) + p];
+    window[p].reached = uint(window[p].eligible != 0u && last > frame - 15u && last <= frame + 1u);
+    float sum = 0.;
+    if (window[p].eligible != 0u) {
+        for (uint i = 0u; i < 36u; ++i) {
+            vec3 rgb = atlas[p * probeStride + interiorIndex(i, lightInterior)].rgb;
+            sum += length(window[p].start[i].rgb - rgb) / max(length(rgb), .001);
+        }
+    }
+    window[p].delta = sum / 36.;
+#endif
+}
+#endif

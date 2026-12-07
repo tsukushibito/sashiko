@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sponza 静止画質の比較</title>
+<style>
+  :root { color-scheme:dark; font:16px system-ui,sans-serif; background:#17191b; color:#f2f2ef }
+  body { max-width:46rem; margin:3rem auto; padding:0 1rem }
+  h1 { font-size:1.55rem }
+  p { line-height:1.65 }
+  .controls { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; margin:1rem 0 }
+  select,button { padding:.45rem .65rem; font:inherit }
+  #viewport { position:relative; overflow:hidden; background:black; width:576px; height:444px }
+  .scroll { overflow-x:auto }
+  video { position:absolute; width:576px; height:444px; max-width:none }
+  output { font-variant-numeric:tabular-nums }
+</style>
+<main>
+  <h1>Sponza 静止画質の比較</h1>
+  <p>まず全景を等速で見比べてください。その後、回廊の天井と中庭の青布を等倍で確認できます。気になる明滅、色の変化、暗さが残る箇所があれば、視点・動画番号・時刻を記録してください。</p>
+  <div class="controls">
+    <label>視点 <select id="view"><option value="gallery">回廊</option><option value="renderer">中庭</option></select></label>
+    <label>動画 <select id="clip"><option>1</option><option>2</option><option>3</option></select></label>
+    <label>表示 <select id="crop"><option>全景</option><option>注目箇所（等倍）</option></select></label>
+  </div>
+  <div class="scroll"><div id="viewport"><video id="video" muted playsinline preload="auto"></video></div></div>
+  <div class="controls">
+    <button id="play" type="button">再生</button><button id="restart" type="button">最初から</button>
+    <label><input type="checkbox" id="loop"> ループ</label>
+    <output id="time">0.00 / 3.00 秒</output>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const video = el("video");
+  function crop() {
+    const region = el("crop").selectedIndex === 0 ? [0,0,576,444] :
+      el("view").value === "gallery" ? [28,30,104,66] : [342,204,234,240];
+    const [x,y,w,h] = region;
+    Object.assign(el("viewport").style,{width:w+"px",height:h+"px"});
+    Object.assign(video.style,{left:-x+"px",top:-y+"px"});
+  }
+  function selectClip() {
+    video.src = el("view").value+"-"+el("clip").value+".webm";
+    el("status").textContent = "";
+    crop();
+  }
+  el("view").onchange = el("clip").onchange = selectClip;
+  el("crop").onchange = crop;
+  el("play").onclick = () => video.paused ? video.play() : video.pause();
+  el("restart").onclick = () => { video.currentTime=0; video.play(); };
+  el("loop").onchange = () => { video.loop=el("loop").checked; };
+  video.onplay = () => { el("play").textContent="一時停止"; };
+  video.onpause = () => { el("play").textContent="再生"; };
+  video.ontimeupdate = () => { el("time").textContent=video.currentTime.toFixed(2)+" / 3.00 秒"; };
+  video.onerror = () => { el("status").textContent="この動画は VP9 対応ブラウザ（Chrome、Edge など）で開いてください。"; };
+  selectClip();
+</script>
+</html>
