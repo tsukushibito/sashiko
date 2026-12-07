@@ -321,5 +321,94 @@
     "gallery-6": "884ae2f21bb3b699badd010701eac32b1cd5dd2e828f64a8c0c213b0d9450840",
     "gallery-7": "ac0b996af76377aa2b928f9622e798ed9164192f31320761fb968e19f4e94ccd",
     "gallery-8": "7773c09b0b956cee00800ec1a95b70564a7f2bcf2097b330d523555c1921964b"
+  },
+  "continuous_screen": {
+    "seed": 73,
+    "fps": 60,
+    "frames": 1920,
+    "criterion": "flicker_acceptable",
+    "first_acceptable_second_reported": false,
+    "clips": {
+      "gallery-1": {
+        "mode": "frame-c1",
+        "flicker_acceptable": false,
+        "sha256": "6e741952de87ace13e00d9ffc6daca920afb58200b1492d03b64eb095d836745"
+      },
+      "gallery-2": {
+        "mode": "native",
+        "flicker_acceptable": false,
+        "sha256": "a0da451f9b1aa1c6a2cda82a1cabdbc9e557cd087ef0363e5593dfb1b13043eb"
+      },
+      "gallery-3": {
+        "mode": "frame-c2",
+        "flicker_acceptable": false,
+        "sha256": "246fb335fc57d8c956fce4bdf6b0ee8d418b4b427c5ab9ef5df4f41656d9c08d"
+      },
+      "gallery-4": {
+        "mode": "observation-c2",
+        "flicker_acceptable": false,
+        "sha256": "93064f34cfa7cb3f8c84b84098d9892e798c055479bb8010a2beb9ebea5cb64b"
+      },
+      "gallery-5": {
+        "mode": "frame-fixed-1/192",
+        "flicker_acceptable": true,
+        "sha256": "29b41629b222fe63b988712509dec165a6ad8c3cbade95e51b752e8ceb507d2a"
+      },
+      "gallery-6": {
+        "mode": "observation-c1",
+        "flicker_acceptable": false,
+        "sha256": "255ff8c4c5f98b7ac8986f63d55d33ada6c8637e6ccb2976351514147b924cf4"
+      },
+      "gallery-7": {
+        "mode": "frame-c0.5",
+        "flicker_acceptable": false,
+        "sha256": "ef312da327ddb6f09be8fd49ccbe264b508450511cc3d69c6249e4a6d1a956d3"
+      },
+      "gallery-8": {
+        "mode": "observation-c0.5",
+        "flicker_acceptable": false,
+        "sha256": "147f5ba19abb7f98fcd5478d91d79bba16ea3e5163b545ece45bf43ea8f5972e"
+      },
+      "renderer-1": {
+        "mode": "frame-c0.5",
+        "flicker_acceptable": true,
+        "sha256": "da6a67d42c81135874891a8abb1598e96f2d5fecc99746c88938079204d16a28"
+      },
+      "renderer-2": {
+        "mode": "observation-c2",
+        "flicker_acceptable": false,
+        "sha256": "27736e778b41698503a82aee69d50c16e7bd7dafca11914d6a8dd215a079e360"
+      },
+      "renderer-3": {
+        "mode": "observation-c1",
+        "flicker_acceptable": false,
+        "sha256": "576438456424f715f9ebddeeedcd7ee48dcdc1afc96265762e09d43c98c1083b"
+      },
+      "renderer-4": {
+        "mode": "observation-c0.5",
+        "flicker_acceptable": false,
+        "sha256": "27e66b204d22535b2b5344bc57cde8aaf89400a67a76b1404aac713b0f846e26"
+      },
+      "renderer-5": {
+        "mode": "native",
+        "flicker_acceptable": false,
+        "sha256": "39350cd9586bb8e68fbb4597b32a8cb1c7d9b341179c3faa134a8e5b9be0a978"
+      },
+      "renderer-6": {
+        "mode": "frame-c2",
+        "flicker_acceptable": false,
+        "sha256": "9d4c1ab22c1b2296f6a52431ee27723dc1219b7a248832d86aeff6fc26e9ea92"
+      },
+      "renderer-7": {
+        "mode": "frame-fixed-1/192",
+        "flicker_acceptable": true,
+        "sha256": "de4f64fe4b897d1bac77efed76d3338f0ec64fd7c7b0407bcdff29dc09b1e2c5"
+      },
+      "renderer-8": {
+        "mode": "frame-c1",
+        "flicker_acceptable": false,
+        "sha256": "e074bcd650ca5e25f79fcb95e3f131c7e98cfa33b885c932a8e2e3ab3104f915"
+      }
+    }
   }
 }
