@@ -36,8 +36,10 @@ def main():
         out = OUT.parent / "flicker180"
     elif mode == ["--history"]:
         out = OUT.parent / "history180"
+    elif mode == ["--frame-history"]:
+        out = OUT.parent / "frame-history"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -111,6 +113,10 @@ def main():
         from flicker_shader import instrument
 
         instrument(renderer, shaders)
+    if mode == ["--frame-history"]:
+        from frame_shader import instrument
+
+        instrument(renderer, shaders)
     if mode == ["--history"]:
         # Private header word outside the variability key. Native=0, freeze=UINT_MAX.
         replace(
@@ -175,14 +181,21 @@ def main():
         )
     for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
-    if mode == ["--history"]:
+    if mode == ["--frame-history"]:
+        replace(
+            driver / "src/main.rs",
+            "if i == 5 && flicker {",
+            "if i == 5 && file.len() + reduce::PROBES as usize * 64 * 16 == init[i].len() {\n"
+            "                file.len()\n            } else if i == 5 && flicker {",
+        )
+    if mode in (["--history"], ["--frame-history"]):
         replace(
             driver / "src/main.rs",
             "copy_from_slice(&policy.to_le_bytes());",
             'copy_from_slice(&std::env::var("STATIC180_HISTORY_DENOM")?.parse::<u32>()?.to_le_bytes());',
         )
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
-        if mode in (["--flicker"], ["--history"]) and name == "timing":
+        if mode in (["--flicker"], ["--history"], ["--frame-history"]) and name == "timing":
             continue
         subprocess.run(
             [

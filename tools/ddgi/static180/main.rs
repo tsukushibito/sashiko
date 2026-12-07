@@ -64,6 +64,7 @@ fn main() -> Result<()> {
     let flicker = op == "flicker";
     let replay = op == "replay";
     let movie = op == "movie" || flicker;
+    let audit_frame_bins = movie && std::env::var_os("STATIC180_AUDIT_FRAME_BINS").is_some();
     if (flicker || replay) && (policy != 0 || samples != 16) {
         return Err("flicker diagnostics require the fixed 16 budget".into());
     }
@@ -450,6 +451,13 @@ fn main() -> Result<()> {
                         g.readback_buffer("flicker evidence", ids[i], offset, size)?,
                     ));
                 }
+            }
+            if audit_frame_bins && index == 180 {
+                reads.push((
+                    folder.join("first-state.bin"),
+                    sizes[5],
+                    g.readback_buffer("frame bin audit", ids[5], 0, sizes[5])?,
+                ));
             }
             if policy != 0 && (wake || (index - 180) % 16 == 15) {
                 reads.push((
