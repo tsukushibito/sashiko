@@ -38,10 +38,13 @@ def main():
         out = OUT.parent / "history180"
     elif mode == ["--frame-history"]:
         out = OUT.parent / "frame-history"
+    elif mode == ["--initial-alpha"]:
+        out = OUT.parent / "initial-alpha"
+        mode = ["--frame-history"]
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (

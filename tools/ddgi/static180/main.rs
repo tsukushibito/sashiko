@@ -50,6 +50,10 @@ fn main() -> Result<()> {
             "timing",
             "movie",
             "boundary",
+            "alpha-lit",
+            "alpha-dark",
+            "alpha-off",
+            "alpha-on",
             "decay",
             "startup",
             "response",
@@ -68,13 +72,18 @@ fn main() -> Result<()> {
         _ => return Err("unknown sleep policy".into()),
     };
     let decay = (op == "decay").then(decay::Study::load).transpose()?;
+    let alpha_prepare = matches!(op.as_str(), "alpha-lit" | "alpha-dark");
+    let alpha_step = matches!(op.as_str(), "alpha-off" | "alpha-on");
+    let alpha_indirect = alpha_step && std::env::var_os("STATIC180_INDIRECT").is_some();
     let flicker = op == "flicker";
     let replay = op == "replay";
     let movie = op == "movie" || flicker;
-    let extended = matches!(
-        op.as_str(),
-        "boundary" | "startup" | "response" | "dark-reference" | "decay"
-    );
+    let extended = alpha_prepare
+        || alpha_step
+        || matches!(
+            op.as_str(),
+            "boundary" | "startup" | "response" | "dark-reference" | "decay"
+        );
     if extended && (samples != 16 || policy != 0) {
         return Err("boundary study requires the fixed 16-sample budget".into());
     }
@@ -89,7 +98,8 @@ fn main() -> Result<()> {
     {
         return Err("invalid sleep policy/mode combination".into());
     }
-    let cold = matches!(op.as_str(), "continuous" | "startup" | "dark-reference")
+    let cold = alpha_prepare
+        || matches!(op.as_str(), "continuous" | "startup" | "dark-reference")
         || decay.as_ref().is_some_and(|s| s.start == 0);
     let timing = op == "timing";
     let audit = op == "audit";
@@ -351,6 +361,8 @@ fn main() -> Result<()> {
             "boundary" => 180 + 600,
             "startup" => 1800,
             "response" => LIGHT_OFF + 1800,
+            "alpha-lit" | "alpha-dark" => LIGHT_OFF,
+            "alpha-off" | "alpha-on" => LIGHT_OFF + 60,
             _ => 60,
         }
     } else if replay {
@@ -362,7 +374,14 @@ fn main() -> Result<()> {
     } else {
         360
     };
-    for index in (if cold { 0 } else { 180 })..end {
+    let first = if alpha_step {
+        LIGHT_OFF
+    } else if cold {
+        0
+    } else {
+        180
+    };
+    for index in first..end {
         let imports = keys
             .iter()
             .map(|&key| renderer.runtime().refresh_buffer(key))
@@ -389,12 +408,15 @@ fn main() -> Result<()> {
             previous: [0., 5., 0.],
             current: [0., 5., 0.],
         };
-        let off = op == "dark-reference"
+        let off = matches!(op.as_str(), "dark-reference" | "alpha-dark" | "alpha-off")
             || (op == "response" && index >= LIGHT_OFF)
             || decay
                 .as_ref()
                 .is_some_and(|s| (s.off..s.on).contains(&index));
-        let indirect = op == "dark-reference"
+        let alpha_baseline = alpha_prepare && (LIGHT_OFF - 72..LIGHT_OFF - 60).contains(&index);
+        let indirect = alpha_indirect
+            || alpha_baseline
+            || op == "dark-reference"
             || (op == "response" && index >= LIGHT_OFF - 60)
             || decay.as_ref().is_some_and(|s| s.indirect);
         if let Some(s) = &decay {
@@ -520,6 +542,8 @@ fn main() -> Result<()> {
                     || (index >= LIGHT_OFF && (index - LIGHT_OFF).is_multiple_of(6)));
             if movie
                 || replay
+                || alpha_step
+                || (alpha_prepare && index >= LIGHT_OFF - 72)
                 || decay.as_ref().is_some_and(|s| s.frames.contains(&index))
                 || matches!(op.as_str(), "startup" | "boundary" | "dark-reference")
                 || response_sample
@@ -615,7 +639,7 @@ fn main() -> Result<()> {
             } else {
                 g.export_frame_image(color)?;
             }
-            if op == "continuous" && index == 179 {
+            if (op == "continuous" && index == 179) || (alpha_prepare && index + 1 == end) {
                 for i in saved {
                     reads.push((
                         checkpoint.join(format!("state-{i}")),
