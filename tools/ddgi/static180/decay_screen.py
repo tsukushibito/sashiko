@@ -4,6 +4,7 @@ import argparse
 import json
 import secrets
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import av
 import numpy as np
@@ -77,21 +78,37 @@ def encode(path, sequence, count):
         raise ValueError("unexpected encoded timestamps")
 
 
-def present(dest, clips, label, ref, seconds, start=180, moving=True):
-    # The held still is a quality preview; actual freeze is tested by rendering
-    # all 600 frames again in the confirmation run.
-    def frames():
-        for s in seconds:
-            index = start + 60 * s - 1
-            if moving:
-                for i in range(index - 29, index + 1):
-                    yield paired(ref, pixels(dest, i), f"{s}s   approaching snapshot")
-            still = paired(ref, pixels(dest, index), f"{s}s   held snapshot")
-            still.save(clips / f"{label}-{s:02d}s.png")
-            for _ in range(90):
-                yield still
+START = 180
+END = START + 32 * 60
+# Start the reference at the final lit comparison frame of the earlier long run,
+# then keep the panel lit throughout the new reference capture.
+SETTLED = 4035
 
-    encode(clips / f"{label}.mp4", frames(), len(seconds) * (120 if moving else 90))
+
+def continuous_movie(dest, path, settled_rgb, frames):
+    def sequence():
+        for i in frames:
+            elapsed = i - START
+            yield paired(settled_rgb[elapsed], pixels(dest, i), f"{elapsed / 60:.2f} s")
+
+    # Publish only after decoding and verifying every presentation timestamp.
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        output = Path(tmp) / path.name
+        encode(output, sequence(), len(frames))
+        output.replace(path)
+
+
+def settled_sequence(base, view):
+    dest = base / f"settled-{view}"
+    frames = range(SETTLED, SETTLED + END - START)
+    record = capture(dest, view, 73, 7, START, frames.stop, frames)
+    # Reuse the identical reference RGB sequence for all eight paired movies.
+    cache = dest / "display.rgb"
+    rgb = np.memmap(cache, dtype=np.uint8, mode="w+", shape=(len(frames), *SHAPE, 3))
+    for index, frame in enumerate(frames):
+        rgb[index] = pixels(dest, frame)
+    rgb.flush()
+    return rgb, record
 
 
 def blind_order(folder, cases):
@@ -107,25 +124,24 @@ def blind_order(folder, cases):
 
 def screen(root):
     base = root / "screen"
-    clips = base / "clips"
-    clips.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True)
     order = blind_order(base, {v: list(range(8)) for v in VIEWS})
-    snapshots = [179 + 60 * s for s in range(1, 33)]
-    frames = set(snapshots)
-    for s in SECONDS:
-        index = 179 + 60 * s
-        frames.update(range(index - 29, index + 1))
+    series = base / "continuous"
+    clips = series / "clips"
+    clips.mkdir(parents=True, exist_ok=True)
+    frames = range(START, END)
     report = {}
     for view in VIEWS:
         replay(root / f"replay-{view}", view)
-        ref, sha = reference(view, 73)
+        ref, ref_record = settled_sequence(series, view)
         cycles, _ = inputs(view)
         regions = masks(view)
         for n, mode in enumerate(order[view], 1):
             label = f"{view}-{n}"
-            dest = base / label
-            record = capture(dest, view, 73, mode, 180, 2100, frames)
-            present(dest, clips, label, ref, SECONDS)
+            dest = series / label
+            record = capture(dest, view, 73, mode, START, END, frames)
+            path = clips / f"{label}.mp4"
+            continuous_movie(dest, path, ref, frames)
             measurements = {}
             for s in SECONDS:
                 image = read_hdr(dest, 179 + 60 * s)
@@ -137,13 +153,15 @@ def screen(root):
                 )
             report[label] = dict(
                 mode=mode,
-                reference=sha,
+                reference_sha256=digest(series / f"settled-{view}/verified.json"),
+                reference_frames=[SETTLED, ref_record["input"]["params"]["end"] - 1],
+                candidate_frames=[START, END - 1],
                 mp4=digest(clips / f"{label}.mp4"),
                 samples=measurements,
                 rays=record["rays"],
                 instrumented_gpu_ms_median=record["instrumented_gpu_ms_median"],
             )
-    write_json(base / "results.json", report)
+    write_json(series / "results.json", report)
     print(clips, flush=True)
 
 
@@ -152,7 +170,8 @@ def refine(root, ratings):
     base = root / "screen"
     expected = {f"{view}-{n}" for view in VIEWS for n in range(1, 9)}
     if set(ratings) != expected or any(
-        s not in (*SECONDS, None) for s in ratings.values()
+        s is not None and (type(s) is not int or not 1 <= s <= 32)
+        for s in ratings.values()
     ):
         raise ValueError("expected the first acceptable time (or null) for every clip")
     saved = base / "ratings.json"
@@ -173,18 +192,18 @@ def refine(root, ratings):
     }
     order = blind_order(fine, cases)
     for v in VIEWS:
-        ref, _ = reference(v, 73)
+        if not order[v]:
+            continue
+        ref, _ = settled_sequence(base / "continuous", v)
         for n, i in enumerate(order[v], 1):
             label = f"{v}-{i}"
             high = ratings[label]
             low = max((x for x in SECONDS if x < high), default=0)
-            present(
-                base / label,
-                clips,
-                f"{v}-{n}",
+            continuous_movie(
+                base / "continuous" / label,
+                clips / f"{v}-{n}.mp4",
                 ref,
-                range(low + 1, high + 1),
-                moving=False,
+                range(START + low * 60, START + high * 60),
             )
     print(clips, flush=True)
 
