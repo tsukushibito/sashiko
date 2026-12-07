@@ -1,0 +1,41 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 64) in;
+layout(binding = 0) uniform texture2D hdr;
+layout(std430, binding = 1) readonly buffer Masks { uint mask[]; };
+layout(std430, binding = 2) buffer History { vec4 pixel[]; };
+layout(std430, binding = 3) writeonly buffer Partial { float sums[]; };
+layout(std430, binding = 4) readonly buffer Frame { uint frame; };
+const uint count = 576u * 444u, lanes = 8192u;
+const vec3 luma = vec3(.2126, .7152, .0722);
+vec3 displayRGB(vec3 rgb) {
+  vec3 v = clamp(rgb * (32. / (1. + 32. * max(dot(rgb, luma), 0.))), 0., 1.);
+  return round(255. * mix(1.055 * pow(v, vec3(1. / 2.4)) - .055, 12.92 * v,
+                          lessThanEqual(v, vec3(.0031308))));
+}
+void main() {
+  uint lane = gl_GlobalInvocationID.x;
+  float mad = 0., ceilingMad = 0., ceilingY = 0.;
+  vec3 fabric = vec3(0.), pillar = vec3(0.);
+  for (uint i = lane; i < count; i += lanes) {
+    vec3 rgb = texelFetch(hdr, ivec2(i % 576u, i / 576u), 0).rgb;
+    float y = dot(displayRGB(rgb), luma);
+    float delta = abs(y - pixel[i].w);
+    pixel[i].w = y;
+    if (frame >= 300u) pixel[i].xyz += rgb;
+    mad += delta;
+    if ((mask[i] & 1u) != 0u) {
+      ceilingY += dot(rgb, luma);
+      ceilingMad += delta;
+    }
+    if ((mask[i] & 2u) != 0u) fabric += rgb;
+    if ((mask[i] & 4u) != 0u) pillar += rgb;
+  }
+  sums[lane] = mad;
+  sums[lanes + lane] = ceilingMad;
+  sums[2u * lanes + lane] = ceilingY;
+  for (uint c = 0; c < 3; c++) {
+    sums[(3u + c) * lanes + lane] = fabric[c];
+    sums[(6u + c) * lanes + lane] = pillar[c];
+  }
+}

@@ -1,0 +1,121 @@
+"""Build the Windows Sponza experiment against this checkout (offline Cargo)."""
+
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+OUT = ROOT / "task-runs/sashiko-ygej/short"
+SRC = OUT / "src"
+EVIDENCE = ROOT / "docs/verification/lighting/ddgi"
+
+
+def replace(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise ValueError(f"{path}: unexpected shader ABI")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
+    subprocess.run(
+        ["glslangValidator", "-V", "--target-env", target, *flags, source, "-o", name],
+        cwd=folder,
+        check=True,
+    )
+    subprocess.run(["spirv-val", "--target-env", target, name], cwd=folder, check=True)
+
+
+def main():
+    packages = ("sashiko-renderer", "sashiko-lighting-bake")
+    workspace = (
+        (ROOT / "Cargo.toml")
+        .read_text()
+        .split('resolver = "3"', 1)[1]
+        .split("# Retain release")[0]
+    )
+    for name in packages:
+        dest = SRC / "crates" / name
+        shutil.copytree(ROOT / "crates" / name, dest, dirs_exist_ok=True)
+        manifest = dest / "Cargo.toml"
+
+        def dependency(match):
+            dep = match[1].split("/")[-1]
+            return (
+                'path = "'
+                + ((SRC if dep in packages else ROOT) / "crates" / dep).as_posix()
+                + '"'
+            )
+
+        text = re.sub(r'path = "(\.\./[^"]+)"', dependency, manifest.read_text())
+        manifest.write_text(
+            text
+            + "\n[workspace]\n"
+            + workspace.replace(
+                'path = "crates/sashiko-heap"',
+                'path = "' + (ROOT / "crates/sashiko-heap").as_posix() + '"',
+            )
+        )
+    # A private experiment slot changes only static post-burn-in samples.
+    # Keep scene invalidation and the dynamic chain at the production value.
+    renderer = SRC / "crates/sashiko-renderer"
+    replace(
+        renderer / "src/ddgi.rs",
+        "key[164] = config.chain_samples.to_le_bytes();",
+        "key[164] = 16u32.to_le_bytes();\n                key[165] = config.chain_samples.to_le_bytes();",
+    )
+    shaders = renderer / "shaders/ddgi"
+    replace(shaders / "paper-walk.comp", "plan[key + 164u]", "plan[key + 165u]")
+    replace(
+        shaders / "variability.comp",
+        "if (i != 163u &&",
+        "if (i != 163u && i != 165u &&",
+    )
+    compile_shader(shaders, "variability.comp", "variability.spv", target="vulkan1.1")
+    for name, flags in (
+        ("paper-walk", []),
+        ("metrics-paper-walk", ["-DDDGI_METRICS=1"]),
+    ):
+        compile_shader(shaders, "paper-walk.comp", name + ".spv", *flags)
+    driver = SRC / "capture"
+    with zipfile.ZipFile(EVIDENCE / "ddgi-adaptive-sampling-evidence.zip") as archive:
+        for name in archive.namelist():
+            if name.startswith("capture/"):
+                archive.extract(name, SRC)
+    for manifest in (driver / "Cargo.toml", driver / "asset/Cargo.toml"):
+        text = re.sub(
+            r'path\s*=\s*"[^"]*/crates/(sashiko-[^"]+)"',
+            lambda m: 'path = "' + (SRC / "crates" / m[1]).as_posix() + '"',
+            manifest.read_text(),
+        )
+        manifest.write_text(text)
+    for name in ("pixels", "totals"):
+        shutil.copyfile(HERE / (name + ".comp"), driver / "src" / (name + ".comp"))
+        compile_shader(
+            driver / "src", name + ".comp", name + ".spv", target="vulkan1.1"
+        )
+    for name in ("main.rs", "reduce.rs"):
+        shutil.copyfile(HERE / name, driver / "src" / name)
+    for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--offline",
+                "--release",
+                *flags,
+                "--manifest-path",
+                driver / "Cargo.toml",
+                "--target-dir",
+                ROOT / "target",
+            ],
+            check=True,
+        )
+        shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", OUT / (name + ".exe"))
+
+
+if __name__ == "__main__":
+    main()
