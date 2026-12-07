@@ -29,6 +29,7 @@
 # 技術調査
 
 - [ゲームエンジンとレンダラーの GI システム調査](design/gi-systems-survey.md)
+- [ライトマップベイクの技術調査（2026年12月）](design/lightmap-baking-research.md)
 
 # 実行と検証
 
