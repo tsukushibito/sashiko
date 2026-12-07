@@ -1,4 +1,5 @@
 mod decision_test;
+mod flicker;
 mod reduce;
 use sashiko_renderer::ddgi;
 pub use sashiko_renderer::{core, pbr};
@@ -47,6 +48,8 @@ fn main() -> Result<()> {
             "audit",
             "timing",
             "movie",
+            "flicker",
+            "replay",
             "wake",
             "decision-test"
         ]
@@ -58,7 +61,12 @@ fn main() -> Result<()> {
         Some("staged") => 2,
         _ => return Err("unknown sleep policy".into()),
     };
-    let movie = op == "movie";
+    let flicker = op == "flicker";
+    let replay = op == "replay";
+    let movie = op == "movie" || flicker;
+    if (flicker || replay) && (policy != 0 || samples != 16) {
+        return Err("flicker diagnostics require the fixed 16 budget".into());
+    }
     let wake = op == "wake";
     let test = op == "decision-test";
     if (policy != 0 && (samples != 16 || !(movie || wake || test || op == "timing")))
@@ -231,7 +239,7 @@ fn main() -> Result<()> {
     init[4].copy_from_slice(placement.initial_data());
     init[6] = masks;
     let saved = [3usize, 4, 5, 7];
-    if !cold {
+    if !cold && !replay {
         for i in saved {
             let file = fs::read(checkpoint.join(format!("state-{i}")))?;
             // Timing omits the seven diagnostics counters and reserved word per probe.
@@ -241,7 +249,12 @@ fn main() -> Result<()> {
                 0
             };
             // Earlier static180 checkpoints end immediately after the chain records.
-            let n = if i == 5 && file.len() + reduce::PROBES as usize * 4 == init[i].len() {
+            let n = if i == 5 && flicker {
+                if file.len() + flicker::LOG_BYTES != init[i].len() {
+                    return Err("expected original checkpoint and flicker build".into());
+                }
+                file.len()
+            } else if i == 5 && file.len() + reduce::PROBES as usize * 4 == init[i].len() {
                 file.len()
             } else {
                 init[i].len()
@@ -283,7 +296,14 @@ fn main() -> Result<()> {
     } else {
         decision_test::EXPECT_STAGED
     };
-    let end = if wake {
+    let jobs = if replay {
+        flicker::Replay::list(&folder.join("jobs.txt"))?
+    } else {
+        vec![]
+    };
+    let end = if replay {
+        180 + u32::try_from(jobs.len())?
+    } else if wake {
         182
     } else if test {
         180 + expected.len() as u32
@@ -363,18 +383,33 @@ fn main() -> Result<()> {
         {
             g.dispatch("window snapshot", &p[0], &policy_bindings)?;
         }
-        ddgi.update_observed_camera(
-            g,
-            b,
-            anchor,
-            lighting,
-            ddgi::DdgiObservation {
-                convergence: ids[5],
-                view_projection: view.camera.clip_from_world(),
-                scene_revision: u32::from(wake && index >= 181),
-                delta_seconds: 1. / 60.,
-            },
-        )?;
+        if replay {
+            let job = &jobs[(index - 180) as usize];
+            let frame_data = fs::read(checkpoint.join(format!("uniform-{}.bin", job.first)))?;
+            if frame_data.len() as u64 != sizes[1] {
+                return Err("invalid frame data".into());
+            }
+            g.upload_buffer("replay uniforms", ids[1], 0, &frame_data)?;
+            let mut atlas = job.atlas(checkpoint)?;
+            let tile = folder.join(format!("tile-{index}.bin"));
+            if tile.try_exists()? {
+                job.apply_tile(&mut atlas, &fs::read(tile)?)?;
+            }
+            g.upload_buffer("replay atlas", ids[3], 0, &atlas)?;
+        } else {
+            ddgi.update_observed_camera(
+                g,
+                b,
+                anchor,
+                lighting,
+                ddgi::DdgiObservation {
+                    convergence: ids[5],
+                    view_projection: view.camera.clip_from_world(),
+                    scene_revision: u32::from(wake && index >= 181),
+                    delta_seconds: 1. / 60.,
+                },
+            )?;
+        }
         if let Some(p) = &controller {
             g.dispatch("window observation", &p[1], &policy_bindings)?;
             if (index - 180) % 16 == 15 {
@@ -395,12 +430,26 @@ fn main() -> Result<()> {
                 frame.bind_for_view(view.id, display.input().with_ddgi(field, DdgiView::Shaded))?;
             let color = frame.draw_view(bound, &view)?.color;
             let g = frame.graph();
-            if movie {
+            if movie || replay {
                 reads.push((
                     folder.join(format!("frame-{index}.hdr")),
                     hdr.byte_len().unwrap(),
                     g.readback_image("audit hdr", color)?,
                 ));
+            }
+            if flicker {
+                let n = flicker::LOG_BYTES as u64;
+                for (name, i, offset, size) in [
+                    ("atlas", 3, 0, sizes[3]),
+                    ("uniform", 1, 0, sizes[1]),
+                    ("observations", 5, sizes[5] - n, n),
+                ] {
+                    reads.push((
+                        folder.join(format!("{name}-{index}.bin")),
+                        size,
+                        g.readback_buffer("flicker evidence", ids[i], offset, size)?,
+                    ));
+                }
             }
             if policy != 0 && (wake || (index - 180) % 16 == 15) {
                 reads.push((
@@ -409,7 +458,9 @@ fn main() -> Result<()> {
                     g.readback_buffer("policy status", ids[5], 180 * 4, 48)?,
                 ));
             }
-            if index >= 179 {
+            if replay {
+                g.export_frame_image(color)?;
+            } else if index >= 179 {
                 let v = g.image_view(color, 0, 0)?;
                 g.dispatch(
                     "measure pixels",
@@ -470,7 +521,7 @@ fn main() -> Result<()> {
                     g.readback_buffer("audit counters", ids[4], sizes[4] - n, n)?,
                 ));
             }
-            if index == 359 {
+            if index == 359 && !replay {
                 for (name, i) in [("pixels.bin", 7), ("rows.bin", 9)] {
                     reads.push((
                         folder.join(name),
@@ -483,7 +534,9 @@ fn main() -> Result<()> {
         let ticket = frame.submit()?;
         queue.push_back((index, ticket, reads));
         // Bound frames in flight. Read back only at the checkpoint, audit or final frame.
-        while queue.len() >= 3 || ((index == 179 || index + 1 == end) && !queue.is_empty()) {
+        let in_flight = if flicker || replay { 1 } else { 3 };
+        while queue.len() >= in_flight || ((index == 179 || index + 1 == end) && !queue.is_empty())
+        {
             let (number, ticket, reads) = queue.pop_front().unwrap();
             let mut result = renderer
                 .runtime()

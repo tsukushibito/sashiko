@@ -30,9 +30,12 @@ def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
 
 
 def main():
-    out = OUT.parent / "sleep180" if sys.argv[1:] == ["--sleep"] else OUT
-    if sys.argv[1:] not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep]")
+    mode = sys.argv[1:]
+    out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
+    if mode == ["--flicker"]:
+        out = OUT.parent / "flicker180"
+    elif mode not in ([], ["--sleep"]):
+        raise SystemExit("usage: build.py [--sleep|--flicker]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -74,7 +77,7 @@ def main():
     shaders = renderer / "shaders/ddgi"
     replace(shaders / "paper-walk.comp", "plan[key + 164u]", "plan[key + 165u]")
     # Keep the fixed-budget measurement's cache and inner ray loop intact.
-    if out != OUT:
+    if mode == ["--sleep"]:
         replace(
             renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "1107 * u64::from"
         )
@@ -102,6 +105,10 @@ def main():
             state[header + 182u] = frame.x;
             state[header + 191u] = 0u;""",
         )
+    if mode == ["--flicker"]:
+        from flicker_shader import instrument
+
+        instrument(renderer, shaders)
     replace(
         shaders / "variability.comp",
         "if (i != 163u &&",
@@ -144,9 +151,11 @@ def main():
             *flags,
             target="vulkan1.1",
         )
-    for name in ("main.rs", "reduce.rs", "decision_test.rs"):
+    for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
+        if mode == ["--flicker"] and name == "timing":
+            continue
         subprocess.run(
             [
                 "cargo",
