@@ -98,10 +98,6 @@ pub(super) fn measure(
         .into_iter()
         .flat_map(|r| [LocalLight::Rect(r), LocalLight::Rect(r.reversed())])
         .collect::<Vec<_>>();
-    let panels = [
-        DdgiPanel::from_rect(rects[0])?,
-        DdgiPanel::from_rect(rects[1])?,
-    ];
     let mut setup = RendererSetup::new(group);
     setup.frames_in_flight = 4.try_into()?;
     let mut plan = setup
@@ -219,12 +215,8 @@ pub(super) fn measure(
             previous: timeline[index.saturating_sub(1)][..3].try_into()?,
             current: pos,
         };
-        let lighting = DdgiLighting {
-            frame: index as u32,
-            seed: 0,
-            sky: [0.; 3],
-            panels: &panels,
-        };
+        let input = SceneInput::new(&meshes, &materials, &objects).with_lights(&lights);
+        let lighting = DdgiLighting::from_scene(index as u32, 0, [0.; 3], input);
         if let Some(convergence) = state {
             ddgi.update_observed_camera(
                 g,
@@ -246,16 +238,14 @@ pub(super) fn measure(
         let published = g.image("publish GI", image)?;
         let field = ddgi.publish(g, b, published)?;
         let audit = index == 119 || index == 299;
-        let input = SceneInput::new(&meshes, &materials, &objects)
-            .with_lights(&lights)
-            .with_ddgi(
-                field,
-                if audit {
-                    DdgiView::Indirect
-                } else {
-                    DdgiView::Shaded
-                },
-            );
+        let input = input.with_ddgi(
+            field,
+            if audit {
+                DdgiView::Indirect
+            } else {
+                DdgiView::Shaded
+            },
+        );
         let bound = frame.bind_for_view(view.id, input)?;
         let color = frame.draw_view(bound, &view)?.color;
         let token = frame.graph().readback_image("check raster camera", color)?;

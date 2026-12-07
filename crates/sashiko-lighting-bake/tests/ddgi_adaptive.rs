@@ -17,13 +17,16 @@ use std::{error::Error, time::Duration};
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn sleeping_cascades_wake_on_lighting_view_and_scene_changes() -> Result<(), Box<dyn Error>> {
     for adaptive in [false, true] {
-        check_cascades(adaptive)?;
+        check_cascades(adaptive, false)?;
+        check_cascades(adaptive, true)?;
     }
     Ok(())
 }
 
-fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
-    let triangles = [[[-4., -2., -4.], [-4., -2., 4.], [4., -2., 4.]]];
+fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Error>> {
+    // Keep active probes near an actual surface when no emitter geometry exists.
+    let y = if scene_lights { -0.4 } else { -2. };
+    let triangles = [[[-4., y, -4.], [-4., y, 4.], [4., y, 4.]]];
     let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &triangles,
         Default::default(),
@@ -75,7 +78,18 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
         [0., 0., 0.2],
         [8.; 3],
     )?];
-    let mut lit_peak = 0f32;
+    // Separate channels make a missing light type visible in the published atlas.
+    use sashiko_renderer::pbr::{LocalLight, PointLight, SpotLight, Sun};
+    let sun = Sun::from_rgb_lux([0., 1., 0.], [8., 0., 0.])?;
+    let point = PointLight::from_candela([0.; 3], 10., [0., 1., 0.], 8.)?;
+    let spot = SpotLight::new(
+        PointLight::from_candela([0.; 3], 10., [0., 0., 1.], 8.)?,
+        [0., -1., 0.],
+        0.3,
+        0.9,
+    )?;
+    let local = [LocalLight::Point(point), LocalLight::Spot(spot)];
+    let mut lit_peak = [0f32; 3];
     for frame in 0u32..368 {
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
@@ -114,15 +128,14 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
             scene_revision: u32::from(frame >= 344),
             convergence,
         };
+        let lit = (32..288).contains(&frame);
         let lighting = DdgiLighting {
             frame,
             seed: 0,
             sky: [0.; 3],
-            panels: if (32..288).contains(&frame) {
-                &panels
-            } else {
-                &[]
-            },
+            sun: if lit && scene_lights { sun } else { Sun::OFF },
+            lights: if lit && scene_lights { &local } else { &[] },
+            panels: if lit && !scene_lights { &panels } else { &[] },
         };
         if frame == 25 {
             // Record an invalidation in a separate graph and discard it. Retrying
@@ -196,13 +209,18 @@ fn check_cascades(adaptive: bool) -> Result<(), Box<dyn Error>> {
                 .iter()
                 .flat_map(|probe| probe[..64 * 16].as_chunks::<16>().0)
             {
-                let value = f32::from_le_bytes(bin[..4].try_into()?);
-                assert!(value.is_finite());
-                lit_peak = lit_peak.max(value);
+                for (peak, channel) in lit_peak.iter_mut().zip(bin.as_chunks::<4>().0) {
+                    let value = f32::from_le_bytes(*channel);
+                    assert!(value.is_finite());
+                    *peak = peak.max(value);
+                }
             }
         }
     }
-    assert!(lit_peak > 0., "lighting change failed to reach the atlas");
+    assert!(
+        lit_peak.iter().all(|v| *v > 0.),
+        "missing reflected light: adaptive={adaptive}, scene_lights={scene_lights}, peaks={lit_peak:?}"
+    );
     drop(ddgi);
     drop(rt);
     assert!(monitor.report().is_clean(), "{:?}", monitor.report());
@@ -288,6 +306,8 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
                 current: [0.; 3],
             },
             DdgiLighting {
+                sun: sashiko_renderer::pbr::Sun::OFF,
+                lights: &[],
                 frame,
                 seed: 73,
                 sky: [if frame == 55 { 1. } else { 0.2 }; 3],

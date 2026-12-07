@@ -111,7 +111,8 @@ void traceSample(uint rayIndex) {
             n = -n;
         vec3 bounce = frame.x == 0u ? vec3(0) : irradiance(hit, n, n - d);
         indirect = diffuse * (sky.rgb + bounce);
-        if (abs(dot(n, n) - 1.0) < 0.001)
+        if (abs(dot(n, n) - 1.0) < 0.001) {
+            indirect += analyticLighting(hit, n, -d, material, roughnessTag);
             for (uint i = 0u; i < panelCount(); ++i) {
                 if (!any(greaterThan(panels[i].radiance.rgb, vec3(0))))
                     continue;
@@ -120,6 +121,7 @@ void traceSample(uint rayIndex) {
                 indirect += panels[i].radiance.rgb * hitPanel(i, hit, n, -d, material, roughnessTag,
                                                               vec2(rand(seed), rand(seed + 1u)));
             }
+        }
         if (back)
             distance *= -0.2;
     }

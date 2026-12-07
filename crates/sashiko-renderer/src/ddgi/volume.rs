@@ -4,7 +4,7 @@ pub const RAYS_PER_PROBE: u64 = 256;
 /// Bordered 6x6 irradiance, bordered 14x14 distance, world offset and state.
 pub const PROBE_TEXELS: u32 = 8 * 8 + 16 * 16 + 1;
 pub const MAX_PANELS: usize = 8;
-pub(crate) const FRAME_BYTES: usize = 144 + MAX_PANELS * 64;
+pub(crate) const FRAME_BYTES: usize = 176 + MAX_PANELS * 64;
 
 /// Axis-aligned world bounds in metres. The outer probes sit just inside the
 /// bounds at the same offset used to bias a surface receiver.
@@ -123,15 +123,57 @@ impl DdgiPanel {
 impl DdgiVolume {
     pub(crate) fn frame_bytes(
         self,
-        frame: u32,
-        seed: u32,
-        sky: [f32; 3],
-        panels: &[DdgiPanel],
+        lighting: super::DdgiLighting<'_>,
     ) -> Result<[u8; FRAME_BYTES], GraphError> {
-        if panels.len() > MAX_PANELS || sky.iter().any(|v| !v.is_finite() || *v < 0.) {
-            return Err(GraphError::invalid_input("invalid DDGI lighting snapshot"));
+        use crate::pbr::LocalLight;
+        let super::DdgiLighting {
+            frame,
+            seed,
+            sky,
+            panels,
+            lights,
+            sun,
+        } = lighting;
+        if panels.len().saturating_add(lights.len()) > MAX_PANELS
+            || sky.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err(GraphError::invalid_input(
+                "invalid DDGI lighting snapshot or local light capacity exceeded",
+            ));
         }
         let mut data = [0; FRAME_BYTES];
+        let mut records = [[[0.; 4]; 4]; MAX_PANELS];
+        let mut rectangles = panels.len();
+        let mut punctual = 0;
+        for (dst, panel) in records.iter_mut().zip(panels) {
+            *dst = panel.rows;
+        }
+        let vec4 = |[x, y, z]: [f32; 3], w| [x, y, z, w];
+        for &light in lights {
+            let (point, spot) = match light {
+                LocalLight::Rect(rect) | LocalLight::ShadowedRect(rect) => {
+                    let [u, v] = rect.half_edges();
+                    records[rectangles] = [
+                        vec4(rect.center(), rect.range()),
+                        vec4(u, 0.),
+                        vec4(v, 0.),
+                        vec4(rect.rgb_nits(), 0.),
+                    ];
+                    rectangles += 1;
+                    continue;
+                }
+                LocalLight::Point(point) => (point, None),
+                LocalLight::Spot(spot) => (spot.source, Some(spot)),
+            };
+            let record = &mut records[MAX_PANELS - 1 - punctual];
+            record[0] = vec4(point.position(), point.range());
+            record[3] = vec4(point.rgb_candela(), 0.);
+            if let Some(spot) = spot {
+                record[1] = vec4(spot.direction, spot.cosines[0]);
+                record[2] = [spot.cosines[1], 1., 0., 0.];
+            }
+            punctual += 1;
+        }
         let mut rows = data.as_chunks_mut::<16>().0.iter_mut();
         let mut row = |words: [u32; 4]| {
             rows.next()
@@ -145,14 +187,17 @@ impl DdgiVolume {
             self.counts[0],
             self.counts[1],
             self.counts[2],
-            panels.len() as u32,
+            rectangles as u32,
         ]);
         row([sky[0], sky[1], sky[2], 0.].map(f32::to_bits));
-        for panel in panels {
-            for v in panel.rows {
+        for record in records {
+            for v in record {
                 row(v.map(f32::to_bits));
             }
         }
+        row(vec4(sun.direction(), 0.).map(f32::to_bits));
+        let [r, g, b] = sun.rgb_lux().map(f32::to_bits);
+        row([r, g, b, punctual as u32]);
         Ok(data)
     }
 }

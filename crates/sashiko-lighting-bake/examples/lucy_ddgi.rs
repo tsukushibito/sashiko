@@ -308,7 +308,11 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         let receivers_buffer = import(4)?;
         let output = import(5)?;
         let (sky, panels) = &snapshots[frame as usize];
-        volume.update(&mut g, b, update_index, seed, *sky, panels)?;
+        volume.update(
+            &mut g,
+            b,
+            sashiko_renderer::ddgi::DdgiLighting::from_panels(update_index, seed, *sky, panels),
+        )?;
         if update_index != 0 && frame == 0 {
             g.export_buffer(b.atlas)?;
             rt.submit(&g.compile()?)?

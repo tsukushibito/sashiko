@@ -52,6 +52,7 @@ vec3 paperRadiance(uint p, vec3 pos, vec3 d, uint seed, out float t, out float d
   vec3 diffuse = mat.rgb * (1. - (normal.w >= 1. ? clamp(mat.w, 0., 1.) : 0.));
   vec3 hit = pos + t * d, direct = diffuse * sky.rgb;
   if (abs(dot(n, n) - 1.) < .001) {
+    direct += analyticLighting(hit, n, -d, mat, normal.w);
     for (uint i = 0u; i < panelCount(); ++i) {
       if (!any(greaterThan(panels[i].radiance.rgb, vec3(0))))
         continue;

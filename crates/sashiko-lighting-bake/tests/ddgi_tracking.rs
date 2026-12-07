@@ -180,6 +180,8 @@ fn run(
             b,
             DdgiCamera { previous, current },
             DdgiLighting {
+                sun: sashiko_renderer::pbr::Sun::OFF,
+                lights: &[],
                 frame: update,
                 seed: 0,
                 sky: [0.; 3],

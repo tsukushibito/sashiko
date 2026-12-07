@@ -5,7 +5,6 @@ mod reduce;
 use sashiko_renderer::ddgi;
 pub use sashiko_renderer::{core, pbr};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-use glam::Vec3;
 use sashiko_renderer::core::GpuTiming;
 use sashiko_renderer::{
     core::{
@@ -18,9 +17,10 @@ use sashiko_renderer::{
     pipeline::*,
 };
 const VIEW: [u32; 2] = [576, 444];
+const LIGHTING_MODEL: &[u8] = b"scene-sun-and-local-lights";
 fn main() -> Result<()> {
     use crate::ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiTracking, DdgiVolume,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPlacement, DdgiTracking, DdgiVolume,
         PreparedDdgi,
     };
     use sashiko_asset::scene::DisplayScene;
@@ -157,23 +157,6 @@ fn main() -> Result<()> {
         .config()
         .with_shader_assets(PbrShaderAssets::from_directory(format, dir));
     let group = CameraGroup::standard(view, prog, config);
-    let l = Vec3::new(-0.27263095, 0.93599215, 0.22269052).normalize();
-    let u = l.cross(Vec3::Y).normalize();
-    let v = l.cross(u);
-    let distance = 5000.;
-    let half = distance * (0.53_f32.to_radians() / 2.).tan() * std::f32::consts::PI.sqrt() / 2.;
-    let panels = [DdgiPanel::new(
-        (l * distance).to_array(),
-        (u * half).to_array(),
-        (v * half).to_array(),
-        [10. * distance * distance / (4. * half * half); 3],
-    )?];
-    let unlit = [DdgiPanel::new(
-        (l * distance).to_array(),
-        (u * half).to_array(),
-        (v * half).to_array(),
-        [0.; 3],
-    )?];
     let mut setup = RendererSetup::new(group);
     setup.frames_in_flight = 6.try_into()?;
     let mut plan = setup.prepare(display.assets())?;
@@ -283,6 +266,9 @@ fn main() -> Result<()> {
     init[6] = masks;
     let saved = [3usize, 4, 5, 7];
     if !cold && !replay {
+        if fs::read(checkpoint.join("lighting-model")).as_deref().ok() != Some(LIGHTING_MODEL) {
+            return Err("rebuild the checkpoint with the shared scene lights".into());
+        }
         for i in saved {
             let file = fs::read(checkpoint.join(format!("state-{i}")))?;
             // Timing omits the seven diagnostics counters and reserved word per probe.
@@ -437,12 +423,11 @@ fn main() -> Result<()> {
                 )?;
             }
         }
-        let lighting = DdgiLighting {
-            frame: index,
-            seed,
-            sky: [0.; 3],
-            panels: if off { &unlit } else { &panels },
-        };
+        let mut input = display.input();
+        if off {
+            input.sun = pbr::Sun::OFF;
+        }
+        let lighting = DdgiLighting::from_scene(index, seed, [0.; 3], input);
         let policy_bindings = [
             buf(0, ids[3], sizes[3]),
             buf(1, ids[5], sizes[5]),
@@ -532,7 +517,7 @@ fn main() -> Result<()> {
                 DdgiView::Shaded
             };
             let bound =
-                frame.bind_for_view(view.id, display.input().with_ddgi(field, ddgi_view))?;
+                frame.bind_for_view(view.id, input.with_ddgi(field, ddgi_view))?;
             let color = frame.draw_view(bound, &view)?.color;
             let g = frame.graph();
             // In the step test retain two lit HDR windows, the pre-step indirect
@@ -748,6 +733,9 @@ fn main() -> Result<()> {
     display.release(&mut rt)?;
     if !monitor.report().is_clean() {
         return Err(format!("{:?}", monitor.report()).into());
+    }
+    if alpha_prepare || op == "continuous" {
+        fs::write(checkpoint.join("lighting-model"), LIGHTING_MODEL)?;
     }
     Ok(())
 }

@@ -1,13 +1,9 @@
 #include "rectangle.glsl"
-bool panelVisible(uint source, vec3 p, vec3 n, vec3 target) {
-    float eps = originBias.w * 0.004;
-    vec3 start = p + n * (3.0 * eps), delta = target - start;
-    float r = length(delta);
-    if (!(eps > 0 && r > 2.0 * eps) || isinf(r))
+bool visibleRay(uint source, vec3 start, vec3 d, float limit, float eps) {
+    if (any(isnan(start)) || any(isinf(start)) || !(eps > 0. && limit > eps))
         return false;
-    vec3 d = delta / r;
     for (uint i = 0u; i < panelCount(); ++i)
-        if (i != source && panelDistance(panels[i], start, d, r - eps) < r - eps)
+        if (i != source && panelDistance(panels[i], start, d, limit) < limit)
             return false;
     rayQueryEXT q;
 #ifdef DDGI_METRICS
@@ -15,10 +11,18 @@ bool panelVisible(uint source, vec3 p, vec3 n, vec3 target) {
 #endif
     rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
                           gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 255, start, eps,
-                          d, r - eps);
+                          d, limit);
     while (rayQueryProceedEXT(q)) {
     }
     return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+}
+bool panelVisible(uint source, vec3 p, vec3 n, vec3 target) {
+    float eps = originBias.w * 0.004;
+    vec3 start = p + n * (3.0 * eps), delta = target - start;
+    float r = length(delta);
+    if (!(eps > 0 && r > 2.0 * eps) || isinf(r))
+        return false;
+    return visibleRay(source, start, delta / r, r - eps, eps);
 }
 // Integral of max(n dot L, 0) / pi over the tile's solid angle. Clip each
 // edge at the horizon; the closing horizon arc must also enter the integral.
@@ -91,4 +95,45 @@ vec3 integratePanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float
                 total += weight * hitResponse(material, roughnessTag, n, view, normalize(target - p));
         }
     return total;
+}
+
+// Authored raster rectangles emit on one side with a finite range. A zero
+// range identifies an explicit two-sided DDGI panel.
+float rectWindow(Panel light, vec3 p) {
+    if (light.center.w == 0.) return 1.;
+    vec3 u = light.u.xyz, v = light.v.xyz, q = p - light.center.xyz;
+    if (dot(q, cross(u, v)) <= 0.) return 0.;
+    vec3 nearest = q - u * clamp(dot(q, u) / dot(u, u), -1., 1.)
+                     - v * clamp(dot(q, v) / dot(v, v), -1., 1.);
+    float radial = dot(nearest, nearest) / (light.center.w * light.center.w);
+    float window = max(0., 1. - radial * radial);
+    return window * window;
+}
+
+vec3 analyticLighting(vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag) {
+    vec3 result = vec3(0);
+    vec3 l = sunDirection.xyz;
+    float nl = dot(n, l), eps = originBias.w * 0.004;
+    if (any(greaterThan(sunLuxCount.rgb, vec3(0))) && nl > 0. &&
+        abs(dot(l,l)-1.) < .001 && eps > 0. &&
+        visibleRay(8u, p + n * (3. * eps), l, 3.402823466e38, eps))
+        result += sunLuxCount.rgb * (nl / pi) * hitResponse(material, roughnessTag, n, view, l);
+    uint count = min(floatBitsToUint(sunLuxCount.w), 8u - panelCount());
+    for (uint i = 0u; i < count; ++i) {
+        Panel light = panels[7u-i];
+        vec3 delta = light.center.xyz - p;
+        float r2 = dot(delta, delta), radius = light.center.w;
+        if (!(r2 > 0. && r2 < radius * radius)) continue;
+        l = delta * inversesqrt(r2);
+        nl = max(dot(n, l), 0.);
+        float radial = r2 / (radius * radius);
+        float window = 1. - radial * radial;
+        float weight = nl * window * window / (pi * max(r2, .01));
+        if (light.v.y != 0.)
+            weight *= smoothstep(light.v.x, light.u.w, dot(-l, light.u.xyz));
+        if (weight > 0. && any(greaterThan(light.radiance.rgb, vec3(0))) &&
+            panelVisible(8u, p, n, light.center.xyz))
+            result += light.radiance.rgb * weight * hitResponse(material, roughnessTag, n, view, l);
+    }
+    return result;
 }

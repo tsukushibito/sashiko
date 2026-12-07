@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 from curve_build import EVENT, HOLD, TRACK, UPDATES
 from decay_screen import encode, pixels
 from frame_history import PROBES
-from initial_alpha import BASE as HISTORIES, FPS, PRE, SEED
+from initial_alpha import FPS, PRE, SEED, screen_inputs, screen_root
 from run import (
     DEFAULT_FIXTURE,
     OUT,
@@ -37,13 +37,14 @@ END = EVENT + TRACK + HOLD
 def checked_inputs(histories):
     source = json.loads((histories / "inputs.json").read_bytes())
     inputs = dict(
+        lighting="scene-sun-and-local-lights",
         fixture=fixture_digest(DEFAULT_FIXTURE),
         seed=SEED,
         event_frame=EVENT,
         history_denom=192,
         masks={v: digest(OUT / f"masks-{v}.bin") for v in VIEWS},
     )
-    if any(source[k] != val for k, val in inputs.items()):
+    if any(source.get(k) != val for k, val in inputs.items()):
         raise ValueError("checkpoint scene or sampling setup differs")
     checkpoints = {}
     for view in VIEWS:
@@ -234,7 +235,6 @@ def screen(histories):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--histories", type=Path, default=HISTORIES / "screen-be7583e46f0b"
-    )
-    screen(parser.parse_args().histories.resolve())
+    parser.add_argument("--histories", type=Path)
+    histories = parser.parse_args().histories or screen_root(screen_inputs())
+    screen(histories.resolve())

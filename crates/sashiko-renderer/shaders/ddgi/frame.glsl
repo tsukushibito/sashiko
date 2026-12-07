@@ -18,6 +18,8 @@ layout(std140, binding = DDGI_FRAME_BINDING) uniform Frame {
     uvec4 counts;
     vec4 sky;
     Panel panels[8];
+    vec4 sunDirection;
+    vec4 sunLuxCount; // w holds the punctual count as uint bits, records descend from slot 7
     vec4 farOriginBias;
     vec4 farStepLimit;
     uvec4 nearRing, farRing;

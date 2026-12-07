@@ -76,7 +76,7 @@ def capture(dest, view, op, denom, checkpoint, checkpoint_hashes=None, indirect=
         )
     if proc.returncode:
         raise RuntimeError((dest / "run.log").read_text(errors="replace")[-2500:])
-    files = list(SAVED) if prepare else []
+    files = [*SAVED, "lighting-model"] if prepare else []
     if prepare and digest(dest / "previous.hdr") != digest(
         dest / f"frame-{EVENT-1}.hdr"
     ):
@@ -153,8 +153,9 @@ def movie(path, histories, dest):
         output.replace(path)
 
 
-def screen(denoms):
-    signature = dict(
+def screen_inputs():
+    return dict(
+        lighting="scene-sun-and-local-lights",
         binary=digest(BASE / "capture.exe"),
         fixture=fixture_digest(DEFAULT_FIXTURE),
         masks={v: digest(OUT / f"masks-{v}.bin") for v in VIEWS},
@@ -163,10 +164,18 @@ def screen(denoms):
         history_denom=192,
         source=digest(Path(__file__)),
     )
+
+
+def screen_root(signature):
     key = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[
         :12
     ]
-    root = BASE / f"screen-{key}"
+    return BASE / f"screen-{key}"
+
+
+def screen(denoms):
+    signature = screen_inputs()
+    root = screen_root(signature)
     root.mkdir(exist_ok=True)
     write_json(root / "inputs.json", signature)
     batch = root / ("round-" + "-".join(map(str, denoms)))

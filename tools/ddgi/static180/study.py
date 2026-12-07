@@ -60,7 +60,7 @@ def history(fixture, view, seed):
     if record.exists():
         sign = json.loads(record.read_bytes())["signature"]
         if sign["fixture"] == fixture_digest(fixture) and all(
-            (old / f).is_file() for f in SAVED
+            (old / f).is_file() for f in (*SAVED, "lighting-model")
         ):
             return old
     exe = STUDY / "capture.exe"

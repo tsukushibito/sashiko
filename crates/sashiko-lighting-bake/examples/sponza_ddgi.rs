@@ -204,6 +204,8 @@ fn main() -> Result<()> {
             current: [x, y, z],
         };
         let lighting = DdgiLighting {
+            sun: sashiko_renderer::pbr::Sun::OFF,
+            lights: &[],
             frame,
             seed: 0,
             sky: [0.; 3],

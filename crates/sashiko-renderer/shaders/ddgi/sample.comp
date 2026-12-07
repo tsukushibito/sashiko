@@ -16,10 +16,10 @@ void main() {
     vec3 indirect = vec3(0), direct = vec3(0);
     if (validGrid() && !any(isinf(p)) && !any(isnan(p)) && abs(dot(n, n) - 1.0) < 0.001) {
         indirect = irradiance(p, n, n);
-        direct = sky.rgb;
+        direct = sky.rgb + analyticLighting(p, n, n, vec4(1), 0.0);
         for (uint j = 0u; j < panelCount(); ++j)
             if (any(greaterThan(panels[j].radiance.rgb, vec3(0))))
-                direct += panels[j].radiance.rgb * integratePanel(j, p, n, n, vec4(1), 0.0);
+                direct += panels[j].radiance.rgb * rectWindow(panels[j], p) * integratePanel(j, p, n, n, vec4(1), 0.0);
     }
     values[2 * i] = vec4(indirect, 0);
     values[2 * i + 1] = vec4(direct, 0);

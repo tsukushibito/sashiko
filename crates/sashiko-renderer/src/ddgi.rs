@@ -1,4 +1,4 @@
-//! Scene-configured DDGI for a static opaque TLAS and dynamic rectangular emitters.
+//! Scene-configured DDGI for a static opaque TLAS and scene lighting.
 //! Coordinates are Y-up. Results are linear RGB irradiance divided by pi.
 mod adaptive;
 mod placement;
@@ -27,7 +27,38 @@ pub struct DdgiLighting<'a> {
     pub frame: u32,
     pub seed: u32,
     pub sky: [f32; 3],
+    pub sun: crate::pbr::Sun,
+    /// The shared snapshot holds up to eight local emitters, including explicit panels.
+    pub lights: &'a [crate::pbr::LocalLight],
+    /// Additional authored two-sided emitters for ray-only scenes.
     pub panels: &'a [DdgiPanel],
+}
+impl<'a> DdgiLighting<'a> {
+    pub fn from_scene(
+        frame: u32,
+        seed: u32,
+        sky: [f32; 3],
+        scene: crate::pipeline::SceneInput<'a>,
+    ) -> Self {
+        Self {
+            frame,
+            seed,
+            sky,
+            sun: scene.sun,
+            lights: scene.lights,
+            panels: &[],
+        }
+    }
+    pub fn from_panels(frame: u32, seed: u32, sky: [f32; 3], panels: &'a [DdgiPanel]) -> Self {
+        Self {
+            frame,
+            seed,
+            sky,
+            sun: crate::pbr::Sun::OFF,
+            lights: &[],
+            panels,
+        }
+    }
 }
 /// View and invalidation identity for adaptive sampling and convergence. Increment
 /// scene_revision when a change is not represented in the lighting snapshot.
@@ -417,17 +448,14 @@ impl PreparedDdgi {
         &self,
         g: &mut Graph,
         b: DdgiBuffers,
-        frame: u32,
-        seed: u32,
-        sky: [f32; 3],
-        panels: &[DdgiPanel],
+        lighting: DdgiLighting<'_>,
     ) -> Result<(), GraphError> {
         if self.tracking.is_some() {
             return Err(GraphError::invalid_input(
                 "camera anchor required for scrolling DDGI",
             ));
         }
-        let snapshot = self.volume.frame_bytes(frame, seed, sky, panels)?;
+        let snapshot = self.volume.frame_bytes(lighting)?;
         g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
         self.record(g, b, FRAME_BYTES, None)
     }
@@ -471,12 +499,7 @@ impl PreparedDdgi {
                 "DDGI convergence state does not match layout",
             ));
         }
-        let snapshot = self.volume.frame_bytes(
-            lighting.frame,
-            lighting.seed,
-            lighting.sky,
-            lighting.panels,
-        )?;
+        let snapshot = self.volume.frame_bytes(lighting)?;
         self.upload[..FRAME_BYTES as usize / 4]
             .as_flattened_mut()
             .copy_from_slice(&snapshot);
@@ -488,9 +511,10 @@ impl PreparedDdgi {
             let tail = self.upload.len() - 177;
             let (frame, key) = self.upload.split_at_mut(tail);
             // Exact equality avoids missed wakeups caused by hash collisions.
-            key[..132].copy_from_slice(&frame[16..148]); // sky and all panels
+            key[..132].copy_from_slice(&frame[16..148]); // sky and all local emitters
             key[132..136].copy_from_slice(&frame[4..8]); // near origin
-            key[136..140].copy_from_slice(&frame[148..152]); // far origin
+            key[166..174].copy_from_slice(&frame[148..156]); // directional light and punctual count
+            key[136..140].copy_from_slice(&frame[156..160]); // far origin
             key[140] = frame[2]; // seed
             key[141] = frame[15]; // panel count
             key[142] = obs.scene_revision.to_le_bytes();

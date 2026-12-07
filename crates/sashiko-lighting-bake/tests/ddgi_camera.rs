@@ -251,24 +251,25 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
         }
         if !matches!(index, 1 | 2) {
+            let lighting = if glossy {
+                // Isolate GI-only shading for the glossy material test.
+                DdgiLighting::from_panels(tick, 0, [0.; 3], &panels)
+            } else {
+                DdgiLighting::from_scene(
+                    tick,
+                    0,
+                    [0.; 3],
+                    SceneInput::new(&meshes, &materials, &objects).with_lights(&lights),
+                )
+            };
             if tracked {
                 let anchor = DdgiCamera {
                     previous: [0., 0., 0.5],
                     current: [camera_x, 0., 0.5],
                 };
-                ddgi.update_camera(
-                    g,
-                    b,
-                    anchor,
-                    DdgiLighting {
-                        frame: tick,
-                        seed: 0,
-                        sky: [0.; 3],
-                        panels: &panels,
-                    },
-                )?;
+                ddgi.update_camera(g, b, anchor, lighting)?;
             } else {
-                ddgi.update(g, b, tick, 0, [0.; 3], &panels)?;
+                ddgi.update(g, b, lighting)?;
             }
         }
         g.export_buffer(b.frame)?;
