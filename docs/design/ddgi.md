@@ -135,6 +135,21 @@ foreach ($view in "renderer", "gallery") {
 }
 ```
 
+<a id="static180-history"></a>
+
+### 静止時の照明履歴を0〜100%で比較する
+
+固定16のまま、前節と同じチェックポイントから各視点を180フレーム描画する。観測が一度以上ある方向区画では、更新後の放射輝度を「履歴 × 保持率 + 新しい観測 × (1 − 保持率)」とする。新しい観測の重みは1、1/2、1/10、1/64、1/256、1/1024、1/4096、0の8条件。現行の観測数依存の方式も別に撮影する。未観測の区画は最初の値で初期化し、保持率100%だけは未観測の区画を含めて照明の書き込みを停止する。距離や配置の更新、レイ予算、間接光のフィードバックは各条件で通常どおり動く。保持率100%で画面上に残る変化も測定する。
+
+中庭3領域と回廊天井で、表示輝度の180枚平均、隣接2枚の最大絶対差、30フレーム以内の最大絶対差を測る。また、領域平均で相殺される変化を拾うため、全画面で隣接フレーム間の画素別輝度差の絶対値を平均し、その最大値を記録する。各視点の9条件を等倍、同時刻、同一露出で1枚に並べ、3秒・60 fpsのMP4として出力する。
+
+```powershell
+python tools/ddgi/static180/build.py --history
+python tools/ddgi/static180/history.py all
+```
+
+履歴を混ぜる単位は方式によって異なる。ADGI原論文の Algorithm 3 は方向テクセルの観測ごとに移動平均を更新する。RTXGI-DDGIはプローブのレイから照度テクセルごとの推定値を作り、更新時にその推定値を履歴へブレンドする。今回は前者の重みだけを変える。[ADGI 原論文](https://sayan1an.github.io/pdfs/adgi.pdf#page=13)・[RTXGI-DDGI の照度ブレンド](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/rtxgi-sdk/shaders/ddgi/ProbeBlendingCS.hlsl)
+
 <a id="sponza-evaluation"></a>
 
 ### Sponza の2視点・移動・消灯を再現する

@@ -34,8 +34,10 @@ def main():
     out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
     if mode == ["--flicker"]:
         out = OUT.parent / "flicker180"
+    elif mode == ["--history"]:
+        out = OUT.parent / "history180"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -109,6 +111,26 @@ def main():
         from flicker_shader import instrument
 
         instrument(renderer, shaders)
+    if mode == ["--history"]:
+        # Private header word outside the variability key. Native=0, freeze=UINT_MAX.
+        replace(
+            shaders / "adgi-accumulate.glsl",
+            "  adgiObserve(address, light,",
+            "  if (state[183] == 0xffffffffu) return;\n  adgiObserve(address, light,",
+        )
+        replace(
+            shaders / "adgi-accumulate.glsl",
+            "      for (uint c =",
+            "      if (channels == 3u && state[183] != 0u && count != 0u)\n"
+            "        weight = 1. / float(state[183]);\n      for (uint c =",
+        )
+        for stage in ("pilot", "dynamic"):
+            compile_shader(
+                shaders,
+                f"paper-{stage}.comp",
+                f"metrics-paper-{stage}.spv",
+                "-DDDGI_METRICS=1",
+            )
     replace(
         shaders / "variability.comp",
         "if (i != 163u &&",
@@ -153,8 +175,14 @@ def main():
         )
     for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
+    if mode == ["--history"]:
+        replace(
+            driver / "src/main.rs",
+            "copy_from_slice(&policy.to_le_bytes());",
+            'copy_from_slice(&std::env::var("STATIC180_HISTORY_DENOM")?.parse::<u32>()?.to_le_bytes());',
+        )
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
-        if mode == ["--flicker"] and name == "timing":
+        if mode in (["--flicker"], ["--history"]) and name == "timing":
             continue
         subprocess.run(
             [
