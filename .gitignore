@@ -15,6 +15,9 @@
 # Rust build output (Cargo.lock is tracked for reproducible dependency resolution)
 /target/
 
+# Shared per-task generated artifacts
+/task-runs/
+
 # Generated documentation
 /build/
 
