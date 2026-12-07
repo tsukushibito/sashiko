@@ -2048,11 +2048,6 @@
       "sha256": "0d50e3c724c6c5da19f8eb99ad3f53e36fec37ffa2df9621f9ccf0603f3934e1"
     },
     {
-      "path": "docs/verification/bistro-adaptive-density-preview.png",
-      "size": 344510,
-      "sha256": "5626b62b365c4879a29723a22b339d7599735dcfd8b5cfa87b1eda998272b4c3"
-    },
-    {
       "path": "docs/verification/bistro-alpha-preview.png",
       "size": 730465,
       "sha256": "ce6057c51f5d9c62ce86a839360652b23ad2e3999a299dd714ecc7b2eb8d84de"
@@ -2073,29 +2068,9 @@
       "sha256": "b2b531fea1fc4f648fc6b6c141dc838c5d0803691627b3e3ac224ac5b6e4cdfc"
     },
     {
-      "path": "docs/verification/bistro-external-bakers-preview.png",
-      "size": 159780,
-      "sha256": "170fb3251c537d723f4051d4dcdcd913d92c841680a0894068922fb87efa6bc7"
-    },
-    {
-      "path": "docs/verification/bistro-full-scene-bakers-preview.png",
-      "size": 3634589,
-      "sha256": "428fcf13cb9ace03d828f339aa53f5ed37bd5e6a3c257349a9d762ce40d8cdd9"
-    },
-    {
       "path": "docs/verification/bistro-lighting-preview.png",
       "size": 1120448,
       "sha256": "bfb69238600f25834bffa1d6aaa107b6c9d4e14ee741f7038e925471be5dd0f4"
-    },
-    {
-      "path": "docs/verification/bistro-lightmap-packing-preview.png",
-      "size": 64926,
-      "sha256": "85cdbdffb899074df61945c8c8142be05fef7213ad86894ecada9caf54acb85d"
-    },
-    {
-      "path": "docs/verification/bistro-lightmap-packing-quality-preview.png",
-      "size": 1278202,
-      "sha256": "018f10f8caf35fd848a97fbf7ca223c6e055f9132566e7018c05909ed237c984"
     },
     {
       "path": "docs/verification/bistro-sponza-probe-sh-preview.png",
