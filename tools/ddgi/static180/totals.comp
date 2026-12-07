@@ -7,7 +7,9 @@ layout(std430, binding = 3) readonly buffer Frame { uint frame; };
 shared float floats[64];
 shared uint counts[64];
 void main() {
+#ifndef FRAME_HISTORY
   if (frame < 180u || frame >= 360u) return;
+#endif
   uint k = gl_WorkGroupID.x, lane = gl_LocalInvocationID.x;
   float value = 0.;
   uint rays = 0u;
@@ -29,6 +31,6 @@ void main() {
     barrier();
   }
   if (lane == 0u)
-    rows[(frame - 180u) * 16u + k] =
+    rows[(frame % 180u) * 16u + k] =
         k < 9u ? floatBitsToUint(floats[0]) : counts[0];
 }

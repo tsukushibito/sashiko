@@ -48,6 +48,10 @@ fn main() -> Result<()> {
             "audit",
             "timing",
             "movie",
+            "boundary",
+            "startup",
+            "response",
+            "dark-reference",
             "flicker",
             "replay",
             "wake",
@@ -64,6 +68,13 @@ fn main() -> Result<()> {
     let flicker = op == "flicker";
     let replay = op == "replay";
     let movie = op == "movie" || flicker;
+    let extended = matches!(
+        op.as_str(),
+        "boundary" | "startup" | "response" | "dark-reference"
+    );
+    if extended && (samples != 16 || policy != 0) {
+        return Err("boundary study requires the fixed 16-sample budget".into());
+    }
     let audit_frame_bins = movie && std::env::var_os("STATIC180_AUDIT_FRAME_BINS").is_some();
     if (flicker || replay) && (policy != 0 || samples != 16) {
         return Err("flicker diagnostics require the fixed 16 budget".into());
@@ -75,7 +86,7 @@ fn main() -> Result<()> {
     {
         return Err("invalid sleep policy/mode combination".into());
     }
-    let cold = op == "continuous";
+    let cold = matches!(op.as_str(), "continuous" | "startup" | "dark-reference");
     let timing = op == "timing";
     let audit = op == "audit";
     if timing == cfg!(feature = "counters") || (cold && samples != 16) {
@@ -143,6 +154,12 @@ fn main() -> Result<()> {
         (v * half).to_array(),
         [10. * distance * distance / (4. * half * half); 3],
     )?];
+    let unlit = [DdgiPanel::new(
+        (l * distance).to_array(),
+        (u * half).to_array(),
+        (v * half).to_array(),
+        [0.; 3],
+    )?];
     let mut setup = RendererSetup::new(group);
     setup.frames_in_flight = 6.try_into()?;
     let mut plan = setup.prepare(display.assets())?;
@@ -165,6 +182,9 @@ fn main() -> Result<()> {
         if policy != 0 { reduce::WINDOWS } else { 4 },
     ];
     let [w, h] = tracking.image_extent();
+    if extended && sizes[5] != 4 * (384 + (3 + 1106 + 4 + 64 * 4) * reduce::PROBES) {
+        return Err("extended history modes require build.py --frame-history".into());
+    }
     let image = ImageDesc::rgba16_float(w, h);
     let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
     plan.reserve_readback("audit hdr", hdr)?;
@@ -302,7 +322,15 @@ fn main() -> Result<()> {
     } else {
         vec![]
     };
-    let end = if replay {
+    const LIGHT_OFF: u32 = 4096;
+    let end = if extended {
+        match op.as_str() {
+            "boundary" => 180 + 600,
+            "startup" => 1800,
+            "response" => LIGHT_OFF + 1800,
+            _ => 60,
+        }
+    } else if replay {
         180 + u32::try_from(jobs.len())?
     } else if wake {
         182
@@ -338,11 +366,13 @@ fn main() -> Result<()> {
             previous: [0., 5., 0.],
             current: [0., 5., 0.],
         };
+        let off = op == "dark-reference" || (op == "response" && index >= LIGHT_OFF);
+        let indirect = op == "dark-reference" || (op == "response" && index >= LIGHT_OFF - 60);
         let lighting = DdgiLighting {
             frame: index,
             seed,
             sky: [0.; 3],
-            panels: &panels,
+            panels: if off { &unlit } else { &panels },
         };
         let policy_bindings = [
             buf(0, ids[3], sizes[3]),
@@ -427,11 +457,25 @@ fn main() -> Result<()> {
         if timing {
             g.export_frame_image(published)?;
         } else {
+            let ddgi_view = if indirect {
+                DdgiView::Indirect
+            } else {
+                DdgiView::Shaded
+            };
             let bound =
-                frame.bind_for_view(view.id, display.input().with_ddgi(field, DdgiView::Shaded))?;
+                frame.bind_for_view(view.id, display.input().with_ddgi(field, ddgi_view))?;
             let color = frame.draw_view(bound, &view)?.color;
             let g = frame.graph();
-            if movie || replay {
+            // In the step test retain two lit HDR windows, the pre-step indirect
+            // baseline and one indirect measurement every six frames after it.
+            let response_sample = op == "response"
+                && ((LIGHT_OFF - 300..LIGHT_OFF).contains(&index)
+                    || (index >= LIGHT_OFF && (index - LIGHT_OFF).is_multiple_of(6)));
+            if movie
+                || replay
+                || matches!(op.as_str(), "startup" | "boundary" | "dark-reference")
+                || response_sample
+            {
                 reads.push((
                     folder.join(format!("frame-{index}.hdr")),
                     hdr.byte_len().unwrap(),
@@ -468,7 +512,7 @@ fn main() -> Result<()> {
             }
             if replay {
                 g.export_frame_image(color)?;
-            } else if index >= 179 {
+            } else if extended || index >= 179 {
                 let v = g.image_view(color, 0, 0)?;
                 g.dispatch(
                     "measure pixels",
@@ -486,7 +530,7 @@ fn main() -> Result<()> {
                     ],
                 )?;
                 g.export_buffer(ids[7])?;
-                if index >= 180 {
+                if extended || index >= 180 {
                     g.dispatch(
                         "reduce counts",
                         &programs[1],
@@ -502,7 +546,7 @@ fn main() -> Result<()> {
             } else {
                 g.export_frame_image(color)?;
             }
-            if cold && index == 179 {
+            if op == "continuous" && index == 179 {
                 for i in saved {
                     reads.push((
                         checkpoint.join(format!("state-{i}")),
@@ -529,7 +573,13 @@ fn main() -> Result<()> {
                     g.readback_buffer("audit counters", ids[4], sizes[4] - n, n)?,
                 ));
             }
-            if index == 359 && !replay {
+            if extended && ((index + 1).is_multiple_of(180) || index + 1 == end) {
+                reads.push((
+                    folder.join(format!("counts-{index}.bin")),
+                    ROWS,
+                    g.readback_buffer("boundary counters", ids[9], 0, ROWS)?,
+                ));
+            } else if index == 359 && !replay && !extended {
                 for (name, i) in [("pixels.bin", 7), ("rows.bin", 9)] {
                     reads.push((
                         folder.join(name),

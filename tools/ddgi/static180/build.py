@@ -162,8 +162,9 @@ def main():
         manifest.write_text(text)
     for name in ("pixels", "totals"):
         shutil.copyfile(HERE / (name + ".comp"), driver / "src" / (name + ".comp"))
+        flags = ["-DFRAME_HISTORY"] if mode == ["--frame-history"] and name == "totals" else []
         compile_shader(
-            driver / "src", name + ".comp", name + ".spv", target="vulkan1.1"
+            driver / "src", name + ".comp", name + ".spv", *flags, target="vulkan1.1"
         )
     for name, flags in (
         ("snapshot", ["-DSNAPSHOT"]),
