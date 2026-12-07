@@ -1,0 +1,1066 @@
+{
+  "run": "boundary-703d64566fcc",
+  "gpu": "RTX 3060",
+  "driver": "610.88",
+  "commit": "b7a9e913",
+  "inputs": {
+    "checkpoints": {
+      "renderer-73": {
+        "files": {
+          "previous.hdr": "1f86af02efd9c173552c46902bd1a324fad04908b70ec4a2567bd2aba53a10d9",
+          "state-3": "3f5978b9cdbbac369d85e9736c913dc99bcd6bb1f5ba5a567914b742b5774678",
+          "state-4": "20a052f2d95e722fb78db2af7e6dc96aee38d51a2eacfc3c4dc90670b54e8ff1",
+          "state-5": "ae4053862340f64070258ce0d11606fefc753c481ad0f7a18ece19afe36367d7",
+          "state-7": "9388018a69b8146ad58c67167fe5e0c3d899113d696bdd20599217166b8ab1db"
+        },
+        "parent": "cf421046fd2f1de1b8134b0ffa98a7d688e41edb0ea40ba9cef7c89ac812f717",
+        "mask": "173876b8b6aeae531760361c9502ba170c82d67439977cbc877ba02ee406ad75"
+      },
+      "renderer-91": {
+        "files": {
+          "previous.hdr": "850608e2a4c46b953bbe4bea42386078b9f8f46285eeb0bda0ff8ca181828e44",
+          "state-3": "727779d9031a7559adddade1bc33ae9518ff2665ad34ae2147abff94d1d0efe8",
+          "state-4": "227a7c5a92b82552cf4d96df803caec2fa7818994e73e63369b8d18041a5cdf9",
+          "state-5": "90e8509d7bcbe6e7e638d0f6b1e93123457bf150fd61392fcaca49528e10fb71",
+          "state-7": "abb76755fb554f1d00c69b894f79763a7b9e2920e9db70497c9ff10029835057"
+        },
+        "parent": "af0f0c690f3e407077689479380b191f6a4e96dc88bbb8a31c37454377b7bb77",
+        "mask": "173876b8b6aeae531760361c9502ba170c82d67439977cbc877ba02ee406ad75"
+      },
+      "renderer-113": {
+        "files": {
+          "previous.hdr": "72f572488c6bfd4aff8e5023c5b6fe171b44ac089eee85b49273d613c815be0c",
+          "state-3": "da7fda77f06fed32e631aa039319b11163fc3f128a3d0753b9f78a06f3ee7df5",
+          "state-4": "04b18e6831f33605e45e623aaadd6c183362b9c453c9fda9e06dcd6b9a696530",
+          "state-5": "8c1d1f6ce0c0a97f439cd8ff91001881c61d15f3cfe43d17372057afa8b09c04",
+          "state-7": "c102f50007529ae33d5c58abfbf7fad6251093d1c039d34bbbfbcb485d563d00"
+        },
+        "parent": "0807b2099d0c0c2c8b01a3c635a0985cff7243c3caa19e94e2160d2de824869c",
+        "mask": "173876b8b6aeae531760361c9502ba170c82d67439977cbc877ba02ee406ad75"
+      },
+      "gallery-73": {
+        "files": {
+          "previous.hdr": "0f70f8e1159096835cbbb56c37b2b8a660beda6b03e3eb644969445522ca3435",
+          "state-3": "806bc6897e285088925b747f954a27a315caadb4a89eb58b345e4a41b2e33254",
+          "state-4": "5460c73524a5038f270e6000b7b4a7722f404ac6ad3491a053d358d7db63b52d",
+          "state-5": "1df6f825bcd9d4723592995f9f76b463fda8d6f8f90d10acbb470f8cd4eba22f",
+          "state-7": "0f2c5c0d1fc2353382fc332590609f58f7274e98eb45955f001dadb680d97bf2"
+        },
+        "parent": "803faecd4b35f7fba7474d5fa74d5f930af3aa6d2d23244812e09ee1ad683a82",
+        "mask": "2af1f20c141cf42cb3f2a7357a9e2a7ab095e82c3311145ccb37a2e5e464f763"
+      },
+      "gallery-91": {
+        "files": {
+          "previous.hdr": "dfecce5305440fd5888c747abf77c5f04fd5abb5b9b4beba642ed9cf2c08b278",
+          "state-3": "a9de30530fdeddc2ac7c90b0e77889bd78b605a3518093fd6da0ee871f0328cd",
+          "state-4": "b0a67975b2a5ae1875f0ebc7dfe5529f50bfd70d98db1655c237a75a3f4949b9",
+          "state-5": "375ebef8ab3987ad6384218b0ebafcf7b17b35164039b1a53acb7c88baa86c98",
+          "state-7": "3c01c6f7f7e0892a8216b875632d6b8eaff0597be1f27692e7007ddcebd4e929"
+        },
+        "parent": "5d49008dc76b5d7ce570e492e85119fe63414d73d4c0ca16f86c6aeba239b6b0",
+        "mask": "2af1f20c141cf42cb3f2a7357a9e2a7ab095e82c3311145ccb37a2e5e464f763"
+      },
+      "gallery-113": {
+        "files": {
+          "previous.hdr": "27f8a6bb280db71f2522656ee9648cde56a29276eb5323d493b6d5c21e9c987a",
+          "state-3": "147c44844cfb4477140d3440581e4bc30bf6aff976e4b2d83abeb07266566747",
+          "state-4": "bc6f6ad65345cfd234fd8c9d741b5f1044f29f85854b09659423100c6e27ebb6",
+          "state-5": "20afd3b893501640dfa206ef063cff23ca93497f4047220e4c062762ad9dadf1",
+          "state-7": "0ca28761cd0107ff55d9cfb3aa4a83c9eeb3370943f4d28f44734a9cfc58b80d"
+        },
+        "parent": "f9b72410a2fd9a6314a2a5011f418d3a09d854dd8bc0992c24ce9c9bf71921fa",
+        "mask": "2af1f20c141cf42cb3f2a7357a9e2a7ab095e82c3311145ccb37a2e5e464f763"
+      }
+    },
+    "fixture": "de624ababe212bffe10077366997542210da9ca920fbcaee4944acaa5f4da112",
+    "binary": "9201fe4356c9af81ccb833637cbca1e718ae77719b2e7da0139ee280648c278e",
+    "script": "924c4de85591115d430ae58fcc1dca22fb5d967654b3eb0b07b3974047b0ec16",
+    "weights": [
+      128,
+      192
+    ],
+    "seeds": [
+      73,
+      91,
+      113
+    ],
+    "ranges": {
+      "boundary": [
+        180,
+        780
+      ],
+      "startup": [
+        0,
+        1800
+      ],
+      "dark-reference": [
+        0,
+        60
+      ],
+      "response": [
+        180,
+        5896
+      ]
+    }
+  },
+  "ten_second_ratings": [
+    {
+      "view": "gallery",
+      "seed": 73,
+      "denominator": 128,
+      "clip": "gallery-1",
+      "rating": "pass",
+      "sha256": "b3388ec29b517144329f40abff3c833f8ff0c0ff9ccddd66e870ea68a60b4ba4",
+      "max_30_frame_swing": {
+        "ceiling": 3.3824004166666697
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 91,
+      "denominator": 128,
+      "clip": "gallery-2",
+      "rating": "fail",
+      "sha256": "b4df6eebd0b1cb36f0f7210127a9faad2771fea83319f23012ed53f0c9569be0",
+      "max_30_frame_swing": {
+        "ceiling": 6.635801190476188
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 91,
+      "denominator": 192,
+      "clip": "gallery-3",
+      "rating": "pass",
+      "sha256": "211cb7cef7959b9c9ae3abcbd7a83152690e69ad3f08d0e0f9185d7d4208c2a5",
+      "max_30_frame_swing": {
+        "ceiling": 3.186224345238095
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 73,
+      "denominator": 192,
+      "clip": "gallery-4",
+      "rating": "pass",
+      "sha256": "fdf5135b9f4d430246abf09016d478de776a106d1b71efc03a2e293a495a0db7",
+      "max_30_frame_swing": {
+        "ceiling": 2.225184345238098
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 113,
+      "denominator": 128,
+      "clip": "gallery-5",
+      "rating": "pass",
+      "sha256": "bb512dd9092a0616442f24332eef15e3bc8fa691498a3a257ebf6233eccccdf2",
+      "max_30_frame_swing": {
+        "ceiling": 5.617079464285711
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 113,
+      "denominator": 192,
+      "clip": "gallery-6",
+      "rating": "pass",
+      "sha256": "f6076425d731f0dd5eaf3859b74e6e405e02cf017ba90cde15447c07185204d5",
+      "max_30_frame_swing": {
+        "ceiling": 4.018348988095241
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 73,
+      "denominator": 128,
+      "clip": "renderer-1",
+      "rating": "pass",
+      "sha256": "70ebdf345e27012bd942b800a5df17d74f18374e8f267c6e5feb8b730bd8a9f9",
+      "max_30_frame_swing": {
+        "floor": 1.6956347656249733,
+        "pillar": 1.4959864843749955,
+        "blue": 1.2900911684919123
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 91,
+      "denominator": 128,
+      "clip": "renderer-2",
+      "rating": "pass",
+      "sha256": "86922624c6ccb937aa0a945789e49a041653515096679b5af1ad08fa015e1c75",
+      "max_30_frame_swing": {
+        "floor": 1.745527343749984,
+        "pillar": 1.1435866406249886,
+        "blue": 1.3225348538129253
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 73,
+      "denominator": 192,
+      "clip": "renderer-3",
+      "rating": "pass",
+      "sha256": "44a5fb5d0bbce3ccbc8cfbcac07ca42a0faae32d198804d1af593ffc590bf2a0",
+      "max_30_frame_swing": {
+        "floor": 1.5005703124999883,
+        "pillar": 0.7554139062500127,
+        "blue": 1.5120050236109677
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 91,
+      "denominator": 192,
+      "clip": "renderer-4",
+      "rating": "pass",
+      "sha256": "6e881e39532df207154929daa7a854d32351c3dbb53240641801b3fd67ba98e0",
+      "max_30_frame_swing": {
+        "floor": 1.7255753906249822,
+        "pillar": 0.8722503125000003,
+        "blue": 1.163768180448102
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 113,
+      "denominator": 192,
+      "clip": "renderer-5",
+      "rating": "pass",
+      "sha256": "c0dbd48870bef8a0beed01f5885d362a8686fa9290eedc6688b8a496cb377d37",
+      "max_30_frame_swing": {
+        "floor": 1.8726388671875185,
+        "pillar": 0.9369778906250019,
+        "blue": 1.3929464884958946
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 113,
+      "denominator": 128,
+      "clip": "renderer-6",
+      "rating": "pass",
+      "sha256": "07d4185bd844138bd4335492826196445a9bc83091a69fcee0e11e3242829f7a",
+      "max_30_frame_swing": {
+        "floor": 2.6457708984375046,
+        "pillar": 1.3936794531249888,
+        "blue": 1.2863765397367501
+      }
+    }
+  ],
+  "response_frame_rate": 60,
+  "native_denominator": 0,
+  "response": [
+    {
+      "view": "gallery",
+      "seed": 73,
+      "denominator": 0,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.41355513887753464,
+          "luminance": {
+            "ceiling": 0.0002588463710891526
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.41662051113567883,
+          "luminance": {
+            "ceiling": 0.00012525446402855098
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00010276161773372737,
+          "dark": 0.0,
+          "threshold": 1.0276161773372738e-05,
+          "first_sampled_t90_frame": 133,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 73,
+      "denominator": 128,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.4029144205420869,
+          "luminance": {
+            "ceiling": 0.0002118989301290481
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.403798745431426,
+          "luminance": {
+            "ceiling": 0.00021091323176585135
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00020282438339304826,
+          "dark": 0.0,
+          "threshold": 2.028243833930483e-05,
+          "first_sampled_t90_frame": 769,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 73,
+      "denominator": 192,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.4076558016780309,
+          "luminance": {
+            "ceiling": 0.00019470623998536126
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.4063916145018565,
+          "luminance": {
+            "ceiling": 0.00019320353356609858
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00021603195469347493,
+          "dark": 0.0,
+          "threshold": 2.1603195469347495e-05,
+          "first_sampled_t90_frame": 1135,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 91,
+      "denominator": 0,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.41981290111121783,
+          "luminance": {
+            "ceiling": 0.00010780116290327103
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.41802656543868616,
+          "luminance": {
+            "ceiling": 0.00012735061213646145
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.0001736180258895315,
+          "dark": 0.0,
+          "threshold": 1.736180258895315e-05,
+          "first_sampled_t90_frame": 79,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 91,
+      "denominator": 128,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.41187454679542995,
+          "luminance": {
+            "ceiling": 0.00014862950573045583
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.4095931527029944,
+          "luminance": {
+            "ceiling": 0.00015206878659516454
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00014837091251350347,
+          "dark": 0.0,
+          "threshold": 1.4837091251350348e-05,
+          "first_sampled_t90_frame": 871,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 91,
+      "denominator": 192,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.41017869988535127,
+          "luminance": {
+            "ceiling": 0.00018992952212094078
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.4103092195157499,
+          "luminance": {
+            "ceiling": 0.00018316541451768623
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00017587512721949157,
+          "dark": 0.0,
+          "threshold": 1.7587512721949156e-05,
+          "first_sampled_t90_frame": 1255,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 113,
+      "denominator": 0,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.4109868668913015,
+          "luminance": {
+            "ceiling": 0.00015510394264187013
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.42019237233042006,
+          "luminance": {
+            "ceiling": 6.710008156033499e-05
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.0003312687113881111,
+          "dark": 0.0,
+          "threshold": 3.312687113881111e-05,
+          "first_sampled_t90_frame": 67,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 113,
+      "denominator": 128,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.40826156826856247,
+          "luminance": {
+            "ceiling": 0.00023193604371445404
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.4080101599397144,
+          "luminance": {
+            "ceiling": 0.0002714866493876787
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.0002562122154321581,
+          "dark": 0.0,
+          "threshold": 2.562122154321581e-05,
+          "first_sampled_t90_frame": 781,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "gallery",
+      "seed": 113,
+      "denominator": 192,
+      "cycles_luminance": {
+        "ceiling": 0.0004307526439933993
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.40612226860388634,
+          "luminance": {
+            "ceiling": 0.00020333547616643564
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.4071232502056744,
+          "luminance": {
+            "ceiling": 0.00018357222559489306
+          }
+        }
+      ],
+      "step": {
+        "ceiling": {
+          "lit": 0.00018257581652056368,
+          "dark": 0.0,
+          "threshold": 1.825758165205637e-05,
+          "first_sampled_t90_frame": 1225,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 73,
+      "denominator": 0,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20779151778579596,
+          "luminance": {
+            "floor": 0.00728073318260101,
+            "pillar": 0.006515125682326345,
+            "blue": 0.0028634175900856284
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.2079357031028485,
+          "luminance": {
+            "floor": 0.0077707460549784205,
+            "pillar": 0.006371457466095685,
+            "blue": 0.0028437766442018643
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007498047219722842,
+          "dark": 0.0,
+          "threshold": 0.0007498047219722842,
+          "first_sampled_t90_frame": 115,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.005975364343421534,
+          "dark": 0.0,
+          "threshold": 0.0005975364343421535,
+          "first_sampled_t90_frame": 151,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.002719060662053709,
+          "dark": 0.0,
+          "threshold": 0.0002719060662053709,
+          "first_sampled_t90_frame": 175,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 73,
+      "denominator": 128,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.2069025470683322,
+          "luminance": {
+            "floor": 0.007470572200765213,
+            "pillar": 0.006460408340233067,
+            "blue": 0.0030006028606543575
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20681348575622574,
+          "luminance": {
+            "floor": 0.00737917509212469,
+            "pillar": 0.0064099311667913566,
+            "blue": 0.003004924578194056
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007237266712101797,
+          "dark": 0.0,
+          "threshold": 0.0007237266712101797,
+          "first_sampled_t90_frame": 751,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.00655096959655173,
+          "dark": 0.0,
+          "threshold": 0.000655096959655173,
+          "first_sampled_t90_frame": 1075,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.003006446716199485,
+          "dark": 0.0,
+          "threshold": 0.00030064467161994854,
+          "first_sampled_t90_frame": 1159,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 73,
+      "denominator": 192,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20689967221947742,
+          "luminance": {
+            "floor": 0.007263093177668439,
+            "pillar": 0.006453313881914752,
+            "blue": 0.00297556280444183
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20704819006643838,
+          "luminance": {
+            "floor": 0.007285409454965653,
+            "pillar": 0.006421596105989689,
+            "blue": 0.0029274901830014014
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007356068064356223,
+          "dark": 0.0,
+          "threshold": 0.0007356068064356224,
+          "first_sampled_t90_frame": 1117,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006420092113117377,
+          "dark": 0.0,
+          "threshold": 0.0006420092113117378,
+          "first_sampled_t90_frame": 1597,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.0029390219994373155,
+          "dark": 0.0,
+          "threshold": 0.00029390219994373157,
+          "first_sampled_t90_frame": 1741,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 91,
+      "denominator": 0,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20762338735633304,
+          "luminance": {
+            "floor": 0.006742851845133118,
+            "pillar": 0.006439829268728073,
+            "blue": 0.0028926111011893596
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20776751796683096,
+          "luminance": {
+            "floor": 0.006794355020150542,
+            "pillar": 0.005976665279491493,
+            "blue": 0.0028396677598096095
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.00724919547519957,
+          "dark": 0.0,
+          "threshold": 0.000724919547519957,
+          "first_sampled_t90_frame": 121,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006299524604553356,
+          "dark": 0.0,
+          "threshold": 0.0006299524604553357,
+          "first_sampled_t90_frame": 169,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.002858457416543914,
+          "dark": 0.0,
+          "threshold": 0.0002858457416543914,
+          "first_sampled_t90_frame": 181,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 91,
+      "denominator": 128,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20718013021597181,
+          "luminance": {
+            "floor": 0.0072880199405333645,
+            "pillar": 0.006431251762898637,
+            "blue": 0.002931016747864832
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20712739068753508,
+          "luminance": {
+            "floor": 0.007735842771371826,
+            "pillar": 0.006398721861389155,
+            "blue": 0.0029290606500558965
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.0077443569425027815,
+          "dark": 0.0,
+          "threshold": 0.0007744356942502782,
+          "first_sampled_t90_frame": 745,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006413359492037445,
+          "dark": 0.0,
+          "threshold": 0.0006413359492037445,
+          "first_sampled_t90_frame": 1063,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.0029742919500211507,
+          "dark": 0.0,
+          "threshold": 0.0002974291950021151,
+          "first_sampled_t90_frame": 1183,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 91,
+      "denominator": 192,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.2068621350141682,
+          "luminance": {
+            "floor": 0.007492196625295717,
+            "pillar": 0.006492303400382709,
+            "blue": 0.0028849950640737953
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20676145541150392,
+          "luminance": {
+            "floor": 0.007549508204845091,
+            "pillar": 0.006477892196599705,
+            "blue": 0.002901748127648536
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007697579072754209,
+          "dark": 0.0,
+          "threshold": 0.000769757907275421,
+          "first_sampled_t90_frame": 1111,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006393823246885711,
+          "dark": 0.0,
+          "threshold": 0.0006393823246885711,
+          "first_sampled_t90_frame": 1609,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.00290637251859135,
+          "dark": 0.0,
+          "threshold": 0.000290637251859135,
+          "first_sampled_t90_frame": 1759,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 113,
+      "denominator": 0,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.2076409094118389,
+          "luminance": {
+            "floor": 0.00784969558284618,
+            "pillar": 0.006209958073026345,
+            "blue": 0.0029254563973277626
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.2073644311360644,
+          "luminance": {
+            "floor": 0.007065321267705099,
+            "pillar": 0.006459706739513203,
+            "blue": 0.003000069834383071
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.006404168224716559,
+          "dark": 0.0,
+          "threshold": 0.0006404168224716559,
+          "first_sampled_t90_frame": 109,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006290789907221372,
+          "dark": 0.0,
+          "threshold": 0.0006290789907221372,
+          "first_sampled_t90_frame": 157,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.0029360105279973934,
+          "dark": 0.0,
+          "threshold": 0.00029360105279973935,
+          "first_sampled_t90_frame": 181,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 113,
+      "denominator": 128,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20698484916148915,
+          "luminance": {
+            "floor": 0.0072266819925854596,
+            "pillar": 0.006554381192443272,
+            "blue": 0.0029268165304029625
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20720490361149696,
+          "luminance": {
+            "floor": 0.00727643339504643,
+            "pillar": 0.0064830833359013,
+            "blue": 0.0028764875959880827
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007352677221888054,
+          "dark": 0.0,
+          "threshold": 0.0007352677221888055,
+          "first_sampled_t90_frame": 757,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006394474862612162,
+          "dark": 0.0,
+          "threshold": 0.0006394474862612162,
+          "first_sampled_t90_frame": 1069,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.0028506577438611033,
+          "dark": 0.0,
+          "threshold": 0.00028506577438611034,
+          "first_sampled_t90_frame": 1213,
+          "sample_stride": 6
+        }
+      }
+    },
+    {
+      "view": "renderer",
+      "seed": 113,
+      "denominator": 192,
+      "cycles_luminance": {
+        "floor": 0.007911531659144874,
+        "pillar": 0.007824040576043394,
+        "blue": 0.004190664164251494
+      },
+      "lit_windows": [
+        {
+          "start": 3796,
+          "frames": 120,
+          "normalized_rgb_error": 0.20685562237814809,
+          "luminance": {
+            "floor": 0.007278252818654291,
+            "pillar": 0.006501606517425115,
+            "blue": 0.0029287314789020378
+          }
+        },
+        {
+          "start": 3916,
+          "frames": 120,
+          "normalized_rgb_error": 0.20681655315412867,
+          "luminance": {
+            "floor": 0.007402878572987393,
+            "pillar": 0.006556993877131491,
+            "blue": 0.0029309678037880674
+          }
+        }
+      ],
+      "step": {
+        "floor": {
+          "lit": 0.007442590038264169,
+          "dark": 0.0,
+          "threshold": 0.000744259003826417,
+          "first_sampled_t90_frame": 1105,
+          "sample_stride": 6
+        },
+        "pillar": {
+          "lit": 0.006538600587698322,
+          "dark": 0.0,
+          "threshold": 0.0006538600587698322,
+          "first_sampled_t90_frame": 1579,
+          "sample_stride": 6
+        },
+        "blue": {
+          "lit": 0.0029453501935295377,
+          "dark": 0.0,
+          "threshold": 0.00029453501935295377,
+          "first_sampled_t90_frame": 1771,
+          "sample_stride": 6
+        }
+      }
+    }
+  ]
+}
