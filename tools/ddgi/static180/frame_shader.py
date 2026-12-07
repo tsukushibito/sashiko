@@ -3,7 +3,7 @@
 from build import compile_shader, replace
 
 
-def instrument(renderer, shaders):
+def instrument(renderer, shaders, *, curves=False):
     # Append a count and FP32 mean RGB for each of the 64 bins. The original
     # cache, chain records and existing checkpoints keep their native offsets.
     replace(renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "(1106 + 64 * 4) * u64::from")
@@ -59,6 +59,10 @@ uint recordBase(""",
   }
   radiance[i] =""",
     )
+    if curves:
+        from curve_build import configure_shaders
+
+        configure_shaders(renderer, shaders)
     for stage in ("pilot", "dynamic"):
         compile_shader(shaders, f"paper-{stage}.comp", f"metrics-paper-{stage}.spv", "-DDDGI_METRICS=1")
     compile_shader(shaders, "paper-resolve.comp", "paper-resolve.spv", target="vulkan1.1")
