@@ -1,3 +1,4 @@
+mod decay;
 mod decision_test;
 mod flicker;
 mod reduce;
@@ -49,6 +50,7 @@ fn main() -> Result<()> {
             "timing",
             "movie",
             "boundary",
+            "decay",
             "startup",
             "response",
             "dark-reference",
@@ -65,12 +67,13 @@ fn main() -> Result<()> {
         Some("staged") => 2,
         _ => return Err("unknown sleep policy".into()),
     };
+    let decay = (op == "decay").then(decay::Study::load).transpose()?;
     let flicker = op == "flicker";
     let replay = op == "replay";
     let movie = op == "movie" || flicker;
     let extended = matches!(
         op.as_str(),
-        "boundary" | "startup" | "response" | "dark-reference"
+        "boundary" | "startup" | "response" | "dark-reference" | "decay"
     );
     if extended && (samples != 16 || policy != 0) {
         return Err("boundary study requires the fixed 16-sample budget".into());
@@ -86,7 +89,8 @@ fn main() -> Result<()> {
     {
         return Err("invalid sleep policy/mode combination".into());
     }
-    let cold = matches!(op.as_str(), "continuous" | "startup" | "dark-reference");
+    let cold = matches!(op.as_str(), "continuous" | "startup" | "dark-reference")
+        || decay.as_ref().is_some_and(|s| s.start == 0);
     let timing = op == "timing";
     let audit = op == "audit";
     if timing == cfg!(feature = "counters") || (cold && samples != 16) {
@@ -182,7 +186,15 @@ fn main() -> Result<()> {
         if policy != 0 { reduce::WINDOWS } else { 4 },
     ];
     let [w, h] = tracking.image_extent();
-    if extended && sizes[5] != 4 * (384 + (3 + 1106 + 4 + 64 * 4) * reduce::PROBES) {
+    if decay.is_some()
+        && sizes[5] != 4 * (384 + (3 + 1106 + 4) * reduce::PROBES) + decay::EXTRA as u64
+    {
+        return Err("decay mode requires build.py --decay".into());
+    }
+    if extended
+        && decay.is_none()
+        && sizes[5] != 4 * (384 + (3 + 1106 + 4 + 64 * 4) * reduce::PROBES)
+    {
         return Err("extended history modes require build.py --frame-history".into());
     }
     let image = ImageDesc::rgba16_float(w, h);
@@ -270,7 +282,12 @@ fn main() -> Result<()> {
                 0
             };
             // Earlier static180 checkpoints end immediately after the chain records.
-            let n = if i == 5 && flicker {
+            let n = if i == 5 && decay.is_some() {
+                if file.len() + decay::EXTRA != init[i].len() {
+                    return Err("decay checkpoint or renderer ABI mismatch".into());
+                }
+                file.len()
+            } else if i == 5 && flicker {
                 if file.len() + flicker::LOG_BYTES != init[i].len() {
                     return Err("expected original checkpoint and flicker build".into());
                 }
@@ -285,6 +302,9 @@ fn main() -> Result<()> {
         }
     }
     init[5][183 * 4..184 * 4].copy_from_slice(&policy.to_le_bytes());
+    if let Some(s) = &decay {
+        s.initialize(&mut init[5]);
+    }
     if wake {
         init[5][0..4].copy_from_slice(&1u32.to_le_bytes());
         init[5][180 * 4..181 * 4].copy_from_slice(&3u32.to_le_bytes());
@@ -307,7 +327,8 @@ fn main() -> Result<()> {
         .ok_or("setup timeout")?;
     drop(ticket);
     drop(init);
-    renderer.runtime().set_profiling(timing)?;
+    let profile = timing || decay.is_some();
+    renderer.runtime().set_profiling(profile)?;
     let mut times = String::new();
     let mut queue = std::collections::VecDeque::new();
     let start = Instant::now();
@@ -323,7 +344,9 @@ fn main() -> Result<()> {
         vec![]
     };
     const LIGHT_OFF: u32 = 4096;
-    let end = if extended {
+    let end = if let Some(s) = &decay {
+        s.end
+    } else if extended {
         match op.as_str() {
             "boundary" => 180 + 600,
             "startup" => 1800,
@@ -366,8 +389,32 @@ fn main() -> Result<()> {
             previous: [0., 5., 0.],
             current: [0., 5., 0.],
         };
-        let off = op == "dark-reference" || (op == "response" && index >= LIGHT_OFF);
-        let indirect = op == "dark-reference" || (op == "response" && index >= LIGHT_OFF - 60);
+        let off = op == "dark-reference"
+            || (op == "response" && index >= LIGHT_OFF)
+            || decay
+                .as_ref()
+                .is_some_and(|s| (s.off..s.on).contains(&index));
+        let indirect = op == "dark-reference"
+            || (op == "response" && index >= LIGHT_OFF - 60)
+            || decay.as_ref().is_some_and(|s| s.indirect);
+        if let Some(s) = &decay {
+            if s.oracle && (index == s.off || index == s.on) {
+                g.upload_buffer(
+                    "known lighting change",
+                    ids[5],
+                    180 * 4,
+                    &index.to_le_bytes(),
+                )?;
+            }
+            if s.trace {
+                g.upload_buffer(
+                    "clear observation log",
+                    ids[5],
+                    186 * 4,
+                    &0u32.to_le_bytes(),
+                )?;
+            }
+        }
         let lighting = DdgiLighting {
             frame: index,
             seed,
@@ -473,6 +520,7 @@ fn main() -> Result<()> {
                     || (index >= LIGHT_OFF && (index - LIGHT_OFF).is_multiple_of(6)));
             if movie
                 || replay
+                || decay.as_ref().is_some_and(|s| s.frames.contains(&index))
                 || matches!(op.as_str(), "startup" | "boundary" | "dark-reference")
                 || response_sample
             {
@@ -493,6 +541,27 @@ fn main() -> Result<()> {
                         folder.join(format!("{name}-{index}.bin")),
                         size,
                         g.readback_buffer("flicker evidence", ids[i], offset, size)?,
+                    ));
+                }
+            }
+            if let Some(s) = &decay {
+                if s.trace {
+                    reads.push((
+                        folder.join(format!("trace-{index}.bin")),
+                        decay::TRACE,
+                        g.readback_buffer(
+                            "ordered observations",
+                            ids[5],
+                            sizes[5] - decay::TRACE,
+                            decay::TRACE,
+                        )?,
+                    ));
+                }
+                if s.trace || s.off < s.end || s.scope_enabled() {
+                    reads.push((
+                        folder.join(format!("status-{index}.bin")),
+                        36,
+                        g.readback_buffer("decay status", ids[5], 180 * 4, 36)?,
                     ));
                 }
             }
@@ -600,7 +669,7 @@ fn main() -> Result<()> {
                 .runtime()
                 .wait_for_frame(ticket.id(), Duration::from_secs(60))?
                 .ok_or("GPU timeout")?;
-            if timing {
+            if profile {
                 let Some(GpuTiming::Available { elapsed, .. }) = result.metrics().map(|m| m.gpu)
                 else {
                     return Err("missing timestamp".into());
@@ -630,7 +699,7 @@ fn main() -> Result<()> {
         ),
     )?;
     if timing {
-        fs::write(folder.join("gpu-ms.csv"), times)?;
+        fs::write(folder.join("gpu-ms.csv"), &times)?;
         if policy != 0 {
             renderer.runtime().set_profiling(false)?;
             let cache = renderer.runtime().refresh_buffer(keys[5])?;
@@ -647,6 +716,9 @@ fn main() -> Result<()> {
             result.readback_into(token, &mut data)?;
             fs::write(folder.join("sleep-frame.bin"), data)?;
         }
+    }
+    if decay.is_some() {
+        fs::write(folder.join("instrumented-gpu-ms.csv"), times)?;
     }
     let mut rt = renderer.into_runtime()?;
     display.release(&mut rt)?;

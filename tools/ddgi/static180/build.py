@@ -38,8 +38,10 @@ def main():
         out = OUT.parent / "history180"
     elif mode == ["--frame-history"]:
         out = OUT.parent / "frame-history"
+    elif mode == ["--decay"]:
+        out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -117,6 +119,10 @@ def main():
         from frame_shader import instrument
 
         instrument(renderer, shaders)
+    if mode == ["--decay"]:
+        from decay_shader import instrument
+
+        instrument(renderer, shaders)
     if mode == ["--history"]:
         # Private header word outside the variability key. Native=0, freeze=UINT_MAX.
         replace(
@@ -162,7 +168,8 @@ def main():
         manifest.write_text(text)
     for name in ("pixels", "totals"):
         shutil.copyfile(HERE / (name + ".comp"), driver / "src" / (name + ".comp"))
-        flags = ["-DFRAME_HISTORY"] if mode == ["--frame-history"] and name == "totals" else []
+        extended_counts = name == "totals" and mode in (["--frame-history"], ["--decay"])
+        flags = ["-DFRAME_HISTORY"] if extended_counts else []
         compile_shader(
             driver / "src", name + ".comp", name + ".spv", *flags, target="vulkan1.1"
         )
@@ -180,7 +187,7 @@ def main():
             *flags,
             target="vulkan1.1",
         )
-    for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs"):
+    for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs", "decay.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
     if mode == ["--frame-history"]:
         replace(
@@ -196,7 +203,7 @@ def main():
             'copy_from_slice(&std::env::var("STATIC180_HISTORY_DENOM")?.parse::<u32>()?.to_le_bytes());',
         )
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
-        if mode in (["--flicker"], ["--history"], ["--frame-history"]) and name == "timing":
+        if mode in (["--flicker"], ["--history"], ["--frame-history"], ["--decay"]) and name == "timing":
             continue
         subprocess.run(
             [
