@@ -160,7 +160,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 参照アプリの制作入力、カメラ・照明条件、出典は `examples/renderer-scenes/assets/<シーン名>/` で管理する。標準プログラムの HLSL は Renderer の `shaders/` に、検証済みのバックエンド別バイナリは同クレートの `standard-shaders/` に置く。アプリのプロファイルは使用するプログラムを選び、クッカーが配布パッケージへ収録する。
 
-テスト用のスキン形式の正本は `sashiko-asset`、キャラクターカタログとポーズは `sashiko`、描画用フィクスチャは `sashiko-renderer` が所有する。現行の再現手順が使うアーカイブは `docs/verification/evidence/` で Git LFS 管理する。個別の cook・撮影・配布作業の出力はメインチェックアウトの共有ディレクトリ `task-runs/<Beads ID>/` に置く。
+テスト用のスキン形式の正本は `sashiko-asset`、キャラクターカタログとポーズは `sashiko`、描画用フィクスチャは `sashiko-renderer` が所有する。再現用アーカイブは [検証の目的別](../verification/current.md#verification-layout) に配置し、大容量の証跡は Git LFS で管理する。個別の cook・撮影・配布作業の出力はメインチェックアウトの共有ディレクトリ `task-runs/<Beads ID>/` に置く。
 
 <a id="worktree-storage"></a>
 

@@ -11,7 +11,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-ARCHIVE = ROOT / "docs/verification/evidence/sponza-probe-scheduling-evidence.zip"
+ARCHIVE = ROOT / "docs/verification/lighting/ddgi/sponza-probe-scheduling-evidence.zip"
 DEFAULT = ROOT / "build/tasks/sashiko-gm2f"
 N = 11968
 # std430 arrays in state.glsl, including alignment before the vec4 caches.

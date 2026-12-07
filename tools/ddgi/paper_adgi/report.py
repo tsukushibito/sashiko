@@ -11,7 +11,7 @@ import numpy as np
 
 from build import ARCHIVE, PASSES, ROOT
 
-EVIDENCE = ROOT / "docs/verification/evidence/sponza-paper-adgi-evidence.zip"
+EVIDENCE = ROOT / "docs/verification/lighting/ddgi/sponza-paper-adgi-evidence.zip"
 VIEWS = ("gallery", "renderer")
 SEEDS = (73, 91, 113)
 

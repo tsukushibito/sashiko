@@ -30,7 +30,7 @@ GPU・Vulkan SDK・Bistro シーン/HDR の実入力は文書生成に必要な�
 全文書に含める既存の検証プレビューだけは、次のコマンドで LFS 実体を取得する。CI もこの範囲だけを取得する。
 
 ```sh
-git lfs pull --include="docs/verification/*-preview.png" --exclude=""
+git lfs pull --include="docs/verification/**/*-preview.png" --exclude=""
 ```
 
 各コマンドはリポジトリのルートで実行する。

@@ -10,7 +10,7 @@
 
 HUD または壁の端末で「回復」を押すと、両方の HP 表示がすぐに更新され、背景が緑から 320 ms で通常色へ戻る。
 
-I またはパッド Y を押すと、インベントリが右から入り、もう一度押すと右へ戻る。全幅の移動は 320 ms。移動中も同じ操作で現在位置から反転できる。項目の操作は開き切ると有効になり、閉じ切ると元の画面にフォーカスが戻る。移動方向・時間・イージングはゲームサンプルが指定する。[HUD と端末での開閉動画](../verification/inventory-slide.mp4)
+I またはパッド Y を押すと、インベントリが右から入り、もう一度押すと右へ戻る。全幅の移動は 320 ms。移動中も同じ操作で現在位置から反転できる。項目の操作は開き切ると有効になり、閉じ切ると元の画面にフォーカスが戻る。移動方向・時間・イージングはゲームサンプルが指定する。[HUD と端末での開閉動画](../verification/gameplay/inventory-slide.mp4)
 
 Esc またはパッド B で持ち上げ・ドラッグを取り消し、もう一度押すと元の画面とフォーカスに戻る。通常 HUD での Esc は終了。暗い空き枠にもアイテムを移せる。編集時に256文字、表示容量、フォントの制約で入力を適用できない場合、Windows のタイトルバーに理由を表示する。
 
@@ -313,7 +313,7 @@ GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_B
 
 ```powershell
 $ref = "build/tasks/sashiko-ya35.7"
-git lfs pull --include="docs/verification/evidence/namaqualand-near-csm-evidence.zip"
+git lfs pull --include="docs/verification/lighting/shadows/namaqualand-near-csm-evidence.zip"
 # 保存済み影ベンチマークの画像ハッシュを再現するため、当時の空と設定を使う。
 $archive = "$task/shadow-reference-tools.zip"
 git archive --format=zip "--output=$archive" 5ef3142b -- tools/namaqualand assets/namaqualand
@@ -337,8 +337,8 @@ target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "
 
 ```powershell
 $vsm = "build/tasks/sashiko-ya35.8/restored-walk"
-git lfs pull --include="docs/verification/evidence/namaqualand-vsm-evidence.zip"
-python tools/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive docs/verification/evidence/namaqualand-vsm-evidence.zip
+git lfs pull --include="docs/verification/lighting/shadows/namaqualand-vsm-evidence.zip"
+python tools/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive docs/verification/lighting/shadows/namaqualand-vsm-evidence.zip
 python tools/namaqualand/partition_shadows.py "$vsm" --primitive 53 --cell-size 4 --shadow-lods 65 38 64 48 --lod-bias 1
 target/release/scene-viewer.exe --api vulkan "$vsm" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
@@ -386,8 +386,8 @@ Sashikoの生成先には新しいディレクトリを指定する。入力は�
 ```powershell
 $fixed = "build/tasks/sashiko-2064"
 target/release/sashiko-asset-cook.exe scene "$task/gltf/section.gltf" "$task/recipe.json" "$fixed/recooked" --texture-policy "$task/reference-textures.json"
-git lfs pull --include="docs/verification/evidence/namaqualand-tangent-evidence.zip"
-Expand-Archive docs/verification/evidence/namaqualand-tangent-evidence.zip "$fixed/evidence"
+git lfs pull --include="docs/verification/assets/namaqualand-tangent-evidence.zip"
+Expand-Archive docs/verification/assets/namaqualand-tangent-evidence.zip "$fixed/evidence"
 python "$fixed/evidence/rebind.py" $aligned "$fixed/recooked" "$fixed/aligned"
 target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 ```

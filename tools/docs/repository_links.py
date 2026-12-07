@@ -1,7 +1,7 @@
 """mdBook preprocessor: keep repository links usable in a portable HTML book.
 
-Chapters and assets inside docs/ stay local. Links leaving docs/ point to the
-same Git revision on GitHub, so the HTML artifact needs no checkout beside it.
+Chapters and preview assets inside docs/ stay local. Verification downloads and
+links leaving docs/ point to the same Git revision on GitHub.
 Only Markdown link destinations are changed; fenced examples are preserved.
 """
 
@@ -22,6 +22,7 @@ def main():
     context, book = json.load(sys.stdin)
     docs = Path(context["root"]).resolve()
     repo = docs.parent
+    verification = docs / "verification"
     revision = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo, text=True
     ).strip()
@@ -32,9 +33,12 @@ def main():
         if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
             return value
         target = (source.parent / unquote(url.path)).resolve()
-        # The portable book contains only LFS pointers for downloadable evidence.
+        # The documentation build only hydrates LFS previews.
+        verification_download = target.is_relative_to(verification) and (
+            target.suffix == ".zip" or target.match("lighting/ddgi/sponza-ddgi-*-60fps.mp4")
+        )
         if (target.is_relative_to(docs) and target != docs / "SUMMARY.md"
-                and not target.is_relative_to(docs / "verification/evidence")):
+                and not verification_download):
             return value
         if not target.is_relative_to(repo) or not target.exists():
             raise ValueError(f"Invalid repository link in {source}: {value}")

@@ -1403,7 +1403,7 @@ path-traced参照画像との一致、レイトレーシング/GI、native HDR�
 ### Bistroの確定要件と素材検証
 
 `sashiko-7ft.1.1`で合意した要件を次に固定する。下の描画方式と準備手順は出発案であり、
-素材の実体検証は[検証結果と入力hash](../verification/bistro-assets.json)へ記録した。
+素材の実体検証は[検証結果と入力hash](../verification/assets/bistro-assets.json)へ記録した。
 描画方式・API基盤の採用決定や、Renderer実装・実GPU受入の完了は意味しない。
 
 | 項目 | 確定した要件 |
@@ -1492,10 +1492,10 @@ mesh/material対応表と資源から削除する決定ではない。原本・�
   texture alphaを不透明へ自動修復する経路はなく、両DDSは通常のalpha testで除外される。
   [texture sample関数](https://github.com/NVIDIAGameWorks/Falcor/blob/c53908dd7930c031eb28b7ee49025eb27a833d64/Source/Falcor/Scene/TextureSampler.slang#L80)は
   texture使用時にtexture値を返すため、scalar opacity 1でalpha 0は打ち消されない。4.0-previewと後続4.4でも整合を確認した。
-  Falcor実機描画の照合や作者の意図の証明ではない。[検証データ](../verification/bistro-alpha.json)へ参照path・行・hashを保存する。
+  Falcor実機描画の照合や作者の意図の証明ではない。[検証データ](../verification/assets/bistro-alpha.json)へ参照path・行・hashを保存する。
 - 元DDSのDXT5/BC3 alphaを全mipで独立に復号した。glassは2048²から1²まで12段、labelsは16²から1²まで5段すべて0。
   既存PNGのalphaも一致する。labelsはRGBも全0であり、不透明化はラベル画を復元せず黒い面を追加する。
-- [近景比較画像](../verification/bistro-alpha-preview.png)では全sceneの幾何を保持し、各対象材質だけを
+- [近景比較画像](../verification/assets/bistro-alpha-preview.png)では全sceneの幾何を保持し、各対象材質だけを
   alpha保持／強制不透明へ切り替えて同じcamera/light/seedで比較する。対象面のcoverage診断と差分を併記し、
   画面内に対象があることを確認する。強制不透明は比較候補としてのみ使用し、配布glTFへ適用しない。
 
@@ -1579,7 +1579,7 @@ cap 4は68,105 texelに作用する。平均の立体角加重輝度は0.784567�
 IBLのみの候補とも同じcamera/露出で比較する。光の物理的分離・エネルギー保存や、別HDRへの一般的な最適値は主張しない。
 太陽RGB 3/IBL 1からの試行では路地が暗く、太陽RGB 3/IBL 3では外壁が白くなりすぎたため、
 太陽RGB 1/IBL 3とEV +1を選んだ。強い太陽や露出だけの増加では暗部と明部の両方を確認しにくいことをCPU画像で確認した。
-[設定のCPUプレビューと照明候補](../verification/bistro-conditions-preview.png)は構図・露出の判断材料であり、
+[設定のCPUプレビューと照明候補](../verification/scenes/bistro-conditions-preview.png)は構図・露出の判断材料であり、
 CyclesのBSDF/環境積分/影をRendererのGGX/IBL/CSMと等価な正解画像にはしない。
 32 sampleのCPU OpenImageDenoise表示画像で構図を確認し、別に保存したnoise除去前のEXRも記録する。
 瓶の近景は室内fillを追加していないため暗く、色画像だけからalphaのdepth/shadow被覆を受け入れない。

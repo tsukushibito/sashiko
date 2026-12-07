@@ -84,6 +84,6 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path, help="new output directory")
     parser.add_argument("--mode", choices=["walk", "scene"], default="walk")
     parser.add_argument("--archive", type=Path, default=Path(__file__).resolve().parents[2]
-                        / "docs/verification/evidence/namaqualand-near-csm-evidence.zip")
+                        / "docs/verification/lighting/shadows/namaqualand-near-csm-evidence.zip")
     args = parser.parse_args()
     restore(args.base, args.destination, args.archive, args.mode)

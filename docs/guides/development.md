@@ -242,7 +242,7 @@ pre-pushのref入力を両方へ渡す。`git lfs install --force`で上書き�
 ```powershell
 git config --local core.hooksPath .beads/hooks
 git lfs install --local --skip-repo
-git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/bistro-*-preview.png" --exclude=""
+git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/**/bistro-*-preview.png" --exclude=""
 python -B tools/bistro/verify_lfs_assets.py
 ```
 
@@ -306,7 +306,7 @@ Blenderの63 byte超の名前短縮も固定版の規則で追跡し、Model/Geo
 `render_validation.py <source.blendまたは出力.gltf> <同じviews.json> <画像directory>`を同じBlender引数で実行すると、
 固定camera/lightのCycles CPU 8 sample・960×540画像を作る。`compare_previews.py`で比較画像と数値を保存する。
 これは変換QAであり、最終1920×1080の描画品質・Vulkan/D3D12の受入画像や性能値ではない。
-`summarize.py --help`の各report引数を指定し、[素材検証データ](../verification/bistro-assets.json)へ現在の証拠をまとめる。
+`summarize.py --help`の各report引数を指定し、[素材検証データ](../verification/assets/bistro-assets.json)へ現在の証拠をまとめる。
 
 検証profileのTANGENT省略による警告、未使用UVのinfo、確定した全ゼロalphaの扱いは
 [検証結果](../verification/current.md#bistro-assets)を参照する。警告を黙って抑制せず、全量reportと失敗した変換条件も保持する。
@@ -332,10 +332,10 @@ coverageは不透明copyのmaterial index passを用い、他の幾何による�
 比較ツールはcoverageと交差する画素差がない視点を失敗にする。有限sampleの間接光・noiseも差分へ含まれるため、
 差分値をruntimeの合否閾値や性能値へ転用しない。設定・入力/resource/script hashとfull-size画像のhashはreportへ残す。
 
-[共有検証データ](../verification/bistro-alpha.json)は原本値、commit固定のFalcor参照path/行/hash、
+[共有検証データ](../verification/assets/bistro-alpha.json)は原本値、commit固定のFalcor参照path/行/hash、
 CPU比較と採用理由をまとめる。Falcorコードの実行結果とは扱わない。
 `summarize.py`で素材reportを再作成するときは、他のreportに加えて
-`--alpha-report docs/verification/bistro-alpha.json`を渡す。元FBX hashが異なる判断は拒否する。
+`--alpha-report docs/verification/assets/bistro-alpha.json`を渡す。元FBX hashが異なる判断は拒否する。
 材質・texture・recipeの変更時はこの調査を再実行し、基準画像を更新する理由を記録する。
 
 <a id="bistro-conditions"></a>
@@ -344,13 +344,13 @@ CPU比較と採用理由をまとめる。Falcorコードの実行結果とは�
 
 [conditions.json](../../examples/renderer-scenes/assets/bistro/conditions.json)が固定視点7件、30秒の巡回、sun/IBL/露出と再現入力である。
 [設計上の理由と完了の境界](../design/implementation-policy.md#bistro-conditions)、
-[CPUプレビュー](../verification/bistro-conditions-preview.png)も参照する。
+[CPUプレビュー](../verification/scenes/bistro-conditions-preview.png)も参照する。
 入力検査は準備境界で一度行い、変更時に再実行する。Rendererのdraw/submitへscanや診断payloadを加えない。
 
 ```powershell
 python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output .tools/bistro-conditions/route-frames.json
 & $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json .tools/bistro-conditions/renders --asset-root .
-python -B tools/bistro/compare_conditions.py .tools/bistro-conditions/renders docs/verification/bistro-conditions-preview.png .tools/bistro-conditions/comparison.json --config examples/renderer-scenes/assets/bistro/conditions.json
+python -B tools/bistro/compare_conditions.py .tools/bistro-conditions/renders docs/verification/scenes/bistro-conditions-preview.png .tools/bistro-conditions/comparison.json --config examples/renderer-scenes/assets/bistro/conditions.json
 ```
 
 最初のコマンドはZIP/glTF/bin/HDRのsize/SHAとcamera/光/経路の有限値・範囲・参照・補間時の視線を検証する。
@@ -1242,7 +1242,7 @@ native/host callbackはcaller呼出し中も含むepoch全体を数え、rowの�
 準備/終了は通常窓外の正の対照として記録し、hook未接続のゼロを受理しない。
 callbackに現れないdriver/OS/native内部確保は未観測。D3D12 bootstrap/CPU shader blobとtest専用旧経路はnative hook対象外で、
 通常の準備済みframe経路で呼ばないことを別に監査する。時間性能や物理VRAMの改善率はこのevent計測から推定しない。
-現行結果と測定範囲は[通常フレームのメモリ計測](../verification/frame-memory.json)を参照する。
+現行結果と測定範囲は[通常フレームのメモリ計測](../verification/renderer/frame-memory.json)を参照する。
 
 ### 表示frameのCPU／GPU時間計測
 
@@ -1703,3 +1703,17 @@ callbackから呼ばれるsubscriberはVulkan APIへ再入してはいけませ�
 参照が残っている課題フォルダは元の課題が完了済みでも保持します。
 最後の利用が終わり、必要な記録を保存したフォルダは削除できます。
 ファイルごとの台帳、セッションごとの掃除、既存データの一括移行は不要です。
+
+<a id="archived-verification-replay"></a>
+
+#### 保存済みの検証を再実行する
+
+`docs/verification/` のアーカイブは[検証の目的別](../verification/current.md#verification-layout)に配置する。ZIP 内のスクリプトや README が移動前のパスを前提とする場合は、整理直前の `278116eb` を別の worktree に取得し、その中で当時の手順を実行する。例では Git LFS の自動取得をこの checkout だけ止め、必要な入力を後から取得する。
+
+```powershell
+$replay = ".worktrees/verification-replay-278116eb"
+git -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.required=false worktree add --detach $replay 278116ebc8cce5492c8dc4aadbb783dd9b264e06
+git -C $replay lfs pull --include="docs/verification/evidence/lightmap-*-evidence.zip" --exclude=""
+```
+
+`--include` は対象の再現手順が指定する入力に合わせる。ZIP のスクリプトを起動する前に、作業ディレクトリをこの worktree に移し、記載されたツールと入力を用意する。

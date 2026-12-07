@@ -74,20 +74,20 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 設計の導入 | [図で読むRenderGraph](design/rendergraph-overview.md) | 全体像、具体例、producerとhazard、GPU実行・CPU結果の寿命、現在の対応範囲 |
 | 設計図 | [型・依存・寿命の設計図集](design/rendergraph-diagrams.md) | Mermaid定義を正本にした構造図・型関係図・フロー・シーケンス・状態遷移 |
 | 設計 | [Vulkan基盤](design/vulkan.md) | 現在有効な契約、Windows表示、任意計測と採用理由 |
-| 検証 | [現在の検証状況](verification/current.md) | 実行済みの確認、測定条件、未確認範囲 |
-| 性能目標 | [Godot Bistro比較](verification/current.md#godot-bistro)・[生sample](verification/godot-bistro.json)・[再現手順](guides/development.md#godot-bistro) | B2相当のCPU/GPU予算、60 FPS基本/120 FPS追加目標、全量/culling/計測有無の独立反復と比較条件の差 |
-| 照明・性能比較 | [BistroのIBL・影・HDR受入](verification/current.md#bistro-lighting)・[共有データ](verification/bistro-lighting.json)・[比較画像](verification/bistro-lighting-preview.png) | B3の二API画像・資源受入、全mip・CPU条件を揃えた24回の比較、CPU/GPUの参考予算と残る変動 |
-| メモリ・更新受入 | [Bistroの常駐・差し替え](verification/current.md#bistro-residency)・[共有データ](verification/bistro-residency.json)・[再現手順](guides/development.md#bistro-residency) | 全素材、同時View、pending差し替え、容量不足と再試行、native必要量とOSの使用量・予算の区別 |
-| 検証データ | [ソースレビューと効率整理の証拠](verification/source-review.json) | Graph依存・区間解析と資源探索の前後CPU比較・生sample、Graph／Runtime容量API、通常frameメモリ、表示/descriptorの整理、native再受入、shader故障/改行再現、Blender全量同等性。所見は[検証状況](verification/current.md) |
-| 検証データ | [Bistro素材検証](verification/bistro-assets.json)・[比較画像](verification/bistro-assets-preview.png) | 公式入力hash、全mesh/材質/画像の対応、変換・再生成・CPU画像QA |
-| 検証データ | [Bistro alpha解釈](verification/bistro-alpha.json)・[近景比較画像](verification/bistro-alpha-preview.png) | 2材質の元値・全mip、Falcor一次ソース、alpha保持と不透明化の比較・確定方針 |
-| 検証データ | [Bistro描画条件](../examples/renderer-scenes/assets/bistro/conditions.json)・[設定検証と実行記録](verification/bistro-conditions.json)・[CPUプレビュー](verification/bistro-conditions-preview.png) | 固定7視点・巡回・sun/IBL/露出、照明候補、二API比較と性能校正の条件 |
-| 検証データ | [基盤比較の実機小試作](verification/foundation-comparison.json) | 固定wgpu、二APIのowned Raster/Compute、期待byte、検証flagsの負の対照、source hashと未確認範囲 |
+| 検証 | [現在の検証状況](verification/current.md)・[検証ファイルの配置](verification/current.md#verification-layout) | 実行済みの確認、測定条件、未確認範囲 |
+| 性能目標 | [Godot Bistro比較](verification/current.md#godot-bistro)・[生sample](verification/renderer/godot-bistro.json)・[再現手順](guides/development.md#godot-bistro) | B2相当のCPU/GPU予算、60 FPS基本/120 FPS追加目標、全量/culling/計測有無の独立反復と比較条件の差 |
+| 照明・性能比較 | [BistroのIBL・影・HDR受入](verification/current.md#bistro-lighting)・[共有データ](verification/scenes/bistro-lighting.json)・[比較画像](verification/scenes/bistro-lighting-preview.png) | B3の二API画像・資源受入、全mip・CPU条件を揃えた24回の比較、CPU/GPUの参考予算と残る変動 |
+| メモリ・更新受入 | [Bistroの常駐・差し替え](verification/current.md#bistro-residency)・[共有データ](verification/assets/bistro-residency.json)・[再現手順](guides/development.md#bistro-residency) | 全素材、同時View、pending差し替え、容量不足と再試行、native必要量とOSの使用量・予算の区別 |
+| 検証データ | [ソースレビューと効率整理の証拠](verification/renderer/source-review.json) | Graph依存・区間解析と資源探索の前後CPU比較・生sample、Graph／Runtime容量API、通常frameメモリ、表示/descriptorの整理、native再受入、shader故障/改行再現、Blender全量同等性。所見は[検証状況](verification/current.md) |
+| 検証データ | [Bistro素材検証](verification/assets/bistro-assets.json)・[比較画像](verification/assets/bistro-assets-preview.png) | 公式入力hash、全mesh/材質/画像の対応、変換・再生成・CPU画像QA |
+| 検証データ | [Bistro alpha解釈](verification/assets/bistro-alpha.json)・[近景比較画像](verification/assets/bistro-alpha-preview.png) | 2材質の元値・全mip、Falcor一次ソース、alpha保持と不透明化の比較・確定方針 |
+| 検証データ | [Bistro描画条件](../examples/renderer-scenes/assets/bistro/conditions.json)・[設定検証と実行記録](verification/scenes/bistro-conditions.json)・[CPUプレビュー](verification/scenes/bistro-conditions-preview.png) | 固定7視点・巡回・sun/IBL/露出、照明候補、二API比較と性能校正の条件 |
+| 検証データ | [基盤比較の実機小試作](verification/renderer/foundation-comparison.json) | 固定wgpu、二APIのowned Raster/Compute、期待byte、検証flagsの負の対照、source hashと未確認範囲 |
 | 素材 | [Bistro LFS素材](../examples/renderer-scenes/assets/bistro/README.md)・[manifest](../examples/renderer-scenes/assets/bistro/manifest.json) | 公式原本・検証済み屋外glTF・環境HDR、取得・ライセンスと全ファイルhash |
-| 検証データ | [現在のフレーム計測](verification/current-metrics.json) | headless／二API Windows表示の環境、CPU／GPU・VSync別統計と生sample |
-| 検証データ | [通常フレームのメモリ計測](verification/frame-memory.json) | CPU確保/再確保/解放とnativeイベントの観測範囲、変動フレームの基準値、ゼロ目標の未達状況 |
-| 検証データ | [RenderGraph比較計測](verification/rendergraph-metrics.json) | 資源cache、標準draw batchの共有／異なるmesh比較、統計・生sample、RGBA照合 |
-| 検証データ | [エンジン負荷の計測](verification/engine-workloads-metrics.json) | 大メッシュ・複数Viewの受入、製品／検証構成の比較、CPU保持量probe・生sample |
+| 検証データ | [現在のフレーム計測](verification/renderer/current-metrics.json) | headless／二API Windows表示の環境、CPU／GPU・VSync別統計と生sample |
+| 検証データ | [通常フレームのメモリ計測](verification/renderer/frame-memory.json) | CPU確保/再確保/解放とnativeイベントの観測範囲、変動フレームの基準値、ゼロ目標の未達状況 |
+| 検証データ | [RenderGraph比較計測](verification/renderer/rendergraph-metrics.json) | 資源cache、標準draw batchの共有／異なるmesh比較、統計・生sample、RGBA照合 |
+| 検証データ | [エンジン負荷の計測](verification/renderer/engine-workloads-metrics.json) | 大メッシュ・複数Viewの受入、製品／検証構成の比較、CPU保持量probe・生sample |
 
 ## 更新方針
 

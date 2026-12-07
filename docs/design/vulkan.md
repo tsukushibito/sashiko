@@ -143,7 +143,7 @@ Indexed Indirect Drawでは、照会で対応した場合に `multiDrawIndirect`
 
 ベイク用バッファは Device を保持する VMA allocator が所有する。ビルド用 scratch のサイズと整列を Device から取得し、ビルド後の依存関係を barrier で表す。キューをロックして submit し、fence の完了後に readback の invalidate、入力の再利用、資源の破棄を行う。タイムスタンプの有効ビットと period は対象キューと Device の値を使う。単一キューの同期投入で Bistro の目標を達成したため、複数バッチの非同期投入は採用していない。[Khronos の Ray Query サンプル](https://docs.vulkan.org/samples/latest/samples/extensions/ray_queries/README.html)
 
-表面ベイクの任意計測では、単一キューの同期投入を保ったまま、GPUタイムスタンプ、ホストの記録・投入、フェンス待ち、受光点の転送を計測する。同じ工程内で前のフェンスから復帰して次の投入を始めるまでの区間はCPU準備を含む。Sponzaの密度選定は予備バッチを最大8,192点とした。Bistro先頭ページで最も長かったCPU側の三角形探索を次の検証対象とする。[比較結果](../verification/evidence/surface-pilot-profile.json)
+表面ベイクの任意計測では、単一キューの同期投入を保ったまま、GPUタイムスタンプ、ホストの記録・投入、フェンス待ち、受光点の転送を計測する。同じ工程内で前のフェンスから復帰して次の投入を始めるまでの区間はCPU準備を含む。Sponzaの密度選定は予備バッチを最大8,192点とした。Bistro先頭ページで最も長かったCPU側の三角形探索を次の検証対象とする。[比較結果](../verification/lighting/lightmaps/surface-pilot-profile.json)
 
 適合候補は専用GPU、内蔵GPU、仮想GPU、その他、CPU型の順で自動選択し、同順位は列挙順とする。
 CPU型も最後の候補として利用できるが、その選択をログに残す。

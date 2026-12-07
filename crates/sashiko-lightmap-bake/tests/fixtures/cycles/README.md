@@ -33,220 +33,93 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_indirect_camera.py build/tasks/sashiko-x2q6/cycles-indirect.png
 ```
 
+### 保存済みのチャート・サンプリング比較
+
+以下の比較に付属するスクリプトは、整理前の検証データの配置で実行する。[旧コミットを使う手順](../../../../../docs/guides/development.md#archived-verification-replay)で作業用の checkout を用意し、各比較のアーカイブと入力を取得する。
+
 <a id="lightmap-chart-density"></a>
 
 ### チャート内で行・列の密度を変える実験を再現する
 
-RTX 3060、OIDN 2.3.0 CUDA、Blender Python と Windows SDK を使った。x64 Visual Studio Developer PowerShell でリポジトリ直下から実行する。出力先は `build/tasks/` の直下に置く。保存した2室内の入力から予備測定・本ベイク・独立参照を生成し、解析信号、固定カメラ、2方向の縮小を再評価して6つの結果 JSON を照合する。[測定結果](../../../../../docs/verification/current.md#lightmap-chart-density)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-chart-density.zip build/tasks/sashiko-1dmc-density
-& ./build/tasks/sashiko-1dmc-density/replay.ps1
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-chart-density)
 
 <a id="lightmap-density-pilot"></a>
 
 ### 保存した輸送データで密度候補を再採点する
 
-上の「チャート内で行・列の密度を変える実験」で生成した3面×3予算の NPZ を使う。リポジトリ直下で次を実行する。採点と再確認はCPUのみ。従来の選択と独立参照の面全体 MAE を元のアーカイブに照合し、新しい選択を含む結果を出力する。
-
-```powershell
-$out = 'build/tasks/sashiko-ujmp'
-$python = './.tools/namaqualand-blender/Scripts/python.exe'
-& $python -m zipfile -e docs/verification/evidence/lightmap-density-pilot.zip $out
-if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-& $python -B "$out/rescore.py" build/tasks/sashiko-1dmc-density "$out/replay.json"
-if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
-& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay.json" "$out/results.json"
-if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-density-pilot)
 
 <a id="lightmap-surface-mips"></a>
 
 ### 表面積と補間を考慮したミップを実機で比較する
 
-上の「チャート内で行・列の密度を変える実験」で生成した Lucy の本ベイク3シード、独立参照と D3D11 読み戻し実行ファイルを使う。リポジトリ直下から実行する。既存のボックスミップ測定に照合してから、新しいページの読み戻し、各ページの SHA-256、誤差画像を出力する。末尾の照合は記録環境（RTX 3060、610.88、OIDN 2.3.0 CUDA）での完全再現用。別の worktree にツールを導入済みの場合は `--tool-root` にそのチェックアウトを指定できる。[実測結果](../../../../../docs/verification/current.md#lightmap-surface-mips)
-
-```powershell
-$out = 'build/tasks/sashiko-wssy'
-$python = './.tools/namaqualand-blender/Scripts/python.exe'
-& $python -m zipfile -e docs/verification/evidence/lightmap-surface-mips.zip $out
-if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-& $python -B "$out/study_mips.py" build/tasks/sashiko-1dmc-density "$out/replay"
-if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
-& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
-if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-surface-mips)
 
 <a id="lightmap-smooth-density"></a>
 
 ### 同じ行数を割り当てて密度の切り替え方を比較する
 
-上の「チャート内で行・列の密度を変える実験」で作成した `lucy-back.npz` の独立参照、`sample.exe` と `target/release/chart-signal-study.exe` を使用する。リポジトリ直下から実行すると、7配分の輸送を3シードで再計算し、各シードのページと、ノイズ除去前に3シードを平均したページを実機で測定する。既存2配分の各シードについて、面積加重最小二乗ミップの全ページのハッシュと4指標を過去の測定に照合する。完全一致の照合は記録環境（RTX 3060、OIDN 2.3.0 CUDA）用。実行ファイルと OIDN が別のチェックアウトにある場合は `--tool-root` でそのルートを指定する。[測定結果](../../../../../docs/verification/current.md#lightmap-smooth-density)
-
-```powershell
-$out = 'build/tasks/sashiko-qznh'
-$python = './.tools/namaqualand-blender/Scripts/python.exe'
-& $python -m zipfile -e docs/verification/evidence/lightmap-smooth-density.zip $out
-if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-& $python -B "$out/smooth.py" build/tasks/sashiko-1dmc-density "$out/replay"
-if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
-& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
-if ($LASTEXITCODE -ne 0) { throw 'Replay differs' }
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-smooth-density)
 
 <a id="lightmap-camera-padding"></a>
 
 ### 4シードのカメラ参照で再採点し、余白を変えて実ページを比較する
 
-リポジトリ直下で以下を実行すると、保存した線形 RGB の接合辺（4×328画素）と各候補の GPU 読み戻しから採点できる。Git LFS の ZIP には `camera/camera-{17,41,73,101}.exr` の全画面、デノイズした平均参照の接合辺、ページ別の実測値も収録した。[検証結果](../../../../../docs/verification/current.md#lightmap-camera-padding)
-
-```powershell
-$out = 'build/tasks/sashiko-38u1'
-$python = './.tools/namaqualand-blender/Scripts/python.exe'
-& $python -m zipfile -e docs/verification/evidence/lightmap-camera-padding-evidence.zip $out
-if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-& $python -B "$out/score.py" score $out "$out/references.npz" "$out/rescored.json"
-if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
-& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/rescored.json" "$out/scores.json"
-if ($LASTEXITCODE -ne 0) { throw 'Scores differ' }
-```
-
-画像生成から再測定する場合は次を実行する。上のチャート密度実験でビルドした実機用 `sample.exe` と `target/release/chart-signal-study.exe`、Blender 4.2.0 CPU、OpenCV 4.11（EXR 対応）、OIDN 2.3.0 CUDA を使う。カメラは各シードを全画面の32 bit 浮動小数点 EXR に出力する。以前の単一 PNG を生成するコマンドも引き続き使用できる。
-
-```powershell
-& $python -B tools/lightmap/cycles_indirect_camera.py --linear-seeds "$out/camera"
-if ($LASTEXITCODE -ne 0) { throw 'Cycles render failed' }
-& $python -B "$out/score.py" prepare "$out/camera" "$out/rebuilt-refs.npz"
-if ($LASTEXITCODE -ne 0) { throw 'Reference preparation failed' }
-& $python -B "$out/measure.py" "$out/rebuilt" build/tasks/sashiko-1dmc-density/sample.exe
-if ($LASTEXITCODE -ne 0) { throw 'Hardware replay failed' }
-& $python -B "$out/score.py" score "$out/rebuilt" "$out/rebuilt-refs.npz" "$out/rebuilt/scores.json"
-if ($LASTEXITCODE -ne 0) { throw 'Scoring failed' }
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-camera-padding)
 
 <a id="lightmap-four-texel-mips"></a>
 
 ### 4テクセル間隔で BC6H の全段・基底のみ・LOD 2上限を比較する
 
-Git LFS のアーカイブに面積比例と適応のベイク入力・基底を含む実ページ・描画メッシュ・全シードの結果を保存した。再測定には上のチャート密度実験でビルドした `target/release/chart-signal-study.exe`、OIDN 2.3.0 CUDA と BC6H UF16 をサンプリングできる D3D11 デバイスを使う。エンコーダーは Intel ISPC Texture Compressor の BC6H basic。記録環境は O3DE 26.10 SDK 付属の DLL、結果 JSON に SHA-256 を含む。元の4シードの参照 EXR は直前のカメラ実験のアーカイブにある。リポジトリ直下の x64 Visual Studio Developer PowerShell で実行する。[実測結果](../../../../../docs/verification/current.md#lightmap-four-texel-mips)
-
-```powershell
-$out = 'build/tasks/sashiko-bjfx'
-$python = './.tools/namaqualand-blender/Scripts/python.exe'
-$dll = './.tools/o3de-26.10-portable/sdk/o3de_26.10/bin/Windows/profile/Default/ispc_texcomp.dll'
-& $python -m zipfile -e docs/verification/evidence/lightmap-four-texel-mips-evidence.zip $out
-if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-Push-Location $out
-try { cl /nologo /EHsc /std:c++17 /O2 sample_bc.cpp /Fe:sample.exe; if ($LASTEXITCODE -ne 0) { throw 'Reader build failed' } } finally { Pop-Location }
-& $python -B "$out/compare_mips.py" "$out/bakes" "$out/replay" "$out/sample.exe" $dll
-if ($LASTEXITCODE -ne 0) { throw 'Measurement failed' }
-& $python -c "import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))" "$out/replay/results.json" "$out/results.json"
-if ($LASTEXITCODE -ne 0) { throw 'Measurements differ' }
-```
-
-容量指定ベイカーから再生成する場合は、空の出力先で `tools/lightmap/budget_compare.py <出力先> --budget 699048 --samples 4096 --validation` を実行し、そのディレクトリを `compare_mips.py` の第1引数に渡す。上のカメラ実験までの測定は当時の余白と配置に対応する。当時の容量指定ベイカーから再現する場合はコミット `74c25dda` を使用する。
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-four-texel-mips)
 
 <a id="lightmap-chart-cuts"></a>
 
 ### 分割方法を変えたときの壁の縦線と像を比較する
 
-x64 の Visual Studio Developer PowerShell でリポジトリ直下から実行する。Windows SDK、Blender Python と OIDN 2.3.0 CUDA を使い、保存済みの実ページを GPU で LOD 0・2 で読み出す。旧境界両側の表示段差、天井との接合辺の色差、像の表面誤差を再計算し、保存値と照合して全景の比較画像を出力する。ベイク自体は上の容量指定コマンドを使う。[測定結果](../../../../../docs/verification/current.md#lightmap-chart-cuts)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-chart-cuts.zip build/tasks/sashiko-b7pb/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-b7pb/replay/study.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-chart-cuts)
 
 <a id="hardware-lightmap-edge"></a>
 
 ### 奥壁・天井のエッジを通常の GPU サンプラーで追跡する
 
-x64 の Visual Studio Developer PowerShell でリポジトリ直下から実行する。Windows SDK の D3D11 / D3DCompiler、既存の Blender Python と OIDN 2.3.0 CUDA 環境を使う。保存した新旧ページ・UV を読み、通常の線形サンプラーで LOD 0・0.5・1・1.5・2 および視点から求めた UV 勾配を検査する。記録した RTX 3060 環境での計測値と照合する。GPU ベイクを再実行するには同じ予算699,048 Bで本書の `budget_compare.py` を Lucy 4,096サンプル、箱1,024サンプルで使う。[条件・数値・画像](../../../../../docs/verification/current.md#hardware-lightmap-edge)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-hardware-edge.zip build/tasks/sashiko-wrrh/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-wrrh/replay/replay.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#hardware-lightmap-edge)
 
 <a id="chart-boundaries"></a>
 
 ### チャート境界のデノイズ・縮小表示を再検証する
 
-固定版 OIDN 2.3.0、Blender Python、CUDA を使い、リポジトリ直下で次を実行する。前節群の Git 保管資料から現行配置と照明で選別した結合配置の生ページ・描画 UV・チャート矩形を復元する。ベイクを繰り返さず、同じ10入力に後処理を適用する。40個の全ミップ列のハッシュ、読み出しを含む80条件の品質指標を保存値と照合する。異なる単色を持つ隣接チャートでも要求 LOD 0〜8を検証する。[測定条件と判断](../../../../../docs/verification/current.md#chart-boundaries)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-chart-boundaries.zip build/tasks/sashiko-55jx/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-55jx/replay/replay.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#chart-boundaries)
 
 <a id="chart-merge"></a>
 
 ### 隣接チャートの結合と暗部・ミップを再検証する
 
-リポジトリ直下の Windows PowerShell で実行する。固定版 Blender Python、OIDN 2.3.0 CUDA と本書の既存参照資料を使用する。`replay.py` は保存済みのページ・UV・矩形をハッシュ照合して復元し、3方式・15試行の数値と画像を再計算する。元の計時は `measured.json` に保持する。
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-chart-merge.zip build/tasks/sashiko-ldxb/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-ldxb/replay/replay.py
-```
-
-ベイクから再実行するには、同フォルダーの `prepare.py`、`run.py`、`analyze.py` を順に実行する。開発検証には `prepare.py --validation`、`validate.py` を使う。検証用クレートの元は `d83c81e9`。本ベイクのシードのみを変えた3反復と、4,096サンプルの照合・箱の対照を含む。[結果と評価範囲](../../../../../docs/verification/current.md#chart-merge)
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#chart-merge)
 
 <a id="uv-allocation"></a>
 
 ### 配置変更と空きの再配分を検証する
 
-次節と同じ Windows の Blender Python、固定版 OIDN と CUDA を使う。リポジトリ直下で展開すると、保存済みの描画用 UV、各チャートのガター込み矩形、生のページから全20条件の品質・被覆・誤差画像を再計算できる。元の計時と照合用数値は `measured.json` に保持する。配置図の青は UV 三角形が中心を覆うテクセル、黄は矩形内の未被覆、灰はガター、暗灰は未配置。図は左から現行、移動のみ、現行パッカー＋再配分、詰め直し＋再配分。右下の切り抜きは彫刻の絶対 RGB 誤差を10倍表示したもの。[条件と結果](../../../../../docs/verification/current.md#uv-allocation)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-uv-allocation.zip build/tasks/sashiko-9rli/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-9rli/replay/replay.py
-```
-
-GPU ベイクから反復する場合は、同じ場所の `prepare.py`、`run.py`、`extra.py`、`analyze.py` をこの順で実行する。`prepare.py` はリポジトリのクレートから独立した試験バイナリをビルドする（測定元 `1ee2d284`）。`extra.py` は再配分のパッカー呼出回数上限を除いた感度確認。開発検証の照合には `prepare.py --validation` と `extra.py --validation` を順に実行する。予備測定のシードは固定、本ベイクは0、100、200を既定シードに加算した。
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#uv-allocation)
 
 <a id="denoise-study"></a>
 
 ### デノイズ前後を比較する
 
-Windows のリポジトリ直下で実行する。上記の Blender 環境と固定版 Glim、CUDA 対応 GPU を使う。OIDN 2.3.0 の公式 Windows x64 ZIP（SHA-256 `272781c9398eec7aeef9cd1be5b5aad7bb3debfc574308ce930b8e55ee51effd`）を `.tools/` に展開する。同梱の CLI と Glim がロードする DLL は同じ配布物を指定する。Blender 同梱 DLL では今回の RTLightmap は実行時エラーになった。[OIDN 2.3.0 公式配布](https://github.com/RenderKit/oidn/releases/tag/v2.3.0)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-denoise-study.zip build/tasks/sashiko-nnha/replay
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/analyze.py
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/combined.py
-```
-
-保存した計測を保持する場合は別ディレクトリに展開する。`analyze.py` は保存済み入力から filtered.rgba16f、間接光の指標・画像と事後処理の秒数を再生成する。`combined.py` は Glim の通常材質 EXR を直接評価する。元のベイクから反復する場合は次を実行し、その後に上記2本を実行する。直接光の参照は固定の Cycles CPU、各2,048サンプル・4シードの平均。[結果と計時範囲](../../../../../docs/verification/current.md#lucy-denoise)
-
-```powershell
-cargo build --release --locked -p sashiko-lightmap-bake --example budget_atlas --features vulkan
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/run.py
-.tools/namaqualand-blender/Scripts/python.exe -B build/tasks/sashiko-nnha/replay/direct.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#denoise-study)
 
 <a id="seed-study"></a>
 
 ### 本ベイクのシード依存性を再検証する
 
-リポジトリ直下の Windows PowerShell で実行する。保存した12ページから床・彫刻の指標と固定カメラ画像を再計算できる。GPU ベイクまで繰り返す場合は最終行に `--rebake` を付ける。再ベイクには既定の Rust ツールチェーンと依存キャッシュ、Vulkan SDK 1.4.341.1、RTX の Ray Query 実行環境、システム Python の SciPy 1.15.3 を使用した。スクリプトは課題ディレクトリ内のクレートに実験条件を適用する。比較の基準ソースは `450b8112`。[検証結果](../../../../../docs/verification/current.md#lucy-seed-study)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-seed-study.zip build/tasks/sashiko-8l5a/replay
-python build/tasks/sashiko-8l5a/replay/replay.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#seed-study)
 
 <a id="receiver-study"></a>
 
 ### 床の追加サンプル配分と彫刻の面評価を再検証する
 
-リポジトリ直下で実行する。アーカイブに格納した12シード×4方式の床の出力、各表面点の16バッチの間接光、各テクセル内の4受光位置の法線から集計と図を再生成する。前節のシード検証と同じベースページを参照する。再ベイクは最終行に `--rebake` を追加する。基準ソースは `1a7999a0`。実験用クレートは既存のSPIR-Vを使用する。[条件と結果](../../../../../docs/verification/current.md#lucy-receiver-study)
-
-```powershell
-Expand-Archive docs/verification/evidence/lightmap-receiver-study.zip build/tasks/sashiko-r1oi/replay
-python build/tasks/sashiko-r1oi/replay/replay.py
-```
+[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#receiver-study)
 
 ## 箱を使った M0・M1 の回帰シーン
 

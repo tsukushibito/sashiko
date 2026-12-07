@@ -90,7 +90,7 @@ jobs:
           echo "$GITHUB_WORKSPACE/.tools/mdbook-mermaid-0.17.1" >> "$GITHUB_PATH"
       - name: Build and check portable HTML documentation
         run: |
-          git lfs pull --include="docs/verification/*-preview.png" --exclude=""
+          git lfs pull --include="docs/verification/**/*-preview.png" --exclude=""
           .tools/mdbook-0.5.4/mdbook build docs
           python -B tools/docs/check_html.py build/docs
       - name: Verify the Mermaid bundle and render diagrams in Chromium

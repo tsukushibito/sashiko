@@ -37,7 +37,7 @@ def verify(root, *, pointers=False):
         total += size
     actual = {path.relative_to(root).as_posix()
               for pattern in ("examples/renderer-scenes/assets/bistro/source/*.zip", "examples/renderer-scenes/assets/bistro/converted/**/*",
-                              "examples/renderer-scenes/assets/bistro/environment/*.hdr", "docs/verification/bistro-*-preview.png")
+                              "examples/renderer-scenes/assets/bistro/environment/*.hdr", "docs/verification/**/bistro-*-preview.png")
               for path in root.glob(pattern) if path.is_file()}
     if actual != expected:
         raise ValueError(f"Manifest coverage differs: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")

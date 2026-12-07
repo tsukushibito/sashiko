@@ -29,7 +29,7 @@
 /examples/renderer-scenes/assets/bistro/source/*.txt -text -whitespace
 /examples/renderer-scenes/assets/bistro/converted/** filter=lfs diff=lfs merge=lfs -text
 /examples/renderer-scenes/assets/bistro/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
-/docs/verification/bistro-*-preview.png filter=lfs diff=lfs merge=lfs -text
+/docs/verification/**/bistro-*-preview.png filter=lfs diff=lfs merge=lfs -text
 
 # Preserve bytes hashed by the fixed-conditions render record on every OS.
 /examples/renderer-scenes/assets/bistro/conditions.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
@@ -39,7 +39,7 @@
 # Vendored upstream byte hashes and original license/whitespace are preserved.
 /tools/bistro/mikktspace/mikktspace.[ch] -text -whitespace linguist-vendored=true
 /tools/bistro/mikktspace/bridge.c text eol=lf
-/docs/verification/bistro-*.json text eol=lf
+/docs/verification/**/bistro-*.json text eol=lf
 
 # The documentation bundle, license and digest are reproduced byte-for-byte.
 /docs/theme/vendor/* text eol=lf
@@ -52,8 +52,8 @@
 /tools/sashiko-asset-cook/tests/equipment/source/*.bin binary
 /tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
-/docs/verification/evidence/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
-/docs/verification/evidence/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
+/docs/verification/**/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
+/docs/verification/lighting/ddgi/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
 
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary

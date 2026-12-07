@@ -11,12 +11,12 @@ Amazon Lumberyard Bistro（Amazon Lumberyard、2017年）、NVIDIA Open Research
 | `source/Bistro_v5_2.zip` | 公式配布原本。屋外・屋内FBX、元DDSの全mip、付属文書、環境HDRを含む | 894,377,473 |
 | `converted/BistroExterior.gltf`、`BistroExterior.bin`、`textures/` | 検証済み屋外glTF・buffer・405 PNG、計407ファイル | 851,291,697 |
 | `environment/san_giuseppe_bridge_4k.hdr` | 原本からbyteを変えず取り出した、直接利用する環境画像 | 23,695,717 |
-| [比較PNG](../../../../docs/verification/bistro-assets-preview.png) | 元FBXとglTF再取込のCPU比較画像 | 3,422,828 |
-| [alpha近景PNG](../../../../docs/verification/bistro-alpha-preview.png) | 元alpha保持・対象だけ不透明化・差分・対象coverageのCPU比較画像 | 730,465 |
-| [固定条件PNG](../../../../docs/verification/bistro-conditions-preview.png) | 固定7視点とstreetの照明候補を並べたCPU構図プレビュー | 1,825,564 |
-| [照明比較PNG](../../../../docs/verification/bistro-lighting-preview.png) | Bistro の照明比較 | 1,120,448 |
-| [ベイク照明PNG](../../../../docs/verification/bistro-baked-lighting-preview.png) | 昼・中間・夕方のベイク照明と受光元 | 1,040,253 |
-| [Sponza の L1・L2 比較PNG](../../../../docs/verification/bistro-sponza-probe-sh-preview.png) | 動的な白球のプローブ照明と表示色の差分 | 175,378 |
+| [比較PNG](../../../../docs/verification/assets/bistro-assets-preview.png) | 元FBXとglTF再取込のCPU比較画像 | 3,422,828 |
+| [alpha近景PNG](../../../../docs/verification/assets/bistro-alpha-preview.png) | 元alpha保持・対象だけ不透明化・差分・対象coverageのCPU比較画像 | 730,465 |
+| [固定条件PNG](../../../../docs/verification/scenes/bistro-conditions-preview.png) | 固定7視点とstreetの照明候補を並べたCPU構図プレビュー | 1,825,564 |
+| [照明比較PNG](../../../../docs/verification/scenes/bistro-lighting-preview.png) | Bistro の照明比較 | 1,120,448 |
+| [ベイク照明PNG](../../../../docs/verification/lighting/lightmaps/bistro-baked-lighting-preview.png) | 昼・中間・夕方のベイク照明と受光元 | 1,040,253 |
+| [Sponza の L1・L2 比較PNG](../../../../docs/verification/lighting/probes/bistro-sponza-probe-sh-preview.png) | 動的な白球のプローブ照明と表示色の差分 | 175,378 |
 
 上記415ファイル、合計1,777,679,823 byteをGit LFSで管理する。
 [manifest.json](manifest.json)が各パス・byte数・SHA-256を固定する。
@@ -28,7 +28,7 @@ Amazon Lumberyard Bistro（Amazon Lumberyard、2017年）、NVIDIA Open Research
 標準のシーンビューアーでは[100,000 lx の晴天モデル](../../../../docs/guides/examples.md#standard-daylight)を使う。旧ベンチマークでは環境の高輝度源は元texelのRec.709輝度4で抑え、別太陽RGB 1・仰角30度、環境強度3・yaw 0、固定露出EV +1を使う。
 camera背景は一定色とし、IBLは照明と反射へ残す。原本のbyteは変更せず、物理的な太陽分離や照度校正は主張しない。
 [固定設定と理由](../../../../docs/design/implementation-policy.md#bistro-conditions)、
-[再現入力](../../../../examples/renderer-scenes/assets/bistro/conditions.json)と[CPUプレビュー](../../../../docs/verification/bistro-conditions-preview.png)を参照する。
+[再現入力](../../../../examples/renderer-scenes/assets/bistro/conditions.json)と[CPUプレビュー](../../../../docs/verification/scenes/bistro-conditions-preview.png)を参照する。
 
 変換でDDSのbase mipをPNG化し、BC5 normalの正Z復元・DirectXからの緑成分反転、
 明示的PBR/alpha recipe、重複面の頂点分離、raw normal保持を行った。
@@ -47,7 +47,7 @@ Vulkan/D3D12の実行・比較・計測の確認範囲は[現行検証](../../..
 ```powershell
 git config --local core.hooksPath .beads/hooks
 git lfs install --local --skip-repo
-git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/bistro-*-preview.png" --exclude=""
+git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/**/bistro-*-preview.png" --exclude=""
 python -B tools/bistro/verify_lfs_assets.py
 ```
 
