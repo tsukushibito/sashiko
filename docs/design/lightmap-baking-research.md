@@ -254,6 +254,8 @@ Tile 化は主としてベイク時メモリを減らす施策で、最終格納
 
 ```mermaid
 flowchart TD
+    accTitle: チャート密度最適化の検討フロー
+    accDescr: 形状と初期チャートから事前ベイクし、独立検証点で候補密度の再構成誤差を評価する。合格する最小密度をパックして本ベイクと圧縮を行い、圧縮後の品質が不足すれば追加サンプルや解像度を再検討する。
     A[Geometry / 初期 Chart] --> B[Geometry-based Density]
     B --> C[Preliminary Bake + 独立検証点]
     C --> D[候補密度ごとの再構成]
@@ -467,6 +469,8 @@ Path Tracer が物理的に正しくても、UV-space Rasterization やサンプ
 
 ```mermaid
 flowchart TD
+    accTitle: ライトマップベイカーの構成案
+    accDescr: シーンからチャートと加速構造を作り、事前ベイクで密度を決めてパックする。GPU光輸送と積算、後処理、ミップ生成と圧縮を経て品質を検証し、不合格なら密度の検討に戻る。
     A[Scene Snapshot] --> B[Geometry / UV Chart Generation]
     A --> C[BLAS / TLAS + Light Samplers]
     B --> D[Preliminary UV / Density]
