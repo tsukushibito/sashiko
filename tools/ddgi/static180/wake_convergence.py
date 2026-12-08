@@ -51,16 +51,7 @@ def settling(progress):
 
 def frozen_probes(work, exe, index, quota, events, valid, reference, region, mask,
                   lit, groups, current, *, windows=None, delta=None):
-    # Preserve geometry, distance tiles and all inactive texels for every variant.
-    tile = np.arange(64)
-    x, y = tile % 8, tile // 8
-    u = np.clip(np.where((y == 0) | (y == 7), 7 - x, x), 1, 6)
-    v = np.clip(np.where((x == 0) | (x == 7), 7 - y, y), 1, 6)
-    fold = (v - 1) * 6 + u - 1
-    published = atlas(work, "r+")
-    original = published[valid, :64, :3].copy()
     held = ((events.prev[:, 3, 0] == 64) & events.locked_once).reshape(-1, 36)
-    output = {}
     panels = [("original", None, held), ("episode_observation_mean", events.locked_mean, held),
               ("short_at_lock", events.locked_short, held), ("reference", reference[valid], held)]
     if windows is not None:
@@ -69,6 +60,19 @@ def frozen_probes(work, exe, index, quota, events, valid, reference, region, mas
         panels.append(("all_on_held", full, held))
         panels.extend((f"blind_{j}", rgb, held) for j, rgb in enumerate(windows))
         panels.extend((("all_on_observed", full, observed), ("reference_observed", reference[valid], observed)))
+    return render_panels(work, exe, index, quota, valid, region, mask, lit, groups, current, panels, delta)
+
+
+def render_panels(work, exe, index, quota, valid, region, mask, lit, groups, current, panels, delta):
+    # Preserve geometry, distance tiles and unselected texels for every variant.
+    tile = np.arange(64)
+    x, y = tile % 8, tile // 8
+    u = np.clip(np.where((y == 0) | (y == 7), 7 - x, x), 1, 6)
+    v = np.clip(np.where((x == 0) | (x == 7), 7 - y, y), 1, 6)
+    fold = (v - 1) * 6 + u - 1
+    published = atlas(work, "r+")
+    original = published[valid, :64, :3].copy()
+    output = {}
     for name, replacement, selected in panels:
         if replacement is not None:
             encoded = np.maximum(replacement.reshape(-1, 36, 3), 0) ** .2

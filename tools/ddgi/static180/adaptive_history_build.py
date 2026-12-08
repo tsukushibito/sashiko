@@ -7,6 +7,8 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=
     rust = renderer / "src/ddgi.rs"
     main = driver / "src/main.rs"
     stride = 5 if hold_define and hold_define != "EA_HOLD" else 4
+    if hold_define == "EA_NORMALIZATION":
+        stride = 6
     words = stride * ea_bins if ea_bins else 3  # vec4 records per probe
     replace(rust, "counts: &[u8])", "counts: &[u8], adaptive: bool)")
     replace(
@@ -79,7 +81,7 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=
         from ea_history_build import configure_estimator
 
         configure_estimator(blend, ea_bins, hold_define=hold_define, stride=stride)
-        if hold_define == "EA_PERSISTENT_AUDIT":
+        if hold_define in ("EA_PERSISTENT_AUDIT", "EA_NORMALIZATION"):
             replace(main, "let ticket = frame.submit()?;", """let history_size = sizes[3] - tracking.atlas_bytes();
         let history = if flags & 1024 != 0 {
             Some(g.readback_buffer("directional history", ids[3], tracking.atlas_bytes(), history_size)?)

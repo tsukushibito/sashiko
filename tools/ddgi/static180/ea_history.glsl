@@ -1,6 +1,9 @@
 // Equations and constants from Barre-Brisebois et al., Ray Tracing Gems
 // chapter 25, listing "MultiscaleMeanEstimator". State and samples are linear RGB.
 const vec3 estimatorWeights = vec3(0.299, 0.587, 0.114);
+#ifdef EA_NORMALIZATION
+#define EA_PERSISTENT_AUDIT
+#endif
 #ifdef EA_PERSISTENT_AUDIT
 #define EA_PERSISTENT
 #endif

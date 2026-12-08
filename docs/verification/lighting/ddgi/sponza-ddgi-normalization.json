@@ -1,0 +1,164 @@
+{
+  "seed": 73,
+  "executable": "7aa416191af652f4706d1de345b3980137ba274e6a6db421cdea647bbabf7634",
+  "low": {
+    "ray_hash": "c737a09ff5f406b5b8ae049c2b4fc63cc1899e921eca51b6ef3bd42c0ac12469",
+    "directions": 224136,
+    "valid_updates": 132784236,
+    "against_reference": {
+      "mean_of_ratios": {
+        "texels": 224136,
+        "signed": 0.0006453168449202669,
+        "mae": 0.0006458856747826909
+      },
+      "ratio_of_sums": {
+        "texels": 224136,
+        "signed": 0.0006458514086405641,
+        "mae": 0.0006464181295910759
+      }
+    }
+  },
+  "high": {
+    "ray_hash": "5bd730d6469bd1ab034eca069b0ca43ea23e12fd76a9562d9383cf5f0cea3383",
+    "directions": 222804,
+    "valid_updates": 133054164,
+    "against_reference": {
+      "mean_of_ratios": {
+        "texels": 222804,
+        "signed": 0.0006464491014240655,
+        "mae": 0.0006464493357563978
+      },
+      "ratio_of_sums": {
+        "texels": 222804,
+        "signed": 0.0006464913503550911,
+        "mae": 0.0006464915845940039
+      }
+    }
+  },
+  "against_high_raw": {
+    "mean_of_ratios": {
+      "texels": 222804,
+      "signed": 1.776266327754363e-07,
+      "mae": 0.00014428948212274152
+    },
+    "ratio_of_sums": {
+      "texels": 222804,
+      "signed": 7.214075786557782e-07,
+      "mae": 0.00014415649901662082
+    }
+  },
+  "screen": {
+    "original": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 8.029656637797075,
+        "median_progress": 1.5349264306999175,
+        "above": 126,
+        "accurate": 78
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 11.902418447756663,
+        "median_progress": 2.488604543925481,
+        "above": 122,
+        "accurate": 3
+      }
+    },
+    "low_mean_of_ratios": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 9.782685873229914,
+        "median_progress": 1.7480518460143695,
+        "above": 138,
+        "accurate": 67
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 14.218290766003486,
+        "median_progress": 2.4702284487681814,
+        "above": 123,
+        "accurate": 2
+      }
+    },
+    "low_ratio_of_sums": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 9.784651556482771,
+        "median_progress": 1.7494596119804102,
+        "above": 140,
+        "accurate": 65
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 14.212488843961394,
+        "median_progress": 2.474341891334968,
+        "above": 123,
+        "accurate": 2
+      }
+    },
+    "low_reference": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 0.6780479379358134,
+        "median_progress": 0.9975115716538112,
+        "above": 12,
+        "accurate": 187
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 0.4337142908362703,
+        "median_progress": 1.0009626507340241,
+        "above": 11,
+        "accurate": 110
+      }
+    },
+    "high_mean_of_ratios": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 10.635927355444608,
+        "median_progress": 1.8746003755678005,
+        "above": 141,
+        "accurate": 64
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 15.495817378675232,
+        "median_progress": 2.5347260246111194,
+        "above": 122,
+        "accurate": 3
+      }
+    },
+    "high_ratio_of_sums": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 10.636540566455373,
+        "median_progress": 1.8746003755678005,
+        "above": 141,
+        "accurate": 64
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 15.496964087878446,
+        "median_progress": 2.5347260246111194,
+        "above": 122,
+        "accurate": 3
+      }
+    },
+    "high_reference": {
+      "all": {
+        "n": 205,
+        "mean_code_error": 0.6780479379358134,
+        "median_progress": 0.9975115716538112,
+        "above": 12,
+        "accurate": 187
+      },
+      "late_overbright": {
+        "n": 125,
+        "mean_code_error": 0.4337142908362703,
+        "median_progress": 1.0009626507340241,
+        "above": 11,
+        "accurate": 110
+      }
+    }
+  }
+}

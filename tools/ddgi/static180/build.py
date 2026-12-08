@@ -41,6 +41,7 @@ def main():
         "--ea-short-relaxed": "EA_SHORT_RELAXED",
         "--ea-persistent": "EA_PERSISTENT",
         "--ea-persistent-audit": "EA_PERSISTENT_AUDIT",
+        "--ea-normalization": "EA_NORMALIZATION",
     }
     hold_define = hold_modes.get(mode[0]) if len(mode) == 1 else None
     ea = hold_define is not None or mode in (["--ea-history"], ["--ea-direction-history"])
@@ -71,7 +72,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (

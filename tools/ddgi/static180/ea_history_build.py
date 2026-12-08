@@ -31,6 +31,9 @@ def configure_estimator(blend, bins, *, hold_define=None, stride=4):
                     filtered = mix(pow(previous, vec3(5)), raw * probeLimitRatio, probeGain);
 #else
                     uint address = stats + EA_STRIDE * i;
+#ifdef EA_NORMALIZATION
+                    atlas[address + 5u] = vec4(0.5 * sum, max(weightSum, float(end - first) * 1e-9));
+#endif
                     vec3 limited;
                     float gain;
                     updateEstimate(address, raw, limited, gain);

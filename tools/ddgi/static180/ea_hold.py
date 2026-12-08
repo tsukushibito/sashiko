@@ -241,13 +241,14 @@ def compare_movie(cache, view, output, labels):
     encode(output, frames(), 420)
 
 
-def prepare_checkpoint(source, init, ratio):
+def prepare_checkpoint(source, init, ratio, *, stride=5):
     shutil.copytree(source, init)
     if ratio:
         old = stats(source)
         with (init / "state-3").open("r+b") as f:
-            f.truncate(PREFIX + gpu.PROBES * 36 * 5 * 16)
-        state = stats(init, "r+", stride=5)
+            f.truncate(PREFIX + gpu.PROBES * 36 * stride * 16)
+        state = stats(init, "r+", stride=stride)
+        state[:, :, 5:] = 0
         state[:, :, :3] = old[:, :, :3]
         state[:, :, 1:3, 3] = 0
         state[:, :, 4, :3] = old[:, :, 1, :3]
