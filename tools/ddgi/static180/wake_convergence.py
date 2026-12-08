@@ -1,5 +1,6 @@
 """Measure 10 s settling, directional wake/hold errors and frozen receiver sensitivity."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 
 from ea_hold import Region, TARGET, WEIGHTS, digest, display, gpu, prepare_checkpoint, write_json
 from wake_events import WakeEvents, quantiles
+from wake_selection import direction_errors, matched_windows
 
 
 def atlas(path, mode="r"):
@@ -48,7 +50,7 @@ def settling(progress):
 
 
 def frozen_probes(work, exe, index, quota, events, valid, reference, region, mask,
-                  lit, groups, current):
+                  lit, groups, current, *, windows=None, delta=None):
     # Preserve geometry, distance tiles and all inactive texels for every variant.
     tile = np.arange(64)
     x, y = tile % 8, tile // 8
@@ -59,11 +61,18 @@ def frozen_probes(work, exe, index, quota, events, valid, reference, region, mas
     original = published[valid, :64, :3].copy()
     held = ((events.prev[:, 3, 0] == 64) & events.locked_once).reshape(-1, 36)
     output = {}
-    for name, replacement in (("original", None), ("episode_observation_mean", events.locked_mean),
-                              ("short_at_lock", events.locked_short), ("reference", reference[valid])):
+    panels = [("original", None, held), ("episode_observation_mean", events.locked_mean, held),
+              ("short_at_lock", events.locked_short, held), ("reference", reference[valid], held)]
+    if windows is not None:
+        full = events.all_clipped / np.maximum(events.all_n[:, None], 1)
+        observed = events.all_n.reshape(-1, 36) > 0
+        panels.append(("all_on_held", full, held))
+        panels.extend((f"blind_{j}", rgb, held) for j, rgb in enumerate(windows))
+        panels.extend((("all_on_observed", full, observed), ("reference_observed", reference[valid], observed)))
+    for name, replacement, selected in panels:
         if replacement is not None:
             encoded = np.maximum(replacement.reshape(-1, 36, 3), 0) ** .2
-            published[valid, :64, :3] = np.where(held[:, fold, None], encoded[:, fold], original)
+            published[valid, :64, :3] = np.where(selected[:, fold, None], encoded[:, fold], original)
         published.flush()
         with gpu.renderer(73, work, executable=exe, validate=True) as render:
             _, _, hdr = render(index, 2048 | 10, quota)
@@ -73,10 +82,20 @@ def frozen_probes(work, exe, index, quota, events, valid, reference, region, mas
         err = abs(region.means(display(rgb) @ WEIGHTS)[mask] - lit["display"][mask])
         output[name] = {g: dict(n=int(sel.sum()), mean_code_error=float(err[sel].mean())
                                 if sel.any() else None) for g, sel in groups.items()}
+        if delta is not None:
+            progress = 1 + (region.means(rgb @ WEIGHTS)[mask] - lit["linear"][mask]) / delta[mask]
+            for g, sel in groups.items():
+                if sel.any():
+                    output[name][g].update(median_progress=float(np.median(progress[sel])),
+                                           above=int((progress[sel] > 1.1).sum()),
+                                           accurate=int((abs(progress[sel] - 1) <= .1).sum()))
     return output
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--selection", action="store_true", help="compare all, detector-selected and blind windows")
+    selection = parser.parse_args().selection
     task = gpu.BASE.parent
     sun = gpu.BASE / "gallery-73-0f4f87a5c95b"
     ea = task / "ea-direction-history"
@@ -89,6 +108,8 @@ def main():
     prior = json.loads((task / "ea-persistent/comparison.json").read_bytes())
     source = ea / "gallery-73-0be123a7c5e9/sun-dark"
     exes = {"EA": ea / "capture.exe", "Persistent": out / "capture.exe"}
+    if selection:
+        del exes["EA"]
     result = dict(seed=73, exe={k: digest(v) for k, v in exes.items()})
     with TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
@@ -100,6 +121,7 @@ def main():
             candidate = label == "Persistent"
             progress, codes = [], []
             events = None
+            quotas = {"dark": [], "on": []}
             with gpu.renderer(73, initial if candidate else source, work, executable=exe, validate=True) as render:
                 for phase in ("dark", "on"):
                     debt, overhead, cost = 0., 32 * gpu.PROBES, 1.4
@@ -107,12 +129,15 @@ def main():
                     for i in range(600):
                         index = int(dark["index"]) + i + 1 + (600 if phase == "on" else 0)
                         q = gpu.quotas(valid, dark["guide"], (TARGET + debt - overhead) / cost, False, i)
+                        if selection:
+                            quotas[phase].append(q)
                         audit = candidate and (phase == "on" or i == 599)
                         def receive(buffer):
                             nonlocal events
                             state = buffer[valid].reshape(-1, 5, 4)
                             if phase == "dark":
-                                events = WakeEvents(state, reference[valid].reshape(-1, 3))
+                                events = WakeEvents(state, reference[valid].reshape(-1, 3),
+                                                    all_observations=selection)
                             else:
                                 events.update(state, index, i + 1)
                         flags = 1 if phase == "dark" else 2
@@ -140,17 +165,26 @@ def main():
             assert int((stable & ~accurate).sum()) == prior["gallery"]["high_budget"][label]["stable_but_inaccurate"]
             assert int((abs(progress[179] - 1) <= .1).sum()) == prior["gallery"][label]["on"]["accurate"]
             result[label] = summary
-            np.savez_compressed(out / f"{label}-regions.npz", block_yx=np.argwhere(mask),
-                                progress=progress, start=starts, tail_codes=codes)
+            if not selection:
+                np.savez_compressed(out / f"{label}-regions.npz", block_yx=np.argwhere(mask),
+                                    progress=progress, start=starts, tail_codes=codes)
             if candidate:
                 report = events.report()
                 result["directions"] = report
                 assert sum(v["n"] for k, v in report["wake"].items() if k.startswith("tail_") and k.endswith("_0")) == 50559
                 groups = {"all": np.ones_like(stable), "stable_inaccurate": stable & ~accurate,
                           "sustained": starts > 0, "unreached": starts == 0}
+                windows = None
+                if selection:
+                    groups["late_overbright"] = (starts == 0) & (progress[-60:].mean(axis=0) > 1.1)
+                    assert groups["late_overbright"].sum() == 125
+                    windows, raw = matched_windows(initial, exe, quotas, int(dark["index"]) + 1, valid,
+                                                   events, prior["gallery"]["ray_count_hashes"])
+                    result["observation_windows"] = direction_errors(events, windows, raw)
                 result["held_replacements_at_10s"] = frozen_probes(
-                    work, exe, index, q, events, valid, reference, region, mask, lit, groups, rgb)
-            write_json(out / "settling.json", result)
+                    work, exe, index, q, events, valid, reference, region, mask, lit, groups, rgb,
+                    windows=windows, delta=delta if selection else None)
+            write_json(out / ("selection.json" if selection else "settling.json"), result)
             print(label, summary, flush=True)
 
 

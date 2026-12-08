@@ -15,7 +15,7 @@ def quantiles(values):
 
 
 class WakeEvents:
-    def __init__(self, state, reference):
+    def __init__(self, state, reference, *, all_observations=False):
         self.goal = reference @ WEIGHTS
         self.prev = state
         n = len(state)
@@ -28,6 +28,11 @@ class WakeEvents:
         self.n = np.zeros(n, int)
         self.raw = np.zeros(n)
         self.clipped = np.zeros((n, 3))
+        self.all_observations = all_observations
+        if all_observations:
+            self.all_n = np.zeros(n, int)
+            self.all_raw = np.zeros(n)
+            self.all_clipped = np.zeros((n, 3))
         self.locked_mean = np.zeros((n, 3), "f4")
         self.locked_short = np.zeros((n, 3), "f4")
         self.locked_once = np.zeros(n, bool)
@@ -77,6 +82,10 @@ class WakeEvents:
         self.raw[accepted] += state[accepted, 4, 3]
         # Invert the short EMA to recover each actual firefly-limited RGB observation.
         limited = self.prev[:, 1, :3] + (recent - self.prev[:, 1, :3]) / .08
+        if self.all_observations:
+            self.all_n += updated
+            self.all_raw += np.where(updated, state[:, 4, 3], 0.)
+            self.all_clipped += np.where(updated[:, None], limited, 0.)
         self.clipped[accepted] += limited[accepted]
         self.pauses += active & updated & ~restart & ~wake & (age == old_age)
         self.skips += active & ~updated
