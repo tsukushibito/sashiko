@@ -1,6 +1,9 @@
 // Equations and constants from Barre-Brisebois et al., Ray Tracing Gems
 // chapter 25, listing "MultiscaleMeanEstimator". State and samples are linear RGB.
 const vec3 estimatorWeights = vec3(0.299, 0.587, 0.114);
+#ifdef EA_PERSISTENT_AUDIT
+#define EA_PERSISTENT
+#endif
 #if defined(EA_PERSISTENT) || defined(EA_SHORT_RELAXED) || defined(EA_SHORT)
 #define EA_SHORT_DISPLAY
 #define EA_RATIO
@@ -35,12 +38,18 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     float threshold = 0.64;
 #endif
     bool change;
+#ifdef EA_PERSISTENT_AUDIT
+    float reason = 0.;
+#endif
 #ifdef EA_PERSISTENT
     if (held) {
         float drift = dot(estimatorWeights, difference) * inversesqrt(noise);
         float direction = abs(drift) >= 0.25 ? sign(drift) : 0.;
         monitor.y = direction * (1. + max(0., direction * monitor.y));
         change = signal >= 1.44 * noise || abs(monitor.y) >= 12.;
+#ifdef EA_PERSISTENT_AUDIT
+        reason = (signal >= 1.44 * noise ? 1. : 0.) + (abs(monitor.y) >= 12. ? 2. : 0.);
+#endif
         if (change) monitor.y = 0.;
     } else
 #endif
@@ -60,6 +69,11 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     spread.w = targetGain;
     atlas[addr + 3u] = vec4(monitor.xyz, float(frame.x + 1u));
     atlas[addr + 4u] = vec4(slow.rgb, max(slow.w, gain));
+#ifdef EA_PERSISTENT_AUDIT
+    // Read-only telemetry replaces the peak gain and target gain audit channels.
+    atlas[addr + 4u].w = dot(observation, vec3(.2126, .7152, .0722));
+    spread.w = !held && change ? 4. : reason;
+#endif
 #else
     dev = sqrt(max(spread.rgb, vec3(1e-5)));
     float disagreement = dot(estimatorWeights, abs(previous.rgb - recent.rgb) / dev);

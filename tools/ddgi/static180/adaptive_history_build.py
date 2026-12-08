@@ -79,6 +79,19 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=
         from ea_history_build import configure_estimator
 
         configure_estimator(blend, ea_bins, hold_define=hold_define, stride=stride)
+        if hold_define == "EA_PERSISTENT_AUDIT":
+            replace(main, "let ticket = frame.submit()?;", """let history_size = sizes[3] - tracking.atlas_bytes();
+        let history = if flags & 1024 != 0 {
+            Some(g.readback_buffer("directional history", ids[3], tracking.atlas_bytes(), history_size)?)
+        } else { None };
+        let ticket = frame.submit()?;""")
+            replace(main, "output.flush()?;", """if let Some(token) = history {
+            data.resize(history_size as usize, 0);
+            done.readback_into(token, &mut data)?;
+            output.write_all(&data)?;
+        }
+        output.flush()?;""")
+            replace(main, "let mode = if flags & 8 != 0 {", "let mode = if flags & 8 != 0 && flags & 2048 == 0 {")
         return
     replace(
         blend,

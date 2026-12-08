@@ -324,6 +324,10 @@ foreach ($mode in "--ea-short","--ea-short-relaxed","--ea-persistent") {
 python tools/ddgi/static180/persistent_wake.py "$task/sun-hybrid/gallery-73-0f4f87a5c95b" "$task/ea-direction-history/gallery-73-0be123a7c5e9"
 ```
 
+固定解除と収束の内訳は `python tools/ddgi/static180/build.py --ea-persistent-audit`、次いで `python tools/ddgi/static180/wake_convergence.py` で測る。画面の参照は前回と同じ高予算画像。方向別の参照は高予算の点灯チェックポイントからさらに120フレーム進め、10フレームごとの12個の照度タイルを線形RGBで平均する。画面では目標の変化幅の±10%を60フレーム連続で満たす最初の区間の開始時刻を集計する。10秒以内にこの区間を観測できなかった画面区画も分位の母数に含める。
+
+計測ビルドは照度テクセルの監査用2成分に解除理由とクリップ前の観測輝度を格納する。追従係数の入力は通常の実験版と共通。Graphの読戻しとGPU完了待ちを経てホストで1フレームずつ集計し、HDR連番は保存しない。固定解除直前・直後・12フレーム後の表示輝度を方向別の参照と比較する。最後の12フレームの解除は直後だけを採点する。解除から再固定までに得た生観測・外れ値制限後の観測の平均、および固定時の短期平均と表示値を同じ参照で比較する。画面への寄与は10秒時点の距離タイルとカメラを固定し、点灯中に解除と再固定を経験して現在固定中の照度テクセルだけを置き換えて調べる。
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)

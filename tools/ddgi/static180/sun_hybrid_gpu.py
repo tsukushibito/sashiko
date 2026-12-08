@@ -44,7 +44,9 @@ def renderer(seed, initial=None, save=None, taps=False, validate=False, *, execu
                 )
             return data
 
-        def frame(index, flags, quota=FULL):
+        def frame(index, flags, quota=FULL, *, history_sink=None):
+            if history_sink is not None:
+                flags |= 1024  # The persistent audit executable appends its five history records.
             proc.stdin.write(struct.pack("<II", index, flags) + quota.tobytes())
             proc.stdin.flush()
             number, seconds = struct.unpack("<Id", read(12))
@@ -58,6 +60,8 @@ def renderer(seed, initial=None, save=None, taps=False, validate=False, *, execu
                 )
                 if not np.isfinite(image).all():
                     raise ValueError("non-finite receiver output")
+            if history_sink is not None:
+                history_sink(np.frombuffer(read(PROBES * 36 * 5 * 16), "<f4").reshape(PROBES, 36, 5, 4))
             return counts, seconds * 1000, image
 
         try:
