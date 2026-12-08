@@ -56,7 +56,7 @@ def directions():
     return n / np.linalg.norm(n, axis=1, keepdims=True)
 
 
-def cube_quadrature(size, rotation):
+def cube_quadrature(size, rotation, normals=None):
     y, x = np.indices((size, size))
     u, v = (2 * (x + .5) / size - 1), (2 * (y + .5) / size - 1)
     camera = np.stack((u, v, -np.ones_like(u)), axis=-1).reshape(-1, 3)
@@ -69,7 +69,9 @@ def cube_quadrature(size, rotation):
         return np.arctan2(a * b, np.sqrt(1 + a*a + b*b))
     h = 1 / size
     solid = (area(u+h, v+h) - area(u-h, v+h) - area(u+h, v-h) + area(u-h, v-h)).ravel()
-    return np.maximum(directions() @ rays.T, 0) * solid
+    if normals is None:
+        normals = directions()
+    return np.maximum(normals @ rays.T, 0) * solid
 
 
 def main():

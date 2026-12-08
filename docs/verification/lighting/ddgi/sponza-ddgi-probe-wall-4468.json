@@ -1,0 +1,220 @@
+{
+  "block_yx": [
+    30,
+    16
+  ],
+  "seed": 73,
+  "frame_after_sun_on": 600,
+  "rays_per_probe": 31.051677749630567,
+  "pixels": 125,
+  "probe": 4468,
+  "position": [
+    -2.5,
+    0.4999998211860657,
+    -2.5
+  ],
+  "mean_weight": 0.8552661169156728,
+  "cycles_camera_seeds": [
+    0.015202205561101436,
+    0.015239162888377905
+  ],
+  "camera_native_ratio": 0.09784002538827363,
+  "estimates": [
+    {
+      "seed": 1,
+      "face_size": 48,
+      "samples": 96,
+      "irradiance_over_pi": {
+        "native": 0.001219141773319754,
+        "cycles_tile": 0.003611063661026442,
+        "cycles_probe": 0.0034473889791152693,
+        "cycles_wall": 0.07785354661755324
+      },
+      "wall_brighter_pixels": 125,
+      "ratio_probe_to_wall": 0.04428043588110608,
+      "previous_cube_relative_mae": 0.005836069297186782,
+      "camera_ratio_replacing_only_4468": {
+        "native": 0.09748810584928425,
+        "cycles_tile": 0.1544406363580103,
+        "cycles_probe": 0.1516135771781543,
+        "cycles_wall": 1.1711523687983714
+      },
+      "camera_ratio_using_single_input": {
+        "native": 0.018890721324198723,
+        "cycles_tile": 0.05650890009241941,
+        "cycles_probe": 0.053888947581629515,
+        "cycles_wall": 1.1788174209732418
+      },
+      "by_dominant_normal_axis": {
+        "x": {
+          "pixels": 113,
+          "probe_to_wall": 0.043249907086531286,
+          "brighter_at_wall": 113
+        },
+        "z": {
+          "pixels": 12,
+          "probe_to_wall": 0.27421934052687913,
+          "brighter_at_wall": 12
+        }
+      },
+      "camera_control": {
+        "ordinary": 0.015202205628156662,
+        "narrow": 0.014295278117060661,
+        "narrow_diffuse_indirect": 0.0709071010351181,
+        "wall_times_cycles_color": 0.015474276775074394,
+        "wall_times_ddgi_material": 0.017942407723255723
+      },
+      "probe_to_wall_paths": [
+        {
+          "pixel_yx": [
+            365,
+            197
+          ],
+          "distance_metres": 0.4211029329344063,
+          "blocked": false,
+          "fraction_probe_to_wall": [
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            0.9,
+            1.0
+          ],
+          "fraction_of_wall_irradiance": [
+            0.04631599139115753,
+            0.049365782665800204,
+            0.07584152990907263,
+            0.3584995070222181,
+            0.7166229749307548,
+            1.0
+          ]
+        },
+        {
+          "pixel_yx": [
+            366,
+            203
+          ],
+          "distance_metres": 0.22962654772534494,
+          "blocked": false,
+          "fraction_probe_to_wall": [
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            0.9,
+            1.0
+          ],
+          "fraction_of_wall_irradiance": [
+            0.31343516621895623,
+            0.37395649960783833,
+            0.4383263559137312,
+            0.6166634075640551,
+            0.827569514963183,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 2,
+      "face_size": 72,
+      "samples": 192,
+      "irradiance_over_pi": {
+        "native": 0.001219141773319754,
+        "cycles_tile": 0.0036200322023622615,
+        "cycles_probe": 0.0034542544745007073,
+        "cycles_wall": 0.07787122959693941
+      },
+      "wall_brighter_pixels": 125,
+      "ratio_probe_to_wall": 0.04435854541375407,
+      "previous_cube_relative_mae": 0.06749517718656797,
+      "camera_ratio_replacing_only_4468": {
+        "native": 0.09748810584928425,
+        "cycles_tile": 0.15462656643943823,
+        "cycles_probe": 0.1517592854999317,
+        "cycles_wall": 1.1712128216578885
+      },
+      "camera_ratio_using_single_input": {
+        "native": 0.018890721324198723,
+        "cycles_tile": 0.056641573092338963,
+        "cycles_probe": 0.05398957199435568,
+        "cycles_wall": 1.1789031915029995
+      },
+      "by_dominant_normal_axis": {
+        "x": {
+          "pixels": 113,
+          "probe_to_wall": 0.0433395217743046,
+          "brighter_at_wall": 113
+        },
+        "z": {
+          "pixels": 12,
+          "probe_to_wall": 0.26179515585359264,
+          "brighter_at_wall": 12
+        }
+      },
+      "camera_control": {
+        "ordinary": 0.015239165164530277,
+        "narrow": 0.014280471950769424,
+        "narrow_diffuse_indirect": 0.0710906907916069,
+        "wall_times_cycles_color": 0.01547496068775447,
+        "wall_times_ddgi_material": 0.017943713209404955
+      },
+      "probe_to_wall_paths": [
+        {
+          "pixel_yx": [
+            365,
+            197
+          ],
+          "distance_metres": 0.4211029329344063,
+          "blocked": false,
+          "fraction_probe_to_wall": [
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            0.9,
+            1.0
+          ],
+          "fraction_of_wall_irradiance": [
+            0.04646653221558826,
+            0.049164158933704585,
+            0.07545884607796316,
+            0.3587793150461537,
+            0.717347998103403,
+            1.0
+          ]
+        },
+        {
+          "pixel_yx": [
+            366,
+            203
+          ],
+          "distance_metres": 0.22962654772534494,
+          "blocked": false,
+          "fraction_probe_to_wall": [
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            0.9,
+            1.0
+          ],
+          "fraction_of_wall_irradiance": [
+            0.31111962138853433,
+            0.36069977625555705,
+            0.43954978231294495,
+            0.6063892495568032,
+            0.8298870741797082,
+            1.0
+          ]
+        }
+      ]
+    }
+  ],
+  "distance_metres_min_median_max": [
+    0.2192528469136743,
+    0.42402826556649054,
+    0.5131351684133435
+  ],
+  "blocked_segments": 0
+}
