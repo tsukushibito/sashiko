@@ -119,8 +119,8 @@ def reference(folder, seed, dark, region):
     raise RuntimeError("high-budget endpoint not stable within 4096 frames")
 
 
-def measure(folder, seed, step, mode, target, region):
-    path = folder / f"{step}-{mode}-{target}"
+def measure(folder, seed, step, mode, target, region, *, executable=None, output=None):
+    path = output or folder / f"{step}-{mode}-{target}"
     path.mkdir(exist_ok=True)
     before = folder / ("dark" if step == "on" else "lit")
     after = folder / ("lit" if step == "on" else "dark")
@@ -135,7 +135,7 @@ def measure(folder, seed, step, mode, target, region):
     debt, overhead, cost = 0.0, 32 * PROBES, (1.4 if step == "on" else 1.0)
     linear, shown, ms, rays, observed = [], [], [], [], []
     movie = path / "after.mp4"
-    with renderer(seed, before, path) as frame, av.open(str(movie), "w") as video:
+    with renderer(seed, before, path, executable=executable) as frame, av.open(str(movie), "w") as video:
         stream = video.add_stream("libx264", rate=60)
         stream.width, stream.height = SHAPE[::-1]
         stream.pix_fmt = "yuv420p"
@@ -273,7 +273,7 @@ def score(path, folder, step, region):
     return result
 
 
-def compare(folder, step, target, paths):
+def compare(folder, step, target, paths, *, labels=("Uniform", "Wall weighted"), movie=None):
     def frames():
         with av.open(str(paths[0] / "review.mp4")) as a, av.open(
             str(paths[1] / "review.mp4")
@@ -284,7 +284,7 @@ def compare(folder, step, target, paths):
                 image = Image.new("RGB", (2 * SHAPE[1], SHAPE[0] + 28))
                 draw = ImageDraw.Draw(image)
                 for n, (label, f) in enumerate(
-                    (("Uniform", left), ("Wall weighted", right))
+                    zip(labels, (left, right), strict=True)
                 ):
                     image.paste(f.to_image(), (n * SHAPE[1], 28))
                     draw.text(
@@ -293,7 +293,7 @@ def compare(folder, step, target, paths):
                     )
                 yield image
 
-    encode(folder / f"gallery-{step}-{target}.mp4", frames(), 240)
+    encode(movie or folder / f"gallery-{step}-{target}.mp4", frames(), 240)
 
 
 def diagnose(path, seed, region, initial_index):

@@ -251,6 +251,15 @@ python tools/ddgi/static180/sun_hybrid.py --seed 73 --target 654578
 
 完了したフレームをパイプで読み、集計とエンコードに渡す。4秒の比較動画には操作前60枚と操作後180枚を使い、全240枚の復号時刻を照合する。HDR連番のディスク書き出しは行わない。両操作で数値合格した場合は動画で振動を確認し、予算半減とシード91・113で追試する。両方式とも不合格なら、高予算の同じ更新則でも遅れや振動が残るかを測る。[生成物の保管と削除](../guides/development.md#課題別の生成物の保管と削除)
 
+#### 点灯時の増光制限を比較する
+
+上の試験の暗状態・点灯参照・受光マスクを共用し、均等配分の標準方式と、増光差を1/4にする分岐だけを外した計測用ビルドを再実行する。引数には参照の安定条件を満たした回廊の出力ディレクトリを指定する。各フレームの実レイ数の7分類とプローブ別照明レイ数が一致することを照合する。3〜4秒の各区画について、その時点までの表示輝度の最大値から、その後どれだけ暗く戻ったかも測る。単調に明るくなる区画の戻り幅はゼロになる。
+
+```powershell
+python tools/ddgi/static180/build.py --sun-hybrid-unclamped
+python tools/ddgi/static180/sun_unclamped.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
+```
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)

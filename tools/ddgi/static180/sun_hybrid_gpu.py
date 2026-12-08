@@ -16,13 +16,13 @@ FULL = np.full(PROBES, 224, dtype="u1")
 
 
 @contextmanager
-def renderer(seed, initial=None, save=None, taps=False, validate=False):
+def renderer(seed, initial=None, save=None, taps=False, validate=False, *, executable=None):
     folder = BASE / "receiver" if taps else BASE
     env = os.environ.copy()
     if validate:
         env["STATIC180_VALIDATE"] = "1"
     command = [
-        folder / "capture.exe",
+        executable or folder / "capture.exe",
         DEFAULT_FIXTURE,
         str(seed),
         initial or "-",

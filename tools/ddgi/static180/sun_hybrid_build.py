@@ -5,7 +5,7 @@ import shutil
 from build import HERE, compile_shader, replace
 
 
-def configure(renderer, driver):
+def configure(renderer, driver, *, unclamped=False):
     # copytree preserves the repository timestamp. The last receiver build in
     # this target directory used a different registry under the same path.
     (renderer / "src/shader_assets/digests.json").touch()
@@ -77,6 +77,13 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
     }""",
     )
     blend = shaders / "blend.comp"
+    if unclamped:
+        replace(
+            blend,
+            "                    if (dot(delta, vec3(.2126, .7152, .0722)) > 0.1)\n"
+            "                        delta *= 0.25;\n",
+            "",
+        )
     replace(
         blend,
         "const uint first = fixedRayCount, end = raysPerProbe;",
