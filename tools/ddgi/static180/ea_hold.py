@@ -55,7 +55,8 @@ def response(series):
     )
 
 
-def capture(exe, checkpoint, refs, region, view, warm, name, seed, cache, stack):
+def capture(exe, checkpoint, refs, region, view, warm, name, seed, cache, stack,
+            *, short_display=False, shaded_endpoints=None):
     dark, lit = refs
     valid = dark["valid"]
     mask = region.keep & (abs(lit["display"] - dark["display"]) >= 3)
@@ -108,8 +109,9 @@ def capture(exe, checkpoint, refs, region, view, warm, name, seed, cache, stack)
                 cost = 1 + total[5] / max(1, total[2])
                 debt += TARGET - total.sum()
                 if audit:
-                    state = stats(cache, stride=5 if ratio else 4)[valid]
-                    row = snapshot(state, index, 64 if ratio else 96)
+                    five_records = ratio or short_display
+                    state = stats(cache, stride=5 if five_records else 4)[valid]
+                    row = snapshot(state, index, 64 if five_records else 96)
                     if ratio:
                         age = state[:, :, 3, 0]
                         peak = state[:, :, 4, 3]
@@ -149,7 +151,10 @@ def capture(exe, checkpoint, refs, region, view, warm, name, seed, cache, stack)
                         pixels = display(rgb)
                     else:
                         shaded = frame(index, 10 | int(phase != "on"), q)[2]
-                        pixels = display(shaded[:, :, :3].astype("f4") / 16)
+                        linear = shaded[:, :, :3].astype("f4") / 16
+                        pixels = display(linear)
+                        if shaded_endpoints is not None and i == count - 1:
+                            shaded_endpoints[phase] = linear @ WEIGHTS, pixels @ WEIGHTS
                     for packet in stream.encode(
                         av.VideoFrame.from_ndarray(pixels, format="rgb24")
                     ):
@@ -255,6 +260,20 @@ def prepare_checkpoint(source, init, ratio):
     del state
 
 
+def courtyard_fixture(cache):
+    courtyard = cache / "courtyard"
+    courtyard.mkdir()
+    for p in ("tri.bin", "world.bin"):
+        (courtyard / p).hardlink_to(DEFAULT_FIXTURE / p)
+    shutil.copytree(DEFAULT_FIXTURE / "scene", courtyard / "scene", copy_function=shutil.copyfile)
+    scene = courtyard / "scene/scene.json"
+    config = json.loads(scene.read_bytes())
+    views = config["settings"]["views"]
+    views["gallery"] = views["renderer"]
+    write_json(scene, config)
+    return courtyard
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sun", type=Path)
@@ -284,20 +303,7 @@ def main():
         cache = Path(temp)
         init = cache / "initial"
         prepare_checkpoint(baseline / "sun-dark", init, args.ratio)
-        courtyard = cache / "courtyard"
-        courtyard.mkdir()
-        for p in ("tri.bin", "world.bin"):
-            (courtyard / p).hardlink_to(DEFAULT_FIXTURE / p)
-        shutil.copytree(
-            DEFAULT_FIXTURE / "scene",
-            courtyard / "scene",
-            copy_function=shutil.copyfile,
-        )
-        scene = courtyard / "scene/scene.json"
-        config = json.loads(scene.read_bytes())
-        views = config["settings"]["views"]
-        views["gallery"] = views["renderer"]
-        write_json(scene, config)
+        courtyard = courtyard_fixture(cache)
         matched = None
         for view, warm in (("gallery", 0), ("gallery", 600), ("courtyard", 600)):
             gpu.DEFAULT_FIXTURE = DEFAULT_FIXTURE if view == "gallery" else courtyard

@@ -6,7 +6,7 @@ from build import HERE, replace
 def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=None):
     rust = renderer / "src/ddgi.rs"
     main = driver / "src/main.rs"
-    stride = 5 if hold_define == "EA_RATIO" else 4
+    stride = 5 if hold_define and hold_define != "EA_HOLD" else 4
     words = stride * ea_bins if ea_bins else 3  # vec4 records per probe
     replace(rust, "counts: &[u8])", "counts: &[u8], adaptive: bool)")
     replace(

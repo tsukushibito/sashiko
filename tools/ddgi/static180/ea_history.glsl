@@ -1,6 +1,10 @@
 // Equations and constants from Barre-Brisebois et al., Ray Tracing Gems
 // chapter 25, listing "MultiscaleMeanEstimator". State and samples are linear RGB.
 const vec3 estimatorWeights = vec3(0.299, 0.587, 0.114);
+#if defined(EA_PERSISTENT) || defined(EA_SHORT_RELAXED) || defined(EA_SHORT)
+#define EA_SHORT_DISPLAY
+#define EA_RATIO
+#endif
 void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gain) {
     vec4 previous = atlas[addr];
     vec4 recent = atlas[addr + 1u]; // short RGB mean and smoothed inconsistency
@@ -25,8 +29,26 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     // While tracking, the displayed estimate cannot keep its own detector active.
     // When held, a persistent offset can also wake a slow or previously missed change.
     float evidence = held ? max(trendPower, signal) : trendPower;
-    monitor.y = evidence >= 0.64 * noise ? min(4., monitor.y + 1.) : 0.;
-    if (monitor.y >= 4.) {
+#ifdef EA_SHORT_RELAXED
+    float threshold = held ? 0.16 : 0.64;
+#else
+    float threshold = 0.64;
+#endif
+    bool change;
+#ifdef EA_PERSISTENT
+    if (held) {
+        float drift = dot(estimatorWeights, difference) * inversesqrt(noise);
+        float direction = abs(drift) >= 0.25 ? sign(drift) : 0.;
+        monitor.y = direction * (1. + max(0., direction * monitor.y));
+        change = signal >= 1.44 * noise || abs(monitor.y) >= 12.;
+        if (change) monitor.y = 0.;
+    } else
+#endif
+    {
+        monitor.y = evidence >= threshold * noise ? min(4., monitor.y + 1.) : 0.;
+        change = monitor.y >= 4.;
+    }
+    if (change) {
         monitor.z += held ? 1. : 0.;
         recent.w = max(previous.w, targetGain);
         monitor.x = 0.;
@@ -68,7 +90,11 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     atlas[addr + 3u] = vec4(observation, float(frame.x + 1u));
 #endif
 #endif
+#ifdef EA_SHORT_DISPLAY
+    atlas[addr] = vec4(mix(previous.rgb, recent.rgb, gain), gain);
+#else
     atlas[addr] = vec4(mix(previous.rgb, limited, gain), gain);
+#endif
     atlas[addr + 1u] = recent;
     atlas[addr + 2u] = spread;
 }

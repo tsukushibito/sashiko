@@ -1,0 +1,339 @@
+{
+  "seed": 73,
+  "executables": {
+    "EA": "ef5866095f2f076240f2adcfb010eb17b87753ebb126540a7cc0b3ef8d8cc552",
+    "Short 0.8": "b418b8a6d692ac8db381a5687171580dd5b30b46f7e2aad0a0926d328fd30682",
+    "Short 0.4": "51d1540524f21ced2f4bb242e06045f1b7fa0f5a20d5698abb3f2e081dc9bb20",
+    "Persistent": "2a970739baa6a27ae0b3d07364323188b4680b8c22e255897035448ec1dd990a"
+  },
+  "courtyard": {
+    "EA": {
+      "vs_ea": {
+        "on": {
+          "too_dark": 0,
+          "too_bright": 0,
+          "display_mae": 0.0
+        },
+        "off": {
+          "too_dark": 0,
+          "too_bright": 0,
+          "display_mae": 0.0
+        }
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 1,
+        "on_late_reversals": 20,
+        "on_delayed_jump_blocks": 80
+      }
+    },
+    "Short 0.8": {
+      "dark_180": {
+        "held": 221436,
+        "total": 227376,
+        "updated": 221688,
+        "wakes": 0
+      },
+      "dark_540": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221292,
+        "wakes": 0
+      },
+      "dark_600": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 0
+      },
+      "on_180": {
+        "held": 190698,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 108087
+      },
+      "on_540": {
+        "held": 215156,
+        "total": 227376,
+        "updated": 221112,
+        "wakes": 144422
+      },
+      "on_600": {
+        "held": 216029,
+        "total": 227376,
+        "updated": 221184,
+        "wakes": 148989
+      },
+      "off_180": {
+        "held": 106739,
+        "total": 227376,
+        "updated": 221004,
+        "wakes": 266584
+      },
+      "vs_ea": {
+        "on": {
+          "too_dark": 8830,
+          "too_bright": 0,
+          "display_mae": 1.007172703742981
+        },
+        "off": {
+          "too_dark": 72319,
+          "too_bright": 0,
+          "display_mae": 3.520603895187378
+        }
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 87,
+        "on_late_reversals": 21,
+        "on_delayed_jump_blocks": 229
+      }
+    },
+    "Short 0.4": {
+      "dark_180": {
+        "held": 221436,
+        "total": 227376,
+        "updated": 221688,
+        "wakes": 0
+      },
+      "dark_540": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221292,
+        "wakes": 0
+      },
+      "dark_600": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 0
+      },
+      "on_180": {
+        "held": 140545,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 233527
+      },
+      "on_540": {
+        "held": 160674,
+        "total": 227376,
+        "updated": 221112,
+        "wakes": 542666
+      },
+      "on_600": {
+        "held": 161362,
+        "total": 227376,
+        "updated": 221184,
+        "wakes": 592140
+      },
+      "off_180": {
+        "held": 58975,
+        "total": 227376,
+        "updated": 221004,
+        "wakes": 739088
+      },
+      "vs_ea": {
+        "on": {
+          "too_dark": 0,
+          "too_bright": 15,
+          "display_mae": 0.7302646040916443
+        },
+        "off": {
+          "too_dark": 72319,
+          "too_bright": 0,
+          "display_mae": 3.520603895187378
+        }
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 44,
+        "on_late_reversals": 62,
+        "on_delayed_jump_blocks": 24
+      }
+    },
+    "Persistent": {
+      "dark_180": {
+        "held": 221436,
+        "total": 227376,
+        "updated": 221688,
+        "wakes": 0
+      },
+      "dark_540": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221292,
+        "wakes": 0
+      },
+      "dark_600": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 0
+      },
+      "on_180": {
+        "held": 137226,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 235408
+      },
+      "on_540": {
+        "held": 158121,
+        "total": 227376,
+        "updated": 221112,
+        "wakes": 556593
+      },
+      "on_600": {
+        "held": 160028,
+        "total": 227376,
+        "updated": 221184,
+        "wakes": 607152
+      },
+      "off_180": {
+        "held": 59861,
+        "total": 227376,
+        "updated": 221004,
+        "wakes": 758010
+      },
+      "vs_ea": {
+        "on": {
+          "too_dark": 0,
+          "too_bright": 3,
+          "display_mae": 0.7483130693435669
+        },
+        "off": {
+          "too_dark": 72319,
+          "too_bright": 0,
+          "display_mae": 3.520603895187378
+        }
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 66,
+        "on_late_reversals": 30,
+        "on_delayed_jump_blocks": 39
+      }
+    },
+    "ray_count_hashes": {
+      "dark": "4be69a1d1aad29388c5afc67918f2dacffab87dd57399047b4788627305f5cd7",
+      "first_on_180": "7e8973a20fadfe3378cadbb06826e0c9b643077eb0caf877c4f594adb5ac973f",
+      "on": "c737a09ff5f406b5b8ae049c2b4fc63cc1899e921eca51b6ef3bd42c0ac12469",
+      "off": "c0526aacd6370f39e082a335b1d8c3abd21ee630b6bfb24543f9e2a752852477"
+    }
+  },
+  "gallery": {
+    "EA": {
+      "on": {
+        "blocks": 205,
+        "reached": 105,
+        "accurate": 99,
+        "p95_error": 0.7833682191635605
+      },
+      "off": {
+        "blocks": 205,
+        "reached": 72,
+        "accurate": 70,
+        "p95_error": 2.0520379647103812
+      },
+      "steady": {
+        "within_two": 144,
+        "zero": 0,
+        "p95": 5.005098035600437
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 6,
+        "on_late_reversals": 28,
+        "on_delayed_jump_blocks": 127
+      }
+    },
+    "Persistent": {
+      "dark_180": {
+        "held": 221436,
+        "total": 227376,
+        "updated": 221688,
+        "wakes": 0
+      },
+      "dark_540": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221292,
+        "wakes": 0
+      },
+      "dark_600": {
+        "held": 222444,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 0
+      },
+      "on_180": {
+        "held": 137226,
+        "total": 227376,
+        "updated": 221544,
+        "wakes": 235408
+      },
+      "on_540": {
+        "held": 158121,
+        "total": 227376,
+        "updated": 221112,
+        "wakes": 556593
+      },
+      "on_600": {
+        "held": 160028,
+        "total": 227376,
+        "updated": 221184,
+        "wakes": 607152
+      },
+      "on": {
+        "blocks": 205,
+        "reached": 202,
+        "accurate": 47,
+        "p95_error": 4.5599779020050715
+      },
+      "off_180": {
+        "held": 59861,
+        "total": 227376,
+        "updated": 221004,
+        "wakes": 758010
+      },
+      "off": {
+        "blocks": 205,
+        "reached": 205,
+        "accurate": 205,
+        "p95_error": 0.04831308393845051
+      },
+      "steady": {
+        "within_two": 67,
+        "zero": 0,
+        "p95": 10.930564231744123
+      },
+      "display": {
+        "blocks": 1776,
+        "on_early_reversals": 201,
+        "on_late_reversals": 289,
+        "on_delayed_jump_blocks": 968
+      }
+    },
+    "ray_count_hashes": {
+      "dark": "4be69a1d1aad29388c5afc67918f2dacffab87dd57399047b4788627305f5cd7",
+      "first_on_180": "7e8973a20fadfe3378cadbb06826e0c9b643077eb0caf877c4f594adb5ac973f",
+      "on": "c737a09ff5f406b5b8ae049c2b4fc63cc1899e921eca51b6ef3bd42c0ac12469",
+      "off": "c0526aacd6370f39e082a335b1d8c3abd21ee630b6bfb24543f9e2a752852477"
+    },
+    "high_budget": {
+      "EA": {
+        "blocks": 205,
+        "accurate": 111,
+        "stable_and_accurate": 75,
+        "stable_but_inaccurate": 69,
+        "error_p95": 10.470657875582015
+      },
+      "Persistent": {
+        "blocks": 205,
+        "accurate": 38,
+        "stable_and_accurate": 11,
+        "stable_but_inaccurate": 56,
+        "error_p95": 24.252810490352125
+      }
+    }
+  }
+}
