@@ -214,6 +214,26 @@ Sponzaの回廊と中庭でカメラ、露出、シード73、静的チェーン
 
 実行は `python tools/ddgi/static180/build.py --natural-curves` と `python tools/ddgi/static180/natural_movies.py`、局所版は同じビルドの `--local-curves` と `python tools/ddgi/static180/local_movies.py`。MP4と各条件の数値・対応表は `task-runs/sashiko-ygej/natural-curves/sun-73/` と `task-runs/sashiko-ygej/local-response/receiver-73/` に保存する。
 
+<a id="sun-allocation"></a>
+
+### 太陽点灯時の配分と壁のムラ
+
+共通の暗い4096フレーム履歴から、RTX 3060、seed 73、初期α＝1の自然減衰で点灯する。現行の静的チェーンと、本数を距離・既存輝度で配る候補、本数を距離のみで配る候補を比較する。後二者は同じ既存の配分用サンプラーで、プローブ内の八分空間に本数を均等に割り振る。動的チェーンと方向履歴の更新則は全条件で共通。本数ガイドの輝度補正の効果は後二者の差で測る。
+
+リポジトリルートで次を実行する。既存の太陽試験と同じSponza素材、点灯・消灯の履歴、マスクを使う。
+
+```powershell
+python tools/ddgi/static180/build.py --sun-allocation
+python tools/ddgi/static180/build.py --sun-receiver
+python tools/ddgi/static180/sun_allocation.py
+```
+
+実験専用のGPU計数は分類・パイロット・静的・動的・逆方向・影・再配置の7種。候補は同じ視点・操作の現行走の各フレームの実費を目標に、累積差を保って次の静的本数を調整する。全区間平均の差が0.1%を超えた走は比較から外す。各走の `budget.json` に先頭60枚の累計、16枚ごとの小計と目標差、各フレームの内訳を保存する。
+
+回廊天井・中庭の柱について、点灯後60枚目の公開アトラスとフレーム定数で受光面の8点補間を再実行する。正の重みで寄与した全プローブについて、各64方向の初観測フレーム（1始まり、0は未観測）と1・16・60・960・3600枚時点の累積観測数を `receiver-observations.npz` に保存する。照明履歴の96回上限に達した後も観測数を数える。領域平均、領域内の参照残差の標準偏差、12×12画素ブロック平均の参照残差の標準偏差を毎フレーム記録する。読戻しは実験用Graphのフレーム完了後に消費する。
+
+匿名動画は `task-runs/sashiko-ygej/sun-allocation/screen-*/on/clips/` に出力する。各面を等倍・60 fpsで同期し、先頭1秒は操作前、続く60秒は自然減衰。途中のまだらと末尾10秒のムラ・ちらつきを視点別に判定する。開票前に `on/ratings.json` に視点名ごとの `mp4`（動画のSHA-256）と `accepted`（合格した面番号の配列）を保存する。両視点で合格した候補は `sun_allocation.py --off <回廊の面番号>` で消灯も匿名比較する。消灯の基準面には以前合格した回廊①・中庭②の元HDRを使う。
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)

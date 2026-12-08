@@ -12,16 +12,17 @@ from flicker_study import BASE, ROOT
 RECEIVER = BASE / "receiver"
 
 
-def build():
+def build(base=BASE):
     renderer = ROOT / "crates/sashiko-renderer"
-    dest = RECEIVER / "crates/sashiko-renderer/standard-shaders/vulkan"
+    receiver = base / "receiver"
+    dest = receiver / "crates/sashiko-renderer/standard-shaders/vulkan"
     shutil.copytree(renderer / "standard-shaders/vulkan", dest, dirs_exist_ok=True)
     tools = ROOT / "tools/shaders"
     catalog = json.loads((tools / "standard-programs.json").read_bytes())
     flags = json.loads((tools / "dxil-toolchain.json").read_bytes())["dxc_arguments"]
-    stage = RECEIVER / "hlsl"
+    stage = receiver / "hlsl"
     stage.mkdir(exist_ok=True)
-    registry = BASE / "src/crates/sashiko-renderer/src/shader_assets/digests.json"
+    registry = base / "src/crates/sashiko-renderer/src/shader_assets/digests.json"
     original = registry.read_bytes()
     digests = json.loads(original)
     for name, item in catalog["modules"].items():
@@ -99,14 +100,14 @@ def build():
                 "--features",
                 "counters",
                 "--manifest-path",
-                BASE / "src/capture/Cargo.toml",
+                base / "src/capture/Cargo.toml",
                 "--target-dir",
                 ROOT / "target",
             ],
             check=True,
         )
         shutil.copyfile(
-            ROOT / "target/release/ddgi-capture.exe", RECEIVER / "capture.exe"
+            ROOT / "target/release/ddgi-capture.exe", receiver / "capture.exe"
         )
     finally:
         registry.write_bytes(original)

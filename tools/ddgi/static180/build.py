@@ -32,10 +32,14 @@ def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
 def main():
     mode = sys.argv[1:]
     local = mode == ["--local-curves"]
-    natural = local or mode == ["--natural-curves"]
+    allocation = mode == ["--sun-allocation"]
+    natural = local or allocation or mode == ["--natural-curves"]
     curves = natural or mode == ["--curves"]
     out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
-    if mode == ["--flicker"]:
+    if mode == ["--sun-receiver"]:
+        out = OUT.parent / "sun-allocation/tap-build"
+        mode = ["--flicker"]
+    elif mode == ["--flicker"]:
         out = OUT.parent / "flicker180"
     elif mode == ["--history"]:
         out = OUT.parent / "history180"
@@ -46,11 +50,13 @@ def main():
         mode = ["--frame-history"]
     elif curves:
         out = OUT.parent / ("local-response" if local else "natural-curves" if natural else "curves")
+        if allocation:
+            out = OUT.parent / "sun-allocation"
         mode = ["--frame-history"]
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -128,6 +134,10 @@ def main():
         from frame_shader import instrument
 
         instrument(renderer, shaders, curves=curves, natural=natural, local=local)
+        if allocation:
+            from sun_allocation_build import shaders_for_allocation
+
+            shaders_for_allocation(renderer, shaders)
     if mode == ["--decay"]:
         from decay_shader import instrument
 
@@ -215,6 +225,10 @@ def main():
         from curve_build import configure_driver
 
         configure_driver(driver / "src/main.rs", natural=natural)
+        if allocation:
+            from sun_allocation_build import driver_for_allocation
+
+            driver_for_allocation(driver / "src/main.rs")
     if local:
         from local_build import configure_driver as local_driver
 
@@ -237,6 +251,10 @@ def main():
             check=True,
         )
         shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", out / (name + ".exe"))
+    if sys.argv[1:] == ["--sun-receiver"]:
+        from flicker_receiver import build as build_receiver
+
+        build_receiver(out)
 
 
 if __name__ == "__main__":
