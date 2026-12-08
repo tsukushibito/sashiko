@@ -7,6 +7,8 @@ def configure_estimator(blend, bins, *, hold_define=None, stride=4):
     source = (HERE / "ea_history.glsl").read_text(encoding="utf-8")
     if hold_define:
         source = f"#define {hold_define}\n" + source
+    if hold_define == "EA_HISTORY_CAUSE":
+        source = "#define EA_PERSISTENT\n" + source + (HERE / "history_cause.glsl").read_text()
     replace(
         blend, "float classify(", f"#define EA_BINS {bins}\n#define EA_STRIDE {stride}u\n{source}\nfloat classify("
     )
@@ -40,5 +42,9 @@ def configure_estimator(blend, bins, *, hold_define=None, stride=4):
                     filtered = atlas[address].rgb;
 #endif
                     next = pow(max(filtered, vec3(0)), vec3(0.2));
+#ifdef EA_HISTORY_CAUSE
+                    vec3 standard = updateControls(address, raw);
+                    if ((plan[2u * slots + probe] & 256u) != 0u) next = standard;
+#endif
 """,
     )
