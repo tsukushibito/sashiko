@@ -12,9 +12,8 @@ from flicker_study import BASE, ROOT
 RECEIVER = BASE / "receiver"
 
 
-def build(base=BASE, *, geometry=False):
+def compile_forward(receiver, registry, patch):
     renderer = ROOT / "crates/sashiko-renderer"
-    receiver = base / ("receiver-geometry" if geometry else "receiver")
     dest = receiver / "crates/sashiko-renderer/standard-shaders/vulkan"
     shutil.copytree(renderer / "standard-shaders/vulkan", dest, dirs_exist_ok=True)
     tools = ROOT / "tools/shaders"
@@ -22,9 +21,7 @@ def build(base=BASE, *, geometry=False):
     flags = json.loads((tools / "dxil-toolchain.json").read_bytes())["dxc_arguments"]
     stage = receiver / "hlsl"
     stage.mkdir(exist_ok=True)
-    registry = base / "src/crates/sashiko-renderer/src/shader_assets/digests.json"
-    original = registry.read_bytes()
-    digests = json.loads(original)
+    digests = json.loads(registry.read_bytes())
     for name, item in catalog["modules"].items():
         if (
             item["source"] != "forward/pbr.frag.hlsl"
@@ -34,6 +31,35 @@ def build(base=BASE, *, geometry=False):
         group = catalog["groups"][item["group"]]
         for source in [*group["includes"], item["source"]]:
             shutil.copyfile(renderer / "shaders" / source, stage / Path(source).name)
+        patch(stage)
+        frag = stage / "pbr.frag.hlsl"
+        defines = [a for define in item["defines"] for a in ("-D", define)]
+        output = dest / (name + ".spv")
+        subprocess.run(
+            [
+                "dxc",
+                *flags,
+                "-T",
+                "ps_6_0",
+                *defines,
+                str(frag),
+                *group["spirv_arguments"],
+                "-Fo",
+                str(output),
+            ],
+            check=True,
+        )
+        subprocess.run(["spirv-val", "--target-env", "vulkan1.3", output], check=True)
+        digests[name][0] = hashlib.sha256(output.read_bytes()).hexdigest()
+    return digests
+
+
+def build(base=BASE, *, geometry=False):
+    receiver = base / ("receiver-geometry" if geometry else "receiver")
+    registry = base / "src/crates/sashiko-renderer/src/shader_assets/digests.json"
+    original = registry.read_bytes()
+
+    def patch(stage):
         shader = stage / "probe_volume.hlsli"
         replace(
             shader,
@@ -79,24 +105,8 @@ def build(base=BASE, *, geometry=False):
         return ddgi_level(input.world_position,surface.normal,surface.geometric_normal,dims,0u,grid,edge);
     BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);""",
         )
-        defines = [a for define in item["defines"] for a in ("-D", define)]
-        output = dest / (name + ".spv")
-        subprocess.run(
-            [
-                "dxc",
-                *flags,
-                "-T",
-                "ps_6_0",
-                *defines,
-                str(frag),
-                *group["spirv_arguments"],
-                "-Fo",
-                str(output),
-            ],
-            check=True,
-        )
-        subprocess.run(["spirv-val", "--target-env", "vulkan1.3", output], check=True)
-        digests[name][0] = hashlib.sha256(output.read_bytes()).hexdigest()
+
+    digests = compile_forward(receiver, registry, patch)
     # Import only these exact compiled modules in the private receiver executable.
     try:
         registry.write_text(json.dumps(digests), encoding="ascii")

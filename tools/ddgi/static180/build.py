@@ -34,6 +34,7 @@ def main():
     local = mode == ["--local-curves"]
     allocation = mode == ["--sun-allocation"]
     unclamped = mode == ["--sun-hybrid-unclamped"]
+    spatial = {"--ea-spatial-mild": 0.5, "--ea-spatial-strong": 1.0}
     hold_modes = {
         "--ea-hold": "EA_HOLD",
         "--ea-ratio": "EA_RATIO",
@@ -43,6 +44,7 @@ def main():
         "--ea-persistent-audit": "EA_PERSISTENT_AUDIT",
         "--ea-normalization": "EA_NORMALIZATION",
         "--ea-history-cause": "EA_HISTORY_CAUSE",
+        **dict.fromkeys(spatial, "EA_PERSISTENT"),
     }
     hold_define = hold_modes.get(mode[0]) if len(mode) == 1 else None
     ea = hold_define is not None or mode in (["--ea-history"], ["--ea-direction-history"])
@@ -73,7 +75,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--ea-spatial-mild|--ea-spatial-strong|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -253,6 +255,10 @@ def main():
     if hybrid:
         from sun_hybrid_build import configure
 
+        if mode[0] in spatial:
+            from spatial_weights import configure_weights
+
+            configure_weights(out, renderer, spatial[mode[0]])
         configure(renderer, driver, unclamped=unclamped or adaptive_history, adaptive_history=adaptive_history,
                   ea_bins=(36 if hold_define or mode == ["--ea-direction-history"] else 1) if ea else 0,
                   hold_define=hold_define)
