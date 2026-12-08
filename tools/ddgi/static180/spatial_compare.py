@@ -21,19 +21,18 @@ FRAMES = 600
 CLIP = list(range(180)) + list(range(540, 600))
 
 
-def capture(mode, budget, warm, first, dark, region, mask, panel, expected):
-    folder = RUN / MODES[mode]
+def capture(folder, budget, warm, first, dark, region, mask, panel, expected, *, assets=False, save=None):
     valid = dark["valid"]
     fixed = valid.astype("u1") * 224
     debt, overhead, cost = 0., 32 * gpu.PROBES, 1.4
     signature = hashlib.sha256()
     series, codes = [], []
     clip_index = {frame: index for index, frame in enumerate(CLIP)}
-    with gpu.renderer(73, warm, executable=folder / "capture.exe",
-                      taps=False if mode == "original" else folder, validate=True) as render:
+    with gpu.renderer(73, warm, save, executable=folder / "capture.exe", taps=assets, validate=True) as render:
         for i in range(FRAMES):
             q = fixed if budget == "high" else gpu.quotas(valid, dark["guide"], (TARGET + debt - overhead) / cost, False, i)
-            counts, _, hdr = render(first + i, 2, q)
+            flags = 6 if save is not None and i == FRAMES-1 else 2
+            counts, _, hdr = render(first + i, flags, q)
             np.testing.assert_array_equal(counts[:, 2], q)
             signature.update(counts[:, :7].tobytes())
             totals = counts[:, :7].sum(axis=0).astype("i8")
@@ -49,7 +48,7 @@ def capture(mode, budget, warm, first, dark, region, mask, panel, expected):
                 if panel is not None and i in clip_index:
                     panel[clip_index[i]] = pixels
     if signature.hexdigest() != expected:
-        raise ValueError(f"{mode}/{budget}: ray counts differ from original")
+        raise ValueError(f"{folder.name}/{budget}: ray counts differ from original")
     return np.array(series), np.array(codes)
 
 
@@ -99,7 +98,7 @@ def score(series, codes, refs, coords, groups, baseline):
 def movie(panels):
     w, h = SHAPE[::-1]
     for j, frame in enumerate(CLIP):
-        strip = Image.new("RGB", (3*w, h+24))
+        strip = Image.new("RGB", (len(panels)*w, h+24))
         draw = ImageDraw.Draw(strip)
         for k, (mode, panel) in enumerate(panels.items()):
             strip.paste(Image.fromarray(panel[j]), (k*w, 24))
@@ -171,8 +170,10 @@ def main():
                 print(budget, mode, flush=True)
                 if budget == "low":
                     panels[mode] = np.memmap(work / f"{mode}.rgb", "u1", "w+", shape=(len(CLIP), *SHAPE, 3))
-                series, codes = capture(mode, budget, warm, first+600, dark, region, mask,
-                                        panels.get(mode), result[budget]["ray_hash"])
+                folder = RUN / MODES[mode]
+                series, codes = capture(folder, budget, warm, first+600, dark, region, mask,
+                                        panels.get(mode), result[budget]["ray_hash"],
+                                        assets=False if mode == "original" else folder)
                 if mode == "original":
                     baseline = series[-60:].mean(0)
                     if budget == "high":

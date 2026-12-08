@@ -34,7 +34,8 @@ def main():
     local = mode == ["--local-curves"]
     allocation = mode == ["--sun-allocation"]
     unclamped = mode == ["--sun-hybrid-unclamped"]
-    spatial = {"--ea-spatial-mild": 0.5, "--ea-spatial-strong": 1.0}
+    spatial = {"--ea-spatial-mild": (0.5, 0.5), "--ea-spatial-strong": (1.0, 1.0),
+               "--ea-spatial-screen": (1.0, 0.0), "--ea-spatial-feedback": (0.0, 1.0)}
     hold_modes = {
         "--ea-hold": "EA_HOLD",
         "--ea-ratio": "EA_RATIO",
@@ -75,7 +76,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--ea-spatial-mild|--ea-spatial-strong|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--ea-spatial-mild|--ea-spatial-strong|--ea-spatial-screen|--ea-spatial-feedback|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -258,10 +259,14 @@ def main():
         if mode[0] in spatial:
             from spatial_weights import configure_weights
 
-            configure_weights(out, renderer, spatial[mode[0]])
+            configure_weights(out, renderer, *spatial[mode[0]])
         configure(renderer, driver, unclamped=unclamped or adaptive_history, adaptive_history=adaptive_history,
                   ea_bins=(36 if hold_define or mode == ["--ea-direction-history"] else 1) if ea else 0,
                   hold_define=hold_define)
+        if mode in (["--ea-spatial-screen"], ["--ea-spatial-feedback"]):
+            # A frozen indirect draw publishes the restored buffers without writing any tap selector.
+            replace(driver / "src/main.rs", "} else {\n            let camera = DdgiCamera {",
+                    "} else if flags & 4096 == 0 {\n            let camera = DdgiCamera {")
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
         if hybrid and name == "timing":
             continue
