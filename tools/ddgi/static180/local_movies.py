@@ -1,5 +1,6 @@
 """Local material swap and translating diffuse board against a white receiver."""
 
+import argparse
 import json
 
 import numpy as np
@@ -113,8 +114,30 @@ def take(view, step, center, dest, op, history, denom, phase, count):
     )
 
 
-def references(view):
+def positions(view):
+    # Preserve the original run directories and refine the strongest two-sided
+    # color change measured in the independent swap references.
+    yield from SITES[view]
+    measured = []
     for site, center in enumerate(SITES[view], 1):
+        record = ROOT / f"{view}-site-{site}/swap-contrast.json"
+        if record.exists():
+            contrast = json.loads(record.read_bytes())
+            measured.append((min(-contrast["old_red"], contrast["new_red"]), center))
+    if not measured:
+        return
+    _, (x, y, z) = max(measured)
+    for radius in (0.25, 0.5):
+        for dx, dy, dz in (
+            (0, 0, 1), (0, 0, -1), (1, 0, 0), (-1, 0, 0),
+            (0, 1, 0), (0, -1, 0), (1, 0, 1), (-1, 0, -1),
+            (1, 0, -1), (-1, 0, 1), (0, 1, -1), (0, -1, 1),
+        ):
+            yield tuple(round(a + radius * d, 3) for a, d in zip((x, y, z), (dx, dy, dz)))
+
+
+def references(view):
+    for site, center in enumerate(positions(view), 1):
         regions = wall_regions(view, center)
         if any(mask.sum() < 200 for mask, axis in regions.values()):
             continue
@@ -141,10 +164,10 @@ def references(view):
     raise ValueError(f"No visible old/new color-transfer reference in {view}")
 
 
-def main():
+def main(views=VIEWS):
     ROOT.mkdir(parents=True, exist_ok=True)
     order = blind_order(ROOT, {v: [1, 4] for v in VIEWS})
-    for view in VIEWS:
+    for view in views:
         center, regions, pairs = references(view)
         for step, (before, after) in pairs.items():
             control = ROOT / f"{view}-{step}-control"
@@ -181,4 +204,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--view", choices=VIEWS, help="capture only this view")
+    args = parser.parse_args()
+    main((args.view,) if args.view else VIEWS)

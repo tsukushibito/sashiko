@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -115,7 +116,18 @@ def blind_order(folder, cases):
     path = folder / "private-key.json"
     if not path.exists():
         rng = secrets.SystemRandom()
-        write_json(path, {v: rng.sample(cases[v], len(cases[v])) for v in VIEWS})
+        # Independent view captures may start together. Publish the complete
+        # mapping once so both renders use the same assignments on retries.
+        with TemporaryDirectory(dir=folder) as temp:
+            draft = Path(temp) / "key.json"
+            write_json(draft, {v: rng.sample(cases[v], len(cases[v])) for v in VIEWS})
+            try:
+                if os.name == "nt":
+                    draft.rename(path)  # Windows rename fails if the target exists.
+                else:
+                    path.hardlink_to(draft)
+            except FileExistsError:
+                pass
     order = json.loads(path.read_bytes())
     if any(sorted(order[v]) != sorted(cases[v]) for v in VIEWS):
         raise ValueError("blind key belongs to a different round")
