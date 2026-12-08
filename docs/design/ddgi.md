@@ -273,6 +273,20 @@ python tools/ddgi/static180/build.py --adaptive-history
 python tools/ddgi/static180/adaptive_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
 ```
 
+#### EA公開の MultiscaleMeanEstimator を照度更新に使う
+
+[Ray Tracing Gems 第25章の公開リスト（PDFの26–27ページ）](https://media.contentapi.ea.com/content/dam/ea/seed/presentations/2019-ray-tracing-gems-chapter-25-barre-brisebois-et-al.pdf#page=26)に従い、線形RGBで外れ値の抑制、短期平均と分散、長期平均との差の正規化と平滑化、分散によるブレンド低減、追従係数、長期平均の更新を順に計算する。短期平均係数0.08を含む定数を共通にし、当回の追従係数には更新前の分散低減係数を使う。ガンマ5はアトラスの読出し・書込みで変換する。候補では従来の急減光・最小ステップ・増光制限を重ねない。
+
+[EAの2024年講演](https://advances.realtimerendering.com/s2024/content/EA-GIBS2/Apers_Advances-s2024_Shipping-Dynamic-GI.pdf#page=19)は統計を各プローブに1組持つと説明している。方向タイルとの接続はこの実験で定義した。主条件では各点の有効レイの重み付き平均を推定器に渡し、RGBごとの外れ値抑制比と追従係数を各方向に共用する。対照では6×6の各照度テクセルに完全な推定器を持ち、コサイン積分後の観測を入力にして、返された長期平均を直接公開する。どちらも距離タイル・光輸送・レイ予算は既存のDDGIを使う。
+
+各方式を変更前96フレームで予熱し、比較直前に公開アトラスと長期平均を共通参照に揃える。試験用アトラス末尾に推定器ごとにFP32のvec4を4個置き、生の入力と更新時刻も保存する。連続した実機チェックポイントから各更新の全統計を別実装の倍精度CPU式と照合する。太陽の静止は点灯したまま600枚更新して末尾240枚を比較する。太陽・スポットのON/OFFは簡略版と同じ240枚で採点し、実レイ数とプローブ別照明本数を照合する。未公開のGIBSの他の処理はこの比較の対象外である。
+
+```powershell
+python tools/ddgi/static180/build.py --ea-history
+python tools/ddgi/static180/build.py --ea-direction-history
+python tools/ddgi/static180/ea_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b task-runs/sashiko-ygej/adaptive-history/gallery-73-0f4f87a5c95b-cca14de2db62
+```
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)

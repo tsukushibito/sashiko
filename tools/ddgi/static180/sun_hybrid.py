@@ -121,7 +121,7 @@ def reference(folder, seed, dark, region, *, executable=None, flags=0, initial=N
 
 
 def measure(folder, seed, step, mode, target, region, *, executable=None, output=None,
-            flags=0, checkpoint=None, post_only=False):
+            flags=0, checkpoint=None, post_only=False, warmup=0):
     path = output or folder / f"{step}-{mode}-{target}"
     path.mkdir(exist_ok=True)
     before = folder / ("dark" if step == "on" else "lit")
@@ -134,7 +134,7 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
     start = int(initial["index"]) + 1
     if target and target < 32 * PROBES + count:
         return None
-    debt, overhead, cost = 0.0, 32 * PROBES, (1.4 if step == "on" else 1.0)
+    debt, overhead, cost = 0.0, 32 * PROBES, (1.0 if step == "off" else 1.4)
     linear, shown, ms, rays, observed = [], [], [], [], []
     movie = path / "after.mp4"
     with renderer(seed, checkpoint or before, path, executable=executable) as frame, av.open(str(movie), "w") as video:
@@ -142,17 +142,18 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
         stream.width, stream.height = SHAPE[::-1]
         stream.pix_fmt = "yuv420p"
         stream.options = {"crf": "10", "preset": "fast"}
-        for i in range(STEPS):
+        for phase in range(warmup + STEPS):
+            i = phase - warmup
             q = (
                 quotas(
-                    valid, guide, (target + debt - overhead) / cost, mode == "wall", i
+                    valid, guide, (target + debt - overhead) / cost, mode == "wall", phase
                 )
                 if target
                 else FULL
             )
             snapshot = i == 179
             counts, elapsed, image = frame(
-                start + i, flags | int(step == "off") | 2 | (4 if snapshot else 0), q
+                start + phase, flags | int(step == "off") | (2 if i >= 0 else 0) | (4 if snapshot else 0), q
             )
             total = counts[:, :7].sum(axis=0).astype("i8")
             actual = counts[:, 2]
@@ -164,6 +165,8 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
                 overhead = total[[0, 1, 3, 4, 6]].sum()
                 cost = 1 + total[5] / max(1, total[2])
                 debt += target - total.sum()
+            if i < 0:
+                continue
             rgb = image[:, :, :3].astype("f4")
             pixels = display(rgb)
             linear.append(region.means(rgb @ WEIGHTS))

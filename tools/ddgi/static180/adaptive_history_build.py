@@ -3,9 +3,10 @@
 from build import HERE, replace
 
 
-def configure_history(renderer, driver, trace, blend):
+def configure_history(renderer, driver, trace, blend, *, ea_bins=0):
     rust = renderer / "src/ddgi.rs"
     main = driver / "src/main.rs"
+    words = 4 * ea_bins if ea_bins else 3  # vec4 records per probe
     replace(rust, "counts: &[u8])", "counts: &[u8], adaptive: bool)")
     replace(
         rust,
@@ -15,15 +16,15 @@ def configure_history(renderer, driver, trace, blend):
     replace(
         rust,
         "(Update, atlas_bytes),\n            (frame_binding",
-        "(Update, atlas_bytes + atlas_bytes / 321 * 3),\n            (frame_binding",
+        f"(Update, atlas_bytes + atlas_bytes / 321 * {words}),\n            (frame_binding",
     )
     replace(
         rust,
         "slot(1, b.atlas, self.atlas_bytes),\n            slot(2, b.frame",
-        "slot(1, b.atlas, self.atlas_bytes + self.atlas_bytes / 321 * 3),\n            slot(2, b.frame",
+        f"slot(1, b.atlas, self.atlas_bytes + self.atlas_bytes / 321 * {words}),\n            slot(2, b.frame",
     )
     replace(
-        main, "tracking.atlas_bytes(),", "tracking.atlas_bytes() + PROBES as u64 * 48,"
+        main, "tracking.atlas_bytes(),", f"tracking.atlas_bytes() + PROBES as u64 * {16 * words},"
     )
     replace(
         main,
@@ -71,8 +72,13 @@ def configure_history(renderer, driver, trace, blend):
     replace(
         blend,
         "uint(atlas.length()) / probeStride",
-        "uint(atlas.length()) / (probeStride + 3u)",
+        f"uint(atlas.length()) / (probeStride + {words}u)",
     )
+    if ea_bins:
+        from ea_history_build import configure_estimator
+
+        configure_estimator(blend, ea_bins)
+        return
     replace(
         blend,
         "float classify(",

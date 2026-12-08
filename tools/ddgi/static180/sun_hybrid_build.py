@@ -5,7 +5,7 @@ import shutil
 from build import HERE, compile_shader, replace
 
 
-def configure(renderer, driver, *, unclamped=False, adaptive_history=False):
+def configure(renderer, driver, *, unclamped=False, adaptive_history=False, ea_bins=0):
     # copytree preserves the repository timestamp. The last receiver build in
     # this target directory used a different registry under the same path.
     (renderer / "src/shader_assets/digests.json").touch()
@@ -98,7 +98,10 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
     if adaptive_history:
         from adaptive_history_build import configure_history
 
-        configure_history(renderer, driver, trace, blend)
+        if ea_bins:
+            configure_history(renderer, driver, trace, blend, ea_bins=ea_bins)
+        else:
+            configure_history(renderer, driver, trace, blend)
     compile_shader(
         shaders,
         trace.name,

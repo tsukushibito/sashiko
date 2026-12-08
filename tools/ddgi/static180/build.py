@@ -34,7 +34,8 @@ def main():
     local = mode == ["--local-curves"]
     allocation = mode == ["--sun-allocation"]
     unclamped = mode == ["--sun-hybrid-unclamped"]
-    adaptive_history = mode == ["--adaptive-history"]
+    ea = mode in (["--ea-history"], ["--ea-direction-history"])
+    adaptive_history = ea or mode == ["--adaptive-history"]
     hybrid = unclamped or adaptive_history or mode == ["--sun-hybrid"]
     natural = local or allocation or mode == ["--natural-curves"]
     curves = natural or mode == ["--curves"]
@@ -61,7 +62,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -241,7 +242,8 @@ def main():
     if hybrid:
         from sun_hybrid_build import configure
 
-        configure(renderer, driver, unclamped=unclamped or adaptive_history, adaptive_history=adaptive_history)
+        configure(renderer, driver, unclamped=unclamped or adaptive_history, adaptive_history=adaptive_history,
+                  ea_bins=(36 if mode == ["--ea-direction-history"] else 1) if ea else 0)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
         if hybrid and name == "timing":
             continue
