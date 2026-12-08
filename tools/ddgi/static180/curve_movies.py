@@ -34,7 +34,7 @@ STEPS = (("off", "lit"), ("on", "dark"))
 END = EVENT + TRACK + HOLD
 
 
-def checked_inputs(histories):
+def checked_inputs(histories, binary=BASE / "capture.exe"):
     source = json.loads((histories / "inputs.json").read_bytes())
     inputs = dict(
         lighting="scene-sun-and-local-lights",
@@ -69,7 +69,7 @@ def checked_inputs(histories):
             checkpoints[name] = digest(stamp)
     return dict(
         **inputs,
-        binary=digest(BASE / "capture.exe"),
+        binary=digest(binary),
         checkpoints=checkpoints,
         updates=UPDATES,
         track=TRACK,

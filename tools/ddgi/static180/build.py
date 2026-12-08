@@ -31,7 +31,9 @@ def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
 
 def main():
     mode = sys.argv[1:]
-    curves = mode == ["--curves"]
+    local = mode == ["--local-curves"]
+    natural = local or mode == ["--natural-curves"]
+    curves = natural or mode == ["--curves"]
     out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
     if mode == ["--flicker"]:
         out = OUT.parent / "flicker180"
@@ -43,12 +45,12 @@ def main():
         out = OUT.parent / "initial-alpha"
         mode = ["--frame-history"]
     elif curves:
-        out = OUT.parent / "curves"
+        out = OUT.parent / ("local-response" if local else "natural-curves" if natural else "curves")
         mode = ["--frame-history"]
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -125,7 +127,7 @@ def main():
     if mode == ["--frame-history"]:
         from frame_shader import instrument
 
-        instrument(renderer, shaders, curves=curves)
+        instrument(renderer, shaders, curves=curves, natural=natural, local=local)
     if mode == ["--decay"]:
         from decay_shader import instrument
 
@@ -212,7 +214,11 @@ def main():
     if curves:
         from curve_build import configure_driver
 
-        configure_driver(driver / "src/main.rs")
+        configure_driver(driver / "src/main.rs", natural=natural)
+    if local:
+        from local_build import configure_driver as local_driver
+
+        local_driver(driver)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
         if mode in (["--flicker"], ["--history"], ["--frame-history"], ["--decay"]) and name == "timing":
             continue

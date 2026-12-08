@@ -8,7 +8,7 @@ TRACK = 16 * 60
 HOLD = 10 * 60
 
 
-def configure_shaders(renderer, shaders):
+def configure_shaders(renderer, shaders, *, natural=False):
     # Preserve the complete checkpoint, including the old RGBA frame scratch.
     # Append a separate age plane, initialized to zero exactly once on restore.
     replace(renderer / "src/ddgi/tracking.rs", "1106 + 64 * 4", "1106 + 64 * 5")
@@ -18,9 +18,10 @@ def configure_shaders(renderer, shaders):
         "n * 64u * 5u <= uint(state.length())",
     )
     resolve = shaders / "paper-resolve.comp"
-    replace(
-        resolve, "if (!paperReady()", f"if (frame.x >= {EVENT+TRACK}u || !paperReady()"
-    )
+    if not natural:
+        replace(
+            resolve, "if (!paperReady()", f"if (frame.x >= {EVENT+TRACK}u || !paperReady()"
+        )
     replace(
         resolve,
         "float alpha = state[light] == 0u ? 1. : 1. / float(state[183]);",
@@ -36,7 +37,7 @@ def configure_shaders(renderer, shaders):
     )
 
 
-def configure_driver(path):
+def configure_driver(path, *, natural=False):
     replace(path, "3 + 1106 + 4 + 64 * 4", "3 + 1106 + 4 + 64 * 5")
     replace(
         path,
@@ -57,7 +58,7 @@ def configure_driver(path):
     replace(
         path,
         '"alpha-off" | "alpha-on" => LIGHT_OFF + 60',
-        f'"alpha-off" | "alpha-on" => LIGHT_OFF + {TRACK+HOLD}',
+        f'"alpha-off" | "alpha-on" => LIGHT_OFF + {3600 if natural else TRACK+HOLD}',
     )
     replace(
         path,
