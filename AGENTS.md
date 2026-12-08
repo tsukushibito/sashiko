@@ -190,8 +190,12 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
   parent of `git rev-parse --path-format=absolute --git-common-dir`.
   The current job notification tool still requires its run directory under
   `build/tasks/<beads-id>/` in the checkout containing the tool.
-  Reuse `target/` for Cargo builds. Keep outputs for
-  open or paused work, including background jobs that outlive a session.
+  Reuse `target/` for Cargo builds. Keep outputs needed to resume open or paused
+  work or by background jobs that outlive a session.
+- Treat HDR frames generated for video as temporary. For each clip, verify that
+  the encoded video decodes with the expected frame count. As soon as the last
+  encode, comparison, or measurement using those frames finishes, delete them,
+  even while the issue is open. Keep only the frames a specific consumer still needs.
 - Before closing an issue, preserve any evidence needed later in Git or a
   durable location linked from Beads and the relevant document. Once all
   consumers finish, the closed task's output directory is disposable.
