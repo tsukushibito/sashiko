@@ -15,20 +15,15 @@ def point(v):
     return Vector((v[0], -v[2], v[1]))
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("gltf", type=Path)
-    p.add_argument("fixture", type=Path)
-    p.add_argument("output", type=Path)
-    args = p.parse_args()
+def setup(gltf, fixture):
     if bpy.app.version != (4, 2, 0):
         raise ValueError("expected bpy 4.2.0")
-    settings = json.loads((args.fixture / "scene/scene.json").read_bytes())["settings"]
+    settings = json.loads((fixture / "scene/scene.json").read_bytes())["settings"]
     view = settings["views"]["gallery"]
     assert settings["sky_color"] == [0, 0, 0] and settings["sun_lux"] == 10
     assert settings["sun_color"] == [1, 1, 1] and not view["mirror_x"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=str(args.gltf))
+    bpy.ops.import_scene.gltf(filepath=str(gltf))
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.use_adaptive_sampling = scene.cycles.use_denoising = False
@@ -58,6 +53,16 @@ def main():
     scene.collection.objects.link(scene.camera)
     scene.camera.location = point(view["position"])
     scene.camera.rotation_euler = point(view["forward"]).to_track_quat("-Z", "Y").to_euler()
+    return scene, sun
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("gltf", type=Path)
+    p.add_argument("fixture", type=Path)
+    p.add_argument("output", type=Path)
+    args = p.parse_args()
+    scene, sun = setup(args.gltf, args.fixture)
 
     layer = bpy.context.view_layer
     layer.use_pass_diffuse_indirect = layer.use_pass_diffuse_color = True

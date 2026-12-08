@@ -12,9 +12,9 @@ from flicker_study import BASE, ROOT
 RECEIVER = BASE / "receiver"
 
 
-def build(base=BASE):
+def build(base=BASE, *, geometry=False):
     renderer = ROOT / "crates/sashiko-renderer"
-    receiver = base / "receiver"
+    receiver = base / ("receiver-geometry" if geometry else "receiver")
     dest = receiver / "crates/sashiko-renderer/standard-shaders/vulkan"
     shutil.copytree(renderer / "standard-shaders/vulkan", dest, dirs_exist_ok=True)
     tools = ROOT / "tools/shaders"
@@ -59,6 +59,15 @@ def build(base=BASE):
             "    return norm>0 ? float4(2*mean*mean,1) : 0;",
             "    if(code/8u==0u) selected.z/=max(norm,1e-20);\n    return selected;",
         )
+        if geometry:
+            replace(shader, "    float4 selected = 0;", """    float4 selected = 0;
+    if(code>=32u && code<=35u) {
+        float3 endpoint=(code%2u==0u)?p:(biased+origin);
+        float3 cell32=floor(endpoint*32.);
+        return float4(code<34u ? cell32/32. : (endpoint*32.-cell32)/32.,1);
+    }""")
+            replace(shader, "else selected=float4(n,1);",
+                    "else if(code/8u==5u) selected=float4(probeLocal+origin,1); else selected=float4(n,1);")
         frag = stage / "pbr.frag.hlsl"
         replace(
             frag,
@@ -114,4 +123,11 @@ def build(base=BASE):
 
 
 if __name__ == "__main__":
-    build()
+    import argparse
+    from sun_hybrid_gpu import BASE as HYBRID
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sun-geometry", action="store_true", help="build gallery world-position taps")
+    if parser.parse_args().sun_geometry:
+        build(HYBRID, geometry=True)
+    else:
+        build()

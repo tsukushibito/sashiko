@@ -18,6 +18,8 @@ FULL = np.full(PROBES, 224, dtype="u1")
 @contextmanager
 def renderer(seed, initial=None, save=None, taps=False, validate=False, *, executable=None):
     folder = BASE / "receiver" if taps else BASE
+    if isinstance(taps, Path):
+        folder = taps
     env = os.environ.copy()
     if validate:
         env["STATIC180_VALIDATE"] = "1"
