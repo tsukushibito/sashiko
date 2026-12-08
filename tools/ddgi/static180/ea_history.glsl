@@ -10,6 +10,35 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     vec3 residual = limited - recent.rgb;
     recent.rgb = mix(recent.rgb, limited, 0.08);
     spread.rgb = mix(spread.rgb, residual * (limited - recent.rgb), 0.04);
+#ifdef EA_RATIO
+    vec4 monitor = atlas[addr + 3u]; // stable observations, change streak, wakes, timestamp
+    vec4 slow = atlas[addr + 4u]; // observation-only mean and peak applied gain for audit
+    slow.rgb = mix(slow.rgb, limited, 0.02);
+    float noise = max(dot(estimatorWeights, spread.rgb), 1e-12);
+    vec3 difference = recent.rgb - previous.rgb;
+    float signal = dot(estimatorWeights, difference * difference);
+    float targetGain = signal / (signal + noise);
+    vec3 trend = recent.rgb - slow.rgb;
+    float trendPower = dot(estimatorWeights, trend * trend);
+    const float stableLimit = 64.;
+    bool held = monitor.x >= stableLimit;
+    // While tracking, the displayed estimate cannot keep its own detector active.
+    // When held, a persistent offset can also wake a slow or previously missed change.
+    float evidence = held ? max(trendPower, signal) : trendPower;
+    monitor.y = evidence >= 0.64 * noise ? min(4., monitor.y + 1.) : 0.;
+    if (monitor.y >= 4.) {
+        monitor.z += held ? 1. : 0.;
+        recent.w = max(previous.w, targetGain);
+        monitor.x = 0.;
+    } else if (!held && trendPower <= 0.16 * noise) {
+        monitor.x = min(stableLimit, monitor.x + 1.);
+    }
+    float t = monitor.x / stableLimit;
+    gain = recent.w * (1. - t * t);
+    spread.w = targetGain;
+    atlas[addr + 3u] = vec4(monitor.xyz, float(frame.x + 1u));
+    atlas[addr + 4u] = vec4(slow.rgb, max(slow.w, gain));
+#else
     dev = sqrt(max(spread.rgb, vec3(1e-5)));
     float disagreement = dot(estimatorWeights, abs(previous.rgb - recent.rgb) / dev);
     recent.w = mix(recent.w, disagreement, 0.08);
@@ -37,6 +66,7 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     atlas[addr + 3u] = vec4(monitor.xyz, float(frame.x + 1u));
 #else
     atlas[addr + 3u] = vec4(observation, float(frame.x + 1u));
+#endif
 #endif
     atlas[addr] = vec4(mix(previous.rgb, limited, gain), gain);
     atlas[addr + 1u] = recent;

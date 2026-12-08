@@ -3,10 +3,11 @@
 from build import HERE, replace
 
 
-def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold=False):
+def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=None):
     rust = renderer / "src/ddgi.rs"
     main = driver / "src/main.rs"
-    words = 4 * ea_bins if ea_bins else 3  # vec4 records per probe
+    stride = 5 if hold_define == "EA_RATIO" else 4
+    words = stride * ea_bins if ea_bins else 3  # vec4 records per probe
     replace(rust, "counts: &[u8])", "counts: &[u8], adaptive: bool)")
     replace(
         rust,
@@ -77,7 +78,7 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold=False):
     if ea_bins:
         from ea_history_build import configure_estimator
 
-        configure_estimator(blend, ea_bins, hold=hold)
+        configure_estimator(blend, ea_bins, hold_define=hold_define, stride=stride)
         return
     replace(
         blend,

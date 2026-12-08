@@ -3,17 +3,17 @@
 from build import HERE, replace
 
 
-def configure_estimator(blend, bins, *, hold=False):
+def configure_estimator(blend, bins, *, hold_define=None, stride=4):
     source = (HERE / "ea_history.glsl").read_text(encoding="utf-8")
-    if hold:
-        source = "#define EA_HOLD\n" + source
+    if hold_define:
+        source = f"#define {hold_define}\n" + source
     replace(
-        blend, "float classify(", f"#define EA_BINS {bins}\n{source}\nfloat classify("
+        blend, "float classify(", f"#define EA_BINS {bins}\n#define EA_STRIDE {stride}u\n{source}\nfloat classify("
     )
     replace(
         blend,
         "    float maxDistance",
-        """    uint stats = slots * probeStride + 4u * EA_BINS * probe;
+        """    uint stats = slots * probeStride + EA_STRIDE * EA_BINS * probe;
 #if EA_BINS == 1
     if (bin == 0u) updateProbe(stats, first, end, lit);
     barrier();
@@ -30,7 +30,7 @@ def configure_estimator(blend, bins, *, hold=False):
 #if EA_BINS == 1
                     filtered = mix(pow(previous, vec3(5)), raw * probeLimitRatio, probeGain);
 #else
-                    uint address = stats + 4u * i;
+                    uint address = stats + EA_STRIDE * i;
                     vec3 limited;
                     float gain;
                     updateEstimate(address, raw, limited, gain);
