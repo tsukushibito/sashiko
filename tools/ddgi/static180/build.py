@@ -33,10 +33,13 @@ def main():
     mode = sys.argv[1:]
     local = mode == ["--local-curves"]
     allocation = mode == ["--sun-allocation"]
+    hybrid = mode == ["--sun-hybrid"]
     natural = local or allocation or mode == ["--natural-curves"]
     curves = natural or mode == ["--curves"]
     out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
-    if mode == ["--sun-receiver"]:
+    if hybrid:
+        out = OUT.parent / "sun-hybrid"
+    elif mode == ["--sun-receiver"]:
         out = OUT.parent / "sun-allocation/tap-build"
         mode = ["--flicker"]
     elif mode == ["--flicker"]:
@@ -56,7 +59,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -233,7 +236,13 @@ def main():
         from local_build import configure_driver as local_driver
 
         local_driver(driver)
+    if hybrid:
+        from sun_hybrid_build import configure
+
+        configure(renderer, driver)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
+        if hybrid and name == "timing":
+            continue
         if mode in (["--flicker"], ["--history"], ["--frame-history"], ["--decay"]) and name == "timing":
             continue
         subprocess.run(
@@ -251,7 +260,7 @@ def main():
             check=True,
         )
         shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", out / (name + ".exe"))
-    if sys.argv[1:] == ["--sun-receiver"]:
+    if hybrid or sys.argv[1:] == ["--sun-receiver"]:
         from flicker_receiver import build as build_receiver
 
         build_receiver(out)
