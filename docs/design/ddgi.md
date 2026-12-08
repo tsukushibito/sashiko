@@ -287,6 +287,19 @@ python tools/ddgi/static180/build.py --ea-direction-history
 python tools/ddgi/static180/ea_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b task-runs/sashiko-ygej/adaptive-history/gallery-73-0f4f87a5c95b-cca14de2db62
 ```
 
+#### 静止した照度テクセルを固定しても短期観測を続ける候補
+
+比較元は6×6の照度テクセルごとにEAの統計を持つ版。候補も毎回の有効な観測で同じ短期平均・分散を更新する。長期平均との差の絶対値をRGB成分ごとの標準偏差で割り、公開式と同じRGB重みで合計する。暗い領域でも比較できるよう、この判定用に限って分散の下限を 10⁻¹² とした。
+
+実験の初期設定では、差が0.4以下の観測で安定度を1増やし、それ以外では4減らす。安定度32〜96の間で長期平均の更新率を滑らかにゼロまで下げ、96で固定する。差が0.8以上の観測が4回続くと固定を解除し、安定度をリセットし、更新率を少なくとも0.2にする。固定中も短期統計を更新し、観測が欠けた回は数えない。ライトの状態や切り替え時刻は推定器に渡さない。既存の実験用SSBO内の生観測診断レコードをカウンタに使う。距離タイルは更新を続けるため、照度の固定だけで画面の完全静止は保証されない。
+
+同一の消灯チェックポイントから、直ちに点灯する条件と、さらに600回消灯状態を観測して点灯する条件を比較する。点灯後のフレーム番号・シード・レイ配分を揃え、長時間条件では点灯600回、続いて消灯180回を測る。回廊の採点は間接光と高予算DDGI参照を使用し、中庭の動画は直接光を含む。動画用のHDRはフレームごとに消費する。
+
+```powershell
+python tools/ddgi/static180/build.py --ea-hold
+python tools/ddgi/static180/ea_hold.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b task-runs/sashiko-ygej/ea-direction-history/gallery-73-0be123a7c5e9
+```
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)

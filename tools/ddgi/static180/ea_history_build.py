@@ -3,8 +3,10 @@
 from build import HERE, replace
 
 
-def configure_estimator(blend, bins):
+def configure_estimator(blend, bins, *, hold=False):
     source = (HERE / "ea_history.glsl").read_text(encoding="utf-8")
+    if hold:
+        source = "#define EA_HOLD\n" + source
     replace(
         blend, "float classify(", f"#define EA_BINS {bins}\n{source}\nfloat classify("
     )

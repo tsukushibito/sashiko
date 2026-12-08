@@ -17,10 +17,30 @@ void updateEstimate(uint addr, vec3 observation, out vec3 limited, out float gai
     float catchUp = smoothstep(0., 1., disagreement * max(0.02, recent.w - 0.2));
     gain = clamp(clamp(catchUp, 1. / 256., 1.) * spread.w, 0., 1.);
     spread.w = mix(spread.w, target, 0.1);
+#ifdef EA_HOLD
+    // This experiment repurposes the raw-observation audit record. Count
+    // accepted estimates, so skipped rays/texels do not advance confidence.
+    vec4 monitor = atlas[addr + 3u];
+    float drift = dot(estimatorWeights, abs(previous.rgb - recent.rgb) /
+                      sqrt(max(spread.rgb, vec3(1e-12))));
+    const float holdAge = 96.;
+    bool held = monitor.x >= holdAge;
+    monitor.y = drift >= 0.8 ? min(4., monitor.y + 1.) : 0.;
+    if (monitor.y >= 4.) {
+        monitor.z += held ? 1. : 0.;
+        monitor.x = 0.;
+        gain = max(gain, 0.2);
+    } else if (!held) {
+        monitor.x = clamp(monitor.x + (drift <= 0.4 ? 1. : -4.), 0., holdAge);
+    }
+    gain *= 1. - smoothstep(32., holdAge, monitor.x);
+    atlas[addr + 3u] = vec4(monitor.xyz, float(frame.x + 1u));
+#else
+    atlas[addr + 3u] = vec4(observation, float(frame.x + 1u));
+#endif
     atlas[addr] = vec4(mix(previous.rgb, limited, gain), gain);
     atlas[addr + 1u] = recent;
     atlas[addr + 2u] = spread;
-    atlas[addr + 3u] = vec4(observation, float(frame.x + 1u));
 }
 #if EA_BINS == 1
 shared vec3 probeLimitRatio;

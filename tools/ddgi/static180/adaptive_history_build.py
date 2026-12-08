@@ -3,7 +3,7 @@
 from build import HERE, replace
 
 
-def configure_history(renderer, driver, trace, blend, *, ea_bins=0):
+def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold=False):
     rust = renderer / "src/ddgi.rs"
     main = driver / "src/main.rs"
     words = 4 * ea_bins if ea_bins else 3  # vec4 records per probe
@@ -77,7 +77,7 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0):
     if ea_bins:
         from ea_history_build import configure_estimator
 
-        configure_estimator(blend, ea_bins)
+        configure_estimator(blend, ea_bins, hold=hold)
         return
     replace(
         blend,
