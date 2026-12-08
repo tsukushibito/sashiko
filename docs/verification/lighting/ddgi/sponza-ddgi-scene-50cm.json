@@ -1,0 +1,60 @@
+{
+  "first": [
+    -15.5,
+    -1.5,
+    -9.5
+  ],
+  "last": [
+    14.5,
+    11.5,
+    9.0
+  ],
+  "dimensions": [
+    61,
+    27,
+    38
+  ],
+  "fixture": "de624ababe212bffe10077366997542210da9ca920fbcaee4944acaa5f4da112",
+  "executable": "f71be5e00b18f7a862b1370e77d03a8bbf9c8b9637136f0080b1e55fc3cd301f",
+  "seed": 73,
+  "quota": 56,
+  "fps": 60,
+  "dark_lead": 30,
+  "sun_on": 600,
+  "views": {
+    "gallery": {
+      "video": "sponza-ddgi-gallery-50cm.mp4",
+      "sha256": "432581915f39578c652a8c603dda5438f643466c6abb02f54313eed55432bef8",
+      "rays_per_frame": {
+        "classify": 2002752.0,
+        "pilot": 0.0,
+        "static": 1782928.0,
+        "dynamic": 0.0,
+        "reverse": 0.0,
+        "shadow": 678283.0783333334,
+        "placement": 0.0
+      },
+      "active_mean": 31838.0,
+      "total_mean": 4463963.078333333,
+      "ray_counts_sha256": "9fa165e799ece5423487b590f91a6396975542db1091b71e91468b4b86fdf13d",
+      "shaded_exposure": 1
+    },
+    "renderer": {
+      "video": "sponza-ddgi-courtyard-50cm.mp4",
+      "sha256": "b2076197750c05b69bd301b30837ef8bf1357e99f3a5821a8f91072275e89ead",
+      "rays_per_frame": {
+        "classify": 2002752.0,
+        "pilot": 0.0,
+        "static": 1782928.0,
+        "dynamic": 0.0,
+        "reverse": 0.0,
+        "shadow": 678283.0783333334,
+        "placement": 0.0
+      },
+      "active_mean": 31838.0,
+      "total_mean": 4463963.078333333,
+      "ray_counts_sha256": "9fa165e799ece5423487b590f91a6396975542db1091b71e91468b4b86fdf13d",
+      "shaded_exposure": 0.0625
+    }
+  }
+}

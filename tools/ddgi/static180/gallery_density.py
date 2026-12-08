@@ -24,24 +24,38 @@ SPAN = np.array([20, 5, 9])
 REGIONS = ("ceiling", "floor", "pillar", "fabric", "target_pillar", "target_fabric", "all")
 
 
-def build():
+def build(*, output=OUT, scene_bounds=None):
     original = EXE.parent / "src/capture"
-    driver = OUT / "driver"
+    driver = output / "driver"
     driver.mkdir(exist_ok=True)
     main = (original / "src/main.rs").read_text(encoding="utf8")
     before = main.index("    let grid = DdgiVolume::new(")
     after = main.index("    .with_max_ray_distance", before)
-    main = main[:before] + """    let scale: u32 = std::env::var("SASHIKO_GALLERY_SCALE")?.parse()?;
+    if scene_bounds is None:
+        center = "[1.5, 2., -1.]"
+        grid = """    let scale: u32 = std::env::var("SASHIKO_GALLERY_SCALE")?.parse()?;
     let counts = [20, 5, 9].map(|length| length * scale + 1);
     let probes = counts.iter().product::<u32>() as usize;
     let spacing = 1.0 / scale as f32;
     let bias = spacing * (counts[1] - 1) as f32 / (10.0 * counts[1] as f32 - 2.0);
     let first = [-8.5, -0.5, -5.5];
     let last = [11.5, 4.5, 3.5];
-    let grid = DdgiVolume::new(first.map(|x| x-bias), last.map(|x| x+bias), counts)?
-""" + main[after:]
+"""
+    else:
+        first, last = scene_bounds
+        center = str(((first+last)/2).tolist())
+        dims = np.rint(2*(last-first)).astype(int)+1
+        grid = f"""    let counts: [u32; 3] = {dims.tolist()};
+    let probes = counts.iter().product::<u32>() as usize;
+    let smallest = *counts.iter().min().unwrap() as f32;
+    let bias = 0.5 * (smallest - 1.0) / (10.0 * smallest - 2.0);
+    let first = {first.tolist()};
+    let last = {last.tolist()};
+"""
+    main = main[:before] + grid + "    let grid = DdgiVolume::new(first.map(|x| x-bias), last.map(|x| x+bias), counts)?\n" + main[after:]
     main = main.replace("const PROBES: usize = 34 * 16 * 22;", "").replace("PROBES", "probes")
-    main = main.replace("[0., 5., 0.]", "[1.5, 2., -1.]")
+    assert main.count("[0., 5., 0.]") == 2
+    main = main.replace("[0., 5., 0.]", center)
     # Dense ray buffers need not share a single initial upload. Keep the normal
     # Graph capacity and completion checks, and reuse a bounded staging range.
     main = main.replace("sizes.iter().sum::<u64>() + hdr.byte_len().unwrap()", "64u64 << 20")
@@ -68,7 +82,13 @@ def build():
     main = main.replace("for i in saved {\n                saves.push", "for i in [1] {\n                saves.push")
     main = main.replace('g.readback_buffer("checkpoint", ids[i], 0, sizes[i])', 'g.readback_buffer("checkpoint", ids[i], 0, 64)')
     main = main.replace("let mut data = vec![0; sizes[i] as usize];", "let mut data = vec![0; 64];")
-    assert "const probes" not in main and main.count("[1.5, 2., -1.]") == 2
+    if scene_bounds is not None:
+        main = main.replace('let pose = "gallery";', 'let pose = std::env::var("SASHIKO_CAPTURE_VIEW")?;')
+        main = main.replace('out.join("scene"), pose,', 'out.join("scene"), &pose,')
+        # Frozen shaded draws reuse the current field without touching a debug tap selector.
+        start = main.index("        if flags & 8 != 0 {")
+        end = main.index("            let camera = DdgiCamera", start)
+        main = main[:start] + "        if flags & 8 == 0 {\n" + main[end:]
     (driver / "src").mkdir(exist_ok=True)
     (driver / "src/main.rs").write_text(main, encoding="utf8")
     manifest = (original / "Cargo.toml").read_text().replace('path="asset"', f'path="{(original / "asset").as_posix()}"')
@@ -76,7 +96,7 @@ def build():
     shutil.copyfile(original / "Cargo.lock", driver / "Cargo.lock")
     subprocess.run(["cargo", "build", "--offline", "--release", "--features", "counters",
                     "--manifest-path", driver / "Cargo.toml", "--target-dir", ROOT / "target"], check=True)
-    shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", OUT / "density.exe")
+    shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", output / "density.exe")
 
 
 def masks():
