@@ -34,12 +34,13 @@ def main():
     local = mode == ["--local-curves"]
     allocation = mode == ["--sun-allocation"]
     unclamped = mode == ["--sun-hybrid-unclamped"]
-    hybrid = unclamped or mode == ["--sun-hybrid"]
+    adaptive_history = mode == ["--adaptive-history"]
+    hybrid = unclamped or adaptive_history or mode == ["--sun-hybrid"]
     natural = local or allocation or mode == ["--natural-curves"]
     curves = natural or mode == ["--curves"]
     out = OUT.parent / "sleep180" if mode == ["--sleep"] else OUT
     if hybrid:
-        out = OUT.parent / ("sun-hybrid-unclamped" if unclamped else "sun-hybrid")
+        out = OUT.parent / mode[0][2:]
     elif mode == ["--sun-receiver"]:
         out = OUT.parent / "sun-allocation/tap-build"
         mode = ["--flicker"]
@@ -60,7 +61,7 @@ def main():
     elif mode == ["--decay"]:
         out = OUT.parent / "decay"
     elif mode not in ([], ["--sleep"]):
-        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--local-curves|--decay]")
+        raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--local-curves|--decay]")
     src = out / "src"
     packages = ("sashiko-renderer", "sashiko-lighting-bake")
     workspace = (
@@ -240,7 +241,7 @@ def main():
     if hybrid:
         from sun_hybrid_build import configure
 
-        configure(renderer, driver, unclamped=unclamped)
+        configure(renderer, driver, unclamped=unclamped or adaptive_history, adaptive_history=adaptive_history)
     for name, flags in (("capture", ["--features", "counters"]), ("timing", [])):
         if hybrid and name == "timing":
             continue
@@ -261,7 +262,7 @@ def main():
             check=True,
         )
         shutil.copyfile(ROOT / "target/release/ddgi-capture.exe", out / (name + ".exe"))
-    if (hybrid and not unclamped) or sys.argv[1:] == ["--sun-receiver"]:
+    if mode == ["--sun-hybrid"] or sys.argv[1:] == ["--sun-receiver"]:
         from flicker_receiver import build as build_receiver
 
         build_receiver(out)

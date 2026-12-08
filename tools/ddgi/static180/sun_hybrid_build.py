@@ -5,7 +5,7 @@ import shutil
 from build import HERE, compile_shader, replace
 
 
-def configure(renderer, driver, *, unclamped=False):
+def configure(renderer, driver, *, unclamped=False, adaptive_history=False):
     # copytree preserves the repository timestamp. The last receiver build in
     # this target directory used a different registry under the same path.
     (renderer / "src/shader_assets/digests.json").touch()
@@ -94,6 +94,11 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
         "                vec3 sampleValue =",
         "                if (weightSum == 0.) continue;\n                vec3 sampleValue =",
     )
+    shutil.copyfile(HERE / "sun_hybrid.rs", driver / "src/main.rs")
+    if adaptive_history:
+        from adaptive_history_build import configure_history
+
+        configure_history(renderer, driver, trace, blend)
     compile_shader(
         shaders,
         trace.name,
@@ -104,4 +109,3 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
     compile_shader(
         shaders, blend.name, "tracked-blend.spv", "-DTRACKED", target="vulkan1.1"
     )
-    shutil.copyfile(HERE / "sun_hybrid.rs", driver / "src/main.rs")

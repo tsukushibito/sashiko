@@ -73,17 +73,18 @@ def geometry(folder, seed):
     return Region(mask)
 
 
-def reference(folder, seed, dark, region):
+def reference(folder, seed, dark, region, *, executable=None, flags=0, initial=None,
+              window=WINDOW):
     path = folder / ("dark" if dark else "lit")
     path.mkdir(exist_ok=True)
     previous = None
     dark_ref = None if dark else dict(np.load(folder / "dark/reference.npz"))
     recent = deque(maxlen=60)
-    with renderer(seed, folder / "geometry", path) as frame:
+    with renderer(seed, initial or folder / "geometry", path, executable=executable) as frame:
         for i in range(48, 48 + 4096):
-            phase = (i - 48) % WINDOW
-            save = phase == WINDOW - 1
-            counts, _, rgba = frame(i, int(dark) | 2 | (4 if save else 0))
+            phase = (i - 48) % window
+            save = phase == window - 1
+            counts, _, rgba = frame(i, flags | int(dark) | 2 | (4 if save else 0))
             rgb = rgba[:, :, :3].astype("f4")
             if phase == 0:
                 total = np.zeros((*SHAPE, 3), "f8")
@@ -91,7 +92,7 @@ def reference(folder, seed, dark, region):
             recent.append(display(rgb))
             if not save:
                 continue
-            mean = (total / WINDOW).astype("f4")
+            mean = (total / window).astype("f4")
             code = region.means(display(mean) @ WEIGHTS)
             if previous is not None:
                 error = np.abs(code - previous)
@@ -119,7 +120,8 @@ def reference(folder, seed, dark, region):
     raise RuntimeError("high-budget endpoint not stable within 4096 frames")
 
 
-def measure(folder, seed, step, mode, target, region, *, executable=None, output=None):
+def measure(folder, seed, step, mode, target, region, *, executable=None, output=None,
+            flags=0, checkpoint=None, post_only=False):
     path = output or folder / f"{step}-{mode}-{target}"
     path.mkdir(exist_ok=True)
     before = folder / ("dark" if step == "on" else "lit")
@@ -135,7 +137,7 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
     debt, overhead, cost = 0.0, 32 * PROBES, (1.4 if step == "on" else 1.0)
     linear, shown, ms, rays, observed = [], [], [], [], []
     movie = path / "after.mp4"
-    with renderer(seed, before, path, executable=executable) as frame, av.open(str(movie), "w") as video:
+    with renderer(seed, checkpoint or before, path, executable=executable) as frame, av.open(str(movie), "w") as video:
         stream = video.add_stream("libx264", rate=60)
         stream.width, stream.height = SHAPE[::-1]
         stream.pix_fmt = "yuv420p"
@@ -150,7 +152,7 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
             )
             snapshot = i == 179
             counts, elapsed, image = frame(
-                start + i, int(step == "off") | 2 | (4 if snapshot else 0), q
+                start + i, flags | int(step == "off") | 2 | (4 if snapshot else 0), q
             )
             total = counts[:, :7].sum(axis=0).astype("i8")
             actual = counts[:, 2]
@@ -169,7 +171,7 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
             rays.append(total)
             ms.append(elapsed)
             observed.append(actual.astype("u1"))
-            if i < 180:
+            if post_only or i < 180:
                 for packet in stream.encode(
                     av.VideoFrame.from_ndarray(pixels, format="rgb24")
                 ):
@@ -183,8 +185,11 @@ def measure(folder, seed, step, mode, target, region, *, executable=None, output
             with av.open(str(file)) as source:
                 yield from (f.to_image() for f in source.decode(video=0))
 
-    encode(merged, sequence(), 240)
-    movie.unlink()
+    if post_only:
+        movie.replace(merged)
+    else:
+        encode(merged, sequence(), 240)
+        movie.unlink()
     np.savez_compressed(
         path / "series.npz",
         linear=linear,
@@ -273,7 +278,8 @@ def score(path, folder, step, region):
     return result
 
 
-def compare(folder, step, target, paths, *, labels=("Uniform", "Wall weighted"), movie=None):
+def compare(folder, step, target, paths, *, labels=("Uniform", "Wall weighted"), movie=None,
+            light="Sun", before_frames=60):
     def frames():
         with av.open(str(paths[0] / "review.mp4")) as a, av.open(
             str(paths[1] / "review.mp4")
@@ -289,7 +295,7 @@ def compare(folder, step, target, paths, *, labels=("Uniform", "Wall weighted"),
                     image.paste(f.to_image(), (n * SHAPE[1], 28))
                     draw.text(
                         (n * SHAPE[1] + 8, 6),
-                        f"{label}   Sun {step.upper()}   {(i-60)/60:+.2f} s",
+                        f"{label}   {light} {step.upper()}   {(i-before_frames)/60:+.2f} s",
                     )
                 yield image
 

@@ -260,6 +260,19 @@ python tools/ddgi/static180/build.py --sun-hybrid-unclamped
 python tools/ddgi/static180/sun_unclamped.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
 ```
 
+#### 均等配分で履歴重みだけを可変にする
+
+計測用の固定格子で、大きな増光差の制限を外した同一ビルドを使う。対照の通常履歴重みは0.97。候補は各プローブで、照明レイの重み付き平均RGBをガンマ5空間へ変換し、短期平均・短期分散・長期平均を保存する。短期平均の係数は1/8。短期と長期の差を短期平均の推定誤差で割り、RGBの最大成分が1から3に増えるにつれて、新しい観測の重みを1/192から0.35へ滑らかに上げる。推定誤差には符号化空間で0.01の下限を置く。両条件とも既存の急減光・黒の初期化を適用する。この推定則は[複数の時間幅の平均を用いるEAの方式](https://media.contentapi.ea.com/content/dam/ea/seed/presentations/2019-ray-tracing-gems-chapter-25-barre-brisebois-et-al.pdf#page=26)を参考にした実験である。
+
+切り替え前の照明で96回観測して統計を用意し、参照走の照度・距離・配置と結合した同一チェックポイントから比較する。変更通知は推定器に渡さない。統計はFP32のvec4を1点あたり3個、計測用アトラスの末尾に確保し、積分パスだけが拡張範囲を読み書きする。既存のGraph同期とレイ予算を使い、追跡・配置・公開は従来の範囲を参照する。実験は固定カメラ・固定配置を対象とする。
+
+太陽の点灯・消灯に加え、太陽を点灯したまま局所スポットを切り替える。実レイの7分類と各点への照明レイ数を毎フレーム照合する。操作直後から4秒すべてを動画にし、既存の到達・精度・安定基準に加え、参照の変化が1階調以内で両端が安定した区画の揺れも測る。HDRはストリームで処理する。
+
+```powershell
+python tools/ddgi/static180/build.py --adaptive-history
+python tools/ddgi/static180/adaptive_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
+```
+
 ### Sponza の2視点・移動・消灯を再現する
 
 [標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/current.md#sponza-ddgi)
