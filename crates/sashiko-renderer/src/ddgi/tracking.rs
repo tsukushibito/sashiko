@@ -11,6 +11,7 @@ pub struct DdgiTracking {
     pub(crate) relocate: bool,
     pub(super) variability: Option<f32>,
     pub(super) adgi: bool,
+    pub(super) regional: bool,
     pub(super) chain_samples: u32,
 }
 
@@ -58,6 +59,7 @@ impl DdgiTracking {
             relocate,
             variability: None,
             adgi: false,
+            regional: false,
             chain_samples: 16,
         })
     }
@@ -67,6 +69,11 @@ impl DdgiTracking {
         if !(0.0..=1.0).contains(&threshold) {
             return Err(GraphError::invalid_input("DDGI variability threshold"));
         }
+        if self.regional {
+            return Err(GraphError::invalid_input(
+                "regional DDGI requires continuous observation",
+            ));
+        }
         self.variability = Some(threshold);
         Ok(self)
     }
@@ -74,7 +81,17 @@ impl DdgiTracking {
     /// level's update budget sets its number of static chains. Actual ray counts
     /// also depend on scene changes and shadow tests. May be combined with sleep.
     pub fn with_adaptive_sampling(mut self) -> Self {
+        self.regional = false;
         self.adgi = true;
+        self
+    }
+    /// Select guided DDGI with directional RGB history and regional change detection.
+    /// A coherent change raises the new-observation weight to at least 0.1,
+    /// with a quadratic release over two seconds. This replaces ADGI or sleep.
+    pub fn with_regional_history(mut self) -> Self {
+        self.regional = true;
+        self.adgi = false;
+        self.variability = None;
         self
     }
     /// Set the number of post-burn-in samples per ADGI chain per frame.
@@ -87,11 +104,14 @@ impl DdgiTracking {
         Ok(self.with_adaptive_sampling())
     }
     pub(super) fn observes(self) -> bool {
-        self.variability.is_some() || self.adgi
+        self.variability.is_some() || self.adgi || self.regional
     }
     /// Persistent zero-initialized storage owned by this tracked atlas.
     pub fn convergence_bytes(self) -> u64 {
-        if self.observes() {
+        if self.regional {
+            // Four level-header vec4s and one RegionalProbe record per physical slot.
+            16 * (4 + 250 * u64::from(self.probes()))
+        } else if self.observes() {
             4 * (384
                 + 3 * u64::from(self.probes())
                 + if self.adgi {
@@ -279,6 +299,16 @@ mod tests {
         let variable = baseline.with_variability(0.05).unwrap();
         let adaptive = baseline.with_adaptive_sampling();
         let both = adaptive.with_variability(0.05).unwrap();
+        let regional = both.with_regional_history();
+        assert!(regional.with_variability(0.05).is_err());
+        assert_eq!(regional.atlas_bytes(), baseline.atlas_bytes());
+        assert_eq!(regional.frame_bytes(), variable.frame_bytes());
+        assert_eq!(regional.ray_bytes(), baseline.ray_bytes());
+        assert!(regional.convergence_bytes() > variable.convergence_bytes());
+        assert_eq!(
+            regional.with_adaptive_sampling().convergence_bytes(),
+            adaptive.convergence_bytes()
+        );
         assert!(both.ray_bytes() < baseline.ray_bytes());
         assert!(adaptive.with_adaptive_chain_samples(0).is_err());
         assert!(adaptive.with_adaptive_chain_samples(257).is_err());

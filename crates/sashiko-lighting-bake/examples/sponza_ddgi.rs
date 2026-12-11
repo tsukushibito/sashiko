@@ -21,13 +21,15 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [src, out, options @ ..] = args.as_slice() else {
         return Err(
-            "expected fixture, output and optional --adgi --budget --variability --raster".into(),
+            "expected fixture, output and optional --adgi or --regional-history, --budget --variability --raster".into(),
         );
     };
     let (mut raster, mut adgi, mut budgeted, mut variability) = (false, false, false, false);
+    let mut regional = false;
     for option in options {
         match option.as_str() {
             "--raster" => raster = true,
+            "--regional-history" => regional = true,
             "--adgi" => adgi = true,
             "--budget" => budgeted = true,
             "--variability" => variability = true,
@@ -82,6 +84,12 @@ fn main() -> Result<()> {
         (grid.probe_count(), grid.probe_count())
     };
     let mut config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
+    if regional {
+        if adgi || variability {
+            return Err("--regional-history selects its own sampling and history".into());
+        }
+        config = config.with_regional_history();
+    }
     if adgi {
         config = config.with_adaptive_sampling();
     }

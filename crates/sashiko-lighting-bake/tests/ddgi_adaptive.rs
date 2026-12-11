@@ -17,13 +17,24 @@ use std::{error::Error, time::Duration};
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn sleeping_cascades_wake_on_lighting_view_and_scene_changes() -> Result<(), Box<dyn Error>> {
     for adaptive in [false, true] {
-        check_cascades(adaptive, false)?;
-        check_cascades(adaptive, true)?;
+        check_cascades(adaptive, false, false)?;
+        check_cascades(adaptive, true, false)?;
     }
     Ok(())
 }
 
-fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Error>> {
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn regional_history_lights_both_cascades_and_discards_recycled_history()
+-> Result<(), Box<dyn Error>> {
+    check_cascades(false, true, true)
+}
+
+fn check_cascades(
+    adaptive: bool,
+    scene_lights: bool,
+    regional: bool,
+) -> Result<(), Box<dyn Error>> {
     // Keep active probes near an actual surface when no emitter geometry exists.
     let y = if scene_lights { -0.4 } else { -2. };
     let triangles = [[[-4., y, -4.], [-4., y, 4.], [4., y, 4.]]];
@@ -38,6 +49,9 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
     let mut tracking = DdgiTracking::new(grid, 27, Some((2, 27)), true)?.with_variability(1.0)?;
     if adaptive {
         tracking = tracking.with_adaptive_sampling();
+    }
+    if regional {
+        tracking = tracking.with_regional_history();
     }
     let placement = DdgiPlacement::tracked(tracking, &triangles)?;
     let mut ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
@@ -89,7 +103,7 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
         0.9,
     )?;
     let local = [LocalLight::Point(point), LocalLight::Spot(spot)];
-    let mut lit_peak = [0f32; 3];
+    let mut lit_peak = [[0f32; 3]; 2];
     for frame in 0u32..368 {
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
@@ -117,7 +131,15 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
             vp[0][0] = -1.;
             vp[2][2] = -1.;
         }
-        let anchor = |step| if step >= 364 { [2., 0., 0.] } else { [0.; 3] };
+        let anchor = |step| {
+            if step < 364 {
+                [0.; 3]
+            } else if regional {
+                [20., 0., 0.]
+            } else {
+                [2., 0., 0.]
+            }
+        };
         let camera = DdgiCamera {
             previous: anchor(frame.saturating_sub(1)),
             current: anchor(frame),
@@ -175,9 +197,15 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
         ddgi.update_observed_camera(&mut g, b, camera, lighting, observation)?;
         g.export_buffer(convergence)?;
         g.export_buffer(b.atlas)?;
-        let near = g.readback_buffer("near sleep", convergence, 0, 4)?;
-        let far = g.readback_buffer("far sleep", convergence, 192 * 4, 4)?;
-        let atlas = if frame == 287 {
+        let sleep_flags = if regional {
+            None
+        } else {
+            Some([
+                g.readback_buffer("near sleep", convergence, 0, 4)?,
+                g.readback_buffer("far sleep", convergence, 192 * 4, 4)?,
+            ])
+        };
+        let atlas = if frame == 287 || (regional && frame == 364) {
             Some(g.readback_buffer("lit response", b.atlas, 0, tracking.atlas_bytes())?)
         } else {
             None
@@ -186,7 +214,7 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
             .submit(&g.compile()?)?
             .wait(Duration::from_secs(30))?
             .ok_or("DDGI timeout")?;
-        for token in [near, far] {
+        for token in sleep_flags.into_iter().flatten() {
             let mut bytes = [0u8; 4];
             done.readback_into(token, &mut bytes)?;
             let sleep = u32::from_le_bytes(bytes);
@@ -203,22 +231,26 @@ fn check_cascades(adaptive: bool, scene_lights: bool) -> Result<(), Box<dyn Erro
         if let Some(token) = atlas {
             let mut bytes = vec![0; sizes[3] as usize];
             done.readback_into(token, &mut bytes)?;
-            for bin in bytes
-                .as_chunks::<{ 321 * 16 }>()
-                .0
-                .iter()
-                .flat_map(|probe| probe[..64 * 16].as_chunks::<16>().0)
-            {
-                for (peak, channel) in lit_peak.iter_mut().zip(bin.as_chunks::<4>().0) {
-                    let value = f32::from_le_bytes(*channel);
-                    assert!(value.is_finite());
-                    *peak = peak.max(value);
+            for (slot, probe) in bytes.as_chunks::<{ 321 * 16 }>().0.iter().enumerate() {
+                for bin in probe[..64 * 16].as_chunks::<16>().0 {
+                    for (peak, channel) in
+                        lit_peak[slot / 27].iter_mut().zip(bin.as_chunks::<4>().0)
+                    {
+                        let value = f32::from_le_bytes(*channel);
+                        assert!(value.is_finite());
+                        if regional && frame == 364 {
+                            assert_eq!(value, 0., "a newly exposed cell retained old irradiance");
+                        } else {
+                            *peak = peak.max(value);
+                        }
+                    }
                 }
             }
         }
     }
     assert!(
-        lit_peak.iter().all(|v| *v > 0.),
+        (0..3).all(|ch| lit_peak.iter().any(|v| v[ch] > 0.))
+            && (!regional || lit_peak.iter().flatten().all(|v| *v > 0.)),
         "missing reflected light: adaptive={adaptive}, scene_lights={scene_lights}, peaks={lit_peak:?}"
     );
     drop(ddgi);

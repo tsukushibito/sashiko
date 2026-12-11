@@ -14,6 +14,11 @@ layout(std430, binding = 3) buffer Convergence { uint state[]; };
 #include "adgi-layout.glsl"
 #endif
 #endif
+#ifdef REGIONAL
+#define REGIONAL_BINDING 3
+#define REGIONAL_ACCESS
+#include "regional-state.glsl"
+#endif
 void main() {
   uint p = gl_GlobalInvocationID.x, slots = uint(atlas.length()) / probeStride;
   if (p >= slots || proposal(slots) > uint(rows.length()))
@@ -42,8 +47,21 @@ void main() {
             atomicOr(rows[proposal(other) + 1u].x, 1u);
         }
   }
-  if ((flags & 1u) == 0u && frame.x != 0u)
-    return;
+  bool reset = (flags & 1u) != 0u || frame.x == 0u;
+#ifdef REGIONAL
+  reset = reset || (p < uint(plan.length()) && (plan[p] & 0x80000000u) != 0u);
+#endif
+  if (!reset) return;
+#ifdef REGIONAL
+  if (p >= uint(probes.length())) return;
+  for (uint i = 0u; i < 16u; ++i) {
+    probes[p].mass[i] = vec4(0);
+    probes[p].ordinal[i] = vec4(0);
+  }
+  for (uint i = 0u; i < 216u; ++i) probes[p].history[i] = vec4(0);
+  probes[p].signal = vec4(0);
+  probes[p].schedule = vec4(0);
+#endif
   for (uint i = 0u; i < metadata; ++i)
     atlas[p * probeStride + i] = vec4(0);
   atlas[p * probeStride + metadata] =

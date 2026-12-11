@@ -1,0 +1,166 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACKED 1
+#define DDGI_FRAME_BINDING 0
+#include "frame.glsl"
+#define REGIONAL_BINDING 1
+#define REGIONAL_ACCESS
+#include "regional-state.glsl"
+layout(local_size_x = 64) in;
+
+// One workgroup owns each cascade, including its detector, timers and quota.
+shared uint usable, votes[2], low[6], high[6];
+shared uint partial[64];
+shared float elapsed, floorGain;
+uint prefix(uint value) {
+  uint j = gl_LocalInvocationID.x;
+  partial[j] = value;
+  barrier();
+  for (uint stride = 1u; stride < 64u; stride *= 2u) {
+    uint addend = j >= stride ? partial[j - stride] : 0u;
+    barrier();
+    partial[j] += addend;
+    barrier();
+  }
+  uint result = partial[j];
+  barrier();
+  return result;
+}
+bool eligible(uint p) {
+  return plan[p] > 0u && (plan[p] & 0x80000000u) == 0u &&
+         probes[p].signal.y == 1.;
+}
+bool wants(uint p) {
+  return eligible(p) && (elapsed < 1. || probes[p].signal.z > 0.);
+}
+void main() {
+  uint level = gl_WorkGroupID.x, j = gl_LocalInvocationID.x;
+  uint n = levelSize(), slots = uint(probes.length());
+  if (slots != n * gl_NumWorkGroups.x || uint(plan.length()) < slots + 177u)
+    return;
+  uint first = level * n, end = first + n;
+  if (j == 0u)
+    usable = 0u;
+  if (j < 2u)
+    votes[j] = 0u;
+  if (j < 6u) {
+    low[j] = 256u;
+    high[j] = 0u;
+  }
+  barrier();
+  uvec3 dims = (gridSize() + 3u) / 4u;
+  for (uint c = j; c < dims.x * dims.y * dims.z; c += 64u) {
+    uvec3 corner =
+        4u * uvec3(c % dims.x, (c / dims.x) % dims.y, c / (dims.x * dims.y));
+    float sum = 0.;
+    uint count = 0u;
+    for (uint i = 0u; i < 64u; ++i) {
+      uvec3 xyz = corner + uvec3(i % 4u, (i / 4u) % 4u, i / 16u);
+      if (any(greaterThanEqual(xyz, gridSize())))
+        continue;
+      uint p = physicalSlot(xyz, level);
+      if (p < first || p >= end || (plan[p] & 0x80000000u) != 0u ||
+          probes[p].signal.y != 1. ||
+          floatBitsToUint(probes[p].schedule.z) != frame.x - 1u)
+        continue;
+      sum += probes[p].signal.x;
+      ++count;
+    }
+    if (count < 8u)
+      continue;
+    atomicAdd(usable, 1u);
+    if (abs(sum) < .22 * float(count))
+      continue;
+    uint signIndex = sum > 0. ? 0u : 1u;
+    atomicAdd(votes[signIndex], 1u);
+    for (uint axis = 0u; axis < 3u; ++axis) {
+      atomicMin(low[3u * signIndex + axis], corner[axis]);
+      atomicMax(high[3u * signIndex + axis], corner[axis]);
+    }
+  }
+  barrier();
+  if (j == 0u) {
+    int signVote = 0;
+    for (uint s = 0u; s < 2u; ++s) {
+      bool spread = false;
+      for (uint i = 0u; i < 3u; ++i)
+        spread = spread || (float(high[3u * s + i]) - float(low[3u * s + i])) *
+                                   levelStep(level)[i] >=
+                               8.;
+      if (spread && votes[s] >= 3u && 100u * votes[s] >= 35u * usable)
+        signVote += s == 0u ? 1 : -1;
+    }
+    vec4 d = frame.x == 0u ? vec4(0) : detector[level];
+    float polarity = float(signVote);
+    d.y = signVote == 0 ? 0. : (d.x == polarity ? min(3., d.y + 1.) : 1.);
+    d.x = polarity;
+    d.w = signVote == 0 ? min(30., d.w + 1.) : 0.;
+    if (d.w == 30.)
+      d.z = 0.;
+    float dt = uintBitsToFloat(plan[plan.length() - 177 + 163]);
+    elapsed = frame.x == 0u ? 2. : min(2., clockState[level].x + dt);
+    if (d.y >= 3. && d.z != polarity) {
+      elapsed = 0.;
+      d.z = polarity;
+    }
+    detector[level] = d;
+    clockState[level].x = elapsed;
+    // Inclusive 120-update envelope at the 60 Hz reference rate.
+    const float ordinary = .229251 / 64.;
+    float t = min(1., elapsed / (2. - 1. / 60.));
+    floorGain = ordinary + (.1 - ordinary) * (1. - t * t);
+  }
+  barrier();
+  uint activeCount = 0u, requested = 0u;
+  for (uint p = first + j; p < end; p += 64u) {
+    activeCount += uint(eligible(p));
+    requested += uint(wants(p));
+  }
+  prefix(activeCount);
+  uint cap = partial[63] / 2u;
+  barrier();
+  prefix(requested);
+  bool constrained = partial[63] > cap;
+  barrier();
+  // Oldest last grant wins; ties use physical slot order. Each search pass
+  // reads only last frame's grants. All writes occur after the search.
+  uint lo = 0u, hi = frame.x;
+  if (constrained && cap != 0u) {
+    while (lo < hi) {
+      uint mid = lo + (hi - lo) / 2u, count = 0u;
+      for (uint p = first + j; p < end; p += 64u)
+        count += uint(wants(p) && floatBitsToUint(probes[p].signal.w) <= mid);
+      prefix(count);
+      if (partial[63] >= cap)
+        hi = mid;
+      else
+        lo = mid + 1u;
+      barrier();
+    }
+  }
+  uint older = 0u;
+  if (constrained) {
+    for (uint p = first + j; p < end; p += 64u)
+      older += uint(wants(p) && floatBitsToUint(probes[p].signal.w) < lo);
+  }
+  prefix(older);
+  uint left = cap - min(cap, partial[63]);
+  barrier();
+  for (uint base = first; base < end; base += 64u) {
+    uint p = base + j;
+    bool request = p < end && wants(p);
+    uint last = p < end ? floatBitsToUint(probes[p].signal.w) : 0u;
+    bool tie = constrained && request && last == lo;
+    uint index = prefix(uint(tie));
+    bool grant =
+        request &&
+        (!constrained || (cap != 0u && (last < lo || (tie && index <= left))));
+    left -= min(left, partial[63]);
+    barrier();
+    if (p < end) {
+      probes[p].schedule.xy = vec2(grant ? 112. : 56., floorGain);
+      if (grant)
+        probes[p].signal.w = uintBitsToFloat(frame.x + 1u);
+    }
+  }
+}

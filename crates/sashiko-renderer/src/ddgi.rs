@@ -183,6 +183,9 @@ impl PreparedDdgi {
             // with a 32-bit atomic count/lock word.
             // The guide reads a frozen feedback mip. Dispatch boundaries order
             // filtering, selection, sampling, resolution and future readers.
+            // Regional selection owns one disjoint cascade per workgroup. A scheduled
+            // probe has one blend writer, and its guide is frozen across trace. Selection
+            // consumes the previous blend before placement invalidates recycled slots.
             // Placement reads the previous atlas and writes one proposal per slot.
             // Cell table offsets are range-checked beyond all mutable slot records.
             // Commit clears disjoint tiles and uses atomics for shared neighbour
@@ -215,6 +218,7 @@ impl PreparedDdgi {
         if METRICS != 0 {
             trace_slots.push((Update, placement_bytes));
         }
+        let regional = tracking.is_some_and(|v| v.regional);
         let adaptive = tracking.is_some_and(|v| v.adgi);
         let paper = |stage: &adaptive::Stage| {
             let cache = (Update, convergence_bytes);
@@ -264,7 +268,11 @@ impl PreparedDdgi {
                 paper(&adaptive::STATIC)?
             } else {
                 make(
-                    if METRICS != 0 && observed {
+                    if regional && METRICS != 0 {
+                        include_bytes!("../shaders/ddgi/regional-metrics-trace.spv")
+                    } else if regional {
+                        include_bytes!("../shaders/ddgi/regional-trace.spv")
+                    } else if METRICS != 0 && observed {
                         include_bytes!("../shaders/ddgi/variability-metrics-trace.spv")
                     } else if METRICS != 0 && tracking.is_some() {
                         include_bytes!("../shaders/ddgi/tracked-metrics-trace.spv")
@@ -287,7 +295,9 @@ impl PreparedDdgi {
                 paper(&adaptive::RESOLVE)?
             } else {
                 make(
-                    if observed {
+                    if regional {
+                        include_bytes!("../shaders/ddgi/regional-blend.spv")
+                    } else if observed {
                         include_bytes!("../shaders/ddgi/variability-blend.spv")
                     } else if tracking.is_some() {
                         include_bytes!("../shaders/ddgi/tracked-blend.spv")
@@ -338,7 +348,11 @@ impl PreparedDdgi {
         }
         if let Some(config) = tracking.filter(|_| observed) {
             programs.push(make(
-                include_bytes!("../shaders/ddgi/variability.spv"),
+                if regional {
+                    include_bytes!("../shaders/ddgi/regional-select.spv")
+                } else {
+                    include_bytes!("../shaders/ddgi/variability.spv")
+                },
                 [64, 1, 1],
                 DispatchWorkgroups::Fixed([1 + u32::from(config.far.is_some()), 1, 1]),
                 &[(Read, full_frame), (Update, convergence_bytes)],
@@ -377,7 +391,9 @@ impl PreparedDdgi {
             commit_slots.push((Update, convergence_bytes));
         }
         programs.push(make(
-            if adaptive {
+            if regional {
+                include_bytes!("../shaders/ddgi/regional-commit-placement.spv")
+            } else if adaptive {
                 include_bytes!("../shaders/ddgi/adgi-commit-placement.spv")
             } else if observed {
                 include_bytes!("../shaders/ddgi/variability-commit-placement.spv")
@@ -415,12 +431,20 @@ impl PreparedDdgi {
         &self.programs
     }
 
+    fn reduction_name(&self) -> &'static str {
+        if self.tracking.is_some_and(|config| config.regional) {
+            "select regional DDGI updates"
+        } else {
+            "reduce DDGI probe variability"
+        }
+    }
+
     /// Dispatches recorded by an update, in execution order. Use these
     /// names and contracts when reserving a renderer's frame working set.
     pub fn update_programs(&self) -> impl Iterator<Item = (&'static str, &ManagedProgram)> {
         let placement = self.programs.len() - 2;
         [
-            (5, "reduce DDGI probe variability", placement > 5),
+            (5, self.reduction_name(), placement > 5),
             (4, "prepare DDGI slots", placement > 4),
             (placement, "evaluate DDGI placement", true),
             (placement + 1, "commit DDGI placement", true),
@@ -545,7 +569,7 @@ impl PreparedDdgi {
         )?;
         if let Some(obs) = observation {
             g.dispatch(
-                "reduce DDGI probe variability",
+                self.reduction_name(),
                 &self.programs[5],
                 &[
                     slot(0, b.frame, bytes),

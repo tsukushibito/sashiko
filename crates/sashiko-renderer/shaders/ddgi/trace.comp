@@ -8,7 +8,7 @@ layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 3) writeonly buffer Result { Ray rays[]; };
 #ifdef DDGI_METRICS
-#ifdef VARIABILITY
+#if defined(VARIABILITY) || defined(REGIONAL)
 #define METRICS_BINDING 5
 #else
 #define METRICS_BINDING 4
@@ -31,18 +31,25 @@ uint hash(uint v) {
 float rand(uint v) { return float(hash(v) >> 8) * 0.000000059604644775390625; }
 // Equal-area Fibonacci directions. All probes of a volume share one uniform
 // rotation per update. Fixed directions have their own sphere and never rotate.
-vec3 direction(uint index, bool fixedRay) {
-    uint count = fixedRay ? fixedRayCount : raysPerProbe - fixedRayCount;
+vec3 direction(uint index, bool fixedRay, uint count, uint salt) {
     float z = 1. - (2. * float(index) + 1.) / float(count);
     float angle = 2. * pi * fract(float(index) * 0.61803399);
     vec3 d = vec3(sqrt(max(0., 1. - z * z)) * vec2(cos(angle), sin(angle)), z);
     if (fixedRay)
         return d;
-    uint seed = hash(frame.x ^ hash(frame.z));
+    uint seed = hash(frame.x ^ hash(frame.z) ^ salt);
     float u = rand(seed), a = 2. * pi * rand(seed + 1u), b = 2. * pi * rand(seed + 2u);
     vec4 q = vec4(sqrt(1. - u) * vec2(sin(a), cos(a)), sqrt(u) * vec2(sin(b), cos(b)));
     return normalize(d + 2. * cross(q.xyz, cross(q.xyz, d) - q.w * d));
 }
+#ifdef REGIONAL
+#define REGIONAL_BINDING 4
+#define REGIONAL_ACCESS readonly
+#include "regional-state.glsl"
+#endif
+#ifdef REGIONAL
+#include "regional-guide.glsl"
+#endif
 #include "hit.glsl"
 void traceSample(uint rayIndex) {
     uint lane = gl_WorkGroupID.x, probe = lane, id = lane * raysPerProbe + rayIndex;
@@ -66,9 +73,13 @@ void traceSample(uint rayIndex) {
     pos += data.xyz;
     vec3 d;
     if (fixedRay)
-        d = direction(rayIndex, true);
+        d = direction(rayIndex, true, fixedRayCount, 0u);
     else {
-        d = direction(rayIndex - fixedRayCount, false);
+#ifdef REGIONAL
+        d = sampleDirection(rayIndex - fixedRayCount, probe, solidAngleWeight);
+#else
+        d = direction(rayIndex - fixedRayCount, false, raysPerProbe - fixedRayCount, 0u);
+#endif
     }
     float distance;
     if (!validGrid() || any(isnan(pos)) || any(isinf(pos)) || !(abs(dot(d, d) - 1) < 0.001) ||
@@ -129,7 +140,17 @@ void traceSample(uint rayIndex) {
 }
 
 void main() {
+#ifdef REGIONAL
+    uint slots = uint(atlas.length()) / probeStride, lane = gl_WorkGroupID.x;
+    if (slots + lane >= uint(plan.length())) return;
+    uint p = plan[slots + lane];
+    if (p >= slots || p >= uint(probes.length())) return;
+    prepareGuide(p);
+    prepareSequence(p);
+    uint count = fixedRayCount + lightingCount(p);
+#else
     const uint count = raysPerProbe;
+#endif
     for (uint i = gl_LocalInvocationID.x; i < count; i += gl_WorkGroupSize.x)
         traceSample(i);
 }

@@ -15,6 +15,13 @@ shared vec4 oldData;
 shared vec4 rayDirection[256], rayLight[256];
 float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
+#ifdef REGIONAL
+#define REGIONAL_BINDING 3
+#define REGIONAL_ACCESS
+#include "regional-state.glsl"
+#include "regional-history.glsl"
+#endif
+
 float classify(uint source, vec3 spacing) {
     uint backs = 0u;
     bool nearby = false;
@@ -43,6 +50,14 @@ void main() {
         return;
 #endif
 #endif
+#ifdef REGIONAL
+    if (probe >= uint(probes.length())) return;
+    if (bin < 36u) {
+        localRequest[bin] = false;
+        changeVote[bin] = 0.;
+    }
+    if (bin == 0u) probes[probe].signal.xyz = vec3(0);
+#endif
     uint base = probe * probeStride;
     uint source = lane * raysPerProbe;
     vec3 spacing = levelStep(probe / levelSize()).xyz;
@@ -61,7 +76,12 @@ void main() {
 #endif
         return;
     }
-    const uint first = fixedRayCount, end = raysPerProbe;
+    const uint first = fixedRayCount;
+#ifdef REGIONAL
+    uint end = first + lightingCount(probe);
+#else
+    const uint end = raysPerProbe;
+#endif
     const float history = 0.97;
     for (uint i = bin + first; i < end; i += gl_WorkGroupSize.x) {
         Ray ray = rays[source + i];
@@ -69,6 +89,27 @@ void main() {
         rayLight[i] = ray.indirect;
     }
     barrier();
+#ifdef REGIONAL
+    if (bin < 16u) {
+        vec4 sums = vec4(0), hits = vec4(0);
+        for (uint r = first; r < min(end,first+56u); ++r) {
+            uint j = guideBin(rayDirection[r].xyz);
+            if (j / 4u != bin) continue;
+            uint c = j % 4u;
+            sums[c] += rayDirection[r].w < 0. ? 0. : dot(rayLight[r].rgb, vec3(.2126,.7152,.0722));
+            hits[c] += 1.;
+        }
+
+        vec4 visits = vec4(0);
+        for (uint j = 0u; j < 24u; ++j) {
+            uint selected = uint(rays[source + 160u + j].indirect.x);
+            if (selected / 4u == bin) visits[selected % 4u] += 1.;
+        }
+        probes[probe].ordinal[bin] = mod(probes[probe].ordinal[bin] + visits, vec4(16777216.));
+        vec4 prev = probes[probe].mass[bin];
+        probes[probe].mass[bin] = mix(prev, mix(prev, sums/max(hits, vec4(1)), .125), greaterThan(hits, vec4(0)));
+    }
+#endif
     uint backs = 0u;
     for (uint i = first; i < end; ++i)
         backs += uint(rayDirection[i].w < 0.);
@@ -77,6 +118,11 @@ void main() {
     for (uint tile = 0u; tile < 2u; ++tile) {
         bool light = tile == 0u;
         uint size = light ? lightInterior : distanceInterior;
+#ifdef REGIONAL
+        uint limit = light ? end : first + 56u;
+#else
+        uint limit = end;
+#endif
         uint start = base + (light ? 0u : distanceBase);
         for (uint i = bin; i < size * size; i += gl_WorkGroupSize.x) {
             uint where = start + interiorIndex(i, size);
@@ -86,7 +132,7 @@ void main() {
             if (!light || lit) {
                 vec3 n = texelDirection(i, size), sum = vec3(0);
                 float weightSum = 0.;
-                for (uint r = first; r < end; ++r) {
+                for (uint r = first; r < limit; ++r) {
                     vec4 path = rayDirection[r];
                     float cosine = max(0., dot(n, path.xyz));
                     if (light && path.w < 0.)
@@ -96,7 +142,12 @@ void main() {
                     sum += w * (light ? rayLight[r].rgb : vec3(t, t * t, 0));
                     weightSum += w;
                 }
-                vec3 sampleValue = sum * (0.5 / max(weightSum, float(end - first) * 1e-9));
+                vec3 sampleValue = sum * (0.5 / max(weightSum, float(limit - first) * 1e-9));
+#ifdef REGIONAL
+                if (weightSum > 0.)
+                    next = light ? updateRegional(probe, i, max(sampleValue, vec3(0))) :
+                                   updateDistance(previous, sampleValue, weightSum);
+#else
                 float keep = dot(previous, previous) == 0. ? 0. : history;
                 if (light) {
                     sampleValue = pow(max(sampleValue, vec3(0)), vec3(0.2));
@@ -115,6 +166,7 @@ void main() {
 #endif
                 } else
                     next = mix(sampleValue, previous, keep);
+#endif
             }
             atlas[where] = vec4(next, 1);
 #ifdef VARIABILITY
@@ -123,6 +175,19 @@ void main() {
 #endif
         }
     }
+#ifdef REGIONAL
+    barrier();
+    if (bin == 0u) {
+        float vote = 0.;
+        bool request = false;
+        for (uint i = 0u; i < 36u; ++i) {
+            vote += changeVote[i];
+            request = request || localRequest[i];
+        }
+        probes[probe].signal.xyz = vec3(vote / 36., 1., float(request));
+        probes[probe].schedule.z = uintBitsToFloat(frame.x);
+    }
+#endif
     memoryBarrierBuffer();
     barrier();
     for (uint tile = 0u; tile < 2u; ++tile) {

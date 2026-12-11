@@ -18,11 +18,12 @@ def main():
     tools = Path(__file__).resolve().parent
     shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
     variants = {
-        "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics"],
-        "blend": ["", "tracked", "variability"],
+        "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics", "regional", "regional-metrics"],
+        "blend": ["", "tracked", "variability", "regional"],
+        "regional-select": [""],
         "prepare": [""],
         "relocate": ["", "tracked", "metrics", "tracked-metrics"],
-        "commit-placement": ["", "tracked", "variability", "adgi"],
+        "commit-placement": ["", "tracked", "variability", "adgi", "regional"],
         "publish": [""],
         "sample": [""],
         "variability": [""],
@@ -40,6 +41,9 @@ def main():
             "frame.glsl",
             "gather.glsl",
             "grid.glsl",
+            "regional-state.glsl",
+            "regional-guide.glsl",
+            "regional-history.glsl",
             "panel.glsl",
             "rectangle.glsl",
             "placement.glsl",
@@ -70,6 +74,8 @@ def main():
                 defs.append("-DPLACEMENT_METRICS=1" if stage == "relocate" else "-DDDGI_METRICS=1")
             if prefix.startswith("variability") or prefix == "adgi":
                 defs.append("-DVARIABILITY=1")
+            if prefix.startswith("regional"):
+                defs.append("-DREGIONAL=1")
             if prefix.startswith("adgi"):
                 defs.append("-DADGI=1")
             output = (prefix + "-" if prefix else "") + stage + ".spv"
