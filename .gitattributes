@@ -55,6 +55,7 @@
 /docs/verification/**/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-wake-burst-*.mp4 filter=lfs diff=lfs merge=lfs -text
+/docs/verification/lighting/ddgi/engine-gi-*.mp4 filter=lfs diff=lfs merge=lfs -text
 
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
