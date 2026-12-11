@@ -300,6 +300,8 @@ impl Graph {
             }
             Ok((
                 Operation::Dispatch {
+                    #[cfg(feature = "vulkan")]
+                    scene: program.ray_query_scene().cloned(),
                     program: program.identity(),
                     bindings: owned,
                     workgroups,
@@ -1204,6 +1206,7 @@ mod tests {
             program,
             bindings,
             workgroups,
+            ..
         } = &plan.passes[dispatch.index].operation
         else {
             panic!("expected the owned dispatch operation");

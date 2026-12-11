@@ -27,14 +27,14 @@ float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
 #ifdef PLACEMENT_METRICS
   ++queries;
 #endif
-  rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
+  rayQueryInitializeEXT(q, sceneTlas,
                         gl_RayFlagsOpaqueEXT, 255, p, eps, d, limit);
   while (rayQueryProceedEXT(q)) {
   }
   if (rayQueryGetIntersectionTypeEXT(q, true) ==
       gl_RayQueryCommittedIntersectionNoneEXT)
     return limit;
-  uint tri = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+  uint tri = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
   back = dot(scene[2u * tri].xyz, d) > 0.;
   return rayQueryGetIntersectionTEXT(q, true);
 }

@@ -3,7 +3,7 @@ int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
 #ifdef DDGI_METRICS
   countRay(metricKind);
 #endif
-  rayQueryInitializeEXT(query, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
+  rayQueryInitializeEXT(query, sceneTlas,
                         gl_RayFlagsOpaqueEXT, 255, p, epsilon, d, limit);
   while (rayQueryProceedEXT(query)) {
   }
@@ -11,7 +11,7 @@ int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
   if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT)
     return -1;
   distance = rayQueryGetIntersectionTEXT(query, true);
-  return rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+  return rayQueryGetIntersectionInstanceCustomIndexEXT(query, true) + rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
 }
 // Resolve the near-field form factor without a binary hemisphere hit.
 vec3 hitPanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag,

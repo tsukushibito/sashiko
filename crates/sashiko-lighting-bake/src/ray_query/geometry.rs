@@ -22,6 +22,32 @@ impl Drop for Acceleration {
         }
     }
 }
+pub(super) fn allocate(
+    dev: &Arc<Device>,
+    ty: vk::AccelerationStructureTypeKHR,
+    size: u64,
+) -> Result<Acceleration> {
+    let storage = Buffer::new(
+        dev,
+        size,
+        Usage::ACCELERATION_STRUCTURE_STORAGE_KHR | Usage::SHADER_DEVICE_ADDRESS,
+        Memory::empty(),
+    )?;
+    let create = vk::AccelerationStructureCreateInfoKHR::default()
+        .ty(ty)
+        .buffer(storage.handle)
+        .size(storage.size);
+    // SAFETY: Live aligned backing buffer with queried size, lifetime owned by Acceleration.
+    let handle = unsafe {
+        dev.acceleration
+            .create_acceleration_structure(&create, None)
+    }?;
+    Ok(Acceleration {
+        dev: dev.clone(),
+        handle,
+        _storage: storage,
+    })
+}
 fn build(
     dev: &Arc<Device>,
     commands: &mut Commands,
@@ -45,26 +71,8 @@ fn build(
             &mut sizes,
         );
     }
-    let storage = Buffer::new(
-        dev,
-        sizes.acceleration_structure_size,
-        Usage::ACCELERATION_STRUCTURE_STORAGE_KHR | Usage::SHADER_DEVICE_ADDRESS,
-        Memory::empty(),
-    )?;
-    let create = vk::AccelerationStructureCreateInfoKHR::default()
-        .ty(ty)
-        .buffer(storage.handle)
-        .size(storage.size);
-    // SAFETY: Live aligned backing buffer with queried size, lifetime owned by Acceleration.
-    let handle = unsafe {
-        dev.acceleration
-            .create_acceleration_structure(&create, None)
-    }?;
-    let acceleration = Acceleration {
-        dev: dev.clone(),
-        handle,
-        _storage: storage,
-    };
+    let acceleration = allocate(dev, ty, sizes.acceleration_structure_size)?;
+    let handle = acceleration.handle;
     let scratch = Buffer::new(
         dev,
         sizes
@@ -137,13 +145,13 @@ pub(super) fn scratch_alignment(
             props.min_acceleration_structure_scratch_offset_alignment,
         ))
 }
-pub(super) fn scene(
+pub(super) fn triangle_blas(
     dev: &Arc<Device>,
     commands: &mut Commands,
     triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
     opaque: usize,
     alignment: u64,
-) -> Result<(Acceleration, Acceleration)> {
+) -> Result<Acceleration> {
     let count = triangles.len();
     let mut data = Vec::with_capacity(count * 36);
     for triangle in triangles {
@@ -179,14 +187,23 @@ pub(super) fn scene(
     });
     let mut geometry = geometry;
     geometry[0].flags = vk::GeometryFlagsKHR::OPAQUE;
-    let blas = build(
+    build(
         dev,
         commands,
         vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL,
         &geometry,
         &ranges.map(|(_, n)| n as u32),
         alignment,
-    )?;
+    )
+}
+pub(super) fn scene(
+    dev: &Arc<Device>,
+    commands: &mut Commands,
+    triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
+    opaque: usize,
+    alignment: u64,
+) -> Result<(Acceleration, Acceleration)> {
+    let blas = triangle_blas(dev, commands, triangles, opaque, alignment)?;
     // VkAccelerationStructureInstanceKHR wire layout: row-major identity, mask, flags, BLAS address.
     let mut instance = Vec::with_capacity(64);
     for x in [1f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.] {

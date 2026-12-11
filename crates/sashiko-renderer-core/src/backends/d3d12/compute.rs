@@ -199,6 +199,7 @@ pub(super) fn record(
         program,
         bindings,
         workgroups,
+        ..
     } = &graph.data().passes[pass].operation
     else {
         unreachable!()

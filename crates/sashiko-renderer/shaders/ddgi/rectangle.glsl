@@ -1,5 +1,4 @@
-layout(constant_id = 0) const uint tlasLow = 0u;
-layout(constant_id = 1) const uint tlasHigh = 0u;
+layout(set = 0, binding = 15) uniform accelerationStructureEXT sceneTlas;
 const float pi = 3.14159265359;
 
 // Finite, opaque, two-sided rectangles use current frame geometry for

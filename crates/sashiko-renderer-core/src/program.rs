@@ -509,6 +509,8 @@ pub(crate) struct BufferRange {
 /// embedded shaders or [`Self::from_trusted_owned_descriptor`] for loaded shaders.
 #[derive(Clone)]
 pub struct ManagedProgram {
+    #[cfg(feature = "vulkan")]
+    scene: Option<StaticRayQueryScene>,
     manifest: ProgramAsset<ComputeProgramDescriptor<'static>, OwnedComputeProgram>,
 }
 
@@ -523,39 +525,52 @@ pub struct ComputeProgramDescriptor<'a, B = &'a [u8]> {
     pub shaders: ShaderBinaries<B>,
 }
 
-/// One immutable, completed TLAS and all BLAS backing its device address.
+#[cfg(feature = "vulkan")]
+pub(crate) const RAY_QUERY_BINDING: u32 = 15;
+
+#[cfg(feature = "vulkan")]
+impl std::fmt::Debug for StaticRayQueryScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StaticRayQueryScene")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One immutable, completed TLAS and all BLAS referenced by its instances.
 #[cfg(feature = "vulkan")]
 #[derive(Clone)]
 pub struct StaticRayQueryScene {
     pub(crate) device: crate::vulkan::VulkanExternalDevice,
-    pub(crate) address: std::num::NonZeroU64,
+    pub(crate) handle: ash::vk::AccelerationStructureKHR,
     primitive_count: std::num::NonZeroU32,
     pub(crate) lifetime: Arc<dyn Send + Sync>,
 }
 
 #[cfg(feature = "vulkan")]
 impl StaticRayQueryScene {
-    /// Exclusive upper bound on any committed triangle primitive index.
+    /// Exclusive upper bound on instance custom index plus local triangle index.
     pub fn primitive_count(&self) -> std::num::NonZeroU32 {
         self.primitive_count
     }
 
     /// # Safety
-    /// Every committed primitive index must be smaller than `primitive_count`.
+    /// For each committed hit, the instance custom index plus the local triangle
+    /// index must be smaller than `primitive_count` and fit a signed 32-bit index.
     /// The supplied device must have rayQuery, accelerationStructure and BDA enabled.
-    /// The address must identify its built TLAS. All builds must be complete
+    /// The non-null handle must identify its built TLAS. All builds must be complete
     /// and visible to compute AS reads on the runtime queue. The guard must own
     /// the TLAS and every referenced BLAS and allocation; none may be updated,
     /// aliased, compacted or destroyed while any guard reference remains.
     pub unsafe fn new(
         device: crate::vulkan::VulkanExternalDevice,
-        address: std::num::NonZeroU64,
+        handle: ash::vk::AccelerationStructureKHR,
         primitive_count: std::num::NonZeroU32,
         lifetime: Arc<dyn Send + Sync>,
     ) -> Self {
         Self {
             device,
-            address,
+            handle,
             primitive_count,
             lifetime,
         }
@@ -563,8 +578,6 @@ impl StaticRayQueryScene {
 }
 
 struct OwnedComputeProgram {
-    #[cfg(feature = "vulkan")]
-    scene: Option<StaticRayQueryScene>,
     workgroup_size: [u32; 3],
     bindings: Box<[BindingLayout]>,
     workgroups: OwnedDispatchWorkgroups,
@@ -976,6 +989,8 @@ impl ManagedProgram {
         descriptor: &'static ComputeProgramDescriptor<'static>,
     ) -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(descriptor),
         }
     }
@@ -1005,8 +1020,8 @@ impl ManagedProgram {
     ///
     /// # Safety
     /// All owned descriptor requirements apply with one additional read-only
-    /// resource: the shader may use the TLAS address formed from uint
-    /// specialization constants 0 (low word) and 1 (high word) for ray queries.
+    /// resource at set 0, binding 15: a single accelerationStructureEXT.
+    /// The kernel must be safe for every same-device TLAS with the same hit ID bound.
     /// No other shader-derived address is permitted. The caller must account
     /// for this scene's possible hit IDs in its buffer access guarantees.
     #[cfg(feature = "vulkan")]
@@ -1025,15 +1040,58 @@ impl ManagedProgram {
                 "ray query requires Vulkan only",
             ));
         }
+        if descriptor
+            .bindings
+            .iter()
+            .any(|b| b.group == 0 && b.binding == RAY_QUERY_BINDING)
+        {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "reserved TLAS binding",
+            ));
+        }
         Self::import_compute(descriptor, Some(scene))
     }
 
     #[cfg(feature = "vulkan")]
     pub(crate) fn ray_query_scene(&self) -> Option<&StaticRayQueryScene> {
-        match &self.manifest {
-            ProgramAsset::Embedded(_) => None,
-            ProgramAsset::Loaded(p) => p.descriptor.scene.as_ref(),
+        self.scene.as_ref()
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub fn uses_ray_query(&self) -> bool {
+        self.scene.is_some()
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn without_ray_query_scene(&self) -> Self {
+        Self {
+            manifest: self.manifest.clone(),
+            scene: None,
         }
+    }
+
+    /// Select a completed TLAS for subsequent dispatches of this kernel.
+    /// Earlier Graphs retain the scene captured when their passes were added.
+    #[cfg(feature = "vulkan")]
+    pub fn set_ray_query_scene(
+        &mut self,
+        scene: &StaticRayQueryScene,
+    ) -> Result<(), ShaderImportError> {
+        let previous = self
+            .scene
+            .as_ref()
+            .ok_or(ShaderImportError::InvalidDescriptor(
+                "expected ray query program",
+            ))?;
+        if previous.device.device().handle() != scene.device.device().handle()
+            || previous.primitive_count != scene.primitive_count
+        {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "incompatible ray query scene",
+            ));
+        }
+        self.scene = Some(scene.clone());
+        Ok(())
     }
 
     fn import_compute<B: Into<Box<[u8]>>>(
@@ -1084,9 +1142,9 @@ impl ManagedProgram {
             return Err(ShaderImportError::InvalidDxil(ShaderStages::COMPUTE));
         }
         Ok(Self {
+            #[cfg(feature = "vulkan")]
+            scene,
             manifest: ProgramAsset::loaded(OwnedComputeProgram {
-                #[cfg(feature = "vulkan")]
-                scene,
                 workgroup_size: descriptor.workgroup_size,
                 bindings: descriptor.bindings.into(),
                 workgroups,
@@ -1100,6 +1158,8 @@ impl ManagedProgram {
     /// Include it in the prepared Compute program set before submitting those graphs.
     pub const fn indexed_indirect_encoder() -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(&INDEXED_INDIRECT_ENCODER),
         }
     }
@@ -1108,6 +1168,8 @@ impl ManagedProgram {
     /// uniform slot into the storage slot. Extra descriptor bytes are untouched.
     pub const fn uniform_readback() -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(&UNIFORM_READBACK),
         }
     }
@@ -1117,6 +1179,8 @@ impl ManagedProgram {
     /// bytes are untouched. The input must be initialized before execution.
     pub const fn storage_readback() -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(&STORAGE_READBACK),
         }
     }
@@ -1125,6 +1189,8 @@ impl ManagedProgram {
     /// into exactly 16 storage bytes. Dispatch executes one invocation.
     pub const fn sampled_readback() -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(&SAMPLED_READBACK),
         }
     }
@@ -1136,6 +1202,8 @@ impl ManagedProgram {
     /// Dispatch executes one invocation.
     pub const fn sampled_float_readback() -> Self {
         Self {
+            #[cfg(feature = "vulkan")]
+            scene: None,
             manifest: ProgramAsset::Embedded(&SAMPLED_FLOAT_READBACK),
         }
     }

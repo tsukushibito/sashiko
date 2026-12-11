@@ -307,6 +307,7 @@ impl Engine {
                     program,
                     bindings,
                     workgroups,
+                    ..
                 } => self.compute.record(
                     &self.device,
                     &mut encoder,

@@ -231,3 +231,137 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+/// Two dispatches share one pipeline while their instance counts, transforms
+/// and TLAS handles differ. Verify every receiver against a known shadow.
+#[test]
+#[ignore = "requires Vulkan Ray Query and effective Core/SyncVal"]
+fn same_graph_captures_each_instance_scene() -> Result<(), Box<dyn Error>> {
+    use sashiko_lighting_bake::{OpaqueInstance, OpaqueInstanceScenes};
+    use sashiko_renderer::core::vulkan::VulkanRuntime;
+    let mut rt = VulkanRuntime::try_new_ray_query(Default::default(), ValidationMode::Required)?
+        .ok_or("no Vulkan ray query")?;
+    let monitor = rt.validation_monitor();
+    let mesh = [[[-0.3, 1., -0.3], [0., 1., 0.3], [0.3, 1., -0.3]]];
+    let grid = DdgiVolume::new([-1., 0., -1.], [65., 2., 1.], [2; 3])?;
+    let mut scenes = OpaqueInstanceScenes::new(&rt, &[&mesh], 64, 2)?;
+    let mut instances: Vec<_> = (0..32)
+        .map(|x| OpaqueInstance {
+            mesh: 0,
+            translation: [x as f32, 0., 0.],
+        })
+        .collect();
+    let (first, _) = scenes.build_and_wait(0, &instances)?;
+    let mut volume = PreparedDdgi::new(first, &DdgiPlacement::fixed(grid, &mesh)?, 1)?;
+    for instance in &mut instances {
+        instance.translation[2] = 1.;
+    }
+    instances.extend((32..64).map(|x| OpaqueInstance {
+        mesh: 0,
+        translation: [x as f32, 0., 0.],
+    }));
+    let (second, _) = scenes.build_and_wait(1, &instances)?;
+    let graph = GraphCapacity {
+        upload_bytes: grid.atlas_bytes() as usize + FRAME_BYTES as usize + 2048,
+        ..Default::default()
+    };
+    let classes = [(grid.atlas_bytes(), 1), (FRAME_BYTES, 1), (2048, 2)].map(|(size, count)| {
+        sashiko_renderer::core::vulkan::ResourceClass::Buffer {
+            desc: BufferDesc { size },
+            count,
+        }
+    });
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph,
+            ..Default::default()
+        },
+        &classes,
+    )?;
+    rt.prepare_compute_programs(&volume.programs()[2..3])?;
+    let mut pool = GraphPool::new(graph, 1)?;
+    let mut g = pool.begin()?;
+    let mut create = |name, size| g.buffer(name, BufferDesc { size });
+    let atlas = create("atlas", grid.atlas_bytes())?;
+    let frame = create("sun", FRAME_BYTES)?;
+    let points = create("receivers", 2048)?;
+    let output = create("samples", 2048)?;
+    g.upload_buffer(
+        "zero history",
+        atlas,
+        0,
+        &vec![0; grid.atlas_bytes() as usize],
+    )?;
+    let mut snapshot = [0u32; FRAME_BYTES as usize / 4];
+    snapshot[4..8].copy_from_slice(&[-1f32, 0., -1., 0.1].map(f32::to_bits));
+    snapshot[8..12].copy_from_slice(&[66f32, 2., 2., 100.].map(f32::to_bits));
+    snapshot[12..15].fill(2);
+    snapshot[149] = 1f32.to_bits(); // sun direction +Y
+    snapshot[152..155].fill(std::f32::consts::PI.to_bits());
+    g.upload_buffer(
+        "sunlight",
+        frame,
+        0,
+        snapshot.map(u32::to_le_bytes).as_flattened(),
+    )?;
+    let receivers: Vec<_> = (0..64)
+        .flat_map(|x| [x as f32, 0., 0., 0., 0., 1., 0., 0.])
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    g.upload_buffer("positions", points, 0, &receivers)?;
+    let bindings = [
+        (atlas, grid.atlas_bytes()),
+        (frame, FRAME_BYTES),
+        (points, 2048),
+        (output, 2048),
+    ];
+    let bindings: [Binding; 4] = std::array::from_fn(|i| Binding {
+        group: 0,
+        binding: i as u32,
+        resource: BindingResource::Buffer {
+            buffer: bindings[i].0,
+            offset: 0,
+            size: bindings[i].1,
+        },
+    });
+    g.dispatch("before", &volume.programs()[2], &bindings)?;
+    let before = g.readback_buffer("old shadows", output, 0, 2048)?;
+    volume.set_scene(&second)?;
+    assert!(scenes.build_and_wait(0, &[]).is_err()); // first dispatch still owns it
+    g.dispatch("after", &volume.programs()[2], &bindings)?;
+    let after = g.readback_buffer("new shadows", output, 0, 2048)?;
+    let plan = g.compile()?;
+    let mut submission = rt.submit(&plan)?;
+    drop(plan);
+    let mut result = submission
+        .wait(Duration::from_secs(60))?
+        .ok_or("GPU timeout")?;
+    drop(submission);
+    for (key, old) in [(before, true), (after, false)] {
+        let mut data = [0; 2048];
+        result.readback_into(key, &mut data)?;
+        for (x, pair) in data.as_chunks::<32>().0.iter().enumerate() {
+            let direct = f32::from_le_bytes(pair[16..20].try_into()?);
+            let expected = if (x < 32) == old { 0. } else { 1. };
+            assert!(
+                (direct - expected).abs() < 0.001,
+                "old={old} receiver={x}: {direct}"
+            );
+        }
+    }
+    drop(result);
+    drop(pool);
+    scenes.build_and_wait(0, &[])?;
+    drop(second);
+    drop(volume);
+    drop(scenes);
+    drop(rt);
+    let report = monitor.report();
+    assert!(
+        report.is_clean()
+            && report.core_validation == Some(true)
+            && report.synchronization_validation == Some(true),
+        "{report:?}"
+    );
+    Ok(())
+}

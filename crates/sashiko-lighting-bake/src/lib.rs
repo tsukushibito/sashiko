@@ -9,8 +9,9 @@ mod ray_query;
 pub use ray_query::film::{FilmIntersection, FilmLighting, FilmSampler, FilmTracer};
 #[cfg(feature = "vulkan")]
 pub use ray_query::{
-    OpaqueSurfaceKernel, PreparedOpaqueScene, ReflectionReadback, ReflectionTracer,
-    build_opaque_ray_query_scene, prepare_opaque_ray_query_scene,
+    OpaqueInstance, OpaqueInstanceScenes, OpaqueSurfaceKernel, PreparedOpaqueScene,
+    ReflectionReadback, ReflectionTracer, build_opaque_ray_query_scene,
+    prepare_opaque_ray_query_scene,
 };
 
 /// Automatic selection tries available GPU backends and falls back to CPU at
@@ -170,7 +171,7 @@ impl Texture {
 #[derive(Clone, Copy, Debug)]
 pub struct Material {
     pub diffuse: Vec3,
-    /// Linear Rec.709 emission for a white emissive texel, with luminance Y in cd/m².
+    /// Linear Rec.709 emission for a white emissive texel, with luminance Y in cd/mﾂｲ.
     pub emissive_nits: Vec3,
     /// The image may be shared across slots and materials with different sampling.
     pub samplers: MaterialTextures<SamplerDescriptor>,

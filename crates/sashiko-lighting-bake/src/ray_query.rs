@@ -2,7 +2,9 @@
 //! with the software path; the native resources are private to one synchronous bake.
 #![allow(unsafe_code)]
 mod device;
+mod instances;
 mod static_scene;
+pub use instances::{OpaqueInstance, OpaqueInstanceScenes};
 pub use static_scene::{
     PreparedOpaqueScene, build_opaque_ray_query_scene, prepare_opaque_ray_query_scene,
 };

@@ -85,7 +85,8 @@ pub struct PreparedDdgi {
 }
 #[derive(Clone, Copy)]
 pub struct DdgiBuffers {
-    /// Two vec4s per TLAS primitive in build order. Lambertian hits use
+    /// Two vec4s per world-space material record, addressed by instance custom
+    /// index plus the BLAS triangle index. Lambertian hits use
     /// (unit normal, 0) and (linear diffuse reflectance, 0). Metallic-roughness
     /// hits use (unit normal, 1 + perceptual roughness) and (linear base color,
     /// metallic). Each material channel and roughness/metallic is in [0, 1].
@@ -425,6 +426,16 @@ impl PreparedDdgi {
             world_bytes,
             receiver_bytes,
         })
+    }
+
+    /// Bind a new scene with the same world-record footprint for subsequent Graph passes.
+    pub fn set_scene(&mut self, scene: &StaticRayQueryScene) -> Result<(), ShaderImportError> {
+        for program in &mut self.programs {
+            if program.uses_ray_query() {
+                program.set_ray_query_scene(scene)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn programs(&self) -> &[ManagedProgram] {

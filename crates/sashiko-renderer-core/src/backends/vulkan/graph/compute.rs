@@ -16,6 +16,7 @@ use crate::program::{BindingType, ManagedProgram, ProgramId};
 
 struct PreparedProgram {
     managed: ManagedProgram,
+    uses_ray_query: bool,
     native: ComputePipeline,
 }
 
@@ -23,6 +24,7 @@ struct Arena {
     owner: Arc<MemoryOwner>,
     pool: vk::DescriptorPool,
     sets: Vec<Vec<vk::DescriptorSet>>,
+    scene_guards: Vec<Arc<dyn Send + Sync>>,
     used: usize,
 }
 
@@ -38,14 +40,19 @@ impl Arena {
             vk::DescriptorType::SAMPLED_IMAGE,
             vk::DescriptorType::STORAGE_IMAGE,
             vk::DescriptorType::SAMPLER,
+            vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
         ];
         let mut sizes = Vec::new();
         for ty in types {
-            let count = programs
-                .iter()
-                .flat_map(|program| program.managed.bindings())
-                .filter(|slot| descriptor_type(slot.kind) == ty)
-                .count();
+            let count = if ty == vk::DescriptorType::ACCELERATION_STRUCTURE_KHR {
+                programs.iter().filter(|p| p.uses_ray_query).count()
+            } else {
+                programs
+                    .iter()
+                    .flat_map(|program| program.managed.bindings())
+                    .filter(|slot| descriptor_type(slot.kind) == ty)
+                    .count()
+            };
             let count = u32::try_from(count)
                 .ok()
                 .and_then(|count| count.checked_mul(capacity))
@@ -87,6 +94,11 @@ impl Arena {
             owner,
             pool: vk::DescriptorPool::null(),
             sets: Vec::with_capacity(programs.len()),
+            scene_guards: if programs.iter().any(|p| p.uses_ray_query) {
+                Vec::with_capacity(capacity as usize)
+            } else {
+                Vec::new()
+            },
             used: 0,
         };
         if max_sets != 0 {
@@ -196,7 +208,8 @@ impl ComputePrograms {
             }
             let native = ComputePipeline::create(Arc::clone(&result.owner), managed)?;
             result.programs.push(PreparedProgram {
-                managed: managed.clone(),
+                managed: managed.without_ray_query_scene(),
+                uses_ray_query: managed.uses_ray_query(),
                 native,
             });
         }
@@ -276,6 +289,7 @@ impl ComputeLease {
     pub(super) fn prepare(
         &mut self,
         id: ProgramId,
+        scene: Option<&crate::program::StaticRayQueryScene>,
         operands: &[BindingOperands],
         physical: &[Option<PhysicalLease>],
         workgroups: [u32; 3],
@@ -371,6 +385,27 @@ impl ComputeLease {
                     .update_descriptor_sets(&[write], &[])
             };
         }
+        if let Some(scene) = scene {
+            let handles = [scene.handle];
+            let mut acceleration = vk::WriteDescriptorSetAccelerationStructureKHR::default()
+                .acceleration_structures(&handles);
+            let write = vk::WriteDescriptorSet::default()
+                .dst_set(sets[0])
+                .dst_binding(crate::program::RAY_QUERY_BINDING)
+                .descriptor_type(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR)
+                .descriptor_count(1)
+                .push_next(&mut acceleration);
+            // SAFETY: The program accepts only compatible scenes. This invocation owns
+            // fresh descriptor sets, and the arena pins the TLAS through GPU retirement.
+            unsafe {
+                self.programs
+                    .owner
+                    .device
+                    .raw()
+                    .update_descriptor_sets(&[write], &[])
+            };
+            arena.scene_guards.push(scene.lifetime.clone());
+        }
         let dispatch = ComputeDispatch {
             program: index,
             invocation: arena.used,
@@ -417,6 +452,7 @@ impl Drop for ComputeLease {
         let Some(mut arena) = self.arena.take() else {
             return;
         };
+        arena.scene_guards.clear();
         arena.used = 0;
         let mut cache = self
             .programs

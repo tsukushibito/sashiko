@@ -293,6 +293,7 @@ fn requirements_inner(
                 program,
                 bindings,
                 workgroups,
+                ..
             } => {
                 let pipeline = compute_programs
                     .iter()

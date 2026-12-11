@@ -30,7 +30,6 @@ pub(super) fn descriptor_type(kind: BindingType) -> vk::DescriptorType {
 
 pub(super) struct ComputePipeline {
     owner: Arc<MemoryOwner>,
-    _scene_lifetime: Option<Arc<dyn Send + Sync>>,
     pub(super) set_layouts: Vec<vk::DescriptorSetLayout>,
     pub(super) layout: vk::PipelineLayout,
     pub(super) pipeline: vk::Pipeline,
@@ -68,7 +67,8 @@ impl ComputePipeline {
             .ok_or_else(|| RuntimeError::unsupported("Compute descriptor group count overflow"))?
             .into_iter()
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(u32::from(managed.ray_query_scene().is_some()));
         let image_count = bindings
             .iter()
             .filter(|b| b.kind.descriptor_class() == BindingType::SampledImage)
@@ -101,7 +101,11 @@ impl ComputePipeline {
             || limits.max_per_stage_descriptor_samplers < sampler_count
             || limits.max_descriptor_set_samplers < sampler_count
             || limits.max_per_stage_resources
-                < uniform_count + storage_count + image_count + storage_image_count
+                < uniform_count
+                    + storage_count
+                    + image_count
+                    + storage_image_count
+                    + u32::from(managed.ray_query_scene().is_some())
             || bindings.iter().any(|b| {
                 b.min_size
                     > match b.kind {
@@ -173,7 +177,6 @@ impl ComputePipeline {
             ));
         }
         let mut program = Self {
-            _scene_lifetime: scene.map(|s| s.lifetime.clone()),
             owner,
             set_layouts: Vec::new(),
             layout: vk::PipelineLayout::null(),
@@ -207,7 +210,7 @@ impl ComputePipeline {
         }
         let device = self.owner.device.raw();
         for group in 0..group_count {
-            let bindings = managed
+            let mut bindings = managed
                 .bindings()
                 .iter()
                 .filter(|b| b.group == group)
@@ -219,6 +222,15 @@ impl ComputePipeline {
                         .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 })
                 .collect::<Vec<_>>();
+            if group == 0 && managed.ray_query_scene().is_some() {
+                bindings.push(
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(crate::program::RAY_QUERY_BINDING)
+                        .descriptor_type(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::COMPUTE),
+                );
+            }
             #[cfg(feature = "memory-profiling")]
             crate::measurement::record_native(crate::measurement::NativeEvent::ObjectCreate, 1);
             // SAFETY: The reviewed manifest describes this validated binary.
@@ -251,34 +263,10 @@ impl ComputePipeline {
                     .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
                     .map_err(|r| native(&self.owner, "vkCreateShaderModule(managed)", r))?,
             };
-            let mut stage = vk::PipelineShaderStageCreateInfo::default()
+            let stage = vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::COMPUTE)
                 .module(module.handle)
                 .name(&entry);
-            let entries = [
-                vk::SpecializationMapEntry {
-                    constant_id: 0,
-                    offset: 0,
-                    size: 4,
-                },
-                vk::SpecializationMapEntry {
-                    constant_id: 1,
-                    offset: 4,
-                    size: 4,
-                },
-            ];
-            let data;
-            let specialization;
-            if let Some(scene) = managed.ray_query_scene() {
-                let address = scene.address.get();
-                let low = (address as u32).to_ne_bytes();
-                let high = ((address >> 32) as u32).to_ne_bytes();
-                data = [low, high];
-                specialization = vk::SpecializationInfo::default()
-                    .map_entries(&entries)
-                    .data(data.as_flattened());
-                stage = stage.specialization_info(&specialization);
-            }
             let infos = [vk::ComputePipelineCreateInfo::default()
                 .layout(self.layout)
                 .stage(stage)];

@@ -855,12 +855,14 @@ impl GraphWork {
                         readbacks.push((index, Some(range)));
                     }
                     Operation::Dispatch {
+                        scene,
                         program,
                         bindings,
                         workgroups,
                     } => {
                         prepared.compute = Some(compute.as_mut().unwrap().prepare(
                             *program,
+                            scene.as_ref(),
                             storage.raster_bindings(bindings),
                             physical,
                             *workgroups,

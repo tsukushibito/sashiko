@@ -455,6 +455,8 @@ pub(crate) enum Operation {
         allow(dead_code, reason = "native managed dispatch is subsequent work")
     )]
     Dispatch {
+        #[cfg(feature = "vulkan")]
+        scene: Option<crate::program::StaticRayQueryScene>,
         program: crate::program::ProgramId,
         bindings: Range<usize>,
         workgroups: [u32; 3],

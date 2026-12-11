@@ -9,7 +9,7 @@ bool visibleRay(uint source, vec3 start, vec3 d, float limit, float eps) {
 #ifdef DDGI_METRICS
     countRay(5u);
 #endif
-    rayQueryInitializeEXT(q, accelerationStructureEXT(uvec2(tlasLow, tlasHigh)),
+    rayQueryInitializeEXT(q, sceneTlas,
                           gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 255, start, eps,
                           d, limit);
     while (rayQueryProceedEXT(q)) {

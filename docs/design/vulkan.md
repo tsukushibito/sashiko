@@ -9,9 +9,11 @@
 [Vulkanベストプラクティス](../guides/vulkan-best-practices.md)へまとめる。
 同ガイドの後続機能は、この文書の現行実装に追加済みとは扱わない。
 
-## 固定シーンの DDGI Ray Query
+## DDGI Ray Query のシーンと寿命
 
-標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。不変の TLAS アドレスを2個の32ビット特殊化定数として追跡と直接光を評価する受光パイプラインに渡す。準備時にデバイスの一致を確認し、プログラムとネイティブパイプラインは両レベルのASとそのメモリを所有する参照を保持する。シーン作成者は不変性と primitive ID の上限を保証し、マテリアル読取りの範囲はその上限で確定する。通常の Graph バッファに入れた値をポインターとして使用する経路は設けていない。[Khronos のアドレス変換規約](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_ray_tracing.txt)
+標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。追跡・再配置・受光のComputeシェーダーはset 0のbinding 15からTLASを読む。`PreparedDdgi::set_scene`は同じDevice・同じ材質レコード数の構築済みTLASを選ぶ。パイプラインはそのまま使う。各Graphパスは追加時のシーンを捕捉し、各dispatchの専有descriptor setにTLASを書き込む。Graphと実行中のdescriptor arenaがTLAS・BLAS・メモリの寿命を保証する。以前のGraphを再投入した場合も、そのGraphが捕捉したシーンを参照する。instance custom indexはメッシュの材質レコード開始位置で、これにBLAS内の三角形番号を加える。シーン作成者はこの和の上限と、構築後のAS書込みが同一キュー上のCompute読取りから可視であることを保証する。[KhronosのAS descriptor規約](https://docs.vulkan.org/refpages/latest/refpages/source/VkWriteDescriptorSetAccelerationStructureKHR.html)
+
+計測用の `OpaqueInstanceScenes` は平行移動する不透明メッシュを扱う。準備時に各メッシュのBLAS、最大個数に合わせたTLAS枠、入力・scratchバッファを確保する。一斉出現による個数変化にも対応するため、使用する枠で実数を指定してBUILDする。同じメッシュの全複製が同じ法線・材質レコードを共有する。CPU側のプローブ配置候補は初期形状を基準にする。`build_and_wait` はAS書込→読取バリアを記録し、構築フェンスが完了したシーンを返す計測向けの同期APIである。参照が残る枠への構築要求は即座にエラーを返す。枠数には実行中のフレームに加え、保持するGraphやバッファのアップロード元がGraphを参照する期間を含める。[実機計測](../verification/current.md#ddgi-instance-descriptors)
 
 ヒット材質の粗さ・金属度には既存の2つの vec4 の w 成分を使う。色の解釈は[DDGI の材質 ABI](ddgi.md#ddgi-material-response)に従う。固定・追従の両 compute program で同じ記録を読み、Graph のアクセス、ストライド、レイ予算、資源寿命を共有する。
 

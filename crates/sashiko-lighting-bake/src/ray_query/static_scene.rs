@@ -1,6 +1,5 @@
 //! Preparation boundary for sharing immutable opaque bake geometry with a Graph.
 use super::{Acceleration, Commands, Device, Result, geometry};
-use ash::vk;
 use sashiko_renderer::core::{
     program::StaticRayQueryScene,
     vulkan::{RuntimeConfig, ValidationMode, VulkanRuntime},
@@ -69,13 +68,9 @@ pub fn build_opaque_ray_query_scene(
     // SAFETY: The build submitted on this shared queue publishes AS writes to
     // compute/AS reads and waits for completion. The guard retains both levels.
     let scene = unsafe {
-        let address = dev.acceleration.get_acceleration_structure_device_address(
-            &vk::AccelerationStructureDeviceAddressInfoKHR::default()
-                .acceleration_structure(geometry.tlas.handle),
-        );
         StaticRayQueryScene::new(
             runtime.external_device(),
-            address.try_into()?,
+            geometry.tlas.handle,
             (triangles.len() as u32).try_into()?,
             geometry,
         )
