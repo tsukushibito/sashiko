@@ -35,7 +35,7 @@ uint cellVote(uint c, uint level, uint n) {
     }
     if (count < 8u)
         return 0u;
-    if (abs(sum) < .22 * float(count))
+    if (abs(sum) < voteThreshold * float(count))
         return usableBit;
     return usableBit | (sum > 0. ? positiveBit : negativeBit);
 }
@@ -52,7 +52,10 @@ void main() {
     if (level >= 2u || (level + 1u) * n > uint(probes.length()) ||
         (level + 1u) * n > uint(plan.length()) || p >= uint(keys.length()))
         return;
-    keys[p] = uvec2(requestFlags(p) | cellVote(p % n, level, n),
+    uint flags = requestFlags(p);
+    if ((flags & eligibleBit) != 0u && probes[p].schedule.w >= stableSamples)
+        flags |= settledBit;
+    keys[p] = uvec2(flags | cellVote(p % n, level, n),
                     floatBitsToUint(probes[p].signal.w));
 #endif
     if (frame.x != 0u && (plan[p] & 0x80000000u) == 0u)

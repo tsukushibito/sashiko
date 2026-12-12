@@ -26,23 +26,33 @@ void applySchedule(uint p) {
   if (level >= 2u || p >= uint(plan.length()) || p >= uint(probes.length()))
     return;
   uvec4 clock = clockState[level];
-  uint mask = uintBitsToFloat(clock.x) < 1. ? eligibleBit : localBit;
+  float elapsed = uintBitsToFloat(clock.x);
+  uint mask = elapsed < 1. ? eligibleBit : localBit;
   uint last = floatBitsToUint(probes[p].signal.w);
   bool grant = (requestFlags(p) & mask) != 0u &&
                (last < clock.z || (last == clock.z && p % n < clock.w));
   // Stagger full-budget levels by physical slot so neighbours keep observing
   // the scene. A pending local change restores normal cadence before the
   // four-observation detector grants extra rays or changes the blend weight.
-  bool stagger = (level == 0u ? nearRing.w : farRing.w) != 0u;
   uint phase = (p ^ (p >> 3u) ^ (p >> 7u)) % idlePeriod;
-  // A skipped frame number must not strand a slot on the wrong phase.
+  // An observation may update lighting alone. If frame numbers jump,
+  // include any classification phase crossed since the last observation.
   uint since = frame.x - floatBitsToUint(probes[p].schedule.z);
-  bool skip = stagger && uintBitsToFloat(clock.x) >= 2. &&
-              probes[p].schedule.w >= stableSamples && probes[p].signal.z == 0. &&
-              atlas[p * probeStride + metadata].w != 0. && since > 0u &&
-              since < idlePeriod && frame.x % idlePeriod != phase;
-  probes[p].schedule.xy = vec2(skip ? skippedUpdate : (grant ? 112. : 56.),
-                               uintBitsToFloat(clock.y));
+  uint pastPhase = (frame.x % idlePeriod + idlePeriod - phase) % idlePeriod;
+  bool broad = elapsed < 2.;
+  float status = atlas[p * probeStride + metadata].w;
+  float count = grant ? 112. : 56.;
+  if (staggerUpdates(level) && status != 0. && probes[p].schedule.w >= stableSamples &&
+      since > 0u && since <= pastPhase && (broad || probes[p].signal.z == 0.)) {
+    // Brightness can change throughout the volume without moving a surface.
+    // Give light at least one second at full cadence. Only quiet
+    // probes without a local request or grant may then miss a single frame.
+    bool quiet = elapsed >= 1. && !grant && probes[p].signal.z == 0. &&
+                 abs(probes[p].signal.x) < voteThreshold;
+    bool light = broad && status > 0. && (!quiet || since >= 2u || (pastPhase & 1u) == 0u);
+    count = light ? -count : skippedUpdate;
+  }
+  probes[p].schedule.xy = vec2(count, uintBitsToFloat(clock.y));
   if (grant)
     probes[p].signal.w = uintBitsToFloat(frame.x + 1u);
 }

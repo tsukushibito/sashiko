@@ -9,8 +9,8 @@ struct RegionalProbe {
   // Mean signed vote, valid observation, local request (+1 burst, -1 pending),
   // last grant (uint bits).
   vec4 signal;
-  // Lighting ray count (-1 skips this update, 0 initializes with 56), regional
-  // gain floor, last classification frame (uint bits), consecutive static samples.
+  // Signed lighting count (-56/-112 reuse geometry, -1 skips, 0 initializes
+  // with 56), regional floor, last observation (uint bits), stable classifications.
   vec4 schedule;
 };
 layout(std430, binding = REGIONAL_BINDING) REGIONAL_ACCESS buffer RegionalState {
@@ -23,10 +23,12 @@ layout(std430, binding = REGIONAL_BINDING) REGIONAL_ACCESS buffer RegionalState 
 const float skippedUpdate = -1.;
 const float stableSamples = 180.;
 const uint idlePeriod = 6u;
-// Compact selection keys in the ray scratch buffer. A slot's low two bits
-// describe its own request. The high bits summarize the cell with that index.
+const float voteThreshold = .22;
+bool staggerUpdates(uint level) { return (level == 0u ? nearRing.w : farRing.w) != 0u; }
+// Compact selection keys in the ray scratch buffer. Each word contains
+// independent slot flags and the vote of the cell with that index.
 const uint eligibleBit = 1u, localBit = 2u, usableBit = 4u;
-const uint positiveBit = 8u, negativeBit = 16u;
+const uint positiveBit = 8u, negativeBit = 16u, settledBit = 32u;
 uint requestFlags(uint p) {
   bool eligible = plan[p] > 0u && (plan[p] & 0x80000000u) == 0u &&
                   probes[p].signal.y == 1.;
@@ -37,7 +39,8 @@ uint requestFlags(uint p) {
 uvec3 regionCorner(uint c, uvec3 dims) {
   return 4u * uvec3(c % dims.x, (c / dims.x) % dims.y, c / (dims.x * dims.y));
 }
-uint lightingCount(uint p) { return probes[p].schedule.x == 112. ? 112u : 56u; }
+bool reuseGeometry(uint p) { return probes[p].schedule.x < skippedUpdate; }
+uint lightingCount(uint p) { return abs(probes[p].schedule.x) == 112. ? 112u : 56u; }
 uint guideBin(vec3 d) {
   float phi = (d.x == 0. && d.y == 0.) ? 0. : atan(d.y, d.x);
   return min(7u, uint(8. * fract(phi / 6.28318530718 + 1.))) +

@@ -167,10 +167,15 @@ void main() {
     }
     prepareGuide(p);
     prepareSequence(p);
+    // Preserve the lighting slots and sampling sequence. No classification
+    // rays are written when blend reuses the previous geometry.
+    uint start = reuseGeometry(p) ? fixedRayCount : 0u;
     uint count = fixedRayCount + lightingCount(p);
+    for (uint i = start + gl_LocalInvocationID.x; i < count; i += gl_WorkGroupSize.x)
+        traceSample(i);
 #else
     const uint count = raysPerProbe;
-#endif
     for (uint i = gl_LocalInvocationID.x; i < count; i += gl_WorkGroupSize.x)
         traceSample(i);
+#endif
 }

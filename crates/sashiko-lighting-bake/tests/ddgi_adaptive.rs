@@ -34,6 +34,19 @@ fn regional_history_lights_both_cascades_and_discards_recycled_history()
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Result<(), Box<dyn Error>>
 {
+    check_regional_grants(false, 0)
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn regional_wake_updates_light_without_overwriting_stable_visibility() -> Result<(), Box<dyn Error>>
+{
+    check_regional_grants(true, 0)?;
+    // Mixed ages must share one quota, including fractional contributions.
+    check_regional_grants(true, 33)
+}
+
+fn check_regional_grants(broad: bool, cold_near: u32) -> Result<(), Box<dyn Error>> {
     let triangles = [[[-4., -1., -4.], [-4., -1., 4.], [4., -1., 4.]]];
     let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
         &triangles,
@@ -98,14 +111,16 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
     let mut history = vec![0u8; sizes[4] as usize];
     let mut expected = vec![false; tracking.probes() as usize];
     for (level, budget) in budgets.into_iter().enumerate() {
-        // No global wake. The near level exceeds its quota with many ties.
-        // The far level grants every scheduled request, ignoring other slots.
+        // The near level exceeds its quota with many ties. For a local wake
+        // the far level grants every scheduled request, ignoring other slots.
         let clock = 32 + 16 * level;
-        history[clock..clock + 4].copy_from_slice(&2f32.to_le_bytes());
+        if !broad {
+            history[clock..clock + 4].copy_from_slice(&2f32.to_le_bytes());
+        }
         let mut requests = Vec::new();
         for i in 0..n {
             let p = level * n as usize + i as usize;
-            let request = if level == 0 { i % 4 != 0 } else { i % 7 == 0 };
+            let request = broad || if level == 0 { i % 4 != 0 } else { i % 7 == 0 };
             let last = i * 11 % 7;
             let signal = 64 + 4000 * p + 3968;
             history[signal + 4..signal + 8].copy_from_slice(&1f32.to_le_bytes());
@@ -121,14 +136,23 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
             };
             history[signal + 8..signal + 12].copy_from_slice(&demand.to_le_bytes());
             history[signal + 12..signal + 16].copy_from_slice(&last.to_le_bytes());
-            history[signal + 24..signal + 28].copy_from_slice(&(n * 2 - 1).to_le_bytes());
-            history[signal + 28..signal + 32].copy_from_slice(&180f32.to_le_bytes());
+            // Force one overdue geometry check, regardless of the slot phase.
+            let gap = if p == 1 { 6 } else { 1 };
+            history[signal + 24..signal + 28].copy_from_slice(&(n * 2 - gap).to_le_bytes());
+            if level != 0 || i < n - cold_near {
+                history[signal + 28..signal + 32].copy_from_slice(&180f32.to_le_bytes());
+            }
             if request && i < budget {
                 requests.push((last, p));
             }
         }
         requests.sort_unstable();
-        for (_, p) in requests.into_iter().take((budget / 2) as usize) {
+        let quota = if broad && level == 0 {
+            (budget - cold_near + 2 * cold_near) / 4
+        } else {
+            budget / 2
+        };
+        for (_, p) in requests.into_iter().take(quota as usize) {
             expected[p] = true;
         }
     }
@@ -149,21 +173,36 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
         },
     )?;
     let token = g.readback_buffer("grants", state, 0, sizes[4])?;
+    let tile_token = g.readback_buffer("light and distance", b.atlas, 0, sizes[3])?;
     let mut done = rt
         .submit(&g.compile()?)?
         .wait(Duration::from_secs(30))?
         .ok_or("DDGI timeout")?;
     done.readback_into(token, &mut history)?;
+    done.readback_into(tile_token, &mut atlas)?;
+    let mut reused = 0;
     for (p, grant) in expected.into_iter().enumerate() {
         let schedule = 64 + 4000 * p + 3984;
         let rays = f32::from_le_bytes(history[schedule..schedule + 4].try_into()?);
-        assert_eq!(rays, if grant { 112. } else { 56. }, "slot {p}");
-        // Prior fixed-ray distances were zero. Sampling this wall and sky
-        // should restart the full-rate period exactly on the scheduled slots.
+        assert_eq!(rays.abs(), if grant { 112. } else { 56. }, "slot {p}");
+        let last = u32::from_le_bytes(history[schedule + 8..schedule + 12].try_into()?);
         let age = f32::from_le_bytes(history[schedule + 12..schedule + 16].try_into()?);
         let scheduled = p < (n + budgets[1]) as usize;
-        assert_eq!(age, if scheduled { 0. } else { 180. }, "slot {p}");
+        let offset = 321 * 16 * p;
+        let (light, distance) = atlas[offset..offset + 320 * 16].split_at(64 * 16);
+        assert_eq!(last == 2 * n, scheduled, "stale observation at slot {p}");
+        assert_eq!(light.iter().any(|&v| v != 0), scheduled, "slot {p}");
+        if rays < 0. {
+            assert!(broad && p < (n - cold_near) as usize && p != 1, "slot {p}");
+            reused += 1;
+        }
+        // Previous fixed distances were zero. Tracing the wall and sky
+        // restarts the full-rate period only where geometry was sampled.
+        let refresh = scheduled && rays >= 0.;
+        assert_eq!(age, if refresh { 0. } else { 180. }, "slot {p}");
+        assert_eq!(distance.iter().any(|&v| v != 0), refresh, "slot {p}");
     }
+    assert_eq!(reused > 0, broad);
     drop(done);
     drop(ddgi);
     drop(rt);
@@ -246,6 +285,7 @@ fn check_cascades(
     let local = [LocalLight::Point(point), LocalLight::Spot(spot)];
     let mut lit_peak = [[0f32; 3]; 2];
     let mut staggered = [false; 2];
+    let mut reduced = false;
     for frame in 0u32..368 {
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
@@ -260,6 +300,18 @@ fn check_cascades(
             placement: import(5)?,
         };
         let convergence = import(4)?;
+        if regional && frame == 280 {
+            // A 3x3x3 level cannot supply three distant voting cells. Inject
+            // elapsed time into both clocks after the real probes have settled.
+            for offset in [32, 48] {
+                g.upload_buffer(
+                    "regional release",
+                    convergence,
+                    offset,
+                    &1.25f32.to_le_bytes(),
+                )?;
+            }
+        }
         if frame == 0 {
             g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
             g.upload_buffer("wall", world, 0, &wall)?;
@@ -352,8 +404,8 @@ fn check_cascades(
         } else {
             None
         };
-        // Inspect two complete idle periods and a scroll that replaces both grids.
-        let cadence = if regional && ((268..280).contains(&frame) || frame == 364) {
+        // Inspect two idle periods, the release and a scroll replacing both grids.
+        let cadence = if regional && ((268..288).contains(&frame) || frame == 364) {
             Some(g.readback_buffer("regional cadence", convergence, 64, sizes[4] - 64)?)
         } else {
             None
@@ -383,14 +435,19 @@ fn check_cascades(
                 let schedule = probe.last_chunk::<16>().unwrap().as_chunks::<4>().0;
                 let rays = f32::from_le_bytes(schedule[0]);
                 let last = u32::from_le_bytes(schedule[2]);
-                if frame == 364 || rays >= 0. {
-                    assert_eq!(last, frame, "stale classification at slot {slot}");
+                if frame == 364 || rays != -1. {
+                    assert_eq!(last, frame, "stale observation at slot {slot}");
                 } else {
                     assert!(
                         (1..6).contains(&frame.wrapping_sub(last)),
                         "slot {slot} starved"
                     );
-                    staggered[slot / 27] = true;
+                    if frame < 280 {
+                        staggered[slot / 27] = true;
+                    } else if probe[3972..3976] == 1f32.to_le_bytes() {
+                        assert_eq!(frame - last, 1, "missed two light updates at {slot}");
+                        reduced = true;
+                    }
                 }
             }
         }
@@ -415,6 +472,10 @@ fn check_cascades(
         }
     }
     if regional {
+        assert!(
+            reduced,
+            "expected some quiet active probes to skip an update"
+        );
         assert_eq!(
             staggered, [true; 2],
             "neither cascade should stay fully active"

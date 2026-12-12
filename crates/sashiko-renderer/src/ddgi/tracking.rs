@@ -87,8 +87,9 @@ impl DdgiTracking {
     }
     /// Select guided DDGI with directional RGB history and regional change detection.
     /// A coherent change raises the new-observation weight to at least 0.1,
-    /// with a quadratic release over two seconds. At full level budgets, stable
-    /// probes stagger their updates. Smaller budgets retain their CPU rotation.
+    /// with a quadratic release over two seconds. At full level budgets, probes
+    /// can refresh lighting while retaining stable classification and distance
+    /// history. Smaller budgets retain their CPU rotation and burst quota.
     /// This replaces ADGI or sleep.
     pub fn with_regional_history(mut self) -> Self {
         self.regional = true;

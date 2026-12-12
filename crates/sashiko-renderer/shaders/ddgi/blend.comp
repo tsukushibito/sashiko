@@ -78,6 +78,7 @@ void main() {
     if (probe >= uint(probes.length())) return;
     // Match trace before reading any ray or changing the last valid vote.
     if (probes[probe].schedule.x == skippedUpdate) return;
+    bool refresh = !reuseGeometry(probe);
     guideRays[bin] = guideRays[64u + bin] = visitCount[bin] = 0u;
     if (bin < 36u) {
         localRequest[bin] = 0;
@@ -92,7 +93,7 @@ void main() {
     uint source = lane * raysPerProbe;
     vec3 spacing = levelStep(probe / levelSize()).xyz;
 #ifdef REGIONAL
-    if (bin < fixedRayCount) {
+    if (refresh && bin < fixedRayCount) {
         vec4 path = rays[source + bin].directionDistance;
         bool nearby = path.w >= 0. && all(lessThanEqual(abs(path.xyz) * path.w, spacing));
         // The same lane owns this texel's short average below. Only these
@@ -103,15 +104,16 @@ void main() {
         // Three byte-sized counts, each bounded by the 32 fixed rays.
         classification[bin] = uint(path.w < 0.) + 256u * uint(nearby) + 65536u * uint(moved);
     }
-    if (bin == 0u)
-        oldData = atlas[base + metadata];
-    barrier();
     if (bin == 0u) {
+        oldData = atlas[base + metadata];
+        probes[probe].schedule.z = uintBitsToFloat(frame.x);
+    }
+    barrier();
+    if (refresh && bin == 0u) {
         uint counts = 0u;
         for (uint i = 0u; i < fixedRayCount; ++i)
             counts += classification[i];
         float activeStatus = (counts & 255u) < 8u && (counts & 0xff00u) != 0u ? 1. : -1.;
-        probes[probe].schedule.z = uintBitsToFloat(frame.x);
         probes[probe].schedule.w = (counts >> 16u) != 0u ? 0. :
             min(stableSamples, probes[probe].schedule.w + 1.);
         atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
@@ -193,7 +195,12 @@ void main() {
 #endif
     bool lit = backs < max(1u, uint(0.10 * float(end - first)));
     float maxDistance = length(spacing) * 1.5;
-    for (uint tile = 0u; tile < 2u; ++tile) {
+#ifdef REGIONAL
+    uint tiles = refresh ? 2u : 1u;
+#else
+    const uint tiles = 2u;
+#endif
+    for (uint tile = 0u; tile < tiles; ++tile) {
         bool light = tile == 0u;
         uint size = light ? lightInterior : distanceInterior;
 #ifdef REGIONAL

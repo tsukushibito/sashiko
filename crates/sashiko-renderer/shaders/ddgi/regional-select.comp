@@ -12,7 +12,7 @@ layout(std430, binding = 2) readonly buffer Selection { uvec2 keys[]; };
 // Only the detector and quota are global to a cascade. The previous dispatch
 // has gathered dense keys. The placement commit will scatter the decision.
 shared uint usable, votes[2], low[6], high[6];
-shared uint eligible, requested, total;
+shared uint eligible, settled, requested, total;
 shared float elapsed, floorGain;
 
 // All invocations make the same searches, including invocations with no keys.
@@ -81,6 +81,7 @@ void main() {
   if (j == 0u) {
     usable = 0u;
     eligible = 0u;
+    settled = 0u;
     requested = 0u;
   }
   if (j < 2u)
@@ -91,10 +92,11 @@ void main() {
   }
   barrier();
   uvec3 dims = (gridSize() + 3u) / 4u;
-  uint activeCount = 0u, localCount = 0u;
+  uint activeCount = 0u, settledCount = 0u, localCount = 0u;
   for (uint c = j; c < n; c += gl_WorkGroupSize.x) {
     uint flags = keys[first + c].x;
     activeCount += uint((flags & eligibleBit) != 0u);
+    settledCount += uint((flags & settledBit) != 0u);
     localCount += uint((flags & localBit) != 0u);
     if ((flags & usableBit) == 0u)
       continue;
@@ -110,6 +112,7 @@ void main() {
     }
   }
   atomicAdd(eligible, activeCount);
+  atomicAdd(settled, settledCount);
   atomicAdd(requested, localCount);
   barrier();
   if (j == 0u) {
@@ -144,8 +147,13 @@ void main() {
   }
   barrier();
   bool broad = elapsed < 1.;
+  // Cold and moving probes keep contributing 1/2 to the cascade quota.
+  // Only stable geometry contributes 1/4 during the global burst. Round
+  // once, without changing the age order or the first frames of a new grid.
+  uint cap = staggerUpdates(level) && broad ? (2u * eligible - settled) / 4u
+                                            : eligible / 2u;
   uvec2 limit = cutoff(first, n, broad ? eligibleBit : localBit,
-                       eligible / 2u, broad ? eligible : requested);
+                       cap, broad ? eligible : requested);
   if (j == 0u)
     clockState[level] = uvec4(floatBitsToUint(elapsed), floatBitsToUint(floorGain), limit);
 }
