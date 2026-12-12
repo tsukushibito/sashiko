@@ -5,6 +5,90 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 0) readonly buffer History { vec4 atlas[]; };
 layout(rgba16f, binding = 2) writeonly uniform image2D result;
+vec4 headerPixel(uint index, uint level) {
+    if (index == 0u) {
+        uint flags = clamp(frame.w, 1u, 2u) + (frame.y != 0u ? 2u : 0u);
+#ifdef RADIANCE
+        flags += 4u;
+#endif
+        return vec4(gridSize(), flags);
+    }
+    if (index > 8u)
+        return vec4(0);
+    vec4 origin = levelOrigin(level), stepM = levelStep(level);
+    vec4 header = index <= 4u ? vec4(origin.xyz, stepM.x) : vec4(stepM.yz, origin.w, stepM.w);
+    uint bits = floatBitsToUint(header[(index - 1u) % 4u]);
+    return vec4((uvec4(bits) >> uvec4(0, 8, 16, 24)) & 255u);
+}
+#ifdef RADIANCE
+// The smallest grid (2x2x2) already fills the maximum publication width.
+const uint width = 2048u, columns = width / 10u;
+void storeLinear(uint at, vec4 value) {
+    imageStore(result, ivec2(at % width, at / width), clamp(value, -65504., 65504.));
+}
+ivec2 tileOrigin(uint probe, uint row) {
+    return ivec2((probe % columns) * 10u, row + (probe / columns) * 10u);
+}
+shared vec4 radiance[64];
+void main() {
+    uint levels = clamp(frame.w, 1u, 2u), count = levelSize(), probes = count * levels;
+    uint stride = 16u + probeStride * count;
+    uint row = (levels * stride + width - 1u) / width;
+    uint rows = (probes + columns - 1u) / columns;
+    ivec2 size = imageSize(result);
+    if (probes > uint(atlas.length()) / probeStride || size != ivec2(width, row + rows * 10u)) {
+        ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+        if (all(lessThan(pixel, size)))
+            imageStore(result, pixel, vec4(0));
+        return;
+    }
+    // One 8x8 workgroup per logical probe. Surplus groups in the image
+    // dispatch clear only the padding, including incomplete tile rows.
+    uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint bin = gl_LocalInvocationIndex;
+    if (group >= probes) {
+        uint j = (group - probes) * 64u + bin;
+        if (j < row * width - levels * stride)
+            storeLinear(levels * stride + j, vec4(0));
+        const uint margin = width - columns * 10u;
+        if (j < margin * rows * 10u)
+            imageStore(result, ivec2(columns * 10u + j % margin, row + j / margin), vec4(0));
+        if (j < (rows * columns - probes) * 100u)
+            imageStore(result, tileOrigin(probes + j / 100u, row) + ivec2(j % 10u, j / 10u % 10u), vec4(0));
+        return;
+    }
+    uint level = group / count, p = group % count;
+    uvec3 s = gridSize();
+    uint src = physicalSlot(uvec3(p % s.x, p / s.x % s.y, p / (s.x * s.y)), level) * probeStride;
+    uint dest = level * stride + 16u + p * probeStride;
+    vec4 stepM = levelStep(level);
+    if (p == 0u && bin < 16u)
+        storeLinear(level * stride + bin, headerPixel(bin, level));
+    if (bin == 0u) {
+        vec4 info = atlas[src + metadata];
+        info.xyz /= stepM.xyz;
+        storeLinear(dest + metadata, info);
+    }
+    storeLinear(dest + bin, atlas[src + bin]);
+    // Reuse the four distance loads per lane for the radiance tile.
+    vec4 history;
+    for (uint c = 0u; c < 4u; ++c) {
+        uint i = distanceBase + bin + 64u * c;
+        vec4 value = atlas[src + i];
+        history[c] = value.w;
+        value.xy /= vec2(stepM.w, stepM.w * stepM.w);
+        storeLinear(dest + i, value);
+    }
+    radiance[bin] = history.w > 1e-8 ? vec4(clamp(history.xyz / history.w, 0., 65504.), 1.) : vec4(0);
+    barrier();
+    for (uint i = bin; i < 100u; i += 64u) {
+        uvec2 offset = uvec2(i % 10u, i / 10u);
+        uint folded = foldedIndex(offset, 8u);
+        uint sampleIndex = (folded / 10u - 1u) * 8u + folded % 10u - 1u;
+        imageStore(result, tileOrigin(group, row) + ivec2(offset), radiance[sampleIndex]);
+    }
+}
+#else
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(result);
     if (any(greaterThanEqual(pixel, size)))
@@ -14,15 +98,10 @@ void main() {
     index %= stride;
     vec4 value = vec4(0);
     if (level < clamp(frame.w, 1u, 2u)) {
-        vec4 origin = levelOrigin(level), stepM = levelStep(level);
-        if (index == 0u)
-            value = vec4(gridSize(), clamp(frame.w, 1u, 2u) + (frame.y != 0u ? 2u : 0u));
-        else if (index <= 8u) {
-            vec4 header =
-                index <= 4u ? vec4(origin.xyz, stepM.x) : vec4(stepM.yz, origin.w, stepM.w);
-            uint bits = floatBitsToUint(header[(index - 1u) % 4u]);
-            value = vec4((uvec4(bits) >> uvec4(0, 8, 16, 24)) & 255u);
-        } else if (index >= 16u) {
+        if (index < 16u) {
+            value = headerPixel(index, level);
+        } else {
+            vec4 stepM = levelStep(level);
             uint q = index - 16u, p = q / probeStride, item = q % probeStride;
             uvec3 s = gridSize();
             uint slot = physicalSlot(uvec3(p % s.x, (p / s.x) % s.y, p / (s.x * s.y)), level);
@@ -38,3 +117,4 @@ void main() {
     }
     imageStore(result, pixel, clamp(value, -65504., 65504.));
 }
+#endif

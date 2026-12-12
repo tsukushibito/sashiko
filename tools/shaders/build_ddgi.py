@@ -19,12 +19,12 @@ def main():
     shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
     variants = {
         "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics", "regional", "regional-metrics"],
-        "blend": ["", "tracked", "variability", "regional"],
+        "blend": ["", "tracked", "variability", "regional", "regional-radiance"],
         "regional-select": [""],
         "prepare": ["", "regional"],
         "relocate": ["", "tracked", "metrics", "tracked-metrics"],
         "commit-placement": ["", "tracked", "variability", "adgi", "regional"],
-        "publish": [""],
+        "publish": ["", "radiance"],
         "sample": [""],
         "variability": [""],
         "paper-pilot": ["", "metrics"],
@@ -68,8 +68,10 @@ def main():
                 defs.append(f"-DAXIS={'xyz'.index(prefix)}")
             elif prefix == "dynamic":
                 defs.append("-DDYNAMIC_WALK=1")
-            elif prefix and prefix != "metrics" and stage != "prepare":
+            elif prefix and prefix != "metrics" and stage not in ("prepare", "publish"):
                 defs.append("-DTRACKED=1")
+            if prefix.endswith("radiance"):
+                defs.append("-DRADIANCE=1")
             if prefix.endswith("metrics"):
                 defs.append("-DPLACEMENT_METRICS=1" if stage == "relocate" else "-DDDGI_METRICS=1")
             if prefix.startswith("variability") or prefix == "adgi":

@@ -21,15 +21,19 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [src, out, options @ ..] = args.as_slice() else {
         return Err(
-            "expected fixture, output and optional --adgi or --regional-history, --budget --variability --raster".into(),
+            "expected fixture, output and optional --adgi or --regional-history, --rough-reflections --budget --variability --raster --rough-metal".into(),
         );
     };
     let (mut raster, mut adgi, mut budgeted, mut variability) = (false, false, false, false);
     let mut regional = false;
+    let mut reflections = false;
+    let mut metal = false;
     for option in options {
         match option.as_str() {
             "--raster" => raster = true,
             "--regional-history" => regional = true,
+            "--rough-reflections" => reflections = true,
+            "--rough-metal" => metal = true,
             "--adgi" => adgi = true,
             "--budget" => budgeted = true,
             "--variability" => variability = true,
@@ -84,11 +88,18 @@ fn main() -> Result<()> {
         (grid.probe_count(), grid.probe_count())
     };
     let mut config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
-    if regional {
+    if (reflections || metal) && !raster {
+        return Err("--rough-reflections and --rough-metal require --raster".into());
+    }
+    if regional || reflections {
         if adgi || variability {
-            return Err("--regional-history selects its own sampling and history".into());
+            return Err("regional history selects its own sampling and history".into());
         }
-        config = config.with_regional_history();
+        config = if reflections {
+            config.with_rough_reflections()
+        } else {
+            config.with_regional_history()
+        };
     }
     if adgi {
         config = config.with_adaptive_sampling();
@@ -97,7 +108,9 @@ fn main() -> Result<()> {
         config = config.with_variability(0.05)?;
     }
     if raster {
-        return raster::measure(out, &triangles, &world, &timeline, config, validation);
+        return raster::measure(
+            out, &triangles, &world, &timeline, config, validation, metal,
+        );
     }
     let placement = DdgiPlacement::tracked(config, &triangles)?;
     let prepared = sashiko_lighting_bake::prepare_opaque_ray_query_scene(

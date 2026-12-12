@@ -17,8 +17,8 @@ use std::{error::Error, time::Duration};
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn sleeping_cascades_wake_on_lighting_view_and_scene_changes() -> Result<(), Box<dyn Error>> {
     for adaptive in [false, true] {
-        check_cascades(adaptive, false, false)?;
-        check_cascades(adaptive, true, false)?;
+        check_cascades(adaptive, false, Regional::Off)?;
+        check_cascades(adaptive, true, Regional::Off)?;
     }
     Ok(())
 }
@@ -27,12 +27,18 @@ fn sleeping_cascades_wake_on_lighting_view_and_scene_changes() -> Result<(), Box
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn regional_history_lights_both_cascades_and_discards_recycled_history()
 -> Result<(), Box<dyn Error>> {
-    check_cascades(false, true, true)
+    check_cascades(false, true, Regional::Diffuse)?;
+    check_cascades(false, true, Regional::Reflections)
 }
 
 #[test]
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<dyn Error>> {
+    replay_wake(false)?;
+    replay_wake(true)
+}
+
+fn replay_wake(reflections: bool) -> Result<(), Box<dyn Error>> {
     use sashiko_renderer::{
         core::graph::{Binding, BindingResource},
         ddgi::{FRAME_BYTES, RAYS_PER_PROBE},
@@ -49,6 +55,11 @@ fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<d
     let monitor = rt.validation_monitor();
     let grid = DdgiVolume::new([-1.; 3], [1.; 3], [2; 3])?;
     let tracking = DdgiTracking::new(grid, 8, None, false)?.with_regional_history();
+    let tracking = if reflections {
+        tracking.with_rough_reflections()
+    } else {
+        tracking
+    };
     let placement = DdgiPlacement::tracked(tracking, &triangles)?;
     let ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
     let sizes = [
@@ -133,13 +144,34 @@ fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<d
         unreachable!()
     };
     let token = g.readback_buffer("history", buffer, 0, sizes[3])?;
+    let BindingResource::Buffer { buffer, .. } = bindings[1].resource else {
+        unreachable!()
+    };
+    let atlas = g.readback_buffer("tiles", buffer, 0, sizes[1])?;
     let mut done = rt
         .submit(&g.compile()?)?
         .wait(Duration::from_secs(30))?
         .ok_or("DDGI timeout")?;
     let mut data = vec![0; sizes[3] as usize];
     done.readback_into(token, &mut data)?;
+    let mut tiles = vec![0; sizes[1] as usize];
+    done.readback_into(atlas, &mut tiles)?;
     for p in 0..8 {
+        if reflections {
+            // All 56 or 112 rays face +Z. Their mean is 0.04 regardless
+            // of the concentration. Geometry was retained, not refreshed.
+            let read = |plane: usize, bin: usize| {
+                let at = (p * 321 + 64 + 64 * plane + bin) * 16;
+                assert_eq!(&tiles[at..at + 12], &[0; 12]);
+                f32::from_le_bytes(tiles[at + 12..at + 16].try_into().unwrap())
+            };
+            let weight = read(3, 27);
+            assert!(weight > 0.);
+            for c in 0..3 {
+                assert!((read(c, 27) / weight - 0.04).abs() < 1e-6);
+                assert_eq!(read(c, 0), 0.);
+            }
+        }
         let at = (16 + p * 1000 + direction) * 4;
         let value = f32::from_le_bytes(data[at..at + 4].try_into()?);
         match p % 4 {
@@ -336,10 +368,16 @@ fn check_regional_grants(broad: bool, cold_near: u32) -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+enum Regional {
+    Off,
+    Diffuse,
+    Reflections,
+}
+
 fn check_cascades(
     adaptive: bool,
     scene_lights: bool,
-    regional: bool,
+    mode: Regional,
 ) -> Result<(), Box<dyn Error>> {
     // Keep active probes near an actual surface when no emitter geometry exists.
     let y = if scene_lights { -0.4 } else { -2. };
@@ -356,9 +394,13 @@ fn check_cascades(
     if adaptive {
         tracking = tracking.with_adaptive_sampling();
     }
-    if regional {
-        tracking = tracking.with_regional_history();
-    }
+    let regional = !matches!(mode, Regional::Off);
+    let reflections = matches!(mode, Regional::Reflections);
+    tracking = match mode {
+        Regional::Off => tracking,
+        Regional::Diffuse => tracking.with_regional_history(),
+        Regional::Reflections => tracking.with_rough_reflections(),
+    };
     let placement = DdgiPlacement::tracked(tracking, &triangles)?;
     let mut ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
     let cap = GraphCapacity {
@@ -410,6 +452,7 @@ fn check_cascades(
     )?;
     let local = [LocalLight::Point(point), LocalLight::Spot(spot)];
     let mut lit_peak = [[0f32; 3]; 2];
+    let mut reflected = [false; 2];
     let mut staggered = [false; 2];
     let mut reduced = false;
     for frame in 0u32..368 {
@@ -581,6 +624,17 @@ fn check_cascades(
             let mut bytes = vec![0; sizes[3] as usize];
             done.readback_into(token, &mut bytes)?;
             for (slot, probe) in bytes.as_chunks::<{ 321 * 16 }>().0.iter().enumerate() {
+                if reflections {
+                    for t in probe[64 * 16..256 * 16].as_chunks::<16>().0 {
+                        let sum = f32::from_le_bytes(t[12..16].try_into().unwrap());
+                        assert!(sum.is_finite() && sum >= 0.);
+                        if frame == 364 {
+                            assert_eq!(sum, 0., "recycled probe retained radiance");
+                        } else {
+                            reflected[slot / 27] |= sum > 0.;
+                        }
+                    }
+                }
                 for bin in probe[..64 * 16].as_chunks::<16>().0 {
                     for (peak, channel) in
                         lit_peak[slot / 27].iter_mut().zip(bin.as_chunks::<4>().0)
@@ -596,6 +650,9 @@ fn check_cascades(
                 }
             }
         }
+    }
+    if reflections {
+        assert_eq!(reflected, [true; 2]);
     }
     if regional {
         assert!(

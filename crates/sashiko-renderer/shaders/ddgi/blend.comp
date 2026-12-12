@@ -30,6 +30,53 @@ float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 #include "regional-state.glsl"
 #include "regional-history.glsl"
 
+#ifdef RADIANCE
+// The 256 distance texels use xyz for moments and the near-hit timer.
+// Their spare w lanes hold four planes of an independent 8x8 octahedron.
+shared vec4 radianceHistory[64];
+void integrateRadiance(uint start, uint bin, uint probe, uint end, bool lit) {
+    vec4 history = vec4(0);
+    if (oldData.w > 0.)
+        for (uint c = 0u; c < 4u; ++c)
+            history[c] = atlas[start + bin + 64u * c].w;
+    if (lit) {
+        vec3 axis = texelDirection(bin, 8u);
+        vec4 observation = vec4(0);
+        for (uint r = fixedRayCount; r < end; ++r) {
+            vec4 ray = rayDirection[r];
+            float cone = max(4. * dot(axis, ray.xyz) - 3., 0.);
+            float square = cone * cone;
+            float weight = ray.w < 0. ? 0. : square * square * rayLight[r].w;
+            observation += vec4(rayLight[r].rgb, 1.) * weight;
+        }
+        // Preserve the relative support across updates. Normalizing each
+        // frame first would promote a lone grazing sample to a full hit.
+        observation /= float(end - fixedRayCount);
+        if (observation.w > 0.) {
+            // Use the previous gain of the closest irradiance direction.
+            // A burst caused by another direction need not disturb this one.
+            uvec2 cell = (uvec2(bin % 8u, bin / 8u) * 2u + 1u) * 6u / 16u;
+            uint a = (cell.x + 6u * cell.y) * 6u;
+            float local = clamp(probes[probe].history[a].w, .229251 / 64., .05);
+            float gain = max(probes[probe].schedule.y, local);
+            // Start both sums at zero so the first sample has no extra weight.
+            history = mix(history, observation, gain);
+        }
+    }
+    radianceHistory[bin] = history;
+}
+#endif
+
+void writeTexel(uint start, uint size, uint index, vec4 value) {
+#ifdef RADIANCE
+    // Each distance texel, including its folded copies, owns a distinct
+    // component of the radiance history regardless of the distance fold.
+    if (size == distanceInterior)
+        value.w = radianceHistory[index % 64u][index / 64u];
+#endif
+    atlas[start + index] = value;
+}
+
 // Invert foldedIndex: the owner of each edge texel writes its border copies
 // directly. No other invocation reads this frame's atlas while blending.
 void publishBorders(uint start, uint size, uint i, vec4 value) {
@@ -38,11 +85,11 @@ void publishBorders(uint start, uint size, uint i, vec4 value) {
     bool edgeX = x == 1u || x == size;
     bool edgeY = y == 1u || y == size;
     if (edgeX)
-        atlas[start + (last - y) * stride + (x == 1u ? 0u : last)] = value;
+        writeTexel(start, size, (last - y) * stride + (x == 1u ? 0u : last), value);
     if (edgeY)
-        atlas[start + (y == 1u ? 0u : last) * stride + last - x] = value;
+        writeTexel(start, size, (y == 1u ? 0u : last) * stride + last - x, value);
     if (edgeX && edgeY)
-        atlas[start + (y == 1u ? last : 0u) * stride + (x == 1u ? last : 0u)] = value;
+        writeTexel(start, size, (y == 1u ? last : 0u) * stride + (x == 1u ? last : 0u), value);
 }
 #else
 float classify(uint source, vec3 spacing) {
@@ -194,6 +241,16 @@ void main() {
         backs += uint(rayDirection[i].w < 0.);
 #endif
     bool lit = backs < max(1u, uint(0.10 * float(end - first)));
+#ifdef RADIANCE
+    integrateRadiance(base + distanceBase, bin, probe, end, lit);
+    // Finish reading the old planes before their owners replace them.
+    memoryBarrierBuffer();
+    barrier();
+    if (!refresh) {
+        for (uint c = 0u; c < 4u; ++c)
+            atlas[base + distanceBase + bin + 64u * c].w = radianceHistory[bin][c];
+    }
+#endif
     float maxDistance = length(spacing) * 1.5;
 #ifdef REGIONAL
     uint tiles = refresh ? 2u : 1u;
@@ -263,9 +320,11 @@ void main() {
                     next = mix(sampleValue, previous, keep);
 #endif
             }
-            atlas[where] = vec4(next, 1);
 #ifdef REGIONAL
+            writeTexel(start, size, where - start, vec4(next, 1));
             publishBorders(start, size, i, vec4(next, 1));
+#else
+            atlas[where] = vec4(next, 1);
 #endif
 #ifdef VARIABILITY
             if (light)

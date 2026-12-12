@@ -12,6 +12,7 @@ pub struct DdgiTracking {
     pub(super) variability: Option<f32>,
     pub(super) adgi: bool,
     pub(super) regional: bool,
+    pub(super) rough_reflections: bool,
     pub(super) chain_samples: u32,
 }
 
@@ -60,6 +61,7 @@ impl DdgiTracking {
             variability: None,
             adgi: false,
             regional: false,
+            rough_reflections: false,
             chain_samples: 16,
         })
     }
@@ -82,6 +84,7 @@ impl DdgiTracking {
     /// also depend on scene changes and shadow tests. May be combined with sleep.
     pub fn with_adaptive_sampling(mut self) -> Self {
         self.regional = false;
+        self.rough_reflections = false;
         self.adgi = true;
         self
     }
@@ -96,6 +99,14 @@ impl DdgiTracking {
         self.adgi = false;
         self.variability = None;
         self
+    }
+    /// Select regional history and cache directional radiance for rough
+    /// indirect reflections. Reuses the same rays and persistent buffers.
+    /// Allocate the publication image using the resulting image_extent().
+    pub fn with_rough_reflections(self) -> Self {
+        let mut config = self.with_regional_history();
+        config.rough_reflections = true;
+        config
     }
     /// Set the number of post-burn-in samples per ADGI chain per frame.
     /// Dynamic samples request groups of deterministic rays, so this is not a ray count.
@@ -159,7 +170,13 @@ impl DdgiTracking {
             + if self.observes() { 177 * 4 } else { 0 }
     }
     pub fn image_extent(self) -> [u32; 2] {
-        super::volume::image_extent(self.probes(), 1 + u32::from(self.far.is_some()))
+        let [width, mut height] =
+            super::volume::image_extent(self.probes(), 1 + u32::from(self.far.is_some()));
+        if self.rough_reflections {
+            // Aligned 8x8 radiance tiles with a one-texel folded border.
+            height += 10 * self.probes().div_ceil(width / 10);
+        }
+        [width, height]
     }
 }
 
@@ -329,6 +346,21 @@ pub(super) fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reflection_tiles_cross_a_publication_row_without_growing_history() {
+        // 210 probes, 204 complete 10x10 tiles per row.
+        let grid = DdgiVolume::new([-1.; 3], [1.; 3], [5, 7, 3]).unwrap();
+        let layout = DdgiTracking::new(grid, 8, Some((2, 4)), true).unwrap();
+        let diffuse = layout.with_regional_history();
+        let glossy = layout.with_rough_reflections();
+        let [w, h] = diffuse.image_extent();
+        assert_eq!(glossy.image_extent(), [w, h + 20]);
+        assert_eq!(glossy.atlas_bytes(), diffuse.atlas_bytes());
+        assert_eq!(glossy.convergence_bytes(), diffuse.convergence_bytes());
+        assert_eq!(glossy.ray_bytes(), diffuse.ray_bytes());
+        assert_eq!(glossy.with_adaptive_sampling().image_extent(), [w, h]);
+    }
 
     #[test]
     fn stationary_schedule_wraps_both_levels_and_replaces_stale_entries() {

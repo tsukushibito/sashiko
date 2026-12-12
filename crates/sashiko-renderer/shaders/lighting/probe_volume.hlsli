@@ -18,18 +18,24 @@ float ddgi_header(uint i, uint2 dims) {
     uint4 b = (uint4)clamp(probe_load(i, dims),0,255);
     return asfloat(b.x | b.y << 8 | b.z << 16 | b.w << 24);
 }
-void ddgi_oct(float3 n, uint size, out uint4 ids, out float4 weights) {
+float2 ddgi_uv(float3 n) {
     n /= max(dot(abs(n),float3(1,1,1)),1e-10);
     float2 uv = n.z < 0 ? (1-abs(n.yx))*float2(n.x<0 ? -1:1,n.y<0 ? -1:1) : n.xy;
-    float2 pixel = (uv*0.5+0.5)*size+0.5;
+    return uv*0.5+0.5;
+}
+void ddgi_oct(float3 n, uint size, out uint4 ids, out float4 weights) {
+    float2 pixel = ddgi_uv(n)*size+0.5;
     uint2 cell = (uint2)pixel;
     float2 f = frac(pixel);
     uint stride = size+2u;
     ids = cell.x + stride*cell.y + uint4(0,1,stride,stride+1u);
     weights = float4((1-f.x)*(1-f.y),f.x*(1-f.y),(1-f.x)*f.y,f.x*f.y);
 }
-float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,out float edge) {
+float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,
+                  SamplerState linearSampler, float2 tileUV, uint firstRow, uint firstProbe,
+                  out float edge, out float4 radiance) {
     edge=0;
+    radiance=0;
     float3 origin = float3(ddgi_header(header+1u,dims),ddgi_header(header+2u,dims),ddgi_header(header+3u,dims));
     float3 step_m = float3(ddgi_header(header+4u,dims),ddgi_header(header+5u,dims),ddgi_header(header+6u,dims));
     float bias = ddgi_header(header+7u,dims), limit = ddgi_header(header+8u,dims);
@@ -51,7 +57,8 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
     float norm = 0;
     [loop] for(uint i=0;i<8u;++i) {
         uint3 offset = uint3(i&1u,(i>>1u)&1u,i>>2u), ijk=base+offset;
-        uint start = header+16u+321u*(ijk.x+counts.x*(ijk.y+counts.y*ijk.z));
+        uint probe = ijk.x+counts.x*(ijk.y+counts.y*ijk.z);
+        uint start = header+16u+321u*probe;
         float4 data = probe_load(start+320u,dims);
         if(data.w<=0.) continue;
         float3 probeLocal = (float3(ijk)+data.xyz)*step_m;
@@ -77,23 +84,52 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         if(w<0.2) w*=w*w*25;
         w*=trilinear.x*trilinear.y*trilinear.z;
         sum+=w*pow(max(light,0),2.5);
+        [branch] if (firstRow != 0u) {
+            uint columns = max(dims.x/10u,1u);
+            uint id = firstProbe + probe;
+            uint2 tile = uint2(id%columns,id/columns)*10u + uint2(0u,firstRow);
+            radiance += w*irradiance_image.SampleLevel(linearSampler,(tile+tileUV)/dims,0);
+        }
         norm+=w;
     }
     float3 mean=sum/max(norm,1e-20);
+    radiance/=max(norm,1e-20);
     return norm>0 ? float4(2*mean*mean,1) : 0;
 }
-float3 ddgi_diffuse(float3 p,float3 n,float3 geometric) {
+float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampler,
+                     float3 reflected,float roughness,out float3 sceneReflection) {
     uint2 dims;
     irradiance_image.GetDimensions(dims.x,dims.y);
     float4 desc=probe_load(0,dims);
     uint3 counts=(uint3)clamp(desc.xyz,2,256);
+    bool directional = desc.w>=5 && desc.w<=8;
+    float tag = directional ? desc.w-4 : desc.w;
+    bool two = tag==2 || tag==4;
+    uint count=counts.x*counts.y*counts.z;
+    uint stride=16u+321u*count;
+    uint row = directional && roughness>0.25 && roughness<1.0
+        ? ((two ? 2u : 1u)*stride+dims.x-1u)/dims.x : 0u;
+    float2 tileUV=1.0+8.0*ddgi_uv(reflected);
     float edge;
-    float4 nearLight=ddgi_level(p,n,geometric,dims,0u,counts,edge);
-    if((desc.w!=2 && desc.w!=4) || (nearLight.w>0 && edge>=1))return nearLight.rgb;
-    float unused;
-    uint farHeader=16u+321u*counts.x*counts.y*counts.z;
-    float4 farLight=ddgi_level(p,n,geometric,dims,farHeader,counts,unused);
-    return farLight.w>0 ? lerp(farLight.rgb,nearLight.rgb,edge*nearLight.w) : nearLight.rgb;
+    float4 radiance;
+    float4 light=ddgi_level(p,n,geometric,dims,0u,counts,linearSampler,tileUV,row,0u,edge,radiance);
+    if(two && (light.w<=0 || edge<1)) {
+        float unused;
+        float4 farRadiance;
+        float4 farLight=ddgi_level(p,n,geometric,dims,stride,counts,linearSampler,tileUV,row,count,unused,farRadiance);
+        if(farLight.w>0) {
+            float t=edge*light.w;
+            light.rgb=lerp(farLight.rgb,light.rgb,t);
+            radiance=lerp(farRadiance,radiance,t);
+        }
+    }
+    // The directional estimate replaces the old approximation. Empty
+    // directions retain it, and the broadest lobes converge to E/pi.
+    float3 fallback=light.rgb*smoothstep(0.25,0.80,roughness);
+    float broad=smoothstep(0.45,1.0,roughness);
+    float3 glossy=radiance.rgb*smoothstep(0.25,0.45,roughness);
+    sceneReflection=fallback*(1.0-radiance.a)+lerp(glossy,light.rgb*radiance.a,broad);
+    return light.rgb;
 }
 uint probe_index(float value, uint maximum) {
     return (uint)(value >= 0.0 ? min(value, (float)maximum) : 0.0);

@@ -46,6 +46,7 @@ pub(super) fn measure(
     timeline: &[[f32; 4]],
     tracking: DdgiTracking,
     validation: ValidationMode,
+    metal: bool,
 ) -> Result<()> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
@@ -64,7 +65,14 @@ pub(super) fn measure(
     let indices = (0..u32::try_from(vertices.len())?).collect::<Vec<_>>();
     let mesh = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
     let mut materials = Materials::default();
-    let material = materials.create_pbr(PbrParams::color([0.6, 0.6, 0.6, 1.]))?;
+    // Override only the visible receiver. Keep probe hits identical for A/B runs.
+    let mut params = PbrParams::color([0.6, 0.6, 0.6, 1.]);
+    if metal {
+        params.factors.metallic = 1.;
+        params.factors.roughness = 0.45;
+        params.factors.base_color = [0.8, 0.8, 0.8, 1.];
+    }
+    let material = materials.create_pbr(params)?;
     let objects = [RenderObject::new(mesh, material)];
     let mut cfg = RuntimeConfig::Vulkan(VulkanConfig {
         validation,

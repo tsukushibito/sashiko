@@ -161,16 +161,18 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     [branch]
     if (camera.shadow_bias.w != 18.0 && (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0)) {
         float3 irradiance;
+        float3 reflected = reflect(-v, n);
+        float3 scene_reflection = 0.0;
         bool ddgi = camera.shadow_bias.w == 16.0 || camera.shadow_bias.w == 17.0;
         [branch]
         if (ddgi) {
-            irradiance = PI * ddgi_diffuse(position,n,surface.geometric_normal);
+            irradiance = PI * ddgi_lighting(position, n, surface.geometric_normal,
+                                            environment_sampler, reflected, roughness, scene_reflection);
         } else if (camera.shadow_bias.w >= 1.0) {
             irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
         } else {
             irradiance = irradiance_image.SampleLevel(environment_sampler, environment_uv(n), 0.0).rgb;
         }
-        float3 reflected = reflect(-v, n);
         float reflection_lod = roughness * max(camera.environment.z, 0.0);
         float3 prefiltered = reflection_image.SampleLevel(
             environment_sampler, environment_uv(reflected), reflection_lod).rgb * surface.sky_visibility;
@@ -182,11 +184,6 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         // AO attenuates only diffuse environment light.
         float3 indirect_diffuse = irradiance * diffuse_color / PI * surface.occlusion;
         float3 split_sum = f0 * brdf.x + brdf.y;
-        // The DDGI field contains radiance reflected by scene surfaces. For
-        // broad lobes its cosine average approximates the incident radiance
-        // used by the split-sum BRDF. Sharp reflections still need a capture.
-        float3 scene_reflection = ddgi
-            ? (irradiance / PI) * smoothstep(0.25, 0.80, roughness) : 0.0;
         if (camera.shadow_bias.w == 17.0)
             return indirect_diffuse + scene_reflection * split_sum;
         float3 reflection_fallback = prefiltered * environment_strength + scene_reflection;

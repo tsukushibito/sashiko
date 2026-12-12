@@ -7,8 +7,8 @@ use sashiko_renderer::{
         vulkan::ValidationMode,
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiTracking, DdgiVolume,
-        FRAME_BYTES, PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiTracking, DdgiVolume, FRAME_BYTES, PreparedDdgi,
     },
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
@@ -28,15 +28,36 @@ fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
         Technique::ForwardPlus,
         Technique::Deferred,
     ] {
-        compare(technique, false, false)?;
-        compare(technique, true, false)?;
+        compare(technique, false, Surface::Diffuse)?;
+        compare(technique, true, Surface::Diffuse)?;
     }
     // A black dielectric hit can return light only through its gloss; a
     // fully metallic receiver can see it only through scene reflection.
-    compare(Technique::Forward, true, true)
+    compare(Technique::Forward, true, Surface::Metal)
 }
 
-fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<()> {
+#[test]
+#[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
+fn rough_metal_samples_the_reflected_direction_in_both_cascades() -> PipelineResult<()> {
+    for technique in [
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
+    ] {
+        compare(technique, true, Surface::Directional)?;
+    }
+    Ok(())
+}
+
+enum Surface {
+    Diffuse,
+    Metal,
+    Directional,
+}
+
+fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineResult<()> {
+    let glossy = !matches!(surface, Surface::Diffuse);
+    let directional = matches!(surface, Surface::Directional);
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,
@@ -47,8 +68,16 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         .map(|&[u, v]| {
             PbrVertex::new(
                 [2. * u - 1., 2. * v - 1., 0.5],
-                [0., 0., -1.],
-                [1., 0., 0., 1.],
+                if directional {
+                    [0.8, 0., -0.6]
+                } else {
+                    [0., 0., -1.]
+                },
+                if directional {
+                    [0.6, 0., 0.8, 1.]
+                } else {
+                    [1., 0., 0., 1.]
+                },
                 [u, v],
             )
         })
@@ -59,7 +88,7 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
     white.factors.double_sided = true;
     if glossy {
         white.factors.metallic = 1.;
-        white.factors.roughness = 0.8;
+        white.factors.roughness = if directional { 0.45 } else { 0.8 };
     }
     let material = materials.create_pbr(white)?;
     let objects = [RenderObject::new(mesh, material)];
@@ -116,6 +145,11 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         grid
     };
     let tracking = DdgiTracking::new(grid, 48, Some((2, 20)), true)?;
+    let tracking = if directional {
+        tracking.with_rough_reflections()
+    } else {
+        tracking
+    };
     let [w, h] = if tracked {
         tracking.image_extent()
     } else {
@@ -153,17 +187,27 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         size: placement.initial_data().len() as u64,
     };
     let prep = plan.preparation_mut();
+    let history_bytes = tracking.convergence_bytes();
+    if directional {
+        prep.reserve_buffer(
+            BufferDesc {
+                size: history_bytes,
+            },
+            1,
+        )?;
+    }
     prep.reserve_buffer(placement_desc, 1)?;
     for size in sizes {
         prep.reserve_buffer(BufferDesc { size }, 1)?;
     }
     prep.reserve_transient_image("DDGI camera image", image)?;
     prep.add_graph_requirements(GraphRequirements {
-        resources: 5,
-        passes: 5,
-        accesses: 5,
-        upload_bytes: (128 + sizes[1] + 2 * sizes[3] + placement_desc.size) as usize,
-        name_bytes: 160,
+        resources: 6,
+        passes: 8,
+        accesses: 16,
+        upload_bytes: (128 + sizes[1] + 2 * sizes[3] + placement_desc.size + history_bytes)
+            as usize,
+        name_bytes: 256,
         ..Default::default()
     })?;
     plan.fit_backend(&mut config)?;
@@ -214,9 +258,16 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
         DdgiView::Shaded,
         DdgiView::Indirect,
         DdgiView::Indirect,
+        DdgiView::Indirect, // no observation
+        DdgiView::Indirect, // observed black
     ];
-    for tick in 0..WARMUP + if tracked { 5 } else { 3 } {
-        let index = tick.saturating_sub(WARMUP) as usize;
+    let (warmup, start, count) = match (directional, tracked) {
+        (true, _) => (0, 3, 4),
+        (false, true) => (WARMUP, 0, 5),
+        (false, false) => (WARMUP, 0, 3),
+    };
+    for tick in 0..warmup + count {
+        let index = start + tick.saturating_sub(warmup) as usize;
         let mode = modes[index];
         let camera_x = if index == 4 { 0.23 } else { 0. };
         let grid_x = if index == 4 { 0.38 } else { 0. };
@@ -267,12 +318,42 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
                     previous: [0., 0., 0.5],
                     current: [camera_x, 0., 0.5],
                 };
-                ddgi.update_camera(g, b, anchor, lighting)?;
+                if directional {
+                    // Each synthetic field is independent of the previous frame.
+                    let convergence = g.buffer(
+                        "regional",
+                        BufferDesc {
+                            size: history_bytes,
+                        },
+                    )?;
+                    g.upload_buffer(
+                        "initialize",
+                        convergence,
+                        0,
+                        &vec![0; history_bytes as usize],
+                    )?;
+                    ddgi.update_observed_camera(
+                        g,
+                        b,
+                        anchor,
+                        lighting,
+                        DdgiObservation {
+                            view_projection: matrix,
+                            scene_revision: 0,
+                            delta_seconds: 1. / 60.,
+                            convergence,
+                        },
+                    )?;
+                } else {
+                    ddgi.update_camera(g, b, anchor, lighting)?;
+                }
             } else {
                 ddgi.update(g, b, lighting)?;
             }
         }
         g.export_buffer(b.frame)?;
+        let unobserved = index == 5;
+        let black = index == 6;
         if index >= 3 {
             // Known RGB fields isolate actual raster cascade interpolation from ray noise.
             let mut atlas = Vec::new();
@@ -282,6 +363,26 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
                     for index in 0..321 {
                         let texel = if index < 64 {
                             [encoded, encoded, encoded, 1.]
+                        } else if directional && index < 320 {
+                            // View ray +Z reflects to (.96,0,.28). Only its
+                            // bilinear footprint contains red; sampling the
+                            // normal or falling back to E/pi would fail.
+                            let bin = (index - 64) % 64;
+                            let hit = bin % 8 >= 6 && matches!(bin / 8, 3 | 4);
+                            let v = match (index - 64) / 64 {
+                                0 if hit => light,
+                                2 if !hit => 1.,
+                                3 => 1.,
+                                _ => 0.,
+                            };
+                            let sample = if unobserved {
+                                0.
+                            } else if black {
+                                f32::from(index >= 256)
+                            } else {
+                                v
+                            };
+                            [2., 8., 0., sample]
                         } else if index < 320 {
                             [2., 8., 0., 1.]
                         } else {
@@ -309,7 +410,7 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             .runtime()
             .wait_for_frame(ticket.id(), Duration::from_secs(30))?
             .ok_or("camera timeout")?;
-        if tick < WARMUP {
+        if tick < warmup {
             continue;
         }
         let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
@@ -321,7 +422,24 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
                 half::f16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()).to_f32()
             };
             let interior = channel(14);
+            if black {
+                // A valid zero has full coverage. Do not add diffuse light.
+                assert_eq!(interior, 0.);
+                continue;
+            }
             assert!(interior > 0.01);
+            if directional {
+                let target = if unobserved { channel(12) } else { 0. };
+                for c in [2, 4] {
+                    let other =
+                        half::f16::from_le_bytes(bytes[at + c..at + c + 2].try_into().unwrap())
+                            .to_f32();
+                    assert!(
+                        (other - target).abs() < 0.001 * interior,
+                        "{technique:?} off-axis {other}, red {interior}"
+                    );
+                }
+            }
             for x in 0..VIEW[0] as usize {
                 let pos = 2. * (x as f32 + 0.5) / VIEW[0] as f32 - 1. + camera_x;
                 if pos > 1. {
@@ -344,12 +462,14 @@ fn compare(technique: Technique, tracked: bool, glossy: bool) -> PipelineResult<
             half::f16::from_le_bytes(bytes[at + 2 * i..at + 2 * i + 2].try_into().unwrap()).to_f32()
         }));
     }
-    eprintln!("{technique:?} direct, indirect, shaded {centers:?}");
-    for ((d, b), s) in centers[0].into_iter().zip(centers[1]).zip(centers[2]) {
-        if glossy {
-            assert!(d == 0. && b > 1e-6 && (s - b).abs() <= 0.002 * b);
-        } else {
-            assert!(d > 0.001 && b > 0.001 && (s - d - b).abs() < 0.003 * (1. + s));
+    if !directional {
+        eprintln!("{technique:?} direct, indirect, shaded {centers:?}");
+        for ((d, b), s) in centers[0].into_iter().zip(centers[1]).zip(centers[2]) {
+            if glossy {
+                assert!(d == 0. && b > 1e-6 && (s - b).abs() <= 0.002 * b);
+            } else {
+                assert!(d > 0.001 && b > 0.001 && (s - d - b).abs() < 0.003 * (1. + s));
+            }
         }
     }
     let mut runtime = renderer.into_runtime()?;

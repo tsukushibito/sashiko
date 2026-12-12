@@ -221,6 +221,7 @@ impl PreparedDdgi {
             trace_slots.push((Update, placement_bytes));
         }
         let regional = tracking.is_some_and(|v| v.regional);
+        let reflections = tracking.is_some_and(|v| v.rough_reflections);
         let adaptive = tracking.is_some_and(|v| v.adgi);
         let paper = |stage: &adaptive::Stage| {
             let cache = (Update, convergence_bytes);
@@ -297,7 +298,9 @@ impl PreparedDdgi {
                 paper(&adaptive::RESOLVE)?
             } else {
                 make(
-                    if regional {
+                    if reflections {
+                        include_bytes!("../shaders/ddgi/regional-radiance-blend.spv")
+                    } else if regional {
                         include_bytes!("../shaders/ddgi/regional-blend.spv")
                     } else if observed {
                         include_bytes!("../shaders/ddgi/variability-blend.spv")
@@ -325,7 +328,11 @@ impl PreparedDdgi {
                 Some(scene.clone()),
             )?,
             make(
-                include_bytes!("../shaders/ddgi/publish.spv"),
+                if reflections {
+                    include_bytes!("../shaders/ddgi/radiance-publish.spv")
+                } else {
+                    include_bytes!("../shaders/ddgi/publish.spv")
+                },
                 [8, 8, 1],
                 DispatchWorkgroups::Image2d {
                     group: 0,
