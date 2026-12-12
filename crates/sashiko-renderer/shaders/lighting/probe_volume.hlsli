@@ -100,6 +100,14 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
                      float3 reflected,float roughness,out float3 sceneReflection) {
     uint2 dims;
     irradiance_image.GetDimensions(dims.x,dims.y);
+    // Even the smallest DDGI grid spans a full row. Keep this width
+    // constant for all linear probe loads, including the second cascade.
+    const uint width = 2048u;
+    if (dims.x != width) {
+        sceneReflection=0;
+        return 0;
+    }
+    dims.x = width;
     float4 desc=probe_load(0,dims);
     uint3 counts=(uint3)clamp(desc.xyz,2,256);
     bool directional = desc.w>=5 && desc.w<=8;

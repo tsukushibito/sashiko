@@ -73,9 +73,11 @@ impl DdgiVolume {
     }
 }
 pub(super) fn image_extent(probes: u32, levels: u32) -> [u32; 2] {
+    // The minimum 2x2x2 grid already exceeds a row. Both publish.comp
+    // and the DDGI path in probe_volume.hlsli rely on this fixed width.
+    const WIDTH: u32 = 2048;
     let texels = 16 * levels + PROBE_TEXELS * probes;
-    let width = texels.min(2048);
-    [width, texels.div_ceil(width)]
+    [WIDTH, texels.div_ceil(WIDTH)]
 }
 
 /// An opaque, two-sided rectangular emitter; half edges are world-space vectors.

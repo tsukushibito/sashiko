@@ -38,6 +38,118 @@ fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<d
     replay_wake(true)
 }
 
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<dyn Error>> {
+    use sashiko_renderer::core::{
+        graph::{Binding, BindingResource, ImageDesc},
+        vulkan::ResourceClass,
+    };
+    use sashiko_renderer::ddgi::{FRAME_BYTES, PROBE_TEXELS};
+
+    let triangles = [[[-4., -1., -4.], [-4., -1., 4.], [4., -1., 4.]]];
+    let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        Default::default(),
+        ValidationMode::Required,
+    )?;
+    let mut rt = scene.runtime;
+    let monitor = rt.validation_monitor();
+    // A partial tile row with more unused texels than dispatch lanes.
+    let grid = DdgiVolume::new([-1.; 3], [1.; 3], [2; 3])?;
+    let tracking = DdgiTracking::new(grid, 8, None, false)?.with_rough_reflections();
+    let placement = DdgiPlacement::tracked(tracking, &triangles)?;
+    let ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
+    let [w, h] = tracking.image_extent();
+    assert_eq!([w, h], [2048, 12]);
+    let expected = ImageDesc::rgba16_float(w, h);
+    let images = [expected, ImageDesc::rgba16_float(73, 17)];
+    let cap = GraphCapacity {
+        upload_bytes: 512 * 1024,
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &images.map(|desc| ResourceClass::Image { desc, count: 1 }),
+    )?;
+    rt.prepare_compute_programs(ddgi.programs())?;
+    let mut pool = GraphPool::new(cap, images.len())?;
+    let stride = PROBE_TEXELS as usize;
+    let mut atlas = vec![1f32.to_bits(); tracking.atlas_bytes() as usize / 4];
+    atlas[stride * 4 - 1] = (-1f32).to_bits();
+    atlas[2 * stride * 4 - 1] = 0;
+    let mut frame = vec![0u32; FRAME_BYTES as usize / 4];
+    frame[3] = 1;
+    frame[8..12].fill(1f32.to_bits());
+    frame[12..15].fill(2);
+    for desc in images {
+        let mut g = pool.begin()?;
+        let mut bindings = Vec::new();
+        for (binding, words) in [&atlas, &frame].into_iter().enumerate() {
+            let bytes: Vec<_> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let size = bytes.len() as u64;
+            let b = rt.create_buffer("input", BufferDesc { size })?;
+            let buffer = g.import_buffer("input", &b)?;
+            g.upload_buffer("initialize", buffer, 0, &bytes)?;
+            bindings.push(Binding {
+                group: 0,
+                binding: binding as u32,
+                resource: BindingResource::Buffer {
+                    buffer,
+                    offset: 0,
+                    size,
+                },
+            });
+        }
+        let image = g.image("publication", desc)?;
+        let mut bytes = vec![0xff; desc.byte_len().unwrap() as usize];
+        g.upload_image("poison", image, &bytes)?;
+        // Observe the first write so Graph cannot cull it.
+        let before = g.readback_image("before", image)?;
+        bindings.push(Binding {
+            group: 0,
+            binding: 2,
+            resource: BindingResource::ImageView(g.image_view(image, 0, 0)?),
+        });
+        g.dispatch("publish DDGI irradiance", &ddgi.programs()[3], &bindings)?;
+        let after = g.readback_image("after", image)?;
+        let mut done = rt
+            .submit(&g.compile()?)?
+            .wait(Duration::from_secs(30))?
+            .ok_or("DDGI timeout")?;
+        done.readback_into(before, &mut bytes)?;
+        assert!(bytes.iter().all(|&v| v == 0xff));
+        done.readback_into(after, &mut bytes)?;
+        if desc != expected {
+            assert!(bytes.iter().all(|&v| v == 0));
+            continue;
+        }
+        let pixel = |i: usize| &bytes[8 * i..8 * i + 8];
+        let one = [0, 0x3c, 0, 0x3c, 0, 0x3c, 0, 0x3c];
+        for p in 0..8 {
+            let start = 16 + p * stride;
+            for i in start..start + stride - 1 {
+                assert_eq!(pixel(i), if p < 2 { [0; 8] } else { one });
+            }
+        }
+        assert_eq!(&pixel(16 + stride - 1)[6..], &[0, 0xbc]);
+        assert_eq!(&pixel(16 + 2 * stride - 1)[6..], &[0, 0]);
+        for i in 16 + 8 * stride..2 * w as usize {
+            assert_eq!(pixel(i), [0; 8]);
+        }
+        for i in 2 * w as usize..(w * h) as usize {
+            let active = (20..80).contains(&(i % w as usize));
+            assert_eq!(pixel(i), if active { one } else { [0; 8] });
+        }
+    }
+    drop(rt);
+    assert!(monitor.report().is_clean(), "{:?}", monitor.report());
+    Ok(())
+}
+
 fn replay_wake(reflections: bool) -> Result<(), Box<dyn Error>> {
     use sashiko_renderer::{
         core::graph::{Binding, BindingResource},

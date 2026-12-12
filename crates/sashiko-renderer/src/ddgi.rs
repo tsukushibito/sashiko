@@ -334,9 +334,13 @@ impl PreparedDdgi {
                     include_bytes!("../shaders/ddgi/publish.spv")
                 },
                 [8, 8, 1],
-                DispatchWorkgroups::Image2d {
-                    group: 0,
-                    binding: 2,
+                if reflections {
+                    DispatchWorkgroups::Fixed([probes, 1, 1])
+                } else {
+                    DispatchWorkgroups::Image2d {
+                        group: 0,
+                        binding: 2,
+                    }
                 },
                 &[
                     (Read, atlas_bytes),
