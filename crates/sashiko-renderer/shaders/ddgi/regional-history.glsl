@@ -5,9 +5,9 @@ const int pendingChange = 1, burstRequest = 2;
 shared int localRequest[36];
 shared float changeVote[36];
 vec3 centered(vec3 v) { return v - vec3((v.r + v.g + v.b) / 3.); }
-vec3 updateRegional(uint p, uint bin, vec3 x) {
+const vec3 luma = vec3(.2126, .7152, .0722);
+vec3 updateRegional(uint p, uint bin, vec3 x, float peak, float total) {
   uint a = 6u * bin;
-  const vec3 luma = vec3(.2126, .7152, .0722);
   vec4 previous = probes[p].history[a], fast = probes[p].history[a + 1u],
        spread = probes[p].history[a + 2u];
   vec4 slow = probes[p].history[a + 3u], anchor = probes[p].history[a + 4u],
@@ -18,6 +18,8 @@ vec3 updateRegional(uint p, uint bin, vec3 x) {
   // Track luminance and chroma against their own observation variance.
   vec3 limited = x - max(vec3(0), x - (.1 + fast.rgb +
                                        8. * sqrt(max(spread.rgb, vec3(1e-5)))));
+  vec3 priorFast = fast.rgb;
+  vec3 trend = priorFast - slow.rgb;
   vec3 residual = limited - fast.rgb;
   fast.rgb = mix(fast.rgb, limited, .08);
   spread.rgb = mix(spread.rgb, residual * (limited - fast.rgb), .04);
@@ -50,7 +52,17 @@ vec3 updateRegional(uint p, uint bin, vec3 x) {
   // The sign records the preceding detection; magnitude stores the local timer
   // + 1.
   float remaining = max(0., abs(state.w) - 1.);
-  gain = max(gain, max(remaining > 0. ? .05 : 0., probes[p].schedule.y));
+  gain = max(gain, remaining > 0. ? .05 : 0.);
+  // A rare hit can reverse the short mean. Use the pre-observation trend
+  // and only damp a spike if one ray outweighs all the others together.
+  // Repeated bright observations raise the short mean and regain full gain.
+  if (peak > .5 * total && dot(limited, luma) > 2. * dot(priorFast, luma)) {
+    float support = clamp(2. * (total - peak) / total, 0., 1.);
+    if (dot(trend, limited - previous.rgb) < 0.)
+      support = 0.;
+    gain = mix(.229251 / 64., gain, support * support);
+  }
+  gain = max(gain, probes[p].schedule.y);
   remaining = max(0., remaining - 1.);
   if (target > 0. && state.w <= 0. && remaining == 0.)
     remaining = 60.;

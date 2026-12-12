@@ -217,6 +217,9 @@ void main() {
             if (!light || lit) {
                 vec3 n = texelDirection(i, size), sum = vec3(0);
                 float weightSum = 0.;
+#ifdef REGIONAL
+                float peak = 0.;
+#endif
                 for (uint r = first; r < limit; ++r) {
                     vec4 path = rayDirection[r];
                     float cosine = max(0., dot(n, path.xyz));
@@ -224,6 +227,8 @@ void main() {
                         continue;
                     float w = rayLight[r].w * (light ? cosine : pow(cosine, 50.));
 #ifdef REGIONAL
+                    if (light)
+                        peak = max(peak, w * dot(rayLight[r].rgb, luma));
                     sum += w * (light ? rayLight[r].rgb : vec3(moments[r - first], 0));
 #else
                     float t = min(abs(path.w), maxDistance);
@@ -234,7 +239,8 @@ void main() {
                 vec3 sampleValue = sum * (0.5 / max(weightSum, float(limit - first) * 1e-9));
 #ifdef REGIONAL
                 if (weightSum > 0.)
-                    next = light ? updateRegional(probe, i, max(sampleValue, vec3(0))) :
+                    next = light ? updateRegional(probe, i, max(sampleValue, vec3(0)),
+                                                  peak, dot(sum, luma)) :
                                    updateDistance(previous, sampleValue, weightSum);
 #else
                 float keep = dot(previous, previous) == 0. ? 0. : history;

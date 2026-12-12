@@ -32,6 +32,132 @@ fn regional_history_lights_both_cascades_and_discards_recycled_history()
 
 #[test]
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<dyn Error>> {
+    use sashiko_renderer::{
+        core::graph::{Binding, BindingResource},
+        ddgi::{FRAME_BYTES, RAYS_PER_PROBE},
+    };
+    // Replay the integration pass with identical estimates but different
+    // evidence. A rare hit on a sunlit surface must still contribute.
+    let triangles = [[[-4., -1., -4.], [-4., -1., 4.], [4., -1., 4.]]];
+    let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        Default::default(),
+        ValidationMode::Required,
+    )?;
+    let mut rt = scene.runtime;
+    let monitor = rt.validation_monitor();
+    let grid = DdgiVolume::new([-1.; 3], [1.; 3], [2; 3])?;
+    let tracking = DdgiTracking::new(grid, 8, None, false)?.with_regional_history();
+    let placement = DdgiPlacement::tracked(tracking, &triangles)?;
+    let ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
+    let sizes = [
+        tracking.ray_bytes(),
+        tracking.atlas_bytes(),
+        tracking.frame_bytes(),
+        tracking.convergence_bytes(),
+    ];
+    let cap = GraphCapacity {
+        upload_bytes: sizes.iter().sum::<u64>() as usize,
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(ddgi.programs())?;
+    let mut pool = GraphPool::new(cap, 1)?;
+    let mut g = pool.begin()?;
+    let mut inputs = sizes.map(|n| vec![0f32; n as usize / 4]);
+    let [rays, _, frame, history] = &mut inputs;
+    frame[0] = f32::from_bits(1);
+    frame[8..11].fill(1.);
+    frame[12..15].fill(f32::from_bits(2));
+    let plan = FRAME_BYTES as usize / 4;
+    // The first two vec4 arrays hold guiding data. The history that follows
+    // uses six vec4s per direction. Test a texel facing the synthetic rays.
+    let direction = 128 + 14 * 24;
+    for p in 0..8 {
+        frame[plan + p] = f32::from_bits(p as u32 + 1);
+        frame[plan + 8 + p] = f32::from_bits(p as u32);
+        let count = if p < 4 { 56 } else { 112 };
+        let probe = 16 + p * 1000;
+        // Negative count reuses classification. Preload a local wake.
+        history[probe + 996] = -(count as f32);
+        let case = p % 4;
+        history[probe + 997] = if case == 3 { 0.1 } else { 0. };
+        let bin = probe + direction;
+        history[bin..bin + 3].fill(0.01);
+        // The incoming estimate is 0.02, over twice the short mean. In
+        // case 2 the short mean is below the long mean (a falling trend).
+        history[bin + 4..bin + 7].fill(if case == 2 { 0.005 } else { 0.009 });
+        history[bin + 12..bin + 15].fill(0.007);
+        history[bin + 23] = -12.;
+        for i in 0..count {
+            let at = (p * RAYS_PER_PROBE as usize + 32 + i) * 8;
+            rays[at + 2..at + 4].fill(1.);
+            // Identical cosine and PDF. Either all rays agree, or two
+            // rays provide the same total with a 75/25 split.
+            let radiance = match (case, i) {
+                (0, _) => 0.04,
+                (_, 0) => 0.03 * count as f32,
+                (_, 1) => 0.01 * count as f32,
+                _ => 0.,
+            };
+            rays[at + 4..at + 7].fill(radiance);
+            rays[at + 7] = 1.;
+        }
+    }
+    let mut bindings = Vec::new();
+    for (i, words) in inputs.iter().enumerate() {
+        let size = sizes[i];
+        let b = rt.create_buffer("replay", BufferDesc { size })?;
+        let buffer = g.import_buffer("input", &b)?;
+        let bytes: Vec<_> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+        g.upload_buffer("initialize", buffer, 0, &bytes)?;
+        bindings.push(Binding {
+            group: 0,
+            binding: i as u32,
+            resource: BindingResource::Buffer {
+                buffer,
+                offset: 0,
+                size,
+            },
+        });
+    }
+    g.dispatch("integrate DDGI probes", &ddgi.programs()[1], &bindings)?;
+    let BindingResource::Buffer { buffer, .. } = bindings[3].resource else {
+        unreachable!()
+    };
+    let token = g.readback_buffer("history", buffer, 0, sizes[3])?;
+    let mut done = rt
+        .submit(&g.compile()?)?
+        .wait(Duration::from_secs(30))?
+        .ok_or("DDGI timeout")?;
+    let mut data = vec![0; sizes[3] as usize];
+    done.readback_into(token, &mut data)?;
+    for p in 0..8 {
+        let at = (16 + p * 1000 + direction) * 4;
+        let value = f32::from_le_bytes(data[at..at + 4].try_into()?);
+        match p % 4 {
+            0 => assert!((value - 0.0105).abs() < 1e-6, "consistent {value}"),
+            1 => assert!((0.0101..0.0105).contains(&value), "concentrated {value}"),
+            2 => assert!(value > 0.01 && value < 0.0101, "reversal {value}"),
+            _ => assert!((value - 0.011).abs() < 1e-6, "broad {value}"),
+        }
+    }
+    drop(done);
+    drop(ddgi);
+    drop(rt);
+    assert!(monitor.report().is_clean(), "{:?}", monitor.report());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Result<(), Box<dyn Error>>
 {
     check_regional_grants(false, 0)
