@@ -110,18 +110,23 @@ def main():
     # A private experiment slot changes only static post-burn-in samples.
     # Keep scene invalidation and the dynamic chain at the production value.
     renderer = src / "crates/sashiko-renderer"
+    layout = renderer / "src/ddgi/layout.rs"
     replace(
-        renderer / "src/ddgi.rs",
-        "key[164] = config.chain_samples.to_le_bytes();",
-        "key[164] = 16u32.to_le_bytes();\n                key[165] = config.chain_samples.to_le_bytes();",
+        layout,
+        "key[CHAIN_SAMPLES] = config.chain_samples.to_le_bytes();",
+        "key[CHAIN_SAMPLES] = 16u32.to_le_bytes();\n                key[165] = config.chain_samples.to_le_bytes();",
     )
     shaders = renderer / "shaders/ddgi"
-    replace(shaders / "paper-walk.comp", "plan[key + 164u]", "plan[key + 165u]")
-    # Keep the fixed-budget measurement's cache and inner ray loop intact.
+    replace(shaders / "paper-walk.comp", "plan[key + DDGI_CHAIN_SAMPLES]", "plan[key + 165u]")
+    # Extend only the private copy. Preserve the native cache and chain
+    # offsets so checkpoints can be restored across these experiments.
+    extra = {"--sleep": 1, "--flicker": 216, "--decay": 64 * 5 + 32 * 5}
+    if mode == ["--frame-history"]:
+        extra[mode[0]] = 64 * (7 if allocation else 5 if curves else 4)
+    if mode and mode[0] in extra:
+        prefix = "4 + " if allocation else ""
+        replace(layout, "ADGI_WORDS * n", f"{prefix}(ADGI_WORDS + {extra[mode[0]]}) * n")
     if mode == ["--sleep"]:
-        replace(
-            renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "1107 * u64::from"
-        )
         replace(
             shaders / "paper-walk.comp",
             "for (uint i = 0u; i < samples",
@@ -184,8 +189,8 @@ def main():
             )
     replace(
         shaders / "variability.comp",
-        "if (i != 163u &&",
-        "if (i != 163u && i != 165u &&",
+        "if (i != DDGI_DELTA_SECONDS &&",
+        "if (i != DDGI_DELTA_SECONDS && i != 165u &&",
     )
     compile_shader(shaders, "variability.comp", "variability.spv", target="vulkan1.1")
     for name, flags in (

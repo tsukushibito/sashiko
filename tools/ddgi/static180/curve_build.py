@@ -11,7 +11,6 @@ HOLD = 10 * 60
 def configure_shaders(renderer, shaders, *, natural=False):
     # Preserve the complete checkpoint, including the old RGBA frame scratch.
     # Append a separate age plane, initialized to zero exactly once on restore.
-    replace(renderer / "src/ddgi/tracking.rs", "1106 + 64 * 4", "1106 + 64 * 5")
     replace(
         shaders / "adgi-domain.glsl",
         "n * 64u * 4u <= uint(state.length())",

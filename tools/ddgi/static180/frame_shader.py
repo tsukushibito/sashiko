@@ -6,7 +6,6 @@ from build import compile_shader, replace
 def instrument(renderer, shaders, *, curves=False, natural=False, local=False):
     # Append a count and FP32 mean RGB for each of the 64 bins. The original
     # cache, chain records and existing checkpoints keep their native offsets.
-    replace(renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "(1106 + 64 * 4) * u64::from")
     replace(
         shaders / "adgi-domain.glsl",
         "paperChain(n, lanes) <= uint(state.length());",

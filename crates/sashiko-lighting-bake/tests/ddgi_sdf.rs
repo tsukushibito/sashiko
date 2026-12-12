@@ -7,8 +7,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode, VulkanRuntime},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPlacement, DdgiTracking,
-        DdgiVolume, FRAME_BYTES, PreparedDdgi, SdfPose, SdfWorld,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPass, DdgiPlacement,
+        DdgiTracking, DdgiVolume, FRAME_BYTES, PreparedDdgi, SdfPose, SdfWorld,
     },
     ddgi_sdf::Triangle,
     pbr::Sun,
@@ -21,6 +21,51 @@ fn quad(at: Vec3, u: Vec3, v: Vec3) -> [Triangle; 2] {
 }
 fn word(b: &[u8], i: usize) -> f32 {
     f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap())
+}
+
+// Preparation needs no device. Check the public contracts a caller uses to
+// provision Auto before allocating or recording any GPU resources.
+#[test]
+fn sdf_preparation_sizes_shared_scratch_and_exposes_only_selected_passes() -> Result<()> {
+    let sheet = quad(Vec3::ZERO, Vec3::X, Vec3::Z);
+    let field = cook_ddgi_sdf(&sheet, 0.125, false)?;
+    let materials = [0f32, -1., 0., 0., 0.7, 0.1, 0.1, 0.]
+        .map(f32::to_le_bytes)
+        .as_flattened()
+        .repeat(sheet.len());
+    let world = SdfWorld::new(&[&field], &materials)?;
+    let grid = DdgiVolume::new([-1.; 3], [1.; 3], [12, 8, 8])?;
+    let prepare = |config| -> Result<_> {
+        let placement = DdgiPlacement::tracked(config, &sheet)?;
+        Ok(PreparedDdgi::new_sdf(&world, &placement, 1)?)
+    };
+    let tracked = DdgiTracking::new(grid, 1, Some((2, 1)), true)?;
+    let standard = prepare(tracked)?;
+    assert_eq!(standard.ray_bytes(), tracked.ray_bytes());
+    assert!(standard.program(DdgiPass::SelectRegional).is_none());
+    assert!(prepare(tracked.with_variability(0.05)?).is_err());
+    assert!(prepare(tracked.with_adaptive_sampling()).is_err());
+
+    // With one update per level the full selection map is larger than
+    // the rays. Raising the budget reverses that relationship.
+    for budget in [1, 4] {
+        let config = DdgiTracking::new(grid, budget, Some((2, budget)), true)?
+            .with_adaptive_sampling()
+            .with_rough_reflections();
+        let gi = prepare(config)?;
+        let selection = 8 * u64::from(config.probes());
+        let rays = 160 * 32 * u64::from(config.updates());
+        assert_eq!(gi.ray_bytes(), selection.max(rays));
+        assert!(gi.ray_bytes() <= config.ray_bytes());
+        assert!(gi.program(DdgiPass::Pilot).is_none());
+        assert!(gi.program(DdgiPass::SelectRegional).is_some());
+        assert!(gi.programs().iter().all(|p| !p.uses_ray_query()));
+        let (label, publish) = gi.publication_program();
+        assert_eq!(label, DdgiPass::Publish.name());
+        assert_eq!(publish.bindings()[1].min_size, FRAME_BYTES);
+        assert!(gi.update_programs().all(|(name, _)| name != label));
+    }
+    Ok(())
 }
 
 // Independent double-precision reference. No grid, ray queries or

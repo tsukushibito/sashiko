@@ -9,6 +9,10 @@
 [Vulkanベストプラクティス](../guides/vulkan-best-practices.md)へまとめる。
 同ガイドの後続機能は、この文書の現行実装に追加済みとは扱わない。
 
+## DDGI のパスとリソース
+
+HWRT と SDF は [更新計画とバッファ配置](ddgi.md#ddgi-plan) を共有する。準備時に各パスのシェーダー、ディスクリプタの種類と範囲、ワークグループ数を決める。Graph にはその契約に従って当該フレームのハンドルを渡す。履歴や配置の読み書き、選別表からレイへの作業領域の再利用は引き続き別パスとして記録し、Graph が依存関係を追跡する。計測用のバインディングは `vulkan-diagnostics` でのみ追加する。準備済みの計画は Graph のハンドルを保持しない。
+
 ## DDGI の非 RT 経路
 
 [距離場による DDGI](ddgi.md#ddgi-sdf) は通常の Vulkan デバイス、Compute、既存の Storage Buffer と公開用の RGBA16F Storage Image を使う。SDF シェーダーは Ray Query 命令、AS ディスクリプタ、デバイスアドレスに依存しない。`supports_compute_layout` はパイプライン作成と同じ判定で記述子数、範囲、ローカルサイズ、Storage Image 形式を準備時に照合する。`PreparedDdgi::supports_layout_on` で公開画像の2次元寸法上限も照合する。別途、実メモリ予算、グラフ容量、プログラムとデバイスの所有を満たす必要がある。非対応とネイティブの失敗を区別する。

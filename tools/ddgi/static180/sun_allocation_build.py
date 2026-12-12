@@ -8,9 +8,6 @@ from build import EVIDENCE, compile_shader, replace
 def shaders_for_allocation(renderer, shaders):
     # Preserve the checkpoint, age plane and native chain addresses. Two planes
     # hold first observation (one-based) and total individual observations.
-    replace(
-        renderer / "src/ddgi/tracking.rs", "(1106 + 64 * 5) *", "4 + (1106 + 64 * 7) *"
-    )
     domain = shaders / "adgi-domain.glsl"
     replace(domain, "n * 64u * 5u <=", "n * 64u * 7u + 4u <=")
     with domain.open("a", encoding="utf-8") as stream:
@@ -74,9 +71,9 @@ uint spatialUnits(float mass) { return max(1u, uint(round(mass * 2048.))); }
         "uint mode=2u; // weighted probe count, balanced octants",
     )
     replace(
-        renderer / "src/ddgi/adaptive.rs",
-        '"paper-walk", 0, 64, true, true',
-        '"paper-walk", 0, 64, true, false',
+        renderer / "src/ddgi/kernels.rs",
+        "matches!(pass, StaticWalk | DynamicWalk)",
+        "matches!(pass, DynamicWalk)",
     )
 
 

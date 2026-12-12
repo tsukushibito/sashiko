@@ -5,7 +5,6 @@ from build import compile_shader, replace
 
 def instrument(renderer, shaders):
     # Fixed-16 shots only: 16 static slots per lane and 8 pilot slots per probe.
-    replace(renderer / "src/ddgi/tracking.rs", "1106 * u64::from", "1322 * u64::from")
     replace(
         shaders / "adgi-accumulate.glsl",
         "void adgiObserve",

@@ -6,7 +6,7 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPass, DdgiPlacement,
         DdgiTracking, DdgiVolume, PreparedDdgi,
     },
     unlit_forward::IDENTITY,
@@ -114,7 +114,11 @@ fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<
             binding: 2,
             resource: BindingResource::ImageView(g.image_view(image, 0, 0)?),
         });
-        g.dispatch("publish DDGI irradiance", &ddgi.programs()[3], &bindings)?;
+        g.dispatch(
+            "publish DDGI irradiance",
+            ddgi.program(DdgiPass::Publish).unwrap(),
+            &bindings,
+        )?;
         let after = g.readback_image("after", image)?;
         let mut done = rt
             .submit(&g.compile()?)?
@@ -251,7 +255,11 @@ fn replay_wake(reflections: bool) -> Result<(), Box<dyn Error>> {
             },
         });
     }
-    g.dispatch("integrate DDGI probes", &ddgi.programs()[1], &bindings)?;
+    g.dispatch(
+        "integrate DDGI probes",
+        ddgi.program(DdgiPass::Integrate).unwrap(),
+        &bindings,
+    )?;
     let BindingResource::Buffer { buffer, .. } = bindings[3].resource else {
         unreachable!()
     };

@@ -1,5 +1,23 @@
-use super::{DdgiVolume, volume::FRAME_BYTES};
+use super::{
+    DdgiVolume,
+    layout::{FAR_ORIGIN, FRAME_BYTES, NEAR_ORIGIN},
+};
 use crate::core::graph::GraphError;
+
+// Only the first two modes support per-cascade sleep. The regional detector
+// needs continuous observation and is the only source of rough reflections.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum History {
+    Standard { sleep: Option<f32> },
+    Adaptive { sleep: Option<f32> },
+    Regional { rough_reflections: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SdfSchedule {
+    Staggered,
+    Reference,
+}
 
 /// Geometry and update budgets for a camera-following near volume and optional
 /// coarser far volume. Each level owns a persistent set of probe slots.
@@ -9,11 +27,9 @@ pub struct DdgiTracking {
     pub(crate) far: Option<DdgiVolume>,
     pub(crate) budgets: [u32; 2],
     pub(crate) relocate: bool,
-    pub(super) variability: Option<f32>,
-    pub(super) adgi: bool,
-    pub(super) regional: bool,
-    pub(super) sdf_reference: bool,
-    pub(super) rough_reflections: bool,
+    pub(super) history: History,
+    // Route and chain preferences survive builder calls in either order.
+    pub(super) sdf_schedule: SdfSchedule,
     pub(super) chain_samples: u32,
 }
 
@@ -59,11 +75,8 @@ impl DdgiTracking {
             far,
             budgets: [near_budget, far_budget],
             relocate,
-            variability: None,
-            adgi: false,
-            regional: false,
-            sdf_reference: false,
-            rough_reflections: false,
+            history: History::Standard { sleep: None },
+            sdf_schedule: SdfSchedule::Staggered,
             chain_samples: 16,
         })
     }
@@ -73,21 +86,23 @@ impl DdgiTracking {
         if !(0.0..=1.0).contains(&threshold) {
             return Err(GraphError::invalid_input("DDGI variability threshold"));
         }
-        if self.regional {
-            return Err(GraphError::invalid_input(
-                "regional DDGI requires continuous observation",
-            ));
+        match &mut self.history {
+            History::Standard { sleep } | History::Adaptive { sleep } => *sleep = Some(threshold),
+            History::Regional { .. } => {
+                return Err(GraphError::invalid_input(
+                    "regional DDGI requires continuous observation",
+                ));
+            }
         }
-        self.variability = Some(threshold);
         Ok(self)
     }
     /// Use floating-point directional caches and static/dynamic Markov chains. Each
     /// level's update budget sets its number of static chains. Actual ray counts
     /// also depend on scene changes and shadow tests. May be combined with sleep.
     pub fn with_adaptive_sampling(mut self) -> Self {
-        self.regional = false;
-        self.rough_reflections = false;
-        self.adgi = true;
+        self.history = History::Adaptive {
+            sleep: self.variability(),
+        };
         self
     }
     /// Select guided DDGI with directional RGB history and regional change detection.
@@ -98,25 +113,28 @@ impl DdgiTracking {
     /// defaults to staggered observations and one 56-ray lighting batch.
     /// This replaces ADGI or sleep.
     pub fn with_regional_history(mut self) -> Self {
-        self.regional = true;
-        self.adgi = false;
-        self.variability = None;
+        if !self.regional() {
+            self.history = History::Regional {
+                rough_reflections: false,
+            };
+        }
         self
     }
     /// Match the hardware update schedule when using regional SDF tracing,
     /// including 112-ray bursts. This trades frame time for temporal accuracy.
     /// Choose before preparing the placement and initializing history.
     pub fn with_sdf_reference_schedule(mut self) -> Self {
-        self.sdf_reference = true;
+        self.sdf_schedule = SdfSchedule::Reference;
         self
     }
     /// Select regional history and cache directional radiance for rough
     /// indirect reflections. Reuses the same rays and persistent buffers.
     /// Allocate the publication image using the resulting image_extent().
-    pub fn with_rough_reflections(self) -> Self {
-        let mut config = self.with_regional_history();
-        config.rough_reflections = true;
-        config
+    pub fn with_rough_reflections(mut self) -> Self {
+        self.history = History::Regional {
+            rough_reflections: true,
+        };
+        self
     }
     /// Set the number of post-burn-in samples per ADGI chain per frame.
     /// Dynamic samples request groups of deterministic rays, so this is not a ray count.
@@ -127,25 +145,28 @@ impl DdgiTracking {
         self.chain_samples = samples;
         Ok(self.with_adaptive_sampling())
     }
-    pub(super) fn observes(self) -> bool {
-        self.variability.is_some() || self.adgi || self.regional
-    }
-    /// Persistent zero-initialized storage owned by this tracked atlas.
-    pub fn convergence_bytes(self) -> u64 {
-        if self.regional {
-            // Four level-header vec4s and one RegionalProbe record per physical slot.
-            16 * (4 + 250 * u64::from(self.probes()))
-        } else if self.observes() {
-            4 * (384
-                + 3 * u64::from(self.probes())
-                + if self.adgi {
-                    1106 * u64::from(self.probes()) + 4 * u64::from(self.updates())
-                } else {
-                    0
-                })
-        } else {
-            0
+    pub(super) fn variability(self) -> Option<f32> {
+        match self.history {
+            History::Standard { sleep } | History::Adaptive { sleep } => sleep,
+            History::Regional { .. } => None,
         }
+    }
+    pub(super) fn observes(self) -> bool {
+        !matches!(self.history, History::Standard { sleep: None })
+    }
+    pub(super) fn adaptive(self) -> bool {
+        matches!(self.history, History::Adaptive { .. })
+    }
+    pub(super) fn regional(self) -> bool {
+        matches!(self.history, History::Regional { .. })
+    }
+    pub(super) fn rough_reflections(self) -> bool {
+        matches!(
+            self.history,
+            History::Regional {
+                rough_reflections: true
+            }
+        )
     }
     pub fn probes(self) -> u32 {
         self.near.probe_count() * (1 + u32::from(self.far.is_some()))
@@ -153,36 +174,10 @@ impl DdgiTracking {
     pub fn updates(self) -> u32 {
         self.budgets.iter().sum()
     }
-    pub fn ray_bytes(self) -> u64 {
-        if self.adgi {
-            // The common buffer bundle requires a nonempty range. ADGI stores
-            // samples in the directional caches during tracing.
-            4
-        } else {
-            let rays = u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32;
-            if self.regional {
-                // Before tracing, the selector borrows one uvec2 per physical slot.
-                rays.max(self.selection_bytes())
-            } else {
-                rays
-            }
-        }
-    }
-    pub(super) fn selection_bytes(self) -> u64 {
-        8 * u64::from(self.probes())
-    }
-    pub fn atlas_bytes(self) -> u64 {
-        u64::from(self.probes()) * u64::from(super::volume::PROBE_TEXELS) * 16
-    }
-    pub fn frame_bytes(self) -> u64 {
-        FRAME_BYTES as u64
-            + 4 * u64::from(self.probes() + self.updates())
-            + if self.observes() { 177 * 4 } else { 0 }
-    }
     pub fn image_extent(self) -> [u32; 2] {
         let [width, mut height] =
             super::volume::image_extent(self.probes(), 1 + u32::from(self.far.is_some()));
-        if self.rough_reflections {
+        if self.rough_reflections() {
             // Aligned 8x8 radiance tiles with a one-texel folded border.
             height += 10 * self.probes().div_ceil(width / 10);
         }
@@ -255,21 +250,20 @@ pub(super) fn schedule(
                 as f32;
             current[i].rem_euclid(volume.counts[i] as i32) as u32
         });
-        const EXTENSION: usize = FRAME_BYTES / 4 - 16;
         row(
-            if level == 0 { 4 } else { EXTENSION },
+            if level == 0 { NEAR_ORIGIN } else { FAR_ORIGIN },
             origin.map(f32::to_bits),
         );
         if level == 1 {
-            row(EXTENSION + 4, volume.step_limit.map(f32::to_bits));
+            row(FAR_ORIGIN + 4, volume.step_limit.map(f32::to_bits));
         }
         let n = volume.probe_count() as usize;
         let budget = config.budgets[level] as usize;
         // Never phase-filter a sparse CPU schedule: the two cycles could
         // permanently exclude some slots. Each cascade decides independently.
-        let stagger = u32::from(config.regional && budget == n);
+        let stagger = u32::from(config.regional() && budget == n);
         row(
-            EXTENSION + 8 + 4 * level,
+            FAR_ORIGIN + 8 + 4 * level,
             [ring[0], ring[1], ring[2], stagger],
         );
         let base = level * n;

@@ -515,6 +515,18 @@ python -B tools/ddgi/sponza_atom_report.py $run "$run/report" "$run/atom-full" "
 - **段の境界。** 近段の端から1セル幅でワールド空間の照度を遠段と線形補間する。有効な点が一方にしかなければその段を使い、両段の範囲外では DDGI 寄与をゼロにする。ヒット照明、評価用受光点、標準 PBR カメラで同じ配置・補間を使う。
 - **分類。** 32本中8本以上が裏面に当たった点と、セル間隔の箱内に前面ヒットを持たない点は補間から外す。不透明な矩形は消灯中も両面で交差判定する。
 
+<a id="ddgi-plan"></a>
+
+### 更新パスの準備と予約
+
+`PreparedDdgi` は格子と履歴方式、追跡経路を準備時に確定する。追従格子の履歴は標準・ADGI・広域のいずれか一つ。標準と ADGI は収束休止を、広域は粗い鏡面反射を選べる。SDF では ADGI と収束休止を準備時に拒否する。格子、方式、経路を変えるときは再準備し、新しい配置と履歴を初期化する。
+
+- 一括準備には `programs()` を渡す。格納順は内部で変わるため、個別のパスには `program(DdgiPass::Trace)` などを使う。選択した方式にないパスは `None` になる。
+- 更新してから画像を公開するフレームは `ddgi.update_programs().chain([ddgi.publication_program()])` で予約する。更新パスの予約と Graph への記録は [同じ実行計画](../../crates/sashiko-renderer/src/ddgi/plan.rs) をたどる。公開と受光点のサンプリングは独立しており、複数のカメラで同じ公開画像を使える。
+- レイ用バッファには選択後の `PreparedDdgi::ray_bytes()` を使う。自動選択の前に確保する場合は `DdgiTracking::ray_bytes()` で両経路を収められる。広域方式は全スロットの選別表を同じ領域に先に書くため、更新数が少ないときもその表の大きさを下回れない。
+
+[共有定義](../../crates/sashiko-renderer/shaders/ddgi/layout.glsl) は GLSL が直接読み、Rust は Vulkan ビルド時に同じ定数を取り込む。[バッファ容量と観測値の配置](../../crates/sashiko-renderer/src/ddgi/layout.rs) では、フレーム先頭から数える照明・格子情報と、スロット表・更新表の後から数える観測値の位置を区別する。時間差は履歴の減衰に使い、収束休止の解除判定からは除く。[動作確認](../verification/current.md#ddgi-plan)
+
 ### 受光面の被覆による再配置
 
 TLAS を構築したワールド空間三角形を同じ順序で `DdgiPlacement::fixed` または `tracked` に渡し、`PreparedDdgi::new(scene, &placement, receiver_groups)` でプログラムを準備する。アトラスごとに専用バッファを確保し、`placement.initial_data()` を一度転送して `DdgiBuffers::placement` に渡す。準備後にCPU側の初期データを解放できる。CPUは各段のセルを2×2×2に分けて三角形をクリップし、法線の主軸と符号別に面積を集計する。代表点には最大の断片の面積重心を使う。同一ビンに入る複数の曲面や同じ向きの薄い層は一つに集約される。

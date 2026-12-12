@@ -1,3 +1,4 @@
+#include "layout.glsl"
 struct Panel {
     vec4 center;
     vec4 u;
@@ -17,7 +18,7 @@ layout(std140, binding = DDGI_FRAME_BINDING) uniform Frame {
     vec4 stepLimit;
     uvec4 counts;
     vec4 sky;
-    Panel panels[8];
+    Panel panels[DDGI_MAX_PANELS];
     vec4 sunDirection;
     vec4 sunLuxCount; // w holds the punctual count as uint bits, records descend from slot 7
     vec4 farOriginBias;
@@ -28,7 +29,7 @@ layout(std140, binding = DDGI_FRAME_BINDING) uniform Frame {
 #endif
 };
 uvec3 gridSize() { return clamp(counts.xyz, uvec3(2), uvec3(256)); }
-uint panelCount() { return min(counts.w, 8u); }
+uint panelCount() { return min(counts.w, DDGI_MAX_PANELS); }
 uint levelSize() {
     uvec3 s = gridSize();
     return s.x * s.y * s.z;

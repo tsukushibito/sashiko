@@ -6,11 +6,6 @@ from build import compile_shader, replace
 def instrument(renderer, shaders):
     # Five words per bin: frame count and RGB, followed by uncapped update age.
     # Trace captures are short static runs. Reject overflow on readback.
-    replace(
-        renderer / "src/ddgi/tracking.rs",
-        "1106 * u64::from",
-        "(1106 + 64 * 5 + 32 * 5) * u64::from",
-    )
     domain = shaders / "adgi-domain.glsl"
     replace(
         domain,

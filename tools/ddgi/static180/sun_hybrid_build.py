@@ -10,9 +10,9 @@ def configure(renderer, driver, *, unclamped=False, adaptive_history=False, ea_b
     # this target directory used a different registry under the same path.
     (renderer / "src/shader_assets/digests.json").touch()
     shaders = renderer / "shaders/ddgi"
-    tracking = renderer / "src/ddgi/tracking.rs"
+    layout = renderer / "src/ddgi/layout.rs"
     replace(
-        tracking, "self.probes() + self.updates()", "2 * self.probes() + self.updates()"
+        layout, "self.probes() + self.updates()", "2 * self.probes() + self.updates()"
     )
     replace(
         renderer / "src/ddgi.rs",
@@ -31,14 +31,8 @@ def configure(renderer, driver, *, unclamped=False, adaptive_history=False, ea_b
     trace = shaders / "trace.comp"
     replace(
         trace,
-        "vec3 direction(uint index, bool fixedRay) {",
-        """shared float surfaceWeight[32];
-vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
-    )
-    replace(
-        trace,
-        "fixedRayCount : raysPerProbe - fixedRayCount",
-        "fixedRayCount : lightingCount",
+        "void traceSample(uint rayIndex)",
+        "shared float surfaceWeight[32];\nvoid traceSample(uint rayIndex)",
     )
     replace(
         trace,
@@ -49,23 +43,21 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
     float solidAngleWeight""",
     )
     replace(
-        trace, "direction(rayIndex, true)", "direction(rayIndex, true, lightingCount)"
+        trace,
+        "false, raysPerProbe - fixedRayCount, 0u)",
+        "false, lightingCount, 0u)",
     )
     replace(
         trace,
-        "direction(rayIndex - fixedRayCount, false)",
-        "direction(rayIndex - fixedRayCount, false, lightingCount)",
-    )
-    replace(
-        trace,
-        "        rays[id] = Ray(vec4(d, t)",
+        "        rays[id] = Ray(vec4(d, t), vec4(0));",
         """        surfaceWeight[rayIndex] = exp(-2. * abs(distance) / length(stepM.xyz));
-        rays[id] = Ray(vec4(d, t)""",
+        rays[id] = Ray(vec4(d, t), vec4(0));""",
     )
     replace(
         trace,
-        "        traceSample(i);",
+        "        traceSample(i);\n#endif",
         """        traceSample(i);
+#endif
     barrier();
     if (gl_LocalInvocationID.x == 0u) {
         uint slots = uint(atlas.length()) / probeStride;
@@ -86,8 +78,8 @@ vec3 direction(uint index, bool fixedRay, uint lightingCount) {""",
         )
     replace(
         blend,
-        "const uint first = fixedRayCount, end = raysPerProbe;",
-        "uint first = fixedRayCount, end = first + min(plan[2u * slots + probe], raysPerProbe - first);",
+        "const uint end = raysPerProbe;",
+        "uint end = first + min(plan[2u * slots + probe], raysPerProbe - first);",
     )
     replace(
         blend,

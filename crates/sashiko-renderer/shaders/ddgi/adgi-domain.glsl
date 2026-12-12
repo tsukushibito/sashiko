@@ -1,13 +1,13 @@
 #include "variability.glsl"
 #include "adgi-layout.glsl"
 uint probeCount() { return levelSize() * clamp(frame.w, 1u, 2u); }
-uint laneCount() { return plan[uint(plan.length()) - 177u + 161u]; }
+uint laneCount() { return plan[uint(plan.length()) - DDGI_TAIL_WORDS + DDGI_UPDATE_COUNT]; }
 bool paperReady() {
-  if (uint(plan.length()) < 177u || !validGrid())
+  if (uint(plan.length()) < DDGI_TAIL_WORDS || !validGrid())
     return false;
   uint n = probeCount(), lanes = laneCount();
   return n <= 65535u && n <= uint(atlas.length()) / probeStride &&
-         n <= uint(plan.length()) - 177u && lanes > 0u && lanes <= n &&
+         n <= uint(plan.length()) - DDGI_TAIL_WORDS && lanes > 0u && lanes <= n &&
          paperChain(n, lanes) <= uint(state.length());
 }
 uint recordBase(uint p) { return paperBase(probeCount(), p); }
@@ -36,10 +36,10 @@ uint directionTexel(vec3 d, uint width) {
   return uv.x + uv.y * width;
 }
 mat4 paperView() {
-  uint key = uint(plan.length()) - 177u;
+  uint key = uint(plan.length()) - DDGI_TAIL_WORDS;
   mat4 view;
   for (uint i = 0u; i < 16u; ++i)
-    view[i / 4u][i % 4u] = uintBitsToFloat(plan[key + 143u + i]);
+    view[i / 4u][i % 4u] = uintBitsToFloat(plan[key + DDGI_VIEW + i]);
   return view;
 }
 bool inFrustum(mat4 view, vec3 pos, float margin) {

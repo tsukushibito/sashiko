@@ -18,15 +18,21 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=
         "u32::from(count).to_le_bytes()",
         "(u32::from(count) | (u32::from(adaptive) << 8)).to_le_bytes()",
     )
+    # Only the experimental blend may access this extra plane. The
+    # prepared binding also supplies the range for Graph recording.
+    kernels = renderer / "src/ddgi/kernels.rs"
+    replace(kernels, "kernel.import(self)?", "kernel.import(self, pass)?")
     replace(
-        rust,
-        "(Update, atlas_bytes),\n            (frame_binding",
-        f"(Update, atlas_bytes + atlas_bytes / 321 * {words}),\n            (frame_binding",
+        kernels,
+        "fn import(&self, profile: &Profile<'_>)",
+        "fn import(&self, profile: &Profile<'_>, pass: DdgiPass)",
     )
     replace(
-        rust,
-        "slot(1, b.atlas, self.atlas_bytes),\n            slot(2, b.frame",
-        f"slot(1, b.atlas, self.atlas_bytes + self.atlas_bytes / 321 * {words}),\n            slot(2, b.frame",
+        kernels,
+        "min_size: profile.bytes(source),",
+        "min_size: if pass == DdgiPass::Integrate && matches!(source, Source::Atlas) {"
+        f" profile.atlas + profile.atlas / 321 * {words} "
+        "} else { profile.bytes(source) },",
     )
     replace(
         main, "tracking.atlas_bytes(),", f"tracking.atlas_bytes() + PROBES as u64 * {16 * words},"

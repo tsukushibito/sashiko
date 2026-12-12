@@ -1,10 +1,10 @@
+use super::layout::{self, FRAME_BYTES};
 use crate::core::graph::GraphError;
 
-pub const RAYS_PER_PROBE: u64 = 256;
+pub const RAYS_PER_PROBE: u64 = layout::RAYS_PER_PROBE as u64;
 /// Bordered 6x6 irradiance, bordered 14x14 distance, world offset and state.
-pub const PROBE_TEXELS: u32 = 8 * 8 + 16 * 16 + 1;
-pub const MAX_PANELS: usize = 8;
-pub(crate) const FRAME_BYTES: usize = 176 + MAX_PANELS * 64;
+pub const PROBE_TEXELS: u32 = layout::PROBE_TEXELS as u32;
+pub const MAX_PANELS: usize = layout::MAX_PANELS;
 
 /// Axis-aligned world bounds in metres. The outer probes sit just inside the
 /// bounds at the same offset used to bias a surface receiver.
@@ -62,10 +62,10 @@ impl DdgiVolume {
         self.counts.iter().product()
     }
     pub fn atlas_bytes(self) -> u64 {
-        u64::from(self.probe_count()) * u64::from(PROBE_TEXELS) * 16
+        layout::atlas_bytes(self.probe_count())
     }
     pub fn ray_bytes(self) -> u64 {
-        u64::from(self.probe_count()) * RAYS_PER_PROBE * 32
+        layout::ray_bytes(self.probe_count(), layout::RAYS_PER_PROBE)
     }
     /// Dimensions of the sampled RGBA16F PBR publication image.
     pub fn image_extent(self) -> [u32; 2] {

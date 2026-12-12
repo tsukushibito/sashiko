@@ -254,10 +254,7 @@ pub(super) fn measure(
     );
     let monitor = vk.validation_monitor();
     if let Some(ddgi) = &gi {
-        for (name, program) in ddgi.update_programs().chain(std::iter::once((
-            "publish DDGI irradiance",
-            &ddgi.programs()[3],
-        ))) {
+        for (name, program) in ddgi.update_programs().chain([ddgi.publication_program()]) {
             plan.preparation_mut().reserve_dispatch(name, program)?;
         }
     } else {

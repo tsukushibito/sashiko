@@ -7,9 +7,9 @@ from build import HERE, replace
 
 def configure_shaders(renderer, shaders):
     replace(
-        renderer / "src/ddgi.rs",
-        "32 * u64::from(triangles);",
-        "32 * u64::from(triangles) + 80;",
+        renderer / "src/ddgi/kernels.rs",
+        "32 * u64::from(triangles)",
+        "32 * u64::from(triangles) + 80",
     )
     paper = shaders / "adgi-pass.glsl"
     replace(
@@ -32,8 +32,8 @@ int boardHit(vec3 pos, vec3 dir, float eps, inout float limit) {
     )
     replace(
         shaders / "panel.glsl",
-        "    rayQueryEXT q;",
-        "    float closest = limit;\n    if (boardHit(start,d,eps,closest)>=0) return false;\n    rayQueryEXT q;",
+        "rayQueryEXT q;",
+        "float closest = limit;\n    if (boardHit(start,d,eps,closest)>=0) return false;\n    rayQueryEXT q;",
     )
     replace(
         paper,

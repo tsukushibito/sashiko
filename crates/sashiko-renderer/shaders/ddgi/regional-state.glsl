@@ -1,11 +1,11 @@
 // Layout shared with DdgiTracking::convergence_bytes(). One owner per physical
 // slot.
 struct RegionalProbe {
-  vec4 mass[16];
-  vec4 ordinal[16];
+  vec4 mass[DDGI_REGIONAL_GUIDE_VECTORS];
+  vec4 ordinal[DDGI_REGIONAL_GUIDE_VECTORS];
   // Six vec4s per interior irradiance texel. The first 32 short averages
   // use their spare w for the previous signed classification distances.
-  vec4 history[216];
+  vec4 history[DDGI_REGIONAL_HISTORY_VECTORS];
   // Mean signed vote, valid observation, local request (+1 burst, -1 pending),
   // last grant (uint bits).
   vec4 signal;

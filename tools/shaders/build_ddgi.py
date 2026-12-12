@@ -51,6 +51,7 @@ def main():
             "frame.glsl",
             "gather.glsl",
             "grid.glsl",
+            "layout.glsl",
             "sdf.glsl",
             "sdf-placement.glsl",
             "regional-state.glsl",

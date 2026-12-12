@@ -7,6 +7,9 @@ fn manifest(path: &str) -> Value {
 }
 
 fn main() {
+    if env::var_os("CARGO_FEATURE_VULKAN").is_some() {
+        ddgi_layout();
+    }
     let modules: BTreeMap<String, [Value; 3]> =
         serde_json::from_value(manifest("src/shader_assets/digests.json")).unwrap();
     let mut code = String::from("match (name, format) {\n");
@@ -27,6 +30,31 @@ fn main() {
     code.push_str("_ => None,\n}\n");
     fs::write(
         Path::new(&env::var_os("OUT_DIR").unwrap()).join("shader_digests.rs"),
+        code,
+    )
+    .unwrap();
+}
+
+// Only literal uint definitions belong in this shared header. Expressions
+// and conditionals would require emulating the GLSL preprocessor in Rust.
+fn ddgi_layout() {
+    let path = "shaders/ddgi/layout.glsl";
+    println!("cargo:rerun-if-changed={path}");
+    let mut code = String::new();
+    for line in fs::read_to_string(path).unwrap().lines() {
+        let Some(pair) = line.strip_prefix("#define DDGI_") else {
+            continue;
+        };
+        let (name, value) = pair.split_once(' ').expect("DDGI layout definition");
+        let value: u32 = value
+            .strip_suffix('u')
+            .expect("DDGI uint literal")
+            .parse()
+            .unwrap();
+        code.push_str(&format!("pub(super) const {name}: usize = {value};\n"));
+    }
+    fs::write(
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join("ddgi_layout.rs"),
         code,
     )
     .unwrap();

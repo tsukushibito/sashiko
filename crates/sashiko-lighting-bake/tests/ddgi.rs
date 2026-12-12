@@ -5,7 +5,7 @@ use sashiko_renderer::{
         graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
     },
-    ddgi::{DdgiPlacement, DdgiVolume, FRAME_BYTES, PreparedDdgi},
+    ddgi::{DdgiPass, DdgiPlacement, DdgiVolume, FRAME_BYTES, PreparedDdgi},
 };
 use std::{error::Error, time::Duration};
 
@@ -145,7 +145,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
         };
         g.dispatch(
             "integrate",
-            &volume.programs()[1],
+            volume.program(DdgiPass::Integrate).unwrap(),
             &[
                 buffer(0, r, grid.ray_bytes()),
                 buffer(1, a, grid.atlas_bytes()),
@@ -163,7 +163,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
         )?;
         g.dispatch(
             "sample uniform field",
-            &volume.programs()[2],
+            volume.program(DdgiPass::Sample).unwrap(),
             &[
                 buffer(0, a, grid.atlas_bytes()),
                 buffer(1, f, FRAME_BYTES),
@@ -278,7 +278,9 @@ fn same_graph_captures_each_instance_scene() -> Result<(), Box<dyn Error>> {
         },
         &classes,
     )?;
-    rt.prepare_compute_programs(&volume.programs()[2..3])?;
+    rt.prepare_compute_programs(std::slice::from_ref(
+        volume.program(DdgiPass::Sample).unwrap(),
+    ))?;
     let mut pool = GraphPool::new(graph, 1)?;
     let mut g = pool.begin()?;
     let mut create = |name, size| g.buffer(name, BufferDesc { size });
@@ -324,11 +326,19 @@ fn same_graph_captures_each_instance_scene() -> Result<(), Box<dyn Error>> {
             size: bindings[i].1,
         },
     });
-    g.dispatch("before", &volume.programs()[2], &bindings)?;
+    g.dispatch(
+        "before",
+        volume.program(DdgiPass::Sample).unwrap(),
+        &bindings,
+    )?;
     let before = g.readback_buffer("old shadows", output, 0, 2048)?;
     volume.set_scene(&second)?;
     assert!(scenes.build_and_wait(0, &[]).is_err()); // first dispatch still owns it
-    g.dispatch("after", &volume.programs()[2], &bindings)?;
+    g.dispatch(
+        "after",
+        volume.program(DdgiPass::Sample).unwrap(),
+        &bindings,
+    )?;
     let after = g.readback_buffer("new shadows", output, 0, 2048)?;
     let plan = g.compile()?;
     let mut submission = rt.submit(&plan)?;

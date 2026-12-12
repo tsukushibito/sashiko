@@ -64,8 +64,8 @@ void main() {
   vec3 rgb = paperRadiance(p, pos, d, seed, t, directY);
   float span = length(levelStep(level).xyz);
   float v = exp(-2. * t / span), light = min(directY / 5., 1.);
-  uint key = uint(plan.length()) - 177u;
-  float decay = uintBitsToFloat(plan[key + 163u]) / .1;
+  uint key = uint(plan.length()) - DDGI_TAIL_WORDS;
+  float decay = uintBitsToFloat(plan[key + DDGI_DELTA_SECONDS]) / .1;
   vec2 trigger = max(vec2(0), uintBitsToFloat(uvec2(state[at + 2u], state[at + 3u])) - decay);
   if ((frame.x & 1u) != 0u) {
     trigger = max(trigger, abs(vec2(v, light) - uintBitsToFloat(uvec2(state[at], state[at + 1u]))));

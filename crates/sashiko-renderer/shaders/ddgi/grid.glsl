@@ -1,12 +1,13 @@
+#include "layout.glsl"
 // Per-probe FP32 update storage. Both tiles include a one-texel folded border.
 #if defined(SDF) && defined(REGIONAL)
-const uint raysPerProbe = 160u;
+const uint raysPerProbe = DDGI_SDF_REGIONAL_RAYS;
 #else
-const uint raysPerProbe = 256u;
+const uint raysPerProbe = DDGI_RAYS_PER_PROBE;
 #endif
 const uint fixedRayCount = 32u;
 const uint lightInterior = 6u, distanceInterior = 14u;
-const uint distanceBase = 64u, metadata = 320u, probeStride = 321u;
+const uint distanceBase = 64u, metadata = 320u, probeStride = DDGI_PROBE_TEXELS;
 struct Ray {
     vec4 directionDistance;
     vec4 indirect; // Incident radiance and inverse relative sampling density.

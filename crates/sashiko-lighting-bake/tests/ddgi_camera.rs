@@ -225,10 +225,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
     let monitor = vk.validation_monitor();
     let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &triangles)?;
     let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
-    for (name, program) in ddgi.update_programs().chain(std::iter::once((
-        "publish DDGI irradiance",
-        &ddgi.programs()[3],
-    ))) {
+    for (name, program) in ddgi.update_programs().chain([ddgi.publication_program()]) {
         plan.preparation_mut().reserve_dispatch(name, program)?;
     }
     plan.prepare_runtime(&mut runtime)?;

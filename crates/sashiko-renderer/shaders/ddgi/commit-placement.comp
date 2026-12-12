@@ -149,7 +149,7 @@ void main() {
     state[record + i] = 0u;
   atomicExchange(state[control(p)], 0u);
 #ifdef ADGI
-  if (uint(plan.length()) < 177u)
+  if (uint(plan.length()) < DDGI_TAIL_WORDS)
     return;
   uint base = paperBase(slots,p);
   if (base+adgiWords > uint(state.length())) return;

@@ -241,10 +241,7 @@ fn main() -> Result<()> {
     for (name, program) in reference
         .update_programs()
         .chain(candidate.update_programs())
-        .chain(std::iter::once((
-            "publish DDGI irradiance",
-            &reference.programs()[3],
-        )))
+        .chain([reference.publication_program()])
     {
         plan.preparation_mut().reserve_dispatch(name, program)?;
     }

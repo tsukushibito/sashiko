@@ -22,7 +22,7 @@ void main() {
   uint lane = gl_GlobalInvocationID.x;
   if (!paperReady() || lane >= laneCount())
     return;
-  uint key = uint(plan.length()) - 177u, near = clamp(plan[key + 160u], 1u, laneCount());
+  uint key = uint(plan.length()) - DDGI_TAIL_WORDS, near = clamp(plan[key + DDGI_NEAR_BUDGET], 1u, laneCount());
   uint level = uint(lane >= near);
   if (level >= frame.w || state[level * controlWords] != 0u)
     return;
@@ -42,7 +42,7 @@ void main() {
   vec3 d = frame.x == 0u ? octantSample(hash(seed + 4u) & 7u, rand(seed + 1u), rand(seed + 2u))
                          : octDecode(unpackSnorm2x16(state[base + 1u]));
   float current = weight(p, d);
-  uint samples = clamp(plan[key + 164u], 1u, 256u);
+  uint samples = clamp(plan[key + DDGI_CHAIN_SAMPLES], 1u, 256u);
   for (uint i = 0u; i < samples + 2u; ++i) {
     uint k = hash(seed ^ hash(i));
     vec2 g = gaussian(k), h = gaussian(k + 2u), angle = gaussian(k + 4u) * (.11077837 * sigma);

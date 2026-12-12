@@ -77,7 +77,7 @@ void main() {
   uint level = gl_WorkGroupID.x, j = gl_LocalInvocationID.x;
   uint n = levelSize(), slots = uint(probes.length());
   if (level >= 2u || slots != n * gl_NumWorkGroups.x ||
-      uint(plan.length()) < slots + 177u || uint(keys.length()) < slots)
+      uint(plan.length()) < slots + DDGI_TAIL_WORDS || uint(keys.length()) < slots)
     return;
   uint first = level * n;
   if (j == 0u) {
@@ -143,7 +143,7 @@ void main() {
     d.w = signVote == 0 ? min(30., d.w + 1.) : 0.;
     if (d.w == 30.)
       d.z = 0.;
-    float dt = uintBitsToFloat(plan[plan.length() - 177 + 163]);
+    float dt = uintBitsToFloat(plan[plan.length() - int(DDGI_TAIL_WORDS) + int(DDGI_DELTA_SECONDS)]);
     elapsed = frame.x == 0u ? 2. : min(2., uintBitsToFloat(clockState[level].x) + dt);
     if (d.y >= 3. && d.z != polarity) {
       elapsed = 0.;
