@@ -57,6 +57,40 @@ vec3 direction(uint index, bool fixedRay, uint count, uint salt) {
 #include "regional-guide.glsl"
 #endif
 #include "hit.glsl"
+#if defined(SDF) && defined(REGIONAL)
+// Each fixed direction already has its signed distance in the probe's short
+// history. A classification can be reused only when every input is identical.
+// 32 spare variance components fit two poses plus the probe and field count.
+// More fields or analytic panels always take the ordinary traversal.
+shared float fixedKey[32];
+shared uint retrace;
+void checkClassification(uint p) {
+    uint j = gl_LocalInvocationIndex;
+    if (j == 0u) retrace = 0u;
+    barrier();
+    if (j < fixedRayCount) {
+        uint size = uint(scene.length());
+        uint count = size == 0u ? 0u : floatBitsToUint(scene[size-1u].x);
+        bool valid = count >= 1u && count <= 2u && size > 4u * count && panelCount() == 0u;
+        float value = 0.;
+        if (valid && j < 12u * count) {
+            uint row = size - 4u * count + 4u * (j / 12u) + (j % 12u) / 4u;
+            value = scene[row][j % 4u];
+        } else if (j >= 24u && j < 28u) {
+            vec3 pos = gridPosition(p) + atlas[p * probeStride + metadata].xyz;
+            value = vec4(pos, levelStep(p / levelSize()).w)[j-24u];
+        } else if (j == 29u) {
+            value = levelOrigin(p / levelSize()).w;
+        } else if (j == 28u && valid) {
+            value = float(count);
+        }
+        fixedKey[j] = value;
+        if (!valid || probes[p].history[6u * j + 2u].w != value)
+            atomicOr(retrace, 1u);
+    }
+    barrier();
+}
+#endif
 void traceSample(uint rayIndex) {
 #ifdef SDF
     sdfUnknown = false;
@@ -97,6 +131,13 @@ void traceSample(uint rayIndex) {
         rays[id] = Ray(vec4(0, 1, 0, 0), vec4(0, 0, 0, 1));
         return;
     }
+#if defined(SDF) && defined(REGIONAL)
+    if (fixedRay && retrace == 0u) {
+        float t = probes[probe].history[6u * rayIndex + 1u].w;
+        rays[id] = Ray(vec4(d, t), vec4(fixedKey[rayIndex], 0, 0, 0));
+        return;
+    }
+#endif
 #ifdef DDGI_METRICS
     metricProbe=probe;
     metricKind=fixedRay?0u:2u;
@@ -124,7 +165,11 @@ void traceSample(uint rayIndex) {
         if (tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.)
 #endif
             t *= -0.2;
+#if defined(SDF) && defined(REGIONAL)
+        rays[id] = Ray(vec4(d, t), vec4(fixedKey[rayIndex], 0, 0, 0));
+#else
         rays[id] = Ray(vec4(d, t), vec4(0));
+#endif
         return;
     }
     vec3 indirect = vec3(0);
@@ -198,6 +243,9 @@ void main() {
     uint p = plan[slots + lane];
     if (p >= slots || p >= uint(probes.length())) return;
     if (probes[p].schedule.x == skippedUpdate) return;
+#ifdef SDF
+    if (!reuseGeometry(p) || atlas[p * probeStride + metadata].w < 0.) checkClassification(p);
+#endif
     // Inactive probes only classify. Blend will discard guide feedback until
     // the previous atlas declares this slot active again.
     if (atlas[p * probeStride + metadata].w < 0.) {

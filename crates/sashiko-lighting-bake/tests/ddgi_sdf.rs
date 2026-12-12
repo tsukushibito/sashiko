@@ -7,8 +7,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode, VulkanRuntime},
     },
     ddgi::{
-        DdgiBuffers, DdgiLighting, DdgiPlacement, DdgiVolume, FRAME_BYTES, PreparedDdgi, SdfPose,
-        SdfWorld,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPlacement, DdgiTracking,
+        DdgiVolume, FRAME_BYTES, PreparedDdgi, SdfPose, SdfWorld,
     },
     ddgi_sdf::Triangle,
     pbr::Sun,
@@ -25,10 +25,9 @@ fn word(b: &[u8], i: usize) -> f32 {
 
 // Independent double-precision reference. No grid, ray queries or
 // conservative voxel boundary tolerances enter this intersection test.
-fn compare_cpu(raw: &[u8], atlas: &[u8], triangles: &[Triangle]) {
+fn compare_cpu(raw: &[u8], atlas: &[u8], triangles: &[Triangle], probe: usize) {
     use glam::DVec3;
     for (i, r) in raw.as_chunks::<32>().0.iter().enumerate() {
-        let probe = i / 256;
         let off = (321 * probe + 320) * 4;
         let p = DVec3::from_array(std::array::from_fn(|axis| {
             let base = if probe & (1 << axis) == 0 {
@@ -39,7 +38,7 @@ fn compare_cpu(raw: &[u8], atlas: &[u8], triangles: &[Triangle]) {
             f64::from(base + word(atlas, off + axis))
         }));
         let d = DVec3::from_array(std::array::from_fn(|j| f64::from(word(r, j))));
-        let mut expected = if i % 256 < 32 { 1e27 } else { 6. };
+        let mut expected = if i < 32 { 1e27 } else { 6. };
         let mut limit = 6.;
         for tri in triangles {
             let [a, b, c] = tri.map(|v| DVec3::from(v.map(f64::from)));
@@ -247,7 +246,9 @@ fn run(soft: bool) -> Result<Vec<Vec<u8>>> {
         if translation.is_none() {
             shape.truncate(geometry.len());
         }
-        compare_cpu(&raw, &atlas, &shape);
+        for (probe, rays) in raw.as_chunks::<{ 256 * 32 }>().0.iter().enumerate() {
+            compare_cpu(rays, &atlas, &shape, probe);
+        }
         raw.extend(atlas);
         results.push(raw);
     }
@@ -286,5 +287,161 @@ fn same_directions_visibility_radiance_and_integration() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Vulkan compute and Core/SyncVal"]
+fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Result<()> {
+    // A stationary sheet and a closer shutter. The sheet also moves away
+    // and returns. Keep the volume and all history live between frames.
+    let sheet = quad(Vec3::Y * 0.85, Vec3::X * 2., Vec3::Z * 2.);
+    let shutter = quad(Vec3::Y * 0.25, Vec3::X * 0.55, Vec3::Z * 0.75);
+    let materials = [0f32, -1., 0., 0., 0.7, 0.1, 0.1, 0.]
+        .map(f32::to_le_bytes)
+        .as_flattened()
+        .repeat(4);
+    let world = SdfWorld::new(
+        &[
+            &cook_ddgi_sdf(&sheet, 0.125, false)?,
+            &cook_ddgi_sdf(&shutter, 0.125, false)?,
+        ],
+        &materials,
+    )?;
+    let grid = DdgiVolume::new([-0.5; 3], [0.5; 3], [2; 3])?.with_max_ray_distance(6.)?;
+    let tracking = DdgiTracking::new(grid, 8, None, true)?.with_regional_history();
+    let placement = DdgiPlacement::tracked(tracking, &[sheet, shutter].concat())?;
+    let mut gi = PreparedDdgi::new_sdf(&world, &placement, 1)?;
+    let mut rt = VulkanRuntime::new_with_validation(Default::default(), ValidationMode::Required)?;
+    let monitor = rt.validation_monitor();
+    let sizes = [
+        world.bytes().len() as u64,
+        tracking.frame_bytes(),
+        gi.ray_bytes(),
+        tracking.atlas_bytes(),
+        placement.initial_data().len() as u64,
+        tracking.convergence_bytes(),
+    ];
+    let cap = GraphCapacity {
+        upload_bytes: sizes.iter().sum::<u64>() as usize + 4096,
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(gi.programs())?;
+    let buffers = sizes
+        .into_iter()
+        .map(|size| rt.create_buffer("DDGI", BufferDesc { size }))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut pool = GraphPool::new(cap, 4)?;
+    for (frame, offsets) in [
+        [Some(0.), None],
+        [Some(0.), None],
+        [Some(0.), Some(0.)],
+        [Some(0.), Some(0.)],
+        [Some(0.), Some(1.25)],
+        [Some(0.), None],
+        [Some(2.), None],
+        [None, Some(0.)],
+        [Some(0.), None],
+        [Some(0.), Some(0.)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut g = pool.begin()?;
+        let ids = buffers
+            .iter()
+            .map(|k| Ok(g.import_buffer("DDGI", &rt.refresh_buffer(k.key())?)?))
+            .collect::<Result<Vec<_>>>()?;
+        let b = DdgiBuffers {
+            world: ids[0],
+            frame: ids[1],
+            rays: ids[2],
+            atlas: ids[3],
+            placement: ids[4],
+        };
+        if frame == 0 {
+            g.upload_buffer("geometry", b.world, 0, world.bytes())?;
+            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
+            for i in [3, 5] {
+                g.upload_buffer("reset", ids[i], 0, &vec![0; sizes[i] as usize])?;
+            }
+        }
+        let mut triangles = Vec::new();
+        for (i, x) in offsets.into_iter().enumerate() {
+            let pose = x.map(|x| SdfPose {
+                translation: [x, 0., 0.],
+                ..SdfPose::IDENTITY
+            });
+            g.upload_buffer(
+                "pose",
+                b.world,
+                world.pose_offset(i).unwrap(),
+                &SdfPose::encode(pose)?,
+            )?;
+            if let Some(x) = x {
+                triangles.extend(
+                    [sheet, shutter][i]
+                        .map(|t| t.map(|p| (Vec3::from(p) + x * Vec3::X).to_array())),
+                );
+            }
+        }
+        gi.update_observed_camera(
+            &mut g,
+            b,
+            DdgiCamera {
+                previous: [0.; 3],
+                current: [0.; 3],
+            },
+            DdgiLighting::from_panels(frame as u32, 73, [0.1; 3], &[]),
+            DdgiObservation {
+                convergence: ids[5],
+                view_projection: glam::Mat4::IDENTITY.to_cols_array_2d(),
+                scene_revision: frame as u32,
+                delta_seconds: 1. / 60.,
+            },
+        )?;
+        for id in [b.world, b.atlas, ids[5]] {
+            g.export_buffer(id)?;
+        }
+        let lanes = g.readback_buffer("lane to probe", b.frame, FRAME_BYTES + 8 * 4, 8 * 4)?;
+        let rays = g.readback_buffer("rays", b.rays, 0, sizes[2])?;
+        let atlas = g.readback_buffer("atlas", b.atlas, 0, sizes[3])?;
+        let mut ticket = rt.submit(&g.compile()?)?;
+        let mut done = ticket.wait(Duration::from_secs(60))?.ok_or("timeout")?;
+        let mut map = [0; 8 * 4];
+        let mut raw = vec![0; sizes[2] as usize];
+        let mut history = vec![0; sizes[3] as usize];
+        done.readback_into(lanes, &mut map)?;
+        done.readback_into(rays, &mut raw)?;
+        done.readback_into(atlas, &mut history)?;
+        for (probe, batch) in map
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(raw.chunks_exact(raw.len() / 8))
+        {
+            compare_cpu(
+                &batch[..32 * 32],
+                &history,
+                &triangles,
+                u32::from_le_bytes(*probe) as usize,
+            );
+        }
+    }
+    drop((pool, buffers, gi, rt));
+    let report = monitor.report();
+    assert!(
+        report.is_clean()
+            && report.core_validation == Some(true)
+            && report.synchronization_validation == Some(true),
+        "{report:?}"
+    );
     Ok(())
 }

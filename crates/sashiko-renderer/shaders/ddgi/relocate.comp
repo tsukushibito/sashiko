@@ -9,7 +9,11 @@
 #ifndef SDF
 #include "rectangle.glsl"
 #endif
+#ifdef SDF
+layout(local_size_x = 128) in;
+#else
 layout(local_size_x = 64) in;
+#endif
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 3) buffer Placement { uvec4 rows[]; };
@@ -18,6 +22,8 @@ uint queries = 0u;
 #endif
 #ifdef SDF
 #include "rectangle.glsl"
+shared ivec3 cellCoord, lattice;
+shared vec3 previousOffset;
 #endif
 float eps, traceLimit;
 vec3 spacing, anchor;
@@ -35,8 +41,8 @@ float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
   ++queries;
 #endif
   float t;
-  int id = sdfTrace(p,d,limit,eps,t);
-  back = id >= 0 && dot(sdfNormal*scene[2u*uint(id)].xyz,d)>0.;
+  int id = sdfTrace(p, d, limit, eps, t);
+  back = id >= 0 && dot(sdfNormal * scene[2u * uint(id)].xyz, d) > 0.;
   return t;
 #else
   rayQueryEXT q;
@@ -66,23 +72,36 @@ bool covers(vec3 offsetPos, vec3 point, vec3 normal) {
   return tracePlacement(point, delta / distance, distance - eps, back) >=
          distance - eps;
 }
+vec3 placementDirection(uint i) {
+  float z = 1. - (2. * float(i) + 1.) / float(fixedRayCount);
+  float a = 2. * pi * fract(float(i) * 0.61803399);
+  return vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z);
+}
+#ifdef SDF
+shared vec4 observations[128];
+#endif
 struct Clearance {
   bool valid;
   bool clear;
   vec3 escape;
 };
-Clearance inspect(vec3 p, float inset) {
+Clearance inspect(vec3 p, float inset, uint start) {
   uint backs = 0u;
   float nearBack = 1e30, nearFront = 1e30, farFront = 0.;
   vec3 backDir = vec3(0), frontDir = vec3(0), farDir = vec3(0);
   float limit = traceLimit;
   bool nearby = false;
   for (uint i = 0; i < fixedRayCount; ++i) {
-    float z = 1. - (2. * float(i) + 1.) / float(fixedRayCount);
-    float a = 2. * pi * fract(float(i) * 0.61803399);
-    vec3 d = vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z);
+#ifdef SDF
+    vec4 hit = observations[start + i];
+    vec3 d = hit.xyz;
+    float t = abs(hit.w);
+    bool back = hit.w < 0.;
+#else
+    vec3 d = placementDirection(i);
     bool back;
     float t = tracePlacement(p, d, limit, back);
+#endif
     if (back) {
       ++backs;
       if (t < nearBack) {
@@ -160,15 +179,22 @@ bool geometryChanged() {
 vec3 boundOffset(vec3 v) {
   return v * min(1., 0.44999 / max(length(v / spacing), 1e-12));
 }
+#ifdef SDF
+#include "sdf-placement.glsl"
+void schedule(uint probe, uint slots, ivec3 logical) {
+#else
 void main() {
-  uint probe = gl_GlobalInvocationID.x,
-       slots = uint(atlas.length()) / probeStride;
+  uint probe = gl_GlobalInvocationID.x;
+  uint slots = uint(atlas.length()) / probeStride;
+#endif
   if (probe >= slots || proposal(slots) > uint(rows.length()))
     return;
   uint at = proposal(probe), level = probe / levelSize();
-  rows[at].w = 0u;
 #ifdef PLACEMENT_METRICS
   if (uint(rows.length()) < proposal(slots) + 2u * slots) return;
+#endif
+  rows[at].w = 0u;
+#ifdef PLACEMENT_METRICS
   uint counterRow = uint(rows.length()) - 2u * (slots - probe);
   rows[counterRow] = uvec4(0);
   rows[counterRow + 1u] = uvec4(0);
@@ -184,7 +210,9 @@ void main() {
   if (!finite3(anchor) || !finite3(spacing) ||
       any(lessThanEqual(spacing, vec3(0))) || !(eps > 0.) || isinf(eps))
     return;
+#ifndef SDF
   ivec3 logical = logicalCoord(probe);
+#endif
   // Use the immutable lattice origin, including when the ring wraps at odd
   // dimensions.
   vec3 origin = uintBitsToFloat(rows[level].xyz);
@@ -221,8 +249,41 @@ void main() {
   vec3 old = atlas[probe * probeStride + metadata].xyz;
   if (fresh || !finite3(old))
     old = vec3(0);
+#ifdef SDF
+  cellCoord = logical;
+  lattice = absolute;
+  previousOffset = old;
+  requested = probe + 1u;
+}
+void main() {
+  // Group by logical coordinates so a wrap of an odd-sized ring never
+  // puts two probes of the current parity in the same block. The eight
+  // scheduling lanes have distinct rows and at most one can request work.
+  uint depth = (gridSize().z + 1u) / 2u;
+  uint level = gl_WorkGroupID.z / depth;
+  if (level > 1u || (level != 0u && frame.w == 0u)) return;
+  uint slots = uint(atlas.length()) / probeStride;
+  uint lane = gl_LocalInvocationIndex;
+  if (lane == 0u) requested = 0u;
+  barrier();
+  if (lane < 8u) {
+    ivec3 block = ivec3(gl_WorkGroupID.xy, gl_WorkGroupID.z % depth);
+    ivec3 logical = 2 * block + corner(lane);
+    if (inGrid(logical))
+      schedule(physicalSlot(uvec3(logical), level), slots, logical);
+  }
+  barrier();
+  if (requested == 0u) return;
+  uint probe = requested - 1u;
+  spacing = levelStep(level).xyz;
+  traceLimit = levelStep(level).w;
+  anchor = gridPosition(probe);
+  eps = levelOrigin(level).w * .004;
+  place(probe, level, slots, cellCoord, lattice, previousOffset, levelOrigin(level).w);
+}
+#else
   float inset = levelOrigin(level).w;
-  Clearance current = inspect(anchor + old, inset);
+  Clearance current = inspect(anchor + old, inset, 0u);
   uvec2 ranges[8], required[8];
   float topArea[2] = float[](0., 0.);
   vec3 targets[2];
@@ -291,7 +352,7 @@ void main() {
         continue;
       Clearance test = current;
       if (k != 0u)
-        test = inspect(anchor + offset, inset);
+        test = inspect(anchor + offset, inset, 0u);
       if (!test.valid)
         continue;
       float score = 0.;
@@ -321,17 +382,9 @@ void main() {
     if (chosen != old)
       rows[at] = uvec4(floatBitsToUint(chosen), 1u);
   }
-#ifdef SDF
-  if (sdfUnknown) {
-    rows[at].w = 0u;
-    rows[at + 1u].x = 1u;
-  }
-#endif
 #ifdef PLACEMENT_METRICS
   rows[at + 1u].w = queries;
   rows[counterRow + 1u].z = queries;
-#ifdef SDF
-  rows[counterRow + 1u].w = uint(sdfUnknown);
-#endif
 #endif
 }
+#endif

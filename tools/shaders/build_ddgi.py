@@ -49,6 +49,7 @@ def main():
             "gather.glsl",
             "grid.glsl",
             "sdf.glsl",
+            "sdf-placement.glsl",
             "regional-state.glsl",
             "regional-guide.glsl",
             "regional-history.glsl",

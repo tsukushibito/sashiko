@@ -15,6 +15,8 @@
 
 材質と距離場、剛体の姿勢表を1個の SSBO にまとめる。既存の world バインドと転送・読取りの依存を活用し、位置変更でリソースやパイプラインを作り直さない。姿勢転送を最初の参照より前に Graph へ記録し、次の使用までエクスポートして完了・世代を追跡する。広域履歴では最大144レイと方向選択の作業域を1点160レコードに収め、23,936点でも単一のレイ用バッファを128 MiB未満に保つ。シェーダーが読む上限は記述子範囲に対して検査し、不正なオフセットを参照しない。診断用カウンターは専用バイナリだけで有効にする。端末別の実測と未検証事項は[検証結果](../verification/current.md#ddgi-sdf)に記載する。
 
+SDF の配置判定は各軸の格子点数を2で割って切り上げ、Z にカスケード数を掛けてディスパッチする。128スレッドの共有領域に方向別の交点と表面の可視判定を一時保存する。要求と候補の有無をグループで共有してから一様に分岐し、全員が同じバリアを通る。サブグループ幅に依存しない。配置先の決定と反映は従来の別ディスパッチを維持し、隣の候補を評価中に古いアトラスを書き換えない。分類の照合値はレイ用バッファを経て、積分時に対応する履歴の所有スレッドが書く。既存の Graph 依存関係内で完結し、追加のディスクリプタ、転送、CPU の GPU 完了待ちを必要としない。照明まで一律に再利用すると変化に追従できないため、照明と影の追跡は継続する。
+
 ## DDGI Ray Query のシーンと寿命
 
 標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。追跡・再配置・受光のComputeシェーダーはset 0のbinding 15からTLASを読む。`PreparedDdgi::set_scene`は同じDevice・同じ材質レコード数の構築済みTLASを選ぶ。パイプラインはそのまま使う。各Graphパスは追加時のシーンを捕捉し、各dispatchの専有descriptor setにTLASを書き込む。Graphと実行中のdescriptor arenaがTLAS・BLAS・メモリの寿命を保証する。以前のGraphを再投入した場合も、そのGraphが捕捉したシーンを参照する。instance custom indexはメッシュの材質レコード開始位置で、これにBLAS内の三角形番号を加える。シーン作成者はこの和の上限と、構築後のAS書込みが同一キュー上のCompute読取りから可視であることを保証する。[KhronosのAS descriptor規約](https://docs.vulkan.org/refpages/latest/refpages/source/VkWriteDescriptorSetAccelerationStructureKHR.html)

@@ -243,7 +243,16 @@ pub(super) fn measure(
     eprintln!("DDGI {:?} ({})", route.path, route.reason);
     let (mut rt, mut gi, software) = route.prepared;
     let world = software.as_ref().map_or(world, SdfWorld::bytes);
-    let monitor = rt.as_vulkan().unwrap().validation_monitor();
+    let vk = rt.as_vulkan().unwrap();
+    let info = vk.device_info();
+    eprintln!(
+        "GPU {:?} driver {:?} Vulkan {} validation {validation:?} ray_query={}",
+        info.name,
+        info.driver_info,
+        info.api_version,
+        vk.ray_query_enabled()
+    );
+    let monitor = vk.validation_monitor();
     if let Some(ddgi) = &gi {
         for (name, program) in ddgi.update_programs().chain(std::iter::once((
             "publish DDGI irradiance",
@@ -381,12 +390,32 @@ pub(super) fn measure(
     }
     #[cfg(feature = "memory-profiling")]
     eprintln!("frames 4..300 including readback, excluding file I/O {allocations:?}");
+    // Query after the last readback, outside all timed frames, with the
+    // scene and history live. Process estimates are optional and can include
+    // driver allocations. VMA block bytes do not measure physical residency.
     let mut rt = renderer.into_runtime()?;
+    let memory = rt.as_vulkan().unwrap().memory_stats()?;
+    eprintln!(
+        "bytes gi_buffers={} vma_allocations={} vma_blocks={} device_usage={:?} device_budget={:?}",
+        sizes.iter().sum::<u64>(),
+        memory.vma_allocation_bytes,
+        memory.vma_block_bytes,
+        memory.process_usage_bytes,
+        memory.process_budget_bytes
+    );
     meshes.release_gpu(&mut rt)?;
     materials.clear(&mut rt)?;
     drop(rt);
-    if !monitor.report().is_clean() {
-        return Err(format!("{:?}", monitor.report()).into());
+    let report = monitor.report();
+    if !report.is_clean()
+        || (validation == ValidationMode::Required
+            && (report.core_validation != Some(true)
+                || report.synchronization_validation != Some(true)))
+    {
+        return Err(format!("{report:?}").into());
+    }
+    if validation == ValidationMode::Required {
+        eprintln!("Core/SyncVal clean");
     }
     Ok(())
 }

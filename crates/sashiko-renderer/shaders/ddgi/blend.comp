@@ -176,6 +176,11 @@ void main() {
         uint at = 6u * bin + 1u;
         bool moved = probes[probe].history[at].w != path.w;
         probes[probe].history[at].w = path.w;
+#ifdef SDF
+        // Publish the pose key only with a complete classification. The
+        // owner of this texel preserves spread.w when updating the RGB.
+        probes[probe].history[at + 1u].w = rays[source + bin].indirect.x;
+#endif
         // Three byte-sized counts, each bounded by the 32 fixed rays.
         classification[bin] = uint(path.w < 0.) + 256u * uint(nearby) + 65536u * uint(moved);
     }

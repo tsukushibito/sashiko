@@ -563,11 +563,22 @@ GPUはセルの8隅について、受光面の表側にあり、同じ静的TLAS
 3. 照明、固定方向の分類、配置候補の可視性、太陽・局所光・矩形光の影でこの追跡を共用する。直接光、前回の照度を使った多重反射、粗い鏡面用の方向別放射輝度は HWRT と同じ式を使う。上限超過や無効な参照を空間の開放と解釈しない。配置は再試行し、分類に失敗した更新は捨てる。遮蔽だけが不明なら交点距離を利用し、欠損が寄与する方向の輝度は以前の値を保つ。新規点は有効な更新を待つ。
 4. 剛体は `pose_offset(i)` に `SdfPose::encode(Some(pose))` の48バイトだけを Graph で書き込む。`None` は撤去を表す。姿勢は右手系の直交回転と平行移動に限る。非一様拡縮や変形には再生成が必要。配置に使う代表点は初期化時のままで、動く板を追って再生成しない。形状・個数を変える場合は再準備する。
 
+**配置候補の評価。** 1フレームで再評価できるのは各軸の格子番号の偶奇が指定された組み合わせの点だけ。SDF ではカスケードごとに論理座標の 2×2×2 点を1グループにまとめる。端数を切り上げ、リングの物理スロットへ変換する前に組を作るので、奇数幅の格子が折り返しても1組あたり対象は最大1点になる。8点の要求の有無を先に調べ、対象がある組だけ128スレッドで評価する。各候補の32方向と、最大8セル×48個の表面サンプルの可視性を分担する。現在位置の可視判定を再利用し、未カバー面積が大きい上位2点だけを候補へ変換する。浮動小数点の面積和は元の順で足し、同点時の優先順も維持する。未完了の判定が1本でもあれば移動を確定せず再試行する。
+
+**分類用の固定32方向。** 広域履歴では、プローブ位置、追跡距離の上限、自己交差を防ぐ距離の基準、距離場の数と各場の姿勢が前回の成功時とすべて一致するとき、分類用の符号付き距離を再利用する。比較用の値は方向別の RGB 分散履歴の空いている成分に格納する。2個の剛体姿勢に24成分、位置と距離・個数に6成分を使う。距離場が3個以上の場合や矩形パネルがある場合は全姿勢を格納できないため、分類が必要な更新で毎回追跡する。値をハッシュへ縮約しない。初期化、スクロールで新たに入った点、再配置で履歴を消す。姿勢変更時は次の分類で追跡をやり直す。形状を差し替える場合は履歴ごと再準備する。照明用の方向、遮蔽、照度、粗い鏡面の推定は従来の更新周期で新たに計算する。
+
 既存の Sponza route fixture では以下の順で試せる。同じ出力先の `scene.sdf` を使用する。最後の指定を `--trace=auto` や `--trace=hardware` に置き換えられる。粗い鏡面は `--rough-reflections --rough-metal` を追加する。`--features film,memory-profiling` で、起動4フレームとファイル入出力を除く資源・メモリの確保と解放も記録する。
 
 ```text
 cargo run --release -p sashiko-lighting-bake --features film --example sponza_ddgi -- <fixture> <out> --cook-sdf
 cargo run --release -p sashiko-lighting-bake --features film --example sponza_ddgi -- <fixture> <out> --raster --regional-history --trace=sdf
+```
+
+**自動選択の再検証。** Vulkan SDK の `vulkaninfo` と同じ環境で次を実行する。実際に Ray Query 非対応の端末では `--simulate` を外す。Windows で `--simulate` を指定すると、SDK の Profiles レイヤーが子プロセス内で Ray Query、加速構造、RT パイプラインの拡張を非公開にする。物理的な GPU の速度やメモリ構成は変わらない。テストは機能の列挙、HWRT 強制の拒否、SDF 資産なしでのシーン照明、資産ありの自動・明示選択、300フレームの完了、2視点の画素一致、検証レイヤーの動作とメモリ統計を確認する。既存のデータを使う場合は `--asset <out>/scene.sdf` も指定できる。計時では `development-validation` と `--validation` を外し、別の出力先を使う。
+
+```text
+cargo build --release --locked -p sashiko-lighting-bake --features film,memory-profiling,development-validation --example sponza_ddgi
+python -B tools/ddgi/verify_sdf_fallback.py target/release/examples/sponza_ddgi.exe <fixture> <out> --simulate --validation
 ```
 
 [実機比較と対象外の条件](../verification/current.md#ddgi-sdf)。以下の輸送契約は広域ストリーミングを含めた目標も示す。初版は全距離場を常駐させ、外部空間・天空・発光面については既存の HWRT と同じ制限を持つ。

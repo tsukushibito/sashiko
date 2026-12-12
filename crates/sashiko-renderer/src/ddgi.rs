@@ -504,8 +504,16 @@ impl PreparedDdgi {
                     (false, false) => include_bytes!("../shaders/ddgi/relocate.spv"),
                 }
             },
-            [64, 1, 1],
-            placement_groups,
+            [if sdf { 128 } else { 64 }, 1, 1],
+            if sdf {
+                // A 2x2x2 block contains at most one probe of the current
+                // placement parity. Keep adjacent levels in separate blocks.
+                let [x, y, z] = volume.counts.map(|n| n.div_ceil(2));
+                let levels = probes / volume.probe_count();
+                DispatchWorkgroups::Fixed([x, y, z * levels])
+            } else {
+                placement_groups
+            },
             &[
                 (Read, world_bytes),
                 (frame_binding, full_frame),
