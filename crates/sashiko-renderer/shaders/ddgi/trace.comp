@@ -157,6 +157,7 @@ void main() {
     if (slots + lane >= uint(plan.length())) return;
     uint p = plan[slots + lane];
     if (p >= slots || p >= uint(probes.length())) return;
+    if (probes[p].schedule.x == skippedUpdate) return;
     // Inactive probes only classify. Blend will discard guide feedback until
     // the previous atlas declares this slot active again.
     if (atlas[p * probeStride + metadata].w < 0.) {

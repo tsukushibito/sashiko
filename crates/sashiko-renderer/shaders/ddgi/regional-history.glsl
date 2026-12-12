@@ -1,4 +1,8 @@
-shared bool localRequest[36];
+// The strongest direction decides the cadence. Only a confirmed change
+// requests extra rays. A persistent offset must not keep a probe awake
+// after its local timer has expired.
+const int pendingChange = 1, burstRequest = 2;
+shared int localRequest[36];
 shared float changeVote[36];
 vec3 centered(vec3 v) { return v - vec3((v.r + v.g + v.b) / 3.); }
 vec3 updateRegional(uint p, uint bin, vec3 x) {
@@ -51,7 +55,9 @@ vec3 updateRegional(uint p, uint bin, vec3 x) {
   if (target > 0. && state.w <= 0. && remaining == 0.)
     remaining = 60.;
   state.w = (remaining + 1.) * (target > 0. ? 1. : -1.);
-  localRequest[bin] = remaining > 0.;
+  bool pending = (abs(state.y) > 0. && abs(state.y) < 4.) ||
+                 (anchor.w > 0. && anchor.w < 4.);
+  localRequest[bin] = remaining > 0. ? burstRequest : (pending ? pendingChange : 0);
   float publishedY = dot(previous.rgb, luma);
   float recentY = dot(fast.rgb, luma);
   float tolerance =

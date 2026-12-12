@@ -76,9 +76,11 @@ void main() {
 #endif
 #ifdef REGIONAL
     if (probe >= uint(probes.length())) return;
+    // Match trace before reading any ray or changing the last valid vote.
+    if (probes[probe].schedule.x == skippedUpdate) return;
     guideRays[bin] = guideRays[64u + bin] = visitCount[bin] = 0u;
     if (bin < 36u) {
-        localRequest[bin] = false;
+        localRequest[bin] = 0;
         changeVote[bin] = 0.;
     }
     if (bin == 0u) {
@@ -93,7 +95,13 @@ void main() {
     if (bin < fixedRayCount) {
         vec4 path = rays[source + bin].directionDistance;
         bool nearby = path.w >= 0. && all(lessThanEqual(abs(path.xyz) * path.w, spacing));
-        classification[bin] = uint(path.w < 0.) + 256u * uint(nearby);
+        // The same lane owns this texel's short average below. Only these
+        // fixed directions are comparable across updates, including misses.
+        uint at = 6u * bin + 1u;
+        bool moved = probes[probe].history[at].w != path.w;
+        probes[probe].history[at].w = path.w;
+        // Three byte-sized counts, each bounded by the 32 fixed rays.
+        classification[bin] = uint(path.w < 0.) + 256u * uint(nearby) + 65536u * uint(moved);
     }
     if (bin == 0u)
         oldData = atlas[base + metadata];
@@ -102,7 +110,10 @@ void main() {
         uint counts = 0u;
         for (uint i = 0u; i < fixedRayCount; ++i)
             counts += classification[i];
-        float activeStatus = (counts & 255u) < 8u && counts >= 256u ? 1. : -1.;
+        float activeStatus = (counts & 255u) < 8u && (counts & 0xff00u) != 0u ? 1. : -1.;
+        probes[probe].schedule.z = uintBitsToFloat(frame.x);
+        probes[probe].schedule.w = (counts >> 16u) != 0u ? 0. :
+            min(stableSamples, probes[probe].schedule.w + 1.);
         atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
     }
 #else
@@ -253,13 +264,13 @@ void main() {
     barrier();
     if (bin == 0u) {
         float vote = 0.;
-        bool request = false;
+        int request = 0;
         for (uint i = 0u; i < 36u; ++i) {
             vote += changeVote[i];
-            request = request || localRequest[i];
+            request = max(request, localRequest[i]);
         }
-        probes[probe].signal.xyz = vec3(vote / 36., 1., float(request));
-        probes[probe].schedule.z = uintBitsToFloat(frame.x);
+        float demand = request == burstRequest ? 1. : (request == pendingChange ? -1. : 0.);
+        probes[probe].signal.xyz = vec3(vote / 36., 1., demand);
     }
 #else
     memoryBarrierBuffer();

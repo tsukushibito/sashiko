@@ -87,7 +87,9 @@ impl DdgiTracking {
     }
     /// Select guided DDGI with directional RGB history and regional change detection.
     /// A coherent change raises the new-observation weight to at least 0.1,
-    /// with a quadratic release over two seconds. This replaces ADGI or sleep.
+    /// with a quadratic release over two seconds. At full level budgets, stable
+    /// probes stagger their updates. Smaller budgets retain their CPU rotation.
+    /// This replaces ADGI or sleep.
     pub fn with_regional_history(mut self) -> Self {
         self.regional = true;
         self.adgi = false;
@@ -233,9 +235,15 @@ pub(super) fn schedule(
         if level == 1 {
             row(EXTENSION + 4, volume.step_limit.map(f32::to_bits));
         }
-        row(EXTENSION + 8 + 4 * level, [ring[0], ring[1], ring[2], 0]);
         let n = volume.probe_count() as usize;
         let budget = config.budgets[level] as usize;
+        // Never phase-filter a sparse CPU schedule: the two cycles could
+        // permanently exclude some slots. Each cascade decides independently.
+        let stagger = u32::from(config.regional && budget == n);
+        row(
+            EXTENSION + 8 + 4 * level,
+            [ring[0], ring[1], ring[2], stagger],
+        );
         let base = level * n;
         let local = &mut slots[base..base + n];
         let fair = budget.div_ceil(2);
@@ -340,7 +348,13 @@ mod tests {
                 let (slots, lanes) = maps.split_at(layout.probes() as usize);
                 let mut expected = vec![u32::from(frame == 0) << 31; slots.len()];
                 let mut lane = 0;
+                let rings = data[..FRAME_BYTES / 4].last_chunk::<8>().unwrap();
                 for (level, count) in layout.budgets.into_iter().enumerate() {
+                    // The other cascade may be full even when this one is sparse.
+                    assert_eq!(
+                        u32::from_le_bytes(rings[4 * level + 3]),
+                        u32::from(count == n)
+                    );
                     let first = u64::from(frame) * u64::from(count.div_ceil(2));
                     for j in 0..count {
                         let slot =

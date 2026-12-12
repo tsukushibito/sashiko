@@ -88,7 +88,13 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
     let state = handles[4];
     g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
     g.upload_buffer("black surface", b.world, 0, &[0; 32])?;
-    g.upload_buffer("atlas", b.atlas, 0, &vec![0; sizes[3] as usize])?;
+    let mut atlas = vec![0; sizes[3] as usize];
+    for slot in atlas.as_chunks_mut::<{ 321 * 16 }>().0 {
+        slot.last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&1f32.to_le_bytes());
+    }
+    g.upload_buffer("atlas", b.atlas, 0, &atlas)?;
     let mut history = vec![0u8; sizes[4] as usize];
     let mut expected = vec![false; tracking.probes() as usize];
     for (level, budget) in budgets.into_iter().enumerate() {
@@ -103,8 +109,20 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
             let last = i * 11 % 7;
             let signal = 64 + 4000 * p + 3968;
             history[signal + 4..signal + 8].copy_from_slice(&1f32.to_le_bytes());
-            history[signal + 8..signal + 12].copy_from_slice(&f32::from(request).to_le_bytes());
+            // Near slots without a confirmed request are still checking a
+            // change. They need 56 rays, and must not consume burst quota.
+            // Far slots must never be phase-filtered over their sparse rotation.
+            let demand: f32 = if request {
+                1.
+            } else if level == 0 {
+                -1.
+            } else {
+                0.
+            };
+            history[signal + 8..signal + 12].copy_from_slice(&demand.to_le_bytes());
             history[signal + 12..signal + 16].copy_from_slice(&last.to_le_bytes());
+            history[signal + 24..signal + 28].copy_from_slice(&(n * 2 - 1).to_le_bytes());
+            history[signal + 28..signal + 32].copy_from_slice(&180f32.to_le_bytes());
             if request && i < budget {
                 requests.push((last, p));
             }
@@ -140,6 +158,11 @@ fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Resul
         let schedule = 64 + 4000 * p + 3984;
         let rays = f32::from_le_bytes(history[schedule..schedule + 4].try_into()?);
         assert_eq!(rays, if grant { 112. } else { 56. }, "slot {p}");
+        // Prior fixed-ray distances were zero. Sampling this wall and sky
+        // should restart the full-rate period exactly on the scheduled slots.
+        let age = f32::from_le_bytes(history[schedule + 12..schedule + 16].try_into()?);
+        let scheduled = p < (n + budgets[1]) as usize;
+        assert_eq!(age, if scheduled { 0. } else { 180. }, "slot {p}");
     }
     drop(done);
     drop(ddgi);
@@ -222,6 +245,7 @@ fn check_cascades(
     )?;
     let local = [LocalLight::Point(point), LocalLight::Spot(spot)];
     let mut lit_peak = [[0f32; 3]; 2];
+    let mut staggered = [false; 2];
     for frame in 0u32..368 {
         let mut g = pool.begin()?;
         let mut import = |i: usize| -> Result<_, Box<dyn Error>> {
@@ -328,6 +352,12 @@ fn check_cascades(
         } else {
             None
         };
+        // Inspect two complete idle periods and a scroll that replaces both grids.
+        let cadence = if regional && ((268..280).contains(&frame) || frame == 364) {
+            Some(g.readback_buffer("regional cadence", convergence, 64, sizes[4] - 64)?)
+        } else {
+            None
+        };
         let mut done = rt
             .submit(&g.compile()?)?
             .wait(Duration::from_secs(30))?
@@ -344,6 +374,24 @@ fn check_cascades(
             }
             if matches!(frame, 0 | 32 | 288 | 320 | 344 | 364) {
                 assert_eq!(sleep, 0, "stale sleep at {frame}");
+            }
+        }
+        if let Some(token) = cadence {
+            let mut bytes = vec![0; sizes[4] as usize - 64];
+            done.readback_into(token, &mut bytes)?;
+            for (slot, probe) in bytes.as_chunks::<4000>().0.iter().enumerate() {
+                let schedule = probe.last_chunk::<16>().unwrap().as_chunks::<4>().0;
+                let rays = f32::from_le_bytes(schedule[0]);
+                let last = u32::from_le_bytes(schedule[2]);
+                if frame == 364 || rays >= 0. {
+                    assert_eq!(last, frame, "stale classification at slot {slot}");
+                } else {
+                    assert!(
+                        (1..6).contains(&frame.wrapping_sub(last)),
+                        "slot {slot} starved"
+                    );
+                    staggered[slot / 27] = true;
+                }
             }
         }
         if let Some(token) = atlas {
@@ -365,6 +413,12 @@ fn check_cascades(
                 }
             }
         }
+    }
+    if regional {
+        assert_eq!(
+            staggered, [true; 2],
+            "neither cascade should stay fully active"
+        );
     }
     assert!(
         (0..3).all(|ch| lit_peak.iter().any(|v| v[ch] > 0.))

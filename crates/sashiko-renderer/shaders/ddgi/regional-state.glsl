@@ -3,10 +3,14 @@
 struct RegionalProbe {
   vec4 mass[16];
   vec4 ordinal[16];
-  vec4 history[216]; // six vec4s per interior irradiance texel
-  // Mean signed vote, valid observation, local request, last grant (uint bits).
+  // Six vec4s per interior irradiance texel. The first 32 short averages
+  // use their spare w for the previous signed classification distances.
+  vec4 history[216];
+  // Mean signed vote, valid observation, local request (+1 burst, -1 pending),
+  // last grant (uint bits).
   vec4 signal;
-  // Lighting ray count, regional gain floor, last observation (uint bits), unused.
+  // Lighting ray count (-1 skips this update, 0 initializes with 56), regional
+  // gain floor, last classification frame (uint bits), consecutive static samples.
   vec4 schedule;
 };
 layout(std430, binding = REGIONAL_BINDING) REGIONAL_ACCESS buffer RegionalState {
@@ -16,6 +20,9 @@ layout(std430, binding = REGIONAL_BINDING) REGIONAL_ACCESS buffer RegionalState 
   uvec4 clockState[2];
   RegionalProbe probes[];
 };
+const float skippedUpdate = -1.;
+const float stableSamples = 180.;
+const uint idlePeriod = 6u;
 // Compact selection keys in the ray scratch buffer. A slot's low two bits
 // describe its own request. The high bits summarize the cell with that index.
 const uint eligibleBit = 1u, localBit = 2u, usableBit = 4u;
