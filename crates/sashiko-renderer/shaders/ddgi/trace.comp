@@ -2,7 +2,11 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 #include "grid.glsl"
+#ifdef REGIONAL
+layout(local_size_x = 128) in;
+#else
 layout(local_size_x = 64) in;
+#endif
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 #include "frame.glsl"
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
@@ -118,6 +122,14 @@ void traceSample(uint rayIndex) {
         vec3 diffuse = material.rgb * (1.0 - metal);
         vec3 hit = pos + d * distance;
         bool back = dot(n, d) > 0;
+#ifdef REGIONAL
+        // Regional integration ignores back-facing radiance (including guide
+        // feedback). Visibility still consumes the signed distance and PDF.
+        if (back && distance * -0.2 < 0.) {
+            rays[id] = Ray(vec4(d, distance * -0.2), vec4(0, 0, 0, solidAngleWeight));
+            return;
+        }
+#endif
         if (back)
             n = -n;
         vec3 bounce = frame.x == 0u ? vec3(0) : irradiance(hit, n, n - d);
@@ -145,6 +157,13 @@ void main() {
     if (slots + lane >= uint(plan.length())) return;
     uint p = plan[slots + lane];
     if (p >= slots || p >= uint(probes.length())) return;
+    // Inactive probes only classify. Blend will discard guide feedback until
+    // the previous atlas declares this slot active again.
+    if (atlas[p * probeStride + metadata].w < 0.) {
+        if (gl_LocalInvocationID.x < fixedRayCount)
+            traceSample(gl_LocalInvocationID.x);
+        return;
+    }
     prepareGuide(p);
     prepareSequence(p);
     uint count = fixedRayCount + lightingCount(p);

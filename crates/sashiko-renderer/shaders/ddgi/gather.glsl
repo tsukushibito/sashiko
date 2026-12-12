@@ -21,10 +21,30 @@ vec4 gatherLevel(vec3 p, vec3 n, vec3 surfaceBias, uint level, out float edge) {
     uvec4 lightIds;
     vec4 lightWeights;
     octWeights(n, lightInterior, lightIds, lightWeights);
+#ifdef REGIONAL
+    // Wrap the two coordinates of each axis once per hit. physicalSlot
+    // otherwise performs the same integer divisions for all eight corners.
+    uvec3 lo = uvec3(base), hi = lo + 1u;
+    uint levelBase = 0u;
+    if (frame.w != 0u) {
+        lo = (lo + ring(level)) % size;
+        hi = mix(lo + 1u, uvec3(0), equal(lo + 1u, size));
+        levelBase = level * levelSize();
+    }
+    uvec3 pitch = uvec3(1u, size.x, size.x * size.y);
+    lo *= pitch;
+    hi *= pitch;
+#endif
     for (uint i = 0u; i < 8u; ++i) {
         ivec3 offset = ivec3(i & 1u, (i >> 1u) & 1u, i >> 2u);
         ivec3 ijk = base + offset;
+#ifdef REGIONAL
+        uvec3 coord = mix(lo, hi, notEqual(offset, ivec3(0)));
+        uint slot = levelBase + coord.x + coord.y + coord.z;
+        uint probe = min(slot, uint(atlas.length()) / probeStride - 1u);
+#else
         uint probe = min(physicalSlot(uvec3(ijk), level), uint(atlas.length()) / probeStride - 1u);
+#endif
         uint start = probe * probeStride;
         vec4 data = atlas[start + metadata];
         if (data.w <= 0.)

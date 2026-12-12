@@ -135,8 +135,17 @@ impl DdgiTracking {
             // samples in the directional caches during tracing.
             4
         } else {
-            u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32
+            let rays = u64::from(self.updates()) * super::volume::RAYS_PER_PROBE * 32;
+            if self.regional {
+                // Before tracing, the selector borrows one uvec2 per physical slot.
+                rays.max(self.selection_bytes())
+            } else {
+                rays
+            }
         }
+    }
+    pub(super) fn selection_bytes(self) -> u64 {
+        8 * u64::from(self.probes())
     }
     pub fn atlas_bytes(self) -> u64 {
         u64::from(self.probes()) * u64::from(super::volume::PROBE_TEXELS) * 16
@@ -193,7 +202,6 @@ pub(super) fn schedule(
 ) -> Result<(), GraphError> {
     let (header, maps) = data.split_at_mut(FRAME_BYTES / 4);
     let (slots, lanes) = maps.split_at_mut(config.probes() as usize);
-    slots.fill([0; 4]);
     // Frame, near origin, far origin/step, and near/far ring origins.
     header[1] = u32::from(config.relocate).to_le_bytes();
     header[3] = (1 + u32::from(config.far.is_some())).to_le_bytes();
@@ -230,26 +238,47 @@ pub(super) fn schedule(
         let budget = config.budgets[level] as usize;
         let base = level * n;
         let local = &mut slots[base..base + n];
-        if frame == 0 || current != previous {
-            for (p, word) in local.iter_mut().enumerate() {
-                let mut pos = p as u32;
-                let mut fresh = frame == 0;
-                for i in 0..3 {
-                    let size = volume.counts[i];
-                    let coord = (pos % size + size - ring[i]) % size;
-                    let before = current[i] - previous[i] + coord as i32;
-                    fresh |= !(0..size as i32).contains(&before);
-                    pos /= size;
+        let fair = budget.div_ceil(2);
+        let first = (u64::from(frame) * fair as u64 % n as u64) as usize;
+        if frame != 0 && current == previous {
+            // Without newly exposed cells both halves of the budget are the
+            // same circular run. Split at the wrap so both maps are linear.
+            let head = budget.min(n - first);
+            let tail = budget - head;
+            if budget < n {
+                local[tail..first].fill([0; 4]);
+                local[first + head..].fill([0; 4]);
+            }
+            for (offset, start, count) in [(0, first, head), (head, 0, tail)] {
+                let lane = lane_base + offset;
+                let ids = &mut lanes[lane..lane + count];
+                for (i, word) in local[start..start + count].iter_mut().enumerate() {
+                    *word = ((lane + i + 1) as u32).to_le_bytes();
                 }
-                if fresh {
-                    *word = 0x8000_0000u32.to_le_bytes();
+                for (i, word) in ids.iter_mut().enumerate() {
+                    *word = ((base + start + i) as u32).to_le_bytes();
                 }
+            }
+            lane_base += budget;
+            continue;
+        }
+        local.fill([0; 4]);
+        for (p, word) in local.iter_mut().enumerate() {
+            let mut pos = p as u32;
+            let mut fresh = frame == 0;
+            for i in 0..3 {
+                let size = volume.counts[i];
+                let coord = (pos % size + size - ring[i]) % size;
+                let before = current[i] - previous[i] + coord as i32;
+                fresh |= !(0..size as i32).contains(&before);
+                pos /= size;
+            }
+            if fresh {
+                *word = 0x8000_0000u32.to_le_bytes();
             }
         }
         // Guaranteed round-robin progress even during continuous scrolling.
         // Use remaining lanes for newly exposed cells, then ordinary updates.
-        let fair = budget.div_ceil(2);
-        let first = (u64::from(frame) * fair as u64 % n as u64) as usize;
         let mut used = 0;
         let mut assign = |p: usize, word: &mut [u8; 4]| {
             let lane = lane_base + used;
@@ -291,6 +320,51 @@ pub(super) fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stationary_schedule_wraps_both_levels_and_replaces_stale_entries() {
+        let grid = DdgiVolume::new([-1.; 3], [1.; 3], [3; 3]).unwrap();
+        let n = grid.probe_count();
+        for budget in 1..=n {
+            let layout = DdgiTracking::new(grid, budget, Some((2, n + 1 - budget)), true)
+                .unwrap()
+                .with_regional_history();
+            let camera = DdgiCamera {
+                current: [1., -1., 2.],
+                previous: [1., -1., 2.],
+            };
+            let mut data = vec![[0xff; 4]; layout.frame_bytes() as usize / 4];
+            for frame in (0..=n).chain([u32::MAX]) {
+                schedule(layout, camera, frame, &mut data).unwrap();
+                let maps = &data[FRAME_BYTES / 4..];
+                let (slots, lanes) = maps.split_at(layout.probes() as usize);
+                let mut expected = vec![u32::from(frame == 0) << 31; slots.len()];
+                let mut lane = 0;
+                for (level, count) in layout.budgets.into_iter().enumerate() {
+                    let first = u64::from(frame) * u64::from(count.div_ceil(2));
+                    for j in 0..count {
+                        let slot =
+                            level as u32 * n + ((first + u64::from(j)) % u64::from(n)) as u32;
+                        assert_eq!(u32::from_le_bytes(lanes[lane]), slot);
+                        expected[slot as usize] |= lane as u32 + 1;
+                        lane += 1;
+                    }
+                }
+                assert!(slots.iter().copied().map(u32::from_le_bytes).eq(expected));
+                assert!(lanes[lane..].iter().all(|word| *word == [0xff; 4]));
+            }
+        }
+    }
+
+    #[test]
+    fn regional_scratch_covers_unselected_slots_even_at_minimum_ray_budget() {
+        let grid = DdgiVolume::new([-1.; 3], [1.; 3], [15; 3]).unwrap();
+        let layout = DdgiTracking::new(grid, 1, Some((2, 1)), false).unwrap();
+        let regional = layout.with_regional_history();
+        assert_eq!(regional.ray_bytes(), 8 * u64::from(layout.probes()));
+        assert!(regional.ray_bytes() > layout.ray_bytes());
+    }
+
     #[test]
     fn adaptive_histories_fit_each_configuration_and_reject_invalid_thresholds() {
         let grid = DdgiVolume::new([-1.; 3], [1.; 3], [4; 3]).unwrap();

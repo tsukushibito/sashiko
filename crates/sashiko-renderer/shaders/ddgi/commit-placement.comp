@@ -18,6 +18,22 @@ layout(std430, binding = 3) buffer Convergence { uint state[]; };
 #define REGIONAL_BINDING 3
 #define REGIONAL_ACCESS
 #include "regional-state.glsl"
+
+// Only the owner of this physical slot can write its schedule. The prior
+// dispatch has finished reading every old grant and publishing both cutoffs.
+void applySchedule(uint p) {
+  uint n = levelSize(), level = p / n;
+  if (level >= 2u || p >= uint(plan.length()) || p >= uint(probes.length()))
+    return;
+  uvec4 clock = clockState[level];
+  uint mask = uintBitsToFloat(clock.x) < 1. ? eligibleBit : localBit;
+  uint last = floatBitsToUint(probes[p].signal.w);
+  bool grant = (requestFlags(p) & mask) != 0u &&
+               (last < clock.z || (last == clock.z && p % n < clock.w));
+  probes[p].schedule.xy = vec2(grant ? 112. : 56., uintBitsToFloat(clock.y));
+  if (grant)
+    probes[p].signal.w = uintBitsToFloat(frame.x + 1u);
+}
 #endif
 void main() {
   uint p = gl_GlobalInvocationID.x, slots = uint(atlas.length()) / probeStride;
@@ -50,6 +66,7 @@ void main() {
   bool reset = (flags & 1u) != 0u || frame.x == 0u;
 #ifdef REGIONAL
   reset = reset || (p < uint(plan.length()) && (plan[p] & 0x80000000u) != 0u);
+  if (!reset) applySchedule(p);
 #endif
   if (!reset) return;
 #ifdef REGIONAL

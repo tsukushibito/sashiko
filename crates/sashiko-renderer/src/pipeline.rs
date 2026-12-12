@@ -477,16 +477,18 @@ impl StandardPipeline {
         for s in &mut self.forward.shadow {
             s.clear()
         }
-        let resolve_pose = |graph: &mut Graph, index: usize| -> Result<Draw, GraphError> {
-            let mut draw = draws[index];
+        // A pose replaces only the vertex stream. Keep transforms and
+        // lightmap bindings in the already connected draw.
+        let resolve_mesh = |graph: &mut Graph, index: usize| -> Result<Mesh, GraphError> {
+            let mut mesh = draws[index].mesh;
             if let Some(input) = scene
                 && let Some(id) = input.objects[index].pose
             {
-                draw.mesh.vertices = input
+                mesh.vertices = input
                     .pose_stream(graph, id, input.objects[index].mesh)?
                     .vertices;
             }
-            Ok(draw)
+            Ok(mesh)
         };
         for (i, draw) in draws.iter().enumerate() {
             let result = self.classification.results[i];
@@ -503,12 +505,13 @@ impl StandardPipeline {
                 self.order.push((depth, i, cascades));
             } else {
                 let instance = materials.get(draw.material)?;
-                let draw = resolve_pose(graph, i)?;
+                let mesh = resolve_mesh(graph, i)?;
                 self.record(
                     graph,
                     view,
                     defaults,
-                    &draw,
+                    draw,
+                    mesh,
                     instance,
                     result.camera,
                     result.bounds,
@@ -536,12 +539,14 @@ impl StandardPipeline {
         for index in 0..self.order.len() {
             let (_, source, cascades) = self.order[index];
             let result = self.classification.results[source];
-            let draw = resolve_pose(graph, source)?;
+            let draw = &draws[source];
+            let mesh = resolve_mesh(graph, source)?;
             self.record(
                 graph,
                 view,
                 defaults,
-                &draw,
+                draw,
+                mesh,
                 materials.get(draw.material)?,
                 true,
                 result.bounds,
@@ -599,6 +604,7 @@ impl StandardPipeline {
         view: &PreparedView,
         defaults: DefaultViews,
         draw: &Draw,
+        mesh: Mesh,
         instance: &MaterialInstance,
         visible: bool,
         bounds: Option<Bounds>,
@@ -611,14 +617,13 @@ impl StandardPipeline {
             MaterialInstance::Unlit(_) => self.unlit.vertex_stride(),
             MaterialInstance::Custom(m) => m.definition().forward().vertex_stride(),
         };
-        if draw.mesh.vertex_stride != expected {
+        if mesh.vertex_stride != expected {
             return Err(GraphError::invalid_input(
                 "mesh vertex stride does not match material program",
             ));
         }
         let resolved = self.resolve(graph, defaults, draw.material, instance)?;
         let blend = instance.alpha_mode() == AlphaMode::Blend;
-        let mesh = draw.mesh;
         if let Some(material) = resolved.pbr {
             if !blend && let Some(state) = &mut self.virtual_shadows {
                 state.surface(

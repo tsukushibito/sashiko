@@ -184,9 +184,10 @@ impl PreparedDdgi {
             // with a 32-bit atomic count/lock word.
             // The guide reads a frozen feedback mip. Dispatch boundaries order
             // filtering, selection, sampling, resolution and future readers.
-            // Regional selection owns one disjoint cascade per workgroup. A scheduled
-            // probe has one blend writer, and its guide is frozen across trace. Selection
-            // consumes the previous blend before placement invalidates recycled slots.
+            // Regional preparation writes one selection key per physical slot into
+            // ray scratch. Selection owns one disjoint header per cascade. Commit
+            // applies the cutoff per slot before tracing overwrites the scratch.
+            // A scheduled probe has one blend writer, and its guide is frozen across trace.
             // Placement reads the previous atlas and writes one proposal per slot.
             // Cell table offsets are range-checked beyond all mutable slot records.
             // Commit clears disjoint tiles and uses atomics for shared neighbour
@@ -286,7 +287,7 @@ impl PreparedDdgi {
                     } else {
                         include_bytes!("../shaders/ddgi/trace.spv")
                     },
-                    [64, 1, 1],
+                    [if regional { 128 } else { 64 }, 1, 1],
                     DispatchWorkgroups::Fixed([updates, 1, 1]),
                     &trace_slots,
                     Some(scene.clone()),
@@ -338,25 +339,40 @@ impl PreparedDdgi {
                 None,
             )?,
         ];
-        if tracking.is_some() {
+        if let Some(config) = tracking {
+            let slots = [
+                (Read, full_frame),
+                (Update, atlas_bytes),
+                (Read, convergence_bytes),
+                (Write, config.selection_bytes()),
+            ];
             programs.push(make(
-                include_bytes!("../shaders/ddgi/prepare.spv"),
+                if regional {
+                    include_bytes!("../shaders/ddgi/regional-prepare.spv")
+                } else {
+                    include_bytes!("../shaders/ddgi/prepare.spv")
+                },
                 [64, 1, 1],
                 DispatchWorkgroups::Fixed([probes.div_ceil(64), 1, 1]),
-                &[(Read, full_frame), (Update, atlas_bytes)],
+                &slots[..if regional { 4 } else { 2 }],
                 None,
             )?);
         }
         if let Some(config) = tracking.filter(|_| observed) {
+            let slots = [
+                (Read, full_frame),
+                (Update, convergence_bytes),
+                (Read, config.selection_bytes()),
+            ];
             programs.push(make(
                 if regional {
                     include_bytes!("../shaders/ddgi/regional-select.spv")
                 } else {
                     include_bytes!("../shaders/ddgi/variability.spv")
                 },
-                [64, 1, 1],
+                [if regional { 128 } else { 64 }, 1, 1],
                 DispatchWorkgroups::Fixed([1 + u32::from(config.far.is_some()), 1, 1]),
-                &[(Read, full_frame), (Update, convergence_bytes)],
+                &slots[..if regional { 3 } else { 2 }],
                 None,
             )?);
         }
@@ -454,9 +470,11 @@ impl PreparedDdgi {
     /// names and contracts when reserving a renderer's frame working set.
     pub fn update_programs(&self) -> impl Iterator<Item = (&'static str, &ManagedProgram)> {
         let placement = self.programs.len() - 2;
+        let regional = self.tracking.is_some_and(|config| config.regional);
         [
-            (5, self.reduction_name(), placement > 5),
+            (5, self.reduction_name(), placement > 5 && !regional),
             (4, "prepare DDGI slots", placement > 4),
+            (5, self.reduction_name(), regional),
             (placement, "evaluate DDGI placement", true),
             (placement + 1, "commit DDGI placement", true),
         ]
@@ -578,21 +596,41 @@ impl PreparedDdgi {
             0,
             self.upload.as_flattened(),
         )?;
-        if let Some(obs) = observation {
+        if let Some(obs) = observation.filter(|_| config.regional) {
+            let state = |binding| slot(binding, obs.convergence, config.convergence_bytes());
+            let scratch = |binding| slot(binding, b.rays, config.selection_bytes());
+            g.dispatch(
+                "prepare DDGI slots",
+                &self.programs[4],
+                &[
+                    slot(0, b.frame, bytes),
+                    slot(1, b.atlas, self.atlas_bytes),
+                    state(2),
+                    scratch(3),
+                ],
+            )?;
             g.dispatch(
                 self.reduction_name(),
                 &self.programs[5],
-                &[
-                    slot(0, b.frame, bytes),
-                    slot(1, obs.convergence, config.convergence_bytes()),
-                ],
+                &[slot(0, b.frame, bytes), state(1), scratch(2)],
+            )?;
+        } else {
+            if let Some(obs) = observation {
+                g.dispatch(
+                    self.reduction_name(),
+                    &self.programs[5],
+                    &[
+                        slot(0, b.frame, bytes),
+                        slot(1, obs.convergence, config.convergence_bytes()),
+                    ],
+                )?;
+            }
+            g.dispatch(
+                "prepare DDGI slots",
+                &self.programs[4],
+                &[slot(0, b.frame, bytes), slot(1, b.atlas, self.atlas_bytes)],
             )?;
         }
-        g.dispatch(
-            "prepare DDGI slots",
-            &self.programs[4],
-            &[slot(0, b.frame, bytes), slot(1, b.atlas, self.atlas_bytes)],
-        )?;
         self.record(
             g,
             b,

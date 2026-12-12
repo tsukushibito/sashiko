@@ -6,6 +6,40 @@
 #include "frame.glsl"
 layout(local_size_x = 64) in;
 layout(std430, binding = 1) buffer History { vec4 atlas[]; };
+#ifdef REGIONAL
+#define REGIONAL_BINDING 2
+#define REGIONAL_ACCESS readonly
+#include "regional-state.glsl"
+layout(std430, binding = 3) writeonly buffer Selection { uvec2 keys[]; };
+
+// One invocation owns a cell's vote. Keep the FP32 addition order stable
+// across workgroups, including partial cells and rings that wrap mid-cell.
+uint cellVote(uint c, uint level, uint n) {
+    uvec3 dims = (gridSize() + 3u) / 4u;
+    if (c >= dims.x * dims.y * dims.z)
+        return 0u;
+    uvec3 corner = regionCorner(c, dims);
+    float sum = 0.;
+    uint count = 0u;
+    for (uint i = 0u; i < 64u; ++i) {
+        uvec3 xyz = corner + uvec3(i % 4u, (i / 4u) % 4u, i / 16u);
+        if (any(greaterThanEqual(xyz, gridSize())))
+            continue;
+        uint p = physicalSlot(xyz, level);
+        if (p / n != level || (plan[p] & 0x80000000u) != 0u ||
+            probes[p].signal.y != 1. ||
+            floatBitsToUint(probes[p].schedule.z) != frame.x - 1u)
+            continue;
+        sum += probes[p].signal.x;
+        ++count;
+    }
+    if (count < 8u)
+        return 0u;
+    if (abs(sum) < .22 * float(count))
+        return usableBit;
+    return usableBit | (sum > 0. ? positiveBit : negativeBit);
+}
+#endif
 
 // Scrolled-in slots cannot expose the previous occupant, even when no ray
 // budget is available for these cells in the current frame.
@@ -13,6 +47,14 @@ void main() {
     uint p = gl_GlobalInvocationID.x;
     if (p >= uint(atlas.length()) / probeStride || p >= uint(plan.length()))
         return;
+#ifdef REGIONAL
+    uint n = levelSize(), level = p / n;
+    if (level >= 2u || (level + 1u) * n > uint(probes.length()) ||
+        (level + 1u) * n > uint(plan.length()) || p >= uint(keys.length()))
+        return;
+    keys[p] = uvec2(requestFlags(p) | cellVote(p % n, level, n),
+                    floatBitsToUint(probes[p].signal.w));
+#endif
     if (frame.x != 0u && (plan[p] & 0x80000000u) == 0u)
         return;
     for (uint i = 0u; i < probeStride; ++i)

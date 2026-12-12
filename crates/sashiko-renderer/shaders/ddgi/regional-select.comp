@@ -6,41 +6,83 @@
 #define REGIONAL_BINDING 1
 #define REGIONAL_ACCESS
 #include "regional-state.glsl"
-layout(local_size_x = 64) in;
+layout(local_size_x = 128) in;
+layout(std430, binding = 2) readonly buffer Selection { uvec2 keys[]; };
 
-// One workgroup owns each cascade, including its detector, timers and quota.
+// Only the detector and quota are global to a cascade. The previous dispatch
+// has gathered dense keys. The placement commit will scatter the decision.
 shared uint usable, votes[2], low[6], high[6];
-shared uint partial[64];
+shared uint eligible, requested, total;
 shared float elapsed, floorGain;
-uint prefix(uint value) {
-  uint j = gl_LocalInvocationID.x;
-  partial[j] = value;
+
+// All invocations make the same searches, including invocations with no keys.
+uint sumCount(uint value) {
+  if (gl_LocalInvocationID.x == 0u)
+    total = 0u;
   barrier();
-  for (uint stride = 1u; stride < 64u; stride *= 2u) {
-    uint addend = j >= stride ? partial[j - stride] : 0u;
-    barrier();
-    partial[j] += addend;
-    barrier();
-  }
-  uint result = partial[j];
+  atomicAdd(total, value);
+  barrier();
+  uint result = total;
   barrier();
   return result;
 }
-bool eligible(uint p) {
-  return plan[p] > 0u && (plan[p] & 0x80000000u) == 0u &&
-         probes[p].signal.y == 1.;
+
+// Select by (last grant, physical slot). Return the oldest timestamp that
+// exhausts the budget and the exclusive end of admitted ties at that time.
+uvec2 cutoff(uint first, uint n, uint mask, uint cap, uint requests) {
+  if (cap == 0u)
+    return uvec2(0);
+  if (requests <= cap)
+    return uvec2(0xffffffffu, n);
+
+  uint lane = gl_LocalInvocationID.x;
+  uint lo = 0u, hi = frame.x, older = 0u;
+  while (lo < hi) {
+    uint mid = lo + (hi - lo) / 2u, count = 0u;
+    for (uint i = lane; i < n; i += gl_WorkGroupSize.x) {
+      uvec2 key = keys[first + i];
+      count += uint((key.x & mask) != 0u && key.y <= mid);
+    }
+    uint through = sumCount(count);
+    if (through >= cap) {
+      hi = mid;
+    } else {
+      lo = mid + 1u;
+      older = through; // Number strictly before lo.
+    }
+  }
+
+  // The interval halves at each step. In total this reads at most n keys.
+  uint begin = 0u, end = n, left = cap - older;
+  while (end - begin > 1u) {
+    uint mid = (begin + end) / 2u, count = 0u;
+    for (uint i = begin + lane; i < mid; i += gl_WorkGroupSize.x) {
+      uvec2 key = keys[first + i];
+      count += uint((key.x & mask) != 0u && key.y == lo);
+    }
+    uint ties = sumCount(count);
+    if (ties >= left) {
+      end = mid;
+    } else {
+      begin = mid;
+      left -= ties;
+    }
+  }
+  return uvec2(lo, end);
 }
-bool wants(uint p) {
-  return eligible(p) && (elapsed < 1. || probes[p].signal.z > 0.);
-}
+
 void main() {
   uint level = gl_WorkGroupID.x, j = gl_LocalInvocationID.x;
   uint n = levelSize(), slots = uint(probes.length());
-  if (slots != n * gl_NumWorkGroups.x || uint(plan.length()) < slots + 177u)
+  if (level >= 2u || slots != n * gl_NumWorkGroups.x ||
+      uint(plan.length()) < slots + 177u || uint(keys.length()) < slots)
     return;
-  uint first = level * n, end = first + n;
-  if (j == 0u)
+  uint first = level * n;
+  if (j == 0u) {
     usable = 0u;
+    eligible = 0u;
+    requested = 0u;
+  }
   if (j < 2u)
     votes[j] = 0u;
   if (j < 6u) {
@@ -49,35 +91,26 @@ void main() {
   }
   barrier();
   uvec3 dims = (gridSize() + 3u) / 4u;
-  for (uint c = j; c < dims.x * dims.y * dims.z; c += 64u) {
-    uvec3 corner =
-        4u * uvec3(c % dims.x, (c / dims.x) % dims.y, c / (dims.x * dims.y));
-    float sum = 0.;
-    uint count = 0u;
-    for (uint i = 0u; i < 64u; ++i) {
-      uvec3 xyz = corner + uvec3(i % 4u, (i / 4u) % 4u, i / 16u);
-      if (any(greaterThanEqual(xyz, gridSize())))
-        continue;
-      uint p = physicalSlot(xyz, level);
-      if (p < first || p >= end || (plan[p] & 0x80000000u) != 0u ||
-          probes[p].signal.y != 1. ||
-          floatBitsToUint(probes[p].schedule.z) != frame.x - 1u)
-        continue;
-      sum += probes[p].signal.x;
-      ++count;
-    }
-    if (count < 8u)
+  uint activeCount = 0u, localCount = 0u;
+  for (uint c = j; c < n; c += gl_WorkGroupSize.x) {
+    uint flags = keys[first + c].x;
+    activeCount += uint((flags & eligibleBit) != 0u);
+    localCount += uint((flags & localBit) != 0u);
+    if ((flags & usableBit) == 0u)
       continue;
     atomicAdd(usable, 1u);
-    if (abs(sum) < .22 * float(count))
+    if ((flags & (positiveBit | negativeBit)) == 0u)
       continue;
-    uint signIndex = sum > 0. ? 0u : 1u;
+    uint signIndex = (flags & positiveBit) != 0u ? 0u : 1u;
+    uvec3 corner = regionCorner(c, dims);
     atomicAdd(votes[signIndex], 1u);
     for (uint axis = 0u; axis < 3u; ++axis) {
       atomicMin(low[3u * signIndex + axis], corner[axis]);
       atomicMax(high[3u * signIndex + axis], corner[axis]);
     }
   }
+  atomicAdd(eligible, activeCount);
+  atomicAdd(requested, localCount);
   barrier();
   if (j == 0u) {
     int signVote = 0;
@@ -98,69 +131,21 @@ void main() {
     if (d.w == 30.)
       d.z = 0.;
     float dt = uintBitsToFloat(plan[plan.length() - 177 + 163]);
-    elapsed = frame.x == 0u ? 2. : min(2., clockState[level].x + dt);
+    elapsed = frame.x == 0u ? 2. : min(2., uintBitsToFloat(clockState[level].x) + dt);
     if (d.y >= 3. && d.z != polarity) {
       elapsed = 0.;
       d.z = polarity;
     }
     detector[level] = d;
-    clockState[level].x = elapsed;
     // Inclusive 120-update envelope at the 60 Hz reference rate.
     const float ordinary = .229251 / 64.;
     float t = min(1., elapsed / (2. - 1. / 60.));
     floorGain = ordinary + (.1 - ordinary) * (1. - t * t);
   }
   barrier();
-  uint activeCount = 0u, requested = 0u;
-  for (uint p = first + j; p < end; p += 64u) {
-    activeCount += uint(eligible(p));
-    requested += uint(wants(p));
-  }
-  prefix(activeCount);
-  uint cap = partial[63] / 2u;
-  barrier();
-  prefix(requested);
-  bool constrained = partial[63] > cap;
-  barrier();
-  // Oldest last grant wins; ties use physical slot order. Each search pass
-  // reads only last frame's grants. All writes occur after the search.
-  uint lo = 0u, hi = frame.x;
-  if (constrained && cap != 0u) {
-    while (lo < hi) {
-      uint mid = lo + (hi - lo) / 2u, count = 0u;
-      for (uint p = first + j; p < end; p += 64u)
-        count += uint(wants(p) && floatBitsToUint(probes[p].signal.w) <= mid);
-      prefix(count);
-      if (partial[63] >= cap)
-        hi = mid;
-      else
-        lo = mid + 1u;
-      barrier();
-    }
-  }
-  uint older = 0u;
-  if (constrained) {
-    for (uint p = first + j; p < end; p += 64u)
-      older += uint(wants(p) && floatBitsToUint(probes[p].signal.w) < lo);
-  }
-  prefix(older);
-  uint left = cap - min(cap, partial[63]);
-  barrier();
-  for (uint base = first; base < end; base += 64u) {
-    uint p = base + j;
-    bool request = p < end && wants(p);
-    uint last = p < end ? floatBitsToUint(probes[p].signal.w) : 0u;
-    bool tie = constrained && request && last == lo;
-    uint index = prefix(uint(tie));
-    bool grant =
-        request &&
-        (!constrained || (cap != 0u && (last < lo || (tie && index <= left))));
-    left -= min(left, partial[63]);
-    barrier();
-    if (p < end) {
-      probes[p].schedule.xy = vec2(grant ? 112. : 56., floorGain);
-      if (grant)
-        probes[p].signal.w = uintBitsToFloat(frame.x + 1u);
-    }
-  }
+  bool broad = elapsed < 1.;
+  uvec2 limit = cutoff(first, n, broad ? eligibleBit : localBit,
+                       eligible / 2u, broad ? eligible : requested);
+  if (j == 0u)
+    clockState[level] = uvec4(floatBitsToUint(elapsed), floatBitsToUint(floorGain), limit);
 }

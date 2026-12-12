@@ -21,7 +21,7 @@ def main():
         "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics", "regional", "regional-metrics"],
         "blend": ["", "tracked", "variability", "regional"],
         "regional-select": [""],
-        "prepare": [""],
+        "prepare": ["", "regional"],
         "relocate": ["", "tracked", "metrics", "tracked-metrics"],
         "commit-placement": ["", "tracked", "variability", "adgi", "regional"],
         "publish": [""],

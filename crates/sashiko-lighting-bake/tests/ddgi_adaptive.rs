@@ -30,6 +30,124 @@ fn regional_history_lights_both_cascades_and_discards_recycled_history()
     check_cascades(false, true, true)
 }
 
+#[test]
+#[ignore = "requires Vulkan ray queries and synchronization validation"]
+fn regional_grants_follow_age_then_slot_with_separate_cascade_budgets() -> Result<(), Box<dyn Error>>
+{
+    let triangles = [[[-4., -1., -4.], [-4., -1., 4.], [4., -1., 4.]]];
+    let scene = sashiko_lighting_bake::prepare_opaque_ray_query_scene(
+        &triangles,
+        Default::default(),
+        ValidationMode::Required,
+    )?;
+    let mut rt = scene.runtime;
+    let monitor = rt.validation_monitor();
+    // Non-power-of-two levels span multiple workgroups. At a multiple of
+    // the level size both circular update lists start at their first slot.
+    let grid = DdgiVolume::new([-1.; 3], [1.; 3], [9, 5, 3])?;
+    let n = grid.probe_count();
+    let budgets = [n, 83];
+    let tracking =
+        DdgiTracking::new(grid, budgets[0], Some((2, budgets[1])), false)?.with_regional_history();
+    let placement = DdgiPlacement::tracked(tracking, &triangles)?;
+    let mut ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
+    let sizes = [
+        32,
+        tracking.frame_bytes(),
+        tracking.ray_bytes(),
+        tracking.atlas_bytes(),
+        tracking.convergence_bytes(),
+        placement.initial_data().len() as u64,
+    ];
+    let cap = GraphCapacity {
+        upload_bytes: sizes.iter().sum::<u64>() as usize,
+        ..Default::default()
+    };
+    rt.prepare_working_set(
+        FrameCapacity {
+            graph: cap,
+            ..Default::default()
+        },
+        &[],
+    )?;
+    rt.prepare_compute_programs(ddgi.programs())?;
+    let mut pool = GraphPool::new(cap, 1)?;
+    let mut g = pool.begin()?;
+    let mut handles = Vec::new();
+    for size in sizes {
+        let buffer = rt.create_buffer("regional selection", BufferDesc { size })?;
+        handles.push(g.import_buffer("state", &buffer)?);
+    }
+    let b = DdgiBuffers {
+        world: handles[0],
+        frame: handles[1],
+        rays: handles[2],
+        atlas: handles[3],
+        placement: handles[5],
+    };
+    let state = handles[4];
+    g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
+    g.upload_buffer("black surface", b.world, 0, &[0; 32])?;
+    g.upload_buffer("atlas", b.atlas, 0, &vec![0; sizes[3] as usize])?;
+    let mut history = vec![0u8; sizes[4] as usize];
+    let mut expected = vec![false; tracking.probes() as usize];
+    for (level, budget) in budgets.into_iter().enumerate() {
+        // No global wake. The near level exceeds its quota with many ties.
+        // The far level grants every scheduled request, ignoring other slots.
+        let clock = 32 + 16 * level;
+        history[clock..clock + 4].copy_from_slice(&2f32.to_le_bytes());
+        let mut requests = Vec::new();
+        for i in 0..n {
+            let p = level * n as usize + i as usize;
+            let request = if level == 0 { i % 4 != 0 } else { i % 7 == 0 };
+            let last = i * 11 % 7;
+            let signal = 64 + 4000 * p + 3968;
+            history[signal + 4..signal + 8].copy_from_slice(&1f32.to_le_bytes());
+            history[signal + 8..signal + 12].copy_from_slice(&f32::from(request).to_le_bytes());
+            history[signal + 12..signal + 16].copy_from_slice(&last.to_le_bytes());
+            if request && i < budget {
+                requests.push((last, p));
+            }
+        }
+        requests.sort_unstable();
+        for (_, p) in requests.into_iter().take((budget / 2) as usize) {
+            expected[p] = true;
+        }
+    }
+    g.upload_buffer("previous requests", state, 0, &history)?;
+    ddgi.update_observed_camera(
+        &mut g,
+        b,
+        DdgiCamera {
+            previous: [0.; 3],
+            current: [0.; 3],
+        },
+        DdgiLighting::from_panels(n * 2, 0, [0.; 3], &[]),
+        DdgiObservation {
+            view_projection: IDENTITY,
+            delta_seconds: 1. / 60.,
+            scene_revision: 0,
+            convergence: state,
+        },
+    )?;
+    let token = g.readback_buffer("grants", state, 0, sizes[4])?;
+    let mut done = rt
+        .submit(&g.compile()?)?
+        .wait(Duration::from_secs(30))?
+        .ok_or("DDGI timeout")?;
+    done.readback_into(token, &mut history)?;
+    for (p, grant) in expected.into_iter().enumerate() {
+        let schedule = 64 + 4000 * p + 3984;
+        let rays = f32::from_le_bytes(history[schedule..schedule + 4].try_into()?);
+        assert_eq!(rays, if grant { 112. } else { 56. }, "slot {p}");
+    }
+    drop(done);
+    drop(ddgi);
+    drop(rt);
+    assert!(monitor.report().is_clean(), "{:?}", monitor.report());
+    Ok(())
+}
+
 fn check_cascades(
     adaptive: bool,
     scene_lights: bool,

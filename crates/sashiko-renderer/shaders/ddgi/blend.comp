@@ -12,7 +12,16 @@ layout(std430, binding = 3) buffer Convergence { uint state[]; };
 shared float variation[36];
 #endif
 shared vec4 oldData;
+#ifdef REGIONAL
+// 32 classification rays followed by at most two batches of 56.
+shared vec4 rayDirection[144], rayLight[144];
+shared uint guideRays[128], visitCount[64], backCount;
+shared float guideValues[56];
+shared uint classification[32];
+shared vec2 moments[56];
+#else
 shared vec4 rayDirection[256], rayLight[256];
+#endif
 float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
 #ifdef REGIONAL
@@ -20,8 +29,22 @@ float maximum(vec3 v) { return max(v.x, max(v.y, v.z)); }
 #define REGIONAL_ACCESS
 #include "regional-state.glsl"
 #include "regional-history.glsl"
-#endif
 
+// Invert foldedIndex: the owner of each edge texel writes its border copies
+// directly. No other invocation reads this frame's atlas while blending.
+void publishBorders(uint start, uint size, uint i, vec4 value) {
+    uint stride = size + 2u, last = size + 1u;
+    uint x = i % size + 1u, y = i / size + 1u;
+    bool edgeX = x == 1u || x == size;
+    bool edgeY = y == 1u || y == size;
+    if (edgeX)
+        atlas[start + (last - y) * stride + (x == 1u ? 0u : last)] = value;
+    if (edgeY)
+        atlas[start + (y == 1u ? 0u : last) * stride + last - x] = value;
+    if (edgeX && edgeY)
+        atlas[start + (y == 1u ? last : 0u) * stride + (x == 1u ? last : 0u)] = value;
+}
+#else
 float classify(uint source, vec3 spacing) {
     uint backs = 0u;
     bool nearby = false;
@@ -32,6 +55,7 @@ float classify(uint source, vec3 spacing) {
     }
     return backs < 8u && nearby ? 1. : -1.;
 }
+#endif
 void main() {
     uint probe = gl_WorkGroupID.x, bin = gl_LocalInvocationID.x;
     uint lane = probe;
@@ -52,21 +76,43 @@ void main() {
 #endif
 #ifdef REGIONAL
     if (probe >= uint(probes.length())) return;
+    guideRays[bin] = guideRays[64u + bin] = visitCount[bin] = 0u;
     if (bin < 36u) {
         localRequest[bin] = false;
         changeVote[bin] = 0.;
     }
-    if (bin == 0u) probes[probe].signal.xyz = vec3(0);
+    if (bin == 0u) {
+        probes[probe].signal.xyz = vec3(0);
+        backCount = 0u;
+    }
 #endif
     uint base = probe * probeStride;
     uint source = lane * raysPerProbe;
     vec3 spacing = levelStep(probe / levelSize()).xyz;
+#ifdef REGIONAL
+    if (bin < fixedRayCount) {
+        vec4 path = rays[source + bin].directionDistance;
+        bool nearby = path.w >= 0. && all(lessThanEqual(abs(path.xyz) * path.w, spacing));
+        classification[bin] = uint(path.w < 0.) + 256u * uint(nearby);
+    }
+    if (bin == 0u)
+        oldData = atlas[base + metadata];
+    barrier();
+    if (bin == 0u) {
+        uint counts = 0u;
+        for (uint i = 0u; i < fixedRayCount; ++i)
+            counts += classification[i];
+        float activeStatus = (counts & 255u) < 8u && counts >= 256u ? 1. : -1.;
+        atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
+    }
+#else
     if (bin == 0u) {
         oldData = atlas[base + metadata];
         float activeStatus = classify(source, spacing);
         atlas[base + metadata].w = oldData.w < 0. && activeStatus > 0. ? 0. : activeStatus;
     }
     barrier();
+#endif
     if (oldData.w < 0.) {
 #ifdef VARIABILITY
         if (bin == 0u) {
@@ -79,6 +125,11 @@ void main() {
     const uint first = fixedRayCount;
 #ifdef REGIONAL
     uint end = first + lightingCount(probe);
+    if (bin < 24u) {
+        uint selected = uint(rays[source + 160u + bin].indirect.x);
+        if (selected < 64u)
+            atomicAdd(visitCount[selected], 1u);
+    }
 #else
     const uint end = raysPerProbe;
 #endif
@@ -87,32 +138,48 @@ void main() {
         Ray ray = rays[source + i];
         rayDirection[i] = ray.directionDistance;
         rayLight[i] = ray.indirect;
+#ifdef REGIONAL
+        bool back = ray.directionDistance.w < 0.;
+        if (back)
+            atomicAdd(backCount, 1u);
+        if (i < first + 56u) {
+            uint r = i - first;
+            float t = min(abs(ray.directionDistance.w), length(spacing) * 1.5);
+            moments[r] = vec2(t, t * t);
+            uint key = guideBin(ray.directionDistance.xyz);
+            atomicOr(guideRays[key + (r / 32u) * 64u], 1u << (r % 32u));
+            guideValues[i - first] = back ? 0. : dot(ray.indirect.rgb, vec3(.2126,.7152,.0722));
+        }
+#endif
     }
     barrier();
 #ifdef REGIONAL
     if (bin < 16u) {
-        vec4 sums = vec4(0), hits = vec4(0);
-        for (uint r = first; r < min(end,first+56u); ++r) {
-            uint j = guideBin(rayDirection[r].xyz);
-            if (j / 4u != bin) continue;
-            uint c = j % 4u;
-            sums[c] += rayDirection[r].w < 0. ? 0. : dot(rayLight[r].rgb, vec3(.2126,.7152,.0722));
-            hits[c] += 1.;
-        }
-
-        vec4 visits = vec4(0);
-        for (uint j = 0u; j < 24u; ++j) {
-            uint selected = uint(rays[source + 160u + j].indirect.x);
-            if (selected / 4u == bin) visits[selected % 4u] += 1.;
+        // The masks are unordered, but visiting their set bits from low
+        // to high preserves the original ray order for FP32 guide feedback.
+        vec4 sums = vec4(0), hits = vec4(0), visits;
+        for (uint c = 0u; c < 4u; ++c) {
+            uint key = bin * 4u + c;
+            visits[c] = float(visitCount[key]);
+            for (uint halfIndex = 0u; halfIndex < 2u; ++halfIndex) {
+                uint mask = guideRays[key + halfIndex * 64u];
+                hits[c] += float(bitCount(mask));
+                while (mask != 0u) {
+                    sums[c] += guideValues[halfIndex * 32u + uint(findLSB(mask))];
+                    mask &= mask - 1u;
+                }
+            }
         }
         probes[probe].ordinal[bin] = mod(probes[probe].ordinal[bin] + visits, vec4(16777216.));
         vec4 prev = probes[probe].mass[bin];
         probes[probe].mass[bin] = mix(prev, mix(prev, sums/max(hits, vec4(1)), .125), greaterThan(hits, vec4(0)));
     }
-#endif
+    uint backs = backCount;
+#else
     uint backs = 0u;
     for (uint i = first; i < end; ++i)
         backs += uint(rayDirection[i].w < 0.);
+#endif
     bool lit = backs < max(1u, uint(0.10 * float(end - first)));
     float maxDistance = length(spacing) * 1.5;
     for (uint tile = 0u; tile < 2u; ++tile) {
@@ -138,8 +205,12 @@ void main() {
                     if (light && path.w < 0.)
                         continue;
                     float w = rayLight[r].w * (light ? cosine : pow(cosine, 50.));
+#ifdef REGIONAL
+                    sum += w * (light ? rayLight[r].rgb : vec3(moments[r - first], 0));
+#else
                     float t = min(abs(path.w), maxDistance);
                     sum += w * (light ? rayLight[r].rgb : vec3(t, t * t, 0));
+#endif
                     weightSum += w;
                 }
                 vec3 sampleValue = sum * (0.5 / max(weightSum, float(limit - first) * 1e-9));
@@ -169,6 +240,9 @@ void main() {
 #endif
             }
             atlas[where] = vec4(next, 1);
+#ifdef REGIONAL
+            publishBorders(start, size, i, vec4(next, 1));
+#endif
 #ifdef VARIABILITY
             if (light)
                 variation[i] = cv;
@@ -187,7 +261,7 @@ void main() {
         probes[probe].signal.xyz = vec3(vote / 36., 1., float(request));
         probes[probe].schedule.z = uintBitsToFloat(frame.x);
     }
-#endif
+#else
     memoryBarrierBuffer();
     barrier();
     for (uint tile = 0u; tile < 2u; ++tile) {
@@ -199,6 +273,7 @@ void main() {
                 atlas[start + i] = atlas[start + src];
         }
     }
+#endif
 #ifdef VARIABILITY
     if (bin == 0u) {
         float sum = 0.;

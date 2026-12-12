@@ -1,7 +1,8 @@
 shared float cdf[64], guideMass[64];
 void prepareGuide(uint probe) {
   uint bin = gl_LocalInvocationID.x;
-  guideMass[bin] = probes[probe].mass[bin / 4u][bin % 4u];
+  if (bin < 64u)
+    guideMass[bin] = probes[probe].mass[bin / 4u][bin % 4u];
   barrier();
   if (bin == 0u) {
     float sum = 0.;
@@ -21,9 +22,15 @@ void prepareSequence(uint probe) {
     uint seed = hash(hash(probe) ^ hash(frame.x) ^ hash(frame.z + 127u) ^
                      (j / 24u) * 277803737u);
     float choice = (float(j % 24u) + rand(seed)) / 24. * cdf[63];
-    uint bin = 0u;
-    while (bin < 63u && cdf[bin] <= choice)
-      ++bin;
+    // Same upper bound as the linear walk, including empty bins and ties.
+    uint bin = 0u, hi = 63u;
+    while (bin < hi) {
+      uint mid = (bin + hi) / 2u;
+      if (cdf[mid] <= choice)
+        bin = mid + 1u;
+      else
+        hi = mid;
+    }
     chosen[j] = cdf[63] > 0. ? bin : 64u;
     // Slots 160..207 are outside both the base and burst ray batches.
     rays[lane * raysPerProbe + 160u + j] =
