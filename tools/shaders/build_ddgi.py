@@ -35,12 +35,20 @@ def main():
         "paper-resolve": [""],
         "adgi-cache-check": [""],
     }
+    for stage, prefixes in {
+        "trace": ["", "metrics", "tracked", "tracked-metrics", "regional", "regional-metrics"],
+        "sample": [""],
+        "relocate": ["", "metrics", "tracked", "tracked-metrics"],
+        "blend": ["", "tracked", "regional", "regional-radiance"],
+    }.items():
+        variants[stage] += [f"sdf-{v}" if v else "sdf" for v in prefixes]
     files = {stage + ".comp" for stage in variants}
     files.update(
         {
             "frame.glsl",
             "gather.glsl",
             "grid.glsl",
+            "sdf.glsl",
             "regional-state.glsl",
             "regional-guide.glsl",
             "regional-history.glsl",
@@ -63,12 +71,17 @@ def main():
             traces = stage in ("trace", "sample", "relocate", "paper-pilot", "paper-dynamic") or (
                 stage == "paper-walk" and prefix != "dynamic"
             )
+            name = prefix
+            if prefix.startswith("sdf"):
+                defs.append("-DSDF=1")
+                traces = False
+                name = prefix.removeprefix("sdf").lstrip("-")
             target = "vulkan1.2" if traces else "vulkan1.1"
             if stage == "paper-guide":
                 defs.append(f"-DAXIS={'xyz'.index(prefix)}")
             elif prefix == "dynamic":
                 defs.append("-DDYNAMIC_WALK=1")
-            elif prefix and prefix != "metrics" and stage not in ("prepare", "publish"):
+            elif name and name != "metrics" and stage not in ("prepare", "publish"):
                 defs.append("-DTRACKED=1")
             if prefix.endswith("radiance"):
                 defs.append("-DRADIANCE=1")
@@ -76,7 +89,7 @@ def main():
                 defs.append("-DPLACEMENT_METRICS=1" if stage == "relocate" else "-DDDGI_METRICS=1")
             if prefix.startswith("variability") or prefix == "adgi":
                 defs.append("-DVARIABILITY=1")
-            if prefix.startswith("regional"):
+            if name.startswith("regional"):
                 defs.append("-DREGIONAL=1")
             if prefix.startswith("adgi"):
                 defs.append("-DADGI=1")

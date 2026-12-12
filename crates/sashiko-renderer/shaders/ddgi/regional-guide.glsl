@@ -32,10 +32,18 @@ void prepareSequence(uint probe) {
         hi = mid;
     }
     chosen[j] = cdf[63] > 0. ? bin : 64u;
+    #ifndef SDF
     // Slots 160..207 are outside both the base and burst ray batches.
     rays[lane * raysPerProbe + 160u + j] =
         Ray(vec4(0), vec4(float(chosen[j]), 0, 0, 0));
+    #endif
   }
+#ifdef SDF
+  barrier();
+  if (j < 6u)
+    rays[lane*raysPerProbe+144u+j] = Ray(vec4(0),vec4(chosen[j*4u],chosen[j*4u+1u],
+        chosen[j*4u+2u],chosen[j*4u+3u]));
+#endif
   barrier();
 }
 vec3 sampleDirection(uint index, uint probe, out float weight) {

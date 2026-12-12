@@ -339,7 +339,7 @@ fn mesh(
     cache.insert(reference.hash, Arc::clone(&blob));
     Ok(blob)
 }
-fn transform(columns: [[f32; 4]; 4]) -> Result<Transform, Error> {
+pub(crate) fn transform(columns: [[f32; 4]; 4]) -> Result<Transform, Error> {
     Ok(Transform::new(std::array::from_fn(|i| {
         columns.map(|c| c[i])
     }))?)

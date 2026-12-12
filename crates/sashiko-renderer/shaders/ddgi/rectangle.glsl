@@ -1,4 +1,8 @@
+#ifdef SDF
+#include "sdf.glsl"
+#else
 layout(set = 0, binding = 15) uniform accelerationStructureEXT sceneTlas;
+#endif
 const float pi = 3.14159265359;
 
 // Finite, opaque, two-sided rectangles use current frame geometry for

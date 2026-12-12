@@ -35,6 +35,7 @@ pub use probes::ProbeBake;
 
 mod bvh;
 mod lightmaps;
+pub mod sdf;
 #[cfg(feature = "vulkan")]
 pub use lightmaps::DispatchTiming;
 mod sky_sampling;

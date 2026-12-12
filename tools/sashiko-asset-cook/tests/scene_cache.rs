@@ -166,3 +166,30 @@ fn scene_static_assets_follow_their_inputs_and_survive_failed_recooks() -> Resul
     assert_eq!(read_json(&root.join("out/scene.json"))?, edited);
     Ok(())
 }
+
+#[test]
+fn ddgi_geometry_is_optional_and_loads_only_the_selected_path() -> Result {
+    use sashiko_asset::{ObjectStore, scene::ScenePackage};
+    let Project(ref root) = Project::new()?;
+    let recipe = json!({"sun_direction":[0,1,0],"sun_color":[1,1,1],"sun_lux":10,"sky_color":[0,0,0],"shadow_resolution":16,"shadow_distance":10,"ddgi_sdf":{}});
+    fs::write(root.join("recipe.json"), serde_json::to_vec(&recipe)?)?;
+    let res = run(root, "out", &[])?;
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let dir = root.join("out");
+    let package = ScenePackage::open(&dir)?;
+    let gi = package.ddgi.unwrap();
+    let path = dir.join("objects").join(gi.sdf.hash.to_string());
+    let store = ObjectStore::new(&dir);
+    let sdf = gi.load_sdf(&store)?;
+    assert!(sdf.triangles().eq(gi.load_triangles(&store)?));
+    assert_eq!(store.load(&gi.materials)?.len(), sdf.triangles().len() * 32);
+    fs::write(path, b"bad")?;
+    let store = ObjectStore::new(&dir);
+    assert!(gi.load_sdf(&store).is_err());
+    assert!(!gi.load_triangles(&store)?.is_empty());
+    Ok(())
+}

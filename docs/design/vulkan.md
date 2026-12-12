@@ -9,6 +9,12 @@
 [Vulkanベストプラクティス](../guides/vulkan-best-practices.md)へまとめる。
 同ガイドの後続機能は、この文書の現行実装に追加済みとは扱わない。
 
+## DDGI の非 RT 経路
+
+[距離場による DDGI](ddgi.md#ddgi-sdf) は通常の Vulkan デバイス、Compute、既存の Storage Buffer と公開用の RGBA16F Storage Image を使う。SDF シェーダーは Ray Query 命令、AS ディスクリプタ、デバイスアドレスに依存しない。`supports_compute_layout` はパイプライン作成と同じ判定で記述子数、範囲、ローカルサイズ、Storage Image 形式を準備時に照合する。`PreparedDdgi::supports_layout_on` で公開画像の2次元寸法上限も照合する。別途、実メモリ予算、グラフ容量、プログラムとデバイスの所有を満たす必要がある。非対応とネイティブの失敗を区別する。
+
+材質と距離場、剛体の姿勢表を1個の SSBO にまとめる。既存の world バインドと転送・読取りの依存を活用し、位置変更でリソースやパイプラインを作り直さない。姿勢転送を最初の参照より前に Graph へ記録し、次の使用までエクスポートして完了・世代を追跡する。広域履歴では最大144レイと方向選択の作業域を1点160レコードに収め、23,936点でも単一のレイ用バッファを128 MiB未満に保つ。シェーダーが読む上限は記述子範囲に対して検査し、不正なオフセットを参照しない。診断用カウンターは専用バイナリだけで有効にする。端末別の実測と未検証事項は[検証結果](../verification/current.md#ddgi-sdf)に記載する。
+
 ## DDGI Ray Query のシーンと寿命
 
 標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。追跡・再配置・受光のComputeシェーダーはset 0のbinding 15からTLASを読む。`PreparedDdgi::set_scene`は同じDevice・同じ材質レコード数の構築済みTLASを選ぶ。パイプラインはそのまま使う。各Graphパスは追加時のシーンを捕捉し、各dispatchの専有descriptor setにTLASを書き込む。Graphと実行中のdescriptor arenaがTLAS・BLAS・メモリの寿命を保証する。以前のGraphを再投入した場合も、そのGraphが捕捉したシーンを参照する。instance custom indexはメッシュの材質レコード開始位置で、これにBLAS内の三角形番号を加える。シーン作成者はこの和の上限と、構築後のAS書込みが同一キュー上のCompute読取りから可視であることを保証する。[KhronosのAS descriptor規約](https://docs.vulkan.org/refpages/latest/refpages/source/VkWriteDescriptorSetAccelerationStructureKHR.html)

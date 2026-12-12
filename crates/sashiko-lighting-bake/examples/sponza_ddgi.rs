@@ -9,11 +9,15 @@ use sashiko_renderer::{
     },
     ddgi::{
         DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
-        DdgiTracking, DdgiVolume, PreparedDdgi,
+        DdgiTraceMode, DdgiTracking, DdgiVolume, PreparedDdgi, SdfGrid, SdfWorld,
     },
 };
 use std::{error::Error, fs, io::Write, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static ALLOCATOR: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
+    sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
 const WAIT: Duration = Duration::from_secs(60);
 const PIXELS: usize = 144 * 111;
 
@@ -21,16 +25,22 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [src, out, options @ ..] = args.as_slice() else {
         return Err(
-            "expected fixture, output and optional --adgi or --regional-history, --rough-reflections --budget --variability --raster --rough-metal".into(),
+            "expected fixture, output and optional --adgi or --regional-history, --rough-reflections --budget --variability --raster --rough-metal --cook-sdf --trace=auto|hardware|sdf".into(),
         );
     };
     let (mut raster, mut adgi, mut budgeted, mut variability) = (false, false, false, false);
     let mut regional = false;
     let mut reflections = false;
     let mut metal = false;
+    let mut trace = DdgiTraceMode::Auto;
+    let mut cook_sdf = false;
     for option in options {
         match option.as_str() {
             "--raster" => raster = true,
+            "--trace=auto" => trace = DdgiTraceMode::Auto,
+            "--trace=sdf" => trace = DdgiTraceMode::Sdf,
+            "--trace=hardware" => trace = DdgiTraceMode::Hardware,
+            "--cook-sdf" => cook_sdf = true,
             "--regional-history" => regional = true,
             "--rough-reflections" => reflections = true,
             "--rough-metal" => metal = true,
@@ -59,6 +69,14 @@ fn main() -> Result<()> {
             })
         })
         .collect();
+    if cook_sdf {
+        let grid = sashiko_lighting_bake::sdf::cook_ddgi_sdf(&triangles, 0.125, false)?;
+        fs::write(out.join("scene.sdf"), grid.bytes())?;
+        return Ok(());
+    }
+    if !raster && options.iter().any(|s| s.starts_with("--trace=")) {
+        return Err("--trace requires --raster".into());
+    }
     let world = fs::read(src.join("world.bin"))?;
     let receivers = fs::read(src.join("receivers.bin"))?;
     if world.len() != triangles.len() * 32
@@ -109,7 +127,18 @@ fn main() -> Result<()> {
     }
     if raster {
         return raster::measure(
-            out, &triangles, &world, &timeline, config, validation, metal,
+            out,
+            &triangles,
+            &world,
+            &timeline,
+            config,
+            raster::Options {
+                validation,
+                metal,
+                trace,
+                sdf: out.join("scene.sdf"),
+                allow_sdf: !adgi && !variability,
+            },
         );
     }
     let placement = DdgiPlacement::tracked(config, &triangles)?;

@@ -15,7 +15,7 @@ pub struct DdgiPlacement {
 }
 
 impl DdgiPlacement {
-    /// Prepare once from the opaque triangles in TLAS build order.
+    /// Prepare once from the opaque triangles in material record order.
     pub fn fixed(volume: DdgiVolume, triangles: &[Triangle]) -> Result<Self, GraphError> {
         Self::build(volume, None, triangles)
     }
@@ -30,7 +30,10 @@ impl DdgiPlacement {
     }
     /// Offset of eight u32 counters per physical probe: classification, pilot,
     /// static lighting, dynamic lighting, reverse visibility, shadow, placement,
-    /// and one reserved word. Reset at every placement dispatch.
+    /// and one reserved word. For SDF slots 1, 3, 4 instead hold traversal
+    /// steps, triangle tests and incomplete queries (excluding placement).
+    /// Slot 7 flags a placement that could not finish SDF traversal.
+    /// Reset at every placement dispatch.
     #[cfg(feature = "vulkan-diagnostics")]
     pub fn ray_count_offset(&self) -> u64 {
         let probes = self

@@ -130,6 +130,19 @@ impl ValidationMonitor {
 }
 
 impl VulkanRuntime {
+    /// Physical adapter dimension limit for an individual 2D image.
+    pub fn max_image_dimension_2d(&self) -> u32 {
+        self.owner.device.limits().max_image_dimension2_d
+    }
+
+    /// Preflight optional compute paths before creating native pipelines.
+    /// Checks descriptor limits, binding ranges, local sizes and storage image
+    /// formats. Does not promise available memory or device/scene ownership.
+    pub fn supports_compute_layout(&self, program: &crate::program::ManagedProgram) -> bool {
+        (!program.uses_ray_query() || self.ray_query_enabled())
+            && super::super::managed::ComputePipeline::check_layout(&self.owner, program).is_ok()
+    }
+
     pub fn device_info(&self) -> DeviceInfo {
         let device = &self.owner.device;
         let mut driver = vk::PhysicalDeviceDriverProperties::default();

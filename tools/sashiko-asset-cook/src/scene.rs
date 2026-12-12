@@ -1,4 +1,5 @@
 mod conversion;
+mod ddgi;
 use crate::{Error, gltf::Source, store};
 use conversion::{Destination, Timings};
 use sashiko_asset::{
@@ -180,6 +181,7 @@ pub(super) fn run(
         #[serde(default)]
         diffuse_policy: crate::diffuse::Policy,
         lighting_bake: Option<crate::lighting::Settings>,
+        ddgi_sdf: Option<ddgi::Settings>,
         #[serde(default)]
         pbrt: crate::pbrt::Options,
     }
@@ -237,6 +239,7 @@ pub(super) fn run(
         primitives: Vec::new(),
         placements: Vec::new(),
         baked: None,
+        ddgi: None,
         physical: None,
         backdrop: None,
         mesh_lods: Vec::new(),
@@ -297,6 +300,11 @@ pub(super) fn run(
     let env_start = Instant::now();
     recipe.skies.apply(directory, settings, &mut scene)?;
     timings.add("skies", env_start.elapsed().as_secs_f64());
+    if let Some(settings) = recipe.ddgi_sdf {
+        let start = Instant::now();
+        scene.ddgi = Some(ddgi::cook(directory, &scene, settings)?);
+        timings.add("ddgi_sdf", start.elapsed().as_secs_f64());
+    }
     let bake_input = if let Some(policy) = recipe.lighting_bake {
         let bake_start = Instant::now();
         let original = serde_json::to_vec(&scene)?;

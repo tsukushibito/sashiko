@@ -1,4 +1,10 @@
 int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
+#ifdef SDF
+#ifdef DDGI_METRICS
+  countRay(metricKind);
+#endif
+  return sdfTrace(p,d,limit,epsilon,distance);
+#else
   rayQueryEXT query;
 #ifdef DDGI_METRICS
   countRay(metricKind);
@@ -12,6 +18,7 @@ int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
     return -1;
   distance = rayQueryGetIntersectionTEXT(query, true);
   return rayQueryGetIntersectionInstanceCustomIndexEXT(query, true) + rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+#endif
 }
 // Resolve the near-field form factor without a binary hemisphere hit.
 vec3 hitPanel(uint source, vec3 p, vec3 n, vec3 view, vec4 material, float roughnessTag,

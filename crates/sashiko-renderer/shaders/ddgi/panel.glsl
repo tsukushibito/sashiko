@@ -5,7 +5,14 @@ bool visibleRay(uint source, vec3 start, vec3 d, float limit, float eps) {
     for (uint i = 0u; i < panelCount(); ++i)
         if (i != source && panelDistance(panels[i], start, d, limit) < limit)
             return false;
-    rayQueryEXT q;
+  #ifdef SDF
+#ifdef DDGI_METRICS
+    countRay(5u);
+#endif
+    float t;
+    return sdfTrace(start,d,limit,eps,t)<0 && !sdfUnknown;
+#else
+  rayQueryEXT q;
 #ifdef DDGI_METRICS
     countRay(5u);
 #endif
@@ -15,6 +22,7 @@ bool visibleRay(uint source, vec3 start, vec3 d, float limit, float eps) {
     while (rayQueryProceedEXT(q)) {
     }
     return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+#endif
 }
 bool panelVisible(uint source, vec3 p, vec3 n, vec3 target) {
     float eps = originBias.w * 0.004;

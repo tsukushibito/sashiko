@@ -1,6 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifndef SDF
 #extension GL_EXT_ray_query : require
+#endif
 #include "grid.glsl"
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer History { vec4 atlas[]; };
@@ -8,6 +10,9 @@ layout(std430, binding = 0) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 2) readonly buffer Receivers { vec4 points[]; };
 layout(std430, binding = 3) writeonly buffer Samples { vec4 values[]; };
 #include "gather.glsl"
+#ifdef SDF
+layout(std430,binding=4) readonly buffer World { vec4 scene[]; };
+#endif
 #include "panel.glsl"
 
 void main() {

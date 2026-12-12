@@ -1,16 +1,23 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifndef SDF
 #extension GL_EXT_ray_query : require
+#endif
 #include "frame.glsl"
 #include "grid.glsl"
 #include "placement.glsl"
+#ifndef SDF
 #include "rectangle.glsl"
+#endif
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 3) buffer Placement { uvec4 rows[]; };
 #ifdef PLACEMENT_METRICS
 uint queries = 0u;
+#endif
+#ifdef SDF
+#include "rectangle.glsl"
 #endif
 float eps, traceLimit;
 vec3 spacing, anchor;
@@ -23,6 +30,15 @@ float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
     limit = panelDistance(panels[i], p, d, limit);
   if (!(limit > eps))
     return limit;
+#ifdef SDF
+#ifdef PLACEMENT_METRICS
+  ++queries;
+#endif
+  float t;
+  int id = sdfTrace(p,d,limit,eps,t);
+  back = id >= 0 && dot(sdfNormal*scene[2u*uint(id)].xyz,d)>0.;
+  return t;
+#else
   rayQueryEXT q;
 #ifdef PLACEMENT_METRICS
   ++queries;
@@ -37,6 +53,7 @@ float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
   uint tri = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
   back = dot(scene[2u * tri].xyz, d) > 0.;
   return rayQueryGetIntersectionTEXT(q, true);
+#endif
 }
 bool covers(vec3 offsetPos, vec3 point, vec3 normal) {
   vec3 delta = offsetPos - point;
@@ -304,8 +321,17 @@ void main() {
     if (chosen != old)
       rows[at] = uvec4(floatBitsToUint(chosen), 1u);
   }
+#ifdef SDF
+  if (sdfUnknown) {
+    rows[at].w = 0u;
+    rows[at + 1u].x = 1u;
+  }
+#endif
 #ifdef PLACEMENT_METRICS
   rows[at + 1u].w = queries;
   rows[counterRow + 1u].z = queries;
+#ifdef SDF
+  rows[counterRow + 1u].w = uint(sdfUnknown);
+#endif
 #endif
 }

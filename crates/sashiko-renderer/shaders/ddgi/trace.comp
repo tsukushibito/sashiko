@@ -1,6 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifndef SDF
 #extension GL_EXT_ray_query : require
+#endif
 #include "grid.glsl"
 #ifdef REGIONAL
 layout(local_size_x = 128) in;
@@ -56,6 +58,9 @@ vec3 direction(uint index, bool fixedRay, uint count, uint salt) {
 #endif
 #include "hit.glsl"
 void traceSample(uint rayIndex) {
+#ifdef SDF
+    sdfUnknown = false;
+#endif
     uint lane = gl_WorkGroupID.x, probe = lane, id = lane * raysPerProbe + rayIndex;
     bool fixedRay = rayIndex < fixedRayCount;
 #ifdef TRACKED
@@ -104,9 +109,20 @@ void traceSample(uint rayIndex) {
             tri = -1;
         }
     }
+#ifdef SDF
+    if (sdfUnknown) {
+        // Unknown geometry, no usable lighting or visibility.
+        rays[id] = Ray(vec4(d, 0), vec4(0,0,0,fixedRay ? -1. : 0.));
+        return;
+    }
+#endif
     if (fixedRay) {
         float t = tri < 0 && distance == stepM.w ? 1e27 : distance;
+#ifdef SDF
+        if (tri >= 0 && dot(sdfNormal * scene[2u * uint(tri)].xyz, d) > 0.)
+#else
         if (tri >= 0 && dot(scene[2u * uint(tri)].xyz, d) > 0.)
+#endif
             t *= -0.2;
         rays[id] = Ray(vec4(d, t), vec4(0));
         return;
@@ -116,6 +132,9 @@ void traceSample(uint rayIndex) {
         // The immutable TLAS uses the same triangle order as these records.
         uint base = 2u * uint(tri);
         vec3 n = scene[base].xyz;
+#ifdef SDF
+        n = sdfNormal * n;
+#endif
         float roughnessTag = scene[base].w;
         vec4 material = scene[base + 1];
         float metal = roughnessTag >= 1.0 ? clamp(material.w, 0.0, 1.0) : 0.0;
@@ -139,7 +158,8 @@ void traceSample(uint rayIndex) {
             for (uint i = 0u; i < panelCount(); ++i) {
                 if (!any(greaterThan(panels[i].radiance.rgb, vec3(0))))
                     continue;
-                uint seed = hash((probe * raysPerProbe + rayIndex + frame.x * 32768u) ^
+                // Preserve the hardware sampling sequence across scratch layouts.
+                uint seed = hash((probe * 256u + rayIndex + frame.x * 32768u) ^
                                  hash(frame.z) ^ hash(i));
                 indirect += panels[i].radiance.rgb * hitPanel(i, hit, n, -d, material, roughnessTag,
                                                               vec2(rand(seed), rand(seed + 1u)));
@@ -148,10 +168,30 @@ void traceSample(uint rayIndex) {
         if (back)
             distance *= -0.2;
     }
+#ifdef SDF
+    // A failed shadow query preserves the distance but withholds the RGB.
+    if (sdfUnknown) solidAngleWeight = -solidAngleWeight;
+#endif
     rays[id] = Ray(vec4(d, distance), vec4(indirect, solidAngleWeight));
 }
 
+#if defined(SDF) && defined(DDGI_METRICS)
+void sdfStatistics() {
+    if (sdfSteps == 0u && sdfFailures == 0u) return;
+    uint count = uint(atlas.length()) / probeStride;
+    uint end = uint(rayMetrics.length());
+    if (metricProbe < count && end >= 8u * count) {
+        uint at = end - 8u * (count - metricProbe);
+        atomicAdd(rayMetrics[at+1u],sdfSteps);
+        atomicAdd(rayMetrics[at+3u],sdfTests);
+        atomicAdd(rayMetrics[at+4u],sdfFailures);
+    }
+}
+#endif
 void main() {
+#if defined(SDF) && defined(DDGI_METRICS)
+    sdfSteps = sdfTests = sdfFailures = 0u;
+#endif
 #ifdef REGIONAL
     uint slots = uint(atlas.length()) / probeStride, lane = gl_WorkGroupID.x;
     if (slots + lane >= uint(plan.length())) return;
@@ -163,6 +203,9 @@ void main() {
     if (atlas[p * probeStride + metadata].w < 0.) {
         if (gl_LocalInvocationID.x < fixedRayCount)
             traceSample(gl_LocalInvocationID.x);
+#if defined(SDF) && defined(DDGI_METRICS)
+        if (gl_LocalInvocationID.x < fixedRayCount) sdfStatistics();
+#endif
         return;
     }
     prepareGuide(p);
@@ -177,5 +220,8 @@ void main() {
     const uint count = raysPerProbe;
     for (uint i = gl_LocalInvocationID.x; i < count; i += gl_WorkGroupSize.x)
         traceSample(i);
+#endif
+#if defined(SDF) && defined(DDGI_METRICS)
+    sdfStatistics();
 #endif
 }

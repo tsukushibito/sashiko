@@ -3,7 +3,7 @@ use super::*;
 use glam::{Mat4, Vec3};
 use sashiko_renderer::{
     core::{
-        capacity::{GraphRequirements, WorkingSet},
+        capacity::{GraphRequirements, Preparation, WorkingSet},
         graph::ImageDesc,
         runtime::{Runtime, RuntimeConfig, VulkanConfig},
     },
@@ -39,15 +39,28 @@ pub(super) fn camera(pos: [f32; 3], index: usize) -> Result<CameraView> {
         )?,
     })
 }
+pub(super) struct Options {
+    pub validation: ValidationMode,
+    pub metal: bool,
+    pub trace: DdgiTraceMode,
+    pub sdf: std::path::PathBuf,
+    pub allow_sdf: bool,
+}
 pub(super) fn measure(
     out: &Path,
     triangles: &[[[f32; 3]; 3]],
     world: &[u8],
     timeline: &[[f32; 4]],
     tracking: DdgiTracking,
-    validation: ValidationMode,
-    metal: bool,
+    options: Options,
 ) -> Result<()> {
+    let Options {
+        validation,
+        metal,
+        trace,
+        sdf,
+        allow_sdf,
+    } = options;
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,
@@ -125,7 +138,13 @@ pub(super) fn measure(
     let image = ImageDesc::rgba16_float(w, h);
     let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
     plan.reserve_readback("check raster camera", hdr)?;
+    // Preserve the ordinary scene's exact capacity if both DDGI profiles fail.
+    let mut base_config = cfg;
+    plan.fit_backend(&mut base_config)?;
+    let base_limits = plan.runtime_limits(Default::default())?;
     let prep = plan.preparation_mut();
+    let mut base = Preparation::new(prep.frames_in_flight());
+    base.add_requirements(prep.graph_requirements(), prep.working_set())?;
     for &size in &sizes {
         prep.reserve_buffer(BufferDesc { size }, 1)?;
     }
@@ -153,21 +172,88 @@ pub(super) fn measure(
     settings.staging_bytes = settings
         .staging_bytes
         .max(sizes.iter().sum::<u64>() + hdr.byte_len().unwrap());
-    let mut rt = Runtime::try_new_vulkan_ray_query(
-        settings,
-        plan.runtime_limits(Default::default())?,
-        WorkingSet::default(),
-    )?
-    .ok_or("no ray query")?;
-    let vk = rt.as_vulkan().unwrap();
-    let monitor = vk.validation_monitor();
-    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, triangles)?;
-    let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
-    for (name, program) in ddgi.update_programs().chain(std::iter::once((
-        "publish DDGI irradiance",
-        &ddgi.programs()[3],
-    ))) {
-        plan.preparation_mut().reserve_dispatch(name, program)?;
+    let limits = plan.runtime_limits(Default::default())?;
+    let route = trace.prepare::<_, Box<dyn Error>>(
+        || {
+            let Some(rt) =
+                Runtime::try_new_vulkan_ray_query(settings, limits, WorkingSet::default())?
+            else {
+                return Ok(None);
+            };
+            let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(
+                rt.as_vulkan().unwrap(),
+                triangles,
+            )?;
+            let gi = PreparedDdgi::new(scene, &placement, 1)?;
+            Ok(gi
+                .supports_layout_on(rt.as_vulkan().unwrap())
+                .then_some((rt, Some(gi), None)))
+        },
+        || {
+            if !allow_sdf || !sdf.try_exists()? {
+                return Ok(None);
+            }
+            let grid = SdfGrid::decode(fs::read(&sdf)?)?;
+            if !grid.triangles().eq(triangles.iter().copied()) {
+                return Err("SDF does not match geometry".into());
+            }
+            let data = SdfWorld::new(&[&grid], world)?;
+            let gi = PreparedDdgi::new_sdf(&data, &placement, 1)?;
+            let bytes = data.bytes().len() as u64;
+            let extra = bytes - sizes[0];
+            let prep = plan.preparation_mut();
+            prep.reserve_buffer(BufferDesc { size: bytes }, 1)?;
+            if gi.ray_bytes() != sizes[2] {
+                prep.reserve_buffer(
+                    BufferDesc {
+                        size: gi.ray_bytes(),
+                    },
+                    1,
+                )?;
+            }
+            prep.add_graph_requirements(GraphRequirements {
+                upload_bytes: extra as usize,
+                ..Default::default()
+            })?;
+            let mut sw = settings;
+            sw.staging_bytes = sw
+                .staging_bytes
+                .checked_add(extra)
+                .ok_or("SDF staging too large")?;
+            let rt = Runtime::new(
+                RuntimeConfig::Vulkan(sw),
+                plan.runtime_limits(Default::default())?,
+                WorkingSet::default(),
+            )?;
+            if !gi.supports_layout_on(rt.as_vulkan().unwrap()) {
+                return Ok(None);
+            }
+            sizes[0] = bytes;
+            sizes[2] = gi.ray_bytes();
+            Ok(Some((rt, Some(gi), Some(data))))
+        },
+        || {
+            Ok((
+                Runtime::new(base_config, base_limits, WorkingSet::default())?,
+                None,
+                None,
+            ))
+        },
+    )?;
+    eprintln!("DDGI {:?} ({})", route.path, route.reason);
+    let (mut rt, mut gi, software) = route.prepared;
+    let world = software.as_ref().map_or(world, SdfWorld::bytes);
+    let monitor = rt.as_vulkan().unwrap().validation_monitor();
+    if let Some(ddgi) = &gi {
+        for (name, program) in ddgi.update_programs().chain(std::iter::once((
+            "publish DDGI irradiance",
+            &ddgi.programs()[3],
+        ))) {
+            plan.preparation_mut().reserve_dispatch(name, program)?;
+        }
+    } else {
+        *plan.preparation_mut() = base;
+        sizes.clear();
     }
     plan.prepare_runtime(&mut rt)?;
     let mut renderer = plan.begin_with_runtime(rt)?.wait()?;
@@ -180,80 +266,86 @@ pub(super) fn measure(
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     renderer.runtime().set_profiling(true)?;
-    let zero = vec![0u8; sizes[3] as usize];
+    let zero = vec![0u8; tracking.atlas_bytes() as usize * usize::from(gi.is_some())];
     let mut log = fs::File::create(out.join("raster.csv"))?;
     writeln!(log, "frame,offscreen_gpu_ms")?;
+    let mut imports = Vec::with_capacity(keys.len());
+    let initial_state = vec![0; tracking.convergence_bytes() as usize * usize::from(gi.is_some())];
+    let mut pixels = vec![0; hdr.byte_len().unwrap() as usize];
+    #[cfg(feature = "memory-profiling")]
+    let mut allocations = sashiko_renderer::core::measurement::Snapshot::default();
     for (index, snapshot) in timeline.iter().enumerate().take(300) {
+        #[cfg(feature = "memory-profiling")]
+        let before = sashiko_renderer::core::measurement::Snapshot::now();
         let pos = snapshot[..3].try_into()?;
         let view = camera(pos, index)?;
-        let imports = keys
-            .iter()
-            .map(|&k| renderer.runtime().refresh_buffer(k))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut frame = renderer.begin_frame()?;
-        let g = frame.graph();
-        let mut import = |i: usize| g.import_buffer("GI history", &imports[i]);
-        let b = DdgiBuffers {
-            world: import(0)?,
-            frame: import(1)?,
-            rays: import(2)?,
-            atlas: import(3)?,
-            placement: import(4)?,
-        };
-        let state = if tracking.convergence_bytes() > 0 {
-            Some(import(5)?)
-        } else {
-            None
-        };
-        if index == 0 {
-            if let Some(handle) = state {
-                g.upload_buffer(
-                    "clear convergence",
-                    handle,
-                    0,
-                    &vec![0; tracking.convergence_bytes() as usize],
-                )?;
-            }
-            g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
-            g.upload_buffer("world", b.world, 0, world)?;
-            g.upload_buffer("clear", b.atlas, 0, &zero)?;
-            g.export_buffer(b.world)?;
-        }
-        let anchor = DdgiCamera {
-            previous: timeline[index.saturating_sub(1)][..3].try_into()?,
-            current: pos,
-        };
         let input = SceneInput::new(&meshes, &materials, &objects).with_lights(&lights);
-        let lighting = DdgiLighting::from_scene(index as u32, 0, [0.; 3], input);
-        if let Some(convergence) = state {
-            ddgi.update_observed_camera(
-                g,
-                b,
-                anchor,
-                lighting,
-                DdgiObservation {
-                    convergence,
-                    view_projection: view.camera.clip_from_world(),
-                    scene_revision: 0,
-                    delta_seconds: 1. / 60.,
-                },
-            )?;
-            g.export_buffer(convergence)?;
-        } else {
-            ddgi.update_camera(g, b, anchor, lighting)?;
-        }
-        g.export_buffer(b.atlas)?;
-        let published = g.image("publish GI", image)?;
-        let field = ddgi.publish(g, b, published)?;
         let audit = index == 119 || index == 299;
-        let input = input.with_ddgi(
-            field,
-            if audit {
-                DdgiView::Indirect
+        imports.clear();
+        for &key in &keys {
+            imports.push(renderer.runtime().refresh_buffer(key)?);
+        }
+        let mut frame = renderer.begin_frame()?;
+        let input = if let Some(ddgi) = &mut gi {
+            let g = frame.graph();
+            let mut import = |i: usize| g.import_buffer("GI history", &imports[i]);
+            let b = DdgiBuffers {
+                world: import(0)?,
+                frame: import(1)?,
+                rays: import(2)?,
+                atlas: import(3)?,
+                placement: import(4)?,
+            };
+            let state = if tracking.convergence_bytes() > 0 {
+                Some(import(5)?)
             } else {
-                DdgiView::Shaded
-            },
-        );
+                None
+            };
+            if index == 0 {
+                if let Some(handle) = state {
+                    g.upload_buffer("clear convergence", handle, 0, &initial_state)?;
+                }
+                g.upload_buffer("placement", b.placement, 0, placement.initial_data())?;
+                g.upload_buffer("world", b.world, 0, world)?;
+                g.upload_buffer("clear", b.atlas, 0, &zero)?;
+                g.export_buffer(b.world)?;
+            }
+            let anchor = DdgiCamera {
+                previous: timeline[index.saturating_sub(1)][..3].try_into()?,
+                current: pos,
+            };
+            let lighting = DdgiLighting::from_scene(index as u32, 0, [0.; 3], input);
+            if let Some(convergence) = state {
+                ddgi.update_observed_camera(
+                    g,
+                    b,
+                    anchor,
+                    lighting,
+                    DdgiObservation {
+                        convergence,
+                        view_projection: view.camera.clip_from_world(),
+                        scene_revision: 0,
+                        delta_seconds: 1. / 60.,
+                    },
+                )?;
+                g.export_buffer(convergence)?;
+            } else {
+                ddgi.update_camera(g, b, anchor, lighting)?;
+            }
+            g.export_buffer(b.atlas)?;
+            let published = g.image("publish GI", image)?;
+            let field = ddgi.publish(g, b, published)?;
+            input.with_ddgi(
+                field,
+                if audit {
+                    DdgiView::Indirect
+                } else {
+                    DdgiView::Shaded
+                },
+            )
+        } else {
+            input
+        };
         let bound = frame.bind_for_view(view.id, input)?;
         let color = frame.draw_view(bound, &view)?.color;
         let token = frame.graph().readback_image("check raster camera", color)?;
@@ -267,13 +359,28 @@ pub(super) fn measure(
         else {
             return Err("no raster timestamp".into());
         };
+        // Exercise the readback mapping during startup as well. Its first
+        // use can lazily allocate host-side VMA bookkeeping.
+        if audit || index == 0 {
+            done.readback_into(token, &mut pixels)?;
+        }
+        drop((done, ticket));
+        imports.clear();
+        #[cfg(feature = "memory-profiling")]
+        if index >= 4 {
+            let delta = sashiko_renderer::core::measurement::Snapshot::now().since(before);
+            if !delta.is_allocation_free() {
+                eprintln!("frame {index} allocations {delta:?}");
+            }
+            allocations.accumulate(delta);
+        }
         writeln!(log, "{index},{}", elapsed.as_secs_f64() * 1000.)?;
         if audit {
-            let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
-            done.readback_into(token, &mut bytes)?;
-            fs::write(out.join(format!("raster-{index}.rgba16")), bytes)?;
+            fs::write(out.join(format!("raster-{index}.rgba16")), &pixels)?;
         }
     }
+    #[cfg(feature = "memory-profiling")]
+    eprintln!("frames 4..300 including readback, excluding file I/O {allocations:?}");
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
     materials.clear(&mut rt)?;

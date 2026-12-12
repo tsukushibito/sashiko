@@ -1,5 +1,9 @@
 // Per-probe FP32 update storage. Both tiles include a one-texel folded border.
+#if defined(SDF) && defined(REGIONAL)
+const uint raysPerProbe = 160u;
+#else
 const uint raysPerProbe = 256u;
+#endif
 const uint fixedRayCount = 32u;
 const uint lightInterior = 6u, distanceInterior = 14u;
 const uint distanceBase = 64u, metadata = 320u, probeStride = 321u;

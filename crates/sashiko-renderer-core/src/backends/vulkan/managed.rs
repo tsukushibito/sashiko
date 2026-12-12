@@ -36,14 +36,10 @@ pub(super) struct ComputePipeline {
 }
 
 impl ComputePipeline {
-    pub(super) fn create(
-        owner: Arc<MemoryOwner>,
+    pub(super) fn check_layout(
+        owner: &MemoryOwner,
         managed: &ManagedProgram,
-    ) -> Result<Self, RuntimeError> {
-        owner
-            .device
-            .ensure_active()
-            .map_err(RuntimeError::device_unavailable)?;
+    ) -> Result<u32, RuntimeError> {
         let bindings = managed.bindings();
         let uniform_count = bindings
             .iter()
@@ -170,6 +166,18 @@ impl ComputePipeline {
                 }
             }
         }
+        Ok(group_count)
+    }
+
+    pub(super) fn create(
+        owner: Arc<MemoryOwner>,
+        managed: &ManagedProgram,
+    ) -> Result<Self, RuntimeError> {
+        owner
+            .device
+            .ensure_active()
+            .map_err(RuntimeError::device_unavailable)?;
+        let group_count = Self::check_layout(&owner, managed)?;
         let scene = managed.ray_query_scene();
         if scene.is_some_and(|s| s.device.device().handle() != owner.device.raw().handle()) {
             return Err(RuntimeError::wrong_owner(

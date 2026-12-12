@@ -12,6 +12,9 @@ layout(std430, binding = 3) buffer Convergence { uint state[]; };
 shared float variation[36];
 #endif
 shared vec4 oldData;
+#ifdef SDF
+shared uint invalidClassification;
+#endif
 #ifdef REGIONAL
 // 32 classification rays followed by at most two batches of 56.
 shared vec4 rayDirection[144], rayLight[144];
@@ -47,6 +50,9 @@ void integrateRadiance(uint start, uint bin, uint probe, uint end, bool lit) {
             float cone = max(4. * dot(axis, ray.xyz) - 3., 0.);
             float square = cone * cone;
             float weight = ray.w < 0. ? 0. : square * square * rayLight[r].w;
+#ifdef SDF
+            if (rayLight[r].w <= 0. && cone > 0.) { radianceHistory[bin] = history; return; }
+#endif
             observation += vec4(rayLight[r].rgb, 1.) * weight;
         }
         // Preserve the relative support across updates. Normalizing each
@@ -138,6 +144,28 @@ void main() {
 #endif
     uint base = probe * probeStride;
     uint source = lane * raysPerProbe;
+#ifdef SDF
+    if (bin==0u) invalidClassification=0u;
+    barrier();
+#ifdef REGIONAL
+    if (refresh)
+#endif
+    if (bin<fixedRayCount && rays[source+bin].indirect.w<0.)
+        atomicOr(invalidClassification,1u);
+    // A fresh slot has no previous value to keep if lighting was
+    // incomplete. Do not make it visible until the first complete update.
+    if (atlas[base + metadata].w == 0.) {
+#ifdef REGIONAL
+        uint last = fixedRayCount + lightingCount(probe);
+#else
+        const uint last = raysPerProbe;
+#endif
+        for (uint i = fixedRayCount + bin; i < last; i += gl_WorkGroupSize.x)
+            if (rays[source+i].indirect.w <= 0.) atomicOr(invalidClassification,1u);
+    }
+    barrier();
+    if (invalidClassification!=0u) return;
+#endif
     vec3 spacing = levelStep(probe / levelSize()).xyz;
 #ifdef REGIONAL
     if (refresh && bin < fixedRayCount) {
@@ -186,7 +214,11 @@ void main() {
 #ifdef REGIONAL
     uint end = first + lightingCount(probe);
     if (bin < 24u) {
+#ifdef SDF
+        uint selected = uint(rays[source + 144u + bin/4u].indirect[bin%4u]);
+#else
         uint selected = uint(rays[source + 160u + bin].indirect.x);
+#endif
         if (selected < 64u)
             atomicAdd(visitCount[selected], 1u);
     }
@@ -207,6 +239,9 @@ void main() {
             float t = min(abs(ray.directionDistance.w), length(spacing) * 1.5);
             moments[r] = vec2(t, t * t);
             uint key = guideBin(ray.directionDistance.xyz);
+#ifdef SDF
+            if (ray.indirect.w > 0.)
+#endif
             atomicOr(guideRays[key + (r / 32u) * 64u], 1u << (r % 32u));
             guideValues[i - first] = back ? 0. : dot(ray.indirect.rgb, vec3(.2126,.7152,.0722));
         }
@@ -280,9 +315,19 @@ void main() {
                 for (uint r = first; r < limit; ++r) {
                     vec4 path = rayDirection[r];
                     float cosine = max(0., dot(n, path.xyz));
+#ifdef SDF
+                    if (light && rayLight[r].w <= 0. && cosine > 0.) {
+                        weightSum = 0.;
+                        break;
+                    }
+#endif
                     if (light && path.w < 0.)
                         continue;
+#ifdef SDF
+                    float w = abs(rayLight[r].w) * (light ? cosine : pow(cosine, 50.));
+#else
                     float w = rayLight[r].w * (light ? cosine : pow(cosine, 50.));
+#endif
 #ifdef REGIONAL
                     if (light)
                         peak = max(peak, w * dot(rayLight[r].rgb, luma));
@@ -300,6 +345,9 @@ void main() {
                                                   peak, dot(sum, luma)) :
                                    updateDistance(previous, sampleValue, weightSum);
 #else
+#ifdef SDF
+                if (weightSum > 0.) {
+#endif
                 float keep = dot(previous, previous) == 0. ? 0. : history;
                 if (light) {
                     sampleValue = pow(max(sampleValue, vec3(0)), vec3(0.2));
@@ -318,6 +366,9 @@ void main() {
 #endif
                 } else
                     next = mix(sampleValue, previous, keep);
+#ifdef SDF
+                }
+#endif
 #endif
             }
 #ifdef REGIONAL

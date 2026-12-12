@@ -71,6 +71,8 @@ pub struct ScenePackage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baked: Option<SceneBake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ddgi: Option<SceneDdgi>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physical: Option<PhysicalScene>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<InfiniteSky>,
@@ -84,6 +86,54 @@ pub struct ScenePackage {
     pub virtual_shadow_meshes: BTreeMap<crate::Digest, Vec<BlobRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution: Option<Attribution>,
+}
+
+/// Opaque, world-space geometry. Only load the selected representation.
+#[derive(Serialize, Deserialize)]
+pub struct SceneDdgi {
+    pub triangles: BlobRef,
+    pub materials: BlobRef,
+    pub sdf: BlobRef,
+}
+
+#[cfg(feature = "renderer")]
+impl SceneDdgi {
+    pub fn load_sdf(
+        &self,
+        store: &crate::ObjectStore,
+    ) -> io::Result<sashiko_renderer::ddgi_sdf::SdfGrid> {
+        let grid = sashiko_renderer::ddgi_sdf::SdfGrid::decode(store.load(&self.sdf)?.to_vec())?;
+        if grid.triangles().len() as u64 != self.triangles.size / 36 {
+            return Err(invalid("DDGI field geometry count"));
+        }
+        Ok(grid)
+    }
+
+    pub fn load_triangles(
+        &self,
+        store: &crate::ObjectStore,
+    ) -> io::Result<Vec<sashiko_renderer::ddgi_sdf::Triangle>> {
+        let bytes = store.load(&self.triangles)?;
+        let (chunks, tail) = bytes.as_chunks::<36>();
+        if !tail.is_empty() || chunks.is_empty() {
+            return Err(invalid("invalid DDGI geometry"));
+        }
+        let triangles: Vec<_> = chunks
+            .iter()
+            .map(|t| {
+                std::array::from_fn::<_, 3, _>(|v| {
+                    std::array::from_fn::<_, 3, _>(|a| {
+                        let i = v * 12 + a * 4;
+                        f32::from_le_bytes(t[i..i + 4].try_into().unwrap())
+                    })
+                })
+            })
+            .collect();
+        if triangles.iter().flatten().flatten().any(|x| !x.is_finite()) {
+            return Err(invalid("invalid DDGI vertex"));
+        }
+        Ok(triangles)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -448,6 +498,15 @@ impl ScenePackage {
             {
                 return Err(invalid("invalid scene streaming configuration"));
             }
+        }
+        if let Some(gi) = &self.ddgi
+            && (gi.triangles.size == 0
+                || !gi.triangles.size.is_multiple_of(36)
+                || gi.triangles.size / 36 * 32 != gi.materials.size
+                || gi.sdf.size < 64
+                || !gi.sdf.size.is_multiple_of(16))
+        {
+            return Err(invalid("invalid DDGI package lengths"));
         }
         if self.virtual_shadow_meshes.iter().any(|(source, pieces)| {
             pieces.is_empty() || !self.primitives.iter().any(|p| p.mesh.hash == *source)

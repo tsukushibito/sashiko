@@ -1,8 +1,11 @@
-//! Scene-configured DDGI for a static opaque TLAS and scene lighting.
+//! DDGI using opaque hardware ray queries or compute distance fields.
 //! Coordinates are Y-up. Results are linear RGB irradiance divided by pi.
 mod adaptive;
 mod placement;
+mod route;
+pub use crate::ddgi_sdf::{SdfGrid, SdfPose, SdfWorld};
 pub use placement::DdgiPlacement;
+pub use route::{DdgiPath, DdgiSelection, DdgiTraceMode};
 mod tracking;
 mod volume;
 pub use tracking::{DdgiCamera, DdgiTracking};
@@ -81,6 +84,7 @@ pub struct PreparedDdgi {
     atlas_bytes: u64,
     volume: DdgiVolume,
     world_bytes: u64,
+    sdf: bool,
     receiver_bytes: u64,
 }
 #[derive(Clone, Copy)]
@@ -90,6 +94,7 @@ pub struct DdgiBuffers {
     /// (unit normal, 0) and (linear diffuse reflectance, 0). Metallic-roughness
     /// hits use (unit normal, 1 + perceptual roughness) and (linear base color,
     /// metallic). Each material channel and roughness/metallic is in [0, 1].
+    /// For software tracing, upload the entire SdfWorld including this prefix.
     pub world: BufferHandle,
     /// Persistent per-atlas placement state, initialized with DdgiPlacement::initial_data().
     pub placement: BufferHandle,
@@ -112,16 +117,65 @@ fn slot(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
     }
 }
 impl PreparedDdgi {
-    #[allow(unsafe_code)]
     pub fn new(
         scene: StaticRayQueryScene,
         placement: &DdgiPlacement,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
+        Self::build(Some(scene), None, placement, receiver_groups)
+    }
+
+    /// Use an ordinary Vulkan runtime. No acceleration structures, device
+    /// addresses or ray query extensions are required by these kernels.
+    pub fn new_sdf(
+        world: &SdfWorld,
+        placement: &DdgiPlacement,
+        receiver_groups: u32,
+    ) -> Result<Self, ShaderImportError> {
+        Self::build(None, Some(world), placement, receiver_groups)
+    }
+    /// Test layout limits for the complete DDGI profile before committing to
+    /// this route. Runtime and scene allocation failures still propagate.
+    pub fn supports_layout_on(&self, runtime: &crate::core::vulkan::VulkanRuntime) -> bool {
+        let extent = self
+            .tracking
+            .map_or(self.volume.image_extent(), DdgiTracking::image_extent);
+        extent
+            .into_iter()
+            .all(|axis| axis <= runtime.max_image_dimension_2d())
+            && self
+                .programs
+                .iter()
+                .all(|p| runtime.supports_compute_layout(p))
+    }
+
+    /// Size for the selected path, including regional guide scratch.
+    pub fn ray_bytes(&self) -> u64 {
+        self.ray_bytes
+    }
+
+    #[allow(unsafe_code)]
+    fn build(
+        scene: Option<StaticRayQueryScene>,
+        world: Option<&SdfWorld>,
+        placement: &DdgiPlacement,
+        receiver_groups: u32,
+    ) -> Result<Self, ShaderImportError> {
+        let sdf = world.is_some();
         let volume = placement.volume;
         let tracking = placement.tracking;
         let placement_bytes = placement.initial_data().len() as u64;
-        if placement.triangles != scene.primitive_count().get() as usize {
+        if sdf && tracking.is_some_and(|c| c.adgi || c.variability.is_some()) {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "SDF requires standard or regional DDGI",
+            ));
+        }
+        let triangles = match (scene.as_ref(), world) {
+            (Some(scene), None) => scene.primitive_count().get(),
+            (None, Some(world)) => world.triangle_count() as u32,
+            _ => return Err(ShaderImportError::InvalidDescriptor("DDGI scene")),
+        };
+        if placement.triangles != triangles as usize {
             return Err(ShaderImportError::InvalidDescriptor(
                 "DDGI surface geometry count",
             ));
@@ -136,13 +190,17 @@ impl PreparedDdgi {
         };
         let ray_bytes = tracking.map_or(volume.ray_bytes(), DdgiTracking::ray_bytes);
         let atlas_bytes = tracking.map_or(volume.atlas_bytes(), DdgiTracking::atlas_bytes);
-        let triangles = scene.primitive_count().get();
+        let ray_bytes = if sdf && tracking.is_some_and(|c| c.regional) {
+            (160 * 32 * u64::from(updates)).max(8 * u64::from(probes))
+        } else {
+            ray_bytes
+        };
         if triangles > u32::MAX / 2 || !(1..=65535).contains(&receiver_groups) {
             return Err(ShaderImportError::InvalidDescriptor(
                 "DDGI scene or receiver count",
             ));
         }
-        let world_bytes = 32 * u64::from(triangles);
+        let world_bytes = world.map_or(32 * u64::from(triangles), |w| w.bytes().len() as u64);
         let receiver_bytes = u64::from(receiver_groups) * 64 * RECEIVER_BYTES;
         let make = |shader: &'static [u8],
                     local: [u32; 3],
@@ -175,6 +233,9 @@ impl PreparedDdgi {
             // bordered tiles and receivers. Tracked blend validates both directions of
             // the slot/lane map before scattering; even forged bytes cannot alias
             // two workgroups. Scene IDs are bounded by the static TLAS contract.
+            // Software traversal checks the pose table, slot, triangle and
+            // material indices against the bound SSBO even for forged contents.
+            // Its regional rows cover 144 ray records plus 6 guide records.
             // Trace uses finite ray origins and intervals. Blend shares the old placement
             // within its workgroup and publishes borders after all interior writes.
             // Publication checks its image extent and source indices. ADGI
@@ -263,7 +324,7 @@ impl PreparedDdgi {
                 } else {
                     &other_slots[..]
                 },
-                stage.traces.then(|| scene.clone()),
+                if stage.traces { scene.clone() } else { None },
             )
         };
         let mut programs = vec![
@@ -271,7 +332,26 @@ impl PreparedDdgi {
                 paper(&adaptive::STATIC)?
             } else {
                 make(
-                    if regional && METRICS != 0 {
+                    if sdf {
+                        match (regional, tracking.is_some(), METRICS != 0) {
+                            (true, _, true) => {
+                                include_bytes!("../shaders/ddgi/sdf-regional-metrics-trace.spv")
+                            }
+                            (true, _, false) => {
+                                include_bytes!("../shaders/ddgi/sdf-regional-trace.spv")
+                            }
+                            (_, true, true) => {
+                                include_bytes!("../shaders/ddgi/sdf-tracked-metrics-trace.spv")
+                            }
+                            (_, true, false) => {
+                                include_bytes!("../shaders/ddgi/sdf-tracked-trace.spv")
+                            }
+                            (_, false, true) => {
+                                include_bytes!("../shaders/ddgi/sdf-metrics-trace.spv")
+                            }
+                            (_, false, false) => include_bytes!("../shaders/ddgi/sdf-trace.spv"),
+                        }
+                    } else if regional && METRICS != 0 {
                         include_bytes!("../shaders/ddgi/regional-metrics-trace.spv")
                     } else if regional {
                         include_bytes!("../shaders/ddgi/regional-trace.spv")
@@ -291,14 +371,22 @@ impl PreparedDdgi {
                     [if regional { 128 } else { 64 }, 1, 1],
                     DispatchWorkgroups::Fixed([updates, 1, 1]),
                     &trace_slots,
-                    Some(scene.clone()),
+                    scene.clone(),
                 )?
             },
             if adaptive {
                 paper(&adaptive::RESOLVE)?
             } else {
                 make(
-                    if reflections {
+                    if sdf && reflections {
+                        include_bytes!("../shaders/ddgi/sdf-regional-radiance-blend.spv")
+                    } else if sdf && regional {
+                        include_bytes!("../shaders/ddgi/sdf-regional-blend.spv")
+                    } else if sdf && tracking.is_some() {
+                        include_bytes!("../shaders/ddgi/sdf-tracked-blend.spv")
+                    } else if sdf {
+                        include_bytes!("../shaders/ddgi/sdf-blend.spv")
+                    } else if reflections {
                         include_bytes!("../shaders/ddgi/regional-radiance-blend.spv")
                     } else if regional {
                         include_bytes!("../shaders/ddgi/regional-blend.spv")
@@ -316,7 +404,11 @@ impl PreparedDdgi {
                 )?
             },
             make(
-                include_bytes!("../shaders/ddgi/sample.spv"),
+                if sdf {
+                    include_bytes!("../shaders/ddgi/sdf-sample.spv")
+                } else {
+                    include_bytes!("../shaders/ddgi/sample.spv")
+                },
                 [64, 1, 1],
                 DispatchWorkgroups::Fixed([receiver_groups, 1, 1]),
                 &[
@@ -324,8 +416,9 @@ impl PreparedDdgi {
                     (BindingType::Uniform, FRAME_BYTES),
                     (Read, receiver_bytes),
                     (Write, receiver_bytes),
-                ],
-                Some(scene.clone()),
+                    (Read, world_bytes),
+                ][..4 + usize::from(sdf)],
+                scene.clone(),
             )?,
             make(
                 if reflections {
@@ -394,11 +487,22 @@ impl PreparedDdgi {
         }
         let placement_groups = DispatchWorkgroups::Fixed([probes.div_ceil(64), 1, 1]);
         programs.push(make(
-            match (tracking.is_some(), cfg!(feature = "vulkan-diagnostics")) {
-                (true, true) => include_bytes!("../shaders/ddgi/tracked-metrics-relocate.spv"),
-                (false, true) => include_bytes!("../shaders/ddgi/metrics-relocate.spv"),
-                (true, false) => include_bytes!("../shaders/ddgi/tracked-relocate.spv"),
-                (false, false) => include_bytes!("../shaders/ddgi/relocate.spv"),
+            if sdf {
+                match (tracking.is_some(), METRICS != 0) {
+                    (true, true) => {
+                        include_bytes!("../shaders/ddgi/sdf-tracked-metrics-relocate.spv")
+                    }
+                    (true, false) => include_bytes!("../shaders/ddgi/sdf-tracked-relocate.spv"),
+                    (false, true) => include_bytes!("../shaders/ddgi/sdf-metrics-relocate.spv"),
+                    (false, false) => include_bytes!("../shaders/ddgi/sdf-relocate.spv"),
+                }
+            } else {
+                match (tracking.is_some(), cfg!(feature = "vulkan-diagnostics")) {
+                    (true, true) => include_bytes!("../shaders/ddgi/tracked-metrics-relocate.spv"),
+                    (false, true) => include_bytes!("../shaders/ddgi/metrics-relocate.spv"),
+                    (true, false) => include_bytes!("../shaders/ddgi/tracked-relocate.spv"),
+                    (false, false) => include_bytes!("../shaders/ddgi/relocate.spv"),
+                }
             },
             [64, 1, 1],
             placement_groups,
@@ -408,7 +512,7 @@ impl PreparedDdgi {
                 (Read, atlas_bytes),
                 (Update, placement_bytes),
             ],
-            Some(scene),
+            scene,
         )?);
         let mut commit_slots = vec![
             (frame_binding, full_frame),
@@ -451,12 +555,18 @@ impl PreparedDdgi {
                 }
             ],
             world_bytes,
+            sdf,
             receiver_bytes,
         })
     }
 
     /// Bind a new scene with the same world-record footprint for subsequent Graph passes.
     pub fn set_scene(&mut self, scene: &StaticRayQueryScene) -> Result<(), ShaderImportError> {
+        if self.sdf {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "cannot bind TLAS to SDF",
+            ));
+        }
         for program in &mut self.programs {
             if program.uses_ray_query() {
                 program.set_ray_query_scene(scene)?;
@@ -759,7 +869,8 @@ impl PreparedDdgi {
                 slot(1, b.frame, FRAME_BYTES),
                 slot(2, receivers, self.receiver_bytes),
                 slot(3, samples, self.receiver_bytes),
-            ],
+                slot(4, b.world, self.world_bytes),
+            ][..4 + usize::from(self.sdf)],
         )?;
         Ok(())
     }
