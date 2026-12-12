@@ -282,6 +282,7 @@ impl PreparedDdgi {
             trace_slots.push((Update, placement_bytes));
         }
         let regional = tracking.is_some_and(|v| v.regional);
+        let stagger_sdf = sdf && tracking.is_some_and(|c| c.regional && !c.sdf_reference);
         let reflections = tracking.is_some_and(|v| v.rough_reflections);
         let adaptive = tracking.is_some_and(|v| v.adgi);
         let paper = |stage: &adaptive::Stage| {
@@ -451,7 +452,9 @@ impl PreparedDdgi {
                 (Write, config.selection_bytes()),
             ];
             programs.push(make(
-                if regional {
+                if stagger_sdf {
+                    include_bytes!("../shaders/ddgi/sdf-regional-prepare.spv")
+                } else if regional {
                     include_bytes!("../shaders/ddgi/regional-prepare.spv")
                 } else {
                     include_bytes!("../shaders/ddgi/prepare.spv")
@@ -469,7 +472,9 @@ impl PreparedDdgi {
                 (Read, config.selection_bytes()),
             ];
             programs.push(make(
-                if regional {
+                if stagger_sdf {
+                    include_bytes!("../shaders/ddgi/sdf-regional-select.spv")
+                } else if regional {
                     include_bytes!("../shaders/ddgi/regional-select.spv")
                 } else {
                     include_bytes!("../shaders/ddgi/variability.spv")
@@ -531,7 +536,9 @@ impl PreparedDdgi {
             commit_slots.push((Update, convergence_bytes));
         }
         programs.push(make(
-            if regional {
+            if stagger_sdf {
+                include_bytes!("../shaders/ddgi/sdf-regional-commit-placement.spv")
+            } else if regional {
                 include_bytes!("../shaders/ddgi/regional-commit-placement.spv")
             } else if adaptive {
                 include_bytes!("../shaders/ddgi/adgi-commit-placement.spv")

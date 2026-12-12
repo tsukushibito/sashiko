@@ -27,6 +27,41 @@ void applySchedule(uint p) {
     return;
   uvec4 clock = clockState[level];
   float elapsed = uintBitsToFloat(clock.x);
+#ifdef SDF
+  // Delay observations, never truncate the sampled directions. Keep the
+  // 32+24 mixture, the solid-angle weights and the distance samples together.
+  const uint idle = 16u;
+  const float settledAfter = 32.;
+  uint phase = p ^ (p >> 3u) ^ (p >> 7u);
+  uint since = frame.x - floatBitsToUint(probes[p].schedule.z);
+  float status = atlas[p * probeStride + metadata].w;
+  float stable = probes[p].schedule.w;
+  float count = 56.;
+  // A sparse CPU rotation already selects the due slots. Filtering these
+  // again by frame phase could permanently starve a probe.
+  if (staggerUpdates(level) && status != 0. && since > 0u) {
+    uint period = stable >= settledAfter ? idle : 3u;
+    bool broad = elapsed < 2. && status > 0.;
+    if (broad)
+      period = level == 0u ? 2u : 4u;
+    else if (status > 0. && stable < 6.)
+      period = 2u;
+    else if (status > 0. && abs(probes[p].signal.x) > .5 && probes[p].signal.z > 0.)
+      period = 4u;
+    // Keep the phase on a wake instead of running all overdue slots at
+    // once. Limit the gap even if a caller skips frame numbers.
+    if (frame.x % period != phase % period && since < idle)
+      count = skippedUpdate;
+    else if (broad && stable >= settledAfter &&
+             (frame.x % idle + idle - phase % idle) % idle >= since)
+      count = -count; // Lighting only between geometry refreshes.
+  }
+  float gain = uintBitsToFloat(clock.y);
+  // Let indirect light propagate before the probe enters the slow cadence.
+  if (status > 0. && stable < settledAfter)
+    gain = max(gain, .12);
+  probes[p].schedule.xy = vec2(count, gain);
+#else
   uint mask = elapsed < 1. ? eligibleBit : localBit;
   uint last = floatBitsToUint(probes[p].signal.w);
   bool grant = (requestFlags(p) & mask) != 0u &&
@@ -55,6 +90,7 @@ void applySchedule(uint p) {
   probes[p].schedule.xy = vec2(count, uintBitsToFloat(clock.y));
   if (grant)
     probes[p].signal.w = uintBitsToFloat(frame.x + 1u);
+#endif
 }
 #endif
 void main() {

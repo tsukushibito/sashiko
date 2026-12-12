@@ -12,8 +12,9 @@ layout(std430, binding = 2) readonly buffer Selection { uvec2 keys[]; };
 // Only the detector and quota are global to a cascade. The previous dispatch
 // has gathered dense keys. The placement commit will scatter the decision.
 shared uint usable, votes[2], low[6], high[6];
-shared uint eligible, settled, requested, total;
 shared float elapsed, floorGain;
+#ifndef SDF
+shared uint eligible, settled, requested, total;
 
 // All invocations make the same searches, including invocations with no keys.
 uint sumCount(uint value) {
@@ -70,6 +71,7 @@ uvec2 cutoff(uint first, uint n, uint mask, uint cap, uint requests) {
   }
   return uvec2(lo, end);
 }
+#endif
 
 void main() {
   uint level = gl_WorkGroupID.x, j = gl_LocalInvocationID.x;
@@ -80,9 +82,11 @@ void main() {
   uint first = level * n;
   if (j == 0u) {
     usable = 0u;
+#ifndef SDF
     eligible = 0u;
     settled = 0u;
     requested = 0u;
+#endif
   }
   if (j < 2u)
     votes[j] = 0u;
@@ -92,12 +96,16 @@ void main() {
   }
   barrier();
   uvec3 dims = (gridSize() + 3u) / 4u;
+#ifndef SDF
   uint activeCount = 0u, settledCount = 0u, localCount = 0u;
+#endif
   for (uint c = j; c < n; c += gl_WorkGroupSize.x) {
     uint flags = keys[first + c].x;
+#ifndef SDF
     activeCount += uint((flags & eligibleBit) != 0u);
     settledCount += uint((flags & settledBit) != 0u);
     localCount += uint((flags & localBit) != 0u);
+#endif
     if ((flags & usableBit) == 0u)
       continue;
     atomicAdd(usable, 1u);
@@ -111,9 +119,11 @@ void main() {
       atomicMax(high[3u * signIndex + axis], corner[axis]);
     }
   }
+#ifndef SDF
   atomicAdd(eligible, activeCount);
   atomicAdd(settled, settledCount);
   atomicAdd(requested, localCount);
+#endif
   barrier();
   if (j == 0u) {
     int signVote = 0;
@@ -140,11 +150,29 @@ void main() {
       d.z = polarity;
     }
     detector[level] = d;
+#ifdef SDF
+    // Reuse the two unused quota words. A step in either global source
+    // wakes the cascade before staggered probes can form a regional vote.
+    vec2 power = vec2(max(sunLuxCount.r, max(sunLuxCount.g, sunLuxCount.b)),
+                      max(sky.r, max(sky.g, sky.b)));
+    if (frame.x != 0u) {
+      vec2 old = uintBitsToFloat(clockState[level].zw);
+      if (any(lessThan(min(old, power), .5 * max(old, power))))
+        elapsed = 0.;
+    }
+    const float initial = .175;
+#else
+    const float initial = .1;
+#endif
     // Inclusive 120-update envelope at the 60 Hz reference rate.
     const float ordinary = .229251 / 64.;
     float t = min(1., elapsed / (2. - 1. / 60.));
-    floorGain = ordinary + (.1 - ordinary) * (1. - t * t);
+    floorGain = ordinary + (initial - ordinary) * (1. - t * t);
+#ifdef SDF
+    clockState[level] = floatBitsToUint(vec4(elapsed, floorGain, power));
+#endif
   }
+#ifndef SDF
   barrier();
   bool broad = elapsed < 1.;
   // Cold and moving probes keep contributing 1/2 to the cascade quota.
@@ -156,4 +184,5 @@ void main() {
                        cap, broad ? eligible : requested);
   if (j == 0u)
     clockState[level] = uvec4(floatBitsToUint(elapsed), floatBitsToUint(floorGain), limit);
+#endif
 }

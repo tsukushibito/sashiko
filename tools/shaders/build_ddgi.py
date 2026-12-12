@@ -36,6 +36,9 @@ def main():
         "adgi-cache-check": [""],
     }
     for stage, prefixes in {
+        "prepare": ["regional"],
+        "regional-select": [""],
+        "commit-placement": ["regional"],
         "trace": ["", "metrics", "tracked", "tracked-metrics", "regional", "regional-metrics"],
         "sample": [""],
         "relocate": ["", "metrics", "tracked", "tracked-metrics"],

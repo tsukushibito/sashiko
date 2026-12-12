@@ -15,6 +15,11 @@ layout(std430, binding = 3) writeonly buffer Selection { uvec2 keys[]; };
 // One invocation owns a cell's vote. Keep the FP32 addition order stable
 // across workgroups, including partial cells and rings that wrap mid-cell.
 uint cellVote(uint c, uint level, uint n) {
+#ifdef SDF
+    // A single frame may contain fewer than eight observations per cell
+    // when the SDF updates are spread over multiple frames.
+    const uint maxAge = 6u;
+#endif
     uvec3 dims = (gridSize() + 3u) / 4u;
     if (c >= dims.x * dims.y * dims.z)
         return 0u;
@@ -28,7 +33,11 @@ uint cellVote(uint c, uint level, uint n) {
         uint p = physicalSlot(xyz, level);
         if (p / n != level || (plan[p] & 0x80000000u) != 0u ||
             probes[p].signal.y != 1. ||
+#ifdef SDF
+            frame.x - floatBitsToUint(probes[p].schedule.z) > maxAge)
+#else
             floatBitsToUint(probes[p].schedule.z) != frame.x - 1u)
+#endif
             continue;
         sum += probes[p].signal.x;
         ++count;
@@ -52,11 +61,16 @@ void main() {
     if (level >= 2u || (level + 1u) * n > uint(probes.length()) ||
         (level + 1u) * n > uint(plan.length()) || p >= uint(keys.length()))
         return;
+#ifdef SDF
+    // One lighting batch, no last-grant search.
+    keys[p] = uvec2(cellVote(p % n, level, n), 0u);
+#else
     uint flags = requestFlags(p);
     if ((flags & eligibleBit) != 0u && probes[p].schedule.w >= stableSamples)
         flags |= settledBit;
     keys[p] = uvec2(flags | cellVote(p % n, level, n),
                     floatBitsToUint(probes[p].signal.w));
+#endif
 #endif
     if (frame.x != 0u && (plan[p] & 0x80000000u) == 0u)
         return;

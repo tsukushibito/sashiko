@@ -12,6 +12,7 @@ pub struct DdgiTracking {
     pub(super) variability: Option<f32>,
     pub(super) adgi: bool,
     pub(super) regional: bool,
+    pub(super) sdf_reference: bool,
     pub(super) rough_reflections: bool,
     pub(super) chain_samples: u32,
 }
@@ -61,6 +62,7 @@ impl DdgiTracking {
             variability: None,
             adgi: false,
             regional: false,
+            sdf_reference: false,
             rough_reflections: false,
             chain_samples: 16,
         })
@@ -89,15 +91,23 @@ impl DdgiTracking {
         self
     }
     /// Select guided DDGI with directional RGB history and regional change detection.
-    /// A coherent change raises the new-observation weight to at least 0.1,
-    /// with a quadratic release over two seconds. At full level budgets, probes
+    /// A coherent change raises the new-observation weight, with a quadratic
+    /// release over two seconds. At full level budgets, probes
     /// can refresh lighting while retaining stable classification and distance
-    /// history. Smaller budgets retain their CPU rotation and burst quota.
+    /// history. Smaller budgets retain their CPU rotation. Software tracing
+    /// defaults to staggered observations and one 56-ray lighting batch.
     /// This replaces ADGI or sleep.
     pub fn with_regional_history(mut self) -> Self {
         self.regional = true;
         self.adgi = false;
         self.variability = None;
+        self
+    }
+    /// Match the hardware update schedule when using regional SDF tracing,
+    /// including 112-ray bursts. This trades frame time for temporal accuracy.
+    /// Choose before preparing the placement and initializing history.
+    pub fn with_sdf_reference_schedule(mut self) -> Self {
+        self.sdf_reference = true;
         self
     }
     /// Select regional history and cache directional radiance for rough

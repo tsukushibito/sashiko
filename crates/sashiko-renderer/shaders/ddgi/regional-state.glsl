@@ -17,6 +17,7 @@ layout(std430, binding = REGIONAL_BINDING) REGIONAL_ACCESS buffer RegionalState 
   // Sign, consecutive observations, latched sign, neutral observations.
   vec4 detector[2];
   // Elapsed seconds, floor (float bits), last-grant cutoff, exclusive tie end.
+  // The SDF speed schedule uses zw for the previous sun and sky peaks instead.
   uvec4 clockState[2];
   RegionalProbe probes[];
 };

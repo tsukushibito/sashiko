@@ -294,6 +294,16 @@ fn same_directions_visibility_radiance_and_integration() -> Result<()> {
 #[test]
 #[ignore = "requires Vulkan compute and Core/SyncVal"]
 fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Result<()> {
+    regional_classification(true)
+}
+
+#[test]
+#[ignore = "requires Vulkan compute and Core/SyncVal"]
+fn staggered_sdf_revisits_idle_probes_and_wakes_on_sky_change() -> Result<()> {
+    regional_classification(false)
+}
+
+fn regional_classification(reference: bool) -> Result<()> {
     // A stationary sheet and a closer shutter. The sheet also moves away
     // and returns. Keep the volume and all history live between frames.
     let sheet = quad(Vec3::Y * 0.85, Vec3::X * 2., Vec3::Z * 2.);
@@ -310,7 +320,10 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
         &materials,
     )?;
     let grid = DdgiVolume::new([-0.5; 3], [0.5; 3], [2; 3])?.with_max_ray_distance(6.)?;
-    let tracking = DdgiTracking::new(grid, 8, None, true)?.with_regional_history();
+    let mut tracking = DdgiTracking::new(grid, 8, None, true)?.with_regional_history();
+    if reference {
+        tracking = tracking.with_sdf_reference_schedule();
+    }
     let placement = DdgiPlacement::tracked(tracking, &[sheet, shutter].concat())?;
     let mut gi = PreparedDdgi::new_sdf(&world, &placement, 1)?;
     let mut rt = VulkanRuntime::new_with_validation(Default::default(), ValidationMode::Required)?;
@@ -340,6 +353,10 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
         .map(|size| rt.create_buffer("DDGI", BufferDesc { size }))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut pool = GraphPool::new(cap, 4)?;
+    let mut last = [0usize; 8];
+    let mut skipped = false;
+    let mut lighting_only = false;
+    const SWITCH: usize = 160;
     for (frame, offsets) in [
         [Some(0.), None],
         [Some(0.), None],
@@ -353,6 +370,10 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
         [Some(0.), Some(0.)],
     ]
     .into_iter()
+    .chain(std::iter::repeat_n(
+        [Some(0.), None],
+        if reference { 0 } else { SWITCH + 8 - 10 },
+    ))
     .enumerate()
     {
         let mut g = pool.begin()?;
@@ -400,7 +421,12 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
                 previous: [0.; 3],
                 current: [0.; 3],
             },
-            DdgiLighting::from_panels(frame as u32, 73, [0.1; 3], &[]),
+            DdgiLighting::from_panels(
+                frame as u32,
+                73,
+                if frame < SWITCH { [0.1; 3] } else { [0.; 3] },
+                &[],
+            ),
             DdgiObservation {
                 convergence: ids[5],
                 view_projection: glam::Mat4::IDENTITY.to_cols_array_2d(),
@@ -412,6 +438,7 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
             g.export_buffer(id)?;
         }
         let lanes = g.readback_buffer("lane to probe", b.frame, FRAME_BYTES + 8 * 4, 8 * 4)?;
+        let state = g.readback_buffer("regional state", ids[5], 0, sizes[5])?;
         let rays = g.readback_buffer("rays", b.rays, 0, sizes[2])?;
         let atlas = g.readback_buffer("atlas", b.atlas, 0, sizes[3])?;
         let mut ticket = rt.submit(&g.compile()?)?;
@@ -419,6 +446,8 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
         let mut map = [0; 8 * 4];
         let mut raw = vec![0; sizes[2] as usize];
         let mut history = vec![0; sizes[3] as usize];
+        let mut records = vec![0; sizes[5] as usize];
+        done.readback_into(state, &mut records)?;
         done.readback_into(lanes, &mut map)?;
         done.readback_into(rays, &mut raw)?;
         done.readback_into(atlas, &mut history)?;
@@ -428,13 +457,33 @@ fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Re
             .iter()
             .zip(raw.chunks_exact(raw.len() / 8))
         {
-            compare_cpu(
-                &batch[..32 * 32],
-                &history,
-                &triangles,
-                u32::from_le_bytes(*probe) as usize,
-            );
+            let p = u32::from_le_bytes(*probe) as usize;
+            // Last vec4 of this probe's regional record. Skipped lanes
+            // contain unrelated scratch data from an earlier frame.
+            let schedule = 16 + p * 1000 + 996;
+            let count = word(&records, schedule);
+            if !reference {
+                if frame == SWITCH {
+                    assert!(word(&records, schedule + 1) >= 0.17);
+                }
+                if count == -1. {
+                    assert!(frame > 0 && frame - last[p] < 16);
+                    skipped |= frame >= 128;
+                    continue;
+                }
+                last[p] = frame;
+                assert_eq!(word(&records, schedule + 2).to_bits(), frame as u32);
+                assert!(count == 0. || count.abs() == 56.);
+                if count < 0. {
+                    lighting_only |= frame >= SWITCH;
+                    continue;
+                }
+            }
+            compare_cpu(&batch[..32 * 32], &history, &triangles, p);
         }
+    }
+    if !reference {
+        assert!(skipped && lighting_only);
     }
     drop((pool, buffers, gi, rt));
     let report = monitor.report();

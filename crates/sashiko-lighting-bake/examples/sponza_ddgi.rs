@@ -25,7 +25,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [src, out, options @ ..] = args.as_slice() else {
         return Err(
-            "expected fixture, output and optional --adgi or --regional-history, --rough-reflections --budget --variability --raster --rough-metal --cook-sdf --trace=auto|hardware|sdf".into(),
+            "expected fixture, output and optional --adgi or --regional-history, --rough-reflections --budget --variability --raster --rough-metal --cook-sdf --trace=auto|hardware|sdf --sdf-reference".into(),
         );
     };
     let (mut raster, mut adgi, mut budgeted, mut variability) = (false, false, false, false);
@@ -34,6 +34,7 @@ fn main() -> Result<()> {
     let mut metal = false;
     let mut trace = DdgiTraceMode::Auto;
     let mut cook_sdf = false;
+    let mut sdf_reference = false;
     for option in options {
         match option.as_str() {
             "--raster" => raster = true,
@@ -41,6 +42,7 @@ fn main() -> Result<()> {
             "--trace=sdf" => trace = DdgiTraceMode::Sdf,
             "--trace=hardware" => trace = DdgiTraceMode::Hardware,
             "--cook-sdf" => cook_sdf = true,
+            "--sdf-reference" => sdf_reference = true,
             "--regional-history" => regional = true,
             "--rough-reflections" => reflections = true,
             "--rough-metal" => metal = true,
@@ -106,6 +108,12 @@ fn main() -> Result<()> {
         (grid.probe_count(), grid.probe_count())
     };
     let mut config = DdgiTracking::new(grid, near, Some((3, far)), true)?;
+    if sdf_reference {
+        if !raster || !(regional || reflections) || trace == DdgiTraceMode::Hardware {
+            return Err("--sdf-reference requires raster regional SDF or Auto".into());
+        }
+        config = config.with_sdf_reference_schedule();
+    }
     if (reflections || metal) && !raster {
         return Err("--rough-reflections and --rough-metal require --raster".into());
     }
