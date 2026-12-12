@@ -67,10 +67,11 @@ fn compare_cpu(raw: &[u8], atlas: &[u8], triangles: &[Triangle], probe: usize) {
 }
 
 fn run(soft: bool) -> Result<Vec<Vec<u8>>> {
-    // A floor, two 1 mm thick sheets with a narrow opening, and a moving
-    // red horizontal shutter. The opening is narrower than the voxel.
+    // A floor, sheets 1 mm apart and a moving red shutter. The stack
+    // forces refined cells on both sides of a gap narrower than a voxel.
     let mut geometry = quad(-Vec3::Y * 1.2, Vec3::Z * 2., Vec3::X * 2.).to_vec();
-    for z in [-1.001, -1.] {
+    for layer in 0..12 {
+        let z = -1. - 0.001 * layer as f32;
         for x in [-1.03, 1.03] {
             geometry.extend(quad(Vec3::new(x, 0., z), Vec3::X, Vec3::Y * 1.5));
         }

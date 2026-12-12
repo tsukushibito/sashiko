@@ -3,8 +3,12 @@
 use crate::bvh::Bvh;
 use glam::{DVec3, UVec3};
 use rayon::prelude::*;
-use sashiko_renderer::ddgi_sdf::{SdfGrid, Triangle};
+use sashiko_renderer::ddgi_sdf::{SUBCELLS, SUBDIVIDED, SdfGrid, Triangle};
 use std::io;
+
+const MAX_WORDS: usize = 96_000_000;
+const FLAT_LIMIT: usize = 8;
+const PAD: f64 = 0.002;
 
 fn point(p: [f32; 3]) -> DVec3 {
     DVec3::from(p.map(f64::from))
@@ -146,8 +150,8 @@ pub fn cook_ddgi_sdf(triangles: &[Triangle], width: f32, closed: bool) -> io::Re
     let visit = |f: &mut dyn FnMut(usize, u32)| {
         for (id, &tri) in triangles.iter().enumerate() {
             let t = tri.map(|p| (point(p) - o) / h);
-            let min = (t[0].min(t[1]).min(t[2]) - 0.002).floor().as_uvec3();
-            let max = (t[0].max(t[1]).max(t[2]) + 0.002).floor().as_uvec3();
+            let min = (t[0].min(t[1]).min(t[2]) - PAD).floor().as_uvec3();
+            let max = (t[0].max(t[1]).max(t[2]) + PAD).floor().as_uvec3();
             for z in min.z..=max.z {
                 for y in min.y..=max.y {
                     for x in min.x..=max.x {
@@ -165,7 +169,7 @@ pub fn cook_ddgi_sdf(triangles: &[Triangle], width: f32, closed: bool) -> io::Re
     for v in &mut field {
         total = total
             .checked_add(v.1)
-            .filter(|n| *n <= 96_000_000)
+            .filter(|n| *n as usize <= MAX_WORDS)
             .ok_or_else(bad)?;
         v.1 = total;
     }
@@ -174,20 +178,130 @@ pub fn cook_ddgi_sdf(triangles: &[Triangle], width: f32, closed: bool) -> io::Re
         field[i].1 -= 1;
         indices[field[i].1 as usize] = id;
     });
+    // Only expand dense cells. Reserve space for all remaining flat lists
+    // before spending any of the reference budget on narrower ranges.
+    // Cap additional storage at half the original grid and reference
+    // bytes, even for pathological stacks of overlapping surfaces.
+    let limit = MAX_WORDS
+        .min(indices.len() + cells + indices.len() / 2)
+        .min(SdfGrid::reference_capacity(cells, triangles.len()).max(indices.len()));
+    let mut packed = Vec::with_capacity(indices.len());
+    let mut children: [Vec<u32>; SUBCELLS] = std::array::from_fn(|_| Vec::new());
+    for i in 0..cells {
+        let start = field[i].1 as usize;
+        let end = field.get(i + 1).map_or(indices.len(), |v| v.1 as usize);
+        let ids = &indices[start..end];
+        field[i].1 = packed.len() as u32;
+        if ids.len() > FLAT_LIMIT && ids.len() <= u16::MAX as usize {
+            let cell = DVec3::new((i % nx) as f64, (i / nx % ny) as f64, (i / nx / ny) as f64);
+            let available = limit - packed.len() - (indices.len() - end);
+            let local = |id: u32| triangles[id as usize].map(|p| (point(p) - o) / h - cell);
+            if subdivide(&mut packed, &mut children, ids, local, available) {
+                field[i].1 |= SUBDIVIDED;
+                continue;
+            }
+        }
+        packed.extend_from_slice(ids);
+    }
+    drop(indices);
     SdfGrid::encode(
         origin.to_array(),
         width,
         dims.to_array(),
         &field,
-        &indices,
+        &packed,
         triangles,
         closed,
     )
 }
 
+// The grid distance stays at the parent center. Refine only the exact face
+// tests. The pad remains in parent units, including at internal boundaries.
+fn subdivide(
+    packed: &mut Vec<u32>,
+    children: &mut [Vec<u32>; SUBCELLS],
+    ids: &[u32],
+    local: impl Fn(u32) -> [DVec3; 3],
+    available: usize,
+) -> bool {
+    let limit = available.min(u16::MAX as usize);
+    if limit < SUBCELLS {
+        return false;
+    }
+    for list in children.iter_mut() {
+        list.clear();
+    }
+    let mut words = SUBCELLS;
+    let last = UVec3::splat(3);
+    let radius2 = 3. * (0.125 + PAD).powi(2);
+    for &id in ids {
+        let t = local(id);
+        let lo = ((t[0].min(t[1]).min(t[2]) - PAD) * 4.)
+            .floor()
+            .as_uvec3()
+            .min(last);
+        let hi = ((t[0].max(t[1]).max(t[2]) + PAD) * 4.)
+            .floor()
+            .as_uvec3()
+            .min(last);
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let center = (UVec3::new(x, y, z).as_dvec3() + 0.5) * 0.25;
+                    if distance2(center, t) <= radius2 {
+                        words += 1;
+                        if words > limit {
+                            return false;
+                        }
+                        children[(x + 4 * y + 16 * z) as usize].push(id);
+                    }
+                }
+            }
+        }
+    }
+    let mut offset = SUBCELLS as u32;
+    for list in children.iter() {
+        let end = offset + list.len() as u32;
+        packed.push(offset | end << 16);
+        offset = end;
+    }
+    for list in children {
+        packed.extend_from_slice(list);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn subdivision_keeps_padded_boundaries_and_face_order_or_falls_back() {
+        let mut lists = std::array::from_fn(|_| Vec::new());
+        let mut words = vec![];
+        let ids = [7, 3];
+        let local = |_: u32| {
+            [
+                DVec3::new(0.2505, 0.05, 0.05),
+                DVec3::new(0.2505, 0.2, 0.05),
+                DVec3::new(0.2505, 0.05, 0.2),
+            ]
+        };
+        // A partial list must never replace the complete parent list.
+        assert!(!subdivide(
+            &mut words,
+            &mut lists,
+            &ids,
+            local,
+            SUBCELLS + 3
+        ));
+        assert!(words.is_empty());
+        assert!(subdivide(&mut words, &mut lists, &ids, local, SUBCELLS + 4));
+        for (i, &range) in words[..SUBCELLS].iter().enumerate() {
+            let hits = &words[(range & 0xffff) as usize..(range >> 16) as usize];
+            assert_eq!(hits, if i < 2 { &ids[..] } else { &[] });
+        }
+    }
+
     #[test]
     fn signed_solid_and_two_sided_sheet() {
         let mut faces = Vec::new();

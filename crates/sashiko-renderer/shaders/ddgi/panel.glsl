@@ -10,7 +10,7 @@ bool visibleRay(uint source, vec3 start, vec3 d, float limit, float eps) {
     countRay(5u);
 #endif
     float t;
-    return sdfTrace(start,d,limit,eps,t)<0 && !sdfUnknown;
+    return sdfTrace(start, d, limit, eps, true, t) < 0 && !sdfUnknown;
 #else
   rayQueryEXT q;
 #ifdef DDGI_METRICS

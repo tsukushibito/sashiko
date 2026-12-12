@@ -13,27 +13,27 @@ void sdfIncomplete() {
 #endif
 }
 
-float sdfTriangle(vec3 p, vec3 d, vec3 a, vec3 b, vec3 c) {
-    // Shear onto the plane perpendicular to the dominant ray axis. Two
-    // triangles sharing an edge evaluate the same products in reverse order.
-    vec3 ad = abs(d);
-    int z = ad.x > ad.y ? (ad.x > ad.z ? 0 : 2) : (ad.y > ad.z ? 1 : 2);
-    int x = (z + 1) % 3, y = (x + 1) % 3;
-    a -= p; b -= p; c -= p;
-    vec2 s = vec2(d[x], d[y]) / d[z];
-    vec2 u = vec2(a[x], a[y]) - s * a[z];
-    vec2 v = vec2(b[x], b[y]) - s * b[z];
-    vec2 w = vec2(c[x], c[y]) - s * c[z];
+// Rotate the dominant ray component onto Z. Preserve the tie order and
+// evaluate shared edges with identical products in reverse order.
+vec3 alignAxis(vec3 v, bvec2 turn) {
+    return turn.x ? v.yzx : turn.y ? v.zxy : v;
+}
+float sdfTriangle(vec3 p, bvec2 turn, vec2 s, float dz, vec3 a, vec3 b, vec3 c) {
+    a = alignAxis(a-p, turn);
+    b = alignAxis(b-p, turn);
+    c = alignAxis(c-p, turn);
+    vec2 u = a.xy - s * a.z;
+    vec2 v = b.xy - s * b.z;
+    vec2 w = c.xy - s * c.z;
     precise vec3 bary = vec3(v.x*w.y - v.y*w.x, w.x*u.y - w.y*u.x, u.x*v.y - u.y*v.x);
     float det = bary.x + bary.y + bary.z;
     if (det == 0. || (any(lessThan(bary,vec3(0))) && any(greaterThan(bary,vec3(0))))) return -1.;
-    return dot(bary,vec3(a[z],b[z],c[z])) / (det*d[z]);
+    return dot(bary,vec3(a.z,b.z,c.z)) / (det*dz);
 }
 
-// A proven empty cell may always advance to its exit. A longer step uses
-// |distance(center)| minus the distance to that center (triangle inequality).
-// Near the surface, test *every* overlapping face before crossing the cell.
-int sdfTrace(vec3 origin, vec3 direction, float limit, float epsilon, out float best) {
+// Shadow queries only need one blocker. Surface and placement queries
+// need the closest face across every field.
+int sdfTrace(vec3 origin, vec3 direction, float limit, float epsilon, bool anyHit, out float best) {
     best = limit;
     int found = -1;
     uint size = uint(scene.length());
@@ -67,7 +67,14 @@ int sdfTrace(vec3 origin, vec3 direction, float limit, float epsilon, out float 
         vec3 first = min(nearT,farT), last = max(nearT,farT);
         float t = max(epsilon,max(first.x,max(first.y,first.z)));
         float stop = min(best,min(last.x,min(last.y,last.z)));
-        uint budget = 4u + dims.x + dims.y + dims.z;
+        if (t >= stop) continue;
+        vec3 ad = abs(d);
+        bvec2 turn = bvec2(ad.x > ad.y && ad.x > ad.z, ad.y >= ad.x && ad.y > ad.z);
+        vec3 aligned = alignAxis(d, turn);
+        vec2 shear = aligned.xy / aligned.z;
+        float norm2 = dot(d, d);
+        // Each coarse cell may contain four intervals per axis.
+        uint budget = 4u * (4u + dims.x + dims.y + dims.z);
         for (; t < stop; ) {
             if (budget-- == 0u) { sdfIncomplete(); return -1; }
 #ifdef DDGI_METRICS
@@ -87,16 +94,39 @@ int sdfTrace(vec3 origin, vec3 direction, float limit, float epsilon, out float 
             vec4 pair = scene[slot];
             vec2 info = (index&1u)==0u ? pair.xy : pair.zw;
             vec3 f = q - vec3(cell);
-            float safe = abs(info.x) - width*(length(f-.5)+.001);
+            // The ball around the sampled center is empty. If we are
+            // inside, solve |off + d*t|^2 = radius^2 for the forward exit.
+            // Keep the distance bias and round the step slightly inward.
+            vec3 off = (f - .5) * width;
+            float radius = max(0., abs(info.x) - .001 * width);
+            float along = dot(d, off);
+            float inside = radius*radius - dot(off, off);
+            float safe = inside > 0. ?
+                (sqrt(inside*norm2 + along*along) - along) * (.999995 / norm2) : 0.;
             if (safe > width) {
                 t += safe;
                 continue;
             }
-            vec3 paths = mix((step(vec3(0),d)-f)*inv,vec3(1e30),equal(d,vec3(0)));
-            float exitT = t + max(0.,min(paths.x,min(paths.y,paths.z))) + width*.00025;
-            uint begin = floatBitsToUint(info.y);
-            uint end = floatBitsToUint((index&1u)==0u ? pair.w : scene[slot+1u].y);
+            uint tagged = floatBitsToUint(info.y);
+            uint begin = tagged & 0x7fffffffu;
+            uint end = floatBitsToUint((index&1u)==0u ? pair.w : scene[slot+1u].y) & 0x7fffffffu;
             if (begin > end || end > 4u*(size-h.z)) { sdfIncomplete(); return -1; }
+            vec3 boundary = step(vec3(0), d);
+            if (tagged != begin) {
+                // One packed pair of word offsets per child, relative to
+                // this cell. Do not step through a sibling's candidates.
+                if (end - begin < 64u) { sdfIncomplete(); return -1; }
+                uvec3 child = min(uvec3(max((lookup - vec3(cell))*4., vec3(0))), uvec3(3));
+                uint j = begin + child.x + 4u*child.y + 16u*child.z;
+                uint range = floatBitsToUint(scene[h.z + j/4u][j%4u]);
+                uint lo = range & 65535u, hi = range >> 16u;
+                if (lo < 64u || lo > hi || hi > end-begin) { sdfIncomplete(); return -1; }
+                end = begin + hi;
+                begin += lo;
+                boundary = (vec3(child) + boundary) * .25;
+            }
+            vec3 paths = mix((boundary-f)*inv, vec3(1e30), equal(d,vec3(0)));
+            float exitT = t + max(0.,min(paths.x,min(paths.y,paths.z))) + width*.00025;
             for (uint j=begin; j<end; ++j) {
                 uint id = floatBitsToUint(scene[h.z + j/4u][j%4u]);
                 if (id >= dims.w || id >= (size-h.w)/3u) { sdfIncomplete(); return -1; }
@@ -104,8 +134,15 @@ int sdfTrace(vec3 origin, vec3 direction, float limit, float epsilon, out float 
 #ifdef DDGI_METRICS
                 sdfTests++;
 #endif
-                float distance = sdfTriangle(p,d,scene[a].xyz,scene[a+1u].xyz,scene[a+2u].xyz);
+                float distance = sdfTriangle(p, turn, shear, aligned.z,
+                                             scene[a].xyz, scene[a+1u].xyz, scene[a+2u].xyz);
                 if (distance >= epsilon && distance < best) {
+                    // Let all three loops finish at their regular exits.
+                    if (anyHit) {
+                        end = j;
+                        stop = t;
+                        instance = footer.x;
+                    }
                     best = distance;
                     found = int(h.y+id);
                     sdfNormal = axes;

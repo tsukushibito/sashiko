@@ -3,7 +3,7 @@ int intersect(vec3 p, vec3 d, float limit, float epsilon, out float distance) {
 #ifdef DDGI_METRICS
   countRay(metricKind);
 #endif
-  return sdfTrace(p,d,limit,epsilon,distance);
+  return sdfTrace(p, d, limit, epsilon, false, distance);
 #else
   rayQueryEXT query;
 #ifdef DDGI_METRICS

@@ -6,6 +6,10 @@ pub type Triangle = [[f32; 3]; 3];
 const MAGIC: u32 = u32::from_le_bytes(*b"SDF1");
 const MAX_BYTES: usize = 1 << 30;
 pub const MAX_FIELDS: usize = 64;
+/// Tag on a cell's word offset. Its list starts with 4x4x4 packed ranges.
+/// The 1 GiB field limit leaves the high bit free even at maximum capacity.
+pub const SUBDIVIDED: u32 = 1 << 31;
+pub const SUBCELLS: usize = 4 * 4 * 4;
 fn invalid() -> io::Error {
     io::Error::new(InvalidData, "invalid DDGI distance field")
 }
@@ -25,8 +29,21 @@ pub struct SdfGrid {
     triangles: u32,
 }
 impl SdfGrid {
+    /// Reference capacity for an otherwise empty world with this grid,
+    /// including its material rows, pose and footer. The device range and
+    /// combined size of multiple grids still apply at preparation.
+    pub fn reference_capacity(cells: usize, triangles: usize) -> usize {
+        let rows = 3 + (cells / 2 + 1) + 4 + 1;
+        (MAX_BYTES / 16)
+            .saturating_sub(rows)
+            .saturating_sub(triangles.saturating_mul(5))
+            * 4
+    }
+
     /// Offline construction. Each offset starts a cell's conservative list of
-    /// triangle IDs. The last cell ends at indices.len().
+    /// triangle IDs. The last cell ends at indices.len(). For a SUBDIVIDED
+    /// cell each header word contains a relative start (low 16 bits) and
+    /// exclusive end (high 16 bits), in x-fastest order, header included.
     pub fn encode(
         origin: [f32; 3],
         width: f32,
@@ -107,22 +124,45 @@ impl SdfGrid {
         let vertices = references + n.div_ceil(4);
         if vertices + 3 * triangles as usize != bytes.len() / 16
             || !bytes.len().is_multiple_of(16)
-            || word(&bytes, 13) != 0
+            || word(&bytes, 13) & !SUBDIVIDED != 0
             || word(&bytes, 13 + count * 2) as usize != n
         {
             return Err(invalid());
         }
         for i in 0..count {
             let at = 12 + i * 2;
-            if !f32::from_bits(word(&bytes, at)).is_finite()
-                || word(&bytes, at + 1) > word(&bytes, at + 3)
-            {
+            let tagged = word(&bytes, at + 1);
+            let start = (tagged & !SUBDIVIDED) as usize;
+            let end = (word(&bytes, at + 3) & !SUBDIVIDED) as usize;
+            if !f32::from_bits(word(&bytes, at)).is_finite() || start > end || end > n {
+                return Err(invalid());
+            }
+            let base = references * 4 + start;
+            let len = end - start;
+            let mut first_id = 0;
+            if tagged & SUBDIVIDED != 0 {
+                if !(SUBCELLS..=u16::MAX as usize).contains(&len) {
+                    return Err(invalid());
+                }
+                let mut cursor = SUBCELLS;
+                for j in 0..SUBCELLS {
+                    let range = word(&bytes, base + j);
+                    let next = (range >> 16) as usize;
+                    if (range & 0xffff) as usize != cursor || next < cursor {
+                        return Err(invalid());
+                    }
+                    cursor = next;
+                }
+                if cursor != len {
+                    return Err(invalid());
+                }
+                first_id = SUBCELLS;
+            }
+            if (first_id..len).any(|j| word(&bytes, base + j) >= triangles) {
                 return Err(invalid());
             }
         }
-        if (0..n).any(|j| word(&bytes, references * 4 + j) >= triangles)
-            || (vertices * 4..bytes.len() / 4).any(|j| !f32::from_bits(word(&bytes, j)).is_finite())
-        {
+        if (vertices * 4..bytes.len() / 4).any(|j| !f32::from_bits(word(&bytes, j)).is_finite()) {
             return Err(invalid());
         }
         Ok(Self {
@@ -301,6 +341,40 @@ mod tests {
             SdfPose::encode(Some(SdfPose::IDENTITY)).unwrap()
         );
         assert!(scene.pose_offset(1).is_none());
+    }
+
+    #[test]
+    fn refined_cell_ranges_must_partition_only_their_own_faces() {
+        let face = [[0.; 3], [1., 0., 0.], [0., 1., 0.]];
+        let encode = |words: &[u32]| {
+            SdfGrid::encode(
+                [0.; 3],
+                1.,
+                [2, 1, 1],
+                &[(0., SUBDIVIDED), (0., 65)],
+                words,
+                &[face],
+                false,
+            )
+        };
+        // Only the last child and the adjoining flat cell see the face.
+        let mut words = vec![64 | 64 << 16; SUBCELLS];
+        words[63] = 64 | 65 << 16;
+        words.extend([0, 0]);
+        assert_eq!(encode(&words).unwrap().triangles().next(), Some(face));
+        for (at, bad) in [
+            (0, 63 | 64 << 16),  // addresses the header
+            (1, 65 | 65 << 16),  // gap
+            (2, 64 | 63 << 16),  // reversed range
+            (63, 64 | 66 << 16), // reaches the neighbor
+            (64, 1),             // invalid child face
+            (65, 1),             // invalid flat face
+        ] {
+            let mut corrupt = words.clone();
+            corrupt[at] = bad;
+            assert!(encode(&corrupt).is_err());
+        }
+        assert!(encode(&words[..SUBCELLS - 1]).is_err());
     }
 
     #[test]

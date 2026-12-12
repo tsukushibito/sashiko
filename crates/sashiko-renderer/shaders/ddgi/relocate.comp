@@ -41,7 +41,7 @@ float tracePlacement(vec3 p, vec3 d, float limit, out bool back) {
   ++queries;
 #endif
   float t;
-  int id = sdfTrace(p, d, limit, eps, t);
+  int id = sdfTrace(p, d, limit, eps, false, t);
   back = id >= 0 && dot(sdfNormal * scene[2u * uint(id)].xyz, d) > 0.;
   return t;
 #else
