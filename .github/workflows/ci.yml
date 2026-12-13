@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CI_SCRIPTS: ${{ inputs.sha && 'ci-controller/tools/ci' || 'tools/ci' }}
+
 jobs:
   changes:
     runs-on: ubuntu-24.04
@@ -213,7 +216,8 @@ jobs:
       - name: Build and exercise shared CPU jobs on native and browser workers
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked --release -p sashiko-jobs
+          # The Windows workspace already runs the default native unit and integration tests.
+          cargo test --locked --release -p sashiko-jobs --doc
           cargo run --locked --release -p sashiko-jobs --example frame_jobs
           rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
           python -B tools/jobs-web/build.py --experimental-rayon
@@ -295,6 +299,14 @@ jobs:
         with:
           lfs: false
           ref: ${{ needs.changes.outputs.sha }}
+      - &ci-scripts
+        uses: actions/checkout@v4
+        if: inputs.sha != ''
+        with:
+          ref: ${{ github.sha }}
+          path: ci-controller
+          sparse-checkout: tools/ci
+          lfs: false
       - uses: actions/setup-python@v5
         if: matrix.backend == 'cpu'
         with:
@@ -359,11 +371,11 @@ jobs:
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
       - name: Test optimized native backend execution
-        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && !(needs.changes.outputs.rust == 'true' && matrix.backend == 'vulkan,d3d12,presentation')
+        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12'))
         shell: pwsh
         env:
-          # The single-backend presentation lanes have room for both sets of tests.
-          TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || (matrix.backend == 'd3d12,presentation' && needs.changes.outputs.rust != 'true')) && 'shipping development' || 'shipping' }}
+          # The dual-backend development tests already run in the release workspace.
+          TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || matrix.backend == 'd3d12,presentation') && 'shipping development' || 'shipping' }}
         run: &native-release-tests |
           foreach ($mode in $env:TEST_MODES.Split(' ')) {
             $features = $env:BACKEND
@@ -413,21 +425,11 @@ jobs:
         run: cargo bench --locked -p sashiko-renderer-core --bench frame_memory --no-default-features --features memory-profiling -- cpu
       - name: Check the memory-profiling feature with both backends
         if: matrix.backend == 'vulkan,d3d12,presentation'
-        run: cargo clippy --locked --workspace --all-targets --no-default-features --features vulkan,d3d12,presentation,memory-profiling -- -D warnings
+        run: python -B "$env:CI_SCRIPTS/feature_checks.py" clippy "$env:BACKEND,memory-profiling"
       - name: Check independent diagnostic features
         if: runner.os == 'Windows' && (matrix.backend == 'vulkan' || matrix.backend == 'd3d12' || matrix.backend == 'd3d12,presentation')
         shell: pwsh
-        run: &diagnostic-checks |
-          $diagnostics = @('graph-diagnostics', 'development-validation')
-          if ($env:BACKEND.Contains('vulkan')) { $diagnostics += 'vulkan-diagnostics' }
-          if ($env:BACKEND.Contains('d3d12')) { $diagnostics += 'd3d12-diagnostics' }
-          if ($env:DIAGNOSTICS) { $diagnostics = $env:DIAGNOSTICS.Split(' ') }
-          foreach ($diagnostic in $diagnostics) {
-            Write-Host "Checking $env:BACKEND with $diagnostic"
-            $features = "$($env:BACKEND),$diagnostic"
-            cargo check --locked --workspace --all-targets --no-default-features --features $features
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        run: &diagnostic-checks python -B "$env:CI_SCRIPTS/feature_checks.py" diagnostics $env:BACKEND $env:DIAGNOSTICS
 
   linux-vulkan-release:
     needs: changes
@@ -441,6 +443,7 @@ jobs:
         with:
           lfs: false
           ref: ${{ needs.changes.outputs.sha }}
+      - *ci-scripts
       - run: rustup show active-toolchain
       - name: Cache release and Tracy dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -460,11 +463,7 @@ jobs:
         shell: pwsh
         env:
           TRACY_CONFIGS: vulkan,tracy vulkan,tracy,development-validation,graph-diagnostics
-        run: &tracy-tests |
-          foreach ($features in $env:TRACY_CONFIGS.Split(' ')) {
-            cargo clippy --locked --workspace --all-targets --no-default-features --features $features -- -D warnings
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        run: &tracy-tests python -B "$env:CI_SCRIPTS/feature_checks.py" clippy $env:TRACY_CONFIGS
 
   windows-workspace-tests:
     needs: changes
@@ -474,31 +473,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        targets: [unit, integration]
+        # Keep the two existing dependency cache namespaces. Linked artifacts
+        # are keyed separately by the selected tests and checked-out inputs.
+        include:
+          - targets: renderer
+            dependencies: unit
+          - targets: other
+            dependencies: integration
     env:
       CARGO_INCREMENTAL: "0"
-      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics
-      CI_SCRIPTS: ${{ inputs.sha && 'ci-controller/tools/ci' || 'tools/ci' }}
+      # The asset cooker enables shader-planning in the unsplit workspace.
+      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics${{ matrix.targets == 'renderer' && ',sashiko-renderer/shader-planning' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
           ref: ${{ needs.changes.outputs.sha }}
       - run: rustup show active-toolchain
-      - uses: actions/checkout@v4
-        if: inputs.sha != ''
-        with:
-          ref: ${{ github.sha }}
-          path: ci-controller
-          sparse-checkout: tools/ci
-          lfs: false
+      - *ci-scripts
       - name: Identify linked workspace artifacts
         id: inputs
         run: python -B "$env:CI_SCRIPTS/workspace_artifacts.py" key
       - name: Cache workspace test dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.targets }}
+          key: ${{ matrix.dependencies }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore linked workspace artifacts
         id: linked
@@ -522,45 +521,23 @@ jobs:
           else
             python -B "$CI_SCRIPTS/workspace_artifacts.py" prepare
           fi
-      - name: Test workspace integration targets
-        if: matrix.targets == 'integration'
-        env: &workspace-compiler-cache
+      - name: Test release workspace packages
+        env:
           SCCACHE_GHA_ENABLED: "true"
           RUSTC_WRAPPER: sccache
-        run: cargo test --locked --release --workspace --no-default-features --features $env:FEATURES --test '*'
-      - name: Test workspace unit targets
-        if: matrix.targets == 'unit'
-        env: *workspace-compiler-cache
+          TARGETS: ${{ matrix.targets }}
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $options = @('--locked', '--no-default-features', '--features', $env:FEATURES)
-          $metadata = cargo metadata --format-version 1 @options | ConvertFrom-Json
-          $targets = @('--lib', '--bins')
-          # Cargo --tests also includes examples and benches explicitly opted in to testing.
-          foreach ($package in $metadata.packages) {
-            if ($package.id -notin $metadata.workspace_members) { continue }
-            $enabled = ($metadata.resolve.nodes | Where-Object id -eq $package.id).features
-            foreach ($target in $package.targets) {
-              if (!$target.test -or $target.kind[0] -notin @('example', 'bench')) { continue }
-              if ($target.'required-features' | Where-Object { $_ -notin $enabled }) { continue }
-              $targets += @("--$($target.kind[0])", $target.name)
-            }
+          # Cargo --tests selects unit tests, integration tests and opted-in examples/benches.
+          # Use complementary package sets so new crates join the second set automatically.
+          $renderer = @('sashiko-renderer', 'sashiko-renderer-core')
+          $packages = @()
+          if ($env:TARGETS -eq 'renderer') {
+            foreach ($name in $renderer) { $packages += @('--package', $name) }
+          } else {
+            $packages += '--workspace'
+            foreach ($name in $renderer) { $packages += @('--exclude', $name) }
           }
-          cargo test --workspace --release @options @targets
-      - name: Test optimized dual-backend presentation in shipping
-        if: matrix.targets == 'unit' && contains(fromJSON(needs.changes.outputs.check_matrix).include.*.backend, 'vulkan,d3d12,presentation')
-        shell: pwsh
-        env:
-          BACKEND: vulkan,d3d12,presentation
-          TEST_MODES: shipping
-        run: *native-release-tests
-      - name: Test optimized D3D12 presentation with development validation
-        if: matrix.targets == 'integration' && contains(fromJSON(needs.changes.outputs.check_matrix).include.*.backend, 'd3d12,presentation')
-        shell: pwsh
-        env:
-          BACKEND: d3d12,presentation
-          TEST_MODES: development
-        run: *native-release-tests
+          cargo test --locked --release --tests --no-default-features --features $env:FEATURES @packages
       - name: Save validated linked workspace artifacts
         if: steps.linked.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -588,6 +565,7 @@ jobs:
         with:
           lfs: false
           ref: ${{ needs.changes.outputs.sha }}
+      - *ci-scripts
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - *cargo-cache

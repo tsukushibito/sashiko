@@ -505,18 +505,23 @@ push・PRでは `changes` のログが変更パスごとの選択理由を示し
 
 全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
 
-ウォーム時の目安は文書2分、通常Rust変更3分、全構成5分です。計測は実行開始から最後の対象ジョブの完了までとし、ランナー待ちを含めます。Windows Releaseの単体・統合は並行し、それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
+ウォーム時の目安は文書2分、通常Rust変更3分、全構成5分です。計測は実行開始から最後の対象ジョブの完了までとし、ランナー待ちを含めます。
+
+Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組にし、残りのワークスペースと並行して実行します。各組で `cargo test --release --tests` を1回実行し、単体・統合テストとテスト対象のサンプルやベンチを Cargo に選ばせます。新しいクレートは原則として後者に入ります。分割時にはクレートごとの有効な feature を `cargo tree` で元の一括ビルドと照合します。特に、クッカー経由で有効だった `shader-planning` はレンダラー側で明示します。
+
+それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
 再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
-フルCIでは Windows の両API併用時の独立診断4構成を既存のTracyジョブに2構成ずつ配分します。両API＋presentationのshipping試験とD3D12＋presentationの開発試験は、それぞれWindows Releaseの単体・統合ジョブでリンク済み成果物を再利用します。LinuxのCPU・Vulkanでは `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、testプロファイルのアサーションを有効にしたまま同じワークスペース試験を実行します。
 
-`sashiko-iodj` の全27ジョブ実測では、[変更前](https://github.com/tsukushibito/sashiko/actions/runs/47289890151)は17分36秒で、Windows両APIの診断が10分22秒でした。[最終構成の初回](https://github.com/tsukushibito/sashiko/actions/runs/47298219415)は5分13秒でWindows Release単体が最後でした。[同一SHAのウォーム実行](https://github.com/tsukushibito/sashiko/actions/runs/47299010374)はランナー待ち込み4分36秒で、最後はLinux Vulkanでした。開始から同ジョブ開始まで21秒、Cargo依存復元17秒、Clippy 42秒、ワークスペース試験156秒（ビルド98秒）でした。Windowsで移した2試験のビルドは復元後に0.21秒・0.23秒でした。
+Windows の表示対応ビルドは各バックエンドのジョブで最適化テストを実行します。両APIを有効にした開発検証は Windows Release のレンダラー側に含まれます。Linux の CPU・Vulkan では `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、test プロファイルのアサーションを有効にしたままワークスペース試験を実行します。
 
-各構成では全targetをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
+[独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。両API併用時の独立診断4構成は既存のTracyジョブに2構成ずつ配分します。
+
+通常の各バックエンド構成ではワークスペース全体の全ターゲットをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
-Tracyを有効にした構成では全targetをClippyで検査し、ReleaseのBistroでキャプチャ接続・コマンド処理のテストを実行します。Rust検証ジョブはバックエンドと試験の組み合わせごとにCargo依存のキャッシュを再利用します。
+共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。Rust検証ジョブはバックエンドと試験の組み合わせごとにCargo依存のキャッシュを再利用します。
 サンプルのCPU契約は代表構成で実行します。`windowed` の引数・再描画・終了処理、読戻しの容量と画素の判定は、Windowsの二API表示でDebugを1回実行します。実際の表示と最小化からの復帰は実機の `--smoke`・`--verify` で確認します。`frame_loop` の引数・容量・集計はLinux VulkanのReleaseで検証します。CPUのGraph構成例2本はLinuxでDebugのエントリーポイントを実行し、Releaseのテストで生成したパスを照合します。
 各backendは製品／開発検証＋dumpの両構成を確認し、Vulkanはrelease両構成と独立診断featureも確認します。
 これは表示の実GPU受入をCIで実行するという意味ではありません。
