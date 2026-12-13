@@ -1,6 +1,10 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
-use crate::{pbr::Transform, pbr_deferred::passes::inverse_bytes, pipeline::PipelineResult};
+use crate::{
+    pbr::{Sun, Transform},
+    pbr_deferred::passes::inverse_bytes,
+    pipeline::PipelineResult,
+};
 use sashiko_renderer_core::{
     capacity::GraphRequirements,
     graph::{BufferDesc, ImportImage},
@@ -10,78 +14,13 @@ use sashiko_renderer_core::{
 pub const MAX_MOTION_VOLUMES: usize = 32;
 pub const MOTION_MODULE: &str = "temporal_motion.comp";
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
-const ROWS: usize = CLOUDS + 4;
+const ROWS: usize = CLOUDS + 6;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
 const CAMERA: &str = "temporal projection";
 const MOTION: &str = "temporal motion";
 const HAZE: &str = "aerial perspective";
 const HISTORY: &str = "temporal history";
 const NEXT: &str = "next temporal history";
-
-/// Homogeneous aerial perspective. Scene-linear radiance and extinction per metre.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Haze([f32; 4]);
-impl Haze {
-    pub fn new([r, g, b]: [f32; 3], extinction: f32) -> Result<Self, GraphError> {
-        let values = [r, g, b, extinction];
-        if !values.iter().all(|v| v.is_finite() && *v >= 0.) {
-            return Err(GraphError::invalid_input(
-                "invalid atmospheric coefficients",
-            ));
-        }
-        Ok(Self(values))
-    }
-    /// Blend authored zones. Saturate weights outside the transition band.
-    pub fn blend(self, other: Self, weight: f32) -> Self {
-        if weight.is_nan() || weight <= 0. {
-            return self;
-        }
-        if weight >= 1. {
-            return other;
-        }
-        Self(std::array::from_fn(|i| {
-            let a = f64::from(self.0[i]);
-            let b = f64::from(other.0[i]);
-            (a + (b - a) * f64::from(weight)) as f32
-        }))
-    }
-}
-
-/// A world-space, Y-up cloud slab, evaluated before temporal reconstruction.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CloudLayer {
-    slab: [f32; 4],
-    sun: [f32; 3],
-    light: [f32; 3],
-}
-impl CloudLayer {
-    /// Base and top in metres, fractional coverage, extinction per metre,
-    /// direction towards the sun and scene-linear lit cloud radiance.
-    pub fn new(
-        [base, top]: [f32; 2],
-        coverage: f32,
-        extinction: f32,
-        sun: [f32; 3],
-        light: [f32; 3],
-    ) -> Result<Self, GraphError> {
-        let length = sun[0].hypot(sun[1]).hypot(sun[2]);
-        if !base.is_finite()
-            || !(0.01..=1e6).contains(&(top - base))
-            || !(0.0..=1.).contains(&coverage)
-            || !extinction.is_finite()
-            || extinction < 0.
-            || !length.is_normal()
-            || !light.iter().all(|v| v.is_finite() && *v >= 0.)
-        {
-            return Err(GraphError::invalid_input("invalid cloud layer"));
-        }
-        Ok(Self {
-            slab: [base, top, coverage, extinction],
-            sun: sun.map(|v| v / length),
-            light,
-        })
-    }
-}
 
 impl History {
     pub(crate) fn set_clouds(
@@ -102,8 +41,7 @@ impl History {
 #[derive(Clone)]
 pub struct TemporalPrograms {
     motion: ManagedProgram,
-    resolve: TemporalResolve,
-    atmosphere: Haze,
+    resolve: Option<TemporalResolve>,
 }
 impl TemporalPrograms {
     pub fn import(
@@ -113,14 +51,16 @@ impl TemporalPrograms {
     ) -> Result<Self, ShaderImportError> {
         Ok(Self {
             motion: program::motion(format, motion)?,
-            resolve: TemporalResolve::import(format, resolve)?,
-            atmosphere: Haze::default(),
+            resolve: Some(TemporalResolve::import(format, resolve)?),
         })
     }
-    /// Homogeneous aerial perspective. Supply scene-linear radiance and extinction per metre.
-    pub fn with_haze(mut self, radiance: [f32; 3], extinction: f32) -> Result<Self, GraphError> {
-        self.atmosphere = Haze::new(radiance, extinction)?;
-        Ok(self)
+    /// Run the depth-based atmospheric pass without jitter, history images or
+    /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
+    pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
+        Ok(Self {
+            motion: program::motion(format, motion)?,
+            resolve: None,
+        })
     }
     pub(crate) fn reserve(&self, p: &mut Preparation, [w, h]: [u32; 2]) -> Result<(), GraphError> {
         let desc = ImageDesc::rgba16_float(w, h);
@@ -133,15 +73,19 @@ impl TemporalPrograms {
             name_bytes: 2 * CAMERA.len(),
             ..Default::default()
         })?;
-        for name in [MOTION, HAZE, NEXT] {
+        for name in [MOTION, HAZE] {
             p.reserve_transient_image(name, desc)?;
         }
         p.reserve_dispatch(MOTION, &self.motion)?;
+        let Some(resolve) = &self.resolve else {
+            return Ok(());
+        };
+        p.reserve_transient_image(NEXT, desc)?;
         p.reserve_image(desc, 2)?;
         for name in [HISTORY, NEXT] {
             p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
         }
-        self.resolve.reserve(p)
+        resolve.reserve(p)
     }
 }
 
@@ -161,7 +105,7 @@ impl Default for Pose {
 
 #[derive(Default)]
 pub(crate) struct History {
-    pub(crate) haze: Option<Haze>,
+    pub(crate) atmosphere: Option<Atmosphere>,
     clouds: Option<(CloudLayer, [f32; 2])>,
     images: [Option<ImportImage>; 2],
     view: Option<ViewInput>,
@@ -173,7 +117,7 @@ pub(crate) struct History {
 }
 impl History {
     pub(crate) fn begin(&mut self) -> &mut Self {
-        self.haze = None;
+        self.atmosphere = None;
         self.clouds = None;
         self.pending = None;
         self.current.len = 0;
@@ -208,13 +152,18 @@ impl History {
         &self,
         view: ViewInput,
         extent: [u32; 2],
+        programs: &TemporalPrograms,
     ) -> Result<ViewInput, GraphError> {
         if matches!(view.projection(), crate::pbr::Projection::Orthographic) {
             return Err(GraphError::invalid_input(
                 "temporal reconstruction requires perspective",
             ));
         }
-        jittered_view(view, extent, self.index)
+        if programs.resolve.is_some() {
+            jittered_view(view, extent, self.index)
+        } else {
+            Ok(view)
+        }
     }
     pub(crate) fn set_pose(&mut self, pose: &[Transform]) -> Result<(), GraphError> {
         let dst = self
@@ -226,23 +175,15 @@ impl History {
         self.current.len = pose.len();
         Ok(())
     }
-    fn constants(
-        &self,
-        view: ViewInput,
-        mut haze: [f32; 4],
-    ) -> Result<[[f32; 4]; ROWS], GraphError> {
+    fn constants(&self, view: ViewInput, sun: Sun) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
         data[..4].copy_from_slice(&inverse(view.clip_from_world())?);
-        for c in &mut haze[..3] {
-            *c = (*c * view.pre_exposure).min(65504.);
-        }
-        data[8] = haze;
         if let Some(last) = self
             .view
             .filter(|v| v.pre_exposure == view.pre_exposure && self.prior.len == self.current.len)
         {
             data[4..8].copy_from_slice(&last.clip_from_world());
-            data[9] = [1., self.current.len as f32, 0., 0.];
+            data[9][..2].copy_from_slice(&[1., self.current.len as f32]);
             for (i, region) in data[10..]
                 .as_chunks_mut::<7>()
                 .0
@@ -262,16 +203,28 @@ impl History {
                 }
             }
         }
+        let [ex, ey, ez] = view.eye();
+        if let Some(air) = self.atmosphere {
+            let (aerosols, profile) = air.coefficients(ey);
+            data[8] = aerosols;
+            data[9][2..].copy_from_slice(&profile);
+        }
+        if self.atmosphere.is_some() || self.clouds.is_some() {
+            // Share the scene's calibrated sunlight. Phase functions in the
+            // shader include a factor of pi to match this Lambertian scale.
+            let scale = view.pre_exposure / std::f32::consts::PI;
+            let [r, g, b] = sun.rgb_lux().map(|v| (v * scale).min(65504.));
+            let [sx, sy, sz] = sun.direction();
+            data[CLOUDS + 1] = [sx, sy, sz, 0.];
+            data[CLOUDS + 2] = [r, g, b, 0.];
+            let illumination = Atmosphere::daylight(data[9][3], sy, [r, g, b]);
+            data[CLOUDS + 4..].copy_from_slice(&illumination);
+            data[CLOUDS + 3] = [ex, ey, ez, (((self.index % 8) * 5) % 8) as f32 / 8.];
+        }
         if let Some((layer, [x, z])) = self.clouds {
-            let [r, g, b] = layer.light.map(|v| (v * view.pre_exposure).min(65504.));
-            let [sx, sy, sz] = layer.sun;
-            let [ex, ey, ez] = view.eye();
-            data[CLOUDS..].copy_from_slice(&[
-                layer.slab,
-                [sx, sy, sz, x],
-                [r, g, b, z],
-                [ex, ey, ez, (((self.index % 8) * 5) % 8) as f32 / 8.],
-            ]);
+            data[CLOUDS] = layer.0;
+            data[CLOUDS + 1][3] = x;
+            data[CLOUDS + 2][3] = z;
         }
         Ok(data)
     }
@@ -280,13 +233,17 @@ impl History {
         programs: &TemporalPrograms,
         g: &mut Graph,
         view: ViewInput,
+        sun: Sun,
         depth: ImageHandle,
         hdr: ImageHandle,
     ) -> Result<ImageHandle, GraphError> {
         let desc = g.image_desc(hdr)?;
-        let bytes = self
-            .constants(view, self.haze.unwrap_or(programs.atmosphere).0)?
-            .map(|row| row.map(f32::to_le_bytes));
+        let mut rows = self.constants(view, sun)?;
+        if programs.resolve.is_none() {
+            // A spatial filter cannot accumulate jittered cloud samples.
+            rows[CLOUDS + 3][3] = -1.;
+        }
+        let bytes = rows.map(|row| row.map(f32::to_le_bytes));
         let buffer = g.buffer(CAMERA, BufferDesc { size: SIZE })?;
         g.upload_buffer(CAMERA, buffer, 0, bytes.as_flattened().as_flattened())?;
         let velocity = g.image(MOTION, desc)?;
@@ -317,6 +274,9 @@ impl History {
                 image(1, 1, scene)?,
             ],
         )?;
+        let Some(resolve) = &programs.resolve else {
+            return Ok(scene);
+        };
         let previous = if let Some(p) = &self.images[self.last] {
             g.import_image(HISTORY, p)?
         } else {
@@ -327,9 +287,7 @@ impl History {
         } else {
             g.image(NEXT, desc)?
         };
-        programs
-            .resolve
-            .record(g, scene, velocity, previous, next)?;
+        resolve.record(g, scene, velocity, previous, next)?;
         g.export_image(next)?;
         self.pending = Some((next, view));
         Ok(next)
@@ -347,19 +305,6 @@ fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn haze_blend_is_bounded_and_overrides_last_one_frame() {
-        let a = Haze::default();
-        assert!(Haze::new([1.; 3], -1.).is_err());
-        assert!(Haze::new([f32::NAN; 3], 1.).is_err());
-        let b = Haze::new([2.; 3], 0.01).unwrap();
-        assert_eq!(a.blend(b, 0.5), Haze([1., 1., 1., 0.005]));
-        assert_eq!(a.blend(b, f32::NAN), a);
-        assert_eq!(a.blend(b, 2.), b);
-        let mut history = History::default();
-        history.begin().haze = Some(b);
-        assert!(history.begin().haze.is_none());
-    }
     fn perspective() -> ViewInput {
         ViewInput::new(
             [
@@ -381,23 +326,22 @@ mod tests {
         let mut view = perspective();
         view.pre_exposure = 0.5;
         let mut h = History::default();
-        let cloud = |base| CloudLayer::new([base, 120.], 0.52, 0.06, [1., 2., 0.], [7000.; 3]);
+        let cloud = |base| CloudLayer::new([base, 120.], 0.52, 0.06);
         assert!(cloud(121.).is_err() && cloud(f32::NAN).is_err());
         assert!(h.set_clouds(cloud(55.).unwrap(), [f32::NAN, 0.]).is_err());
         h.set_clouds(cloud(55.).unwrap(), [5., 8.]).unwrap();
-        let sky = h.constants(view, [0.; 4]).unwrap();
+        let sun = Sun::from_rgb_lux([0., 1., 0.], [7000.; 3]).unwrap();
+        h.atmosphere = Some(Atmosphere::new(0.003, 80., [1.; 3]).unwrap());
+        let sky = h.constants(view, sun).unwrap();
+        assert_eq!(sky[8], [1., 1., 1., 0.003]);
+        assert_eq!(sky[9][2..], [80., 1.]);
         assert_eq!(sky[CLOUDS], [55., 120., 0.52, 0.06]);
-        assert_eq!(sky[CLOUDS + 1][3], 5.);
-        assert_eq!(
-            sky[CLOUDS + 2],
-            [
-                7000. * view.pre_exposure,
-                7000. * view.pre_exposure,
-                7000. * view.pre_exposure,
-                8.
-            ]
-        );
-        assert_eq!(h.begin().constants(view, [0.; 4]).unwrap()[CLOUDS], [0.; 4]);
+        assert_eq!(sky[CLOUDS + 1], [0., 1., 0., 5.]);
+        let lit = 7000. * (view.pre_exposure / std::f32::consts::PI);
+        assert_eq!(sky[CLOUDS + 2], [lit, lit, lit, 8.]);
+        let reset = h.begin().constants(view, sun).unwrap();
+        assert_eq!(reset[CLOUDS], [0.; 4]);
+        assert_eq!(reset[9][2], 0.);
     }
 
     #[test]
@@ -409,19 +353,19 @@ mod tests {
                 .is_err()
         );
         h.set_pose(&[Transform::IDENTITY]).unwrap();
-        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
         h.view = Some(view);
         h.prior = h.current;
         let moved = Transform::new([[2., 0., 0., 9.], [0., 1., 0., 2.], [0., 0., 1., 0.]]).unwrap();
         h.begin().set_pose(&[moved]).unwrap();
-        let data = h.constants(view, [0.; 4]).unwrap();
+        let data = h.constants(view, Sun::OFF).unwrap();
         assert_eq!(data[9], [1., 1., 0., 0.]);
         assert_eq!(data[11], [0.5, 0., 0., -4.5]);
         assert_eq!(data[14], [1., 0., 0., 0.]);
         view.pre_exposure *= 2.;
-        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
         view.pre_exposure *= 0.5;
         h.cut();
-        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
     }
 }

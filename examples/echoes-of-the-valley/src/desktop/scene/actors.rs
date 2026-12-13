@@ -48,8 +48,8 @@ impl Cast {
         prepared.push(skin);
         let rock = lib.paint("cliff_side", [0.69, 0.54, 0.4], 0.)?;
         let slab = lib.shape(cube()?, rock)?;
-        let stone = lib.shape(globe(false, true)?, rock)?;
-        let ball = lib.meshes.create(globe(false, false)?)?;
+        let stone = lib.shape(globe(true)?, rock)?;
+        let ball = lib.meshes.create(globe(false)?)?;
         let gold = lib.solid(ball, [1., 0.49, 0.065], 23500.)?;
         let cyan = lib.solid(ball, [0.07, 0.89, 1.], 27500.)?;
         let red = lib.solid(ball, [1., 0.05, 0.01], 39500.)?;

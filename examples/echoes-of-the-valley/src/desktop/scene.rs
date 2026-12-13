@@ -67,7 +67,6 @@ impl Maps {
             "gravelly_sand-normal",
             "cliff_side",
             "cliff_side-normal",
-            "sky",
             "glyphs",
             "bush",
             "trunk",
@@ -170,15 +169,10 @@ impl Library {
         p.factors.emissive_nits = color.map(|v| v * glow);
         if !name.is_empty() {
             let texture = self.maps.images[name].snapshot().clone();
-            if name == "sky" {
-                p.textures.emissive = Some(texture.into());
-                p.factors.base_color = [0., 0., 0., 1.];
-            } else {
-                p.textures.base_color = Some(texture.into());
-                if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
-                    p.textures.normal = Some(n.snapshot().clone().into());
-                    p.factors.normal_scale = 0.65;
-                }
+            p.textures.base_color = Some(texture.into());
+            if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
+                p.textures.normal = Some(n.snapshot().clone().into());
+                p.factors.normal_scale = 0.65;
             }
         }
         if name == "bush" {
@@ -207,11 +201,10 @@ pub struct View {
     landscape: Vec<Placement>,
     cover: stream::Cover,
     palette: landscape::Palette,
-    air: [temporal::Haze; 3],
+    air: [temporal::Atmosphere; 3],
     clouds: Option<temporal::CloudLayer>,
     opened: Instant,
     actors: actors::Cast,
-    sky: Piece,
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
@@ -272,16 +265,12 @@ impl View {
                 Some(&read(CanvasFragment::Image.module())?),
                 Some(&read(CanvasFragment::Fill.module())?),
             )?);
-        if !fxaa {
-            assets = assets.with_temporal_programs(
-                temporal::TemporalPrograms::import(
-                    format,
-                    &read(temporal::MOTION_MODULE)?,
-                    &read(temporal::MODULE)?,
-                )?
-                .with_haze([5900., 7000., 8400.], 0.0027)?,
-            );
-        }
+        let motion = read(temporal::MOTION_MODULE)?;
+        assets = assets.with_temporal_programs(if fxaa {
+            temporal::TemporalPrograms::atmosphere_only(format, &motion)?
+        } else {
+            temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
+        });
         assets.agx_lut = Some(&lut);
         let mut renderer = WindowRenderer::new_configured(
             window,
@@ -298,9 +287,7 @@ impl View {
             materials,
             maps,
         };
-        let sky_paint = lib.paint("sky", [0.84, 0.96, 1.], 17800.)?;
-        let sky = lib.shape(globe(true, false)?, sky_paint)?;
-        let mut prepared = vec![sky.object(Transform::IDENTITY)];
+        let mut prepared = Vec::new();
         let (landscape, palette) = landscape::generate(&mut lib, folder)?;
         let cover = stream::Cover::open(&mut lib, folder, palette)?;
         palette.prepare(&mut prepared);
@@ -315,20 +302,13 @@ impl View {
             cover,
             palette,
             opened: Instant::now(),
-            clouds: (!clear_sky && !fxaa).then_some(temporal::CloudLayer::new(
-                [64., 110.],
-                0.52,
-                0.059,
-                [0.61, 0.65, -0.47],
-                [15300., 14900., 14000.],
-            )?),
+            clouds: (!clear_sky).then_some(temporal::CloudLayer::new([64., 110.], 0.52, 0.059)?),
             air: [
-                temporal::Haze::new([6100., 7300., 8800.], 0.0025)?,
-                temporal::Haze::new([8500., 6500., 4650.], 0.0055)?,
-                temporal::Haze::new([5300., 6950., 9300.], 0.0068)?,
+                temporal::Atmosphere::new(0.0018, 23., [0.92, 0.97, 1.])?,
+                temporal::Atmosphere::new(0.0043, 29., [1., 0.79, 0.48])?,
+                temporal::Atmosphere::new(0.0055, 22., [0.9, 0.97, 1.])?,
             ],
             actors,
-            sky,
             prepared,
             visible,
             sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
@@ -386,9 +366,6 @@ impl View {
         }
         let v = &mut self.visible;
         v.clear();
-        let mut sky = self.sky.object(pose(g.view.eye, Vec3::ONE * 810., 0.));
-        sky.casts_shadow = false;
-        v.push(sky);
         self.cover.draw(g, focus, high, v);
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {
@@ -480,7 +457,7 @@ impl View {
         let dust = 1. - dist(eye, [-158., 42.]) / 125.;
         let mist = 1. - dist(eye, [160., 10.]) / 96.;
         let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
-        frame.set_haze(
+        frame.set_atmosphere(
             self.air[0]
                 .blend(self.air[1], dust * drift)
                 .blend(self.air[2], mist * drift),

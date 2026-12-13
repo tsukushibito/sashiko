@@ -79,7 +79,9 @@ cargo test --locked --release -p echoes-of-the-valley
 
 Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/current.md#echoes)
 
-時間的 AA を使う標準設定では雲が風で動きます。`--clear-sky` で体積雲だけをオフにできます。`--fxaa` では霞と体積雲を合成しません。`capture` ビルドは `--look-up` でタイトルの視点を空に向けられます。`capture,editor` では `--editor --sculpt-preview` で半径 12 m の隆起を 3 回試せます。自動保存はしません。
+標準設定と `--fxaa` の両方で、空、遠景の霞、風で動く雲に[共通の大気モデル](../design/open-world-action.md#大気散乱)を使います。軽くしたいときは `--clear-sky` で体積雲だけをオフにできます。以前の素材から更新する場合は `prepare.py` を再実行して新しいシェーダーを用意してください。
+
+`capture` ビルドでは `--look-up` でタイトルの視点を空に向けられます。`--gpu-profile --frames 360` を付けると、終了時に各フレームの描画グラフの GPU 時間（ns）と描画回数を出力します。計測専用に提示ごとに完了を待つため、通常のフレームレート測定や撮影とは分けてください。`capture,editor` では `--editor --sculpt-preview` で半径 12 m の隆起を 3 回試せます。自動保存はしません。
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
 

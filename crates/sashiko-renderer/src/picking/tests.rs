@@ -9,8 +9,6 @@ use sashiko_renderer_core::{
     runtime::{Runtime, RuntimeConfig, RuntimeLimits},
 };
 use std::{error::Error, num::NonZeroUsize, time::Duration};
-#[path = "../../examples/support/validation.rs"]
-mod validation;
 
 // Two independent views consume one compute output. Read back both raster
 // results and every attribute, including the tail of a second workgroup.
@@ -182,7 +180,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
     assert!(bytes[65 * 48..].iter().all(|&byte| byte == 0));
     drop(done);
     runtime.delete(key)?;
-    validation::check_validation(runtime)
+    crate::validation::check_validation(runtime)
 }
 
 #[cfg(feature = "vulkan")]

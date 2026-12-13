@@ -177,6 +177,10 @@ impl std::error::Error for AssetPrepareError {
     }
 }
 
+#[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+#[path = "../examples/support/validation.rs"]
+mod validation;
+
 #[cfg(test)]
 mod tests {
     use super::*;

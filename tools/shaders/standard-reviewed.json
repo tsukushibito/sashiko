@@ -45,7 +45,7 @@
     "post/output/sdr.frag.hlsl": "8e0bbf0597076036e82e8bb301cc9d5cfef94cf0f6ce18ed39b099b5bc0712b8",
     "post/output/sdr_fxaa.frag.hlsl": "5d73aacfbbae5d6d608d163ed7584f5f4a98f86a5f398cf56e8a222334002cc6",
     "post/output/tone_neutral.frag.hlsl": "0496d7c6ed4dd71ea040c7d5df3c2b51dc91321cdb227dc128044af8476f5588",
-    "post/temporal_motion.comp.hlsl": "ee566a3bbd2a1cc5a3f925171ad3d1977c322e17252b877bb8a4df088c36fecb",
+    "post/temporal_motion.comp.hlsl": "dd70af56b5e8723652a4b8fcd4d7b71d17184757562ba787328f4eec4a3b1922",
     "post/temporal_resolve.comp.hlsl": "c7330e3939eed3c0d66d5b0fe7987d28fa8a46a9dc3db1a22fa3a57a313eef1c",
     "shadow/rect_shadow.hlsli": "9d4cc8f1c9914626b883b9a948851a3ff3a89357b7a32c851884cf92a35e553f",
     "shadow/shadow.frag.hlsl": "ee4e04d1f7af65bb5c864ffd7db01f3a11e48822f794f63a4438735f7eaae75f",
@@ -231,10 +231,10 @@
       "spirv-reflection.json": "3efe3fec9c880df4d16cbebb1f3eaa7f58f7a94800a53fb2668fa3de2278309e"
     },
     "temporal_motion.comp": {
-      "spv": "279bcc69ed4bccec6c1562b5b1e9a725c57f7c680db028efb4eb73d9094e0491",
-      "dxil": "509bd77b2da1226da2f1aea85905fdd2a32781d5606234505e2a65469a1299cd",
-      "reflection.txt": "4395f721b18a58db91d116f007289e4dd4fe672daa0eba8b59893de2a2a47f4b",
-      "spirv-reflection.json": "16d5197997202ae5c04f274bd973e17e2121caa8ad9c9b0d7584b47f8f4b3002"
+      "spv": "9308bf57886c9cfd49825170be85dc3adf942f390d5175906d52417821f6bb81",
+      "dxil": "d997e7fb47ab3a1171fe8322b5dbbab0f4d11d4044e6a3c0b3b4d533e8a6b6e4",
+      "reflection.txt": "2fe4c22809447b79de58b832dcef0179728e64ad743f557aab40cb9448c30ad7",
+      "spirv-reflection.json": "2bd68a33fb94bde32358fff9a3833e10910cb221b7a58892d0f66bcd0798bcfc"
     },
     "temporal_resolve.comp": {
       "spv": "dbbf3a7f094c8403097e84d854af94b1fd1078bc2a475f003b3c0afe9d08c6fb",

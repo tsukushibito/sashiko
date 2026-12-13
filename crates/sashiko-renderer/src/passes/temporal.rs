@@ -9,11 +9,15 @@ use sashiko_renderer_core::{
     program::{ManagedProgram, ShaderImportError},
 };
 
+mod atmosphere;
+#[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+mod atmosphere_gpu;
 mod history;
 #[allow(unsafe_code)]
 mod program;
+pub use atmosphere::{Atmosphere, CloudLayer};
 pub(crate) use history::History;
-pub use history::{CloudLayer, Haze, MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
+pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
 
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";

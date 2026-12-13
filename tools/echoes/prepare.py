@@ -130,7 +130,6 @@ def cook(cache, out):
         texture(out, name, image)
     for name in ["cliff_side", "cliff_side-normal", "gravelly_sand", "gravelly_sand-normal"]:
         texture(out, name, Image.open(cache / (name + ".jpg")).convert("RGBA"))
-    texture(out, "sky", Image.open(cache / "goegap.jpg").resize((4096, 2048)).convert("RGBA"))
 
 
 def region_assets(out):

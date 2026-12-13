@@ -46,6 +46,17 @@ fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
     let [x, y, z] = n.cross(t).cross(n).normalize_or_zero().to_array();
     PbrVertex::new(p.to_array(), n.to_array(), [x, y, z, 1.], uv).unwrap()
 }
+// The same slope must face the sun on both sides of the streaming boundary.
+fn terrain_vertex(p: Vec3, height: impl Fn(f32, f32) -> f32) -> PbrVertex {
+    let (x, z) = (p.x(), p.z());
+    let normal = Vec3::new(
+        height(x - 1., z) - height(x + 1., z),
+        2.,
+        height(x, z - 1.) - height(x, z + 1.),
+    );
+    vert(p, normal, [x / 5., z / 5.])
+}
+
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
 /// neighbours change resolution independently.
 pub fn proxy(i: usize) -> Result<MeshData> {
@@ -59,7 +70,7 @@ pub fn proxy(i: usize) -> Result<MeshData> {
     let mut v: Vec<_> = grid
         .vertices()
         .iter()
-        .map(|&p| vert(p, Vec3::Y, [p.x() / 5., p.z() / 5.]))
+        .map(|&p| terrain_vertex(p, ground))
         .collect();
     let mut indices = grid.triangles().as_flattened().to_vec();
     for j in 0..25u32 {
@@ -72,7 +83,7 @@ pub fn proxy(i: usize) -> Result<MeshData> {
             let k = v.len() as u32;
             for index in [a, b] {
                 let p = grid.vertices()[index as usize] - Vec3::Y * 16.;
-                v.push(vert(p, Vec3::Y, [p.x() / 5., p.z() / 5.]));
+                v.push(terrain_vertex(p, ground));
             }
             indices.extend([a, b, k, k, b, k + 1]);
         }
@@ -86,15 +97,7 @@ pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
     let vertices: Vec<_> = grid
         .vertices()
         .iter()
-        .map(|&p| {
-            let (x, z) = (p.x(), p.z());
-            let normal = Vec3::new(
-                ground(x - 1., z) - ground(x + 1., z),
-                2.,
-                ground(x, z - 1.) - ground(x, z + 1.),
-            );
-            vert(p, normal, [x / 5., z / 5.])
-        })
+        .map(|&p| terrain_vertex(p, ground))
         .collect();
     // Partition the actual collider triangles. Both materials share positions and normals.
     let mut soil = Vec::new();
@@ -132,8 +135,8 @@ pub fn cube() -> Result<MeshData> {
     }
     Ok(MeshData::pbr(&v, &idx)?)
 }
-fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, sky: bool, irregular: bool) {
-    let steps = if sky { 56 } else { 10 };
+fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, irregular: bool) {
+    let steps = 10;
     let offset = v.len() as u32;
     for j in 0..=steps {
         let w = j as f32 / steps as f32;
@@ -147,27 +150,19 @@ fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, sky: bool, irregular: bool
             } else {
                 1.
             };
-            v.push(vert(
-                n * r,
-                if sky { -n } else { n },
-                [u, if sky { w * 0.68 } else { w }],
-            ));
+            v.push(vert(n * r, n, [u, w]));
             if i < steps * 2 && j < steps {
                 let k = offset + j * (steps * 2 + 1) + i;
                 let l = k + steps * 2 + 1;
-                if sky {
-                    idx.extend([k, l, k + 1, k + 1, l, l + 1]);
-                } else {
-                    idx.extend([k, k + 1, l, k + 1, l + 1, l]);
-                }
+                idx.extend([k, k + 1, l, k + 1, l + 1, l]);
             }
         }
     }
 }
-pub fn globe(sky: bool, rough: bool) -> Result<MeshData> {
+pub fn globe(rough: bool) -> Result<MeshData> {
     let mut v = vec![];
     let mut i = vec![];
-    sphere(&mut v, &mut i, sky, rough);
+    sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
 pub const BONES: usize = 10;
@@ -305,7 +300,7 @@ pub fn costume() -> Result<MeshData> {
     let mut idx = vec![];
     let mut w = vec![];
     for bone in 0..BONES {
-        sphere(&mut v, &mut idx, false, false);
+        sphere(&mut v, &mut idx, false);
         w.resize(
             v.len(),
             JointWeights {

@@ -950,11 +950,11 @@ impl Frame<'_> {
         Ok(())
     }
 
-    /// Override aerial perspective for this frame before drawing the scene.
+    /// Use daylight scattering on depth-clear pixels, surfaces and clouds for this frame.
     /// Ignored without temporal programs.
-    pub fn set_haze(&mut self, haze: crate::passes::temporal::Haze) {
+    pub fn set_atmosphere(&mut self, atmosphere: crate::passes::temporal::Atmosphere) {
         if let Some(h) = self.temporal.as_mut() {
-            h.haze = Some(haze);
+            h.atmosphere = Some(atmosphere);
         }
     }
 
@@ -1040,9 +1040,9 @@ impl Frame<'_> {
         };
         camera.camera.pre_exposure = gain;
         if !self.film_capture
-            && let Some(h) = self.temporal.as_ref()
+            && let (Some(h), Some(progs)) = (self.temporal.as_ref(), &self.programs.temporal)
         {
-            camera.camera = h.project(camera.camera, camera.extent)?;
+            camera.camera = h.project(camera.camera, camera.extent, progs)?;
         }
         let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
@@ -1057,6 +1057,7 @@ impl Frame<'_> {
                 progs,
                 self.recording.graph(),
                 camera.camera,
+                input.sun,
                 images
                     .depth
                     .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,

@@ -170,6 +170,8 @@ struct Session {
     #[cfg(feature = "capture")]
     shot: Option<(PathBuf, u64)>,
     #[cfg(feature = "capture")]
+    profile: Option<sashiko::profiling::WindowTimings>,
+    #[cfg(feature = "capture")]
     resize_check: Option<u8>,
     frames: u64,
 }
@@ -430,6 +432,17 @@ impl WindowGame<Controls> for Session {
         };
         #[cfg(not(feature = "capture"))]
         let outcome = self.renderer.draw(draw)?;
+        #[cfg(feature = "capture")]
+        if let Some(profile) = &mut self.profile {
+            // Only the isolated GPU benchmark serializes presentation. Pending
+            // queries and completed samples share the presenter's slots.
+            if matches!(outcome, PresentOutcome::Presented { .. })
+                && !self.renderer.wait_idle(Duration::from_secs(15))?
+            {
+                return Err("GPU profile drain timed out".into());
+            }
+            profile.poll(&mut self.renderer);
+        }
         Ok(match outcome {
             PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
             PresentOutcome::RecreateRequired => Presentation::Resize,
@@ -661,6 +674,8 @@ pub fn run() -> Result<()> {
         #[cfg(feature = "capture")]
         resize_check: has("--check-resize").then_some(0),
         #[cfg(feature = "capture")]
+        profile: None,
+        #[cfg(feature = "capture")]
         shot: arg("--shot").map(|path| {
             (
                 path.into(),
@@ -674,6 +689,12 @@ pub fn run() -> Result<()> {
     if session.shot.is_some() {
         session.renderer.prepare_capture(session.view.assets())?;
     }
+    #[cfg(feature = "capture")]
+    if has("--gpu-profile") {
+        let count = limit.ok_or("--gpu-profile requires --frames")?;
+        session.renderer.set_profiling(true)?;
+        session.profile = Some(sashiko::profiling::WindowTimings::new(count));
+    }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
     #[cfg(feature = "memory-profiling")]
     if let Some(base) = session.baseline {
@@ -685,6 +706,16 @@ pub fn run() -> Result<()> {
     }
     session.cursor(false)?;
     result?;
+    #[cfg(feature = "capture")]
+    if let Some(profile) = session.profile.take() {
+        use sashiko_renderer::core::profiling::GpuTiming;
+        for (graph, _) in profile.finish(session.frames as usize)? {
+            let GpuTiming::Available { elapsed, .. } = graph.gpu else {
+                return Err("missing GPU graph time".into());
+            };
+            println!("gpu_ns {} draws {}", elapsed.as_nanos(), graph.raster_draws);
+        }
+    }
     #[cfg(feature = "capture")]
     if session.shot.is_some() {
         session.renderer.wait_idle(Duration::from_secs(15))?;

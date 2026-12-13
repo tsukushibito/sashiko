@@ -156,7 +156,7 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
     let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
     let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
     let slab = lib.shape(cube()?, stone)?;
-    let rock = lib.shape(globe(false, true)?, stone)?;
+    let rock = lib.shape(globe(true)?, stone)?;
     let amber = lib.solid(slab.mesh, [1., 0.52, 0.09], 7300.)?;
     let canvas = lib.solid(slab.mesh, [0.72, 0.40, 0.15], 0.)?;
     let timber = lib.solid(slab.mesh, [0.14, 0.054, 0.022], 0.)?;
