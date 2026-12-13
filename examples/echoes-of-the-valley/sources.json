@@ -1,0 +1,106 @@
+{
+  "gravelly_sand.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_diff_1k.jpg",
+    "bc1624594ce807f04eaa023f6f9df93ffefd20904570cd46ca302b954ef80eec"
+  ],
+  "gravelly_sand-normal.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_nor_gl_1k.jpg",
+    "7ccb08525d46520a6d00262f4f73483b3569cc6cbc2908da069f033290d1c2f8"
+  ],
+  "cliff_side.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cliff_side/cliff_side_diff_1k.jpg",
+    "5c6858541108fc34e5726ecf4d8d942d6301155c489e7341619260f2909570c5"
+  ],
+  "cliff_side-normal.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cliff_side/cliff_side_nor_gl_1k.jpg",
+    "28583860810a7d6d8ffddeaaff463408fc580338fd5a92c67b058207e75375a3"
+  ],
+  "goegap.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/goegap.jpg",
+    "62919c5b11e78a52e0ce320b0d425bc44f9beb153bc6b0e561cc4115df60ddd1"
+  ],
+  "goegap.hdr": [
+    "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/goegap_1k.hdr",
+    "56bb97ac7fcbfcbc91116adfb96e26b9da54475dabb7ec2c442f41bf99cda085"
+  ],
+  "flower_gazania.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/flower_gazania/flower_gazania_1k.gltf",
+    "73c7f4094f2ad78ddfbe6373f8372ddb736a5d9fc6485db08ae32301edc95a24"
+  ],
+  "flower_gazania.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/flower_gazania/flower_gazania.bin",
+    "a3864c51fce2dacb01629a0c364730e5988ac5a7a937acc0e2635c946d786797"
+  ],
+  "flower_gazania_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_gazania/flower_gazania_diff_1k.jpg",
+    "9d3022ebe7bfe0493a3e46aad87ea4746ea51df8c8b3e19294f1bb718a3147bb"
+  ],
+  "flower_gazania-alpha.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_gazania/flower_gazania_alpha_1k.jpg",
+    "e850150fa4b76dade6dea9eca949250853fbb7b10ce1d583d24be71dd1256464"
+  ],
+  "namaqualand_boulder_02.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/namaqualand_boulder_02/namaqualand_boulder_02_1k.gltf",
+    "3c41b5946cd5b208673ec481a3969047665688b2fab1de99b57a7b4eedde099b"
+  ],
+  "namaqualand_boulder_02.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_02/namaqualand_boulder_02.bin",
+    "0f6daa7ec9b1a92207c0b09b737ff1eec904aebc1c1eada778afa6e5eacd55c0"
+  ],
+  "namaqualand_boulder_02_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_02/namaqualand_boulder_02_diff_1k.jpg",
+    "e567620fa04906e023e3d3b49860dd32db39b368d72ecfc10ad005945fd4034d"
+  ],
+  "quiver_tree_01.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/quiver_tree_01/quiver_tree_01_1k.gltf",
+    "aa6885a0fe43b274584851b0947e2209dc64afce1d20a75a1567e790a12d0722"
+  ],
+  "quiver_tree_01_trunk_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/quiver_tree_01/quiver_tree_01_trunk_diff_1k.jpg",
+    "47963e7a274bf26da0a49019d01268f5dad9e8a2e6cd17fcd3ba1d2606517f57"
+  ],
+  "quiver_tree_01.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/quiver_tree_01/quiver_tree_01.bin",
+    "20efdf4aa14825ffd01abb21535afd485a00022c96ad04c1269bb01c137bbe08"
+  ],
+  "quiver_tree_01_leaf_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/quiver_tree_01/quiver_tree_01_leaf_diff_1k.jpg",
+    "5622b466a950b74d296c3d066e0d28d85770232fd5624c5ab0f752de825fae18"
+  ],
+  "flower_heliophila.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/flower_heliophila/flower_heliophila_1k.gltf",
+    "629274399d44a1a9c8666d7a341bf7c5b2083c3ec292166cb23419ff9eb192b1"
+  ],
+  "flower_heliophila_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_diff_1k.jpg",
+    "50a3eb8afd206eff0ea95ff73db7dc3ca9188d3e120d93a708d2a72790fa0240"
+  ],
+  "flower_heliophila.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/flower_heliophila/flower_heliophila.bin",
+    "dd5cba0ea1890ed9dc2e13e109551cefd069fe47bb34f8deb2b302af76b2bab1"
+  ],
+  "flower_heliophila-alpha.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_alpha_1k.jpg",
+    "d62a11f4eed9860be4ff90edc901eb76519c0fcae575db0809344de10f403d40"
+  ],
+  "wild_rooibos_bush.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/wild_rooibos_bush/wild_rooibos_bush_1k.gltf",
+    "7f3fb17e4606e33d0bc4239c4901c9610b4bd17fe26b6780ba11ab4493f25d29"
+  ],
+  "wild_rooibos_bush_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wild_rooibos_bush/wild_rooibos_bush_diff_1k.jpg",
+    "d963cdaf769bc39bb57295d518b37cd9456168cf5e3b82fd59f58c98d3faf596"
+  ],
+  "wild_rooibos_bush.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/wild_rooibos_bush/wild_rooibos_bush.bin",
+    "7a3471b4d110fe9927f4a200191eae86fa3c0a08f8e8e797d22e94a1703322e1"
+  ],
+  "wild_rooibos_bush-alpha.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wild_rooibos_bush/wild_rooibos_bush_alpha_1k.jpg",
+    "c3d5f5b5ef36aa0c246daa113dee30fe43c595db9e3363370f9cc7aad03088ad"
+  ],
+  "agx.cube": [
+    "https://raw.githubusercontent.com/blender/blender/v4.5.0/release/datafiles/colormanagement/luts/AgX_Base_sRGB.cube",
+    "e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491"
+  ]
+}

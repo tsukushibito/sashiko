@@ -1,0 +1,593 @@
+use crate::tour::Tour;
+use echoes_of_the_valley::{Game, Progress};
+use sashiko::{
+    App,
+    save::{SaveData, SaveSlot, user_directory},
+    window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
+};
+use sashiko_renderer::{
+    WindowRenderer,
+    core::{PresentOutcome, runtime::RuntimeConfig},
+    pipeline::{PipelineResult as Result, ViewId},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+mod audio;
+mod controls;
+mod geometry;
+mod hud;
+mod scene;
+use controls::{Command, Controls};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Title,
+    Confirm,
+    Play,
+    Pause,
+    Help,
+    Options,
+    Defeat,
+    End,
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Settings {
+    volume: u8,
+    sensitivity: u8,
+    high: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            volume: 6,
+            sensitivity: 5,
+            high: false,
+        }
+    }
+}
+impl SaveData for Settings {
+    const VERSION: u32 = 1;
+    fn validate(&self) -> std::io::Result<()> {
+        if self.volume > 10 || !(1..=10).contains(&self.sensitivity) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+}
+#[cfg(feature = "memory-profiling")]
+use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Continue,
+    New,
+    Erase,
+    Help,
+    Options,
+    Exit,
+    Back,
+    Volume,
+    Sensitivity,
+    Quality,
+    Resume,
+    Retry,
+    Title,
+}
+impl Item {
+    fn label(self) -> &'static str {
+        use Item::*;
+        match self {
+            Continue => "つづきから",
+            New => "はじめから",
+            Erase => "記録を消して始める",
+            Help => "操作方法",
+            Options => "設定",
+            Exit => "終了",
+            Back => "戻る",
+            Volume => "音量",
+            Sensitivity => "視点感度",
+            Quality => "描画品質",
+            Resume => "探索に戻る",
+            Retry => "記録地点から",
+            Title => "タイトルへ",
+        }
+    }
+}
+struct Menu {
+    page: Page,
+    from: Page,
+    row: usize,
+    pad: bool,
+    settings: Settings,
+    has_save: bool,
+}
+impl Menu {
+    fn show(&mut self, page: Page) {
+        self.page = page;
+        self.row = 0;
+    }
+    fn items(&self) -> &'static [Item] {
+        use Item::*;
+        match self.page {
+            Page::Title if self.has_save => &[Continue, New, Help, Options, Exit],
+            Page::Title => &[New, Help, Options, Exit],
+            Page::Confirm => &[Back, Erase],
+            Page::Options => &[Volume, Sensitivity, Quality, Back],
+            Page::Pause => &[Resume, Help, Options, Retry, Title],
+            Page::Defeat => &[Retry, Title],
+            Page::Help | Page::End => &[Back],
+            Page::Play => &[],
+        }
+    }
+}
+struct Session {
+    native: Arc<NativeWindow>,
+    renderer: WindowRenderer,
+    view: scene::View,
+    hud: hud::Hud,
+    menu: Menu,
+    app: App<Game>,
+    size: [u32; 2],
+    grabbed: bool,
+    save: SaveSlot,
+    settings: SaveSlot,
+    sound: Option<audio::Music>,
+    pilot: Option<Tour>,
+    stride: u32,
+    #[cfg(feature = "memory-profiling")]
+    baseline: Option<Snapshot>,
+    timings: Vec<f64>,
+    quit: bool,
+    #[cfg(feature = "capture")]
+    shot: Option<(PathBuf, u64)>,
+    #[cfg(feature = "capture")]
+    resize_check: Option<u8>,
+    frames: u64,
+}
+fn hz() -> NonZeroU32 {
+    NonZeroU32::new(60).unwrap()
+}
+impl Session {
+    fn start(&mut self, new: bool) -> Result<()> {
+        let progress = if new {
+            self.save
+                .update(|p: &mut Progress| *p = Progress::default())?
+        } else {
+            self.save.read()?
+        };
+        self.app = App::new(Game::new(progress), hz());
+        self.renderer.cut_camera(
+            self.app
+                .game
+                .view
+                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                .camera,
+        )?;
+        self.menu.has_save = true;
+        self.menu
+            .show(if progress.won { Page::End } else { Page::Play });
+        Ok(())
+    }
+    fn command(&mut self, c: Command) -> Result<()> {
+        let m = &mut self.menu;
+        if m.page == Page::Play {
+            if c.pause {
+                m.show(Page::Pause);
+                return Ok(());
+            }
+            let g = &mut self.app.game;
+            let before = g.progress;
+            g.tick(c.input);
+            if g.progress != before && self.pilot.is_none() {
+                self.save.update(|p: &mut Progress| *p = g.progress)?;
+            }
+            if g.dead > 0 {
+                m.show(Page::Defeat);
+            }
+            if g.progress.won {
+                m.show(Page::End);
+            }
+            if let Some(s) = &mut self.sound {
+                s.play(g);
+            }
+            return Ok(());
+        }
+        if c.back || c.pause {
+            match m.page {
+                Page::Pause => m.show(Page::Play),
+                Page::Help | Page::Options => m.show(m.from),
+                Page::End | Page::Defeat | Page::Confirm => m.show(Page::Title),
+                _ => (),
+            }
+            return Ok(());
+        }
+        let n = m.items().len() as i32;
+        m.row = (m.row as i32 + c.row).rem_euclid(n) as usize;
+        if m.page == Page::Options && m.row < 3 && (c.adjust != 0 || c.select) {
+            let delta = if c.adjust == 0 { 1 } else { c.adjust };
+            let s = &mut m.settings;
+            match m.row {
+                0 => s.volume = (s.volume as i32 + delta).clamp(0, 10) as u8,
+                1 => s.sensitivity = (s.sensitivity as i32 + delta).clamp(1, 10) as u8,
+                _ => s.high = !s.high,
+            }
+            self.settings.update(|p: &mut Settings| *p = *s)?;
+            if let Some(sound) = &mut self.sound {
+                sound.volume(s.volume);
+            }
+        } else if c.select {
+            use Item::*;
+            match m.items()[m.row] {
+                Continue | Retry => self.start(false)?,
+                New if m.has_save => m.show(Page::Confirm),
+                New | Erase => self.start(true)?,
+                Help => {
+                    m.from = m.page;
+                    m.show(Page::Help);
+                }
+                Options => {
+                    m.from = m.page;
+                    m.show(Page::Options);
+                }
+                Back if matches!(m.page, Page::Options | Page::Help) => m.show(m.from),
+                Back | Title => m.show(Page::Title),
+                Resume => m.show(Page::Play),
+                Exit => self.quit = true,
+                Volume | Sensitivity | Quality => (),
+            }
+        }
+        Ok(())
+    }
+    fn cursor(&mut self, wanted: bool) -> Result<()> {
+        if wanted != self.grabbed {
+            self.native.set_cursor_grab(if wanted {
+                CursorGrabMode::Confined
+            } else {
+                CursorGrabMode::None
+            })?;
+            self.native.set_cursor_visible(!wanted);
+            self.grabbed = wanted;
+        }
+        Ok(())
+    }
+    #[cfg(feature = "capture")]
+    fn collect(&mut self) -> Result<()> {
+        if let Some(image) = self.renderer.take_capture()? {
+            let (path, _) = self.shot.take().unwrap();
+            let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+            let mut png = png::Encoder::new(file, image.extent[0], image.extent[1]);
+            png.set_color(png::ColorType::Rgba);
+            png.set_depth(png::BitDepth::Eight);
+            let mut rgba = image.bytes.to_vec();
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                for v in &mut pixel[..3] {
+                    let f = *v as f32 / 255.;
+                    *v = (255.
+                        * if f <= 0.0031308 {
+                            12.92 * f
+                        } else {
+                            1.055 * f.powf(1. / 2.4) - 0.055
+                        })
+                    .round() as u8;
+                }
+                pixel[3] = 255;
+            }
+            png.write_header()?.write_image_data(&rgba)?;
+        }
+        Ok(())
+    }
+}
+impl WindowGame<Controls> for Session {
+    type Error = Box<dyn std::error::Error>;
+    fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
+        #[cfg(feature = "capture")]
+        if let Some(check) = &mut self.resize_check {
+            match size {
+                [960, 540] => *check |= 1,
+                [1280, 720] if *check == 1 => *check |= 2,
+                _ => (),
+            }
+        }
+        self.size = size;
+        self.renderer.resize(size, self.view.assets())?;
+        Ok(())
+    }
+    fn update(&mut self, inputs: &mut Controls, elapsed: Duration) -> Result<()> {
+        if self.quit {
+            inputs.request_quit();
+        }
+        let focus = inputs.devices.focused();
+        if !focus && self.menu.page == Page::Play && self.pilot.is_none() {
+            self.menu.show(Page::Pause);
+        }
+        self.menu.pad = inputs.devices.using_gamepad();
+        self.cursor(self.menu.page == Page::Play && self.pilot.is_none() && focus)?;
+        let count = if self.pilot.is_some() {
+            u128::from(self.stride)
+        } else {
+            self.app
+                .elapsed_ticks(elapsed.min(Duration::from_millis(100)))
+        };
+        for _ in 0..count {
+            let mut cmd = controls::sample(inputs, self.menu.settings.sensitivity);
+            if let Some(p) = &mut self.pilot {
+                if self.menu.page != Page::Play {
+                    inputs.request_quit();
+                    break;
+                }
+                cmd = Command {
+                    input: p.step(&self.app.game)?,
+                    ..Default::default()
+                };
+            }
+            self.command(cmd)?;
+        }
+        let g = &self.app.game;
+        self.renderer.set_camera(
+            g.view
+                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                .camera,
+        );
+        self.view.sync(g, self.menu.settings.high)?;
+        Ok(())
+    }
+    fn draw(&mut self) -> Result<Presentation> {
+        #[cfg(feature = "capture")]
+        self.collect()?;
+        let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
+            self.view
+                .draw(frame, &mut self.hud, &self.app.game, &self.menu)
+        };
+        #[cfg(feature = "capture")]
+        let outcome = if self.renderer.capture_available()
+            && self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames)
+        {
+            self.renderer.draw_with_capture(
+                self.frames,
+                sashiko_renderer::CapturePlane::DisplayColor,
+                draw,
+            )?
+        } else {
+            self.renderer.draw(draw)?
+        };
+        #[cfg(not(feature = "capture"))]
+        let outcome = self.renderer.draw(draw)?;
+        Ok(match outcome {
+            PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
+            PresentOutcome::RecreateRequired => Presentation::Resize,
+            _ => Presentation::Retry,
+        })
+    }
+    fn presented(&mut self, interval: Duration) {
+        self.frames += 1;
+        #[cfg(feature = "memory-profiling")]
+        if self.frames == 120 {
+            self.baseline = Some(Snapshot::now());
+        }
+        #[cfg(feature = "capture")]
+        if self.resize_check.is_some() && matches!(self.frames, 24 | 72) {
+            let mut size = self.native.inner_size();
+            (size.width, size.height) = if self.frames == 24 {
+                (960, 540)
+            } else {
+                (1280, 720)
+            };
+            let _ = self.native.request_inner_size(size);
+        }
+        if self.timings.len() < self.timings.capacity() {
+            self.timings.push(interval.as_secs_f64() * 1000.);
+        }
+    }
+}
+fn report(samples: &mut [f64]) {
+    if samples.is_empty() {
+        return;
+    }
+    samples.sort_by(f64::total_cmp);
+    let n = samples.len();
+    println!(
+        "{n} frames  {:.1} fps  median {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms",
+        1000. * n as f64 / samples.iter().sum::<f64>(),
+        samples[n / 2],
+        samples[n * 95 / 100],
+        samples[n * 99 / 100],
+        samples[n - 1]
+    );
+}
+fn validation(rt: sashiko_renderer::core::runtime::Runtime) -> Result<()> {
+    let strict = cfg!(feature = "development-validation");
+    if let Some(vk) = rt.as_vulkan() {
+        let monitor = vk.validation_monitor();
+        drop(rt);
+        let r = monitor.report();
+        if !r.is_clean()
+            || strict
+                && (r.core_validation != Some(true) || r.synchronization_validation != Some(true))
+        {
+            return Err(format!("{r:#?}").into());
+        }
+    } else if let Some(dx) = rt.as_d3d12() {
+        let monitor = dx.validation_monitor();
+        drop(rt);
+        let r = monitor.snapshot();
+        if !r.is_clean()
+            || strict
+                && !(r.debug_layer_enabled && r.gpu_based_validation_enabled && r.teardown_checked)
+        {
+            return Err(format!("{r:#?}").into());
+        }
+    }
+    Ok(())
+}
+pub fn run() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().collect();
+    let has = |s: &str| args.iter().any(|a| a == s);
+    let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
+    let root = arg("--assets")
+        .map(PathBuf::from)
+        .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
+    let data = arg("--user")
+        .map(PathBuf::from)
+        .unwrap_or(user_directory("echoes-of-the-valley")?);
+    let save = SaveSlot::new(data.join("journey"));
+    let settings = SaveSlot::new(data.join("options"));
+    let val: Settings = settings.read()?;
+    let auto = has("--tour") || has("--replay") || has("--record");
+    let stride = arg("--stride")
+        .map(|s| s.to_string_lossy().parse::<u32>())
+        .transpose()?
+        .unwrap_or(1)
+        .clamp(1, 32);
+    let limit = arg("--frames")
+        .map(|s| s.to_string_lossy().parse::<usize>())
+        .transpose()?;
+    let backend = if has("--vulkan") {
+        RuntimeConfig::Vulkan(Default::default())
+    } else {
+        RuntimeConfig::D3D12(Default::default())
+    };
+    #[cfg(feature = "capture")]
+    println!(
+        "XInput slot 0 connected: {}",
+        sashiko::window::poll_gamepad(0).is_some()
+    );
+    let host = WindowHost::open(
+        "残響の谷    /    ECHOES OF THE VALLEY",
+        if has("--small") {
+            [1280, 720]
+        } else {
+            [1920, 1080]
+        },
+        controls::controls(),
+        Duration::from_secs(20),
+    )?;
+    let native = host.window();
+    let size: [u32; 2] = native.inner_size().into();
+    let mut game = Game::new(Progress::default());
+    let mut pilot = auto.then(Tour::from_args).transpose()?;
+    if let Some(p) = &mut pilot {
+        let skip = arg("--skip")
+            .map(|s| s.to_string_lossy().parse::<usize>())
+            .transpose()?
+            .unwrap_or(0);
+        for _ in 0..skip {
+            let i = p.step(&game)?;
+            while !game.tick(i) {
+                std::thread::yield_now();
+            }
+        }
+    } else {
+        for _ in 0..12 {
+            while !game.tick(Default::default()) {
+                std::thread::yield_now();
+            }
+        }
+        game.view = game.camera_at_title();
+    }
+    let camera = game.view.view(ViewId(0), size, 58., [0.08, 1350.])?;
+    let (view, renderer) =
+        scene::View::open(&root, native.clone(), backend, camera, has("--fxaa"))?;
+    let menu = Menu {
+        page: if auto { Page::Play } else { Page::Title },
+        from: Page::Title,
+        row: 0,
+        pad: false,
+        settings: val,
+        has_save: data.join("journey/data.json").exists(),
+    };
+    let sound = if has("--mute") {
+        None
+    } else {
+        audio::Music::open(val.volume)
+            .map_err(|e| eprintln!("audio: {e}"))
+            .ok()
+    };
+    let mut session = Session {
+        native,
+        renderer,
+        view,
+        hud: hud::Hud::new(Path::new(&root))?,
+        menu,
+        save,
+        settings,
+        sound,
+        size,
+        grabbed: false,
+        app: App::new(game, hz()),
+        #[cfg(feature = "memory-profiling")]
+        baseline: None,
+        quit: false,
+        pilot,
+        stride,
+        frames: 0,
+        timings: Vec::with_capacity(36000),
+        #[cfg(feature = "capture")]
+        resize_check: has("--check-resize").then_some(0),
+        #[cfg(feature = "capture")]
+        shot: arg("--shot").map(|path| {
+            (
+                path.into(),
+                arg("--at")
+                    .and_then(|s| s.to_string_lossy().parse().ok())
+                    .unwrap_or(1),
+            )
+        }),
+    };
+    #[cfg(feature = "capture")]
+    if session.shot.is_some() {
+        session.renderer.prepare_capture(session.view.assets())?;
+    }
+    let result = host.run(&mut session, limit, Duration::from_secs(55));
+    #[cfg(feature = "memory-profiling")]
+    if let Some(base) = session.baseline {
+        println!("frame 120..end: {:?}", Snapshot::now().since(base));
+    }
+    session.cursor(false)?;
+    result?;
+    #[cfg(feature = "capture")]
+    if session.shot.is_some() {
+        session.renderer.wait_idle(Duration::from_secs(15))?;
+        session.collect()?;
+        if session.shot.is_some() {
+            return Err("missed screen capture".into());
+        }
+    }
+    let mut rt = session.renderer.into_runtime()?;
+    session.view.close(&mut rt)?;
+    validation(rt)?;
+    #[cfg(feature = "capture")]
+    if session.resize_check.is_some_and(|x| x != 3) {
+        return Err("both resizes must complete".into());
+    }
+    println!(
+        "{} frames, {} ticks, progress {:?}, position {:?}",
+        session.frames, session.app.game.clock, session.app.game.progress, session.app.game.player
+    );
+    if limit.is_none()
+        && let Some(p) = session.pilot
+    {
+        p.finish(&session.app.game)?;
+    }
+    let skip = 120.min(session.timings.len() / 3);
+    let samples = &mut session.timings[skip..];
+    println!(
+        "{} x {}, {} terrain installs",
+        session.size[0], session.size[1], session.app.game.world.published
+    );
+    if samples.len() >= 5400 {
+        for (i, part) in samples.chunks_mut(1800).enumerate() {
+            print!("interval {} ", i + 1);
+            report(part);
+        }
+    }
+    report(samples);
+    Ok(())
+}

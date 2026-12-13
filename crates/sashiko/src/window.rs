@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub use winit::keyboard::KeyCode;
+pub use winit::window::CursorGrabMode;
 pub use winit::window::Window as NativeWindow;
 use winit::{
     application::ApplicationHandler,
@@ -23,6 +24,7 @@ mod gamepad;
 pub use gamepad::poll_gamepad;
 
 pub trait WindowControls {
+    fn mouse_motion(&mut self, _delta: [f64; 2]) {}
     #[cfg(feature = "live-inspector")]
     fn cursor_moved(&mut self, _point: [f64; 2]) {}
     fn focus_gained(&mut self) {}
@@ -51,6 +53,16 @@ struct State<A> {
 }
 
 impl<A: WindowControls> ApplicationHandler for State<A> {
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            self.controls.mouse_motion([x, y]);
+        }
+    }
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -230,6 +242,14 @@ struct PlayLoop<'a, A, G: WindowGame<A>> {
 }
 
 impl<A: WindowControls, G: WindowGame<A>> ApplicationHandler for PlayLoop<'_, A, G> {
+    fn device_event(
+        &mut self,
+        events: &ActiveEventLoop,
+        device: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        self.state.device_event(events, device, event);
+    }
     fn resumed(&mut self, events: &ActiveEventLoop) {
         self.state.resumed(events);
     }

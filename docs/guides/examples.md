@@ -4,6 +4,56 @@
 [必要なツール](development.md#必要なツール)、GPUの検証設定は
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
 
+<a id="echoes-of-the-valley"></a>
+
+## 残響の谷を遊ぶ
+
+Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-the-valley-win64.zip` があれば、すべて展開し、`echoes-of-the-valley.exe` を開きます。隣の `valley` フォルダーにデータが入っています。起動時のダウンロードはありません。標準は D3D12、1920×1080 です。`--vulkan`、`--small`（1280×720）、`--fxaa`、`--mute` を組み合わせられます。
+
+キャンプから花道をたどり、どちらの遺跡からでも調べてみてください。道しるべで次の目的地の方角と距離を確認できます。操作方法はタイトルと休息画面からも見られます。
+
+| 操作 | キーボード・マウス | Xbox 互換パッド（XInput 0 番） |
+|---|---|---|
+| 選択と設定変更、決定、戻る | 方向キー、Enter、Esc | 十字キー、A、B |
+| 移動、走る | WASD、Shift | 左スティック、押し込み |
+| 視点、守護者を注視 | マウス、右クリック | 右スティック、押し込み |
+| 共鳴、調べる | 左クリック、E | X、Y |
+| 跳ぶ、回避 | Space、Ctrl | A、B |
+| 道しるべ、休息 | Tab、Esc | LB、Menu |
+
+紋章、封印、帰還などの節目で進行を自動保存します。`%LOCALAPPDATA%\sashiko\echoes-of-the-valley` の下で旅の記録と設定を分けています。「はじめから」を選んで確認すると旅の記録を置き換えます。詰まった場合は休息の「記録地点から」を使えます。[同梱の遊び方](../../examples/echoes-of-the-valley/README.txt)に謎解きのヒントがあります。
+
+### ソースから起動する
+
+Windows の Rust MSVC と Python 3.11〜3.12 を用意し、Git LFS のフォントと標準シェーダーを取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-hd8s"
+python -m pip install -r tools/echoes/requirements.txt
+python -B tools/echoes/prepare.py $run --run
+```
+
+[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。UI の文字とシェーダーだけを更新する場合は `--ui-only` を指定します。
+
+```powershell
+python -B tools/echoes/package.py $run
+```
+
+このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。
+
+### 通しプレイを再現する
+
+GPU なしで以下を実行できます。自動操作はプレイヤーと同じ固定更新に移動・共鳴などの入力を渡します。二度目は保存した入力を読み、帰還と完了 tick を確認します。`--record` は新規ファイルを指定します。
+
+```powershell
+New-Item -ItemType Directory -Force $run
+cargo run --locked --release -p echoes-of-the-valley -- --record "$run/route.json"
+cargo run --locked --release -p echoes-of-the-valley -- --replay "$run/route.json"
+cargo test --locked --release -p echoes-of-the-valley
+```
+
+Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/current.md#echoes)
+
 <a id="gui-hud-terminal"></a>
 
 ## HUD と壁の操作端末

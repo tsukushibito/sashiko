@@ -99,6 +99,15 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Opt into temporal reconstruction for perspective views with 1x depth.
+    pub fn with_temporal_programs(
+        mut self,
+        programs: crate::passes::temporal::TemporalPrograms,
+    ) -> Self {
+        self.frame_programs.temporal = Some(programs);
+        self
+    }
+
     /// Supply Canvas fragments for the overlays and scaling used by the frame renderer.
     pub fn with_frame_canvas(mut self, canvas: crate::canvas::FrameCanvas) -> Self {
         self.frame_programs.canvas = canvas;

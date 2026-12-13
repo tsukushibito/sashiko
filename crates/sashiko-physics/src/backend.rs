@@ -9,7 +9,9 @@ use std::{
 };
 
 mod character;
+mod terrain;
 pub use character::{CapsuleMotor, CharacterMove};
+pub use terrain::HeightGrid;
 
 /// Execution context for physics worlds. Clones reuse the same team.
 /// Default worlds use the calling Rayon context, including on the Web.

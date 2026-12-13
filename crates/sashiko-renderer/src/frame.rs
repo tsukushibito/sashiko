@@ -154,6 +154,7 @@ impl FrameDestination {
 
 #[derive(Clone, Default)]
 pub(crate) struct FramePrograms {
+    pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
     pub(crate) film: Option<output::FilmProgram>,
@@ -177,6 +178,7 @@ impl FramePrograms {
 
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
+    temporal: Option<Box<crate::passes::temporal::History>>,
     config: StandardConfig,
     programs: FramePrograms,
     drawing: SceneRenderer,
@@ -276,6 +278,15 @@ impl Renderer {
             plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
         }
         let prep = plan.preparation_mut();
+        if let Some(progs) = &programs.temporal {
+            if !matches!(
+                config.samples,
+                sashiko_renderer_core::graph::SampleCount::X1
+            ) {
+                return Err("temporal reconstruction requires single-sample depth".into());
+            }
+            progs.reserve(prep, scene.extent)?;
+        }
         if canvas.image.is_some() {
             prep.reserve_sampler(canvas::IMAGE_SAMPLER);
         }
@@ -424,6 +435,7 @@ impl Renderer {
             .transpose()?;
         Ok(Self {
             config,
+            temporal: frame_programs.temporal.as_ref().map(|_| Box::default()),
             programs: frame_programs,
             eye,
             drawing,
@@ -497,6 +509,9 @@ impl Renderer {
     /// Set a discontinuous camera transform and discard prior temporal reuse.
     pub fn cut_camera(&mut self, view: crate::pbr::ViewInput) -> PipelineResult<()> {
         self.drawing.camera_cut(self.camera.id)?;
+        if let Some(h) = self.temporal.as_mut() {
+            h.cut();
+        }
         if let Some(eye) = &mut self.eye {
             eye.cut = true;
         }
@@ -556,6 +571,9 @@ impl Renderer {
                 && let Some(eye) = &mut self.eye
             {
                 eye.cut = true;
+            }
+            if let Some(h) = self.temporal.as_mut() {
+                h.close(self.drawing.runtime())?;
             }
             self.camera = camera;
             self.scene_extent = scene_extent;
@@ -750,6 +768,10 @@ impl Renderer {
             linear: None,
             raw_film: None,
             standard_radiance,
+            temporal: self
+                .temporal
+                .as_deref_mut()
+                .map(crate::passes::temporal::History::begin),
             eye: self.eye.as_mut(),
             update: None,
             delta: None,
@@ -762,6 +784,9 @@ impl Renderer {
     pub fn into_runtime(mut self) -> PipelineResult<Runtime> {
         if let Some(eye) = &mut self.eye {
             eye.close(self.drawing.runtime())?;
+        }
+        if let Some(h) = self.temporal.as_mut() {
+            h.close(self.drawing.runtime())?;
         }
         self.drawing.into_runtime()
     }
@@ -893,6 +918,7 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
+    temporal: Option<&'a mut crate::passes::temporal::History>,
     programs: &'a FramePrograms,
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
@@ -911,6 +937,18 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// Supply up to 32 deformed unit spheres in stable order before drawing.
+    /// Skin segments use these approximate motion volumes for reprojection.
+    /// Cut the camera when reassigning indices. Ignored without temporal programs.
+    pub fn set_motion_volumes(
+        &mut self,
+        transforms: &[crate::pbr::Transform],
+    ) -> Result<(), GraphError> {
+        if let Some(h) = self.temporal.as_mut() {
+            h.set_pose(transforms)?;
+        }
+        Ok(())
+    }
     /// Use the simulation clock for replayable exposure adaptation.
     pub fn set_display_delta(&mut self, elapsed: Duration) {
         self.delta = Some(elapsed.as_secs_f32());
@@ -980,13 +1018,32 @@ impl Frame<'_> {
             scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
         };
         camera.camera.pre_exposure = gain;
+        if !self.film_capture
+            && let Some(h) = self.temporal.as_ref()
+        {
+            camera.camera = h.project(camera.camera, camera.extent)?;
+        }
         let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
             self.depth = images.depth;
         }
         self.scene_scale = Some(scale);
-        let hdr = images.color;
+        let hdr = if !self.film_capture
+            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
+        {
+            h.record(
+                progs,
+                self.recording.graph(),
+                camera.camera,
+                images
+                    .depth
+                    .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
+                images.color,
+            )?
+        } else {
+            images.color
+        };
         if self.film_capture {
             self.raw_film = Some(hdr);
         }
@@ -1149,6 +1206,9 @@ impl Frame<'_> {
         };
         let pixels = self.graph().readback_image(READBACK, image)?;
         let accepted: FrameSubmission = self.recording.submit()?;
+        if let Some(h) = self.temporal {
+            h.accept(&accepted)?;
+        }
         if let (Some(eye), Some(update)) = (self.eye, self.update) {
             eye.accept(&accepted, update)?;
         }

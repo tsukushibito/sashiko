@@ -1,0 +1,379 @@
+use super::geometry::*;
+use echoes_of_the_valley::{Game, valley::*};
+use sashiko::math::Vec3;
+use sashiko_renderer::{
+    Frame, WindowRenderer,
+    canvas::{CanvasFragment, FrameCanvas},
+    core::{
+        graph::ImageDesc,
+        runtime::{ManagedImage, Runtime, RuntimeConfig},
+    },
+    material::{AlphaMode, MaterialHandle, Materials, PbrParams},
+    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, SkinPoseId},
+    passes::{
+        output::{
+            CameraDisplay, DisplayPrograms, ExposureMode, OutputFragment, OutputPrograms,
+            SdrOutput, ToneCurve,
+        },
+        pbr::PbrShaderAssets,
+        temporal,
+    },
+    pbr::{Bounds, ShadowSettings, Sun, Transform},
+    pipeline::{
+        AssetPreparation, CameraView, EnvironmentMaps, PipelineResult as Result, RenderObject,
+        SceneAssets, SceneInput, StandardConfig,
+    },
+};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+mod actors;
+mod landscape;
+
+#[derive(Clone, Copy)]
+struct Piece {
+    mesh: MeshHandle,
+    mat: MaterialHandle,
+}
+impl Piece {
+    fn object(self, t: Transform) -> RenderObject {
+        RenderObject::new(self.mesh, self.mat).with_transform(t)
+    }
+}
+
+struct Placement {
+    o: RenderObject,
+    pos: Vec3,
+    near: f32,
+    far: f32,
+    sway: bool,
+}
+struct Maps {
+    images: BTreeMap<&'static str, ManagedImage>,
+    environment: EnvironmentMaps,
+}
+
+impl Maps {
+    fn load(folder: &Path, renderer: &mut WindowRenderer) -> Result<Self> {
+        let mut raw = vec![];
+        for name in [
+            "gravelly_sand",
+            "gravelly_sand-normal",
+            "cliff_side",
+            "cliff_side-normal",
+            "sky",
+            "glyphs",
+            "daisy",
+            "bush",
+            "blue",
+            "trunk",
+            "crown",
+            "boulder",
+        ] {
+            let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
+            let get = |at| -> Result<u32> {
+                Ok(u32::from_le_bytes(
+                    data.get(at..at + 4).ok_or("texture header")?.try_into()?,
+                ))
+            };
+            let (w, h, levels) = (get(0)?, get(4)?, get(8)?);
+            if !(1..=4096).contains(&w)
+                || !(1..=4096).contains(&h)
+                || levels == 0
+                || levels > 32 - w.max(h).leading_zeros()
+            {
+                return Err("texture extent".into());
+            }
+            let mut desc = if name.ends_with("-normal") || name == "glyphs" {
+                ImageDesc::rgba8(w, h)
+            } else {
+                ImageDesc::rgba8_srgb(w, h)
+            };
+            desc.mip_levels = levels;
+            raw.push((name, desc, data, 12));
+        }
+        for (name, w, h, levels) in [
+            ("sky-light", 64, 32, 1),
+            ("reflection", 256, 128, 5),
+            ("brdf", 128, 128, 1),
+        ] {
+            let mut desc = ImageDesc::rgba16_float(w, h);
+            desc.mip_levels = levels;
+            raw.push((
+                name,
+                desc,
+                std::fs::read(folder.join(format!("{name}.hdr16")))?,
+                0,
+            ));
+        }
+        let descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
+        let s = PbrParams::default().samplers;
+        if renderer
+            .replace_asset_reservations(
+                "valley maps",
+                &[],
+                &descs,
+                &[s.base_color, s.normal, s.orm, s.emissive],
+            )?
+            .is_pending()
+        {
+            return Err("texture setup requires idle window".into());
+        }
+        let mut images = BTreeMap::new();
+        for (name, desc, bytes, start) in raw {
+            renderer.check_texture_support(desc, true)?;
+            let (ticket, owner) = renderer.upload_texture_mips(
+                "valley maps",
+                desc,
+                0..desc.mip_levels,
+                &bytes[start..],
+            )?;
+            let begin = Instant::now();
+            while !renderer.poll_texture_upload(ticket)? {
+                if begin.elapsed() > Duration::from_secs(60) {
+                    return Err("texture upload timed out".into());
+                }
+                std::thread::yield_now();
+            }
+            images.insert(name, owner);
+        }
+        let environment = EnvironmentMaps {
+            irradiance: images["sky-light"].snapshot().clone(),
+            reflection: images["reflection"].snapshot().clone(),
+            brdf_lut: images["brdf"].snapshot().clone(),
+            nits_per_unit: 5800.,
+            yaw_radians: 0.,
+            max_prefilter_lod: 4,
+        };
+        Ok(Self {
+            images,
+            environment,
+        })
+    }
+}
+
+struct Library {
+    meshes: Meshes,
+    materials: Materials,
+    maps: Maps,
+}
+impl Library {
+    fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
+        let [r, g, b] = color;
+        let mut p = PbrParams::color([r, g, b, 1.]);
+        p.factors.roughness = 0.84;
+        p.factors.emissive_nits = color.map(|v| v * glow);
+        if !name.is_empty() {
+            let texture = self.maps.images[name].snapshot().clone();
+            if name == "sky" {
+                p.textures.emissive = Some(texture.into());
+                p.factors.base_color = [0., 0., 0., 1.];
+            } else {
+                p.textures.base_color = Some(texture.into());
+                if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
+                    p.textures.normal = Some(n.snapshot().clone().into());
+                    p.factors.normal_scale = 0.65;
+                }
+            }
+        }
+        if matches!(name, "bush" | "daisy" | "blue") {
+            p.factors.alpha_mode = AlphaMode::Mask;
+            p.factors.alpha_cutoff = 0.33;
+        }
+        p.factors.double_sided = true;
+        Ok(self.materials.create_pbr(p)?)
+    }
+    fn shape(&mut self, data: MeshData, material: MaterialHandle) -> Result<Piece> {
+        Ok(Piece {
+            mesh: self.meshes.create(data)?,
+            mat: material,
+        })
+    }
+    fn solid(&mut self, mesh: MeshHandle, rgb: [f32; 3], emission: f32) -> Result<Piece> {
+        Ok(Piece {
+            mesh,
+            mat: self.paint("", rgb, emission)?,
+        })
+    }
+}
+
+pub struct View {
+    lib: Library,
+    landscape: Vec<Placement>,
+    actors: actors::Cast,
+    sky: Piece,
+    prepared: Vec<RenderObject>,
+    visible: Vec<RenderObject>,
+    sun: Sun,
+    bounds: Bounds,
+}
+impl View {
+    pub fn open(
+        folder: &Path,
+        window: Arc<sashiko::window::NativeWindow>,
+        backend: RuntimeConfig,
+        camera: CameraView,
+        fxaa: bool,
+    ) -> Result<(Self, WindowRenderer)> {
+        let format = backend.shader_format();
+        let shaders = folder.join("shaders");
+        let read = |n: &str| {
+            std::fs::read(
+                shaders
+                    .join(format.asset_directory())
+                    .join(format!("{n}.{}", format.extension())),
+            )
+        };
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 132,
+            retired_mesh_versions: 2,
+        })?;
+        let mut materials = Materials::default();
+        let output = SdrOutput::display(fxaa);
+        let mut config = StandardConfig::new(camera.extent);
+        config.fxaa = fxaa;
+        config.display = Some(CameraDisplay {
+            curve: ToneCurve::AgX,
+            mode: ExposureMode::Fixed(-13.),
+            compensation_ev: 0.,
+        });
+        config.shadows = Some(ShadowSettings {
+            resolution: 1536,
+            distance: 92.,
+            ..Default::default()
+        });
+        config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
+        let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
+        let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_output_programs(OutputPrograms::import(
+                format,
+                output,
+                &read(OutputFragment::ToneNeutral.module())?,
+                &read(OutputFragment::Sdr(output).module())?,
+            )?)
+            .with_display_programs(DisplayPrograms::import(
+                ToneCurve::AgX,
+                format,
+                |n| -> Result<_> { Ok(read(n)?) },
+            )?)
+            .with_frame_canvas(FrameCanvas::import(
+                format,
+                Some(&read(CanvasFragment::Image.module())?),
+                Some(&read(CanvasFragment::Fill.module())?),
+            )?);
+        if !fxaa {
+            assets = assets.with_temporal_programs(
+                temporal::TemporalPrograms::import(
+                    format,
+                    &read(temporal::MOTION_MODULE)?,
+                    &read(temporal::MODULE)?,
+                )?
+                .with_haze([5900., 7000., 8400.], 0.0027)?,
+            );
+        }
+        assets.agx_lut = Some(&lut);
+        let mut renderer = WindowRenderer::new_configured(
+            window,
+            backend,
+            camera,
+            config,
+            assets,
+            2usize.try_into()?,
+            |_| Ok(()),
+        )?;
+        let maps = Maps::load(folder, &mut renderer)?;
+        let mut lib = Library {
+            meshes,
+            materials,
+            maps,
+        };
+        let sky_paint = lib.paint("sky", [0.84, 0.96, 1.], 17800.)?;
+        let sky = lib.shape(globe(true, false)?, sky_paint)?;
+        let mut prepared = vec![sky.object(Transform::IDENTITY)];
+        let landscape = landscape::generate(&mut lib, folder)?;
+        let actors = actors::Cast::new(&mut lib, &mut prepared)?;
+        prepared.extend(landscape.iter().map(|v| v.o));
+        let visible = Vec::with_capacity(prepared.len());
+        let mut world = Self {
+            lib,
+            landscape,
+            actors,
+            sky,
+            prepared,
+            visible,
+            sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
+            bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
+        };
+        renderer.prepare_scene(world.assets())?;
+        Ok((world, renderer))
+    }
+    pub fn assets(&mut self) -> SceneAssets<'_> {
+        SceneAssets::new(
+            &mut self.lib.meshes,
+            &mut self.lib.materials,
+            &self.prepared,
+        )
+    }
+    pub fn sync(&mut self, g: &Game, high: bool) -> Result<()> {
+        let v = &mut self.visible;
+        v.clear();
+        let mut sky = self.sky.object(pose(g.view.eye, Vec3::ONE * 810., 0.));
+        sky.casts_shadow = false;
+        v.push(sky);
+        for item in &self.landscape {
+            let d = (item.pos - g.player).length();
+            let scale = if high { 1.45 } else { 1. };
+            if d < item.near * scale || d > item.far * scale {
+                continue;
+            }
+            if item.sway && !g.world.active(id(item.pos)) {
+                continue;
+            }
+            let mut o = item.o;
+            if item.sway {
+                let t = 0.037 * g.clock as f32 + item.pos.x() * 0.53 + item.pos.z() * 0.3;
+                let p = o.transform.transform_point([0.; 3]);
+                let axis = |a: Vec3| {
+                    Vec3::from_array(o.transform.transform_point(a.to_array()))
+                        - Vec3::from_array(p)
+                };
+                let y = axis(Vec3::Y);
+                o.transform = basis(
+                    p.into(),
+                    axis(Vec3::X),
+                    y + Vec3::X * y.length() * (t.sin() * 0.07),
+                    axis(Vec3::Z),
+                );
+            }
+            v.push(o);
+        }
+        self.actors.animate(g, &mut self.lib.meshes, v)?;
+        Ok(())
+    }
+    pub fn draw(
+        &self,
+        frame: &mut Frame<'_>,
+        ui: &mut super::hud::Hud,
+        game: &Game,
+        menu: &super::Menu,
+    ) -> Result<()> {
+        let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
+            .with_sun(self.sun)
+            .with_bounds(self.bounds);
+        scene.environment = Some(&self.lib.maps.environment);
+        frame.set_motion_volumes(&self.actors.bones)?;
+        frame.draw_scene(scene, 1.)?;
+        ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)
+    }
+    pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
+        self.lib.meshes.release_gpu(rt)?;
+        self.lib.materials.clear(rt)?;
+        drop(self);
+        rt.collect_released_images()?;
+        Ok(())
+    }
+}

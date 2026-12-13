@@ -9,8 +9,11 @@ use sashiko_renderer_core::{
     program::{ManagedProgram, ShaderImportError},
 };
 
+mod history;
 #[allow(unsafe_code)]
 mod program;
+pub(crate) use history::History;
+pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
 
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";
@@ -102,6 +105,7 @@ impl SurfacePoint {
 
 /// Immutable program. The host owns all four RGBA16F images, including both
 /// generations of history, so a frame never overwrites its own input.
+#[derive(Clone)]
 pub struct TemporalResolve(ManagedProgram);
 
 impl TemporalResolve {

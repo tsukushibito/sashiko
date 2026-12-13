@@ -1,0 +1,123 @@
+"""Build and verify the self-contained Windows x64 sample. Never uploads it."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from prepare import GAME, ROOT, prepare
+import package_game
+
+
+def notices(destination):
+    """Capture the release dependency closure and the notices shipped with those crates."""
+    target = "x86_64-pc-windows-msvc"
+    flags = ["--locked", "--offline", "--features", "desktop",
+             "--manifest-path", str(GAME / "Cargo.toml")]
+    tree = subprocess.check_output(
+        ["cargo", "tree", *flags, "--target", target, "-p", GAME.name, "--edges", "normal",
+         "--prefix", "none", "--format", "{p}"], cwd=ROOT, encoding="utf-8")
+    included = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    info = json.loads(subprocess.check_output(
+        ["cargo", "metadata", *flags, "--filter-platform", target, "--format-version", "1"],
+        cwd=ROOT))
+    destination.mkdir()
+    index = []
+    for package in info["packages"]:
+        name, version = package["name"], package["version"]
+        if not package["source"] or (name, "v" + version) not in included:
+            continue
+        index.append({k: package[k] for k in ("name", "version", "license", "authors", "repository")})
+        crate = Path(package["manifest_path"]).parent
+        for path in crate.iterdir():
+            if path.is_file() and path.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")):
+                folder = destination / f"{name}-{version}"
+                folder.mkdir(exist_ok=True)
+                shutil.copyfile(path, folder / path.name)
+        if name == "vk-mem":
+            header = crate / "vendor/VulkanMemoryAllocator/include/vk_mem_alloc.h"
+            lines = []
+            for line in header.read_text(encoding="utf-8").splitlines():
+                if not line.startswith("//"):
+                    break
+                lines.append(line[2:].lstrip())
+            text = "\n".join(lines)
+            if "THE SOFTWARE IS PROVIDED" not in text or "Copyright" not in text:
+                raise ValueError("Unexpected Vulkan Memory Allocator header")
+            (destination / "VulkanMemoryAllocator.txt").write_text(text + "\n", encoding="utf-8")
+    (destination / "dependencies.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+
+
+def verify(archive):
+    """Check the bytes in the actual ZIP, including executable, shaders and notices."""
+    with zipfile.ZipFile(archive) as reader:
+        manifest = json.loads(reader.read("sashiko-package.json"))
+        expected = manifest["sha256"]
+        if (manifest["executable"] not in expected or len(reader.namelist()) != len(expected) + 1
+                or set(reader.namelist()) != set(expected) | {"sashiko-package.json"}):
+            raise ValueError("incomplete archive")
+        for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
+            for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
+                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp"):
+                name = f"valley/shaders/{api}/{shader}.{suffix}"
+                if name not in expected:
+                    raise ValueError(f"missing shader {name}")
+        for name, digest in expected.items():
+            package_game.safe_member(name)
+            with reader.open(name) as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+                    raise ValueError(f"corrupt archive member {name}")
+
+
+def build(folder, offline):
+    app = folder / "windows"
+    archive = folder / "echoes-of-the-valley-win64.zip"
+    if app.exists() or archive.exists():
+        raise FileExistsError("Specify a new output folder to keep existing builds intact")
+    assets = prepare(folder, offline, False)
+    cmd = ["cargo", "build", "--locked", "--release", "-p", GAME.name, "--features", "desktop",
+           "--target-dir", str(ROOT / "target")]
+    if offline:
+        cmd.append("--offline")
+    subprocess.run(cmd, check=True, cwd=ROOT)
+    recipe = assets / "package.json"
+    recipe.write_text(json.dumps({
+        "version": 1, "mount": "valley",
+        "files": ["*.mesh", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt",
+                  "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
+                  "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]
+    }), encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=folder) as temporary:
+        stage = Path(temporary) / "windows"
+        exe = ROOT / "target/release/echoes-of-the-valley.exe"
+        package_game.package(recipe, exe, stage)
+        shutil.copyfile(GAME / "README.txt", stage / "README.txt")
+        notices(stage / "notices")
+        index = stage / "sashiko-package.json"
+        manifest = json.loads(index.read_bytes())
+        paths = sorted(f for f in stage.rglob("*") if f.is_file() and f != index)
+        manifest["sha256"] = {p.relative_to(stage).as_posix(): package_game.digest(p) for p in paths}
+        index.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        output = Path(temporary) / archive.name
+        with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as writer:
+            for p in [index, *paths]:
+                writer.write(p, p.relative_to(stage))
+        verify(output)
+        output.rename(archive)
+        stage.rename(app)
+    print(archive, archive.stat().st_size, "bytes", package_game.digest(archive))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--offline", action="store_true")
+    options = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("Run with Windows x64 Python and a native x64 Rust toolchain")
+    build(options.folder.resolve(), options.offline)

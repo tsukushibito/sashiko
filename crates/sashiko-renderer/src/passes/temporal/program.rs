@@ -59,3 +59,47 @@ pub(super) fn import(
         })
     }
 }
+
+pub(super) fn motion(
+    format: crate::shader_assets::ShaderFormat,
+    bytes: &[u8],
+) -> Result<ManagedProgram, ShaderImportError> {
+    const SIZE: u64 = super::history::SIZE;
+    let shaders = crate::shader_assets::module(format, super::MOTION_MODULE, bytes, &[])?;
+    // SAFETY: the digest selects the reviewed 8x8 kernel. Its uniform array
+    // indices are bounded by 32 * 7 rows, even for arbitrary input bytes.
+    // Texture reads clamp to the source dimensions and each thread exclusively
+    // writes one in-range pixel of each equally sized storage image.
+    unsafe {
+        ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+            entry: "main",
+            workgroup_size: [8, 8, 1],
+            bindings: &[
+                BindingLayout {
+                    min_size: SIZE,
+                    ..slot(0, 0, BindingType::Uniform)
+                },
+                slot(0, 1, BindingType::SampledDepth),
+                slot(0, 2, BindingType::SampledImage),
+                slot(
+                    1,
+                    0,
+                    BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+                ),
+                slot(
+                    1,
+                    1,
+                    BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+                ),
+            ],
+            dispatch: DispatchContract {
+                workgroups: DispatchWorkgroups::Image2d {
+                    group: 1,
+                    binding: 0,
+                },
+                bytes: &[SIZE, 0, 0, 0, 0],
+            },
+            shaders,
+        })
+    }
+}

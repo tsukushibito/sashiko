@@ -12,6 +12,8 @@ pub enum Button {
 
 pub mod key {
     use super::Button;
+    pub const CTRL: Button = Button::Key(224);
+    pub const SHIFT: Button = Button::Key(225);
     pub const A: Button = Button::Key(4);
     pub const B: Button = Button::Key(5);
     pub const C: Button = Button::Key(6);
@@ -108,6 +110,8 @@ fn stick(value: Vec2, dead_zone: f32) -> Vec2 {
 
 /// One independently focusable input destination, sampled by the game once per tick.
 pub struct DeviceInput<A> {
+    motion: Vec2,
+    pad_active: bool,
     actions: ActionMap<Button, A>,
     baseline_buttons: bool,
     suppressed: u32,
@@ -120,6 +124,8 @@ pub struct DeviceInput<A> {
 impl<A: Eq + Copy> DeviceInput<A> {
     pub fn new(bindings: &[(Button, A)]) -> Self {
         Self {
+            motion: Vec2::ZERO,
+            pad_active: false,
             actions: ActionMap::new(bindings),
             baseline_buttons: false,
             suppressed: 0,
@@ -163,6 +169,7 @@ impl<A: Eq + Copy> DeviceInput<A> {
             self.baseline_buttons = true;
             self.suppressed = 0;
             self.actions.clear();
+            self.motion = Vec2::ZERO;
             self.pad = PadState::default();
         }
     }
@@ -173,8 +180,27 @@ impl<A: Eq + Copy> DeviceInput<A> {
 
     pub fn button(&mut self, source: Button, down: bool) {
         if self.focused {
+            if down {
+                self.pad_active = matches!(source, Button::Pad(_));
+            }
             self.actions.button(source, down);
         }
+    }
+
+    /// Accumulate raw mouse motion across redraws until a fixed update consumes it.
+    pub fn mouse_motion(&mut self, delta: Vec2) {
+        if self.focused && delta != Vec2::ZERO && delta.to_array().into_iter().all(f32::is_finite) {
+            self.motion += delta;
+            self.pad_active = false;
+        }
+    }
+
+    pub fn take_motion(&mut self) -> Vec2 {
+        std::mem::replace(&mut self.motion, Vec2::ZERO)
+    }
+
+    pub fn using_gamepad(&self) -> bool {
+        self.pad_active
     }
 
     pub fn set_dead_zone(&mut self, radius: f32) -> Result<(), &'static str> {
@@ -199,6 +225,15 @@ impl<A: Eq + Copy> DeviceInput<A> {
         self.suppressed &= next.buttons;
         next.buttons &= !self.suppressed;
         let mut changed = self.pad.buttons ^ next.buttons;
+        if state.is_none() {
+            self.pad_active = false;
+        } else if changed & next.buttons != 0
+            || (next != self.pad
+                && (stick(next.left, self.dead_zone) != Vec2::ZERO
+                    || stick(next.right, self.dead_zone) != Vec2::ZERO))
+        {
+            self.pad_active = true;
+        }
         while changed != 0 {
             let index = changed.trailing_zeros() as u8;
             self.actions
@@ -228,6 +263,23 @@ impl<A: Eq + Copy> DeviceInput<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn motion_is_consumed_once_and_focus_loss_discards_it() {
+        let mut input = DeviceInput::<u8>::new(&[]);
+        input.mouse_motion(Vec2::new(1., -2.));
+        input.mouse_motion(Vec2::new(2., 4.));
+        assert_eq!(input.take_motion(), Vec2::new(3., 2.));
+        assert_eq!(input.take_motion(), Vec2::ZERO);
+        input.gamepad(Some(PadState {
+            buttons: 1,
+            ..PadState::default()
+        }));
+        assert!(input.using_gamepad());
+        input.mouse_motion(Vec2::new(2., 1.));
+        assert!(!input.using_gamepad());
+        input.focus(false);
+        assert_eq!(input.take_motion(), Vec2::ZERO);
+    }
     #[test]
     fn disconnect_focus_and_multiple_bindings() {
         let mut input = DeviceInput::new(&[(Button::Pad(0), 1), (Button::Mouse(0), 1)]);

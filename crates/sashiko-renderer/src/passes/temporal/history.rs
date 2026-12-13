@@ -1,0 +1,296 @@
+//! Per-view reprojection and history. Only an accepted submission commits a pose.
+use super::*;
+use crate::{pbr::Transform, pbr_deferred::passes::inverse_bytes, pipeline::PipelineResult};
+use sashiko_renderer_core::{
+    capacity::GraphRequirements,
+    graph::{BufferDesc, ImportImage},
+    runtime::{FrameSubmission, Runtime},
+};
+
+pub const MAX_MOTION_VOLUMES: usize = 32;
+pub const MOTION_MODULE: &str = "temporal_motion.comp";
+const ROWS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
+pub(super) const SIZE: u64 = (ROWS * 16) as u64;
+const CAMERA: &str = "temporal projection";
+const MOTION: &str = "temporal motion";
+const HAZE: &str = "aerial perspective";
+const HISTORY: &str = "temporal history";
+const NEXT: &str = "next temporal history";
+
+/// Optional perspective, single-sample reconstruction before camera display.
+/// The default atmosphere is transparent.
+#[derive(Clone)]
+pub struct TemporalPrograms {
+    motion: ManagedProgram,
+    resolve: TemporalResolve,
+    atmosphere: [f32; 4],
+}
+impl TemporalPrograms {
+    pub fn import(
+        format: ShaderFormat,
+        motion: &[u8],
+        resolve: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        Ok(Self {
+            motion: program::motion(format, motion)?,
+            resolve: TemporalResolve::import(format, resolve)?,
+            atmosphere: [0.; 4],
+        })
+    }
+    /// Homogeneous aerial perspective. Supply scene-linear radiance and extinction per metre.
+    pub fn with_haze(mut self, radiance: [f32; 3], extinction: f32) -> Result<Self, GraphError> {
+        let [r, g, b] = radiance;
+        self.atmosphere = [r, g, b, extinction];
+        if !self.atmosphere.iter().all(|v| v.is_finite() && *v >= 0.) {
+            return Err(GraphError::invalid_input(
+                "invalid atmospheric coefficients",
+            ));
+        }
+        Ok(self)
+    }
+    pub(crate) fn reserve(&self, p: &mut Preparation, [w, h]: [u32; 2]) -> Result<(), GraphError> {
+        let desc = ImageDesc::rgba16_float(w, h);
+        p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
+        p.add_graph_requirements(GraphRequirements {
+            resources: 1,
+            passes: 1,
+            accesses: 1,
+            upload_bytes: SIZE as usize,
+            name_bytes: 2 * CAMERA.len(),
+            ..Default::default()
+        })?;
+        for name in [MOTION, HAZE, NEXT] {
+            p.reserve_transient_image(name, desc)?;
+        }
+        p.reserve_dispatch(MOTION, &self.motion)?;
+        p.reserve_image(desc, 2)?;
+        for name in [HISTORY, NEXT] {
+            p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
+        }
+        self.resolve.reserve(p)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Pose {
+    transforms: [Transform; MAX_MOTION_VOLUMES],
+    len: usize,
+}
+impl Default for Pose {
+    fn default() -> Self {
+        Self {
+            transforms: [Transform::IDENTITY; MAX_MOTION_VOLUMES],
+            len: 0,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct History {
+    images: [Option<ImportImage>; 2],
+    view: Option<ViewInput>,
+    index: u64,
+    last: usize,
+    prior: Pose,
+    current: Pose,
+    pending: Option<(ImageHandle, ViewInput)>,
+}
+impl History {
+    pub(crate) fn begin(&mut self) -> &mut Self {
+        self.pending = None;
+        self.current.len = 0;
+        self
+    }
+    pub(crate) fn cut(&mut self) {
+        self.view = None;
+        self.index = 0;
+    }
+    pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
+        self.cut();
+        for slot in &mut self.images {
+            if let Some(image) = slot {
+                rt.delete(image.key())?;
+                *slot = None;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn accept(&mut self, submission: &FrameSubmission) -> PipelineResult<()> {
+        if let Some((image, view)) = self.pending.take() {
+            let slot = 1 - self.last;
+            self.images[slot] = Some(submission.export_image(image)?);
+            self.last = slot;
+            self.view = Some(view);
+            self.index = self.index.wrapping_add(1);
+            self.prior = self.current;
+        }
+        Ok(())
+    }
+    pub(crate) fn project(
+        &self,
+        view: ViewInput,
+        extent: [u32; 2],
+    ) -> Result<ViewInput, GraphError> {
+        if matches!(view.projection(), crate::pbr::Projection::Orthographic) {
+            return Err(GraphError::invalid_input(
+                "temporal reconstruction requires perspective",
+            ));
+        }
+        jittered_view(view, extent, self.index)
+    }
+    pub(crate) fn set_pose(&mut self, pose: &[Transform]) -> Result<(), GraphError> {
+        let dst = self
+            .current
+            .transforms
+            .get_mut(..pose.len())
+            .ok_or_else(|| GraphError::invalid_input("too many temporal motion volumes"))?;
+        dst.copy_from_slice(pose);
+        self.current.len = pose.len();
+        Ok(())
+    }
+    fn constants(
+        &self,
+        view: ViewInput,
+        mut haze: [f32; 4],
+    ) -> Result<[[f32; 4]; ROWS], GraphError> {
+        let mut data = [[0.; 4]; ROWS];
+        data[..4].copy_from_slice(&inverse(view.clip_from_world())?);
+        for c in &mut haze[..3] {
+            *c = (*c * view.pre_exposure).min(65504.);
+        }
+        data[8] = haze;
+        if let Some(last) = self
+            .view
+            .filter(|v| v.pre_exposure == view.pre_exposure && self.prior.len == self.current.len)
+        {
+            data[4..8].copy_from_slice(&last.clip_from_world());
+            data[9] = [1., self.current.len as f32, 0., 0.];
+            for (i, region) in data[10..]
+                .as_chunks_mut::<7>()
+                .0
+                .iter_mut()
+                .take(self.current.len)
+                .enumerate()
+            {
+                let now = self.current.transforms[i].columns();
+                let prev = self.prior.transforms[i].columns();
+                let local = inverse(now)?;
+                // Squared Frobenius norm bounds the deformed unit sphere.
+                let r2: f32 = now[..3].iter().flatten().map(|v| v * v).sum();
+                region[0] = [now[3][0], now[3][1], now[3][2], r2 * 1.35];
+                for j in 0..3 {
+                    region[1 + j] = local.map(|c| c[j]);
+                    region[4 + j] = prev.map(|c| c[j]);
+                }
+            }
+        }
+        Ok(data)
+    }
+    pub(crate) fn record(
+        &mut self,
+        programs: &TemporalPrograms,
+        g: &mut Graph,
+        view: ViewInput,
+        depth: ImageHandle,
+        hdr: ImageHandle,
+    ) -> Result<ImageHandle, GraphError> {
+        let desc = g.image_desc(hdr)?;
+        let bytes = self
+            .constants(view, programs.atmosphere)?
+            .map(|row| row.map(f32::to_le_bytes));
+        let buffer = g.buffer(CAMERA, BufferDesc { size: SIZE })?;
+        g.upload_buffer(CAMERA, buffer, 0, bytes.as_flattened().as_flattened())?;
+        let velocity = g.image(MOTION, desc)?;
+        let scene = g.image(HAZE, desc)?;
+        let image = |group, binding, handle| -> Result<Binding, GraphError> {
+            Ok(Binding {
+                group,
+                binding,
+                resource: BindingResource::ImageView(g.image_view(handle, 0, 0)?),
+            })
+        };
+        g.dispatch(
+            MOTION,
+            &programs.motion,
+            &[
+                Binding {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResource::Buffer {
+                        buffer,
+                        offset: 0,
+                        size: SIZE,
+                    },
+                },
+                image(0, 1, depth)?,
+                image(0, 2, hdr)?,
+                image(1, 0, velocity)?,
+                image(1, 1, scene)?,
+            ],
+        )?;
+        let previous = if let Some(p) = &self.images[self.last] {
+            g.import_image(HISTORY, p)?
+        } else {
+            hdr
+        };
+        let next = if let Some(p) = &self.images[1 - self.last] {
+            g.import_image(NEXT, p)?
+        } else {
+            g.image(NEXT, desc)?
+        };
+        programs
+            .resolve
+            .record(g, scene, velocity, previous, next)?;
+        g.export_image(next)?;
+        self.pending = Some((next, view));
+        Ok(next)
+    }
+}
+
+fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
+    let bytes = inverse_bytes(matrix)?;
+    Ok(std::array::from_fn(|i| {
+        std::array::from_fn(|j| f32::from_le_bytes(bytes.as_chunks::<4>().0[4 * i + j]))
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pose_correspondence_is_invalidated_at_camera_and_exposure_cuts() {
+        let mut view = ViewInput::new(
+            [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 2., 1.],
+                [0., 0., -2., 0.],
+            ],
+            [0.; 3],
+            [0., 0., 1.],
+            [1., 2.],
+            crate::pbr::Projection::Perspective,
+        )
+        .unwrap();
+        let mut h = History::default();
+        assert!(
+            h.set_pose(&[Transform::IDENTITY; MAX_MOTION_VOLUMES + 1])
+                .is_err()
+        );
+        h.set_pose(&[Transform::IDENTITY]).unwrap();
+        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+        h.view = Some(view);
+        h.prior = h.current;
+        let moved = Transform::new([[2., 0., 0., 9.], [0., 1., 0., 2.], [0., 0., 1., 0.]]).unwrap();
+        h.begin().set_pose(&[moved]).unwrap();
+        let data = h.constants(view, [0.; 4]).unwrap();
+        assert_eq!(data[9], [1., 1., 0., 0.]);
+        assert_eq!(data[11], [0.5, 0., 0., -4.5]);
+        assert_eq!(data[14], [1., 0., 0., 0.]);
+        view.pre_exposure *= 2.;
+        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+        view.pre_exposure *= 0.5;
+        h.cut();
+        assert_eq!(h.constants(view, [0.; 4]).unwrap()[9][0], 0.);
+    }
+}

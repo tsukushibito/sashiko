@@ -1,0 +1,279 @@
+use super::*;
+
+pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<Vec<Placement>> {
+    let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
+    let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
+    let grass = lib.paint("", [0.26, 0.32, 0.074], 0.)?;
+    let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
+    let slab = lib.shape(cube()?, stone)?;
+    let rock = lib.shape(globe(false, true)?, stone)?;
+    let amber = lib.solid(slab.mesh, [1., 0.52, 0.09], 7300.)?;
+    let canvas = lib.solid(slab.mesh, [0.72, 0.40, 0.15], 0.)?;
+    let timber = lib.solid(slab.mesh, [0.14, 0.054, 0.022], 0.)?;
+    let mut load = |name: &str, image: &str| -> Result<Piece> {
+        let paint = lib.paint(image, [1.; 3], 0.)?;
+        lib.shape(model(folder, name)?, paint)
+    };
+    let daisy = load("daisy", "daisy")?;
+    let blue = load("blue", "blue")?;
+    let bushes = [
+        load("bush", "bush")?,
+        load("leaves", "bush")?,
+        load("tips", "bush")?,
+    ];
+    let tree = [load("trunk", "trunk")?, load("crown", "crown")?];
+    let ridge = load("ridge", "boulder")?;
+    let near_rock = load("boulder", "boulder")?;
+    let mut world = Vec::new();
+    let mut place =
+        |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
+            let mut o = piece.object(transform);
+            if sway || far < 25. || near > 80. {
+                o.casts_shadow = false;
+            }
+            world.push(Placement {
+                o,
+                pos,
+                near,
+                far,
+                sway,
+            });
+        };
+    let mut seed = 6318u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 16777216.
+    };
+    for i in 0..25 {
+        let r = cell(i);
+        let x = (r.x - 2) as f32 * 100.;
+        let z = (r.z - 2) as f32 * 100.;
+        let center = at([x, z]);
+        place(
+            lib.shape(plane(i)?, sand)?,
+            center,
+            Transform::IDENTITY,
+            0.,
+            1200.,
+            false,
+        );
+        place(
+            lib.shape(meadow(i)?, grass)?,
+            center,
+            Transform::IDENTITY,
+            0.,
+            115.,
+            false,
+        );
+        let (flowers, stems) = drifts(i)?;
+        place(
+            lib.shape(flowers, petals)?,
+            center,
+            Transform::IDENTITY,
+            0.,
+            105.,
+            false,
+        );
+        place(
+            lib.shape(stems, grass)?,
+            center,
+            Transform::IDENTITY,
+            0.,
+            92.,
+            false,
+        );
+    }
+    scenery(|kind, p, size, yaw| {
+        let t = pose(p, size, yaw);
+        match kind {
+            Prop::Tree => {
+                for piece in tree {
+                    place(piece, p, t, 0., 145., false);
+                }
+            }
+            Prop::Boulder => {
+                if size.x() < 5. {
+                    place(near_rock, p, t, 0., 29., false);
+                    place(ridge, p, t, 29., 174., false);
+                } else {
+                    place(ridge, p, t, 0., 410., false);
+                }
+            }
+            Prop::Bush => {
+                for piece in bushes {
+                    place(piece, p, t, 0., 59., true);
+                }
+            }
+        }
+    });
+    for j in 0..88 {
+        let a = j as f32 * std::f32::consts::TAU / 88.;
+        let r = (312. + 30. * random()) / a.cos().abs().max(a.sin().abs());
+        let pos = Vec3::new(a.cos() * r, 0., a.sin() * r);
+        let h = 35. + random() * 56.;
+        place(
+            ridge,
+            pos,
+            pose(pos, Vec3::new(60., h, 70.), a + random()),
+            0.,
+            1200.,
+            false,
+        );
+        let q = pos * 0.865 - Vec3::Y * 5.;
+        place(
+            ridge,
+            q,
+            pose(q, Vec3::new(28., h * 0.53, 22.), a),
+            0.,
+            1200.,
+            false,
+        );
+    }
+    // Flank the approach with eroded terraces, leaving the central sight line open.
+    for s in [-1., 1.] {
+        if s > 0. {
+            for k in 3..10 {
+                let q = Vec3::new(0., 20. + k as f32 * 3., -210.);
+                place(
+                    slab,
+                    q,
+                    pose(q, Vec3::new(39. - k as f32 * 3., 1.6, 10.), 0.),
+                    0.,
+                    900.,
+                    false,
+                );
+            }
+        }
+        let obelisk = Vec3::new(s * 8., 50., -208.);
+        place(
+            slab,
+            obelisk,
+            pose(obelisk, Vec3::new(3.4, 15., 3.4), 0.),
+            0.,
+            900.,
+            false,
+        );
+        place(
+            amber,
+            obelisk + Vec3::Y * 14.,
+            pose(obelisk + Vec3::Y * 14., Vec3::new(3.6, 1., 3.6), 0.),
+            0.,
+            900.,
+            false,
+        );
+    }
+    place(
+        rock,
+        at([0., -210.]),
+        pose(Vec3::new(0., 69., -207.), Vec3::new(4., 8., 4.), 0.),
+        0.,
+        900.,
+        false,
+    );
+    // Golden flowers mark both outward trails. The blue flowers grow beside seals.
+    for sign in [-1., 1.] {
+        for k in 0..225 {
+            let t = k as f32 / 225.;
+            let x = sign * (2. + 158. * t + random() * 2.);
+            let z = 194. - 154. * t + random() * 4. - 2.;
+            let p = at([x, z]);
+            place(
+                daisy,
+                p,
+                pose(p, Vec3::ONE * (1.4 + random()), random() * 6.),
+                0.,
+                39.,
+                true,
+            );
+        }
+    }
+    for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
+        for i in 0..80 {
+            let a = random() * std::f32::consts::TAU;
+            let d = random() * 11. + 1.;
+            let p = at([site[0] + a.cos() * d, site[1] + a.sin() * d]);
+            let (piece, s) = if i % 11 == 0 {
+                (blue, 1.85)
+            } else {
+                (daisy, 2.4)
+            };
+            place(piece, p, pose(p, Vec3::ONE * s, a), 0., 25., true);
+        }
+    }
+    monuments(|p, r| {
+        place(slab, p, pose(p, r, 0.), 0., 1200., false);
+        if r.y() > 2.5 && r.x() < 2. {
+            let q = p + Vec3::Y * (r.y() * 0.55);
+            place(
+                amber,
+                q,
+                pose(q, Vec3::new(r.x() + 0.04, 0.065, r.z() + 0.04), 0.),
+                0.,
+                295.,
+                false,
+            );
+        }
+    });
+    for site in BLOOMS.into_iter().chain(BELLS).chain([ALTAR, RELIC]) {
+        let p = at(site);
+        for j in 0..3 {
+            let r = 1.25 - j as f32 * 0.28;
+            place(
+                slab,
+                p,
+                pose(p + Vec3::Y * (j as f32 * 0.28), Vec3::new(r, 0.15, r), 0.),
+                0.,
+                420.,
+                false,
+            );
+        }
+    }
+    // Survey camp: ridge tent, guy poles, instrument cases and a lantern.
+    let camp = at([-12., 194.]);
+    for s in [-1., 1.] {
+        let p = camp + Vec3::X * (s * 1.1) + Vec3::Y * 1.3;
+        place(
+            canvas,
+            p,
+            basis(
+                p,
+                Vec3::new(1.2, -1.4 * s, 0.),
+                Vec3::new(s * 0.07, 0.06, 0.),
+                Vec3::Z * 2.8,
+            ),
+            0.,
+            300.,
+            false,
+        );
+        let mast = camp + Vec3::Z * (s * 2.6) + Vec3::Y;
+        place(
+            timber,
+            mast,
+            pose(mast, Vec3::new(0.08, 1.8, 0.08), 0.),
+            0.,
+            200.,
+            false,
+        );
+    }
+    for j in 0..4 {
+        let p = camp + Vec3::X * (j as f32 * 0.9) + Vec3::Z * 3.3 + Vec3::Y * 0.3;
+        place(
+            timber,
+            p,
+            pose(p, Vec3::new(0.39, 0.31, 0.34), j as f32 * 0.17),
+            0.,
+            80.,
+            false,
+        );
+    }
+    let lamp = camp + Vec3::Y * 1.8 - Vec3::Z * 2.8;
+    place(
+        amber,
+        lamp,
+        pose(lamp, Vec3::new(0.13, 0.23, 0.13), 0.),
+        0.,
+        93.,
+        false,
+    );
+    Ok(world)
+}

@@ -1,0 +1,26 @@
+[package]
+name = "echoes-of-the-valley"
+description = "残響の谷 — a third-person Sashiko adventure"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+desktop = ["dep:sashiko-renderer", "sashiko/animation", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
+development-validation = ["sashiko/development-validation"]
+memory-profiling = ["sashiko/memory-profiling"]
+capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
+
+[dependencies]
+sashiko = { path = "../../crates/sashiko", default-features = false, features = ["physics"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+sashiko-renderer = { path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+png = { version = "0.18", optional = true }
+
+[lints]
+workspace = true

@@ -166,6 +166,7 @@ impl WindowRenderer {
             presenter,
             renderer: Renderer {
                 config,
+                temporal: frame_programs.temporal.as_ref().map(|_| Box::default()),
                 programs: frame_programs,
                 drawing,
                 eye,
@@ -549,6 +550,9 @@ impl WindowRenderer {
             let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
             let submission = frame.recording.submit()?;
+            if let Some(h) = frame.temporal {
+                h.accept(&submission)?;
+            }
             if let (Some(eye), Some(update)) = (frame.eye, frame.update) {
                 eye.accept(&submission, update)?;
             }

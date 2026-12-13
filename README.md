@@ -4,6 +4,8 @@ Sashiko（刺し子）は、AI エージェントと人がゲームを共同開�
 
 Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガイド](docs/guides/examples.md)を参照してください。
 
+短編アクション **[残響の谷](docs/guides/examples.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
+
 ## ワークスペースの構成
 
 | 配置 | 役割 | パッケージ |
@@ -11,6 +13,7 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 | crates/ | ゲーム制作 API、描画、アセット、照明ベイク | sashiko、sashiko-renderer、sashiko-renderer-core、sashiko-asset、sashiko-lighting-bake |
 | tools/ | アセット制作 CLI | sashiko-asset-cook |
 | examples/ | Bistro・Sponza・Namaqualand のシーンビューワー | renderer-scenes |
+| examples/ | 残響の谷のゲーム本体、素材取得表と操作説明 | echoes-of-the-valley |
 
 ## ゲームを作る
 

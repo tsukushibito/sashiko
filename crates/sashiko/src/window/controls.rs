@@ -9,6 +9,9 @@ pub struct WindowInput<A> {
 }
 
 impl<A: Eq + Copy> WindowInput<A> {
+    pub fn request_quit(&mut self) {
+        self.quit = true;
+    }
     pub fn new(devices: DeviceInput<A>, quit_key: KeyCode) -> Self {
         Self {
             devices,
@@ -20,12 +23,20 @@ impl<A: Eq + Copy> WindowInput<A> {
 }
 
 impl<A: Eq + Copy> WindowControls for WindowInput<A> {
+    fn mouse_motion(&mut self, [x, y]: [f64; 2]) {
+        self.devices
+            .mouse_motion(crate::math::Vec2::new(x as f32, y as f32));
+    }
     fn key(&mut self, key: KeyCode, pressed: bool) {
         if !self.devices.focused() {
             return;
         }
         self.quit |= pressed && key == self.quit_key;
         let usage = match key {
+            KeyCode::ControlLeft => 224,
+            KeyCode::ShiftLeft => 225,
+            KeyCode::ControlRight => 228,
+            KeyCode::ShiftRight => 229,
             KeyCode::KeyA => 4,
             KeyCode::KeyB => 5,
             KeyCode::KeyC => 6,

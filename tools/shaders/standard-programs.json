@@ -167,6 +167,11 @@
       "defines": [],
       "group": "standard"
     },
+    "temporal_motion.comp": {
+      "source": "post/temporal_motion.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "temporal_resolve.comp": {
       "source": "post/temporal_resolve.comp.hlsl",
       "defines": [],

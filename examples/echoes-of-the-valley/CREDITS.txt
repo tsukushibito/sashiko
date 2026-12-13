@@ -1,0 +1,14 @@
+残響の谷    ECHOES OF THE VALLEY
+An original Sashiko sample
+
+Natural assets from Poly Haven, Namaqualand collection, CC0
+https://polyhaven.com/collections/namaqualand
+https://polyhaven.com/license
+Goegap, gravelly sand, cliff side, Namaqualand boulder 02, quiver tree 01,
+wild rooibos bush, flower gazania and flower heliophila.
+Selected geometry, converted textures, mip chains and environment lighting.
+The accompanying sources.json pins the inputs and checksums.
+
+AgX Base sRGB from Blender 4.5 color management, converted to half precision.
+Noto Sans JP Regular, SIL Open Font License 1.1 (LICENSE_OFL.txt).
+All level layouts, ruins, character designs, melodies and gameplay are original.
