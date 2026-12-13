@@ -196,6 +196,10 @@ Bloom の検証では Bistro アセットの SPIR-V から一時ディレクト�
 頂点シェーダーは固定 SPIR-V から Naga で変換し、
 Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
 標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
+Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
+`verification-assets.json` が指定する配下の `webgpu/` に生成物を置いてコミットする。
+ローカルに SDK がある場合も `python -B tools/shaders/webgpu.py --validate-packaged --slang no-slangc-installed`
+で、CI と同様に Slang を実行せず検証できることを確認する。
 `-matrix-layout-row-major` を明示し、カスケード配列でも CPU が連続して格納した各列を HLSL の行として読む。
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
