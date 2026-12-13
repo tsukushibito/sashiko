@@ -211,7 +211,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Chromium for the worker tests
         run: |
-          python -m pip install playwright==1.65.0 av==14.4.0
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install playwright==1.65.0 -r tools/audio/requirements.txt
           python -m playwright install chromium --no-shell
       - name: Test FLAC imports and play streamed audio through AudioWorklet
         run: |

@@ -25,13 +25,13 @@
 
 [機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/current.md#game-audio)
 
-Python 3.11 と PyAV 14.4.0 を制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
+Python 3.11 と `tools/audio/requirements.txt` で指定した PyAV のバイナリを制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
 次の PowerShell 例はリポジトリ直下で実行し、`<Beads ID>` を作業中の課題番号に置き換える。
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
 $work = Join-Path $main 'task-runs/<Beads ID>'
-python -m pip install av==14.4.0
+python -m pip install -r tools/audio/requirements.txt
 python -B tools/audio/demo.py "$work/audio" --codecs
 cargo run --locked --release -p sashiko-audio-demo --features native -- "$work/audio"
 ```

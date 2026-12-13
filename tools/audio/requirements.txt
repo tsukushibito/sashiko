@@ -1,0 +1,3 @@
+# Use an FFmpeg-enabled wheel. The editor and CI do not build FFmpeg from source.
+--only-binary=av
+av==15.1.0
