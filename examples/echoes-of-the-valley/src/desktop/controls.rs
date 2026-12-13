@@ -20,6 +20,8 @@ pub enum Act {
     Confirm,
     Back,
     #[cfg(feature = "editor")]
+    Terrain,
+    #[cfg(feature = "editor")]
     Toggle,
     #[cfg(feature = "editor")]
     Cycle,
@@ -60,6 +62,8 @@ pub fn controls() -> Controls {
         (Button::Mouse(0), Echo),
         (Button::Mouse(2), Lock),
         (key::E, Use),
+        #[cfg(feature = "editor")]
+        (key::T, Terrain),
         #[cfg(feature = "editor")]
         (key::M, Toggle),
         #[cfg(feature = "editor")]
@@ -136,7 +140,7 @@ pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
         },
         #[cfg(feature = "editor")]
         tool: [
-            Toggle, Cycle, Rotate, Scale, Undo, Redo, Save, Load, Remove, Debug,
+            Toggle, Terrain, Cycle, Rotate, Scale, Undo, Redo, Save, Load, Remove, Debug,
         ]
         .into_iter()
         .find(|a| b.pressed(*a)),

@@ -13,6 +13,10 @@ pub(super) struct Editor {
     pub stream: String,
     pub debug: bool,
     pub cursor: Placed,
+    pub sculpting: bool,
+    pub brush: Brush,
+    pub radius: u8,
+    strength: u8,
     pub status: &'static str,
     pub ready: [bool; 25],
     pub loading: usize,
@@ -39,6 +43,10 @@ impl Editor {
             loading: 0,
             history: EditHistory::new(saved.clone(), 64.try_into().unwrap()),
             saved,
+            sculpting: false,
+            brush: Brush::Raise,
+            radius: 8,
+            strength: 2,
             cursor: Placed {
                 prop: Prop::Tree,
                 x: 29,
@@ -53,21 +61,32 @@ impl Editor {
         e.survey(g);
         e
     }
-    pub fn labels(&mut self, count: usize) {
+    pub fn labels(&mut self, layout: &Layout) {
+        let count = layout.items().len();
         use std::fmt::Write;
         self.selection.clear();
         self.coordinates.clear();
         self.stream.clear();
-        write!(
-            self.selection,
-            "倍率 {}     回転 {}°    配置 {}/{}",
-            self.cursor.scale,
-            u16::from(self.cursor.turn) * 45,
-            count,
-            MAX_PLACEMENTS
-        )
-        .unwrap();
-        let pos = self.cursor.position();
+        if self.sculpting {
+            write!(
+                self.selection,
+                "半径 {} m     強さ {:.1} m",
+                self.radius,
+                f32::from(self.strength) * 0.5
+            )
+            .unwrap();
+        } else {
+            write!(
+                self.selection,
+                "倍率 {}     回転 {}°    配置 {}/{}",
+                self.cursor.scale,
+                u16::from(self.cursor.turn) * 45,
+                count,
+                MAX_PLACEMENTS
+            )
+            .unwrap();
+        }
+        let pos = layout.position(self.cursor);
         write!(
             self.coordinates,
             "X  {} m      Z  {} m      標高  {:.1} m",
@@ -85,9 +104,11 @@ impl Editor {
         .unwrap();
     }
     fn survey(&self, g: &mut Game) {
-        let p = self.cursor.position();
+        let p = g.world.layout().position(self.cursor);
         g.world.update(p, g.clock);
-        let zoom = if self.cursor.prop == Prop::Tree {
+        let zoom = if self.sculpting {
+            f32::from(self.radius) * 0.16 + 0.5
+        } else if self.cursor.prop == Prop::Tree {
             (f32::from(self.cursor.scale) * 0.55).max(1.)
         } else {
             1.
@@ -105,10 +126,26 @@ impl Editor {
     ) -> std::result::Result<&'static str, &'static str> {
         use Act::*;
         match action {
+            Confirm | Remove if self.sculpting => {
+                let mut next = self.history.current().clone();
+                let brush = if action == Remove {
+                    Brush::Restore
+                } else {
+                    self.brush
+                };
+                next.sculpt(
+                    [self.cursor.x.into(), self.cursor.z.into()],
+                    self.radius.into(),
+                    f32::from(self.strength) * 0.5,
+                    brush,
+                )?;
+                self.history.push(next);
+                Ok("地形を更新しました")
+            }
             Confirm => {
                 let mut next = self.history.current().clone();
                 if !matches!(self.cursor.prop, Prop::Bush)
-                    && (player - self.cursor.position()).length() < 5.
+                    && (player - next.position(self.cursor)).length() < 5.
                 {
                     return Err("旅人から離して配置してください");
                 }
@@ -129,7 +166,7 @@ impl Editor {
                     .slot
                     .update(|l: &mut Layout| *l = self.history.current().clone())
                     .map_err(|_| "保存できませんでした")?;
-                Ok("配置を保存しました")
+                Ok("地形と配置を保存しました")
             }
             Load => {
                 self.saved = self
@@ -137,7 +174,7 @@ impl Editor {
                     .read()
                     .map_err(|_| "読込失敗　現在の配置を保持しました")?;
                 self.history.push(self.saved.clone());
-                Ok("保存した配置を読み込みました")
+                Ok("保存した地形と配置を読み込みました")
             }
             Undo if self.history.undo() => Ok("元に戻しました"),
             Redo if self.history.redo() => Ok("やり直しました"),
@@ -180,6 +217,24 @@ impl Editor {
         }
         let action = c.tool.or(c.select.then_some(Confirm));
         match action {
+            Some(Terrain) => {
+                self.sculpting = !self.sculpting;
+                self.status = if self.sculpting {
+                    "水色の円内を編集します　遺跡や昇降台の周辺は保護区域です"
+                } else {
+                    "配置モードに切り替えました"
+                };
+            }
+            Some(Cycle) if self.sculpting => {
+                self.brush = match self.brush {
+                    Brush::Raise => Brush::Lower,
+                    Brush::Lower => Brush::Flatten,
+                    Brush::Flatten => Brush::Smooth,
+                    Brush::Smooth | Brush::Restore => Brush::Raise,
+                }
+            }
+            Some(Rotate) if self.sculpting => self.strength = self.strength % 4 + 1,
+            Some(Scale) if self.sculpting => self.radius = self.radius % 16 + 4,
             Some(Cycle) => {
                 self.cursor.prop = match self.cursor.prop {
                     Prop::Tree => Prop::Boulder,
@@ -192,7 +247,14 @@ impl Editor {
             Some(action) if action != Debug => {
                 self.status = self.edit(action, g.player).unwrap_or_else(|e| e);
                 if g.world.layout() != self.history.current() {
+                    let ground = |l: &Layout| l.height(g.player.x(), g.player.z());
+                    let dy = ground(self.history.current()) - ground(g.world.layout());
                     g.world.set_layout(self.history.current().clone());
+                    if dy.abs() > 0.001 {
+                        g.player += Vec3::Y * dy;
+                        self.previous.eye += Vec3::Y * dy;
+                        g.motion.reset();
+                    }
                 }
                 self.dirty = self.history.current() != &self.saved;
             }
@@ -228,6 +290,23 @@ mod tests {
         assert!(game.world.layout().items().is_empty() && editor.dirty);
         editor.tick(&mut game, &cmd(Act::Load));
         assert_eq!(game.world.layout().items(), &[editor.cursor]);
+        assert!(!editor.dirty);
+        let original = game.world.layout().position(editor.cursor);
+        for tool in [
+            Act::Terrain,
+            Act::Scale,
+            Act::Rotate,
+            Act::Confirm,
+            Act::Save,
+            Act::Undo,
+        ] {
+            editor.tick(&mut game, &cmd(tool));
+        }
+        assert_eq!(game.world.layout().position(editor.cursor), original);
+        for tool in [Act::Redo, Act::Remove, Act::Load] {
+            editor.tick(&mut game, &cmd(tool));
+        }
+        assert!(game.world.layout().position(editor.cursor).y() > original.y() + 1.);
         assert!(!editor.dirty);
         editor.tick(&mut game, &cmd(Act::Toggle));
         assert!(!editor.tick(&mut game, &Command::default()));

@@ -15,6 +15,8 @@
 
 ホストがビューごとの履歴を所有し、初期化済みの入力と別の出力を宣言する。次の投入への引き継ぎは既存の import と export の規約に従う。投入失敗時には履歴を進めず、旧画像の解放を GPU 完了まで遅らせる。新しい Device 機能、キュー、VMA 設定や待機は加えていない。[実機で確認した範囲](../verification/current.md#open-world)
 
+[体積雲](open-world-action.md#体積雲)は既存の奥行き復元用 Compute パスの末尾で処理する。動体領域 32 個の後ろに定数を 4 行足し、予約と書き込みを同じサイズ定数から求める。雲層、太陽方向、露出を掛けた放射輝度、風による変位、視点と位相を渡す。層の入力を作成時に検査し、変位はフレームの設定時に検査する。初期化し直す設定なので指定のないフレームでは消散がゼロになる。ディスクリプタ、Graph のアクセス、同期、画像の寿命、デバイス機能は従来どおり。区画画像と共用モデルは既存の転送プールの予約枠を使い、公開前に転送結果を回収する。[両 API の通し試験](../verification/current.md#echoes)
+
 標準フレームで有効にした場合は合成に先立ち、[再投影パス](../../crates/sashiko-renderer/src/passes/temporal/history.rs)が深度と HDR を読み、移動量と霞を含む色を別々の RGBA16F へ書き込む。8×8 の各スレッドは両方の出力範囲を確認する。固定サイズの UBO は 3,744 バイトで、姿勢の参照は 32 体積に制限する。データの用意と Graph の資源予約は既存の API に従い、フレーム間の画像の依存と寿命は import と export で表す。フレームを再試行した場合にカメラの位相や姿勢が先行しないよう、投入の受理後にだけ履歴の世代を進める。再構成、カメラ切替時の扱いと精度の制約は[時間的 AA の設計](open-world-action.md#時間的-aa)を参照。
 
 ## DDGI のパスとリソース
@@ -871,6 +873,13 @@ readback と表示へ渡す。Graph の転送・host read の依存、既存の 
 設定・outcomeと利用手順は[二API共通の表示契約](rendergraph.md#windows-presentation)に従う。
 `PresentationConfig`／`PresentOutcome`はVulkan内部の型ではなく、`crate::presentation`に置く。
 backend選択のためにGraph、camera、入力処理を分岐させない。
+
+描画結果を回収済みでも、表示処理が Graph の記憶領域を保持している場合がある。
+区画の画像やメッシュを送信する前に `WindowRenderer` は表示と描画の完了を待ち時間ゼロで調べる。
+Graph の全枠が使用中なら、次の通常描画を 1 回譲って転送に再試行の機会を与える。
+使用中の枠数は優先順の判断にだけ使う。実際の再利用可否は引き続き `GraphPool::begin` が判定する。
+枠の拡張、未完了の画像の破棄、暗黙の GPU 待ちは行わない。
+静止時の回帰試験は[残響の谷の検証記録](../verification/current.md#echoes)を参照。
 
 native `presentation/`はGraph型・Snapshot・PhysicalLeaseを参照しない。
 `swapchain`は能力選択と世代RAII、`slots`は再利用条件・present退役・acquire guard/取消を所有する。

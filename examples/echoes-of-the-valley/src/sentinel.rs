@@ -19,7 +19,6 @@ pub struct Sentinel {
     pub ticks: u16,
     pub alert: bool,
     target: Vec3,
-    path: NavMesh,
     next: Vec3,
 }
 impl Default for Sentinel {
@@ -27,40 +26,42 @@ impl Default for Sentinel {
         Self::new()
     }
 }
-impl Sentinel {
-    pub fn new() -> Self {
-        // Cut the columns out of the walkable mesh. The five-metre grid is
-        // specific to this arena. Replan regularly while the player is moving.
-        let mut points = vec![];
-        let mut faces = vec![];
-        for j in 0..=12 {
-            for i in 0..=12 {
-                let x = (i - 6) as f32 * 5.;
-                let z = (j - 6) as f32 * 5. - 173.;
-                let v = Vec3::new(x, 20., z);
-                let a = points.len() as u32;
-                points.push(v);
-                if j == 12 || i == 12 {
-                    continue;
+pub(crate) fn arena_paths() -> NavMesh {
+    // Cut the columns out of the walkable mesh. The five-metre grid is
+    // specific to this arena. Replan regularly while the player is moving.
+    let mut points = vec![];
+    let mut faces = vec![];
+    for j in 0..=12 {
+        for i in 0..=12 {
+            let x = (i - 6) as f32 * 5.;
+            let z = (j - 6) as f32 * 5. - 173.;
+            let v = Vec3::new(x, 20., z);
+            let a = points.len() as u32;
+            points.push(v);
+            if j == 12 || i == 12 {
+                continue;
+            }
+            let mut blocked = false;
+            monuments(|p, h| {
+                if (p.x() - x - 2.5).abs() < h.x() + 2.5 && (p.z() - z - 2.5).abs() < h.z() + 2.5 {
+                    blocked = true;
                 }
-                let mut blocked = false;
-                monuments(|p, h| {
-                    if (p.x() - x - 2.5).abs() < h.x() + 2.5
-                        && (p.z() - z - 2.5).abs() < h.z() + 2.5
-                    {
-                        blocked = true;
-                    }
-                });
-                if !blocked {
-                    for vertices in [[a, a + 1, a + 13], [a + 1, a + 13, a + 14]] {
-                        faces.push(WalkTriangle {
-                            region: id(v),
-                            vertices,
-                        });
-                    }
+            });
+            if !blocked {
+                for vertices in [[a, a + 1, a + 13], [a + 1, a + 13, a + 14]] {
+                    faces.push(WalkTriangle {
+                        region: id(v),
+                        vertices,
+                    });
                 }
             }
         }
+    }
+
+    NavMesh::new(&points, &faces).unwrap()
+}
+impl Sentinel {
+    pub fn new() -> Self {
         let pos = at(ARENA);
         Self {
             pos,
@@ -68,7 +69,6 @@ impl Sentinel {
             face: std::f32::consts::PI,
             ticks: 0,
             alert: false,
-            path: NavMesh::new(&points, &faces).unwrap(),
             target: pos,
             next: pos,
         }
@@ -80,7 +80,7 @@ impl Sentinel {
     pub fn recover(&mut self) {
         self.set(Phase::Recover);
     }
-    pub fn tick(&mut self, player: Vec3, dodge: u8, world: &Valley) -> bool {
+    pub fn tick(&mut self, player: Vec3, dodge: u8, world: &mut Valley) -> bool {
         self.ticks = self.ticks.saturating_add(1);
         let d = player - self.pos;
         match self.phase {
@@ -97,14 +97,7 @@ impl Sentinel {
                         self.next = if clear {
                             player
                         } else {
-                            self.path
-                                .route(self.pos, player, 2., |id| world.active(id))
-                                .ok()
-                                .and_then(|points| {
-                                    points.iter().find(|p| (**p - self.pos).length() > 0.6)
-                                })
-                                .copied()
-                                .unwrap_or(self.pos)
+                            world.waypoint(self.pos, player).unwrap_or(self.pos)
                         };
                     }
                     let v = (self.next - self.pos).normalize_or_zero();

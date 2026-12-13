@@ -9,7 +9,8 @@ use sashiko_renderer_core::{
 
 pub const MAX_MOTION_VOLUMES: usize = 32;
 pub const MOTION_MODULE: &str = "temporal_motion.comp";
-const ROWS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
+const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
+const ROWS: usize = CLOUDS + 4;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
 const CAMERA: &str = "temporal projection";
 const MOTION: &str = "temporal motion";
@@ -43,6 +44,56 @@ impl Haze {
             let b = f64::from(other.0[i]);
             (a + (b - a) * f64::from(weight)) as f32
         }))
+    }
+}
+
+/// A world-space, Y-up cloud slab, evaluated before temporal reconstruction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudLayer {
+    slab: [f32; 4],
+    sun: [f32; 3],
+    light: [f32; 3],
+}
+impl CloudLayer {
+    /// Base and top in metres, fractional coverage, extinction per metre,
+    /// direction towards the sun and scene-linear lit cloud radiance.
+    pub fn new(
+        [base, top]: [f32; 2],
+        coverage: f32,
+        extinction: f32,
+        sun: [f32; 3],
+        light: [f32; 3],
+    ) -> Result<Self, GraphError> {
+        let length = sun[0].hypot(sun[1]).hypot(sun[2]);
+        if !base.is_finite()
+            || !(0.01..=1e6).contains(&(top - base))
+            || !(0.0..=1.).contains(&coverage)
+            || !extinction.is_finite()
+            || extinction < 0.
+            || !length.is_normal()
+            || !light.iter().all(|v| v.is_finite() && *v >= 0.)
+        {
+            return Err(GraphError::invalid_input("invalid cloud layer"));
+        }
+        Ok(Self {
+            slab: [base, top, coverage, extinction],
+            sun: sun.map(|v| v / length),
+            light,
+        })
+    }
+}
+
+impl History {
+    pub(crate) fn set_clouds(
+        &mut self,
+        layer: CloudLayer,
+        offset: [f32; 2],
+    ) -> Result<(), GraphError> {
+        if !offset.iter().all(|v| v.is_finite()) {
+            return Err(GraphError::invalid_input("invalid cloud displacement"));
+        }
+        self.clouds = Some((layer, offset));
+        Ok(())
     }
 }
 
@@ -111,6 +162,7 @@ impl Default for Pose {
 #[derive(Default)]
 pub(crate) struct History {
     pub(crate) haze: Option<Haze>,
+    clouds: Option<(CloudLayer, [f32; 2])>,
     images: [Option<ImportImage>; 2],
     view: Option<ViewInput>,
     index: u64,
@@ -122,6 +174,7 @@ pub(crate) struct History {
 impl History {
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.haze = None;
+        self.clouds = None;
         self.pending = None;
         self.current.len = 0;
         self
@@ -208,6 +261,17 @@ impl History {
                     region[4 + j] = prev.map(|c| c[j]);
                 }
             }
+        }
+        if let Some((layer, [x, z])) = self.clouds {
+            let [r, g, b] = layer.light.map(|v| (v * view.pre_exposure).min(65504.));
+            let [sx, sy, sz] = layer.sun;
+            let [ex, ey, ez] = view.eye();
+            data[CLOUDS..].copy_from_slice(&[
+                layer.slab,
+                [sx, sy, sz, x],
+                [r, g, b, z],
+                [ex, ey, ez, (((self.index % 8) * 5) % 8) as f32 / 8.],
+            ]);
         }
         Ok(data)
     }
@@ -296,9 +360,8 @@ mod tests {
         history.begin().haze = Some(b);
         assert!(history.begin().haze.is_none());
     }
-    #[test]
-    fn pose_correspondence_is_invalidated_at_camera_and_exposure_cuts() {
-        let mut view = ViewInput::new(
+    fn perspective() -> ViewInput {
+        ViewInput::new(
             [
                 [1., 0., 0., 0.],
                 [0., 1., 0., 0.],
@@ -310,7 +373,36 @@ mod tests {
             [1., 2.],
             crate::pbr::Projection::Perspective,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn clouds_validate_and_expose_only_for_the_requested_frame() {
+        let mut view = perspective();
+        view.pre_exposure = 0.5;
+        let mut h = History::default();
+        let cloud = |base| CloudLayer::new([base, 120.], 0.52, 0.06, [1., 2., 0.], [7000.; 3]);
+        assert!(cloud(121.).is_err() && cloud(f32::NAN).is_err());
+        assert!(h.set_clouds(cloud(55.).unwrap(), [f32::NAN, 0.]).is_err());
+        h.set_clouds(cloud(55.).unwrap(), [5., 8.]).unwrap();
+        let sky = h.constants(view, [0.; 4]).unwrap();
+        assert_eq!(sky[CLOUDS], [55., 120., 0.52, 0.06]);
+        assert_eq!(sky[CLOUDS + 1][3], 5.);
+        assert_eq!(
+            sky[CLOUDS + 2],
+            [
+                7000. * view.pre_exposure,
+                7000. * view.pre_exposure,
+                7000. * view.pre_exposure,
+                8.
+            ]
+        );
+        assert_eq!(h.begin().constants(view, [0.; 4]).unwrap()[CLOUDS], [0.; 4]);
+    }
+
+    #[test]
+    fn pose_correspondence_is_invalidated_at_camera_and_exposure_cuts() {
+        let mut view = perspective();
         let mut h = History::default();
         assert!(
             h.set_pose(&[Transform::IDENTITY; MAX_MOTION_VOLUMES + 1])

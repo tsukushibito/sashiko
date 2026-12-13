@@ -6,11 +6,31 @@ impl Hud {
         if e.active {
             self.rect(30., 28., 365., 148., INK);
             self.rect(30., 28., 4., 148., JADE);
-            self.text(v, 49., 42., 18., "谷の配置編集    /    FIELD EDIT");
-            let title = match e.cursor.prop {
-                Prop::Tree => "樹木",
-                Prop::Boulder => "岩石",
-                Prop::Bush => "低木",
+            self.text(
+                v,
+                49.,
+                42.,
+                18.,
+                if e.sculpting {
+                    "地形造形    /    TERRAIN"
+                } else {
+                    "谷の配置編集    /    FIELD EDIT"
+                },
+            );
+            let title = if e.sculpting {
+                match e.brush {
+                    Brush::Raise => "隆起",
+                    Brush::Lower => "掘削",
+                    Brush::Flatten => "均す",
+                    Brush::Smooth => "平滑",
+                    Brush::Restore => "復元",
+                }
+            } else {
+                match e.cursor.prop {
+                    Prop::Tree => "樹木",
+                    Prop::Boulder => "岩石",
+                    Prop::Bush => "低木",
+                }
             };
             self.text(v, 48., 72., 31., title);
             self.text(v, 132., 82., 17., &e.selection);
@@ -33,14 +53,18 @@ impl Hud {
                 48.,
                 604.,
                 18.,
-                "WASD 移動    Shift 高速    C 種類    Q 回転    R 大きさ    Space 配置    X 削除",
+                if e.sculpting {
+                    "WASD 移動   Shift 高速   C 種類   Q 強さ   R 半径   Space 造形   X 復元"
+                } else {
+                    "WASD 移動   Shift 高速   C 種類   Q 回転   R 大きさ   Space 配置   X 削除"
+                },
             );
             self.text(
                 v,
                 48.,
                 639.,
                 18.,
-                "Z 戻す    Y やり直す    P 保存    L 読込    M プレイ切替    V 区画表示",
+                "T 地形 / 配置   Z 戻す   Y やり直す   P 保存   L 読込   M プレイ   V 区画",
             );
         }
         if !e.debug {
@@ -85,7 +109,7 @@ impl Hud {
         if e.active {
             point(e.cursor.position(), 4., [1.; 4]);
         }
-        self.text(v, x + 16., 276., 16., "色面  地形     下線  植生");
+        self.text(v, x + 16., 276., 16., "色面  物理     下線  描画");
         self.text(v, x + 16., 301., 16., &e.stream);
         self.text(
             v,

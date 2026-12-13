@@ -32,6 +32,7 @@ pub struct SceneAssets<'a> {
     pub(crate) draws: usize,
     pub(crate) preloaded_pairs: usize,
     pub(crate) streaming_slots: usize,
+    instances: usize,
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
     pub(crate) lights: &'a [LocalLight],
@@ -52,6 +53,7 @@ impl<'a> SceneAssets<'a> {
             draws: objects.len(),
             preloaded_pairs: 0,
             streaming_slots: 0,
+            instances: 0,
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
             lights: &[],
@@ -59,6 +61,13 @@ impl<'a> SceneAssets<'a> {
             frame_programs: Default::default(),
         }
     }
+    /// Additional direct PBR instances of registered pairs. Include a transform
+    /// and shadow caster for each without reserving more material registrations.
+    /// Lightmaps and indirect shadow capsules require their own model entries.
+    pub fn reserve_pbr_instances(&mut self, count: usize) {
+        self.instances = count;
+    }
+
     /// Reserve additional draw and material registrations for streamed replacements.
     pub fn reserve_streaming_slots(&mut self, count: usize) {
         self.streaming_slots = count;
@@ -147,6 +156,7 @@ impl<'a> SceneAssets<'a> {
             draws: self.draws,
             preloaded_pairs: self.preloaded_pairs,
             streaming_slots: self.streaming_slots,
+            instances: self.instances,
             extra_meshes: Cow::Borrowed(&self.extra_meshes),
             extra_materials: Cow::Borrowed(&self.extra_materials),
             lights: self.lights,
@@ -346,6 +356,13 @@ impl RendererSetup {
                 .checked_add(self.additional_objects)
                 .ok_or("scene capacity overflow")
         };
+        let instances = |count: usize| {
+            room(
+                count
+                    .checked_add(assets.instances)
+                    .ok_or("instance count overflow")?,
+            )
+        };
         let limits = SceneLimits {
             max_indirect_shadow_capsules: assets.shadow_count()?,
             max_lightmapped_draws: if has_surface_mesh {
@@ -354,10 +371,10 @@ impl RendererSetup {
                 0
             },
             frames_in_flight: self.frames_in_flight,
-            max_draws: room(assets.draws)?,
+            max_draws: instances(assets.draws)?,
             max_materials: room(materials.len())?,
-            max_transforms: room(pbr_objects.min(assets.draws))?,
-            max_shadow_casters: room(casters.min(assets.draws))?,
+            max_transforms: instances(pbr_objects.min(assets.draws))?,
+            max_shadow_casters: instances(casters.min(assets.draws))?,
             max_shadowed_rect_lights: assets
                 .lights
                 .iter()

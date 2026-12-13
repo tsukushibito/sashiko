@@ -4,6 +4,7 @@ use sashiko::{
     physics::{BodyId, BodyKind, ColliderId, HeightGrid, PhysicsWorld},
     regions::{PublishError, RegionId, RegionLoader, Regions},
 };
+use std::sync::Arc;
 
 pub type Site = [f32; 2];
 pub const CAMP: Site = [0., 194.];
@@ -41,12 +42,12 @@ pub fn id(p: Vec3) -> RegionId {
     }
 }
 
-pub fn grid(r: RegionId) -> HeightGrid {
+fn grid(r: RegionId, layout: &Layout) -> HeightGrid {
     HeightGrid::sample(
         Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
         50,
         2.,
-        ground,
+        |x, z| layout.height(x, z),
     )
     .unwrap()
 }
@@ -75,7 +76,7 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || x < -115. && z < 84. && z > -42.
 }
 mod layout;
-pub use layout::{Layout, MAX_PLACEMENTS, Placed};
+pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Prop {
@@ -192,17 +193,101 @@ fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
     }
 }
 
+pub struct Surface {
+    pub grid: HeightGrid,
+    pub layout: Arc<Layout>,
+    pub props: Vec<(Prop, Vec3, Vec3, f32)>,
+}
+impl Surface {
+    pub fn build(r: RegionId, layout: Arc<Layout>) -> Arc<Self> {
+        let mut props = Vec::new();
+        scenery(|kind, p, size, yaw| {
+            if id(p) == r {
+                let offset = layout.height(p.x(), p.z()) - ground(p.x(), p.z());
+                props.push((kind, p + Vec3::Y * offset, size, yaw));
+            }
+        });
+        Arc::new(Self {
+            grid: grid(r, &layout),
+            layout,
+            props,
+        })
+    }
+    fn current(self: Arc<Self>, r: RegionId, layout: &Arc<Layout>) -> Arc<Self> {
+        if !Arc::ptr_eq(&self.layout, layout) && self.layout.changed(layout, r) {
+            Self::build(r, layout.clone())
+        } else {
+            self
+        }
+    }
+}
+
+struct Terrain {
+    surface: Arc<Surface>,
+    paths: Option<sashiko::space::NavMesh>,
+}
+impl Terrain {
+    fn load(r: RegionId, layout: Arc<Layout>) -> Self {
+        Self {
+            surface: Surface::build(r, layout),
+            paths: (r == id(at(ARENA))).then(crate::sentinel::arena_paths),
+        }
+    }
+}
 struct Tile {
+    paths: Option<sashiko::space::NavMesh>,
+    surface: Arc<Surface>,
     bodies: Vec<BodyId>,
     authored: Vec<BodyId>,
+}
+
+impl Tile {
+    fn install(
+        physics: &mut PhysicsWorld,
+        r: RegionId,
+        terrain: Terrain,
+        layout: &Arc<Layout>,
+    ) -> Result<Self, &'static str> {
+        let surface = terrain.surface.current(r, layout);
+        let mut bodies = vec![surface.grid.install(physics)?.0];
+        let mut collider = |center: Vec3, half: Vec3| {
+            if id(center) == r {
+                bodies.push(
+                    physics
+                        .add_box(Pose3::from_translation(center), half, BodyKind::Fixed)
+                        .0,
+                );
+            }
+        };
+        monuments(&mut collider);
+        collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
+        for &(kind, p, s, yaw) in &surface.props {
+            if let Some((center, half)) = prop_bounds(kind, p, s, yaw) {
+                collider(center, half)
+            }
+        }
+        let mut authored = Vec::new();
+        layout.install(physics, r, &mut authored);
+        Ok(Self {
+            surface,
+            paths: terrain.paths,
+            bodies,
+            authored,
+        })
+    }
+    fn remove(self, physics: &mut PhysicsWorld) {
+        for body in self.bodies.into_iter().chain(self.authored) {
+            physics.remove_body(body).unwrap();
+        }
+    }
 }
 
 /// All installs happen between simulation ticks. Stale replies cannot place bodies.
 pub struct Valley {
     pub physics: PhysicsWorld,
     regions: Regions<Tile>,
-    layout: Layout,
-    loader: RegionLoader<HeightGrid>,
+    layout: Arc<Layout>,
+    loader: RegionLoader<Terrain, Arc<Layout>>,
     pub lift: (BodyId, ColliderId),
     gate: Option<BodyId>,
     pub published: u64,
@@ -224,7 +309,8 @@ impl Default for Valley {
 }
 impl Valley {
     pub fn new() -> Self {
-        let loader = RegionLoader::new(9.try_into().unwrap(), grid).expect("terrain worker");
+        let loader = RegionLoader::with_payload(9.try_into().unwrap(), Terrain::load)
+            .expect("terrain worker");
         let mut physics = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         let lift = physics.add_box(
             Pose3::from_translation(platform(0) - Vec3::Y * 25.),
@@ -242,7 +328,7 @@ impl Valley {
         Self {
             physics,
             regions: Regions::new(9),
-            layout: Layout::default(),
+            layout: Arc::default(),
             loader,
             lift,
             gate: Some(gate),
@@ -256,8 +342,19 @@ impl Valley {
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
+    pub fn surface(&self, r: RegionId) -> Option<&Arc<Surface>> {
+        self.regions.active(r).map(|(tile, _)| &tile.surface)
+    }
     pub fn set_layout(&mut self, layout: Layout) {
+        let layout = Arc::new(layout);
         for (r, tile) in self.regions.resident_mut() {
+            if self.layout.changed(&layout, r.region()) {
+                let surface = Terrain::load(r.region(), layout.clone());
+                let replacement = Tile::install(&mut self.physics, r.region(), surface, &layout)
+                    .expect("validated terrain");
+                std::mem::replace(tile, replacement).remove(&mut self.physics);
+                continue;
+            }
             for body in tile.authored.drain(..) {
                 self.physics.remove_body(body).unwrap();
             }
@@ -265,6 +362,23 @@ impl Valley {
         }
         self.physics.synchronize();
         self.layout = layout;
+    }
+    pub(crate) fn waypoint(&mut self, start: Vec3, end: Vec3) -> Option<Vec3> {
+        let mut loaded = [false; 25];
+        for (r, _) in self.regions.resident() {
+            let id = r.region();
+            loaded[(id.x + id.z * 5) as usize] = true;
+        }
+        let paths = self
+            .regions
+            .resident_mut()
+            .find_map(|(_, tile)| tile.paths.as_mut())?;
+        paths
+            .route(start, end, 2., |r| loaded[(r.x + 5 * r.z) as usize])
+            .ok()?
+            .iter()
+            .copied()
+            .find(|p| (*p - start).length() > 0.6)
     }
     pub fn open_pass(&mut self) {
         if let Some(gate) = self.gate.take() {
@@ -285,9 +399,7 @@ impl Valley {
                 let Some(old) = old else { break };
                 if !self.regions.cancel(old) {
                     let tile = self.regions.retire(old).unwrap();
-                    for body in tile.bodies.into_iter().chain(tile.authored) {
-                        self.physics.remove_body(body).unwrap();
-                    }
+                    tile.remove(&mut self.physics);
                     dirty = true;
                 }
             }
@@ -296,7 +408,11 @@ impl Valley {
                     continue;
                 }
                 let ticket = self.regions.request(r).unwrap();
-                if !self.loader.try_start(ticket).expect("terrain worker") {
+                if !self
+                    .loader
+                    .try_start_with(ticket, self.layout.clone())
+                    .expect("terrain worker")
+                {
                     self.regions.cancel(ticket);
                     self.center = None;
                     break;
@@ -324,27 +440,7 @@ impl Valley {
         }
         if let Some((ticket, terrain)) = self.loader.try_finish().expect("terrain worker") {
             let result = self.regions.publish(ticket, tick, || {
-                let mut bodies = vec![terrain.install(&mut self.physics)?.0];
-                let mut collider = |center: Vec3, half: Vec3| {
-                    if id(center) == ticket.region() {
-                        bodies.push(
-                            self.physics
-                                .add_box(Pose3::from_translation(center), half, BodyKind::Fixed)
-                                .0,
-                        );
-                    }
-                };
-                monuments(&mut collider);
-                collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
-                scenery(|kind, p, s, yaw| {
-                    if let Some((center, half)) = prop_bounds(kind, p, s, yaw) {
-                        collider(center, half);
-                    }
-                });
-                let mut authored = vec![];
-                self.layout
-                    .install(&mut self.physics, ticket.region(), &mut authored);
-                Ok::<_, &str>(Tile { bodies, authored })
+                Tile::install(&mut self.physics, ticket.region(), terrain, &self.layout)
             });
             match result {
                 Ok(()) => {
@@ -372,18 +468,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn arena_routes_are_unavailable_after_retiring_their_owner() {
+        let mut world = Valley::new();
+        let a = at(ARENA);
+        let b = a + Vec3::Z * 8.;
+        let far = at(CAMP);
+        let wait = |world: &mut Valley, p| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !world.ready(p) {
+                world.update(p, 0);
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now()
+            }
+        };
+        assert!(world.waypoint(a, b).is_none());
+        wait(&mut world, a);
+        let step = world.waypoint(a, b).unwrap();
+        wait(&mut world, far);
+        assert!(world.waypoint(a, b).is_none());
+        wait(&mut world, a);
+        assert_eq!(world.waypoint(a, b), Some(step));
+    }
+
+    #[test]
     fn delayed_terrain_holds_the_same_tick_and_publishes_in_order() {
         let mut game = crate::Game::new(Default::default());
         assert_eq!(game.world.published, 0);
         let (tx, rx) = std::sync::mpsc::channel();
         let mut first = true;
         let mut world = Valley::new();
-        world.loader = RegionLoader::new(9.try_into().unwrap(), move |r| {
+        world.loader = RegionLoader::with_payload(9.try_into().unwrap(), move |r, layout| {
             if first {
                 rx.recv().unwrap();
                 first = false;
             }
-            grid(r)
+            Terrain::load(r, layout)
         })
         .unwrap();
         world.prefetch(game.player);

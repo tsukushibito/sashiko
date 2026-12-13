@@ -14,8 +14,8 @@ impl std::error::Error for LoaderStopped {}
 /// Nonblocking simulation-side I/O. The bound includes queued, running and completed jobs.
 /// A cancelled request still consumes its slot until the reply is drained. Check its
 /// generation with Regions::publish before installing any external resources.
-pub struct RegionLoader<T> {
-    tx: SyncSender<Request>,
+pub struct RegionLoader<T, P = ()> {
+    tx: SyncSender<(Request, P)>,
     rx: Receiver<(Request, T)>,
     available: usize,
     limit: usize,
@@ -26,14 +26,26 @@ impl<T: Send + 'static> RegionLoader<T> {
         limit: std::num::NonZeroUsize,
         mut load: impl FnMut(RegionId) -> T + Send + 'static,
     ) -> std::io::Result<Self> {
+        Self::with_payload(limit, move |r, ()| load(r))
+    }
+    pub fn try_start(&mut self, request: Request) -> Result<bool, LoaderStopped> {
+        self.try_start_with(request, ())
+    }
+}
+impl<T: Send + 'static, P: Send + 'static> RegionLoader<T, P> {
+    /// Each job owns its immutable input snapshot until processing completes.
+    pub fn with_payload(
+        limit: std::num::NonZeroUsize,
+        mut load: impl FnMut(RegionId, P) -> T + Send + 'static,
+    ) -> std::io::Result<Self> {
         let available = limit.get();
-        let (tx, read) = mpsc::sync_channel::<Request>(available);
+        let (tx, read) = mpsc::sync_channel::<(Request, P)>(available);
         let (send, rx) = mpsc::sync_channel(available);
         std::thread::Builder::new()
             .name("region loader".into())
             .spawn(move || {
-                while let Ok(ticket) = read.recv() {
-                    if send.send((ticket, load(ticket.region()))).is_err() {
+                while let Ok((ticket, payload)) = read.recv() {
+                    if send.send((ticket, load(ticket.region(), payload))).is_err() {
                         break;
                     }
                 }
@@ -55,12 +67,12 @@ impl<T: Send + 'static> RegionLoader<T> {
         self.available == self.limit
     }
 
-    /// False leaves the request with the caller for retry or cancellation.
-    pub fn try_start(&mut self, request: Request) -> Result<bool, LoaderStopped> {
+    /// False drops the payload and leaves the request with the caller for retry or cancellation.
+    pub fn try_start_with(&mut self, request: Request, payload: P) -> Result<bool, LoaderStopped> {
         if self.available == 0 {
             return Ok(false);
         }
-        match self.tx.try_send(request) {
+        match self.tx.try_send((request, payload)) {
             Ok(()) => {
                 self.available -= 1;
                 Ok(true)

@@ -58,9 +58,14 @@ impl crate::pipeline::AssetTarget for WindowRenderer {
         &mut self.renderer.drawing
     }
     fn poll_draws_before_asset_transfer(&mut self) -> PipelineResult<()> {
+        // Presentation can pin Graph storage after a draw result has been
+        // consumed. Let transfers see returned leases before the next draw
+        // immediately takes them again, even with a stationary camera.
+        self.presenter.poll()?;
         self.retire_graph(Duration::ZERO)?;
-        if !self.accepted.is_empty()
-            && self.renderer.drawing.runtime().pending_frames() >= self.max_accepted
+        let (_, pool, runtime) = self.renderer.drawing.parts_mut();
+        if pool.leased_slots() >= self.max_accepted
+            || (!self.accepted.is_empty() && runtime.pending_frames() >= self.max_accepted)
         {
             self.defer_for_asset_change = true;
         }

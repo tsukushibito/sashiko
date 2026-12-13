@@ -133,8 +133,10 @@ def cook(cache, out):
     texture(out, "sky", Image.open(cache / "goegap.jpg").resize((4096, 2048)).convert("RGBA"))
 
 
-def vegetation(out):
-    """Bake local XZ scatter positions, in two fixed-size layers per 100 m cell."""
+def region_assets(out):
+    """Bake regional scatter, seasonal albedo mips and a four second wildlife loop."""
+    probes = [np.fromfile(out / (name + ".hdr16"), dtype="<f2").reshape(-1, 4)
+              for name in ("sky-light", "reflection")]
     for i in range(25):
         rng = np.random.Generator(np.random.PCG64(1573 + i))
         uv = rng.integers(0, 65536, (65536, 2), dtype=np.uint16)
@@ -152,6 +154,42 @@ def vegetation(out):
             raise ValueError(f"scatter exhausted in cell {i}")
         data = struct.pack("<4sI", b"VLY1", i) + np.vstack((blades, flowers)).astype("<u2").tobytes()
         (out / f"meadow-{i:02}.tile").write_bytes(data)
+        # Evaluate the colour field at texel centres in world metres.
+        v, u = np.indices((256, 256))
+        x = (u + .5) * (100 / 256) + i % 5 * 100 - 250
+        z = (v + .5) * (100 / 256) + i // 5 * 100 - 250
+        water = .5 + .29 * np.sin(.11 * x) + .21 * np.cos(.17 * z)
+        grain = rng.uniform(-10, 10, x.shape)
+        rgb = np.stack((183 - 85 * water + grain, 153 + grain,
+                        65 + 11 * water + grain), axis=-1)
+        tile = Image.fromarray(rgb.astype(np.uint8)).convert("RGBA")
+        # UNORM8 roughness and RGB tint followed by the complete RGBA8 mip chain.
+        data = bytearray(struct.pack("<4sI4B", b"VMT1", i, 202 + i, 255, 236 + i % 20, 229))
+        for _ in range(9):
+            data.extend(tile.tobytes())
+            tile = tile.resize((max(1, tile.width // 2),) * 2, Image.Resampling.BOX)
+        (out / f"material-{i:02}.tile").write_bytes(data)
+
+        # Warmer dust at the western ruins, cool skylight towards the river.
+        west = np.exp(-((i % 5 - .4) ** 2 + (i // 5 - 2.4) ** 2) / 1.4)
+        east = np.exp(-((i % 5 - 3.6) ** 2 + (i // 5 - 2.1) ** 2) / 1.4)
+        tint = [1. + .06 * (west - east), 1., 1. + .07 * (east - west), 1.]
+        data = struct.pack("<4sI", b"VLI1", i)
+        for pixels in probes:
+            data += (pixels * tint).astype("<f2").tobytes()
+        (out / f"light-{i:02}.tile").write_bytes(data)
+
+        t = np.arange(48000) / 12000
+        samples = np.zeros_like(t)
+        for start in sorted(rng.uniform(.25, 3.6, 3)):
+            phase = np.clip((t - start) / .21, 0., 1.)
+            pitch = (1200 + i * 44) * .21
+            samples += .026 * np.sin(np.pi * phase) ** 3 * np.sin(
+                2 * np.pi * (pitch * phase + 29 * phase ** 2))
+        samples += np.sin(np.pi * t / 4) ** 2 * np.convolve(
+            rng.normal(0., .035, t.shape), np.ones(24) / 24, mode="same")
+        data = struct.pack("<4sI", b"VAM1", i) + (samples * 32767).astype("<i2").tobytes()
+        (out / f"ambient-{i:02}.tile").write_bytes(data)
 
 
 def letters(out):
@@ -179,7 +217,7 @@ def prepare(folder, offline, ui_only):
     if not ui_only:
         fetch(cache, offline)
         cook(cache, out)
-        vegetation(out)
+        region_assets(out)
     letters(out)
     for backend in ("d3d12", "vulkan"):
         renderer = ROOT / "crates/sashiko-renderer"

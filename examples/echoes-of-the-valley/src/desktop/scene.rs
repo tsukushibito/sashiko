@@ -46,6 +46,7 @@ impl Piece {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Placement {
     o: RenderObject,
     pos: Vec3,
@@ -68,9 +69,7 @@ impl Maps {
             "cliff_side-normal",
             "sky",
             "glyphs",
-            "daisy",
             "bush",
-            "blue",
             "trunk",
             "crown",
             "boulder",
@@ -111,7 +110,8 @@ impl Maps {
                 0,
             ));
         }
-        let descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
+        let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
+        stream::reserve_images(&mut descs);
         let s = PbrParams::default().samplers;
         if renderer
             .replace_asset_reservations(
@@ -181,7 +181,7 @@ impl Library {
                 }
             }
         }
-        if matches!(name, "bush" | "daisy" | "blue") {
+        if name == "bush" {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -208,6 +208,8 @@ pub struct View {
     cover: stream::Cover,
     palette: landscape::Palette,
     air: [temporal::Haze; 3],
+    clouds: Option<temporal::CloudLayer>,
+    opened: Instant,
     actors: actors::Cast,
     sky: Piece,
     prepared: Vec<RenderObject>,
@@ -222,6 +224,7 @@ impl View {
         backend: RuntimeConfig,
         camera: CameraView,
         fxaa: bool,
+        clear_sky: bool,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
         let shaders = folder.join("shaders");
@@ -298,16 +301,27 @@ impl View {
         let sky_paint = lib.paint("sky", [0.84, 0.96, 1.], 17800.)?;
         let sky = lib.shape(globe(true, false)?, sky_paint)?;
         let mut prepared = vec![sky.object(Transform::IDENTITY)];
-        let cover = stream::Cover::open(&mut lib, folder)?;
         let (landscape, palette) = landscape::generate(&mut lib, folder)?;
+        let cover = stream::Cover::open(&mut lib, folder, palette)?;
+        palette.prepare(&mut prepared);
         let actors = actors::Cast::new(&mut lib, &mut prepared)?;
         prepared.extend(landscape.iter().map(|v| v.o));
-        let visible = Vec::with_capacity(prepared.len() + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3);
+        let visible = Vec::with_capacity(
+            prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
+        );
         let mut world = Self {
             lib,
             landscape,
             cover,
             palette,
+            opened: Instant::now(),
+            clouds: (!clear_sky && !fxaa).then_some(temporal::CloudLayer::new(
+                [64., 110.],
+                0.52,
+                0.059,
+                [0.61, 0.65, -0.47],
+                [15300., 14900., 14000.],
+            )?),
             air: [
                 temporal::Haze::new([6100., 7300., 8800.], 0.0025)?,
                 temporal::Haze::new([8500., 6500., 4650.], 0.0055)?,
@@ -323,15 +337,39 @@ impl View {
         renderer.prepare_scene(world.assets())?;
         Ok((world, renderer))
     }
+    #[cfg(feature = "capture")]
+    pub fn complete(&self, game: &Game, menu: &super::Menu) -> bool {
+        self.cover.complete(game, menu.focus(game))
+    }
+    pub fn drain(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        self.cover.drain(renderer)
+    }
     pub fn assets(&mut self) -> SceneAssets<'_> {
         let mut assets = SceneAssets::new(
             &mut self.lib.meshes,
             &mut self.lib.materials,
             &self.prepared,
         );
+        assets.reserve_pbr_instances(landscape::INSTANCES);
         self.cover.prepare(&mut assets);
         assets
     }
+    // WindowHost retries drawing without advancing the game. If an asset
+    // submission lost the last slot, retry only that work before the next draw.
+    // A newly published patch enters the visible set on the next normal sync.
+    pub fn retry_transfer(
+        &mut self,
+        g: &Game,
+        menu: &super::Menu,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        if self.cover.blocked {
+            self.cover
+                .update(g, menu.focus(g), &mut self.lib, renderer)?;
+        }
+        Ok(())
+    }
+
     pub fn sync(
         &mut self,
         g: &Game,
@@ -343,8 +381,8 @@ impl View {
         self.cover.update(g, focus, &mut self.lib, renderer)?;
         #[cfg(feature = "editor")]
         if let Some(e) = &mut menu.editor {
-            self.cover.inspect(e);
-            e.labels(g.world.layout().items().len());
+            self.cover.inspect(g, e);
+            e.labels(g.world.layout());
         }
         let v = &mut self.visible;
         v.clear();
@@ -354,30 +392,44 @@ impl View {
         self.cover.draw(g, focus, high, v);
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {
-                self.palette.draw(item, v);
+                self.palette.draw(g.world.layout(), item, v);
             }
         }
         #[cfg(feature = "editor")]
         if let Some(e) = &menu.editor
             && e.active
         {
-            if !g
+            if e.sculpting {
+                self.actors
+                    .brush(focus, e.radius.into(), g.world.layout(), v);
+            } else if !g
                 .world
                 .layout()
                 .items()
                 .iter()
                 .any(|p| p.x == e.cursor.x && p.z == e.cursor.z)
             {
-                self.palette.draw(e.cursor, v);
+                self.palette.draw(g.world.layout(), e.cursor, v);
             }
-            let mut marker =
-                self.actors
-                    .ring
-                    .object(pose(focus + Vec3::Y * 0.35, Vec3::ONE * 2.4, 0.));
+            let mut marker = self.actors.ring.object(pose(
+                focus + Vec3::Y * 0.35,
+                Vec3::ONE * if e.sculpting { 0.6 } else { 2.4 },
+                0.,
+            ));
             marker.casts_shadow = false;
             v.push(marker);
         }
-        for item in &self.landscape {
+        // The first 25 objects are coarse terrain cells, one per address.
+        for i in 0..25 {
+            if !self.cover.ready(g, cell(i)) {
+                v.push(self.landscape[i].o);
+            }
+        }
+        for item in self.landscape[25..]
+            .iter()
+            .copied()
+            .chain(self.cover.placements(g))
+        {
             let d = (item.pos - focus).length();
             let scale = if high { 1.45 } else { 1. };
             if d < item.near * scale || d > item.far * scale {
@@ -417,7 +469,11 @@ impl View {
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
             .with_sun(self.sun)
             .with_bounds(self.bounds);
-        scene.environment = Some(&self.lib.maps.environment);
+        scene.environment = Some(
+            self.cover
+                .lighting(game, id(menu.focus(game)))
+                .unwrap_or(&self.lib.maps.environment),
+        );
         // Blend by camera location, keeping distant ridges in cool air and
         // passing through amber dust near the western ruins.
         let eye = game.view.eye;
@@ -429,6 +485,14 @@ impl View {
                 .blend(self.air[1], dust * drift)
                 .blend(self.air[2], mist * drift),
         );
+        if let Some(layer) = self.clouds {
+            let t = if menu.page == super::Page::Title {
+                self.opened.elapsed().as_secs_f32()
+            } else {
+                game.clock as f32 / 60.
+            };
+            frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
+        }
         frame.set_motion_volumes(&self.actors.bones)?;
         frame.draw_scene(scene, 1.)?;
         ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)

@@ -1,5 +1,6 @@
 //! Spatial queries and navigation in metres. Y points up.
 mod navigation;
+pub mod sculpt;
 pub use navigation::{NavMesh, RouteError, WalkTriangle};
 #[cfg(feature = "physics")]
 mod orbit;

@@ -61,9 +61,14 @@ def verify(archive):
                 or set(reader.namelist()) != set(expected) | {"sashiko-package.json"}):
             raise ValueError("incomplete archive")
         for i in range(25):
-            name = f"valley/meadow-{i:02}.tile"
-            if name not in expected:
-                raise ValueError(f"missing vegetation {name}")
+            for kind, magic, size in [("meadow", b"VLY1", 20808), ("material", b"VMT1", 349536),
+                                      ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
+                name = f"valley/{kind}-{i:02}.tile"
+                if name not in expected or reader.getinfo(name).file_size != size:
+                    raise ValueError(f"missing or incomplete region asset {name}")
+                with reader.open(name) as file:
+                    if file.read(8) != magic + i.to_bytes(4, "little"):
+                        raise ValueError(f"invalid region address {name}")
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
                            "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp"):

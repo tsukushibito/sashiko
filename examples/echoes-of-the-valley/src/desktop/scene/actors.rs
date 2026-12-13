@@ -19,6 +19,26 @@ pub(super) struct Cast {
     legs: LegIk,
 }
 impl Cast {
+    #[cfg(feature = "editor")]
+    pub(super) fn brush(
+        &self,
+        focus: Vec3,
+        radius: f32,
+        layout: &Layout,
+        v: &mut Vec<RenderObject>,
+    ) {
+        for k in 0..48 {
+            let a = k as f32 * std::f32::consts::TAU / 48.;
+            let x = focus.x() + a.cos() * radius;
+            let z = focus.z() + a.sin() * radius;
+            let p = Vec3::new(x, layout.height(x, z) + 0.14, z);
+            let mut dot = self
+                .cyan
+                .object(pose(p, Vec3::new(0.09, 0.1, radius * 0.045), a));
+            dot.casts_shadow = false;
+            v.push(dot);
+        }
+    }
     pub(super) fn new(lib: &mut Library, prepared: &mut Vec<RenderObject>) -> Result<Self> {
         let indigo = lib.paint("", [0.032, 0.067, 0.113], 0.)?;
         let suit = lib.shape(costume()?, indigo)?;

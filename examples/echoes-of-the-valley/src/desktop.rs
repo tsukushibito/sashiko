@@ -126,7 +126,7 @@ impl Menu {
         if let Some(e) = &self.editor
             && e.active
         {
-            return e.cursor.position();
+            return g.world.layout().position(e.cursor);
         }
         g.player
     }
@@ -357,6 +357,7 @@ impl WindowGame<Controls> for Session {
             }
         }
         self.size = size;
+        self.view.drain(&mut self.renderer)?;
         self.renderer.resize(size, self.view.assets())?;
         Ok(())
     }
@@ -400,6 +401,12 @@ impl WindowGame<Controls> for Session {
                 .camera,
         );
         self.view.sync(g, &mut self.menu, &mut self.renderer)?;
+        if let Some(sound) = &mut self.sound
+            && let Err(e) = sound.stream(self.menu.focus(g))
+        {
+            eprintln!("audio: {e}");
+            self.sound = None;
+        }
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
@@ -426,7 +433,11 @@ impl WindowGame<Controls> for Session {
         Ok(match outcome {
             PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
             PresentOutcome::RecreateRequired => Presentation::Resize,
-            _ => Presentation::Retry,
+            _ => {
+                self.view
+                    .retry_transfer(&self.app.game, &self.menu, &mut self.renderer)?;
+                Presentation::Retry
+            }
         })
     }
     fn presented(&mut self, interval: Duration) {
@@ -571,9 +582,35 @@ pub fn run() -> Result<()> {
     }
     #[cfg(feature = "editor")]
     let editor = editing.then(|| editor::Editor::new(layout, &mut game));
+    #[cfg(all(feature = "editor", feature = "capture"))]
+    let editor = editor.map(|mut editor| {
+        if has("--sculpt-preview") {
+            use controls::Act::*;
+            for action in [Terrain, Scale, Rotate, Confirm, Confirm, Confirm] {
+                editor.tick(
+                    &mut game,
+                    &controls::Command {
+                        tool: Some(action),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        editor
+    });
+    #[cfg(feature = "capture")]
+    if has("--look-up") {
+        game.view.forward = (game.view.forward + sashiko::math::Vec3::Y * 0.67).normalize_or_zero();
+    }
     let camera = game.view.view(ViewId(0), size, 58., [0.08, 1350.])?;
-    let (view, renderer) =
-        scene::View::open(&root, native.clone(), backend, camera, has("--fxaa"))?;
+    let (view, renderer) = scene::View::open(
+        &root,
+        native.clone(),
+        backend,
+        camera,
+        has("--fxaa"),
+        has("--clear-sky"),
+    )?;
     let menu = Menu {
         #[cfg(feature = "editor")]
         editor,
@@ -597,7 +634,7 @@ pub fn run() -> Result<()> {
     let sound = if has("--mute") {
         None
     } else {
-        audio::Music::open(val.volume)
+        audio::Music::open(val.volume, &root)
             .map_err(|e| eprintln!("audio: {e}"))
             .ok()
     };
@@ -642,6 +679,10 @@ pub fn run() -> Result<()> {
     if let Some(base) = session.baseline {
         println!("frame 120..end: {:?}", Snapshot::now().since(base));
     }
+    #[cfg(feature = "capture")]
+    if let Some(sound) = &session.sound {
+        sound.report();
+    }
     session.cursor(false)?;
     result?;
     #[cfg(feature = "capture")]
@@ -652,9 +693,16 @@ pub fn run() -> Result<()> {
             return Err("missed screen capture".into());
         }
     }
+    #[cfg(feature = "capture")]
+    let complete = session.view.complete(&session.app.game, &session.menu);
+    session.view.drain(&mut session.renderer)?;
     let mut rt = session.renderer.into_runtime()?;
     session.view.close(&mut rt)?;
     validation(rt)?;
+    #[cfg(feature = "capture")]
+    if has("--check-camp") && !complete {
+        return Err("camp region assets did not finish streaming".into());
+    }
     #[cfg(feature = "capture")]
     if session.resize_check.is_some_and(|x| x != 3) {
         return Err("both resizes must complete".into());

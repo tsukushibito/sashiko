@@ -171,6 +171,15 @@ mod tests {
                 turn: 1,
             })
             .unwrap();
+        initial
+            .layout
+            .sculpt(
+                [30., 192.],
+                8.,
+                2.,
+                echoes_of_the_valley::valley::Brush::Raise,
+            )
+            .unwrap();
         let original = serde_json::to_vec(&initial).unwrap();
         let saved: Start = serde_json::from_slice(&original).unwrap();
         assert!(saved.restore(&mut g, true).is_err());

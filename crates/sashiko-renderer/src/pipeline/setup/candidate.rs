@@ -434,6 +434,7 @@ impl<T: AssetTarget> AssetPreparation for T {
         levels: std::ops::Range<u32>,
         bytes: &[u8],
     ) -> Result<(FrameId, ManagedImage), AssetPrepareError> {
+        self.poll_draws_before_asset_transfer()?;
         let (_, pool, runtime) = self.asset_renderer().parts_mut();
         Ok(runtime.upload_texture_mips(
             pool,
@@ -459,6 +460,7 @@ impl<T: AssetTarget> AssetPreparation for T {
         desc: ImageDesc,
         bytes: &[u8],
     ) -> Result<(FrameId, ManagedImage), AssetPrepareError> {
+        self.poll_draws_before_asset_transfer()?;
         let (_, pool, runtime) = self.asset_renderer().parts_mut();
         Ok(runtime.upload_texture(pool, name, desc, bytes)?)
     }

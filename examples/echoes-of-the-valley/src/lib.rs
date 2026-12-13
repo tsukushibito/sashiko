@@ -467,7 +467,7 @@ impl Game {
             }
             let hit = self
                 .sentinel
-                .tick(self.player, self.motion.rolling(), &self.world);
+                .tick(self.player, self.motion.rolling(), &mut self.world);
             if hit {
                 self.hp -= 1;
                 self.tell("衝撃を受けた", Sound::Hurt);

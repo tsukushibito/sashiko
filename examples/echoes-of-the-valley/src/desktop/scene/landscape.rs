@@ -1,13 +1,149 @@
 use super::*;
 
+// 30 props per cell, 90 additional rocks or shrubs and 930 flowers in the
+// entire valley. Each prop has at most three simultaneous parts.
+pub(super) const INSTANCES: usize = 3 * (30 * 9 + 90) + 930;
+pub(super) struct Flower {
+    pub pos: Vec3,
+    index: usize,
+    transform: Transform,
+    far: f32,
+}
+impl Flower {
+    pub fn place(&self, models: [Piece; 2]) -> Placement {
+        let mut o = models[self.index].object(self.transform);
+        o.casts_shadow = false;
+        Placement {
+            o,
+            pos: self.pos,
+            near: 0.,
+            far: self.far,
+            sway: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Palette {
+    ridge: Piece,
+    pub(super) soil: MaterialHandle,
+    pub(super) cliff: MaterialHandle,
     tree: [Piece; 2],
     rock: Piece,
     bushes: [Piece; 3],
 }
 impl Palette {
-    pub(super) fn draw(&self, item: Placed, v: &mut Vec<RenderObject>) {
-        let t = pose(item.position(), item.size(), item.yaw());
+    pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
+        for piece in self
+            .tree
+            .into_iter()
+            .chain(self.bushes)
+            .chain([self.rock, self.ridge])
+        {
+            v.push(piece.object(Transform::IDENTITY))
+        }
+    }
+
+    pub(super) fn placements(
+        self,
+        r: sashiko::regions::RegionId,
+        surface: &Surface,
+    ) -> (Vec<Placement>, Vec<Flower>) {
+        let Self {
+            tree,
+            rock: near_rock,
+            ridge,
+            bushes,
+            ..
+        } = self;
+        let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
+        let mut world = Vec::new();
+        let mut place =
+            |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
+                if id(pos) != r {
+                    return;
+                }
+                let mut o = piece.object(transform);
+                if sway || far < 25. || near > 80. {
+                    o.casts_shadow = false;
+                }
+                world.push(Placement {
+                    o,
+                    pos,
+                    near,
+                    far,
+                    sway,
+                });
+            };
+        let mut seed = 6318u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16777216.
+        };
+
+        for &(kind, p, size, yaw) in &surface.props {
+            let t = pose(p, size, yaw);
+            match kind {
+                Prop::Tree => {
+                    for piece in tree {
+                        place(piece, p, t, 0., 145., false);
+                    }
+                }
+                Prop::Boulder => {
+                    if size.x() < 5. {
+                        place(near_rock, p, t, 0., 29., false);
+                        place(ridge, p, t, 29., 174., false);
+                    } else {
+                        place(ridge, p, t, 0., 410., false);
+                    }
+                }
+                Prop::Bush => {
+                    for piece in bushes {
+                        place(piece, p, t, 0., 59., true);
+                    }
+                }
+            }
+        }
+        let mut flowers = Vec::new();
+        let mut flower = |index: usize, pos: Vec3, transform: Transform, far: f32| {
+            if id(pos) == r {
+                flowers.push(Flower {
+                    index,
+                    pos,
+                    transform,
+                    far,
+                })
+            }
+        };
+        // Golden flowers mark both outward trails. The blue flowers grow beside seals.
+        for sign in [-1., 1.] {
+            for k in 0..225 {
+                let t = k as f32 / 225.;
+                let x = sign * (2. + 158. * t + random() * 2.);
+                let z = 194. - 154. * t + random() * 4. - 2.;
+                let p = position([x, z]);
+                flower(
+                    0,
+                    p,
+                    pose(p, Vec3::ONE * (1.4 + random()), random() * 6.),
+                    39.,
+                );
+            }
+        }
+        for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
+            for i in 0..80 {
+                let a = random() * std::f32::consts::TAU;
+                let d = random() * 11. + 1.;
+                let p = position([site[0] + a.cos() * d, site[1] + a.sin() * d]);
+                let (piece, s) = if i % 11 == 0 { (1, 1.85) } else { (0, 2.4) };
+                flower(piece, p, pose(p, Vec3::ONE * s, a), 25.);
+            }
+        }
+
+        (world, flowers)
+    }
+    pub(super) fn draw(&self, layout: &Layout, item: Placed, v: &mut Vec<RenderObject>) {
+        let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.tree,
             Prop::Boulder => std::slice::from_ref(&self.rock),
@@ -28,8 +164,6 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
         let paint = lib.paint(image, [1.; 3], 0.)?;
         lib.shape(model(folder, name)?, paint)
     };
-    let daisy = load("daisy", "daisy")?;
-    let blue = load("blue", "blue")?;
     let bushes = [
         load("bush", "bush")?,
         load("leaves", "bush")?,
@@ -60,52 +194,16 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
     };
     for i in 0..25 {
         let r = cell(i);
-        let x = (r.x - 2) as f32 * 100.;
-        let z = (r.z - 2) as f32 * 100.;
-        let center = at([x, z]);
-        let (soil, cliff) = plane(i)?;
+        let center = at([(r.x - 2) as f32 * 100., (r.z - 2) as f32 * 100.]);
         place(
-            lib.shape(soil, sand)?,
+            lib.shape(proxy(i)?, sand)?,
             center,
             Transform::IDENTITY,
             0.,
             1200.,
             false,
         );
-        if let Some(mesh) = cliff {
-            place(
-                lib.shape(mesh, stone)?,
-                center,
-                Transform::IDENTITY,
-                0.,
-                1200.,
-                false,
-            );
-        }
     }
-    scenery(|kind, p, size, yaw| {
-        let t = pose(p, size, yaw);
-        match kind {
-            Prop::Tree => {
-                for piece in tree {
-                    place(piece, p, t, 0., 145., false);
-                }
-            }
-            Prop::Boulder => {
-                if size.x() < 5. {
-                    place(near_rock, p, t, 0., 29., false);
-                    place(ridge, p, t, 29., 174., false);
-                } else {
-                    place(ridge, p, t, 0., 410., false);
-                }
-            }
-            Prop::Bush => {
-                for piece in bushes {
-                    place(piece, p, t, 0., 59., true);
-                }
-            }
-        }
-    });
     for j in 0..88 {
         let a = j as f32 * std::f32::consts::TAU / 88.;
         let r = (312. + 30. * random()) / a.cos().abs().max(a.sin().abs());
@@ -170,36 +268,6 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
         900.,
         false,
     );
-    // Golden flowers mark both outward trails. The blue flowers grow beside seals.
-    for sign in [-1., 1.] {
-        for k in 0..225 {
-            let t = k as f32 / 225.;
-            let x = sign * (2. + 158. * t + random() * 2.);
-            let z = 194. - 154. * t + random() * 4. - 2.;
-            let p = at([x, z]);
-            place(
-                daisy,
-                p,
-                pose(p, Vec3::ONE * (1.4 + random()), random() * 6.),
-                0.,
-                39.,
-                true,
-            );
-        }
-    }
-    for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
-        for i in 0..80 {
-            let a = random() * std::f32::consts::TAU;
-            let d = random() * 11. + 1.;
-            let p = at([site[0] + a.cos() * d, site[1] + a.sin() * d]);
-            let (piece, s) = if i % 11 == 0 {
-                (blue, 1.85)
-            } else {
-                (daisy, 2.4)
-            };
-            place(piece, p, pose(p, Vec3::ONE * s, a), 0., 25., true);
-        }
-    }
     monuments(|p, r| {
         place(slab, p, pose(p, r, 0.), 0., 1200., false);
         if r.y() > 2.5 && r.x() < 2. {
@@ -278,6 +346,9 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
     Ok((
         world,
         Palette {
+            ridge,
+            soil: sand,
+            cliff: stone,
             tree,
             rock: near_rock,
             bushes,

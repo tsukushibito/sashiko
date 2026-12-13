@@ -937,7 +937,19 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// Supply up to 32 deformed unit spheres in stable order before drawing.
+    /// Set this frame's optional cloud layer and horizontal displacement in metres.
+    /// Ignored without temporal programs.
+    pub fn set_clouds(
+        &mut self,
+        layer: crate::passes::temporal::CloudLayer,
+        displacement: [f32; 2],
+    ) -> Result<(), GraphError> {
+        if let Some(h) = self.temporal.as_mut() {
+            h.set_clouds(layer, displacement)?;
+        }
+        Ok(())
+    }
+
     /// Override aerial perspective for this frame before drawing the scene.
     /// Ignored without temporal programs.
     pub fn set_haze(&mut self, haze: crate::passes::temporal::Haze) {
@@ -946,6 +958,7 @@ impl Frame<'_> {
         }
     }
 
+    /// Supply up to 32 deformed unit spheres in stable order before drawing.
     /// Skin segments use these approximate motion volumes for reprojection.
     /// Cut the camera when reassigning indices. Ignored without temporal programs.
     pub fn set_motion_volumes(

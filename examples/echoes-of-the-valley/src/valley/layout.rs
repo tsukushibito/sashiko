@@ -1,9 +1,35 @@
 //! User-authored additions. Coordinates snap to a one metre grid.
 //! Physics handles are local to one installation, never persisted.
 use super::*;
-use sashiko::save::SaveData;
+pub use sashiko::space::sculpt::Brush;
+use sashiko::{
+    save::SaveData,
+    space::sculpt::{Stroke, TerrainEdits},
+};
+
 use serde::{Deserialize, Serialize};
 use std::io;
+
+const BUDGET: usize = 8192;
+const HEIGHT: i16 = 1200;
+
+fn editable([i, j]: [i16; 2]) -> bool {
+    if !(-121..=121).contains(&i) || !(-121..=121).contains(&j) {
+        return false;
+    }
+    let (x, z) = (2. * f32::from(i), 2. * f32::from(j));
+    let p = Vec3::new(x, 0., z);
+    // Keep mission triggers, the lift and fixed architecture on their authored foundations.
+    !(dist(p, CAMP) < 10.
+        || dist(p, [-12., 194.]) < 7.
+        || (x.abs() < 44. && (-225. ..-140.).contains(&z))
+        || ((x - 40.).abs() < 13. && (-134. ..-62.).contains(&z))
+        || ((x - 160.).abs() < 31. && (-27. ..49.).contains(&z))
+        || BLOOMS.iter().any(|&q| dist(p, q) < 13.))
+}
+fn original([x, z]: [i16; 2]) -> f32 {
+    ground(f32::from(x) * 2., f32::from(z) * 2.)
+}
 
 pub const MAX_PLACEMENTS: usize = 32;
 
@@ -32,8 +58,55 @@ impl Placed {
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     items: Vec<Placed>,
+    #[serde(default)]
+    terrain: TerrainEdits,
 }
 impl Layout {
+    pub fn sculpt(
+        &mut self,
+        center: Site,
+        radius: f32,
+        strength: f32,
+        brush: Brush,
+    ) -> Result<(), &'static str> {
+        if !self
+            .terrain
+            .apply(
+                Stroke {
+                    center: center.map(|v| v * 0.5),
+                    radius: radius * 0.5,
+                    strength,
+                    brush,
+                },
+                BUDGET,
+                HEIGHT,
+                original,
+                editable,
+            )
+            .map_err(|_| "地形の編集範囲が上限を超えました")?
+        {
+            return Err("保護区域または高さの限界です");
+        }
+        Ok(())
+    }
+    pub fn position(&self, item: Placed) -> Vec3 {
+        let (x, z) = (item.x.into(), item.z.into());
+        Vec3::new(x, self.height(x, z), z)
+    }
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.terrain.height([x * 0.5, z * 0.5], original)
+    }
+    pub(super) fn changed(&self, other: &Self, r: RegionId) -> bool {
+        let inside = |&([x, z], _): &([i16; 2], i16)| {
+            // Include the one-ring stencil used for boundary normals.
+            (i32::from(x) - (r.x - 2) * 50).abs() <= 26
+                && (i32::from(z) - (r.z - 2) * 50).abs() <= 26
+        };
+        self.terrain
+            .samples()
+            .filter(inside)
+            .ne(other.terrain.samples().filter(inside))
+    }
     pub fn items(&self) -> &[Placed] {
         &self.items
     }
@@ -88,7 +161,7 @@ impl Layout {
         bodies: &mut Vec<BodyId>,
     ) {
         for item in &self.items {
-            let p = item.position();
+            let p = self.position(*item);
             if id(p) == cell
                 && let Some((center, half)) = prop_bounds(item.prop, p, item.size(), item.yaw())
             {
@@ -105,6 +178,17 @@ impl Layout {
 impl SaveData for Layout {
     const VERSION: u32 = 1;
     fn validate(&self) -> io::Result<()> {
+        if !self.terrain.valid(BUDGET, editable)
+            || self
+                .terrain
+                .samples()
+                .any(|(_, d)| d.unsigned_abs() > HEIGHT as u16)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid valley terrain",
+            ));
+        }
         for (i, &item) in self.items.iter().enumerate() {
             Self::check(&self.items[..i], item)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -138,6 +222,78 @@ mod tests {
         copy.validate().unwrap();
         assert!(copy.remove_nearest(ROCK.position()));
         assert!(copy.items().is_empty());
+    }
+
+    #[test]
+    fn sculpting_rejects_protected_noncanonical_or_out_of_range_saved_points() {
+        let blank: Layout = serde_json::from_str(r#"{"items":[]}"#).unwrap();
+        assert_eq!(blank, Layout::default());
+        for samples in [
+            r#"[[[0,97],10]]"#,
+            r#"[[[16,96],1201]]"#,
+            r#"[[[16,96],1],[[16,96],2]]"#,
+        ] {
+            let encoded = format!(r#"{{"items":[],"terrain":{samples}}}"#);
+            let bad: Layout = serde_json::from_str(&encoded).unwrap();
+            assert!(bad.validate().is_err());
+        }
+        let mut patch = blank.clone();
+        assert!(patch.sculpt(CAMP, 6., 1., Brush::Lower).is_err());
+        assert_eq!(patch, blank);
+    }
+
+    #[test]
+    fn border_stroke_updates_pending_and_live_patches_and_survives_eviction() {
+        let mut valley = Valley::new();
+        let p = at([50., 190.]);
+        let settle = |world: &mut Valley, pos| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while !world.ready(pos) {
+                world.update(pos, 0);
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        };
+        valley.prefetch(p);
+        let mut next = Layout::default();
+        next.sculpt([50., 190.], 8., 2., Brush::Raise).unwrap();
+        valley.set_layout(next.clone());
+        settle(&mut valley, p);
+        let a = id(p - Vec3::X);
+        let b = id(p);
+        let check = |v: &Valley, dy: f32| {
+            let left = v.surface(a).unwrap();
+            let right = v.surface(b).unwrap();
+            for row in 0..51 {
+                assert_eq!(
+                    left.grid.vertices()[row * 51 + 50],
+                    right.grid.vertices()[row * 51]
+                );
+            }
+            assert!((right.grid.vertices()[20 * 51].y() - p.y() - dy).abs() < 0.001);
+            for x in [49.8, 50.2] {
+                let point = Vec3::new(x, p.y() + 4., 190.2);
+                let y = v
+                    .physics
+                    .ray(point, -Vec3::Y * 9., Bodies::Fixed)
+                    .unwrap()
+                    .point
+                    .y();
+                assert!((y - v.layout().height(x, 190.2)).abs() < 0.002);
+            }
+        };
+        check(&valley, 2.);
+        let before = valley.surface(a).unwrap().clone();
+        next.sculpt([50., 190.], 8., 3., Brush::Lower).unwrap();
+        valley.set_layout(next);
+        assert!(!Arc::ptr_eq(&before, valley.surface(a).unwrap()));
+        check(&valley, -1.);
+        settle(&mut valley, at([-160., -160.]));
+        assert!(valley.surface(a).is_none());
+        settle(&mut valley, p);
+        check(&valley, -1.);
+        valley.set_layout(Layout::default());
+        check(&valley, 0.);
     }
 
     #[test]

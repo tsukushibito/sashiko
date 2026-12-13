@@ -1,4 +1,4 @@
-use echoes_of_the_valley::valley::{self, ground};
+use echoes_of_the_valley::valley::{self, Layout, Surface, ground};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     mesh::{JointWeights, MeshData},
@@ -46,8 +46,43 @@ fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
     let [x, y, z] = n.cross(t).cross(n).normalize_or_zero().to_array();
     PbrVertex::new(p.to_array(), n.to_array(), [x, y, z, 1.], uv).unwrap()
 }
-pub fn plane(i: usize) -> Result<(MeshData, Option<MeshData>)> {
-    let grid = valley::grid(valley::cell(i));
+/// Coarse all-weather fallback. A recessed border hides LOD gaps while
+/// neighbours change resolution independently.
+pub fn proxy(i: usize) -> Result<MeshData> {
+    let r = valley::cell(i);
+    let grid = sashiko::physics::HeightGrid::sample(
+        Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
+        25,
+        4.,
+        ground,
+    )?;
+    let mut v: Vec<_> = grid
+        .vertices()
+        .iter()
+        .map(|&p| vert(p, Vec3::Y, [p.x() / 5., p.z() / 5.]))
+        .collect();
+    let mut indices = grid.triangles().as_flattened().to_vec();
+    for j in 0..25u32 {
+        for (a, b) in [
+            (j, j + 1),
+            (650 + j, 651 + j),
+            (j * 26, j * 26 + 26),
+            (j * 26 + 25, j * 26 + 51),
+        ] {
+            let k = v.len() as u32;
+            for index in [a, b] {
+                let p = grid.vertices()[index as usize] - Vec3::Y * 16.;
+                v.push(vert(p, Vec3::Y, [p.x() / 5., p.z() / 5.]));
+            }
+            indices.extend([a, b, k, k, b, k + 1]);
+        }
+    }
+    Ok(MeshData::pbr(&v, &indices)?)
+}
+
+pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
+    let grid = &surface.grid;
+    let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
         .vertices()
         .iter()
@@ -73,12 +108,14 @@ pub fn plane(i: usize) -> Result<(MeshData, Option<MeshData>)> {
             soil.extend_from_slice(tri)
         }
     }
-    Ok((
+    // The upload pool uses exact byte classes. Non-rasterizing padding lets
+    // the cliff/soil split change on every stroke without growing that pool.
+    soil.resize(15000, 0);
+    cliff.resize(15000, 0);
+    Ok([
         MeshData::pbr(&vertices, &soil)?,
-        (!cliff.is_empty())
-            .then(|| MeshData::pbr(&vertices, &cliff))
-            .transpose()?,
-    ))
+        MeshData::pbr(&vertices, &cliff)?,
+    ])
 }
 pub fn cube() -> Result<MeshData> {
     let mut v = vec![];
@@ -138,17 +175,30 @@ pub const BONES: usize = 10;
 pub const TUFTS: usize = 4800;
 pub const CLUSTERS: usize = 400;
 
-pub fn vegetation(folder: &Path, i: usize) -> Result<[MeshData; 3]> {
+pub fn tile_bytes(
+    folder: &Path,
+    kind: &str,
+    i: usize,
+    magic: [u8; 4],
+    size: usize,
+) -> Result<Vec<u8>> {
     use std::io::Read;
-    let mut file = std::fs::File::open(folder.join(format!("meadow-{i:02}.tile")))?;
-    let mut bytes = [0u8; 8 + (TUFTS + CLUSTERS) * 4];
-    if file.metadata()?.len() != bytes.len() as u64 {
-        return Err("invalid meadow tile length".into());
+    let mut file = std::fs::File::open(folder.join(format!("{kind}-{i:02}.tile")))?;
+    if file.metadata()?.len() != size as u64 + 8 {
+        return Err("invalid region asset length".into());
     }
+    let mut header = [0; 8];
+    file.read_exact(&mut header)?;
+    if header[..4] != magic || header[4..] != (i as u32).to_le_bytes() {
+        return Err("region asset header or address mismatch".into());
+    }
+    let mut bytes = vec![0; size];
     file.read_exact(&mut bytes)?;
-    if bytes[..4] != *b"VLY1" || bytes[4..8] != (i as u32).to_le_bytes() {
-        return Err("meadow tile header or address mismatch".into());
-    }
+    Ok(bytes)
+}
+
+pub fn vegetation(folder: &Path, i: usize, layout: &Layout) -> Result<[MeshData; 3]> {
+    let bytes = tile_bytes(folder, "meadow", i, *b"VLY1", (TUFTS + CLUSTERS) * 4)?;
     let tile = valley::cell(i);
     let position = |p: &[u8; 4]| {
         let coord = |cell: i32, a, b| {
@@ -156,16 +206,20 @@ pub fn vegetation(folder: &Path, i: usize) -> Result<[MeshData; 3]> {
         };
         (coord(tile.x, p[0], p[1]), coord(tile.z, p[2], p[3]))
     };
-    let (grass, flowers) = bytes[8..].split_at(TUFTS * 4);
-    let (petals, stems) = drifts(i, flowers.as_chunks::<4>().0.iter().map(position))?;
+    let (grass, flowers) = bytes.split_at(TUFTS * 4);
+    let (petals, stems) = drifts(i, layout, flowers.as_chunks::<4>().0.iter().map(position))?;
     Ok([
-        meadow(i, grass.as_chunks::<4>().0.iter().map(position))?,
+        meadow(i, layout, grass.as_chunks::<4>().0.iter().map(position))?,
         petals,
         stems,
     ])
 }
 
-fn drifts(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<(MeshData, MeshData)> {
+fn drifts(
+    i: usize,
+    layout: &Layout,
+    positions: impl Iterator<Item = (f32, f32)>,
+) -> Result<(MeshData, MeshData)> {
     let mut stems = Vec::with_capacity(CLUSTERS * 36);
     let mut stem_indices = Vec::with_capacity(CLUSTERS * 36);
     let mut seed = 7513u32 + i as u32;
@@ -179,9 +233,9 @@ fn drifts(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<(Mesh
         for _ in 0..6 {
             let x = center_x + rng() * 3. - 1.5;
             let z = center_z + rng() * 3. - 1.5;
-            let p = Vec3::new(x, ground(x, z) + 0.19 + 0.16 * rng(), z);
+            let p = Vec3::new(x, layout.height(x, z) + 0.19 + 0.16 * rng(), z);
             let r = 0.034 + 0.04 * rng();
-            let root = Vec3::new(x, ground(x, z) - 0.09, z);
+            let root = Vec3::new(x, layout.height(x, z) - 0.09, z);
             let b = stems.len() as u32;
             for d in [Vec3::X, Vec3::Z] {
                 stems.push(vert(root - d * 0.015, Vec3::Y, [0., 0.]));
@@ -206,7 +260,11 @@ fn drifts(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<(Mesh
 }
 /// Crossed, tapered seed heads scattered over the curved terrain. One mesh
 /// per patch rather than a draw and a transform per plant.
-fn meadow(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<MeshData> {
+fn meadow(
+    i: usize,
+    layout: &Layout,
+    positions: impl Iterator<Item = (f32, f32)>,
+) -> Result<MeshData> {
     let mut seed = 1573u32 + i as u32;
     let mut rng = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -217,7 +275,12 @@ fn meadow(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<MeshD
     for (x, z) in positions {
         let moisture = (0.5 + (x * 0.11).sin() * 0.3 + (z * 0.17).cos() * 0.2).clamp(0., 1.);
         let h = (0.18 + 0.45 * rng()) * (0.62 + 0.74 * moisture);
-        let p = Vec3::new(x, ground(x, z) - 0.04, z);
+        let p = Vec3::new(x, layout.height(x, z) - 0.04, z);
+        let cell = valley::cell(i);
+        let uv = [
+            (x + 250.) / 100. - cell.x as f32,
+            (z + 250.) / 100. - cell.z as f32,
+        ];
         for j in 0..6 {
             let a = rng() * TAU;
             let d = Vec3::new(a.cos(), 0., a.sin());
@@ -225,12 +288,12 @@ fn meadow(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<MeshD
             let r = d * 0.048;
             let n = d.cross(Vec3::Y) + Vec3::Y;
             let base = v.len() as u32;
-            v.push(vert(pos - r, n, [0., 0.]));
-            v.push(vert(pos + r, n, [1., 0.]));
+            v.push(vert(pos - r, n, uv));
+            v.push(vert(pos + r, n, uv));
             v.push(vert(
                 pos + Vec3::Y * (h * (0.55 + 0.15 * j as f32)) + d * 0.12,
                 n,
-                [1., 1.],
+                uv,
             ));
             indices.extend([base, base + 1, base + 2]);
         }
@@ -270,13 +333,31 @@ pub fn ring() -> Result<MeshData> {
 }
 pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
+    decode_mesh(&raw, None)
+}
+pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<MeshData> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(folder.join(format!("{name}.mesh")))?;
+    let size = 8 + v * 32 + i * 4;
+    if file.metadata()?.len() != size as u64 {
+        return Err("invalid model size".into());
+    }
+    let mut raw = vec![0; size];
+    file.read_exact(&mut raw)?;
+    decode_mesh(&raw, Some((v, i)))
+}
+fn decode_mesh(raw: &[u8], expected: Option<(usize, usize)>) -> Result<MeshData> {
     if raw.len() < 8 {
         return Err("mesh header".into());
     }
     let uint = |b: &[u8]| u32::from_le_bytes(b[..4].try_into().unwrap());
-    let n = uint(&raw) as usize;
+    let n = uint(raw) as usize;
     let m = uint(&raw[4..]) as usize;
-    if n > 500000 || m > 1500000 || raw.len() != 8 + n * 32 + m * 4 {
+    if expected.is_some_and(|e| e != (n, m))
+        || n > 500000
+        || m > 1500000
+        || raw.len() != 8 + n * 32 + m * 4
+    {
         return Err("mesh size".into());
     }
     let mut v = Vec::with_capacity(n);
