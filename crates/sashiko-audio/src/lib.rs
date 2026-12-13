@@ -3,6 +3,8 @@
 mod control;
 mod render;
 mod clip;
+mod mix;
+pub use mix::*;
 mod scene;
 pub use scene::*;
 mod stretch;
@@ -68,7 +70,7 @@ pub struct AudioEvent {pub id:VoiceId,pub owner:u64,pub reason:End,pub frame:u64
 #[derive(Clone,Copy,Debug,Serialize)]
 pub struct AudioStats {pub clock:u64,pub active:usize,pub physical:usize,pub rejected:u64,pub bytes:usize,pub underruns:u64}
 #[derive(Default)]
-struct Status { clock:AtomicU64,active:AtomicU64,physical:AtomicU64, underruns:AtomicU64,position:Vec<AtomicU64> }
+struct Status { peaks:Vec<AtomicU64>, clock:AtomicU64,active:AtomicU64,physical:AtomicU64, underruns:AtomicU64,position:Vec<AtomicU64> }
 #[derive(Clone,Copy)]
 struct Ramp {now:f32,end:f32,remaining:u32}
 impl Ramp {
@@ -78,7 +80,7 @@ fn tick(&mut self)->f32{let v=self.now;if self.remaining!=0{self.now+=(self.end-
 }
 
 enum Command {
-Play(VoiceId,Arc<AudioClip>,Play), Voice(VoiceId,Edit), Owner(u64,u32), Listener(AudioListener), Pause(bool), Bus(BusId,f32,u32),
+Play(VoiceId,Arc<AudioClip>,Play), Voice(VoiceId,Edit), Owner(u64,u32), Snapshot([f32;mix::MAX],u32),Listener(AudioListener), Pause(bool), Bus(BusId,f32,u32),
 }
 #[derive(Clone,Copy)]
 enum Edit {Pause(bool),Stop(u32),Seek(u64),Gain(f32,u32),Pan(f32),Rate(f32,f32),Move(AudioEmitter)}

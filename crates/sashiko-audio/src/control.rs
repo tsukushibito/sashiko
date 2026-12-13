@@ -1,21 +1,24 @@
 use super::*;
 struct Entry { clip:Arc<AudioClip>,id:ClipId,last:Option<u64> }
 pub struct AudioController {
-    started:Consumer<StartNotice>,commands:Producer<Command>,done:Consumer<Return>,status:Arc<Status>,config:AudioConfig,
+    parents:Vec<Option<BusId>>, started:Consumer<StartNotice>,commands:Producer<Command>,done:Consumer<Return>,status:Arc<Status>,config:AudioConfig,
     catalog:Vec<Option<Entry>>, reservations:Vec<Option<(VoiceId,ClipId,Play)>>,
     generation:u64,engine:u64,bytes:usize,rejected:u64,
 }
 impl AudioController {
  pub fn new(config:AudioConfig)->Result<(Self,AudioRenderer)>{
+ Self::with_mix(config,&MixGraph::default())}
+ pub fn with_mix(config:AudioConfig,graph:&MixGraph)->Result<(Self,AudioRenderer)>{
+ let mixer=mix::Mixer::build(graph)?;
  static NEXT:AtomicU64=AtomicU64::new(1);
  if !(1..=16384).contains(&config.logical)||!(1..=config.logical).contains(&config.voices)||!(1..=65536).contains(&config.clips)||!(1..=65536).contains(&config.commands){return Err(AudioError::Invalid)}
  let (tx,rx)=RingBuffer::new(config.commands);
  // Exactly one return per reservation. A slot stays reserved until its return is consumed.
  let (done,events)=RingBuffer::new(config.logical);
- let status=Arc::new(Status{position:(0..config.logical).map(|_|AtomicU64::new(0)).collect(),..Default::default()});
+ let status=Arc::new(Status{peaks:(0..graph.0.len()).map(|_|AtomicU64::new(0)).collect(),position:(0..config.logical).map(|_|AtomicU64::new(0)).collect(),..Default::default()});
  let (notify,started)=RingBuffer::new(config.logical);
- let renderer=AudioRenderer::new(config,rx,done,status.clone(),notify);
- Ok((Self{started,engine:NEXT.fetch_add(1,Relaxed),commands:tx,done:events,status,config,catalog:(0..config.clips).map(|_|None).collect(),reservations:vec![None;config.logical],generation:0,bytes:0,rejected:0},renderer))
+ let renderer=AudioRenderer::new(config,rx,done,status.clone(),notify,mixer);
+ Ok((Self{parents:graph.0.iter().map(|b|b.parent).collect(),started,engine:NEXT.fetch_add(1,Relaxed),commands:tx,done:events,status,config,catalog:(0..config.clips).map(|_|None).collect(),reservations:vec![None;config.logical],generation:0,bytes:0,rejected:0},renderer))
  }
  pub fn register(&mut self,clip:AudioClip)->Result<ClipId>{
  let slot=self.catalog.iter().position(Option::is_none).ok_or(AudioError::ClipLimit)?;
@@ -44,7 +47,7 @@ impl AudioController {
  }
  fn start(&mut self,clip:ClipId,p:Play)->Result<VoiceId>{
  let e=self.entry(clip)?;
- if !p.emitter.valid()||!(0.5..=2.).contains(&p.speed)||!(-12.0..=12.).contains(&p.semitones)||p.bus.0>=8||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
+ if !p.emitter.valid()||!(0.5..=2.).contains(&p.speed)||!(-12.0..=12.).contains(&p.semitones)||p.bus.0>=self.parents.len()||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
  let at=p.at.max(self.clock());
  if e.last.is_some_and(|t|at.saturating_sub(t)<p.interval)||p.limit!=0&&self.reservations.iter().flatten().filter(|r|r.1==clip).count()>=p.limit{return Err(AudioError::Throttled)}
  let slot=self.reservations.iter().position(Option::is_none).ok_or(AudioError::VoiceLimit)?;
@@ -81,5 +84,22 @@ impl AudioController {
  }
  pub fn stop_owner(&mut self,owner:u64,fade:u32)->Result<()>{self.send(Command::Owner(owner,fade))}
  pub fn pause_game(&mut self,paused:bool)->Result<()>{self.send(Command::Pause(paused))}
- pub fn set_bus(&mut self,id:BusId,gain:f32,fade:u32)->Result<()>{if id.0>=8||!(0.0..=16.0).contains(&gain){return Err(AudioError::Invalid)} self.send(Command::Bus(id,gain,fade))}
+ pub fn meter(&self,id:BusId)->Option<f32>{self.status.peaks.get(id.0).map(|v|f32::from_bits(v.load(Relaxed)as u32))}
+ pub fn snapshot(&mut self,mix:&MixSnapshot,fade:u32)->Result<()>{
+ let count=self.parents.len();
+ if mix.0.len()!=count||mix.0.iter().any(|v|!(-96.0..=24.).contains(&v.db)){return Err(AudioError::Invalid)}
+ let mut live=[!mix.0.iter().any(|l|l.solo);mix::MAX];
+ for i in 0..count{
+ let mut node=Some(BusId(i));
+ while let Some(BusId(j))=node{
+ if mix.0[i].solo{live[j]=true}
+ if mix.0[j].solo{live[i]=true}
+ node=self.parents[j];
+ }
+ }
+ let mut gains=[0.;mix::MAX];
+ for (i,v) in mix.0.iter().enumerate(){if live[i]&&!v.mute{gains[i]=10f32.powf(v.db/20.)}}
+ self.send(Command::Snapshot(gains,fade))
+ }
+ pub fn set_bus(&mut self,id:BusId,gain:f32,fade:u32)->Result<()>{if id.0>=self.parents.len()||!(0.0..=16.0).contains(&gain){return Err(AudioError::Invalid)} self.send(Command::Bus(id,gain,fade))}
 }

@@ -18,3 +18,16 @@ pub fn contact(c:&mut AudioController,hit:&crate::physics::Hit,mut play:Play,res
  play.emitter.pose.translation=hit.point;play.emitter.space=Space::World;
  c.play(resolve(hit.collider),play)
 }
+
+#[derive(serde::Serialize,serde::Deserialize)]
+pub struct AudioSettings(pub MixSnapshot);
+impl Default for AudioSettings{
+ fn default()->Self{Self(MixSnapshot(vec![Level::default();8]))}
+}
+impl crate::save::SaveData for AudioSettings{
+ const VERSION:u32=1;
+ fn validate(&self)->std::io::Result<()>{
+ if !(8..=32).contains(&self.0.0.len())||self.0.0.iter().any(|v|!(-96.0..=24.).contains(&v.db)){return Err(std::io::Error::other("invalid audio mix"))}
+ Ok(())
+ }
+}

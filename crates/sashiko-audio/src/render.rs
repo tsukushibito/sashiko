@@ -12,11 +12,11 @@ impl Voice{
 }
 pub struct AudioRenderer{
  listener:AudioListener,notify:Producer<StartNotice>,config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,
- voices:Vec<Voice>,order:Vec<usize>,clock:u64,paused:bool,bus:[Ramp;8],tail:Frame,
+ voices:Vec<Voice>,order:Vec<usize>,clock:u64,paused:bool,mixer:mix::Mixer,tail:Frame,
 }
 impl AudioRenderer{
- pub(crate) fn new(config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,notify:Producer<StartNotice>)->Self{
- Self{listener:Default::default(),notify,config,commands,done,status,voices:Vec::with_capacity(config.logical),order:Vec::with_capacity(config.logical),clock:0,paused:false,bus:[Ramp::new(1.);8],tail:[0.;2]}
+ pub(crate) fn new(config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,notify:Producer<StartNotice>,mixer:mix::Mixer)->Self{
+ Self{listener:Default::default(),notify,config,commands,done,status,voices:Vec::with_capacity(config.logical),order:Vec::with_capacity(config.logical),clock:0,paused:false,mixer,tail:[0.;2]}
  }
  fn drain(&mut self){
  for _ in 0..self.commands.slots(){
@@ -28,7 +28,8 @@ impl AudioRenderer{
  }
  Command::Voice(id,e)=>if let Some(v)=self.voices.iter_mut().find(|v|v.id==id){v.edit(e)},
  Command::Owner(o,n)=>for v in &mut self.voices{if v.p.owner==o{v.stop(n)}},
- Command::Bus(b,g,n)=>self.bus[b.0].to(g,n),
+ Command::Snapshot(gains,n)=>for (g,v) in self.mixer.gains.iter_mut().zip(gains){g.to(v,n)},
+ Command::Bus(b,g,n)=>self.mixer.gains[b.0].to(g,n),
  Command::Listener(l)=>self.listener=l,Command::Pause(b)=>self.paused=b,
  }
  }
@@ -47,12 +48,12 @@ impl AudioRenderer{
  });
  let reserved=self.order.iter().take(self.config.warning_reserve.min(self.config.voices)).take_while(|&&i|voices[i].p.bus==BusId::WARNING).count();
  self.order[reserved..].sort_unstable_by_key(|&i|{
- let v=&voices[i];(v.spatial.volume==0.||v.gain.end==0.||self.bus[v.p.bus.0].end==0.,std::cmp::Reverse(v.p.priority),v.id.generation)
+ let v=&voices[i];(v.spatial.volume==0.||v.gain.end==0.||self.mixer.gains[v.p.bus.0].end==0.,std::cmp::Reverse(v.p.priority),v.id.generation)
  });
  let mut physical=0;
  for (rank,&i) in self.order.iter().enumerate(){
  let v=&mut self.voices[i];
- let muted=self.bus[v.p.bus.0].now==0.&&self.bus[v.p.bus.0].end==0.;
+ let muted=self.mixer.gains[v.p.bus.0].now==0.&&self.mixer.gains[v.p.bus.0].end==0.;
  let virtualized=rank>=self.config.voices||muted||v.spatial.volume==0.;
  if virtualized&&!v.virtualized{for (dst,x) in self.tail.iter_mut().zip(v.last){*dst+=x}}
  v.virtualized=virtualized;
@@ -60,8 +61,7 @@ impl AudioRenderer{
  }
  self.status.physical.store(physical as u64,Relaxed);
  for dst in out{
- let gains=std::array::from_fn::<_,8,_>(|i|self.bus[i].tick());
- let mut sum=self.tail;
+ let mut sums=[[0.;2];mix::MAX];sums[0]=self.tail;
  self.tail=self.tail.map(|x|if x.abs()<1e-6{0.}else{x*0.94});
  for &i in &self.order{
  let v=&mut self.voices[i];
@@ -75,18 +75,18 @@ impl AudioRenderer{
  if !v.virtualized{
  let pitch=step*2f64.powf(f64::from(v.p.semitones)/12.);
  let Some(mut a)=v.stretch.next(&v.clip,v.cursor,speed,pitch,v.p.looping) else {self.status.underruns.fetch_add(1,Relaxed);v.stretch=Default::default();continue};
- let g=if v.p.bus==BusId::MASTER{gain}else{gain*gains[v.p.bus.0]};
+ let g=gain;
  let pan=(v.p.pan+v.spatial.pan).clamp(-1.,1.);
  if !matches!(v.p.emitter.space,Space::Flat){a=[(a[0]+a[1])*0.5;2]}
  let coeff=1.-0.96*v.p.emitter.obstruction;
  for (low,x) in v.low.iter_mut().zip(&mut a){*low+=(*x-*low)*coeff;*x=*low}
  v.last=[a[0]*g*(1.-pan).min(1.).sqrt(),a[1]*g*(1.+pan).min(1.).sqrt()];
- for ch in 0..2{sum[ch]+=v.last[ch]}
+ for (dst,x) in sums[v.p.bus.0].iter_mut().zip(v.last){*dst+=x}
  }
  v.cursor+=speed;
  if v.p.looping{let [a,b]=v.clip.bounds(true);if v.cursor>=b as f64{v.cursor=a as f64+(v.cursor-a as f64)%(b-a)as f64;v.stretch=Default::default()}}
  }
- *dst=sum.map(|x|(x*gains[0]).clamp(-1.,1.));
+ *dst=self.mixer.process(&mut sums);
  self.clock+=1;
  }
  let mut i=0;
@@ -99,6 +99,7 @@ impl AudioRenderer{
  if self.done.push((e,v.clip)).is_err(){unreachable!("completion capacity invariant")}
  }else{i+=1}
  }
+ for (meter,peak) in self.status.peaks.iter().zip(self.mixer.peaks){meter.store(u64::from(peak.to_bits()),Relaxed)}
  self.status.active.store(self.voices.len() as u64,Relaxed);
  self.status.clock.store(self.clock,Relaxed);
  }
