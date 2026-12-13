@@ -27,6 +27,8 @@ class Editor:
         ttk.Entry(bar, textvariable=self.tick, width=7).pack(side="left")
         ttk.Button(bar, text="Inspect state", command=self.snapshot).pack(side="left", padx=3)
         ttk.Button(bar, text="Preview clip", command=self.preview_clip).pack(side="left", padx=3)
+        from audio import show_audio
+        ttk.Button(bar, text="Audio", command=lambda: show_audio(window)).pack(side="left")
 
         panes = ttk.Panedwindow(window, orient="horizontal")
         panes.pack(fill="both", expand=True)

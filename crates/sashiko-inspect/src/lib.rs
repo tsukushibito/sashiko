@@ -75,6 +75,10 @@ impl Value<'_> {
 pub trait World {
     /// Payload copied at the decision point. Its serialized fields follow EventSchema.
     type Facts: Copy + Serialize;
+    /// Optional audio diagnostic snapshot at the same committed host boundary.
+    fn audio(&self) -> Option<serde_json::Value> {
+        None
+    }
     /// The selection shapes from the frame most recently presented to the user.
     fn displayed(&self) -> Option<&picking::PickView> {
         None

@@ -11,7 +11,7 @@ impl Voice{
  }}
 }
 pub struct AudioRenderer{
- listener:AudioListener,notify:Producer<StartNotice>,config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,
+ listener:AudioListener,notify:Producer<StartNotice>,config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,pub(crate) status:Arc<Status>,
  voices:Vec<Voice>,order:Vec<usize>,clock:u64,paused:bool,mixer:mix::Mixer,tail:Frame,
 }
 impl AudioRenderer{

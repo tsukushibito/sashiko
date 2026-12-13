@@ -3,6 +3,12 @@
 mod control;
 mod render;
 mod clip;
+mod library;
+pub use library::*;
+#[cfg(all(feature="output",not(target_arch="wasm32")))]
+mod output;
+#[cfg(all(feature="output",not(target_arch="wasm32")))]
+pub use output::AudioOutput;
 mod mix;
 pub use mix::*;
 mod scene;
@@ -70,7 +76,11 @@ pub struct AudioEvent {pub id:VoiceId,pub owner:u64,pub reason:End,pub frame:u64
 #[derive(Clone,Copy,Debug,Serialize)]
 pub struct AudioStats {pub clock:u64,pub active:usize,pub physical:usize,pub rejected:u64,pub bytes:usize,pub underruns:u64}
 #[derive(Default)]
-struct Status { peaks:Vec<AtomicU64>, clock:AtomicU64,active:AtomicU64,physical:AtomicU64, underruns:AtomicU64,position:Vec<AtomicU64> }
+struct Status {
+ #[cfg(feature="metrics")]callback_ns:AtomicU64,
+ #[cfg(feature="metrics")]max_callback_ns:AtomicU64,
+ #[cfg(feature="metrics")]late:AtomicU64,
+ latency:AtomicU64, peaks:Vec<AtomicU64>, clock:AtomicU64,active:AtomicU64,physical:AtomicU64, underruns:AtomicU64,position:Vec<AtomicU64> }
 #[derive(Clone,Copy)]
 struct Ramp {now:f32,end:f32,remaining:u32}
 impl Ramp {

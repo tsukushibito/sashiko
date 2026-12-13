@@ -103,3 +103,16 @@ impl AudioController {
  }
  pub fn set_bus(&mut self,id:BusId,gain:f32,fade:u32)->Result<()>{if id.0>=self.parents.len()||!(0.0..=16.0).contains(&gain){return Err(AudioError::Invalid)} self.send(Command::Bus(id,gain,fade))}
 }
+impl AudioController{
+ pub fn latency_frames(&self)->u64{self.status.latency.load(Relaxed)}
+ #[cfg(feature="metrics")]
+ pub fn report(&self)->serde_json::Value{
+ use serde_json::json;
+ let voices=self.voices().map(|(id,clip,p)|json!({"id":id,"clip":clip,"owner":p.owner,"priority":p.priority,"bus":p.bus,"position":p.emitter.pose.translation,"frame":self.position(id).ok()})).collect::<Vec<_>>();
+ let peaks=(0..self.parents.len()).map(|i|self.meter(BusId(i))).collect::<Vec<_>>();
+ json!({"stats":self.stats(),"voices":voices,"peaks":peaks,"latency_frames":self.latency_frames(),
+ "callback_ns":self.status.callback_ns.load(Relaxed),"max_callback_ns":self.status.max_callback_ns.load(Relaxed),
+ "late":self.status.late.load(Relaxed),"commands_free":self.commands.slots()})
+ }
+}
+

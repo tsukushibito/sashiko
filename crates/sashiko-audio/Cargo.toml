@@ -27,3 +27,7 @@ sashiko-heap.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "audio-studio"
+required-features = ["output", "metrics"]

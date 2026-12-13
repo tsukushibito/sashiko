@@ -31,3 +31,11 @@ impl crate::save::SaveData for AudioSettings{
  Ok(())
  }
 }
+
+#[cfg(all(feature="asset",not(target_arch="wasm32")))]
+pub fn load_package(package:&crate::asset::AssetPackage,manifest:&std::path::Path)->std::io::Result<AudioClip>{
+ let asset:Asset=serde_json::from_reader(package.open_file(manifest)?)?;
+ asset.validate()?;
+ let file=package.open_file(manifest.with_file_name(&asset.file))?;
+ asset.load(file)
+}

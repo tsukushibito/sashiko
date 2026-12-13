@@ -439,6 +439,9 @@ impl<W: World> Session<W> {
                 if self.jobs.is_some() {
                     operations.extend(["capture", "job"]);
                 }
+                if self.world.audio().is_some() {
+                    operations.push("audio");
+                }
                 if self.world.displayed().is_some() {
                     operations.extend(["pick", "selected"]);
                 }
@@ -449,6 +452,7 @@ impl<W: World> Session<W> {
             }
             Operation::Pick { pointer } => self.pick(&pointer),
             Operation::Selected => Ok(self.selection()),
+            Operation::Audio => self.world.audio().ok_or("AUDIO_UNAVAILABLE"),
             Operation::Capture { request } => {
                 let tick = self.tick();
                 let id = self

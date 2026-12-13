@@ -16,6 +16,7 @@ pub(crate) struct Request {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
     Hello,
+    Audio,
     Pick {
         pointer: crate::picking::Pointer,
     },
