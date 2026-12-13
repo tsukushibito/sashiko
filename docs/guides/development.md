@@ -195,7 +195,7 @@ python -B tools/run_webgpu_tests.py --ddgi-fixture $fixture --ddgi-timing
 Remove-Item Env:SASHIKO_DDGI_TIMING, Env:SASHIKO_DDGI_FIXTURE, Env:SASHIKO_DDGI_REFERENCE
 ```
 
-時間を測らない場合は `SASHIKO_DDGI_TIMING` と `--ddgi-timing` を省く。計測時は点灯前の2回と点灯後を含む8回の更新を交互に実行する。ネイティブは GPU と投入から完了までの実時間、ブラウザは実時間を記録する。[結果と比較条件](../verification/current.md#ddgi-portable)
+時間を測らない場合は `SASHIKO_DDGI_TIMING` と `--ddgi-timing` を省く。計測時は点灯前の2回と点灯後を含む8回の更新を対にして、実行順を毎組入れ替える。ネイティブは先に測る API も2組ごとに入れ替える。最初の4組を除き、残り16組で各組の時間差を6で割った値の中央値を使う。ネイティブは GPU と投入から完了までの実時間、ブラウザは実時間を記録する。[結果と比較条件](../verification/current.md#ddgi-portable)
 
 ## 必要なツール
 

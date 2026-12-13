@@ -126,7 +126,7 @@ def main():
             "grid.glsl",
             "layout.glsl",
             "sdf.glsl",
-            "sdf-placement.glsl",
+            "placement-search.glsl",
             "regional-state.glsl",
             "regional-guide.glsl",
             "regional-history.glsl",

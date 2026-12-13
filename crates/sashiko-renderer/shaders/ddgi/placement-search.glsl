@@ -1,6 +1,6 @@
 // A workgroup evaluates at most one probe. Four sets of 32 directions
 // fit in a group; no assumption about hardware subgroup width is needed.
-shared uint requested, incomplete;
+shared uint requested, writer, incomplete;
 #ifdef PLACEMENT_METRICS
 shared uint totalQueries;
 #endif
@@ -8,7 +8,21 @@ shared vec3 offsets[5];
 shared uint quality[5]; // bits 0,1: valid and clear
 shared uvec2 ranges[8];
 shared uint surface[384], seen[384];
+shared float areaOf[384];
 shared uint target[2], choose;
+// Eight adjacent cells share the 3x3x3 neighborhood. Cache active
+// positions in logical order, including across physical ring wraps.
+shared vec4 neighbor[27];
+
+void cacheNeighbor(uint index, uint level, ivec3 logical, uint slots) {
+    ivec3 q = logical + ivec3(index % 3u, index / 3u % 3u, index / 9u) - ivec3(1);
+    neighbor[index] = vec4(0.);
+    if (!inGrid(q) || frame.x == 0u) return;
+    uint other = physicalSlot(uvec3(q), level);
+    if (other >= slots) return;
+    vec4 meta = atlas[other * probeStride + metadata];
+    if (meta.w > 0.) neighbor[index] = vec4(gridPosition(other) + meta.xyz, 1.);
+}
 
 vec4 observe(vec3 offset, uint i) {
     vec3 d = placementDirection(i);
@@ -29,10 +43,12 @@ bool duplicate(uint k) {
     return false;
 }
 
+// Keep the loops over samples, neighbors and candidates rolled: each
+// contains a full traversal, especially expensive for the SDF path.
 // Each lane tests up to three surface samples. A zero address means no
 // sample or an adjacent probe already covers it. Reuse the old point's test
 // in the area sum. Valid sample rows start past the placement headers.
-void findRequired(uint index, uint level, ivec3 logical, uint slots) {
+void findRequired(uint index) {
     uint c = index / 48u, i = index % 48u;
     surface[index] = 0u;
     seen[index] = 0u;
@@ -40,17 +56,16 @@ void findRequired(uint index, uint level, ivec3 logical, uint slots) {
     uint w = ranges[c].x + 2u * i;
     vec3 pt = uintBitsToFloat(rows[w].xyz);
     vec3 normal = uintBitsToFloat(rows[w + 1u].xyz);
-    ivec3 base = logical - corner(c);
     if (frame.x != 0u) {
-        for (uint j = 0u; j < 8u; ++j) {
+        [[dont_unroll]] for (uint j = 0u; j < 8u; ++j) {
             if (j == c) continue;
-            uint other = physicalSlot(uvec3(base + corner(j)), level);
-            if (other >= slots) continue;
-            vec4 meta = atlas[other * probeStride + metadata];
-            if (meta.w > 0. && covers(gridPosition(other) + meta.xyz, pt, normal))
+            ivec3 q = ivec3(1) + corner(j) - corner(c);
+            vec4 meta = neighbor[q.x + 3 * q.y + 9 * q.z];
+            if (meta.w > 0. && covers(meta.xyz, pt, normal))
                 return;
         }
     }
+    areaOf[index] = uintBitsToFloat(rows[w].w);
     surface[index] = w;
     if ((quality[0] & 1u) != 0u && covers(anchor + offsets[0], pt, normal))
         seen[index] = 1u;
@@ -67,7 +82,7 @@ void findTargets() {
             uint index = 48u * c + i, w = surface[index];
             if (w == 0u || seen[index] != 0u) continue;
             choose = 1u;
-            float area = uintBitsToFloat(rows[w].w);
+            float area = areaOf[index];
             if (area > best) {
                 target[1] = target[0];
                 second = best;
@@ -87,7 +102,7 @@ void score(uint index) {
     vec3 pt = uintBitsToFloat(rows[w].xyz);
     vec3 normal = uintBitsToFloat(rows[w + 1u].xyz);
     uint mask = seen[index];
-    for (uint k = 1u; k < 5u; ++k) {
+    [[dont_unroll]] for (uint k = 1u; k < 5u; ++k) {
         if ((quality[k] & 1u) != 0u && covers(anchor + offsets[k], pt, normal))
             mask |= 1u << k;
     }
@@ -105,7 +120,7 @@ void commitBest(uint at) {
             for (uint i = 0u; i < ranges[c].y; ++i) {
                 uint index = 48u * c + i;
                 if ((seen[index] & (1u << k)) != 0u)
-                    sum += uintBitsToFloat(rows[surface[index]].w);
+                    sum += areaOf[index];
             }
         }
         bool clear = (quality[k] & 2u) != 0u;
@@ -132,20 +147,25 @@ void place(uint probe, uint level, uint slots, ivec3 logical, ivec3 absolute, ve
         offsets[0] = old;
         offsets[1] = vec3(0);
     }
-    if (lane < 8u) {
-        ivec3 base = logical - corner(lane);
-        ranges[lane] = inGrid(base) && inGrid(base + ivec3(1))
-            ? witnesses(level, absolute - corner(lane), slots) : uvec2(0);
+    // All three tasks read immutable inputs until the next barrier.
+    if (lane < 32u) {
+        observations[lane] = observe(old, lane);
+    } else if (lane < 40u) {
+        uint cell = lane - 32u;
+        ivec3 base = logical - corner(cell);
+        ranges[cell] = inGrid(base) && inGrid(base + ivec3(1))
+            ? witnesses(level, absolute - corner(cell), slots) : uvec2(0);
+    } else if (lane >= 64u && lane < 91u) {
+        cacheNeighbor(lane - 64u, level, logical, slots);
     }
-    if (lane < 32u) observations[lane] = observe(old, lane);
     barrier();
     if (lane == 0u) {
         vec3 escape = old + assess(0u, 0u, inset);
         offsets[2] = length(escape / spacing) >= 0.45 ? old : escape;
     }
     barrier();
-    for (uint i = lane; i < 384u; i += 128u)
-        findRequired(i, level, logical, slots);
+    [[dont_unroll]] for (uint i = lane; i < 384u; i += 128u)
+        findRequired(i);
     barrier();
     if (lane == 0u) findTargets();
     barrier();
@@ -172,14 +192,18 @@ void place(uint probe, uint level, uint slots, ivec3 logical, ivec3 absolute, ve
             else quality[k] = 0u;
         }
         barrier();
-        for (uint i = lane; i < 384u; i += 128u) score(i);
+        [[dont_unroll]] for (uint i = lane; i < 384u; i += 128u) score(i);
     }
+#ifdef SDF
     if (sdfUnknown) atomicOr(incomplete, 1u);
+#endif
 #ifdef PLACEMENT_METRICS
     atomicAdd(totalQueries, queries);
 #endif
     barrier();
-    if (lane == 0u) {
+    // The lane that scheduled this probe also completes its SSBO row.
+    // The barriers above exchange only workgroup memory.
+    if (lane == writer) {
         if (incomplete != 0u) {
             rows[at].w = 0u;
             rows[at + 1u].x = 1u;

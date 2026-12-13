@@ -242,7 +242,7 @@ impl Kernel {
                 per_level,
                 &[frame, (History, Update), (Selection, Read)],
             ),
-            Relocate => Self::relocate(p, frame, per_slot),
+            Relocate => Self::relocate(p, frame),
             Commit => {
                 let shader = if stagger {
                     "sdf-regional-commit-placement"
@@ -312,11 +312,7 @@ impl Kernel {
         }
     }
 
-    fn relocate(
-        p: &Profile<'_>,
-        frame: (Source, BindingType),
-        per_slot: DispatchWorkgroups<'static>,
-    ) -> Self {
+    fn relocate(p: &Profile<'_>, frame: (Source, BindingType)) -> Self {
         use Source::*;
         let tracked = p.tracking.is_some();
         let shader = match (p.sdf(), tracked) {
@@ -327,17 +323,13 @@ impl Kernel {
             (false, true) => instrumented!("tracked-relocate", "tracked-metrics-relocate"),
             (false, false) => instrumented!("relocate", "metrics-relocate"),
         };
-        let (local, groups) = if p.sdf() {
-            // One parity per 2x2x2 block. Keep levels in separate blocks.
-            let [x, y, z] = p.counts.map(|n| n.div_ceil(2));
-            (128, Fixed([x, y, z * p.levels]))
-        } else {
-            (64, per_slot)
-        };
+        // Each 2x2x2 logical block owns at most one probe of the current
+        // world-space parity. Keep levels in separate blocks.
+        let [x, y, z] = p.counts.map(|n| n.div_ceil(2));
         let mut k = Self::new(
             shader,
-            local,
-            groups,
+            128,
+            Fixed([x, y, z * p.levels]),
             &[(World, Read), frame, (Atlas, Read), (Placement, Update)],
         );
         k.ray_query = !p.sdf();
@@ -504,7 +496,9 @@ impl Kernel {
         // ray scratch. Selection owns one disjoint header per cascade. Commit
         // applies the cutoff per slot before tracing overwrites the scratch.
         // A scheduled probe has one blend writer, and its guide is frozen across trace.
-        // Placement reads the previous atlas and writes one proposal per slot.
+        // Placement reads the previous atlas. A logical 2x2x2 block has at
+        // most one point of each parity. Its scheduling lane is the only
+        // writer of that slot's proposal, including after the shared search.
         // Cell table offsets are range-checked beyond all mutable slot records.
         // Commit clears disjoint tiles and uses atomics for shared neighbour
         // dirty flags and convergence wakeups.

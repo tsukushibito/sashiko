@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_GOOGLE_include_directive : require
 #ifndef SDF
 #extension GL_EXT_ray_query : require
@@ -6,25 +7,16 @@
 #include "frame.glsl"
 #include "grid.glsl"
 #include "placement.glsl"
-#ifndef SDF
-#include "rectangle.glsl"
-#endif
-#ifdef SDF
 layout(local_size_x = 128) in;
-#else
-layout(local_size_x = 64) in;
-#endif
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
 layout(std430, binding = 3) buffer Placement { uvec4 rows[]; };
 #ifdef PLACEMENT_METRICS
 uint queries = 0u;
 #endif
-#ifdef SDF
 #include "rectangle.glsl"
 shared ivec3 cellCoord, lattice;
 shared vec3 previousOffset;
-#endif
 float eps, traceLimit;
 vec3 spacing, anchor;
 bool finite3(vec3 v) { return !any(isnan(v)) && !any(isinf(v)); }
@@ -77,9 +69,7 @@ vec3 placementDirection(uint i) {
   float a = 2. * pi * fract(float(i) * 0.61803399);
   return vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z);
 }
-#ifdef SDF
 shared vec4 observations[128];
-#endif
 struct Clearance {
   bool valid;
   bool clear;
@@ -92,16 +82,10 @@ Clearance inspect(vec3 p, float inset, uint start) {
   float limit = traceLimit;
   bool nearby = false;
   for (uint i = 0; i < fixedRayCount; ++i) {
-#ifdef SDF
     vec4 hit = observations[start + i];
     vec3 d = hit.xyz;
     float t = abs(hit.w);
     bool back = hit.w < 0.;
-#else
-    vec3 d = placementDirection(i);
-    bool back;
-    float t = tracePlacement(p, d, limit, back);
-#endif
     if (back) {
       ++backs;
       if (t < nearBack) {
@@ -179,14 +163,8 @@ bool geometryChanged() {
 vec3 boundOffset(vec3 v) {
   return v * min(1., 0.44999 / max(length(v / spacing), 1e-12));
 }
-#ifdef SDF
-#include "sdf-placement.glsl"
+#include "placement-search.glsl"
 void schedule(uint probe, uint slots, ivec3 logical) {
-#else
-void main() {
-  uint probe = gl_GlobalInvocationID.x;
-  uint slots = uint(atlas.length()) / probeStride;
-#endif
   if (probe >= slots || proposal(slots) > uint(rows.length()))
     return;
   uint at = proposal(probe), level = probe / levelSize();
@@ -210,9 +188,6 @@ void main() {
   if (!finite3(anchor) || !finite3(spacing) ||
       any(lessThanEqual(spacing, vec3(0))) || !(eps > 0.) || isinf(eps))
     return;
-#ifndef SDF
-  ivec3 logical = logicalCoord(probe);
-#endif
   // Use the immutable lattice origin, including when the ring wraps at odd
   // dimensions.
   vec3 origin = uintBitsToFloat(rows[level].xyz);
@@ -249,10 +224,10 @@ void main() {
   vec3 old = atlas[probe * probeStride + metadata].xyz;
   if (fresh || !finite3(old))
     old = vec3(0);
-#ifdef SDF
   cellCoord = logical;
   lattice = absolute;
   previousOffset = old;
+  writer = gl_LocalInvocationIndex;
   requested = probe + 1u;
 }
 void main() {
@@ -281,110 +256,3 @@ void main() {
   eps = levelOrigin(level).w * .004;
   place(probe, level, slots, cellCoord, lattice, previousOffset, levelOrigin(level).w);
 }
-#else
-  float inset = levelOrigin(level).w;
-  Clearance current = inspect(anchor + old, inset, 0u);
-  uvec2 ranges[8], required[8];
-  float topArea[2] = float[](0., 0.);
-  vec3 targets[2];
-  targets[0] = old;
-  targets[1] = old;
-  bool uncovered = false;
-  for (uint c = 0u; c < 8u; ++c) {
-    ivec3 base = logical - corner(c);
-    ranges[c] = uvec2(0);
-    required[c] = uvec2(0);
-    if (!inGrid(base) || !inGrid(base + ivec3(1)))
-      continue;
-    ranges[c] = witnesses(level, absolute - corner(c), slots);
-    for (uint i = 0u; i < ranges[c].y; ++i) {
-      uint w = ranges[c].x + 2u * i;
-      vec4 pt = uintBitsToFloat(rows[w]);
-      vec3 normal = uintBitsToFloat(rows[w + 1u].xyz);
-      bool sharedCoverage = false;
-      for (uint j = 0u; j < 8u && !sharedCoverage; ++j) {
-        if (j == c)
-          continue;
-        uint other = physicalSlot(uvec3(base + corner(j)), level);
-        if (other >= slots)
-          continue;
-        vec4 data = atlas[other * probeStride + metadata];
-        if (frame.x != 0u && data.w > 0.)
-          sharedCoverage =
-              covers(gridPosition(other) + data.xyz, pt.xyz, normal);
-      }
-      if (sharedCoverage)
-        continue;
-      required[c][i / 32u] |= 1u << (i % 32u);
-      if (current.valid && covers(anchor + old, pt.xyz, normal))
-        continue;
-      uncovered = true;
-      if (pt.w <= topArea[1])
-        continue;
-      bool back;
-      float clearance = tracePlacement(pt.xyz, normal, 2. * inset, back) * .5;
-      vec3 target = boundOffset(pt.xyz + normal * clearance - anchor);
-      if (pt.w > topArea[0]) {
-        targets[1] = targets[0];
-        topArea[1] = topArea[0];
-        targets[0] = target;
-        topArea[0] = pt.w;
-      } else {
-        targets[1] = target;
-        topArea[1] = pt.w;
-      }
-    }
-  }
-  if (uncovered || !current.valid || !current.clear) {
-    vec3 escape = old + current.escape;
-    if (length(escape/spacing) >= 0.45) escape=old;
-    vec3 candidates[5] = vec3[](old, vec3(0), escape,
-                                targets[0], targets[1]);
-    float best = -1.;
-    bool bestClear = false;
-    vec3 chosen = old;
-    for (uint k = 0u; k < 5u; ++k) {
-      vec3 offset = candidates[k];
-      bool duplicate = false;
-      for (uint j = 0u; j < k; ++j)
-        duplicate = duplicate || offset == candidates[j];
-      if (duplicate)
-        continue;
-      Clearance test = current;
-      if (k != 0u)
-        test = inspect(anchor + offset, inset, 0u);
-      if (!test.valid)
-        continue;
-      float score = 0.;
-      for (uint c = 0u; c < 8u; ++c)
-        for (uint i = 0u; i < ranges[c].y; ++i) {
-          if ((required[c][i / 32u] & (1u << (i % 32u))) == 0u)
-            continue;
-          uint w = ranges[c].x + 2u * i;
-          vec4 pt = uintBitsToFloat(rows[w]);
-          if (covers(anchor + offset, pt.xyz,
-                     uintBitsToFloat(rows[w + 1u].xyz)))
-            score += pt.w;
-        }
-      // Prefer feasible clearance, then marginal area, current position and shortest offset.
-      bool better = best < 0. || (test.clear && !bestClear);
-      if (test.clear == bestClear) {
-        better = score > best ||
-                 (score == best && chosen != old &&
-                  length(offset / spacing) < length(chosen / spacing));
-      }
-      if (better) {
-        best = score;
-        chosen = offset;
-        bestClear = test.clear;
-      }
-    }
-    if (chosen != old)
-      rows[at] = uvec4(floatBitsToUint(chosen), 1u);
-  }
-#ifdef PLACEMENT_METRICS
-  rows[at + 1u].w = queries;
-  rows[counterRow + 1u].z = queries;
-#endif
-}
-#endif

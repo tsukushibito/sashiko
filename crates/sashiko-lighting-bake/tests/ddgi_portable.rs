@@ -272,11 +272,15 @@ fn compare_tiles(reference: &[u8], candidate: &[u8], probes: u32) {
     assert!(ratios.iter().all(|&x| x < 0.01), "{ratios:?}");
 }
 
-// One warm-up pair, then eleven pairs with alternating order. Both Graphs
+// Four warm-up pairs, then sixteen pairs with alternating order. Both Graphs
 // include the same world upload, two dark updates, publication and readback.
 // The longer Graph adds six lit updates. This is a differential estimate.
+const WARMUP: usize = 4;
+const MEASURED: usize = 16;
+const PAIRS: usize = WARMUP + MEASURED;
+
 fn pairs<'a>(dark: &'a Run, lit: &'a Run) -> impl Iterator<Item = [(usize, &'a Run); 2]> {
-    (0..12).map(move |i| {
+    (0..PAIRS).map(move |i| {
         let mut pair = [(0, dark), (1, lit)];
         if i % 2 == 1 {
             pair.reverse();
@@ -285,13 +289,14 @@ fn pairs<'a>(dark: &'a Run, lit: &'a Run) -> impl Iterator<Item = [(usize, &'a R
     })
 }
 
-fn report_timing(label: &str, samples: &mut [[f64; 2]]) {
-    let mut delta = samples[1..]
-        .iter()
-        .map(|[a, b]| (b - a) / 6.)
-        .collect::<Vec<_>>();
+fn report_timing(label: &str, samples: &[[f64; 2]; PAIRS]) {
+    let mut delta: [f64; MEASURED] = std::array::from_fn(|i| {
+        let [dark, lit] = samples[WARMUP + i];
+        (lit - dark) / 6.
+    });
     delta.sort_by(f64::total_cmp);
-    let ms = delta[delta.len() / 2];
+    let mid = delta.len() / 2;
+    let ms = (delta[mid - 1] + delta[mid]) * 0.5;
     #[cfg(windows)]
     eprintln!("DDGI timing {label} {ms:.3} ms/update, pairs {samples:?}");
     #[cfg(target_arch = "wasm32")]
@@ -319,30 +324,36 @@ mod native {
     }
 
     fn benchmark(
-        label: &str,
-        dark: Run,
-        lit: &Run,
-        mut submit: impl FnMut(&Run) -> Result<sashiko_renderer::core::GpuTiming>,
+        vk: [&Run; 2],
+        dx: [&Run; 2],
+        mut submit: impl FnMut(bool, &Run) -> Result<sashiko_renderer::core::GpuTiming>,
     ) -> Result<()> {
-        let mut gpu = Vec::new();
-        let mut wall = Vec::new();
-        for pair in pairs(&dark, lit) {
-            let mut g = [0.; 2];
-            let mut w = [0.; 2];
-            for (index, run) in pair {
-                let start = std::time::Instant::now();
-                let timing = submit(run)?;
-                w[index] = start.elapsed().as_secs_f64() * 1000.;
-                let sashiko_renderer::core::GpuTiming::Available { elapsed, .. } = timing else {
-                    return Err("native GPU timestamp unavailable".into());
-                };
-                g[index] = elapsed.as_secs_f64() * 1000.;
+        let mut gpu = [[[0.; 2]; PAIRS]; 2];
+        let mut wall = gpu;
+        // Balance the API order independently of the two/eight update
+        // order, so each combination occurs equally often after warm-up.
+        for (i, (a, b)) in pairs(vk[0], vk[1]).zip(pairs(dx[0], dx[1])).enumerate() {
+            let mut order = [(0, a), (1, b)];
+            if i % 4 >= 2 {
+                order.reverse();
             }
-            gpu.push(g);
-            wall.push(w);
+            for (api, pair) in order {
+                for (index, run) in pair {
+                    let start = std::time::Instant::now();
+                    let timing = submit(api == 0, run)?;
+                    wall[api][i][index] = start.elapsed().as_secs_f64() * 1000.;
+                    let sashiko_renderer::core::GpuTiming::Available { elapsed, .. } = timing
+                    else {
+                        return Err("native GPU timestamp unavailable".into());
+                    };
+                    gpu[api][i][index] = elapsed.as_secs_f64() * 1000.;
+                }
+            }
         }
-        report_timing(&format!("{label} GPU"), &mut gpu);
-        report_timing(&format!("{label} wall"), &mut wall);
+        for (api, label) in ["Vulkan", "D3D12"].iter().enumerate() {
+            report_timing(&format!("{label} GPU"), &gpu[api]);
+            report_timing(&format!("{label} wall"), &wall[api]);
+        }
         Ok(())
     }
 
@@ -458,27 +469,22 @@ mod native {
             vk.set_profiling(true)?;
             dx.set_profiling(true)?;
             benchmark(
-                "Vulkan",
-                fixture.plan(&mut gi, !hardware, 2)?,
-                &run,
-                |sample| {
-                    let mut ticket = vk.submit(&sample.graph)?;
-                    let key = ticket.export_buffer(sample.placement)?.key();
-                    let done = ticket.wait(time)?.ok_or("Vulkan timeout")?;
-                    vk.delete(key)?;
-                    Ok(done.metrics().ok_or("Vulkan metrics")?.gpu)
-                },
-            )?;
-            benchmark(
-                "D3D12",
-                fixture.plan(&mut dx_gi, !hardware, 2)?,
-                &dx_run,
-                |sample| {
-                    let mut ticket = dx.submit(&sample.graph)?;
-                    let key = ticket.export_buffer(sample.placement)?.key();
-                    let done = ticket.wait(time)?.ok_or("D3D12 timeout")?;
-                    dx.delete(key)?;
-                    Ok(done.metrics().ok_or("D3D12 metrics")?.gpu)
+                [&fixture.plan(&mut gi, !hardware, 2)?, &run],
+                [&fixture.plan(&mut dx_gi, !hardware, 2)?, &dx_run],
+                |vulkan, sample| {
+                    if vulkan {
+                        let mut ticket = vk.submit(&sample.graph)?;
+                        let key = ticket.export_buffer(sample.placement)?.key();
+                        let done = ticket.wait(time)?.ok_or("Vulkan timeout")?;
+                        vk.delete(key)?;
+                        Ok(done.metrics().ok_or("Vulkan metrics")?.gpu)
+                    } else {
+                        let mut ticket = dx.submit(&sample.graph)?;
+                        let key = ticket.export_buffer(sample.placement)?.key();
+                        let done = ticket.wait(time)?.ok_or("D3D12 timeout")?;
+                        dx.delete(key)?;
+                        Ok(done.metrics().ok_or("D3D12 metrics")?.gpu)
+                    }
                 },
             )?;
         }
@@ -586,9 +592,8 @@ export function asset(name){return data[name]||new Uint8Array();}
         .unwrap();
         if timing() {
             let dark = fixture.plan(&mut gi, true, 2).unwrap();
-            let mut wall = Vec::new();
-            for pair in pairs(&dark, &run) {
-                let mut ms = [0.; 2];
+            let mut wall = [[0.; 2]; PAIRS];
+            for (ms, pair) in wall.iter_mut().zip(pairs(&dark, &run)) {
                 for (index, sample) in pair {
                     let start = now();
                     // DDGI exports persistent placement. This measurement
@@ -599,9 +604,8 @@ export function asset(name){return data[name]||new Uint8Array();}
                     rt.delete(key).unwrap();
                     ms[index] = now() - start;
                 }
-                wall.push(ms);
             }
-            report_timing("WebGPU wall", &mut wall);
+            report_timing("WebGPU wall", &wall);
         }
         let id = rt.submit(&run.graph).unwrap().id();
         let mut result = rt.wait_for_webgpu_frame(id).await.unwrap();
