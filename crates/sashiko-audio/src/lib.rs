@@ -3,6 +3,9 @@
 mod control;
 mod render;
 mod clip;
+mod stretch;
+mod asset;
+pub use asset::*;
 pub use control::*;
 pub use render::AudioRenderer;
 pub use clip::*;
@@ -47,14 +50,14 @@ fn default()->Self {Self{voices:64,logical:512,clips:1024,commands:2048,memory_b
 
 #[derive(Clone,Copy,Debug)]
 pub struct Play {
-    pub owner:u64,pub bus:BusId,pub priority:u8,pub gain:f32,pub pan:f32,
+    pub owner:u64,pub bus:BusId,pub priority:u8,pub gain:f32,pub pan:f32,pub speed:f32,pub semitones:f32,
     /// Absolute output frame. Past timestamps start at the next render boundary.
     pub at:u64, pub fade_in:u32, pub looping:bool,
     /// Per-clip simultaneous instances (0 means unlimited), and minimum output frame interval.
     pub limit:usize,pub interval:u64,
 }
 impl Default for Play {
-fn default()->Self {Self{owner:0,bus:BusId::EFFECTS,priority:128,gain:1.,pan:0.,at:0,fade_in:0,looping:false,limit:0,interval:0}}
+fn default()->Self {Self{owner:0,bus:BusId::EFFECTS,priority:128,gain:1.,pan:0.,speed:1.,semitones:0.,at:0,fade_in:0,looping:false,limit:0,interval:0}}
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
 pub enum End { Finished, Stopped }
@@ -76,5 +79,5 @@ enum Command {
 Play(VoiceId,Arc<AudioClip>,Play), Voice(VoiceId,Edit), Owner(u64,u32), Pause(bool), Bus(BusId,f32,u32),
 }
 #[derive(Clone,Copy)]
-enum Edit {Pause(bool),Stop(u32),Seek(u64),Gain(f32,u32),Pan(f32)}
+enum Edit {Pause(bool),Stop(u32),Seek(u64),Gain(f32,u32),Pan(f32),Rate(f32,f32)}
 type Return=(AudioEvent,Arc<AudioClip>);

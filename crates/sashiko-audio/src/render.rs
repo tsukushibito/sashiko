@@ -1,12 +1,12 @@
 use super::*;
 struct Voice{
  id:VoiceId,clip:Arc<AudioClip>,p:Play,cursor:f64,paused:bool,stopping:bool,gain:Ramp,
- last:Frame,virtualized:bool,
+ stretch:stretch::Stretch,last:Frame,virtualized:bool,
 }
 impl Voice{
  fn stop(&mut self,n:u32){self.stopping=true;self.gain.to(0.,n)}
  fn edit(&mut self,e:Edit){match e {
- Edit::Seek(n)=>self.cursor=n as f64, Edit::Stop(n)=>self.stop(n), Edit::Pause(b)=>self.paused=b,
+ Edit::Rate(s,p)=>{self.p.speed=s;self.p.semitones=p;self.stretch=Default::default()}, Edit::Seek(n)=>{self.cursor=n as f64;self.stretch=Default::default()}, Edit::Stop(n)=>self.stop(n), Edit::Pause(b)=>self.paused=b,
  Edit::Gain(g,n)=>if !self.stopping {self.gain.to(g,n)}, Edit::Pan(p)=>self.p.pan=p,
  }}
 }
@@ -24,7 +24,7 @@ impl AudioRenderer{
  match c {
  Command::Play(id,clip,p)=>{
  let mut gain=Ramp::new(0.);gain.to(p.gain,p.fade_in);
- self.voices.push(Voice{id,clip,p,gain,cursor:0.,paused:false,stopping:false,last:[0.;2],virtualized:true});
+ self.voices.push(Voice{id,clip,p,gain,cursor:0.,paused:false,stopping:false,stretch:Default::default(),last:[0.;2],virtualized:true});
  }
  Command::Voice(id,e)=>if let Some(v)=self.voices.iter_mut().find(|v|v.id==id){v.edit(e)},
  Command::Owner(o,n)=>for v in &mut self.voices{if v.p.owner==o{v.stop(n)}},
@@ -66,14 +66,17 @@ impl AudioRenderer{
  let v=&mut self.voices[i];
  if v.stopping&&v.gain.remaining==0||v.cursor>=v.clip.frames() as f64{continue}
  let gain=v.gain.tick();
+ let step=f64::from(v.clip.rate)/f64::from(RATE);
+ let speed=step*f64::from(v.p.speed);
  if !v.virtualized{
- let a=v.clip.sample(v.cursor as u64).unwrap_or_default();
+ let pitch=step*2f64.powf(f64::from(v.p.semitones)/12.);
+ let Some(a)=v.stretch.next(&v.clip,v.cursor,speed,pitch,v.p.looping) else {self.status.underruns.fetch_add(1,Relaxed);v.stretch=Default::default();continue};
  let g=if v.p.bus==BusId::MASTER{gain}else{gain*gains[v.p.bus.0]};
  v.last=[a[0]*g*(1.-v.p.pan).min(1.).sqrt(),a[1]*g*(1.+v.p.pan).min(1.).sqrt()];
  for ch in 0..2{sum[ch]+=v.last[ch]}
  }
- v.cursor+=f64::from(v.clip.rate)/f64::from(RATE);
- if v.p.looping{v.cursor%=v.clip.frames() as f64}
+ v.cursor+=speed;
+ if v.p.looping{let [a,b]=v.clip.bounds(true);if v.cursor>=b as f64{v.cursor=a as f64+(v.cursor-a as f64)%(b-a)as f64;v.stretch=Default::default()}}
  }
  *dst=sum.map(|x|(x*gains[0]).clamp(-1.,1.));
  self.clock+=1;

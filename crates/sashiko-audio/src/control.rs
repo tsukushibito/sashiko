@@ -43,7 +43,7 @@ impl AudioController {
  }
  fn start(&mut self,clip:ClipId,p:Play)->Result<VoiceId>{
  let e=self.entry(clip)?;
- if p.bus.0>=8||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
+ if !(0.5..=2.).contains(&p.speed)||!(-12.0..=12.).contains(&p.semitones)||p.bus.0>=8||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
  let at=p.at.max(self.clock());
  if e.last.is_some_and(|t|at.saturating_sub(t)<p.interval)||p.limit!=0&&self.reservations.iter().flatten().filter(|r|r.1==clip).count()>=p.limit{return Err(AudioError::Throttled)}
  let slot=self.reservations.iter().position(Option::is_none).ok_or(AudioError::VoiceLimit)?;
@@ -66,7 +66,12 @@ impl AudioController {
  pub fn pause(&mut self,id:VoiceId,paused:bool)->Result<()>{self.edit(id,Edit::Pause(paused))}
  pub fn seek(&mut self,id:VoiceId,frame:u64)->Result<()>{if frame>=self.entry(self.check(id)?)?.clip.frames(){return Err(AudioError::Invalid)}self.edit(id,Edit::Seek(frame))}
  pub fn gain(&mut self,id:VoiceId,gain:f32,fade:u32)->Result<()>{if !(0.0..=16.0).contains(&gain){return Err(AudioError::Invalid)}self.edit(id,Edit::Gain(gain,fade))}
+ pub fn rate(&mut self,id:VoiceId,speed:f32,semitones:f32)->Result<()>{if !(0.5..=2.).contains(&speed)||!(-12.0..=12.).contains(&semitones){return Err(AudioError::Invalid)}self.edit(id,Edit::Rate(speed,semitones))}
  pub fn pan(&mut self,id:VoiceId,pan:f32)->Result<()>{if !(-1.0..=1.0).contains(&pan){return Err(AudioError::Invalid)}self.edit(id,Edit::Pan(pan))}
+ pub fn crossfade(&mut self,old:VoiceId,clip:ClipId,mut p:Play,frames:u32)->Result<VoiceId>{
+ self.check(old)?;if self.commands.slots()<2{return Err(AudioError::QueueFull)}
+ p.fade_in=frames;let new=self.play(clip,p)?;self.stop(old,frames)?;Ok(new)
+ }
  pub fn stop_owner(&mut self,owner:u64,fade:u32)->Result<()>{self.send(Command::Owner(owner,fade))}
  pub fn pause_game(&mut self,paused:bool)->Result<()>{self.send(Command::Pause(paused))}
  pub fn set_bus(&mut self,id:BusId,gain:f32,fade:u32)->Result<()>{if id.0>=8||!(0.0..=16.0).contains(&gain){return Err(AudioError::Invalid)} self.send(Command::Bus(id,gain,fade))}
