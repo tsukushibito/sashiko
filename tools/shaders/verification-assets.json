@@ -25,6 +25,7 @@
   "bloom_blur_tent.comp": "crates/sashiko-renderer/standard-shaders",
   "bloom_blur_box.comp": "crates/sashiko-renderer/standard-shaders",
   "bloom_combine.comp": "crates/sashiko-renderer/standard-shaders",
+  "temporal_resolve.comp": "crates/sashiko-renderer/standard-shaders",
   "gbuffer.vert": "crates/sashiko-renderer/standard-shaders",
   "gbuffer.frag": "crates/sashiko-renderer/standard-shaders",
   "deferred_lighting.frag": "crates/sashiko-renderer/standard-shaders",

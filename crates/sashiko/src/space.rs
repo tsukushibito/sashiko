@@ -1,5 +1,11 @@
-//! Geometry and shared-goal crowd navigation on a metre-scale XZ floor.
+//! Spatial queries and navigation in metres. Y points up.
+mod navigation;
+pub use navigation::{NavMesh, RouteError, WalkTriangle};
+#[cfg(feature = "physics")]
+mod orbit;
 use crate::math::Vec2;
+#[cfg(feature = "physics")]
+pub use orbit::{OrbitCamera, OrbitView};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 

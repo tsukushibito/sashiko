@@ -14,6 +14,12 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 
 ## ゲームを作る
 
+三人称の移動・アニメーション・区画読み込みを組み合わせた[オープンワールドの往復例](docs/design/open-world-action.md)を、GPU なしで実行できます。同じ保存先で二度実行すると、橋で拾った鍵が次の起動にも引き継がれます。
+
+```sh
+cargo run --locked --release -p sashiko --features physics --example open_world -- task-runs/sashiko-h0nu/route
+```
+
 
 [sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
 

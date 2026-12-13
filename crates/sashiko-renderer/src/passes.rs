@@ -3,6 +3,7 @@
 pub mod bloom;
 pub mod output;
 pub mod pbr;
+pub mod temporal;
 pub mod virtual_shadow;
 pub mod visibility;
 

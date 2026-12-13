@@ -1,0 +1,61 @@
+use sashiko_renderer_core::{
+    ImageFormat,
+    program::{
+        BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
+        ManagedProgram, ShaderBinaries, ShaderImportError, ShaderStages,
+    },
+};
+
+const fn slot(group: u32, binding: u32, kind: BindingType) -> BindingLayout {
+    BindingLayout {
+        group,
+        binding,
+        kind,
+        stages: ShaderStages::COMPUTE,
+        min_size: 0,
+    }
+}
+
+static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
+    entry: "main",
+    workgroup_size: [8, 8, 1],
+    bindings: &[
+        slot(0, 0, BindingType::SampledImage),
+        slot(0, 1, BindingType::SampledImage),
+        slot(0, 2, BindingType::SampledImage),
+        slot(
+            1,
+            0,
+            BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+        ),
+    ],
+    dispatch: DispatchContract {
+        workgroups: DispatchWorkgroups::Image2d {
+            group: 1,
+            binding: 0,
+        },
+        bytes: &[0; 4],
+    },
+    shaders: ShaderBinaries::metadata_only(),
+};
+
+pub(super) fn metadata() -> ManagedProgram {
+    // SAFETY: this descriptor contains no executable shader.
+    unsafe { ManagedProgram::from_trusted_descriptor(&LAYOUT) }
+}
+
+pub(super) fn import(
+    format: crate::shader_assets::ShaderFormat,
+    bytes: &[u8],
+) -> Result<ManagedProgram, ShaderImportError> {
+    let shaders = crate::shader_assets::module(format, super::MODULE, bytes, &[])?;
+    // SAFETY: the digest selects the reviewed 8x8 kernel with exactly this layout.
+    // Reads are bounded by each source extent. Every in-range thread writes only its
+    // own destination pixel, including when the launch covers partial groups.
+    unsafe {
+        ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+            shaders,
+            ..LAYOUT
+        })
+    }
+}

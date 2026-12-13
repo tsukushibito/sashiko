@@ -1,5 +1,44 @@
 # 現行実装の検証状況
 
+<a id="open-world"></a>
+
+## オープンワールドの区画往復と時間的 AA
+
+2026-12-13、Windows、[Phase 1〜7 の開発計画](../design/open-world-action.md)。初版の検証はゲームの固定更新と合成パスを分けて行った。シーン全体の画質、操作感、フレーム時間はこの結果からは判断できない。
+
+### 3 区画を 2 枠で往復
+
+[ヘッドレス実行例](../../crates/sashiko/examples/open_world.rs)を 60 Hz で同じ保存先から二度起動した。初回と再起動時の公開時刻はともに拠点 0、橋 16、遺跡 148、橋 278、拠点 423 tick。坂と橋の継ぎ目で支持面を失わず、壁手前で 4 tick の回避を止めた。回避マーカーは各 1 回、橋の鍵の新規取得は 1 回と 0 回。地形ファイルは別スレッドで読み、公開時刻で受け取りを待つ。ディスク遅延時にも 60 FPS を保てるかは未測定。
+
+CPU テストでは不正な三角形、斜面・段差・天井、撤去済み剛体、壁を避けるカメラ、上下に重なる経路と区画の失効、二関節の到達限界、要求の取消・再試行と遅延応答を確認した。実際のキャラクターを使った足滑り、可動床、敵の追跡と戦闘、実入力は未確認。
+
+最適化した `memory-profiling` 構成で、各区画を公開してから、経路探索 1 回と目的地までの変動する歩行を測った。公開前の 16 tick、ファイル I/O、区画の準備・撤去、回避、セーブは含めない。件数はプロセス全体の Rust アロケーター呼び出しで、各区間内の `CapsuleMotor::resolve` の計測を合計するとそれぞれ同数だった。
+
+| 到着地点 | 歩行 tick | 確保 | ゼロ初期化確保 | 再確保 | 解放 |
+|---|---:|---:|---:|---:|---:|
+| 橋（往路） | 116 | 1,553 | 0 | 5 | 1,553 |
+| 遺跡 | 110 | 1,490 | 0 | 6 | 1,490 |
+| 橋（帰路） | 129 | 1,723 | 0 | 8 | 1,723 |
+| 拠点 | 110 | 1,455 | 0 | 10 | 1,455 |
+
+カプセル移動の確保削減は `sashiko-h0nu.1.3` で追跡する。ネイティブ資源の作成・破棄は 0 回だが、ここで動かしたのは GPU コマンドを発行しない経路だけである。
+
+### 再投影と履歴の合成
+
+RTX 3060、ドライバー 610.88。[移動量の単体試験](../../crates/sashiko-renderer/src/passes/temporal.rs)で、カメラと対象の移動、4 位相の投影、カット、視点の後ろにある過去の点を確認した。[実 GPU 試験](../../crates/sashiko-renderer/tests/temporal.rs)では 9×5 の RGBA16F に 8×8 の端数グループを含め、画面外、無効な履歴、遮蔽解除、小数画素移動、深度不一致の部分棄却、近傍制限を照合した。Vulkan・D3D12 とも通常 release と開発検証付き release の全 45 画素・4 成分が参照値と一致した。Vulkan Core/同期検証と D3D12 Debug Layer/GPU 検証の警告・エラーは 0 件。
+
+同じ Graph 内で最初の出力を次の合成の履歴に渡し、動きがゼロで深度が一致する 2 回目も全画素を照合した。別フレームにまたがる履歴の引き継ぎは未確認。
+
+既存の管理下シェーダー生成で SPIR-V・DXIL を再生成して一致を確認し、WGSL 変換と ABI 照合も通過した。WebGPU 実行、実景の全画素の移動量、残像、GPU 時間、通常描画のメモリは未測定。実景の比較は `sashiko-h0nu.4.3` で追跡する。
+
+```sh
+cargo test --locked --release -p sashiko -p sashiko-physics --features physics
+cargo run --locked --release -p sashiko --features physics,memory-profiling --example open_world -- task-runs/sashiko-h0nu/route
+cargo test --locked --release -p sashiko-renderer --lib temporal
+cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12 --test temporal -- --include-ignored
+cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test temporal -- --include-ignored
+```
+
 <a id="game-audio"></a>
 
 ## ゲーム音声の検証

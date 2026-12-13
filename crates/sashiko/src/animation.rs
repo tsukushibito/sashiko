@@ -1,4 +1,6 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
+mod ik;
+pub use ik::{LegIk, LegPose};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};

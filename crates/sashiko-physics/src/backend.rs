@@ -8,6 +8,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod character;
+pub use character::{CapsuleMotor, CharacterMove};
+
 /// Execution context for physics worlds. Clones reuse the same team.
 /// Default worlds use the calling Rayon context, including on the Web.
 #[derive(Clone, Default)]
@@ -52,13 +55,13 @@ impl WorldId {
     }
 }
 
-/// A body operation received an ID from another world or an earlier session.
+/// A body operation received a foreign or retired ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrongWorld;
 
 impl fmt::Display for WrongWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("body belongs to another physics world")
+        f.write_str("body is not live in this physics world")
     }
 }
 impl std::error::Error for WrongWorld {}
@@ -144,12 +147,62 @@ impl PhysicsWorld {
                 lock_rotation: false,
             } => r::RigidBodyBuilder::dynamic(),
         };
+        self.insert(
+            pose,
+            body,
+            r::ColliderBuilder::cuboid(half.x(), half.y(), half.z()),
+        )
+    }
+
+    /// Prepare static collision at a load boundary. Triangles use mesh-local vertices.
+    /// Call `synchronize` after inserting or removing a batch, before querying.
+    pub fn add_static_mesh(
+        &mut self,
+        pose: Pose3,
+        vertices: &[Vec3],
+        triangles: &[[u32; 3]],
+    ) -> Result<(BodyId, ColliderId), &'static str> {
+        if !pose.translation.to_array().into_iter().all(f32::is_finite)
+            || triangles.is_empty()
+            || vertices
+                .iter()
+                .any(|v| !v.to_array().into_iter().all(f32::is_finite))
+        {
+            return Err("expected finite mesh data and at least one triangle");
+        }
+        for &[a, b, c] in triangles {
+            let get = |i: u32| {
+                vertices
+                    .get(i as usize)
+                    .copied()
+                    .ok_or("invalid triangle index")
+            };
+            let (a, b, c) = (get(a)?, get(b)?, get(c)?);
+            let n = (b - a).cross(c - a);
+            if n.normalize_or_zero() == Vec3::ZERO {
+                return Err("degenerate triangle");
+            }
+        }
+        let shape = r::ColliderBuilder::trimesh(
+            vertices.iter().copied().map(vector).collect(),
+            triangles.to_vec(),
+        )
+        .map_err(|_| "cannot prepare collision mesh")?;
+        Ok(self.insert(pose, r::RigidBodyBuilder::fixed(), shape))
+    }
+
+    fn insert(
+        &mut self,
+        pose: Pose3,
+        body: r::RigidBodyBuilder,
+        shape: r::ColliderBuilder,
+    ) -> (BodyId, ColliderId) {
         let (body, collider) = self.backend.insert(
             body.pose(r::Pose::from_parts(
                 vector(pose.translation),
                 r::Rotation::from_array(pose.rotation.into()),
             )),
-            r::ColliderBuilder::cuboid(half.x(), half.y(), half.z()),
+            shape,
         );
         (
             BodyId {
@@ -163,11 +216,18 @@ impl PhysicsWorld {
         )
     }
     fn handle(&self, body: BodyId) -> Result<r::RigidBodyHandle, WrongWorld> {
-        if body.world == self.id {
+        if body.world == self.id && self.backend.bodies.contains(body.handle) {
             Ok(body.handle)
         } else {
             Err(WrongWorld)
         }
+    }
+
+    /// Remove a body and its colliders. Copies of its ID become invalid immediately.
+    pub fn remove_body(&mut self, body: BodyId) -> Result<(), WrongWorld> {
+        let handle = self.handle(body)?;
+        self.backend.remove_body(handle).ok_or(WrongWorld)?;
+        Ok(())
     }
 
     pub fn set_translation(&mut self, body: BodyId, value: Vec3) -> Result<(), WrongWorld> {
@@ -216,15 +276,42 @@ impl PhysicsWorld {
     }
     /// Sweep a world-axis-aligned box along a displacement in world coordinates.
     pub fn sweep_box(&self, bounds: Aabb3, delta: Vec3, bodies: Bodies) -> Option<Hit> {
+        self.sweep(
+            bounds.center(),
+            delta,
+            &r::Cuboid::new(vector(bounds.half_extents())),
+            bodies,
+            false,
+        )
+    }
+    /// A camera already overlapping a wall must stop at the start of the sweep.
+    pub fn sweep_ball(
+        &self,
+        origin: Vec3,
+        radius: f32,
+        delta: Vec3,
+        bodies: Bodies,
+    ) -> Option<Hit> {
+        assert!(radius.is_finite() && radius > 0.);
+        self.sweep(origin, delta, &r::Ball::new(radius), bodies, true)
+    }
+    fn sweep(
+        &self,
+        origin: Vec3,
+        delta: Vec3,
+        shape: &dyn r::Shape,
+        bodies: Bodies,
+        stop_at_penetration: bool,
+    ) -> Option<Hit> {
         let options = ShapeCastOptions {
             max_time_of_impact: 1.,
-            stop_at_penetration: false,
+            stop_at_penetration,
             ..Default::default()
         };
         let (id, hit) = self.backend.cast_shape(
-            &r::Pose::from_translation(vector(bounds.center())),
+            &r::Pose::from_translation(vector(origin)),
             vector(delta),
-            &r::Cuboid::new(vector(bounds.half_extents())),
+            shape,
             options,
             bodies.filter(),
         )?;

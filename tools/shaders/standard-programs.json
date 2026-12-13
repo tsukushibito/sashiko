@@ -167,6 +167,11 @@
       "defines": [],
       "group": "standard"
     },
+    "temporal_resolve.comp": {
+      "source": "post/temporal_resolve.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "gbuffer.vert": {
       "source": "deferred/gbuffer.vert.hlsl",
       "defines": [],

@@ -46,3 +46,7 @@ sashiko-asset = { version = "0.1.0", path = "../sashiko-asset", optional = true,
 
 [lints]
 workspace = true
+
+[[example]]
+name = "open_world"
+required-features = ["physics", "animation", "rendering"]
