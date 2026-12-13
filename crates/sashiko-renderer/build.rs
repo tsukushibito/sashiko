@@ -7,8 +7,12 @@ fn manifest(path: &str) -> Value {
 }
 
 fn main() {
-    if env::var_os("CARGO_FEATURE_VULKAN").is_some() {
+    if env::var_os("CARGO_FEATURE_VULKAN").is_some()
+        || env::var_os("CARGO_FEATURE_D3D12").is_some()
+        || env::var_os("CARGO_FEATURE_WEBGPU").is_some()
+    {
         ddgi_layout();
+        ddgi_shaders();
     }
     let modules: BTreeMap<String, [Value; 3]> =
         serde_json::from_value(manifest("src/shader_assets/digests.json")).unwrap();
@@ -55,6 +59,41 @@ fn ddgi_layout() {
     }
     fs::write(
         Path::new(&env::var_os("OUT_DIR").unwrap()).join("ddgi_layout.rs"),
+        code,
+    )
+    .unwrap();
+}
+
+// Embed only shipped formats for enabled backends. Every binary is reviewed
+// in ddgi-reviewed.json, and the normal build needs no shader toolchain.
+fn ddgi_shaders() {
+    let inventory = manifest("../../tools/shaders/ddgi-reviewed.json");
+    let mut code = String::from("match (name, ext) {\n");
+    for file in inventory.as_object().expect("DDGI inventory").keys() {
+        let (name, ext) = file.rsplit_once('.').expect("DDGI file extension");
+        let enabled = match ext {
+            "spv" => env::var_os("CARGO_FEATURE_VULKAN").is_some(),
+            "dxil" => {
+                env::var_os("CARGO_FEATURE_D3D12").is_some()
+                    && env::var_os("CARGO_CFG_WINDOWS").is_some()
+            }
+            "wgsl" => env::var_os("CARGO_FEATURE_WEBGPU").is_some(),
+            _ => false,
+        };
+        if !enabled
+            || (name.contains("metrics-")
+                && env::var_os("CARGO_FEATURE_VULKAN_DIAGNOSTICS").is_none())
+        {
+            continue;
+        }
+        let path = format!("/shaders/ddgi/{file}");
+        code.push_str(&format!(
+            "({name:?}, {ext:?}) => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {path:?})) as &'static [u8]),\n"
+        ));
+    }
+    code.push_str("_ => None,\n}\n");
+    fs::write(
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join("ddgi_shaders.rs"),
         code,
     )
     .unwrap();

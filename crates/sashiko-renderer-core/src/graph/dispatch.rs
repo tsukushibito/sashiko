@@ -300,7 +300,7 @@ impl Graph {
             }
             Ok((
                 Operation::Dispatch {
-                    #[cfg(feature = "vulkan")]
+                    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
                     scene: program.ray_query_scene().cloned(),
                     program: program.identity(),
                     bindings: owned,

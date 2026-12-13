@@ -273,7 +273,7 @@ void main() {
       schedule(physicalSlot(uvec3(logical), level), slots, logical);
   }
   barrier();
-  if (requested == 0u) return;
+  if (DDGI_UNIFORM(requested) == 0u) return;
   uint probe = requested - 1u;
   spacing = levelStep(level).xyz;
   traceLimit = levelStep(level).w;

@@ -71,6 +71,12 @@ fn spirv_module(bytes: &[u8], stage: Stage, max_version: u32) -> bool {
     found_entry
 }
 
+#[cfg(all(feature = "d3d12", windows))]
+pub(super) fn valid_dxr_compute(bytes: &[u8]) -> bool {
+    dxil_part(bytes)
+        .is_some_and(|part| word(part, 0) == Some((5 << 16) | 0x65) && dxil_bitcode(part).is_some())
+}
+
 pub(super) fn valid_dxil(bytes: &[u8], stage: Stage) -> bool {
     let Some(part) = dxil_part(bytes) else {
         return false;

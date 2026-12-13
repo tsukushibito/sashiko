@@ -199,7 +199,7 @@ pub(super) fn record(
         program,
         bindings,
         workgroups,
-        ..
+        scene,
     } = &graph.data().passes[pass].operation
     else {
         unreachable!()
@@ -385,6 +385,41 @@ pub(super) fn record(
                 };
             }
         }
+    }
+    let mut extra = pipeline.managed().bindings().len() as u32;
+    if pipeline.managed().needs_dispatch_info() {
+        let mut info = [0u32; 8];
+        for (layout, operand) in pipeline
+            .managed()
+            .bindings()
+            .iter()
+            .zip(graph.data().raster_bindings(bindings))
+        {
+            if let BindingOperands::Buffer { range, .. } = operand {
+                // D3D12's 2 GiB resource cap and the prepared ABI bound these.
+                info[layout.binding as usize] = range.size as u32;
+            }
+        }
+        info[7] = workgroups[0];
+        // SAFETY: The matching root signature reserves eight DWORDs at b15.
+        // SetComputeRoot32BitConstants takes a synchronous copy.
+        unsafe {
+            slot.list
+                .SetComputeRoot32BitConstants(extra, 8, info.as_ptr().cast(), 0)
+        };
+        extra += 1;
+    }
+    if let Some(scene) = scene {
+        let (_, address) = scene.dxr().expect("prepared DXR scene");
+        // A compatible scene may change after pipeline preparation. Each
+        // immutable dispatch retains the selected TLAS through slot retirement.
+        slot.scene_guards.push(scene.lifetime.clone());
+        // SAFETY: Preparation checked device identity. Scene replacement keeps
+        // the backend and device. A built TLAS is a root SRV at t15.
+        unsafe {
+            slot.list
+                .SetComputeRootShaderResourceView(extra, D3D12_GPU_VIRTUAL_ADDRESS(address))
+        };
     }
     // SAFETY: The trusted Program contract and Graph fix all logical footprints;
     // native preparation checked group-count limits and every resource state.

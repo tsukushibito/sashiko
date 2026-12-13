@@ -130,7 +130,7 @@ void main() {
 #ifdef REGIONAL
     if (probe >= uint(probes.length())) return;
     // Match trace before reading any ray or changing the last valid vote.
-    if (probes[probe].schedule.x == skippedUpdate) return;
+    if (DDGI_UNIFORM(uint(probes[probe].schedule.x == skippedUpdate)) != 0u) return;
     bool refresh = !reuseGeometry(probe);
     guideRays[bin] = guideRays[64u + bin] = visitCount[bin] = 0u;
     if (bin < 36u) {
@@ -164,7 +164,7 @@ void main() {
             if (rays[source+i].indirect.w <= 0.) atomicOr(invalidClassification,1u);
     }
     barrier();
-    if (invalidClassification!=0u) return;
+    if (DDGI_UNIFORM(invalidClassification) != 0u) return;
 #endif
     vec3 spacing = levelStep(probe / levelSize()).xyz;
 #ifdef REGIONAL
@@ -206,7 +206,7 @@ void main() {
     }
     barrier();
 #endif
-    if (oldData.w < 0.) {
+    if (DDGI_UNIFORM(uint(oldData.w < 0.)) != 0u) {
 #ifdef VARIABILITY
         if (bin == 0u) {
             state[record] = atlas[base + metadata].w > 0. ? 0u : 0xffffffffu;

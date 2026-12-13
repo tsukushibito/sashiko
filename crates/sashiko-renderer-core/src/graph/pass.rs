@@ -455,7 +455,7 @@ pub(crate) enum Operation {
         allow(dead_code, reason = "native managed dispatch is subsequent work")
     )]
     Dispatch {
-        #[cfg(feature = "vulkan")]
+        #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
         scene: Option<crate::program::StaticRayQueryScene>,
         program: crate::program::ProgramId,
         bindings: Range<usize>,

@@ -37,8 +37,12 @@ void main() {
     uint row = (levels * stride + width - 1u) / width;
     uint rows = (probes + columns - 1u) / columns;
     ivec2 size = imageSize(result);
-    if (probes != gl_NumWorkGroups.x || probes > uint(atlas.length()) / probeStride ||
-        size != ivec2(width, row + rows * 10u)) {
+    // Keep the complete uniform guard in one integer expression on all
+    // targets. This also avoids converting a vector comparison to control flow.
+    uint mismatch = (probes ^ gl_NumWorkGroups.x) | (uint(size.x) ^ width) |
+                    (uint(size.y) ^ (row + rows * 10u)) |
+                    uint(probes > uint(atlas.length()) / probeStride);
+    if (mismatch != 0u) {
         // A fixed dispatch must still initialize arbitrary write-only extents.
         for (uint y = group; y < uint(size.y); y += gl_NumWorkGroups.x)
             for (uint x = bin; x < uint(size.x); x += 64u)

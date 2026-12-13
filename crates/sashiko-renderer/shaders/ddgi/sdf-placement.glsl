@@ -149,7 +149,7 @@ void place(uint probe, uint level, uint slots, ivec3 logical, ivec3 absolute, ve
     barrier();
     if (lane == 0u) findTargets();
     barrier();
-    if (choose != 0u) {
+    if (DDGI_UNIFORM(choose) != 0u) {
         if (lane < 2u) {
             uint w = target[lane];
             vec3 offset = old;

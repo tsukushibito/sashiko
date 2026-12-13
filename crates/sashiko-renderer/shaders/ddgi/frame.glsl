@@ -1,4 +1,30 @@
 #include "layout.glsl"
+#ifndef DDGI_WGSL
+#define DDGI_OUTPUT writeonly
+#define DDGI_UNIFORM(v) (v)
+#else
+#define DDGI_OUTPUT
+// Broadcast a group decision before entering branches containing barriers.
+// build_ddgi.py lowers the shared read to WGSL workgroupUniformLoad.
+shared uint ddgiDecision;
+uint ddgiUniform(uint value) {
+    if (gl_LocalInvocationIndex == 0u) ddgiDecision = value;
+    barrier();
+    uint result = ddgiDecision;
+    barrier();
+    return result;
+}
+#define DDGI_UNIFORM(v) ddgiUniform(v)
+// WGSL has no isnan/isinf builtins. Test the IEEE-754 exponent and
+// mantissa as integers, preserving the scalar/vector GLSL overloads.
+bool infiniteBits(float x) { return (floatBitsToUint(x) & 0x7fffffffu) == 0x7f800000u; }
+bvec3 infiniteBits(vec3 v) { return equal(floatBitsToUint(v) & 0x7fffffffu, uvec3(0x7f800000u)); }
+bvec4 infiniteBits(vec4 v) { return equal(floatBitsToUint(v) & 0x7fffffffu, uvec4(0x7f800000u)); }
+bvec3 nanBits(vec3 v) { return greaterThan(floatBitsToUint(v) & 0x7fffffffu, uvec3(0x7f800000u)); }
+bvec4 nanBits(vec4 v) { return greaterThan(floatBitsToUint(v) & 0x7fffffffu, uvec4(0x7f800000u)); }
+#define isinf infiniteBits
+#define isnan nanBits
+#endif
 struct Panel {
     vec4 center;
     vec4 u;

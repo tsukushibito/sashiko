@@ -8,7 +8,7 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer History { vec4 atlas[]; };
 #include "frame.glsl"
 layout(std430, binding = 2) readonly buffer Receivers { vec4 points[]; };
-layout(std430, binding = 3) writeonly buffer Samples { vec4 values[]; };
+layout(std430, binding = 3) DDGI_OUTPUT buffer Samples { vec4 values[]; };
 #include "gather.glsl"
 #ifdef SDF
 layout(std430,binding=4) readonly buffer World { vec4 scene[]; };

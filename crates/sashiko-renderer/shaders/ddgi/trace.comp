@@ -12,7 +12,7 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer World { vec4 scene[]; };
 #include "frame.glsl"
 layout(std430, binding = 2) readonly buffer History { vec4 atlas[]; };
-layout(std430, binding = 3) writeonly buffer Result { Ray rays[]; };
+layout(std430, binding = 3) DDGI_OUTPUT buffer Result { Ray rays[]; };
 #ifdef DDGI_METRICS
 #if defined(VARIABILITY) || defined(REGIONAL)
 #define METRICS_BINDING 5
