@@ -4,6 +4,8 @@
 mod kernel;
 mod profile;
 mod surface;
+#[cfg(test)]
+mod tests;
 use crate::shader_assets::ShaderFormat;
 use kernel::Pass;
 pub use profile::*;
@@ -16,7 +18,7 @@ use sashiko_renderer_core::{
     program::ManagedProgram,
 };
 pub(crate) use surface::Surface;
-const SIZE: u64 = 16 * 16;
+const SIZE: u64 = 25 * 16;
 const PARAMS: &str = "camera post settings";
 
 #[derive(Clone)]
@@ -48,6 +50,25 @@ impl PostProcessPrograms {
             kernels.push((pass, pass.import(format, &read(pass.layout().0)?)?));
             Ok(())
         };
+        let s = profile.base;
+        if s.blur() {
+            add(Pass::Blur)?;
+        }
+        if s.max_coc_pixels > 0. {
+            add(Pass::Defocus)?;
+            add(Pass::Focus)?;
+        }
+        if s.ssr > 0. {
+            for k in [Pass::ZPair, Pass::ZReduce, Pass::Trace, Pass::Reflect] {
+                add(k)?;
+            }
+        }
+        if s.lens() {
+            add(Pass::Lens)?;
+        }
+        if s.sun_flare > 0. {
+            add(Pass::Flare)?;
+        }
         if profile.base.gtao > 0. {
             add(Pass::Horizon)?;
             add(Pass::Occlude)?;
@@ -70,6 +91,9 @@ impl PostProcessPrograms {
         }
         Ok(Self { kernels, levels })
     }
+    fn has(&self, k: Pass) -> bool {
+        self.kernels.iter().any(|v| v.0 == k)
+    }
     fn kernel(&self, k: Pass) -> Result<&ManagedProgram, GraphError> {
         self.kernels
             .iter()
@@ -79,12 +103,20 @@ impl PostProcessPrograms {
     }
     /// A reload may change parameters but cannot silently grow the prepared set.
     pub fn supports(&self, profile: &PostProcessProfile) -> bool {
-        (profile.base.sharpen == 0. || self.kernel(Pass::Sharpen).is_ok())
-            && (profile.base.gtao == 0. || self.surface_count() > 0)
+        self.supports_settings(profile.base)
             && profile.levels() <= self.levels
-            && (self.kernel(Pass::Grade).is_ok()
-                || (profile.base.grade == ColorGrade::default()
-                    && profile.zones.iter().all(|v| v.grade.is_none())))
+            && (self.has(Pass::Grade) || profile.zones.iter().all(|v| v.grade.is_none()))
+    }
+    fn supports_settings(&self, s: PostProcessSettings) -> bool {
+        (!s.blur() || self.motion_required())
+            && (s.max_coc_pixels == 0. || self.has(Pass::Focus))
+            && (!s.lens() || self.has(Pass::Lens))
+            && (s.sun_flare == 0. || self.has(Pass::Flare))
+            && (s.ssr == 0. || self.has(Pass::Reflect))
+            && (s.sharpen == 0. || self.has(Pass::Sharpen))
+            && (s.gtao == 0. || self.has(Pass::Horizon))
+            && (s.bloom == 0. || self.levels > 0)
+            && (s.grade == ColorGrade::default() || self.has(Pass::Grade))
     }
     fn reserve_pass(
         &self,
@@ -96,8 +128,20 @@ impl PostProcessPrograms {
         p.reserve_transient_image(name, ImageDesc::rgba16_float(extent[0], extent[1]))?;
         p.reserve_dispatch(name, self.kernel(k)?)
     }
+    /// Whether this prepared set requires motion/depth even without TAA.
+    pub fn motion_required(&self) -> bool {
+        self.has(Pass::Blur)
+    }
+    pub(crate) fn depth_required(&self) -> bool {
+        self.surface_count() > 0
+            || self.motion_required()
+            || self.has(Pass::Focus)
+            || self.has(Pass::Flare)
+    }
     pub(crate) fn surface_count(&self) -> usize {
-        if self.kernel(Pass::Horizon).is_ok() {
+        if self.has(Pass::Reflect) {
+            3
+        } else if self.has(Pass::Horizon) {
             2
         } else {
             0
@@ -121,7 +165,7 @@ impl PostProcessPrograms {
             name_bytes: PARAMS.len() * 2,
             ..Default::default()
         })?;
-        if self.kernel(Pass::Sharpen).is_ok() {
+        if self.has(Pass::Sharpen) {
             self.reserve_pass(p, Pass::Sharpen, output)?;
         }
         if self.surface_count() > 0 {
@@ -136,7 +180,18 @@ impl PostProcessPrograms {
                 name_bytes: 40,
                 ..Default::default()
             })?;
-            self.reserve_pass(p, Pass::Horizon, extent.map(|v| v.div_ceil(2)))?;
+        }
+        let half = extent.map(|x| x.div_ceil(2));
+        if self.has(Pass::Reflect) {
+            self.reserve_pass(p, Pass::ZPair, half)?;
+            for divisor in [4, 8] {
+                self.reserve_pass(p, Pass::ZReduce, extent.map(|x| x.div_ceil(divisor)))?;
+            }
+            self.reserve_pass(p, Pass::Trace, half)?;
+            self.reserve_pass(p, Pass::Reflect, extent)?;
+        }
+        if self.has(Pass::Horizon) {
+            self.reserve_pass(p, Pass::Horizon, half)?;
             self.reserve_pass(p, Pass::Occlude, extent)?;
         }
         for i in 0..self.levels {
@@ -146,8 +201,20 @@ impl PostProcessPrograms {
                 self.reserve_pass(p, Pass::Up, level)?;
             }
         }
-        for k in [Pass::Finish, Pass::Grade] {
-            if self.kernel(k).is_ok() {
+        if self.has(Pass::Lens) {
+            self.reserve_pass(p, Pass::Lens, output)?;
+        }
+        if self.has(Pass::Defocus) {
+            self.reserve_pass(p, Pass::Defocus, half)?;
+        }
+        for k in [
+            Pass::Finish,
+            Pass::Grade,
+            Pass::Blur,
+            Pass::Focus,
+            Pass::Flare,
+        ] {
+            if self.has(k) {
                 self.reserve_pass(p, k, extent)?;
             }
         }
@@ -193,10 +260,43 @@ impl PostProcessPrograms {
         g: &mut Graph,
         camera: CameraEffects,
         view: crate::pbr::ViewInput,
+        sun: crate::pbr::Sun,
+        motion: (Option<crate::pbr::ViewInput>, [f32; 2], u64),
     ) -> Result<PostProcessFrame<'_>, GraphError> {
         let s = camera.0;
+        if !self.supports_settings(s) {
+            return Err(GraphError::invalid_input(
+                "camera requests an unprepared post effect",
+            ));
+        }
         let grade = s.grade;
-        let mut rows = [[0.; 4]; 16];
+        let mut rows = [[0.; 4]; 25];
+        let (previous, jitter, index) = motion;
+        rows[16] = [
+            s.object_blur,
+            s.camera_blur,
+            s.shutter_degrees / 360.,
+            s.max_blur_pixels,
+        ];
+        rows[17] = [s.focus_m, s.focal_length_mm, s.f_stop, s.max_coc_pixels];
+        rows[18..22].copy_from_slice(&previous.unwrap_or(view).clip_from_world());
+        rows[22] = [jitter[0], jitter[1], (index % 1024) as f32, s.ssr];
+        rows[24] = [s.grain, s.chromatic_pixels, s.vignette, s.roughness_cutoff];
+        if s.sun_flare > 0. {
+            let m = view.clip_from_world();
+            let [x, y, z] = sun.direction();
+            let clip = |i: usize| m[0][i] * x + m[1][i] * y + m[2][i] * z;
+            let w = clip(3);
+            if w > 0.0001 {
+                let intensity = sun.rgb_lux().into_iter().fold(0., f32::max) * view.pre_exposure;
+                rows[23] = [
+                    0.5 + clip(0) * 0.5 / w,
+                    0.5 + clip(1) * 0.5 / w,
+                    s.sun_flare * intensity.min(8.),
+                    0.,
+                ];
+            }
+        }
         rows[0] = [s.bloom, s.threshold, s.knee, s.spread];
         rows[1] = [grade.saturation, grade.contrast, 0., 0.];
         let warmth = (6500. / grade.kelvin).sqrt();
@@ -214,7 +314,7 @@ impl PostProcessPrograms {
                 0.
             },
         ];
-        if self.surface_count() > 0 {
+        if self.surface_count() > 0 || s.max_coc_pixels > 0. || s.blur() {
             let m = view.clip_from_world();
             let inverse = crate::pbr_deferred::passes::inverse_bytes(m)?;
             for (target, bytes) in rows[7..11]
@@ -263,14 +363,18 @@ pub struct PostProcessFrame<'a> {
 impl PostProcessFrame<'_> {
     pub fn display(&self, g: &mut Graph, input: ImageHandle) -> Result<ImageHandle, GraphError> {
         let d = g.image_desc(input)?;
-        if self.s.sharpen > 0.
-            && let Some(b) = self.params
-        {
-            return self
-                .programs
-                .pass(g, b, Pass::Sharpen, &[input], [d.width, d.height]);
+        let mut image = input;
+        if let Some(b) = self.params {
+            for (k, enabled) in [
+                (Pass::Sharpen, self.s.sharpen > 0.),
+                (Pass::Lens, self.s.lens()),
+            ] {
+                if enabled {
+                    image = self.programs.pass(g, b, k, &[image], [d.width, d.height])?;
+                }
+            }
         }
-        Ok(input)
+        Ok(image)
     }
     /// Indirect diffuse already includes material occlusion, which is in alpha.
     pub fn gtao(
@@ -302,6 +406,76 @@ impl PostProcessFrame<'_> {
         )
     }
 
+    /// Resolve visible reflections before the atmosphere and temporal filter.
+    pub fn reflections(
+        &self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        depth: ImageHandle,
+        normal: ImageHandle,
+        specular: ImageHandle,
+    ) -> Result<ImageHandle, GraphError> {
+        let Some(b) = self.params.filter(|_| self.s.ssr > 0.) else {
+            return Ok(hdr);
+        };
+        let d = g.image_desc(hdr)?;
+        let size = [d.width, d.height];
+        let half = size.map(|x| x.div_ceil(2));
+        let p = self.programs;
+        let z2 = p.pass(g, b, Pass::ZPair, &[normal, depth], half)?;
+        let z4 = p.pass(g, b, Pass::ZReduce, &[z2], size.map(|x| x.div_ceil(4)))?;
+        let z8 = p.pass(g, b, Pass::ZReduce, &[z4], size.map(|x| x.div_ceil(8)))?;
+        let hits = p.pass(g, b, Pass::Trace, &[hdr, normal, z2, z4, z8, depth], half)?;
+        p.pass(
+            g,
+            b,
+            Pass::Reflect,
+            &[hdr, normal, specular, hits, depth],
+            size,
+        )
+    }
+
+    /// Meter the unblurred radiance before this stage. Keep UI and temporal
+    /// history separate from effects that smear or brighten the image.
+    pub fn optics(
+        &self,
+        g: &mut Graph,
+        mut hdr: ImageHandle,
+        depth: Option<ImageHandle>,
+        velocity: Option<ImageHandle>,
+    ) -> Result<ImageHandle, GraphError> {
+        let s = self.s;
+        if !s.blur() && s.max_coc_pixels == 0. && s.sun_flare == 0. {
+            return Ok(hdr);
+        }
+        let depth =
+            depth.ok_or_else(|| GraphError::invalid_input("lens effects require scene depth"))?;
+        let b = self
+            .params
+            .ok_or_else(|| GraphError::invalid_input("camera optics not prepared"))?;
+        let d = g.image_desc(hdr)?;
+        let size = [d.width, d.height];
+        let p = self.programs;
+        if s.blur() {
+            let mv = velocity
+                .ok_or_else(|| GraphError::invalid_input("motion blur requires temporal motion"))?;
+            hdr = p.pass(g, b, Pass::Blur, &[hdr, mv, depth], size)?;
+        }
+        if s.max_coc_pixels > 0. {
+            let low = p.pass(
+                g,
+                b,
+                Pass::Defocus,
+                &[hdr, depth],
+                size.map(|x| x.div_ceil(2)),
+            )?;
+            hdr = p.pass(g, b, Pass::Focus, &[hdr, low, depth], size)?;
+        }
+        if s.sun_flare > 0. {
+            hdr = p.pass(g, b, Pass::Flare, &[hdr, depth], size)?;
+        }
+        Ok(hdr)
+    }
     pub fn hdr(&self, g: &mut Graph, hdr: ImageHandle) -> Result<ImageHandle, GraphError> {
         let desc = g.image_desc(hdr)?;
         let size = [desc.width, desc.height];

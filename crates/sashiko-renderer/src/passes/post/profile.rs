@@ -87,6 +87,22 @@ pub struct PostProcessSettings {
     pub gtao: f32,
     pub radius_m: f32,
     pub sharpen: f32,
+    /// Motion strengths. Shutter angle is a fraction of a 360-degree frame.
+    pub object_blur: f32,
+    pub camera_blur: f32,
+    pub shutter_degrees: f32,
+    pub max_blur_pixels: f32,
+    /// A zero radius disables depth of field. 36 mm horizontal sensor.
+    pub max_coc_pixels: f32,
+    pub focus_m: f32,
+    pub focal_length_mm: f32,
+    pub f_stop: f32,
+    pub ssr: f32,
+    pub roughness_cutoff: f32,
+    pub sun_flare: f32,
+    pub grain: f32,
+    pub chromatic_pixels: f32,
+    pub vignette: f32,
 }
 impl Default for PostProcessSettings {
     fn default() -> Self {
@@ -104,10 +120,32 @@ impl Default for PostProcessSettings {
             gtao: 0.,
             radius_m: 1.8,
             sharpen: 0.,
+            object_blur: 0.,
+            camera_blur: 0.,
+            shutter_degrees: 135.,
+            max_blur_pixels: 12.,
+            max_coc_pixels: 0.,
+            focus_m: 5.,
+            focal_length_mm: 50.,
+            f_stop: 2.8,
+            ssr: 0.,
+            roughness_cutoff: 0.48,
+            sun_flare: 0.,
+            grain: 0.,
+            chromatic_pixels: 0.,
+            vignette: 0.,
         }
     }
 }
 impl PostProcessSettings {
+    pub(super) fn blur(self) -> bool {
+        (self.object_blur > 0. || self.camera_blur > 0.)
+            && self.max_blur_pixels > 0.
+            && self.shutter_degrees > 0.
+    }
+    pub(super) fn lens(self) -> bool {
+        self.grain > 0. || self.chromatic_pixels > 0. || self.vignette > 0.
+    }
     fn validate(&self) -> Result<(), GraphError> {
         let [lo, hi, down, up] = self.adaptation;
         if !((-24. ..=4.).contains(&lo)
@@ -120,9 +158,28 @@ impl PostProcessSettings {
             && (0. ..=2.).contains(&self.bloom)
             && (0. ..=65504.).contains(&self.threshold)
             && (0.01..=30.).contains(&self.radius_m)
-            && [self.knee, self.spread, self.gtao, self.sharpen]
-                .iter()
-                .all(|x| (0. ..=1.).contains(x)))
+            && (0. ..=360.).contains(&self.shutter_degrees)
+            && (0. ..=64.).contains(&self.max_blur_pixels)
+            && (0. ..=32.).contains(&self.max_coc_pixels)
+            && (1. ..=500.).contains(&self.focal_length_mm)
+            && (self.focal_length_mm * 0.001 + 0.001..=65504.).contains(&self.focus_m)
+            && (0.5..=64.).contains(&self.f_stop)
+            && (0.05..=1.).contains(&self.roughness_cutoff)
+            && (0. ..=8.).contains(&self.chromatic_pixels)
+            && [
+                self.knee,
+                self.spread,
+                self.gtao,
+                self.sharpen,
+                self.object_blur,
+                self.camera_blur,
+                self.ssr,
+                self.sun_flare,
+                self.grain,
+                self.vignette,
+            ]
+            .iter()
+            .all(|x| (0. ..=1.).contains(x)))
         {
             return Err(GraphError::invalid_input(
                 "invalid camera post processing settings",
@@ -183,6 +240,17 @@ pub struct PostProcessProfile {
 #[derive(Clone, Copy, Debug)]
 pub struct CameraEffects(pub(super) PostProcessSettings);
 impl CameraEffects {
+    /// Apply an authored focus pull. Zero weight bypasses the pass entirely.
+    pub fn focus(mut self, distance_m: f32, weight: f32) -> Result<Self, GraphError> {
+        if !(0. ..=1.).contains(&weight)
+            || !(self.0.focal_length_mm * 0.001 + 0.001..=65504.).contains(&distance_m)
+        {
+            return Err(GraphError::invalid_input("invalid lens focus"));
+        }
+        self.0.focus_m = distance_m;
+        self.0.max_coc_pixels *= weight;
+        Ok(self)
+    }
     pub fn settings(self) -> PostProcessSettings {
         self.0
     }
@@ -240,6 +308,40 @@ impl PostProcessProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lens_limits_and_focus_pulls() {
+        let lens = PostProcessSettings {
+            max_coc_pixels: 6.,
+            focal_length_mm: 50.,
+            ..Default::default()
+        };
+        for bad in [
+            PostProcessSettings {
+                focus_m: 0.05,
+                ..lens
+            },
+            PostProcessSettings { f_stop: 0., ..lens },
+            PostProcessSettings {
+                camera_blur: f32::NAN,
+                ..lens
+            },
+            PostProcessSettings {
+                shutter_degrees: 361.,
+                ..lens
+            },
+            PostProcessSettings { ssr: 1.01, ..lens },
+        ] {
+            assert!(PostProcessProfile::new(bad, vec![]).is_err());
+        }
+        let c = PostProcessProfile::new(lens, vec![])
+            .unwrap()
+            .camera([0.; 3]);
+        assert!(c.focus(0.05, 1.).is_err());
+        assert!(c.focus(2., -0.1).is_err());
+        assert_eq!(c.focus(2., 0.5).unwrap().settings().max_coc_pixels, 3.);
+        assert_eq!(c.focus(2., 0.).unwrap().settings().max_coc_pixels, 0.);
+        assert_eq!(c.settings().focus_m, 5.);
+    }
     #[test]
     fn volume_order_and_edges() {
         let a = PostProcessVolume {

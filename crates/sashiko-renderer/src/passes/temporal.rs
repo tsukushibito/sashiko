@@ -25,6 +25,15 @@ pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";
 
+fn jitter(frame: u64) -> [f32; 2] {
+    [
+        [-0.125, -0.375],
+        [0.375, -0.125],
+        [-0.375, 0.125],
+        [0.125, 0.375],
+    ][(frame % 4) as usize]
+}
+
 /// Apply a centred four-sample pattern to the original (unjittered) camera.
 /// Use the same index when retrying submission. Keep the stable view for culling
 /// with a suitable guard band and for fitting shadow cascades.
@@ -37,12 +46,7 @@ pub fn jittered_view(
     if extent.contains(&0) {
         return Err(GraphError::invalid_input("empty temporal viewport"));
     }
-    let [dx, dy] = [
-        [-0.125, -0.375],
-        [0.375, -0.125],
-        [-0.375, 0.125],
-        [0.125, 0.375],
-    ][(frame % 4) as usize];
+    let [dx, dy] = jitter(frame);
     let mut matrix = view.clip_from_world();
     for column in &mut matrix {
         column[0] += column[3] * 2. * dx / extent[0] as f32;

@@ -142,7 +142,13 @@ pub(crate) fn add_forward_passes(
         },
         opaque_draws,
     )?;
-    let hdr = planes.finish(graph, depth, post)?;
+    // With MSAA the attachment is the multisampled source, while callers
+    // consume the single-sample resolve. Auxiliary planes only exist at X1.
+    let hdr = if surfaces > 0 {
+        planes.finish(graph, depth, post)?
+    } else {
+        hdr
+    };
     if surfaces > 0 {
         load_color.view = graph.image_view(hdr, 0, 0)?;
         if let Some(draw) = extra {

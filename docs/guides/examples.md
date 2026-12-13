@@ -41,6 +41,31 @@ python -B tools/echoes/package.py $run --with-editor
 
 このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。
 
+<a id="camera-post"></a>
+
+### 同じ場面でカメラの効果を比較する
+
+[設定ファイル](../../examples/echoes-of-the-valley/postprocess.json)は起動時にゲームのデータフォルダーから読みます。ソースから起動した場合は `$run/game/postprocess.json`、配布版は `valley/postprocess.json` を編集します。F6 で数値を再読込し、F7 で効果を切り替えます。読み込みエラーや起動時に予約していない処理の追加では元の設定を維持します。新しい処理を使うときは再起動します。
+
+| 起動引数 | 「残響の谷」の設定 |
+|---|---|
+| `--post-quality low` | FXAA、1 段のブルーム、色調、自動露出 |
+| `--post-quality balanced`（既定） | 時間的 AA、3 段のブルーム、色調、自動露出、GTAO、シャープニング。タイトルと遺物の発見時にだけ被写界深度を使う |
+| `--post-quality high` | 標準に加え、5 段のブルーム、遮蔽の標本数増加、画面空間反射と弱い物体ブラー |
+| `--no-post` | 追加パスと補助面を準備せず固定露出。大気、通常の AA と表示変換は維持 |
+
+F7 は固定露出に戻して比較できます。準備済みの描画先は保持するため、負荷比較には起動引数を使います。`--fxaa` は時間的 AA を空間フィルターに切り替えます。速度が必要な場合は FXAA と物体ブラーも併用できます。ゲーム中にカメラが揺れて見づらくなるのを避け、`camera_blur` は全設定で 0 にしています。`sun_flare`、`grain`、`chromatic_pixels`、`vignette` も初期値は 0 です。たとえば夕景だけ少し周辺を暗くしたい場合は、使用中の設定に `"vignette": 0.16` を追加して起動します。画面上のメニュー、字幕や HUD は後から描くため影響を受けません。
+
+`renderer-scenes` の `post` は外部素材のいらない比較用チャートです。明るい点、移動する縞と平面を奇数寸法で入力し、`--sky` で太陽の遮蔽を外します。`--off` で未処理、Windows で `--d3d12` を付けると D3D12 です。PNG は確認用に輝度を圧縮します。実機テストは変換前の半精度画素を検査します。
+
+```powershell
+cargo run --release --locked -p renderer-scenes --no-default-features --features post-scene,d3d12 --bin post -- --sky --shot "$run/post.png"
+cargo test --release --locked -p renderer-scenes --no-default-features --features post-scene,d3d12,development-validation --bin post -- --ignored --test-threads=1
+cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
+```
+
+[ゲームへの組み込み](../design/game-engine.md#camera-post)・[実機検証と処理時間](../verification/current.md#camera-post)
+
 ### 谷の地形を変えて木や岩を配置する
 
 `--with-editor` を付けた ZIP には `valley-editor.exe` が入ります。展開後に開くと、旅人の東に編集用のカメラが移動します。通常版の実行ファイルには編集機能と区画のデバッグ画面を含めていません。ソースからは次のコマンドで起動できます。

@@ -303,13 +303,18 @@ impl View {
         } else {
             temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
         };
-        assets = assets.with_temporal_programs(temporal.with_object_motion(
-            format,
-            &read("object_motion.vert")?,
-            &read("object_motion.frag")?,
-            landscape::INSTANCES + 256,
-            &[COSTUME_VERTICES],
-        )?);
+        let temporal = if !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required()) {
+            temporal.with_object_motion(
+                format,
+                &read("object_motion.vert")?,
+                &read("object_motion.frag")?,
+                landscape::INSTANCES + 256,
+                &[COSTUME_VERTICES],
+            )?
+        } else {
+            temporal
+        };
+        assets = assets.with_temporal_programs(temporal);
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
             assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(
@@ -515,7 +520,21 @@ impl View {
         // passing through amber dust near the western ruins.
         let eye = game.view.eye;
         if self.post.active {
-            frame.set_post_process(self.post.profile.camera(frame.scene_view().camera.eye()))?;
+            let eye = frame.scene_view().camera.eye();
+            let camera = self.post.profile.camera(eye);
+            // Reserve focus pulls for the title and the relic discovery.
+            let lens = if menu.page == super::Page::Title {
+                camera
+            } else {
+                let relic = at(RELIC) + Vec3::Y * 1.3;
+                let weight = if game.progress.relic || game.progress.seals != 3 {
+                    0.
+                } else {
+                    ((8. - (game.player - relic).length()) / 4.).clamp(0., 1.)
+                };
+                camera.focus((Vec3::from_array(eye) - relic).length().max(0.6), weight)?
+            };
+            frame.set_post_process(lens)?;
         }
         let dust = 1. - dist(eye, [-158., 42.]) / 125.;
         let mist = 1. - dist(eye, [160., 10.]) / 96.;

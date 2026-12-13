@@ -8,6 +8,7 @@ default-run = "scene-viewer"
 description = "Reference scene applications for Lucy, Sponza, Bistro and Namaqualand"
 
 [features]
+post-scene = ["vulkan", "dep:png", "dep:half"]
 vfx-scene = ["vulkan", "dep:sashiko-vfx", "sashiko-renderer/vfx", "dep:png", "dep:half"]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
 scene-film = ["scene-viewer", "sashiko-lighting-bake/film"]
@@ -27,6 +28,11 @@ tracy = ["sashiko-renderer/tracy"]
 name = "scene-viewer"
 path = "src/bin/scene-viewer.rs"
 required-features = ["scene-viewer"]
+
+[[bin]]
+name = "post"
+path = "src/bin/post.rs"
+required-features = ["post-scene"]
 
 [[bin]]
 name = "vfx"

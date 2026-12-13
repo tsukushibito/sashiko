@@ -6,10 +6,27 @@ cbuffer CameraPost : register(b0,space0) {
     float4 lift;
     float4 power_rgb;
     float4 gain;
-    float4 effect[10];
+    float4 effect[19];
 };
 Texture2D<float4> source : register(t1,space0);
-#ifdef POST_HORIZON
+#if defined(POST_BLUR) || defined(POST_FOCUS)
+Texture2D<float4> aux : register(t2,space0);
+Texture2D<float> depth : register(t3,space0);
+#endif
+#ifdef POST_TRACE
+Texture2D<float4> normals : register(t2,space0);
+Texture2D<float4> fine_z : register(t3,space0);
+Texture2D<float4> mid_z : register(t4,space0);
+Texture2D<float4> coarse_z : register(t5,space0);
+Texture2D<float> depth : register(t6,space0);
+#endif
+#ifdef POST_REFLECT
+Texture2D<float4> normals : register(t2,space0);
+Texture2D<float4> specular : register(t3,space0);
+Texture2D<float4> hits : register(t4,space0);
+Texture2D<float> depth : register(t5,space0);
+#endif
+#if defined(POST_HORIZON) || defined(POST_DEFOCUS) || defined(POST_FLARE) || defined(POST_ZPAIR)
 Texture2D<float> depth : register(t2,space0);
 #endif
 #ifdef POST_OCCLUDE
@@ -53,7 +70,7 @@ float3 grade(float3 rgb){
     c=0.18*pow(max(c/0.18,0.),tone.y);
     return max(0.,lerp(dot(c,float3(0.2126,0.7152,0.0722)).xxx,c,tone.x));
 }
-#if defined(POST_HORIZON) || defined(POST_OCCLUDE)
+#if defined(POST_HORIZON) || defined(POST_OCCLUDE) || defined(POST_DEFOCUS) || defined(POST_FOCUS) || defined(POST_BLUR) || defined(POST_TRACE) || defined(POST_REFLECT) || defined(POST_ZPAIR) || defined(POST_FLARE)
 int2 depth_size(){uint w,h,m;depth.GetDimensions(0,w,h,m);return int2(w,h);}
 float4 world_at(int2 pixel,int2 size){
     pixel=clamp(pixel,0,size-1);
@@ -106,6 +123,95 @@ float4 horizon(int2 pixel){
     return float4(saturate(visibility/slices),center.w,0.,0.);
 }
 #endif
+#if defined(POST_DEFOCUS) || defined(POST_FOCUS)
+// Thin lens. Signed circle radius in pixels on a 36 mm wide sensor.
+float coc(float z,float width){
+    float focus=effect[11].x, f=effect[11].y*0.001;
+    float radius=width*f*f/(0.072*effect[11].z*(focus-f));
+    return clamp(radius*(1.-focus/max(z,0.0001)),-effect[11].w,effect[11].w);
+}
+#endif
+#ifdef POST_DEFOCUS
+float4 defocus(int2 p){
+    int2 size=depth_size(), q=min(p*2+1,size-1);
+    float z=world_at(q,size).w;
+    float radius=coc(z,size.x);
+    float3 sum=tap(source,q,extent_of(source)-1).rgb;
+    float weights=1.;
+    if(abs(radius)>0.5){
+        int samples=effect[0].w>0.?16:8;
+        for(int i=0;i<samples;i++){
+            float a=2.399963*float(i);
+            float r=abs(radius)*sqrt((i+0.5)/samples);
+            int2 xy=clamp(q+int2(round(float2(cos(a),sin(a))*r)),0,size-1);
+            float other=world_at(xy,size).w;
+            // Do not gather across the focus plane or through an occluder.
+            float weight=saturate(1.5+abs(coc(other,size.x))-r);
+            weight*=radius>0.?smoothstep(0.8,1.,other/z):smoothstep(0.8,1.,z/other);
+            sum+=weight*tap(source,xy,extent_of(source)-1).rgb;
+            weights+=weight;
+        }
+    }
+    return float4(sum/weights,radius);
+}
+#endif
+#ifdef POST_TRACE
+float4 trace_reflection(int2 pixel){
+    int2 size=depth_size(), q=min(pixel*2+1,size-1);
+    float4 surface=tap(normals,q,extent_of(normals)-1);
+    float4 pos=world_at(q,size);
+    float cutoff=effect[18].w;
+    if(pos.w>=65504. || dot(surface.xyz,surface.xyz)<0.5 || surface.w>=cutoff)return 0.;
+    float3 v=normalize(pos.xyz-effect[9].xyz);
+    float3 ray=reflect(v,normalize(surface.xyz));
+    float4 dir=effect[5]*ray.x+effect[6]*ray.y+effect[7]*ray.z;
+    float2 screen=float2(q)+0.5;
+    float2 ndc=screen*2./size-1.;
+    float2 dp=(dir.xy-ndc*dir.w)*0.5*size;
+    float slope=length(dp);
+    if(slope<1.e-4)return 0.;
+    float2 axis=dp/slope;
+    float t=2.5, front=0.;
+    int level=0;
+    int budget=effect[0].w>0.?36:18;
+    // Traverse successively larger min/max cells. Convert projected
+    // distance to ray length before comparing linear camera depths.
+    for(int i=0;i<budget;i++){
+        float2 at=screen+axis*t;
+        float k=slope-dir.w*t;
+        if(any(at<0.)||any(at>=size)||k<=1.e-4)break;
+        float travel=pos.w*t/k;
+        float z=pos.w+travel*dir.w;
+        if(travel>90.||z<=0.05)break;
+        int2 xy=int2(at);
+        float2 bounds;
+        if(level==2)bounds=tap(coarse_z,xy/8,extent_of(coarse_z)-1).xy;
+        else if(level==1)bounds=tap(mid_z,xy/4,extent_of(mid_z)-1).xy;
+        else bounds=tap(fine_z,xy/2,extent_of(fine_z)-1).xy;
+        float thickness=0.055+0.012*z;
+        if(z>=bounds.x && level>0 && (z<=bounds.y+thickness || front>0.)){
+            level--;
+            t=max(2.5,t-float(1u<<level));
+            continue;
+        }
+        if(z>=bounds.x && level==0){
+            float delta=z-world_at(xy,size).w;
+            if(delta>=0. && delta<thickness && front>0.){
+                float3 n=tap(normals,xy,extent_of(normals)-1).xyz;
+                float2 edge=min(at,size-at)/size;
+                float conf=saturate(min(edge.x,edge.y)*12.)*saturate(-dot(ray,n)*4.);
+                conf*=saturate((cutoff-surface.w)*5.)*saturate(1.-travel/90.);
+                return float4(tap(source,xy,extent_of(source)-1).rgb,conf);
+            }
+            if(delta>thickness)break;
+        }
+        front=t;
+        t+=float(1u<<level);
+        level=min(2,level+1);
+    }
+    return 0.;
+}
+#endif
 [numthreads(8,8,1)]
 void main(uint3 id:SV_DispatchThreadID){
     uint w,h;result.GetDimensions(w,h);
@@ -138,6 +244,115 @@ void main(uint3 id:SV_DispatchThreadID){
         // Material AO is already present. Only add missing occlusion.
         c-=bounce.rgb*saturate((bounce.w-ao)*effect[0].x/max(bounce.w,0.001));
     }
+#elif defined(POST_ZPAIR) || defined(POST_ZREDUCE)
+    float lo=65504.,hi=0.;
+    [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){
+        int2 q=p*2+int2(i,j);
+#ifdef POST_ZPAIR
+        float z=world_at(q,depth_size()).w;
+        float2 bounds=dot(tap(source,q,end).xyz,tap(source,q,end).xyz)>0.1?z.xx:float2(65504.,65504.);
+#else
+        float2 bounds=tap(source,q,end).xy;
+#endif
+        lo=min(lo,bounds.x);hi=max(hi,bounds.y);
+    }
+    result[p]=float4(lo,hi,effect[16].w,0.);
+    return;
+#elif defined(POST_TRACE)
+    result[p]=trace_reflection(p);
+    return;
+#elif defined(POST_REFLECT)
+    float4 n=tap(normals,p,extent_of(normals)-1);
+    float4 fallback=tap(specular,p,extent_of(specular)-1);
+    if(n.w<effect[18].w && fallback.w>0.){
+        float z=world_at(p,depth_size()).w;
+        float4 sum=0.; float weight=0.;
+        [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){
+            int2 q=clamp((p+1)/2-1+int2(i,j),0,extent_of(hits)-1);
+            float4 hit=tap(hits,q,extent_of(hits)-1);
+            float3 other=tap(normals,q*2+1,extent_of(normals)-1).xyz;
+            float d=world_at(q*2+1,depth_size()).w;
+            float2 delta=float2(q*2+1-p);
+            float wt=exp2(-0.5*dot(delta,delta))*saturate(20.*dot(n.xyz,other)-19.);
+            wt*=saturate(1.-abs(d-z)/max(0.05,z*0.025));
+            sum+=float4(hit.rgb,1.)*(hit.w*wt);
+            weight+=wt;
+        }
+        // Replace only the part of the environment covered by a reliable hit.
+        c+=effect[16].w*(sum.rgb*fallback.w-sum.w*fallback.rgb)/max(0.25,weight);
+    }
+#elif defined(POST_FLARE)
+    float2 sun=effect[17].xy;
+    if(all(sun>0.)&&all(sun<1.)&&effect[17].z>0.){
+        float visible=0.;
+        int2 size=depth_size();
+        [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){
+            int2 q=clamp(int2(sun*size)+int2(x,y)*max(1,size.y/240),0,size-1);
+            visible+=depth.Load(int3(q,0))>=1.?1.:0.;
+        }
+        float2 aspect=float2(float(w)/h,1.);
+        float2 d=(uv-sun)*aspect;
+        float2 ghost=(uv-0.5+0.6*(sun-0.5))*aspect;
+        float2 ring=(uv-0.5-0.32*(sun-0.5))*aspect;
+        float3 glow=float3(1.,0.79,0.53)*exp2(-42.*dot(d,d));
+        glow+=float3(0.09,0.16,0.14)*exp2(-360.*dot(ghost,ghost));
+        glow+=float3(0.14,0.08,0.04)*saturate(1.-90.*abs(length(ring)-0.065));
+        c+=glow*(visible/9.)*effect[17].z;
+    }
+#elif defined(POST_LENS)
+    float2 d=uv-0.5;
+    float r=dot(d,d)*2.;
+    if(effect[18].y>0.){
+        float2 shift=effect[18].y*2.*d*r/float2(w,h);
+        c.r=smooth_rgb(source,uv+shift).r;
+        c.b=smooth_rgb(source,uv-shift).b;
+    }
+    c*=1.-effect[18].z*r*r;
+    float noise=frac(52.982*frac(dot(float2(p)+effect[16].z,float2(0.06711,0.00584))));
+    c=saturate(c+effect[18].x*(noise-0.5)*sqrt(saturate(c*(1.-c))));
+#elif defined(POST_BLUR)
+    float4 mv=tap(aux,p,extent_of(aux)-1);
+    if(mv.z>0.){
+        float4 pos=world_at(p,depth_size());
+        float4 worldPos=pos.w>=65504.?float4(pos.xyz-effect[9].xyz,0.):float4(pos.xyz,1.);
+        float4 prev=effect[12]*worldPos.x+effect[13]*worldPos.y+effect[14]*worldPos.z+effect[15]*worldPos.w;
+        if(prev.w>0.){
+            float2 camera=(prev.xy/prev.w-(2.*uv-1.))*float2(w,h)*0.5;
+            float2 v=((mv.xy-camera)*effect[10].x+(camera-effect[16].xy)*effect[10].y)*effect[10].z;
+            float speed=length(v);
+            if(speed>0.75){
+                v*=min(1.,effect[10].w/speed);
+                float weight=1.;
+                int samples=min(effect[0].w>0.?12:6,int(ceil(min(speed,effect[10].w))));
+                for(int i=0;i<samples;i++){
+                    float t=(i+0.5)/samples-0.5;
+                    int2 q=clamp(p+int2(round(v*t)),0,end);
+                    float4 neighbor=tap(aux,q,extent_of(aux)-1);
+                    float wt=saturate(1.-abs(neighbor.w-mv.w)/max(0.02,mv.w*0.05));
+                    wt*=saturate(1.-length(neighbor.xy-mv.xy)/max(4.,length(mv.xy)));
+                    c+=tap(source,q,end).rgb*wt;
+                    weight+=wt;
+                }
+                c/=weight;
+            }
+        }
+    }
+#elif defined(POST_DEFOCUS)
+    result[p]=defocus(p);
+    return;
+#elif defined(POST_FOCUS)
+    float radius=coc(world_at(p,depth_size()).w,w);
+    float3 sum=0.;float weight=0.;
+    int2 start=(p+1)/2-1;
+    [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){
+        int2 q=start+int2(i,j);
+        float4 blurred=tap(aux,q,extent_of(aux)-1);
+        float2 d=float2(q*2+1-p);
+        float wt=saturate(1.-abs(blurred.w-radius)/max(0.75,abs(radius)*0.35))*exp2(-0.6*dot(d,d));
+        sum+=blurred.rgb*wt;
+        weight+=wt;
+    }
+    c=lerp(c,sum/max(0.0001,weight),smoothstep(0.5,2.,abs(radius))*saturate(weight*10.));
 #elif defined(POST_SHARPEN)
     float3 a=tap(source,p+int2(-1,0),end).rgb;
     float3 b=tap(source,p+int2(1,0),end).rgb;

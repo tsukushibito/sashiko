@@ -9,6 +9,15 @@ use sashiko_renderer_core::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pass {
+    Blur,
+    Defocus,
+    Focus,
+    ZPair,
+    ZReduce,
+    Trace,
+    Reflect,
+    Lens,
+    Flare,
     Horizon,
     Occlude,
     Sharpen,
@@ -22,6 +31,24 @@ impl Pass {
     pub(super) fn layout(self) -> (&'static str, &'static [BindingType]) {
         use BindingType::SampledImage as Color;
         match self {
+            Self::Blur => ("post_blur.comp", &[Color, Color, BindingType::SampledDepth]),
+            Self::Defocus => ("post_defocus.comp", &[Color, BindingType::SampledDepth]),
+            Self::Focus => (
+                "post_focus.comp",
+                &[Color, Color, BindingType::SampledDepth],
+            ),
+            Self::ZPair => ("post_zpair.comp", &[Color, BindingType::SampledDepth]),
+            Self::ZReduce => ("post_zreduce.comp", &[Color]),
+            Self::Trace => (
+                "post_trace.comp",
+                &[Color, Color, Color, Color, Color, BindingType::SampledDepth],
+            ),
+            Self::Reflect => (
+                "post_reflect.comp",
+                &[Color, Color, Color, Color, BindingType::SampledDepth],
+            ),
+            Self::Lens => ("post_lens.comp", &[Color]),
+            Self::Flare => ("post_flare.comp", &[Color, BindingType::SampledDepth]),
             Self::Horizon => ("post_horizon.comp", &[Color, BindingType::SampledDepth]),
             Self::Occlude => (
                 "post_occlude.comp",

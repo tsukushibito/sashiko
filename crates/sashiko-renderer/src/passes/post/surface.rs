@@ -38,7 +38,11 @@ impl Surface {
         if self.count > 0
             && let Some(p) = post
         {
-            return p.gtao(g, hdr, depth, image(1), image(2));
+            let color = p.gtao(g, hdr, depth, image(1), image(2))?;
+            if self.count == 3 {
+                return p.reflections(g, color, depth, image(1), image(3));
+            }
+            return Ok(color);
         }
         Ok(hdr)
     }

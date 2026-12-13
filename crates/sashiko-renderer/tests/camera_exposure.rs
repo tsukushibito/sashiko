@@ -228,6 +228,175 @@ fn check_camera(
     mats.clear(&mut rt)?;
     validation::check_validation(rt)
 }
+// Move two coplanar emissive quads together across a stationary camera.
+// The black side can only sample white through the object velocity. A cut
+// or an identity change must remove that streak on the very next draw.
+fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
+    use sashiko_renderer::{
+        passes::{post::*, temporal},
+        pbr::Transform,
+        pipeline::Technique,
+    };
+    for technique in [
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
+    ] {
+        let extent = [64, 64];
+        let camera = CameraView {
+            id: ViewId(0),
+            extent,
+            camera: ViewInput::new(
+                [
+                    [1., 0., 0., 0.],
+                    [0., -1., 0., 0.],
+                    [0., 0., 2., 1.],
+                    [0., 0., -2., 0.],
+                ],
+                [0.; 3],
+                [0., 0., 1.],
+                [1., 2.],
+                Projection::Perspective,
+            )?,
+        };
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 2,
+            retired_mesh_versions: 0,
+        })?;
+        let mut mats = Materials::default();
+        let mut objects = Vec::new();
+        for (id, lo, hi, y) in [(0, -4., 0., 0.), (1, 0., 4., 1.)] {
+            let mut params = PbrParams::color([0., 0., 0., 1.]);
+            params.factors.double_sided = true;
+            params.factors.emissive_nits = [y; 3];
+            let positions = [[lo, -2., 1.5], [lo, 2., 1.5], [hi, -2., 1.5], [hi, 2., 1.5]];
+            let vertices = positions
+                .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+            let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
+            objects.push(
+                RenderObject::new(mesh, mats.create_pbr(params)?).with_motion(temporal::MotionId {
+                    instance: id,
+                    generation: 0,
+                }),
+            );
+        }
+        let mut config = StandardConfig::new(extent);
+        config.display = Some(Default::default());
+        let format = backend.shader_format();
+        let read = |name: &str| -> PipelineResult<Vec<u8>> {
+            Ok(std::fs::read(
+                output_assets::root()
+                    .join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        };
+        let programs =
+            sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, read)?;
+        let temporal =
+            temporal::TemporalPrograms::atmosphere_only(format, &read(temporal::MOTION_MODULE)?)?
+                .with_object_motion(
+                format,
+                &read("object_motion.vert")?,
+                &read("object_motion.frag")?,
+                2,
+                &[],
+            )?;
+        let profile = PostProcessProfile::new(
+            PostProcessSettings {
+                auto_exposure: false,
+                object_blur: 1.,
+                shutter_degrees: 360.,
+                ssr: 0.5,
+                gtao: 0.5,
+                vignette: 0.3,
+                ..Default::default()
+            },
+            vec![],
+        )?;
+        let post = PostProcessPrograms::import(&profile, format, read)?;
+        let mut renderer = Renderer::headless_with_programs(
+            backend,
+            camera,
+            config,
+            programs,
+            SceneAssets::new(&mut meshes, &mut mats, &objects)
+                .with_pbr_shaders(output_assets::pbr(backend))
+                .with_output_programs(output_assets::load(
+                    backend,
+                    sashiko_renderer::passes::output::SdrOutput::capture(false),
+                )?)
+                .with_display_programs(display::neutral(backend)?)
+                .with_temporal_programs(temporal)
+                .with_post_programs(post)
+                .with_frame_canvas(frame_canvas::load(backend, false, true)?),
+            1.try_into()?,
+            |_| Ok(()),
+        )?;
+        for (dx, cut, generation, blurred) in [
+            (-0.5625, false, 0, false),
+            (0., false, 0, true),
+            (-0.5625, false, 0, true),
+            (0., true, 0, false),
+            (-0.5625, false, 0, true),
+            (0., false, 1, false),
+        ] {
+            if cut {
+                renderer.cut_camera(camera.camera)?;
+            }
+            for o in &mut objects {
+                o.transform =
+                    Transform::new([[1., 0., 0., dx], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
+                o.motion.as_mut().unwrap().generation = generation;
+            }
+            let mut frame = renderer.begin_frame()?;
+            frame.set_post_process(profile.camera([0.; 3]))?;
+            frame.draw_scene(SceneInput::new(&meshes, &mats, &objects), 1.)?;
+            frame.draw_overlay(&[Layer {
+                rect: RasterRect::new(0, 0, 1, 1),
+                clip: None,
+                paint: Paint::Color([0.25, 0., 0., 1.]),
+            }])?;
+            let ticket = frame.capture_with_exposure()?;
+            let mut rgba = [0; 64 * 64 * 4];
+            assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+            assert_eq!(&rgba[..4], &[137, 0, 0, 255]);
+            let edge = if dx == 0. { 32 } else { 20 };
+            let red = |x: usize| rgba[4 * (32 * 64 + x)];
+            assert!(
+                red(edge + 8) > 150 && red(edge - 8) < 5,
+                "flat regions {:?} {:?}",
+                red(edge + 8),
+                red(edge - 8)
+            );
+            assert_eq!(
+                red(edge - 1) > 25,
+                blurred,
+                "motion={dx}, cut={cut}, generation={generation}, pixel={}",
+                red(edge - 1)
+            );
+        }
+        let mut rt = renderer.into_runtime()?;
+        meshes.release_gpu(&mut rt)?;
+        mats.clear(&mut rt)?;
+        validation::check_validation(rt)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires Vulkan"]
+fn vulkan_object_motion() -> PipelineResult<()> {
+    check_motion(RuntimeConfig::Vulkan(Default::default()))
+}
+
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires D3D12"]
+fn d3d12_object_motion() -> PipelineResult<()> {
+    check_motion(RuntimeConfig::D3D12(Default::default()))
+}
+
 #[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]

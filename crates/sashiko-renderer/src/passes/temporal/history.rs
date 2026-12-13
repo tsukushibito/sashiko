@@ -189,6 +189,19 @@ impl History {
         }
         Ok(())
     }
+    pub(crate) fn motion_context(
+        &self,
+        programs: &TemporalPrograms,
+    ) -> (Option<ViewInput>, [f32; 2], u64) {
+        let delta = if programs.resolve.is_some() && self.view.is_some() {
+            let current = jitter(self.index);
+            let previous = jitter(self.index.wrapping_sub(1));
+            [previous[0] - current[0], previous[1] - current[1]]
+        } else {
+            [0.; 2]
+        };
+        (self.view, delta, self.index)
+    }
     pub(crate) fn project(
         &self,
         view: ViewInput,

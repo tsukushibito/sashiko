@@ -31,7 +31,9 @@
       "contrast": 1.01
     },
     "gtao": 0.72,
-    "sharpen": 0.42
+    "sharpen": 0.42,
+    "max_coc_pixels": 6.0,
+    "f_stop": 2.4
   },
   "high": {
     "bloom": 0.08,
@@ -49,7 +51,11 @@
       "contrast": 1.01
     },
     "gtao": 0.8,
-    "sharpen": 0.58
+    "sharpen": 0.58,
+    "object_blur": 0.44,
+    "max_coc_pixels": 9.0,
+    "f_stop": 1.8,
+    "ssr": 0.68
   },
   "volumes": [
     {

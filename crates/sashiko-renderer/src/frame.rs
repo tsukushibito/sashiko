@@ -230,7 +230,7 @@ impl Renderer {
             config.shader_assets = shaders.clone();
         }
         if let Some(p) = &programs.post {
-            if p.surface_count() > 0
+            if p.depth_required()
                 && (config.samples != sashiko_renderer_core::graph::SampleCount::X1
                     || matches!(
                         camera.camera.projection(),
@@ -302,6 +302,9 @@ impl Renderer {
         if let Some(post) = &programs.post {
             if config.display.is_none() {
                 return Err("camera post requires a display curve".into());
+            }
+            if post.motion_required() && programs.temporal.is_none() {
+                return Err("motion blur requires temporal motion".into());
             }
             post.reserve(prep, scene.extent, camera.extent)?;
         }
@@ -1222,7 +1225,16 @@ impl Frame<'_> {
             .post
             .as_ref()
             .zip(self.post)
-            .map(|(p, settings)| p.begin(self.recording.graph(), settings, camera.camera))
+            .map(|(p, settings)| {
+                let g = self.recording.graph();
+                let motion = self
+                    .temporal
+                    .as_deref()
+                    .zip(self.programs.temporal.as_ref())
+                    .map(|(h, t)| h.motion_context(t))
+                    .unwrap_or((None, [0.; 2], g.graph_id()));
+                p.begin(g, settings, camera.camera, input.sun, motion)
+            })
             .transpose()?;
         let mut input = input;
         input.post = post;
@@ -1232,25 +1244,24 @@ impl Frame<'_> {
             self.depth = images.depth;
         }
         self.scene_scale = Some(scale);
-        let hdr = if !self.film_capture
+        let (hdr, velocity) = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
         {
-            self.recording
-                .with_geometry(input, |g, scene| {
-                    h.record(
-                        progs,
-                        g,
-                        camera.camera,
-                        input.sun,
-                        images
-                            .depth
-                            .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                        (images.color, Some(scene)),
-                    )
-                })?
-                .0
+            let (hdr, mv) = self.recording.with_geometry(input, |g, scene| {
+                h.record(
+                    progs,
+                    g,
+                    camera.camera,
+                    input.sun,
+                    images
+                        .depth
+                        .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
+                    (images.color, Some(scene)),
+                )
+            })?;
+            (hdr, Some(mv))
         } else {
-            images.color
+            (images.color, None)
         };
         let metered = if post.is_some()
             && let Some(eye) = self.eye.as_deref()
@@ -1259,6 +1270,11 @@ impl Frame<'_> {
             Some(eye.meter(self.recording.graph(), hdr)?)
         } else {
             None
+        };
+        let hdr = if let Some(p) = post {
+            p.optics(self.recording.graph(), hdr, images.depth, velocity)?
+        } else {
+            hdr
         };
         #[cfg(feature = "vfx")]
         let hdr = if let Some(draw) = vfx.filter(|d| d.sprites()) {

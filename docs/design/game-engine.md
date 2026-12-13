@@ -173,6 +173,19 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Survivor は単体版と同じ3Dシーン、HUD、Renderer の提示・退役処理を使う。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。[サンプルの操作](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#embedded-game)
 
+<a id="camera-post"></a>
+
+## カメラのポスト処理
+
+ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../guides/examples.md#camera-post)を参照。
+
+1. `PostProcessSettings` と `PostProcessVolume` を Rust で指定するか、`shader-planning` を有効にした Renderer の型へ JSON を読み込む。`PostProcessProfile::new` が有限値、レンズと露出の範囲、領域寸法を検査する。領域は優先度の小さい順、同順位なら入力順に適用する。球と軸平行ボックスの内側は重み 1、外側は表面から `blend` m まで滑らかに 0 に落とす。領域ごとに色調、露出補正、ブルーム強度を上書きできる。
+2. 準備時に `PostProcessPrograms::import` へプロファイル、形式、シェーダーの読み込み関数を渡す。`SceneAssets::with_post_programs` と `with_display_programs` を使う。GTAO、SSR、被写界深度、ブラーとフレアには透視投影・1 サンプルの深度を使う。ブラーにはさらに `with_temporal_programs` が必要で、時間的 AA が不要なら `TemporalPrograms::atmosphere_only` を選べる。
+3. 描画前に `frame.set_post_process(profile.camera(eye))?` を呼ぶ。`CameraEffects::focus` では被写体までの距離と重みを指定できる。焦点距離は mm、被写体距離は m、錯乱円の半径上限は描画解像度の画素数で、重み 0 なら被写界深度を省く。シャッター角は 360° を 1 フレームとして、物体とカメラに別の強度を指定する。
+4. 読み直したプロファイルが `programs.supports(&profile)` を満たす場合は準備済みの範囲で差し替える。新しい種類のパス、補助面やより深いブルーム階層が要るときは準備の境界で作り直す。比較時にパスを省略しても、既に確保した補助面や容量は残る。
+
+明るさは露出調整済みの線形 HDR を使う。`adaptation` は最小 EV、最大 EV、暗くする速さ、明るくする速さの順で、速さは EV/秒。色温度とティントによる RGB 補正、リフト・ガンマ・ゲイン、コントラスト、彩度は表示曲線より前に適用する。`sun_flare`、`grain`、`chromatic_pixels`、`vignette` は独立した任意指定で既定は 0。フレアは太陽方向と画面上の遮蔽を利用する。粒子、メニューや字幕は測光の対象外とし、HUD はシャープニングとレンズ処理の後に描く。
+
 <a id="game-vfx"></a>
 
 ## ゲームの視覚効果

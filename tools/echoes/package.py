@@ -76,7 +76,11 @@ def verify(archive):
                         raise ValueError(f"invalid region address {name}")
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
-                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp","object_motion.vert","object_motion.frag",
+                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
+                           "object_motion.vert", "object_motion.frag",
+                           "post_blur.comp", "post_defocus.comp", "post_focus.comp", "post_flare.comp",
+                           "post_trace.comp", "post_zpair.comp", "post_zreduce.comp", "post_reflect.comp",
+                           "post_horizon.comp", "post_occlude.comp", "post_sharpen.comp", "post_lens.comp",
                            "post_extract.comp", "post_down.comp", "post_up.comp", "post_finish.comp", "post_grade.comp",
                            "exposure_meter.comp", "exposure_adapt.frag", "display_agx.frag",
                            "vfx_reset.comp", "vfx_sim.comp", "vfx.vert", "vfx.frag", "vfx_overlay.frag"):
@@ -105,7 +109,7 @@ def build(folder, offline, with_editor=False):
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
         "files": ["*.mesh", "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
-                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json",
+                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
                   "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]
     }), encoding="utf-8")
