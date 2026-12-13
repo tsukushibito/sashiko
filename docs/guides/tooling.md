@@ -112,6 +112,8 @@ cargo test --locked -p sashiko-audio --release --all-features --test acceptance 
 ```
 
 最後の試験には既定の出力機器とデモ素材が必要で、10 分間再生して再接続する。短い確認では環境変数 `AUDIO_SECONDS` に秒数を指定できる。
+Windows では `python -B tools/audio/verify_studio.py target/release/examples/audio-studio.exe "$work" --device` で
+一時的な素材を作り、Tk での試聴、ループ変更、差し替え、保存と書き出しまで検査できる。`--device` を外すと機器がない環境でも CLI を検査できる。
 
 ## cargo-deny
 
