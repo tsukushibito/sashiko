@@ -40,6 +40,7 @@ impl History {
 /// The default atmosphere is transparent.
 #[derive(Clone)]
 pub struct TemporalPrograms {
+    geometry: Option<geometry::GeometryProgram>,
     motion: ManagedProgram,
     resolve: Option<TemporalResolve>,
 }
@@ -50,6 +51,7 @@ impl TemporalPrograms {
         resolve: &[u8],
     ) -> Result<Self, ShaderImportError> {
         Ok(Self {
+            geometry: None,
             motion: program::motion(format, motion)?,
             resolve: Some(TemporalResolve::import(format, resolve)?),
         })
@@ -58,11 +60,34 @@ impl TemporalPrograms {
     /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
     pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
         Ok(Self {
+            geometry: None,
             motion: program::motion(format, motion)?,
             resolve: None,
         })
     }
+    /// Enable per-triangle reprojection. Reserve one vertex count per distinct
+    /// simultaneous skinned stream. Rigid objects need no stream copies.
+    pub fn with_object_motion(
+        mut self,
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+        max_objects: usize,
+        posed_vertex_counts: &[u32],
+    ) -> Result<Self, ShaderImportError> {
+        self.geometry = Some(geometry::GeometryProgram::import(
+            format,
+            vertex,
+            fragment,
+            max_objects,
+            posed_vertex_counts,
+        )?);
+        Ok(self)
+    }
     pub(crate) fn reserve(&self, p: &mut Preparation, [w, h]: [u32; 2]) -> Result<(), GraphError> {
+        if let Some(geometry) = &self.geometry {
+            geometry.reserve(p)?;
+        }
         let desc = ImageDesc::rgba16_float(w, h);
         p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
         p.add_graph_requirements(GraphRequirements {
@@ -113,10 +138,22 @@ pub(crate) struct History {
     last: usize,
     prior: Pose,
     current: Pose,
-    pending: Option<(ImageHandle, ViewInput)>,
+    pending: Option<(Option<ImageHandle>, ViewInput)>,
+    geometry: geometry::GeometryHistory,
 }
 impl History {
+    pub(crate) fn prepared(programs: &TemporalPrograms) -> Box<Self> {
+        Box::new(Self {
+            geometry: programs
+                .geometry
+                .as_ref()
+                .map(geometry::GeometryHistory::new)
+                .unwrap_or_default(),
+            ..Default::default()
+        })
+    }
     pub(crate) fn begin(&mut self) -> &mut Self {
+        self.geometry.begin();
         self.atmosphere = None;
         self.clouds = None;
         self.pending = None;
@@ -129,6 +166,7 @@ impl History {
     }
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         self.cut();
+        self.geometry.close(rt)?;
         for slot in &mut self.images {
             if let Some(image) = slot {
                 rt.delete(image.key())?;
@@ -139,9 +177,12 @@ impl History {
     }
     pub(crate) fn accept(&mut self, submission: &FrameSubmission) -> PipelineResult<()> {
         if let Some((image, view)) = self.pending.take() {
-            let slot = 1 - self.last;
-            self.images[slot] = Some(submission.export_image(image)?);
-            self.last = slot;
+            self.geometry.accept(submission)?;
+            if let Some(image) = image {
+                let slot = 1 - self.last;
+                self.images[slot] = Some(submission.export_image(image)?);
+                self.last = slot;
+            }
             self.view = Some(view);
             self.index = self.index.wrapping_add(1);
             self.prior = self.current;
@@ -238,8 +279,9 @@ impl History {
         view: ViewInput,
         sun: Sun,
         depth: ImageHandle,
-        hdr: ImageHandle,
-    ) -> Result<ImageHandle, GraphError> {
+        images: (ImageHandle, Option<crate::pipeline::SceneInput<'_>>),
+    ) -> Result<(ImageHandle, ImageHandle), GraphError> {
+        let (hdr, geometry) = images;
         let desc = g.image_desc(hdr)?;
         let mut rows = self.constants(view, sun)?;
         if programs.resolve.is_none() {
@@ -277,8 +319,19 @@ impl History {
                 image(1, 1, scene)?,
             ],
         )?;
+        if let (Some(prog), Some(input)) = (&programs.geometry, geometry) {
+            self.geometry.record(
+                g,
+                prog,
+                input,
+                (view, self.view.filter(|_| rows[9][0] > 0.)),
+                depth,
+                velocity,
+            )?;
+        }
         let Some(resolve) = &programs.resolve else {
-            return Ok(scene);
+            self.pending = Some((None, view));
+            return Ok((scene, velocity));
         };
         let previous = if let Some(p) = &self.images[self.last] {
             g.import_image(HISTORY, p)?
@@ -292,8 +345,8 @@ impl History {
         };
         resolve.record(g, scene, velocity, previous, next)?;
         g.export_image(next)?;
-        self.pending = Some((next, view));
-        Ok(next)
+        self.pending = Some((Some(next), view));
+        Ok((next, velocity))
     }
 }
 

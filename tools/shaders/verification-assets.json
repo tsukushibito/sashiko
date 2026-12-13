@@ -150,5 +150,7 @@
   "ao_compact_pbr_all_lights_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "post_horizon.comp": "crates/sashiko-renderer/standard-shaders",
   "post_occlude.comp": "crates/sashiko-renderer/standard-shaders",
-  "post_sharpen.comp": "crates/sashiko-renderer/standard-shaders"
+  "post_sharpen.comp": "crates/sashiko-renderer/standard-shaders",
+  "object_motion.vert": "crates/sashiko-renderer/standard-shaders",
+  "object_motion.frag": "crates/sashiko-renderer/standard-shaders"
 }

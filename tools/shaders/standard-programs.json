@@ -1126,6 +1126,17 @@
         "POST_SHARPEN=1"
       ],
       "group": "standard"
+    },
+    "object_motion.vert": {
+      "source": "post/object_motion.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "object_motion.frag": {
+      "source": "post/object_motion.frag.hlsl",
+      "defines": [],
+      "group": "standard"
     }
   },
   "groups": {

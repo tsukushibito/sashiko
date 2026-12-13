@@ -51,7 +51,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                     high = max(high, sample_rgb);
                 }
             }
-            color = lerp(color, clamp((sum / weight) * scene.Load(int3(min(p, end), 0)).a, low, high), 0.875 * weight);
+            float3 previous_color=(sum / weight)*scene.Load(int3(min(p,end),0)).a;
+            float speed=smoothstep(1.,24.,length(motion.xy));
+            float confidence=1.-0.65*speed;
+            color=lerp(color,clamp(previous_color,low,high),0.875*weight*confidence);
         }
     }
     result[p] = float4(color, motion.w);

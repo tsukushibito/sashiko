@@ -40,6 +40,8 @@
     "post/bloom/bloom_downsample.comp.hlsl": "90e52111c60e083630b1cc147c0c6c03e2e11ffa982c81f115ced9192b7fb08e",
     "post/exposure/exposure_adapt.frag.hlsl": "4d303483514437017a12a0402d2792484c3ee8bdecdfe19b2b8243868b0b49f2",
     "post/exposure/exposure_meter.comp.hlsl": "7272e8add1e2716b521f75917072997dfdb610dc2a8a796b3137f1a7fb5a2b4f",
+    "post/object_motion.frag.hlsl": "99e1e5b65d60f4d662b0d6a8628466b03f490dd1b198b65f95745a1ba6577563",
+    "post/object_motion.vert.hlsl": "e8137c56305a80a933ca62dbd83c25c35072a83084fe04f9952e32e8956c775d",
     "post/output/display_curve.frag.hlsl": "10c136a33b2436557fdb9c72cabfd68271c46c099d06b858bd41ba27ef53aa86",
     "post/output/film_composite.frag.hlsl": "2beb25dd0d8aad8708ee81a735f87014b505b017690d77eca2a04aa85f1ddea5",
     "post/output/pbr_neutral.hlsli": "d1fe44d2eb9ebf56778d7f15f241038a51f9bd29144931ce43597f4f83f73f2c",
@@ -48,7 +50,7 @@
     "post/output/tone_neutral.frag.hlsl": "0496d7c6ed4dd71ea040c7d5df3c2b51dc91321cdb227dc128044af8476f5588",
     "post/post.comp.hlsl": "3f751949cdb46ff3e8a01e133e4a5b9b8e06c5dddafe53a12b19b39da571b4ec",
     "post/temporal_motion.comp.hlsl": "d8385aae642f2f3601a154df2e21b80ed20ffc2e894b39cdf09a9d1a07e1a869",
-    "post/temporal_resolve.comp.hlsl": "24a39590a59dcf9c87e6bf074964ad30aa408df2fc44275e1a09cb40922d6ed4",
+    "post/temporal_resolve.comp.hlsl": "5e369b280aebec1292bf1e8fc00ff9453ff117084bea963c7833f4ea8d2edf9e",
     "shadow/rect_shadow.hlsli": "9d4cc8f1c9914626b883b9a948851a3ff3a89357b7a32c851884cf92a35e553f",
     "shadow/shadow.frag.hlsl": "ee4e04d1f7af65bb5c864ffd7db01f3a11e48822f794f63a4438735f7eaae75f",
     "shadow/shadow.vert.hlsl": "88d5c0eadc1c23fdda76aced62b584573f43b195384be32259b854eb61442623",
@@ -244,9 +246,9 @@
       "spirv-reflection.json": "2bd68a33fb94bde32358fff9a3833e10910cb221b7a58892d0f66bcd0798bcfc"
     },
     "temporal_resolve.comp": {
-      "spv": "b0db564fc15dd00951ecf8120722049a32710a39b58ae83f907e99243419372f",
-      "dxil": "168cdd2a28dcea96d32a9ff6796f9c85a15eaa799d865b428b23a99d480b0327",
-      "reflection.txt": "8b00434080996289170ac6e2d554a1c4a46f5125f31e78f8f9d3af20052c19e2",
+      "spv": "f4edf6fd76e50e486006c00e04fddcf1e5ff635cf48420ed9b129241d3d7dc85",
+      "dxil": "3dfc669676b80e09953f4ed1de853f6f6fc65e553804f9044ca34bd8867facb4",
+      "reflection.txt": "9bddf4fbabce7a619d670ebf2de995f3f4431e89a3d1692312af0565ffbe8b6b",
       "spirv-reflection.json": "426804d858978826f2145ecfe2cb7e3449d45bcb510790c22a89d031ad61d830"
     },
     "gbuffer.vert": {
@@ -992,6 +994,18 @@
       "dxil": "bc473a475e1159c1dcce9fd58155f0d9429866a424affb7be1a8331fb90d37c1",
       "reflection.txt": "0eb4ff1f96f49ffd375e48553e95d18af9f1a89f70d188e9646b24979fd4b316",
       "spirv-reflection.json": "3397ba7796007456f30ff7782cf30a880a53d67c4ca303e556d150f4f5ecf96f"
+    },
+    "object_motion.vert": {
+      "spv": "9e602da94fbd3feb786836f60fce0f2f26710afb9d50e0762d0e5256c62de3f1",
+      "dxil": "5d115ea95b8bcf55dddced98e984407ac0d502e616f9bc4f602a6d4a307c75a5",
+      "reflection.txt": "bd8a1ed8c8fb6a2a7bc1b9da600aef460c3634bd99c5c6f92757b6cc6c3086b5",
+      "spirv-reflection.json": "eee2db56f729cfdaaa2d3e89520837b052ab10bf8eeb9fd0df1e1a880dd89f1a"
+    },
+    "object_motion.frag": {
+      "spv": "cacd09cc56f0cd15a17b3d34f26824f758d09f12baac9eb6bc0539c998833507",
+      "dxil": "765bc7facd275a249943e6c1b38ae0d5406a1c6afd4c240e2b94f73aef6ec76c",
+      "reflection.txt": "50c3b5d66e278926f70fa830f56060a719d3a3f63297866a0b9f90f983caaefb",
+      "spirv-reflection.json": "638c47fc8a6657977c8d1d3ff6131bff0b0e54a00c0e0bb1b8733d5003dc007b"
     }
   },
   "licenses": {
@@ -1000,5 +1014,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "7a077f93e4af2c4bb3d7e2b35705c0fd34a42c6e591efc9bf7b469c33d0dfe8c"
+  "programs_sha256": "ed7ecb38c3625ce332eea725e3dcc6d96fb6324f5643a802201c69dbe8f898f3"
 }

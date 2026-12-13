@@ -135,8 +135,10 @@ pub fn cube() -> Result<MeshData> {
     }
     Ok(MeshData::pbr(&v, &idx)?)
 }
+const SPHERE_STEPS: u32 = 10;
+pub const COSTUME_VERTICES: u32 = (SPHERE_STEPS + 1) * (SPHERE_STEPS * 2 + 1) * BONES as u32;
 fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, irregular: bool) {
-    let steps = 10;
+    let steps = SPHERE_STEPS;
     let offset = v.len() as u32;
     for j in 0..=steps {
         let w = j as f32 / steps as f32;

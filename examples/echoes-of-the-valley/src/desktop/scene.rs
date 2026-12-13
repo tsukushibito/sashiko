@@ -298,11 +298,18 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
-        assets = assets.with_temporal_programs(if fxaa {
+        let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
             temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
-        });
+        };
+        assets = assets.with_temporal_programs(temporal.with_object_motion(
+            format,
+            &read("object_motion.vert")?,
+            &read("object_motion.frag")?,
+            landscape::INSTANCES + 256,
+            &[COSTUME_VERTICES],
+        )?);
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
             assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(
@@ -463,6 +470,13 @@ impl View {
             }
             let mut o = item.o;
             if item.sway {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut key = DefaultHasher::new();
+                (item.pos.to_array().map(f32::to_bits), o.mesh).hash(&mut key);
+                o.motion = Some(temporal::MotionId {
+                    instance: key.finish(),
+                    generation: 1,
+                });
                 let t = 0.037 * g.clock as f32 + item.pos.x() * 0.53 + item.pos.z() * 0.3;
                 let p = o.transform.transform_point([0.; 3]);
                 let axis = |a: Vec3| {
@@ -519,7 +533,6 @@ impl View {
             };
             frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
         }
-        frame.set_motion_volumes(&self.actors.bones)?;
         let effects = if let Some(fx) = &mut self.fx {
             let g = frame.graph();
             let handle = g.import_image(

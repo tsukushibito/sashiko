@@ -76,7 +76,7 @@ def verify(archive):
                         raise ValueError(f"invalid region address {name}")
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
-                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
+                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp","object_motion.vert","object_motion.frag",
                            "post_extract.comp", "post_down.comp", "post_up.comp", "post_finish.comp", "post_grade.comp",
                            "exposure_meter.comp", "exposure_adapt.frag", "display_agx.frag",
                            "vfx_reset.comp", "vfx_sim.comp", "vfx.vert", "vfx.frag", "vfx_overlay.frag"):

@@ -55,6 +55,8 @@ pub enum IndirectShadowSource {
 #[derive(Clone, Copy, Debug)]
 pub struct RenderObject {
     pub mesh: MeshHandle,
+    /// Stable, per-view identity for moving opaque or masked triangles.
+    pub motion: Option<crate::passes::temporal::MotionId>,
     pub lightmap: Option<StaticPlacement>,
     pub material: MaterialHandle,
     /// Optional independent joint pose of this mesh.
@@ -74,6 +76,7 @@ impl RenderObject {
     pub fn new(mesh: MeshHandle, material: MaterialHandle) -> Self {
         Self {
             mesh,
+            motion: None,
             lightmap: None,
             material,
             pose: None,
@@ -85,6 +88,11 @@ impl RenderObject {
             indirect_shadow_source: IndirectShadowSource::Mesh,
             tint: [1.; 4],
         }
+    }
+    #[must_use]
+    pub fn with_motion(mut self, id: crate::passes::temporal::MotionId) -> Self {
+        self.motion = Some(id);
+        self
     }
     pub(crate) fn shadow_source(&self) -> Option<(MeshHandle, Option<crate::mesh::SkinPoseId>)> {
         match self.indirect_shadow_source {

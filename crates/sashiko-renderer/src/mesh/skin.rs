@@ -262,6 +262,14 @@ impl Meshes {
         Ok(pose)
     }
 
+    /// After import_mesh has validated this pose for the recorded draw.
+    pub(crate) fn cpu_pose_bytes(&self, id: SkinPoseId) -> Option<&[u8]> {
+        match &self.poses.get(&id)?.data {
+            PoseData::Cpu { bytes, .. } => Some(bytes),
+            PoseData::Compute(_) => None,
+        }
+    }
+
     pub(crate) fn shadow_count(&self, object: &RenderObject) -> Result<usize, GraphError> {
         let Some((mesh, _)) = object.shadow_source() else {
             return Ok(0);

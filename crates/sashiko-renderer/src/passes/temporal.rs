@@ -12,6 +12,9 @@ use sashiko_renderer_core::{
 mod atmosphere;
 #[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
 mod atmosphere_gpu;
+#[allow(unsafe_code)]
+mod geometry;
+pub use geometry::MotionId;
 mod history;
 #[allow(unsafe_code)]
 mod program;

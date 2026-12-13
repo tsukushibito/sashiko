@@ -462,7 +462,10 @@ impl Renderer {
             .transpose()?;
         Ok(Self {
             config,
-            temporal: frame_programs.temporal.as_ref().map(|_| Box::default()),
+            temporal: frame_programs
+                .temporal
+                .as_ref()
+                .map(crate::passes::temporal::History::prepared),
             programs: frame_programs,
             eye,
             drawing,
@@ -1232,16 +1235,20 @@ impl Frame<'_> {
         let hdr = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
         {
-            h.record(
-                progs,
-                self.recording.graph(),
-                camera.camera,
-                input.sun,
-                images
-                    .depth
-                    .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                images.color,
-            )?
+            self.recording
+                .with_geometry(input, |g, scene| {
+                    h.record(
+                        progs,
+                        g,
+                        camera.camera,
+                        input.sun,
+                        images
+                            .depth
+                            .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
+                        (images.color, Some(scene)),
+                    )
+                })?
+                .0
         } else {
             images.color
         };

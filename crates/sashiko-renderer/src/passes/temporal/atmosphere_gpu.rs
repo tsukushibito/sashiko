@@ -66,7 +66,9 @@ fn check(config: RuntimeConfig) -> Result<()> {
         if clouds {
             history.set_clouds(layer, [0.; 2])?;
         }
-        let output = history.record(&programs, &mut graph, view, sun, z, scene)?;
+        let output = history
+            .record(&programs, &mut graph, view, sun, z, (scene, None))?
+            .0;
         let read = graph.readback_image("atmosphere", output)?;
         let submit = rt.submit(&graph.compile()?)?;
         let mut result = rt

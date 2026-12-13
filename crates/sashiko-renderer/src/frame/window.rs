@@ -171,7 +171,10 @@ impl WindowRenderer {
             presenter,
             renderer: Renderer {
                 config,
-                temporal: frame_programs.temporal.as_ref().map(|_| Box::default()),
+                temporal: frame_programs
+                    .temporal
+                    .as_ref()
+                    .map(crate::passes::temporal::History::prepared),
                 programs: frame_programs,
                 drawing,
                 eye,
