@@ -60,6 +60,8 @@ def verify(archive):
         if (manifest["executable"] not in expected or len(reader.namelist()) != len(expected) + 1
                 or set(reader.namelist()) != set(expected) | {"sashiko-package.json"}):
             raise ValueError("incomplete archive")
+        if "balanced" not in json.loads(reader.read("valley/postprocess.json")):
+            raise ValueError("missing post-processing profile")
         effects = json.loads(reader.read("valley/vfx.json"))
         if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
             raise ValueError("missing VFX atlas")
@@ -75,6 +77,8 @@ def verify(archive):
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
                            "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
+                           "post_extract.comp", "post_down.comp", "post_up.comp", "post_finish.comp", "post_grade.comp",
+                           "exposure_meter.comp", "exposure_adapt.frag", "display_agx.frag",
                            "vfx_reset.comp", "vfx_sim.comp", "vfx.vert", "vfx.frag", "vfx_overlay.frag"):
                 name = f"valley/shaders/{api}/{shader}.{suffix}"
                 if name not in expected:

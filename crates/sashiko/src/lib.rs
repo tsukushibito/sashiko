@@ -47,3 +47,5 @@ pub mod space;
 pub mod ui;
 #[cfg(feature = "rendering")]
 pub mod view;
+#[cfg(feature = "rendering")]
+pub use sashiko_renderer::passes::post as post_process;

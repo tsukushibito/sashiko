@@ -110,5 +110,10 @@
   "vfx_sim.comp": "crates/sashiko-renderer/standard-shaders",
   "vfx.vert": "crates/sashiko-renderer/standard-shaders",
   "vfx.frag": "crates/sashiko-renderer/standard-shaders",
-  "vfx_overlay.frag": "crates/sashiko-renderer/standard-shaders"
+  "vfx_overlay.frag": "crates/sashiko-renderer/standard-shaders",
+  "post_extract.comp": "crates/sashiko-renderer/standard-shaders",
+  "post_down.comp": "crates/sashiko-renderer/standard-shaders",
+  "post_up.comp": "crates/sashiko-renderer/standard-shaders",
+  "post_finish.comp": "crates/sashiko-renderer/standard-shaders",
+  "post_grade.comp": "crates/sashiko-renderer/standard-shaders"
 }

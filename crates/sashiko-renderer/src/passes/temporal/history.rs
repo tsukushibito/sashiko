@@ -178,12 +178,15 @@ impl History {
     fn constants(&self, view: ViewInput, sun: Sun) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
         data[..4].copy_from_slice(&inverse(view.clip_from_world())?);
-        if let Some(last) = self
-            .view
-            .filter(|v| v.pre_exposure == view.pre_exposure && self.prior.len == self.current.len)
-        {
+        if let Some(last) = self.view.filter(|v| {
+            self.prior.len == self.current.len
+                && (0.0625..=16.).contains(&(view.pre_exposure / v.pre_exposure))
+        }) {
             data[4..8].copy_from_slice(&last.clip_from_world());
-            data[9][..2].copy_from_slice(&[1., self.current.len as f32]);
+            data[9][..2].copy_from_slice(&[
+                view.pre_exposure / last.pre_exposure,
+                self.current.len as f32,
+            ]);
             for (i, region) in data[10..]
                 .as_chunks_mut::<7>()
                 .0
@@ -363,7 +366,10 @@ mod tests {
         assert_eq!(data[11], [0.5, 0., 0., -4.5]);
         assert_eq!(data[14], [1., 0., 0., 0.]);
         view.pre_exposure *= 2.;
+        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 2.);
+        view.pre_exposure *= 32.;
         assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
+        view.pre_exposure /= 32.;
         view.pre_exposure *= 0.5;
         h.cut();
         assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);

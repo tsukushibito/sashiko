@@ -156,6 +156,7 @@ impl FrameDestination {
 pub(crate) struct FramePrograms {
     #[cfg(feature = "vfx")]
     pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
+    pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
@@ -283,6 +284,12 @@ impl Renderer {
         #[cfg(feature = "vfx")]
         if let Some(progs) = &programs.vfx {
             progs.reserve(prep, config.samples)?;
+        }
+        if let Some(post) = &programs.post {
+            if config.display.is_none() {
+                return Err("camera post requires a display curve".into());
+            }
+            post.reserve(prep, scene.extent)?;
         }
         if let Some(progs) = &programs.temporal {
             if !matches!(
@@ -775,6 +782,7 @@ impl Renderer {
             vfx_overlays: 0,
             linear: None,
             raw_film: None,
+            post: None,
             standard_radiance,
             temporal: self
                 .temporal
@@ -933,6 +941,7 @@ pub struct Frame<'a> {
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
     raw_film: Option<ImageHandle>,
+    post: Option<crate::passes::post::CameraEffects>,
     standard_radiance: bool,
     delta: Option<f32>,
     scene_scale: Option<f32>,
@@ -978,6 +987,35 @@ impl Frame<'_> {
         if let Some(h) = self.temporal.as_mut() {
             h.set_pose(transforms)?;
         }
+        Ok(())
+    }
+    /// Set a validated per-view profile before recording the scene.
+    pub fn set_post_process(
+        &mut self,
+        camera: crate::passes::post::CameraEffects,
+    ) -> Result<(), GraphError> {
+        if self.programs.post.is_none() || self.linear.is_some() || self.film_capture {
+            return Err(GraphError::invalid_input(
+                "set camera effects before drawing a prepared display view",
+            ));
+        }
+        let eye = self
+            .eye
+            .as_mut()
+            .ok_or_else(|| GraphError::invalid_input("missing display curve"))?;
+        let s = camera.settings();
+        let mode = if s.auto_exposure {
+            output::ExposureMode::Auto
+        } else {
+            output::ExposureMode::Fixed(s.exposure_ev)
+        };
+        if eye.settings.mode != mode {
+            eye.cut = true;
+            eye.locked = false;
+        }
+        eye.settings.mode = mode;
+        eye.settings.compensation_ev = s.compensation_ev;
+        self.post = Some(camera);
         Ok(())
     }
     /// Use the simulation clock for replayable exposure adaptation.
@@ -1162,6 +1200,13 @@ impl Frame<'_> {
             input.decals = vfx.and_then(|d| d.decals());
             input
         };
+        let post = self
+            .programs
+            .post
+            .as_ref()
+            .zip(self.post)
+            .map(|(p, settings)| p.begin(self.recording.graph(), settings))
+            .transpose()?;
         let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
@@ -1184,6 +1229,14 @@ impl Frame<'_> {
         } else {
             images.color
         };
+        let metered = if post.is_some()
+            && let Some(eye) = self.eye.as_deref()
+            && eye.settings.mode == output::ExposureMode::Auto
+        {
+            Some(eye.meter(self.recording.graph(), hdr)?)
+        } else {
+            None
+        };
         #[cfg(feature = "vfx")]
         let hdr = if let Some(draw) = vfx.filter(|d| d.sprites()) {
             let g = self.recording.graph();
@@ -1203,6 +1256,11 @@ impl Frame<'_> {
         if self.film_capture {
             self.raw_film = Some(hdr);
         }
+        let hdr = if let Some(p) = &post {
+            p.hdr(self.recording.graph(), hdr)?
+        } else {
+            hdr
+        };
         let view = self.graph().image_view(hdr, 0, 0)?;
         let scaled = self.camera.extent != self.output_extent;
         let target = if scaled {
@@ -1224,7 +1282,17 @@ impl Frame<'_> {
             } else {
                 hdr
             };
-            self.update = eye.draw(g, source, target, scale, gain, self.delta)?;
+            self.update = eye.draw(
+                g,
+                source,
+                target,
+                scale,
+                gain,
+                self.delta,
+                metered,
+                self.post
+                    .map_or([-24., 4., 3., 1.], |p| p.settings().adaptation),
+            )?;
         } else if let Some((film, program)) = film {
             output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;
             if self.film_capture {

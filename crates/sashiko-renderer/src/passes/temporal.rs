@@ -1,6 +1,6 @@
 //! Optional temporal resolve for opaque, scene-linear RGB before tone mapping.
 //! Keep a separate history pair per view. Advance it only on successful submission.
-//! A camera cut, resize, changed exposure scale or lost object correspondence
+//! A camera cut, resize, large exposure cut or lost object correspondence
 //! requires a zero previous depth. All inputs must be initialized, even on reset.
 use crate::{pbr::ViewInput, shader_assets::ShaderFormat};
 use sashiko_renderer_core::{
@@ -126,6 +126,7 @@ impl TemporalResolve {
         plan.reserve_dispatch(PASS, &self.0)
     }
 
+    /// Scene alpha is current / previous pre-exposure (1 for unscaled color).
     /// Previous and destination alpha store linear depth, not opacity. The
     /// destination can feed another pass and/or be exported as the next history.
     pub fn record(

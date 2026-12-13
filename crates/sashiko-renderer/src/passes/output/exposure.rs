@@ -207,6 +207,17 @@ impl Eye {
         self.cut = false;
         Ok(())
     }
+    pub fn meter(&self, g: &mut Graph, hdr: ImageHandle) -> Result<ImageHandle, GraphError> {
+        let meter = g.image(METER, scalar())?;
+        g.dispatch(
+            METER,
+            &self.programs.meter,
+            &[binding(g, hdr, 0, 0)?, binding(g, meter, 1, 0)?],
+        )?;
+        Ok(meter)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         g: &mut Graph,
@@ -215,6 +226,8 @@ impl Eye {
         scale: f32,
         pre_exposure: f32,
         delta: Option<f32>,
+        metered: Option<ImageHandle>,
+        limits: [f32; 4],
     ) -> Result<Option<Update>, GraphError> {
         let scale = (scale * self.settings.compensation_ev.exp2()) / pre_exposure;
         let mut update = None;
@@ -222,12 +235,10 @@ impl Eye {
             ExposureMode::Fixed(ev) => (scale * ev.exp2(), hdr),
             ExposureMode::Auto => {
                 let now = Instant::now();
-                let meter = g.image(METER, scalar())?;
-                g.dispatch(
-                    METER,
-                    &self.programs.meter,
-                    &[binding(g, hdr, 0, 0)?, binding(g, meter, 1, 0)?],
-                )?;
+                let meter = match metered {
+                    Some(image) => image,
+                    None => self.meter(g, hdr)?,
+                };
                 let slot = 1 - self.last;
                 let previous = if let Some(p) = &self.images[self.last] {
                     g.import_image(HISTORY, p)?
@@ -259,6 +270,10 @@ impl Eye {
                         reset,
                         u32::from(self.locked),
                         pre_exposure.log2().to_bits(),
+                        limits[0].to_bits(),
+                        limits[1].to_bits(),
+                        limits[2].to_bits(),
+                        limits[3].to_bits(),
                     ],
                 )?;
                 g.export_image(destination)?;

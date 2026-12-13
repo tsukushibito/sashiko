@@ -117,6 +117,13 @@ impl<'a> SceneAssets<'a> {
 
     /// Enable atmospheric composition with optional temporal reconstruction
     /// for perspective views with single-sample depth.
+    pub fn with_post_programs(
+        mut self,
+        programs: crate::passes::post::PostProcessPrograms,
+    ) -> Self {
+        self.frame_programs.post = Some(programs);
+        self
+    }
     pub fn with_temporal_programs(
         mut self,
         programs: crate::passes::temporal::TemporalPrograms,

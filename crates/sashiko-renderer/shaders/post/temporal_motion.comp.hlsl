@@ -155,7 +155,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (sky) old = float4(ray,0.);
     float4 previous=old_clip[0]*old.x+old_clip[1]*old.y+old_clip[2]*old.z+old_clip[3]*old.w;
     float2 delta=(previous.xy/max(previous.w,0.0001)-clip)*float2(w,h)*0.5;
-    bool use_history=options.x>0.5 && previous.w>0 && all(abs(delta)<65504.)
+    bool use_history=options.x>0. && previous.w>0 && all(abs(delta)<65504.)
         && (sky || (d<1 && previous.z>=0 && previous.z<=previous.w));
     // A distinct far-depth sentinel permits rotation-only sky reprojection.
     float prior = sky ? 65504. : min(previous.w,65504.);
@@ -173,5 +173,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         color = aerial(air,color,dir.y,distance_m,sky);
         color = clouds(color,air,dir,distance_m,mu,float2(p));
     }
-    atmosphere[p]=float4(min(color,65504.),1);
+    atmosphere[p]=float4(min(color,65504.),options.x>0 ? options.x : 1.);
 }

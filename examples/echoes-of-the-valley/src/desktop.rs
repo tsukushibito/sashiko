@@ -386,6 +386,10 @@ impl WindowGame<Controls> for Session {
         };
         for _ in 0..count {
             let mut cmd = controls::sample(inputs, self.menu.settings.sensitivity);
+            if cmd.reload_post || cmd.toggle_post {
+                self.view
+                    .change_post(cmd.reload_post, cmd.toggle_post, &mut self.renderer)?;
+            }
             if let Some(p) = &mut self.pilot {
                 if self.menu.page != Page::Play {
                     inputs.request_quit();
@@ -627,6 +631,7 @@ pub fn run() -> Result<()> {
         backend,
         camera,
         has("--fxaa"),
+        scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),
         !has("--no-vfx"),
     )?;

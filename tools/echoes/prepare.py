@@ -207,6 +207,7 @@ def effects(out):
     rgba[:, :, 3] = np.rint(alpha*255)
     texture(out, "valley-fx", Image.fromarray(rgba), False)
     shutil.copy(GAME / "vfx.json", out)
+    shutil.copy(GAME / "postprocess.json", out)
 
 
 def letters(out):

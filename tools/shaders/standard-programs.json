@@ -774,6 +774,41 @@
         "SCREEN=1"
       ],
       "group": "standard"
+    },
+    "post_extract.comp": {
+      "source": "post/post.comp.hlsl",
+      "defines": [
+        "POST_EXTRACT=1"
+      ],
+      "group": "standard"
+    },
+    "post_down.comp": {
+      "source": "post/post.comp.hlsl",
+      "defines": [
+        "POST_DOWN=1"
+      ],
+      "group": "standard"
+    },
+    "post_up.comp": {
+      "source": "post/post.comp.hlsl",
+      "defines": [
+        "POST_UP=1"
+      ],
+      "group": "standard"
+    },
+    "post_finish.comp": {
+      "source": "post/post.comp.hlsl",
+      "defines": [
+        "POST_FINISH=1"
+      ],
+      "group": "standard"
+    },
+    "post_grade.comp": {
+      "source": "post/post.comp.hlsl",
+      "defines": [
+        "POST_GRADE=1"
+      ],
+      "group": "standard"
     }
   },
   "groups": {

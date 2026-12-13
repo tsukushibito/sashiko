@@ -34,7 +34,9 @@ use std::{
 mod actors;
 mod effects;
 mod landscape;
+mod post;
 mod stream;
+pub use post::Post;
 
 #[derive(Clone, Copy)]
 struct Piece {
@@ -211,6 +213,7 @@ impl Library {
 }
 
 pub struct View {
+    post: Post,
     fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
@@ -226,12 +229,14 @@ pub struct View {
     bounds: Bounds,
 }
 impl View {
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         folder: &Path,
         window: Arc<sashiko::window::NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
         fxaa: bool,
+        mut post: Post,
         clear_sky: bool,
         vfx: bool,
     ) -> Result<(Self, WindowRenderer)> {
@@ -249,6 +254,8 @@ impl View {
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
+        let fxaa =
+            fxaa || (post.active && post.quality == sashiko::post_process::PostProcessQuality::Low);
         let output = SdrOutput::display(fxaa);
         let mut config = StandardConfig::new(camera.extent);
         config.fxaa = fxaa;
@@ -281,6 +288,15 @@ impl View {
                 Some(&read(CanvasFragment::Image.module())?),
                 Some(&read(CanvasFragment::Fill.module())?),
             )?);
+        if post.active {
+            let p = sashiko::post_process::PostProcessPrograms::import(
+                &post.profile,
+                format,
+                |n| -> Result<_> { Ok(read(n)?) },
+            )?;
+            post.programs = Some(p.clone());
+            assets = assets.with_post_programs(p);
+        }
         let motion = read(temporal::MOTION_MODULE)?;
         assets = assets.with_temporal_programs(if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
@@ -325,6 +341,7 @@ impl View {
             prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            post,
             fx,
             lib,
             landscape,
@@ -483,6 +500,9 @@ impl View {
         // Blend by camera location, keeping distant ridges in cool air and
         // passing through amber dust near the western ruins.
         let eye = game.view.eye;
+        if self.post.active {
+            frame.set_post_process(self.post.profile.camera(frame.scene_view().camera.eye()))?;
+        }
         let dust = 1. - dist(eye, [-158., 42.]) / 125.;
         let mist = 1. - dist(eye, [160., 10.]) / 96.;
         let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();

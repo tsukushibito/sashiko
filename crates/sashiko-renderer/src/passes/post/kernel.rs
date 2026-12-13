@@ -1,0 +1,72 @@
+use super::*;
+use sashiko_renderer_core::{
+    ImageFormat,
+    program::{
+        BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
+        ShaderImportError, ShaderStages,
+    },
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pass {
+    Extract,
+    Down,
+    Up,
+    Finish,
+    Grade,
+}
+impl Pass {
+    pub(super) fn layout(self) -> (&'static str, &'static [BindingType]) {
+        use BindingType::SampledImage as Color;
+        match self {
+            Self::Extract => ("post_extract.comp", &[Color]),
+            Self::Down => ("post_down.comp", &[Color]),
+            Self::Up => ("post_up.comp", &[Color, Color]),
+            Self::Finish => ("post_finish.comp", &[Color, Color]),
+            Self::Grade => ("post_grade.comp", &[Color]),
+        }
+    }
+    pub(super) fn import(
+        self,
+        format: ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<ManagedProgram, ShaderImportError> {
+        let (name, images) = self.layout();
+        let shaders = crate::shader_assets::module(format, name, bytes, &[])?;
+        let slot = |group, binding, kind, min_size| BindingLayout {
+            group,
+            binding,
+            kind,
+            stages: ShaderStages::COMPUTE,
+            min_size,
+        };
+        let mut bindings = vec![slot(0, 0, BindingType::Uniform, SIZE)];
+        for (i, &kind) in images.iter().enumerate() {
+            bindings.push(slot(0, i as u32 + 1, kind, 0));
+        }
+        bindings.push(slot(
+            1,
+            0,
+            BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+            0,
+        ));
+        let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
+        // SAFETY: the digest selects the fixed ABI above. The 8x8 kernel bounds
+        // every read by the selected input and writes only its own output pixel.
+        unsafe {
+            ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                entry: "main",
+                workgroup_size: [8, 8, 1],
+                bindings: &bindings,
+                dispatch: DispatchContract {
+                    workgroups: DispatchWorkgroups::Image2d {
+                        group: 1,
+                        binding: 0,
+                    },
+                    bytes: &sizes,
+                },
+                shaders,
+            })
+        }
+    }
+}

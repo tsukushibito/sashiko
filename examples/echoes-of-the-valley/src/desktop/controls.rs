@@ -5,6 +5,8 @@ use sashiko::{
 };
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Act {
+    ReloadPost,
+    TogglePost,
     Left,
     Right,
     Up,
@@ -84,6 +86,8 @@ pub fn controls() -> Controls {
         (key::X, Remove),
         #[cfg(feature = "editor")]
         (key::V, Debug),
+        (Button::Key(63), ReloadPost),
+        (Button::Key(64), TogglePost),
         (key::TAB, Guide),
         (key::ESCAPE, Pause),
         (key::ENTER, Confirm),
@@ -111,6 +115,8 @@ pub struct Command {
     pub input: Input,
     #[cfg(feature = "editor")]
     pub tool: Option<Act>,
+    pub reload_post: bool,
+    pub toggle_post: bool,
     pub pause: bool,
     pub back: bool,
     pub select: bool,
@@ -144,6 +150,8 @@ pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
         ]
         .into_iter()
         .find(|a| b.pressed(*a)),
+        reload_post: b.pressed(ReloadPost),
+        toggle_post: b.pressed(TogglePost),
         pause: b.pressed(Pause),
         back: b.pressed(Back),
         select: b.pressed(Confirm),

@@ -1,0 +1,113 @@
+{
+  "low": {
+    "bloom": 0.035,
+    "threshold": 1.35,
+    "adaptation": [
+      -14.5,
+      -10.5,
+      3.0,
+      1.5
+    ],
+    "compensation_ev": -0.15,
+    "grade": {
+      "kelvin": 6350,
+      "saturation": 1.04,
+      "contrast": 1.01
+    }
+  },
+  "balanced": {
+    "bloom": 0.065,
+    "threshold": 1.35,
+    "adaptation": [
+      -14.5,
+      -10.5,
+      3.0,
+      1.5
+    ],
+    "compensation_ev": -0.15,
+    "grade": {
+      "kelvin": 6350,
+      "saturation": 1.04,
+      "contrast": 1.01
+    }
+  },
+  "high": {
+    "bloom": 0.08,
+    "threshold": 1.35,
+    "adaptation": [
+      -14.5,
+      -10.5,
+      3.0,
+      1.5
+    ],
+    "compensation_ev": -0.15,
+    "grade": {
+      "kelvin": 6350,
+      "saturation": 1.04,
+      "contrast": 1.01
+    }
+  },
+  "volumes": [
+    {
+      "center": [
+        -158,
+        6,
+        42
+      ],
+      "shape": {
+        "sphere": {
+          "radius": 26
+        }
+      },
+      "blend": 52,
+      "priority": 1,
+      "grade": {
+        "kelvin": 5800,
+        "saturation": 1.06
+      }
+    },
+    {
+      "center": [
+        160,
+        4,
+        10
+      ],
+      "shape": {
+        "sphere": {
+          "radius": 20
+        }
+      },
+      "blend": 44,
+      "priority": 1,
+      "grade": {
+        "kelvin": 7150,
+        "saturation": 0.96
+      }
+    },
+    {
+      "center": [
+        40,
+        14,
+        -98
+      ],
+      "shape": {
+        "box": {
+          "half_extent": [
+            6,
+            15,
+            19
+          ]
+        }
+      },
+      "blend": 8,
+      "priority": 2,
+      "compensation_ev": 0.45,
+      "bloom": 0.085,
+      "grade": {
+        "kelvin": 7350,
+        "saturation": 0.88,
+        "contrast": 1.03
+      }
+    }
+  ]
+}

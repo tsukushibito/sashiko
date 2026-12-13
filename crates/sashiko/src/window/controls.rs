@@ -78,6 +78,8 @@ impl<A: Eq + Copy> WindowControls for WindowInput<A> {
             KeyCode::Backspace => 42,
             KeyCode::Tab => 43,
             KeyCode::Space => 44,
+            KeyCode::F6 => 63,
+            KeyCode::F7 => 64,
             KeyCode::ArrowRight => 79,
             KeyCode::ArrowLeft => 80,
             KeyCode::ArrowDown => 81,
