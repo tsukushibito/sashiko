@@ -11,6 +11,13 @@ use windows_core::{IUnknown, Interface};
 pub struct D3D12ExternalDevice(Arc<DeviceOwner>);
 
 impl D3D12ExternalDevice {
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(in crate::backends::d3d12) fn owns(&self, owner: &DeviceOwner) -> bool {
+        std::ptr::eq(self.0.as_ref(), owner)
+    }
     pub fn device(&self) -> IUnknown {
         self.0
             .raw

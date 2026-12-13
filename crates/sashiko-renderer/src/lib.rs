@@ -57,7 +57,11 @@
 pub use sashiko_renderer_core as core;
 
 pub mod canvas;
-#[cfg(feature = "vulkan")]
+#[cfg(any(
+    feature = "vulkan",
+    feature = "webgpu",
+    all(feature = "d3d12", windows)
+))]
 pub mod ddgi;
 pub mod ddgi_sdf;
 mod frame;

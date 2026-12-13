@@ -10,7 +10,7 @@ layout(std430, binding = 1) buffer History { vec4 atlas[]; };
 #define REGIONAL_BINDING 2
 #define REGIONAL_ACCESS readonly
 #include "regional-state.glsl"
-layout(std430, binding = 3) writeonly buffer Selection { uvec2 keys[]; };
+layout(std430, binding = 3) DDGI_OUTPUT buffer Selection { uvec2 keys[]; };
 
 // One invocation owns a cell's vote. Keep the FP32 addition order stable
 // across workgroups, including partial cells and rings that wrap mid-cell.

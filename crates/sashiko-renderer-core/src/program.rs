@@ -68,6 +68,7 @@ pub struct ShaderBinaries<V, D = V> {
     vulkan: Option<V>,
 
     d3d12: Option<D>,
+    dispatch_info: bool,
     #[cfg(feature = "webgpu")]
     wgsl: Option<V>,
     #[cfg(feature = "webgpu")]
@@ -78,6 +79,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn vulkan(spirv: V) -> Self {
         Self {
             raster_assets: None,
+            dispatch_info: false,
             vulkan: Some(spirv),
 
             d3d12: None,
@@ -91,6 +93,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn d3d12(dxil: D) -> Self {
         Self {
             raster_assets: None,
+            dispatch_info: false,
             vulkan: None,
 
             d3d12: Some(dxil),
@@ -104,6 +107,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn both(spirv: V, dxil: D) -> Self {
         Self {
             raster_assets: None,
+            dispatch_info: false,
             vulkan: Some(spirv),
 
             d3d12: Some(dxil),
@@ -114,6 +118,14 @@ impl<V, D> ShaderBinaries<V, D> {
         }
     }
 
+    /// Compute-only DXIL ABI at b15, space 0. Seven DWORDs contain
+    /// bound buffer sizes by register, followed by the dispatch X count.
+    /// Root SRV/UAVs do not otherwise carry array lengths.
+    pub const fn with_d3d12_dispatch_info(mut self) -> Self {
+        self.dispatch_info = true;
+        self
+    }
+
     /// Logical stages selected by a CPU-only raster template.
     pub const fn raster_assets(&self) -> Option<&'static RasterStageAssets> {
         self.raster_assets
@@ -122,6 +134,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn named_raster(assets: &'static RasterStageAssets) -> Self {
         Self {
             raster_assets: Some(assets),
+            dispatch_info: false,
             #[cfg(feature = "webgpu")]
             nonfiltering: assets.nonfiltering,
             vulkan: None,
@@ -135,6 +148,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn metadata_only() -> Self {
         Self {
             raster_assets: None,
+            dispatch_info: false,
             vulkan: None,
 
             d3d12: None,
@@ -151,6 +165,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn webgpu(wgsl: V, nonfiltering: &'static [(u32, u32)]) -> Self {
         Self {
             raster_assets: None,
+            dispatch_info: false,
             vulkan: None,
 
             d3d12: None,
@@ -184,6 +199,7 @@ impl<V, D> ShaderBinaries<V, D> {
     ) -> ShaderBinaries<U, E> {
         ShaderBinaries {
             raster_assets: self.raster_assets,
+            dispatch_info: self.dispatch_info,
             vulkan: self.vulkan.map(&mut stage),
 
             d3d12: self.d3d12.map(d3d12),
@@ -205,6 +221,7 @@ impl<V, D> ShaderBinaries<V, D> {
     fn as_ref(&self) -> ShaderBinaries<&V, &D> {
         ShaderBinaries {
             raster_assets: self.raster_assets,
+            dispatch_info: self.dispatch_info,
             vulkan: self.vulkan.as_ref(),
 
             d3d12: self.d3d12.as_ref(),
@@ -509,7 +526,7 @@ pub(crate) struct BufferRange {
 /// embedded shaders or [`Self::from_trusted_owned_descriptor`] for loaded shaders.
 #[derive(Clone)]
 pub struct ManagedProgram {
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     scene: Option<StaticRayQueryScene>,
     manifest: ProgramAsset<ComputeProgramDescriptor<'static>, OwnedComputeProgram>,
 }
@@ -525,30 +542,91 @@ pub struct ComputeProgramDescriptor<'a, B = &'a [u8]> {
     pub shaders: ShaderBinaries<B>,
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 pub(crate) const RAY_QUERY_BINDING: u32 = 15;
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 impl std::fmt::Debug for StaticRayQueryScene {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StaticRayQueryScene")
-            .field("handle", &self.handle)
+            .field("primitive_count", &self.primitive_count)
             .finish_non_exhaustive()
     }
 }
 
 /// One immutable, completed TLAS and all BLAS referenced by its instances.
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 #[derive(Clone)]
 pub struct StaticRayQueryScene {
-    pub(crate) device: crate::vulkan::VulkanExternalDevice,
-    pub(crate) handle: ash::vk::AccelerationStructureKHR,
+    binding: SceneBinding,
     primitive_count: std::num::NonZeroU32,
     pub(crate) lifetime: Arc<dyn Send + Sync>,
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+#[derive(Clone)]
+enum SceneBinding {
+    #[cfg(feature = "vulkan")]
+    Vulkan(
+        crate::vulkan::VulkanExternalDevice,
+        ash::vk::AccelerationStructureKHR,
+    ),
+    #[cfg(all(feature = "d3d12", windows))]
+    Dxr(crate::d3d12::D3D12ExternalDevice, u64),
+}
+
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 impl StaticRayQueryScene {
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn vulkan(
+        &self,
+    ) -> Option<(
+        &crate::vulkan::VulkanExternalDevice,
+        ash::vk::AccelerationStructureKHR,
+    )> {
+        match &self.binding {
+            SceneBinding::Vulkan(device, handle) => Some((device, *handle)),
+            #[cfg(all(feature = "d3d12", windows))]
+            _ => None,
+        }
+    }
+
+    #[cfg(all(feature = "d3d12", windows))]
+    pub(crate) fn from_dxr(
+        device: crate::d3d12::D3D12ExternalDevice,
+        address: u64,
+        primitive_count: std::num::NonZeroU32,
+        lifetime: Arc<dyn Send + Sync>,
+    ) -> Self {
+        Self {
+            binding: SceneBinding::Dxr(device, address),
+            primitive_count,
+            lifetime,
+        }
+    }
+
+    #[cfg(all(feature = "d3d12", windows))]
+    pub(crate) fn dxr(&self) -> Option<(&crate::d3d12::D3D12ExternalDevice, u64)> {
+        match &self.binding {
+            SceneBinding::Dxr(device, address) => Some((device, *address)),
+            #[cfg(feature = "vulkan")]
+            _ => None,
+        }
+    }
+
+    fn compatible_device(&self, other: &Self) -> bool {
+        match (&self.binding, &other.binding) {
+            #[cfg(feature = "vulkan")]
+            (SceneBinding::Vulkan(a, _), SceneBinding::Vulkan(b, _)) => {
+                a.device().handle() == b.device().handle()
+            }
+            #[cfg(all(feature = "d3d12", windows))]
+            (SceneBinding::Dxr(a, _), SceneBinding::Dxr(b, _)) => a.same_owner(b),
+            #[cfg(all(feature = "d3d12", windows, feature = "vulkan"))]
+            _ => false,
+        }
+    }
+
     /// Exclusive upper bound on instance custom index plus local triangle index.
     pub fn primitive_count(&self) -> std::num::NonZeroU32 {
         self.primitive_count
@@ -562,6 +640,7 @@ impl StaticRayQueryScene {
     /// and visible to compute AS reads on the runtime queue. The guard must own
     /// the TLAS and every referenced BLAS and allocation; none may be updated,
     /// aliased, compacted or destroyed while any guard reference remains.
+    #[cfg(feature = "vulkan")]
     pub unsafe fn new(
         device: crate::vulkan::VulkanExternalDevice,
         handle: ash::vk::AccelerationStructureKHR,
@@ -569,8 +648,7 @@ impl StaticRayQueryScene {
         lifetime: Arc<dyn Send + Sync>,
     ) -> Self {
         Self {
-            device,
-            handle,
+            binding: SceneBinding::Vulkan(device, handle),
             primitive_count,
             lifetime,
         }
@@ -989,7 +1067,7 @@ impl ManagedProgram {
         descriptor: &'static ComputeProgramDescriptor<'static>,
     ) -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(descriptor),
         }
@@ -1002,7 +1080,17 @@ impl ManagedProgram {
     /// # Safety
     ///
     /// The complete shader, ABI and execution requirements of
-    /// [`Self::from_trusted_descriptor`] apply to the loaded bytes. Import checks
+    /// [`Self::from_trusted_descriptor`] apply to the loaded bytes, with these
+    /// extensions for reviewed compute modules:
+    /// - Workgroup storage must have a fixed footprint within both 16 KiB
+    ///   and the target limit, including alignment. All reads must follow
+    ///   initialization. All invocations must reach each group barrier in
+    ///   uniform control flow, including inactive lanes in partial groups.
+    /// - [`ShaderBinaries::with_d3d12_dispatch_info`] permits only the declared
+    ///   eight root constants at b15 in space 0 in addition to the binding
+    ///   table. Buffer addresses must stay inside the bound byte ranges.
+    ///
+    /// Import checks
     /// the descriptor shape and selected binary headers. The caller must
     /// establish the bytecode validity, its exact match to the declared ABI and
     /// dispatch footprint, and all documented shader behavior before import.
@@ -1011,33 +1099,37 @@ impl ManagedProgram {
     ) -> Result<Self, ShaderImportError> {
         Self::import_compute(
             descriptor,
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             None,
         )
     }
 
-    /// Import a Vulkan-only compute kernel querying an immutable scene.
+    /// Import a native compute kernel querying an immutable scene.
     ///
     /// # Safety
-    /// All owned descriptor requirements apply with one additional read-only
-    /// resource at set 0, binding 15: a single accelerationStructureEXT.
+    /// The owned descriptor contract applies with Vulkan Ray Query SPIR-V
+    /// targeting Vulkan 1.2 or DXR 1.1 compute shader model 6.5. The one
+    /// additional read-only resource is an immutable TLAS at set 0,
+    /// binding 15 (DXR t15 in space 0).
     /// The kernel must be safe for every same-device TLAS with the same hit ID bound.
     /// No other shader-derived address is permitted. The caller must account
     /// for this scene's possible hit IDs in its buffer access guarantees.
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub unsafe fn from_trusted_ray_query_descriptor<B: Into<Box<[u8]>>>(
         descriptor: ComputeProgramDescriptor<'_, B>,
         scene: StaticRayQueryScene,
     ) -> Result<Self, ShaderImportError> {
-        if descriptor.shaders.vulkan.is_none() || descriptor.shaders.d3d12.is_some() {
-            return Err(ShaderImportError::InvalidDescriptor(
-                "ray query requires Vulkan only",
-            ));
+        let mut descriptor = descriptor;
+        match &scene.binding {
+            #[cfg(feature = "vulkan")]
+            SceneBinding::Vulkan(..) => descriptor.shaders.d3d12 = None,
+            #[cfg(all(feature = "d3d12", windows))]
+            SceneBinding::Dxr(..) => descriptor.shaders.vulkan = None,
         }
         #[cfg(feature = "webgpu")]
         if descriptor.shaders.wgsl.is_some() {
             return Err(ShaderImportError::InvalidDescriptor(
-                "ray query requires Vulkan only",
+                "ray query requires a native backend",
             ));
         }
         if descriptor
@@ -1052,17 +1144,17 @@ impl ManagedProgram {
         Self::import_compute(descriptor, Some(scene))
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub(crate) fn ray_query_scene(&self) -> Option<&StaticRayQueryScene> {
         self.scene.as_ref()
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn uses_ray_query(&self) -> bool {
         self.scene.is_some()
     }
 
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub(crate) fn without_ray_query_scene(&self) -> Self {
         Self {
             manifest: self.manifest.clone(),
@@ -1072,7 +1164,7 @@ impl ManagedProgram {
 
     /// Select a completed TLAS for subsequent dispatches of this kernel.
     /// Earlier Graphs retain the scene captured when their passes were added.
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn set_ray_query_scene(
         &mut self,
         scene: &StaticRayQueryScene,
@@ -1083,9 +1175,7 @@ impl ManagedProgram {
             .ok_or(ShaderImportError::InvalidDescriptor(
                 "expected ray query program",
             ))?;
-        if previous.device.device().handle() != scene.device.device().handle()
-            || previous.primitive_count != scene.primitive_count
-        {
+        if !previous.compatible_device(scene) || previous.primitive_count != scene.primitive_count {
             return Err(ShaderImportError::InvalidDescriptor(
                 "incompatible ray query scene",
             ));
@@ -1096,7 +1186,9 @@ impl ManagedProgram {
 
     fn import_compute<B: Into<Box<[u8]>>>(
         descriptor: ComputeProgramDescriptor<'_, B>,
-        #[cfg(feature = "vulkan")] scene: Option<StaticRayQueryScene>,
+        #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))] scene: Option<
+            StaticRayQueryScene,
+        >,
     ) -> Result<Self, ShaderImportError> {
         if descriptor.entry != "main" || descriptor.workgroup_size.contains(&0) {
             return Err(ShaderImportError::InvalidDescriptor(
@@ -1134,15 +1226,17 @@ impl ManagedProgram {
         }) {
             return Err(ShaderImportError::InvalidSpirv(ShaderStages::COMPUTE));
         }
-        if shaders
-            .d3d12
-            .as_deref()
-            .is_some_and(|bytes| !binary::valid_dxil(bytes, binary::Stage::Compute))
-        {
+        if shaders.d3d12.as_deref().is_some_and(|bytes| {
+            #[cfg(all(feature = "d3d12", windows))]
+            if scene.is_some() {
+                return !binary::valid_dxr_compute(bytes);
+            }
+            !binary::valid_dxil(bytes, binary::Stage::Compute)
+        }) {
             return Err(ShaderImportError::InvalidDxil(ShaderStages::COMPUTE));
         }
         Ok(Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene,
             manifest: ProgramAsset::loaded(OwnedComputeProgram {
                 workgroup_size: descriptor.workgroup_size,
@@ -1158,7 +1252,7 @@ impl ManagedProgram {
     /// Include it in the prepared Compute program set before submitting those graphs.
     pub const fn indexed_indirect_encoder() -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(&INDEXED_INDIRECT_ENCODER),
         }
@@ -1168,7 +1262,7 @@ impl ManagedProgram {
     /// uniform slot into the storage slot. Extra descriptor bytes are untouched.
     pub const fn uniform_readback() -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(&UNIFORM_READBACK),
         }
@@ -1179,7 +1273,7 @@ impl ManagedProgram {
     /// bytes are untouched. The input must be initialized before execution.
     pub const fn storage_readback() -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(&STORAGE_READBACK),
         }
@@ -1189,7 +1283,7 @@ impl ManagedProgram {
     /// into exactly 16 storage bytes. Dispatch executes one invocation.
     pub const fn sampled_readback() -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(&SAMPLED_READBACK),
         }
@@ -1202,7 +1296,7 @@ impl ManagedProgram {
     /// Dispatch executes one invocation.
     pub const fn sampled_float_readback() -> Self {
         Self {
-            #[cfg(feature = "vulkan")]
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             scene: None,
             manifest: ProgramAsset::Embedded(&SAMPLED_FLOAT_READBACK),
         }
@@ -1264,6 +1358,14 @@ impl ManagedProgram {
         match &self.manifest {
             ProgramAsset::Embedded(descriptor) => descriptor.shaders.vulkan,
             ProgramAsset::Loaded(program) => program.descriptor.shaders.vulkan.as_deref(),
+        }
+    }
+
+    #[cfg(all(feature = "d3d12", windows))]
+    pub(crate) fn needs_dispatch_info(&self) -> bool {
+        match &self.manifest {
+            ProgramAsset::Embedded(d) => d.shaders.dispatch_info,
+            ProgramAsset::Loaded(p) => p.descriptor.shaders.dispatch_info,
         }
     }
 

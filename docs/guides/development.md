@@ -171,6 +171,32 @@ Python の Playwright があれば、`python tools/run_webgpu_tests.py --channel
 でビルドから実機テストの判定まで自動化できる。Edge は `--channel msedge` を指定する。
 Windows の CI は Playwright に固定した Chromium を使い、`--channel chromium --software --development-validation` で同じテストを実行する。GPU を持たないランナーでは ANGLE の画面合成に WARP、WebGPU の描画に SwiftShader を使う。
 
+<a id="ddgi-portable"></a>
+
+### DDGI を Vulkan・D3D12・WebGPU で比較する
+
+通常のビルドでは Git に登録したシェーダーを使う。再生成には Windows x64 の Vulkan SDK 1.4.341.1 の glslangValidator、spirv-val、SPIRV-Cross、DXC と naga-cli 30.0.0 を使う。`python -B tools/shaders/build_ddgi.py` で共通 GLSL から再生成し、ハッシュを照合する。PATH 外の Naga は `--naga <実行ファイル>` で指定できる。入力と出力をレビューして更新する場合に限り `--update-manifest` を指定し、`python -B tools/shaders/verify_pipeline_manifest.py` でも照合する。
+
+次の実機テストは2枚の三角形で作った面、2段の追従格子、広域履歴、粗い鏡面反射を使う。Windows では Vulkan と D3D12 の双方で同じ GPU を使える構成を選ぶ。DXR 非対応機で SDF だけを試す場合はテスト名に `native_sdf` を指定する。ブラウザは上の WebGPU と同じ準備が必要。実行時にはハードウェアアダプターを確認する。
+
+```powershell
+cargo test --locked --release -p sashiko-lighting-bake --features vulkan,d3d12,development-validation --test ddgi_portable -- --ignored --nocapture --test-threads=1
+python -B tools/run_webgpu_tests.py --ddgi
+```
+
+[Sponza の入力](../design/ddgi.md#ddgi-sdf)を使うときは `sponza_ddgi --cook-sdf` で作った `scene.sdf` と、同じ三角形順の `world.bin` を課題の出力先 `$fixture` に置く。次の例は Vulkan の SDF 公開テクスチャを保存し、ブラウザも同じデータと照合する。WebGPU だけを実行する場合にもこの参照が必要。別条件のファイルを混ぜない。ブラウザへはテストのローカル URL でこの3ファイルだけを渡す。
+
+```powershell
+$env:SASHIKO_DDGI_FIXTURE = (Resolve-Path -LiteralPath $fixture).Path
+$env:SASHIKO_DDGI_REFERENCE = Join-Path $env:SASHIKO_DDGI_FIXTURE "published.bin"
+$env:SASHIKO_DDGI_TIMING = "1"
+cargo test --locked --release -p sashiko-lighting-bake --features vulkan,d3d12 --test ddgi_portable -- --ignored --nocapture --test-threads=1
+python -B tools/run_webgpu_tests.py --ddgi-fixture $fixture --ddgi-timing
+Remove-Item Env:SASHIKO_DDGI_TIMING, Env:SASHIKO_DDGI_FIXTURE, Env:SASHIKO_DDGI_REFERENCE
+```
+
+時間を測らない場合は `SASHIKO_DDGI_TIMING` と `--ddgi-timing` を省く。計測時は点灯前の2回と点灯後を含む8回の更新を交互に実行する。ネイティブは GPU と投入から完了までの実時間、ブラウザは実時間を記録する。[結果と比較条件](../verification/current.md#ddgi-portable)
+
 ## 必要なツール
 
 | 用途 | 必要なもの |

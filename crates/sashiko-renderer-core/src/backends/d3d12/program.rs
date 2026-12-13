@@ -51,7 +51,52 @@ impl ComputePipeline {
             ));
         }
         super::compute::validate_program(owner, managed)?;
-        let parameters = root_parameters(managed.bindings())?;
+        let mut parameters = root_parameters(managed.bindings())?;
+        if managed.needs_dispatch_info() {
+            if managed.bindings().len() > 7
+                || managed
+                    .bindings()
+                    .iter()
+                    .any(|b| b.group != 0 || b.binding >= 7)
+            {
+                return Err(D3D12RuntimeError::unsupported(
+                    "dispatch information requires registers 0..6 in space 0",
+                ));
+            }
+            parameters.parameters.push(D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    Constants: D3D12_ROOT_CONSTANTS {
+                        ShaderRegister: 15,
+                        RegisterSpace: 0,
+                        Num32BitValues: 8,
+                    },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            });
+        }
+        if let Some(scene) = managed.ray_query_scene() {
+            if scene.dxr().is_none_or(|(device, _)| !device.owns(owner)) {
+                return Err(D3D12RuntimeError::wrong_owner(
+                    "DXR scene belongs to a different device",
+                ));
+            }
+            if parameters.parameters.len() > 30 {
+                return Err(D3D12RuntimeError::unsupported(
+                    "DXR root signature capacity",
+                ));
+            }
+            parameters.parameters.push(D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    Descriptor: D3D12_ROOT_DESCRIPTOR {
+                        ShaderRegister: crate::program::RAY_QUERY_BINDING,
+                        RegisterSpace: 0,
+                    },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            });
+        }
         let desc = D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: parameters.parameters.len() as u32,
             pParameters: parameters.parameters.as_ptr(),
@@ -115,7 +160,7 @@ impl ComputePipeline {
         Ok(Self {
             pipeline,
             signature,
-            managed: managed.clone(),
+            managed: managed.without_ray_query_scene(),
             _owner: Arc::clone(owner),
         })
     }

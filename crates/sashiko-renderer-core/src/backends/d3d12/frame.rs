@@ -175,6 +175,8 @@ pub(super) struct ExecutionSlot {
     pub(super) scratch_state: D3D12_RESOURCE_STATES,
     pub(super) raster: Option<RasterStorage>,
     pub(super) compute_descriptors_used: usize,
+    // One immutable scene per ray dispatch, pinned until the slot fence retires.
+    pub(super) scene_guards: Vec<Arc<dyn Send + Sync>>,
     pub(super) buffer_scopes: Vec<D3D12_RESOURCE_STATES>,
     pub(super) provenance: Vec<BufferProvenance>,
     pub(super) provenance_needed: Vec<bool>,
@@ -247,6 +249,7 @@ impl ExecutionSlot {
             resource_count: 0,
             raster: None,
             compute_descriptors_used: 0,
+            scene_guards: reserved(capacity.operations)?,
             buffer_scopes: {
                 let mut values = reserved(capacity.buffers)?;
                 values.resize(capacity.buffers, D3D12_RESOURCE_STATE_COMMON);
@@ -315,6 +318,7 @@ impl ExecutionSlot {
         self.buffers_used = 0;
         self.upload_used = 0;
         self.compute_descriptors_used = 0;
+        self.scene_guards.clear();
         self.scratch_state = D3D12_RESOURCE_STATE_COMMON;
         Ok(())
     }

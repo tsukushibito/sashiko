@@ -179,7 +179,10 @@ impl ComputePipeline {
             .map_err(RuntimeError::device_unavailable)?;
         let group_count = Self::check_layout(&owner, managed)?;
         let scene = managed.ray_query_scene();
-        if scene.is_some_and(|s| s.device.device().handle() != owner.device.raw().handle()) {
+        if scene.is_some_and(|s| {
+            s.vulkan()
+                .is_none_or(|(device, _)| device.device().handle() != owner.device.raw().handle())
+        }) {
             return Err(RuntimeError::wrong_owner(
                 "ray query scene belongs to another Vulkan device",
             ));

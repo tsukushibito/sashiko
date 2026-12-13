@@ -23,7 +23,7 @@ uint sumCount(uint value) {
   barrier();
   atomicAdd(total, value);
   barrier();
-  uint result = total;
+  uint result = DDGI_UNIFORM(total);
   barrier();
   return result;
 }
@@ -181,7 +181,7 @@ void main() {
   uint cap = staggerUpdates(level) && broad ? (2u * eligible - settled) / 4u
                                             : eligible / 2u;
   uvec2 limit = cutoff(first, n, broad ? eligibleBit : localBit,
-                       cap, broad ? eligible : requested);
+                       DDGI_UNIFORM(cap), DDGI_UNIFORM(broad ? eligible : requested));
   if (j == 0u)
     clockState[level] = uvec4(floatBitsToUint(elapsed), floatBitsToUint(floorGain), limit);
 #endif

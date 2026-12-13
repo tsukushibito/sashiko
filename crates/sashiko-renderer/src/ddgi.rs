@@ -19,9 +19,11 @@ pub use route::{DdgiPath, DdgiSelection, DdgiTraceMode};
 pub use tracking::{DdgiCamera, DdgiTracking};
 pub use volume::{DdgiPanel, DdgiVolume, MAX_PANELS, PROBE_TEXELS, RAYS_PER_PROBE};
 
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+use crate::core::program::StaticRayQueryScene;
 use crate::core::{
     graph::{BufferHandle, Graph, GraphError, ImageDesc, ImageHandle, ImageView},
-    program::{ManagedProgram, ShaderImportError, StaticRayQueryScene},
+    program::{ManagedProgram, ShaderImportError},
 };
 use kernels::{Backend, Profile};
 use plan::{Inputs, Plan};
@@ -86,6 +88,7 @@ pub struct PreparedDdgi {
     upload: Vec<[u8; 4]>,
     ray_bytes: u64,
     volume: DdgiVolume,
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     sdf: bool,
 }
 #[derive(Clone, Copy)]
@@ -108,6 +111,7 @@ pub struct DdgiBuffers {
 }
 
 impl PreparedDdgi {
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn new(
         scene: StaticRayQueryScene,
         placement: &DdgiPlacement,
@@ -116,7 +120,7 @@ impl PreparedDdgi {
         Self::build(Backend::Hardware(&scene), placement, receiver_groups)
     }
 
-    /// Use an ordinary Vulkan runtime. No acceleration structures, device
+    /// Use the compute path on Vulkan, D3D12 or WebGPU. No acceleration structures, device
     /// addresses or ray query extensions are required by these kernels.
     pub fn new_sdf(
         world: &SdfWorld,
@@ -128,6 +132,7 @@ impl PreparedDdgi {
 
     /// Test layout limits for the complete DDGI profile before committing to
     /// this route. Runtime and scene allocation failures still propagate.
+    #[cfg(feature = "vulkan")]
     pub fn supports_layout_on(&self, runtime: &crate::core::vulkan::VulkanRuntime) -> bool {
         let extent = self
             .tracking
@@ -158,6 +163,7 @@ impl PreparedDdgi {
             tracking: placement.tracking,
             volume: placement.volume,
             ray_bytes: profile.ray_bytes,
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             sdf: profile.sdf(),
             upload: vec![
                 [0; 4];
@@ -169,6 +175,7 @@ impl PreparedDdgi {
     }
 
     /// Bind a new scene with the same world-record footprint for subsequent Graph passes.
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn set_scene(&mut self, scene: &StaticRayQueryScene) -> Result<(), ShaderImportError> {
         if self.sdf {
             return Err(ShaderImportError::InvalidDescriptor(

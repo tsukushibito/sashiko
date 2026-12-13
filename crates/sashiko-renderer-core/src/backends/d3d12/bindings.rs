@@ -206,6 +206,46 @@ pub struct D3D12_BUFFER_UAV {
 }
 pub type D3D12_BUFFER_UAV_FLAGS = u32;
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
+    pub DestAccelerationStructureData: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub Inputs: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+    pub SourceAccelerationStructureData: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub ScratchAccelerationStructureData: D3D12_GPU_VIRTUAL_ADDRESS,
+}
+impl Default for D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
+    pub Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE,
+    pub Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS,
+    pub NumDescs: u32,
+    pub DescsLayout: D3D12_ELEMENTS_LAYOUT,
+    pub Anonymous: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0,
+}
+impl Default for D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 {
+    pub InstanceDescs: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub pGeometryDescs: *const D3D12_RAYTRACING_GEOMETRY_DESC,
+    pub ppGeometryDescs: *const *const D3D12_RAYTRACING_GEOMETRY_DESC,
+    pub pOpacityMicromapArrayDesc: *const D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC,
+}
+impl Default for D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_CACHED_PIPELINE_STATE {
     pub pCachedBlob: *const core::ffi::c_void,
@@ -442,6 +482,9 @@ pub type D3D12_DSV_FLAGS = u32;
 pub const D3D12_DSV_FLAG_NONE: D3D12_DSV_FLAGS = 0;
 pub const D3D12_DSV_FLAG_READ_ONLY_DEPTH: D3D12_DSV_FLAGS = 1;
 pub const D3D12_DSV_FLAG_READ_ONLY_STENCIL: D3D12_DSV_FLAGS = 2;
+pub type D3D12_ELEMENTS_LAYOUT = i32;
+pub const D3D12_ELEMENTS_LAYOUT_ARRAY: D3D12_ELEMENTS_LAYOUT = 0;
+pub const D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS: D3D12_ELEMENTS_LAYOUT = 1;
 pub type D3D12_FEATURE = i32;
 pub const D3D12_FEATURE_APPLICATION_SPECIFIC_DRIVER_STATE: D3D12_FEATURE = 56;
 pub const D3D12_FEATURE_ARCHITECTURE: D3D12_FEATURE = 1;
@@ -491,6 +534,13 @@ pub struct D3D12_FEATURE_DATA_D3D12_OPTIONS {
     pub VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation:
         windows_core::BOOL,
     pub ResourceHeapTier: D3D12_RESOURCE_HEAP_TIER,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_FEATURE_DATA_D3D12_OPTIONS5 {
+    pub SRVOnlyTiledResourceTier3: windows_core::BOOL,
+    pub RenderPassesTier: D3D12_RENDER_PASS_TIER,
+    pub RaytracingTier: D3D12_RAYTRACING_TIER,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -654,6 +704,12 @@ pub struct D3D12_GPU_DESCRIPTOR_HANDLE {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct D3D12_GPU_VIRTUAL_ADDRESS(pub u64);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
+    pub StartAddress: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub StrideInBytes: u64,
+}
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct D3D12_GRAPHICS_PIPELINE_STATE_DESC {
@@ -950,12 +1006,178 @@ pub struct D3D12_RASTERIZER_DESC {
     pub ConservativeRaster: D3D12_CONSERVATIVE_RASTERIZATION_MODE,
 }
 pub const D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT: i32 = 16;
+pub type D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = u32;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 2;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 128;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_OMM_UPDATE:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 64;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 1;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 16;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 0;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 32;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 8;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS = 4;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
+    pub DestBuffer: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_TYPE,
+}
+pub type D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_TYPE = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+    pub ResultDataMaxSizeInBytes: u64,
+    pub ScratchDataSizeInBytes: u64,
+    pub UpdateScratchDataSizeInBytes: u64,
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV {
     pub Location: D3D12_GPU_VIRTUAL_ADDRESS,
 }
+pub type D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE = i32;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE = 1;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE = 2;
+pub const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL:
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE = 0;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_GEOMETRY_AABBS_DESC {
+    pub AABBCount: u64,
+    pub AABBs: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct D3D12_RAYTRACING_GEOMETRY_DESC {
+    pub Type: D3D12_RAYTRACING_GEOMETRY_TYPE,
+    pub Flags: D3D12_RAYTRACING_GEOMETRY_FLAGS,
+    pub Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0,
+}
+impl Default for D3D12_RAYTRACING_GEOMETRY_DESC {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union D3D12_RAYTRACING_GEOMETRY_DESC_0 {
+    pub Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC,
+    pub AABBs: D3D12_RAYTRACING_GEOMETRY_AABBS_DESC,
+    pub OmmTriangles: D3D12_RAYTRACING_GEOMETRY_OMM_TRIANGLES_DESC,
+}
+impl Default for D3D12_RAYTRACING_GEOMETRY_DESC_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type D3D12_RAYTRACING_GEOMETRY_FLAGS = u32;
+pub const D3D12_RAYTRACING_GEOMETRY_FLAG_NONE: D3D12_RAYTRACING_GEOMETRY_FLAGS = 0;
+pub const D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION:
+    D3D12_RAYTRACING_GEOMETRY_FLAGS = 2;
+pub const D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE: D3D12_RAYTRACING_GEOMETRY_FLAGS = 1;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC {
+    pub OpacityMicromapIndexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE,
+    pub OpacityMicromapIndexFormat: DXGI_FORMAT,
+    pub OpacityMicromapBaseLocation: u32,
+    pub OpacityMicromapArray: D3D12_GPU_VIRTUAL_ADDRESS,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_GEOMETRY_OMM_TRIANGLES_DESC {
+    pub pTriangles: *const D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC,
+    pub pOmmLinkage: *const D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
+    pub Transform3x4: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub IndexFormat: DXGI_FORMAT,
+    pub VertexFormat: DXGI_FORMAT,
+    pub IndexCount: u32,
+    pub VertexCount: u32,
+    pub IndexBuffer: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE,
+}
+pub type D3D12_RAYTRACING_GEOMETRY_TYPE = i32;
+pub const D3D12_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES: D3D12_RAYTRACING_GEOMETRY_TYPE = 2;
+pub const D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS:
+    D3D12_RAYTRACING_GEOMETRY_TYPE = 1;
+pub const D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES: D3D12_RAYTRACING_GEOMETRY_TYPE = 0;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct D3D12_RAYTRACING_INSTANCE_DESC {
+    pub Transform: [[f32; 4]; 3],
+    pub _bitfield1: u32,
+    pub _bitfield2: u32,
+    pub AccelerationStructure: D3D12_GPU_VIRTUAL_ADDRESS,
+}
+impl D3D12_RAYTRACING_INSTANCE_DESC {
+    pub fn InstanceID(&self) -> u32 {
+        (self._bitfield1 << 8) >> 8
+    }
+    pub fn set_InstanceID(&mut self, value: u32) {
+        self._bitfield1 = (self._bitfield1 & !16777215) | (value & 16777215);
+    }
+    pub fn InstanceMask(&self) -> u32 {
+        self._bitfield1 >> 24
+    }
+    pub fn set_InstanceMask(&mut self, value: u32) {
+        self._bitfield1 = (self._bitfield1 & !(255 << 24)) | ((value & 255) << 24);
+    }
+    pub fn InstanceContributionToHitGroupIndex(&self) -> u32 {
+        (self._bitfield2 << 8) >> 8
+    }
+    pub fn set_InstanceContributionToHitGroupIndex(&mut self, value: u32) {
+        self._bitfield2 = (self._bitfield2 & !16777215) | (value & 16777215);
+    }
+    pub fn Flags(&self) -> u32 {
+        self._bitfield2 >> 24
+    }
+    pub fn set_Flags(&mut self, value: u32) {
+        self._bitfield2 = (self._bitfield2 & !(255 << 24)) | ((value & 255) << 24);
+    }
+}
+impl Default for D3D12_RAYTRACING_INSTANCE_DESC {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC {
+    pub NumOmmHistogramEntries: u32,
+    pub pOmmHistogram: *const D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY,
+    pub InputBuffer: D3D12_GPU_VIRTUAL_ADDRESS,
+    pub PerOmmDescs: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE,
+}
+pub type D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY {
+    pub Count: u32,
+    pub SubdivisionLevel: u32,
+    pub Format: D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT,
+}
+pub type D3D12_RAYTRACING_TIER = i32;
+pub const D3D12_RAYTRACING_TIER_1_0: D3D12_RAYTRACING_TIER = 10;
+pub const D3D12_RAYTRACING_TIER_1_1: D3D12_RAYTRACING_TIER = 11;
+pub const D3D12_RAYTRACING_TIER_1_2: D3D12_RAYTRACING_TIER = 12;
+pub const D3D12_RAYTRACING_TIER_NOT_SUPPORTED: D3D12_RAYTRACING_TIER = 0;
 pub type D3D12_RECT = RECT;
+pub type D3D12_RENDER_PASS_TIER = i32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct D3D12_RENDER_TARGET_BLEND_DESC {
@@ -2878,6 +3100,166 @@ pub struct ID3D12Device_Vtbl {
 }
 impl windows_core::RuntimeName for ID3D12Device {}
 windows_core::imp::define_interface!(
+    ID3D12Device1,
+    ID3D12Device1_Vtbl,
+    0x77acce80_638e_4e65_8895_c1f23386863e
+);
+impl core::ops::Deref for ID3D12Device1 {
+    type Target = ID3D12Device;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12Device1,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12Device
+);
+#[repr(C)]
+pub struct ID3D12Device1_Vtbl {
+    pub base__: ID3D12Device_Vtbl,
+    CreatePipelineLibrary: usize,
+    SetEventOnMultipleFenceCompletion: usize,
+    SetResidencyPriority: usize,
+}
+impl windows_core::RuntimeName for ID3D12Device1 {}
+windows_core::imp::define_interface!(
+    ID3D12Device2,
+    ID3D12Device2_Vtbl,
+    0x30baa41e_b15b_475c_a0bb_1af5c5b64328
+);
+impl core::ops::Deref for ID3D12Device2 {
+    type Target = ID3D12Device1;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12Device2,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12Device,
+    ID3D12Device1
+);
+#[repr(C)]
+pub struct ID3D12Device2_Vtbl {
+    pub base__: ID3D12Device1_Vtbl,
+    CreatePipelineState: usize,
+}
+impl windows_core::RuntimeName for ID3D12Device2 {}
+windows_core::imp::define_interface!(
+    ID3D12Device3,
+    ID3D12Device3_Vtbl,
+    0x81dadc15_2bad_4392_93c5_101345c4aa98
+);
+impl core::ops::Deref for ID3D12Device3 {
+    type Target = ID3D12Device2;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12Device3,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12Device,
+    ID3D12Device1,
+    ID3D12Device2
+);
+#[repr(C)]
+pub struct ID3D12Device3_Vtbl {
+    pub base__: ID3D12Device2_Vtbl,
+    OpenExistingHeapFromAddress: usize,
+    OpenExistingHeapFromFileMapping: usize,
+    EnqueueMakeResident: usize,
+}
+impl windows_core::RuntimeName for ID3D12Device3 {}
+windows_core::imp::define_interface!(
+    ID3D12Device4,
+    ID3D12Device4_Vtbl,
+    0xe865df17_a9ee_46f9_a463_3098315aa2e5
+);
+impl core::ops::Deref for ID3D12Device4 {
+    type Target = ID3D12Device3;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12Device4,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12Device,
+    ID3D12Device1,
+    ID3D12Device2,
+    ID3D12Device3
+);
+#[repr(C)]
+pub struct ID3D12Device4_Vtbl {
+    pub base__: ID3D12Device3_Vtbl,
+    CreateCommandList1: usize,
+    CreateProtectedResourceSession: usize,
+    CreateCommittedResource1: usize,
+    CreateHeap1: usize,
+    CreateReservedResource1: usize,
+    GetResourceAllocationInfo1: usize,
+}
+impl windows_core::RuntimeName for ID3D12Device4 {}
+windows_core::imp::define_interface!(
+    ID3D12Device5,
+    ID3D12Device5_Vtbl,
+    0x8b4f173b_2fea_4b80_8f58_4307191ab95d
+);
+impl core::ops::Deref for ID3D12Device5 {
+    type Target = ID3D12Device4;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12Device5,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12Device,
+    ID3D12Device1,
+    ID3D12Device2,
+    ID3D12Device3,
+    ID3D12Device4
+);
+impl ID3D12Device5 {
+    pub unsafe fn GetRaytracingAccelerationStructurePrebuildInfo(
+        &self,
+        pdesc: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+        pinfo: *mut D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+    ) {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetRaytracingAccelerationStructurePrebuildInfo)(
+                windows_core::Interface::as_raw(self),
+                pdesc,
+                pinfo as _,
+            );
+        }
+    }
+}
+#[repr(C)]
+pub struct ID3D12Device5_Vtbl {
+    pub base__: ID3D12Device4_Vtbl,
+    CreateLifetimeTracker: usize,
+    RemoveDevice: usize,
+    EnumerateMetaCommands: usize,
+    EnumerateMetaCommandParameters: usize,
+    CreateMetaCommand: usize,
+    CreateStateObject: usize,
+    pub GetRaytracingAccelerationStructurePrebuildInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+        *mut D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
+    ),
+    CheckDriverMatchingIdentifier: usize,
+}
+impl windows_core::RuntimeName for ID3D12Device5 {}
+windows_core::imp::define_interface!(
     ID3D12DeviceChild,
     ID3D12DeviceChild_Vtbl,
     0x905db94b_a00c_4140_9df5_2b64ca9ea357
@@ -3216,6 +3598,23 @@ impl ID3D12GraphicsCommandList {
             );
         }
     }
+    pub unsafe fn SetComputeRoot32BitConstants(
+        &self,
+        rootparameterindex: u32,
+        num32bitvaluestoset: u32,
+        psrcdata: *const core::ffi::c_void,
+        destoffsetin32bitvalues: u32,
+    ) {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetComputeRoot32BitConstants)(
+                windows_core::Interface::as_raw(self),
+                rootparameterindex,
+                num32bitvaluestoset,
+                psrcdata,
+                destoffsetin32bitvalues,
+            );
+        }
+    }
     pub unsafe fn SetGraphicsRoot32BitConstants(
         &self,
         rootparameterindex: u32,
@@ -3516,7 +3915,8 @@ pub struct ID3D12GraphicsCommandList_Vtbl {
         unsafe extern "system" fn(*mut core::ffi::c_void, u32, D3D12_GPU_DESCRIPTOR_HANDLE),
     SetComputeRoot32BitConstant: usize,
     SetGraphicsRoot32BitConstant: usize,
-    SetComputeRoot32BitConstants: usize,
+    pub SetComputeRoot32BitConstants:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u32, u32, *const core::ffi::c_void, u32),
     pub SetGraphicsRoot32BitConstants:
         unsafe extern "system" fn(*mut core::ffi::c_void, u32, u32, *const core::ffi::c_void, u32),
     pub SetComputeRootConstantBufferView:
@@ -3600,6 +4000,146 @@ pub struct ID3D12GraphicsCommandList_Vtbl {
     ),
 }
 impl windows_core::RuntimeName for ID3D12GraphicsCommandList {}
+windows_core::imp::define_interface!(
+    ID3D12GraphicsCommandList1,
+    ID3D12GraphicsCommandList1_Vtbl,
+    0x553103fb_1fe7_4557_bb38_946d7d0e7ca7
+);
+impl core::ops::Deref for ID3D12GraphicsCommandList1 {
+    type Target = ID3D12GraphicsCommandList;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12GraphicsCommandList1,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12DeviceChild,
+    ID3D12CommandList,
+    ID3D12GraphicsCommandList
+);
+#[repr(C)]
+pub struct ID3D12GraphicsCommandList1_Vtbl {
+    pub base__: ID3D12GraphicsCommandList_Vtbl,
+    AtomicCopyBufferUINT: usize,
+    AtomicCopyBufferUINT64: usize,
+    OMSetDepthBounds: usize,
+    SetSamplePositions: usize,
+    ResolveSubresourceRegion: usize,
+    SetViewInstanceMask: usize,
+}
+impl windows_core::RuntimeName for ID3D12GraphicsCommandList1 {}
+windows_core::imp::define_interface!(
+    ID3D12GraphicsCommandList2,
+    ID3D12GraphicsCommandList2_Vtbl,
+    0x38c3e585_ff17_412c_9150_4fc6f9d72a28
+);
+impl core::ops::Deref for ID3D12GraphicsCommandList2 {
+    type Target = ID3D12GraphicsCommandList1;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12GraphicsCommandList2,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12DeviceChild,
+    ID3D12CommandList,
+    ID3D12GraphicsCommandList,
+    ID3D12GraphicsCommandList1
+);
+#[repr(C)]
+pub struct ID3D12GraphicsCommandList2_Vtbl {
+    pub base__: ID3D12GraphicsCommandList1_Vtbl,
+    WriteBufferImmediate: usize,
+}
+impl windows_core::RuntimeName for ID3D12GraphicsCommandList2 {}
+windows_core::imp::define_interface!(
+    ID3D12GraphicsCommandList3,
+    ID3D12GraphicsCommandList3_Vtbl,
+    0x6fda83a7_b84c_4e38_9ac8_c7bd22016b3d
+);
+impl core::ops::Deref for ID3D12GraphicsCommandList3 {
+    type Target = ID3D12GraphicsCommandList2;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12GraphicsCommandList3,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12DeviceChild,
+    ID3D12CommandList,
+    ID3D12GraphicsCommandList,
+    ID3D12GraphicsCommandList1,
+    ID3D12GraphicsCommandList2
+);
+#[repr(C)]
+pub struct ID3D12GraphicsCommandList3_Vtbl {
+    pub base__: ID3D12GraphicsCommandList2_Vtbl,
+    SetProtectedResourceSession: usize,
+}
+impl windows_core::RuntimeName for ID3D12GraphicsCommandList3 {}
+windows_core::imp::define_interface!(
+    ID3D12GraphicsCommandList4,
+    ID3D12GraphicsCommandList4_Vtbl,
+    0x8754318e_d3a9_4541_98cf_645b50dc4874
+);
+impl core::ops::Deref for ID3D12GraphicsCommandList4 {
+    type Target = ID3D12GraphicsCommandList3;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ID3D12GraphicsCommandList4,
+    windows_core::IUnknown,
+    ID3D12Object,
+    ID3D12DeviceChild,
+    ID3D12CommandList,
+    ID3D12GraphicsCommandList,
+    ID3D12GraphicsCommandList1,
+    ID3D12GraphicsCommandList2,
+    ID3D12GraphicsCommandList3
+);
+impl ID3D12GraphicsCommandList4 {
+    pub unsafe fn BuildRaytracingAccelerationStructure(
+        &self,
+        pdesc: *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+        ppostbuildinfodescs: Option<&[D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC]>,
+    ) {
+        unsafe {
+            (windows_core::Interface::vtable(self).BuildRaytracingAccelerationStructure)(
+                windows_core::Interface::as_raw(self),
+                pdesc,
+                ppostbuildinfodescs.map_or(0, |slice| slice.len().try_into().unwrap()),
+                ppostbuildinfodescs.map_or(core::ptr::null(), |slice| slice.as_ptr()),
+            );
+        }
+    }
+}
+#[repr(C)]
+pub struct ID3D12GraphicsCommandList4_Vtbl {
+    pub base__: ID3D12GraphicsCommandList3_Vtbl,
+    BeginRenderPass: usize,
+    EndRenderPass: usize,
+    InitializeMetaCommand: usize,
+    ExecuteMetaCommand: usize,
+    pub BuildRaytracingAccelerationStructure: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC,
+        u32,
+        *const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC,
+    ),
+    EmitRaytracingAccelerationStructurePostbuildInfo: usize,
+    CopyRaytracingAccelerationStructure: usize,
+    SetPipelineState1: usize,
+    DispatchRays: usize,
+}
+impl windows_core::RuntimeName for ID3D12GraphicsCommandList4 {}
 windows_core::imp::define_interface!(
     ID3D12InfoQueue,
     ID3D12InfoQueue_Vtbl,

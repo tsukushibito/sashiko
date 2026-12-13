@@ -47,7 +47,7 @@ SDF の配置判定は各軸の格子点数を2で割って切り上げ、Z に�
 
 広域履歴の積分では、照度の方向ごとに既存のレイ走査で重み付き輝度の最大値を求め、RGB積算値から求めた合計輝度と比較する。[局所の履歴更新の補正](../verification/current.md#ddgi-local-history)は同じスレッドで行い、履歴の配置、ディスクリプタ、パス間の同期、共有メモリの容量は変えない。
 
-固定・追従・適応モードの GLSL と SPIR-V は `python tools/shaders/build_ddgi.py` で再生成・検証し、レビュー済みハッシュと照合する。Ray Query は Vulkan 1.2、配置初期化・積分・公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は配置後に探索レイ、変化の平滑化、動的領域の集約、静的な連鎖、動的方向の選択と追跡、公開タイルへの変換を別々の Graph dispatch で実行する。同一の方向テクセルを複数レーンが更新できるため、観測数ワードの上位ビットを32ビット比較交換で取得し、同じ観測のFP32成分をまとめて更新する。共有SSBOにはcoherentを指定し、取得後と解放前にバッファのメモリバリアを置く。取得したレーンは再試行の分岐に戻る前に必ずロックを解放する。前回確定したガイド用輝度と公開タイルは追跡中に書き換えない。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/current.md#adaptive-ddgi)
+固定・追従・適応モードの GLSL から `python tools/shaders/build_ddgi.py` で SPIR-V を再生成・検証し、レビュー済みハッシュと照合する。共通モードでは同時に DXIL と WGSL を生成する。[ツールと手順](../guides/development.md#ddgi-portable)を参照。Ray Query は Vulkan 1.2、配置初期化・積分・公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は配置後に探索レイ、変化の平滑化、動的領域の集約、静的な連鎖、動的方向の選択と追跡、公開タイルへの変換を別々の Graph dispatch で実行する。同一の方向テクセルを複数レーンが更新できるため、観測数ワードの上位ビットを32ビット比較交換で取得し、同じ観測のFP32成分をまとめて更新する。共有SSBOにはcoherentを指定し、取得後と解放前にバッファのメモリバリアを置く。取得したレーンは再試行の分岐に戻る前に必ずロックを解放する。前回確定したガイド用輝度と公開タイルは追跡中に書き換えない。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/current.md#adaptive-ddgi)
 
 広域履歴で全点を更新できる段はフレーム入力の `nearRing.w` / `farRing.w` に間引き許可を記す。準備パスは選択情報の空きビットに有効点の形状が安定したかを記録する。選択パスは既存の走査で安定点を数え、ワークグループ共有の集計値を1語追加して[段ごとの追加レイ枠](ddgi.md#regional-history)を求める。配置確定時に、各点の `schedule.x` に今回の処理を書く。追跡・積分はワークグループ内で同じ分岐を選ぶ。
 
@@ -604,7 +604,9 @@ D32はdepth attachmentとして初期化でき、depth aspectのsampled Viewを�
 範囲、dispatchと全域write、競合とshader内同期は取込側がレビューする。
 反射はABIを照合する。データ依存アクセスや全域writeはshader本体と宣言を合わせて確認する。
 Computeの画像は非配列・非MSのfloat 2Dとし、固定descriptor表を使う。
-root bufferに対応するraw／structured ABIを使い、typed buffer、push constant、descriptor配列、Workgroup/shared storageは対象外とする。
+root bufferに対応するraw／structured ABIを使い、typed buffer、push constant、descriptor配列は対象外とする。
+静的な `from_trusted_descriptor` は共有メモリを使わない。ロード時に所有する `from_trusted_owned_descriptor` では、既存 DDGI が使うレイの共有と履歴の上書き前の同期を維持するため、固定長でアラインメント込み16 KiB以下かつ対象デバイスの上限内の Workgroup メモリを許可する。たとえば標準積分のレイ配列は vec4 × 256 × 2 で8 KiB。別の全体バッファに分割すると追加の転送と dispatch が必要になる。読み出し前の初期化、末尾の無効なレーンを含む一様なバリア到達、競合のないアクセスを生成物の変更ごとに確認する。取り込み側の安全契約であり、通常のフレーム処理には検査を追加しない。
+[Vulkan の上限](https://docs.vulkan.org/spec/latest/chapters/limits.html)・[WebGPU の上限](https://www.w3.org/TR/webgpu/#limits)・[共通シェーダーの実行時 ABI](ddgi.md#ddgi-portable)
 生成条件とRust側ABIは固定ツールの反射結果に照合する。パイプラインの準備・完了後回収とABIの事前照合は
 [VulkanガイドのShader・ABIとPipelineの方針](../guides/vulkan-best-practices.md#shaderspir-vcpugpu-abi)に従う。
 

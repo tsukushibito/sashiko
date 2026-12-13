@@ -386,7 +386,7 @@ impl ComputeLease {
             };
         }
         if let Some(scene) = scene {
-            let handles = [scene.handle];
+            let handles = [scene.vulkan().expect("prepared Vulkan scene").1];
             let mut acceleration = vk::WriteDescriptorSetAccelerationStructureKHR::default()
                 .acceleration_structures(&handles);
             let write = vk::WriteDescriptorSet::default()

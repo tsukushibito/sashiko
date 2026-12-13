@@ -1,4 +1,4 @@
-//! Reviewed Vulkan program definitions. Only used while preparing a volume.
+//! Reviewed DDGI program definitions. Only used while preparing a volume.
 use super::{
     DdgiPass, DdgiPlacement, DdgiTracking, FRAME_BYTES, RECEIVER_BYTES, SdfWorld,
     plan::MAX_BINDINGS,
@@ -8,14 +8,15 @@ use crate::core::{
     ImageFormat,
     program::{
         BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
-        ManagedProgram, ShaderBinaries, ShaderImportError, ShaderStages, StaticRayQueryScene,
+        ManagedProgram, ShaderBinaries, ShaderImportError, ShaderStages,
     },
 };
 use BindingType::{StorageRead as Read, StorageReadWrite as Update, StorageWrite as Write};
 use DispatchWorkgroups::Fixed;
 
 pub(super) enum Backend<'a> {
-    Hardware(&'a StaticRayQueryScene),
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    Hardware(&'a super::StaticRayQueryScene),
     Sdf(&'a SdfWorld),
 }
 
@@ -49,6 +50,7 @@ impl<'a> Profile<'a> {
             ));
         }
         let (triangles, world) = match backend {
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             Backend::Hardware(scene) => {
                 let triangles = scene.primitive_count().get();
                 (triangles, 32 * u64::from(triangles))
@@ -129,17 +131,37 @@ pub(super) enum Source {
 }
 
 struct Kernel {
-    shader: &'static [u8],
+    shader: &'static str,
     local: [u32; 3],
     groups: DispatchWorkgroups<'static>,
     slots: Vec<(Source, BindingType)>,
     ray_query: bool,
 }
 
-macro_rules! shader {
-    ($file:literal) => {
-        include_bytes!(concat!("../../shaders/ddgi/", $file, ".spv")) as &'static [u8]
+fn bytes(name: &str, ext: &str) -> Option<&'static [u8]> {
+    include!(concat!(env!("OUT_DIR"), "/ddgi_shaders.rs"))
+}
+
+fn binaries(name: &str) -> ShaderBinaries<&'static [u8]> {
+    // Instrumentation is Vulkan-only. Other backends run the corresponding
+    // non-instrumented code and never write the optional counters.
+    #[cfg(feature = "vulkan-diagnostics")]
+    let base = name.replace("metrics-", "");
+    #[cfg(feature = "vulkan-diagnostics")]
+    let base = base.as_str();
+    #[cfg(not(feature = "vulkan-diagnostics"))]
+    let base = name;
+    let native = match (bytes(name, "spv"), bytes(base, "dxil")) {
+        (Some(vk), Some(dx)) => ShaderBinaries::both(vk, dx).with_d3d12_dispatch_info(),
+        (Some(vk), None) => ShaderBinaries::vulkan(vk),
+        (None, Some(dx)) => ShaderBinaries::d3d12(dx).with_d3d12_dispatch_info(),
+        _ => ShaderBinaries::metadata_only(),
     };
+    #[cfg(feature = "webgpu")]
+    if let Some(wgsl) = bytes(base, "wgsl") {
+        return native.with_webgpu(wgsl, &[]);
+    }
+    native
 }
 
 // Only the selected diagnostic variant enters the build.
@@ -147,18 +169,18 @@ macro_rules! instrumented {
     ($base:literal, $metrics:literal) => {{
         #[cfg(feature = "vulkan-diagnostics")]
         {
-            shader!($metrics)
+            $metrics
         }
         #[cfg(not(feature = "vulkan-diagnostics"))]
         {
-            shader!($base)
+            $base
         }
     }};
 }
 
 impl Kernel {
     fn new(
-        shader: &'static [u8],
+        shader: &'static str,
         local: u32,
         groups: DispatchWorkgroups<'static>,
         slots: &[(Source, BindingType)],
@@ -197,11 +219,11 @@ impl Kernel {
         match pass {
             Prepare => {
                 let shader = if stagger {
-                    shader!("sdf-regional-prepare")
+                    "sdf-regional-prepare"
                 } else if regional {
-                    shader!("regional-prepare")
+                    "regional-prepare"
                 } else {
-                    shader!("prepare")
+                    "prepare"
                 };
                 let mut k = Self::new(shader, 64, per_slot, &[frame, (Atlas, Update)]);
                 if regional {
@@ -209,17 +231,12 @@ impl Kernel {
                 }
                 k
             }
-            Variability => Self::new(
-                shader!("variability"),
-                64,
-                per_level,
-                &[frame, (History, Update)],
-            ),
+            Variability => Self::new("variability", 64, per_level, &[frame, (History, Update)]),
             SelectRegional => Self::new(
                 if stagger {
-                    shader!("sdf-regional-select")
+                    "sdf-regional-select"
                 } else {
-                    shader!("regional-select")
+                    "regional-select"
                 },
                 128,
                 per_level,
@@ -228,17 +245,17 @@ impl Kernel {
             Relocate => Self::relocate(p, frame, per_slot),
             Commit => {
                 let shader = if stagger {
-                    shader!("sdf-regional-commit-placement")
+                    "sdf-regional-commit-placement"
                 } else if regional {
-                    shader!("regional-commit-placement")
+                    "regional-commit-placement"
                 } else if p.tracking.is_some_and(DdgiTracking::adaptive) {
-                    shader!("adgi-commit-placement")
+                    "adgi-commit-placement"
                 } else if observed {
-                    shader!("variability-commit-placement")
+                    "variability-commit-placement"
                 } else if tracked {
-                    shader!("tracked-commit-placement")
+                    "tracked-commit-placement"
                 } else {
-                    shader!("commit-placement")
+                    "commit-placement"
                 };
                 let mut k = Self::new(
                     shader,
@@ -254,11 +271,7 @@ impl Kernel {
             Trace | Integrate => Self::lighting(pass, p, frame),
             Sample => {
                 let mut k = Self::new(
-                    if p.sdf() {
-                        shader!("sdf-sample")
-                    } else {
-                        shader!("sample")
-                    },
+                    if p.sdf() { "sdf-sample" } else { "sample" },
                     64,
                     Fixed([p.receiver_groups, 1, 1]),
                     &[(Atlas, Read), header, (Receivers, Read), (Samples, Write)],
@@ -271,9 +284,9 @@ impl Kernel {
             }
             Publish => Self {
                 shader: if glossy {
-                    shader!("radiance-publish")
+                    "radiance-publish"
                 } else {
-                    shader!("publish")
+                    "publish"
                 },
                 local: [8, 8, 1],
                 groups: if glossy {
@@ -336,37 +349,34 @@ impl Kernel {
     fn lighting(pass: DdgiPass, p: &Profile<'_>, frame: (Source, BindingType)) -> Self {
         use Source::*;
         let (trace, blend) = match (p.sdf(), p.tracking.map(|c| c.history)) {
-            (false, None) => (instrumented!("trace", "metrics-trace"), shader!("blend")),
-            (true, None) => (
-                instrumented!("sdf-trace", "sdf-metrics-trace"),
-                shader!("sdf-blend"),
-            ),
+            (false, None) => (instrumented!("trace", "metrics-trace"), "blend"),
+            (true, None) => (instrumented!("sdf-trace", "sdf-metrics-trace"), "sdf-blend"),
             (false, Some(Mode::Standard { sleep: None })) => (
                 instrumented!("tracked-trace", "tracked-metrics-trace"),
-                shader!("tracked-blend"),
+                "tracked-blend",
             ),
             (true, Some(Mode::Standard { sleep: None })) => (
                 instrumented!("sdf-tracked-trace", "sdf-tracked-metrics-trace"),
-                shader!("sdf-tracked-blend"),
+                "sdf-tracked-blend",
             ),
             (false, Some(Mode::Standard { sleep: Some(_) })) => (
                 instrumented!("variability-trace", "variability-metrics-trace"),
-                shader!("variability-blend"),
+                "variability-blend",
             ),
             (false, Some(Mode::Regional { rough_reflections })) => (
                 instrumented!("regional-trace", "regional-metrics-trace"),
                 if rough_reflections {
-                    shader!("regional-radiance-blend")
+                    "regional-radiance-blend"
                 } else {
-                    shader!("regional-blend")
+                    "regional-blend"
                 },
             ),
             (true, Some(Mode::Regional { rough_reflections })) => (
                 instrumented!("sdf-regional-trace", "sdf-regional-metrics-trace"),
                 if rough_reflections {
-                    shader!("sdf-regional-radiance-blend")
+                    "sdf-regional-radiance-blend"
                 } else {
-                    shader!("sdf-regional-blend")
+                    "sdf-regional-blend"
                 },
             ),
             (true, Some(Mode::Standard { sleep: Some(_) })) | (_, Some(Mode::Adaptive { .. })) => {
@@ -405,14 +415,14 @@ impl Kernel {
         use Source::*;
         let (shader, local) = match pass {
             Pilot => (instrumented!("paper-pilot", "metrics-paper-pilot"), 32),
-            FilterX => (shader!("x-paper-guide"), 8),
-            FilterY => (shader!("y-paper-guide"), 8),
-            Guide => (shader!("z-paper-guide"), 8),
-            Proxy => (shader!("paper-proxy"), 8),
+            FilterX => ("x-paper-guide", 8),
+            FilterY => ("y-paper-guide", 8),
+            Guide => ("z-paper-guide", 8),
+            Proxy => ("paper-proxy", 8),
             StaticWalk => (instrumented!("paper-walk", "metrics-paper-walk"), 64),
-            DynamicWalk => (shader!("dynamic-paper-walk"), 64),
+            DynamicWalk => ("dynamic-paper-walk", 64),
             DynamicTrace => (instrumented!("paper-dynamic", "metrics-paper-dynamic"), 64),
-            Resolve => (shader!("paper-resolve"), 64),
+            Resolve => ("paper-resolve", 64),
             _ => unreachable!("ADGI passes only"),
         };
         let groups = if matches!(pass, StaticWalk | DynamicWalk) {
@@ -469,7 +479,7 @@ impl Kernel {
                 bytes: &bytes,
                 workgroups: self.groups,
             },
-            shaders: ShaderBinaries::vulkan(self.shader),
+            shaders: binaries(self.shader),
         };
         // SAFETY: Dispatch footprints bound compact rays, per-slot preparation,
         // bordered tiles and receivers. Tracked blend validates both directions of
@@ -480,6 +490,9 @@ impl Kernel {
         // Its regional rows cover 144 ray records plus 6 guide records.
         // Trace uses finite ray origins and intervals. Blend shares the old placement
         // within its workgroup and publishes borders after all interior writes.
+        // Reviewed shared arrays are static, below 16 KiB including padding
+        // (e.g. two 256-entry vec4 ray arrays in standard blend). Backends
+        // share the same uniform barrier paths and immutable frame inputs.
         // Publication checks its image extent and source indices. ADGI
         // checks the grid and cache extent before indexing a probe. Pilot
         // records and chain states have unique writers. Adaptive samples
@@ -497,6 +510,7 @@ impl Kernel {
         // dirty flags and convergence wakeups.
         unsafe {
             match (&profile.backend, self.ray_query) {
+                #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
                 (Backend::Hardware(scene), true) => {
                     ManagedProgram::from_trusted_ray_query_descriptor(desc, (*scene).clone())
                 }

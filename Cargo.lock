@@ -2611,6 +2611,10 @@ dependencies = [
  "sashiko-renderer",
  "sha2",
  "vk-mem",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
