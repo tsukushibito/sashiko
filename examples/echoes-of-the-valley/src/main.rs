@@ -12,7 +12,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     use echoes_of_the_valley::Game;
     let mut g = Game::new(Default::default());
-    let mut pilot = tour::Tour::from_args()?;
+    if std::env::args_os().any(|a| a == "--layout") {
+        use sashiko::save::{SaveSlot, user_directory};
+        let args: Vec<_> = std::env::args_os().collect();
+        let dir = match args.windows(2).find(|pair| pair[0] == "--user") {
+            Some(pair) => std::path::PathBuf::from(&pair[1]),
+            None => user_directory("echoes-of-the-valley")?,
+        };
+        g.world
+            .set_layout(SaveSlot::new(dir.join("layout")).read()?);
+    }
+    let mut pilot = tour::Tour::from_args(&mut g)?;
     let mut last = g.progress;
     for _ in 0..24000 {
         let input = pilot.step(&g)?;

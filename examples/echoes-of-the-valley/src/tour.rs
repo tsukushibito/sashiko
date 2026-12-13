@@ -1,6 +1,7 @@
 //! Deterministic input source for both the window and the CPU-only executable.
-use echoes_of_the_valley::{Game, Input, Progress, route::Pilot};
-use sashiko::app::Replay;
+use echoes_of_the_valley::{Game, Input, Progress, route::Pilot, valley::Layout};
+use sashiko::{app::Replay, save::SaveData};
+use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, BufReader, BufWriter, Write},
@@ -8,10 +9,36 @@ use std::{
     path::PathBuf,
 };
 
+/// Input timing depends on the colliders installed in the starting world.
+/// Store authored placements, never runtime body IDs or local filesystem paths.
+#[derive(Default, Serialize, Deserialize)]
+struct Start {
+    #[serde(flatten)]
+    progress: Progress,
+    #[serde(default)]
+    layout: Layout,
+}
+
+impl Start {
+    fn restore(&self, game: &mut Game, require_current: bool) -> io::Result<()> {
+        self.layout.validate()?;
+        if self.layout != *game.world.layout() {
+            if require_current {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "layout differs from the recording; omit --layout to use the embedded placements",
+                ));
+            }
+            game.world.set_layout(self.layout.clone());
+        }
+        Ok(())
+    }
+}
+
 enum Mode {
     Drive(Pilot),
-    Record(Pilot, PathBuf, Replay<Progress, Input>),
-    Play(Replay<Progress, Input>),
+    Record(Pilot, PathBuf, Replay<Start, Input>),
+    Play(Replay<Start, Input>),
 }
 
 pub struct Tour {
@@ -20,7 +47,7 @@ pub struct Tour {
 }
 
 impl Tour {
-    pub fn from_args() -> io::Result<Self> {
+    pub fn from_args(game: &mut Game) -> io::Result<Self> {
         let args: Vec<_> = std::env::args_os().collect();
         let path = |key: &str| {
             args.windows(2)
@@ -35,15 +62,22 @@ impl Tour {
             (Some(file), None) => Mode::Record(
                 pilot,
                 file,
-                Replay::new(Progress::default(), rate, Vec::with_capacity(30000)),
+                Replay::new(
+                    Start {
+                        progress: game.progress,
+                        layout: game.world.layout().clone(),
+                    },
+                    rate,
+                    Vec::with_capacity(30000),
+                ),
             ),
             (None, Some(file)) => {
-                let tape = Replay::<Progress, Input>::read(
+                let tape = Replay::<Start, Input>::read(
                     BufReader::new(File::open(file)?),
-                    || Ok(Progress::default()),
+                    || Ok(Start::default()),
                     rate,
                 )?;
-                if tape.initial != Progress::default()
+                if tape.initial.progress != Progress::default()
                     || tape.inputs.len() > 30000
                     || tape.inputs.iter().any(|i| {
                         i.look
@@ -57,6 +91,8 @@ impl Tour {
                         "invalid tour inputs",
                     ));
                 }
+                tape.initial
+                    .restore(game, args.iter().any(|a| a == "--layout"))?;
                 Mode::Play(tape)
             }
             _ => {
@@ -113,5 +149,37 @@ impl Tour {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echoes_of_the_valley::valley::{Placed, Prop};
+
+    #[test]
+    fn input_recording_carries_the_collision_layout_and_checks_explicit_override() {
+        let mut g = Game::new(Progress::default());
+        let mut initial = Start::default();
+        initial
+            .layout
+            .place(Placed {
+                prop: Prop::Tree,
+                x: 29,
+                z: 192,
+                scale: 2,
+                turn: 1,
+            })
+            .unwrap();
+        let original = serde_json::to_vec(&initial).unwrap();
+        let saved: Start = serde_json::from_slice(&original).unwrap();
+        assert!(saved.restore(&mut g, true).is_err());
+        assert!(g.world.layout().items().is_empty());
+        saved.restore(&mut g, false).unwrap();
+        assert_eq!(g.world.layout(), &initial.layout);
+        saved.restore(&mut g, true).unwrap();
+        let legacy: Start =
+            serde_json::from_value(serde_json::to_value(Progress::default()).unwrap()).unwrap();
+        assert!(legacy.layout.items().is_empty());
     }
 }

@@ -5,6 +5,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{error::Error, io};
 
+mod history;
+pub use history::EditHistory;
+
 /// Evaluate a cooked clip through the same timeline as the runtime for the
 /// offline inspector's geometry preview.
 #[cfg(all(feature = "animation", feature = "rendering"))]

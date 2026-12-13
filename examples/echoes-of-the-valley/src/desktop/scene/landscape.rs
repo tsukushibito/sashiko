@@ -1,10 +1,24 @@
 use super::*;
 
-pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<Vec<Placement>> {
+pub(super) struct Palette {
+    tree: [Piece; 2],
+    rock: Piece,
+    bushes: [Piece; 3],
+}
+impl Palette {
+    pub(super) fn draw(&self, item: Placed, v: &mut Vec<RenderObject>) {
+        let t = pose(item.position(), item.size(), item.yaw());
+        let parts: &[Piece] = match item.prop {
+            Prop::Tree => &self.tree,
+            Prop::Boulder => std::slice::from_ref(&self.rock),
+            Prop::Bush => &self.bushes,
+        };
+        v.extend(parts.iter().map(|piece| piece.object(t)));
+    }
+}
+pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placement>, Palette)> {
     let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
     let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
-    let grass = lib.paint("", [0.26, 0.32, 0.074], 0.)?;
-    let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
     let slab = lib.shape(cube()?, stone)?;
     let rock = lib.shape(globe(false, true)?, stone)?;
     let amber = lib.solid(slab.mesh, [1., 0.52, 0.09], 7300.)?;
@@ -49,39 +63,25 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<Vec<Placement
         let x = (r.x - 2) as f32 * 100.;
         let z = (r.z - 2) as f32 * 100.;
         let center = at([x, z]);
+        let (soil, cliff) = plane(i)?;
         place(
-            lib.shape(plane(i)?, sand)?,
+            lib.shape(soil, sand)?,
             center,
             Transform::IDENTITY,
             0.,
             1200.,
             false,
         );
-        place(
-            lib.shape(meadow(i)?, grass)?,
-            center,
-            Transform::IDENTITY,
-            0.,
-            115.,
-            false,
-        );
-        let (flowers, stems) = drifts(i)?;
-        place(
-            lib.shape(flowers, petals)?,
-            center,
-            Transform::IDENTITY,
-            0.,
-            105.,
-            false,
-        );
-        place(
-            lib.shape(stems, grass)?,
-            center,
-            Transform::IDENTITY,
-            0.,
-            92.,
-            false,
-        );
+        if let Some(mesh) = cliff {
+            place(
+                lib.shape(mesh, stone)?,
+                center,
+                Transform::IDENTITY,
+                0.,
+                1200.,
+                false,
+            );
+        }
     }
     scenery(|kind, p, size, yaw| {
         let t = pose(p, size, yaw);
@@ -275,5 +275,12 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<Vec<Placement
         93.,
         false,
     );
-    Ok(world)
+    Ok((
+        world,
+        Palette {
+            tree,
+            rock: near_rock,
+            bushes,
+        },
+    ))
 }

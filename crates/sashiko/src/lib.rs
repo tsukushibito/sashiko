@@ -6,6 +6,7 @@ pub mod capture;
 pub mod cli;
 mod config;
 pub use config::EngineConfig;
+pub mod gameplay;
 pub mod input;
 pub mod regions;
 #[cfg(feature = "live-inspector")]

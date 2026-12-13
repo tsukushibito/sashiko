@@ -33,6 +33,7 @@ use std::{
 
 mod actors;
 mod landscape;
+mod stream;
 
 #[derive(Clone, Copy)]
 struct Piece {
@@ -115,7 +116,7 @@ impl Maps {
         if renderer
             .replace_asset_reservations(
                 "valley maps",
-                &[],
+                &stream::buffers(),
                 &descs,
                 &[s.base_color, s.normal, s.orm, s.emissive],
             )?
@@ -204,6 +205,9 @@ impl Library {
 pub struct View {
     lib: Library,
     landscape: Vec<Placement>,
+    cover: stream::Cover,
+    palette: landscape::Palette,
+    air: [temporal::Haze; 3],
     actors: actors::Cast,
     sky: Piece,
     prepared: Vec<RenderObject>,
@@ -230,7 +234,7 @@ impl View {
         };
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 132,
-            retired_mesh_versions: 2,
+            retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
         let output = SdrOutput::display(fxaa);
@@ -294,13 +298,21 @@ impl View {
         let sky_paint = lib.paint("sky", [0.84, 0.96, 1.], 17800.)?;
         let sky = lib.shape(globe(true, false)?, sky_paint)?;
         let mut prepared = vec![sky.object(Transform::IDENTITY)];
-        let landscape = landscape::generate(&mut lib, folder)?;
+        let cover = stream::Cover::open(&mut lib, folder)?;
+        let (landscape, palette) = landscape::generate(&mut lib, folder)?;
         let actors = actors::Cast::new(&mut lib, &mut prepared)?;
         prepared.extend(landscape.iter().map(|v| v.o));
-        let visible = Vec::with_capacity(prepared.len());
+        let visible = Vec::with_capacity(prepared.len() + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3);
         let mut world = Self {
             lib,
             landscape,
+            cover,
+            palette,
+            air: [
+                temporal::Haze::new([6100., 7300., 8800.], 0.0025)?,
+                temporal::Haze::new([8500., 6500., 4650.], 0.0055)?,
+                temporal::Haze::new([5300., 6950., 9300.], 0.0068)?,
+            ],
             actors,
             sky,
             prepared,
@@ -312,20 +324,61 @@ impl View {
         Ok((world, renderer))
     }
     pub fn assets(&mut self) -> SceneAssets<'_> {
-        SceneAssets::new(
+        let mut assets = SceneAssets::new(
             &mut self.lib.meshes,
             &mut self.lib.materials,
             &self.prepared,
-        )
+        );
+        self.cover.prepare(&mut assets);
+        assets
     }
-    pub fn sync(&mut self, g: &Game, high: bool) -> Result<()> {
+    pub fn sync(
+        &mut self,
+        g: &Game,
+        menu: &mut super::Menu,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        let focus = menu.focus(g);
+        let high = menu.settings.high;
+        self.cover.update(g, focus, &mut self.lib, renderer)?;
+        #[cfg(feature = "editor")]
+        if let Some(e) = &mut menu.editor {
+            self.cover.inspect(e);
+            e.labels(g.world.layout().items().len());
+        }
         let v = &mut self.visible;
         v.clear();
         let mut sky = self.sky.object(pose(g.view.eye, Vec3::ONE * 810., 0.));
         sky.casts_shadow = false;
         v.push(sky);
+        self.cover.draw(g, focus, high, v);
+        for &item in g.world.layout().items() {
+            if g.world.active(id(item.position())) {
+                self.palette.draw(item, v);
+            }
+        }
+        #[cfg(feature = "editor")]
+        if let Some(e) = &menu.editor
+            && e.active
+        {
+            if !g
+                .world
+                .layout()
+                .items()
+                .iter()
+                .any(|p| p.x == e.cursor.x && p.z == e.cursor.z)
+            {
+                self.palette.draw(e.cursor, v);
+            }
+            let mut marker =
+                self.actors
+                    .ring
+                    .object(pose(focus + Vec3::Y * 0.35, Vec3::ONE * 2.4, 0.));
+            marker.casts_shadow = false;
+            v.push(marker);
+        }
         for item in &self.landscape {
-            let d = (item.pos - g.player).length();
+            let d = (item.pos - focus).length();
             let scale = if high { 1.45 } else { 1. };
             if d < item.near * scale || d > item.far * scale {
                 continue;
@@ -365,11 +418,24 @@ impl View {
             .with_sun(self.sun)
             .with_bounds(self.bounds);
         scene.environment = Some(&self.lib.maps.environment);
+        // Blend by camera location, keeping distant ridges in cool air and
+        // passing through amber dust near the western ruins.
+        let eye = game.view.eye;
+        let dust = 1. - dist(eye, [-158., 42.]) / 125.;
+        let mist = 1. - dist(eye, [160., 10.]) / 96.;
+        let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
+        frame.set_haze(
+            self.air[0]
+                .blend(self.air[1], dust * drift)
+                .blend(self.air[2], mist * drift),
+        );
         frame.set_motion_volumes(&self.actors.bones)?;
         frame.draw_scene(scene, 1.)?;
         ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
+        #[cfg(feature = "capture")]
+        self.cover.report();
         self.lib.meshes.release_gpu(rt)?;
         self.lib.materials.clear(rt)?;
         drop(self);

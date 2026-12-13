@@ -19,6 +19,8 @@ use std::{
 };
 mod audio;
 mod controls;
+#[cfg(feature = "editor")]
+mod editor;
 mod geometry;
 mod hud;
 mod scene;
@@ -102,6 +104,8 @@ impl Item {
     }
 }
 struct Menu {
+    #[cfg(feature = "editor")]
+    editor: Option<editor::Editor>,
     page: Page,
     from: Page,
     row: usize,
@@ -110,6 +114,22 @@ struct Menu {
     has_save: bool,
 }
 impl Menu {
+    fn editing(&self) -> bool {
+        #[cfg(feature = "editor")]
+        if self.page == Page::Play && self.editor.as_ref().is_some_and(|e| e.active) {
+            return true;
+        }
+        false
+    }
+    fn focus(&self, g: &Game) -> sashiko::math::Vec3 {
+        #[cfg(feature = "editor")]
+        if let Some(e) = &self.editor
+            && e.active
+        {
+            return e.cursor.position();
+        }
+        g.player
+    }
     fn show(&mut self, page: Page) {
         self.page = page;
         self.row = 0;
@@ -141,6 +161,7 @@ struct Session {
     settings: SaveSlot,
     sound: Option<audio::Music>,
     pilot: Option<Tour>,
+    deferred: Option<echoes_of_the_valley::Input>,
     stride: u32,
     #[cfg(feature = "memory-profiling")]
     baseline: Option<Snapshot>,
@@ -163,7 +184,13 @@ impl Session {
         } else {
             self.save.read()?
         };
-        self.app = App::new(Game::new(progress), hz());
+        let mut game = Game::new(progress);
+        game.world.set_layout(self.app.game.world.layout().clone());
+        #[cfg(feature = "editor")]
+        if let Some(editor) = &mut self.menu.editor {
+            editor.active = false;
+        }
+        self.app = App::new(game, hz());
         self.renderer.cut_camera(
             self.app
                 .game
@@ -180,12 +207,45 @@ impl Session {
         let m = &mut self.menu;
         if m.page == Page::Play {
             if c.pause {
+                self.deferred = None;
                 m.show(Page::Pause);
                 return Ok(());
             }
             let g = &mut self.app.game;
+            #[cfg(feature = "editor")]
+            if let Some(e) = &mut m.editor {
+                let prior = e.active;
+                if e.tick(g, &c) {
+                    self.deferred = None;
+                    if e.active != prior {
+                        self.renderer.cut_camera(
+                            g.view
+                                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                                .camera,
+                        )?;
+                    }
+                    return Ok(());
+                }
+            }
             let before = g.progress;
-            g.tick(c.input);
+            let mut input = c.input;
+            if let Some(previous) = self.deferred.take() {
+                // Held axes follow the latest sample. Keep edges and relative
+                // mouse travel until the terrain publication tick can advance.
+                input.look[0] += previous.look[0];
+                input.look[1] += previous.look[1];
+                input.jump |= previous.jump;
+                input.dodge |= previous.dodge;
+                input.echo |= previous.echo;
+                input.use_item |= previous.use_item;
+                input.lock |= previous.lock;
+            }
+            if !g.tick(input) {
+                if self.pilot.is_none() {
+                    self.deferred = Some(input);
+                }
+                return Ok(());
+            }
             if g.progress != before && self.pilot.is_none() {
                 self.save.update(|p: &mut Progress| *p = g.progress)?;
             }
@@ -306,10 +366,13 @@ impl WindowGame<Controls> for Session {
         }
         let focus = inputs.devices.focused();
         if !focus && self.menu.page == Page::Play && self.pilot.is_none() {
+            self.deferred = None;
             self.menu.show(Page::Pause);
         }
         self.menu.pad = inputs.devices.using_gamepad();
-        self.cursor(self.menu.page == Page::Play && self.pilot.is_none() && focus)?;
+        self.cursor(
+            self.menu.page == Page::Play && self.pilot.is_none() && focus && !self.menu.editing(),
+        )?;
         let count = if self.pilot.is_some() {
             u128::from(self.stride)
         } else {
@@ -336,7 +399,7 @@ impl WindowGame<Controls> for Session {
                 .view(ViewId(0), self.size, 58., [0.08, 1350.])?
                 .camera,
         );
-        self.view.sync(g, self.menu.settings.high)?;
+        self.view.sync(g, &mut self.menu, &mut self.renderer)?;
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
@@ -434,13 +497,24 @@ pub fn run() -> Result<()> {
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
+    let auto = has("--tour") || has("--replay") || has("--record");
+    // The optional editor executable opens the survey camera on double-click.
+    let editing = has("--editor")
+        || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
+    if editing && !cfg!(feature = "editor") {
+        return Err("build with --features editor to use --editor".into());
+    }
     let data = arg("--user")
         .map(PathBuf::from)
         .unwrap_or(user_directory("echoes-of-the-valley")?);
-    let save = SaveSlot::new(data.join("journey"));
+    let layout = SaveSlot::new(data.join("layout"));
+    let custom = editing || has("--layout");
+    let save = SaveSlot::new(data.join(if custom { "playtest" } else { "journey" }));
     let settings = SaveSlot::new(data.join("options"));
     let val: Settings = settings.read()?;
-    let auto = has("--tour") || has("--replay") || has("--record");
+    if editing && auto {
+        return Err("use --layout for noninteractive playback".into());
+    }
     let stride = arg("--stride")
         .map(|s| s.to_string_lossy().parse::<u32>())
         .transpose()?
@@ -472,7 +546,10 @@ pub fn run() -> Result<()> {
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
     let mut game = Game::new(Progress::default());
-    let mut pilot = auto.then(Tour::from_args).transpose()?;
+    if custom {
+        game.world.set_layout(layout.read()?);
+    }
+    let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
         let skip = arg("--skip")
             .map(|s| s.to_string_lossy().parse::<usize>())
@@ -492,16 +569,30 @@ pub fn run() -> Result<()> {
         }
         game.view = game.camera_at_title();
     }
+    #[cfg(feature = "editor")]
+    let editor = editing.then(|| editor::Editor::new(layout, &mut game));
     let camera = game.view.view(ViewId(0), size, 58., [0.08, 1350.])?;
     let (view, renderer) =
         scene::View::open(&root, native.clone(), backend, camera, has("--fxaa"))?;
     let menu = Menu {
-        page: if auto { Page::Play } else { Page::Title },
+        #[cfg(feature = "editor")]
+        editor,
+        page: if auto || editing {
+            Page::Play
+        } else {
+            Page::Title
+        },
         from: Page::Title,
         row: 0,
         pad: false,
         settings: val,
-        has_save: data.join("journey/data.json").exists(),
+        has_save: data
+            .join(if custom {
+                "playtest/data.json"
+            } else {
+                "journey/data.json"
+            })
+            .exists(),
     };
     let sound = if has("--mute") {
         None
@@ -526,6 +617,7 @@ pub fn run() -> Result<()> {
         baseline: None,
         quit: false,
         pilot,
+        deferred: None,
         stride,
         frames: 0,
         timings: Vec::with_capacity(36000),

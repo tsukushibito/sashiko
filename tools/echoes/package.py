@@ -60,6 +60,10 @@ def verify(archive):
         if (manifest["executable"] not in expected or len(reader.namelist()) != len(expected) + 1
                 or set(reader.namelist()) != set(expected) | {"sashiko-package.json"}):
             raise ValueError("incomplete archive")
+        for i in range(25):
+            name = f"valley/meadow-{i:02}.tile"
+            if name not in expected:
+                raise ValueError(f"missing vegetation {name}")
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
                            "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp"):
@@ -73,7 +77,7 @@ def verify(archive):
                     raise ValueError(f"corrupt archive member {name}")
 
 
-def build(folder, offline):
+def build(folder, offline, with_editor=False):
     app = folder / "windows"
     archive = folder / "echoes-of-the-valley-win64.zip"
     if app.exists() or archive.exists():
@@ -87,7 +91,7 @@ def build(folder, offline):
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["*.mesh", "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt",
                   "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
                   "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]
@@ -96,6 +100,13 @@ def build(folder, offline):
         stage = Path(temporary) / "windows"
         exe = ROOT / "target/release/echoes-of-the-valley.exe"
         package_game.package(recipe, exe, stage)
+        if with_editor:
+            # Editor enables only the desktop dependency set. Stage the ordinary
+            # executable first because Cargo writes both variants to the same path.
+            editor_cmd = cmd.copy()
+            editor_cmd[editor_cmd.index("--features") + 1] = "editor"
+            subprocess.run(editor_cmd, check=True, cwd=ROOT)
+            shutil.copyfile(exe, stage / "valley-editor.exe")
         shutil.copyfile(GAME / "README.txt", stage / "README.txt")
         notices(stage / "notices")
         index = stage / "sashiko-package.json"
@@ -117,7 +128,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--with-editor", action="store_true", help="include a separate placement editor")
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Run with Windows x64 Python and a native x64 Rust toolchain")
-    build(options.folder.resolve(), options.offline)
+    build(options.folder.resolve(), options.offline, options.with_editor)

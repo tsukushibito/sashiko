@@ -1,4 +1,6 @@
 use super::{Menu, Page, Result};
+#[cfg(feature = "editor")]
+mod survey;
 use echoes_of_the_valley::{Game, Phase, angle, valley::*, wrap};
 use sashiko_renderer::{
     Frame,
@@ -24,7 +26,7 @@ impl Hud {
         let glyphs = chars.chars().enumerate().map(|(i, c)| (c, i)).collect();
         Ok(Self {
             glyphs,
-            layers: Vec::with_capacity(256),
+            layers: Vec::with_capacity(if cfg!(feature = "editor") { 512 } else { 256 }),
             unit: 1.,
             width: 1280.,
         })
@@ -86,7 +88,13 @@ impl Hud {
         let handle = frame.graph().import_image("valley type", atlas)?;
         let v = frame.graph().image_view(handle, 0, 0)?;
         if m.page == Page::Play {
-            self.play(v, g, m);
+            if !m.editing() {
+                self.play(v, g, m);
+            }
+            #[cfg(feature = "editor")]
+            if let Some(editor) = &m.editor {
+                self.survey(v, g, editor);
+            }
         } else {
             self.menu(v, m);
         }
@@ -248,7 +256,7 @@ impl Hud {
                 78.,
                 32.,
                 6.,
-                if g.progress.blooms & (1 << j) != 0 {
+                if g.progress.blooms.contains(j) {
                     JADE
                 } else {
                     [0.19, 0.2, 0.21, 1.]
@@ -340,12 +348,10 @@ impl Hud {
         }
         let hint = if g.timeout > 0 {
             g.message
-        } else if g.near(CAMP, 6.) && g.progress.returned {
-            "調査記録を提出する"
+        } else if let Some(target) = g.interaction() {
+            target.hint()
         } else if g.near(ARENA, 32.) && !g.progress.unlocked() {
             "花と渓谷の紋章が必要だ"
-        } else if g.near(p, 5.) {
-            "近くの石を調べる"
         } else {
             ""
         };

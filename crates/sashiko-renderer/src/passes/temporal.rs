@@ -13,7 +13,7 @@ mod history;
 #[allow(unsafe_code)]
 mod program;
 pub(crate) use history::History;
-pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
+pub use history::{Haze, MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
 
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";

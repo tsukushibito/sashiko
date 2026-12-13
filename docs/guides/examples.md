@@ -28,7 +28,7 @@ Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-th
 Windows の Rust MSVC と Python 3.11〜3.12 を用意し、Git LFS のフォントと標準シェーダーを取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-hd8s"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.9"
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
@@ -36,14 +36,34 @@ python -B tools/echoes/prepare.py $run --run
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。UI の文字とシェーダーだけを更新する場合は `--ui-only` を指定します。
 
 ```powershell
-python -B tools/echoes/package.py $run
+python -B tools/echoes/package.py $run --with-editor
 ```
 
 このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。
 
+### 谷に木や岩を配置する
+
+`--with-editor` を付けた ZIP には `valley-editor.exe` が入ります。展開後に開くと、旅人の東に編集用のカメラが移動します。通常版の実行ファイルには編集機能と区画のデバッグ画面を含めていません。ソースからは次のコマンドで起動できます。
+
+```powershell
+cargo run --locked --release -p echoes-of-the-valley --features editor -- --assets "$run/game" --editor
+```
+
+| やりたいこと | 操作 |
+|---|---|
+| カーソルを移動する | WASD または方向キー。Shift で 5 m 刻み |
+| 木・岩・低木を選び向きと大きさを調整する | C で種類、Q で 45 度回転、R で倍率 1〜4 |
+| 配置する、近くの追加物を消す | Space または Enter、X で 3 m 以内の追加物を一つ削除 |
+| 取り消す、やり直す | Z、Y |
+| 配置を保存する、再読込する | P、L。終了前に P で保存してください |
+| 編集とプレイを切り替える | M。編集中は物語が止まります |
+| 区画の状態を見る | V。色の付いたマスが衝突用の地形、水色の下線が転送済みの植生、橙が旅人、白がカーソルと追加物です |
+
+追加できるのは 32 個までです。街道や遺跡では木や岩を置けない場所があります。配置の保存先はユーザーディレクトリの `layout/data.json` です。通常版を `echoes-of-the-valley.exe --layout` で起動すると、保存した配置で遊べます。編集した谷の進行は `playtest` に保存し、通常の `journey` と分けています。`--user` を使うときは両方に同じパスを渡してください。
+
 ### 通しプレイを再現する
 
-GPU なしで以下を実行できます。自動操作はプレイヤーと同じ固定更新に移動・共鳴などの入力を渡します。二度目は保存した入力を読み、帰還と完了 tick を確認します。`--record` は新規ファイルを指定します。
+GPU なしで以下を実行できます。自動操作はプレイヤーと同じ固定更新に移動・共鳴などの入力を渡します。二度目は保存した入力を読み、帰還と完了 tick を確認します。`--record` は新規ファイルを指定します。`--layout --record` なら追加物の配置も記録します。再生時は `--replay` だけで記録時の配置を復元し、ディスク上の配置には書き込みません。`--layout` も指定した場合は、現在の配置と記録が一致しなければ開始前に停止します。
 
 ```powershell
 New-Item -ItemType Directory -Force $run

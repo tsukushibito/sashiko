@@ -19,6 +19,26 @@ pub enum Act {
     Pause,
     Confirm,
     Back,
+    #[cfg(feature = "editor")]
+    Toggle,
+    #[cfg(feature = "editor")]
+    Cycle,
+    #[cfg(feature = "editor")]
+    Rotate,
+    #[cfg(feature = "editor")]
+    Scale,
+    #[cfg(feature = "editor")]
+    Undo,
+    #[cfg(feature = "editor")]
+    Redo,
+    #[cfg(feature = "editor")]
+    Save,
+    #[cfg(feature = "editor")]
+    Load,
+    #[cfg(feature = "editor")]
+    Remove,
+    #[cfg(feature = "editor")]
+    Debug,
 }
 use Act::*;
 pub type Controls = WindowInput<Act>;
@@ -40,6 +60,26 @@ pub fn controls() -> Controls {
         (Button::Mouse(0), Echo),
         (Button::Mouse(2), Lock),
         (key::E, Use),
+        #[cfg(feature = "editor")]
+        (key::M, Toggle),
+        #[cfg(feature = "editor")]
+        (key::C, Cycle),
+        #[cfg(feature = "editor")]
+        (key::Q, Rotate),
+        #[cfg(feature = "editor")]
+        (key::R, Scale),
+        #[cfg(feature = "editor")]
+        (key::Z, Undo),
+        #[cfg(feature = "editor")]
+        (key::Y, Redo),
+        #[cfg(feature = "editor")]
+        (key::P, Save),
+        #[cfg(feature = "editor")]
+        (key::L, Load),
+        #[cfg(feature = "editor")]
+        (key::X, Remove),
+        #[cfg(feature = "editor")]
+        (key::V, Debug),
         (key::TAB, Guide),
         (key::ESCAPE, Pause),
         (key::ENTER, Confirm),
@@ -65,6 +105,8 @@ pub fn controls() -> Controls {
 #[derive(Default)]
 pub struct Command {
     pub input: Input,
+    #[cfg(feature = "editor")]
+    pub tool: Option<Act>,
     pub pause: bool,
     pub back: bool,
     pub select: bool,
@@ -92,6 +134,12 @@ pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
             guide: b.held(Guide),
             lock: b.pressed(Lock),
         },
+        #[cfg(feature = "editor")]
+        tool: [
+            Toggle, Cycle, Rotate, Scale, Undo, Redo, Save, Load, Remove, Debug,
+        ]
+        .into_iter()
+        .find(|a| b.pressed(*a)),
         pause: b.pressed(Pause),
         back: b.pressed(Back),
         select: b.pressed(Confirm),

@@ -106,6 +106,13 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
             Ok(runtime.prepare_working_set(overlap.working_set())?)
         })
     }
+    /// At a blocking window change, accepted asset submissions also hold graph
+    /// result leases. Candidates keep their queue identity across the resize.
+    pub(crate) fn drain_asset_transfers(&mut self) -> PipelineResult<()> {
+        self.transfers
+            .drain(self.runtime.as_mut().expect("live renderer").borrow_mut())
+    }
+
     pub(crate) fn replace_fitted_working_set(
         &mut self,
         plan: PreparedSetup<'_>,
@@ -484,8 +491,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         )
     }
     pub fn clear(&mut self) -> PipelineResult<()> {
-        self.transfers
-            .drain(self.runtime.as_mut().expect("live renderer").borrow_mut())?;
+        self.drain_asset_transfers()?;
         self.collect_retired_views()?;
         self.driver
             .clear(self.runtime.as_mut().expect("live renderer").borrow_mut())

@@ -80,8 +80,10 @@ impl Pilot {
                     i.walk = [d.dot(Vec3::new(-f.z(), 0., f.x())), d.dot(f)];
                 }
             }
-        } else if p.blooms != 7 && (!self.east_first || p.canyon) {
-            let target = BLOOMS[p.blooms.trailing_ones() as usize];
+        } else if let Some(bloom) = p.blooms.next_missing()
+            && (!self.east_first || p.canyon)
+        {
+            let target = BLOOMS[bloom];
             if !g.near(target, 2.) {
                 return Self::go(g, target);
             }

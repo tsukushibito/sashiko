@@ -2,9 +2,8 @@
 use sashiko::{
     math::{Pose3, Vec3},
     physics::{BodyId, BodyKind, ColliderId, HeightGrid, PhysicsWorld},
-    regions::{PublishError, RegionId, Regions, Request},
+    regions::{PublishError, RegionId, RegionLoader, Regions},
 };
-use std::sync::mpsc::{self, Receiver, SyncSender};
 
 pub type Site = [f32; 2];
 pub const CAMP: Site = [0., 194.];
@@ -75,7 +74,10 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || (x - 0.15 * (194. - z)).abs() < 6. + margin
         || x < -115. && z < 84. && z > -42.
 }
-#[derive(Clone, Copy)]
+mod layout;
+pub use layout::{Layout, MAX_PLACEMENTS, Placed};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Prop {
     Tree,
     Boulder,
@@ -172,24 +174,42 @@ pub fn monuments(mut add: impl FnMut(Vec3, Vec3)) {
         }
     }
 }
+fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
+    match kind {
+        Prop::Tree => Some((
+            p + Vec3::Y * s.y(),
+            Vec3::new(0.11 * s.x(), s.y(), 0.11 * s.z()),
+        )),
+        Prop::Boulder => {
+            let (a, b) = yaw.sin_cos();
+            let radius = |x: f32, z: f32| (x * s.x() * 0.71).hypot(z * s.z() * 0.4);
+            Some((
+                p + Vec3::Y * (0.27 * s.y()),
+                Vec3::new(radius(b, a), 0.32 * s.y(), radius(a, b)),
+            ))
+        }
+        Prop::Bush => None,
+    }
+}
+
 struct Tile {
     bodies: Vec<BodyId>,
+    authored: Vec<BodyId>,
 }
 
 /// All installs happen between simulation ticks. Stale replies cannot place bodies.
 pub struct Valley {
     pub physics: PhysicsWorld,
     regions: Regions<Tile>,
-    tickets: [Option<Request>; 25],
-    tx: SyncSender<Request>,
-    rx: Receiver<(Request, HeightGrid)>,
+    layout: Layout,
+    loader: RegionLoader<HeightGrid>,
     pub lift: (BodyId, ColliderId),
     gate: Option<BodyId>,
     pub published: u64,
     center: Option<RegionId>,
 }
-fn ordinal(r: RegionId) -> usize {
-    (r.z * 5 + r.x) as usize
+pub fn in_bounds(r: RegionId) -> bool {
+    (0..5).contains(&r.x) && (0..5).contains(&r.z)
 }
 pub fn cell(i: usize) -> RegionId {
     RegionId {
@@ -204,15 +224,7 @@ impl Default for Valley {
 }
 impl Valley {
     pub fn new() -> Self {
-        let (tx, read) = mpsc::sync_channel::<Request>(12);
-        let (send, rx) = mpsc::sync_channel(12);
-        std::thread::spawn(move || {
-            while let Ok(ticket) = read.recv() {
-                if send.send((ticket, grid(ticket.region()))).is_err() {
-                    break;
-                }
-            }
-        });
+        let loader = RegionLoader::new(9.try_into().unwrap(), grid).expect("terrain worker");
         let mut physics = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         let lift = physics.add_box(
             Pose3::from_translation(platform(0) - Vec3::Y * 25.),
@@ -229,10 +241,9 @@ impl Valley {
         physics.synchronize();
         Self {
             physics,
-            regions: Regions::new(12),
-            tickets: [None; 25],
-            tx,
-            rx,
+            regions: Regions::new(9),
+            layout: Layout::default(),
+            loader,
             lift,
             gate: Some(gate),
             published: 0,
@@ -242,46 +253,76 @@ impl Valley {
     pub fn active(&self, r: RegionId) -> bool {
         self.regions.active(r).is_some()
     }
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+    pub fn set_layout(&mut self, layout: Layout) {
+        for (r, tile) in self.regions.resident_mut() {
+            for body in tile.authored.drain(..) {
+                self.physics.remove_body(body).unwrap();
+            }
+            layout.install(&mut self.physics, r.region(), &mut tile.authored);
+        }
+        self.physics.synchronize();
+        self.layout = layout;
+    }
     pub fn open_pass(&mut self) {
         if let Some(gate) = self.gate.take() {
             self.physics.remove_body(gate).unwrap();
             self.physics.synchronize();
         }
     }
-    pub fn update(&mut self, p: Vec3, tick: u64) {
+    pub(crate) fn prefetch(&mut self, p: Vec3) {
         let here = id(p);
         let mut dirty = false;
         if self.center != Some(here) {
             self.center = Some(here);
-            let wanted = |r: RegionId| (r.x - here.x).abs() <= 1 && (r.z - here.z).abs() <= 1;
-            for i in 0..25 {
-                if !wanted(cell(i))
-                    && let Some(old) = self.tickets[i].take()
-                    && !self.regions.cancel(old)
-                {
-                    for body in self.regions.retire(old).unwrap().bodies {
+            loop {
+                let old = self
+                    .regions
+                    .requests()
+                    .find(|r| !here.neighbors_or_same(r.region()));
+                let Some(old) = old else { break };
+                if !self.regions.cancel(old) {
+                    let tile = self.regions.retire(old).unwrap();
+                    for body in tile.bodies.into_iter().chain(tile.authored) {
                         self.physics.remove_body(body).unwrap();
                     }
                     dirty = true;
                 }
             }
-            for r in
-                std::iter::once(here).chain((0..25).map(cell).filter(|&r| r != here && wanted(r)))
-            {
-                if self.tickets[ordinal(r)].is_none() {
-                    let ticket = self.regions.request(r).unwrap();
-                    if self.tx.try_send(ticket).is_ok() {
-                        self.tickets[ordinal(r)] = Some(ticket);
-                    } else {
-                        self.regions.cancel(ticket);
-                        self.center = None;
-                        break;
-                    }
+            for r in here.neighborhood().filter(|&r| in_bounds(r)) {
+                if self.regions.requests().any(|ticket| ticket.region() == r) {
+                    continue;
+                }
+                let ticket = self.regions.request(r).unwrap();
+                if !self.loader.try_start(ticket).expect("terrain worker") {
+                    self.regions.cancel(ticket);
+                    self.center = None;
+                    break;
                 }
             }
         }
-        // Bound work published per tick, even if several jobs finished together.
-        if let Ok((ticket, terrain)) = self.rx.try_recv() {
+        if dirty {
+            self.physics.synchronize();
+        }
+    }
+
+    /// A single FIFO worker gives a stable publication order. Submit on the
+    /// crossing tick, install one cell per subsequent tick. An early completion
+    /// cannot change collision ordering. On a late reply retry this same input
+    /// without advancing simulation or blocking the event loop.
+    pub fn update(&mut self, p: Vec3, tick: u64) -> bool {
+        if self.center != Some(id(p)) {
+            self.prefetch(p);
+            if self.center.is_some() {
+                return true;
+            }
+        }
+        if self.loader.is_idle() {
+            return true;
+        }
+        if let Some((ticket, terrain)) = self.loader.try_finish().expect("terrain worker") {
             let result = self.regions.publish(ticket, tick, || {
                 let mut bodies = vec![terrain.install(&mut self.physics)?.0];
                 let mut collider = |center: Vec3, half: Vec3| {
@@ -295,35 +336,27 @@ impl Valley {
                 };
                 monuments(&mut collider);
                 collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
-                scenery(|kind, p, s, yaw| match kind {
-                    Prop::Tree => collider(
-                        p + Vec3::Y * s.y(),
-                        Vec3::new(0.11 * s.x(), s.y(), 0.11 * s.z()),
-                    ),
-                    Prop::Boulder => {
-                        let (a, b) = yaw.sin_cos();
-                        let radius = |x: f32, z: f32| (x * s.x() * 0.71).hypot(z * s.z() * 0.4);
-                        collider(
-                            p + Vec3::Y * (0.27 * s.y()),
-                            Vec3::new(radius(b, a), 0.32 * s.y(), radius(a, b)),
-                        );
+                scenery(|kind, p, s, yaw| {
+                    if let Some((center, half)) = prop_bounds(kind, p, s, yaw) {
+                        collider(center, half);
                     }
-                    Prop::Bush => (),
                 });
-                Ok::<_, &str>(Tile { bodies })
+                let mut authored = vec![];
+                self.layout
+                    .install(&mut self.physics, ticket.region(), &mut authored);
+                Ok::<_, &str>(Tile { bodies, authored })
             });
             match result {
                 Ok(()) => {
-                    dirty = true;
+                    self.physics.synchronize();
                     self.published += 1;
+                    return true;
                 }
                 Err(PublishError::Stale) => (),
                 Err(PublishError::Prepare(e)) => panic!("invalid generated terrain {e}"),
             }
         }
-        if dirty {
-            self.physics.synchronize();
-        }
+        false
     }
     pub fn ready(&self, p: Vec3) -> bool {
         [-1., 1.].into_iter().all(|x| {
@@ -331,5 +364,53 @@ impl Valley {
                 .into_iter()
                 .all(|z| self.active(id(p + Vec3::new(x, 0., z))))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_terrain_holds_the_same_tick_and_publishes_in_order() {
+        let mut game = crate::Game::new(Default::default());
+        assert_eq!(game.world.published, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut first = true;
+        let mut world = Valley::new();
+        world.loader = RegionLoader::new(9.try_into().unwrap(), move |r| {
+            if first {
+                rx.recv().unwrap();
+                first = false;
+            }
+            grid(r)
+        })
+        .unwrap();
+        world.prefetch(game.player);
+        game.world = world;
+        let input = crate::Input {
+            look: [0.125, 0.],
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            assert!(!game.tick(input));
+        }
+        assert_eq!(game.clock, 0);
+        assert_eq!(game.yaw, 0.);
+        tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        for (i, r) in id(game.player)
+            .neighborhood()
+            .filter(|&r| in_bounds(r))
+            .enumerate()
+        {
+            while !game.tick(input) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            assert_eq!(game.world.regions.active(r).unwrap().1, i as u64);
+            assert_eq!(game.world.published, game.clock);
+            assert!((game.yaw - game.clock as f32 * 0.125).abs() < 1e-5);
+        }
     }
 }

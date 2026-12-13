@@ -4,10 +4,11 @@ mod sentinel;
 pub mod valley;
 
 use sashiko::{
+    gameplay::{ActionWindow, Objectives, nearest},
     math::Vec3,
-    physics::{Bodies, CapsuleMotor},
+    physics::CapsuleMotor,
     save::SaveData,
-    space::{OrbitCamera, OrbitView},
+    space::{MotionEvent, MotionInput, MotionSettings, OrbitCamera, OrbitView, ThirdPerson},
 };
 pub use sentinel::{Phase, Sentinel};
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ pub struct Input {
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
-    pub blooms: u8,
+    pub blooms: Objectives<3>,
     pub bridge: bool,
     pub canyon: bool,
     pub seals: u8,
@@ -38,7 +39,7 @@ pub struct Progress {
 }
 impl Progress {
     pub fn unlocked(self) -> bool {
-        self.blooms == 7 && self.canyon
+        self.blooms.complete() && self.canyon
     }
     fn spawn(self) -> Site {
         match self.checkpoint {
@@ -59,8 +60,8 @@ impl SaveData for Progress {
     const VERSION: u32 = 1;
     fn validate(&self) -> std::io::Result<()> {
         let checkpoint_ok = match self.checkpoint {
-            0 => self.blooms == 0 && !self.bridge,
-            1..=3 => self.blooms & (1 << (self.checkpoint - 1)) != 0,
+            0 => self.blooms.is_empty() && !self.bridge,
+            1..=3 => self.blooms.contains(usize::from(self.checkpoint - 1)),
             4 => self.bridge,
             5 => self.canyon,
             6 => self.unlocked(),
@@ -69,7 +70,6 @@ impl SaveData for Progress {
             _ => false,
         };
         if !checkpoint_ok
-            || self.blooms > 7
             || self.seals > 3
             || self.canyon && !self.bridge
             || self.seals > 0 && !self.unlocked()
@@ -98,21 +98,37 @@ pub enum Sound {
     Finale,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interaction {
+    Bloom(usize),
+    Bell(usize),
+    Altar,
+    Relic,
+    Camp,
+}
+impl Interaction {
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Bloom(_) => "花の紋章を調べる",
+            Self::Bell(_) => "石を鳴らす",
+            Self::Altar => "渓谷の紋章を調べる",
+            Self::Relic => "祭壇を調べる",
+            Self::Camp => "調査記録を提出する",
+        }
+    }
+}
+
 pub struct Game {
     pub world: Valley,
     pub progress: Progress,
     pub player: Vec3,
     pub yaw: f32,
     pub pitch: f32,
-    pub face: f32,
+    pub motion: ThirdPerson,
     pub sentinel: Sentinel,
     pub locked: bool,
     pub hp: u8,
     pub clock: u64,
-    pub stride: f32,
-    pub speed: f32,
-    pub grounded: bool,
-    pub rolling: u8,
     pub pulse: u8,
     pub note: usize,
     pub tune: u16,
@@ -125,11 +141,7 @@ pub struct Game {
     pub lift_time: u64,
     pub beacon: u16,
     camera: OrbitCamera,
-    motor: CapsuleMotor,
-    fall: f32,
-    cooldown: u8,
-    roll_dir: Vec3,
-    on_platform: bool,
+    echo: ActionWindow,
     in_pass: bool,
 }
 pub fn dir(yaw: f32) -> Vec3 {
@@ -149,7 +161,8 @@ impl Game {
         if progress.relic {
             world.open_pass();
         }
-        world.update(player, 0);
+        // Only queue work here. Install after any stored layout has been restored.
+        world.prefetch(player);
         let yaw = if progress.relic {
             std::f32::consts::PI
         } else {
@@ -162,15 +175,16 @@ impl Game {
             player,
             yaw,
             pitch,
-            face: yaw,
+            motion: ThirdPerson::new(
+                CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
+                yaw,
+                MotionSettings::default(),
+            )
+            .unwrap(),
             sentinel: Sentinel::new(),
             locked: false,
             hp: 4,
             clock: 0,
-            stride: 0.,
-            speed: 0.,
-            grounded: false,
-            rolling: 0,
             pulse: 0,
             note: 0,
             tune: 0,
@@ -190,11 +204,7 @@ impl Game {
             lift_time: 0,
             beacon: 310,
             camera: OrbitCamera::new(4.8, 0.25).unwrap(),
-            motor: CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
-            fall: 0.,
-            cooldown: 0,
-            roll_dir: Vec3::ZERO,
-            on_platform: false,
+            echo: ActionWindow::default(),
             in_pass: false,
         }
     }
@@ -237,7 +247,7 @@ impl Game {
         let flower = BLOOMS
             .iter()
             .enumerate()
-            .filter(|(i, _)| a.blooms & (1 << i) == 0)
+            .filter(|(i, _)| !a.blooms.contains(*i))
             .min_by(|(_, x), (_, y)| dist(self.player, **x).total_cmp(&dist(self.player, **y)))
             .map(|(_, p)| *p);
         if let Some(f) = flower
@@ -255,33 +265,7 @@ impl Game {
         }
     }
     fn movement(&mut self, i: Input) {
-        let forward = dir(self.yaw);
-        let motion = forward * i.walk[1] + Vec3::new(-forward.z(), 0., forward.x()) * i.walk[0];
-        let direction = motion.normalize_or_zero();
-        let mut delta = direction * (motion.length().min(1.) * if i.run { 6.2 } else { 3.3 } / 60.);
-        if i.dodge && self.cooldown == 0 && self.grounded {
-            self.rolling = 24;
-            self.cooldown = 42;
-            self.roll_dir = if direction == Vec3::ZERO {
-                dir(self.face + std::f32::consts::FRAC_PI_2)
-            } else {
-                direction
-            };
-            self.sound = Sound::Dodge;
-        }
-        if self.rolling > 0 {
-            let u = (24 - self.rolling) as f32 / 24.;
-            delta = self.roll_dir * (0.075 + 0.12 * (u * std::f32::consts::PI).sin());
-        }
-        if self.locked {
-            self.face = angle(self.sentinel.pos - self.player)
-        } else if delta != Vec3::ZERO {
-            self.face += wrap(angle(delta) - self.face) * 0.28;
-        }
-        if i.jump && self.grounded && self.rolling == 0 {
-            self.fall = 7.;
-        }
-        self.fall = (self.fall - 19. / 60.).max(-24.);
+        let mut platform_delta = None;
         if self.progress.bridge && dist(self.player, [160., 10.]) < 56. {
             let old = platform(self.lift_time);
             self.lift_time += 1;
@@ -292,42 +276,37 @@ impl Game {
                     .set_translation(self.world.lift.0, new)
                     .unwrap();
                 self.world.physics.synchronize();
-                if self.on_platform && self.fall <= 0. {
-                    delta = delta + new - old;
-                }
+                platform_delta = Some((self.world.lift.1, new - old));
             }
         }
-        let before = self.player;
-        let wish = before + delta;
-        if wish.x().abs() > 245. || wish.z().abs() > 245. || !self.world.ready(wish) {
-            delta = Vec3::ZERO;
-        }
-        let step = self.motor.resolve(
+        let intent = MotionInput {
+            axes: i.walk,
+            camera_yaw: self.yaw,
+            look_at: self.locked.then_some(self.sentinel.pos),
+            sprint: i.run,
+            jump: i.jump,
+            dodge: i.dodge,
+        };
+        match self.motion.step(
             &self.world.physics,
-            before,
-            delta + Vec3::Y * (self.fall / 60.),
-            Bodies::Fixed,
-        );
-        self.player = before + step.translation;
-        self.grounded = step.ground.is_some();
-        self.on_platform = step.ground.is_some_and(|g| g.collider == self.world.lift.1);
-        if self.on_platform && self.lift_time > 0 && self.player.z() < 9. {
+            &mut self.player,
+            intent,
+            platform_delta,
+            |wish| wish.x().abs() <= 245. && wish.z().abs() <= 245. && self.world.ready(wish),
+        ) {
+            MotionEvent::Dodge => self.sound = Sound::Dodge,
+            MotionEvent::Footstep => self.sound = Sound::Step,
+            MotionEvent::None => {}
+        }
+        if self.motion.support() == Some(self.world.lift.1)
+            && self.lift_time > 0
+            && self.player.z() < 9.
+        {
             self.lifted = true;
-        }
-        if self.grounded || step.hit_ceiling {
-            self.fall = 0.;
-        }
-        let last = self.stride;
-        self.speed = step.translation.x().hypot(step.translation.z()) * 60.;
-        if self.grounded && self.rolling == 0 && self.speed > 0.1 {
-            self.stride += self.speed / 60. * 2.7;
-            if (last / std::f32::consts::PI) as u32 != (self.stride / std::f32::consts::PI) as u32 {
-                self.sound = Sound::Step;
-            }
         }
         if self.player.y() < -3. && dist(self.player, [160., 10.]) < 23. {
             self.player = at([160., 24.]) + Vec3::Y * 0.25;
-            self.fall = 0.;
+            self.motion.reset();
             self.lifted = false;
             self.tell("渓谷に落ちた　石の舟を待とう", Sound::Miss);
         }
@@ -339,7 +318,7 @@ impl Game {
         self.pulse = 60;
         self.sound = Sound::Echo;
         for (j, p) in BLOOMS.into_iter().enumerate() {
-            if self.progress.blooms & (1 << j) == 0 && self.near(p, 14.) {
+            if !self.progress.blooms.contains(j) && self.near(p, 14.) {
                 self.tell("紋章が浮かんだ　光が消える前に調べる", Sound::Note(j));
                 return;
             }
@@ -369,74 +348,92 @@ impl Game {
             }
         }
     }
+    pub fn interaction(&self) -> Option<Interaction> {
+        let p = self.progress;
+        let blooms = BLOOMS
+            .into_iter()
+            .enumerate()
+            .filter(|(j, _)| !p.blooms.contains(*j))
+            .map(|(j, site)| (Interaction::Bloom(j), site, 3.8));
+        let bells = BELLS
+            .into_iter()
+            .enumerate()
+            .filter(|_| !p.bridge && self.tune == 0)
+            .map(|(j, site)| (Interaction::Bell(j), site, 3.8));
+        let other = [
+            (!p.canyon).then_some((Interaction::Altar, ALTAR, 4.)),
+            (!p.relic).then_some((Interaction::Relic, RELIC, 4.)),
+            (p.returned && !p.won).then_some((Interaction::Camp, CAMP, 5.)),
+        ];
+        nearest(
+            [self.player.x(), self.player.z()],
+            blooms.chain(bells).chain(other.into_iter().flatten()),
+        )
+    }
     fn interact(&mut self) {
-        for (j, p) in BLOOMS.into_iter().enumerate() {
-            if self.near(p, 3.8) && self.progress.blooms & (1 << j) == 0 {
+        let Some(target) = self.interaction() else {
+            return;
+        };
+        match target {
+            Interaction::Bloom(j) => {
                 if self.pulse > 0 {
-                    self.progress.blooms |= 1 << j;
+                    self.progress.blooms.award(j);
                     self.progress.checkpoint = j as u8 + 1;
                     self.tell("花の紋章を記録した", Sound::Success);
                 } else {
                     self.tell("近くで共鳴し、紋章を見つけよう", Sound::Quiet);
                 }
-                return;
             }
-        }
-        if !self.progress.bridge && self.tune == 0 {
-            for (j, p) in BELLS.into_iter().enumerate() {
-                if self.near(p, 3.8) {
-                    if j == MELODY[self.note] {
-                        self.note += 1;
-                        self.sound = Sound::Note(j);
-                        if self.note == MELODY.len() {
-                            self.progress.bridge = true;
-                            self.progress.checkpoint = 4;
-                            self.tell("石の舟が動き出した", Sound::Success);
-                        }
-                    } else {
-                        self.note = 0;
-                        self.tell("響きが違う　共鳴で旋律を聴き直せる", Sound::Miss);
+            Interaction::Bell(j) => {
+                if j == MELODY[self.note] {
+                    self.note += 1;
+                    self.sound = Sound::Note(j);
+                    if self.note == MELODY.len() {
+                        self.progress.bridge = true;
+                        self.progress.checkpoint = 4;
+                        self.tell("石の舟が動き出した", Sound::Success);
                     }
-                    return;
+                } else {
+                    self.note = 0;
+                    self.tell("響きが違う　共鳴で旋律を聴き直せる", Sound::Miss);
                 }
             }
-        }
-        if self.near(ALTAR, 4.) && !self.progress.canyon {
-            if self.lifted {
-                self.progress.canyon = true;
-                self.progress.checkpoint = 5;
-                self.tell("渓谷の紋章を記録した", Sound::Success);
-            } else {
-                self.tell("南岸の石の舟に乗ってここへ来よう", Sound::Miss);
+            Interaction::Altar => {
+                if self.lifted {
+                    self.progress.canyon = true;
+                    self.progress.checkpoint = 5;
+                    self.tell("渓谷の紋章を記録した", Sound::Success);
+                } else {
+                    self.tell("南岸の石の舟に乗ってここへ来よう", Sound::Miss);
+                }
             }
-        } else if self.near(RELIC, 4.) && !self.progress.relic {
-            if self.progress.seals == 3 {
-                self.progress.relic = true;
-                self.progress.checkpoint = 7;
-                self.locked = false;
-                self.world.open_pass();
-                self.tell("遺物を手にした　東の洞窟が開いた", Sound::Success);
-            } else {
-                self.tell("祭壇はまだ封印されている", Sound::Miss);
+            Interaction::Relic => {
+                if self.progress.seals == 3 {
+                    self.progress.relic = true;
+                    self.progress.checkpoint = 7;
+                    self.locked = false;
+                    self.world.open_pass();
+                    self.tell("遺物を手にした　東の洞窟が開いた", Sound::Success);
+                } else {
+                    self.tell("祭壇はまだ封印されている", Sound::Miss);
+                }
             }
-        } else if self.near(CAMP, 5.) && self.progress.returned {
-            self.progress.won = true;
-            self.tell("谷の記録を持ち帰った", Sound::Finale);
+            Interaction::Camp => {
+                self.progress.won = true;
+                self.tell("谷の記録を持ち帰った", Sound::Finale);
+            }
         }
     }
     /// Returns false while streaming the spawn floor. The host retains this input.
     pub fn tick(&mut self, i: Input) -> bool {
         self.sound = Sound::Quiet;
-        self.world.update(self.player, self.clock);
-        if !self.world.ready(self.player) {
+        if !self.world.update(self.player, self.clock) || !self.world.ready(self.player) {
             return false;
         }
         if self.progress.won || self.dead > 0 {
             return true;
         }
         self.clock += 1;
-        self.rolling = self.rolling.saturating_sub(1);
-        self.cooldown = self.cooldown.saturating_sub(1);
         self.timeout = self.timeout.saturating_sub(1);
         self.pulse = self.pulse.saturating_sub(1);
         self.beacon = if i.guide {
@@ -468,7 +465,9 @@ impl Game {
                 self.progress.checkpoint = 6;
                 self.tell("赤い閃光で回避　青い隙に近くで共鳴", Sound::Warning);
             }
-            let hit = self.sentinel.tick(self.player, self.rolling, &self.world);
+            let hit = self
+                .sentinel
+                .tick(self.player, self.motion.rolling(), &self.world);
             if hit {
                 self.hp -= 1;
                 self.tell("衝撃を受けた", Sound::Hurt);
@@ -480,7 +479,7 @@ impl Game {
             }
         }
         if self.dead == 0 {
-            if i.echo && self.pulse <= 40 && self.rolling < 10 {
+            if self.echo.tick(i.echo, self.motion.rolling() < 10, 5, 20) {
                 self.resonate();
             }
             if i.use_item {
@@ -549,7 +548,7 @@ mod tests {
     #[test]
     fn death_restores_checkpoint_and_completed_seals() {
         let data = Progress {
-            blooms: 7,
+            blooms: Objectives::completed(),
             bridge: true,
             canyon: true,
             seals: 1,
@@ -581,7 +580,7 @@ mod tests {
     #[test]
     fn relic_requires_the_return_pass_before_camp() {
         let mut g = Game::new(Progress {
-            blooms: 7,
+            blooms: Objectives::completed(),
             bridge: true,
             canyon: true,
             seals: 3,

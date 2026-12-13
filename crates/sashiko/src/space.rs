@@ -6,8 +6,12 @@ mod orbit;
 use crate::math::Vec2;
 #[cfg(feature = "physics")]
 pub use orbit::{OrbitCamera, OrbitView};
+#[cfg(feature = "physics")]
+mod third_person;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+#[cfg(feature = "physics")]
+pub use third_person::{Gait, MotionEvent, MotionInput, MotionSettings, ThirdPerson};
 
 /// Axis-aligned obstacle in world metres.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

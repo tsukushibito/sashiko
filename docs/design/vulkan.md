@@ -852,6 +852,8 @@ engineのupload jobは固定staging容量・cache atom整列・未回収submissi
 
 ## Windows Presentation
 
+ウィンドウのリサイズなど描画資源の再構成では、表示用の結果とソースの利用が終わった後、[受理済みのアセット転送](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)の結果も回収してから Graph の作業領域を入れ替える。転送結果にも実行枠の利用権が残るため、描画の完了だけでは再構成できない。取消済みの転送も対象とし、続行中の候補は同じキューで次の更新から再開する。通常の描画や区画更新は待ち時間ゼロで完了を調べる。D3D12 と共通の [WindowRenderer](../../crates/sashiko-renderer/src/frame/window.rs) で処理し、追加のデバイス全体のアイドル待ちは行わない。
+
 自動露出のウィンドウは各フレームの 1×1 順応画像を予約済み領域に転送し、通常の退役時に readback を消費する。描画時は最後に完了した EV を使う。GPU 側の順応履歴はキュー上で更新し、PreExposure の決定のために追加の fence 待機を行わない。[露出の設計](implementation-policy.md#ゲームカメラの露出と表示変換)
 
 開発用 `window-capture` では、明示的な `prepare_capture` 時にウィンドウ寸法の readback と

@@ -17,13 +17,42 @@ const HAZE: &str = "aerial perspective";
 const HISTORY: &str = "temporal history";
 const NEXT: &str = "next temporal history";
 
+/// Homogeneous aerial perspective. Scene-linear radiance and extinction per metre.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Haze([f32; 4]);
+impl Haze {
+    pub fn new([r, g, b]: [f32; 3], extinction: f32) -> Result<Self, GraphError> {
+        let values = [r, g, b, extinction];
+        if !values.iter().all(|v| v.is_finite() && *v >= 0.) {
+            return Err(GraphError::invalid_input(
+                "invalid atmospheric coefficients",
+            ));
+        }
+        Ok(Self(values))
+    }
+    /// Blend authored zones. Saturate weights outside the transition band.
+    pub fn blend(self, other: Self, weight: f32) -> Self {
+        if weight.is_nan() || weight <= 0. {
+            return self;
+        }
+        if weight >= 1. {
+            return other;
+        }
+        Self(std::array::from_fn(|i| {
+            let a = f64::from(self.0[i]);
+            let b = f64::from(other.0[i]);
+            (a + (b - a) * f64::from(weight)) as f32
+        }))
+    }
+}
+
 /// Optional perspective, single-sample reconstruction before camera display.
 /// The default atmosphere is transparent.
 #[derive(Clone)]
 pub struct TemporalPrograms {
     motion: ManagedProgram,
     resolve: TemporalResolve,
-    atmosphere: [f32; 4],
+    atmosphere: Haze,
 }
 impl TemporalPrograms {
     pub fn import(
@@ -34,18 +63,12 @@ impl TemporalPrograms {
         Ok(Self {
             motion: program::motion(format, motion)?,
             resolve: TemporalResolve::import(format, resolve)?,
-            atmosphere: [0.; 4],
+            atmosphere: Haze::default(),
         })
     }
     /// Homogeneous aerial perspective. Supply scene-linear radiance and extinction per metre.
     pub fn with_haze(mut self, radiance: [f32; 3], extinction: f32) -> Result<Self, GraphError> {
-        let [r, g, b] = radiance;
-        self.atmosphere = [r, g, b, extinction];
-        if !self.atmosphere.iter().all(|v| v.is_finite() && *v >= 0.) {
-            return Err(GraphError::invalid_input(
-                "invalid atmospheric coefficients",
-            ));
-        }
+        self.atmosphere = Haze::new(radiance, extinction)?;
         Ok(self)
     }
     pub(crate) fn reserve(&self, p: &mut Preparation, [w, h]: [u32; 2]) -> Result<(), GraphError> {
@@ -87,6 +110,7 @@ impl Default for Pose {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) haze: Option<Haze>,
     images: [Option<ImportImage>; 2],
     view: Option<ViewInput>,
     index: u64,
@@ -97,6 +121,7 @@ pub(crate) struct History {
 }
 impl History {
     pub(crate) fn begin(&mut self) -> &mut Self {
+        self.haze = None;
         self.pending = None;
         self.current.len = 0;
         self
@@ -196,7 +221,7 @@ impl History {
     ) -> Result<ImageHandle, GraphError> {
         let desc = g.image_desc(hdr)?;
         let bytes = self
-            .constants(view, programs.atmosphere)?
+            .constants(view, self.haze.unwrap_or(programs.atmosphere).0)?
             .map(|row| row.map(f32::to_le_bytes));
         let buffer = g.buffer(CAMERA, BufferDesc { size: SIZE })?;
         g.upload_buffer(CAMERA, buffer, 0, bytes.as_flattened().as_flattened())?;
@@ -257,6 +282,20 @@ fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn haze_blend_is_bounded_and_overrides_last_one_frame() {
+        let a = Haze::default();
+        assert!(Haze::new([1.; 3], -1.).is_err());
+        assert!(Haze::new([f32::NAN; 3], 1.).is_err());
+        let b = Haze::new([2.; 3], 0.01).unwrap();
+        assert_eq!(a.blend(b, 0.5), Haze([1., 1., 1., 0.005]));
+        assert_eq!(a.blend(b, f32::NAN), a);
+        assert_eq!(a.blend(b, 2.), b);
+        let mut history = History::default();
+        history.begin().haze = Some(b);
+        assert!(history.begin().haze.is_none());
+    }
     #[test]
     fn pose_correspondence_is_invalidated_at_camera_and_exposure_cuts() {
         let mut view = ViewInput::new(

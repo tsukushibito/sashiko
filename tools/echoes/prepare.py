@@ -133,6 +133,27 @@ def cook(cache, out):
     texture(out, "sky", Image.open(cache / "goegap.jpg").resize((4096, 2048)).convert("RGBA"))
 
 
+def vegetation(out):
+    """Bake local XZ scatter positions, in two fixed-size layers per 100 m cell."""
+    for i in range(25):
+        rng = np.random.Generator(np.random.PCG64(1573 + i))
+        uv = rng.integers(0, 65536, (65536, 2), dtype=np.uint16)
+        x, z = (uv.T * (100.0 / 65536.0))
+        x += i % 5 * 100 - 250
+        z += i // 5 * 100 - 250
+        trail = np.abs(np.abs(x) - (194 - z))
+        field = np.cos(x * .08) + np.sin(z * .12)
+        patches = np.sin(x * .17 + z * .14) + .55 * np.sin(z * .4)
+        # Short grass on the path, long swathes of flowers along its margins.
+        clear = (np.abs(x) > 2.5) & (trail > 1.2) & ((np.abs(x - 160) > 20) | (np.abs(z - 10) > 8))
+        blades = uv[clear & (field > -.45)][:4800]
+        flowers = uv[clear & ((trail < 14) | (patches > .83))][:400]
+        if len(blades) != 4800 or len(flowers) != 400:
+            raise ValueError(f"scatter exhausted in cell {i}")
+        data = struct.pack("<4sI", b"VLY1", i) + np.vstack((blades, flowers)).astype("<u2").tobytes()
+        (out / f"meadow-{i:02}.tile").write_bytes(data)
+
+
 def letters(out):
     # Atlas of the exact dialogue and labels used by this game.
     alphabet = ''.join(sorted(set(''.join(p.read_text(encoding="utf8") for p in
@@ -158,6 +179,7 @@ def prepare(folder, offline, ui_only):
     if not ui_only:
         fetch(cache, offline)
         cook(cache, out)
+        vegetation(out)
     letters(out)
     for backend in ("d3d12", "vulkan"):
         renderer = ROOT / "crates/sashiko-renderer"

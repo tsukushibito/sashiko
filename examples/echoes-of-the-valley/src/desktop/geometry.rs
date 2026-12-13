@@ -46,7 +46,7 @@ fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
     let [x, y, z] = n.cross(t).cross(n).normalize_or_zero().to_array();
     PbrVertex::new(p.to_array(), n.to_array(), [x, y, z, 1.], uv).unwrap()
 }
-pub fn plane(i: usize) -> Result<MeshData> {
+pub fn plane(i: usize) -> Result<(MeshData, Option<MeshData>)> {
     let grid = valley::grid(valley::cell(i));
     let vertices: Vec<_> = grid
         .vertices()
@@ -61,7 +61,24 @@ pub fn plane(i: usize) -> Result<MeshData> {
             vert(p, normal, [x / 5., z / 5.])
         })
         .collect();
-    Ok(MeshData::pbr(&vertices, grid.triangles().as_flattened())?)
+    // Partition the actual collider triangles. Both materials share positions and normals.
+    let mut soil = Vec::new();
+    let mut cliff = Vec::new();
+    for tri in grid.triangles() {
+        let [a, b, c] = tri.map(|i| grid.vertices()[i as usize]);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        if n.y().abs() < 0.91 {
+            cliff.extend_from_slice(tri)
+        } else {
+            soil.extend_from_slice(tri)
+        }
+    }
+    Ok((
+        MeshData::pbr(&vertices, &soil)?,
+        (!cliff.is_empty())
+            .then(|| MeshData::pbr(&vertices, &cliff))
+            .transpose()?,
+    ))
 }
 pub fn cube() -> Result<MeshData> {
     let mut v = vec![];
@@ -117,30 +134,48 @@ pub fn globe(sky: bool, rough: bool) -> Result<MeshData> {
     Ok(MeshData::pbr(&v, &i)?)
 }
 pub const BONES: usize = 10;
-/// Short stems and sun-facing petals in drifts along both routes.
-pub fn drifts(i: usize) -> Result<(MeshData, MeshData)> {
-    let mut stems = vec![];
-    let mut stem_indices = vec![];
+/// The cooked tile stores tuft and cluster centers as local u16 coordinates.
+pub const TUFTS: usize = 4800;
+pub const CLUSTERS: usize = 400;
+
+pub fn vegetation(folder: &Path, i: usize) -> Result<[MeshData; 3]> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(folder.join(format!("meadow-{i:02}.tile")))?;
+    let mut bytes = [0u8; 8 + (TUFTS + CLUSTERS) * 4];
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Err("invalid meadow tile length".into());
+    }
+    file.read_exact(&mut bytes)?;
+    if bytes[..4] != *b"VLY1" || bytes[4..8] != (i as u32).to_le_bytes() {
+        return Err("meadow tile header or address mismatch".into());
+    }
     let tile = valley::cell(i);
+    let position = |p: &[u8; 4]| {
+        let coord = |cell: i32, a, b| {
+            cell as f32 * 100. - 250. + f32::from(u16::from_le_bytes([a, b])) * (100. / 65536.)
+        };
+        (coord(tile.x, p[0], p[1]), coord(tile.z, p[2], p[3]))
+    };
+    let (grass, flowers) = bytes[8..].split_at(TUFTS * 4);
+    let (petals, stems) = drifts(i, flowers.as_chunks::<4>().0.iter().map(position))?;
+    Ok([
+        meadow(i, grass.as_chunks::<4>().0.iter().map(position))?,
+        petals,
+        stems,
+    ])
+}
+
+fn drifts(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<(MeshData, MeshData)> {
+    let mut stems = Vec::with_capacity(CLUSTERS * 36);
+    let mut stem_indices = Vec::with_capacity(CLUSTERS * 36);
     let mut seed = 7513u32 + i as u32;
     let mut rng = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) as f32 / 16777216.
     };
-    let mut v = Vec::new();
-    let mut indices = Vec::new();
-    for _ in 0..2100 {
-        let center_x = tile.x as f32 * 100. - 250. + rng() * 100.;
-        let center_z = tile.z as f32 * 100. - 250. + rng() * 100.;
-        let trail = (center_x.abs() - (194. - center_z)).abs();
-        if trail > 14.
-            && (center_x * 0.17 + center_z * 0.14).sin() + 0.55 * (center_z * 0.4).sin() < 0.83
-        {
-            continue;
-        }
-        if center_x.abs() < 1.8 || (center_z > 200. && center_x.abs() < 6.) {
-            continue;
-        }
+    let mut v = Vec::with_capacity(CLUSTERS * 42);
+    let mut indices = Vec::with_capacity(CLUSTERS * 108);
+    for (center_x, center_z) in positions {
         for _ in 0..6 {
             let x = center_x + rng() * 3. - 1.5;
             let z = center_z + rng() * 3. - 1.5;
@@ -171,22 +206,17 @@ pub fn drifts(i: usize) -> Result<(MeshData, MeshData)> {
 }
 /// Crossed, tapered seed heads scattered over the curved terrain. One mesh
 /// per patch rather than a draw and a transform per plant.
-pub fn meadow(i: usize) -> Result<MeshData> {
-    let tile = valley::cell(i);
+fn meadow(i: usize, positions: impl Iterator<Item = (f32, f32)>) -> Result<MeshData> {
     let mut seed = 1573u32 + i as u32;
     let mut rng = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) as f32 / 16777216.
     };
-    let mut v = Vec::new();
-    let mut indices = Vec::new();
-    for _ in 0..8500 {
-        let x = tile.x as f32 * 100. - 250. + rng() * 100.;
-        let z = tile.z as f32 * 100. - 250. + rng() * 100.;
-        if x.abs() < 2.5 || (x * 0.08).cos() + (z * 0.12).sin() < -0.45 {
-            continue;
-        }
-        let h = 0.18 + 0.45 * rng();
+    let mut v = Vec::with_capacity(TUFTS * 18);
+    let mut indices = Vec::with_capacity(TUFTS * 18);
+    for (x, z) in positions {
+        let moisture = (0.5 + (x * 0.11).sin() * 0.3 + (z * 0.17).cos() * 0.2).clamp(0., 1.);
+        let h = (0.18 + 0.45 * rng()) * (0.62 + 0.74 * moisture);
         let p = Vec3::new(x, ground(x, z) - 0.04, z);
         for j in 0..6 {
             let a = rng() * TAU;

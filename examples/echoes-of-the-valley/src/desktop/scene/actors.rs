@@ -1,6 +1,6 @@
 use super::*;
 use echoes_of_the_valley::{Phase, dir};
-use sashiko::{animation::LegIk, physics::Bodies};
+use sashiko::animation::LegIk;
 
 pub(super) struct Cast {
     pub(super) bones: [Transform; BONES + 4],
@@ -15,7 +15,7 @@ pub(super) struct Cast {
     gold: Piece,
     cyan: Piece,
     red: Piece,
-    ring: Piece,
+    pub(super) ring: Piece,
     legs: LegIk,
 }
 impl Cast {
@@ -67,37 +67,34 @@ impl Cast {
         meshes: &mut Meshes,
         v: &mut Vec<RenderObject>,
     ) -> Result<()> {
-        let f = dir(g.face);
+        let face = g.motion.facing();
+        let f = dir(face);
         let x = f.cross(Vec3::Y);
         let y = Vec3::Y;
         let t = g.clock as f32 / 60.;
-        let stride = if g.grounded {
-            (g.speed / 3.).min(1.)
-        } else {
-            0.
-        };
+        let gait = g.motion.gait();
+        let stride = gait.weight;
         let breath = (t * 2.3).sin() * 0.012;
-        let roll = (g.rolling as f32 / 24. * std::f32::consts::PI).sin();
-        let hip = g.player + y * (0.924 + 0.025 * (g.stride * 2.).sin() * stride - 0.33 * roll);
+        let roll = gait.roll;
+        let hip = g.player + y * (0.924 + 0.025 * gait.bob() - 0.33 * roll);
         let chest = hip + y * (0.36 + breath - roll * 0.12) + f * (0.07 * stride + 0.37 * roll);
         let bones = &mut self.bones;
-        bones[0] = pose(hip, Vec3::new(0.198, 0.16, 0.16), g.face);
-        bones[1] = pose(chest, Vec3::new(0.23, 0.35, 0.145), g.face);
+        bones[0] = pose(hip, Vec3::new(0.198, 0.16, 0.16), face);
+        bones[1] = pose(chest, Vec3::new(0.23, 0.35, 0.145), face);
         let mut put =
             |part: Piece, p: Vec3, scale: Vec3, a: f32| v.push(part.object(pose(p, scale, a)));
         for j in 0..2 {
             let s = 2. * j as f32 - 1.;
-            let swing = g.stride.sin() * stride * s;
+            let (swing, lift) = gait.leg(s);
             let thigh = hip + x * (0.103 * s);
             let foot = g.player + x * (0.122 * s) + f * (0.31 * swing - 0.11 * roll);
-            let contact = g.world.physics.ray(foot + y * 0.5, -y * 0.9, Bodies::Fixed);
-            let h = if g.grounded {
-                contact.map_or(foot.y(), |h| h.point.y())
-            } else {
-                foot.y() + if j == 0 { 0.24 } else { 0.08 }
-            };
-            let target =
-                foot + y * (h - foot.y() + 0.097 + (-g.stride.cos() * s).max(0.) * stride * 0.155);
+            let target = gait.plant(
+                &g.world.physics,
+                foot,
+                0.097,
+                lift * 0.155,
+                if j == 0 { 0.24 } else { 0.08 },
+            );
             let leg = self.legs.solve(thigh, target, f).ok_or("leg target")?;
             let shoulder = chest + x * (0.226 * s) + y * 0.16;
             let reach = if j == 1 {
@@ -117,79 +114,79 @@ impl Cast {
                 self.leather,
                 leg.ankle + f * 0.05,
                 Vec3::new(0.089, 0.09, 0.17),
-                g.face,
+                face,
             );
-            put(self.mask, wrist, Vec3::ONE * 0.08, g.face);
+            put(self.mask, wrist, Vec3::ONE * 0.08, face);
             put(
                 self.leather,
                 chest + x * (s * 0.136) + f * 0.104,
                 Vec3::new(0.024, 0.285, 0.036),
-                g.face,
+                face,
             );
             if j == 1 {
-                put(self.cyan, wrist + f * 0.068, Vec3::ONE * 0.058, g.face);
+                put(self.cyan, wrist + f * 0.068, Vec3::ONE * 0.058, face);
             }
         }
         let head = chest + y * 0.325 + f * (0.044 + roll * 0.1);
-        bones[BONES] = pose(head, Vec3::new(0.154, 0.192, 0.17), g.face);
-        put(self.cloth, head, Vec3::new(0.154, 0.192, 0.17), g.face);
+        bones[BONES] = pose(head, Vec3::new(0.154, 0.192, 0.17), face);
+        put(self.cloth, head, Vec3::new(0.154, 0.192, 0.17), face);
         put(
             self.mask,
             head + f * 0.085,
             Vec3::new(0.118, 0.144, 0.12),
-            g.face,
+            face,
         );
         put(
             self.cloth,
             head - y * 0.136,
             Vec3::new(0.22, 0.081, 0.205),
-            g.face,
+            face,
         );
         for side in [-1., 1.] {
             put(
                 self.cyan,
                 head + f * 0.196 + x * (0.043 * side) + y * 0.01,
                 Vec3::new(0.012, 0.022, 0.01),
-                g.face,
+                face,
             );
         }
         let bag = chest - f * 0.192 - y * 0.033;
-        put(self.bag, bag, Vec3::new(0.167, 0.209, 0.084), g.face);
+        put(self.bag, bag, Vec3::new(0.167, 0.209, 0.084), face);
         put(
             self.leather,
             bag + y * 0.16 - f * 0.036,
             Vec3::new(0.236, 0.084, 0.108),
-            g.face,
+            face,
         );
         put(
             self.gold,
             bag - f * 0.087,
             Vec3::new(0.045, 0.045, 0.013),
-            g.face,
+            face,
         );
         put(
             self.cloth,
             bag - x * 0.196 - y * 0.176 - f * (0.06 + 0.055 * (t * 7.).cos()),
             Vec3::new(0.054, 0.285, 0.033),
-            g.face,
+            face,
         );
         for s in [-1., 1.] {
             put(
                 self.leather,
                 bag - f * 0.09 + x * 0.117 * s,
                 Vec3::new(0.016, 0.206, 0.009),
-                g.face,
+                face,
             );
             put(
                 self.gold,
                 bag - f * 0.101 + x * 0.117 * s + y * 0.032,
                 Vec3::new(0.019, 0.014, 0.008),
-                g.face,
+                face,
             );
         }
         let hover = (t * 2.4).sin() * 0.13;
         for (k, p) in BLOOMS.into_iter().enumerate() {
-            let earned = g.progress.blooms & (1 << k) != 0;
+            let earned = g.progress.blooms.contains(k);
             put(
                 if earned || (g.pulse > 0 && g.near(p, 14.)) {
                     self.cyan
@@ -266,7 +263,7 @@ impl Cast {
             } + hover);
         bones[BONES + 1] = pose(center, Vec3::new(1.1, 1.35, 0.72), guardian.face);
         bones[BONES + 2] = pose(center + y * 1.53, Vec3::ONE * 0.58, guardian.face);
-        bones[BONES + 3] = pose(bag, Vec3::new(0.205, 0.23, 0.124), g.face);
+        bones[BONES + 3] = pose(bag, Vec3::new(0.205, 0.23, 0.124), face);
         let aura = match guardian.phase {
             Phase::Exposed => self.cyan,
             Phase::Windup => self.red,

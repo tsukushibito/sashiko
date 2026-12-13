@@ -264,7 +264,7 @@ impl WindowRenderer {
 
     fn wait_for_change(&mut self) -> PipelineResult<()> {
         while !self.wait_idle(Duration::from_secs(1))? {}
-        Ok(())
+        self.renderer.drawing.drain_asset_transfers()
     }
 
     /// Configure timestamps at an idle change boundary. The graph and the

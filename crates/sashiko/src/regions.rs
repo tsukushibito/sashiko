@@ -5,6 +5,9 @@ use crate::math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod loader;
+pub use loader::{LoaderStopped, RegionLoader};
+
 /// Stable horizontal grid coordinates, also suitable for saves with a local placement ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RegionId {
@@ -13,6 +16,32 @@ pub struct RegionId {
 }
 
 impl RegionId {
+    /// Center first, then edge neighbors and corners. Clip at the coordinate limits.
+    pub fn neighborhood(self) -> impl Iterator<Item = Self> {
+        [
+            (0, 0),
+            (0, -1),
+            (1, 0),
+            (0, 1),
+            (-1, 0),
+            (-1, -1),
+            (1, -1),
+            (1, 1),
+            (-1, 1),
+        ]
+        .into_iter()
+        .filter_map(move |(x, z)| {
+            Some(Self {
+                x: self.x.checked_add(x)?,
+                z: self.z.checked_add(z)?,
+            })
+        })
+    }
+
+    pub fn neighbors_or_same(self, other: Self) -> bool {
+        self.x.abs_diff(other.x) <= 1 && self.z.abs_diff(other.z) <= 1
+    }
+
     /// Express a region-local point in a nearby simulation origin. Subtract grid
     /// indices before conversion so distant coordinates retain sub-metre detail.
     pub fn relative_to(self, origin: Self, local: Vec3, side: f32) -> Vec3 {
@@ -118,6 +147,30 @@ impl<T> Regions<T> {
             return true;
         }
         false
+    }
+
+    /// Includes in-flight requests, so scheduling and eviction need no world-sized index.
+    pub fn requests(&self) -> impl Iterator<Item = Request> + '_ {
+        self.slots.iter().filter_map(Slot::request)
+    }
+
+    pub fn resident(&self) -> impl Iterator<Item = (Request, &T)> {
+        self.slots.iter().filter_map(|s| match s {
+            Slot::Active { request, value, .. } => Some((*request, value)),
+            _ => None,
+        })
+    }
+
+    pub fn loading(&self, request: Request) -> bool {
+        matches!(self.slots.get(request.slot), Some(Slot::Loading(current)) if *current == request)
+    }
+
+    /// Update per-region state at an explicit world change boundary.
+    pub fn resident_mut(&mut self) -> impl Iterator<Item = (Request, &mut T)> {
+        self.slots.iter_mut().filter_map(|s| match s {
+            Slot::Active { request, value, .. } => Some((*request, value)),
+            _ => None,
+        })
     }
 
     /// Call at a fixed tick boundary with all required inputs ready. A stale response
