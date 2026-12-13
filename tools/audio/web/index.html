@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sashiko · Audio</title>
+<style>body{background:#142232;color:#d0ede9;font:18px system-ui;max-width:720px;margin:12vh auto}button{background:#79dec8;border:0;padding:12px 24px;border-radius:6px}pre{line-height:1.6}</style>
+<h1>Sashiko · Audio</h1>
+<p>Moving binaural source · occlusion · room send · adaptive music at 120 BPM</p>
+<button id="play">Play</button> <button id="pause" disabled>Pause</button> <button id="stop" disabled>Stop</button>
+<pre id="report">Ready</pre>
+<a style="color:inherit" href="./NOTICE.txt">HRTF measurements by Bill Gardner &amp; Keith Martin, MIT Media Laboratory</a>
+<script type="module">
+import {AudioOutput} from './output.js';
+const play = document.querySelector('#play'), pause = document.querySelector('#pause');
+const stop = document.querySelector('#stop'), report = document.querySelector('#report');
+let output, timer;
+play.onclick = async () => {
+  play.disabled = true;
+  output = new AudioOutput();
+  const worker = new Worker('./worker.js', {type:'module'});
+  try {
+    await output.connect(worker);
+    stop.disabled = pause.disabled = false;
+    timer = setInterval(() => report.textContent = JSON.stringify(output.stats(), null, 2), 100);
+  } catch (e) {
+    worker.terminate(); await output.close();
+    report.textContent = String(e); play.disabled = false;
+  }
+};
+pause.onclick = async () => {
+  if (output.context.state === 'running') {await output.pause(); pause.textContent='Resume';}
+  else {await output.resume(); pause.textContent='Pause';}
+};
+stop.onclick = async () => {
+  clearInterval(timer); await output.close(); report.textContent='Stopped';
+  stop.disabled = pause.disabled = true; play.disabled = false; pause.textContent='Pause';
+};
+</script>

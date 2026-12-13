@@ -12,11 +12,106 @@
 | 用途 | 入口（`tools/` からの相対パス） |
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
+| 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/` と `editor/audio.py` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
 | 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
 | 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
+
+<a id="game-audio"></a>
+
+## 音源を取り込んで試聴する
+
+[機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/current.md#game-audio)
+
+Python 3.11 と PyAV 14.4.0 を制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
+次の PowerShell 例はリポジトリ直下で実行し、`<Beads ID>` を作業中の課題番号に置き換える。
+
+```powershell
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$work = Join-Path $main 'task-runs/<Beads ID>'
+python -m pip install av==14.4.0
+python -B tools/audio/demo.py "$work/audio" --codecs
+cargo run --locked --release -p sashiko-audio-demo --features native -- "$work/audio"
+```
+
+12 秒間、音源とリスナーが移動する。遮蔽と部屋の響きが変わり、ベースに重なるパートが 120 BPM の小節ごとに切り替わる。
+出力デバイスを指定する場合は `AudioOutput::devices()` で名前を取得し、`connect(Some(name))` を使う。
+既定デバイスに追従する場合は制御側から定期的に `follow_default()` を呼ぶ。出力がない場合も `AudioRenderer::render` でオフライン実行できる。
+
+### 取り込みと配布
+
+```powershell
+python -B tools/audio/cook.py music.ogg "$work/audio" field --region 48000 192000
+cargo run --locked --release -p sashiko-asset-cook -- export --project tools/audio/sashiko-assets.toml --target demo --output "$work/dist"
+```
+
+最初のコマンドは自分の音源を変換する。モノラルかステレオの WAV、Ogg Vorbis、Opus、MP3 を受け付ける。
+出力は 48 kHz・24 bit FLAC と `field.json`。区間は変換後のフレームで指定する。入力が非可逆圧縮の場合は復号後の信号を保存する。
+5 秒以下は事前展開、長い音源はストリームを既定とする。`--mode resident`、`compressed`、`stream` で変更できる。
+同じ名前を再変換すると変更分に新しい世代を割り当てる。配布時には JSON とその `file` が指す FLAC を同じディレクトリに置く。
+二番目のコマンドは独立したデモ用プロジェクトの例で、合成した 4 トラックを `dist/audio` に出力する。
+自作の変換ステップには原本と変換スクリプトを入力として登録する。ネイティブのゲームは `audio,asset` と `audio::load_package` を使える。
+直接読み込む WAV は整数 PCM または 32 bit float の 1・2 チャンネルを `AudioClip::from_wav` に渡す。
+
+ヘッドホン向けの測定データは [MIT KEMAR](https://sound.media.mit.edu/resources/KEMAR.html) に基づく。
+製品に `crates/sashiko-audio/NOTICE` を同梱し、Bill Gardner と Keith Martin のクレジットを残す。
+再生成する場合は同サイトの compact.zip を `python -B tools/audio/kemar.py compact.zip` に渡す。入力の SHA-256 を照合してから変換する。
+
+### Tk と CLI
+
+```powershell
+cargo build --locked --release -p sashiko-audio --features output,metrics --example audio-studio
+python -B tools/editor/scene.py scene.json --inspector <ゲームの検査実行ファイル> gui --game <ゲームの実行ファイル>
+```
+
+既存のシーンエディタで **Audio** を押し、変換先のフォルダーを選ぶ。**Import** で素材を追加し、名前で検索する。
+波形を拡大して再生中にクリックするとシークする。**In** と **Out** は開始フレームと終了フレーム。
+**Apply loop** でループ区間を索引に保存する。**Trim to range** では範囲を切り出し、両端に指定ミリ秒のフェードを付ける。
+選択したバス、速度、音程を使い **Play** で試聴、**Export WAV** で一回分を別ファイルに書き出す。範囲編集と書き出しでは全体をメモリに展開する。
+**Hot reload** は選択中の索引の変更を検知して読み直す。
+
+ミキサーのフェーダー、Mute、Solo は再生中に反映する。下部の JSON で各バスの `parent`、`sends` と順序付き `effects` を編集し、**Apply routing / DSP** でグラフを再構築する。
+**Save mix** はフォルダーの `mix.sashiko` にグラフとレベルを保存する。プロファイラーの `late` はバッファの時間を超えたコールバック数、`underruns` はデコード済み PCM が不足した音源フレーム数。
+
+同じ Rust 実行ファイルに UTF-8 の JSON を 1 行 1 件ずつ標準入力から渡せる。各行に `result` または `error` が返る。
+
+```json
+{"op":"verify","path":"audio/field.json"}
+{"op":"play","path":"audio/field.json","bus":1,"loop":true,"speed":0.8,"pitch":2}
+{"op":"seek","frame":96000}
+{"op":"audio"}
+{"op":"stop","fade":480}
+{"op":"export","path":"audio/field.json","out":"cut.wav","edit":{"start":48000,"end":96000,"fade_in":240,"fade_out":480}}
+```
+
+`graph`、`configure`、`mix`、`devices`、`wave`、`pause` も同じセッションで利用できる。ゲーム稼働中の診断は [Inspector の audio 操作](../design/live-inspector.md)で読み取る。
+デモの場合は `cargo run --release --locked -p sashiko-audio-demo --features inspect -- "$work/audio" --inspect-stdio` で起動し、
+標準入力に `{"id":"mix","op":"audio"}` を送る。標準入力を閉じると終了する。
+
+### Web と自動試験
+
+```powershell
+rustup target add wasm32-unknown-unknown
+python -m pip install playwright==1.65.0
+python -m playwright install chromium --no-shell
+python -B tools/audio/browser.py "$work/web" --codecs
+python -B tools/audio/browser.py "$work/web" --skip-build --serve
+```
+
+`Cargo.lock` と同じ版の `wasm-bindgen` CLI を PATH に置く。自動試験は Chromium のボタン操作で AudioContext を開始し、ループ、信号、バッファ不足、停止と再開を確認する。
+最後のコマンドは手動試聴用で、`http://127.0.0.1:8081/` を開く。配信先では HTTPS または localhost、`Cross-Origin-Opener-Policy: same-origin` と `Cross-Origin-Embedder-Policy: require-corp`、
+FLAC の HTTP Range 要求に対する 206 応答が必要。Worker が 1,536 フレームを先行生成し、AudioWorklet が SharedArrayBuffer から取り出す。
+既存のゲームに組み込む際は `crates/sashiko-audio/web` と `tools/audio/web/worker.js`、`tools/audio/src/web.rs` を参照する。
+
+```powershell
+$env:AUDIO_TEST = "$work/audio"
+cargo test --locked -p sashiko-audio --release --all-features --test signal -- --include-ignored
+cargo test --locked -p sashiko-audio --release --all-features --test acceptance -- --ignored --nocapture
+```
+
+最後の試験には既定の出力機器とデモ素材が必要で、10 分間再生して再接続する。短い確認では環境変数 `AUDIO_SECONDS` に秒数を指定できる。
 
 ## cargo-deny
 

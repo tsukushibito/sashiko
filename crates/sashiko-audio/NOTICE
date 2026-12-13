@@ -1,0 +1,9 @@
+The binaural impulse responses in src/kemar.bin are derived from
+Bill Gardner and Keith Martin, HRTF Measurements of a KEMAR Dummy-Head Microphone,
+MIT Media Laboratory, 1994. Copyright 1994 MIT Media Laboratory.
+https://sound.media.mit.edu/resources/KEMAR.html
+https://sound.media.mit.edu/resources/KEMAR/compact.zip
+
+Credit Bill Gardner and Keith Martin when using these measurements in research or commercial applications.
+Retain this notice with applications that include the measured responses.
+Sashiko resamples the compact responses at 48 kHz on a ten-degree grid via tools/audio/kemar.py.

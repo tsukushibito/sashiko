@@ -56,6 +56,9 @@ impl Storage for Components {
 struct Arena<S>(S);
 impl<S: Storage> World for Arena<S> {
     type Facts = ();
+    fn audio(&self) -> Option<Value> {
+        self.object_type(1).map(|_| json!({"stats":{"physical":2}}))
+    }
     fn schemas(&self) -> &'static [Schema] {
         &[Schema {
             id: "Enemy",
@@ -155,6 +158,33 @@ fn check_storage<S: Storage>() {
         Session::new(Arena(S::new())).object_id(&first),
         Err("OBJECT_GONE")
     );
+}
+
+#[test]
+fn audio_is_discovered_only_while_the_host_provides_it() {
+    let mut session = Session::new(Arena(Rows::new()));
+    let op = |name: &str| serde_json::from_value(json!({"id":"audio-test","op":name})).unwrap();
+    let now = Instant::now();
+    let hello = session.request(op("hello"), now).unwrap();
+    assert!(
+        hello["operations"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("audio"))
+    );
+    assert_eq!(
+        session.request(op("audio"), now).unwrap()["stats"]["physical"],
+        2
+    );
+    session.step();
+    let hello = session.request(op("hello"), now).unwrap();
+    assert!(
+        !hello["operations"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("audio"))
+    );
+    assert_eq!(session.request(op("audio"), now), Err("AUDIO_UNAVAILABLE"));
 }
 
 #[test]

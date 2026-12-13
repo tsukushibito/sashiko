@@ -19,6 +19,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | ライトマップベイクの実装候補と参考資料を調べたい | [技術調査（2026年12月時点）](design/lightmap-baking-research.md)・[現行設計](design/lightmap-baker.md) |
 | 人と LLM がゲームとエンジンを一緒に改修し、複数作品で使うには | [Sashiko ゲームエンジン設計](design/game-engine.md)（作品ごとの組み込み、プレイ評価、編集データ、受け入れ条件） |
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
+| 効果音、会話、空間音響、動的 BGM を組み込みたい | [音声の機能と契約](design/game-engine.md#game-audio)・[取り込み、編集と再生](guides/tooling.md#game-audio)・[信号と負荷の測定](verification/current.md#game-audio) |
 | 骨格アニメーションを再生・合成し、キャラクター制御や描画に組み込みたい | [アニメーションのクレート構成、固定 tick、GPU スキニングと受け入れ条件](design/animation.md) |
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/current.md#standard-renderer-jobs) |
 | 最初のゲームの完成像と直近の実装順を知りたい | [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md) |

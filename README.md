@@ -17,6 +17,8 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 
 [sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
 
+[sashiko-audio](crates/sashiko-audio/src/lib.rs) は描画と独立して動きます。[音声の制作と試聴](docs/guides/tooling.md#game-audio)では、音源の取り込み、Tk エディタ、Windows・Linux・macOS と Web で同じ空間音響と動的 BGM を鳴らす手順を紹介します。
+
 
 ## 描画サブシステム
 

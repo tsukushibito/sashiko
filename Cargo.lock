@@ -2536,6 +2536,7 @@ version = "0.1.0"
 dependencies = [
  "claxon",
  "cpal",
+ "glam 0.30.10",
  "hound",
  "rtrb",
  "sashiko-heap",
@@ -2543,6 +2544,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "sashiko-audio-demo"
+version = "0.1.0"
+dependencies = [
+ "sashiko-audio",
+ "sashiko-inspect",
+ "sashiko-math",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
