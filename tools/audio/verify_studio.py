@@ -1,6 +1,7 @@
 """Check production, editing and export. --device also exercises Tk and native playback."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -43,6 +44,7 @@ def offline(executable, folder):
 
 def playback(executable, folder):
     import tkinter as tk
+    from unittest.mock import patch
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
     from audio import Studio
     root = tk.Tk()
@@ -52,31 +54,43 @@ def playback(executable, folder):
         app.window.withdraw()
         app.assets.selection_set(app.paths.index(folder / "tone.json"))
         app.select()
-        assert app.frames == 288000 and len(app.samples) == 1024
-        app.controls[1][0].set(-36)
+        assert app.waveform.frames == 288000 and len(app.waveform.samples) == 1024
+        # A temporary parse failure should keep the previous selection and recover on save.
+        saved = app.document
+        saved.path.write_bytes(b"{")
+        os.utime(saved.path, ns=(saved.stamp, saved.stamp - 2_000_000_000))
+        with patch("tkinter.messagebox.showerror") as dialog:
+            app.check_reload()
+            app.check_reload()
+            dialog.assert_called_once()
+            assert app.document is saved
+        saved.path.write_bytes(saved.original)
+        app.check_reload()
+        assert app.document is not saved and app.document.meta == saved.meta
+        app.mixer.controls[1][0].set(-36)
         app.mix()
         app.play()
         time.sleep(.35)
-        report = app.call("audio")
+        report = app.client.call("audio")
         assert report["stats"]["clock"] > 0 and report["peaks"][1] > 0
         app.pause()
         app.pause()
         first = report["voices"][0]["clip"]
-        app.values["Out"].set(48000)
+        app.waveform.values["Out"].set(48000)
         app.region()
         time.sleep(.25)
-        after = app.call("audio")
+        after = app.client.call("audio")
         assert after["voices"][0]["clip"] != first
-        assert json.loads(app.original)["region"] == [0, 48000]
-        app.trim.set(True)
-        app.values["Speed"].set(2)
-        app.values["Pitch (st)"].set(-7)
+        assert json.loads(app.document.original)["region"] == [0, 48000]
+        app.waveform.trim.set(True)
+        app.waveform.values["Speed"].set(2)
+        app.waveform.values["Pitch (st)"].set(-7)
         app.configure()
         time.sleep(.25)
         app.stop()
         app.save()
         out = folder / "preview.wav"
-        app.call("export", out=str(out), **app.options())
+        app.client.call("export", path=str(app.document.path), out=str(out), **app.waveform.options())
         exported(out)
         print("Preview", report["stats"], "peak", report["peaks"][1])
         app.close()

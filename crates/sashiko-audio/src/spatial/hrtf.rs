@@ -1,5 +1,5 @@
-//! MIT KEMAR compact measurements by Bill Gardner & Keith Martin. See ../NOTICE.
-use super::*;
+//! MIT KEMAR compact measurements by Bill Gardner & Keith Martin. See ../../NOTICE.
+use crate::Frame;
 use glam::Vec4;
 use sashiko_math::Vec3;
 const N: usize = 140;

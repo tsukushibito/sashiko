@@ -1,4 +1,4 @@
-The binaural impulse responses in src/kemar.bin are derived from
+The binaural impulse responses in src/spatial/kemar.bin are derived from
 Bill Gardner and Keith Martin, HRTF Measurements of a KEMAR Dummy-Head Microphone,
 MIT Media Laboratory, 1994. Copyright 1994 MIT Media Laboratory.
 https://sound.media.mit.edu/resources/KEMAR.html

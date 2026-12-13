@@ -1,5 +1,5 @@
 //! Preparation and collection run outside the render callback.
-use super::*;
+use crate::{AudioClip, AudioController, AudioError, ClipId, Result};
 use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct AudioLibrary {
@@ -41,16 +41,5 @@ impl AudioLibrary {
     pub fn collect(&mut self, c: &mut AudioController) {
         self.old
             .retain(|&id| matches!(c.unload(id), Err(AudioError::InUse)))
-    }
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl Asset {
-    pub fn load_async(
-        self,
-        source: impl std::io::Read + std::io::Seek + Send + 'static,
-    ) -> std::io::Result<std::thread::JoinHandle<std::io::Result<AudioClip>>> {
-        std::thread::Builder::new()
-            .name("audio-load".into())
-            .spawn(move || self.load(source))
     }
 }

@@ -1,9 +1,10 @@
 //! CPAL owns the renderer until the stream is destroyed. No control-side edits in the callback.
-use super::*;
+use crate::{AudioRenderer, Frame, RATE, status::Status};
 use cpal::{
     FromSample, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use std::sync::{Arc, atomic::Ordering::Relaxed};
 use std::{
     sync::{atomic::AtomicBool, mpsc},
     time::Duration,

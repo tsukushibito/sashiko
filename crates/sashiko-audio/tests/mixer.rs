@@ -88,7 +88,16 @@ fn queue_pressure_and_reused_slot() {
         .unwrap();
     let v = c.play(id, Play::default()).unwrap();
     assert_eq!(c.pause(v, true), Err(AudioError::QueueFull));
-    r.render(&mut [[0.; 2]; 10]);
+    assert_eq!(c.gain(v, 0.5, 0), Err(AudioError::QueueFull));
+    assert_eq!(c.voices().next().unwrap().2.gain, 1.);
+    let mut first = [[0.; 2]; 1];
+    r.render(&mut first);
+    assert_eq!(c.gain(v, f32::NAN, 0), Err(AudioError::Invalid));
+    c.gain(v, 0.5, 0).unwrap();
+    assert_eq!(c.voices().next().unwrap().2.gain, 0.5);
+    let mut rest = [[0.; 2]; 9];
+    r.render(&mut rest);
+    assert_eq!(rest[0][0], first[0][0] * 0.5);
     assert_eq!(c.poll().unwrap().reason, End::Finished);
     let w = c.play(id, Play::default()).unwrap();
     assert_ne!(v, w);

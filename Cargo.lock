@@ -2558,6 +2558,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-audio-studio"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "sashiko-audio",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sashiko-example-support"
 version = "0.1.0"
 dependencies = [

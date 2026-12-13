@@ -12,7 +12,7 @@
 | 用途 | 入口（`tools/` からの相対パス） |
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
-| 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/` と `editor/audio.py` |
+| 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/`、`audio-studio/`、`editor/audio/` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
 | 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
@@ -62,7 +62,7 @@ cargo run --locked --release -p sashiko-asset-cook -- export --project tools/aud
 ### Tk と CLI
 
 ```powershell
-cargo build --locked --release -p sashiko-audio --features output,metrics --example audio-studio
+cargo build --locked --release -p sashiko-audio-studio
 python -B tools/editor/scene.py scene.json --inspector <ゲームの検査実行ファイル> gui --game <ゲームの実行ファイル>
 ```
 
@@ -75,7 +75,11 @@ python -B tools/editor/scene.py scene.json --inspector <ゲームの検査実行
 ミキサーのフェーダー、Mute、Solo は再生中に反映する。下部の JSON で各バスの `parent`、`sends` と順序付き `effects` を編集し、**Apply routing / DSP** でグラフを再構築する。
 **Save mix** はフォルダーの `mix.sashiko` にグラフとレベルを保存する。プロファイラーの `late` はバッファの時間を超えたコールバック数、`underruns` はデコード済み PCM が不足した音源フレーム数。
 
-同じ Rust 実行ファイルに UTF-8 の JSON を 1 行 1 件ずつ標準入力から渡せる。各行に `result` または `error` が返る。
+Tk と CLI は同じ `target/release/audio-studio`（Windows は `.exe`）を使う。`CARGO_TARGET_DIR` が設定されていれば Tk はその下の `release` を探す。
+実行ファイルに UTF-8 の JSON を 1 行 1 件ずつ標準入力から渡せる。各行に `result` または `error` が返る。
+数値や真偽値の型を誤った行には `error` が返る。接続を保ったまま次の行で修正した操作を送れる。
+`tools/audio-studio/src/` の `protocol.rs` が操作と入力素材を定義し、`session.rs` が試聴と設定、`offline.rs` が波形と書き出しを扱う。
+`tools/editor/audio/` の `client.py` がこの通信を受け持つ。素材、波形、ミキサーの操作はそれぞれ `assets.py`、`waveform.py`、`mixer.py` にある。
 
 ```json
 {"op":"verify","path":"audio/field.json"}
@@ -112,7 +116,7 @@ cargo test --locked -p sashiko-audio --release --all-features --test acceptance 
 ```
 
 最後の試験には既定の出力機器とデモ素材が必要で、10 分間再生して再接続する。短い確認では環境変数 `AUDIO_SECONDS` に秒数を指定できる。
-Windows では `python -B tools/audio/verify_studio.py target/release/examples/audio-studio.exe "$work" --device` で
+Windows では `python -B tools/audio/verify_studio.py target/release/audio-studio.exe "$work" --device` で
 一時的な素材を作り、Tk での試聴、ループ変更、差し替え、保存と書き出しまで検査できる。`--device` を外すと機器がない環境でも CLI を検査できる。
 
 ## cargo-deny

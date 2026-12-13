@@ -1,4 +1,5 @@
-use super::*;
+use crate::{AudioError, RATE, Result};
+
 /// Integer timebase. Derive each beat from the origin, never accumulate rounded periods.
 #[derive(Clone, Copy, Debug)]
 pub struct MusicTransport {
@@ -36,33 +37,5 @@ impl MusicTransport {
     }
     pub fn marker(&self, beat: u64, offset: u32) -> u64 {
         self.beat(beat).saturating_add(u64::from(offset))
-    }
-}
-#[derive(Clone, Copy, Debug)]
-pub struct ReverbZone {
-    pub center: sashiko_math::Vec3,
-    pub radius: f32,
-    pub edge: f32,
-    pub bus: BusId,
-}
-impl ReverbZone {
-    /// Feed a wet-only return by a send. Blend at the edge of the zone.
-    pub fn update(self, c: &mut AudioController, listener: &AudioListener) -> Result<()> {
-        if !self.radius.is_finite()
-            || self.radius <= 0.
-            || !self.edge.is_finite()
-            || self.edge <= 0.
-        {
-            return Err(AudioError::Invalid);
-        }
-        let d = self
-            .center
-            .distance_squared(listener.pose.translation)
-            .sqrt();
-        c.set_bus(
-            self.bus,
-            ((self.radius - d) / self.edge).clamp(0., 1.),
-            RATE / 20,
-        )
     }
 }

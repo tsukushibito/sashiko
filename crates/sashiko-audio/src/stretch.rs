@@ -1,5 +1,6 @@
 //! Two overlapping grains. Search one offset for both channels to preserve stereo phase.
-use super::*;
+use crate::{AudioClip, Frame};
+
 const HOP: u32 = 512;
 #[derive(Default)]
 pub(crate) struct Stretch {
@@ -9,22 +10,8 @@ pub(crate) struct Stretch {
     started: bool,
 }
 impl AudioClip {
-    pub fn with_loop(mut self, start: u64, end: u64) -> Result<Self> {
-        if start >= end || end > self.frames() {
-            return Err(AudioError::Invalid);
-        }
-        self.region = Some([start, end]);
-        Ok(self)
-    }
-    pub(crate) fn bounds(&self, looping: bool) -> [u64; 2] {
-        if looping && let Some(r) = self.region {
-            return r;
-        }
-        [0, self.frames()]
-    }
-    fn fetch(&self, x: f64, looping: bool) -> Option<Frame> {
+    fn fetch(&self, mut i: u64, looping: bool) -> Option<Frame> {
         let [a, b] = self.bounds(looping);
-        let mut i = x.max(0.) as u64;
         if i >= b {
             i = if looping {
                 a + (i - a) % (b - a)
@@ -34,11 +21,19 @@ impl AudioClip {
         }
         self.sample(i)
     }
-    // Windowed sinc. Keep the common one-to-one path exact.
+    // Keep the one-to-one path exact and separate from the windowed sinc loop.
+    #[inline]
     fn interp(&self, x: f64, step: f64, looping: bool) -> Option<Frame> {
-        if step == 1. && x.fract() == 0. {
-            return self.fetch(x, looping);
+        if step == 1. {
+            let frame = x as u64;
+            if frame as f64 == x {
+                return self.fetch(frame, looping);
+            }
         }
+        self.sinc(x, step, looping)
+    }
+
+    fn sinc(&self, x: f64, step: f64, looping: bool) -> Option<Frame> {
         let mut dst = [0.; 2];
         let mut total = 0.;
         let cutoff = 1. / step.max(1.);
@@ -51,7 +46,8 @@ impl AudioClip {
             } else {
                 arg.sin() / arg
             } * (0.5 + 0.5 * (offset / 8.).cos());
-            let s = self.fetch(at, looping)?;
+            // Saturating conversion holds the first frame for taps before the start.
+            let s = self.fetch(at as u64, looping)?;
             for ch in 0..2 {
                 dst[ch] += s[ch] * w as f32
             }
@@ -61,6 +57,7 @@ impl AudioClip {
     }
 }
 impl Stretch {
+    #[inline]
     pub fn next(
         &mut self,
         c: &AudioClip,
@@ -73,6 +70,10 @@ impl Stretch {
             self.started = false;
             return c.interp(x, pitch, looping);
         }
+        self.overlap(c, x, pitch, looping)
+    }
+
+    fn overlap(&mut self, c: &AudioClip, x: f64, pitch: f64, looping: bool) -> Option<Frame> {
         if !self.started {
             self.started = true;
             self.head = x;
@@ -95,8 +96,8 @@ impl Stretch {
                     let mut cost = ((pos - x).abs() * 0.000001) as f32;
                     for j in (0..128).step_by(8) {
                         let delta = f64::from(j) * pitch;
-                        let a = c.fetch(self.previous + delta, looping)?;
-                        let b = c.fetch(pos + delta, looping)?;
+                        let a = c.fetch((self.previous + delta) as u64, looping)?;
+                        let b = c.fetch((pos + delta) as u64, looping)?;
                         cost += (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
                     }
                     if cost < best {

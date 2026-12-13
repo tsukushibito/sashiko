@@ -1,4 +1,8 @@
-use super::*;
+//! Prepared PCM and streamed clips, direct WAV import and destructive edits on a copy.
+use crate::{AudioError, Frame, Result};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
 /// Destructive edits apply to a freshly decoded working copy, in source frames.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +62,19 @@ impl AudioClip {
             *s = s.map(|v| v * level);
         }
         Self::pcm(samples, self.rate)
+    }
+    pub fn with_loop(mut self, start: u64, end: u64) -> Result<Self> {
+        if start >= end || end > self.frames() {
+            return Err(AudioError::Invalid);
+        }
+        self.region = Some([start, end]);
+        Ok(self)
+    }
+    pub(crate) fn bounds(&self, looping: bool) -> [u64; 2] {
+        if looping && let Some(r) = self.region {
+            return r;
+        }
+        [0, self.frames()]
     }
     pub fn sample_rate(&self) -> u32 {
         self.rate

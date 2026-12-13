@@ -32,4 +32,4 @@ for elevation in range(-40, 91, 10):
                 for c in range(2):
                     values[c] += pcm[j][c] * k
             output.extend(struct.pack("<hh", *(max(-32768, min(32767, round(v))) for v in values)))
-(Path(__file__).resolve().parents[2]/"crates/sashiko-audio/src/kemar.bin").write_bytes(output)
+(Path(__file__).resolve().parents[2]/"crates/sashiko-audio/src/spatial/kemar.bin").write_bytes(output)
