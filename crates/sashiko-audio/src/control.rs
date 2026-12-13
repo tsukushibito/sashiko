@@ -1,7 +1,7 @@
 use super::*;
 struct Entry { clip:Arc<AudioClip>,id:ClipId,last:Option<u64> }
 pub struct AudioController {
-    commands:Producer<Command>,done:Consumer<Return>,status:Arc<Status>,config:AudioConfig,
+    started:Consumer<StartNotice>,commands:Producer<Command>,done:Consumer<Return>,status:Arc<Status>,config:AudioConfig,
     catalog:Vec<Option<Entry>>, reservations:Vec<Option<(VoiceId,ClipId,Play)>>,
     generation:u64,engine:u64,bytes:usize,rejected:u64,
 }
@@ -13,8 +13,9 @@ impl AudioController {
  // Exactly one return per reservation. A slot stays reserved until its return is consumed.
  let (done,events)=RingBuffer::new(config.logical);
  let status=Arc::new(Status{position:(0..config.logical).map(|_|AtomicU64::new(0)).collect(),..Default::default()});
- let renderer=AudioRenderer::new(config,rx,done,status.clone());
- Ok((Self{engine:NEXT.fetch_add(1,Relaxed),commands:tx,done:events,status,config,catalog:(0..config.clips).map(|_|None).collect(),reservations:vec![None;config.logical],generation:0,bytes:0,rejected:0},renderer))
+ let (notify,started)=RingBuffer::new(config.logical);
+ let renderer=AudioRenderer::new(config,rx,done,status.clone(),notify);
+ Ok((Self{started,engine:NEXT.fetch_add(1,Relaxed),commands:tx,done:events,status,config,catalog:(0..config.clips).map(|_|None).collect(),reservations:vec![None;config.logical],generation:0,bytes:0,rejected:0},renderer))
  }
  pub fn register(&mut self,clip:AudioClip)->Result<ClipId>{
  let slot=self.catalog.iter().position(Option::is_none).ok_or(AudioError::ClipLimit)?;
@@ -43,7 +44,7 @@ impl AudioController {
  }
  fn start(&mut self,clip:ClipId,p:Play)->Result<VoiceId>{
  let e=self.entry(clip)?;
- if !(0.5..=2.).contains(&p.speed)||!(-12.0..=12.).contains(&p.semitones)||p.bus.0>=8||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
+ if !p.emitter.valid()||!(0.5..=2.).contains(&p.speed)||!(-12.0..=12.).contains(&p.semitones)||p.bus.0>=8||!(-1.0..=1.0).contains(&p.pan)||!(0.0..=16.0).contains(&p.gain){return Err(AudioError::Invalid)}
  let at=p.at.max(self.clock());
  if e.last.is_some_and(|t|at.saturating_sub(t)<p.interval)||p.limit!=0&&self.reservations.iter().flatten().filter(|r|r.1==clip).count()>=p.limit{return Err(AudioError::Throttled)}
  let slot=self.reservations.iter().position(Option::is_none).ok_or(AudioError::VoiceLimit)?;
@@ -71,6 +72,12 @@ impl AudioController {
  pub fn crossfade(&mut self,old:VoiceId,clip:ClipId,mut p:Play,frames:u32)->Result<VoiceId>{
  self.check(old)?;if self.commands.slots()<2{return Err(AudioError::QueueFull)}
  p.fade_in=frames;let new=self.play(clip,p)?;self.stop(old,frames)?;Ok(new)
+ }
+ pub fn poll_start(&mut self)->Option<StartNotice>{self.started.pop().ok()}
+ pub fn listener(&mut self,l:AudioListener)->Result<()>{if !l.valid(){return Err(AudioError::Invalid)}self.send(Command::Listener(l))}
+ pub fn emitter(&mut self,id:VoiceId,x:AudioEmitter)->Result<()>{
+ if !x.valid(){return Err(AudioError::Invalid)}
+ self.edit(id,Edit::Move(x))?;self.reservations[id.slot].as_mut().unwrap().2.emitter=x;Ok(())
  }
  pub fn stop_owner(&mut self,owner:u64,fade:u32)->Result<()>{self.send(Command::Owner(owner,fade))}
  pub fn pause_game(&mut self,paused:bool)->Result<()>{self.send(Command::Pause(paused))}

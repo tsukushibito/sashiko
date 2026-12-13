@@ -1,2 +1,20 @@
 //! Audio runtime and integration with game systems.
 pub use sashiko_audio::*;
+/// Call after synchronizing the physics world. Static geometry occludes a point source.
+#[cfg(feature="physics")]
+pub fn occlusion(world:&crate::physics::PhysicsWorld,listener:&AudioListener,source:&mut AudioEmitter){
+ let origin=listener.pose.translation;
+ let delta=source.pose.translation-origin;
+ source.obstruction=if delta.length()>0.&&world.ray(origin,delta,crate::physics::Bodies::Fixed).is_some(){1.}else{0.};
+}
+/// Map committed animation markers and the game's surface ID to sound events.
+#[cfg(feature="animation")]
+pub fn movement(motion:&crate::animation::character::Movement<'_>,surface:u32,mut on_marker:impl FnMut(u32,u32)){
+ for marker in motion.events(){on_marker(marker,surface)}
+}
+/// Resolve contact material on the game thread, before emitting a cue.
+#[cfg(feature="physics")]
+pub fn contact(c:&mut AudioController,hit:&crate::physics::Hit,mut play:Play,resolve:impl FnOnce(crate::physics::ColliderId)->ClipId)->Result<VoiceId,AudioError>{
+ play.emitter.pose.translation=hit.point;play.emitter.space=Space::World;
+ c.play(resolve(hit.collider),play)
+}

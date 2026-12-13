@@ -1,22 +1,22 @@
 use super::*;
 struct Voice{
  id:VoiceId,clip:Arc<AudioClip>,p:Play,cursor:f64,paused:bool,stopping:bool,gain:Ramp,
- stretch:stretch::Stretch,last:Frame,virtualized:bool,
+ started:bool,spatial:scene::Spatial,low:Frame,stretch:stretch::Stretch,last:Frame,virtualized:bool,
 }
 impl Voice{
  fn stop(&mut self,n:u32){self.stopping=true;self.gain.to(0.,n)}
  fn edit(&mut self,e:Edit){match e {
- Edit::Rate(s,p)=>{self.p.speed=s;self.p.semitones=p;self.stretch=Default::default()}, Edit::Seek(n)=>{self.cursor=n as f64;self.stretch=Default::default()}, Edit::Stop(n)=>self.stop(n), Edit::Pause(b)=>self.paused=b,
+ Edit::Move(x)=>self.p.emitter=x,Edit::Rate(s,p)=>{self.p.speed=s;self.p.semitones=p;self.stretch=Default::default()}, Edit::Seek(n)=>{self.cursor=n as f64;self.stretch=Default::default()}, Edit::Stop(n)=>self.stop(n), Edit::Pause(b)=>self.paused=b,
  Edit::Gain(g,n)=>if !self.stopping {self.gain.to(g,n)}, Edit::Pan(p)=>self.p.pan=p,
  }}
 }
 pub struct AudioRenderer{
- config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,
+ listener:AudioListener,notify:Producer<StartNotice>,config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,
  voices:Vec<Voice>,order:Vec<usize>,clock:u64,paused:bool,bus:[Ramp;8],tail:Frame,
 }
 impl AudioRenderer{
- pub(crate) fn new(config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>)->Self{
- Self{config,commands,done,status,voices:Vec::with_capacity(config.logical),order:Vec::with_capacity(config.logical),clock:0,paused:false,bus:[Ramp::new(1.);8],tail:[0.;2]}
+ pub(crate) fn new(config:AudioConfig,commands:Consumer<Command>,done:Producer<Return>,status:Arc<Status>,notify:Producer<StartNotice>)->Self{
+ Self{listener:Default::default(),notify,config,commands,done,status,voices:Vec::with_capacity(config.logical),order:Vec::with_capacity(config.logical),clock:0,paused:false,bus:[Ramp::new(1.);8],tail:[0.;2]}
  }
  fn drain(&mut self){
  for _ in 0..self.commands.slots(){
@@ -24,19 +24,20 @@ impl AudioRenderer{
  match c {
  Command::Play(id,clip,p)=>{
  let mut gain=Ramp::new(0.);gain.to(p.gain,p.fade_in);
- self.voices.push(Voice{id,clip,p,gain,cursor:0.,paused:false,stopping:false,stretch:Default::default(),last:[0.;2],virtualized:true});
+ self.voices.push(Voice{id,clip,p,gain,started:false,spatial:Default::default(),low:[0.;2],cursor:0.,paused:false,stopping:false,stretch:Default::default(),last:[0.;2],virtualized:true});
  }
  Command::Voice(id,e)=>if let Some(v)=self.voices.iter_mut().find(|v|v.id==id){v.edit(e)},
  Command::Owner(o,n)=>for v in &mut self.voices{if v.p.owner==o{v.stop(n)}},
  Command::Bus(b,g,n)=>self.bus[b.0].to(g,n),
- Command::Pause(b)=>self.paused=b,
+ Command::Listener(l)=>self.listener=l,Command::Pause(b)=>self.paused=b,
  }
  }
  }
  fn block(&mut self,out:&mut[Frame]){
  let start=self.clock;
  self.order.clear();
- for (i,v) in self.voices.iter().enumerate(){
+ for (i,v) in self.voices.iter_mut().enumerate(){
+ v.spatial=v.p.emitter.relative(self.listener);
  if v.p.at<=start&&(!v.paused&&(!self.paused||v.p.bus==BusId::UI)||v.stopping){self.order.push(i)}
  }
  let voices=&self.voices;
@@ -46,13 +47,13 @@ impl AudioRenderer{
  });
  let reserved=self.order.iter().take(self.config.warning_reserve.min(self.config.voices)).take_while(|&&i|voices[i].p.bus==BusId::WARNING).count();
  self.order[reserved..].sort_unstable_by_key(|&i|{
- let v=&voices[i];(v.gain.end==0.||self.bus[v.p.bus.0].end==0.,std::cmp::Reverse(v.p.priority),v.id.generation)
+ let v=&voices[i];(v.spatial.volume==0.||v.gain.end==0.||self.bus[v.p.bus.0].end==0.,std::cmp::Reverse(v.p.priority),v.id.generation)
  });
  let mut physical=0;
  for (rank,&i) in self.order.iter().enumerate(){
  let v=&mut self.voices[i];
  let muted=self.bus[v.p.bus.0].now==0.&&self.bus[v.p.bus.0].end==0.;
- let virtualized=rank>=self.config.voices||muted;
+ let virtualized=rank>=self.config.voices||muted||v.spatial.volume==0.;
  if virtualized&&!v.virtualized{for (dst,x) in self.tail.iter_mut().zip(v.last){*dst+=x}}
  v.virtualized=virtualized;
  physical+=usize::from(!virtualized);
@@ -65,14 +66,21 @@ impl AudioRenderer{
  for &i in &self.order{
  let v=&mut self.voices[i];
  if v.stopping&&v.gain.remaining==0||v.cursor>=v.clip.frames() as f64{continue}
- let gain=v.gain.tick();
- let step=f64::from(v.clip.rate)/f64::from(RATE);
+ if !v.started{
+ let _=self.notify.push(StartNotice{id:v.id,owner:v.p.owner,subtitle:v.p.subtitle,kind:v.p.kind,position:v.p.emitter.pose.translation,frame:self.clock});v.started=true;
+ }
+ let gain=v.gain.tick()*v.spatial.volume;
+ let step=v.spatial.ratio*f64::from(v.clip.rate)/f64::from(RATE);
  let speed=step*f64::from(v.p.speed);
  if !v.virtualized{
  let pitch=step*2f64.powf(f64::from(v.p.semitones)/12.);
- let Some(a)=v.stretch.next(&v.clip,v.cursor,speed,pitch,v.p.looping) else {self.status.underruns.fetch_add(1,Relaxed);v.stretch=Default::default();continue};
+ let Some(mut a)=v.stretch.next(&v.clip,v.cursor,speed,pitch,v.p.looping) else {self.status.underruns.fetch_add(1,Relaxed);v.stretch=Default::default();continue};
  let g=if v.p.bus==BusId::MASTER{gain}else{gain*gains[v.p.bus.0]};
- v.last=[a[0]*g*(1.-v.p.pan).min(1.).sqrt(),a[1]*g*(1.+v.p.pan).min(1.).sqrt()];
+ let pan=(v.p.pan+v.spatial.pan).clamp(-1.,1.);
+ if !matches!(v.p.emitter.space,Space::Flat){a=[(a[0]+a[1])*0.5;2]}
+ let coeff=1.-0.96*v.p.emitter.obstruction;
+ for (low,x) in v.low.iter_mut().zip(&mut a){*low+=(*x-*low)*coeff;*x=*low}
+ v.last=[a[0]*g*(1.-pan).min(1.).sqrt(),a[1]*g*(1.+pan).min(1.).sqrt()];
  for ch in 0..2{sum[ch]+=v.last[ch]}
  }
  v.cursor+=speed;
