@@ -53,6 +53,7 @@ pub fn prepare(
             "Deferred PBR requires single-sample targets",
         ));
     }
+    let shaders = shaders.with_surfaces(&config.shader_assets)?;
     let programs = Programs {
         opaque: shaders.geometry().clone(),
         blend: blend_program(),
@@ -109,6 +110,7 @@ impl Prepared {
         let [width, height] = config.extent;
         let view_projection = *frame.view.matrix();
         let mut gbuffer = None;
+        let post = frame.post;
         let clear = frame.view.exposed_clear(config.clear_color);
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
@@ -117,7 +119,7 @@ impl Prepared {
             let depth = graph.image("depth", ImageDesc::depth32(width, height))?;
             let hdr_view = graph.image_view(hdr, 0, 0)?;
             let depth_view = graph.image_view(depth, 0, 0)?;
-            let views = passes::append(
+            let (views, hdr) = passes::append_with_post(
                 graph,
                 passes::Inputs {
                     hdr: hdr_view,
@@ -129,9 +131,11 @@ impl Prepared {
                     local_lights: scene.local_lights,
                 },
                 &self.shaders,
+                post,
                 |pass, _| scene.draw_pbr_opaque(pass),
             )?;
             consume(graph, views)?;
+            let hdr_view = graph.image_view(hdr, 0, 0)?;
             let forward =
                 |graph: &mut Graph, opaque: bool, transparent: bool| -> Result<(), GraphError> {
                     if !opaque && !transparent {

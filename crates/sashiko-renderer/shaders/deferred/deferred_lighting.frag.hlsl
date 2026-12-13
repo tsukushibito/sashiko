@@ -14,7 +14,11 @@ Texture2D<float4> depth_image : register(t3, space1);
 Texture2D<float4> diffuse_parameters_image : register(t5, space1);
 SamplerState gbuffer_sampler : register(s4, space1);
 
+#ifdef POST_SURFACE
+ShadedPixel main(float4 pixel : SV_Position) {
+#else
 float4 main(float4 pixel : SV_Position) : SV_Target0 {
+#endif
     float2 uv = pixel.xy / texture_size(depth_image);
     float depth = depth_image.SampleLevel(gbuffer_sampler, uv, 0.0).r;
     // Depth is cleared to one and opaque/mask geometry uses LESS. The HDR
@@ -55,5 +59,10 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
 #ifdef BISTRO_LOCAL_LIGHTS
     if (camera.shadow_bias.w != 17.0 && baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(pixel.xy, position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
-    return float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), 1.0);
+    float4 hdr = float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), 1.0);
+#ifdef POST_SURFACE
+    return shaded_pixel(hdr,surface);
+#else
+    return hdr;
+#endif
 }

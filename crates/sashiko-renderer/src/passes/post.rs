@@ -3,6 +3,7 @@
 #[allow(unsafe_code)]
 mod kernel;
 mod profile;
+mod surface;
 use crate::shader_assets::ShaderFormat;
 use kernel::Pass;
 pub use profile::*;
@@ -14,6 +15,7 @@ use sashiko_renderer_core::{
     },
     program::ManagedProgram,
 };
+pub(crate) use surface::Surface;
 const SIZE: u64 = 16 * 16;
 const PARAMS: &str = "camera post settings";
 
@@ -46,6 +48,13 @@ impl PostProcessPrograms {
             kernels.push((pass, pass.import(format, &read(pass.layout().0)?)?));
             Ok(())
         };
+        if profile.base.gtao > 0. {
+            add(Pass::Horizon)?;
+            add(Pass::Occlude)?;
+        }
+        if profile.base.sharpen > 0. {
+            add(Pass::Sharpen)?;
+        }
         if levels > 0 {
             add(Pass::Extract)?;
             if levels > 1 {
@@ -70,7 +79,9 @@ impl PostProcessPrograms {
     }
     /// A reload may change parameters but cannot silently grow the prepared set.
     pub fn supports(&self, profile: &PostProcessProfile) -> bool {
-        profile.levels() <= self.levels
+        (profile.base.sharpen == 0. || self.kernel(Pass::Sharpen).is_ok())
+            && (profile.base.gtao == 0. || self.surface_count() > 0)
+            && profile.levels() <= self.levels
             && (self.kernel(Pass::Grade).is_ok()
                 || (profile.base.grade == ColorGrade::default()
                     && profile.zones.iter().all(|v| v.grade.is_none())))
@@ -85,7 +96,19 @@ impl PostProcessPrograms {
         p.reserve_transient_image(name, ImageDesc::rgba16_float(extent[0], extent[1]))?;
         p.reserve_dispatch(name, self.kernel(k)?)
     }
-    pub fn reserve(&self, p: &mut Preparation, extent: [u32; 2]) -> Result<(), GraphError> {
+    pub(crate) fn surface_count(&self) -> usize {
+        if self.kernel(Pass::Horizon).is_ok() {
+            2
+        } else {
+            0
+        }
+    }
+    pub fn reserve(
+        &self,
+        p: &mut Preparation,
+        extent: [u32; 2],
+        output: [u32; 2],
+    ) -> Result<(), GraphError> {
         if self.kernels.is_empty() {
             return Ok(());
         }
@@ -98,6 +121,24 @@ impl PostProcessPrograms {
             name_bytes: PARAMS.len() * 2,
             ..Default::default()
         })?;
+        if self.kernel(Pass::Sharpen).is_ok() {
+            self.reserve_pass(p, Pass::Sharpen, output)?;
+        }
+        if self.surface_count() > 0 {
+            let desc = ImageDesc::rgba16_float(extent[0], extent[1]);
+            for &name in &PLANES[..self.surface_count()] {
+                p.reserve_transient_image(name, desc)?;
+            }
+            p.add_graph_requirements(GraphRequirements {
+                attachments: 6,
+                accesses: 8,
+                passes: 1,
+                name_bytes: 40,
+                ..Default::default()
+            })?;
+            self.reserve_pass(p, Pass::Horizon, extent.map(|v| v.div_ceil(2)))?;
+            self.reserve_pass(p, Pass::Occlude, extent)?;
+        }
         for i in 0..self.levels {
             let level = extent.map(|x| x.div_ceil(2 << i));
             self.reserve_pass(p, if i == 0 { Pass::Extract } else { Pass::Down }, level)?;
@@ -151,6 +192,7 @@ impl PostProcessPrograms {
         &self,
         g: &mut Graph,
         camera: CameraEffects,
+        view: crate::pbr::ViewInput,
     ) -> Result<PostProcessFrame<'_>, GraphError> {
         let s = camera.0;
         let grade = s.grade;
@@ -162,6 +204,30 @@ impl PostProcessPrograms {
         rows[3][..3].copy_from_slice(&grade.lift);
         rows[4][..3].copy_from_slice(&grade.gamma.map(|x| 1. / x));
         rows[5][..3].copy_from_slice(&grade.gain);
+        rows[6] = [
+            s.gtao,
+            s.radius_m,
+            s.sharpen,
+            if s.quality == PostProcessQuality::High {
+                1.
+            } else {
+                0.
+            },
+        ];
+        if self.surface_count() > 0 {
+            let m = view.clip_from_world();
+            let inverse = crate::pbr_deferred::passes::inverse_bytes(m)?;
+            for (target, bytes) in rows[7..11]
+                .iter_mut()
+                .flatten()
+                .zip(inverse.as_chunks::<4>().0)
+            {
+                *target = f32::from_le_bytes(*bytes);
+            }
+            rows[11..15].copy_from_slice(&m);
+            rows[15][..3].copy_from_slice(&view.eye());
+            rows[15][3] = 0.5 * (m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]).sqrt();
+        }
         let params = if self.kernels.is_empty() {
             None
         } else {
@@ -183,12 +249,59 @@ impl PostProcessPrograms {
         })
     }
 }
+const PLANES: [&str; 3] = [
+    "PBR normal and roughness",
+    "indirect diffuse and AO",
+    "environment specular",
+];
+#[derive(Clone, Copy)]
 pub struct PostProcessFrame<'a> {
     programs: &'a PostProcessPrograms,
     params: Option<BufferHandle>,
     s: PostProcessSettings,
 }
 impl PostProcessFrame<'_> {
+    pub fn display(&self, g: &mut Graph, input: ImageHandle) -> Result<ImageHandle, GraphError> {
+        let d = g.image_desc(input)?;
+        if self.s.sharpen > 0.
+            && let Some(b) = self.params
+        {
+            return self
+                .programs
+                .pass(g, b, Pass::Sharpen, &[input], [d.width, d.height]);
+        }
+        Ok(input)
+    }
+    /// Indirect diffuse already includes material occlusion, which is in alpha.
+    pub fn gtao(
+        &self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        depth: ImageHandle,
+        normal: ImageHandle,
+        diffuse: ImageHandle,
+    ) -> Result<ImageHandle, GraphError> {
+        let Some(b) = self.params.filter(|_| self.s.gtao > 0.) else {
+            return Ok(hdr);
+        };
+        let d = g.image_desc(hdr)?;
+        let size = [d.width, d.height];
+        let ao = self.programs.pass(
+            g,
+            b,
+            Pass::Horizon,
+            &[normal, depth],
+            size.map(|v| v.div_ceil(2)),
+        )?;
+        self.programs.pass(
+            g,
+            b,
+            Pass::Occlude,
+            &[hdr, normal, diffuse, ao, depth],
+            size,
+        )
+    }
+
     pub fn hdr(&self, g: &mut Graph, hdr: ImageHandle) -> Result<ImageHandle, GraphError> {
         let desc = g.image_desc(hdr)?;
         let size = [desc.width, desc.height];

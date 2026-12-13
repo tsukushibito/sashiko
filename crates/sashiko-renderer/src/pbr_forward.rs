@@ -155,6 +155,8 @@ impl Prepared {
             ..
         } = *self.common.config();
         let clear_color = frame.view.exposed_clear(clear_color);
+        let count = self.common.config().shader_assets.1;
+        let post = frame.post;
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
         self.common.add_scene_using(graph, frame, |graph, scene| {
@@ -164,8 +166,21 @@ impl Prepared {
                 clear_color,
                 samples,
                 scene.has_transparency,
-                |pass| scene.draw_opaque(pass),
+                |pass| {
+                    if count == 0 {
+                        scene.draw_opaque(pass)
+                    } else {
+                        scene.draw_pbr_opaque(pass)
+                    }
+                },
                 |pass| scene.draw_transparent(pass),
+                count,
+                post,
+                scene.has_forward_opaque().then_some(
+                    |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
+                        scene.draw_forward_opaque(pass)
+                    },
+                ),
                 #[cfg(feature = "vfx")]
                 decals,
             )

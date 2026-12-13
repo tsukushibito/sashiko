@@ -29,7 +29,9 @@
       "kelvin": 6350,
       "saturation": 1.04,
       "contrast": 1.01
-    }
+    },
+    "gtao": 0.72,
+    "sharpen": 0.42
   },
   "high": {
     "bloom": 0.08,
@@ -45,7 +47,9 @@
       "kelvin": 6350,
       "saturation": 1.04,
       "contrast": 1.01
-    }
+    },
+    "gtao": 0.8,
+    "sharpen": 0.58
   },
   "volumes": [
     {

@@ -138,6 +138,32 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
     return result;
 }
 
+#ifdef POST_SURFACE
+// Capture only indirect terms. A later screen-space pass subtracts at most
+// the already shaded diffuse and replaces the actual probe contribution.
+struct ShadedPixel {
+    float4 hdr : SV_Target0;
+    float4 normal : SV_Target1;
+    float4 diffuse : SV_Target2;
+#if POST_SURFACE == 2
+    float4 specular : SV_Target3;
+#endif
+};
+static float3 post_diffuse=0.;
+static float3 post_specular=0.;
+static float post_response=0.;
+ShadedPixel shaded_pixel(float4 hdr,Surface s){
+    float gain=scene_gain(camera.light_color.w);
+    ShadedPixel o;
+    o.hdr=hdr;
+    o.normal=float4(s.normal,s.roughness);
+    o.diffuse=float4(clamp(post_diffuse*gain,0.,65504.),s.occlusion);
+#if POST_SURFACE == 2
+    o.specular=float4(clamp(post_specular*gain,0.,65504.),post_response);
+#endif
+    return o;
+}
+#endif
 float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_inputs, float3 receiver_plane) {
     float3 n = surface.normal;
     if (baked_debug()>0u) {
@@ -220,6 +246,11 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
                     + radiance * split_sum;
             }
         }
+#ifdef POST_SURFACE
+        post_diffuse=indirect_diffuse*(camera.shadow_bias.w>=1.?1.:environment_strength);
+        post_specular=max(0.,indirect-post_diffuse);
+        post_response=saturate(dot(split_sum,float3(0.2126,0.7152,0.0722)));
+#endif
     }
     // At exactly zero N dot L, finite shadow visibility can only multiply
     // zero. Shadow sampling uses explicit LOD, so this branch needs no gradients.

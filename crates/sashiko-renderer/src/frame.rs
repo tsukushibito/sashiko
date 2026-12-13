@@ -229,6 +229,20 @@ impl Renderer {
         if let Some(shaders) = &programs.pbr {
             config.shader_assets = shaders.clone();
         }
+        if let Some(p) = &programs.post {
+            if p.surface_count() > 0
+                && (config.samples != sashiko_renderer_core::graph::SampleCount::X1
+                    || matches!(
+                        camera.camera.projection(),
+                        crate::pbr::Projection::Orthographic
+                    ))
+            {
+                return Err(
+                    "screen space geometry effects require perspective and 1x depth".into(),
+                );
+            }
+            config.shader_assets.set_surfaces(p.surface_count());
+        }
         let mut group = CameraGroup::standard(scene, destination.programs(), config.clone());
         group.output = None;
         let mut setup = RendererSetup::new(group);
@@ -289,7 +303,7 @@ impl Renderer {
             if config.display.is_none() {
                 return Err("camera post requires a display curve".into());
             }
-            post.reserve(prep, scene.extent)?;
+            post.reserve(prep, scene.extent, camera.extent)?;
         }
         if let Some(progs) = &programs.temporal {
             if !matches!(
@@ -1205,8 +1219,10 @@ impl Frame<'_> {
             .post
             .as_ref()
             .zip(self.post)
-            .map(|(p, settings)| p.begin(self.recording.graph(), settings))
+            .map(|(p, settings)| p.begin(self.recording.graph(), settings, camera.camera))
             .transpose()?;
+        let mut input = input;
+        input.post = post;
         let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
@@ -1310,13 +1326,17 @@ impl Frame<'_> {
         if scaled {
             let image = self.graph().image_view(target, 0, 0)?;
             let [w, h] = self.output_extent;
-            return self.draw_overlay(&[Layer {
+            self.draw_overlay(&[Layer {
                 rect: sashiko_renderer_core::graph::RasterRect::new(0, 0, w, h),
                 clip: None,
                 paint: canvas::Paint::Image(image),
-            }]);
+            }])?;
+        } else {
+            self.linear = Some(target);
         }
-        self.linear = Some(target);
+        if let Some(p) = post {
+            self.linear = Some(p.display(self.recording.graph(), self.linear.unwrap())?);
+        }
         Ok(())
     }
 

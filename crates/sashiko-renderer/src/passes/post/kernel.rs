@@ -9,6 +9,9 @@ use sashiko_renderer_core::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pass {
+    Horizon,
+    Occlude,
+    Sharpen,
     Extract,
     Down,
     Up,
@@ -19,6 +22,12 @@ impl Pass {
     pub(super) fn layout(self) -> (&'static str, &'static [BindingType]) {
         use BindingType::SampledImage as Color;
         match self {
+            Self::Horizon => ("post_horizon.comp", &[Color, BindingType::SampledDepth]),
+            Self::Occlude => (
+                "post_occlude.comp",
+                &[Color, Color, Color, Color, BindingType::SampledDepth],
+            ),
+            Self::Sharpen => ("post_sharpen.comp", &[Color]),
             Self::Extract => ("post_extract.comp", &[Color]),
             Self::Down => ("post_down.comp", &[Color]),
             Self::Up => ("post_up.comp", &[Color, Color]),

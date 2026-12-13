@@ -335,6 +335,7 @@ pub enum SunShadows<'a> {
 }
 
 pub struct PbrDrawInput<'a> {
+    pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
     #[cfg(feature = "vfx")]
     pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
     pub(crate) forward_draws: Option<&'a crate::pipeline::ForwardDraws>,
@@ -443,6 +444,7 @@ impl<'a> PbrDrawInput<'a> {
             rect_target: None,
             transforms: &[],
             forward_draws: None,
+            post: None,
             #[cfg(feature = "vfx")]
             decals: None,
         }

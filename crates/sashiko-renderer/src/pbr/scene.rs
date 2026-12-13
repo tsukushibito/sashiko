@@ -64,6 +64,7 @@ impl ScenePrograms {
             .chain(self.model.iter_mut())
             .enumerate()
         {
+            let base = programs.opaque.clone();
             for (program, count) in [
                 (&mut programs.opaque, samples),
                 (&mut programs.blend, samples),
@@ -101,12 +102,9 @@ impl ScenePrograms {
                         if compact && stage == ShadowStage::Receiver {
                             continue;
                         }
-                        if let Some(template) = crate::passes::pbr::lightmapped_program(
-                            &programs.opaque,
-                            packed,
-                            stage,
-                            compact,
-                        ) {
+                        if let Some(template) =
+                            crate::passes::pbr::lightmapped_program(&base, packed, stage, compact)
+                        {
                             let program = imports.resolve(template)?;
                             raster.push(pipeline(program.clone(), samples));
                             self.surfaces[model][usize::from(packed)][stage as usize]

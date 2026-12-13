@@ -57,6 +57,9 @@ pub fn add_scene_passes(
         has_transparency,
         opaque_draws,
         transparent_draws,
+        0,
+        None,
+        None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         #[cfg(feature = "vfx")]
         None,
     )
@@ -71,6 +74,9 @@ pub(crate) fn add_forward_passes(
     has_transparency: bool,
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
+    surfaces: usize,
+    post: Option<crate::passes::post::PostProcessFrame<'_>>,
+    extra: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     #[cfg(feature = "vfx")] decals: Option<crate::vfx::DrawList<'_>>,
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
     let color_desc = ImageDesc::rgba16_float(width, height);
@@ -97,7 +103,7 @@ pub(crate) fn add_forward_passes(
         load: LoadOp::Clear(1.0),
         store: StoreOp::Store,
     };
-    let load_color = Attachment {
+    let mut load_color = Attachment {
         load: LoadOp::Load,
         ..clear_color
     };
@@ -112,6 +118,14 @@ pub(crate) fn add_forward_passes(
     } else {
         StoreOp::Store
     };
+    let planes = crate::passes::post::Surface::new(
+        graph,
+        Attachment {
+            store,
+            ..clear_color
+        },
+        surfaces,
+    )?;
     graph.raster(
         if opaque_resolve.is_some() {
             "scene_opaque_resolve"
@@ -120,10 +134,7 @@ pub(crate) fn add_forward_passes(
         },
         RasterAttachments {
             color_resolves: opaque_resolve.as_slice(),
-            colors: &[Attachment {
-                store,
-                ..clear_color
-            }],
+            colors: planes.colors(),
             depth: Some(Attachment {
                 store,
                 ..clear_depth
@@ -131,6 +142,21 @@ pub(crate) fn add_forward_passes(
         },
         opaque_draws,
     )?;
+    let hdr = planes.finish(graph, depth, post)?;
+    if surfaces > 0 {
+        load_color.view = graph.image_view(hdr, 0, 0)?;
+        if let Some(draw) = extra {
+            graph.raster(
+                "scene_forward_extra",
+                RasterAttachments {
+                    colors: &[load_color],
+                    depth: Some(load_depth),
+                    color_resolves: &[],
+                },
+                draw,
+            )?;
+        }
+    }
     #[cfg(feature = "vfx")]
     if let Some(draws) = decals {
         draws.project(graph, hdr, depth)?;

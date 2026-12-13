@@ -218,6 +218,39 @@ impl DeferredPrograms {
         }
     }
 
+    pub(crate) fn with_surfaces(
+        mut self,
+        assets: &crate::passes::pbr::PbrShaderAssets,
+    ) -> Result<Self, sashiko_renderer_core::graph::GraphError> {
+        use sashiko_renderer_core::graph::GraphError;
+        let extra = assets.1;
+        if extra == 0 {
+            return Ok(self);
+        }
+        for (program, name) in std::iter::once((&mut self.lighting, "deferred_lighting.frag"))
+            .chain(
+                self.local
+                    .iter_mut()
+                    .map(|p| (p, "deferred_local_lights.frag")),
+            )
+        {
+            let name = format!("{}_{}", if extra == 2 { "ao" } else { "reflect" }, name);
+            let (format, bytes) = assets.lighting_stage(&name)?;
+            let fragment = crate::shader_assets::module(format, &name, &bytes, &[(1, 4)])
+                .map_err(|e| GraphError::invalid_input(e.to_string()))?;
+            // SAFETY: the selected reviewed lighting variant retains the same G-buffer
+            // and lighting ABI, extending only the declared floating point outputs.
+            *program = unsafe {
+                ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                    shaders: fullscreen_triangle_shaders(fragment, None),
+                    color_outputs: &[ImageFormat::Rgba16Float; 4][..=extra],
+                    ..program.descriptor()
+                })
+            }
+            .map_err(|e| GraphError::invalid_input(e.to_string()))?;
+        }
+        Ok(self)
+    }
     pub fn local_lighting(&self) -> Option<&ManagedRasterProgram> {
         self.local.as_ref()
     }

@@ -153,6 +153,16 @@ pub fn append(
     shaders: &DeferredPrograms,
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
 ) -> Result<GBuffer, GraphError> {
+    append_with_post(graph, scene, shaders, None, draws).map(|(gb, _)| gb)
+}
+
+pub(super) fn append_with_post(
+    graph: &mut Graph,
+    scene: Inputs,
+    shaders: &DeferredPrograms,
+    post: Option<crate::passes::post::PostProcessFrame<'_>>,
+    draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
+) -> Result<(GBuffer, ImageHandle), GraphError> {
     let hdr = graph.image_desc(scene.hdr.image())?;
     let desc = ImageDesc::rgba16_float(hdr.width, hdr.height);
     if hdr != desc {
@@ -225,15 +235,20 @@ pub fn append(
     } else {
         shaders.lighting()
     };
+    let planes = crate::passes::post::Surface::new(
+        graph,
+        Attachment {
+            view: scene.hdr,
+            load: LoadOp::Clear(scene.clear),
+            store: StoreOp::Store,
+        },
+        program.color_outputs().len() - 1,
+    )?;
     graph.raster(
         LIGHTING_PASS,
         RasterAttachments {
             color_resolves: &[],
-            colors: &[Attachment {
-                view: scene.hdr,
-                load: LoadOp::Clear(scene.clear),
-                store: StoreOp::Store,
-            }],
+            colors: planes.colors(),
             depth: None,
         },
         |raster| {
@@ -244,13 +259,17 @@ pub fn append(
             )
         },
     )?;
-    Ok(GBuffer {
-        base_color_metallic: base,
-        normals_roughness: normals,
-        emissive_ao: emissive,
-        diffuse_parameters: diffuse,
-        depth: scene.depth.image(),
-    })
+    let out = planes.finish(graph, scene.depth.image(), post)?;
+    Ok((
+        GBuffer {
+            base_color_metallic: base,
+            normals_roughness: normals,
+            emissive_ao: emissive,
+            diffuse_parameters: diffuse,
+            depth: scene.depth.image(),
+        },
+        out,
+    ))
 }
 
 fn uniform(binding: u32, buffer: BufferHandle, size: usize) -> Binding {

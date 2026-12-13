@@ -27,7 +27,11 @@ struct PixelInput {
     bool front_facing : SV_IsFrontFace;
 };
 
+#ifdef POST_SURFACE
+ShadedPixel main(PixelInput input) {
+#else
 float4 main(PixelInput input) : SV_Target0 {
+#endif
 #ifndef SHADOW_RECEIVER
     float3 receiver_plane = unit_or(cross(ddx(input.world_position), ddy(input.world_position)), float3(0,0,0));
 #endif
@@ -69,6 +73,11 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
     // The ideal low-roughness peak may exceed binary16's finite range. Preserve
     // finite linear target values; final SDR clamping remains a separate pass.
-    return float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), sampled.output_alpha);
+    float4 hdr = float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), sampled.output_alpha);
+#ifdef POST_SURFACE
+    return shaded_pixel(hdr,surface);
+#else
+    return hdr;
+#endif
 #endif
 }

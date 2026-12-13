@@ -84,6 +84,9 @@ pub struct PostProcessSettings {
     pub threshold: f32,
     pub knee: f32,
     pub spread: f32,
+    pub gtao: f32,
+    pub radius_m: f32,
+    pub sharpen: f32,
 }
 impl Default for PostProcessSettings {
     fn default() -> Self {
@@ -98,6 +101,9 @@ impl Default for PostProcessSettings {
             threshold: 1.,
             knee: 0.5,
             spread: 0.5,
+            gtao: 0.,
+            radius_m: 1.8,
+            sharpen: 0.,
         }
     }
 }
@@ -113,7 +119,8 @@ impl PostProcessSettings {
             && self.grade.valid()
             && (0. ..=2.).contains(&self.bloom)
             && (0. ..=65504.).contains(&self.threshold)
-            && [self.knee, self.spread]
+            && (0.01..=30.).contains(&self.radius_m)
+            && [self.knee, self.spread, self.gtao, self.sharpen]
                 .iter()
                 .all(|x| (0. ..=1.).contains(x)))
         {

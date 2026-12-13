@@ -564,6 +564,7 @@ impl StandardPipeline {
             &self.rect_casters,
             defaults,
         )?;
+        frame.post = scene.and_then(|s| s.post);
         #[cfg(feature = "vfx")]
         {
             frame.decals = scene.and_then(|s| s.decals);
