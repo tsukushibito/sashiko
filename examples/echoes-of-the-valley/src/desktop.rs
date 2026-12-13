@@ -192,6 +192,7 @@ impl Session {
         if let Some(editor) = &mut self.menu.editor {
             editor.active = false;
         }
+        self.view.reset_effects(&game)?;
         self.app = App::new(game, hz());
         self.renderer.cut_camera(
             self.app
@@ -248,6 +249,7 @@ impl Session {
                 }
                 return Ok(());
             }
+            self.view.tick_effects(g, before)?;
             if g.progress != before && self.pilot.is_none() {
                 self.save.update(|p: &mut Progress| *p = g.progress)?;
             }
@@ -393,6 +395,9 @@ impl WindowGame<Controls> for Session {
                     input: p.step(&self.app.game)?,
                     ..Default::default()
                 };
+            }
+            if self.menu.page == Page::Title {
+                self.view.title_effects();
             }
             self.command(cmd)?;
         }
@@ -623,6 +628,7 @@ pub fn run() -> Result<()> {
         camera,
         has("--fxaa"),
         has("--clear-sky"),
+        !has("--no-vfx"),
     )?;
     let menu = Menu {
         #[cfg(feature = "editor")]

@@ -160,6 +160,7 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 | `asset` | アセット ID、カタログ、配布オブジェクトの読み込み。 |
 | `animation` | `asset` に加え、クリップのタイムライン、ポーズ、キャラクター制御。 |
 | `rendering` | Renderer と接続するビュー、UI、キャプチャ。`animation` と併用するとスキン付きモデルのロードと描画用パレットの準備も使える。 |
+| `vfx` | 固定 tick の演出制御と JSON 読み込み。`rendering` と併用すると GPU パーティクル、軌跡、投影デカール、画面演出を使える。 |
 | `audio` | 独立した `sashiko-audio` の制御、ミックス、空間音響、FLAC と WAV の読み込み。 |
 | `audio-output` | CPAL による Windows、Linux、macOS のデバイス出力。Web では JS の AudioWorklet ホストを使う。 |
 | `audio-metrics` | コールバック時間、期限超過、音源別の情報を含むプロファイラー用レポート。 |
@@ -171,6 +172,25 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 ゲームはデジタル操作と連続値の割り当てを宣言する。Sashiko の `DeviceInput` はボタンの変化を次の固定更新まで保持し、スティックの半径方向のデッドゾーンを適用する。ホストから同じ入力を注入できる。Windows は XInput、ブラウザは標準マッピングの Gamepad API を用い、サンプルはスロット 0 を使う。フォーカスを外すと保留中の操作と軸値を消去する。リプレイにはゲームに渡した操作を保存し、再生中はデバイスを参照しない。[Survivor の割り当て](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/src/controls.rs)
 
 WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Survivor は単体版と同じ3Dシーン、HUD、Renderer の提示・退役処理を使う。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。[サンプルの操作](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#embedded-game)
+
+<a id="game-vfx"></a>
+
+## ゲームの視覚効果
+
+ゲームは発生条件と所有者 ID を決め、[`sashiko::vfx`](../../crates/sashiko-vfx/src/lib.rs) に固定 tick で指示する。
+描画側はその時刻の発生記録を読む。提示の再試行、同じ時刻の複数カメラ、停止中の再描画で二重に発生しない。
+GPU の結果をゲームの判定やセーブには使わない。従来の `Effects` は任意の値の寿命を管理する独立した API である。
+
+1. `VfxAsset` を Rust で作り `VfxLibrary::new` に渡すか、[残響の谷の定義](../../examples/echoes-of-the-valley/vfx.json)と同じ JSON を `from_json` に渡す。1 ライブラリにつき 1 枚の RGBA アトラスを使う。ロード時に `validate_atlas` で素材 ID と寸法を確認する。`rect` は正規化した左上と幅・高さで、`frames` 枚を横に並べる。
+2. 共有するライブラリ、`VfxCapacity`、1 秒の tick 数から `VfxWorld` を作る。`play(名前, 所有者, 位置, seed)` は遅延ゼロの発生をその場で処理する。`set_transform` と `set_angle` で位置と角度を渡す。移動を反映した後に `tick` を 1 回呼ぶ。ワールドと UI は別々に進められる。
+3. `stop` で新規発生を止め、既存の粒子は寿命まで残す。`cancel_owner` で所有者の演出を即時に消す。画面遷移で全てを消すには `clear` を使う。古いハンドルや別ワールドのハンドルは再利用した枠に作用しない。
+4. `VfxPrograms::import` で使用 API の検証済みシェーダー 5 個とワールド、画面レイヤーごとの容量を渡し、`SceneAssets::with_vfx_programs` で予約する。各ワールドを `VfxLayer` に預け、常駐アトラスをフレームの Graph に取り込む。シーンは `Frame::draw_scene_vfx`、画面は `draw_vfx_overlay` で描く。HUD を挟む場合は前後の順にレイヤー容量を指定する。独自 Graph には `VfxPrograms::reserve` と `VfxLayer::draw_world`、`draw_screen` を使う。
+
+`delay`、`interval`、`lifetime` は tick 数、速度と加速度は秒基準。`interval = 0` は単発、正数は繰り返し。各回の `count`、初期位置・速度のばらつき、重力、風、抵抗を設定する。風への追従には正の `drag` が要る。色・直径・回転角は寿命に沿って始点と終点を線形補間する。色は線形 RGBA、回転はラジアン。ワールドの発光はシーンの露出を受ける。
+
+`local` で発生済みの粒子を発生源の移動に追従させる。リボンはワールド座標の過去の位置を結び、同じ位置の連続標本は省く。各線分と各デカールは粒子枠を 1 つずつ使う。容量の既定値は再生 128 件、発生記録 128 件、粒子 4,096 個。再生枠不足なら `PlayError::Full`、発生記録・粒子枠不足なら新しい発生分を制限する。`stats()` の `rejected` と `dropped` で区別できる。`recorded_draws()` は GPU で可視数がゼロになる間接コマンドも数える。
+
+[描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](../guides/examples.md#game-vfx)・[計測結果](../verification/current.md#game-vfx)
 
 <a id="game-audio"></a>
 

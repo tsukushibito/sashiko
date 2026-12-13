@@ -1,0 +1,395 @@
+{
+  "atlas": "valley-fx",
+  "sprites": {
+    "spark": {
+      "rect": [
+        0.0,
+        0,
+        0.25,
+        1
+      ],
+      "frames": 1
+    },
+    "dust": {
+      "rect": [
+        0.25,
+        0,
+        0.25,
+        1
+      ],
+      "frames": 1
+    },
+    "track": {
+      "rect": [
+        0.5,
+        0,
+        0.25,
+        1
+      ],
+      "frames": 1
+    },
+    "ribbon": {
+      "rect": [
+        0.75,
+        0,
+        0.25,
+        1
+      ],
+      "frames": 1
+    }
+  },
+  "effects": {
+    "air": {
+      "emitters": [
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "interval": 5,
+          "lifetime": 200,
+          "count": 3,
+          "spread": [
+            10,
+            3,
+            10
+          ],
+          "velocity": [
+            0.5,
+            0.12,
+            0
+          ],
+          "scatter": [
+            0.35,
+            0.2,
+            0.3
+          ],
+          "wind": [
+            0.8,
+            0.16,
+            0.22
+          ],
+          "drag": 0.7,
+          "color": [
+            [
+              15800,
+              12600,
+              6800,
+              0.72
+            ],
+            [
+              6200,
+              4900,
+              2300,
+              0
+            ]
+          ],
+          "size": [
+            0.047,
+            0.02
+          ],
+          "softness": 0.19
+        }
+      ]
+    },
+    "step": {
+      "emitters": [
+        {
+          "sprite": "dust",
+          "count": 5,
+          "lifetime": 34,
+          "velocity": [
+            0,
+            0.29,
+            0
+          ],
+          "scatter": [
+            0.45,
+            0.18,
+            0.44
+          ],
+          "spread": [
+            0.08,
+            0,
+            0.1
+          ],
+          "drag": 2,
+          "color": [
+            [
+              3900,
+              2860,
+              2030,
+              0.38
+            ],
+            [
+              4650,
+              3970,
+              3260,
+              0
+            ]
+          ],
+          "size": [
+            0.17,
+            0.62
+          ],
+          "rotation": [
+            0.5,
+            1.6
+          ],
+          "softness": 0.21
+        },
+        {
+          "sprite": "track",
+          "kind": "decal",
+          "lifetime": 252,
+          "depth": 0.07,
+          "size": [
+            0.36,
+            0.36
+          ],
+          "color": [
+            [
+              330,
+              175,
+              98,
+              0.62
+            ],
+            [
+              410,
+              237,
+              117,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "roll": {
+      "emitters": [
+        {
+          "sprite": "ribbon",
+          "kind": "ribbon",
+          "blend": "additive",
+          "interval": 1,
+          "lifetime": 12,
+          "size": [
+            0.115,
+            0
+          ],
+          "color": [
+            [
+              3400,
+              29000,
+              37500,
+              0.63
+            ],
+            [
+              2000,
+              8600,
+              9400,
+              0
+            ]
+          ],
+          "scroll": 0.4,
+          "softness": 0.05
+        }
+      ]
+    },
+    "resonate": {
+      "emitters": [
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "count": 112,
+          "lifetime": 54,
+          "velocity": [
+            0,
+            0.68,
+            0
+          ],
+          "scatter": [
+            7,
+            0.87,
+            7
+          ],
+          "size": [
+            0.077,
+            0.016
+          ],
+          "stretch": 0.024,
+          "color": [
+            [
+              4300,
+              56000,
+              65000,
+              0.95
+            ],
+            [
+              2150,
+              19400,
+              20100,
+              0
+            ]
+          ],
+          "softness": 0.22
+        }
+      ]
+    },
+    "bloom": {
+      "emitters": [
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "count": 48,
+          "lifetime": 113,
+          "scatter": [
+            0.58,
+            0.79,
+            0.58
+          ],
+          "spread": [
+            0.42,
+            0.62,
+            0.42
+          ],
+          "velocity": [
+            0,
+            0.4,
+            0
+          ],
+          "color": [
+            [
+              4250,
+              46600,
+              59200,
+              1
+            ],
+            [
+              4900,
+              24100,
+              38400,
+              0
+            ]
+          ],
+          "size": [
+            0.13,
+            0.04
+          ],
+          "drag": 0.54
+        }
+      ]
+    },
+    "seal": {
+      "emitters": [
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "count": 145,
+          "lifetime": 93,
+          "velocity": [
+            0,
+            2.5,
+            0
+          ],
+          "scatter": [
+            3.2,
+            3.3,
+            3.2
+          ],
+          "gravity": [
+            0,
+            -4,
+            0
+          ],
+          "drag": 0.33,
+          "size": [
+            0.18,
+            0.025
+          ],
+          "stretch": 0.27,
+          "color": [
+            [
+              65400,
+              40600,
+              9800,
+              1
+            ],
+            [
+              10000,
+              4760,
+              630,
+              0
+            ]
+          ]
+        },
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "delay": 9,
+          "count": 50,
+          "lifetime": 60,
+          "scatter": [
+            2.4,
+            2.8,
+            2.4
+          ],
+          "size": [
+            0.1,
+            0.02
+          ],
+          "color": [
+            [
+              4300,
+              56000,
+              65000,
+              1
+            ],
+            [
+              2150,
+              19400,
+              20100,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "collect": {
+      "emitters": [
+        {
+          "sprite": "spark",
+          "blend": "additive",
+          "count": 29,
+          "lifetime": 46,
+          "velocity": [
+            0,
+            -18,
+            0
+          ],
+          "scatter": [
+            146,
+            86,
+            0
+          ],
+          "drag": 0.85,
+          "color": [
+            [
+              0.55,
+              1,
+              0.94,
+              1
+            ],
+            [
+              0.15,
+              0.48,
+              0.62,
+              0
+            ]
+          ],
+          "size": [
+            17,
+            2
+          ]
+        }
+      ]
+    }
+  }
+}

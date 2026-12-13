@@ -747,6 +747,33 @@
         "COMPACT_LIGHTMAP=1"
       ],
       "group": "standard"
+    },
+    "vfx_reset.comp": {
+      "source": "vfx/vfx_reset.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "vfx_sim.comp": {
+      "source": "vfx/vfx_sim.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "vfx.vert": {
+      "source": "vfx/vfx.vert.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "vfx.frag": {
+      "source": "vfx/vfx.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "vfx_overlay.frag": {
+      "source": "vfx/vfx.frag.hlsl",
+      "defines": [
+        "SCREEN=1"
+      ],
+      "group": "standard"
     }
   },
   "groups": {
@@ -775,7 +802,9 @@
         "material/surface.hlsli",
         "geometry/transforms.hlsli",
         "shadow/virtual_shadow_lookup.hlsli",
-        "shadow/virtual_shadow_math.hlsli"
+        "shadow/virtual_shadow_math.hlsli",
+        "post/aerial.hlsli",
+        "vfx/vfx.hlsli"
       ],
       "spirv_arguments": [
         "-spirv",

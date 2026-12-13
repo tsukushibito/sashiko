@@ -60,6 +60,9 @@ def verify(archive):
         if (manifest["executable"] not in expected or len(reader.namelist()) != len(expected) + 1
                 or set(reader.namelist()) != set(expected) | {"sashiko-package.json"}):
             raise ValueError("incomplete archive")
+        effects = json.loads(reader.read("valley/vfx.json"))
+        if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
+            raise ValueError("missing VFX atlas")
         for i in range(25):
             for kind, magic, size in [("meadow", b"VLY1", 20808), ("material", b"VMT1", 349536),
                                       ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
@@ -71,7 +74,8 @@ def verify(archive):
                         raise ValueError(f"invalid region address {name}")
         for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
             for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
-                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp"):
+                           "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
+                           "vfx_reset.comp", "vfx_sim.comp", "vfx.vert", "vfx.frag", "vfx_overlay.frag"):
                 name = f"valley/shaders/{api}/{shader}.{suffix}"
                 if name not in expected:
                     raise ValueError(f"missing shader {name}")
@@ -97,7 +101,7 @@ def build(folder, offline, with_editor=False):
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
         "files": ["*.mesh", "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
-                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt",
+                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json",
                   "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
                   "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]
     }), encoding="utf-8")

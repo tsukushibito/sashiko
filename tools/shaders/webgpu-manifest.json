@@ -1,6 +1,6 @@
 {
-  "input_sha256": "e2781d11dc0fa843e323205e1d04b4f0d59eec43396d4b4b402c46cfcafb3f73",
-  "wgsl_sha256": "ddfa451c2b2a290e7423592b6355696abc4a7e00ea11fea853427eafac724db5",
+  "input_sha256": "41f5f8a6bb61ce9d87e13a203101501825bb04de72129a9a395f9831640048d9",
+  "wgsl_sha256": "5cf749c55a955af67ec223b90f9e72fcee7a3854f66aeb810f664ffaee4da22c",
   "standard_modules": {
     "bloom_blur_box.comp": "bb4d4927d69d7de35d005d48d834ad2ff1becb0e2f38c67cd2bfb633a43eea54",
     "bloom_blur_tent.comp": "57629acc2c04cb2eabf9b8c8a184765bd6b7846533daf3bd5c92dcfbdac9baea",
@@ -93,6 +93,11 @@
     "skin_compare_vertex.vert": "4d5a6dbe489298ea81958ed3f5c30037a8cb968f32d28e7c3c75bdecd91d9cd3",
     "temporal_motion.comp": "ae218a22f9e705dcabaedc88deca9896af0e2bcad9ba22fc0a8d648665eb4456",
     "temporal_resolve.comp": "b1dbaed4141f05f217bb08fef346dbed3f2e60b904abdeb948b7b13c62339c88",
-    "toon.frag": "ae7a6415f7c454adbb8e35e540e86a53825dbbc41e1ec9c0435e492c025e8f03"
+    "toon.frag": "ae7a6415f7c454adbb8e35e540e86a53825dbbc41e1ec9c0435e492c025e8f03",
+    "vfx.frag": "d906256d0d7ff67d9161065fe38472d0ce3308bcf48a2454235f3033eab45cd5",
+    "vfx.vert": "29e59c6b13d717c2e1a22634802c6defc69400b48cadff51e7d9b82d78b733df",
+    "vfx_overlay.frag": "80dd1646625f7f6f95b4c6ba1418d6bd6a76362e05001751b75917881d3c135d",
+    "vfx_reset.comp": "76e510c883340ab2904ee6539861588d6a48f649102633760dc4aa14d21f1790",
+    "vfx_sim.comp": "3e3ddb603d5fbc87ddf108d7313342bbecfd02161359d6ef47d41ab7b7e2ac31"
   }
 }

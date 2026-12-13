@@ -154,6 +154,8 @@ impl FrameDestination {
 
 #[derive(Clone, Default)]
 pub(crate) struct FramePrograms {
+    #[cfg(feature = "vfx")]
+    pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
@@ -278,6 +280,10 @@ impl Renderer {
             plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
         }
         let prep = plan.preparation_mut();
+        #[cfg(feature = "vfx")]
+        if let Some(progs) = &programs.vfx {
+            progs.reserve(prep, config.samples)?;
+        }
         if let Some(progs) = &programs.temporal {
             if !matches!(
                 config.samples,
@@ -765,6 +771,8 @@ impl Renderer {
             },
             output_extent: self.camera.extent,
             film_capture,
+            #[cfg(feature = "vfx")]
+            vfx_overlays: 0,
             linear: None,
             raw_film: None,
             standard_radiance,
@@ -918,6 +926,8 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
+    #[cfg(feature = "vfx")]
+    vfx_overlays: usize,
     temporal: Option<&'a mut crate::passes::temporal::History>,
     programs: &'a FramePrograms,
     eye: Option<&'a mut output::exposure::Eye>,
@@ -989,6 +999,65 @@ impl Frame<'_> {
 
     /// Draw scene-linear geometry and apply the camera exposure before UI compositing.
     pub fn draw_scene(&mut self, input: SceneInput<'_>, exposure: f32) -> Result<(), GraphError> {
+        self.scene_output(
+            input,
+            exposure,
+            #[cfg(feature = "vfx")]
+            None,
+        )
+    }
+
+    /// Draw the world, projecting decals before transparent materials and
+    /// compositing the remaining effects outside the temporal history.
+    #[cfg(feature = "vfx")]
+    pub fn draw_scene_vfx(
+        &mut self,
+        input: SceneInput<'_>,
+        exposure: f32,
+        layer: &mut crate::vfx::VfxLayer,
+        atlas: crate::core::graph::ImageView,
+    ) -> Result<(), GraphError> {
+        self.scene_output(input, exposure, Some((layer, atlas)))
+    }
+
+    /// Draw one logical-pixel layer between any two HUD calls, including
+    /// before the first. The optional scissor uses output pixels.
+    #[cfg(feature = "vfx")]
+    pub fn draw_vfx_overlay(
+        &mut self,
+        layer: &mut crate::vfx::VfxLayer,
+        atlas: crate::core::graph::ImageView,
+        logical: [u32; 2],
+        clip: Option<crate::core::graph::RasterRect>,
+    ) -> Result<(), GraphError> {
+        let index = self.vfx_overlays;
+        self.vfx_overlays += 1;
+        if layer.world.stats().particles == 0 {
+            layer.reset_recording();
+            return Ok(());
+        }
+        if self.linear.is_none() {
+            self.draw_overlay(&[])?;
+        }
+        let p = self
+            .programs
+            .vfx
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("VFX not prepared"))?;
+        let g = self.recording.graph();
+        let draw = layer.overlay(g, p, atlas, logical, index)?;
+        draw.screen(g, self.linear.unwrap(), clip)
+    }
+
+    fn scene_output(
+        &mut self,
+        input: SceneInput<'_>,
+        exposure: f32,
+        #[cfg(feature = "vfx")] effects: Option<(
+            &mut crate::vfx::VfxLayer,
+            crate::core::graph::ImageView,
+        )>,
+    ) -> Result<(), GraphError> {
         if self.eye.is_some()
             && (!exposure.is_normal()
                 || exposure <= 0.0
@@ -1001,7 +1070,13 @@ impl Frame<'_> {
         if self.eye.is_none() {
             output::Exposure::new(exposure, TONE_MAP)?;
         }
-        self.draw_with_output(input, exposure, None)
+        self.draw_with_output(
+            input,
+            exposure,
+            None,
+            #[cfg(feature = "vfx")]
+            effects,
+        )
     }
 
     /// Composite geometry rendered over transparent black with the source sky
@@ -1016,7 +1091,13 @@ impl Frame<'_> {
             .film
             .as_ref()
             .ok_or_else(|| GraphError::invalid_input("film composite was not prepared"))?;
-        self.draw_with_output(input, 1., Some((film, program)))
+        self.draw_with_output(
+            input,
+            1.,
+            Some((film, program)),
+            #[cfg(feature = "vfx")]
+            None,
+        )
     }
 
     fn draw_with_output(
@@ -1024,6 +1105,10 @@ impl Frame<'_> {
         input: SceneInput<'_>,
         scale: f32,
         film: Option<(output::FilmOutput<'_>, &output::FilmProgram)>,
+        #[cfg(feature = "vfx")] effects: Option<(
+            &mut crate::vfx::VfxLayer,
+            crate::core::graph::ImageView,
+        )>,
     ) -> Result<(), GraphError> {
         if self.linear.is_some() {
             return Err(GraphError::invalid_input(
@@ -1044,6 +1129,39 @@ impl Frame<'_> {
         {
             camera.camera = h.project(camera.camera, camera.extent, progs)?;
         }
+        #[cfg(feature = "vfx")]
+        let vfx = if let Some((layer, atlas)) = effects.and_then(|(layer, atlas)| {
+            layer.reset_recording();
+            (layer.world.stats().particles > 0).then_some((layer, atlas))
+        }) {
+            if self.film_capture {
+                return Err(GraphError::invalid_input(
+                    "world VFX requires a display frame",
+                ));
+            }
+            let p = self
+                .programs
+                .vfx
+                .as_ref()
+                .ok_or_else(|| GraphError::invalid_input("VFX not prepared"))?;
+            let air = self.temporal.as_ref().and_then(|h| h.atmosphere);
+            Some(layer.world(
+                self.recording.graph(),
+                p,
+                atlas,
+                (&self.camera, camera.camera),
+                input.sun,
+                air,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(feature = "vfx")]
+        let input = {
+            let mut input = input;
+            input.decals = vfx.and_then(|d| d.decals());
+            input
+        };
         let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
@@ -1065,6 +1183,22 @@ impl Frame<'_> {
             )?
         } else {
             images.color
+        };
+        #[cfg(feature = "vfx")]
+        let hdr = if let Some(draw) = vfx.filter(|d| d.sprites()) {
+            let g = self.recording.graph();
+            let depth = images
+                .depth
+                .ok_or_else(|| GraphError::invalid_input("VFX requires depth"))?;
+            // The current scene color has been consumed. Reuse it as a
+            // composite target to keep exported history free of particles.
+            if hdr != images.color {
+                g.copy_image("VFX background", hdr, images.color)?;
+            }
+            draw.compose(g, images.color, depth)?;
+            images.color
+        } else {
+            hdr
         };
         if self.film_capture {
             self.raw_film = Some(hdr);

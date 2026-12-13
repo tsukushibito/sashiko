@@ -191,6 +191,24 @@ def region_assets(out):
         (out / f"ambient-{i:02}.tile").write_bytes(data)
 
 
+def effects(out):
+    """Linear alpha sprites with straight white RGB for tinting by the emitter."""
+    y, x = (np.indices((64, 64)) + 0.5) / 32 - 1
+    r = x*x + y*y
+    spark = np.exp(-r*6) * .48 + np.exp(-r*40) * .52
+    noise = np.random.default_rng(487).random((9, 9))
+    dust = np.maximum(0, 1-r)**2 * (.35 + .65 * cv2.resize(noise, (64, 64)))
+    toe = (x/.33)**2 + ((y+.33)/.52)**2
+    heel = (x/.27)**2 + ((y-.52)/.29)**2
+    sole = np.clip((1-np.minimum(toe, heel))*3, 0, 1) * (.78+.22*np.cos(y*52))
+    ribbon = np.maximum(0, 1-y*y)**2
+    alpha = np.hstack((spark, dust, sole, ribbon))
+    rgba = np.full((*alpha.shape, 4), 255, dtype=np.uint8)
+    rgba[:, :, 3] = np.rint(alpha*255)
+    texture(out, "valley-fx", Image.fromarray(rgba), False)
+    shutil.copy(GAME / "vfx.json", out)
+
+
 def letters(out):
     # Atlas of the exact dialogue and labels used by this game.
     alphabet = ''.join(sorted(set(''.join(p.read_text(encoding="utf8") for p in
@@ -218,6 +236,7 @@ def prepare(folder, offline, ui_only):
         cook(cache, out)
         region_assets(out)
     letters(out)
+    effects(out)
     for backend in ("d3d12", "vulkan"):
         renderer = ROOT / "crates/sashiko-renderer"
         dest = out / "shaders" / backend

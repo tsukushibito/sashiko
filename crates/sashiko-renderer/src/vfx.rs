@@ -1,0 +1,582 @@
+//! GPU expansion of read-only, fixed-tick effect snapshots.
+use crate::core::{
+    capacity::{GraphRequirements, Preparation},
+    graph::*,
+    program::{ManagedProgram, ManagedRasterProgram},
+};
+use crate::passes::temporal::Atmosphere;
+use crate::pbr::{Sun, ViewInput};
+use sashiko_vfx::{Batch, Blend, Kind, VfxCapacity, VfxWorld};
+#[allow(unsafe_code)]
+mod program;
+
+const CAMERA: u64 = 16 * 16;
+const LANES: u32 = 4096;
+const BINS: usize = 6;
+const STRIDE: usize = 11 * 16;
+const MAX_RUNS: usize = 128;
+const RUNS: u64 = (STRIDE * MAX_RUNS) as u64;
+const DATA: u64 = LANES as u64 * 96;
+const LIST: u64 = (64 + BINS as u64 * LANES as u64) * 4;
+const VERTICES: u64 = 12 * 4 * BINS as u64;
+const INDICES: u64 = 4 * 6 * BINS as u64;
+const PASS: &str = "vfx";
+const SIM: &str = "simulate particles";
+const RESET: &str = "reset visible particles";
+const ENCODE: &str = "encode particle draws";
+
+#[derive(Clone)]
+pub struct VfxPrograms {
+    reset: ManagedProgram,
+    sim: ManagedProgram,
+    world: [ManagedRasterProgram; 2],
+    screen: [ManagedRasterProgram; 2],
+    world_pages: usize,
+    overlay_pages: Vec<usize>,
+}
+
+fn pages(c: VfxCapacity) -> usize {
+    if c.particles == 0 || c.batches == 0 {
+        return 0;
+    }
+    // Each extra page consumes 4096 particles or 128 complete runs.
+    1 + ((c.particles - 1) / LANES) as usize + (c.batches - 1) / MAX_RUNS
+}
+
+impl VfxPrograms {
+    pub fn reserve(&self, p: &mut Preparation, samples: SampleCount) -> Result<(), GraphError> {
+        if self.world_pages > 0 && samples != SampleCount::X1 {
+            return Err(GraphError::invalid_input(
+                "world VFX needs single sample depth",
+            ));
+        }
+        for (screen, n) in std::iter::once((false, self.world_pages))
+            .chain(self.overlay_pages.iter().map(|&n| (true, n)))
+        {
+            if n == 0 {
+                continue;
+            }
+            let pair = if screen { &self.screen } else { &self.world };
+            for size in [VERTICES, INDICES] {
+                p.reserve_buffer(BufferDesc { size }, 1)?
+            }
+            p.add_graph_requirements(GraphRequirements {
+                resources: 2,
+                passes: 3,
+                accesses: 4,
+                upload_bytes: (VERTICES + INDICES) as usize,
+                name_bytes: 128,
+                ..Default::default()
+            })?;
+            p.add_graph_requirements(GraphRequirements::imports("VFX atlas", 1, 1)?)?;
+            let [templates, commands] = IndexedInstanceBatch::required_buffers(BINS)?;
+            for _ in 0..n {
+                for size in [CAMERA, RUNS, DATA, LIST, templates.size, commands.size] {
+                    p.reserve_buffer(BufferDesc { size }, 1)?;
+                }
+                p.add_graph_requirements(GraphRequirements {
+                    resources: 6,
+                    passes: 3,
+                    accesses: 3,
+                    upload_bytes: (CAMERA + RUNS + templates.size) as usize,
+                    name_bytes: 256,
+                    ..Default::default()
+                })?;
+                p.reserve_dispatch(RESET, &self.reset)?;
+                p.reserve_dispatch(SIM, &self.sim)?;
+                p.reserve_dispatch(ENCODE, &ManagedProgram::indexed_indirect_encoder())?;
+            }
+            if !screen {
+                p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
+                    pass.attachment()?;
+                    pass.indirect_batches(&pair[0], n)
+                })?;
+            }
+            p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
+                pass.attachment()?;
+                pass.indirect_batches(&pair[0], n * if screen { 2 } else { 4 })?;
+                pass.indirect_batches(&pair[1], n)
+            })?;
+        }
+        Ok(())
+    }
+}
+
+type Camera = [[f32; 4]; 16];
+
+fn camera(
+    stable: ViewInput,
+    view: ViewInput,
+    extent: [u32; 2],
+    sun: Sun,
+    air: Option<Atmosphere>,
+) -> Result<Camera, GraphError> {
+    let mut data = [[0.; 4]; 16];
+    let matrix = view.clip_from_world();
+    data[..4].copy_from_slice(&matrix);
+    let inv = crate::pbr_deferred::passes::inverse_bytes(matrix)?;
+    for (v, b) in data[4..8]
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(inv.as_chunks::<4>().0)
+    {
+        *v = f32::from_le_bytes(*b);
+    }
+    let [x, y, z] = view.eye();
+    data[8] = [
+        x,
+        y,
+        z,
+        if matches!(view.projection(), crate::pbr::Projection::Orthographic) {
+            2.
+        } else {
+            1.
+        },
+    ];
+    data[9] = [extent[0] as f32, extent[1] as f32, 0., view.pre_exposure];
+    // Temporal projection adds jitter * clip.w to the two clip coordinates.
+    let i = (0..4)
+        .max_by(|&a, &b| matrix[a][3].abs().total_cmp(&matrix[b][3].abs()))
+        .unwrap();
+    if matrix[i][3] != 0. {
+        for j in 0..2 {
+            data[10][j] = (matrix[i][j] - stable.clip_from_world()[i][j]) / matrix[i][3];
+        }
+    }
+    if let Some(air) = air {
+        let (aerosol, profile) = air.coefficients(y);
+        data[10][2..].copy_from_slice(&profile);
+        data[11] = aerosol;
+        let [sx, sy, sz] = sun.direction();
+        data[12] = [sx, sy, sz, 0.];
+        let rgb = sun
+            .rgb_lux()
+            .map(|v| (v * (view.pre_exposure / std::f32::consts::PI)).min(65504.));
+        data[13][..3].copy_from_slice(&rgb);
+        data[14..].copy_from_slice(&Atmosphere::daylight(profile[1], sy, rgb));
+    }
+    Ok(data)
+}
+fn screen_camera([w, h]: [u32; 2]) -> Result<Camera, GraphError> {
+    if w == 0 || h == 0 {
+        return Err(GraphError::invalid_input("empty logical VFX viewport"));
+    }
+    let mut c = [[0.; 4]; 16];
+    c[0][0] = 2. / w as f32;
+    c[1][1] = 2. / h as f32;
+    c[3] = [-1., -1., 0.5, 1.];
+    c[9] = [w as f32, h as f32, 0., 1.];
+    Ok(c)
+}
+
+fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, out: &mut [u8]) {
+    let e = b.emitter;
+    let v = |[x, y, z]: [f32; 3], w| [x, y, z, w];
+    let mix = |a: f32, z: f32| a + (z - a) * b.fraction;
+    let mut rect = b.sprite.rect;
+    let frames = b.sprite.frames as f32;
+    rect[2] /= frames;
+    rect[0] += rect[2] * (b.fraction * frames).floor().min(frames - 1.);
+    let kind = match e.kind {
+        Kind::Sprite => 0.,
+        Kind::Ribbon => 1.,
+        Kind::Decal => 2.,
+    };
+    let rows = [
+        [start, end, b.seed, offset].map(f32::from_bits),
+        v(b.position, b.age),
+        v(e.spread, b.fraction),
+        v(e.velocity, e.drag),
+        v(e.scatter, kind),
+        v(e.gravity, u32::from(e.blend == Blend::Additive) as f32),
+        v(e.wind, b.angle + mix(e.rotation[0], e.rotation[1])),
+        v(
+            if e.kind == Kind::Ribbon {
+                b.end
+            } else {
+                e.normal
+            },
+            mix(e.size[0], e.size[1]),
+        ),
+        std::array::from_fn(|i| mix(e.color[0][i], e.color[1][i])),
+        rect,
+        [e.stretch, e.softness, e.depth, b.age * e.scroll],
+    ];
+    out.copy_from_slice(
+        rows.map(|row| row.map(f32::to_le_bytes))
+            .as_flattened()
+            .as_flattened(),
+    );
+}
+
+struct Page {
+    camera: BufferHandle,
+    data: BufferHandle,
+    list: BufferHandle,
+    args: [IndexedIndirectArgs; BINS],
+    mask: u8,
+    // Set only for this graph checkout, after the view depth is known.
+    bindings: [std::cell::Cell<Option<RasterBindings>>; 2],
+}
+/// Per-world CPU workspaces are allocated once. Graph handles are overwritten
+/// on every checkout, never carried across submissions.
+pub struct VfxLayer {
+    pub world: VfxWorld,
+    runs: Box<[u8]>,
+    batch: IndexedInstanceBatch,
+    chunks: Vec<Page>,
+}
+impl VfxLayer {
+    pub fn new(world: VfxWorld) -> Result<Self, GraphError> {
+        let n = pages(world.capacity());
+        Ok(Self {
+            world,
+            runs: vec![0; RUNS as usize].into_boxed_slice(),
+            batch: IndexedInstanceBatch::new(BINS)?,
+            chunks: Vec::with_capacity(n),
+        })
+    }
+    pub fn recorded_pages(&self) -> usize {
+        self.chunks.len()
+    }
+    /// Indirect commands prepared on the last recording, including buckets
+    /// whose visible count is later resolved to zero by the GPU.
+    pub fn recorded_draws(&self) -> usize {
+        self.chunks
+            .iter()
+            .map(|p| p.mask.count_ones() as usize)
+            .sum()
+    }
+    pub(crate) fn reset_recording(&mut self) {
+        self.chunks.clear();
+    }
+}
+
+fn upload(g: &mut Graph, bytes: &[u8]) -> Result<BufferHandle, GraphError> {
+    let b = g.buffer(
+        PASS,
+        BufferDesc {
+            size: bytes.len() as u64,
+        },
+    )?;
+    g.upload_buffer(PASS, b, 0, bytes)?;
+    Ok(b)
+}
+fn buffer(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
+    Binding {
+        group: 0,
+        binding,
+        resource: BindingResource::Buffer {
+            buffer,
+            offset: 0,
+            size,
+        },
+    }
+}
+fn image(binding: u32, view: ImageView) -> Binding {
+    Binding {
+        group: 0,
+        binding,
+        resource: BindingResource::ImageView(view),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DrawList<'a> {
+    pages: &'a [Page],
+    programs: &'a [ManagedRasterProgram; 2],
+    atlas: ImageView,
+    decals: bool,
+    sprites: bool,
+}
+
+impl VfxLayer {
+    pub(crate) fn world<'a>(
+        &'a mut self,
+        g: &mut Graph,
+        programs: &'a VfxPrograms,
+        atlas: ImageView,
+        camera_view: (&crate::pipeline::CameraView, ViewInput),
+        sun: Sun,
+        air: Option<Atmosphere>,
+    ) -> Result<DrawList<'a>, GraphError> {
+        let (base, view) = camera_view;
+        self.record(
+            g,
+            programs,
+            atlas,
+            camera(base.camera, view, base.extent, sun, air)?,
+            programs.world_pages,
+        )
+    }
+    pub(crate) fn overlay<'a>(
+        &'a mut self,
+        g: &mut Graph,
+        programs: &'a VfxPrograms,
+        atlas: ImageView,
+        logical: [u32; 2],
+        index: usize,
+    ) -> Result<DrawList<'a>, GraphError> {
+        let limit = programs.overlay_pages.get(index).copied().unwrap_or(0);
+        self.record(g, programs, atlas, screen_camera(logical)?, limit)
+    }
+    fn record<'a>(
+        &'a mut self,
+        g: &mut Graph,
+        programs: &'a VfxPrograms,
+        atlas: ImageView,
+        mut camera: Camera,
+        limit: usize,
+    ) -> Result<DrawList<'a>, GraphError> {
+        self.chunks.clear();
+        let screen = camera[8][3] == 0.;
+        let stats = self.world.stats();
+        let vertices = std::array::from_fn::<_, BINS, _>(|bin| {
+            [[-1f32, -1.], [1., -1.], [-1., 1.], [1., 1.]].map(|[x, y]| {
+                [x, y, f32::from_bits(1f32.to_bits() | bin as u32)].map(f32::to_le_bytes)
+            })
+        });
+        let indices = std::array::from_fn::<_, BINS, _>(|bin| {
+            [0, 1, 2, 2, 1, 3].map(|i| (bin as u32 * 4 + i).to_le_bytes())
+        });
+        let vb = upload(g, vertices.as_flattened().as_flattened().as_flattened())?;
+        let ib = upload(g, indices.as_flattened().as_flattened())?;
+        let mut batches = self.world.batches();
+        let mut current = batches.next();
+        let mut offset = 0;
+        while current.is_some() {
+            if self.chunks.len() >= limit || self.chunks.len() == self.chunks.capacity() {
+                return Err(GraphError::invalid_input(
+                    "VFX exceeds prepared page capacity",
+                ));
+            }
+            let (mut index, mut count, mut mask) = (0, 0, 0u8);
+            while let Some(b) = &current {
+                let n = (LANES - index).min(b.count - offset);
+                if b.emitter.kind == Kind::Decal {
+                    mask |= 1 << 5
+                } else if b.emitter.blend == Blend::Additive {
+                    mask |= 1 << 4
+                } else {
+                    mask |= if screen { 1 << 3 } else { 15 }
+                };
+                pack(
+                    b,
+                    index,
+                    index + n,
+                    offset,
+                    &mut self.runs[count * STRIDE..(count + 1) * STRIDE],
+                );
+                offset += n;
+                if offset == b.count {
+                    offset = 0;
+                    current = batches.next();
+                }
+                index += n;
+                count += 1;
+                if index == LANES || count == MAX_RUNS {
+                    break;
+                }
+            }
+            camera[9][2] = f32::from_bits(1f32.to_bits() | count as u32);
+            let view = upload(
+                g,
+                camera
+                    .map(|v| v.map(f32::to_le_bytes))
+                    .as_flattened()
+                    .as_flattened(),
+            )?;
+            let runs = upload(g, &self.runs)?;
+            let data = g.buffer(PASS, BufferDesc { size: DATA })?;
+            let list = g.buffer(PASS, BufferDesc { size: LIST })?;
+            g.dispatch(RESET, &programs.reset, &[buffer(0, list, LIST)])?;
+            g.dispatch(
+                SIM,
+                &programs.sim,
+                &[
+                    buffer(0, view, CAMERA),
+                    buffer(1, runs, RUNS),
+                    buffer(2, data, DATA),
+                    buffer(3, list, LIST),
+                ],
+            )?;
+            self.batch.clear();
+            for bin in 0..BINS {
+                self.batch.push(
+                    vb,
+                    ib,
+                    IndexedIndirectTemplate {
+                        first_index: bin as u32 * 6,
+                        index_count: 6,
+                    },
+                    LANES,
+                )?;
+            }
+            let encoded = self.batch.encode(g, ENCODE, list)?;
+            let mut commands = encoded.commands();
+            let args = std::array::from_fn(|_| commands.next().unwrap());
+            self.chunks.push(Page {
+                camera: view,
+                data,
+                list,
+                args,
+                mask,
+                bindings: Default::default(),
+            });
+        }
+        Ok(DrawList {
+            pages: &self.chunks,
+            programs: if screen {
+                &programs.screen
+            } else {
+                &programs.world
+            },
+            atlas,
+            decals: stats.decals > 0,
+            sprites: stats.particles > stats.decals,
+        })
+    }
+}
+
+impl DrawList<'_> {
+    pub(crate) fn decals(self) -> Option<Self> {
+        self.decals.then_some(self)
+    }
+    pub(crate) fn sprites(self) -> bool {
+        self.sprites
+    }
+    pub(crate) fn project(
+        self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        depth: ImageHandle,
+    ) -> Result<(), GraphError> {
+        self.draw(g, hdr, Some(depth), 5..6, None)
+    }
+    pub(crate) fn compose(
+        self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        depth: ImageHandle,
+    ) -> Result<(), GraphError> {
+        self.draw(g, hdr, Some(depth), 0..5, None)
+    }
+    pub(crate) fn screen(
+        self,
+        g: &mut Graph,
+        hdr: ImageHandle,
+        clip: Option<RasterRect>,
+    ) -> Result<(), GraphError> {
+        self.draw(g, hdr, None, 0..6, clip)
+    }
+    fn draw(
+        self,
+        g: &mut Graph,
+        target: ImageHandle,
+        depth: Option<ImageHandle>,
+        bins: std::ops::Range<usize>,
+        clip: Option<RasterRect>,
+    ) -> Result<(), GraphError> {
+        let view = g.image_view(target, 0, 0)?;
+        let depth = depth.map(|d| g.image_view(d, 0, 0)).transpose()?;
+        let mask = bins.clone().fold(0u8, |m, b| m | (1 << b));
+        if !self.pages.iter().any(|page| page.mask & mask != 0) {
+            return Ok(());
+        }
+        for page in self.pages {
+            let slots = [
+                buffer(0, page.camera, CAMERA),
+                buffer(1, page.data, DATA),
+                buffer(2, page.list, LIST),
+                image(3, self.atlas),
+                image(4, depth.unwrap_or(self.atlas)),
+            ];
+            for (kind, bits) in [0b10_1111, 0b01_0000].into_iter().enumerate() {
+                if page.mask & mask & bits != 0 && page.bindings[kind].get().is_none() {
+                    let program = &self.programs[kind];
+                    let bindings =
+                        g.raster_bindings(program, &slots[..program.bindings().len()])?;
+                    page.bindings[kind].set(Some(bindings));
+                }
+            }
+        }
+        // Keep the color attachment open across depth buckets and pages.
+        g.raster(
+            PASS,
+            RasterAttachments {
+                colors: &[Attachment {
+                    view,
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                }],
+                color_resolves: &[],
+                depth: None,
+            },
+            |pass| {
+                if clip.is_some() {
+                    pass.set_scissor(clip)?;
+                }
+                for bin in bins {
+                    let kind = usize::from(bin == 4);
+                    for page in self.pages.iter().filter(|p| p.mask & (1 << bin) != 0) {
+                        pass.draw_indirect(
+                            &self.programs[kind],
+                            page.args[bin],
+                            page.bindings[kind].get(),
+                            RasterConstants::default(),
+                        )?;
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
+    }
+}
+
+/// Draw onto an initialized linear RGBA16F host target. Use the frame API
+/// for automatic atmosphere, temporal history and material ordering.
+pub struct VfxTarget {
+    pub color: ImageHandle,
+    pub atlas: ImageView,
+    pub extent: [u32; 2],
+    pub clip: Option<RasterRect>,
+}
+impl VfxLayer {
+    /// Host pass for an already shaded opaque scene with matching single-sample depth.
+    pub fn draw_world(
+        &mut self,
+        g: &mut Graph,
+        programs: &VfxPrograms,
+        target: VfxTarget,
+        depth: ImageHandle,
+        view: ViewInput,
+    ) -> Result<(), GraphError> {
+        if self.world.stats().particles == 0 {
+            self.chunks.clear();
+            return Ok(());
+        }
+        let cam = camera(view, view, target.extent, Sun::OFF, None)?;
+        let d = self.record(g, programs, target.atlas, cam, programs.world_pages)?;
+        d.draw(g, target.color, Some(depth), 5..6, target.clip)?;
+        d.draw(g, target.color, Some(depth), 0..5, target.clip)
+    }
+    /// Host pass in logical pixels. The scissor remains in target pixels.
+    pub fn draw_screen(
+        &mut self,
+        g: &mut Graph,
+        programs: &VfxPrograms,
+        target: VfxTarget,
+        layer: usize,
+    ) -> Result<(), GraphError> {
+        if self.world.stats().particles == 0 {
+            self.chunks.clear();
+            return Ok(());
+        }
+        self.overlay(g, programs, target.atlas, target.extent, layer)?
+            .screen(g, target.color, target.clip)
+    }
+}
+
+#[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+mod gpu;

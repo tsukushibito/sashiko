@@ -2353,10 +2353,12 @@ name = "renderer-scenes"
 version = "0.1.0"
 dependencies = [
  "exr",
+ "half",
  "png",
  "sashiko-asset",
  "sashiko-lighting-bake",
  "sashiko-renderer",
+ "sashiko-vfx",
  "serde",
  "serde_json",
  "winit",
@@ -2480,6 +2482,7 @@ dependencies = [
  "sashiko-math",
  "sashiko-physics",
  "sashiko-renderer",
+ "sashiko-vfx",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
@@ -2675,6 +2678,7 @@ dependencies = [
  "sashiko-example-support",
  "sashiko-jobs",
  "sashiko-renderer-core",
+ "sashiko-vfx",
  "serde",
  "serde_json",
  "sha2",
@@ -2730,6 +2734,14 @@ dependencies = [
  "sashiko-ui",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "sashiko-vfx"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

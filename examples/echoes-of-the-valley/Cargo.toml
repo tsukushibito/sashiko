@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = []
-desktop = ["dep:sashiko-renderer", "sashiko/animation", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
+desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/animation", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
 editor = ["desktop"]
 memory-profiling = ["sashiko/memory-profiling"]

@@ -32,6 +32,7 @@ use std::{
 };
 
 mod actors;
+mod effects;
 mod landscape;
 mod stream;
 
@@ -60,7 +61,11 @@ struct Maps {
 }
 
 impl Maps {
-    fn load(folder: &Path, renderer: &mut WindowRenderer) -> Result<Self> {
+    fn load(
+        folder: &Path,
+        renderer: &mut WindowRenderer,
+        fx: Option<&effects::Effects>,
+    ) -> Result<Self> {
         let mut raw = vec![];
         for name in [
             "gravelly_sand",
@@ -68,11 +73,15 @@ impl Maps {
             "cliff_side",
             "cliff_side-normal",
             "glyphs",
+            "valley-fx",
             "bush",
             "trunk",
             "crown",
             "boulder",
         ] {
+            if name == "valley-fx" && fx.is_none() {
+                continue;
+            }
             let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
             let get = |at| -> Result<u32> {
                 Ok(u32::from_le_bytes(
@@ -87,7 +96,12 @@ impl Maps {
             {
                 return Err("texture extent".into());
             }
-            let mut desc = if name.ends_with("-normal") || name == "glyphs" {
+            if name == "valley-fx"
+                && let Some(fx) = fx
+            {
+                fx.layer.world.library().validate_atlas(name, [w, h])?;
+            }
+            let mut desc = if name.ends_with("-normal") || matches!(name, "glyphs" | "valley-fx") {
                 ImageDesc::rgba8(w, h)
             } else {
                 ImageDesc::rgba8_srgb(w, h)
@@ -197,6 +211,7 @@ impl Library {
 }
 
 pub struct View {
+    fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
     cover: stream::Cover,
@@ -218,6 +233,7 @@ impl View {
         camera: CameraView,
         fxaa: bool,
         clear_sky: bool,
+        vfx: bool,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
         let shaders = folder.join("shaders");
@@ -271,6 +287,18 @@ impl View {
         } else {
             temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
         });
+        let fx = if vfx {
+            let fx = effects::Effects::new(folder)?;
+            assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(
+                format,
+                |n| -> Result<_> { Ok(read(n)?) },
+                Some(fx.layer.world.capacity()),
+                &[fx.hud.world.capacity()],
+            )?);
+            Some(fx)
+        } else {
+            None
+        };
         assets.agx_lut = Some(&lut);
         let mut renderer = WindowRenderer::new_configured(
             window,
@@ -281,7 +309,7 @@ impl View {
             2usize.try_into()?,
             |_| Ok(()),
         )?;
-        let maps = Maps::load(folder, &mut renderer)?;
+        let maps = Maps::load(folder, &mut renderer, fx.as_ref())?;
         let mut lib = Library {
             meshes,
             materials,
@@ -297,6 +325,7 @@ impl View {
             prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            fx,
             lib,
             landscape,
             cover,
@@ -437,7 +466,7 @@ impl View {
         Ok(())
     }
     pub fn draw(
-        &self,
+        &mut self,
         frame: &mut Frame<'_>,
         ui: &mut super::hud::Hud,
         game: &Game,
@@ -471,8 +500,26 @@ impl View {
             frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
         }
         frame.set_motion_volumes(&self.actors.bones)?;
-        frame.draw_scene(scene, 1.)?;
-        ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)
+        let effects = if let Some(fx) = &mut self.fx {
+            let g = frame.graph();
+            let handle = g.import_image(
+                "VFX atlas",
+                self.lib.maps.images[fx.layer.world.atlas()].snapshot(),
+            )?;
+            let atlas = g.image_view(handle, 0, 0)?;
+            frame.draw_scene_vfx(scene, 1., &mut fx.layer, atlas)?;
+            Some((fx, atlas))
+        } else {
+            frame.draw_scene(scene, 1.)?;
+            None
+        };
+        ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)?;
+        if let Some((fx, atlas)) = effects
+            && menu.page == super::Page::Play
+        {
+            frame.draw_vfx_overlay(&mut fx.hud, atlas, [1280, 720], None)?;
+        }
+        Ok(())
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
         #[cfg(feature = "capture")]

@@ -155,8 +155,10 @@ impl Prepared {
             ..
         } = *self.common.config();
         let clear_color = frame.view.exposed_clear(clear_color);
+        #[cfg(feature = "vfx")]
+        let decals = frame.decals;
         self.common.add_scene_using(graph, frame, |graph, scene| {
-            add_scene_passes(
+            crate::pbr::raster::add_forward_passes(
                 graph,
                 extent,
                 clear_color,
@@ -164,6 +166,8 @@ impl Prepared {
                 scene.has_transparency,
                 |pass| scene.draw_opaque(pass),
                 |pass| scene.draw_transparent(pass),
+                #[cfg(feature = "vfx")]
+                decals,
             )
         })
     }

@@ -7,6 +7,7 @@ publish = false
 description = "Reusable RenderGraph composition for renderer"
 
 [features]
+vfx = ["dep:sashiko-vfx"]
 default = []
 shader-planning = ["dep:serde"]
 window-capture = []
@@ -23,6 +24,7 @@ memory-profiling = ["sashiko-renderer-core/memory-profiling"]
 scheduler-metrics = ["sashiko-renderer-core/scheduler-metrics"]
 
 [dependencies]
+sashiko-vfx = { path = "../sashiko-vfx", version = "0.1.0", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 half = "2.7.1"
 sha2 = "0.10.9"

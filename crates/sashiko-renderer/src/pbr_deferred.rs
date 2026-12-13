@@ -110,6 +110,8 @@ impl Prepared {
         let view_projection = *frame.view.matrix();
         let mut gbuffer = None;
         let clear = frame.view.exposed_clear(config.clear_color);
+        #[cfg(feature = "vfx")]
+        let decals = frame.decals;
         let scene = self.common.add_scene_using(graph, frame, |graph, scene| {
             let hdr = graph.image("hdr", ImageDesc::rgba16_float(width, height))?;
             let depth = graph.image("depth", ImageDesc::depth32(width, height))?;
@@ -130,32 +132,52 @@ impl Prepared {
                 |pass, _| scene.draw_pbr_opaque(pass),
             )?;
             consume(graph, views)?;
-            if scene.has_transparency || scene.has_forward_opaque() {
-                graph.raster(
-                    if scene.has_forward_opaque() {
-                        "scene_forward"
-                    } else {
-                        "scene_transparent"
-                    },
-                    RasterAttachments {
-                        color_resolves: &[],
-                        colors: &[Attachment {
-                            view: hdr_view,
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        }],
-                        depth: Some(Attachment {
-                            view: depth_view,
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        }),
-                    },
-                    |pass| {
-                        scene.draw_forward_opaque(pass)?;
-                        scene.draw_transparent(pass)
-                    },
-                )?;
-            }
+            let forward =
+                |graph: &mut Graph, opaque: bool, transparent: bool| -> Result<(), GraphError> {
+                    if !opaque && !transparent {
+                        return Ok(());
+                    }
+                    graph.raster(
+                        if opaque {
+                            "scene_forward"
+                        } else {
+                            "scene_transparent"
+                        },
+                        RasterAttachments {
+                            color_resolves: &[],
+                            colors: &[Attachment {
+                                view: hdr_view,
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            }],
+                            depth: Some(Attachment {
+                                view: depth_view,
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            }),
+                        },
+                        |pass| {
+                            if opaque {
+                                scene.draw_forward_opaque(pass)?;
+                            }
+                            if transparent {
+                                scene.draw_transparent(pass)?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    Ok(())
+                };
+            let opaque = scene.has_forward_opaque();
+            #[cfg(feature = "vfx")]
+            let opaque = if let Some(draws) = decals {
+                forward(graph, opaque, false)?;
+                draws.project(graph, hdr, depth)?;
+                false
+            } else {
+                opaque
+            };
+            forward(graph, opaque, scene.has_transparency)?;
             gbuffer = (!scene.has_forward_opaque()).then_some(views);
             Ok((hdr, Some(depth)))
         })?;

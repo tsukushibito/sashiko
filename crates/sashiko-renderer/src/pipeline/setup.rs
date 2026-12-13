@@ -108,6 +108,13 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Prepare compute, indirect draws and reserved world / overlay capacity.
+    #[cfg(feature = "vfx")]
+    pub fn with_vfx_programs(mut self, programs: crate::vfx::VfxPrograms) -> Self {
+        self.frame_programs.vfx = Some(programs);
+        self
+    }
+
     /// Enable atmospheric composition with optional temporal reconstruction
     /// for perspective views with single-sample depth.
     pub fn with_temporal_programs(

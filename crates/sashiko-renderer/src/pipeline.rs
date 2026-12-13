@@ -564,6 +564,10 @@ impl StandardPipeline {
             &self.rect_casters,
             defaults,
         )?;
+        #[cfg(feature = "vfx")]
+        {
+            frame.decals = scene.and_then(|s| s.decals);
+        }
         if let Some(state) = &mut self.virtual_shadows {
             let (input, sun, bounds, settings) = view
                 .virtual_input

@@ -45,7 +45,7 @@ impl Atmosphere {
     }
 
     /// Factor the starting density out of both path integrals once per view.
-    pub(super) fn coefficients(self, elevation: f32) -> ([f32; 4], [f32; 2]) {
+    pub(crate) fn coefficients(self, elevation: f32) -> ([f32; 4], [f32; 2]) {
         let [r, g, b] = self.albedo;
         let altitude = elevation.max(0.);
         let local = self.extinction * (-altitude / self.height).exp();
@@ -55,7 +55,7 @@ impl Atmosphere {
     /// Vertical molecular optical depth and an inexpensive diffuse sky fill.
     /// The scene sun already includes extinction to the ground. Undo a bounded
     /// column of that extinction for the upper atmosphere only.
-    pub(super) fn daylight(density: f32, sun_y: f32, direct: [f32; 3]) -> [[f32; 4]; 2] {
+    pub(crate) fn daylight(density: f32, sun_y: f32, direct: [f32; 3]) -> [[f32; 4]; 2] {
         let column = [0.0464, 0.1085, 0.265].map(|t| t * density);
         let mut incident = [0.; 4];
         let mut diffuse = [0.; 4];

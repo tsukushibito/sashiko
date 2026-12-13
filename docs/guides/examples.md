@@ -85,6 +85,25 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
 
+<a id="game-vfx"></a>
+
+## GPU パーティクル・軌跡・デカールを試す
+
+「残響の谷」のデスクトップ版は標準で VFX を表示します。歩くと砂埃と足跡が残り、回避中は残光が伸びます。紋章の近くで共鳴すると光が広がり、取得すると HUD にも光が走ります。同じ入力で比較するには起動時に `--no-vfx` を付けます。従来の共鳴範囲と操作案内はどちらでも表示します。
+
+色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../../examples/echoes-of-the-valley/vfx.json)に保存してください。古い素材を使っている場合は `python -B tools/echoes/prepare.py $run --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../../tools/echoes/prepare.py)が手続き的に生成します。
+
+[検証シーン](../../examples/renderer-scenes/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
+
+```powershell
+cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene,d3d12,memory-profiling --bin vfx -- --particles 10000 --shot "$run/vfx.png"
+cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene,d3d12,memory-profiling --bin vfx -- --screen --d3d12 --shot "$run/ui.png"
+```
+
+既定は Vulkan です。正射影の壁への投影、移動するリボン、粒子群を描きます。`--screen` は 3D シーンを用意せず、画面座標の演出だけを描きます。発生数は 1～100,000 の範囲で変更できます。計測は先頭 120 フレームを除いた 240 フレームです。メモリ量を比較するときは画像保存用の読み戻し領域を省くため `--shot` を外してください。
+
+[ゲームに組み込む](../design/game-engine.md#game-vfx)・[性能と検証範囲](../verification/current.md#game-vfx)
+
 <a id="gui-hud-terminal"></a>
 
 ## HUD と壁の操作端末

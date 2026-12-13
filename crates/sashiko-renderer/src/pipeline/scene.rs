@@ -271,6 +271,8 @@ impl<'a> ReflectionProbeInput<'a> {
 /// Borrow the same object list for any number of cameras.
 #[derive(Clone, Copy)]
 pub struct SceneInput<'a> {
+    #[cfg(feature = "vfx")]
+    pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
     pub(super) ddgi: Option<(
         sashiko_renderer_core::graph::ImageView,
         crate::pbr::DdgiView,
@@ -296,6 +298,8 @@ impl<'a> SceneInput<'a> {
     pub fn new(meshes: &'a Meshes, materials: &'a Materials, objects: &'a [RenderObject]) -> Self {
         Self {
             ddgi: None,
+            #[cfg(feature = "vfx")]
+            decals: None,
             surfaces: None,
             poses: None,
             meshes,

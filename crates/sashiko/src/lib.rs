@@ -34,6 +34,12 @@ pub mod animation;
 pub mod audio;
 pub mod authoring;
 pub mod effects;
+#[cfg(feature = "vfx")]
+pub mod vfx {
+    #[cfg(feature = "rendering")]
+    pub use sashiko_renderer::vfx::{VfxLayer, VfxPrograms, VfxTarget};
+    pub use sashiko_vfx::*;
+}
 pub mod save;
 pub mod scene;
 pub mod space;

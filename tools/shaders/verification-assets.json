@@ -105,5 +105,10 @@
   "compact_half_pbr_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "compact_pbr_all_lights_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "compact_gbuffer_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
-  "compact_half_gbuffer_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders"
+  "compact_half_gbuffer_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
+  "vfx_reset.comp": "crates/sashiko-renderer/standard-shaders",
+  "vfx_sim.comp": "crates/sashiko-renderer/standard-shaders",
+  "vfx.vert": "crates/sashiko-renderer/standard-shaders",
+  "vfx.frag": "crates/sashiko-renderer/standard-shaders",
+  "vfx_overlay.frag": "crates/sashiko-renderer/standard-shaders"
 }

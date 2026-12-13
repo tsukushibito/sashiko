@@ -49,6 +49,30 @@ pub fn add_scene_passes(
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
+    add_forward_passes(
+        graph,
+        [width, height],
+        clear_color,
+        samples,
+        has_transparency,
+        opaque_draws,
+        transparent_draws,
+        #[cfg(feature = "vfx")]
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_forward_passes(
+    graph: &mut Graph,
+    [width, height]: [u32; 2],
+    clear_color: [f32; 4],
+    samples: SampleCount,
+    has_transparency: bool,
+    opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
+    transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
+    #[cfg(feature = "vfx")] decals: Option<crate::vfx::DrawList<'_>>,
+) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
     let color_desc = ImageDesc::rgba16_float(width, height);
     let hdr = graph.image("hdr", color_desc)?;
     let depth = graph.image(
@@ -107,6 +131,10 @@ pub fn add_scene_passes(
         },
         opaque_draws,
     )?;
+    #[cfg(feature = "vfx")]
+    if let Some(draws) = decals {
+        draws.project(graph, hdr, depth)?;
+    }
     if has_transparency {
         let store = if resolve.is_some() {
             StoreOp::Discard
