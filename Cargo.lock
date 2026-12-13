@@ -344,6 +344,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "claxon"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bfbf56724aa9eca8afa4fcfadeb479e722935bb2a0900c2d37e0cc477af0688"
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2371,6 +2377,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtrb"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2446,13 +2458,12 @@ name = "sashiko"
 version = "0.1.0"
 dependencies = [
  "clap",
- "cpal",
  "glam 0.30.10",
- "hound",
  "raw-window-handle",
  "sashiko-animation",
  "sashiko-animation-character",
  "sashiko-asset",
+ "sashiko-audio",
  "sashiko-inspect",
  "sashiko-jobs",
  "sashiko-math",
@@ -2517,6 +2528,21 @@ dependencies = [
  "sha2",
  "texpresso",
  "wgpu",
+]
+
+[[package]]
+name = "sashiko-audio"
+version = "0.1.0"
+dependencies = [
+ "claxon",
+ "cpal",
+ "hound",
+ "rtrb",
+ "sashiko-heap",
+ "sashiko-math",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
