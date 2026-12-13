@@ -371,10 +371,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
       - name: Test optimized native backend execution
-        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12'))
+        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && matrix.backend != 'vulkan,d3d12,presentation'
         shell: pwsh
         env:
-          # The dual-backend development tests already run in the release workspace.
+          # Both dual-backend presentation modes run in the release workspace.
           TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || matrix.backend == 'd3d12,presentation') && 'shipping development' || 'shipping' }}
         run: &native-release-tests |
           foreach ($mode in $env:TEST_MODES.Split(' ')) {
@@ -538,6 +538,13 @@ jobs:
             foreach ($name in $renderer) { $packages += @('--exclude', $name) }
           }
           cargo test --locked --release --tests --no-default-features --features $env:FEATURES @packages
+      - name: Test optimized dual-backend presentation in shipping
+        if: matrix.targets == 'renderer' && contains(fromJSON(needs.changes.outputs.check_matrix).include.*.backend, 'vulkan,d3d12,presentation')
+        shell: pwsh
+        env:
+          BACKEND: vulkan,d3d12,presentation
+          TEST_MODES: shipping
+        run: *native-release-tests
       - name: Save validated linked workspace artifacts
         if: steps.linked.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
