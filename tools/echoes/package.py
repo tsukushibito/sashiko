@@ -13,6 +13,12 @@ from prepare import GAME, ROOT, prepare, traveller_mesh
 import desktop_package
 import package_game
 
+REGION_TILES = {
+    "material": (b"VMT1", 349536),
+    "light": (b"VLI1", 365576),
+    "ambient": (b"VAM1", 96008),
+}
+
 
 def generation(read):
     """Validate and list only the active files in a directory or package."""
@@ -24,13 +30,13 @@ def generation(read):
     if sha256(raw).hexdigest() != revision:
         raise ValueError("damaged world index")
     manifest = json.loads(raw)
-    if manifest["version"] != 1:
+    if manifest["version"] != 2:
         raise ValueError("unsupported world version")
     files = ["current", index]
     for chunk in manifest["chunks"]:
         x, z = chunk["cell"]
         layer = chunk["layer"]
-        if (layer not in ("terrain", "placements")
+        if (layer not in ("terrain", "placements", "biomes", "scatter")
                 or not all(type(v) is int and 0 <= v <= 65535 for v in (x, z))):
             raise ValueError("invalid chunk address")
         name = f"{revision}/{x}-{z}-{layer}.bin"
@@ -39,6 +45,30 @@ def generation(read):
                 or sha256(data).hexdigest() != chunk["hash"]):
             raise ValueError(f"invalid world chunk {name}")
         files.append(name)
+    if manifest.get("pages"):
+        prefix = revision + "/surface/"
+        directory = prefix + "pages.json"
+        raw = read(directory)
+        if sha256(raw).hexdigest() != manifest["pages"]:
+            raise ValueError("damaged virtual surface directory")
+        files.append(directory)
+        pages = json.loads(raw)
+        if (pages["version"], pages["tiles"], pages["side"], pages["gutter"], pages["planes"]) != (
+                1, manifest["grid"]["dimensions"], 128, 2, 2):
+            raise ValueError("illegal virtual surface layout")
+        width, height = pages["tiles"]
+        hashes = iter(pages["hashes"])
+        for mip in range((max(width, height) - 1).bit_length() + 1):
+            for z in range(height):
+                for x in range(width):
+                    name = f"{prefix}{mip}-{x}-{z}.page"
+                    data = read(name)
+                    if len(data) != 128 * 128 * 8 or sha256(data).hexdigest() != next(hashes, None):
+                        raise ValueError(f"invalid virtual surface page {name}")
+                    files.append(name)
+            width, height = (width + 1) // 2, (height + 1) // 2
+        if list(hashes):
+            raise ValueError("unexpected virtual surface page")
     return revision, files
 
 
@@ -56,9 +86,11 @@ def check(reader, expected):
     if (expected.get(f"valley/{mesh.name}") != mesh.stem or
             "valley/traveller.rgba" not in expected or "valley/CREDITS.txt" not in expected):
         raise ValueError("missing traveller skin, albedo or credits")
+    for name in ["ground", "ground-normal", "bark", "needles"]:
+        if f"valley/{name}.rgba" not in expected:
+            raise ValueError(f"missing world texture {name}")
     for i in range(25):
-        for kind, magic, size in [("meadow", b"VLY1", 20808), ("material", b"VMT1", 349536),
-                                  ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
+        for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
             if name not in expected or reader.getinfo(name).file_size != size:
                 raise ValueError(f"missing or incomplete region asset {name}")
@@ -98,7 +130,8 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", traveller_mesh().name, "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["*.mesh", traveller_mesh().name, "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+                  *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   *desktop_package.SHADERS, *["world/" + name for name in world_files]]
     }), encoding="utf-8")

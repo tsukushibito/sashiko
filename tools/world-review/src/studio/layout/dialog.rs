@@ -12,6 +12,8 @@ impl Desk {
             Modal::Settings => ("外観とレイアウト", 350., None),
             Modal::Cases => ("レビュー案件", 484., None),
             Modal::Placement => ("手動配置を選択", 484., None),
+            Modal::Generated => ("生成物を選択", 484., None),
+            Modal::Layers => ("表示レイヤー", 484., None),
             Modal::New => ("新しいレビュー", 244., Some("案件を作成")),
             Modal::Rework => ("再修正の依頼", 306., Some("再修正を依頼")),
             Modal::Help => ("ワールドレビューの操作", 456., None),
@@ -119,10 +121,12 @@ impl Desk {
                     true,
                 );
             }
-            Modal::Cases | Modal::Placement => {
+            Modal::Cases | Modal::Placement | Modal::Generated | Modal::Layers => {
                 let cases = modal == Modal::Cases;
                 let count = if cases {
                     self.cases.len()
+                } else if modal == Modal::Layers {
+                    self.survey.as_ref().map_or(0, |s| s.layers.len())
                 } else {
                     self.choices.len()
                 };
@@ -153,6 +157,24 @@ impl Desk {
                             12.,
                             p.muted,
                         );
+                    } else if modal == Modal::Layers {
+                        if let Some(s) = &self.survey {
+                            let layer = &s.layers[n];
+                            let fg = ui.control(
+                                R(x, y, w, 38.),
+                                Button::new(A::Layer(n), Role::Row)
+                                    .selected(layer.kind == self.pose.layer),
+                            );
+                            let room = if layer.range.is_some() {
+                                w - 235.
+                            } else {
+                                w - 22.
+                            };
+                            left(ui, R(x + 11., y, room, 38.), &layer.caption, 14., fg);
+                            if let Some(range) = &layer.range {
+                                right(ui, R(x + w - 208., y, 192., 38.), range, 12., p.muted);
+                            }
+                        }
                     } else {
                         let id = &self.choices[n];
                         let selected = self.draft.note.placement.as_ref() == Some(id);
@@ -160,12 +182,34 @@ impl Desk {
                             R(x, y, w, 38.),
                             Button::new(A::Placement(n), Role::Row).selected(selected),
                         );
-                        left(ui, R(x + 11., y, w - 90., 38.), id, 14., fg);
-                        if self
-                            .target
-                            .as_ref()
-                            .is_some_and(|t| t.manual_candidates.contains(id))
-                        {
+                        let generated = modal == Modal::Generated;
+                        let label = if generated {
+                            self.frame
+                                .as_ref()
+                                .and_then(|f| f.info.generated.iter().find(|g| g.id == *id))
+                                .map(|g| {
+                                    format!(
+                                        "{}   {}   ({:.1}, {:.1})",
+                                        g.rule, id, g.xz[0], g.xz[1]
+                                    )
+                                })
+                        } else {
+                            None
+                        };
+                        left(
+                            ui,
+                            R(x + 11., y, w - 90., 38.),
+                            label.as_deref().unwrap_or(id),
+                            14.,
+                            fg,
+                        );
+                        if self.target.as_ref().is_some_and(|t| {
+                            if generated {
+                                t.generated_candidates.contains(id)
+                            } else {
+                                t.manual_candidates.contains(id)
+                            }
+                        }) {
                             right(ui, R(x + w - 78., y, 66., 38.), "候補", 12., p.accent);
                         }
                     }
@@ -209,6 +253,7 @@ impl Desk {
                     ("右ドラッグ  /  ホイール", "3D で見回す・画角を変更"),
                     ("W A S D  /  Q E  /  Shift", "前後左右・上下移動・加速"),
                     ("T  /  Home  /  Space", "地形のみ・視点を戻す・撮影"),
+                    ("俯瞰  /  地点を 3D で", "地図で指定した場所を 3D で開く"),
                     (
                         "左クリック・ドラッグ",
                         "基準の 3D を撮影し、静止画に注釈を追加",
@@ -263,9 +308,12 @@ impl Desk {
             Modal::Confirm => {
                 if let Some(v) = &self.review.data.preview {
                     message = format!(
-                        "採用した {} 件の変更を制作データに書き込みます。\nクック済みのワールドは次回起動時に反映されます。\n\n対象の指示　{}\n\n変更する原本  ·  {} ファイル\n{}",
+                        "採用した {} 件の変更を制作データに書き込みます。\nクック済みのワールドは次回起動時に反映されます。\n\n対象の指示　{}{}\n\n変更する原本  ·  {} ファイル\n{}",
                         v.instructions.len(),
                         v.instructions.join(", "),
+                        v.impact
+                            .as_ref()
+                            .map_or_else(String::new, |v| format!("\n\n{}", v.summary())),
                         v.changed.len(),
                         v.changed.join("\n")
                     );
@@ -305,6 +353,16 @@ impl Desk {
                         proposal,
                         item.feedback
                     );
+                    if let Ok(v) = self.review.chosen(self.scope)
+                        && let Some(impact) = &v.impact
+                    {
+                        let scope = if self.scope == crate::Scope::Preview {
+                            "採用分のみ"
+                        } else {
+                            "採用＋保留"
+                        };
+                        message.push_str(&format!("\n\n{scope}の全体\n{}", impact.summary()));
+                    }
                 }
             }
             Modal::Error => message.clone_from(&self.error),

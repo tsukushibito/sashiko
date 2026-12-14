@@ -1,6 +1,7 @@
 //! Sparse Y-up world layers. All addresses are derived from typed coordinates.
 //! A reader resolves the active index once and never follows a moving pointer
 //! while loading its chunks. Changes are installed at the next open.
+use crate::vt::{PageArchive, PageProducer};
 use crate::{Digest, invalid};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +13,16 @@ use std::{
 
 #[cfg(feature = "world-cook")]
 mod cook;
+#[cfg(feature = "world-cook")]
+pub use cook::WorldSource;
+#[cfg(feature = "world-cook")]
+pub mod biome;
+mod habitat;
+mod scatter;
+pub use scatter::{Generated, RuleInfo};
+mod surface;
+pub use habitat::{BiomeInfo, BiomeMap, BiomeSample, MAX_BIOMES, MAX_FIELDS, MAX_MATERIALS};
+pub use surface::SurfacePaging;
 
 /// Integer metres for the origin, region width and distance between samples.
 /// Sample addresses are global lattice coordinates, placements are in metres.
@@ -70,10 +81,29 @@ pub struct Placement {
 
 pub type Sample = ([i16; 2], i16);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layers {
     pub terrain: Vec<Sample>,
     pub placements: Vec<Placement>,
+    pub biomes: Option<std::sync::Arc<BiomeMap>>,
+}
+
+/// Immutable generation. Only the directory is read eagerly for virtual
+/// textures. Workers use its fixed generation path even after publication.
+#[derive(Debug)]
+pub struct Snapshot {
+    pub revision: Digest,
+    pub layers: Layers,
+    pub surface: Option<std::sync::Arc<PageArchive>>,
+}
+
+impl Snapshot {
+    pub fn verify_pages(&self) -> io::Result<()> {
+        if let Some(archive) = &self.surface {
+            archive.verify()?;
+        }
+        Ok(())
+    }
 }
 
 fn identifier(s: &str) -> bool {
@@ -91,6 +121,7 @@ impl Layers {
             || !grid.region_m.is_multiple_of(grid.step_m)
             || self.terrain.len() > limits.samples
             || self.placements.len() > limits.placements
+            || self.biomes.as_ref().is_some_and(|map| map.grid() != grid)
         {
             return Err(invalid("invalid world grid or layer capacity exceeded"));
         }
@@ -114,7 +145,7 @@ impl Layers {
 
     /// Load the active generation. The caller supplies the expected project
     /// contract and independent limits before any variable-sized chunk is read.
-    pub fn open(root: &Path, expected: &Grid, limits: Limits) -> io::Result<(Digest, Self)> {
+    pub fn open(root: &Path, expected: &Grid, limits: Limits) -> io::Result<Snapshot> {
         let pointer = bounded(&root.join("current"), 65)?;
         let revision = std::str::from_utf8(&pointer)
             .map_err(invalid)?
@@ -131,11 +162,31 @@ impl Layers {
         }
         let mut seen = BTreeSet::new();
         let mut layers = Self::default();
+        let mut map = index
+            .biomes
+            .map(|profile| BiomeMap::allocate(expected, profile))
+            .transpose()?;
+        let mut remaining = if map.is_some() {
+            expected
+                .dimensions
+                .map(usize::from)
+                .into_iter()
+                .product::<usize>()
+        } else {
+            0
+        };
+        let mut generated = BTreeSet::new();
+        let expected_count = map.as_ref().map_or(0, |m| m.profile.generated);
         for chunk in index.chunks {
             if !seen.insert((chunk.cell, chunk.layer)) {
                 return Err(invalid("duplicate world chunk"));
             }
             let max = match chunk.layer {
+                Layer::Scatter => (expected_count - generated.len()) * scatter::RECORD_BYTES,
+                Layer::Biomes => map
+                    .as_ref()
+                    .ok_or_else(|| invalid("unexpected biome data"))?
+                    .bytes(chunk.cell)?,
                 Layer::Terrain => (limits.samples - layers.terrain.len()).saturating_mul(6),
                 Layer::Placements => {
                     (limits.placements - layers.placements.len()).saturating_mul(136)
@@ -149,6 +200,17 @@ impl Layers {
             if bytes.len() != chunk.bytes || Digest::of(&bytes) != chunk.hash {
                 return Err(invalid(format!("corrupt world chunk: {file}")));
             }
+            if chunk.layer == Layer::Biomes {
+                map.as_mut().unwrap().decode(chunk.cell, &bytes)?;
+                remaining -= 1;
+                continue;
+            }
+            if chunk.layer == Layer::Scatter {
+                map.as_mut()
+                    .ok_or_else(|| invalid("unexpected scatter data"))?
+                    .decode_scatter(chunk.cell, &bytes, &mut generated)?;
+                continue;
+            }
             let mut input = bytes.as_slice();
             while !input.is_empty() {
                 let mut short = || {
@@ -161,6 +223,7 @@ impl Layers {
                     return Err(invalid(format!("wrong owner: {file}")));
                 }
                 match chunk.layer {
+                    Layer::Biomes | Layer::Scatter => unreachable!(),
                     Layer::Terrain => layers.terrain.push(([x, z], short()?)),
                     Layer::Placements => {
                         if layers.placements.len() == limits.placements {
@@ -189,8 +252,30 @@ impl Layers {
                 }
             }
         }
+        if remaining != 0 || expected_count != generated.len() {
+            return Err(invalid("incomplete biome map"));
+        }
+        layers.biomes = map.map(std::sync::Arc::new);
         layers.check(expected, limits)?;
-        Ok((revision, layers))
+        let surface = match (
+            layers.biomes.as_ref().and_then(|m| m.profile.paging),
+            index.pages,
+        ) {
+            (Some(config), Some(hash)) => {
+                let archive = PageArchive::open(&path.join("surface"), hash)?;
+                if archive.layout() != config.layout(expected)? {
+                    return Err(invalid("VT layout mismatch"));
+                }
+                Some(std::sync::Arc::new(archive))
+            }
+            (None, None) => None,
+            _ => return Err(invalid("missing or unexpected VT directory")),
+        };
+        Ok(Snapshot {
+            revision,
+            layers,
+            surface,
+        })
     }
 }
 
@@ -206,13 +291,15 @@ fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Index {
     version: u32,
     grid: Grid,
+    biomes: Option<habitat::Profile>,
+    pages: Option<Digest>,
     chunks: Vec<Chunk>,
 }
 
@@ -230,6 +317,8 @@ struct Chunk {
 enum Layer {
     Terrain,
     Placements,
+    Biomes,
+    Scatter,
 }
 
 impl Layer {
@@ -237,6 +326,8 @@ impl Layer {
         match self {
             Self::Terrain => "terrain",
             Self::Placements => "placements",
+            Self::Biomes => "biomes",
+            Self::Scatter => "scatter",
         }
     }
 }

@@ -2,7 +2,9 @@
 //! pixel grid, edit selection or the camera used for an existing annotation.
 mod dialog;
 mod inspector;
+mod map;
 mod viewport;
+use map::map_margins;
 
 use super::{Action as A, Desk, Drag, Modal, Subject, View, pictures};
 use crate::{Decision, Result, invalid};

@@ -1,8 +1,9 @@
 use super::*;
 
-// 30 props per cell, 90 additional rocks or shrubs and 930 flowers in the
-// entire valley. Each prop has at most three simultaneous parts.
-pub(super) const INSTANCES: usize = 3 * (30 * 9 + 90) + 930;
+// At most three simultaneous parts per prop, plus authored trail flowers.
+pub(super) fn instances(peak: world::Population) -> usize {
+    3 * peak.props * crate::streaming::CELLS + 930
+}
 pub(super) struct Flower {
     pub pos: Vec3,
     index: usize,
@@ -14,6 +15,8 @@ impl Flower {
         let mut o = models[self.index].object(self.transform);
         o.casts_shadow = false;
         Placement {
+            #[cfg(feature = "review")]
+            generated: 0,
             rock: None,
             o,
             pos: self.pos,
@@ -30,6 +33,7 @@ pub(super) struct Palette {
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
     tree: [Piece; 2],
+    fir: [Piece; 2],
     rock: Piece,
     bushes: [Piece; 3],
 }
@@ -39,6 +43,7 @@ impl Palette {
             .tree
             .into_iter()
             .chain(self.bushes)
+            .chain(self.fir)
             .chain([self.rock, self.ridge])
         {
             v.push(piece.object(Transform::IDENTITY))
@@ -58,21 +63,21 @@ impl Palette {
             ..
         } = self;
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
-        let mut world = Vec::new();
+        let mut world = Vec::with_capacity(surface.props.len() * 3);
         let mut place = |piece: Piece,
-                         pos: Vec3,
+                         prop: &Scenery,
                          transform: Transform,
                          rock: Option<RockLod>,
                          far: f32,
                          sway: bool| {
-            if id(pos) != r {
-                return;
-            }
+            let pos = prop.position;
             let mut o = piece.object(transform);
             if sway || far < 25. {
                 o.casts_shadow = false;
             }
             world.push(Placement {
+                #[cfg(feature = "review")]
+                generated: prop.id,
                 rock,
                 o,
                 pos,
@@ -87,12 +92,19 @@ impl Palette {
             (seed >> 8) as f32 / 16777216.
         };
 
-        for &(kind, p, size, yaw) in &surface.props {
+        for prop in &surface.props {
+            let Scenery {
+                kind,
+                position: p,
+                size,
+                yaw,
+                ..
+            } = *prop;
             let t = pose(p, size, yaw);
             match kind {
-                Prop::Tree => {
-                    for piece in tree {
-                        place(piece, p, t, None, 145., false);
+                Prop::Tree | Prop::Fir => {
+                    for piece in if kind == Prop::Tree { tree } else { self.fir } {
+                        place(piece, prop, t, None, 145., false);
                     }
                 }
                 Prop::Boulder => {
@@ -101,19 +113,19 @@ impl Palette {
                         let error = 0.025 * size.x().max(size.y()).max(size.z());
                         place(
                             near_rock,
-                            p,
+                            prop,
                             t,
                             Some(RockLod::new(ridge, error)),
                             174.,
                             false,
                         );
                     } else {
-                        place(ridge, p, t, None, 410., false);
+                        place(ridge, prop, t, None, 410., false);
                     }
                 }
                 Prop::Bush => {
                     for piece in bushes {
-                        place(piece, p, t, None, 59., true);
+                        place(piece, prop, t, None, 59., true);
                     }
                 }
             }
@@ -160,6 +172,7 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.tree,
+            Prop::Fir => &self.fir,
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
         };
@@ -171,7 +184,11 @@ pub(super) fn generate(
     folder: &Path,
     layout: &Layout,
 ) -> Result<(Vec<Placement>, Palette)> {
-    let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
+    let sand = if let Some(scene) = &layout.landscape {
+        lib.terrain(scene, None)?
+    } else {
+        lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?
+    };
     let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
     let slab = lib.shape(cube()?, stone)?;
     let rock = lib.shape(globe(true)?, stone)?;
@@ -190,6 +207,10 @@ pub(super) fn generate(
     let tree = [load("trunk", "trunk")?, load("crown", "crown")?];
     let ridge = load("ridge", "boulder")?;
     let near_rock = load("boulder", "boulder")?;
+    let [trunk, needles] = fir()?;
+    let bark = lib.paint("bark", [1.; 3], 0.)?;
+    let foliage = lib.paint("needles", [1.; 3], 0.)?;
+    let fir = [lib.shape(trunk, bark)?, lib.shape(needles, foliage)?];
     let mut world = Vec::new();
     let mut place =
         |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
@@ -198,6 +219,8 @@ pub(super) fn generate(
                 o.casts_shadow = false;
             }
             world.push(Placement {
+                #[cfg(feature = "review")]
+                generated: 0,
                 rock: None,
                 o,
                 pos,
@@ -369,6 +392,7 @@ pub(super) fn generate(
             soil: sand,
             cliff: stone,
             tree,
+            fir,
             rock: near_rock,
             bushes,
         },

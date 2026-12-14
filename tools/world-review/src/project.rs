@@ -1,5 +1,5 @@
 use crate::{Digest, Operation, Result, Viewpoint, invalid};
-use sashiko::asset::world::{Grid, Layers, Limits, Placement};
+use sashiko::asset::world::{BiomeMap, Grid, Layers, Limits, Placement, WorldSource};
 use serde::Serialize;
 use std::{
     fs,
@@ -18,7 +18,8 @@ pub struct Project {
     pub viewpoint: Viewpoint,
     pub grid: Grid,
     pub limits: Limits,
-    pub edit: fn(&Layers, &[Operation]) -> Result<Layers>,
+    pub edit: fn(WorldSource, Option<&BiomeMap>, &[Operation]) -> Result<WorldSource>,
+    pub bake: fn(&WorldSource) -> Result<Layers>,
     pub positions: fn(&Layers) -> Result<Vec<[f32; 3]>>,
 }
 
@@ -29,6 +30,8 @@ pub struct Report {
     pub samples: usize,
     pub placements: Vec<Placement>,
     pub positions: Vec<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact: Option<crate::Impact>,
 }
 
 impl Project {
@@ -42,28 +45,54 @@ impl Project {
         crate::storage::lock(&self.game.join(".world.sashiko-edit.lock"))
     }
     pub fn verify(&self, root: &Path) -> Result<Digest> {
-        let (revision, layers) = Layers::open(root, &self.grid, self.limits)?;
-        (self.positions)(&layers)?;
-        Ok(revision)
+        let snapshot = Layers::open(root, &self.grid, self.limits)?;
+        snapshot.verify_pages()?;
+        (self.positions)(&snapshot.layers)?;
+        Ok(snapshot.revision)
     }
     /// Produce a new, self-contained pair and check both round trips before use.
     pub fn compile(&self, source: &Path, output: &Path, ops: &[Operation]) -> Result<Report> {
-        let base = Layers::source(source, &self.grid, self.limits)?;
-        let layers = (self.edit)(&base, ops)?;
+        self.compile_version(source, output, ops, None)
+    }
+
+    pub(crate) fn compile_version(
+        &self,
+        source: &Path,
+        output: &Path,
+        ops: &[Operation],
+        reference: Option<&BiomeMap>,
+    ) -> Result<Report> {
+        let draft = WorldSource::read(source, &self.grid, self.limits)?;
+        // A review already owns a checked immutable cook. Standalone calls
+        // with operations can resolve their baseline from the input alone.
+        let cooked;
+        let original = if reference.is_none() && draft.biomes.is_some() && !ops.is_empty() {
+            cooked = (self.bake)(&draft)?;
+            cooked.biomes.as_deref()
+        } else {
+            reference
+        };
+        let draft = (self.edit)(draft, original, ops)?;
+        let layers = (self.bake)(&draft)?;
         fs::create_dir(output)?;
         let (text, binary) = (output.join("source"), output.join("world"));
-        let revision = layers
-            .clone()
-            .cook(&self.grid, self.limits, &binary, Some(&text))?;
-        let (loaded, decoded) = Layers::open(&binary, &self.grid, self.limits)?;
-        if loaded != revision
-            || decoded != layers
-            || Layers::source(&text, &self.grid, self.limits)? != layers
+        draft.write(&text, &self.grid, self.limits)?;
+        let revision = layers.clone().cook(&self.grid, self.limits, &binary)?;
+        let decoded = Layers::open(&binary, &self.grid, self.limits)?;
+        decoded.verify_pages()?;
+        if decoded.revision != revision
+            || decoded.layers != layers
+            || WorldSource::read(&text, &self.grid, self.limits)? != draft
         {
             return Err(invalid("world round trip mismatch"));
         }
         let positions = (self.positions)(&layers)?;
+        let impact = original
+            .zip(layers.biomes.as_deref())
+            .map(|(base, map)| crate::Impact::compare(base, map, ops))
+            .transpose()?;
         Ok(Report {
+            impact,
             revision,
             grid: self.grid.clone(),
             samples: layers.terrain.len(),

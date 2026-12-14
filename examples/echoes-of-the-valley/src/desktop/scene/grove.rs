@@ -95,45 +95,33 @@ impl Drop for Grove {
     }
 }
 fn plant(page: &mut WorldPage, block: usize, r: RegionId, layout: &Layout) -> Result<()> {
-    let mut seed = (r.x as u32).wrapping_mul(131) ^ (r.z as u32).wrapping_mul(619) ^ 0x567123;
-    let mut random = || {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed >> 8) as f32 / 16777216.
-    };
-    for i in 0..BLOCK_SIZE / 5 {
-        let x = (r.x * 100 - 249) as f32 + random() * 98.;
-        let z = (r.z * 100 - 249) as f32 + random() * 98.;
+    // Sample cooked tufts in ID order. Their small cluster cards are a
+    // secondary detail of the same plants, never an independent scatter.
+    for (i, (g, _)) in layout
+        .generated(r)
+        .filter(|(_, rule)| rule.asset == "grass")
+        .take(BLOCK_SIZE / 5)
+        .enumerate()
+    {
+        let [x, z] = g.xz;
         let center = [x, layout.height(x, z), z];
-        let tree = i % 7 == 0 && x.abs() > 110. && z < 130.;
-        let height = if tree {
-            3. + random() * 2.
-        } else {
-            0.32 + random() * 0.46
-        };
+        let height = 0.52 * g.scale;
         for j in 0..5 {
             let proxy = j == 4;
-            let a = j as f32 * std::f32::consts::FRAC_PI_2;
+            let a = g.yaw + j as f32 * std::f32::consts::FRAC_PI_2;
             let radius = if proxy { 0. } else { height * 0.62 };
             let (u, v) = (x + radius * a.cos(), z + radius * a.sin());
-            let distance = if tree { 84. } else { 38. };
+            let distance = 38.;
             page.set(
                 block * BLOCK_SIZE + i * 5 + j,
                 Some(Plant {
                     root: [u, layout.height(u, v) - 0.08, v],
-                    height: height * if proxy { 1.12 } else { 0.8 + random() * 0.4 },
+                    height: height * if proxy { 1.12 } else { 0.84 + j as f32 * 0.09 },
                     half_width: height * if proxy { 1. } else { 0.37 },
                     wind: height * 0.09,
-                    range: if tree { 148. } else { 91. },
-                    material: if tree {
-                        Material::Evergreen
-                    } else {
-                        Material::Grass
-                    },
-                    albedo: if tree {
-                        [0.045, 0.115, 0.06]
-                    } else {
-                        [0.22, 0.31, 0.071]
-                    },
+                    range: 91.,
+                    material: Material::Grass,
+                    albedo: [0.22, 0.31, 0.071],
                     cluster: Some(Cluster {
                         center,
                         distance: if proxy { -distance } else { distance },

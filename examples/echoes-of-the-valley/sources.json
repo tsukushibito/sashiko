@@ -95,6 +95,54 @@
     "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/wild_rooibos_bush/wild_rooibos_bush_alpha_1k.jpg",
     "c3d5f5b5ef36aa0c246daa113dee30fe43c595db9e3363370f9cc7aad03088ad"
   ],
+  "snow_01.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_01/snow_01_diff_1k.jpg",
+    "bf71d93b7e47fe29bfb6ae11626439535b647da041b979ba5303ce8b0a862d53"
+  ],
+  "snow_01-normal.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_01/snow_01_nor_gl_1k.jpg",
+    "ce806bc45cae729a211b16c94239018d58570b9a796a8cc890cf8cbce2c8f050"
+  ],
+  "snow_01-rough.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_01/snow_01_rough_1k.jpg",
+    "c008cd329bda1127d8c6ff2ed8772e563419fbfb836648b2f05e07ab893be1aa"
+  ],
+  "forrest_ground_03.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_diff_1k.jpg",
+    "69c3ae8a40c70eecbb312c2ca1044b5dea4f48d37f2a6f84ca7ed56b95f04a7b"
+  ],
+  "forrest_ground_03-normal.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_nor_gl_1k.jpg",
+    "2f2a18622ff1fde203ad7b17f12da5e46608b77b27307f6a91cc5a016cc72e41"
+  ],
+  "forrest_ground_03-rough.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_rough_1k.jpg",
+    "faa2fc4305cb839a2240ffa84de513dc16671879915a13c88fb319d5e168e926"
+  ],
+  "aerial_grass_rock.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_diff_1k.jpg",
+    "57b8041bfe0d0f01430e4dbaad45e7ddddf0a9fc97317f90dbc51f7b0d9e1b5d"
+  ],
+  "aerial_grass_rock-normal.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_nor_gl_1k.jpg",
+    "1aa3e23bff453f152e089b9f83aa36b4901651e019f7e2ca01d5331a9bbbda78"
+  ],
+  "aerial_grass_rock-rough.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_rough_1k.jpg",
+    "b9f3f76aba74007f708333c0dbe73c52eb83ea0c4187a13e2e994f888a25114a"
+  ],
+  "fir_tree_01-bark.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_bark_diff_1k.jpg",
+    "a5d25150ba1bee10008c039f98aa3c73b4477a404d6715c511ca9b5b0f4a9077"
+  ],
+  "fir_tree_01-twig.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_twig_diff_1k.jpg",
+    "8c0833a10e4fd44498d848cf9e659fe250a3813984cbd679f42430eb98c61fb8"
+  ],
+  "fir_tree_01-alpha.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_twig_alpha_1k.jpg",
+    "1f0607dd457c32406717daffe5049b1d2248c497589c83795c623c5e8b03e542"
+  ],
   "agx.cube": [
     "https://raw.githubusercontent.com/blender/blender/v4.5.0/release/datafiles/colormanagement/luts/AgX_Base_sRGB.cube",
     "e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491"

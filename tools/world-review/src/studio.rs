@@ -5,6 +5,7 @@ mod input;
 mod layout;
 mod local;
 mod pictures;
+mod survey;
 
 use crate::{
     Decision, Digest, Frame, Image, Mark, Mode, Project, RenderRequest, Result, Review, Scope,
@@ -76,6 +77,10 @@ pub enum Action {
     Switch,
     Side(bool),
     Home,
+    Overview,
+    Layers,
+    Layer(usize),
+    Jump,
     Terrain,
     Capture,
     Canvas,
@@ -110,6 +115,8 @@ enum Modal {
     New,
     Help,
     Placement,
+    Generated,
+    Layers,
     Rework,
     Confirm,
     Replace,
@@ -145,6 +152,7 @@ pub struct Scene {
 }
 
 pub struct Desk {
+    survey: Option<survey::Survey>,
     review: Review,
     backend: String,
     local: Local,
@@ -244,6 +252,10 @@ impl Desk {
             selection.keys.insert(k.to_owned());
         }
         let mut desk = Self {
+            survey: review
+                .layers(review.data.base)?
+                .biomes
+                .map(survey::Survey::new),
             review,
             backend,
             local,
@@ -472,6 +484,9 @@ impl Desk {
         self.thumbnails()
     }
     pub fn tick(&mut self, dt: Duration) -> Result<()> {
+        if let Some(stamp) = self.review.last_write.take() {
+            self.observed.seen = stamp;
+        }
         if self
             .pending_save
             .is_some_and(|i| i.elapsed() >= Duration::from_millis(350))

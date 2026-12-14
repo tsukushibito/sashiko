@@ -136,7 +136,95 @@ impl Desk {
             }
         }
         ui.fill(R(x, y + 53., w, 1.), p.line);
-        self.canvas.area = R(x + 14., y + 70., w - 28., h - 182.);
+        let row = if let Some(s) = &self.survey {
+            let top = y + 63.;
+            let layer = if live {
+                self.pose.layer
+            } else {
+                self.frame
+                    .as_ref()
+                    .map_or(self.pose.layer, |f| f.info.viewpoint.layer)
+            };
+            let map = !live
+                && self
+                    .frame
+                    .as_ref()
+                    .is_some_and(|f| f.info.viewpoint.overhead);
+            let active = s.layers.iter().find(|l| l.kind == layer);
+            let caption = active.map_or("レイヤー", |l| l.caption.as_str());
+            tab(
+                ui,
+                R(x + 14., top, 62., 29.),
+                A::Overview,
+                "俯瞰",
+                map,
+                writable && !self.live_pair && !paired,
+            );
+            let enabled = live || map && writable && !paired;
+            let fg = ui.control(
+                R(x + 81., top, 129., 29.),
+                Button::new(A::Layers, Role::Button).enabled(enabled),
+            );
+            center(ui, R(x + 84., top, 107., 29.), caption, 13., fg);
+            if enabled {
+                path(
+                    ui,
+                    [x + 194., top + 15.],
+                    &[[-4., -2.], [0., 2.], [4., -2.]],
+                    1.6,
+                    fg,
+                );
+            }
+            let jump = map && !paired && self.target.as_ref().and_then(|t| t.focus()).is_some();
+            if jump {
+                button(
+                    ui,
+                    R(x + w - 127., top, 113., 29.),
+                    A::Jump,
+                    Role::Primary,
+                    "地点を 3D で",
+                    true,
+                );
+            }
+            let mut left_edge = x + 228.;
+            let right_edge = x + w - if jump { 137. } else { 12. };
+            if layer == crate::ReviewLayer::Surface {
+                if right_edge - left_edge > 176. {
+                    left(
+                        ui,
+                        R(left_edge, top, right_edge - left_edge, 29.),
+                        "地表と生成物の表示",
+                        12.,
+                        p.muted,
+                    );
+                }
+            } else if let Some(active) = active {
+                for (color, label) in &active.legend {
+                    let space = label
+                        .chars()
+                        .map(|c| if c.is_ascii() { 7. } else { 12. })
+                        .sum::<f32>()
+                        + 30.;
+                    if left_edge + space > right_edge {
+                        break;
+                    }
+                    let [r, g, b] = color.map(u32::from);
+                    dot(ui, [left_edge, top + 15.], 9., rgb(r << 16 | g << 8 | b));
+                    left(
+                        ui,
+                        R(left_edge + 10., top, space - 12., 29.),
+                        label,
+                        12.,
+                        p.muted,
+                    );
+                    left_edge += space;
+                }
+            }
+            39.
+        } else {
+            0.
+        };
+        self.canvas.area = R(x + 14., y + 70. + row, w - 28., h - 182. - row);
         self.canvas.pan_by([0.; 2]);
         let canvas = self.canvas;
         let b = canvas.bounds();
@@ -211,6 +299,13 @@ impl Desk {
         }
         if self.view != View::Split {
             mark_image(ui);
+        }
+        if !live
+            && !paired
+            && let Some(frame) = self.frame.as_ref().filter(|f| f.info.viewpoint.overhead)
+            && let Some(s) = &self.survey
+        {
+            map_margins(ui, canvas, frame, s, self.cursor, self.target.as_ref());
         }
         if let Some(stroke) = &self.gesture {
             let brush = matches!(stroke.tool, Tool::Brush | Tool::Erase);

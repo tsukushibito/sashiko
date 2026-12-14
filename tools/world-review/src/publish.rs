@@ -62,15 +62,8 @@ impl Project {
         if destination.exists() {
             // Verify a previously staged generation before reusing it, without
             // moving the pointer or modifying any file a running game may read.
-            if destination.is_symlink() {
-                return Err(invalid("linked world generation"));
-            }
-            for entry in fs::read_dir(binary.join(&name))? {
-                let entry = entry?;
-                let existing = destination.join(entry.file_name());
-                if existing.is_symlink() || fs::read(existing)? != fs::read(entry.path())? {
-                    return Err(invalid("damaged existing generation"));
-                }
+            if storage::tree_hashes(&destination)? != storage::tree_hashes(&binary.join(&name))? {
+                return Err(invalid("damaged existing generation"));
             }
         } else {
             fs::rename(binary.join(&name), destination)?;
@@ -204,7 +197,7 @@ impl Review {
             if expected != r.data.revision
                 || preview.token != Some(token)
                 || r.data.token()? != token
-                || r.data.ordered(false)? != preview.instructions
+                || r.data.ordered(&r.project.grid, false)? != preview.instructions
             {
                 return Err(invalid(
                     "確認した採用案か版が変わりました。もう一度プレビューしてください。",
@@ -253,7 +246,7 @@ impl Review {
             let garbage = Stage::new(&r.project.game)?;
             fs::rename(txn, garbage.path().join("published"))?;
         }
-        *self = r;
+        self.committed(r);
         Ok(())
     }
 }

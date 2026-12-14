@@ -9,6 +9,22 @@ use sashiko_renderer::{
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
+/// Diagnostic layers use the same cooked samples in 3D and overhead.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewLayer {
+    #[default]
+    Surface,
+    Biomes,
+    Blend,
+    Environment(u8),
+    Materials,
+    Density,
+    Overrides,
+}
+
 /// Portable camera controls. Angles are radians except the vertical FOV.
 /// Projects choose a streaming center from the eye and record it with the shot.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +37,10 @@ pub struct Viewpoint {
     pub extent: [u32; 2],
     pub tick: u64,
     pub terrain_only: bool,
+    #[serde(default)]
+    pub layer: ReviewLayer,
+    #[serde(default)]
+    pub overhead: bool,
 }
 
 impl Viewpoint {
@@ -162,7 +182,7 @@ impl Selection {
         Ok(())
     }
 
-    /// Project rigid PBR parts of one manual placement. The project's
+    /// Project rigid PBR parts of a manual or generated object. The project's
     /// ordered ID table maps the small per-shot ordinal back to a stable ID.
     pub fn placement(
         &mut self,
@@ -172,7 +192,7 @@ impl Selection {
     ) -> PipelineResult<()> {
         let id = FIRST_MANUAL
             .checked_add(ordinal)
-            .ok_or("too many manual placements")?;
+            .ok_or("too many selectable objects")?;
         for part in parts {
             if !part.camera_visible {
                 continue;

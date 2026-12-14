@@ -1,5 +1,6 @@
 //! Authoring-only I/O. Both outputs are built in new directories. Publishing
 //! a verified generation is a separate operation owned by the review tool.
+use super::biome::{BiomeSource, CellEdits};
 use super::*;
 use std::{collections::BTreeMap, fs};
 
@@ -9,23 +10,36 @@ struct Cell {
     placements: Vec<Placement>,
 }
 
-fn json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+pub(super) fn json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let mut data = serde_json::to_vec_pretty(value)?;
     data.push(b'\n');
     fs::write(path, data)
 }
 
-impl Layers {
+/// Authored data only. A cooked snapshot never needs the procedural rules.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WorldSource {
+    pub layers: Layers,
+    pub biomes: Option<BiomeSource>,
+}
+
+impl WorldSource {
     /// Read sparse source directories. A missing layer means an empty layer.
     /// Reject unknown files so a typo cannot silently erase a region.
-    pub fn source(root: &Path, grid: &Grid, limits: Limits) -> io::Result<Self> {
+    pub fn read(root: &Path, grid: &Grid, limits: Limits) -> io::Result<Self> {
         let source: Grid = serde_json::from_slice(&bounded(&root.join("world.json"), 65536)?)?;
         if source != *grid {
             return Err(invalid("source belongs to another project or base"));
         }
-        let mut layers = Self::default();
+        let mut layers = Layers::default();
+        let mut edits = CellEdits::default();
+        let mut has_catalog = false;
         for entry in fs::read_dir(root)? {
             let entry = entry?;
+            if entry.file_name() == "biomes" && entry.file_type()?.is_dir() {
+                has_catalog = true;
+                continue;
+            }
             if entry.file_name() == "world.json" && entry.file_type()?.is_file() {
                 continue;
             }
@@ -52,8 +66,8 @@ impl Layers {
                 if !file.file_type()?.is_file() {
                     return Err(invalid("expected a regular layer file"));
                 }
-                let bytes = bounded(&file.path(), 16 << 20)?;
                 if file.file_name() == "terrain.json" {
+                    let bytes = bounded(&file.path(), 16 << 20)?;
                     for sample in serde_json::from_slice::<Vec<Sample>>(&bytes)? {
                         if grid.owner(sample.0, true)? != cell
                             || layers.terrain.len() == limits.samples
@@ -63,6 +77,7 @@ impl Layers {
                         layers.terrain.push(sample);
                     }
                 } else if file.file_name() == "placements.json" {
+                    let bytes = bounded(&file.path(), 16 << 20)?;
                     for p in serde_json::from_slice::<Vec<Placement>>(&bytes)? {
                         if grid.owner([p.x, p.z], false)? != cell
                             || layers.placements.len() == limits.placements
@@ -74,27 +89,58 @@ impl Layers {
                         layers.placements.push(p);
                     }
                 } else {
-                    return Err(invalid(format!(
-                        "unexpected layer {}",
-                        file.path().display()
-                    )));
+                    edits.read_layer(
+                        &file.file_name().to_string_lossy(),
+                        &file.path(),
+                        grid,
+                        cell,
+                    )?;
                 }
             }
         }
         layers.check(grid, limits)?;
-        Ok(layers)
+        let biomes = if has_catalog {
+            Some(BiomeSource::read(root, edits, grid)?)
+        } else if edits == CellEdits::default() {
+            None
+        } else {
+            return Err(invalid("biome edits require a catalog"));
+        };
+        Ok(Self { layers, biomes })
     }
 
-    /// Produce a canonical binary snapshot and, optionally, matching text
-    /// sources. Caller must verify project-specific policy before publishing.
-    pub fn cook(
-        mut self,
-        grid: &Grid,
-        limits: Limits,
-        output: &Path,
-        source: Option<&Path>,
-    ) -> io::Result<Digest> {
-        self.check(grid, limits)?;
+    pub fn write(&self, root: &Path, grid: &Grid, limits: Limits) -> io::Result<()> {
+        let mut layers = self.layers.clone();
+        layers.check(grid, limits)?;
+        fs::create_dir(root)?;
+        json(&root.join("world.json"), grid)?;
+        for (cell, data) in layers.partition(grid)? {
+            let dir = root.join(format!("{}-{}", cell[0], cell[1]));
+            fs::create_dir(&dir)?;
+            if !data.terrain.is_empty() {
+                let points: Vec<_> = data
+                    .terrain
+                    .iter()
+                    .map(serde_json::to_string)
+                    .collect::<Result<_, _>>()?;
+                fs::write(
+                    dir.join("terrain.json"),
+                    format!("[\n  {}\n]\n", points.join(",\n  ")),
+                )?;
+            }
+            if !data.placements.is_empty() {
+                json(&dir.join("placements.json"), &data.placements)?;
+            }
+        }
+        if let Some(biomes) = &self.biomes {
+            biomes.write(grid, root)?;
+        }
+        Ok(())
+    }
+}
+
+impl Layers {
+    fn partition(self, grid: &Grid) -> io::Result<BTreeMap<[u16; 2], Cell>> {
         let mut cells = BTreeMap::<[u16; 2], Cell>::new();
         for s in self.terrain {
             cells
@@ -110,9 +156,21 @@ impl Layers {
                 .placements
                 .push(p);
         }
-        if let Some(root) = source {
-            fs::create_dir(root)?;
-            json(&root.join("world.json"), grid)?;
+        Ok(cells)
+    }
+
+    /// Produce a canonical binary snapshot in a fresh directory.
+    /// Caller must verify project-specific policy before publishing.
+    pub fn cook(mut self, grid: &Grid, limits: Limits, output: &Path) -> io::Result<Digest> {
+        self.check(grid, limits)?;
+        let map = self.biomes.take();
+        let mut cells = self.partition(grid)?;
+        if map.is_some() {
+            for x in 0..grid.dimensions[0] {
+                for z in 0..grid.dimensions[1] {
+                    cells.entry([x, z]).or_default();
+                }
+            }
         }
         fs::create_dir(output)?;
         let folder = output.join("staging");
@@ -120,28 +178,15 @@ impl Layers {
         let mut index = Index {
             version: VERSION,
             grid: grid.clone(),
+            biomes: map.as_ref().map(|m| m.profile.clone()),
+            pages: map
+                .as_ref()
+                .map(|m| m.cook_surface(&folder))
+                .transpose()?
+                .flatten(),
             chunks: Vec::new(),
         };
         for (cell, data) in cells {
-            if let Some(root) = source {
-                let dir = root.join(format!("{}-{}", cell[0], cell[1]));
-                fs::create_dir(&dir)?;
-                if !data.terrain.is_empty() {
-                    // One line per point keeps diffs local on a sculpted patch.
-                    let points: Vec<_> = data
-                        .terrain
-                        .iter()
-                        .map(serde_json::to_string)
-                        .collect::<Result<_, _>>()?;
-                    fs::write(
-                        dir.join("terrain.json"),
-                        format!("[\n  {}\n]\n", points.join(",\n  ")),
-                    )?;
-                }
-                if !data.placements.is_empty() {
-                    json(&dir.join("placements.json"), &data.placements)?;
-                }
-            }
             let mut write = |layer, bytes: Vec<u8>| -> io::Result<()> {
                 if !bytes.is_empty() {
                     let chunk = Chunk {
@@ -171,6 +216,10 @@ impl Layers {
                 placements.extend(p.kind.as_bytes());
             }
             write(Layer::Placements, placements)?;
+            if let Some(map) = &map {
+                write(Layer::Biomes, map.encode(cell)?)?;
+                write(Layer::Scatter, map.encode_scatter(cell))?;
+            }
         }
         let bytes = serde_json::to_vec(&index)?;
         let revision = Digest::of(&bytes);
@@ -210,6 +259,7 @@ mod tests {
             placements: 2,
         };
         let layers = Layers {
+            biomes: None,
             terrain: vec![([-1, 0], -20), ([0, 0], 15), ([8, 8], 1)],
             placements: vec![Placement {
                 id: "pine-1".into(),
@@ -221,11 +271,19 @@ mod tests {
             }],
         };
         let (first, second, source) = (root.join("one"), root.join("two"), root.join("source"));
-        let rev = layers.clone().cook(&grid, limits, &first, Some(&source))?;
-        assert_eq!(Layers::open(&first, &grid, limits)?, (rev, layers.clone()));
-        let read = Layers::source(&source, &grid, limits)?;
-        assert_eq!(read, layers);
-        assert_eq!(read.cook(&grid, limits, &second, None)?, rev);
+        let draft = WorldSource {
+            layers: layers.clone(),
+            biomes: None,
+        };
+        draft.write(&source, &grid, limits)?;
+        let rev = layers.clone().cook(&grid, limits, &first)?;
+        let opened = Layers::open(&first, &grid, limits)?;
+        assert_eq!(opened.revision, rev);
+        assert_eq!(opened.layers, layers);
+        assert!(opened.surface.is_none());
+        let read = WorldSource::read(&source, &grid, limits)?;
+        assert_eq!(read, draft);
+        assert_eq!(read.layers.cook(&grid, limits, &second)?, rev);
         let bad = |dir: &Path| assert!(Layers::open(dir, &grid, limits).is_err());
         let folder = first.join(rev.to_string());
         let file = folder.join("1-1-terrain.bin");
@@ -260,17 +318,20 @@ mod tests {
             fs::rename(new, &folder)?;
         }
         fs::rename(source.join("1-1"), source.join("1-0"))?;
-        assert!(Layers::source(&source, &grid, limits).is_err());
+        assert!(WorldSource::read(&source, &grid, limits).is_err());
         let mut duplicate = layers.clone();
         duplicate.placements.push(layers.placements[0].clone());
         assert!(
             duplicate
-                .cook(&grid, limits, &root.join("duplicate"), None)
+                .cook(&grid, limits, &root.join("duplicate"))
                 .is_err()
         );
         let empty = root.join("empty");
-        Layers::default().cook(&grid, limits, &empty, None)?;
-        assert_eq!(Layers::open(&empty, &grid, limits)?.1, Layers::default());
+        Layers::default().cook(&grid, limits, &empty)?;
+        assert_eq!(
+            Layers::open(&empty, &grid, limits)?.layers,
+            Layers::default()
+        );
         fs::remove_dir_all(root)
     }
 }

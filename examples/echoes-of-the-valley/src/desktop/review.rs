@@ -234,7 +234,7 @@ impl Viewer {
             return Err("review requires native-resolution depth".into());
         }
         let camera = camera(self.pose)?;
-        let map = self.view.selection(&self.game, camera, depth)?;
+        let (map, generated) = self.view.selection(&self.game, camera, depth)?;
         let version = if self.after {
             self.candidate.as_ref().ok_or("missing candidate")?
         } else {
@@ -254,6 +254,7 @@ impl Viewer {
             "viewpoint":self.pose,"clip_from_world":camera.camera.clip_from_world(),
             "viewport":[0,0,extent[0],extent[1]],"focus_cell":[cell.x,cell.z],
             "grid":world::grid(),"placements":version.layers.placements,"exposure_ev":-13,
+            "generated":generated,
             "backend":self.backend,
         });
         let pending = dir.join("frame.json.tmp");
@@ -424,17 +425,38 @@ impl Viewer {
         native: Arc<NativeWindow>,
         studio: bool,
     ) -> Result<Self> {
-        let base = Version::read(&request.base)?;
-        let candidate = request
+        let mut base = Version::read(&request.base)?;
+        let mut candidate = request
             .candidate
             .as_deref()
             .map(Version::read)
             .transpose()?;
         let pose = request.viewpoint;
         check(pose)?;
+        if !pose.overhead && pose.layer != sashiko_world_review::ReviewLayer::Surface {
+            let reference = base.layers.biomes.clone().ok_or("missing biome map")?;
+            for version in std::iter::once(&mut base).chain(candidate.iter_mut()) {
+                let landscape = Arc::make_mut(
+                    version
+                        .layout
+                        .landscape
+                        .as_mut()
+                        .ok_or("missing landscape")?,
+                );
+                landscape.colors = Some(Arc::new(sashiko_world_review::landscape::Colors::new(
+                    &landscape.map,
+                    &reference,
+                    pose.layer,
+                )?));
+            }
+        }
         for shot in &request.shots {
             check(shot.viewpoint)?;
-            if shot.viewpoint.extent != pose.extent || shot.after && candidate.is_none() {
+            if shot.viewpoint.extent != pose.extent
+                || shot.viewpoint.layer != pose.layer
+                || shot.viewpoint.overhead
+                || shot.after && candidate.is_none()
+            {
                 return Err("invalid comparison sequence".into());
             }
         }

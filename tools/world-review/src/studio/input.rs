@@ -298,8 +298,14 @@ impl Desk {
     }
     fn moved(&mut self, p: [f32; 2]) {
         let [dx, dy] = [p[0] - self.cursor[0], p[1] - self.cursor[1]];
-        self.changed |=
-            self.ui.action_at(p) != self.ui.action_at(self.cursor) || self.drag.is_some();
+        self.changed |= self.ui.action_at(p) != self.ui.action_at(self.cursor)
+            || self.drag.is_some()
+            || self.view == View::Still
+                && self
+                    .frame
+                    .as_ref()
+                    .is_some_and(|f| f.info.viewpoint.overhead)
+                && self.canvas.pixel(p) != self.canvas.pixel(self.cursor);
         self.cursor = p;
         self.ui.input(Input::Move(p));
         match self.drag {

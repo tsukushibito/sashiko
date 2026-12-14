@@ -1,0 +1,31 @@
+{
+  "name": "雪原",
+  "color": [
+    207,
+    230,
+    248
+  ],
+  "priority": 20,
+  "blend_m": 14,
+  "conditions": {
+    "temperature": {
+      "min": -100,
+      "max": 0.8,
+      "falloff": 4
+    }
+  },
+  "surface": {
+    "snow": 0.965,
+    "rock": 0.035
+  },
+  "properties": {
+    "dust": 0,
+    "mist": 0.32
+  },
+  "scatter": {
+    "fir": 0.0015,
+    "boulder": 0.00092,
+    "bush": 0.00008,
+    "grass": 0.003
+  }
+}

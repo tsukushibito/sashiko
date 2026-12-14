@@ -1,7 +1,7 @@
 //! Versioned local inbox shared by a project CLI and its desktop review surface.
 //! The project supplies the world constraints and renderer, never the inbox file.
 pub use sashiko::asset::Digest;
-pub use sashiko::authoring::review::Viewpoint;
+pub use sashiko::authoring::review::{ReviewLayer, Viewpoint};
 pub use sashiko::authoring::world::Operation;
 
 mod annotation;
@@ -9,7 +9,9 @@ pub mod cli;
 #[cfg(all(feature = "desktop", windows))]
 pub mod desktop;
 mod image;
+mod impact;
 mod inbox;
+pub mod landscape;
 mod project;
 mod publish;
 mod render;
@@ -18,6 +20,7 @@ pub mod storage;
 pub mod studio;
 pub use annotation::{Annotation, Frame, Mark, Metadata, Mode, Note, Subject, Target, Tool, paint};
 pub use image::Image;
+pub use impact::{Changes, Impact};
 pub use inbox::{Data, Decision, FrameRef, Instruction, Proposal, Review, Version};
 pub use project::{Project, Report};
 pub use render::{Pair, RenderRequest, Scope, Shot};

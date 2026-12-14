@@ -99,6 +99,12 @@ impl Drop for Stage {
 }
 
 pub(crate) fn sources(dir: &Path) -> Result<Files> {
+    if !dir.join("world.json").is_file() {
+        return Err(invalid(format!("missing world source {}", dir.display())));
+    }
+    tree_hashes(dir)
+}
+pub(crate) fn tree_hashes(dir: &Path) -> Result<Files> {
     fn visit(root: &Path, dir: &Path, files: &mut Files) -> Result<()> {
         for e in fs::read_dir(dir)? {
             let e = e?;
@@ -119,8 +125,11 @@ pub(crate) fn sources(dir: &Path) -> Result<Files> {
         }
         Ok(())
     }
-    if dir.is_symlink() || !dir.join("world.json").is_file() {
-        return Err(invalid(format!("missing world source {}", dir.display())));
+    if dir.is_symlink() || !dir.is_dir() {
+        return Err(invalid(format!(
+            "invalid world directory {}",
+            dir.display()
+        )));
     }
     let mut result = Files::new();
     visit(dir, dir, &mut result)?;

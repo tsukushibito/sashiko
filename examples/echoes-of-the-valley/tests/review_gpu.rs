@@ -15,6 +15,8 @@ fn sequence() -> [Shot; 12] {
         extent: [960, 540],
         tick: 240,
         terrain_only: false,
+        layer: Default::default(),
+        overhead: false,
     };
     let b = Viewpoint {
         eye: [51., 13., 166.],
@@ -84,9 +86,15 @@ fn picking(f: &Frame) {
             assert!(target.uncertain);
         }
     }
+    // This fixture has no biome catalog. The foreground once occupied by
+    // procedural cover must be terrain, and distant scenery stays read-only.
     assert!(matches!(
         pick(808, 375, Mode::Auto).subject,
-        Subject::Image { .. }
+        Subject::Terrain { .. }
+    ));
+    assert!(matches!(
+        pick(459, 110, Mode::Auto).subject,
+        Subject::Image { reason } if reason == "read_only_or_distant"
     ));
     assert!(matches!(
         pick(595, 360, Mode::Auto).subject,

@@ -33,8 +33,9 @@ fn fixture() -> (Stage, Review) {
     fs::create_dir(&dir).unwrap();
     let mut viewpoint = p.viewpoint;
     viewpoint.extent = [96, 64];
-    let (_, layers) =
-        sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits).unwrap();
+    let layers = sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits)
+        .unwrap()
+        .layers;
     let m = Metadata {
         format: 1,
         revision: r.data.base,
@@ -46,6 +47,7 @@ fn fixture() -> (Stage, Review) {
         exposure_ev: -13.,
         grid: p.grid,
         placements: layers.placements,
+        generated: vec![],
         clip_from_world: [
             [1., 0., 0., 0.],
             [0., 1., 0., 0.],
@@ -274,6 +276,84 @@ fn copy_tree(source: &Path, dest: &Path) {
 }
 
 #[test]
+fn a_project_can_add_a_biome_without_changing_the_valley_adapter() {
+    let tmp = Stage::new(&std::env::temp_dir()).unwrap();
+    let p = project(tmp.path().canonicalize().unwrap());
+    fs::create_dir_all(&p.game).unwrap();
+    copy_tree(
+        &echoes_of_the_valley::review::checkout().source(),
+        &p.source(),
+    );
+    storage::write(
+        &p.source().join("biomes/wet_forest.json"),
+        &json!({
+            "name":"湿潤林", "parent":"forest", "priority":6, "color":[35,94,99],
+            "conditions":{"moisture":{"min":0.85,"max":2.0,"falloff":0.05}},
+            "scatter":{"fir":0}, "properties":{"mist":0.9,"echo":0.65}
+        }),
+    )
+    .unwrap();
+    let assets = p.root.join("game");
+    p.prepare(&assets).unwrap();
+    let snapshot =
+        sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits).unwrap();
+    snapshot.surface.unwrap().verify().unwrap();
+    let map = snapshot.layers.biomes.unwrap();
+    let [width, height] = map.size();
+    let point = (0..height)
+        .flat_map(|z| (0..width).map(move |x| [x, z]))
+        .map(|xy| {
+            std::array::from_fn(|i| {
+                p.grid.origin[i] as f32 + xy[i] as f32 * f32::from(p.grid.step_m)
+            })
+        })
+        .map(|xz| map.sample(xz).unwrap())
+        .find(|s| s.dominant().id == "wet_forest")
+        .expect("the new biome should cover part of the valley");
+    assert_eq!(point.dominant().name, "湿潤林");
+    assert_eq!(point.dominant().properties["dust"], 0);
+    assert!(point.property("echo") > 0.);
+    assert!(point.environment("moisture").unwrap() > 0.7);
+}
+
+/// Real valley sources in a disposable project, independent of art and GPU.
+#[cfg(feature = "review-studio")]
+fn biome_project() -> (Stage, Review) {
+    let tmp = Stage::new(&std::env::temp_dir()).unwrap();
+    let mut p = project(tmp.path().canonicalize().unwrap());
+    p.viewpoint.extent = [480, 320];
+    let assets = p.root.join("game");
+    fs::create_dir_all(&p.game).unwrap();
+    copy_tree(
+        &echoes_of_the_valley::review::checkout().source(),
+        &p.source(),
+    );
+    p.prepare(&assets).unwrap();
+    let r = Review::create(&p, &assets, &Review::inbox(&assets).unwrap(), "森の境界").unwrap();
+    (tmp, r)
+}
+
+#[cfg(feature = "review-studio")]
+fn pick_generated(r: &Review, key: &str) -> ([u32; 2], String) {
+    let frame = r.frame(key).unwrap();
+    let pixels = fs::read(r.folder.join("frames").join(key).join("selection.bin")).unwrap();
+    let start = 3 + frame.info.placements.len();
+    let (index, label) = pixels
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (i, usize::from(u16::from_le_bytes([b[0], b[1]]))))
+        .find(|p| p.1 >= start)
+        .unwrap();
+    let w = frame.image.size[0];
+    (
+        [(index as u32) % w, (index as u32) / w],
+        frame.info.generated[label - start].id.clone(),
+    )
+}
+
+#[test]
 fn interrupted_exchange_recook_and_repeated_confirmation() {
     let (_tmp, mut r) = fixture();
     let (v, token) = preview(&mut r);
@@ -291,7 +371,7 @@ fn interrupted_exchange_recook_and_repeated_confirmation() {
     fs::rename(r.project.source(), txn.join("original")).unwrap();
     fs::remove_file(prepared.join("world/current")).unwrap();
     let mut failure = r.reload().unwrap();
-    failure.project.edit = |_, _| Err(std::io::Error::other("recook failed"));
+    failure.project.edit = |_, _, _| Err(std::io::Error::other("recook failed"));
     assert!(
         failure
             .finalize(v, token)
@@ -450,6 +530,58 @@ mod studio {
         d.event(Event::Button(Pointer::Left, false, Default::default()))
             .unwrap();
     }
+    #[test]
+    fn map_selection_correction_layers_and_jump_preserve_the_instruction() {
+        let (_tmp, r) = biome_project();
+        let mut d = open(&r);
+        act(&mut d, Action::Overview);
+        assert_eq!(d.view(), View::Still);
+        let key = d.snapshot().frame.clone();
+        let (xy, id) = pick_generated(d.review(), &key);
+        let f = d.review().frame(&key).unwrap();
+        assert!(f.info.viewpoint.overhead);
+        let center = f.ground([240, 160]).unwrap();
+        assert!(center[0].abs() < 1. && center[2].abs() < 1.);
+        assert!(f.ground([0, 0]).is_none());
+        stroke(&mut d, xy, xy);
+        assert!(
+            matches!(f.select(d.snapshot(),&[]).unwrap().target.subject,Subject::Generated{instance} if instance.id==id)
+        );
+        act(&mut d, Action::Mode(Mode::Terrain));
+        assert!(matches!(
+            f.select(d.snapshot(), &[]).unwrap().target.subject,
+            Subject::Terrain { .. }
+        ));
+        act(&mut d, Action::Mode(Mode::Generated));
+        act(&mut d, Action::Placement(0));
+        assert_eq!(d.snapshot().placement.as_deref(), Some(id.as_str()));
+        act(&mut d, Action::Edit);
+        d.event(Event::Text("この生成物の周囲を空ける".into()))
+            .unwrap();
+        act(&mut d, Action::Save);
+        let saved = &d.review().data.instructions["I001"];
+        let location = saved.target.landscape.as_ref().unwrap();
+        assert!(location.environment.contains_key("trail"));
+        let xz = location.xz;
+        act(&mut d, Action::Jump);
+        assert_eq!(d.view(), View::Live);
+        let pose = d.scene().pose;
+        assert!(!pose.overhead && (pose.eye[0] - xz[0]).abs() < 0.01);
+        assert_eq!(d.snapshot().text, "この生成物の周囲を空ける");
+        act(&mut d, Action::Layers);
+        act(&mut d, Action::Layer(6));
+        assert_eq!(
+            d.scene().pose.layer,
+            sashiko_world_review::ReviewLayer::Environment(0)
+        );
+        act(&mut d, Action::Overview);
+        assert_eq!(d.review().data.frames.len(), 2);
+        assert_ne!(
+            d.review().frame(&d.snapshot().frame).unwrap().image.rgba,
+            f.image.rgba
+        );
+    }
+
     #[test]
     fn original_first_stroke_is_held_until_color_and_selection_arrive() {
         let (tmp, r) = fixture();

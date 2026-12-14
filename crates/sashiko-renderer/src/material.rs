@@ -3,6 +3,7 @@
 mod character;
 mod definition;
 mod residency;
+mod terrain;
 use crate::pbr::{self, DefaultViews, MaterialUniform};
 pub use crate::pbr::{MaterialFactors, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
@@ -17,6 +18,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use terrain::TerrainParams;
 
 /// Alpha interpretation used for scene classification and shadow rendering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

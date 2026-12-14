@@ -161,14 +161,14 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 ### ワールドレビューで Codex に修正を依頼する
 
-**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形と手置きの木・岩・低木を変更できます。自動生成物は表示し、地形の変化に追従させます。散布規則や生成された個体の編集は後続の作業です。
+**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形、手置き、生成した木・岩・低木の個体、草花の密度、バイオームや散布の規則を変更できます。
 
 #### Windows で開く
 
-[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。Python は初回の素材準備に使います。準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
+[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-kdhq"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-2k2o"
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run
 & ./tools/echoes/install-review.ps1 $run
@@ -183,9 +183,10 @@ python -B tools/echoes/prepare.py $run
 |---|---|
 | 外観を整える | 「外観」でグラファイト・ライト・インディゴと、角丸・直角の枠線付きスタイルを選べます。左右の境界をドラッグして幅を変え、左の保存視点や右の指示一覧は折りたためます。右の入力欄はどの表示でも使えます。設定は次回も有効です。 |
 | 位置を決める | 中央の「3D」で右ドラッグで見回し、WASD で移動、Q/E で下降・上昇、Shift で加速します。ホイールで画角を調整し、Home で基準視点に戻ります。T で地形だけの表示と景観込みの表示を切り替えます。 |
+| 分布を見る | 「俯瞰」で全域を開き、レイヤーからバイオーム、境界の混合度、地表材質、生成密度、上書き、各環境値を選びます。点は生成物と手置きです。地図上に印を付けて「地点を 3D で」を押すと、その場所の地表を見渡せます。3D のレイヤーも同じ一覧で切り替えます。 |
 | 視点を残す | 基準の 3D で「ピン」「経路」「ブラシ」を選び、左クリックまたはドラッグするとその視点を撮影し、最初の印を静止画に残します。Space で先に撮影することもできます。左のサムネイルから保存視点を呼び出せます。 |
 | 指示を付ける | 静止画はホイールで拡大・縮小、中ドラッグで移動します。太さの変更、消しゴム、Ctrl+Z／Ctrl+Y で印を調整します。右の対象と輪郭を確認し、日本語の指示を入力して Ctrl+Enter で保存します。別々に採否を決めたい指示は「＋ 新規」で分けます。 |
-| 対象を補正する | 「自動」で要確認になったら、木の奥の斜面には「地形」、手置きの物には「手動配置」で ID を指定します。遠景や空などには「画像」を使います。 |
+| 対象を補正する | 「自動」で要確認になったら、木の奥の斜面には「地形」、手置きの物には「手置き」、木や岩の個体には「生成物」で ID を指定します。草と花は「地形」で範囲を指定します。遠景や空などには「画像」を使います。 |
 | 依頼する | 入力中の文章と印は手元の下書きに自動保存されます。指示ボックスに保存した後で「Codex 用にコピー」を押し、同じチェックアウトを参照できる Codex のチャットに貼り付けます。画像とデータはローカルに残ります。 |
 | 比較する | 外部から届いた案は自動で反映されます。「比較」で変更前・左右比較・変更後・差分を選びます。境界をドラッグして見比べ、「注釈」で印を表示・非表示にできます。「3D で比較」ではカメラを保ったまま Tab で前後を切り替え、Esc で戻ります。 |
 | 採否を決める | 「詳細」で本文や修正案を確認し、採用・保留・却下・再修正を選びます。Ctrl または Shift を押しながらクリックすると複数選択できます。再修正は理由を添えて依頼します。提案付きの指示を書き換えると、確認後にその提案と採否が取り消されます。 |
@@ -211,9 +212,44 @@ $r = & $tool show $review | ConvertFrom-Json
 | 操作 | JSON 配列に入れる要素の例 |
 |---|---|
 | 地形 | `{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}`。ブラシは `raise`、`lower`、`flatten`、`smooth`、`restore` です。 |
-| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
+| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`fir`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
 | 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
 | 削除 | `{"op":"remove","id":"rock-01"}` |
+
+#### ゲーム独自のバイオームを作る
+
+谷の例では [カタログ](../../examples/echoes-of-the-valley/world/biomes/catalog.json) に素材と散布規則、同じフォルダーの各 JSON にバイオームを定義します。既存の材質と規則を使う場合は JSON を 1 ファイル追加できます。例えば `world/biomes/wet_forest.json` を次の内容にすると、[針葉樹林](../../examples/echoes-of-the-valley/world/biomes/forest.json) の気温条件、地表や草花を引き継いだ「湿潤林」ができます。
+
+```json
+{
+  "name": "湿潤林", "parent": "forest", "priority": 6, "color": [35, 94, 99],
+  "conditions": {"moisture": {"min": 0.85, "max": 2.0, "falloff": 0.05}},
+  "scatter": {"fir": 0},
+  "properties": {"mist": 0.9, "echo": 0.65}
+}
+```
+
+湿度が 0.85 以上の場所を中心に、針葉樹林より優先して割り当てます。モミの密度は 0 で、境界では隣のバイオームの密度が混ざります。谷は `mist` を霧に使います。追加した `echo` はゲームのコードから `sample.property("echo")` で混合後の数値を取得できます。音に反映する処理は作品側で用意します。
+
+作業中の案件は開始時の原本を参照します。新しい定義を試すときは、別の制作コピーで原本を変更してから `valley-review prepare --assets <素材フォルダー>` でクックし、新しい案件の俯瞰図で分布を確認してください。材質の種類や生成モデルも増やすときは、作品の素材と描画・衝突の対応を更新します。[分布、継承、仮想ページの仕組み](../design/open-world-action.md#biome)
+
+#### バイオーム・散布・個体の修正案
+
+`show` の `base_source/biomes` にある `catalog.json` と ID 別の定義がこの案件の基準です。谷の例では `forest` はバイオーム、`fir` は散布規則です。別の作品ではその作品の名前を使います。更新操作には対象の JSON を読み、変更する項目だけを直してから**定義全体**を渡します。継承元は `parent` で指定します。
+
+| 目的 | 操作例 |
+|---|---|
+| 範囲を草原に寄せる | `{"op":"set_biome","biome":"grassland","strength":0.9,"area":{"shape":"circle","center":[-150,147],"radius":13}}`。強さは 0〜1 です。 |
+| 湿度を指定する | `{"op":"set_environment","field":"moisture","value":0.6,"area":{"shape":"samples","grid_spans":[[73,-76,-74],[74,-75,-74]]}}`。標高と傾斜は地形から決まるため `sculpt` を使います。 |
+| 草を半分にする | `{"op":"set_density","rule":"grass","multiplier":0.5,"area":{"shape":"circle","center":[-150,147],"radius":8}}`。倍率は 0〜100 で、候補の上限は規則で決まります。 |
+| 定義と規則を変える | `update_biome` に `id` と `definition`、`update_scatter` に `id` と `rule` を渡します。新しい ID は制作原本のカタログと定義で追加します。 |
+| 岩を残す、または除外する | `{"op":"pin_generated","id":"41369ddfd3e4e531"}` または `exclude_generated`。ID は例です。必ず指示の `target.instance.id` にある 16 桁の小文字の文字列を使います。 |
+| 移動して固定する | `{"op":"move_generated","id":"41369ddfd3e4e531","xz":[-149,146]}`。必要なら `yaw`（0〜2π ラジアン）と `scale` も指定します。地形に追従し、保護区域や他の固定物と競合すると失敗します。 |
+| 上書きを消して再生成する | `{"op":"clear_override","target":{"layer":"generated","id":"41369ddfd3e4e531"}}`。範囲を戻す場合は `target` に `layer` と `area` を指定します。`biome` は範囲だけ、`environment` には `field`、`density` には `rule` を加えます。 |
+
+範囲は円のほか、地形を選んだ指示の `target.grid_spans` を `shape: "samples"` に渡せます。各行は Z、開始 X、終了 X の格子番号で両端を含みます。点の並びと穴を保ったまま指定できます。草と花は範囲で調整します。除外済みの個体を戻すときは基準の区画別 `generated.json` で ID を確認してください。
+
+`candidate.impact` は採用と保留の合計、`preview.impact` は採用分だけの再生成結果です。`cells` は対象区画、`edited_points` は範囲で指定した格子点数、`changed_samples` は実際に値が変わった格子点数です。`by_rule` は規則別に追加・除外・移動・向きや大きさなどの変更・固定・固定解除を数えます。移動して固定した個体は両方に数えます。画面では「詳細」と一括確定前のダイアログでも確認できます。
 
 必要な先行案があれば `propose` に `--requires I001 --reason "丘の形に合わせて配置"` を付けます。静止画比較の結果は `comparisons` に返ります。指定視点の 3D 比較には `compare` に `--frame F001 --live` を加えます。次の操作は依頼者が判断した内容に合わせて実行します。
 
@@ -233,7 +269,7 @@ $p.preview
 & $tool finalize $review --revision $p.revision --token $p.preview.token
 ```
 
-画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。`capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
+画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。俯瞰の `capture --overview` と静止画比較は CPU 上で動きます。3D の `capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
 
 #### 競合や中断から戻る
 
@@ -351,10 +387,12 @@ GPU なしで以下を実行できます。自動操作はプレイヤーと同�
 
 ```powershell
 New-Item -ItemType Directory -Force $run
-cargo run --locked --release -p echoes-of-the-valley -- --record "$run/route.json"
-cargo run --locked --release -p echoes-of-the-valley -- --replay "$run/route.json"
+cargo run --locked --release -p echoes-of-the-valley -- --assets "$run/game" --record "$run/route.json"
+cargo run --locked --release -p echoes-of-the-valley -- --assets "$run/game" --replay "$run/route.json"
 cargo test --locked --release -p echoes-of-the-valley
 ```
+
+バイオームと生成物を含めて確認するには、あらかじめ素材を準備し、録画と再生の両方で同じ `--assets` を指定してください。採用を確定して起動版が変わると、古い録画は開始前に停止します。素材を用意せず手続き生成の地形だけで試すときは、両方から `--assets "$run/game"` を外します。
 
 Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/current.md#echoes)
 

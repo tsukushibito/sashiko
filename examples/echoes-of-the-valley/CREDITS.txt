@@ -7,6 +7,13 @@ https://polyhaven.com/license
 Goegap, gravelly sand, cliff side, Namaqualand boulder 02, quiver tree 01,
 wild rooibos bush, flower gazania and flower heliophila.
 Selected geometry, converted textures, mip chains and environment lighting.
+Additional Poly Haven textures, CC0
+https://polyhaven.com/a/snow_01
+https://polyhaven.com/a/forrest_ground_03
+https://polyhaven.com/a/aerial_grass_rock
+https://polyhaven.com/a/fir_tree_01
+Ground albedo, normals and roughness combined in a tiled atlas.
+Fir bark and masked foliage on locally generated branches.
 The accompanying sources.json pins the inputs and checksums.
 
 AgX Base sRGB from Blender 4.5 color management, converted to half precision.

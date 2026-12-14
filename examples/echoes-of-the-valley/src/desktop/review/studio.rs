@@ -25,6 +25,9 @@ impl Workbench {
         let scene = self.desk.scene();
         if self.viewer.as_ref().is_some_and(|v| {
             v.base.revision == scene.base
+                && (!scene.visible
+                    || (v.request.viewpoint.layer == scene.pose.layer
+                        && !v.request.viewpoint.overhead))
                 && v.pose.extent == scene.pose.extent
                 && scene
                     .version
@@ -44,7 +47,8 @@ impl Workbench {
         Ok(true)
     }
     fn release(&mut self) -> Result<()> {
-        if let Some(viewer) = self.viewer.take() {
+        if let Some(mut viewer) = self.viewer.take() {
+            self.textures.drain(&mut viewer.renderer)?;
             self.textures = Textures::default();
             viewer.close()?;
         }
@@ -84,7 +88,7 @@ impl Workbench {
         if s.capture && !v.requested {
             check(v.pose)?;
             if self.stage.is_none() {
-                self.stage = Some(Stage::new(&self.desk.review().folder)?);
+                self.stage = Some(self.desk.review().render_stage()?);
             }
             v.request.output = self.stage.as_ref().unwrap().path().to_owned();
             v.written = self.desk.capture_index();
@@ -118,6 +122,7 @@ impl WindowGame<NativeInput> for Workbench {
     fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
         if let Some(v) = self.viewer.as_mut() {
             v.invalidate();
+            self.textures.drain(&mut v.renderer)?;
             v.view.drain(&mut v.renderer)?;
             v.renderer.resize(size, v.view.assets())?;
         }
@@ -137,14 +142,20 @@ impl WindowGame<NativeInput> for Workbench {
         let new = self.load()?;
         self.update_scene(dt)?;
         if self.desk.prepare(controls.logical())? || input_changed || new {
-            self.textures
-                .sync(&mut self.viewer.as_mut().unwrap().renderer, &self.desk)?;
+            self.textures.prepare(&self.desk)?;
         }
         controls.cursor(&self.desk, &self.native);
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
         let viewer = self.viewer.as_mut().ok_or("missing scene")?;
+        if self
+            .textures
+            .poll(&mut viewer.renderer, &self.desk)?
+            .is_pending()
+        {
+            return Ok(Presentation::Retry);
+        }
         let screenshot = (self.screenshot.is_some()
             && !self.capturing
             && !self.desk.busy()

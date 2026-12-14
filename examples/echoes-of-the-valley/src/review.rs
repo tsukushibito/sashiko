@@ -8,8 +8,8 @@ pub fn project(root: PathBuf) -> Project {
         game: root.join("examples/echoes-of-the-valley"),
         root,
         title: "残響の谷",
-        kinds: &["tree", "boulder", "bush"],
-        masked_kinds: &["tree", "bush"],
+        kinds: &["tree", "fir", "boulder", "bush"],
+        masked_kinds: &["tree", "fir", "bush"],
         viewpoint: Viewpoint {
             eye: [39., 11., 209.],
             yaw: 0.26,
@@ -18,10 +18,13 @@ pub fn project(root: PathBuf) -> Project {
             extent: [1280, 720],
             tick: 240,
             terrain_only: false,
+            layer: Default::default(),
+            overhead: false,
         },
         grid: world::grid(),
         limits: world::LIMITS,
         edit: world::edit,
+        bake: world::bake,
         positions: world::positions,
     }
 }

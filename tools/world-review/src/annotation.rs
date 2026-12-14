@@ -1,5 +1,6 @@
 //! Fixed source-pixel annotations. Only a deliberate ground correction can
 //! see through a foreground object. The label and terrain plane are independent.
+use crate::landscape::{Instance, Location};
 use crate::{Digest, Image, Result, Viewpoint, invalid};
 use sashiko::asset::world::{Grid, Placement};
 use sashiko::authoring::review::CaptureProjection;
@@ -27,6 +28,7 @@ pub enum Mode {
     Auto,
     Image,
     Manual,
+    Generated,
     Terrain,
 }
 
@@ -59,6 +61,10 @@ pub struct Target {
     pub uncertain: bool,
     pub visible_share: f64,
     pub manual_candidates: Vec<String>,
+    #[serde(default)]
+    pub generated_candidates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landscape: Option<Location>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -73,6 +79,9 @@ pub enum Subject {
     },
     Manual {
         placement: Placement,
+    },
+    Generated {
+        instance: Instance,
     },
     Image {
         reason: String,
@@ -92,6 +101,8 @@ pub struct Metadata {
     pub clip_from_world: [[f64; 4]; 4],
     pub grid: Grid,
     pub placements: Vec<Placement>,
+    #[serde(default)]
+    pub generated: Vec<Instance>,
 }
 
 pub struct Frame {
@@ -101,6 +112,7 @@ pub struct Frame {
     labels: Vec<u16>,
     depths: Vec<f32>,
     projection: CaptureProjection,
+    visible: BTreeSet<u16>,
 }
 pub struct Annotation {
     pub target: Target,
@@ -210,6 +222,15 @@ impl Frame {
         info.viewpoint.validate().map_err(invalid)?;
         let [w, h] = info.viewpoint.extent;
         if info.format != 1
+            || info.generated.len() + info.placements.len() > 65533
+            || info
+                .generated
+                .iter()
+                .map(|g| g.id.as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                != info.generated.len()
+            || info.generated.iter().any(|g| !g.valid(&info.grid))
             || info.revision != revision
             || info.viewport != [0, 0, w, h]
             || info.grid.step_m == 0
@@ -237,13 +258,16 @@ impl Frame {
         for &[a, b, c, d, e, f] in bytes.as_chunks::<6>().0 {
             let label = u16::from_le_bytes([a, b]);
             let z = f32::from_le_bytes([c, d, e, f]);
-            if usize::from(label) >= 3 + info.placements.len() || !(0.0..=1.0).contains(&z) {
+            if usize::from(label) >= 3 + info.placements.len() + info.generated.len()
+                || !(0.0..=1.0).contains(&z)
+            {
                 return Err(invalid("invalid selection map"));
             }
             labels.push(label);
             depths.push(z);
         }
         Ok(Self {
+            visible: labels.iter().copied().filter(|k| *k >= 3).collect(),
             info,
             image,
             hashes,
@@ -306,7 +330,28 @@ impl Frame {
             .placements
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| self.labels.contains(&((i + 3) as u16)).then_some(p))
+            .filter_map(|(i, p)| self.visible.contains(&((i + 3) as u16)).then_some(p))
+    }
+
+    pub fn visible_generated(&self) -> impl Iterator<Item = &Instance> {
+        let start = self.info.placements.len() + 3;
+        self.info
+            .generated
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, g)| self.visible.contains(&((i + start) as u16)).then_some(g))
+    }
+
+    pub fn ground(&self, [x, y]: [u32; 2]) -> Option<[f64; 3]> {
+        let [w, h] = self.image.size;
+        if x >= w || y >= h {
+            return None;
+        }
+        let z = self.depths[(y * w + x) as usize];
+        if z >= 1. {
+            return None;
+        }
+        self.projection.world_at([x, y], z)
     }
 
     pub fn select(&self, note: &Note, masked_kinds: &[&str]) -> Result<Annotation> {
@@ -329,14 +374,29 @@ impl Frame {
             .ok_or_else(|| invalid("ピン、経路、または範囲を描いてください。"))?;
         let visible_share = count as f64 / total as f64;
         let item = |k: u16| &self.info.placements[usize::from(k) - 3];
+        let start = self.info.placements.len() + 3;
+        let generated = |k: u16| &self.info.generated[usize::from(k) - start];
+        let auto_asset = match winner {
+            0..=2 => None,
+            k if usize::from(k) < start => Some(item(k).kind.as_str()),
+            k => Some(generated(k).asset.as_str()),
+        };
         let uncertain = note.mode == Mode::Auto
             && (visible_share < 0.75
                 || winner == 2
-                || (winner >= 3 && masked_kinds.contains(&item(winner).kind.as_str())));
+                || auto_asset.is_some_and(|name| masked_kinds.contains(&name)));
         let key = match note.mode {
             Mode::Auto => winner,
             Mode::Image => 0,
             Mode::Terrain => 1,
+            Mode::Generated => self
+                .info
+                .generated
+                .iter()
+                .position(|g| Some(&g.id) == note.placement.as_ref())
+                .and_then(|i| u16::try_from(start + i).ok())
+                .filter(|k| self.visible.contains(k))
+                .ok_or_else(|| invalid("画面にある生成物の ID を指定してください"))?,
             Mode::Manual => {
                 let id = note
                     .placement
@@ -347,7 +407,7 @@ impl Frame {
                     .iter()
                     .position(|p| p.id == id)
                     .and_then(|n| u16::try_from(n + 3).ok())
-                    .filter(|k| self.labels.contains(k))
+                    .filter(|k| self.visible.contains(k))
                     .ok_or_else(|| invalid("画面にある手置きの ID を指定してください"))?
             }
         };
@@ -373,16 +433,25 @@ impl Frame {
                 }
                 .into(),
             },
+            k if usize::from(k) >= start => Subject::Generated {
+                instance: generated(k).clone(),
+            },
             _ => Subject::Manual {
                 placement: item(key).clone(),
             },
         };
         let manual_candidates = ranked
             .iter()
-            .filter(|p| p.0 >= 3)
+            .filter(|p| p.0 >= 3 && usize::from(p.0) < start)
             .map(|p| item(p.0).id.clone())
             .collect();
         let target = Target {
+            generated_candidates: ranked
+                .iter()
+                .filter(|p| usize::from(p.0) >= start)
+                .map(|p| generated(p.0).id.clone())
+                .collect(),
+            landscape: None,
             subject,
             uncertain,
             visible_share,
