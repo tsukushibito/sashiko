@@ -45,7 +45,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
 
-以前の素材ディレクトリを使う場合も `prepare.py` を実行して、変換表に対応したシェーダーと新しい植生シェーダーを揃えます。素材の原本があれば `--offline` を使えます。
+以前の素材ディレクトリを使う場合も `prepare.py` を実行して、同じ版の PBR シェーダーと、独立した LOD 履歴を使う植生シェーダーを揃えます。素材の原本があれば `--offline` を使えます。
 
 | 引数 | 追加の草木の扱い |
 |---|---|
@@ -55,7 +55,7 @@ python -B tools/echoes/package.py $run --with-editor
 | `--world off` | 追加の植生レイヤーを省きます。既存の草、花、岩、樹木は残ります。 |
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.1"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.3"
 python -B tools/echoes/prepare.py $run
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor
 foreach ($mode in "cpu","gpu","hiz","off") {
@@ -63,7 +63,7 @@ foreach ($mode in "cpu","gpu","hiz","off") {
 }
 ```
 
-Vulkan では起動引数に `--vulkan` を加えます。`--gpu-profile` は計測のため提示ごとに GPU を待ちます。通常プレイの体感と長いフレームの調査はこの指定を外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。[実機での比較](../verification/current.md#world-drawing)
+Vulkan では起動引数に `--vulkan` を加えます。配布版の高速移動の比較には `--tour --stride 16 --mute`、等速には `--tour --stride 1 --mute` を使い、同じ API と解像度で提示間隔を比較します。`--gpu-profile` は計測のため提示ごとに GPU を待ちます。通常プレイの体感と長いフレームの調査はこの指定を外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。[実機での比較](../verification/current.md#world-drawing)
 
 <a id="camera-post"></a>
 
