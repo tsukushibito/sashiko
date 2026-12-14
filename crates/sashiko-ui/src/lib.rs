@@ -1,10 +1,13 @@
 //! Device-independent paint commands in logical UI coordinates.
 
 pub mod editor;
+pub mod studio;
+pub mod style;
 pub mod text;
 pub mod tween;
 pub mod virtual_view;
 pub mod widgets;
+pub mod workspace;
 pub use taffy;
 
 /// Half-open rectangle measured from the top left.
@@ -15,6 +18,34 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub const UNIT: Self = Self {
+        min: [0.; 2],
+        max: [1.; 2],
+    };
+    pub fn xywh(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            min: [x, y],
+            max: [x + w, y + h],
+        }
+    }
+    pub fn size(self) -> [f32; 2] {
+        [self.max[0] - self.min[0], self.max[1] - self.min[1]]
+    }
+    pub fn center(self) -> [f32; 2] {
+        [
+            (self.max[0] + self.min[0]) * 0.5,
+            (self.max[1] + self.min[1]) * 0.5,
+        ]
+    }
+    pub fn inset(self, amount: f32) -> Self {
+        Self {
+            min: self.min.map(|v| v + amount),
+            max: self.max.map(|v| v - amount),
+        }
+    }
+    pub fn contains(self, point: [f32; 2]) -> bool {
+        (0..2).all(|i| point[i] >= self.min[i] && point[i] < self.max[i])
+    }
     pub fn intersection(self, other: Self) -> Option<Self> {
         let rect = Self {
             min: [self.min[0].max(other.min[0]), self.min[1].max(other.min[1])],
@@ -36,6 +67,32 @@ pub enum Paint {
     /// Premultiplied linear RGBA.
     Fill([f32; 4]),
     Image(ImageId),
+    /// Radius and optional inset border width in logical pixels.
+    Rounded {
+        color: [f32; 4],
+        radius: f32,
+        stroke: f32,
+    },
+    Line {
+        from: [f32; 2],
+        to: [f32; 2],
+        width: f32,
+        color: [f32; 4],
+    },
+    /// A linear premultiplied texture or a straight-alpha sRGB photo.
+    Texture {
+        image: ImageId,
+        uv: Rect,
+        srgb: bool,
+        radius: f32,
+        tint: [f32; 4],
+    },
+    /// The full signed interval represented by the texture, in logical pixels.
+    Distance {
+        glyph: text::GlyphId,
+        color: [f32; 4],
+        range: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

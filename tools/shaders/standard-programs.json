@@ -129,6 +129,11 @@
       "defines": [],
       "group": "standard"
     },
+    "ui.frag": {
+      "source": "canvas/ui.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "shadow.vert": {
       "source": "shadow/shadow.vert.hlsl",
       "defines": [],

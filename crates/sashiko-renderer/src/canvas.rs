@@ -1,5 +1,6 @@
 //! Image layers in display-linear space. The caller owns layout and hit testing.
 use crate::shader_assets;
+mod surface;
 use sashiko_renderer_core::{
     ImageFormat,
     graph::{
@@ -13,6 +14,7 @@ use sashiko_renderer_core::{
         ShaderStages, fullscreen_triangle_shaders,
     },
 };
+pub use surface::{SurfaceProgram, Tile};
 
 /// A premultiplied-alpha image with an optional clip in target coordinates.
 /// A transparent canvas output can be reused directly as another layer.
@@ -42,6 +44,7 @@ pub struct Layer {
 pub enum CanvasFragment {
     Image,
     Fill,
+    Surface,
 }
 
 /// Optional Canvas stages for a standard frame's linear HDR target.
@@ -49,9 +52,16 @@ pub enum CanvasFragment {
 pub struct FrameCanvas {
     pub(crate) image: Option<ManagedRasterProgram>,
     pub(crate) fill: Option<ManagedRasterProgram>,
+    pub(crate) surface: Option<Box<SurfaceProgram>>,
 }
 
 impl FrameCanvas {
+    /// Reserve a separate native-resolution scene view and a styled canvas.
+    /// The final transfer must have FXAA disabled, since it would blur the UI.
+    pub fn with_surface(mut self, program: SurfaceProgram) -> Self {
+        self.surface = Some(Box::new(program));
+        self
+    }
     /// Supply the fragments used by overlays and resolution scaling.
     pub fn import(
         format: shader_assets::ShaderFormat,
@@ -66,6 +76,7 @@ impl FrameCanvas {
         Ok(Self {
             image: import(CanvasFragment::Image, image)?,
             fill: import(CanvasFragment::Fill, fill)?,
+            surface: None,
         })
     }
 }
@@ -75,6 +86,7 @@ impl CanvasFragment {
         match self {
             Self::Image => "canvas.frag",
             Self::Fill => "canvas_fill.frag",
+            Self::Surface => "ui.frag",
         }
     }
 
@@ -90,7 +102,8 @@ impl CanvasFragment {
             .ok_or(ShaderImportError::InvalidDescriptor("canvas target format"))?;
         let fragment = shader_assets::module(format, self.module(), bytes, &[])?;
         // SAFETY: The digest pins the exact shader for this paint type and the
-        // corresponding 16-byte parameters, image bindings and single linear output.
+        // corresponding 16-byte rectangle or four float4 tile parameters,
+        // image bindings and single linear output.
         unsafe {
             ManagedRasterProgram::from_trusted_template(
                 template,
@@ -160,11 +173,19 @@ const fn descriptor(
         color_outputs: &[ImageFormat::Rgba16Float],
         ..FILL
     };
+    static SURFACE: RasterProgramDescriptor = RasterProgramDescriptor {
+        parameters: RasterParameterLayout {
+            size: 64,
+            stages: ShaderStages::FRAGMENT,
+        },
+        ..FLOAT
+    };
     match (format, fragment) {
         (ImageFormat::Rgba8Unorm, CanvasFragment::Image) => Some(&DESCRIPTOR),
         (ImageFormat::Rgba8Unorm, CanvasFragment::Fill) => Some(&FILL),
         (ImageFormat::Rgba16Float, CanvasFragment::Image) => Some(&FLOAT),
         (ImageFormat::Rgba16Float, CanvasFragment::Fill) => Some(&FLOAT_FILL),
+        (ImageFormat::Rgba16Float, CanvasFragment::Surface) => Some(&SURFACE),
         _ => None,
     }
 }

@@ -88,6 +88,12 @@ impl GlyphAtlas {
     pub fn desc(&self) -> ImageDesc {
         self.desc
     }
+    pub fn contains(&self, id: GlyphId) -> bool {
+        self.slots.contains_key(&id)
+    }
+    pub fn pixels(&self) -> &[u8] {
+        &self.rgba
+    }
 
     pub fn upload(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
         let image = graph.image("GUI glyph atlas", self.desc)?;

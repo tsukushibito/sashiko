@@ -18,6 +18,7 @@
   "toon.frag": "crates/sashiko-renderer/tests/fixtures/shaders",
   "canvas.frag": "crates/sashiko-renderer/tests/fixtures/shaders",
   "canvas_fill.frag": "crates/sashiko-renderer/tests/fixtures/shaders",
+  "ui.frag": "crates/sashiko-ui-renderer/shaders",
   "shadow.vert": "crates/sashiko-renderer/standard-shaders",
   "shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "bloom_extract_downsample.comp": "crates/sashiko-renderer/standard-shaders",

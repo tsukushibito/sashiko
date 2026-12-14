@@ -544,8 +544,10 @@ impl WindowRenderer {
         if !self.capture_available() {
             return Err("window capture slot unavailable".into());
         }
-        if plane == super::CapturePlane::DisplayAndDepth
-            && self.capture.as_ref().is_none_or(|b| b.depth.is_none())
+        if matches!(
+            plane,
+            super::CapturePlane::DisplayAndDepth | super::CapturePlane::SceneColorAndDepth
+        ) && self.capture.as_ref().is_none_or(|b| b.depth.is_none())
         {
             return Err("paired capture was not prepared".into());
         }
@@ -558,7 +560,8 @@ impl WindowRenderer {
     }
 
     /// Poll once and borrow tightly packed top-down texels. Display color is
-    /// linear RGBA8 after overlays. Scene depth is D32 before compositing.
+    /// linear RGBA8. SceneColorAndDepth captures only the native scene color.
+    /// Scene depth is D32 before compositing.
     #[cfg(feature = "window-capture")]
     pub fn take_capture(&mut self) -> PipelineResult<Option<super::WindowCapture<'_>>> {
         self.retire_graph(Duration::ZERO)?;
@@ -625,8 +628,17 @@ impl WindowRenderer {
                         frame.depth.ok_or("frame has no scene depth")?,
                         frame.camera.extent,
                     ),
+                    super::CapturePlane::SceneColorAndDepth => (
+                        frame
+                            .surface_view
+                            .ok_or("frame has no native surface scene")?,
+                        frame.camera.extent,
+                    ),
                 };
-                let depth = if plane == super::CapturePlane::DisplayAndDepth {
+                let depth = if matches!(
+                    plane,
+                    super::CapturePlane::DisplayAndDepth | super::CapturePlane::SceneColorAndDepth
+                ) {
                     let source = frame.depth.ok_or("frame has no scene depth")?;
                     Some((
                         frame.graph().readback_image(super::PAIRED_DEPTH, source)?,
