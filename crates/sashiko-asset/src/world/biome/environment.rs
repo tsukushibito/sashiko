@@ -62,6 +62,7 @@ impl BiomeSource {
             self.edits.biomes.iter().collect::<Vec<_>>(),
             self.edits.environment.iter().collect::<Vec<_>>(),
             self.edits.density.iter().collect::<Vec<_>>(),
+            &self.edits.instances,
         ))?);
         let profile = Profile {
             rules: catalog

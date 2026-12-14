@@ -11,7 +11,7 @@ mod environment;
 mod scatter;
 pub use environment::EnvironmentProvider;
 mod source;
-pub use source::{BiomeSource, CellEdits, Paint};
+pub use source::{BiomeSource, CellEdits, InstanceEdit, Paint, parse_id};
 
 /// A range is fully active between the limits. Outside them, fade to zero
 /// over 'falloff' in the units of the field.
@@ -374,6 +374,41 @@ mod tests {
         let thin = list(&source.bake(&grid, &Moon)?);
         assert!(thin.len() < all.len() && !thin.is_empty());
         assert!(thin.values().all(|g| all.get(&g.id) == Some(g)));
+        let (a, b) = (thin.values().next().unwrap(), thin.values().last().unwrap());
+        let pin = |xz| InstanceEdit::Pin {
+            rule: "ore".into(),
+            xz,
+            yaw: a.yaw,
+            scale: a.scale,
+        };
+        source.edits.instances.insert(a.id, pin(a.xz));
+        source.edits.instances.insert(
+            b.id,
+            InstanceEdit::Exclude {
+                rule: "ore".into(),
+                xz: b.xz,
+            },
+        );
+        let changed = list(&source.bake(&grid, &Moon)?);
+        assert!(changed[&a.id].pinned);
+        assert!(!changed.contains_key(&b.id));
+        assert_eq!(changed.len() + 1, thin.len());
+        source
+            .definitions
+            .get_mut("plain")
+            .unwrap()
+            .scatter
+            .insert("ore".into(), 0.);
+        let pinned = list(&source.bake(&grid, &Moon)?);
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[&a.id], changed[&a.id]);
+        source.catalog.rules.get_mut("ore").unwrap().spacing_m = 1.;
+        source.edits.instances.insert(b.id, pin(a.xz));
+        assert!(source.bake(&grid, &Moon).is_err());
+        source.edits.instances.insert(b.id, pin([1., -3.5]));
+        assert!(source.bake(&grid, &Moon).is_err());
+        source.catalog.rules.get_mut("ore").unwrap().ground_cover = true;
+        assert!(source.validate(&grid).is_err());
         Ok(())
     }
 

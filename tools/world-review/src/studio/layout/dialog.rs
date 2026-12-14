@@ -312,9 +312,12 @@ impl Desk {
             Modal::Confirm => {
                 if let Some(v) = &self.review.data.preview {
                     message = format!(
-                        "採用した {} 件の変更を制作データに書き込みます。\nクック済みのワールドは次回起動時に反映されます。\n\n対象の指示　{}\n\n変更する原本  ·  {} ファイル\n{}",
+                        "採用した {} 件の変更を制作データに書き込みます。\nクック済みのワールドは次回起動時に反映されます。\n\n対象の指示　{}{}\n\n変更する原本  ·  {} ファイル\n{}",
                         v.instructions.len(),
                         v.instructions.join(", "),
+                        v.impact
+                            .as_ref()
+                            .map_or_else(String::new, |v| format!("\n\n{}", v.summary())),
                         v.changed.len(),
                         v.changed.join("\n")
                     );
@@ -354,6 +357,16 @@ impl Desk {
                         proposal,
                         item.feedback
                     );
+                    if let Ok(v) = self.review.chosen(self.scope)
+                        && let Some(impact) = &v.impact
+                    {
+                        let scope = if self.scope == crate::Scope::Preview {
+                            "採用分のみ"
+                        } else {
+                            "採用＋保留"
+                        };
+                        message.push_str(&format!("\n\n{scope}の全体\n{}", impact.summary()));
+                    }
                 }
             }
             Modal::Error => message.clone_from(&self.error),

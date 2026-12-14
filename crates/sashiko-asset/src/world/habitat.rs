@@ -74,6 +74,54 @@ pub struct BiomeMap {
 }
 
 impl BiomeMap {
+    /// Global lattice points whose baked environment, masks or contributions
+    /// differ. Placement changes are compared separately by stable ID.
+    #[cfg(feature = "world-cook")]
+    pub fn changed_samples<'a>(
+        &'a self,
+        before: &'a Self,
+    ) -> io::Result<impl Iterator<Item = [i16; 2]> + 'a> {
+        if self.grid != before.grid
+            || self.fields() != before.fields()
+            || self.materials() != before.materials()
+            || !self
+                .biomes()
+                .iter()
+                .map(|b| &b.id)
+                .eq(before.biomes().iter().map(|b| &b.id))
+        {
+            return Err(invalid("cannot compare unrelated biome lattices"));
+        }
+        let changed: Vec<_> = self
+            .biomes()
+            .iter()
+            .zip(before.biomes())
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i))
+            .collect();
+        let step = i32::from(self.grid.step_m);
+        let w = self.size[0];
+        Ok((0..self.flags.len()).filter_map(move |i| {
+            let row = |n| i * n..(i + 1) * n;
+            let weights = row(self.biomes().len());
+            let fields = row(self.fields().len());
+            let surface = row(self.materials().len());
+            let differs = self.flags[i] != before.flags[i]
+                || self.environment[fields.clone()] != before.environment[fields]
+                || self.materials[surface.clone()] != before.materials[surface]
+                || self.weights[weights.clone()] != before.weights[weights.clone()]
+                || changed
+                    .iter()
+                    .any(|k| self.weights[weights.start + *k] != 0);
+            differs.then(|| {
+                [
+                    (self.grid.origin[0] / step + (i % w) as i32) as i16,
+                    (self.grid.origin[1] / step + (i / w) as i32) as i16,
+                ]
+            })
+        }))
+    }
+
     pub(super) fn allocate(grid: &Grid, p: Profile) -> io::Result<Self> {
         let size = lattice(grid)?;
         if let Some(config) = p.paging {

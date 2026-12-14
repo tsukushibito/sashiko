@@ -161,7 +161,7 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 ### ワールドレビューで Codex に修正を依頼する
 
-**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形と手置きの木・岩・低木を変更できます。自動生成物は表示し、地形の変化に追従させます。散布規則や生成された個体の編集は後続の作業です。
+**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形、手置き、生成した木・岩・低木の個体、草花の密度、バイオームや散布の規則を変更できます。
 
 #### Windows で開く
 
@@ -212,9 +212,27 @@ $r = & $tool show $review | ConvertFrom-Json
 | 操作 | JSON 配列に入れる要素の例 |
 |---|---|
 | 地形 | `{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}`。ブラシは `raise`、`lower`、`flatten`、`smooth`、`restore` です。 |
-| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
+| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`fir`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
 | 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
 | 削除 | `{"op":"remove","id":"rock-01"}` |
+
+#### バイオーム・散布・個体の修正案
+
+`show` の `base_source/biomes` にある `catalog.json` と ID 別の定義がこの案件の基準です。谷の例では `forest` はバイオーム、`fir` は散布規則です。別の作品ではその作品の名前を使います。更新操作には対象の JSON を読み、変更する項目だけを直してから**定義全体**を渡します。継承元は `parent` で指定します。
+
+| 目的 | 操作例 |
+|---|---|
+| 範囲を草原に寄せる | `{"op":"set_biome","biome":"grassland","strength":0.9,"area":{"shape":"circle","center":[-150,147],"radius":13}}`。強さは 0〜1 です。 |
+| 湿度を指定する | `{"op":"set_environment","field":"moisture","value":0.6,"area":{"shape":"samples","grid_spans":[[73,-76,-74],[74,-75,-74]]}}`。標高と傾斜は地形から決まるため `sculpt` を使います。 |
+| 草を半分にする | `{"op":"set_density","rule":"grass","multiplier":0.5,"area":{"shape":"circle","center":[-150,147],"radius":8}}`。倍率は 0〜100 で、候補の上限は規則で決まります。 |
+| 定義と規則を変える | `update_biome` に `id` と `definition`、`update_scatter` に `id` と `rule` を渡します。新しい ID は制作原本のカタログと定義で追加します。 |
+| 岩を残す、または除外する | `{"op":"pin_generated","id":"41369ddfd3e4e531"}` または `exclude_generated`。ID は例です。必ず指示の `target.instance.id` にある 16 桁の小文字の文字列を使います。 |
+| 移動して固定する | `{"op":"move_generated","id":"41369ddfd3e4e531","xz":[-149,146]}`。必要なら `yaw`（0〜2π ラジアン）と `scale` も指定します。地形に追従し、保護区域や他の固定物と競合すると失敗します。 |
+| 上書きを消して再生成する | `{"op":"clear_override","target":{"layer":"generated","id":"41369ddfd3e4e531"}}`。範囲を戻す場合は `target` に `layer` と `area` を指定します。`biome` は範囲だけ、`environment` には `field`、`density` には `rule` を加えます。 |
+
+範囲は円のほか、地形を選んだ指示の `target.grid_spans` を `shape: "samples"` に渡せます。各行は Z、開始 X、終了 X の格子番号で両端を含みます。点の並びと穴を保ったまま指定できます。草と花は範囲で調整します。除外済みの個体を戻すときは基準の区画別 `generated.json` で ID を確認してください。
+
+`candidate.impact` は採用と保留の合計、`preview.impact` は採用分だけの再生成結果です。`cells` は対象区画、`edited_points` は範囲で指定した格子点数、`changed_samples` は実際に値が変わった格子点数です。`by_rule` は規則別に追加・除外・移動・向きや大きさなどの変更・固定・固定解除を数えます。移動して固定した個体は両方に数えます。画面では「詳細」と一括確定前のダイアログでも確認できます。
 
 必要な先行案があれば `propose` に `--requires I001 --reason "丘の形に合わせて配置"` を付けます。静止画比較の結果は `comparisons` に返ります。指定視点の 3D 比較には `compare` に `--frame F001 --live` を加えます。次の操作は依頼者が判断した内容に合わせて実行します。
 
@@ -234,7 +252,7 @@ $p.preview
 & $tool finalize $review --revision $p.revision --token $p.preview.token
 ```
 
-画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。`capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
+画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。俯瞰の `capture --overview` と静止画比較は CPU 上で動きます。3D の `capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
 
 #### 競合や中断から戻る
 

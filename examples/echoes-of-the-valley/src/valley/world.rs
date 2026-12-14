@@ -238,13 +238,20 @@ pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
 
 #[cfg(feature = "review-cli")]
 pub fn edit(
-    base: &Layers,
+    draft: sashiko::asset::world::WorldSource,
+    original: Option<&BiomeMap>,
     operations: &[sashiko::authoring::world::Operation],
-) -> io::Result<Layers> {
-    Layout::from_layers(base)?;
-    let result = sashiko::authoring::world::apply(base, operations, Layout::edit_terrain)
-        .map_err(io::Error::other)?;
-    Layout::from_layers(&result)?;
+) -> io::Result<sashiko::asset::world::WorldSource> {
+    Layout::from_layers(&draft.layers)?;
+    let result = sashiko::authoring::world::apply(
+        draft,
+        &grid(),
+        original,
+        operations,
+        Layout::edit_terrain,
+    )
+    .map_err(io::Error::other)?;
+    Layout::from_layers(&result.layers)?;
     Ok(result)
 }
 
@@ -258,6 +265,14 @@ mod tests {
 
     fn command(s: &str) -> Operation {
         serde_json::from_str(s).unwrap()
+    }
+
+    fn edit(base: &Layers, operations: &[Operation]) -> io::Result<Layers> {
+        let source = sashiko::asset::world::WorldSource {
+            layers: base.clone(),
+            biomes: None,
+        };
+        Ok(super::edit(source, None, operations)?.layers)
     }
 
     #[test]

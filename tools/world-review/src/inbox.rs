@@ -2,7 +2,7 @@ use crate::{
     Digest, Frame, Note, Operation, Project, Result, Target, Viewpoint, invalid, required,
     storage::{self, Files, Stage, changed, lock, sources},
 };
-use sashiko::asset::world::Placement;
+use sashiko::asset::world::{Grid, Placement};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -60,6 +60,8 @@ pub struct Version {
     pub samples: usize,
     pub placements: Vec<Placement>,
     pub positions: Vec<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact: Option<crate::Impact>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<Digest>,
 }
@@ -124,9 +126,9 @@ impl Data {
             .and_then(|i| i.proposal.as_ref())
             .ok_or_else(|| invalid(format!("missing proposal {key}")))
     }
-    /// Stable topological order. A second edit to the same placement must
+    /// Stable topological order. A second edit to the same address must
     /// explicitly depend on the first, directly or through a predecessor.
-    pub(crate) fn ordered(&self, pending: bool) -> Result<Vec<String>> {
+    pub(crate) fn ordered(&self, grid: &Grid, pending: bool) -> Result<Vec<String>> {
         let mut todo: BTreeSet<_> = self
             .instructions
             .iter()
@@ -161,18 +163,15 @@ impl Data {
                     continue;
                 }
                 for op in &proposal.operations {
-                    let placement = match op {
-                        Operation::Sculpt { .. } => continue,
-                        Operation::Move { id, .. } | Operation::Remove { id } => id,
-                        Operation::Add { item } => &item.id,
-                    };
-                    if let Some(earlier) = owners.insert(placement, key)
-                        && key != earlier
-                        && !deps.contains(earlier)
-                    {
-                        return Err(invalid(format!(
-                            "{key} and {earlier} both edit {placement}. Specify a dependency."
-                        )));
+                    for address in op.writes(grid).map_err(invalid)? {
+                        if let Some(earlier) = owners.insert(address, key)
+                            && key != earlier
+                            && !deps.contains(earlier)
+                        {
+                            return Err(invalid(format!(
+                                "{key} and {earlier} both edit {address:?}. Specify a dependency."
+                            )));
+                        }
                     }
                 }
                 ancestors.insert(key, deps);
@@ -512,9 +511,15 @@ impl Review {
         }
         let stage = Stage::new(&self.folder)?;
         let prepared = stage.path().join("version");
+        let original = self.layers(self.data.base)?;
         let report = self
             .project
-            .compile(&self.folder.join("base/source"), &prepared, &ops)
+            .compile_version(
+                &self.folder.join("base/source"),
+                &prepared,
+                &ops,
+                original.biomes.as_deref(),
+            )
             .map_err(|e| invalid(format!("conflict in {}: {e}", keys.join(", "))))?;
         let revision = report.revision;
         if revision == self.data.base {
@@ -540,12 +545,13 @@ impl Review {
             placements: report.placements,
             positions: report.positions,
             samples: report.samples,
+            impact: report.impact,
             token: None,
         })
     }
     fn rebuild(&mut self) -> Result<()> {
-        let accepted = self.data.ordered(false)?;
-        let all = self.data.ordered(true)?;
+        let accepted = self.data.ordered(&self.project.grid, false)?;
+        let all = self.data.ordered(&self.project.grid, true)?;
         if !accepted.is_empty() && accepted != all {
             self.build(accepted)?;
         }
@@ -558,7 +564,7 @@ impl Review {
     }
     pub fn preview(&mut self, expected: u64) -> Result<()> {
         self.change(expected, |r| {
-            let keys = r.data.ordered(false)?;
+            let keys = r.data.ordered(&r.project.grid, false)?;
             if keys.is_empty() {
                 return Err(invalid("少なくとも1件の提案を採用してください。"));
             }
@@ -571,7 +577,7 @@ impl Review {
     }
     pub fn prompt(&self, exe: &Path) -> String {
         format!(
-            "「{}」のワールドレビューを確認してください（コピー時 r{}）。\n& '{}' show '{}'\n最新の指示・元画像・注釈・対象と再修正理由を照合し、waiting と rework に対して地形と手置き配置に限り propose で案を作り、compare で比較して結果を報告してください。自動生成物は編集対象外です。他の案を保持し、採否と一括確定は私が明示したときに行ってください。",
+            "「{}」のワールドレビューを確認してください（コピー時 r{}）。\n& '{}' show '{}'\n最新の指示・元画像・注釈・対象と再修正理由を照合し、waiting と rework に propose で案を作り、compare で比較して影響範囲と結果を報告してください。地形・手置きのほか、バイオームがある作品では base_source の定義を使い、個体は安定 ID、草花や環境値は grid_spans で指定してください。操作は docs/guides/examples.md のワールドレビューを参照してください。他の案を保持し、採否と一括確定は私が明示したときに行ってください。",
             self.data.title,
             self.data.revision,
             exe.display().to_string().replace('\'', "''"),

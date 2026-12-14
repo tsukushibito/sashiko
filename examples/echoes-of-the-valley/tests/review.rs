@@ -330,7 +330,7 @@ fn interrupted_exchange_recook_and_repeated_confirmation() {
     fs::rename(r.project.source(), txn.join("original")).unwrap();
     fs::remove_file(prepared.join("world/current")).unwrap();
     let mut failure = r.reload().unwrap();
-    failure.project.edit = |_, _| Err(std::io::Error::other("recook failed"));
+    failure.project.edit = |_, _, _| Err(std::io::Error::other("recook failed"));
     assert!(
         failure
             .finalize(v, token)

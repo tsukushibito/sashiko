@@ -197,7 +197,7 @@ impl Review {
             if expected != r.data.revision
                 || preview.token != Some(token)
                 || r.data.token()? != token
-                || r.data.ordered(false)? != preview.instructions
+                || r.data.ordered(&r.project.grid, false)? != preview.instructions
             {
                 return Err(invalid(
                     "確認した採用案か版が変わりました。もう一度プレビューしてください。",

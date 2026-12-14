@@ -31,7 +31,9 @@ impl Candidates {
     }
 
     fn resolve(mut self, map: &mut BiomeMap, rules: &[&ScatterRule]) -> io::Result<()> {
-        self.items.sort_unstable_by_key(|g| g.id);
+        // Suppressed candidates never entered the pool. Fixed transforms
+        // claim space first, with stable ID as the tie-breaker in each set.
+        self.items.sort_unstable_by_key(|g| (!g.pinned, g.id));
         if self.items.windows(2).any(|p| p[0].id == p[1].id) {
             return Err(invalid("scatter ID collision"));
         }
@@ -63,6 +65,12 @@ impl Candidates {
                     })
                 });
                 if overlaps {
+                    if g.pinned {
+                        return Err(invalid(format!(
+                            "pinned instance {:016x} violates spacing",
+                            g.id
+                        )));
+                    }
                     continue;
                 }
                 occupied
@@ -76,6 +84,12 @@ impl Candidates {
                 .ok_or_else(|| invalid("scatter coordinate out of bounds"))?;
             map.scatter.entry(cell).or_default().push(g);
             map.profile.generated += 1;
+        }
+        // The persisted form always uses ID order, even in mixed cells.
+        for cell in map.scatter.values_mut() {
+            if cell.first().is_some_and(|g| g.pinned) {
+                cell.sort_unstable_by_key(|g| g.id);
+            }
         }
         Ok(())
     }
@@ -93,6 +107,34 @@ impl BiomeSource {
         let [w, h] = map.size();
         let step = f32::from(grid.step_m);
         let area = step * step;
+        for (&id, edit) in &self.edits.instances {
+            if let InstanceEdit::Pin {
+                rule,
+                xz,
+                yaw,
+                scale,
+            } = edit
+            {
+                let slot = map
+                    .rules()
+                    .iter()
+                    .position(|v| v.id == *rule)
+                    .ok_or_else(|| invalid("missing pinned rule"))?;
+                if !provider.allows(&self.catalog.rules[rule], *xz, *scale) {
+                    return Err(invalid(format!(
+                        "pinned instance {id:016x} conflicts with protected space"
+                    )));
+                }
+                pool.push(Generated {
+                    id,
+                    rule: slot as u8,
+                    pinned: true,
+                    xz: *xz,
+                    yaw: *yaw,
+                    scale: *scale,
+                })?;
+            }
+        }
         for (slot, (name, rule)) in self.catalog.rules.iter().enumerate() {
             let seed = seed_for(self.catalog.seed, name);
             let rates = defs
@@ -148,6 +190,14 @@ impl BiomeSource {
                         let probability =
                             density.min(rule.candidates_per_m2) * area / trials as f32;
                         if unit(id ^ 3) >= probability {
+                            continue;
+                        }
+                        if let Some(edit) = self.edits.instances.get(&id) {
+                            if edit.rule() != name {
+                                return Err(invalid(format!(
+                                    "override rule mismatch for {id:016x}"
+                                )));
+                            }
                             continue;
                         }
                         let scale = rule.scale[0] + unit(id ^ 4) * (rule.scale[1] - rule.scale[0]);

@@ -9,6 +9,7 @@ pub mod cli;
 #[cfg(all(feature = "desktop", windows))]
 pub mod desktop;
 mod image;
+mod impact;
 mod inbox;
 pub mod landscape;
 mod project;
@@ -19,6 +20,7 @@ pub mod storage;
 pub mod studio;
 pub use annotation::{Annotation, Frame, Mark, Metadata, Mode, Note, Subject, Target, Tool, paint};
 pub use image::Image;
+pub use impact::{Changes, Impact};
 pub use inbox::{Data, Decision, FrameRef, Instruction, Proposal, Review, Version};
 pub use project::{Project, Report};
 pub use render::{Pair, RenderRequest, Scope, Shot};

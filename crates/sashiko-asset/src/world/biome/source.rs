@@ -11,6 +11,54 @@ pub struct Paint {
     pub strength: f32,
 }
 
+/// Keep IDs exact in text tools that represent JSON numbers as doubles.
+pub fn parse_id(id: &str) -> io::Result<u64> {
+    if id.len() != 16
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(invalid(
+            "expected a 16-digit lowercase hexadecimal generated ID",
+        ));
+    }
+    u64::from_str_radix(id, 16).map_err(invalid)
+}
+
+/// Exclusions retain the last position for ownership. Pins retain their
+/// transform in world metres independently of subsequent density changes.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InstanceEdit {
+    Exclude {
+        rule: String,
+        xz: [f32; 2],
+    },
+    Pin {
+        rule: String,
+        xz: [f32; 2],
+        yaw: f32,
+        scale: f32,
+    },
+}
+
+impl InstanceEdit {
+    pub fn rule(&self) -> &str {
+        match self {
+            Self::Exclude { rule, .. } | Self::Pin { rule, .. } => rule,
+        }
+    }
+    pub fn xz(&self) -> [f32; 2] {
+        match self {
+            Self::Exclude { xz, .. } | Self::Pin { xz, .. } => *xz,
+        }
+    }
+    fn cell(&self, grid: &Grid) -> io::Result<[u16; 2]> {
+        grid.region(self.xz())
+            .ok_or_else(|| invalid("instance override outside world"))
+    }
+}
+
 /// Sparse, global lattice points. Partitioning belongs to I/O only, so a
 /// brush across a seam cannot acquire two owners for one sample.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,6 +66,7 @@ pub struct CellEdits {
     pub environment: BTreeMap<Point, Values>,
     pub biomes: BTreeMap<Point, Paint>,
     pub density: BTreeMap<Point, Values>,
+    pub instances: BTreeMap<u64, InstanceEdit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,11 +112,45 @@ impl CellEdits {
             "environment.json" => read_layer(path, grid, cell, &mut self.environment),
             "biomes.json" => read_layer(path, grid, cell, &mut self.biomes),
             "overrides.json" => read_layer(path, grid, cell, &mut self.density),
+            "generated.json" => {
+                for (key, edit) in load::<Vec<(String, InstanceEdit)>>(path)? {
+                    let id = parse_id(&key)?;
+                    if edit.cell(grid)? != cell || self.instances.insert(id, edit).is_some() {
+                        return Err(invalid(format!(
+                            "wrong owner or duplicate generated ID {key}"
+                        )));
+                    }
+                }
+                Ok(())
+            }
             _ => Err(invalid(format!("unexpected layer {}", path.display()))),
         }
     }
 
     pub(super) fn validate(&self, source: &BiomeSource, grid: &Grid) -> io::Result<()> {
+        if self.instances.len() > super::super::scatter::MAX_GENERATED {
+            return Err(invalid("instance override budget exceeded"));
+        }
+        for (id, edit) in &self.instances {
+            edit.cell(grid)?;
+            if source
+                .catalog
+                .rules
+                .get(edit.rule())
+                .is_none_or(|r| r.ground_cover)
+            {
+                return Err(invalid(format!(
+                    "unknown or ground cover rule for {id:016x}"
+                )));
+            }
+            if let InstanceEdit::Pin { yaw, scale, .. } = edit
+                && (!(0.0..=std::f32::consts::TAU).contains(yaw)
+                    || *scale <= 0.
+                    || !scale.is_finite())
+            {
+                return Err(invalid(format!("invalid transform for {id:016x}")));
+            }
+        }
         for (&p, values) in &self.environment {
             grid.owner(p, true)?;
             if values.is_empty()
@@ -110,6 +193,14 @@ fn write_layer<T: Serialize>(
     for (&p, v) in data {
         groups.entry(grid.owner(p, true)?).or_default().push((p, v));
     }
+    write_groups(root, name, groups)
+}
+
+fn write_groups<T: Serialize>(
+    root: &Path,
+    name: &str,
+    groups: BTreeMap<[u16; 2], Vec<T>>,
+) -> io::Result<()> {
     for ([x, z], points) in groups {
         let dir = root.join(format!("{x}-{z}"));
         fs::create_dir_all(&dir)?;
@@ -169,6 +260,14 @@ impl BiomeSource {
         }
         write_layer(grid, root, "environment.json", &self.edits.environment)?;
         write_layer(grid, root, "biomes.json", &self.edits.biomes)?;
-        write_layer(grid, root, "overrides.json", &self.edits.density)
+        write_layer(grid, root, "overrides.json", &self.edits.density)?;
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for (id, edit) in &self.edits.instances {
+            groups
+                .entry(edit.cell(grid)?)
+                .or_default()
+                .push((format!("{id:016x}"), edit));
+        }
+        write_groups(root, "generated.json", groups)
     }
 }
