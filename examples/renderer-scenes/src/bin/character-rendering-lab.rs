@@ -13,19 +13,19 @@ mod validation {
 }
 
 use assets::Studio;
-use glam::{Mat4, Vec3};
 use options::{Mode, Options};
-use sashiko_asset::AssetPackage;
+use sashiko::math::Vec3;
+use sashiko_asset::{AssetPackage, scene::PerspectiveView};
 use sashiko_renderer::{
     core::{
         graph::{ImageDesc, PassHandle},
         runtime::FrameId,
     },
     passes::pbr::PbrShaderAssets,
-    pbr::{Bounds, Projection, ShadowSettings, Sun, ViewInput},
+    pbr::{Bounds, ShadowSettings, Sun},
     pipeline::{
         CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneInput,
-        SceneRenderer, StandardConfig, ViewId,
+        SceneRenderer, StandardConfig,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -99,33 +99,17 @@ fn one() -> f32 {
 
 impl Shot {
     fn camera(&self, extent: [u32; 2]) -> PipelineResult<CameraView> {
-        let eye = Vec3::from(self.eye);
-        let target = Vec3::from(self.target);
-        let aspect = extent[0] as f32 / extent[1] as f32;
-        if !(0.05..2.8).contains(&self.fov)
-            || !(0.0..=16.).contains(&self.ambient)
-            || (eye - target).cross(Vec3::Y).length_squared() < 1e-9
-        {
+        if !(0.05..2.8).contains(&self.fov) || !(0.0..=16.).contains(&self.ambient) {
             return Err("invalid camera or ambient level".into());
         }
-        let mut projection = Mat4::perspective_rh(self.fov, aspect, 0.01, 5.);
-        projection.y_axis.y *= -1.;
-        let matrix = projection * Mat4::look_at_rh(eye, target, Vec3::Y);
-        let camera = ViewInput::new(
-            matrix.to_cols_array_2d(),
-            self.eye,
-            (target - eye).as_dvec3().normalize().to_array(),
-            [0.01, 5.],
-            Projection::SymmetricPerspective {
-                vertical_fov_degrees: self.fov.to_degrees(),
-                aspect,
-            },
-        )?;
-        Ok(CameraView {
-            id: ViewId(0),
-            camera,
-            extent,
-        })
+        PerspectiveView {
+            position: self.eye,
+            forward: (Vec3::from(self.target) - Vec3::from(self.eye)).to_array(),
+            up: Vec3::Y.to_array(),
+            vertical_fov_degrees: self.fov.to_degrees(),
+            mirror_x: false,
+        }
+        .camera(extent, [0.01, 5.])
     }
 
     fn sun(&self) -> PipelineResult<Sun> {

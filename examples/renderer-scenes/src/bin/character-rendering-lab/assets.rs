@@ -1,5 +1,8 @@
 use super::{Model, PipelineResult, Shot, Variant, WAIT};
-use glam::{Mat4, Quat, Vec3};
+use sashiko::{
+    math::{LocalTransform, Rotation3, Vec3},
+    view::render_transform,
+};
 use sashiko_asset::AssetPackage;
 use sashiko_renderer::{
     core::{graph::ImageDesc, runtime::ManagedImage},
@@ -7,7 +10,7 @@ use sashiko_renderer::{
         AlphaMode, CharacterControls, EyeParams, MaterialTexture, Materials, PbrParams, SkinParams,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
-    pbr::{PbrVertex, Transform},
+    pbr::PbrVertex,
     pipeline::{AssetPreparation, EnvironmentMaps, RenderObject, SceneAssets, SceneRenderer},
 };
 use serde::Deserialize;
@@ -323,18 +326,18 @@ impl Studio {
                     _ => shot.variant != Variant::Pbr,
                 };
                 let mut part = pair[usize::from(special)];
-                let mut transform = Mat4::from_translation(translation);
+                let mut transform =
+                    LocalTransform::new(translation, Rotation3::IDENTITY, Vec3::ONE);
                 part.character = shot.controls(kind);
                 if let Surface::Eye(_) = kind {
                     let pivot = Vec3::from(self.manifest.meshes[name].pivot);
                     let rotation = eye_rotation(pivot + translation, shot.fixation, shot.gaze)?;
-                    transform *= Mat4::from_translation(pivot)
-                        * Mat4::from_quat(rotation)
-                        * Mat4::from_translation(-pivot);
-                    part.character = part.character.with_eye(shot.pupil, rotation.to_array())?;
+                    // Translate back from the rotated pivot to keep the socket fixed.
+                    transform.translation += pivot - rotation.rotate_vector(pivot);
+                    transform.rotation = rotation;
+                    part.character = part.character.with_eye(shot.pupil, rotation.into())?;
                 }
-                part.transform =
-                    Transform::new(std::array::from_fn(|i| transform.row(i).to_array()))?;
+                part.transform = render_transform(transform)?;
                 out[count] = part;
                 count += 1;
             }
@@ -359,21 +362,26 @@ impl Shot {
     }
 }
 
-fn eye_rotation(socket: Vec3, fixation: Option<[f32; 3]>, gaze: [f32; 2]) -> PipelineResult<Quat> {
+fn eye_rotation(
+    socket: Vec3,
+    fixation: Option<[f32; 3]>,
+    gaze: [f32; 2],
+) -> PipelineResult<Rotation3> {
     let [yaw, pitch] = if let Some(point) = fixation {
         let relative = Vec3::from(point) - socket;
-        if relative.z <= 0. {
+        if relative.z() <= 0. {
             return Err("fixation must be in front of the face".into());
         }
         [
-            relative.x.atan2(relative.z),
-            relative.y.atan2(relative.x.hypot(relative.z)),
+            relative.x().atan2(relative.z()),
+            relative.y().atan2(relative.x().hypot(relative.z())),
         ]
     } else {
         gaze.map(f32::to_radians)
     };
-    Ok(Quat::from_rotation_y(yaw.clamp(-0.55, 0.55))
-        * Quat::from_rotation_x(-pitch.clamp(-0.35, 0.35)))
+    let yaw = Rotation3::from_axis_angle(Vec3::Y, yaw.clamp(-0.55, 0.55))?;
+    let pitch = Rotation3::from_axis_angle(Vec3::X, -pitch.clamp(-0.35, 0.35))?;
+    Ok(yaw.compose(pitch))
 }
 
 fn pixel(rgb: [f32; 3]) -> Vec<u8> {
@@ -431,8 +439,8 @@ mod tests {
         let target = Vec3::new(0.02, 0.06, 0.5);
         for socket in [Vec3::X * -0.033, Vec3::X * 0.033] {
             let rotation = eye_rotation(socket, Some(target.to_array()), [0.; 2])?;
-            let facing = rotation * Vec3::Z;
-            assert!(facing.abs_diff_eq((target - socket).normalize(), 1e-6));
+            let facing = rotation.rotate_vector(Vec3::Z);
+            assert!(facing.distance_squared((target - socket).normalize_or_zero()) < 1e-12);
         }
         assert!(eye_rotation(Vec3::ZERO, Some([0., 0., -1.]), [0.; 2]).is_err());
         Ok(())

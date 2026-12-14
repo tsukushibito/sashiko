@@ -2372,9 +2372,9 @@ name = "renderer-scenes"
 version = "0.1.0"
 dependencies = [
  "exr",
- "glam 0.30.10",
  "half",
  "png",
+ "sashiko",
  "sashiko-asset",
  "sashiko-lighting",
  "sashiko-renderer",
