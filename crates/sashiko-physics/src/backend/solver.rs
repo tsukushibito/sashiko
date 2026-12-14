@@ -12,6 +12,7 @@ use sashiko_math::Rotation3;
 mod broad;
 mod groups;
 mod impulse;
+mod overrides;
 mod packed;
 mod persistent;
 mod planar;
@@ -111,6 +112,7 @@ pub(super) struct Workspace {
     coupled: Vec<usize>,
     groups: groups::Groups,
     graph: temporal::Graph,
+    overrides: overrides::Index,
     reusable_groups: bool,
     plan: Option<persistent::Plan>,
     touching: Vec<[BodyKey; 2]>,
@@ -129,6 +131,7 @@ impl Workspace {
             coupled: reserved(cap.contacts)?,
             groups: groups::Groups::prepare(cap)?,
             graph: temporal::Graph::prepare(cap)?,
+            overrides: overrides::Index::prepare(cap)?,
             reusable_groups: false,
             plan: None,
             touching: reserved(cap.contacts)?,
@@ -147,8 +150,13 @@ impl Workspace {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.overrides.reset();
         self.plan = None;
         self.reusable_groups = false;
+    }
+
+    pub(super) fn override_velocity(&mut self, state: &mut State, key: BodyKey) {
+        self.overrides.clear_motion(state, key);
     }
 
     // Saturation is sufficient: only zero, one and multiple constraints
@@ -688,6 +696,7 @@ impl PhysicsWorld {
             return Ok(());
         }
         let w = &mut self.work;
+        w.overrides.reset();
         let cap = self.config.capacity;
         let dt = self.config.timestep / f32::from(SUBSTEPS);
         let temporal = temporal::eligible(&self.state, &self.config);

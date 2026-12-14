@@ -311,6 +311,7 @@ fn piles() {
                 .0
         })
         .collect();
+    let updates: Vec<_> = ids.iter().map(|&id| (id, Vec3::X, Vec3::ZERO)).collect();
     let before = HeapSnapshot::now();
     for _ in 0..80 {
         world.step().unwrap();
@@ -329,6 +330,7 @@ fn piles() {
         }
         world.step().unwrap();
     }
+    world.set_velocities(&updates).unwrap();
     world.remove_body(floor).unwrap();
     world.step().unwrap();
     assert!(world.events().iter().any(|e| e.pair.contains(&floor.key())));

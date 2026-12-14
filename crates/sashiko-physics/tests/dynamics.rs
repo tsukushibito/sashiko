@@ -624,3 +624,108 @@ fn striking_a_sleeping_chain_wakes_the_whole_chain_and_preserves_momentum() {
         assert!(hit);
     }
 }
+
+#[test]
+fn velocity_overrides_are_atomic_and_preserve_independent_contacts() {
+    use sashiko_physics::PhysicsError::{InvalidParameter, WrongWorld};
+
+    fn scene() -> (PhysicsWorld, [BodyId; 5]) {
+        let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+        floor(&mut w);
+        let ids = [
+            insert(&mut w, Vec3::Y * 0.5, false),
+            insert(&mut w, Vec3::Y * 1.5, false),
+            insert(&mut w, Vec3::new(-3., 0.5, 0.), true),
+            insert(&mut w, Vec3::new(3., 0.5, 0.), true),
+            insert(&mut w, Vec3::new(6., 0.5, 0.), false),
+        ];
+        w.add_distance_joint(ids[3], ids[4], 3.).unwrap();
+        for _ in 0..120 {
+            w.step().unwrap();
+        }
+        assert!(ids.iter().all(|&id| w.sleeping(id).unwrap()));
+        (w, ids)
+    }
+
+    let (mut one, a) = scene();
+    let (mut many, b) = scene();
+    let before = many.state_hash();
+    let valid = (b[0], Vec3::X, Vec3::Y);
+    many.set_velocities(&[]).unwrap();
+    for (invalid, error) in [
+        ((a[2], Vec3::X, Vec3::ZERO), WrongWorld),
+        ((b[2], Vec3::X, Vec3::Z), InvalidParameter),
+        ((b[1], Vec3::X * f32::NAN, Vec3::ZERO), InvalidParameter),
+    ] {
+        assert_eq!(many.set_velocities(&[valid, invalid]), Err(error));
+        assert_eq!(many.state_hash(), before);
+    }
+    let commands = |ids: [BodyId; 5]| {
+        [
+            (ids[0], Vec3::X, Vec3::Y),
+            (ids[3], -Vec3::X, Vec3::ZERO),
+            (ids[0], Vec3::Z, -Vec3::X),
+        ]
+    };
+    many.set_velocities(&commands(b)).unwrap();
+    for (id, v, spin) in commands(a) {
+        one.set_velocity(id, v, spin).unwrap();
+    }
+    assert_eq!(many.state_hash(), one.state_hash());
+    assert!(many.sleeping(b[2]).unwrap());
+    assert!(!many.sleeping(b[1]).unwrap());
+    assert!(!many.sleeping(b[4]).unwrap());
+    for _ in 0..15 {
+        many.step().unwrap();
+        one.step().unwrap();
+        assert_eq!(many.state_hash(), one.state_hash());
+    }
+    many.set_velocity(b[2], Vec3::X, Vec3::ZERO).unwrap();
+    one.set_velocity(a[2], Vec3::X, Vec3::ZERO).unwrap();
+    one.synchronize();
+    // Drop the lower box with the edit index still populated. Its
+    // removal changes contact indices and the new body reuses the slot.
+    for (world, ids) in [(&mut many, b), (&mut one, a)] {
+        world.remove_body(ids[0]).unwrap();
+        let replacement = insert(world, Vec3::Y * 4., false);
+        world
+            .set_velocity(replacement, Vec3::Z, Vec3::ZERO)
+            .unwrap();
+        world.set_velocity(ids[4], Vec3::X, Vec3::ZERO).unwrap();
+    }
+    one.synchronize();
+    assert_eq!(many.state_hash(), one.state_hash());
+    for _ in 0..60 {
+        many.step().unwrap();
+        one.step().unwrap();
+        assert_eq!(many.state_hash(), one.state_hash());
+    }
+}
+
+#[test]
+fn overriding_velocity_cancels_a_predicted_bounce() {
+    for stop in [false, true] {
+        let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        floor(&mut w);
+        // The contact is predicted in the second half-step. Restitution
+        // would be applied on the following tick.
+        let id = insert(&mut w, Vec3::Y * 3.5, true);
+        w.set_material(
+            id,
+            Material {
+                friction: 0.,
+                restitution: 0.75,
+            },
+        )
+        .unwrap();
+        w.set_velocity(id, -Vec3::Y * 240., Vec3::ZERO).unwrap();
+        w.step().unwrap();
+        assert!(w.velocity(id).unwrap().y() < 0.);
+        if stop {
+            w.set_velocity(id, Vec3::ZERO, Vec3::ZERO).unwrap();
+        }
+        w.step().unwrap();
+        let expected = if stop { 0. } else { 180. };
+        assert!((w.velocity(id).unwrap().y() - expected).abs() < 0.01);
+    }
+}

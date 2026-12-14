@@ -677,22 +677,40 @@ impl PhysicsWorld {
         linear: Vec3,
         angular: Vec3,
     ) -> Result<(), PhysicsError> {
-        let i = self.index(id)?;
-        let body = self.state.slots[i].as_ref().unwrap();
-        if !body.dynamic()
-            || !finite(linear)
-            || !finite(angular)
-            || (body.inv_inertia == Vec3::ZERO && angular != Vec3::ZERO)
-        {
-            return Err(PhysicsError::InvalidParameter);
+        self.set_velocities(&[(id, linear, angular)])
+    }
+
+    /// Set world-space linear (m/s) and angular (rad/s) velocities together.
+    /// Reject the whole slice on any invalid entry. For repeated bodies the
+    /// last entry wins. Wake affected bodies immediately, as with
+    /// [Self::set_velocity].
+    ///
+    /// The first override per tick indexes incident constraints. Later
+    /// overrides reuse that index until another edit invalidates it.
+    /// This also applies to repeated calls to [Self::set_velocity].
+    pub fn set_velocities(&mut self, updates: &[(BodyId, Vec3, Vec3)]) -> Result<(), PhysicsError> {
+        for &(id, linear, angular) in updates {
+            let i = self.index(id)?;
+            let body = self.state.slots[i].as_ref().unwrap();
+            if !body.dynamic()
+                || !finite(linear)
+                || !finite(angular)
+                || (body.inv_inertia == Vec3::ZERO && angular != Vec3::ZERO)
+            {
+                return Err(PhysicsError::InvalidParameter);
+            }
         }
-        // An explicit velocity override supersedes the predicted impact and
-        // warm-start impulses for the previous motion.
-        self.invalidate(id.key);
-        let body = self.state.slots[i].as_mut().unwrap();
-        body.velocity = linear;
-        body.spin = angular;
-        body.awake();
+        if updates.is_empty() {
+            return Ok(());
+        }
+        self.settled = false;
+        for &(id, linear, angular) in updates {
+            self.work.override_velocity(&mut self.state, id.key);
+            let body = self.state.slots[id.key.slot].as_mut().unwrap();
+            body.velocity = linear;
+            body.spin = angular;
+            body.awake();
+        }
         Ok(())
     }
 

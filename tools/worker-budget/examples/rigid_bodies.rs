@@ -22,6 +22,7 @@ const SAMPLES: usize = 90;
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Locked,
+    Velocity,
     Free,
     Sparse,
     Stack(usize),
@@ -43,6 +44,7 @@ trait Simulation {
     fn insert(&mut self, pos: Vec3, half: Vec3, kind: BodyKind) -> Self::Id;
     fn step(&mut self);
     fn impulse(&mut self, id: Self::Id, impulse: Vec3);
+    fn override_motion(&mut self, edits: &[(Self::Id, Vec3, Vec3)]);
     fn position(&self, id: Self::Id) -> Vec3;
     fn bottom_and_sleep(&self, id: Self::Id, half: Vec3) -> (f32, bool);
     fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3);
@@ -60,6 +62,9 @@ impl Simulation for PhysicsWorld {
     }
     fn impulse(&mut self, id: BodyId, impulse: Vec3) {
         self.impulse(id, impulse).unwrap();
+    }
+    fn override_motion(&mut self, edits: &[(BodyId, Vec3, Vec3)]) {
+        self.set_velocities(edits).unwrap();
     }
     fn position(&self, id: BodyId) -> Vec3 {
         self.pose(id).unwrap().translation
@@ -102,6 +107,13 @@ impl Simulation for r::PhysicsWorld {
     }
     fn impulse(&mut self, id: Self::Id, impulse: Vec3) {
         self.bodies[id].apply_impulse(r::Vector::from_array(impulse.to_array()), true);
+    }
+    fn override_motion(&mut self, edits: &[(Self::Id, Vec3, Vec3)]) {
+        for &(id, linear, angular) in edits {
+            let body = &mut self.bodies[id];
+            body.set_linvel(r::Vector::from_array(linear.to_array()), true);
+            body.set_angvel(r::Vector::from_array(angular.to_array()), true);
+        }
     }
     fn position(&self, id: Self::Id) -> Vec3 {
         self.bodies[id].translation().to_array().into()
@@ -396,12 +408,23 @@ fn measure(world: &mut impl Simulation, n: usize, scene: Scene, settling: bool) 
     } else {
         Vec3::X * 0.12
     };
-    let push = Push::measure(|| {
-        for &id in &moving {
-            world.impulse(id, impulse);
-        }
-        world.step();
-    });
+    let push = if scene == Scene::Velocity {
+        let updates: Vec<_> = ids
+            .iter()
+            .map(|&id| (id, Vec3::X * 2., Vec3::ZERO))
+            .collect();
+        Push::measure(|| {
+            world.override_motion(&updates);
+            world.step();
+        })
+    } else {
+        Push::measure(|| {
+            for &id in &moving {
+                world.impulse(id, impulse);
+            }
+            world.step();
+        })
+    };
     let dx = world.position(ids[0]).x() - initial(0).x();
     let mut height_change = 0f32;
     for (i, &id) in ids.iter().enumerate() {
@@ -452,6 +475,7 @@ fn main() {
     let runs: usize = args.next().unwrap().parse().unwrap();
     let scene = match args.next().as_deref() {
         Some("locked") => Scene::Locked,
+        Some("velocity") => Scene::Velocity,
         Some("scatter") => Scene::Scatter {
             layers: 1,
             spacing: 2.,
@@ -495,7 +519,7 @@ fn main() {
         Some("close") => Scene::Close,
         Some("airborne") => Scene::Airborne,
         _ => panic!(
-            "expected locked, free, oblique, sparse, stack, stack8, mixed, tumble, tumble4, tumble8, close, packed, airborne, scatter, crowd, drop2, drop4, drop8 or cuboids"
+            "expected locked, velocity, free, oblique, sparse, stack, stack8, mixed, tumble, tumble4, tumble8, close, packed, airborne, scatter, crowd, drop2, drop4, drop8 or cuboids"
         ),
     };
     assert!((1..=65536).contains(&n) && runs > 0);
