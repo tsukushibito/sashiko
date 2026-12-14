@@ -21,6 +21,43 @@ pub(crate) use surface::Surface;
 const SIZE: u64 = 25 * 16;
 const PARAMS: &str = "camera post settings";
 
+/// The three pixel grids used by one camera's post-processing passes.
+/// Each size is [width, height] in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PostProcessExtents {
+    /// Scene depth, velocity, occlusion and reflections.
+    pub raster: [u32; 2],
+    /// HDR for optics and bloom, after any temporal resolve and history reduction.
+    pub resolved: [u32; 2],
+    /// Display effects and UI.
+    pub output: [u32; 2],
+}
+
+impl PostProcessExtents {
+    /// All stages render directly at the display size.
+    pub fn native(extent: [u32; 2]) -> Self {
+        Self {
+            raster: extent,
+            resolved: extent,
+            output: extent,
+        }
+    }
+}
+
+/// Reprojection inputs for a camera's post-processing passes.
+/// Both offsets use the current raster's pixel units, before reconstruction.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CameraMotion {
+    /// Last accepted raster camera. None after a cut.
+    pub previous: Option<crate::pbr::ViewInput>,
+    /// Previous sample location minus the current one.
+    pub jitter_delta: [f32; 2],
+    /// Accepted frame count used to vary stochastic effects.
+    pub frame_index: u64,
+    /// Current sample location relative to the pixel centre.
+    pub raster_shift: [f32; 2],
+}
+
 #[derive(Clone)]
 pub struct PostProcessPrograms {
     kernels: Vec<(Pass, ManagedProgram)>,
@@ -150,10 +187,13 @@ impl PostProcessPrograms {
     pub fn reserve(
         &self,
         p: &mut Preparation,
-        extent: [u32; 2],
-        resolved: [u32; 2],
-        output: [u32; 2],
+        sizes: PostProcessExtents,
     ) -> Result<(), GraphError> {
+        let PostProcessExtents {
+            raster: extent,
+            resolved,
+            output,
+        } = sizes;
         if self.kernels.is_empty() {
             return Ok(());
         }
@@ -262,7 +302,7 @@ impl PostProcessPrograms {
         camera: CameraEffects,
         view: crate::pbr::ViewInput,
         sun: crate::pbr::Sun,
-        motion: (Option<crate::pbr::ViewInput>, [f32; 2], u64, [f32; 2]),
+        motion: CameraMotion,
     ) -> Result<PostProcessFrame<'_>, GraphError> {
         let s = camera.0;
         if !self.supports_settings(s) {
@@ -272,7 +312,12 @@ impl PostProcessPrograms {
         }
         let grade = s.grade;
         let mut rows = [[0.; 4]; 25];
-        let (previous, jitter, index, shift) = motion;
+        let CameraMotion {
+            previous,
+            jitter_delta: jitter,
+            frame_index: index,
+            raster_shift: shift,
+        } = motion;
         rows[16] = [
             s.object_blur,
             s.camera_blur,

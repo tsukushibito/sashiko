@@ -333,7 +333,9 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
     };
     #[cfg(feature = "capture")]
     if session.capture.is_some() {
-        session.renderer.prepare_capture(session.scene.assets())?;
+        session
+            .renderer
+            .prepare_capture(session.scene.assets(), false)?;
     }
     host.run(&mut session, limit, Duration::from_secs(30))?;
     #[cfg(feature = "memory-profiling")]

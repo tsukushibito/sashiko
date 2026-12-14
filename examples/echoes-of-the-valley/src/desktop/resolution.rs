@@ -2,7 +2,73 @@
 //! Completions arrive asynchronously. Never use presentation or CPU time
 //! to infer the cost of rendering pixels.
 use super::Result;
-use sashiko_renderer::{RenderScale, WindowRenderer, core::profiling::GpuTiming};
+use sashiko_renderer::{
+    RenderScale, WindowRenderer, core::profiling::GpuTiming, passes::temporal::TemporalQuality,
+};
+
+#[derive(Default)]
+pub(super) struct Settings {
+    pub scale: RenderScale,
+    pub budget: Option<Budget>,
+    pub quality: Option<TemporalQuality>,
+    pub supersampled: bool,
+    pub fxaa: bool,
+}
+
+impl Settings {
+    pub fn parse(args: &[std::ffi::OsString]) -> Result<Self> {
+        let has = |s: &str| args.iter().any(|a| a == s);
+        let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| &a[1]);
+        let render_scale = if has("--render-scale") {
+            let percent = arg("--render-scale")
+                .and_then(|v| v.to_str()?.parse::<u8>().ok())
+                .ok_or("--render-scale expects 50..100")?;
+            RenderScale::percent(percent)?
+        } else {
+            RenderScale::default()
+        };
+        let quality = if has("--temporal-quality") {
+            Some(match arg("--temporal-quality").and_then(|v| v.to_str()) {
+                Some("performance") => TemporalQuality::Performance,
+                Some("balanced") => TemporalQuality::Balanced,
+                Some("high") => TemporalQuality::High,
+                _ => return Err("--temporal-quality expects performance, balanced or high".into()),
+            })
+        } else {
+            None
+        };
+        let budget = if has("--target-gpu-ms") {
+            let ms = arg("--target-gpu-ms")
+                .and_then(|v| v.to_str()?.parse::<f64>().ok())
+                .ok_or("--target-gpu-ms expects milliseconds")?;
+            Some(Budget::new(ms, render_scale)?)
+        } else {
+            None
+        };
+        let supersampled = has("--supersampled-history");
+        let fxaa = has("--fxaa");
+        if fxaa && (quality.is_some() || supersampled) {
+            return Err(
+                "--fxaa conflicts with --temporal-quality and --supersampled-history".into(),
+            );
+        }
+        Ok(Self {
+            scale: render_scale,
+            budget,
+            quality,
+            supersampled,
+            fxaa,
+        })
+    }
+
+    pub fn uses_fxaa(&self, low_post: bool) -> bool {
+        self.fxaa || (low_post && self.quality.is_none() && !self.supersampled)
+    }
+
+    pub fn alternatives(&self) -> &[RenderScale] {
+        self.budget.as_ref().map_or(&[], Budget::alternatives)
+    }
+}
 
 pub(super) struct Budget {
     target_ms: f64,
@@ -105,6 +171,31 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_temporal_settings_take_priority_over_the_low_post_preset() {
+        let parse =
+            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
+        assert!(parse("").unwrap().uses_fxaa(true));
+        assert!(!parse("").unwrap().uses_fxaa(false));
+        assert!(parse("--fxaa").unwrap().uses_fxaa(false));
+        assert!(!parse("--temporal-quality high").unwrap().uses_fxaa(true));
+        assert!(!parse("--supersampled-history").unwrap().uses_fxaa(true));
+        let s = parse("--render-scale 67 --temporal-quality balanced --target-gpu-ms 8").unwrap();
+        assert_eq!(s.scale.as_percent(), 67);
+        assert_eq!(s.quality, Some(TemporalQuality::Balanced));
+        assert_eq!(s.alternatives(), &[RenderScale::percent(50).unwrap()]);
+        for invalid in [
+            "--fxaa --supersampled-history",
+            "--fxaa --temporal-quality high",
+            "--render-scale 101",
+            "--render-scale",
+            "--target-gpu-ms NaN",
+            "--temporal-quality unknown",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+    }
 
     fn ms(value: u64) -> GpuTiming {
         GpuTiming::Available {

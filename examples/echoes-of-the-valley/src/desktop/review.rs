@@ -448,7 +448,7 @@ pub(super) fn run(assets: &Path, file: &Path, vulkan: bool) -> Result<()> {
         backend,
         config,
         camera(pose)?,
-        scene::Reconstruction {
+        &super::resolution::Settings {
             fxaa: true,
             ..Default::default()
         },

@@ -1,30 +1,20 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
+use crate::passes::post::CameraMotion;
 use crate::{
     pbr::{Sun, Transform},
     pbr_deferred::passes::inverse_bytes,
     pipeline::PipelineResult,
 };
 use sashiko_renderer_core::{
-    capacity::{ResourceClass, WorkingSet},
     graph::ImportImage,
     runtime::{FrameSubmission, Runtime},
 };
 
 pub const MAX_MOTION_VOLUMES: usize = 32;
-pub const DOWNSAMPLE_MODULE: &str = crate::passes::bloom::Downsample.module();
-const REDUCE: &str = "Temporal history reduction";
-pub const MOTION_MODULE: &str = "temporal_motion.comp";
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
 const ROWS: usize = CLOUDS + 6;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
-const CAMERA: &str = "temporal projection";
-const MOTION: &str = "temporal motion";
-const HAZE: &str = "aerial perspective";
-const HISTORY: &str = "temporal history";
-const NEXT: &str = "next temporal history";
-const STATISTICS: &str = "temporal statistics";
-const NEXT_STATISTICS: &str = "next temporal statistics";
 
 impl History {
     pub(crate) fn set_clouds(
@@ -37,174 +27,6 @@ impl History {
         }
         self.clouds = Some((layer, offset));
         Ok(())
-    }
-}
-
-/// Optional perspective, single-sample reconstruction before camera display.
-/// The default atmosphere is transparent.
-#[derive(Clone)]
-pub struct TemporalPrograms {
-    geometry: Option<geometry::GeometryProgram>,
-    motion: ManagedProgram,
-    reduce: Option<ManagedProgram>,
-    resolve: Option<TemporalResolve>,
-}
-impl TemporalPrograms {
-    pub fn import(
-        format: ShaderFormat,
-        motion: &[u8],
-        resolve: &[u8],
-    ) -> Result<Self, ShaderImportError> {
-        Ok(Self {
-            geometry: None,
-            reduce: None,
-            motion: program::motion(format, motion)?,
-            resolve: Some(TemporalResolve::import(format, resolve)?),
-        })
-    }
-    /// Run the depth-based atmospheric pass without jitter, history images or
-    /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
-    pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
-        Ok(Self {
-            geometry: None,
-            reduce: None,
-            motion: program::motion(format, motion)?,
-            resolve: None,
-        })
-    }
-    /// Choose the quality before preparing the view. Atmosphere-only
-    /// programs retain no images at any quality level.
-    pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
-        self.resolve = self.resolve.map(|r| r.with_quality(quality));
-        self
-    }
-
-    /// Keep color and statistics at twice the output dimensions, then
-    /// integrate each 2x2 footprint in linear HDR. This increases history
-    /// storage and reconstruction work by a factor of four. Supply the
-    /// ordinary unthresholded [DOWNSAMPLE_MODULE] kernel.
-    pub fn with_supersampled_history(
-        mut self,
-        format: ShaderFormat,
-        bytes: &[u8],
-    ) -> Result<Self, ShaderImportError> {
-        if self.resolve.is_none() {
-            return Err(ShaderImportError::InvalidDescriptor(
-                "supersampled history requires temporal resolve",
-            ));
-        }
-        self.reduce = Some(crate::passes::bloom::Downsample.import(format, bytes)?);
-        Ok(self)
-    }
-
-    fn history_extent(&self, output: [u32; 2]) -> Result<[u32; 2], GraphError> {
-        if self.reduce.is_none() {
-            return Ok(output);
-        }
-        let [Some(w), Some(h)] = output.map(|x| x.checked_mul(2)) else {
-            return Err(GraphError::invalid_input("temporal history size overflow"));
-        };
-        Ok([w, h])
-    }
-
-    fn retains_frame(&self) -> bool {
-        self.resolve
-            .as_ref()
-            .is_some_and(|r| r.quality == TemporalQuality::High)
-    }
-
-    /// Enable per-triangle reprojection. Reserve one vertex count per distinct
-    /// simultaneous skinned stream. Rigid objects need no stream copies.
-    pub fn with_object_motion(
-        mut self,
-        format: ShaderFormat,
-        vertex: &[u8],
-        fragment: &[u8],
-        max_objects: usize,
-        posed_vertex_counts: &[u32],
-    ) -> Result<Self, ShaderImportError> {
-        self.geometry = Some(geometry::GeometryProgram::import(
-            format,
-            vertex,
-            fragment,
-            max_objects,
-            posed_vertex_counts,
-        )?);
-        Ok(self)
-    }
-    pub(crate) fn reconstructs(&self) -> bool {
-        self.resolve.is_some()
-    }
-
-    #[cfg(feature = "vfx")]
-    pub(crate) fn outputs_history(&self) -> bool {
-        self.reconstructs() && self.reduce.is_none()
-    }
-
-    /// Preserve the spatial downsampling path for supersampled scenes.
-    pub(crate) fn resolved_extent(&self, render: [u32; 2], display: [u32; 2]) -> [u32; 2] {
-        if self.resolve.is_some() && render[0] <= display[0] && render[1] <= display[1] {
-            display
-        } else {
-            render
-        }
-    }
-
-    pub(crate) fn reserve(
-        &self,
-        p: &mut Preparation,
-        [w, h]: [u32; 2],
-        [ow, oh]: [u32; 2],
-    ) -> Result<(), GraphError> {
-        if let Some(geometry) = &self.geometry {
-            geometry.reserve(p)?;
-        }
-        let desc = ImageDesc::rgba16_float(w, h);
-        p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
-        p.add_graph_requirements(GraphRequirements {
-            resources: 1,
-            passes: 1,
-            accesses: 1,
-            upload_bytes: SIZE as usize,
-            name_bytes: 2 * CAMERA.len(),
-            ..Default::default()
-        })?;
-        for name in [MOTION, HAZE] {
-            p.reserve_transient_image(name, desc)?;
-        }
-        p.reserve_dispatch(MOTION, &self.motion)?;
-        let Some(resolve) = &self.resolve else {
-            return Ok(());
-        };
-        if let Some(reduce) = &self.reduce {
-            p.reserve_transient_image(REDUCE, ImageDesc::rgba16_float(ow, oh))?;
-            p.reserve_dispatch(REDUCE, reduce)?;
-        }
-        let [ow, oh] = self.history_extent([ow, oh])?;
-        // The persistent ring is shared by consecutive submissions.
-        // Creating a slot and re-importing it are mutually exclusive. Each
-        // reused image is ordered by the runtime's imported resource state.
-        let retain = self.retains_frame();
-        p.add_working_set(WorkingSet {
-            resources: &[
-                ResourceClass::Image {
-                    desc: ImageDesc::rgba16_float(ow, oh),
-                    count: 2 + usize::from(retain),
-                },
-                ResourceClass::Image {
-                    desc: ImageDesc::rgba8(ow, oh),
-                    count: 2,
-                },
-            ],
-            ..Default::default()
-        })?;
-        for name in [HISTORY, NEXT, STATISTICS, NEXT_STATISTICS] {
-            p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
-        }
-        if retain {
-            p.add_graph_requirements(GraphRequirements::imports(archive::NAME, 1, 1)?)?;
-        }
-        resolve.reserve(p)
     }
 }
 
@@ -321,14 +143,18 @@ impl History {
         self.jitter.map(TemporalJitter::offset).unwrap_or_default()
     }
 
-    pub(crate) fn motion_context(&self) -> (Option<ViewInput>, [f32; 2], u64, [f32; 2]) {
-        let shift = self.raster_shift();
+    pub(crate) fn motion_context(&self) -> CameraMotion {
         let delta = if self.view.is_some() {
             self.jitter.map(|j| j.delta).unwrap_or_default()
         } else {
             [0.; 2]
         };
-        (self.view, delta, self.index, shift)
+        CameraMotion {
+            previous: self.view,
+            jitter_delta: delta,
+            frame_index: self.index,
+            raster_shift: self.raster_shift(),
+        }
     }
     pub(crate) fn project(
         &mut self,

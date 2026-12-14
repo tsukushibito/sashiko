@@ -8,7 +8,7 @@
 
 ## 残響の谷を遊ぶ
 
-Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-the-valley-win64.zip` があれば、すべて展開し、`echoes-of-the-valley.exe` を開きます。隣の `valley` フォルダーにデータが入っています。起動時のダウンロードはありません。標準は D3D12、1920×1080 です。`--vulkan`、`--small`（1280×720）、`--fxaa`、`--mute` を組み合わせられます。
+Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-the-valley-win64.zip` があれば、すべて展開し、`echoes-of-the-valley.exe` を開きます。隣の `valley` フォルダーにデータが入っています。起動時のダウンロードはありません。標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。`--vulkan`、`--small`（1280×720）、`--fxaa`、`--mute` を組み合わせられます。
 
 キャンプから花道をたどり、どちらの遺跡からでも調べてみてください。道しるべで次の目的地の方角と距離を確認できます。操作方法はタイトルと休息画面からも見られます。
 
@@ -40,6 +40,34 @@ python -B tools/echoes/package.py $run --with-editor
 ```
 
 このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。
+
+<a id="temporal-upscaling"></a>
+
+### 「残響の谷」の時間的 AA とアップスケーリング
+
+画質を優先する場合は既定の等倍 TAA から始めます。負荷を下げるには、3D 描画の縦横を指定して低解像度の映像と過去の標本を組み合わせます。ウィンドウ、文字、HUD は出力寸法を保ちます。たとえば 1920×1080 の 50% は 960×540 で、描画する画素数は 1/4 です。形状の処理、履歴の復元や表示処理もあるため、全体の時間は画素数に比例しません。
+
+```powershell
+# それぞれ単独で実行。配布版のフォルダーから起動する例
+.\echoes-of-the-valley.exe --render-scale 67
+.\echoes-of-the-valley.exe --render-scale 50 --temporal-quality balanced
+.\echoes-of-the-valley.exe --render-scale 50 --supersampled-history
+.\echoes-of-the-valley.exe --target-gpu-ms 8 --render-scale 83 --vulkan
+```
+
+| 引数 | 動作 |
+|---|---|
+| `--render-scale 50`〜`100` | 各軸の百分率を整数で指定。既定は 100。端数は四捨五入 |
+| `--temporal-quality high` | 既定。細い輪郭と、遮蔽物の後ろから現れる面の復元を優先 |
+| `--temporal-quality balanced` | 履歴のフィルターを短くし、遮蔽解除用の追加画像を省く |
+| `--temporal-quality performance` | 速度の探索範囲を狭め、履歴を双線形で補間 |
+| `--supersampled-history` | 履歴の縦横を出力の 2 倍にしてから縮小。移動時の細部を残しやすい。履歴の画素数は 4 倍 |
+| `--target-gpu-ms 8` | 例では、提示を除く GPU 描画時間の目標を 8 ms にして自動切替。既定では無効 |
+| `--fxaa` | FXAA を単独で使用。縮小描画時は空間拡大。時間的品質や倍密度履歴の明示指定とは併用できない |
+
+自動切替では 50、67、83% のうち指定した上限未満の段階と、上限自体を準備します。例の上限 83% なら 50、67、83% の 3 段階です。上限から開始し、初期の 16 件を除いて 8 件ずつの GPU 計測の中央値で判定します。目標を 4% 超えると 1 段階下げます。上位段階の画素数で見積もっても 6% 以上の余裕が 3 区間続くと 1 段階上げます。変更直後の 8 件は使いません。計測不能な区間では変更しません。CPU 負荷、提示待ち、下限での処理時間によっては目標に届きません。固定倍率より多くの画像を確保します。
+
+`--post-quality low` は通常 FXAA を選びますが、`--temporal-quality` または `--supersampled-history` を指定すると時間的 AA が優先されます。別の版から更新するときは、実行ファイルと一緒に `prepare.py` でシェーダーも更新してください。[設計](../design/open-world-action.md#時間的-aa)・[実機の画質と処理時間](../verification/current.md#taa-stability)
 
 <a id="world-drawing"></a>
 

@@ -188,6 +188,8 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 
 1. `PostProcessSettings` と `PostProcessVolume` を Rust で指定するか、`shader-planning` を有効にした Renderer の型へ JSON を読み込む。`PostProcessProfile::new` が有限値、レンズと露出の範囲、領域寸法を検査する。領域は優先度の小さい順、同順位なら入力順に適用する。球と軸平行ボックスの内側は重み 1、外側は表面から `blend` m まで滑らかに 0 に落とす。領域ごとに色調、露出補正、ブルーム強度を上書きできる。
 2. 準備時に `PostProcessPrograms::import` へプロファイル、形式、シェーダーの読み込み関数を渡す。`SceneAssets::with_post_programs` と `with_display_programs` を使う。GTAO、SSR、被写界深度、ブラーとフレアには透視投影・1 サンプルの深度を使う。ブラーにはさらに `with_temporal_programs` が必要で、時間的 AA が不要なら `TemporalPrograms::atmosphere_only` を選べる。
+   [時間的 AA](open-world-action.md#時間的-aa)のときは描画寸法と復元先が異なる場合がある。`SceneAssets::with_render_scale` で初期の `RenderScale` を指定し、`with_render_scale_options` に追加の候補を渡す。準備後は `Renderer` または `WindowRenderer` の `set_render_scale` で候補を選ぶ。3D の寸法は `render_extent()`、HUD は `Frame::output_extent()` を使う。`set_scene_extent(Some(size), assets)` で正確な寸法を指定した場合は、`None` で解除するまで倍率の切り替えはできない。独自 Graph では `PostProcessExtents` に描画、復元、表示の各寸法を渡す。すべてが同じなら `PostProcessExtents::native` を使える。再投影には `CameraMotion` で直前のカメラ、現在の描画画素でのジッター差、位相と現在のずれを伝える。
+
 3. 描画前に `frame.set_post_process(profile.camera(eye))?` を呼ぶ。`CameraEffects::focus` では被写体までの距離と重みを指定できる。焦点距離は mm、被写体距離は m、錯乱円の半径上限は描画解像度の画素数で、重み 0 なら被写界深度を省く。シャッター角は 360° を 1 フレームとして、物体とカメラに別の強度を指定する。
 4. 読み直したプロファイルが `programs.supports(&profile)` を満たす場合は準備済みの範囲で差し替える。新しい種類のパス、補助面やより深いブルーム階層が要るときは準備の境界で作り直す。比較時にパスを省略しても、既に確保した補助面や容量は残る。
 
@@ -336,4 +338,4 @@ cargo run --locked --release -p survivor --bin survivor --no-default-features --
 
 ### 提示フレームの計測
 
-Windows のゲーム側は、表示したフレーム数をエンジンの WindowTimings に渡す。描画と提示が返した GPU 時間を退役時に回収し、最後に両方の完了を待って提示数と照合する。描画準備や終了時の明示的な観測には renderer_memory と working_set を使う。GPU の資源量、論理容量、プロセスの現在・ピークのワーキングセットを区別して保存する。敵や弾などの負荷の意味とリプレイ区間はゲーム側が定義する。[計測API](../../crates/sashiko/src/profiling.rs)
+Windows の固定長計測では表示予定数を `WindowTimings` に渡す。`poll` は回収した Graph のうち最新の GPU 計測を返す。描画と提示が返した GPU 時間を退役時に回収し、最後に両方の完了を待って提示数と照合する。描画準備や終了時の明示的な観測には renderer_memory と working_set を使う。GPU の資源量、論理容量、プロセスの現在・ピークのワーキングセットを区別して保存する。敵や弾などの負荷の意味とリプレイ区間はゲーム側が定義する。[計測API](../../crates/sashiko/src/profiling.rs)

@@ -9,7 +9,7 @@ Windows 11 x64 で ZIP をすべて展開し、echoes-of-the-valley.exe を実�
 valley フォルダーを実行ファイルの隣に置いてください。ネット接続は不要です。
 標準は Direct3D 12、1920×1080。ウィンドウサイズは変更できます。
 コマンドラインで --vulkan を指定すると Vulkan、--small で 1280×720、
---fxaa で時間方向の処理を省いた描画、--mute で無音になります。
+--fxaa で空間フィルターによる描画、--mute で無音になります。
 --clear-sky を付けると、空の色と遠景の霞を保ったまま体積雲だけを省けます。
 --post-quality low は軽量、balanced は標準、high は反射と動体ブラーを含む高品質です。
 F7 で効果を比較できます。valley/postprocess.json の数値を編集した後は F6 で再読込します。
@@ -18,6 +18,18 @@ F7 で効果を比較できます。valley/postprocess.json の数値を編集�
 追加の草木は標準で GPU が表示範囲を判定します（--world gpu）。
 --world hiz で地形や建物の裏にある草木の判定も行います。
 --world cpu で表示判定を CPU に切り替え、--world off で追加の草木を省けます。
+
+■ 解像度と画質
+標準は表示と同じ解像度で描画し、時間的 AA で細い草のちらつきを抑えます。
+負荷を下げたいときは、展開先で次のように起動してください。
+  .\echoes-of-the-valley.exe --render-scale 67
+3D の縦横を 67% で描画し、過去のフレームも使って表示サイズに復元します。
+50～100 の整数を指定できます。文字と HUD は表示サイズのままです。
+--temporal-quality high が標準です。負荷順に high、balanced、performance から選べます。
+--supersampled-history は履歴の縦横をさらに 2 倍にします。負荷とビデオメモリ使用量が増えます。
+--target-gpu-ms 8 で描画時間 8 ms を目安に解像度を自動調整します。指定した倍率が上限です。
+--post-quality low は通常 FXAA です。時間的 AA の画質か倍密度履歴を指定するとそちらを優先します。
+--fxaa と --temporal-quality または --supersampled-history は同時に指定できません。
 
 ■ 操作                              キーボード・マウス       Xbox 互換パッド
 選択、設定変更                       方向キー                 十字キー

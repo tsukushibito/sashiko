@@ -19,15 +19,26 @@ mod geometry;
 pub use geometry::MotionId;
 mod history;
 #[allow(unsafe_code)]
-mod program;
+mod kernels;
+mod programs;
 mod sampling;
 pub use atmosphere::{Atmosphere, CloudLayer};
 pub(crate) use history::History;
-pub use history::{DOWNSAMPLE_MODULE, MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
+pub use history::MAX_MOTION_VOLUMES;
+pub use programs::{DOWNSAMPLE_MODULE, MOTION_MODULE, TemporalPrograms};
 pub use sampling::TemporalJitter;
 
-const OFFSETS: &str = "Temporal projection offsets";
-const OFFSET_BYTES: u64 = 10 * 16;
+const CAMERA: &str = "temporal projection";
+const MOTION: &str = "temporal motion";
+const HAZE: &str = "aerial perspective";
+const HISTORY: &str = "temporal history";
+const NEXT: &str = "next temporal history";
+const STATISTICS: &str = "temporal statistics";
+const NEXT_STATISTICS: &str = "next temporal statistics";
+const REDUCE: &str = "Temporal history reduction";
+const RESOLVE_PARAMETERS: &str = "Temporal resolve parameters";
+const RESOLVE_ROWS: usize = 10;
+const RESOLVE_BYTES: u64 = (RESOLVE_ROWS * 16) as u64;
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";
 
@@ -117,50 +128,8 @@ pub struct TemporalInput {
     pub jitter: Option<TemporalJitter>,
 }
 
-/// Immutable program. The host owns the source and history images.
-#[derive(Clone)]
-pub struct TemporalResolve {
-    program: ManagedProgram,
-    quality: TemporalQuality,
-}
-
-impl TemporalResolve {
-    pub fn metadata() -> Self {
-        Self {
-            program: program::metadata(),
-            quality: TemporalQuality::default(),
-        }
-    }
-
-    pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
-        Ok(Self {
-            program: program::import(format, bytes)?,
-            quality: TemporalQuality::default(),
-        })
-    }
-
-    pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
-        self.quality = quality;
-        self
-    }
-
-    /// Reserve projection constants and one dispatch. Image storage and imports belong to the caller.
-    pub fn reserve(&self, plan: &mut Preparation) -> Result<(), GraphError> {
-        plan.reserve_buffer(BufferDesc { size: OFFSET_BYTES }, 1)?;
-        plan.add_graph_requirements(GraphRequirements {
-            resources: 1,
-            passes: 1,
-            accesses: 1,
-            upload_bytes: OFFSET_BYTES as usize,
-            name_bytes: 2 * OFFSETS.len(),
-            ..Default::default()
-        })?;
-        plan.reserve_dispatch(PASS, &self.program)
-    }
-
-    /// Resolve at fixed pixel centres. The output may feed post-processing
-    /// and be exported for the next frame without a copy.
-    pub fn record(&self, graph: &mut Graph, input: TemporalInput) -> Result<(), GraphError> {
+impl TemporalInput {
+    fn check(&self, graph: &Graph, quality: TemporalQuality) -> Result<(), GraphError> {
         let TemporalInput {
             scene,
             motion,
@@ -169,7 +138,7 @@ impl TemporalResolve {
             destination,
             archive,
             jitter,
-        } = input;
+        } = *self;
         let desc = graph.image_desc(scene)?;
         let output = graph.image_desc(destination.color)?;
         let render = [desc.width, desc.height];
@@ -202,36 +171,121 @@ impl TemporalResolve {
                 ));
             }
         }
+        if let Some(old) = archive
+            && (previous.is_none()
+                || quality != TemporalQuality::High
+                || graph.image_desc(old.color)? != output)
+        {
+            return Err(GraphError::invalid_input(
+                "incompatible retained temporal frame",
+            ));
+        }
+        Ok(())
+    }
+
+    fn parameters(&self, quality: TemporalQuality) -> [[[u8; 4]; 4]; RESOLVE_ROWS] {
+        let Self {
+            previous,
+            reactive,
+            archive,
+            jitter,
+            ..
+        } = *self;
         let (shift, delta) = jitter.map(|j| (j.offset(), j.delta)).unwrap_or_default();
-        let mut rows = [[0.; 4]; 10];
+        let mut rows = [[0.; 4]; RESOLVE_ROWS];
         rows[0] = [shift[0], shift[1], delta[0], delta[1]];
         rows[1][0] = f32::from(previous.is_some());
         rows[1][1] = f32::from(reactive.is_some());
-        rows[1][2] = match self.quality {
+        rows[1][2] = match quality {
             TemporalQuality::Performance => 0.,
             TemporalQuality::Balanced => 1.,
             TemporalQuality::High => 2.,
         };
         if let Some(old) = archive {
-            if previous.is_none()
-                || self.quality != TemporalQuality::High
-                || graph.image_desc(old.color)? != output
-            {
-                return Err(GraphError::invalid_input(
-                    "incompatible retained temporal frame",
-                ));
-            }
             rows[1][3] = old.exposure;
             rows[2..].copy_from_slice(&old.transforms);
         }
-        let offsets = rows.map(|row| row.map(f32::to_le_bytes));
+        rows.map(|row| row.map(f32::to_le_bytes))
+    }
+}
+
+/// Immutable program. The host owns the source and history images.
+#[derive(Clone)]
+pub struct TemporalResolve {
+    program: ManagedProgram,
+    quality: TemporalQuality,
+}
+
+impl TemporalResolve {
+    pub fn metadata() -> Self {
+        Self {
+            program: kernels::metadata(),
+            quality: TemporalQuality::default(),
+        }
+    }
+
+    pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
+        Ok(Self {
+            program: kernels::import(format, bytes)?,
+            quality: TemporalQuality::default(),
+        })
+    }
+
+    pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
+        self.quality = quality;
+        self
+    }
+
+    /// Reserve projection constants and one dispatch. Image storage and imports belong to the caller.
+    pub fn reserve(&self, plan: &mut Preparation) -> Result<(), GraphError> {
+        plan.reserve_buffer(
+            BufferDesc {
+                size: RESOLVE_BYTES,
+            },
+            1,
+        )?;
+        plan.add_graph_requirements(GraphRequirements {
+            resources: 1,
+            passes: 1,
+            accesses: 1,
+            upload_bytes: RESOLVE_BYTES as usize,
+            name_bytes: 2 * RESOLVE_PARAMETERS.len(),
+            ..Default::default()
+        })?;
+        plan.reserve_dispatch(PASS, &self.program)
+    }
+
+    /// Resolve at fixed pixel centres. The output may feed post-processing
+    /// and be exported for the next frame without a copy.
+    pub fn record(&self, graph: &mut Graph, input: TemporalInput) -> Result<(), GraphError> {
+        input.check(graph, self.quality)?;
+        let params = input.parameters(self.quality);
+        let TemporalInput {
+            scene,
+            motion,
+            reactive,
+            previous,
+            destination,
+            archive,
+            ..
+        } = input;
         // A sampled slot must remain bound even if the uniform disables it.
         let prior = previous.unwrap_or(TemporalHistory {
             color: scene,
             statistics: scene,
         });
-        let buffer = graph.buffer(OFFSETS, BufferDesc { size: OFFSET_BYTES })?;
-        graph.upload_buffer(OFFSETS, buffer, 0, offsets.as_flattened().as_flattened())?;
+        let buffer = graph.buffer(
+            RESOLVE_PARAMETERS,
+            BufferDesc {
+                size: RESOLVE_BYTES,
+            },
+        )?;
+        graph.upload_buffer(
+            RESOLVE_PARAMETERS,
+            buffer,
+            0,
+            params.as_flattened().as_flattened(),
+        )?;
         let image = |group, binding, handle| -> Result<Binding, GraphError> {
             Ok(Binding {
                 group,
@@ -254,7 +308,7 @@ impl TemporalResolve {
                     resource: BindingResource::Buffer {
                         buffer,
                         offset: 0,
-                        size: OFFSET_BYTES,
+                        size: RESOLVE_BYTES,
                     },
                 },
                 image(0, 6, archive.map_or(scene, |a| a.color))?,

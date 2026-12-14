@@ -217,15 +217,6 @@ impl Library {
     }
 }
 
-#[derive(Default)]
-pub struct Reconstruction<'a> {
-    pub alternatives: &'a [sashiko_renderer::RenderScale],
-    pub scale: sashiko_renderer::RenderScale,
-    pub quality: temporal::TemporalQuality,
-    pub supersampled: bool,
-    pub fxaa: bool,
-}
-
 pub struct View {
     #[cfg(feature = "review")]
     pub review: Option<Review>,
@@ -263,7 +254,7 @@ impl View {
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
         camera: CameraView,
-        reconstruction: Reconstruction<'_>,
+        reconstruction: &super::resolution::Settings,
         mut post: Post,
         clear_sky: bool,
         vfx: bool,
@@ -283,8 +274,9 @@ impl View {
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
-        let fxaa = reconstruction.fxaa
-            || (post.active && post.quality == sashiko::post_process::PostProcessQuality::Low);
+        let fxaa = reconstruction.uses_fxaa(
+            post.active && post.quality == sashiko::post_process::PostProcessQuality::Low,
+        );
         let output = SdrOutput::display(fxaa);
         let mut config = StandardConfig::new(camera.extent);
         config.fxaa = fxaa;
@@ -302,7 +294,7 @@ impl View {
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[])
             .with_render_scale(reconstruction.scale)
-            .with_render_scale_options(reconstruction.alternatives)
+            .with_render_scale_options(reconstruction.alternatives())
             .with_output_programs(OutputPrograms::import(
                 format,
                 output,
@@ -353,7 +345,9 @@ impl View {
         } else {
             temporal
         };
-        assets = assets.with_temporal_programs(temporal.with_quality(reconstruction.quality));
+        assets = assets.with_temporal_programs(
+            temporal.with_quality(reconstruction.quality.unwrap_or_default()),
+        );
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
             assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(

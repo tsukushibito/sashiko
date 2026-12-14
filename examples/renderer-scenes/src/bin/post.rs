@@ -86,7 +86,7 @@ fn render(mut config: RuntimeConfig, off: bool, sky: bool, shot: Option<&str>) -
         )?)
     })?;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
-    programs.reserve(&mut prep, [W, H], [W, H])?;
+    programs.reserve(&mut prep, PostProcessExtents::native([W, H]))?;
     let hdr = ImageDesc::rgba16_float(W, H);
     let depth = ImageDesc::depth32(W, H);
     prep.reserve_image(hdr, 5)?;
@@ -164,7 +164,11 @@ fn render(mut config: RuntimeConfig, off: bool, sky: bool, shot: Option<&str>) -
             profile.camera(view.eye()),
             view,
             sun,
-            (Some(view), [0.; 2], i + 1),
+            CameraMotion {
+                previous: Some(view),
+                frame_index: i + 1,
+                ..Default::default()
+            },
         )?;
         let color = p.gtao(&mut g, scene, z, normal, diffuse)?;
         let color = p.reflections(&mut g, color, z, normal, specular)?;

@@ -553,45 +553,6 @@ pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     let has = |s: &str| args.iter().any(|a| a == s);
     let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
-    let render_scale = if has("--render-scale") {
-        let percent = arg("--render-scale")
-            .and_then(|v| v.to_str()?.parse::<u8>().ok())
-            .ok_or("--render-scale expects 50..100")?;
-        sashiko_renderer::RenderScale::percent(percent)?
-    } else {
-        sashiko_renderer::RenderScale::default()
-    };
-    use sashiko_renderer::passes::temporal::TemporalQuality;
-    let quality = if has("--temporal-quality") {
-        match arg("--temporal-quality")
-            .as_deref()
-            .and_then(|v| v.to_str())
-        {
-            Some("performance") => TemporalQuality::Performance,
-            Some("balanced") => TemporalQuality::Balanced,
-            Some("high") => TemporalQuality::High,
-            _ => return Err("--temporal-quality expects performance, balanced or high".into()),
-        }
-    } else {
-        TemporalQuality::default()
-    };
-    let budget = if has("--target-gpu-ms") {
-        let ms = arg("--target-gpu-ms")
-            .and_then(|v| v.to_str()?.parse::<f64>().ok())
-            .ok_or("--target-gpu-ms expects milliseconds")?;
-        Some(resolution::Budget::new(ms, render_scale)?)
-    } else {
-        None
-    };
-    let reconstruction = scene::Reconstruction {
-        alternatives: budget
-            .as_ref()
-            .map_or(&[], resolution::Budget::alternatives),
-        scale: render_scale,
-        quality,
-        supersampled: has("--supersampled-history"),
-        fxaa: has("--fxaa"),
-    };
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
@@ -607,6 +568,7 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return Err("build with --features review for a world review session".into());
     }
+    let reconstruction = resolution::Settings::parse(&args)?;
     let auto = has("--tour") || has("--replay") || has("--record");
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
@@ -851,7 +813,7 @@ pub fn run() -> Result<()> {
         backend,
         window_config,
         camera,
-        reconstruction,
+        &reconstruction,
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),
         !has("--no-vfx"),
@@ -898,7 +860,7 @@ pub fn run() -> Result<()> {
     #[cfg(not(all(feature = "qa", feature = "capture")))]
     let sound = live_audio();
     let mut session = Session {
-        budget,
+        budget: reconstruction.budget,
         native,
         renderer,
         view,

@@ -365,6 +365,27 @@ mod tests {
     }
 
     #[test]
+    fn temporal_depth_is_independent_of_positive_homogeneous_scale() {
+        let matrix = [
+            [1.5, 0., 0., 0.],
+            [0., -2., 0., 0.],
+            [0.25, -0.125, -1.125, -1.],
+            [0., 0., -1.125, 0.],
+        ];
+        for factor in [0.25, 8.] {
+            let input = ViewInput::new(
+                matrix.map(|column| column.map(|v| v * factor)),
+                [0.; 3],
+                [0., 0., -1.],
+                [1., 9.],
+                Projection::Perspective,
+            )
+            .unwrap();
+            assert_eq!(input.unit_clip_depth().unwrap().clip_from_world(), matrix);
+        }
+    }
+
+    #[test]
     fn symmetric_perspective_accepts_either_forward_axis() {
         for forward_z in [-1.0, 1.0] {
             assert!(
