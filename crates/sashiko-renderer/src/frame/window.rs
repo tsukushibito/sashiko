@@ -47,13 +47,19 @@ struct CaptureBuffer {
     plane: super::CapturePlane,
     exposure: Option<super::DisplayExposure>,
     bytes: Vec<u8>,
-    pending: Option<(
-        FrameId,
-        sashiko_renderer_core::graph::PassHandle,
-        u64,
-        [u32; 2],
-    )>,
+    depth: Option<Vec<u8>>,
+    depth_ready: Option<([u32; 2], usize)>,
+    pending: Option<PendingCapture>,
     ready: Option<(u64, [u32; 2], usize)>,
+}
+
+#[cfg(feature = "window-capture")]
+struct PendingCapture {
+    frame: FrameId,
+    pixels: sashiko_renderer_core::graph::PassHandle,
+    tag: u64,
+    size: [u32; 2],
+    depth: Option<(sashiko_renderer_core::graph::PassHandle, [u32; 2])>,
 }
 
 #[cfg(feature = "window-capture")]
@@ -62,9 +68,11 @@ impl CaptureBuffer {
         let size = usize::try_from(u64::from(extent[0]) * u64::from(extent[1]))?
             .checked_mul(4)
             .ok_or("window capture dimensions overflow")?;
-        if size > self.bytes.len() {
-            self.bytes.try_reserve_exact(size - self.bytes.len())?;
-            self.bytes.resize(size, 0);
+        for buf in std::iter::once(&mut self.bytes).chain(self.depth.iter_mut()) {
+            if size > buf.len() {
+                buf.try_reserve_exact(size - buf.len())?;
+                buf.resize(size, 0);
+            }
         }
         Ok(())
     }
@@ -368,18 +376,31 @@ impl WindowRenderer {
             let _measured = super::resolve_feedback(&mut self.renderer.eye, feedback, &mut result)?;
             #[cfg(feature = "window-capture")]
             if let Some(buffer) = &mut self.capture
-                && buffer.pending.is_some_and(|pending| pending.0 == id)
-                && let Some((_, pixels, tag, extent)) = buffer.pending.take()
+                && buffer
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.frame == id)
+                && let Some(pending) = buffer.pending.take()
             {
-                let size = result.readback_len(pixels)?;
+                let size = result.readback_len(pending.pixels)?;
                 let out = buffer
                     .bytes
                     .get_mut(..size)
                     .ok_or("window capture exceeded preparation")?;
                 buffer.exposure =
-                    _measured.filter(|_| buffer.plane == super::CapturePlane::DisplayColor);
-                result.readback_into(pixels, out)?;
-                buffer.ready = Some((tag, extent, size));
+                    _measured.filter(|_| buffer.plane != super::CapturePlane::SceneDepth);
+                result.readback_into(pending.pixels, out)?;
+                if let Some((depth, extent)) = pending.depth {
+                    let len = result.readback_len(depth)?;
+                    let out = buffer
+                        .depth
+                        .as_mut()
+                        .and_then(|b| b.get_mut(..len))
+                        .ok_or("window depth exceeded preparation")?;
+                    result.readback_into(depth, out)?;
+                    buffer.depth_ready = Some((extent, len));
+                }
+                buffer.ready = Some((pending.tag, pending.size, size));
             }
         }
         Ok(true)
@@ -464,10 +485,17 @@ impl WindowRenderer {
         )
     }
 
-    /// Prepare one readback at an explicit idle/change boundary.
+    /// Prepare one capture slot at an explicit idle/change boundary. Only
+    /// paired captures need a second concurrent D32 readback reservation.
     #[cfg(feature = "window-capture")]
-    pub fn prepare_capture(&mut self, assets: SceneAssets<'_>) -> PipelineResult<()> {
-        if self.capture.is_some() {
+    pub fn prepare_capture(&mut self, assets: SceneAssets<'_>, paired: bool) -> PipelineResult<()> {
+        if paired && self.renderer.config.samples != sashiko_renderer_core::graph::SampleCount::X1 {
+            return Err("paired capture needs single-sample scene depth".into());
+        }
+        if let Some(buffer) = &self.capture {
+            if paired && buffer.depth.is_none() {
+                return Err("prepare paired capture at the initial change boundary".into());
+            }
             return Ok(());
         }
         self.ready_for_change()?;
@@ -475,6 +503,8 @@ impl WindowRenderer {
             plane: super::CapturePlane::DisplayColor,
             exposure: None,
             bytes: Vec::new(),
+            depth: paired.then(Vec::new),
+            depth_ready: None,
             pending: None,
             ready: None,
         };
@@ -485,7 +515,7 @@ impl WindowRenderer {
         let FrameDestination::Window(config) = self.renderer.destination else {
             return Err("expected a window presentation target".into());
         };
-        self.renderer.destination = FrameDestination::CaptureWindow(config);
+        self.renderer.destination = FrameDestination::CaptureWindow(config, paired);
         if let Err(err) = self.renderer.reconfigure(self.renderer.camera, assets) {
             self.renderer.destination = FrameDestination::Window(config);
             return Err(err);
@@ -514,7 +544,12 @@ impl WindowRenderer {
         if !self.capture_available() {
             return Err("window capture slot unavailable".into());
         }
-        if plane == super::CapturePlane::SceneDepth
+        if plane == super::CapturePlane::DisplayAndDepth
+            && self.capture.as_ref().is_none_or(|b| b.depth.is_none())
+        {
+            return Err("paired capture was not prepared".into());
+        }
+        if plane != super::CapturePlane::DisplayColor
             && self.renderer.config.samples != sashiko_renderer_core::graph::SampleCount::X1
         {
             return Err("multisampled view has no single-sample scene depth".into());
@@ -535,6 +570,12 @@ impl WindowRenderer {
                 plane: buffer.plane,
                 exposure: buffer.exposure,
                 bytes: &buffer.bytes[..size],
+                scene_depth: buffer.depth_ready.take().map(|(extent, n)| {
+                    (
+                        extent,
+                        &buffer.depth.as_ref().expect("paired capture prepared")[..n],
+                    )
+                }),
             })
         }))
     }
@@ -577,16 +618,28 @@ impl WindowRenderer {
             #[cfg(feature = "window-capture")]
             let readback = if let Some((tag, plane)) = tag {
                 let (source, size) = match plane {
-                    super::CapturePlane::DisplayColor => (image.raw_image(), frame.output_extent),
+                    super::CapturePlane::DisplayColor | super::CapturePlane::DisplayAndDepth => {
+                        (image.raw_image(), frame.output_extent)
+                    }
                     super::CapturePlane::SceneDepth => (
                         frame.depth.ok_or("frame has no scene depth")?,
                         frame.camera.extent,
                     ),
                 };
+                let depth = if plane == super::CapturePlane::DisplayAndDepth {
+                    let source = frame.depth.ok_or("frame has no scene depth")?;
+                    Some((
+                        frame.graph().readback_image(super::PAIRED_DEPTH, source)?,
+                        frame.camera.extent,
+                    ))
+                } else {
+                    None
+                };
                 Some((
                     frame.graph().readback_image(super::READBACK, source)?,
                     tag,
                     size,
+                    depth,
                 ))
             } else {
                 None
@@ -604,9 +657,15 @@ impl WindowRenderer {
                 eye.accept(&submission, update)?;
             }
             #[cfg(feature = "window-capture")]
-            if let Some(readback) = readback {
+            if let Some((pixels, tag_id, size, depth)) = readback {
                 let buffer = self.capture.as_mut().expect("capture prepared");
-                buffer.pending = Some((submission.id(), readback.0, readback.1, readback.2));
+                buffer.pending = Some(PendingCapture {
+                    frame: submission.id(),
+                    pixels,
+                    tag: tag_id,
+                    size,
+                    depth,
+                });
                 buffer.plane = tag.expect("requested capture").1;
             }
             (submission, feedback)

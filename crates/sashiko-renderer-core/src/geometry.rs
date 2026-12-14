@@ -171,6 +171,10 @@ impl GeometryData {
     pub fn vertex_bytes(&self) -> &[u8] {
         &self.vertices
     }
+    /// The source triangle list, in the same little-endian order as uploads.
+    pub fn index_bytes(&self) -> &[u8] {
+        &self.indices
+    }
     pub fn vertex_stride(&self) -> u32 {
         self.vertex_stride
     }

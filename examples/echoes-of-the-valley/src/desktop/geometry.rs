@@ -1,4 +1,4 @@
-use echoes_of_the_valley::valley::{self, Layout, Surface, ground};
+use echoes_of_the_valley::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     mesh::{JointWeights, MeshData},
@@ -62,12 +62,23 @@ fn terrain_sample(p: Vec3, height: impl Fn(f32, f32) -> f32, uv: [f32; 2]) -> Pb
 
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
 /// neighbours change resolution independently.
-pub fn proxy(i: usize) -> Result<MeshData> {
+pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
     let r = valley::cell(i);
+    // Edited cells keep every 2 m sample, including odd lattice addresses.
+    // Preserve the original 4 m distant mesh on untouched terrain.
+    let edited = layout.changed(&Layout::default(), r);
+    let ground = |x, z| {
+        if edited {
+            layout.height(x, z)
+        } else {
+            valley::ground(x, z)
+        }
+    };
+    let segments = if edited { 50 } else { 25 };
     let grid = sashiko::physics::HeightGrid::sample(
         Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
-        25,
-        4.,
+        segments,
+        100. / segments as f32,
         ground,
     )?;
     let mut v: Vec<_> = grid
@@ -76,12 +87,14 @@ pub fn proxy(i: usize) -> Result<MeshData> {
         .map(|&p| terrain_vertex(p, ground))
         .collect();
     let mut indices = grid.triangles().as_flattened().to_vec();
-    for j in 0..25u32 {
+    let n = segments as u32;
+    let stride = n + 1;
+    for j in 0..n {
         for (a, b) in [
             (j, j + 1),
-            (650 + j, 651 + j),
-            (j * 26, j * 26 + 26),
-            (j * 26 + 25, j * 26 + 51),
+            (n * stride + j, n * stride + j + 1),
+            (j * stride, (j + 1) * stride),
+            (j * stride + n, (j + 1) * stride + n),
         ] {
             let k = v.len() as u32;
             for index in [a, b] {

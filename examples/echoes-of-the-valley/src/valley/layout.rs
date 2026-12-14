@@ -135,7 +135,7 @@ impl Layout {
     pub fn height(&self, x: f32, z: f32) -> f32 {
         self.terrain.height([x * 0.5, z * 0.5], original)
     }
-    pub(super) fn changed(&self, other: &Self, r: RegionId) -> bool {
+    pub fn changed(&self, other: &Self, r: RegionId) -> bool {
         let inside = |&([x, z], _): &([i16; 2], i16)| {
             // Include the one-ring stencil used for boundary normals.
             (i32::from(x) - (r.x - 2) * 50).abs() <= 26

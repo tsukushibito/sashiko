@@ -27,6 +27,12 @@ pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
     Ok((revision, Layout::from_layers(&layers)?))
 }
 
+#[cfg(feature = "review")]
+pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
+    let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
+    Ok((revision, Layout::from_layers(&layers)?, layers))
+}
+
 #[cfg(feature = "world-tools")]
 pub fn edit(
     base: &Layers,
