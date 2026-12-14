@@ -81,8 +81,15 @@ impl<'a> LocalTracks<'a> {
         })
     }
 
-    /// Expand into caller-provided frame-major storage at preparation only.
-    pub fn expand(&self, rest: &[RestJoint], out: &mut [Trs]) -> io::Result<()> {
+    /// Expand directly into frame-major runtime storage. Scratch is bounded
+    /// by one joint's frame count, independent of the number of joints.
+    /// Discard the output on error.
+    pub fn expand<T>(
+        &self,
+        rest: &[RestJoint],
+        out: &mut [T],
+        pack: impl Fn(Trs) -> T,
+    ) -> io::Result<()> {
         if self.joints == 0
             || rest.len() != self.joints
             || out.is_empty()
@@ -92,16 +99,20 @@ impl<'a> LocalTracks<'a> {
         }
         let mut data = self.data;
         let frames = out.len() / self.joints;
+        let mut samples = vec![rest[0].local; frames];
         for (joint, bind) in rest.iter().enumerate() {
             read_channel(&mut data, frames, bind.local.translation, |i, v| {
-                out[i * self.joints + joint].translation = v
+                samples[i].translation = v
             })?;
             read_channel(&mut data, frames, bind.local.rotation, |i, v| {
-                out[i * self.joints + joint].rotation = v
+                samples[i].rotation = v
             })?;
             read_channel(&mut data, frames, bind.local.scale, |i, v| {
-                out[i * self.joints + joint].scale = v
+                samples[i].scale = v
             })?;
+            for (dest, &value) in out[joint..].iter_mut().step_by(self.joints).zip(&samples) {
+                *dest = pack(value);
+            }
         }
         if !data.is_empty() {
             return Err(invalid("trailing motion data"));

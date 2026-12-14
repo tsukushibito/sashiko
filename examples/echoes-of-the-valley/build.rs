@@ -27,13 +27,14 @@ fn main() {
         .values()
         .map(|value| (value, "sclip"));
     let mut keys = std::collections::BTreeSet::new();
-    let mut source = String::from("fn embedded(key:&str)->std::io::Result<Vec<u8>>{ match key {\n");
+    let mut source =
+        String::from("fn embedded(key:&str)->std::io::Result<&'static [u8]>{ match key {\n");
     for (id, kind) in clips.chain([(&set["rig"], "srig")]) {
         let id = id.as_str().unwrap();
         assert!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
         let key = format!("{id}.{kind}");
         if keys.insert(key.clone()) {
-            writeln!(source, r#""{key}" => Ok(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../characters/{key}")).to_vec()),"#).unwrap();
+            writeln!(source, r#""{key}" => Ok(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../characters/{key}"))),"#).unwrap();
         }
     }
     source.push_str("_=> Err(std::io::ErrorKind::NotFound.into())} }");

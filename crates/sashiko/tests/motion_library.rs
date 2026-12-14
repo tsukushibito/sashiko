@@ -113,7 +113,7 @@ fn sharing_is_by_rest_skeleton_and_clip_not_mesh_or_name() {
         .prepare(&manifest(first, 1), &["walk", "same"], &mut fetch)
         .unwrap();
     let variant = bank
-        .prepare(&manifest(first, 2), &["walk"], |_| panic!("duplicate load"))
+        .prepare::<&[u8]>(&manifest(first, 2), &["walk"], |_| panic!("duplicate load"))
         .unwrap();
     assert!(Arc::ptr_eq(original.rig(), variant.rig()));
     assert!(Arc::ptr_eq(

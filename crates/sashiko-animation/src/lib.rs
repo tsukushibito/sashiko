@@ -82,13 +82,19 @@ impl Skeleton {
 }
 
 /// Frame-major local translation, rotation and positive scale.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalPose {
     translation: Vec3,
     rotation: Quat,
     scale: Vec3,
 }
 impl LocalPose {
+    pub const IDENTITY: Self = Self {
+        translation: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        scale: Vec3::ONE,
+    };
+
     /// A local transform with an XYZW quaternion. Clip preparation validates its components.
     pub fn new(translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> Self {
         Self {
@@ -102,9 +108,15 @@ impl LocalPose {
         Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
     fn blend(self, to: Self, t: f32) -> Self {
+        // Constant channels (notably helper and finger joints) are common
+        // across clips. Keep identical rotations exact through every layer.
         Self {
             translation: self.translation.lerp(to.translation, t),
-            rotation: self.rotation.slerp(to.rotation, t),
+            rotation: if self.rotation == to.rotation {
+                self.rotation
+            } else {
+                self.rotation.slerp(to.rotation, t)
+            },
             scale: self.scale.lerp(to.scale, t),
         }
     }
@@ -270,12 +282,11 @@ impl ClipTimeline {
         if markers.iter().any(|e| e.frame >= frames) {
             return Err(Invalid("marker outside clip"));
         }
-        let root: Vec<_> = root.into_iter().map(DVec3::from_array).collect();
         markers.sort_by_key(|e| e.frame);
         if !root.is_empty()
             && (frames.checked_add(1) != Some(root.len())
-                || root[0] != DVec3::ZERO
-                || root.iter().any(|v| !v.is_finite()))
+                || root[0] != [0.; 3]
+                || root.iter().flatten().any(|v| !v.is_finite()))
         {
             return Err(Invalid("invalid root translation curve"));
         }
@@ -288,7 +299,7 @@ impl ClipTimeline {
             root: root
                 .into_iter()
                 .map(|p| RootMotion {
-                    translation: p.into(),
+                    translation: p,
                     yaw: 0.,
                 })
                 .collect(),

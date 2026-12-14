@@ -6,11 +6,8 @@ use sashiko::{
     physics::{BodyKind, CapsuleMotor},
     space::MotionInput,
 };
-use sashiko_heap::{CountingAllocator, HeapSnapshot};
-use std::{alloc::System, hint::black_box, mem::size_of, time::Instant};
-
-#[global_allocator]
-static HEAP: CountingAllocator<System> = CountingAllocator::new(System);
+use sashiko_heap::HeapSnapshot;
+use std::{hint::black_box, mem::size_of, time::Instant};
 
 fn stats(ns: &mut [u128]) -> (u128, u128) {
     ns.sort_unstable();

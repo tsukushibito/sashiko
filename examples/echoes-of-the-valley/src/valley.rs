@@ -584,11 +584,6 @@ mod tests {
     use super::*;
 
     #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
-    #[global_allocator]
-    static HEAP: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
-        sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
-
-    #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
     #[test]
     #[ignore = "run alone to isolate process-wide allocation counters"]
     fn profile_collision_loads() {

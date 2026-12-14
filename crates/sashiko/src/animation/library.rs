@@ -87,12 +87,10 @@ impl MotionRig {
             .checked_mul(timeline.frames())
             .filter(|&n| n <= budget)
             .ok_or("motion sample budget exceeded")?;
-        let mut values = vec![self.rest.joints[0].local; count];
-        tracks.expand(&self.rest.joints, &mut values)?;
-        let local = values
-            .into_iter()
-            .map(|v| LocalPose::new(v.translation, v.rotation, v.scale))
-            .collect();
+        let mut local = vec![LocalPose::IDENTITY; count];
+        tracks.expand(&self.rest.joints, &mut local, |v| {
+            LocalPose::new(v.translation, v.rotation, v.scale)
+        })?;
         Ok(PoseClip::from_timeline(
             self.skeleton.clone(),
             local,
@@ -139,11 +137,11 @@ impl AnimationLibrary {
 
     /// Load from a pack or memory. A failed request cannot publish a partial set
     /// or consume a caller's budget.
-    pub fn prepare(
+    pub fn prepare<B: AsRef<[u8]>>(
         &mut self,
         manifest: &[u8],
         selection: &[&str],
-        mut read: impl FnMut(&str) -> std::io::Result<Vec<u8>>,
+        mut read: impl FnMut(&str) -> std::io::Result<B>,
     ) -> CatalogResult<MotionSet> {
         let file: Manifest = serde_json::from_slice(manifest)?;
         if file.version != 1
@@ -157,7 +155,7 @@ impl AnimationLibrary {
             rig.clone()
         } else {
             let bytes = checked_read(file.rig, "srig", &mut read)?;
-            Arc::new(MotionRig::decode(file.rig, &bytes)?)
+            Arc::new(MotionRig::decode(file.rig, bytes.as_ref())?)
         };
         let parents = rig.skeleton.parents();
         for (role, chain) in &file.chains {
@@ -185,7 +183,7 @@ impl AnimationLibrary {
                 c.clone()
             } else {
                 let bytes = checked_read(id, "sclip", &mut read)?;
-                let clip = Arc::new(rig.decode_clip(&bytes, remaining)?);
+                let clip = Arc::new(rig.decode_clip(bytes.as_ref(), remaining)?);
                 remaining -= clip.timeline().frames() * rig.skeleton.joint_count();
                 pending.insert(id, clip.clone());
                 clip
@@ -204,14 +202,14 @@ impl AnimationLibrary {
     }
 }
 
-fn checked_read(
+fn checked_read<B: AsRef<[u8]>>(
     id: Digest,
     ext: &str,
-    read: &mut impl FnMut(&str) -> std::io::Result<Vec<u8>>,
-) -> CatalogResult<Vec<u8>> {
+    read: &mut impl FnMut(&str) -> std::io::Result<B>,
+) -> CatalogResult<B> {
     let key = format!("{id}.{ext}");
     let data = read(&key)?;
-    if Digest::of(&data) != id {
+    if Digest::of(data.as_ref()) != id {
         return Err(format!("motion content digest mismatch: {key}").into());
     }
     Ok(data)
@@ -241,16 +239,16 @@ impl MotionSet {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.clips.keys().map(String::as_str)
     }
-    pub fn load_mesh(
+    pub fn load_mesh<B: AsRef<[u8]>>(
         &self,
-        mut read: impl FnMut(&str) -> std::io::Result<Vec<u8>>,
+        mut read: impl FnMut(&str) -> std::io::Result<B>,
     ) -> CatalogResult<MeshBinding> {
         let data = checked_read(
             self.mesh.ok_or("no mesh in motion set")?,
             "smesh",
             &mut read,
         )?;
-        let mesh = SkinBinding::decode(&data)?;
+        let mesh = SkinBinding::decode(data.as_ref())?;
         if mesh.skeleton != self.rig.id {
             return Err("mesh refers to a different rest skeleton".into());
         }

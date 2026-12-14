@@ -547,6 +547,11 @@ impl Game {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "memory-profiling")]
+    #[global_allocator]
+    static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
+        sashiko_heap::CountingAllocator::new(std::alloc::System);
+
     fn advance(g: &mut Game, input: Input) {
         while !g.tick(input) {
             std::thread::yield_now()
