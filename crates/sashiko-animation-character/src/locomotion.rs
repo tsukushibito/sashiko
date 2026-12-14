@@ -84,7 +84,7 @@ impl Gaits {
 #[derive(Clone)]
 pub struct Locomotion {
     gaits: Arc<Gaits>,
-    stride: Option<[f32; 2]>,
+    stride: Option<[f32; 3]>,
     position: f64,
     compensation: f64,
     weight: f32,
@@ -119,9 +119,11 @@ impl Locomotion {
             weight: 0.,
         }
     }
-    /// Drive phase by collision-resolved metres per cycle at each gait.
+    /// Drive phase by collision-resolved distance. Supply metres per cycle
+    /// at very low, walking and jogging speeds. The first value allows short
+    /// steps when a directional pose is blending towards idle.
     /// Omit this setting for authored-time locomotion.
-    pub fn with_stride(mut self, metres: [f32; 2]) -> Result<Self, AnimationError> {
+    pub fn with_stride(mut self, metres: [f32; 3]) -> Result<Self, AnimationError> {
         if !metres.into_iter().all(|m| m.is_finite() && m > 0.) {
             return Err(AnimationError::Invalid("invalid gait stride"));
         }
@@ -200,8 +202,13 @@ impl Locomotion {
         let frames = walk.frames() as f64;
         let walk_rate = f64::from(walk.sample_rate().get());
         let jog_rate = f64::from(jog.sample_rate().get()) * frames / jog.frames() as f64;
-        let frame_rate = if let Some([a, b]) = self.stride {
-            let metres = f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(weight);
+        let frame_rate = if let Some([slow, walk, jog]) = self.stride {
+            let (a, b, t) = if speed < self.gaits.walk_speed {
+                (slow, walk, speed / self.gaits.walk_speed)
+            } else {
+                (walk, jog, weight)
+            };
+            let metres = f64::from(a) * (1. - f64::from(t)) + f64::from(b) * f64::from(t);
             frames * f64::from(speed) / metres
         } else {
             walk_rate + (jog_rate - walk_rate) * f64::from(weight)
@@ -251,10 +258,15 @@ impl Locomotion {
         let count = usize::try_from(count)
             .map_err(|_| AnimationError::EventCapacity { required: count })?;
         let jog_phase = |p| self.gaits.sync.as_ref().map_or(p, |s| s.map(p));
-        let walk_delta = walk.phase_motion(before, after)?;
-        let jog_delta = jog.phase_motion(jog_phase(before), jog_phase(after))?;
-        let blend = f64::from(weight);
-        let motion = walk_delta.lerp(jog_delta, blend);
+        let walk_delta = || walk.phase_motion(before, after);
+        let jog_delta = || jog.phase_motion(jog_phase(before), jog_phase(after));
+        let motion = if weight == 0. {
+            walk_delta()?
+        } else if weight == 1. {
+            jog_delta()?
+        } else {
+            walk_delta()?.lerp(jog_delta()?, f64::from(weight))
+        };
         self.compensation = compensation;
         self.position = next;
         self.weight = weight;
@@ -307,6 +319,47 @@ mod tests {
         );
         assert_eq!(movement.motion.translation, [8., 0., 0.]);
         assert_eq!(player.advance(2.).unwrap().events().next(), Some(2));
+    }
+
+    #[test]
+    fn short_steps_stop_and_changes_of_gait_keep_one_contact_clock() {
+        let gait = |frames, hz| {
+            let clip = track(frames, hz, 7);
+            let markers = clip.markers().to_vec();
+            clip.with_sync_markers(markers).unwrap()
+        };
+        let gaits = Gaits::from_timelines(
+            gait(4, 24),
+            Some(gait(8, 30)),
+            2.,
+            4.,
+            4.try_into().unwrap(),
+        )
+        .unwrap();
+        let mut player = Locomotion::new(gaits).with_stride([1., 2., 4.]).unwrap();
+        assert!(player.clone().with_stride([0., 2., 4.]).is_err());
+        // 1 m/s interpolates to a 1.5 m cycle. The next contact is at 1/4.
+        assert_eq!(player.advance(1.).unwrap().event_count(), 0);
+        assert_eq!(player.sample().0, 1. / 6.);
+        player.advance(0.).unwrap();
+        assert_eq!(player.sample().0, 1. / 6.);
+        assert_eq!(
+            player.advance(0.4).unwrap().events().collect::<Vec<_>>(),
+            [8]
+        );
+        assert!((player.sample().1 - 0.125).abs() < 1e-7);
+        for speed in [2., 3.] {
+            assert_eq!(player.advance(speed).unwrap().event_count(), 0);
+        }
+        assert_eq!(
+            player.advance(4.).unwrap().events().collect::<Vec<_>>(),
+            [7]
+        );
+        assert_eq!(player.advance(0.).unwrap().event_count(), 0);
+        let mut reset = player.restarted();
+        assert_eq!(reset.sample(), (0., 0., 0.));
+        assert_eq!(reset.advance(4.).unwrap().events().collect::<Vec<_>>(), [8]);
+        assert_eq!(reset.sample(), (0.25, 0.125, 1.));
     }
 
     #[test]

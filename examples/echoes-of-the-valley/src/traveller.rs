@@ -6,7 +6,7 @@ use sashiko::{
         PlantSettings, PoseWorkspace,
         character::{
             Action, ActionClip, ActionSet, AirClips, Character, DirectionalPose, DirectionalSet,
-            Gaits, Locomotion, Notification, Slot, TravelState,
+            Gaits, Interrupt, Locomotion, Notification, Slot, TravelState,
         },
     },
     math::{Pose3, Rotation3, Vec3},
@@ -112,7 +112,10 @@ impl Assets {
                 },
                 priority: 1,
                 slot: Slot::Upper,
-                interrupt: Some(0..48),
+                interrupt: Some(Interrupt {
+                    window: 0..u64::MAX,
+                    restart: true,
+                }),
                 fade_ticks: 5,
             },
         ])?;
@@ -196,7 +199,7 @@ impl Traveller {
         Self {
             actor: Character::new(
                 Locomotion::new(a.gaits.clone())
-                    .with_stride([1.7, 2.65])
+                    .with_stride([0.76, 1.7, 2.65])
                     .unwrap(),
                 a.layers.clone(),
             ),
@@ -296,9 +299,13 @@ impl Traveller {
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
         let walking = self.base.state() == TravelState::Ground;
+        // A side step covers less ground than a forward stride. Lift the
+        // trailing foot earlier so its ankle stays inside the leg's reach.
+        let lateral = (velocity[0].abs() / speed.max(0.1)).min(1.);
+        let lift = 0.39 - 0.15 * run - 0.10 * lateral * (1. - run);
         self.feet.advance(&mut self.pose, frame, |leg, p| {
             let cycle = (phase - 0.5 * leg as f64).rem_euclid(1.);
-            let planted = speed == 0. || (0.06..0.39 - 0.15 * f64::from(run)).contains(&cycle);
+            let planted = speed == 0. || (0.06..f64::from(lift)).contains(&cycle);
             if grounded && !rolling && (planted || !walking) {
                 FootSupport::cast(world, p, 0.36, 0.4)
             } else {
@@ -320,21 +327,87 @@ mod tests {
         space::MotionInput,
     };
 
-    #[test]
-    fn level_ground_tracks_the_authored_roll_exactly_once() -> Result<()> {
+    fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         world.add_box(
             Pose3::from_translation(-Vec3::Y),
-            Vec3::new(10., 1., 10.),
+            Vec3::new(100., 1., 100.),
             BodyKind::Fixed,
         )?;
-        let mut actor = Traveller::new(0.);
-        let mut driver = ThirdPerson::new(
+        let driver = ThirdPerson::new(
             CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36)?,
             0.,
             MotionSettings::default(),
             Traveller::roll(),
         )?;
+        Ok((world, driver))
+    }
+
+    #[test]
+    fn stance_at_game_speeds_survives_directional_blending() -> Result<()> {
+        for (axes, sprint) in [
+            ([0., 1.], false),
+            ([0., 1.], true),
+            ([0., -1.], false),
+            ([-1., 0.], false),
+            ([1., 0.], false),
+            ([0.7, 0.7], false),
+            ([0., -1.], true),
+            ([1., 0.], true),
+            ([0.5, 0.], false),
+            ([0., 0.2], false),
+            ([0., -0.2], false),
+            ([0.7, -0.7], false),
+            ([0.7, -0.7], true),
+            ([0.7, 0.7], true),
+            ([0.48, 0.56], true),
+        ] {
+            let (world, mut driver) = level_ground()?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            let mut first = [None; 2];
+            let mut locks = 0usize;
+            let mut steps = 0;
+            let mut frames = 0;
+            let mut limited = 0;
+            let mut worst = 0_f32;
+            for _ in 0..300 {
+                let input = MotionInput {
+                    axes,
+                    sprint,
+                    look_at: Some(position - Vec3::Z),
+                    ..Default::default()
+                };
+                let delta = driver.step(&world, &mut position, input, None, |_| true);
+                steps += usize::from(actor.advance(&world, position, &driver, delta, false)?);
+                for (leg, foot) in actor.feet().feet().enumerate() {
+                    if let Some(target) = foot.target {
+                        if first[leg].is_none() {
+                            locks += 1;
+                            first[leg] = Some(target);
+                        }
+                        worst = worst.max((foot.sole - first[leg].unwrap()).length());
+                        limited += usize::from(foot.limited);
+                        frames += 1;
+                    } else {
+                        first[leg] = None;
+                    }
+                }
+            }
+            println!(
+                "{axes:?} sprint={sprint} steps={steps} locks={locks} frames={frames} limited={limited} slip={worst}"
+            );
+            assert!(steps > 0 && frames > 0 && locks.abs_diff(steps) <= 1);
+            assert_eq!(limited, 0);
+            assert!(worst < 0.001);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn level_ground_tracks_the_authored_roll_exactly_once() -> Result<()> {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
         let mut feet = Vec3::ZERO;
         driver.step(&world, &mut feet, MotionInput::default(), None, |_| true);
         let timeline = Traveller::motions().clip("roll")?.timeline();
