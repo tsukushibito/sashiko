@@ -1,6 +1,10 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
 mod ik;
+mod library;
+mod plant;
 pub use ik::{LegIk, LegPose};
+pub use library::{AnimationLibrary, MeshBinding, MotionManifest, MotionRig, MotionSet};
+pub use plant::{FootPlacement, FootSupport, LegChain, PlantSettings, PlantedFoot};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};
@@ -14,8 +18,9 @@ use rig::Rig;
 #[cfg(feature = "rendering")]
 pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, PreparedAnimation};
 pub use sashiko_animation::{
-    Advance, AnimationError, Clip as PoseClip, ClipTimeline, JointMask, LocalBuffer, LocalPose,
-    Marker, PhaseMap, Playback, PoseSample, PoseWorkspace, Skeleton,
+    Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, ContactWindow,
+    JointMask, LocalBuffer, LocalPose, Marker, ModelLayer, MotionWarp, PhaseMap, Playback,
+    PoseBatch, PoseSample, PoseWorkspace, RootMotion, Skeleton, WarpLimits,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -60,7 +65,11 @@ struct Tracks {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sync_markers: Vec<ClipEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contacts: Vec<Contact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     root_translation: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    root_yaw: Vec<f64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -68,6 +77,14 @@ struct Tracks {
 struct ClipEvent {
     frame: usize,
     id: u32,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Contact {
+    joint: usize,
+    start: f64,
+    duration: f64,
 }
 
 /// Serializable clip timing and gameplay tracks for simulation and replay.
@@ -80,7 +97,7 @@ pub struct TimelineAsset {
 }
 impl TimelineAsset {
     pub fn prepare(&self) -> CatalogResult<ClipTimeline> {
-        Ok(ClipTimeline::new(
+        let timeline = ClipTimeline::new(
             self.frames,
             self.hz,
             self.looping,
@@ -94,6 +111,21 @@ impl TimelineAsset {
                 .collect(),
             self.tracks.root_translation.clone(),
         )?
+        .with_contacts(
+            self.tracks
+                .contacts
+                .iter()
+                .map(|c| {
+                    (
+                        c.joint,
+                        ContactWindow {
+                            start: c.start,
+                            duration: c.duration,
+                        },
+                    )
+                })
+                .collect(),
+        )?
         .with_sync_markers(
             self.tracks
                 .sync_markers
@@ -103,7 +135,12 @@ impl TimelineAsset {
                     id: e.id,
                 })
                 .collect(),
-        )?)
+        )?;
+        if self.tracks.root_yaw.is_empty() {
+            Ok(timeline)
+        } else {
+            Ok(timeline.with_root_yaw(self.tracks.root_yaw.clone())?)
+        }
     }
 }
 impl ModelEntry {
@@ -363,6 +400,29 @@ pub struct SkinnedModel {
 }
 
 #[cfg(feature = "rendering")]
+fn render_vertices(
+    data: &[sashiko_asset::skin::SkinVertex],
+) -> PipelineResult<(Vec<PbrVertex>, Vec<JointWeights>)> {
+    let mut vertices = Vec::with_capacity(data.len());
+    let mut weights = Vec::with_capacity(data.len());
+    for vertex in data {
+        let surface = &vertex.surface;
+        vertices.push(PbrVertex::new(
+            surface.position,
+            surface.normal,
+            surface.tangent,
+            surface.uv,
+        )?);
+        weights.push(JointWeights {
+            joints: vertex.joints,
+            weights: vertex.weights,
+        });
+    }
+
+    Ok((vertices, weights))
+}
+
+#[cfg(feature = "rendering")]
 impl SkinnedModel {
     /// Prepare renderer vertices, bind transforms and sampled palettes from a cooked skin.
     pub fn decode(input: &[u8]) -> PipelineResult<Self> {
@@ -372,21 +432,7 @@ impl SkinnedModel {
             .map(Transform::new)
             .collect::<Result<Vec<_>, _>>()?;
         let skeleton = skin.bind_joints.map(Rig::from_bind_joints).transpose()?;
-        let mut vertices = Vec::with_capacity(skin.vertices.len());
-        let mut weights = Vec::with_capacity(skin.vertices.len());
-        for vertex in skin.vertices {
-            let surface = vertex.surface;
-            vertices.push(PbrVertex::new(
-                surface.position,
-                surface.normal,
-                surface.tangent,
-                surface.uv,
-            )?);
-            weights.push(JointWeights {
-                joints: vertex.joints,
-                weights: vertex.weights,
-            });
-        }
+        let (vertices, weights) = render_vertices(&skin.vertices)?;
         Ok(Self {
             skeleton,
             vertices,
@@ -435,7 +481,7 @@ mod tests {
         let mut playback = Playback::new(clip, rate);
         let mut events = [0; 2];
         let advanced = playback.advance_to(3, &mut events)?;
-        assert_eq!(advanced.translation, [1.5, 0., 0.]);
+        assert_eq!(advanced.motion.translation, [1.5, 0., 0.]);
         assert_eq!(&events[..advanced.event_count], &[7, 7]);
         assert_eq!(
             (1..=3)

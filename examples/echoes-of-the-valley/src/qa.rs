@@ -303,7 +303,7 @@ pub fn headless(mut game: Game) -> Result<(), Box<dyn Error>> {
     for _ in 0..12 {
         tick(&mut game, Input::default())?;
     }
-    game.view = game.camera_at_title();
+    game.frame_title();
     let host = headless_host(game);
     serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
     Ok(())

@@ -1,4 +1,4 @@
-"""Prepare the offline game directory. No build script or runtime network access."""
+"""Prepare the offline game directory. No runtime network access."""
 import argparse
 import hashlib
 import json
@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
 from shaders import pack_agx
 from world_review.cook import prepare_world
+import desktop_package
 
 
 def fetch(cache, offline):
@@ -229,6 +230,14 @@ def letters(out):
     shutil.copy(fontdir / "LICENSE_OFL.txt", out)
 
 
+def traveller_mesh():
+    characters = ROOT / "examples/characters"
+    mesh_id = json.loads((characters / "traveller.json").read_bytes())["mesh"]
+    if len(mesh_id) != 64 or any(c not in "0123456789abcdef" for c in mesh_id):
+        raise ValueError("invalid traveller mesh digest")
+    return characters / (mesh_id + ".smesh")
+
+
 def prepare(folder, offline, ui_only):
     cache = folder / "source"
     out = folder / "game"
@@ -239,12 +248,12 @@ def prepare(folder, offline, ui_only):
         region_assets(out)
     letters(out)
     effects(out)
-    for backend in ("d3d12", "vulkan"):
-        renderer = ROOT / "crates/sashiko-renderer"
-        dest = out / "shaders" / backend
-        shutil.copytree(renderer / "standard-shaders" / backend, dest, dirs_exist_ok=True)
-        for file in (renderer / "tests/fixtures/shaders" / backend).glob("canvas*.frag.*"):
-            shutil.copy(file, dest)
+    mesh = traveller_mesh()
+    if hashlib.sha256(mesh.read_bytes()).hexdigest() != mesh.stem:
+        raise ValueError("traveller mesh digest changed")
+    shutil.copy(mesh, out)
+    texture(out, "traveller", Image.open(mesh.parent / "traveller.png").convert("RGBA"))
+    desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
     prepare_world(ROOT, GAME, "valley-world", out, offline)

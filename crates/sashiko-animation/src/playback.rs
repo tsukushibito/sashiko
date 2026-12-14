@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 /// Displacement in the clip's root coordinate system and initialized event slots.
 #[derive(Debug)]
 pub struct Advance {
-    pub translation: [f64; 3],
+    pub motion: RootMotion,
     pub event_count: usize,
 }
 
@@ -31,7 +31,7 @@ impl Track<'_> {
         self.start
             .saturating_add(u64::try_from(duration).unwrap_or(u64::MAX))
     }
-    fn displacement(self, from: u64, to: u64, rate: NonZeroU32) -> DVec3 {
+    fn displacement(self, from: u64, to: u64, rate: NonZeroU32) -> RootMotion {
         self.clip
             .timeline
             .displacement(self.elapsed(from), self.elapsed(to), rate)
@@ -98,7 +98,7 @@ impl ClipTimeline {
         &self.markers
     }
 
-    /// Gameplay events and translation on (from, to]. Capacity failure preserves output.
+    /// Gameplay events and local root motion on (from, to]. Capacity failure preserves output.
     pub fn interval(
         &self,
         from: u64,
@@ -108,7 +108,7 @@ impl ClipTimeline {
     ) -> Result<Advance, AnimationError> {
         let event_count = self.write_events(from, to, rate, events)?;
         Ok(Advance {
-            translation: self.displacement(from, to, rate).to_array(),
+            motion: self.displacement(from, to, rate),
             event_count,
         })
     }
@@ -138,64 +138,8 @@ impl ClipTimeline {
         Ok(count)
     }
 
-    /// Root displacement over unwrapped normalized cycles, including mapped negative phases.
-    pub fn phase_displacement(&self, from: f64, to: f64) -> Result<[f64; 3], AnimationError> {
-        if !from.is_finite() || !to.is_finite() || to < from {
-            return Err(Invalid("invalid phase interval"));
-        }
-        if self.root.is_empty() {
-            return Ok([0.; 3]);
-        }
-        let endpoint = self.root[self.frames];
-        let cursor = |phase: f64| {
-            let (cycle, unit) = if self.looping {
-                (phase.floor(), phase.rem_euclid(1.))
-            } else {
-                (0., phase.clamp(0., 1.))
-            };
-            let frame = unit * self.frames as f64;
-            let i = frame as usize;
-            let value = if i >= self.frames {
-                endpoint
-            } else {
-                self.root[i].lerp(self.root[i + 1], frame.fract())
-            };
-            (cycle, value)
-        };
-        let (a, p) = cursor(from);
-        let (b, q) = cursor(to);
-        Ok((endpoint * (b - a) + (q - p)).to_array())
-    }
-
     pub fn finished_at(&self, tick: u64, rate: NonZeroU32) -> bool {
         !self.looping && self.frame(tick, rate) >= self.frames as u128
-    }
-
-    pub fn translation_at_tick(&self, tick: u64, rate: NonZeroU32) -> [f64; 3] {
-        self.displacement(tick.saturating_sub(1), tick, rate)
-            .to_array()
-    }
-
-    fn displacement(&self, from: u64, to: u64, rate: NonZeroU32) -> DVec3 {
-        if self.root.is_empty() || from == to {
-            return DVec3::ZERO;
-        }
-        let end = self.root[self.frames];
-        let cursor = |tick| {
-            let units = u128::from(tick) * u128::from(self.hz.get());
-            let divisor = u128::from(rate.get());
-            let frame = units / divisor;
-            if !self.looping && frame >= self.frames as u128 {
-                return (0, end);
-            }
-            let cycles = frame / self.frames as u128;
-            let index = (frame % self.frames as u128) as usize;
-            let t = (units % divisor) as f64 / divisor as f64;
-            (cycles, self.root[index].lerp(self.root[index + 1], t))
-        };
-        let (a, p) = cursor(from);
-        let (b, q) = cursor(to);
-        end * ((b - a) as f64) + (q - p)
     }
 }
 
@@ -270,7 +214,7 @@ impl<'a> Playback<'a> {
         let mut delta;
         if let Some(fade) = &self.transition {
             let fade_end = (target.start + fade.duration.get()).min(tick);
-            delta = target.displacement(fade_end, tick, self.rate);
+            delta = RootMotion::IDENTITY;
             // Integrate the displacement on each fixed step. Blending absolute
             // positions would make a walk-to-idle transition slide backwards.
             if !(target.clip.timeline.root.is_empty() && fade.source.clip.timeline.root.is_empty())
@@ -282,9 +226,10 @@ impl<'a> Playback<'a> {
                     let weight = (target.elapsed(step) as f64 + 0.5) / fade.duration.get() as f64;
                     let source_step = fade.source.displacement(step, step + 1, self.rate);
                     let target_step = target.displacement(step, step + 1, self.rate);
-                    delta += source_step.lerp(target_step, weight);
+                    delta = delta.then(source_step.lerp(target_step, weight));
                 }
             }
+            delta = delta.then(target.displacement(fade_end, tick, self.rate));
             if target.elapsed(tick) >= fade.duration.get() {
                 self.transition = None;
             }
@@ -293,7 +238,7 @@ impl<'a> Playback<'a> {
         }
         self.tick = tick;
         Ok(Advance {
-            translation: delta.to_array(),
+            motion: delta,
             event_count,
         })
     }

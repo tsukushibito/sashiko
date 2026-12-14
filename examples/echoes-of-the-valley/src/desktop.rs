@@ -762,7 +762,7 @@ pub fn run() -> Result<()> {
                 std::thread::yield_now();
             }
         }
-        game.view = game.camera_at_title();
+        game.frame_title();
     }
     #[cfg(feature = "editor")]
     let editor =

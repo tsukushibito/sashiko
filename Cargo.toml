@@ -24,6 +24,7 @@ members = [
     "tools/sashiko-asset-cook",
     "tools/worker-budget",
     "examples/renderer-scenes",
+    "examples/animation-lab",
     "examples/echoes-of-the-valley",
     "tools/example-support",
     "crates/sashiko-renderer",
