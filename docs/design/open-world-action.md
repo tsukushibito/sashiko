@@ -195,6 +195,8 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 [時間的合成](../../crates/sashiko-renderer/src/passes/temporal.rs)は透視投影と 1 サンプルの深度を使う。等倍の TAA と低解像度からの時間的アップスケーリングは同じ経路を通る。表示用の色変換前にシーンリニア HDR を復元する。ジッターを除いた格子に履歴を置き、レンズ効果、粒子、ブルーム、表示変換、UI を履歴に混ぜない。空と不透明面を物理カメラで合成するときは、アルファを奥行きに転用する前に空を加える。
 
+[UE5 の Temporal Super Resolution の公開解説](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)にある出力解像度での復元、明滅の判定、遮蔽解除時の過去色の利用、高密度の履歴、動的解像度を、Sashiko の速度画像と RenderGraph に合わせて独自に実装した。High でも以前の場面を保存する追加画像は 1 枚で、静的な面に対するカメラ再投影に限る。速度を持たない半透明の変化には任意のマスクを利用できる。画質と性能の比較対象は[同じゲームの変更前と各設定](../verification/current.md#taa-stability)。
+
 #### 寸法と標本位置
 
 - 3D 描画寸法を `R`、復元用の履歴寸法を `H` とする。通常の `H` は表示寸法。`TemporalPrograms::with_supersampled_history` は縦横をさらに 2 倍にして、線形 HDR の 2×2 の平均を表示に渡す。履歴の画素数と復元処理の対象は 4 倍になる。明示的に表示より大きいシーンを設定したときはその寸法で復元し、従来の表示縮小を使う。

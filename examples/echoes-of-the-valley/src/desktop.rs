@@ -704,10 +704,11 @@ pub fn run() -> Result<()> {
     };
     let host = WindowHost::open(
         "残響の谷    /    ECHOES OF THE VALLEY",
-        if has("--small") {
-            [1280, 720]
-        } else {
-            [1920, 1080]
+        match (has("--small"), has("--4k")) {
+            (false, false) => [1920, 1080],
+            (true, false) => [1280, 720],
+            (false, true) => [3840, 2160],
+            (true, true) => return Err("--small conflicts with --4k".into()),
         },
         controls,
         Duration::from_secs(20),
@@ -965,6 +966,11 @@ pub fn run() -> Result<()> {
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {
         use sashiko_renderer::core::profiling::GpuTiming;
+        println!(
+            "final render resolution {:?} to {:?}",
+            session.renderer.render_extent(),
+            session.size
+        );
         for (graph, _) in profile.finish(session.frames as usize)? {
             let GpuTiming::Available { elapsed, .. } = graph.gpu else {
                 return Err("missing GPU graph time".into());

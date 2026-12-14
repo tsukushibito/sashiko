@@ -8,7 +8,7 @@
 
 ## 残響の谷を遊ぶ
 
-Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-the-valley-win64.zip` があれば、すべて展開し、`echoes-of-the-valley.exe` を開きます。隣の `valley` フォルダーにデータが入っています。起動時のダウンロードはありません。標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。`--vulkan`、`--small`（1280×720）、`--fxaa`、`--mute` を組み合わせられます。
+Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-the-valley-win64.zip` があれば、すべて展開し、`echoes-of-the-valley.exe` を開きます。隣の `valley` フォルダーにデータが入っています。起動時のダウンロードはありません。標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 
 キャンプから花道をたどり、どちらの遺跡からでも調べてみてください。道しるべで次の目的地の方角と距離を確認できます。操作方法はタイトルと休息画面からも見られます。
 
@@ -50,6 +50,7 @@ python -B tools/echoes/package.py $run --with-editor
 ```powershell
 # それぞれ単独で実行。配布版のフォルダーから起動する例
 .\echoes-of-the-valley.exe --render-scale 67
+.\echoes-of-the-valley.exe --4k --render-scale 50
 .\echoes-of-the-valley.exe --render-scale 50 --temporal-quality balanced
 .\echoes-of-the-valley.exe --render-scale 50 --supersampled-history
 .\echoes-of-the-valley.exe --target-gpu-ms 8 --render-scale 83 --vulkan
@@ -57,6 +58,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 | 引数 | 動作 |
 |---|---|
+| `--4k` | 初期出力を 3840×2160 に設定。50% なら 3D は 1920×1080。`--small` と同時には指定できない |
 | `--render-scale 50`〜`100` | 各軸の百分率を整数で指定。既定は 100。端数は四捨五入 |
 | `--temporal-quality high` | 既定。細い輪郭と、遮蔽物の後ろから現れる面の復元を優先 |
 | `--temporal-quality balanced` | 履歴のフィルターを短くし、遮蔽解除用の追加画像を省く |
