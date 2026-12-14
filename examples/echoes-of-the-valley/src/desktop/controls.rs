@@ -124,12 +124,16 @@ pub struct Command {
     pub adjust: i32,
 }
 pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
-    let dev = &mut input.devices;
-    let m = dev.take_motion();
+    input.devices.sample(|d| command(d, sensitivity))
+}
+
+pub fn command(dev: &DeviceInput<Act>, sensitivity: u8) -> Command {
+    let m = dev.motion();
     let right = dev.right_stick();
     let left = dev.left_stick();
     let gain = sensitivity as f32 * 0.2;
-    dev.sample(|b| Command {
+    let b = dev.actions();
+    Command {
         input: Input {
             walk: [left.x() + b.axis(Left, Right), -left.y() + b.axis(Down, Up)],
             look: [
@@ -157,7 +161,7 @@ pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
         select: b.pressed(Confirm),
         row: i32::from(b.pressed(Down)) - i32::from(b.pressed(Up)),
         adjust: i32::from(b.pressed(Right)) - i32::from(b.pressed(Left)),
-    })
+    }
 }
 
 #[cfg(test)]

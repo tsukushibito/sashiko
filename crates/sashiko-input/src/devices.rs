@@ -4,6 +4,11 @@ use super::{ActionMap, PointerPhase, Wheel};
 use sashiko_math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum Button {
     Key(u16),
     Mouse(u16),
@@ -83,6 +88,11 @@ pub mod pad {
 
 /// Standard analog sources. Stick components use right/down as positive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum Axis {
     LeftX,
     LeftY,
@@ -93,6 +103,11 @@ pub enum Axis {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub struct PadState {
     pub buttons: u32,
     pub left: Vec2,
@@ -100,7 +115,7 @@ pub struct PadState {
     pub triggers: [f32; 2],
 }
 
-fn finite(v: Vec2) -> bool {
+pub(super) fn finite(v: Vec2) -> bool {
     v.x().is_finite() && v.y().is_finite()
 }
 
@@ -211,6 +226,19 @@ impl<A: Eq + Copy> DeviceInput<A> {
         }
     }
 
+    #[cfg(feature = "automation")]
+    pub(super) fn reset_virtual(&mut self) {
+        self.focus(false);
+        self.focus(true);
+        self.baseline_buttons = false;
+        self.pad_active = false;
+    }
+
+    #[cfg(feature = "automation")]
+    pub(super) fn direct(&mut self, action: A, down: bool) {
+        self.actions.direct(action, down);
+    }
+
     pub fn focused(&self) -> bool {
         self.focused
     }
@@ -263,8 +291,8 @@ impl<A: Eq + Copy> DeviceInput<A> {
         }
     }
 
-    pub fn take_wheel(&mut self) -> Wheel {
-        std::mem::take(&mut self.wheel)
+    pub fn wheel(&self) -> Wheel {
+        self.wheel
     }
 
     /// Accumulate raw mouse motion across redraws until a fixed update consumes it.
@@ -274,8 +302,8 @@ impl<A: Eq + Copy> DeviceInput<A> {
         }
     }
 
-    pub fn take_motion(&mut self) -> Vec2 {
-        std::mem::replace(&mut self.motion, Vec2::ZERO)
+    pub fn motion(&self) -> Vec2 {
+        self.motion
     }
 
     pub fn using_gamepad(&self) -> bool {
@@ -322,8 +350,18 @@ impl<A: Eq + Copy> DeviceInput<A> {
         self.pad = next;
     }
 
-    pub fn sample<T>(&mut self, read: impl FnOnce(&ActionMap<Button, A>) -> T) -> T {
-        self.actions.sample(read)
+    pub fn actions(&self) -> &ActionMap<Button, A> {
+        &self.actions
+    }
+
+    /// Expose one immutable tick. Consume edges and all relative deltas
+    /// together, even if a menu ignores some of them.
+    pub fn sample<T>(&mut self, read: impl FnOnce(&Self) -> T) -> T {
+        let value = read(self);
+        self.actions.sample(|_| ());
+        self.motion = Vec2::ZERO;
+        self.wheel = Wheel::default();
+        value
     }
 
     pub fn left_stick(&self) -> Vec2 {
@@ -360,23 +398,23 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(
-            dev.take_wheel(),
+            dev.sample(DeviceInput::wheel),
             Wheel {
                 lines: p + p,
                 pixels: p
             }
         );
-        assert_eq!(dev.take_wheel(), Wheel::default());
+        assert_eq!(dev.sample(DeviceInput::wheel), Wheel::default());
         dev.mouse(PointerPhase::Cancel);
         assert!(dev.cursor().is_none());
-        dev.sample(|m| assert!(m.released(1) && m.held(2)));
+        dev.sample(|m| assert!(m.actions().released(1) && m.actions().held(2)));
         dev.focus(false);
         dev.mouse(PointerPhase::Move(p));
         dev.scroll(Wheel {
             lines: p,
             pixels: p,
         });
-        assert_eq!(dev.take_wheel(), Wheel::default());
+        assert_eq!(dev.sample(DeviceInput::wheel), Wheel::default());
         assert_eq!(dev.cursor(), None);
     }
 
@@ -395,10 +433,10 @@ mod tests {
         dev.button(key::D, true);
         dev.gamepad(Some(pad));
         assert_eq!(dev.analog(4), 1.);
-        dev.sample(|m| assert_eq!(m.presses(), &[2]));
+        dev.sample(|m| assert_eq!(m.actions().presses(), &[2]));
         dev.gamepad(None);
         dev.gamepad(Some(pad));
-        dev.sample(|m| assert!(m.pressed(3)));
+        dev.sample(|m| assert!(m.actions().pressed(3)));
     }
 
     #[test]
@@ -406,8 +444,8 @@ mod tests {
         let mut input = DeviceInput::<u8>::new(&[]);
         input.mouse_motion(Vec2::new(1., -2.));
         input.mouse_motion(Vec2::new(2., 4.));
-        assert_eq!(input.take_motion(), Vec2::new(3., 2.));
-        assert_eq!(input.take_motion(), Vec2::ZERO);
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::new(3., 2.));
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::ZERO);
         input.gamepad(Some(PadState {
             buttons: 1,
             ..PadState::default()
@@ -416,7 +454,7 @@ mod tests {
         input.mouse_motion(Vec2::new(2., 1.));
         assert!(!input.using_gamepad());
         input.focus(false);
-        assert_eq!(input.take_motion(), Vec2::ZERO);
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::ZERO);
     }
     #[test]
     fn disconnect_focus_and_multiple_bindings() {

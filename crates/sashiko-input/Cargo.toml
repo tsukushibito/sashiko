@@ -6,7 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+automation = ["dep:serde"]
+
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 sashiko-math = { version = "0.1.0", path = "../sashiko-math" }
 
 [dev-dependencies]
