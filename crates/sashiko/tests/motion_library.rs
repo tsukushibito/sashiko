@@ -185,6 +185,32 @@ fn selecting_from_one_manifest_is_incremental_and_atomic() {
 }
 
 #[test]
+fn invalid_sockets_and_paths_are_rejected_even_when_the_clip_is_cached() {
+    let mut files = Files::new();
+    let id = rig(&mut files, 1.);
+    let a = clip(&mut files, id, 0.5);
+    let manifest = |path: &[usize]| {
+        let data = serde_json::to_vec(&serde_json::json!({
+            "version": 1, "rig": id, "clips": {"walk": a}, "chains": {"mount": path}
+        }))
+        .unwrap();
+        MotionManifest::parse(&data).unwrap()
+    };
+    let mut library = AnimationLibrary::new(2);
+    let first = library
+        .prepare(&manifest(&[0]), &[], |key| Ok(files[key].as_slice()))
+        .unwrap();
+    for path in [&[][..], &[1], &[0, 0], &[0, 1]] {
+        assert!(
+            library
+                .prepare::<&[u8]>(&manifest(path), &[], |_| panic!("duplicate load"))
+                .is_err()
+        );
+    }
+    assert_eq!(first.endpoint("mount").unwrap(), 0);
+}
+
+#[test]
 fn wrong_rest_pose_and_corrupt_content_fail_before_publication() {
     let mut files = Files::new();
     let first = rig(&mut files, 1.);
