@@ -165,7 +165,7 @@ impl Trip {
             slot: Slot::Full,
             clip: ActionClip::Timeline(dodge),
             priority: 1,
-            interruptible: false,
+            interrupt: None,
             fade_ticks: 0,
         }])?;
         Ok(Self {
@@ -240,7 +240,7 @@ impl Trip {
                 self.markers += 1;
             }
         }
-        let movement = Vec3::X * (direction * step.translation[0] as f32) - Vec3::Y * 0.025;
+        let movement = Vec3::X * (direction * step.motion.translation[0] as f32) - Vec3::Y * 0.025;
         #[cfg(feature = "memory-profiling")]
         let start = Snapshot::now();
         let actual = self

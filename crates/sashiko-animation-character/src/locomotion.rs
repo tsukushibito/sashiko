@@ -1,4 +1,4 @@
-use sashiko_animation::{AnimationError, Clip, ClipTimeline, PhaseMap, Skeleton};
+use sashiko_animation::{AnimationError, Clip, ClipTimeline, PhaseMap, RootMotion, Skeleton};
 use std::{num::NonZeroU32, sync::Arc};
 
 enum Tracks {
@@ -93,7 +93,7 @@ pub struct Movement<'a> {
     markers: &'a [sashiko_animation::Marker],
     start: usize,
     count: usize,
-    pub translation: [f64; 3],
+    pub motion: RootMotion,
 }
 impl Movement<'_> {
     pub fn events(&self) -> impl Iterator<Item = u32> + '_ {
@@ -171,7 +171,7 @@ impl Locomotion {
                 markers: &[],
                 start: 0,
                 count: 0,
-                translation: [0.; 3],
+                motion: RootMotion::IDENTITY,
             });
         }
         let (walk, jog) = self.gaits.tracks.timelines();
@@ -231,11 +231,10 @@ impl Locomotion {
         let count = usize::try_from(count)
             .map_err(|_| AnimationError::EventCapacity { required: count })?;
         let jog_phase = |p| self.gaits.sync.as_ref().map_or(p, |s| s.map(p));
-        let walk_delta = walk.phase_displacement(before, after)?;
-        let jog_delta = jog.phase_displacement(jog_phase(before), jog_phase(after))?;
+        let walk_delta = walk.phase_motion(before, after)?;
+        let jog_delta = jog.phase_motion(jog_phase(before), jog_phase(after))?;
         let blend = f64::from(weight);
-        let translation =
-            std::array::from_fn(|i| walk_delta[i] * (1. - blend) + jog_delta[i] * blend);
+        let motion = walk_delta.lerp(jog_delta, blend);
         self.compensation = compensation;
         self.position = next;
         self.weight = weight;
@@ -243,7 +242,7 @@ impl Locomotion {
             markers,
             start,
             count,
-            translation,
+            motion,
         })
     }
 }
@@ -286,7 +285,7 @@ mod tests {
             movement.events().collect::<Vec<_>>(),
             [11, 10, 11, 10, 11, 10, 11, 10]
         );
-        assert_eq!(movement.translation, [8., 0., 0.]);
+        assert_eq!(movement.motion.translation, [8., 0., 0.]);
         assert_eq!(player.advance(2.).unwrap().events().next(), Some(2));
     }
 

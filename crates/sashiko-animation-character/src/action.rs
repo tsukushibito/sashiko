@@ -25,7 +25,8 @@ pub struct Action {
     pub clip: ActionClip,
     pub slot: Slot,
     pub priority: u32,
-    pub interruptible: bool,
+    /// Elapsed fixed ticks in which a higher-priority action may take over.
+    pub interrupt: Option<std::ops::Range<u64>>,
     /// Fixed ticks of visual fade in and out. Gameplay ownership changes immediately.
     pub fade_ticks: u32,
 }
@@ -39,6 +40,12 @@ impl ActionSet {
             return Err(AnimationError::Invalid(
                 "actions require unique IDs and one-shot clips",
             ));
+        }
+        if actions
+            .iter()
+            .any(|a| a.interrupt.as_ref().is_some_and(|r| r.is_empty()))
+        {
+            return Err(AnimationError::Invalid("empty interrupt window"));
         }
         let mut skeleton = None;
         for action in &actions {
@@ -75,7 +82,7 @@ pub enum Notification {
 }
 #[derive(Debug, PartialEq)]
 pub struct TickResult {
-    pub translation: [f64; 3],
+    pub motion: sashiko_animation::RootMotion,
     pub notifications: usize,
 }
 
@@ -161,7 +168,11 @@ impl Slots {
         }
         for play in [self.upper.active, self.full.active].into_iter().flatten() {
             let old = &actions.0[play.action];
-            let reason = if !old.interruptible {
+            let reason = if !old
+                .interrupt
+                .as_ref()
+                .is_some_and(|range| range.contains(&play.elapsed))
+            {
                 Some(Rejection::Protected)
             } else if incoming.priority <= old.priority {
                 Some(Rejection::Priority)
@@ -266,16 +277,16 @@ impl Character {
                 replay.request(id, &self.actions, &mut emit)?;
             }
         }
-        let translation = if let Some(play) = full {
+        let motion = if let Some(play) = full {
             self.actions.0[play.action]
                 .clip
                 .timeline()
-                .translation_at_tick(play.elapsed + 1, rate)
+                .motion_at_tick(play.elapsed + 1, rate)
         } else {
             for id in movement.events() {
                 emit(Notification::MovementMarker(id));
             }
-            movement.translation
+            movement.motion
         };
         next.upper.update(&self.actions, rate, &mut emit);
         next.full.update(&self.actions, rate, &mut emit);
@@ -283,7 +294,7 @@ impl Character {
         self.slots = next;
         self.locomotion = locomotion;
         Ok(TickResult {
-            translation,
+            motion,
             notifications: count,
         })
     }
@@ -336,6 +347,71 @@ mod tests {
     use crate::Gaits;
     use sashiko_animation::{LocalPose, PoseWorkspace, Skeleton};
     #[test]
+    fn interruption_uses_elapsed_ticks_and_is_atomic_on_notification_failure() {
+        let rate = NonZeroU32::MIN;
+        let gaits = Gaits::from_timelines(
+            ClipTimeline::new(1, rate, true, vec![], vec![]).unwrap(),
+            None,
+            1.,
+            2.,
+            rate,
+        )
+        .unwrap();
+        let action = |id, slot| Action {
+            id,
+            priority: id,
+            slot,
+            interrupt: Some(2..4),
+            fade_ticks: 2,
+            clip: ActionClip::Timeline(
+                ClipTimeline::new(
+                    5,
+                    rate,
+                    false,
+                    vec![sashiko_animation::Marker { frame: 3, id: 9 }],
+                    vec![],
+                )
+                .unwrap(),
+            ),
+        };
+        let actions = ActionSet::new(vec![action(1, Slot::Upper), action(2, Slot::Full)]).unwrap();
+        let mut actor = Character::new(Locomotion::new(gaits), actions);
+        let mut out = [Notification::MovementMarker(0); 2];
+        actor.advance(1, 0., &[1], &mut out).unwrap();
+        let Notification::Started(_, first) = out[0] else {
+            panic!()
+        };
+        actor.advance(2, 0., &[2], &mut out).unwrap();
+        assert_eq!(out[0], Notification::Rejected(2, Rejection::Protected));
+        let saved = out;
+        assert_eq!(
+            actor.advance(3, 0., &[2], &mut out[..1]),
+            Err(AnimationError::EventCapacity { required: 2 })
+        );
+        assert_eq!(actor.tick(), 2);
+        assert_eq!(out, saved);
+        assert_eq!(
+            actor.advance(3, 0., &[2], &mut out).unwrap().notifications,
+            2
+        );
+        assert_eq!(out[0], Notification::Interrupted(first));
+        let Notification::Started(2, second) = out[1] else {
+            panic!()
+        };
+        let mut events = vec![];
+        for tick in 4..=8 {
+            let r = actor.advance(tick, 0., &[], &mut out).unwrap();
+            events.extend_from_slice(&out[..r.notifications]);
+        }
+        assert_eq!(
+            events,
+            [
+                Notification::ActionMarker(second, 9),
+                Notification::Finished(second)
+            ]
+        );
+    }
+    #[test]
     fn one_tick_action_without_a_fade_displays_its_terminal_sample_once() {
         let rig = Skeleton::new(vec![None]).unwrap();
         let clip = |x, looping| {
@@ -354,7 +430,7 @@ mod tests {
             id: 1,
             slot: Slot::Full,
             priority: 0,
-            interruptible: false,
+            interrupt: None,
             fade_ticks: 0,
             clip: ActionClip::Posed {
                 clip: Arc::new(clip(1., false)),

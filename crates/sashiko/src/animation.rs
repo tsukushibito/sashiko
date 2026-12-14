@@ -18,7 +18,7 @@ pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, Pr
 pub use sashiko_animation::{
     Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, JointMask,
     LocalBuffer, LocalPose, Marker, PhaseMap, Playback, PoseBatch, PoseSample, PoseWorkspace,
-    Skeleton,
+    RootMotion, Skeleton,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -64,6 +64,8 @@ struct Tracks {
     sync_markers: Vec<ClipEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     root_translation: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    root_yaw: Vec<f64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -83,7 +85,7 @@ pub struct TimelineAsset {
 }
 impl TimelineAsset {
     pub fn prepare(&self) -> CatalogResult<ClipTimeline> {
-        Ok(ClipTimeline::new(
+        let timeline = ClipTimeline::new(
             self.frames,
             self.hz,
             self.looping,
@@ -106,7 +108,12 @@ impl TimelineAsset {
                     id: e.id,
                 })
                 .collect(),
-        )?)
+        )?;
+        if self.tracks.root_yaw.is_empty() {
+            Ok(timeline)
+        } else {
+            Ok(timeline.with_root_yaw(self.tracks.root_yaw.clone())?)
+        }
     }
 }
 impl ModelEntry {
@@ -447,7 +454,7 @@ mod tests {
         let mut playback = Playback::new(clip, rate);
         let mut events = [0; 2];
         let advanced = playback.advance_to(3, &mut events)?;
-        assert_eq!(advanced.translation, [1.5, 0., 0.]);
+        assert_eq!(advanced.motion.translation, [1.5, 0., 0.]);
         assert_eq!(&events[..advanced.event_count], &[7, 7]);
         assert_eq!(
             (1..=3)

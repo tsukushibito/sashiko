@@ -8,6 +8,8 @@ mod blend;
 pub use blend::{BlendLine, BlendSpace, JointMask, LocalBuffer};
 mod batch;
 pub use batch::{PoseBatch, PoseSample};
+mod root;
+pub use root::RootMotion;
 mod playback;
 pub use playback::{Advance, Playback};
 
@@ -124,7 +126,7 @@ pub struct ClipTimeline {
     looping: bool,
     markers: Vec<Marker>,
     sync: Vec<Marker>,
-    root: Vec<DVec3>,
+    root: Vec<RootMotion>,
 }
 impl Clip {
     /// Optional root translations are cumulative samples at frame boundaries,
@@ -279,7 +281,13 @@ impl ClipTimeline {
             looping,
             markers,
             sync: Vec::new(),
-            root,
+            root: root
+                .into_iter()
+                .map(|p| RootMotion {
+                    translation: p.into(),
+                    yaw: 0.,
+                })
+                .collect(),
         })
     }
     fn frame(&self, tick: u64, rate: NonZeroU32) -> u128 {
