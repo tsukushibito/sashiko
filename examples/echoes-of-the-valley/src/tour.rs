@@ -29,7 +29,9 @@ impl Start {
                     "layout differs from the recording; omit --layout to use the embedded placements",
                 ));
             }
-            game.world.set_layout(self.layout.clone());
+            game.world
+                .set_layout(self.layout.clone())
+                .map_err(io::Error::other)?;
         }
         Ok(())
     }

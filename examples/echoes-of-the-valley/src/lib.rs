@@ -1,6 +1,7 @@
 //! Echoes of the Valley. The window and replay drive this same 60 Hz world.
 pub mod route;
 mod sentinel;
+pub mod streaming;
 pub mod valley;
 
 use sashiko::{
@@ -156,8 +157,12 @@ pub fn wrap(a: f32) -> f32 {
 
 impl Game {
     pub fn new(progress: Progress) -> Self {
+        Self::with_streams(progress, streaming::Streams::new())
+    }
+
+    pub fn with_streams(progress: Progress, streams: streaming::Streams) -> Self {
         let player = at(progress.spawn()) + Vec3::Y * 0.15;
-        let mut world = Valley::new();
+        let mut world = Valley::with_streams(streams);
         if progress.relic {
             world.open_pass();
         }

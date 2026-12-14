@@ -1,6 +1,7 @@
 //! One admission pass per simulation update. Only its remaining upload
 //! allowance can survive a presentation retry.
 use super::*;
+use echoes_of_the_valley::streaming::{AMBIENT, DRAW, FLOOR, MIB};
 // Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
 // Images, generated geometry and a material are all charged before I/O.
 pub(super) const IO: u64 =
@@ -18,10 +19,15 @@ pub(super) const TILE: StreamCost = StreamCost {
     upload_bytes: 0,
     cpu_micros: 0,
 };
-const MIB: u64 = 1024 * 1024;
+pub(super) const PATCH: StreamMemory = StreamMemory::new(TILE.cpu_bytes, TILE.gpu_bytes);
+// Speculation must not crowd out the next foothold, current patch or ambience.
+pub(super) const PREFETCH_MARGIN: StreamMemory = StreamMemory::new(
+    FLOOR.cpu_bytes + PATCH.cpu_bytes + AMBIENT.cpu_bytes,
+    PATCH.gpu_bytes,
+);
 const LIMITS: StreamCost = StreamCost {
-    cpu_bytes: 120 * MIB,
-    gpu_bytes: 96 * MIB,
+    cpu_bytes: DRAW.cpu_bytes,
+    gpu_bytes: DRAW.gpu_bytes,
     io_bytes: IO_SLOTS as u64 * IO,
     upload_bytes: MIB,
     cpu_micros: 1200,
@@ -101,6 +107,10 @@ impl Turn {
             blocked: false,
         }
     }
+    pub(super) fn texture_sent(&mut self, bytes: usize) {
+        self.budget.bytes -= bytes as u64;
+        self.budget.submissions -= 1;
+    }
     pub(super) fn defer(&mut self, e: &AssetPrepareError) -> bool {
         self.blocked = e.capacity().is_some_and(|c| {
             matches!(
@@ -174,6 +184,9 @@ mod tests {
             assert_eq!(turn.budget.bytes, 4096);
             assert_eq!(turn.budget.submissions, 1);
         }
+        turn.texture_sent(3072);
+        assert_eq!(turn.budget.bytes, 1024);
+        assert_eq!(turn.budget.submissions, 0);
         assert!(turn.retry().is_none());
         let mut failed = Turn::new(Work::Terrain, budget);
         assert!(!failed.defer(&capacity(CapacityRecovery::Reconfigure)));

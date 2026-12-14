@@ -2,7 +2,12 @@
 //! single publication. Shared models, the distant proxy and sky remain visible
 //! independently of the I/O and device queues.
 use super::*;
-use sashiko::regions::{RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost};
+use echoes_of_the_valley::streaming::{
+    CELLS, DRAW_IO as IO_SLOTS, FLOOR, Kind, Lease, Loaded, Stage, Streams,
+};
+use sashiko::regions::{
+    RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
+};
 use sashiko_renderer::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
@@ -12,12 +17,12 @@ use sashiko_renderer::{
 
 mod budget;
 mod flowers;
-use budget::{Admission, Turn, Work};
+mod retirement;
 #[cfg(feature = "capture")]
-use budget::{IO, TILE};
+use budget::TILE;
+use budget::{Admission, IO, Turn, Work};
+use retirement::Retirements;
 
-const IO_SLOTS: usize = 2;
-const CELLS: usize = 9;
 const PARTS: usize = 5;
 pub(super) const SLOTS: usize = (CELLS + 1) * PARTS + 2;
 const DIFFUSE: usize = 16384;
@@ -130,6 +135,7 @@ struct Upload {
     next: usize,
     ticket: Option<FrameId>,
     images: [Option<ManagedImage>; 3],
+    lease: Lease,
 }
 
 impl Upload {
@@ -152,6 +158,7 @@ impl Upload {
             }
             match renderer.upload_texture_mips("valley maps", desc, 0..desc.mip_levels, bytes) {
                 Ok((ticket, image)) => {
+                    turn.texture_sent(bytes.len());
                     self.ticket = Some(ticket);
                     self.images[i] = Some(image);
                     self.next = i + 1;
@@ -202,6 +209,7 @@ impl Upload {
             request: self.request,
             candidate,
             patch: Patch {
+                lease: self.lease,
                 surface: self.data.surface,
                 morph: 255,
                 parts,
@@ -223,6 +231,7 @@ struct Patch {
     material: Option<MaterialHandle>,
     environment: Option<EnvironmentMaps>,
     _owners: [Option<ManagedImage>; 3],
+    lease: Lease,
 }
 
 impl Patch {
@@ -255,7 +264,7 @@ impl Patch {
         lib: &mut Library,
         renderer: &mut WindowRenderer,
         cancel: Option<&mut AssetCandidate>,
-    ) -> Result<()> {
+    ) -> Result<Lease> {
         let meshes: [_; PARTS] =
             std::array::from_fn(|i| self.parts[i.min(self.parts.len() - 1)].mesh);
         let pairs: [_; PARTS] =
@@ -272,7 +281,7 @@ impl Patch {
             let mut empty = AssetCandidate::new(&lib.meshes, &lib.materials, &[])?;
             renderer.commit_candidate(&mut empty, &mut lib.meshes, &mut lib.materials, retire)?;
         }
-        Ok(())
+        Ok(self.lease)
     }
 }
 
@@ -284,13 +293,12 @@ struct Transfer {
 type Reply = std::result::Result<Decoded, String>;
 pub(super) struct Cover {
     models: flowers::Flowers,
-    io: RegionLoader<Reply, Arc<Surface>>,
+    io: RegionLoader<Loaded<Reply>, (Arc<Surface>, Lease)>,
     cells: Regions<Patch>,
     upload: Option<Upload>,
     transfer: Option<Transfer>,
     paints: [MaterialHandle; 4],
-    collect: bool,
-    retiring: usize,
+    retiring: Retirements,
     retry: Option<Turn>,
     pressure: u8,
     #[cfg(feature = "capture")]
@@ -315,13 +323,15 @@ impl Cover {
         let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
         Ok(Self {
             models: flowers::Flowers::open(folder)?,
-            io: RegionLoader::with_payload(IO_SLOTS.try_into()?, move |r, s| {
-                Decoded::read(&root, r, s, palette).map_err(|e| e.to_string())
-            })?,
+            io: RegionLoader::with_payload(
+                IO_SLOTS.try_into()?,
+                move |r, (s, lease): (Arc<Surface>, Lease)| {
+                    lease.load(|| Decoded::read(&root, r, s, palette).map_err(|e| e.to_string()))
+                },
+            )?,
             cells: Regions::new(CELLS),
             paints: [palette.soil, palette.cliff, grass, petals],
-            collect: false,
-            retiring: 0,
+            retiring: Retirements::new(),
             retry: None,
             pressure: 0,
             #[cfg(feature = "capture")]
@@ -370,21 +380,20 @@ impl Cover {
         if self.cells.cancel(request) {
             if self.transfer.as_ref().is_some_and(|t| t.request == request) {
                 let mut t = self.transfer.take().unwrap();
-                t.patch.retire(lib, renderer, Some(&mut t.candidate))?;
-                self.retiring += 1;
-                self.collect = true;
+                let lease = t.patch.retire(lib, renderer, Some(&mut t.candidate))?;
+                self.retiring.patch(lease, renderer);
             }
             #[cfg(feature = "capture")]
             {
                 self.counts[2] += 1;
             }
         } else {
-            self.cells
+            let lease = self
+                .cells
                 .retire(request)
                 .unwrap()
                 .retire(lib, renderer, None)?;
-            self.retiring += 1;
-            self.collect = true;
+            self.retiring.patch(lease, renderer);
             #[cfg(feature = "capture")]
             {
                 self.counts[1] += 1;
@@ -424,7 +433,7 @@ impl Cover {
             self.cells.resident().count(),
             self.io.available(),
             self.upload.is_some() || self.transfer.is_some(),
-            self.retiring,
+            self.retiring.patch_count(),
             needs_current,
             self.pressure,
         )?;
@@ -443,15 +452,31 @@ impl Cover {
             if self.cells.requests().any(|r| r.region() == region) {
                 continue;
             }
-            if !admission.request(region == here) {
+            let current = region == here;
+            let margin = if current {
+                FLOOR
+            } else {
+                budget::PREFETCH_MARGIN
+            };
+            let lease = if admission.request(current) {
+                g.world
+                    .streams()
+                    .request(Kind::Patch, budget::PATCH, IO, margin)?
+            } else {
+                None
+            };
+            let Some(lease) = lease else {
                 #[cfg(feature = "capture")]
                 {
                     self.deferred += 1;
+                    if !current {
+                        g.world.streams().diagnostics.wait_for_prefetch();
+                    }
                 }
                 break;
-            }
+            };
             let request = self.cells.request(region).expect("at most nine neighbors");
-            if !self.io.try_start_with(request, surface.clone())? {
+            if !self.io.try_start_with(request, (surface.clone(), lease))? {
                 self.cells.cancel(request);
                 break;
             }
@@ -463,24 +488,9 @@ impl Cover {
         Ok(admission.into_upload_budget())
     }
 
-    fn collect_retired(
-        &mut self,
-        lib: &mut Library,
-        renderer: &mut WindowRenderer,
-    ) -> Result<bool> {
-        if self.collect {
-            if renderer.collect_assets(&mut lib.meshes, &mut lib.materials)? != 0 {
-                return Ok(false);
-            }
-            // Native pools still enforce last use by draws after transfers finish.
-            self.collect = false;
-            self.retiring = 0;
-        }
-        Ok(true)
-    }
-
     fn schedule(
         &mut self,
+        streams: &Streams,
         focus: Vec3,
         lib: &mut Library,
         renderer: &mut WindowRenderer,
@@ -488,32 +498,42 @@ impl Cover {
         if self.upload.is_some() || self.transfer.is_some() {
             return Ok(Some(Work::Terrain));
         }
-        let visitor = self.cells.resident().find_map(|(r, p)| {
-            p.flowers
-                .iter()
-                .any(|f| (f.pos - focus).length() < 85.)
-                .then_some(r.region())
-        });
+        let visitor = {
+            let mut visitors = self.cells.resident().filter_map(|(r, p)| {
+                p.flowers
+                    .iter()
+                    .any(|f| (f.pos - focus).length() < 85.)
+                    .then_some(r.region())
+            });
+            let visitor = visitors.next();
+            #[cfg(feature = "capture")]
+            streams
+                .diagnostics
+                .flowers(usize::from(visitor.is_some()) + visitors.count());
+            visitor
+        };
         match self
             .models
-            .schedule(visitor, lib, renderer, &mut self.collect)?
+            .schedule(visitor, lib, renderer, &mut self.retiring, streams)?
         {
             flowers::Lane::Ready(r) => return Ok(Some(Work::Flowers(r))),
             flowers::Lane::Busy => return Ok(None),
             flowers::Lane::Free => {}
         }
-        let Some((request, result)) = self.io.try_finish()? else {
+        let Some((request, loaded)) = self.io.try_finish()? else {
             return Ok(None);
         };
-        if !self.cells.loading(request) {
+        let Some((result, lease)) = loaded.accept(&mut self.cells, request) else {
             return Ok(None);
-        }
+        };
         let data = result?;
+        lease.stage(Stage::Uploading);
         #[cfg(feature = "capture")]
         if data.plants.is_none() || data.light.is_none() || data.material.is_none() {
             self.counts[4] += 1;
         }
         self.upload = Some(Upload {
+            lease,
             request,
             data,
             next: 0,
@@ -532,12 +552,13 @@ impl Cover {
     ) -> Result<()> {
         self.retry = None;
         let here = id(focus);
+        let transfer_ready = self.retiring.collect(lib, renderer)?;
         if let Some(old) = self.obsolete(g, here) {
             return self.unload(old, lib, renderer);
         }
         let budget = self.admit(g, focus, here)?;
-        if self.collect_retired(lib, renderer)?
-            && let Some(work) = self.schedule(focus, lib, renderer)?
+        if transfer_ready
+            && let Some(work) = self.schedule(g.world.streams(), focus, lib, renderer)?
         {
             self.transfer_once(Turn::new(work, budget), g, lib, renderer)?;
         }
@@ -563,11 +584,26 @@ impl Cover {
         lib: &mut Library,
         renderer: &mut WindowRenderer,
     ) -> Result<()> {
+        #[cfg(feature = "capture")]
+        let before = turn.budget.bytes;
         match turn.work {
             Work::Terrain => self.advance_terrain(&mut turn, g, lib, renderer)?,
             Work::Flowers(r) => self.models.advance(r, lib, renderer, &mut turn)?,
         }
+        #[cfg(feature = "capture")]
+        let stats = (
+            match turn.work {
+                Work::Terrain => Kind::Patch,
+                Work::Flowers(_) => Kind::Flowers,
+            },
+            before - turn.budget.bytes,
+        );
         self.retry = turn.retry();
+        #[cfg(feature = "capture")]
+        g.world
+            .streams()
+            .diagnostics
+            .transfer(stats.0, stats.1, self.retry.is_some());
         Ok(())
     }
 
@@ -608,7 +644,7 @@ impl Cover {
             &mut t.candidate,
             &mut lib.meshes,
             &mut lib.materials,
-            turn.budget,
+            &mut turn.budget,
         ) {
             Ok(poll) if poll.is_pending() => return Ok(()),
             Err(e) if turn.defer(&e) => return Ok(()),
@@ -622,6 +658,7 @@ impl Cover {
             RetireAssets::default(),
         )?;
         let t = self.transfer.take().unwrap();
+        t.patch.lease.stage(Stage::Resident);
         self.cells
             .publish(t.request, g.clock, || Ok::<_, ()>(t.patch))
             .unwrap();

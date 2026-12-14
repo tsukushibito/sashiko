@@ -24,6 +24,8 @@ mod editor;
 mod geometry;
 mod hud;
 mod scene;
+#[cfg(feature = "capture")]
+mod stream_check;
 const VERTICAL_FOV: f32 = 58.;
 use controls::{Command, Controls};
 
@@ -184,6 +186,8 @@ struct Session {
     profile: Option<sashiko::profiling::WindowTimings>,
     #[cfg(feature = "capture")]
     resize_check: Option<u8>,
+    #[cfg(feature = "capture")]
+    stress: Option<stream_check::Reversals>,
     frames: u64,
 }
 fn hz() -> NonZeroU32 {
@@ -197,12 +201,18 @@ impl Session {
         } else {
             self.save.read()?
         };
-        let mut game = Game::new(progress);
-        game.world.set_layout(self.app.game.world.layout().clone());
+        self.restart(progress)
+    }
+
+    fn restart(&mut self, progress: Progress) -> Result<()> {
+        let mut game = Game::with_streams(progress, self.app.game.world.streams().clone());
+        game.world
+            .set_layout(self.app.game.world.layout().clone())?;
         #[cfg(feature = "editor")]
         if let Some(editor) = &mut self.menu.editor {
             editor.active = false;
         }
+        self.deferred = None;
         self.view.reset_effects(&game)?;
         self.app = App::new(game, hz());
         self.renderer.cut_camera(
@@ -407,6 +417,13 @@ impl WindowGame<Controls> for Session {
             self.app
                 .elapsed_ticks(elapsed.min(Duration::from_millis(100)))
         };
+        #[cfg(feature = "capture")]
+        let count = if self.stress.is_some() {
+            self.reverse()?;
+            0
+        } else {
+            count
+        };
         for _ in 0..count {
             let mut cmd = controls::sample(inputs, self.menu.settings.sensitivity);
             if cmd.reload_post || cmd.toggle_post {
@@ -439,7 +456,7 @@ impl WindowGame<Controls> for Session {
         self.view
             .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
         if let Some(sound) = &mut self.sound
-            && let Err(e) = sound.stream(self.menu.focus(g))
+            && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
         {
             eprintln!("audio: {e}");
             self.sound = None;
@@ -639,9 +656,46 @@ pub fn run() -> Result<()> {
     )?;
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
-    let mut game = Game::new(Progress::default());
+    use echoes_of_the_valley::streaming::Streams;
+    #[cfg(not(feature = "capture"))]
+    let streams = Streams::new();
+    #[cfg(feature = "capture")]
+    let streams = if has("--stream-tight") {
+        Streams::constrained()
+    } else {
+        Streams::new()
+    };
+    #[cfg(feature = "capture")]
+    let report_path = arg("--stream-report").map(PathBuf::from);
+    #[cfg(feature = "capture")]
+    let stress = has("--stream-stress");
+    #[cfg(feature = "capture")]
+    {
+        let delay = arg("--stream-delay-ms")
+            .map(|s| s.to_string_lossy().parse::<u64>())
+            .transpose()?
+            .unwrap_or(0);
+        if delay > 1000 || has("--stream-delay-ms") && arg("--stream-delay-ms").is_none() {
+            return Err("--stream-delay-ms expects 0..1000".into());
+        }
+        if has("--stream-tight") && !stress {
+            return Err("--stream-tight requires --stream-stress".into());
+        }
+        if stress && (auto || custom || limit.is_none()) {
+            return Err("--stream-stress needs --frames and the default title scene".into());
+        }
+        if report_path.is_none()
+            && (stress || delay != 0 || has("--stream-fail-once") || has("--stream-report"))
+        {
+            return Err("stream checks require --stream-report FILE".into());
+        }
+        streams
+            .diagnostics
+            .configure(delay, has("--stream-fail-once"));
+    }
+    let mut game = Game::with_streams(Progress::default(), streams.clone());
     if custom {
-        game.world.set_layout(layout.read()?);
+        game.world.set_layout(layout.read()?)?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
@@ -765,6 +819,8 @@ pub fn run() -> Result<()> {
         #[cfg(feature = "capture")]
         resize_check: has("--check-resize").then_some(0),
         #[cfg(feature = "capture")]
+        stress: stress.then(stream_check::Reversals::default),
+        #[cfg(feature = "capture")]
         profile: None,
         #[cfg(feature = "capture")]
         encode: None,
@@ -878,5 +934,31 @@ pub fn run() -> Result<()> {
         }
     }
     report(samples);
+    #[cfg(feature = "capture")]
+    if let Some(path) = report_path {
+        let at_exit = streams.usage().reserved;
+        let audio = session.sound.is_some();
+        let mut summary = serde_json::json!({
+            "backend": if has("--vulkan") { "vulkan" } else { "d3d12" },
+            "size": session.size,
+            "frames": session.frames,
+            "ticks": session.app.game.clock,
+            "progress": session.app.game.progress,
+            "audio": audio,
+            "restarts": session.stress.map_or(0, |r| r.count()),
+            "ready": complete,
+            "before_simulation_drop": at_exit,
+            "presentation": stream_check::timings(samples),
+        });
+        drop(session.sound);
+        drop(session.app);
+        stream_check::finish(&path, streams, &mut summary)?;
+        if has("--stream-tight") && summary["pool"]["deferred"] == 0 {
+            return Err("tight streaming test did not exercise backpressure".into());
+        }
+        if !audio && !has("--mute") {
+            return Err("stream check requested sound but the audio device was unavailable".into());
+        }
+    }
     Ok(())
 }

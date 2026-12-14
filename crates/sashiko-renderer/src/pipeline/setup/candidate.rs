@@ -355,12 +355,14 @@ pub trait AssetPreparation {
 
     /// Progress a candidate without waiting. Already accepted work survives
     /// backpressure; retry the same candidate after recovering the reported capacity.
+    /// Only accepted bytes and submissions consume the allowance, even if
+    /// another submission fails later in this call.
     fn poll_candidate(
         &mut self,
         candidate: &mut AssetCandidate,
         meshes: &mut Meshes,
         materials: &mut Materials,
-        budget: UploadBudget,
+        budget: &mut UploadBudget,
     ) -> Result<Poll<()>, AssetPrepareError>;
 
     /// Publish across all current view pipelines, then invalidate the last-use
@@ -489,7 +491,7 @@ impl<T: AssetTarget> AssetPreparation for T {
         candidate: &mut AssetCandidate,
         meshes: &mut Meshes,
         materials: &mut Materials,
-        budget: UploadBudget,
+        budget: &mut UploadBudget,
     ) -> Result<Poll<()>, AssetPrepareError> {
         self.poll_draws_before_asset_transfer()?;
         self.asset_renderer()
@@ -553,18 +555,18 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
     }
     pub(crate) fn prepare_assets_inner(&mut self, assets: SceneAssets<'_>) -> PipelineResult<()> {
         let mut candidate = AssetCandidate::from_scene(&assets)?;
-        let budget = UploadBudget {
-            bytes: self
-                .mesh_budget
-                .max(crate::passes::pbr::MATERIAL_BYTES as u64),
-            submissions: 1,
-        };
+        let bytes = self
+            .mesh_budget
+            .max(crate::passes::pbr::MATERIAL_BYTES as u64);
         while self
             .advance_candidate(
                 &mut candidate,
                 assets.meshes,
                 assets.materials,
-                budget,
+                &mut UploadBudget {
+                    bytes,
+                    submissions: 1,
+                },
                 Duration::from_secs(1),
             )?
             .is_pending()
@@ -583,7 +585,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         c: &mut AssetCandidate,
         meshes: &mut Meshes,
         materials: &mut Materials,
-        mut budget: UploadBudget,
+        budget: &mut UploadBudget,
         timeout: Duration,
     ) -> PipelineResult<Poll<()>> {
         c.check_queue(&self.transfers)?;
@@ -632,21 +634,25 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
                 }
                 Stage::Materials => {
                     let mut batch = BTreeSet::new();
+                    let mut remaining = budget.bytes;
                     let mut deferred = false;
                     for &handle in &c.materials {
                         if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_resident())
                         {
                             let cost = crate::passes::pbr::MATERIAL_BYTES as u64;
-                            if cost > budget.bytes {
+                            if cost > remaining {
                                 deferred = true;
                                 break;
                             }
-                            budget.bytes -= cost;
+                            remaining -= cost;
                             batch.insert(handle);
                         }
                     }
                     let checkpoint = MaterialCheckpoint::begin(materials, &batch, runtime)?;
                     let id = checkpoint.upload(materials, runtime)?;
+                    if id.is_some() {
+                        budget.bytes = remaining;
+                    }
                     if !deferred {
                         c.stage = Stage::Ready;
                     } else if id.is_none() {

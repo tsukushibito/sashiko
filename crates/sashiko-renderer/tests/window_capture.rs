@@ -331,6 +331,7 @@ fn retry_with_one_presentation_slot(
     // One unread presentation sample fills the single slot. A second Graph
     // can still submit. Draining the sample must unblock that same image.
     assert!(r.wait_idle(WAIT)?);
+    assert!(r.pending_draws().next().is_none());
     let err = r
         .draw(|f| {
             f.draw_scene(scene, 1.)?;
@@ -344,12 +345,20 @@ fn retry_with_one_presentation_slot(
         Some(RuntimeCapacityKind::TimingSamples),
         "{err}"
     );
+    let last_use = r
+        .pending_draws()
+        .next_back()
+        .expect("scene accepted before retry");
     assert!(r.take_presentation_profile().is_some());
     let deadline = Instant::now() + WAIT;
     loop {
         events.pump_app_events(Some(Duration::ZERO), host);
         match r.draw(|_| panic!("queued image was lost"))? {
-            PresentOutcome::Presented { .. } => return Ok(()),
+            PresentOutcome::Presented { .. } => {
+                assert!(r.wait_idle(WAIT)?);
+                assert!(!r.pending_draws().any(|id| id == last_use));
+                return Ok(());
+            }
             PresentOutcome::NotReady => assert!(Instant::now() < deadline),
             other => panic!("unexpected retry outcome {other:?}"),
         }

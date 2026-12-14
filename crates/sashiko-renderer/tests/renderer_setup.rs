@@ -214,13 +214,13 @@ mod candidate_gpu {
         );
         let mut change = AssetCandidate::new(&meshes, &materials, &[new])?;
         let deadline = Instant::now() + Duration::from_secs(30);
-        let budget = UploadBudget {
+        let budget = || UploadBudget {
             bytes: 64,
             submissions: 1,
         };
         loop {
             let state =
-                renderer.poll_candidate(&mut change, &mut meshes, &mut materials, budget)?;
+                renderer.poll_candidate(&mut change, &mut meshes, &mut materials, &mut budget())?;
             let frame = renderer.begin_frame()?;
             assert!(
                 frame
@@ -275,7 +275,7 @@ mod candidate_gpu {
                     &mut pending,
                     &mut meshes,
                     &mut materials,
-                    UploadBudget {
+                    &mut UploadBudget {
                         bytes: 4,
                         submissions: 1
                     },
@@ -355,17 +355,20 @@ mod candidate_gpu {
             meshes.create(triangle()?)?,
             materials.create_pbr(PbrParams::color([0.5; 4]))?,
         );
-        let budget = UploadBudget {
+        let budget = || UploadBudget {
             bytes: 4096,
             submissions: 2,
         };
         let mut producer = AssetCandidate::new(&meshes, &materials, &[next])?;
         // With one execution slot the mesh is accepted, then the uniform upload fails.
+        let mut allowance = budget();
         let error = renderer
-            .poll_candidate(&mut producer, &mut meshes, &mut materials, budget)
+            .poll_candidate(&mut producer, &mut meshes, &mut materials, &mut allowance)
             .expect_err("the second submission must hit backpressure");
         assert!(error.capacity().is_some(), "{error}");
         assert_eq!(renderer.runtime().pending_frames(), 1);
+        assert_eq!(allowance.submissions, 1);
+        assert!(allowance.bytes < budget().bytes);
         renderer.cancel_candidate(
             &mut producer,
             &mut meshes,
@@ -379,14 +382,14 @@ mod candidate_gpu {
         let mut first_user = AssetCandidate::new(&meshes, &materials, &[next])?;
         assert!(
             renderer
-                .poll_candidate(&mut first_user, &mut meshes, &mut materials, budget)?
+                .poll_candidate(&mut first_user, &mut meshes, &mut materials, &mut budget())?
                 .is_pending()
         );
         // Duplicating the resident material shares the same in-flight uniform revision.
         let alias = RenderObject::new(next.mesh, materials.duplicate(next.material)?);
         let mut second_user = AssetCandidate::new(&meshes, &materials, &[alias])?;
         while renderer
-            .poll_candidate(&mut second_user, &mut meshes, &mut materials, budget)?
+            .poll_candidate(&mut second_user, &mut meshes, &mut materials, &mut budget())?
             .is_pending()
         {
             assert!(Instant::now() < deadline);
@@ -399,7 +402,7 @@ mod candidate_gpu {
         let mut reload = AssetCandidate::new(&meshes, &materials, &[next])?;
         assert!(
             renderer
-                .poll_candidate(&mut reload, &mut meshes, &mut materials, budget)?
+                .poll_candidate(&mut reload, &mut meshes, &mut materials, &mut budget())?
                 .is_pending()
         );
         assert!(
@@ -413,7 +416,7 @@ mod candidate_gpu {
                 .is_err()
         );
         while renderer
-            .poll_candidate(&mut second_user, &mut meshes, &mut materials, budget)?
+            .poll_candidate(&mut second_user, &mut meshes, &mut materials, &mut budget())?
             .is_pending()
         {
             assert!(Instant::now() < deadline);

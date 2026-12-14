@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => user_directory("echoes-of-the-valley")?,
         };
         g.world
-            .set_layout(SaveSlot::new(dir.join("layout")).read()?);
+            .set_layout(SaveSlot::new(dir.join("layout")).read()?)?;
     }
     let mut pilot = tour::Tour::from_args(&mut g)?;
     let mut last = g.progress;

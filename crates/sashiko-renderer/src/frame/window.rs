@@ -337,6 +337,14 @@ impl WindowRenderer {
         Ok(())
     }
 
+    /// Uncollected scene draws in submission order. After removing an asset
+    /// from future draws, retain its logical charge until the last ID seen
+    /// here leaves this renderer's FIFO. New draws do not extend that wait.
+    /// This snapshot does not poll, and covers neither transfers nor presentation.
+    pub fn pending_draws(&self) -> impl DoubleEndedIterator<Item = FrameId> + '_ {
+        self.accepted.iter().map(|(id, _)| *id)
+    }
+
     fn retire_graph(&mut self, timeout: Duration) -> PipelineResult<bool> {
         let start = Instant::now();
         while let Some(&(id, feedback)) = self.accepted.front() {

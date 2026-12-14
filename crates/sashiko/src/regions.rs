@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod loader;
+mod memory;
 mod scheduling;
 pub use loader::{LoaderStopped, RegionLoader};
+pub use memory::{StreamMemory, StreamPool, StreamReservation, StreamReserveError, StreamUsage};
 pub use scheduling::{Prefetch, StreamBudget, StreamCost};
 
 /// Stable horizontal grid coordinates, also suitable for saves with a local placement ID.

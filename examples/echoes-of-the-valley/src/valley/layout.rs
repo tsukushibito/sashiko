@@ -258,7 +258,7 @@ mod tests {
         valley.prefetch(p);
         let mut next = Layout::default();
         next.sculpt([50., 190.], 8., 2., Brush::Raise).unwrap();
-        valley.set_layout(next.clone());
+        valley.set_layout(next.clone()).unwrap();
         settle(&mut valley, p);
         let a = id(p - Vec3::X);
         let b = id(p);
@@ -286,14 +286,37 @@ mod tests {
         check(&valley, 2.);
         let before = valley.surface(a).unwrap().clone();
         next.sculpt([50., 190.], 8., 3., Brush::Lower).unwrap();
-        valley.set_layout(next);
+        // Enough room for just one side of the seam must change neither side.
+        use crate::streaming::{COLLISION, Kind};
+        use sashiko::regions::{StreamMemory, StreamReserveError};
+        let usage = valley.streams().usage();
+        let leave_one = usage.limit.cpu_bytes - usage.reserved.cpu_bytes - COLLISION.cpu_bytes;
+        let pressure = valley
+            .streams()
+            .request(
+                Kind::Patch,
+                StreamMemory::new(leave_one, 0),
+                0,
+                StreamMemory::ZERO,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            valley.set_layout(next.clone()),
+            Err(StreamReserveError::Busy)
+        );
+        assert!(Arc::ptr_eq(&before, valley.surface(a).unwrap()));
+        check(&valley, 2.);
+        drop(pressure);
+        assert_eq!(valley.streams().usage().reserved, usage.reserved);
+        valley.set_layout(next).unwrap();
         assert!(!Arc::ptr_eq(&before, valley.surface(a).unwrap()));
         check(&valley, -1.);
         settle(&mut valley, at([-160., -160.]));
         assert!(valley.surface(a).is_none());
         settle(&mut valley, p);
         check(&valley, -1.);
-        valley.set_layout(Layout::default());
+        valley.set_layout(Layout::default()).unwrap();
         check(&valley, 0.);
     }
 
@@ -321,13 +344,13 @@ mod tests {
         let floor = hit(&valley);
         let mut l = Layout::default();
         l.place(ROCK).unwrap();
-        valley.set_layout(l);
+        valley.set_layout(l).unwrap();
         assert!(hit(&valley) > floor + 1.);
         settle(&mut valley, at([-160., -160.]));
         assert!(!valley.active(id(p)));
         settle(&mut valley, p);
         assert!(hit(&valley) > floor + 1.);
-        valley.set_layout(Layout::default());
+        valley.set_layout(Layout::default()).unwrap();
         assert!((hit(&valley) - floor).abs() < 0.01);
     }
 }

@@ -24,6 +24,7 @@ pub(super) struct Editor {
     slot: SaveSlot,
     history: EditHistory<Layout>,
     saved: Layout,
+    pending: bool,
     repeat: u8,
     previous: OrbitView,
 }
@@ -39,6 +40,7 @@ impl Editor {
             active: true,
             debug: true,
             dirty: false,
+            pending: false,
             ready: [false; 25],
             loading: 0,
             history: EditHistory::new(saved.clone(), 64.try_into().unwrap()),
@@ -182,9 +184,31 @@ impl Editor {
         }
     }
 
+    fn apply(&mut self, g: &mut Game) -> bool {
+        let ground = |l: &Layout| l.height(g.player.x(), g.player.z());
+        let dy = ground(self.history.current()) - ground(g.world.layout());
+        if g.world.set_layout(self.history.current().clone()).is_err() {
+            self.status = "地形の読み込みを待っています";
+            return false;
+        }
+        if dy.abs() > 0.001 {
+            g.player += Vec3::Y * dy;
+            self.previous.eye += Vec3::Y * dy;
+            g.motion.reset();
+        }
+        if self.pending {
+            self.status = "編集を反映しました";
+            self.pending = false;
+        }
+        true
+    }
+
     /// True consumes the tick. Do not advance quests or write a journey save while editing.
     pub fn tick(&mut self, g: &mut Game, c: &Command) -> bool {
         use Act::*;
+        if self.active && self.pending && !self.apply(g) {
+            return true;
+        }
         if c.tool == Some(Toggle) {
             self.active = !self.active;
             if self.active {
@@ -246,17 +270,11 @@ impl Editor {
             Some(Scale) => self.cursor.scale = self.cursor.scale % 4 + 1,
             Some(action) if action != Debug => {
                 self.status = self.edit(action, g.player).unwrap_or_else(|e| e);
-                if g.world.layout() != self.history.current() {
-                    let ground = |l: &Layout| l.height(g.player.x(), g.player.z());
-                    let dy = ground(self.history.current()) - ground(g.world.layout());
-                    g.world.set_layout(self.history.current().clone());
-                    if dy.abs() > 0.001 {
-                        g.player += Vec3::Y * dy;
-                        self.previous.eye += Vec3::Y * dy;
-                        g.motion.reset();
-                    }
-                }
                 self.dirty = self.history.current() != &self.saved;
+                if g.world.layout() != self.history.current() && !self.apply(g) {
+                    self.pending = true;
+                    return true;
+                }
             }
             _ => {}
         }

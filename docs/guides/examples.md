@@ -146,6 +146,27 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
 
+#### 区画の読み込みと解放を測る
+
+Windows の `capture` ビルドでは `--stream-report ファイル名` で、予約のピークと終了時残量、資産別の要求・公開・取消・退役、推定ファイル量、受理済みの転送量、待ち時間、提示間隔を JSON に保存できます。検証時は専用の `--user` を指定してください。環境音の検証には使用可能な出力デバイスが必要です。`--mute` はミキサーと環境音の読み込みを省きます。
+
+次の例は既に用意した `$run/game` の素材を使います。`--stream-stress` はタイトルからキャンプ、対岸、花畑の間で再開を 8 回繰り返し、旅の保存データには書き込みません。最後の再開は 432 フレーム目です。障害を入れる例では各ファイルワーカーの仕事を 200 ms 遅らせ、描画区画、花、環境音で最初の要求を 1 回ずつ中断します。遅延は 0〜1,000 ms で指定できます。`--stream-tight` は再開試験中の共通上限を CPU 100 MiB、GPU 62 MiB に絞り、予算で受付を延期できたか確認します。通常の[見積もりと上限](../design/open-world-action.md#stream-memory)は別に設定しています。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features capture,editor,memory-profiling
+$game = "target/release/echoes-of-the-valley.exe"
+& $game --assets "$run/game" --user "$run/profile" --small --vulkan --stream-stress --stream-delay-ms 200 --stream-fail-once --frames 840 --check-camp --stream-report "$run/delay.json"
+& $game --assets "$run/game" --user "$run/profile" --small --stream-stress --stream-tight --frames 760 --check-camp --stream-report "$run/tight.json"
+```
+
+Windows で `psutil` と `pywin32` が使える場合、[計測スクリプト](../../tools/echoes/measure.py)で同じプロセスのプライベートバイト、ワーキングセット、専用 GPU メモリも約 250 ms ごとに採取できます。出力先には新しいディレクトリ名を指定します。計測専用のセーブでゲーム内音量を 0 にし、環境音の再生と解放は実行します。配布用の `desktop` ビルドを測るときはスクリプトの `--capture` を外してください。
+
+```powershell
+python -B tools/echoes/measure.py --capture $game "$run/game" "$run/west-vulkan" --tour --vulkan --stride 16
+```
+
+`game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/current.md#stream-memory)も参照してください。
+
 <a id="game-vfx"></a>
 
 ## GPU パーティクル・軌跡・デカールを試す

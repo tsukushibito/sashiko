@@ -1,4 +1,5 @@
 //! World-space metres. The dry river cuts across the eastern shrine.
+use crate::streaming::{CELLS, Lease, Stage, Streams};
 use sashiko::{
     math::{Pose3, Vec3},
     physics::{
@@ -200,9 +201,10 @@ pub struct Surface {
     pub grid: HeightGrid,
     pub layout: Arc<Layout>,
     pub props: Vec<(Prop, Vec3, Vec3, f32)>,
+    lease: Lease,
 }
 impl Surface {
-    pub fn build(r: RegionId, layout: Arc<Layout>) -> Arc<Self> {
+    fn build(r: RegionId, layout: Arc<Layout>, lease: Lease) -> Self {
         let mut props = Vec::new();
         scenery(|kind, p, size, yaw| {
             if id(p) == r {
@@ -210,22 +212,23 @@ impl Surface {
                 props.push((kind, p + Vec3::Y * offset, size, yaw));
             }
         });
-        Arc::new(Self {
+        Self {
+            lease,
             grid: grid(r, &layout),
             layout,
             props,
-        })
+        }
     }
 }
 
 struct Terrain {
-    surface: Arc<Surface>,
     collision: Result<PreparedStaticMesh, PhysicsError>,
     paths: Option<sashiko::space::NavMesh>,
+    surface: Surface,
 }
 impl Terrain {
-    fn load(r: RegionId, layout: Arc<Layout>) -> Self {
-        let surface = Surface::build(r, layout);
+    fn load(r: RegionId, (layout, lease): (Arc<Layout>, Lease)) -> Self {
+        let surface = Surface::build(r, layout, lease);
         Self {
             collision: surface.grid.prepare_collision(),
             surface,
@@ -238,7 +241,15 @@ impl Terrain {
     fn current(self, r: RegionId, layout: &Arc<Layout>) -> Self {
         let previous = &self.surface.layout;
         if !Arc::ptr_eq(previous, layout) && previous.changed(layout, r) {
-            Self::load(r, layout.clone())
+            let lease = self.surface.lease;
+            drop((
+                self.surface.grid,
+                self.surface.props,
+                self.surface.layout,
+                self.paths,
+                self.collision,
+            ));
+            Self::load(r, (layout.clone(), lease))
         } else {
             self
         }
@@ -246,9 +257,17 @@ impl Terrain {
 }
 struct Tile {
     paths: Option<sashiko::space::NavMesh>,
-    surface: Arc<Surface>,
     bodies: Vec<BodyId>,
     authored: Vec<BodyId>,
+    surface: Arc<Surface>,
+}
+
+// Surface snapshots can outlive their physics tile in the drawing queue.
+#[cfg(feature = "capture")]
+impl Drop for Tile {
+    fn drop(&mut self) {
+        self.surface.lease.stage(Stage::Retiring);
+    }
 }
 
 impl Tile {
@@ -283,15 +302,16 @@ impl Tile {
         }
         let mut authored = Vec::new();
         layout.install(physics, r, &mut authored);
+        surface.lease.stage(Stage::Resident);
         Ok(Self {
-            surface,
+            surface: Arc::new(surface),
             paths,
             bodies,
             authored,
         })
     }
-    fn remove(self, physics: &mut PhysicsWorld) {
-        for body in self.bodies.into_iter().chain(self.authored) {
+    fn remove(mut self, physics: &mut PhysicsWorld) {
+        for body in self.bodies.drain(..).chain(self.authored.drain(..)) {
             physics.remove_body(body).unwrap();
         }
     }
@@ -302,7 +322,8 @@ pub struct Valley {
     pub physics: PhysicsWorld,
     regions: Regions<Tile>,
     layout: Arc<Layout>,
-    loader: RegionLoader<Terrain, Arc<Layout>>,
+    streams: Streams,
+    loader: RegionLoader<Terrain, (Arc<Layout>, Lease)>,
     pub lift: (BodyId, ColliderId),
     gate: Option<BodyId>,
     pub published: u64,
@@ -327,7 +348,13 @@ impl Default for Valley {
 }
 impl Valley {
     pub fn new() -> Self {
-        let loader = RegionLoader::with_payload(9.try_into().unwrap(), Terrain::load)
+        Self::with_streams(Streams::new())
+    }
+    pub fn streams(&self) -> &Streams {
+        &self.streams
+    }
+    pub(crate) fn with_streams(streams: Streams) -> Self {
+        let loader = RegionLoader::with_payload(CELLS.try_into().unwrap(), Terrain::load)
             .expect("terrain worker");
         // Only scene queries. Budget for all generated props and monuments,
         // authored placements, and overlapping old/new tiles during edits.
@@ -355,7 +382,8 @@ impl Valley {
         physics.synchronize();
         Self {
             physics,
-            regions: Regions::new(9),
+            streams,
+            regions: Regions::new(CELLS),
             layout: Arc::default(),
             loader,
             lift,
@@ -376,11 +404,26 @@ impl Valley {
     pub fn surface(&self, r: RegionId) -> Option<&Arc<Surface>> {
         self.regions.active(r).map(|(tile, _)| &tile.surface)
     }
-    pub fn set_layout(&mut self, layout: Layout) {
-        let layout = Arc::new(layout);
-        for (r, tile) in self.regions.resident_mut() {
+    /// Reserve every replacement before touching the live world. A busy pool
+    /// leaves both the old floor and the editable layout intact.
+    pub fn set_layout(
+        &mut self,
+        layout: Layout,
+    ) -> Result<(), sashiko::regions::StreamReserveError> {
+        let mut replacements: [Option<Lease>; CELLS] = std::array::from_fn(|_| None);
+        for ((r, _), slot) in self.regions.resident().zip(&mut replacements) {
             if self.layout.changed(&layout, r.region()) {
-                let surface = Terrain::load(r.region(), layout.clone());
+                *slot = Some(
+                    self.streams
+                        .terrain()
+                        .ok_or(sashiko::regions::StreamReserveError::Busy)?,
+                );
+            }
+        }
+        let layout = Arc::new(layout);
+        for ((r, tile), replacement) in self.regions.resident_mut().zip(replacements) {
+            if let Some(lease) = replacement {
+                let surface = Terrain::load(r.region(), (layout.clone(), lease));
                 let replacement = Tile::install(&mut self.physics, r.region(), surface, &layout)
                     .expect("validated terrain");
                 std::mem::replace(tile, replacement).remove(&mut self.physics);
@@ -393,6 +436,7 @@ impl Valley {
         }
         self.physics.synchronize();
         self.layout = layout;
+        Ok(())
     }
     pub(crate) fn waypoint(&mut self, start: Vec3, end: Vec3) -> Option<Vec3> {
         let mut loaded = [false; 25];
@@ -457,14 +501,27 @@ impl Valley {
                     dirty = true;
                 }
             }
-            for r in self.priority(p).ordered(here).filter(|&r| in_bounds(r)) {
+            // At a corner the other three support cells beat lookahead in
+            // every direction. Existing requests also deduplicate the corners.
+            let ordered = std::iter::once(here)
+                .chain(footprint(p))
+                .chain(self.priority(p).ordered(here));
+            for r in ordered.filter(|&r| in_bounds(r)) {
                 if self.regions.requests().any(|ticket| ticket.region() == r) {
                     continue;
                 }
+                if self.loader.available() == 0 {
+                    self.center = None;
+                    break;
+                }
+                let Some(lease) = self.streams.terrain() else {
+                    self.center = None;
+                    break;
+                };
                 let ticket = self.regions.request(r).unwrap();
                 if !self
                     .loader
-                    .try_start_with(ticket, self.layout.clone())
+                    .try_start_with(ticket, (self.layout.clone(), lease))
                     .expect("terrain worker")
                 {
                     self.regions.cancel(ticket);
@@ -490,7 +547,8 @@ impl Valley {
             }
         }
         if self.loader.is_idle() {
-            return true;
+            // Pressure on optional neighbours must not stall a ready floor.
+            return self.center.is_some() || self.ready(p);
         }
         if let Some((ticket, terrain)) = self.loader.try_finish().expect("terrain worker") {
             let result = self.regions.publish(ticket, tick, || {
@@ -509,17 +567,70 @@ impl Valley {
         false
     }
     pub fn ready(&self, p: Vec3) -> bool {
-        [-1., 1.].into_iter().all(|x| {
-            [-1., 1.]
-                .into_iter()
-                .all(|z| self.active(id(p + Vec3::new(x, 0., z))))
-        })
+        footprint(p).all(|r| self.active(r))
     }
+}
+
+fn footprint(p: Vec3) -> impl Iterator<Item = RegionId> {
+    [-1., 1.].into_iter().flat_map(move |x| {
+        [-1., 1.]
+            .into_iter()
+            .map(move |z| id(p + Vec3::new(x, 0., z)))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
+    #[global_allocator]
+    static HEAP: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
+        sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
+
+    #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
+    #[test]
+    #[ignore = "run alone to isolate process-wide allocation counters"]
+    fn profile_collision_loads() {
+        use sashiko_renderer::core::measurement::Snapshot;
+        let layout = Arc::<Layout>::default();
+        let mut largest = [0u64; 2];
+        let streams = Streams::new();
+        let start = Snapshot::now();
+        for _ in 0..1024 {
+            let lease = streams.terrain().unwrap();
+            lease.stage(Stage::Resident);
+            lease.stage(Stage::Retiring);
+        }
+        let events = Snapshot::now().since(start);
+        assert!(!events.overflowed);
+        assert!(events.rust.iter().all(|v| v.calls == 0));
+        for i in 0..25 {
+            let r = cell(i);
+            let mut physics = PhysicsWorld::prepare(PhysicsConfig {
+                gravity: Vec3::ZERO,
+                capacity: PhysicsCapacity::queries(2048),
+                ..Default::default()
+            })
+            .unwrap();
+            let start = Snapshot::now();
+            let terrain = Terrain::load(r, (layout.clone(), streams.terrain().unwrap()));
+            let prepared = Snapshot::now();
+            let tile = Tile::install(&mut physics, r, terrain, &layout).unwrap();
+            physics.synchronize();
+            let installed = Snapshot::now();
+            for (peak, sample) in largest
+                .iter_mut()
+                .zip([prepared.since(start), installed.since(prepared)])
+            {
+                assert!(!sample.overflowed);
+                let [alloc, zero, realloc, _] = sample.rust;
+                *peak = (*peak).max(alloc.bytes + zero.bytes + realloc.bytes);
+            }
+            tile.remove(&mut physics);
+        }
+        eprintln!("largest cumulative requests per cell, prepare and install: {largest:?}");
+    }
 
     #[test]
     fn arena_routes_are_unavailable_after_retiring_their_owner() {
