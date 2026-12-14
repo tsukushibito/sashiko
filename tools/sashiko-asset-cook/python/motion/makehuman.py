@@ -114,7 +114,9 @@ def traveller(folder):
             change = np.loadtxt(io.BytesIO(gzip.decompress(archive.read(name))))
             body[change[:, 0].astype(int)] += weight * change[:, 1:4]
         bones = json.loads(archive.read(prefix + "rigs/standard/rig.game_engine.json"))
-        skin = json.loads(archive.read(prefix + "rigs/standard/weights.game_engine.json"))["weights"]
+        skin = json.loads(archive.read(prefix + "rigs/standard/weights.game_engine.json"))[
+            "weights"
+        ]
     names = ["Root"]
     for b in names:
         names.extend(n for n, spec in bones.items() if spec["parent"] == b)
@@ -139,7 +141,9 @@ def traveller(folder):
     faces = groups["body"]
     with ZipFile(folder / "skins01.zip") as archive:
         (texture,) = [
-            n for n in archive.namelist() if n.endswith("/young_lightskinned_female_diffuse_Bronze.png")
+            n
+            for n in archive.namelist()
+            if n.endswith("/young_lightskinned_female_diffuse_Bronze.png")
         ]
         exposed = surface(
             body, uv, faces[keep[faces[:, :, 0]].all(axis=1)], weights, picture(archive, texture)

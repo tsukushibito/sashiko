@@ -114,7 +114,9 @@ class RetargetMap:
                 sv = source.bind[src[j + 1]] - source.bind[src[j]]
                 dv = target.bind[dest[i + 1]] - target.bind[bone]
                 align = (
-                    rotation_between(dv, sv) if role in target_profile.get("align", []) else np.eye(3)
+                    rotation_between(dv, sv)
+                    if role in target_profile.get("align", [])
+                    else np.eye(3)
                 )
                 if bone in self.mapping:
                     raise ValueError(f"{role}: joint assigned twice: {target.names[bone]}")
@@ -185,7 +187,9 @@ class RetargetMap:
             axis = normalize(goal - p[:, a])
             upper, lower = np.linalg.norm(u, axis=1), np.linalg.norm(v, axis=1)
             length = np.clip(
-                np.linalg.norm(goal - p[:, a], axis=1), abs(upper - lower) + 1e-6, upper + lower - 1e-6
+                np.linalg.norm(goal - p[:, a], axis=1),
+                abs(upper - lower) + 1e-6,
+                upper + lower - 1e-6,
             )
             along = (upper**2 - lower**2 + length**2) / (2 * length)
             side = u - (u * axis).sum(axis=1, keepdims=True) * axis

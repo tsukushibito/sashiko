@@ -23,7 +23,9 @@ def export(source, directory, clips, rate):
     # Armature -Y facing, +Z up to engine +Z facing, +Y up.
     basis = Matrix.Rotation(-math.pi / 2, 3, "X")
     bind = np.array([basis @ b.head_local for b in bones])
-    inverse = [b.matrix_local.to_quaternion().inverted().to_matrix() @ basis.transposed() for b in bones]
+    inverse = [
+        b.matrix_local.to_quaternion().inverted().to_matrix() @ basis.transposed() for b in bones
+    ]
     fps = scene.render.fps / scene.render.fps_base
     for name in clips:
         (action,) = [a for a in bpy.data.actions if a.name.split("|")[-1] == name]
@@ -41,7 +43,10 @@ def export(source, directory, clips, rate):
             pose = [rig.pose.bones[key] for key in names]
             pos.append([basis @ b.head for b in pose])
             rot.append(
-                [basis @ b.matrix.to_quaternion().to_matrix() @ inv for b, inv in zip(pose, inverse)]
+                [
+                    basis @ b.matrix.to_quaternion().to_matrix() @ inv
+                    for b, inv in zip(pose, inverse)
+                ]
             )
         np.savez(
             directory / (name + ".npz"),

@@ -58,6 +58,7 @@ class Rig:
     def __post_init__(self):
         if (
             not self.names
+            or not all(isinstance(n, str) and n for n in self.names)
             or len(set(self.names)) != len(self.names)
             or len(self.names) != len(self.parents)
             or self.bind.shape != (len(self.names), 3)
@@ -85,6 +86,18 @@ class Motion:
     positions: np.ndarray
     rotations: np.ndarray
     hz: int
+
+    def __post_init__(self):
+        expected = (len(self.positions), len(self.rig.names), 3)
+        if (
+            self.hz <= 0
+            or not len(self.positions)
+            or self.positions.shape != expected
+            or self.rotations.shape != (*expected, 3)
+            or not np.isfinite(self.positions).all()
+            or not np.isfinite(self.rotations).all()
+        ):
+            raise ValueError("invalid motion samples")
 
     def section(self, start, end):
         if not 0 <= start < end <= len(self.rotations):

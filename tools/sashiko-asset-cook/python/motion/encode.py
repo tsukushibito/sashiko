@@ -46,7 +46,9 @@ def channel(values, default):
     if len(starts) * (4 + data[0].nbytes) >= data.nbytes:
         return b"\x02" + data.tobytes()
     ends = np.r_[starts[1:], len(data)]
-    return b"\x03" + b"".join(struct.pack("<I", b - a) + data[a].tobytes() for a, b in zip(starts, ends))
+    return b"\x03" + b"".join(
+        struct.pack("<I", b - a) + data[a].tobytes() for a, b in zip(starts, ends)
+    )
 
 
 def animation(folder, key, rig, world, offsets, looping, tracks, hz=60):
@@ -58,11 +60,15 @@ def animation(folder, key, rig, world, offsets, looping, tracks, hz=60):
     ):
         raise ValueError("invalid pose array")
     timeline = compact(dict(frames=frames, hz=hz, looping=looping, tracks=tracks))
-    payload = bytearray(struct.pack("<8s32sII", b"SKCLIP01", bytes.fromhex(key), joints, len(timeline)))
+    payload = bytearray(
+        struct.pack("<8s32sII", b"SKCLIP01", bytes.fromhex(key), joints, len(timeline))
+    )
     payload.extend(timeline)
     local = relative(world, rig.parents)
     quat = (
-        Rotation.from_matrix(local.reshape(-1, 3, 3)).as_quat(canonical=True).reshape(frames, joints, 4)
+        Rotation.from_matrix(local.reshape(-1, 3, 3))
+        .as_quat(canonical=True)
+        .reshape(frames, joints, 4)
     )
     # Remove numerical drift from rigidly inherited transforms.
     quat[np.abs(quat) < 1.0e-10] = 0
@@ -150,7 +156,9 @@ def geometry(folder, key, rig, parts, texture):
         offset += len(values)
     triangles = np.concatenate(triangles)
     skin = bytearray(
-        struct.pack("<8s32sIII", b"SKMESH01", bytes.fromhex(key), offset, triangles.size, len(rig.names))
+        struct.pack(
+            "<8s32sIII", b"SKMESH01", bytes.fromhex(key), offset, triangles.size, len(rig.names)
+        )
     )
     skin.extend(np.concatenate(vertices).tobytes())
     skin.extend(triangles.tobytes())

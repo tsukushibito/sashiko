@@ -37,7 +37,7 @@ def palette(uv, color, tint, vertex):
     return (coords - low) / extent, lookup
 
 
-def bvh(text, scale=0.01):
+def bvh(text, scale=0.01, section=None):
     hierarchy, rows = text.split("MOTION", 1)
     names, parents, offsets, channels, stack = [], [], [], [], []
     pending = None
@@ -59,17 +59,29 @@ def bvh(text, scale=0.01):
             offsets.append(np.array(words[1:], float) * scale)
         elif words[0] == "CHANNELS":
             fields = words[2:]
+            if int(words[1]) != len(fields) or stack[-1] != len(channels):
+                raise ValueError("invalid BVH channel order or width")
             if len(stack) == 1:
                 if fields[:3] != ["Xposition", "Yposition", "Zposition"]:
                     raise ValueError("expected XYZ root position channels")
                 fields = fields[3:]
-            if set(fields) != {"Xrotation", "Yrotation", "Zrotation"}:
+            if len(fields) != 3 or set(fields) != {"Xrotation", "Yrotation", "Zrotation"}:
                 raise ValueError("expected three BVH rotation channels per joint")
             channels.append("".join(x[0] for x in fields))
+    if stack or len(channels) != len(names) or len(offsets) != len(names):
+        raise ValueError("incomplete BVH hierarchy")
     header, timing, data = rows.strip().split("\n", 2)
     frames = np.loadtxt(io.StringIO(data), ndmin=2)
     if frames.shape != (int(header.split()[-1]), 3 + 3 * len(names)):
         raise ValueError("invalid BVH frame count or channel width")
+    # Estimate the bind height from the entire recording even for a short take.
+    # Building rotation matrices and world poses only needs selected samples.
+    height = np.median(frames[:, 1] * scale)
+    if section is not None:
+        start, end = section
+        if not 0 <= start <= end < len(frames):
+            raise ValueError("motion trim outside source")
+        frames = frames[start : end + 1]
     hz = round(1 / float(timing.split()[-1]))
     bind = np.array(offsets)
     for i, p in enumerate(parents):
@@ -78,12 +90,14 @@ def bvh(text, scale=0.01):
     rig = Rig(names, parents, bind)
     rotations = np.empty((len(frames), len(names), 3, 3))
     for i, order in enumerate(channels):
-        local = Rotation.from_euler(order, frames[:, 3 + i * 3 : 6 + i * 3], degrees=True).as_matrix()
+        local = Rotation.from_euler(
+            order, frames[:, 3 + i * 3 : 6 + i * 3], degrees=True
+        ).as_matrix()
         rotations[:, i] = local if parents[i] is None else rotations[:, parents[i]] @ local
     pos = rig.fk(rotations) + frames[:, None, :3] * scale
     # BVH root offsets are often zero. Its height comes from the translation channel.
     if abs(rig.bind[0, 1]) < 1e-6:
-        bind[:, 1] += np.median(pos[:, 0, 1])
+        bind[:, 1] += height + rig.bind[0, 1]
         rig = Rig(names, parents, bind)
     return Motion(rig, pos, rotations, hz)
 
@@ -139,7 +153,9 @@ class Glb:
                 p = self.parents[p]
             chain.append(None if p is None else self.indices[order[p]])
         self.rig = Rig(
-            [nodes[order[i]].get("name", str(i)) for i in self.bones], chain, self.rest[0][0, self.bones]
+            [nodes[order[i]].get("name", str(i)) for i in self.bones],
+            chain,
+            self.rest[0][0, self.bones],
         )
 
     def view(self, index):
@@ -219,7 +235,10 @@ class Glb:
         if not np.allclose(s[:, self.bones], self.rest[2][:, self.bones], atol=2e-4):
             raise ValueError("animated scale is unsupported for skeletal retargeting")
         return Motion(
-            self.rig, p[:, self.bones], r[:, self.bones] @ transpose(self.rest[1][:, self.bones]), hz
+            self.rig,
+            p[:, self.bones],
+            r[:, self.bones] @ transpose(self.rest[1][:, self.bones]),
+            hz,
         )
 
     def parts(self):
@@ -238,7 +257,10 @@ class Glb:
         bind[:, :3, :3] = rot[0, order] * scale[0, order, None, :]
         bind[:, :3, 3] = pos[0, order]
         placement = bind @ inverse
-        if not np.allclose(placement, placement[0], atol=1.0e-5) or np.linalg.det(placement[0]) <= 0:
+        if (
+            not np.allclose(placement, placement[0], atol=1.0e-5)
+            or np.linalg.det(placement[0]) <= 0
+        ):
             raise ValueError("expected a common positive bind placement in GLB")
         transform = placement[0, :3, :3]
         normal_matrix = np.linalg.inv(transform).T
@@ -252,7 +274,9 @@ class Glb:
                 if "JOINTS_1" in attrs:
                     raise ValueError("reduce GLB weights to four influences before cooking")
                 points = apply(transform, attrs["POSITION"]) + placement[0, :3, 3]
-                indices = self.accessor(prim["indices"]) if "indices" in prim else np.arange(len(points))
+                indices = (
+                    self.accessor(prim["indices"]) if "indices" in prim else np.arange(len(points))
+                )
                 tris = indices.reshape(-1, 3)
                 pbr = self.doc["materials"][prim["material"]].get("pbrMetallicRoughness", {})
                 tint = np.array(pbr.get("baseColorFactor", [1] * 4)[:3])

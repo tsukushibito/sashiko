@@ -10,8 +10,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 import encode
-from inputs import HERE, HUMAN, digest, model, source, verify
+from inputs import HERE, HUMAN, PRIMARY, digest, model, source, verify
 from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
+from scene import Rig
 
 
 def resample(rotations, offsets, frames, looping):
@@ -27,14 +28,49 @@ def resample(rotations, offsets, frames, looping):
         ],
         axis=1,
     )
-    values = np.stack([np.interp(after, before, a) for a in offsets.reshape(len(before), -1).T], axis=1)
+    values = np.stack(
+        [np.interp(after, before, a) for a in offsets.reshape(len(before), -1).T], axis=1
+    )
     return world, values.reshape(frames, -1, 3)
 
 
+def annotate(tracks, item, frames):
+    if item.get("steps"):
+        tracks["events"] = tracks["sync_markers"] = [
+            {"frame": 0, "id": 1},
+            {"frame": frames // 2, "id": 2},
+        ]
+    for key in ("events", "sync_markers"):
+        if key in item:
+            tracks[key] = item[key]
+        ids, times = set(), set()
+        for event in tracks.get(key, []):
+            if (
+                set(event) != {"frame", "id"}
+                or type(event["frame"]) is not int
+                or not 0 <= event["frame"] < frames
+                or type(event["id"]) is not int
+                or not 0 <= event["id"] < 2**32
+            ):
+                raise ValueError(f"invalid {key} marker {event}")
+            if key == "sync_markers" and (event["id"] in ids or event["frame"] in times):
+                raise ValueError("sync markers require unique ids and frames")
+            ids.add(event["id"])
+            times.add(event["frame"])
+    for key, shape in (("root_translation", (frames + 1, 3)), ("root_yaw", (frames + 1,))):
+        if key in item:
+            values = np.asarray(item[key])
+            if (
+                values.shape != shape
+                or values.dtype.kind not in "fiu"
+                or not np.isfinite(values).all()
+                or np.any(values[0] != 0)
+            ):
+                raise ValueError(f"{key}: expected {shape} boundary samples starting at zero")
+            tracks[key] = item[key]
+
+
 def convert(motion, target, src, dst, item):
-    if "range" in item:
-        lo, hi = item["range"]
-        motion = motion.section(lo, hi + 1)
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
     loop = item.get("loop", False)
@@ -62,7 +98,9 @@ def convert(motion, target, src, dst, item):
             travel = trajectory[-1] * mapping.scale
             if item.get("mirror"):
                 travel[0] *= -1
-            tracks["root_translation"] = np.linspace([0.0] * 3, travel, frames + 1).round(7).tolist()
+            tracks["root_translation"] = (
+                np.linspace([0.0] * 3, travel, frames + 1).round(7).tolist()
+            )
     world, offsets = mapping.convert(motion)
     if item.get("pin", True):
         mapping.pin(motion, world, offsets)
@@ -80,24 +118,13 @@ def convert(motion, target, src, dst, item):
         world, offsets = (np.roll(a, -item["phase"], axis=0) for a in (world, offsets))
     if item.get("mirror"):
         world, offsets = mirror(target, world, offsets)
-    if item.get("steps"):
-        tracks["events"] = tracks["sync_markers"] = [
-            {"frame": 0, "id": 1},
-            {"frame": frames // 2, "id": 2},
-        ]
-    if "events" in item:
-        tracks["events"] = item["events"]
     if "speed" in item:
         base, peak = item["speed"]
         path = np.zeros((frames + 1, 3))
         phase = np.arange(frames, 0, -1) * np.pi / frames
         path[1:, 2] = np.cumsum((base + (peak - base) * np.sin(phase)) / 60.0)
         tracks["root_translation"] = path.tolist()
-    for k in ("root_translation", "root_yaw"):
-        if k in item:
-            if len(item[k]) != frames + 1 or np.any(np.asarray(item[k][0]) != 0):
-                raise ValueError(f"{k}: expected one value per boundary, starting at zero")
-            tracks[k] = item[k]
+    annotate(tracks, item, frames)
     return world, offsets, loop, tracks
 
 
@@ -107,8 +134,68 @@ def fingerprint():
 
     # Local modifications also invalidate the cache, independent of Git state.
     parts = ["motion-v1", sys.version, np.__version__, scipy.__version__, PIL.__version__]
-    parts.extend(p.read_text("utf8") for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_"))
+    parts.extend(
+        p.read_text("utf8") for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")
+    )
     return hashlib.sha256(encode.compact(parts)).hexdigest()
+
+
+def cached_file(folder, content, ext):
+    if not isinstance(content, str) or len(content) != 64 or not content.isalnum():
+        return False
+    path = folder / (content + ext)
+    return path.is_file() and digest(path) == content
+
+
+def read_index(path):
+    try:
+        item = json.loads(path.read_text("utf8"))
+        return item if isinstance(item, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def geometry(inputs, folder, cache, hashes, name, item):
+    # Clip choices and mapping edits don't invalidate a mesh. Include the
+    # checked-in Primary geometry as well as all external model sources.
+    spec = {k: v for k, v in item.items() if k not in ("clips", "profile")}
+    if spec["model"] == "primary":
+        sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
+    elif spec["model"] == "makehuman":
+        sources = {k: hashes[k] for k in HUMAN}
+    else:
+        sources = hashes[spec["model"]]
+    index = cache / (
+        "model-" + hashlib.sha256(encode.compact([spec, sources])).hexdigest() + ".json"
+    )
+    saved = read_index(index)
+    texture = folder / (name + ".png")
+    if (
+        texture.is_file()
+        and digest(texture) == saved.get("albedo")
+        and cached_file(folder, saved.get("mesh"), ".smesh")
+        and cached_file(folder, saved.get("rig"), ".srig")
+    ):
+        # Preserve authoring precision for a new clip baked against a warm mesh.
+        rig = Rig(saved["names"], saved["parents"], np.asarray(saved["bind"]))
+        if encode.rest(folder, rig) == saved["rig"]:
+            return rig, saved["rig"], saved["mesh"]
+    rig, parts = model(inputs, item)
+    key = encode.rest(folder, rig)
+    mesh = encode.geometry(folder, key, rig, parts, texture.name)
+    index.write_bytes(
+        encode.compact(
+            dict(
+                rig=key,
+                mesh=mesh,
+                albedo=digest(texture),
+                names=rig.names,
+                parents=rig.parents,
+                bind=rig.bind.tolist(),
+            )
+        )
+    )
+    return rig, key, mesh
 
 
 def cook(args):
@@ -139,11 +226,10 @@ def cook(args):
     bridge = digest(HERE / "fbx.py")
     cache = args.inputs / "motion-cache" / build_id
     cache.mkdir(parents=True, exist_ok=True)
+    selected = [recipe["clips"][k] for _, clips in targets.values() for k in clips]
     for name, (item, clips) in targets.items():
-        rig, parts = model(args.inputs, item)
+        rig, key, mesh = geometry(args.inputs, folder, cache, hashes, name, item)
         dst = profiles[item["profile"]]
-        key = encode.rest(folder, rig)
-        mesh = encode.geometry(folder, key, rig, parts, name + ".png")
         selection = {}
         for clip in clips:
             spec = recipe["clips"][clip]
@@ -153,18 +239,17 @@ def cook(args):
                 encode.compact([build_id, data_hash, spec, src, dst, key])
             ).hexdigest()
             index = cache / (token + ".json")
-            if index.is_file():
-                content = json.loads(index.read_text("utf8"))["clip"]
-                path = folder / (content + ".sclip")
-                if path.is_file() and digest(path) == content:
-                    selection[clip] = content
-                    print(name, clip, "reused", content[:12])
-                    continue
+            content = read_index(index).get("clip")
+            if cached_file(folder, content, ".sclip"):
+                selection[clip] = content
+                print(name, clip, "reused", content[:12])
+                continue
             motion = source(
                 args.inputs / spec["file"],
                 spec,
                 args.inputs / "motion-cache" / bridge / data_hash,
                 args.bpy,
+                selected,
             )
             data = convert(motion, rig, src, dst, spec)
             content = encode.animation(folder, key, rig, *data)

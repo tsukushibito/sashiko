@@ -19,6 +19,7 @@ from scene import Motion, Part, Rig
 HERE = Path(__file__).resolve().parent
 SOURCES = json.loads((HERE / "sources.json").read_text("utf8"))
 HUMAN = {k for k in SOURCES if k.endswith(".zip")}
+PRIMARY = HERE.parents[3] / "crates/sashiko/tests/fixtures/characters/primary"
 
 
 def digest(path):
@@ -49,8 +50,7 @@ def verify(directory, names, fetch):
 
 def primary():
     """Extract the mesh and rest positions only from the existing 62-joint fixture."""
-    base = HERE.parents[3] / "crates/sashiko/tests/fixtures/characters/primary"
-    data = base.with_suffix(".skin").read_bytes()
+    data = PRIMARY.with_suffix(".skin").read_bytes()
     version, vertices, indices, joints, frames = struct.unpack_from("<8s4I", data)
     # The original Blender recipe sorts retained vertex-group names.
     names = ["pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "Head"]
@@ -82,7 +82,7 @@ def primary():
         [None if parents[i] == 0xFFFFFFFF else int(inverse[parents[i]]) for i in order],
         joints["f1"][order, 3::4].astype(float),
     )
-    image = Image.frombytes("RGBA", (256, 256), base.with_suffix(".rgba").read_bytes())
+    image = Image.frombytes("RGBA", (256, 256), PRIMARY.with_suffix(".rgba").read_bytes())
     points = v["f0"].astype(float)
     return rig, [
         Part(
@@ -102,30 +102,46 @@ def model(directory, item):
         return traveller(directory)
     if item["model"] == "primary":
         return primary()
-    source = Glb((directory / item["model"]).read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0))
+    source = Glb(
+        (directory / item["model"]).read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0)
+    )
     return source.rig, list(source.parts())
 
 
-def source(path, item, cache, bpy):
-    ext = path.suffix.lower()
-    if ext == ".glb":
-        data = Glb(path.read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0))
-        return data.animation(item.get("action"))
-    if ext == ".bvh":
-        return bvh(path.read_text("utf8"), item.get("scale", 0.01))
-    if ext != ".fbx":
-        raise ValueError(f"unsupported source {path}")
-    action = item["action"]
-    if not action.isidentifier():
-        raise ValueError("expected a simple FBX action name")
-    if bpy is None:
-        raise ValueError("pass --bpy <Python with bpy 4.2.0> to convert FBX")
-    # One bridge invocation per uncached take, never inside the game.
+def fbx(path, action, cache, bpy, actions):
+    if not all(name.isidentifier() for name in actions):
+        raise ValueError("expected simple FBX action names")
     output = cache / (action + ".npz")
     if not output.is_file():
-        subprocess.run([str(bpy), str(HERE / "fbx.py"), str(path), str(cache), action], check=True)
+        if bpy is None:
+            raise ValueError("pass --bpy <Python with bpy 4.2.0> to convert FBX")
+        # Import each armature once and export all missing selected takes.
+        missing = sorted(name for name in actions if not (cache / (name + ".npz")).is_file())
+        subprocess.run(
+            [str(bpy), str(HERE / "fbx.py"), str(path), str(cache), *missing], check=True
+        )
     with np.load(output, allow_pickle=False) as data:
         rig = Rig(
-            data["names"].tolist(), [None if i < 0 else int(i) for i in data["parents"]], data["bind"]
+            data["names"].tolist(),
+            [None if i < 0 else int(i) for i in data["parents"]],
+            data["bind"],
         )
         return Motion(rig, data["pos"], data["rot"], int(data["hz"]))
+
+
+def source(path, item, cache, bpy, selected):
+    ext = path.suffix.lower()
+    if ext == ".bvh":
+        return bvh(path.read_text("utf8"), item.get("scale", 0.01), item.get("range"))
+    if ext == ".glb":
+        data = Glb(path.read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0))
+        motion = data.animation(item.get("action"))
+    elif ext == ".fbx":
+        actions = {take["action"] for take in selected if take["file"] == item["file"]}
+        motion = fbx(path, item["action"], cache, bpy, actions)
+    else:
+        raise ValueError(f"unsupported source {path}")
+    if "range" in item:
+        lo, hi = item["range"]
+        return motion.section(lo, hi + 1)
+    return motion

@@ -1,11 +1,16 @@
 """Small offline contract tests, independent of the downloadable assets."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
-from cook import convert
+from cook import annotate, convert, cook
 from encode import channel
+from formats import bvh
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
 from scene import Motion, Rig, yaw
 
@@ -18,14 +23,110 @@ def ribbon(n):
 
 
 PROFILE = {"family": "custom", "chains": {"body": [["spine", "Hips"], "head"]}}
+TAKE = """HIERARCHY
+ROOT hips
+{
+ OFFSET 0 0 0
+ CHANNELS 6 Xposition Yposition Zposition Xrotation Yrotation Zrotation
+ JOINT Head
+ {
+  OFFSET 0 80 0
+  CHANNELS 3 Xrotation Yrotation Zrotation
+ }
+}
+MOTION
+Frames: 4
+Frame Time: 0.016667
+0 80 0 0 0 0 0 0 0
+0 95 0 0 0 0 0 0 0
+0 96 0 0 0 0 0 20 0
+0 98 0 0 0 0 0 0 0
+"""
 
 
 class MotionTests(unittest.TestCase):
+    def test_trimming_preserves_source_bind_height_and_world_transforms(self):
+        full = bvh(TAKE).section(0, 2)
+        part = bvh(TAKE, section=(0, 1))
+        np.testing.assert_array_equal(full.rig.bind, part.rig.bind)
+        np.testing.assert_array_equal(full.positions, part.positions)
+        with self.assertRaisesRegex(ValueError, "outside source"):
+            bvh(TAKE, section=(0, 4))
+        with self.assertRaisesRegex(ValueError, "incomplete BVH"):
+            bvh(TAKE.replace("CHANNELS 3 Xrotation Yrotation Zrotation", ""))
+
+    def test_events_allow_ties_but_sync_ids_and_frames_are_unique(self):
+        first = {"frame": 0, "id": 7}
+        last = {"frame": 3, "id": 9}
+        tracks = {}
+        recipe = {"events": [first, first], "sync_markers": [first, last]}
+        annotate(tracks, recipe, 4)
+        self.assertEqual(tracks, recipe)
+        for invalid in (
+            {"sync_markers": [first, dict(last, id=7)]},
+            {"sync_markers": [first, dict(last, frame=0)]},
+            {"events": [dict(last, frame=4)]},
+            {"events": [dict(first, id=-1)]},
+            {"root_yaw": [0, 1, 2, 3]},
+            {"root_translation": [[0, 0]] * 5},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                annotate({}, invalid, 4)
+
+    def test_selected_bake_reuses_compatible_files_and_repairs_a_damaged_clip(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            output = base / "out"
+            recipe = base / "test.json"
+            path = base / "take.bvh"
+            path.write_text(TAKE, "utf8")
+            spec = {"file": path.name, "profile": "source"}
+            item = {"model": "primary", "profile": "destination", "clips": ["a", "b"]}
+            data = {
+                "profiles": {
+                    "source": PROFILE,
+                    "destination": {"family": "custom", "chains": {"body": ["pelvis", "Head"]}},
+                },
+                "clips": {"a": spec, "b": dict(spec, frames=7)},
+                "targets": {"first": item, "second": item},
+            }
+            recipe.write_text(json.dumps(data), "utf8")
+            args = SimpleNamespace(
+                inputs=base,
+                output=output,
+                recipe=recipe,
+                fetch=False,
+                targets=None,
+                clips=["a"],
+                bpy=None,
+            )
+            cook(args)
+
+            def manifest():
+                return json.loads((output / "first.json").read_bytes())
+
+            a = manifest()
+            self.assertEqual(a, json.loads((output / "second.json").read_bytes()))
+            self.assertEqual(set(a["clips"]), {"a"})
+            self.assertEqual(len(list(output.glob("*.sclip"))), 1)
+            clip = output / (a["clips"]["a"] + ".sclip")
+            original = clip.read_bytes()
+            clip.write_bytes(original[:-1])
+            cook(args)
+            self.assertEqual(clip.read_bytes(), original)
+            args.targets, args.clips = ["first"], ["b"]
+            cook(args)
+            self.assertEqual(set(manifest()["clips"]), {"b"})
+            self.assertEqual(len(list(output.glob("*.sclip"))), 2)
+            path.write_text(TAKE.replace("20 0", "45 0"), "utf8")
+            cook(args)
+            self.assertEqual(len(list(output.glob("*.sclip"))), 3)
+
     def test_curved_capture_round_trips_across_heading_wrap(self):
         rig = Rig(
             ["hip", "left", "right"],
             [None, 0, 0],
-            np.array([[0., 1., 0.], [0.1, 1., 0.], [-0.1, 1., 0.]]),
+            np.array([[0.0, 1.0, 0.0], [0.1, 1.0, 0.0], [-0.1, 1.0, 0.0]]),
         )
         angles = np.linspace(2, 9, 12)
         world = np.repeat(yaw(angles)[:, None], 3, axis=1)
