@@ -7,6 +7,7 @@ pub mod post;
 pub mod temporal;
 pub mod virtual_shadow;
 pub mod visibility;
+pub mod vt;
 
 use std::borrow::Borrow;
 

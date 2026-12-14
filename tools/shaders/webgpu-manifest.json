@@ -1,6 +1,6 @@
 {
-  "input_sha256": "9623a4fc57ee25cc6542fb51df24f31ef0f0a7f0d6f644d140a6abad82d7c11a",
-  "wgsl_sha256": "d1c9065765e206e2388dd3b425f8551b2fe58d760c6a27db44e569a4a87fed14",
+  "input_sha256": "6b94100897cd2a2d694c14ef00e54e348618f2a585b42114e1d2f83f5abbc9cf",
+  "wgsl_sha256": "4278f5217ae46bec7435056e866fb8392fc38187218efc384fa86d70ace185b5",
   "standard_modules": {
     "ao_compact_half_pbr_indirect_shadow.frag": "63e583d1d372384f1982081990f1590ea40a4f12a3aff64b47b4f16a8b041d1f",
     "ao_compact_half_pbr_transformed_indirect_shadow.frag": "b166820a167ce348747004c109db46e7769633ce30e0995e8761024b272b4eda",
@@ -183,6 +183,8 @@
     "vfx_overlay.frag": "80dd1646625f7f6f95b4c6ba1418d6bd6a76362e05001751b75917881d3c135d",
     "vfx_reset.comp": "76e510c883340ab2904ee6539861588d6a48f649102633760dc4aa14d21f1790",
     "vfx_sim.comp": "3e3ddb603d5fbc87ddf108d7313342bbecfd02161359d6ef47d41ab7b7e2ac31",
+    "vt_feedback.frag": "218daac95261ca72280531942fb38351c32ab2ca8e2009a2cde36476612a4895",
+    "vt_feedback.vert": "1e3dfd0dc92223ebe5ee0d6835532988bcf4a10db6a45d5859e14435a9cd4857",
     "world.frag": "a0c72f01e2ed2e917f768e5641aaac16479732e4e3927bb4aace3d0182ff7194",
     "world.vert": "2f9e12f7eafe858c274e252d8fb190f13d4b19d774b29e1ac3d6ec024f0a8562",
     "world_cull.comp": "2461b8ab313b9b2535da52a63d2f95b4303c893a12d1660a138bd8dad628a311",

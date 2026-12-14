@@ -1,4 +1,6 @@
 {
+  "vt_feedback.vert": "crates/sashiko-renderer/standard-shaders",
+  "vt_feedback.frag": "crates/sashiko-renderer/standard-shaders",
   "exposure_meter.comp": "crates/sashiko-renderer/standard-shaders",
   "exposure_adapt.frag": "crates/sashiko-renderer/standard-shaders",
   "display_curve.frag": "crates/sashiko-renderer/standard-shaders",

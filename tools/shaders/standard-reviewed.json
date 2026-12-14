@@ -31,6 +31,8 @@
     "lighting/reflection_probes.hlsli": "9944e47b62609592151ebb714b99672d3fa7d112c7a401c76a245674974f73d2",
     "material/material_sampling.hlsli": "e6622ff390c6c06440516c5676805bfdf5772ee3d3e5b7a79326c7a41951b89a",
     "material/surface.hlsli": "f710bc819b3d120d71cea3653492442824efd116c07a89a7ef592502b6a6b9fa",
+    "material/vt_feedback.frag.hlsl": "c3d691c99fc40e872e8ce554ba7c72b28676244f295ad25a24d2f4b387450975",
+    "material/vt_feedback.vert.hlsl": "23e89f40b5113bc1f2a79363d3d9944e172ce47979dd3198745e79935e65192c",
     "picking/pick.frag.hlsl": "ecb93c20751b346db2bff11a5c6a4fd071bfc138ba01ce635bd0ea6e59d81a1c",
     "picking/pick.vert.hlsl": "830722eaa4fe70d48e914810c59ebac3a0ec7e42c6d9dff23ea94cf86bfeb6da",
     "picking/selection_outline.frag.hlsl": "01ade9b0f4cb539fe7e974ca6837ef1876e98c0087f8f57fab23b13792dd396d",
@@ -93,6 +95,18 @@
     "visibility/world_z.comp.hlsl": "bfb54f3ca89bfd9cac5da570ff631f9eaa2e9e3fea8b289c52ffd441bd431674"
   },
   "modules": {
+    "vt_feedback.vert": {
+      "spv": "24ebb14557899195f08aaf1891dc68cf7c5826f9164faba29ac9e00518ea4ed9",
+      "dxil": "3ee5560c7fce7b8712ef9e1b3db8582338057b9adc61da4decbdba134daa9270",
+      "reflection.txt": "ab75b4f5a890a44065d4fa6f45f29a0d6117ea603ad4fc5d12dcc5412d7213ac",
+      "spirv-reflection.json": "6c0b097b5f496801da6b29beae24a99a990b1cbad37ef7ef2e48ac2863f2f4dc"
+    },
+    "vt_feedback.frag": {
+      "spv": "b4b0cbc7f2ce1ee114b6a10e474f5fc9ba3a5982c7637bb75b061862d9be0dd0",
+      "dxil": "0284a68f56cce185d8108426afc81af92fc740d8a4496b37d4083af28bfa0edd",
+      "reflection.txt": "d1e6da67d6c556d23d7dc3a24f22cdc19a877a9daa2c75c038ad79bb341dbdcd",
+      "spirv-reflection.json": "4726835f2c4a1552624ce792ec4dae5ee1528634d9608db3451eaa7010a91949"
+    },
     "exposure_meter.comp": {
       "spv": "a14a0cb02d6974ad6eae65c31b2952aff0bde0b855ec32d5190abd5f1c53eb8f",
       "dxil": "f7b60faa907bb4d48db385ea83a7488b09d0f3b368600b3e5e6508683f6e66fe",
@@ -1342,5 +1356,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "8691d293434ce3275aecdb8eee5f57834c1623f2487a5ed0d8d094516216b7bb"
+  "programs_sha256": "49c5209e2953ed944cc1a733e67040e797cc77dd3eb486f8ab26effc8627f7fb"
 }

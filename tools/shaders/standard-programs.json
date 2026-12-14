@@ -1,5 +1,16 @@
 {
   "modules": {
+    "vt_feedback.vert": {
+      "source": "material/vt_feedback.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "vt_feedback.frag": {
+      "source": "material/vt_feedback.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "exposure_meter.comp": {
       "source": "post/exposure/exposure_meter.comp.hlsl",
       "defines": [],
