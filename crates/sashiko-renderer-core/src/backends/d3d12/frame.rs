@@ -38,7 +38,10 @@ pub struct D3D12FrameCapacity {
     /// Total physical registry entries, including registered resources and idle
     /// prepared instances. Independent of the per-Graph `resources` limit.
     pub resource_capacity: usize,
+    /// Live Graph passes, including dispatches and readbacks.
     pub operations: usize,
+    /// Total Raster draws across all live passes. May be zero.
+    pub draws: usize,
     /// Known index-content segments per execution buffer, copy scratch and
     /// canonical registry entry.
     /// Independent of operation/draw capacity; exhaustion returns a capacity error.
@@ -114,6 +117,7 @@ impl Default for D3D12FrameCapacity {
             resources: 1024,
             resource_capacity: 1024,
             operations: 4096,
+            draws: 4096,
             provenance_segments_per_resource: 64,
             index_prefixes_per_resource: 64,
             initialized_ranges_per_resource: 64,
@@ -397,6 +401,25 @@ pub(super) struct FramePool {
     // Declared last so native fields are destroyed while the Device remains live.
     owner: Arc<DeviceOwner>,
 }
+
+#[cfg(feature = "memory-profiling")]
+impl super::D3D12Runtime {
+    /// Snapshot of an available Graph slot after its last recording (including
+    /// cancellations), or zero usage before first checkout. Returns None for
+    /// absent or busy slots. Query after draining to observe all executions.
+    pub fn descriptor_stats(&self, index: usize) -> Option<super::D3D12DescriptorStats> {
+        let state = self.pool.state();
+        let ExecutionEntry::Available(slot) = state.executions.get(index)? else {
+            return None;
+        };
+        Some(
+            slot.raster
+                .as_ref()?
+                .descriptor_stats(slot.compute_descriptors_used),
+        )
+    }
+}
+
 impl FramePool {
     pub(super) fn new(
         owner: Arc<DeviceOwner>,
@@ -727,36 +750,12 @@ impl FramePool {
                     .count(),
             );
         }
-        let raster_descriptors =
-            capacity
-                .operations
-                .checked_mul(raster_images)
-                .ok_or_else(|| {
-                    D3D12RuntimeError::capacity_with(
-                        "Raster descriptor capacity overflow",
-                        RuntimeCapacityError::new(
-                            RuntimeCapacityKind::Descriptors,
-                            CapacityRecovery::Reconfigure,
-                            None,
-                            None,
-                        ),
-                    )
-                })?;
-        let compute_descriptors =
-            capacity
-                .operations
-                .checked_mul(compute_images)
-                .ok_or_else(|| {
-                    D3D12RuntimeError::capacity_with(
-                        "Compute descriptor capacity overflow",
-                        RuntimeCapacityError::new(
-                            RuntimeCapacityKind::Descriptors,
-                            CapacityRecovery::Reconfigure,
-                            None,
-                            None,
-                        ),
-                    )
-                })?;
+        let descriptors = super::raster_storage::DescriptorBudget::new(
+            &all_classes,
+            capacity,
+            raster_images,
+            compute_images,
+        )?;
         for (slot_index, entry) in pool_mut
             .state
             .get_mut()
@@ -772,8 +771,7 @@ impl FramePool {
                 &pool_mut.owner,
                 classes,
                 registered_images,
-                raster_descriptors,
-                compute_descriptors,
+                descriptors,
                 capacity.buffers,
                 slot_index == 0,
             )?);
@@ -1804,6 +1802,7 @@ mod tests {
                     resources: 8,
                     resource_capacity: 8,
                     operations: 32,
+                    draws: 32,
                     provenance_segments_per_resource: segments,
                     index_prefixes_per_resource: index_prefixes,
                     initialized_ranges_per_resource: 32,

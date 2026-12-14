@@ -247,9 +247,8 @@ impl RuntimeLimits {
                 results: self.results,
                 resources: self.graph.resources,
                 resource_capacity: self.resource_capacity,
-                // Readback records, graph operations and raster draw records
-                // have independent arenas bounded by this value.
-                operations: self.graph.passes.max(self.graph.draws),
+                operations: self.graph.passes,
+                draws: self.graph.draws,
                 initialized_ranges_per_resource: self.initialized_ranges_per_resource,
                 range_snapshots: self.range_snapshots,
                 provenance_segments_per_resource: self.provenance_segments_per_resource,
@@ -721,7 +720,7 @@ mod tests {
         let limits = RuntimeLimits {
             graph: GraphCapacity {
                 passes: 7,
-                draws: 3,
+                draws: 250_002,
                 ..Default::default()
             },
             frames: 2,
@@ -736,6 +735,7 @@ mod tests {
         assert_eq!(config.capacity.executions, limits.frames);
         assert_eq!(config.capacity.results, limits.results);
         assert_eq!(config.capacity.operations, limits.graph.passes);
+        assert_eq!(config.capacity.draws, limits.graph.draws);
         assert_eq!(config.capacity.upload_bytes, 512);
         assert_eq!(config.capacity.readback_bytes, 1024);
     }

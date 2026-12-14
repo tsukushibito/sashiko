@@ -1461,6 +1461,18 @@ python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。
 
+D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を直接実行する。影を落とす物体は既定で10件に1件。
+`--all-casters` は `shadow-static` と `shadow-dynamic` で全件を対象にする。各条件を別ファイルに保存する。
+
+```powershell
+cargo build --locked --release -p sashiko-renderer --features d3d12,memory-profiling --example standard_scene_scaling
+target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report <出力先>/full.json
+```
+
+`memory.d3d12_slots` は回収後、画像照合前の各実行枠の予約数・直近の使用数とSRVキャッシュ配列の容量を示す。
+`handle_increment` はハンドルの間隔で、物理VRAM量は示さない。別走で `--profile` を加えると `samples[].cascade_casters` で各段の件数を確認できる。
+`memory-profiling` を `development-validation` に替えたReleaseでも同条件で実行し、`validation` と `capture` の全画像面を確認する。
+
 同一シーンを備えた旧バイナリと比較するには、標準ランナーに `--serial-exe PATH --stages serial auto` を渡す。反復ごとに両実装の実行順を入れ替え、双方の実行物のSHA-256を記録する。
 
 低レベルの `raster_job_benchmark.py` は `--graph-workers 0 1 4` で従来の登録、最終領域への1人の一括登録、4人の一括登録を比べられる。GPUカリングの比較では同じジオメトリと材質順を使い、個別のCPU直接描画に加え、可視の連続範囲をまとめる直接描画、グループ全体を一括描画できる場合の直接描画も含める。[実機の採用結果](../verification/current.md#standard-renderer-jobs)

@@ -102,6 +102,79 @@ impl Drop for DescriptorHeap {
     }
 }
 
+/// Disjoint regions of one shader-visible heap per execution.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DescriptorBudget {
+    raster: usize,
+    compute: usize,
+    heap: usize,
+}
+
+impl DescriptorBudget {
+    pub(super) fn new(
+        classes: &[D3D12ImageClass],
+        capacity: super::frame::D3D12FrameCapacity,
+        raster_images: usize,
+        compute_images: usize,
+    ) -> Result<Self, D3D12RuntimeError> {
+        // One physical image per occupied slot, one sampled format, one layer.
+        // RasterSrvKey can distinguish only contiguous nonempty mip ranges
+        // within that image. Include the slots for registered imports too.
+        let mut views = 0usize;
+        for class in classes {
+            // Even before class validation, u32::MAX * (u32::MAX + 1) fits u64.
+            let m = u64::from(class.desc.mip_levels);
+            let ranges = usize::try_from(m * (m + 1) / 2).unwrap_or(usize::MAX);
+            views = views.saturating_add(class.count.saturating_mul(ranges));
+        }
+        // Saturation cannot truncate a successful reservation: either bound
+        // alone suffices and the accepted minimum must fit the native limit.
+        let raster = views.min(capacity.draws.saturating_mul(raster_images));
+        // Compute writes a fresh descriptor per image binding per dispatch.
+        const LIMIT: usize = 1_000_000;
+        let exhausted = |required: Option<usize>| {
+            D3D12RuntimeError::capacity_with(
+                "prepared Graph descriptors exceed the shader-visible heap limit",
+                RuntimeCapacityError::new(
+                    RuntimeCapacityKind::Descriptors,
+                    CapacityRecovery::Reconfigure,
+                    Some(LIMIT as u64),
+                    required.map(|count| count as u64),
+                ),
+            )
+        };
+        let compute = capacity
+            .operations
+            .checked_mul(compute_images)
+            .ok_or_else(|| exhausted(None))?;
+        let required = raster.checked_add(compute);
+        let heap = required
+            .filter(|&count| count <= LIMIT)
+            .ok_or_else(|| exhausted(required))?
+            .max(1);
+        Ok(Self {
+            raster,
+            compute,
+            heap,
+        })
+    }
+}
+
+/// Per-execution shader-visible Graph heap and Raster SRV cache.
+/// The handle increment measures address spacing, not physical GPU memory.
+#[cfg(feature = "memory-profiling")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct D3D12DescriptorStats {
+    pub heap_capacity: usize,
+    pub handle_increment: u32,
+    pub raster_capacity: usize,
+    pub raster_used: usize,
+    pub compute_capacity: usize,
+    pub compute_used: usize,
+    /// Reserved entry and occupied-index arrays, excluding allocator overhead.
+    pub raster_cache_bytes: usize,
+}
+
 pub(super) struct RasterStorage {
     // Release descriptor owners before the images they reference. The containing
     // FramePool keeps the Device alive through every field's final destruction.
@@ -116,7 +189,6 @@ pub(super) struct RasterStorage {
     texture_gpu_start: D3D12_GPU_DESCRIPTOR_HANDLE,
     texture_step: u32,
     descriptor_capacity: usize,
-    pub(super) raster_descriptor_capacity: usize,
     pub(super) compute_descriptor_start: usize,
     pub(super) compute_descriptor_capacity: usize,
     pub(super) scopes: PassScopes,
@@ -740,6 +812,21 @@ fn depth_view(desc: ImageDesc) -> D3D12_DEPTH_STENCIL_VIEW_DESC {
 }
 
 impl RasterStorage {
+    #[cfg(feature = "memory-profiling")]
+    pub(super) fn descriptor_stats(&self, compute_used: usize) -> D3D12DescriptorStats {
+        let cache = &self.raster_srvs;
+        D3D12DescriptorStats {
+            heap_capacity: self.descriptor_capacity,
+            handle_increment: self.texture_step,
+            raster_capacity: cache.limit,
+            raster_used: cache.occupied.len(),
+            compute_capacity: self.compute_descriptor_capacity,
+            compute_used,
+            raster_cache_bytes: cache.entries.capacity() * size_of::<Option<RasterSrvEntry>>()
+                + cache.occupied.capacity() * size_of::<usize>(),
+        }
+    }
+
     pub(super) fn raster_srv(
         &mut self,
         owner: &DeviceOwner,
@@ -845,33 +932,16 @@ impl RasterStorage {
         owner: &DeviceOwner,
         classes: &[D3D12ImageClass],
         registered_images: &[ImageDesc],
-        raster_descriptor_capacity: usize,
-        compute_descriptor_capacity: usize,
+        descriptors: DescriptorBudget,
         buffer_capacity: usize,
         allocate_images: bool,
     ) -> Result<Self, D3D12RuntimeError> {
         owner.ensure_active()?;
-        let descriptor_capacity = raster_descriptor_capacity
-            .checked_add(compute_descriptor_capacity)
-            .ok_or_else(|| {
-                D3D12RuntimeError::capacity_with(
-                    "prepared descriptor capacity overflow",
-                    RuntimeCapacityError::new(
-                        RuntimeCapacityKind::Descriptors,
-                        CapacityRecovery::Reconfigure,
-                        None,
-                        None,
-                    ),
-                )
-            })?
-            .max(1);
-        // One million is the portable shader-visible CBV/SRV/UAV heap bound
-        // at the supported baseline. The sampler heap is shared by the Device.
-        if !(1..=1_000_000).contains(&descriptor_capacity) {
-            return Err(D3D12RuntimeError::invalid(
-                "prepared Graph descriptor capacity must be within 1..=1000000",
-            ));
-        }
+        let DescriptorBudget {
+            raster: raster_descriptor_capacity,
+            compute: compute_descriptor_capacity,
+            heap: descriptor_capacity,
+        } = descriptors;
         let classes = classes.iter().copied().map(|class| (class, true)).chain(
             registered_images
                 .iter()
@@ -1036,7 +1106,6 @@ impl RasterStorage {
             texture_gpu_start,
             texture_step: owner.descriptor_steps[0],
             descriptor_capacity,
-            raster_descriptor_capacity,
             compute_descriptor_start: raster_descriptor_capacity,
             compute_descriptor_capacity,
             scopes: PassScopes::new(buffer_capacity, total)?,
@@ -1107,6 +1176,79 @@ impl RasterStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_budget_counts_distinct_mip_ranges_and_independent_dispatches() {
+        let classes = [
+            D3D12ImageClass {
+                desc: ImageDesc::rgba8(4, 4).with_mip_levels(3),
+                count: 2,
+            },
+            D3D12ImageClass {
+                desc: ImageDesc::depth32(1, 1),
+                count: 4,
+            },
+        ];
+        let mut capacity = super::super::frame::D3D12FrameCapacity {
+            operations: 7,
+            draws: 250_002,
+            ..Default::default()
+        };
+        let budget = DescriptorBudget::new(&classes, capacity, 12, 3).unwrap();
+        assert_eq!((budget.raster, budget.compute, budget.heap), (16, 21, 37));
+        capacity.draws = 1;
+        assert_eq!(
+            DescriptorBudget::new(&classes, capacity, 2, 0)
+                .unwrap()
+                .raster,
+            2
+        );
+        capacity.draws = usize::MAX;
+        assert_eq!(
+            DescriptorBudget::new(&classes, capacity, 12, 0)
+                .unwrap()
+                .raster,
+            16
+        );
+        assert_eq!(
+            DescriptorBudget::new(&classes, capacity, 0, 0)
+                .unwrap()
+                .heap,
+            1
+        );
+    }
+
+    #[test]
+    fn descriptor_budget_reports_combined_limit_and_overflow() {
+        let classes = [D3D12ImageClass {
+            desc: ImageDesc::rgba8(1, 1),
+            count: 1,
+        }];
+        let mut capacity = super::super::frame::D3D12FrameCapacity {
+            operations: 999_999,
+            ..Default::default()
+        };
+        assert_eq!(
+            DescriptorBudget::new(&classes, capacity, 1, 1)
+                .unwrap()
+                .heap,
+            1_000_000
+        );
+        for (passes, width, required) in [
+            (1_000_000, 1, Some(1_000_001)),
+            (usize::MAX, 1, None),
+            (usize::MAX, 2, None),
+        ] {
+            capacity.operations = passes;
+            let error = DescriptorBudget::new(&classes, capacity, 1, width)
+                .unwrap_err()
+                .capacity()
+                .unwrap();
+            assert_eq!(error.resource, RuntimeCapacityKind::Descriptors);
+            assert_eq!(error.recovery, CapacityRecovery::Reconfigure);
+            assert_eq!((error.limit, error.required), (Some(1_000_000), required));
+        }
+    }
 
     #[test]
     fn image_slots_preserve_lowest_index_across_repeated_classes_and_reset() {
