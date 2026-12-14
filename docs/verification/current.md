@@ -271,7 +271,9 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 ### 再現性、復元と失敗時の状態
 
-[240 tick の入力列](../../crates/sashiko-physics/fixtures/replay.rs)で回転可能な箱 48 個、接触、偏心した力積、撤去・再生成、原点移動、カプセルと毎回 129 本のレイを照合。Windows の逐次、共通ジョブ 1・2・4 人と、`wasm32-unknown-unknown` の逐次実行（Node.js 24.12.0）で、各 tick の状態・イベント・問い合わせを含む指紋が一致した。集約値は `cd680cf1c842a80f`。Wasm の 120 tick 目の保存 18,053 バイトを Windows へ渡して後半を再生し、連続実行と一致した。CI でも macOS で同じ期待値を検査する。全 CPU、全コンパイラー設定や異なる物理規則の間の一致は確認していない。
+[240 tick の入力列](../../crates/sashiko-physics/fixtures/replay.rs)で回転可能な箱 48 個、接触、偏心した力積、撤去・再生成、原点移動、カプセルと毎回 129 本のレイを照合。Windows の逐次、共通ジョブ 1・2・4 人と、`wasm32-unknown-unknown` の逐次実行（Node.js 24.12.0）で、各 tick の状態・イベント・問い合わせを含む指紋が一致した。集約値は `cd680cf1c842a80f`。Wasm の 120 tick 目の保存 18,053 バイトを Windows へ渡して後半を再生し、連続実行と一致した。
+
+同じ `148c271d` の CI で、[macOS Arm64](https://github.com/tsukushibito/sashiko/actions/runs/49247877836/job/151510438050)（`aarch64-apple-darwin`）と [Ubuntu x86-64](https://github.com/tsukushibito/sashiko/actions/runs/49247877836/job/151510438342)（`x86_64-unknown-linux-gnu`）も、Rust 1.99.0 で逐次と 1・2・4 人の結果が毎 tick 一致し、上の集約値と照合する試験を通過した。[Windows と Wasm](https://github.com/tsukushibito/sashiko/actions/runs/49247877836/job/151510438099)では各 tick の指紋と途中保存からの再開を直接比較した。手元の Windows で `-C target-cpu=native`（AVX2・FMA 有効）としても同じ結果だった。確認範囲はこの入力とビルドの組み合わせ。未試験の CPU、コンパイラー設定や物理規則の異なる版には適用しない。
 
 [復元と容量試験](../../crates/sashiko-physics/tests/replay.rs)は別途準備した同じ地形、接触の履歴、距離ジョイント、空き枠、床の移動予約、原点、撤去直前の接触イベントを含む。ハンドルの失効と再取得、復元後 100 tick の一致、別の形状や破損データの拒否、数値破綻時の未公開、候補・接触容量を増やした再試行の一致を確認した。外部の独立した Cargo workspace でも `sashiko` の `physics` だけを有効にし、2 人のジョブで 180 tick 後の休止・姿勢・レイを確認した。依存の上書きはなく、依存木に Rapier、Parry、rstar、heapless、Rayon はなかった。
 
