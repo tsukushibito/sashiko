@@ -224,6 +224,11 @@ impl MotionSet {
             .ok_or_else(|| format!("unknown chain {role}").into())
     }
 
+    /// Last joint of a path, including single-joint sockets such as a prop mount.
+    pub fn endpoint(&self, role: &str) -> CatalogResult<usize> {
+        Ok(*self.chain(role)?.last().expect("prepared nonempty path"))
+    }
+
     pub fn chains(&self) -> impl Iterator<Item = (&str, &[usize])> {
         self.chains.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
     }

@@ -18,7 +18,8 @@ The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
 Neutral ID, FW, FR, BW and SW recordings trimmed, centered, mirrored where
-applicable, retargeted to the two human rigs, looped and annotated.
+applicable, retargeted to the two human rigs, looped where appropriate
+and annotated. We added relaxed finger poses and extracted root motion.
 
 Fox from Khronos glTF Sample Assets
 https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox
@@ -41,3 +42,6 @@ https://creativecommons.org/licenses/by/4.0/
 Source URLs and SHA-256 digests are pinned in
 tools/sashiko-asset-cook/python/motion/sources.json.
 Clip selections and conversion settings are in recipes.json alongside it.
+
+Motion Lab uses Noto Sans JP Regular (SIL Open Font License 1.1).
+See examples/renderer-scenes/assets/gui/LICENSE_OFL.txt.

@@ -49,7 +49,7 @@ impl Assets {
         let settings = MotionSettings::default();
         let rig = motion.rig();
         let skeleton = rig.skeleton();
-        let spine = motion.chain("body")?[1];
+        let spine = motion.endpoint("upper")?;
         let mut upper = vec![0.; skeleton.joint_count()];
         for (i, &p) in skeleton.parents().iter().enumerate() {
             if i == spine || p.is_some_and(|parent| upper[parent] > 0.) {

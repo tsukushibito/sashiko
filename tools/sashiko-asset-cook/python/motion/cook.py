@@ -70,7 +70,7 @@ def annotate(tracks, item, frames):
             tracks[key] = item[key]
 
 
-def convert(motion, target, src, dst, item):
+def convert(motion, target, src, dst, item, posture=None):
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
     loop = item.get("loop", False)
@@ -118,6 +118,7 @@ def convert(motion, target, src, dst, item):
         world, offsets = (np.roll(a, -item["phase"], axis=0) for a in (world, offsets))
     if item.get("mirror"):
         world, offsets = mirror(target, world, offsets)
+    mapping.pose_unmapped(world, posture)
     if "speed" in item:
         base, peak = item["speed"]
         path = np.zeros((frames + 1, 3))
@@ -158,7 +159,7 @@ def read_index(path):
 def geometry(inputs, folder, cache, hashes, name, item):
     # Clip choices and mapping edits don't invalidate a mesh. Include the
     # checked-in Primary geometry as well as all external model sources.
-    spec = {k: v for k, v in item.items() if k not in ("clips", "profile")}
+    spec = {k: v for k, v in item.items() if k not in ("clips", "profile", "postures", "sockets")}
     if spec["model"] == "primary":
         sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
     elif spec["model"] == "makehuman":
@@ -234,9 +235,10 @@ def cook(args):
         for clip in clips:
             spec = recipe["clips"][clip]
             src = profiles[spec["profile"]]
+            posture = item.get("postures", {}).get(spec.get("posture"))
             data_hash = hashes[spec["file"]]
             token = hashlib.sha256(
-                encode.compact([build_id, data_hash, spec, src, dst, key])
+                encode.compact([build_id, data_hash, spec, src, dst, key, posture])
             ).hexdigest()
             index = cache / (token + ".json")
             content = read_index(index).get("clip")
@@ -251,12 +253,12 @@ def cook(args):
                 args.bpy,
                 selected,
             )
-            data = convert(motion, rig, src, dst, spec)
+            data = convert(motion, rig, src, dst, spec, posture)
             content = encode.animation(folder, key, rig, *data)
             selection[clip] = content
             index.write_bytes(encode.compact({"clip": content}))
             print(name, clip, len(data[0]), "frames", content[:12])
-        chains = SkeletonProfile.resolve(rig, dst).chains
+        chains = SkeletonProfile.resolve(rig, dst, item.get("sockets")).chains
         document = dict(version=1, rig=key, mesh=mesh, clips=selection, chains=chains)
         (folder / (name + ".json")).write_bytes(encode.compact(document) + b"\n")
 

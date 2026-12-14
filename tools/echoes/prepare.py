@@ -228,6 +228,14 @@ def letters(out):
     shutil.copy(fontdir / "LICENSE_OFL.txt", out)
 
 
+def traveller_mesh():
+    characters = ROOT / "examples/characters"
+    mesh_id = json.loads((characters / "traveller.json").read_bytes())["mesh"]
+    if len(mesh_id) != 64 or any(c not in "0123456789abcdef" for c in mesh_id):
+        raise ValueError("invalid traveller mesh digest")
+    return characters / (mesh_id + ".smesh")
+
+
 def prepare(folder, offline, ui_only):
     cache = folder / "source"
     out = folder / "game"
@@ -238,13 +246,11 @@ def prepare(folder, offline, ui_only):
         region_assets(out)
     letters(out)
     effects(out)
-    characters = ROOT / "examples/characters"
-    traveller = json.loads((characters / "traveller.json").read_bytes())
-    mesh = characters / (traveller["mesh"] + ".smesh")
-    if hashlib.sha256(mesh.read_bytes()).hexdigest() != traveller["mesh"]:
+    mesh = traveller_mesh()
+    if hashlib.sha256(mesh.read_bytes()).hexdigest() != mesh.stem:
         raise ValueError("traveller mesh digest changed")
     shutil.copy(mesh, out)
-    texture(out, "traveller", Image.open(characters / "traveller.png").convert("RGBA"))
+    texture(out, "traveller", Image.open(mesh.parent / "traveller.png").convert("RGBA"))
     for backend in ("d3d12", "vulkan"):
         renderer = ROOT / "crates/sashiko-renderer"
         dest = out / "shaders" / backend

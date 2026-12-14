@@ -26,7 +26,7 @@ class SkeletonProfile:
     aim: dict
 
     @staticmethod
-    def resolve(rig, recipe):
+    def resolve(rig, recipe, sockets=None):
         """A chain is the complete path between two named joints. Exact
         overrides win over aliases. Ambiguities never pick an arbitrary bone."""
         auto = {}
@@ -61,6 +61,12 @@ class SkeletonProfile:
         ):
             raise ValueError("contacts must end a chain of at least three joints")
         aim = {role: joint(name) for role, name in recipe.get("aim", {}).items()}
+        # Runtime attachment points are single-joint paths, independent of the
+        # mapping. A source need not have the target's fingers or equipment.
+        for role, name in (sockets or {}).items():
+            if not role or role in chains:
+                raise ValueError(f"invalid or duplicate socket role: {role}")
+            chains[role] = [joint(name)]
         return SkeletonProfile(chains, contacts, aim)
 
 
@@ -160,6 +166,28 @@ class RetargetMap:
         ) * self.scale
         return r, local
 
+    def pose_unmapped(self, world, local_angles):
+        """Set local rotation vectors (degrees) on untracked joints only.
+
+        Rebuild descendants from the final parent sample, including corrections
+        and mirroring. This keeps a constant posture constant on disk.
+        """
+        if not local_angles:
+            return
+        indices = {name: j for j, name in enumerate(self.target.names)}
+        rotations = {}
+        for name, angles in local_angles.items():
+            index = indices.get(name)
+            if index is None or index in self.mapping:
+                raise ValueError(f"expected an unmapped destination joint: {name}")
+            if np.shape(angles) != (3,) or not np.isfinite(angles).all():
+                raise ValueError(f"invalid local rotation vector: {name}")
+            rotations[index] = Rotation.from_rotvec(angles, degrees=True).as_matrix()
+        for i, parent in enumerate(self.target.parents):
+            if i not in self.mapping:
+                inherited = np.eye(3) if parent is None else world[:, parent]
+                world[:, i] = inherited @ rotations[i] if i in rotations else inherited
+
     def pin(self, motion, r, local):
         """Transfer each contact's trajectory relative to its own limb root.
         Preserve segment lengths and bend side with an analytic two-link solve."""
@@ -254,4 +282,5 @@ def mirror(rig, world, offsets):
         for i, name in enumerate(rig.names)
     ]
     reflection = np.diag([-1.0, 1.0, 1.0])
-    return reflection @ world[:, other] @ reflection, offsets[:, other] @ reflection
+    delta = offsets[:, other] - rig.offsets[other]
+    return reflection @ world[:, other] @ reflection, rig.offsets + delta @ reflection

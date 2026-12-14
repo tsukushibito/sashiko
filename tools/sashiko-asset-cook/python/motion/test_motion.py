@@ -144,6 +144,10 @@ class MotionTests(unittest.TestCase):
             SkeletonProfile.resolve(rig, PROFILE)
         exact = {"chains": {"body": ["hips", "Head"]}}
         self.assertEqual(SkeletonProfile.resolve(rig, exact).chains["body"], [0, 1, 2])
+        aliases = {"bag": ["chest", "spine"]}
+        self.assertEqual(SkeletonProfile.resolve(rig, exact, aliases).chains["bag"], [1])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            SkeletonProfile.resolve(rig, exact, {"body": "Spine"})
         with self.assertRaisesRegex(ValueError, "descendant"):
             SkeletonProfile.resolve(rig, {"chains": {"body": ["Head", "hips"]}})
         with self.assertRaisesRegex(ValueError, "families"):
@@ -183,6 +187,22 @@ class MotionTests(unittest.TestCase):
             np.linalg.norm(out[:, 3] - out[:, 2], axis=1), np.linalg.norm(dst.offsets[3])
         )
 
+    def test_unmapped_posture_follows_parent_without_replacing_recorded_joints(self):
+        src = ribbon(2)
+        dst = Rig(
+            ["hips", "Head", "extra", "tip"],
+            [None, 0, 1, 2],
+            np.array([[0, 1, 0], [0, 2, 0], [0, 2, 1], [0, 2, 2]], float),
+        )
+        mapping = RetargetMap(src, dst, PROFILE, PROFILE)
+        rot = np.array([[yaw(0), yaw(0)], [yaw(1), yaw(2)]])
+        world, _ = mapping.convert(Motion(src, src.fk(rot), rot, 60))
+        mapping.pose_unmapped(world, {"extra": [0, 90, 0]})
+        np.testing.assert_allclose(world[:, 1], rot[:, 1])
+        np.testing.assert_allclose(world[:, 3], rot[:, 1] @ yaw(np.pi / 2), atol=1e-7)
+        with self.assertRaisesRegex(ValueError, "unmapped"):
+            mapping.pose_unmapped(world, {"Head": [0, 45, 0]})
+
     def test_mirror_is_involutive_and_channels_use_exact_runs(self):
         rig = ribbon(3)
         rig.names = ["root", "ankle_l", "ankle_r"]
@@ -191,6 +211,10 @@ class MotionTests(unittest.TestCase):
         a, b = mirror(rig, *mirror(rig, world, local))
         np.testing.assert_allclose(a, world)
         np.testing.assert_allclose(b, local)
+        asymmetric = Rig(rig.names, [None, 0, 0], np.array([[0, 0, 0], [1, 0, 0], [-1.2, 0, 0]]))
+        rest = np.broadcast_to(asymmetric.offsets, local.shape)
+        _, flipped = mirror(asymmetric, world, rest)
+        np.testing.assert_allclose(flipped, rest)
         zero = np.zeros((32, 3))
         self.assertEqual(channel(zero, [0] * 3), b"\x00")
         self.assertEqual(channel(zero, [1] * 3)[0], 1)

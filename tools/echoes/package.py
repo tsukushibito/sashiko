@@ -9,7 +9,7 @@ import sys
 import tempfile
 import zipfile
 
-from prepare import GAME, ROOT, prepare
+from prepare import GAME, ROOT, prepare, traveller_mesh
 import package_game
 
 
@@ -65,6 +65,10 @@ def verify(archive):
         effects = json.loads(reader.read("valley/vfx.json"))
         if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
             raise ValueError("missing VFX atlas")
+        mesh = traveller_mesh()
+        if (expected.get(f"valley/{mesh.name}") != mesh.stem or
+                "valley/traveller.rgba" not in expected or "valley/CREDITS.txt" not in expected):
+            raise ValueError("missing traveller skin, albedo or credits")
         for i in range(25):
             for kind, magic, size in [("meadow", b"VLY1", 20808), ("material", b"VMT1", 349536),
                                       ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
@@ -110,7 +114,7 @@ def build(folder, offline, with_editor=False):
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["*.mesh", traveller_mesh().name, "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
                   "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]

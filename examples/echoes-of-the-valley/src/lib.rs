@@ -591,7 +591,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let hand = *Traveller::motions().chain("arm_l").unwrap().last().unwrap();
+        let hand = Traveller::motions().endpoint("arm_l").unwrap();
         let start = game.traveller.pose().joint(hand).unwrap()[3][2];
         for _ in 0..16 {
             advance(&mut game, Input::default());

@@ -60,13 +60,13 @@
     }
   },
   "clips": {
-    "idle": {"file":"Neutral_ID.bvh","profile":"100style","range":[1256,1496],"loop":true,"center":true,"ground":true},
-    "walk": {"file":"Neutral_FW.bvh","profile":"100style","range":[575,656],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
-    "turn": {"file":"Neutral_FW.bvh","profile":"100style","range":[1523,1608],"extract_turn":true,"ground":true},
-    "run": {"file":"Neutral_FR.bvh","profile":"100style","range":[495,543],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
-    "back": {"file":"Neutral_BW.bvh","profile":"100style","range":[517,591],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
-    "left": {"file":"Neutral_SW.bvh","profile":"100style","range":[609,678],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
-    "right": {"file":"Neutral_SW.bvh","profile":"100style","range":[609,678],"loop":true,"center":true,"ground":true,"phase":34,"mirror":true,"steps":true,"extract":true},
+    "idle": {"file":"Neutral_ID.bvh","profile":"100style","posture":"relaxed","range":[1256,1496],"loop":true,"center":true,"ground":true},
+    "walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[575,656],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
+    "turn": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[1523,1608],"extract_turn":true,"ground":true},
+    "run": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[495,543],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
+    "back": {"file":"Neutral_BW.bvh","profile":"100style","posture":"relaxed","range":[517,591],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
+    "left": {"file":"Neutral_SW.bvh","profile":"100style","posture":"relaxed","range":[609,678],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
+    "right": {"file":"Neutral_SW.bvh","profile":"100style","posture":"relaxed","range":[609,678],"loop":true,"center":true,"ground":true,"phase":34,"mirror":true,"steps":true,"extract":true},
     "roll": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","action":"Roll","frames":24,"speed":[4.5,11.7]},
     "takeoff": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","action":"Jump_Start","frames":12},
     "air": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","action":"Jump_Loop","loop":true,"frames":48},
@@ -77,8 +77,31 @@
     "bound": {"file":"fox.glb","scale":0.01,"profile":"fox","action":"Run","loop":true}
   },
   "targets": {
-    "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"]},
-    "primary": {"model":"primary","profile":"human","clips":["idle","walk","run"]},
+    "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"],
+      "sockets":{"upper":"spine_01","chest":"spine_03","neck":"neck_01","touch_l":"middle_03_l"},
+      "postures":{"relaxed":{
+        "index_01_l":[6,-6,-6], "index_02_l":[11,-12,-12], "index_03_l":[5,-5,-5],
+        "index_01_r":[6,6,6], "index_02_r":[11,12,12], "index_03_r":[5,5,5],
+        "middle_01_l":[6,-6,-10], "middle_02_l":[9,-10,-17], "middle_03_l":[5,-5,-9],
+        "middle_01_r":[6,6,10], "middle_02_r":[9,10,17], "middle_03_r":[5,5,9],
+        "ring_01_l":[5,-5,-13], "ring_02_l":[8,-8,-21], "ring_03_l":[4,-4,-11],
+        "ring_01_r":[5,5,13], "ring_02_r":[8,8,21], "ring_03_r":[4,4,11],
+        "pinky_01_l":[4,-4,-16], "pinky_02_l":[7,-6,-24], "pinky_03_l":[4,-4,-14],
+        "pinky_01_r":[4,4,16], "pinky_02_r":[7,6,24], "pinky_03_r":[4,4,14]
+      }}
+    },
+    "primary": {"model":"primary","profile":"human","clips":["idle","walk","run"],
+      "postures":{"relaxed":{
+        "index_01_l":[0,0,-15], "index_02_l":[0,0,-25], "index_03_l":[0,0,-13],
+        "index_01_r":[0,0,15], "index_02_r":[0,0,25], "index_03_r":[0,0,13],
+        "middle_01_l":[0,0,-17], "middle_02_l":[0,0,-27], "middle_03_l":[0,0,-15],
+        "middle_01_r":[0,0,17], "middle_02_r":[0,0,27], "middle_03_r":[0,0,15],
+        "ring_01_l":[0,0,-19], "ring_02_l":[0,0,-29], "ring_03_l":[0,0,-17],
+        "ring_01_r":[0,0,19], "ring_02_r":[0,0,29], "ring_03_r":[0,0,17],
+        "pinky_01_l":[0,0,-21], "pinky_02_l":[0,0,-31], "pinky_03_l":[0,0,-19],
+        "pinky_01_r":[0,0,21], "pinky_02_r":[0,0,31], "pinky_03_r":[0,0,19]
+      }}
+    },
     "fox": {"model":"fox.glb","scale":0.01,"profile":"fox","clips":["survey","prowl","bound"]},
     "shepherd": {"model":"dog.glb","profile":"shepherd","clips":["survey","prowl","bound"]}
   }

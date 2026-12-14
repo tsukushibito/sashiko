@@ -47,8 +47,7 @@ impl Cast {
         prepared: &mut Vec<RenderObject>,
         binding: MeshBinding,
     ) -> Result<Self> {
-        let body = Traveller::motions().chain("body")?;
-        let hand = *Traveller::motions().chain("arm_l")?.last().ok_or("hand")?;
+        let motion = Traveller::motions();
         let material = lib.paint("traveller", [1.; 3], 0.)?;
         let suit = lib.shape(binding.mesh_data()?, material)?;
         let joints = lib.meshes.create_pose(suit.mesh)?;
@@ -72,9 +71,9 @@ impl Cast {
         Ok(Self {
             bones: vec![Transform::IDENTITY; binding.palette_len()],
             skin: binding,
-            chest: body[body.len() - 3],
-            neck: body[body.len() - 2],
-            hand,
+            chest: motion.endpoint("chest")?,
+            neck: motion.endpoint("neck")?,
+            hand: motion.endpoint("arm_l")?,
             suit,
             joints,
             cloth,
