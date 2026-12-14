@@ -82,6 +82,8 @@ fn trace(g: &mut Graph, p: &ManagedProgram) -> Result<PassHandle> {
 }
 #[path = "acceleration/scale.rs"]
 mod scale;
+#[path = "acceleration/timing.rs"]
+mod timing;
 
 fn runtime(format: ShaderFormat, limits: RuntimeLimits, prep: &Preparation) -> Result<Runtime> {
     Ok(match format {
@@ -441,8 +443,11 @@ impl Fixture {
         let mut p = Placement::new(high, 0);
         let mut result = [0; 16];
         let mut extra = None;
-        let mut elapsed = [0.; 64];
-        for step in 0..76 {
+        let mut timings = timing::Timings::new();
+        for (step, enable, sample) in timings.iter() {
+            if enable {
+                rt.set_profiling(true)?;
+            }
             let start = Instant::now();
             #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
             let before = Snapshot::now();
@@ -491,6 +496,7 @@ impl Fixture {
             }
             let mut g = pool.begin()?;
             let view = manager.record(&mut g, meshes, [0.; 3])?.unwrap();
+            sample.record = start.elapsed();
             query.set_ray_query_scene(&view.binding())?;
             let check_material = if step == 9 {
                 let world = rt.refresh_buffer(key)?;
@@ -509,12 +515,7 @@ impl Fixture {
                 None
             };
             let pass = trace(&mut g, query)?;
-            let receipt = rt.submit(&g.compile()?)?;
-            manager.accept(&receipt)?;
-            let mut end = rt
-                .wait_for_frame(receipt.id(), TIMEOUT)?
-                .ok_or("trace timeout")?;
-            manager.retire(&mut end)?;
+            let (receipt, mut end) = sample.submit(g, rt, manager)?;
             if let Some(pass) = check_material {
                 let mut actual = [0; 32];
                 end.readback_into(pass, &mut actual)?;
@@ -547,18 +548,14 @@ impl Fixture {
                 _ => {}
             }
             if step >= 12 {
-                elapsed[step - 12] = start.elapsed().as_secs_f64() * 1e6;
+                sample.frame = start.elapsed();
                 #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
                 {
                     check_allocations(before);
                 }
             }
         }
-        elapsed.sort_by(f64::total_cmp);
-        println!(
-            "{format:?} refit + TLAS + trace + wait p50/p95/p99 us {:.2}/{:.2}/{:.2}",
-            elapsed[31], elapsed[60], elapsed[63]
-        );
+        timings.report(format, "refit");
         Ok(())
     }
 

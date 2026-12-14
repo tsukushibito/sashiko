@@ -14,6 +14,26 @@ where
     }
 }
 #[inline]
+pub unsafe fn CreateEventW<P3>(
+    lpeventattributes: Option<*const SECURITY_ATTRIBUTES>,
+    bmanualreset: bool,
+    binitialstate: bool,
+    lpname: P3,
+) -> HANDLE
+where
+    P3: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn CreateEventW(lpeventattributes : *const SECURITY_ATTRIBUTES, bmanualreset : windows_core::BOOL, binitialstate : windows_core::BOOL, lpname : windows_core::PCWSTR) -> HANDLE);
+    unsafe {
+        CreateEventW(
+            lpeventattributes.unwrap_or(core::mem::zeroed()) as _,
+            bmanualreset.into(),
+            binitialstate.into(),
+            lpname.param().abi(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn D3D12CreateDevice<P0, T>(
     padapter: P0,
     minimumfeaturelevel: D3D_FEATURE_LEVEL,
@@ -70,6 +90,11 @@ where
         DXGIGetDebugInterface1(flags, &T::IID, &mut result__)
             .and_then(|| windows_core::imp::Type::from_abi(result__))
     }
+}
+#[inline]
+pub unsafe fn WaitForSingleObject(hhandle: HANDLE, dwmilliseconds: u32) -> u32 {
+    windows_core::link!("kernel32.dll" "system" fn WaitForSingleObject(hhandle : HANDLE, dwmilliseconds : u32) -> u32);
+    unsafe { WaitForSingleObject(hhandle, dwmilliseconds) }
 }
 pub const D3D10_PRIMITIVE_TOPOLOGY_LINELIST: D3D_PRIMITIVE_TOPOLOGY = 2;
 pub const D3D10_PRIMITIVE_TOPOLOGY_LINELIST_ADJ: D3D_PRIMITIVE_TOPOLOGY = 10;
@@ -2144,6 +2169,9 @@ pub struct DXGI_USAGE(pub u32);
 pub const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 32;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HANDLE(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HWND(pub *mut core::ffi::c_void);
 windows_core::imp::define_interface!(
     ID3D10Blob,
@@ -3341,12 +3369,22 @@ impl ID3D12Fence {
             )
         }
     }
+    pub unsafe fn SetEventOnCompletion(&self, value: u64, hevent: HANDLE) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetEventOnCompletion)(
+                windows_core::Interface::as_raw(self),
+                value,
+                hevent,
+            )
+        }
+    }
 }
 #[repr(C)]
 pub struct ID3D12Fence_Vtbl {
     pub base__: ID3D12Pageable_Vtbl,
     pub GetCompletedValue: unsafe extern "system" fn(*mut core::ffi::c_void) -> u64,
-    SetEventOnCompletion: usize,
+    pub SetEventOnCompletion:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u64, HANDLE) -> windows_core::HRESULT,
     Signal: usize,
 }
 impl windows_core::RuntimeName for ID3D12Fence {}
@@ -5408,3 +5446,12 @@ pub struct RECT {
     pub right: i32,
     pub bottom: i32,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SECURITY_ATTRIBUTES {
+    pub nLength: u32,
+    pub lpSecurityDescriptor: *mut core::ffi::c_void,
+    pub bInheritHandle: windows_core::BOOL,
+}
+pub const WAIT_OBJECT_0: i32 = 0;
+pub const WAIT_TIMEOUT: i32 = 258;

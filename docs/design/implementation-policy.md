@@ -2328,6 +2328,14 @@ subnormal値はGraph構築で拒否し、ゼロまたは0〜1の通常値を不�
 timeoutは結果を返さず、同じsubmissionを再度待てる。readbackは一度だけ消費し、長さ不一致では結果を保持する。
 Fenceの`UINT64_MAX`やDevice removalを正常完了とみなさない。[^d3dfence]
 
+各 Graph 実行枠は専用 Fence と無名の自動リセットイベントを準備時に作成する。
+未完了の明示待機では [SetEventOnCompletion](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion) で目標値ごとに一度だけ通知を登録し、
+[WaitForSingleObject](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject) に残り時間をミリ秒単位で切り上げて渡す。上限は `INFINITE` の一つ手前とする。
+タイムアウト後の再試行でも登録を維持する。`poll` とゼロ時間の待機は Fence の完了値を読むだけである。
+ポーリングで回収した前回の通知が残っていた場合やデバイス喪失でも起床するため、実際の完了値を毎回確認する。
+登録・待機が失敗しても未完了の枠は解放しない。イベントは未完了処理を含む枠の所有者が保持する。
+1 ms ごとの休止を使っていた際との[実機比較](../verification/current.md#as-manager)は読み戻しを伴う明示待機を対象とする。
+
 `ExecuteCommandLists`後の`Signal`失敗は未投入rollbackを保証できない。[^d3dexecute][^d3dsignal]
 その場合はDeviceを停止し、GPU利用終了を証明できない所有連鎖を保持する。
 未完了submissionの通常Dropはpoolへ処理を引き渡し、`D3D12Runtime::poll`で実Fenceを観測して回収する。

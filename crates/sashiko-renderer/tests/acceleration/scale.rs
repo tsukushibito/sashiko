@@ -70,16 +70,20 @@ fn measure(format: ShaderFormat) -> Result<()> {
         p.transform[1][3] = 2. * (i / 64) as f32;
         manager.scene.add(p)?;
     }
-    let mut recording = [0.; 64];
-    let mut elapsed = [0.; 64];
+    let mut timings = timing::Timings::new();
     let mut query: Option<ManagedProgram> = None;
-    for step in 0..76 {
+    for (step, enable, sample) in timings.iter() {
+        if enable {
+            rt.set_profiling(true)?;
+        }
+        #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
+        let before = Snapshot::now();
         let start = Instant::now();
         moving.transform[2][3] = (step % 2) as f32;
         manager.scene.update(id, moving)?;
         let mut g = pool.begin()?;
         let view = manager.record(&mut g, &meshes, [0.; 3])?.unwrap();
-        let recorded = start.elapsed();
+        sample.record = start.elapsed();
         let program = match &mut query {
             Some(p) => {
                 p.set_ray_query_scene(&view.binding())?;
@@ -95,12 +99,7 @@ fn measure(format: ShaderFormat) -> Result<()> {
             }
         };
         let hit = trace(&mut g, program)?;
-        let receipt = rt.submit(&g.compile()?)?;
-        manager.accept(&receipt)?;
-        let mut end = rt
-            .wait_for_frame(receipt.id(), timeout)?
-            .ok_or("AS scale timeout")?;
-        manager.retire(&mut end)?;
+        let (receipt, mut end) = sample.submit(g, &mut rt, &mut manager)?;
         let mut result = [0; 16];
         end.readback_into(hit, &mut result)?;
         assert_eq!(
@@ -108,18 +107,15 @@ fn measure(format: ShaderFormat) -> Result<()> {
             10. - moving.transform[2][3]
         );
         assert_eq!(manager.stats().instances, N as usize);
+        sample.frame = start.elapsed();
+        assert_eq!(manager.stats().tlas_updates, usize::from(step != 0));
+        drop((receipt, end, view));
+        #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
         if step >= 12 {
-            recording[step - 12] = recorded.as_secs_f64() * 1e6;
-            elapsed[step - 12] = start.elapsed().as_secs_f64() * 1e6;
+            check_allocations(before);
         }
     }
-    for (name, mut samples) in [("record", recording), ("frame", elapsed)] {
-        samples.sort_by(f64::total_cmp);
-        println!(
-            "{format:?} {N} instances {name} p50/p95/p99 us {:.2}/{:.2}/{:.2}",
-            samples[31], samples[60], samples[63]
-        );
-    }
+    timings.report(format, "4096");
     meshes.release_gpu(&mut rt)?;
     drop((manager, query, rt));
     #[cfg(feature = "vulkan")]

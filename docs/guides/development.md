@@ -185,6 +185,22 @@ cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory
 cargo test --release --locked -p sashiko-asset-cook --features bake-vulkan,sashiko-lighting/development-validation --test scene_lighting -- --include-ignored --test-threads=1
 ```
 
+AS の時間を詳しく比較する場合は開発検証を外し、同じリリースビルドで次を実行する。
+
+```powershell
+$env:SASHIKO_AS_BENCH = '1'
+try {
+    cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture --skip 'managed::'
+} finally {
+    Remove-Item Env:SASHIKO_AS_BENCH
+}
+```
+
+各シナリオで計測用クエリを無効にした `plain` と有効にした `profile` を順に実行する。各 128 回の暖機後、512 回の p50・p95・p99 を µs で表示する。
+`record` は配置やポーズの変更から AS 記録まで、`compile` は Graph コンパイル、`submit_accept` は投入と AS の受理、`wait_retire` は Runtime の完了待ちと回収を含む。
+`profile` の `gpu` は同一キューの Graph 全体で、スキニングや転送、レイの追跡も含む。GPU と CPU の区間は重なる。分位点同士は加算しない。起動順を入れ替え、試行ごとの変動とタイムスタンプ無効時の `frame` を比較する。
+Windows の D3D12 待機の回帰は `cargo test --release --locked -p sashiko-renderer-core --features d3d12,development-validation --lib d3d12_timed_out_event -- --ignored --test-threads=1` で実行できる。
+
 <a id="ddgi-portable"></a>
 
 ### DDGI を Vulkan・D3D12・WebGPU で比較する

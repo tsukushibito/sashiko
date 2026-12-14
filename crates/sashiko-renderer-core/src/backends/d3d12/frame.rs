@@ -1,5 +1,8 @@
 //! Bounded native frame storage. Leases move ownership without allocating.
 
+mod fence;
+use fence::FrameFence;
+
 use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind};
 
 use std::{
@@ -159,7 +162,7 @@ pub(super) struct ExecutionSlot {
     allocator: NativeObject<ID3D12CommandAllocator>,
     pub(super) list: NativeObject<ID3D12GraphicsCommandList>,
     pub(super) bundles: Vec<super::graph::bundles::Bundle>,
-    fence: NativeObject<ID3D12Fence>,
+    fence: FrameFence,
     next_value: u64,
     pub(super) buffers: Vec<super::registry::PhysicalRef>,
     pub(super) resource_uses: Vec<Option<super::registry::ResourceUse>>,
@@ -222,11 +225,7 @@ impl ExecutionSlot {
         unsafe { list.Close() }
             .ok()
             .map_err(|error| owner.native("ID3D12GraphicsCommandList::Close", error))?;
-        // SAFETY: Initial zero is unfinished; the slot signals increasing values.
-        let fence: NativeObject<ID3D12Fence> =
-            object(owner, "ID3D12Device::CreateFence", || unsafe {
-                owner.raw.CreateFence(0, D3D12_FENCE_FLAG_NONE)
-            })?;
+        let fence = FrameFence::new(owner)?;
         // Physical buffers belong to the global canonical registry. A slot
         // retains only its leased references, including imported resources.
         let mut buffers = reserved(capacity.buffers)?;
@@ -321,14 +320,6 @@ impl ExecutionSlot {
         self.scene_guards.clear();
         self.scratch_state = D3D12_RESOURCE_STATE_COMMON;
         Ok(())
-    }
-    fn completed(&self, owner: &DeviceOwner, target: u64) -> Result<bool, D3D12RuntimeError> {
-        // SAFETY: This permanently owned fence tracks only this execution slot.
-        let completed = unsafe { self.fence.GetCompletedValue() };
-        if completed == u64::MAX {
-            return Err(owner.removed());
-        }
-        Ok(completed >= target)
     }
 }
 
@@ -825,7 +816,7 @@ impl FramePool {
             let ExecutionEntry::Detached(work) = &state.executions[index] else {
                 continue;
             };
-            let completed = work.slot.completed(&self.owner, work.target);
+            let completed = work.slot.fence.completed(&self.owner, work.target);
             match completed {
                 Ok(false) => continue,
                 Ok(true) => {
@@ -957,15 +948,15 @@ impl Drop for FramePool {
                 _ => None,
             };
             let Some(work) = pending else { continue };
-            let complete = loop {
-                match work.slot.completed(&self.owner, work.target) {
-                    Ok(true) => break true,
-                    Ok(false) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(1))
-                    }
-                    _ => break false,
-                }
-            };
+            let complete = work
+                .slot
+                .fence
+                .wait(
+                    &self.owner,
+                    work.target,
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap_or(false);
             if !complete {
                 self.owner.mark_stopped();
                 unproven = true;
@@ -1137,7 +1128,7 @@ impl FrameWork {
             }
         }
         let list: ID3D12CommandList = self.slot().list.0.clone().into();
-        let fence = self.slot().fence.0.clone();
+        let fence = self.slot().fence.raw.0.clone();
         let target = self.target;
         let signaled = execute_and_signal(
             &mut self.phase,
@@ -1339,16 +1330,14 @@ impl FrameSubmission {
             .work
             .as_mut()
             .ok_or_else(|| D3D12RuntimeError::invalid("D3D12 submission was already completed"))?;
-        let started = Instant::now();
-        loop {
-            if work.slot().completed(&work.pool.owner, work.target)? {
-                break;
-            }
-            let remaining = timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-            std::thread::sleep(remaining.min(Duration::from_millis(1)));
+        if !work
+            .slot
+            .as_mut()
+            .unwrap()
+            .fence
+            .wait(&work.pool.owner, work.target, timeout)?
+        {
+            return Ok(None);
         }
         // Completion permits reclaiming native operands even when another
         // operation stopped the Device; successful data still requires activity.

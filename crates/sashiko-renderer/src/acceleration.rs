@@ -88,7 +88,6 @@ pub struct AccelerationStructureManager {
     staged: Vec<Option<Cached>>,
     schedule: Schedule,
     consumers: Vec<Consumer>,
-    input: Vec<Instance>,
     poses: FramePoses,
     pending: Option<Pending>,
     current: Option<RayTracingSceneView>,
@@ -125,7 +124,6 @@ impl AccelerationStructureManager {
             staged: slots(),
             schedule: Schedule::new(c.meshes),
             consumers: Vec::new(),
-            input: Vec::with_capacity(c.pool.instances as usize),
             poses,
             pending: None,
             current: None,
@@ -156,7 +154,6 @@ impl AccelerationStructureManager {
     pub fn cancel(&mut self) {
         self.pending = None;
         self.staged.fill_with(|| None);
-        self.input.clear();
         self.cancel_consumers();
     }
     /// Use within ViewFrame::with_geometry to share the posed streams.
@@ -228,7 +225,7 @@ impl AccelerationStructureManager {
             ));
         }
         if self.scene.meshes.len() != self.cache.len()
-            || self.scene.placements.len() > self.input.capacity()
+            || self.scene.placements.len() > self.pool.instance_capacity() as usize
             || !eye.iter().all(|x| x.is_finite())
         {
             return Err(GraphError::invalid_input("incompatible AS scene or eye"));
@@ -346,23 +343,28 @@ impl AccelerationStructureManager {
         g: &mut Graph,
         stats: &mut AccelerationStructureStats,
     ) -> Result<RayTracingSceneView, GraphError> {
-        for (_, p) in self.scene.placements.iter().flatten() {
+        let instances = self.scene.placements.iter().flatten().map(|(_, p)| {
             let i = p.blas.index;
             let cached = self.staged[i].as_ref().or(self.cache[i].as_ref()).unwrap();
-            self.input.push(Instance {
-                blas: cached.blas.clone(),
+            Instance {
+                blas: &cached.blas,
                 transform: p.transform,
                 record_offset: p.record_offset,
                 mask: p.mask,
-            });
-        }
-        stats.instances = self.input.len();
-        if self.current.is_some() && stats.instances == self.stats.instances {
+            }
+        });
+        let view = self.pool.scene(g, instances, self.current.as_ref())?;
+        stats.instances = view.instance_count() as usize;
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|v| v.instance_count() == view.instance_count())
+        {
             stats.tlas_updates = 1
         } else {
             stats.tlas_builds = 1
         }
-        self.pool.scene(g, &self.input, self.current.as_ref())
+        Ok(view)
     }
     fn compact(
         &mut self,
@@ -439,7 +441,6 @@ impl AccelerationStructureManager {
         } else {
             stats.instances = self.stats.instances;
         }
-        self.input.clear();
         stats.reserved_bytes = self.pool.reserved_bytes();
         stats.scratch_bytes = self.pool.scratch_bytes();
         stats.occupied_bytes = self.pool.occupied_bytes();

@@ -70,7 +70,8 @@ pub(crate) struct Slot {
     class: Option<Layout>,
     layout: Layout,
     owner: u64,
-    children: Vec<BottomLevel>,
+    index: usize,
+    children: Vec<Arc<Slot>>,
     pub submitted: AtomicBool,
 }
 impl Slot {
@@ -139,10 +140,14 @@ impl SizeQuery {
 #[derive(Clone)]
 pub struct RayTracingSceneView {
     slot: Arc<Slot>,
+    instances: u32,
     producer: PassHandle,
     bound: NonZeroU32,
 }
 impl RayTracingSceneView {
+    pub fn instance_count(&self) -> u32 {
+        self.instances
+    }
     pub fn submitted(&self) -> bool {
         self.slot.accepted()
     }
@@ -160,12 +165,52 @@ impl RayTracingSceneView {
         self.slot.bytes
     }
 }
-#[derive(Clone)]
-pub struct Instance {
-    pub blas: BottomLevel,
+/// Borrowed only while encoding. The resulting TLAS pins each distinct BLAS.
+#[derive(Clone, Copy)]
+pub struct Instance<'a> {
+    pub blas: &'a BottomLevel,
     pub transform: [[f32; 4]; 3],
     pub record_offset: u32,
     pub mask: u8,
+}
+
+impl Instance<'_> {
+    fn encode(self) -> [u8; 64] {
+        let mut record = [0; 64];
+        for (dst, component) in record[..48]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.transform.into_iter().flatten())
+        {
+            *dst = component.to_le_bytes();
+        }
+        let packed = self.record_offset | (u32::from(self.mask) << 24);
+        record[48..52].copy_from_slice(&packed.to_le_bytes());
+        record[56..].copy_from_slice(&self.blas.slot.address().to_le_bytes());
+        record
+    }
+}
+
+// Scratch indices never own a BLAS, even on an aborted scene build.
+struct ReferencedSlots {
+    indices: Vec<usize>,
+    seen: Vec<bool>,
+}
+impl ReferencedSlots {
+    fn clear(&mut self) {
+        for index in self.indices.drain(..) {
+            self.seen[index] = false;
+        }
+    }
+    fn insert(&mut self, index: usize) -> bool {
+        if self.seen[index] {
+            return false;
+        }
+        self.seen[index] = true;
+        self.indices.push(index);
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -207,6 +252,7 @@ pub struct AccelerationPool {
     owner: u64,
     slots: Vec<Arc<Slot>>,
     records: Vec<u8>,
+    referenced: ReferencedSlots,
     producers: Vec<PassHandle>,
     instances: u32,
     hit_records: NonZeroU32,
@@ -285,30 +331,45 @@ impl AccelerationPool {
         let mut alloc = allocate(scratch)?;
         let mut slots = Vec::new();
         let owner = crate::graph::next_id();
+        // Assign stable indices in class order. All compact and mesh slots
+        // precede the TLAS slots, so a TLAS can pin any of them by index.
+        plan.sort_unstable_by_key(|&(class, bytes, _)| (class, bytes));
+        let mut blas_slots = 0;
         for (class, bytes, n) in plan {
             let top = class == Some(scene);
+            if top {
+                blas_slots = slots.len();
+            }
             let query =
                 !c.compact.is_empty() && matches!(class,Some(Layout::Mesh(m)) if !m.deformable);
             slots.try_reserve(n).map_err(|_| invalid())?;
             for _ in 0..n {
                 slots.push(Arc::new(Slot {
+                    index: slots.len(),
                     native: alloc(top, bytes, query)?,
                     bytes,
                     class,
                     layout: class.unwrap_or(scene),
                     owner,
-                    children: Vec::with_capacity(if top { c.instances as usize } else { 0 }),
+                    children: Vec::with_capacity(if top {
+                        blas_slots.min(c.instances as usize)
+                    } else {
+                        0
+                    }),
                     submitted: AtomicBool::new(false),
                 }));
             }
         }
-        // Group identical layouts. Compact slots come first in size order.
-        slots.sort_unstable_by_key(|s| (s.class, s.bytes));
+        let max_references = blas_slots.min(c.instances as usize);
         Ok(Self {
             owner,
             slots,
             records: Vec::with_capacity(c.instances as usize * 64),
-            producers: Vec::with_capacity(c.instances as usize),
+            referenced: ReferencedSlots {
+                indices: Vec::with_capacity(max_references),
+                seen: vec![false; blas_slots],
+            },
+            producers: Vec::with_capacity(max_references),
             instances: c.instances,
             hit_records: c.hit_records,
             reserved,
@@ -471,32 +532,33 @@ impl AccelerationPool {
         Ok(Some(BottomLevel { slot, producer }))
     }
 
-    pub fn scene(
+    pub fn instance_capacity(&self) -> u32 {
+        self.instances
+    }
+
+    pub fn scene<'a>(
         &mut self,
         g: &mut Graph,
-        instances: &[Instance],
+        instances: impl IntoIterator<Item = Instance<'a>>,
         previous: Option<&RayTracingSceneView>,
     ) -> Result<RayTracingSceneView, GraphError> {
-        let count = instances.len();
-        if count > self.instances as usize {
-            return Err(GraphError::capacity_error(
-                GraphCapacityKind::InputRecords("AS instances"),
-                self.instances as usize,
-                Some(count),
-            ));
-        }
         if previous.is_some_and(|p| p.slot.owner != self.owner || !p.submitted()) {
             return Err(GraphError::invalid_input("invalid TLAS source"));
         }
-        let src = previous
-            .filter(|p| p.slot.children.len() == count)
-            .map(|p| p.slot.clone());
+        let mut count = 0;
         self.records.clear();
         self.producers.clear();
+        self.referenced.clear();
         for i in instances {
-            let b = &i.blas;
+            if count == self.instances {
+                return Err(GraphError::capacity_error(
+                    GraphCapacityKind::InputRecords("AS instances"),
+                    self.instances as usize,
+                    Some(count as usize + 1),
+                ));
+            }
+            let b = i.blas;
             if b.slot.owner != self.owner
-                || (!b.submitted() && b.producer.graph != g.graph_id())
                 || i.record_offset >= 1 << 24
                 || i.record_offset
                     .checked_add(b.layout().triangles)
@@ -505,22 +567,22 @@ impl AccelerationPool {
             {
                 return Err(GraphError::invalid_input("invalid TLAS instance"));
             }
-            if !b.submitted() {
+            if self.referenced.insert(b.slot.index) && !b.submitted() {
+                if b.producer.graph != g.graph_id() {
+                    return Err(GraphError::invalid_input("invalid TLAS instance"));
+                }
                 self.producers.push(b.producer);
             }
-            self.records
-                .extend(i.transform.into_iter().flatten().flat_map(f32::to_le_bytes));
-            self.records
-                .extend((i.record_offset | (u32::from(i.mask) << 24)).to_le_bytes());
-            self.records.extend(0u32.to_le_bytes());
-            self.records.extend(b.slot.address().to_le_bytes());
+            self.records.extend_from_slice(&i.encode());
+            count += 1;
         }
+        let src = previous
+            .filter(|p| p.instances == count)
+            .map(|p| p.slot.clone());
         if count == 0 {
             self.records.resize(64, 0);
         }
-        // Graph capacity is per distinct producer, independent of instancing.
-        self.producers.sort_unstable_by_key(|pass| pass.index);
-        self.producers.dedup();
+        // Each build or compact pass produces a single, exclusive slot.
         for &pass in &self.producers {
             g.check_as_dependency(pass, self.producers.len())?;
         }
@@ -533,11 +595,13 @@ impl AccelerationPool {
         g.upload_buffer("AS instance upload", input, 0, &self.records)?;
         let class = Layout::Scene(self.instances);
         let bound = self.hit_records;
-        let dst = self.acquire(class)?;
+        let index = self.acquire(class)?.index;
+        let (children, scenes) = self.slots.split_at_mut(index);
+        let dst = &mut scenes[0];
         Arc::get_mut(dst)
             .unwrap()
             .children
-            .extend(instances.iter().map(|i| i.blas.clone()));
+            .extend(self.referenced.indices.iter().map(|&i| children[i].clone()));
         let producer = g.acceleration(
             if src.is_some() {
                 "TLAS update"
@@ -549,7 +613,7 @@ impl AccelerationPool {
                 src,
                 inputs: Inputs::Scene {
                     instances: input.index,
-                    count: count as u32,
+                    count,
                 },
                 query: None,
             },
@@ -560,6 +624,7 @@ impl AccelerationPool {
         }
         Ok(RayTracingSceneView {
             slot,
+            instances: count,
             producer,
             bound,
         })
@@ -572,4 +637,25 @@ pub fn invertible(transform: [[f32; 4]; 3]) -> bool {
     }
     let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = transform;
     (a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)).is_normal()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_instances_pin_each_slot_once_per_build() {
+        let mut refs = ReferencedSlots {
+            indices: Vec::with_capacity(3),
+            seen: vec![false; 4],
+        };
+        for index in [2, 0, 2, 3, 0, 3] {
+            refs.insert(index);
+        }
+        assert_eq!(refs.indices, [2, 0, 3]);
+        refs.clear();
+        assert!(refs.insert(3));
+        assert!(refs.insert(2));
+        assert_eq!(refs.indices, [3, 2]);
+    }
 }
