@@ -1,7 +1,9 @@
 //! Software virtual textures. A virtual page address never contains an
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
-use crate::{Digest, invalid};
+mod policy;
+use crate::{Digest, ImageBlobFormat, invalid};
+pub use policy::{Residency, TexturePolicy};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -31,14 +33,39 @@ impl PageKey {
     }
 }
 
-/// Physical images are RGBA8 planes stacked vertically, each including
-/// its own gutter. Coordinates are measured in finest-level page units.
+/// Physical planes are stacked vertically, each including its own gutter.
+/// Coordinates are measured in finest-level page units. Virtual dimensions
+/// may end part way through the last page. Stored blocks never straddle pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageLayout {
     tiles: [u16; 2],
     side: u16,
     gutter: u8,
     planes: u8,
+    pixels: [u32; 2],
+    format: PageFormat,
+    repeat: [bool; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageFormat {
+    Image(ImageBlobFormat),
+    /// Linear irradiance and exact 24-bit sky mask, sampled with integer loads.
+    Lightmap,
+}
+
+impl PageFormat {
+    /// Texels per block edge and bytes per block.
+    pub fn block(self) -> (usize, usize) {
+        use ImageBlobFormat::*;
+        match self {
+            Self::Image(Rgba8 | Rgba8Srgb) => (1, 4),
+            Self::Image(Bc1 | Bc1Srgb) => (4, 8),
+            Self::Image(Bc5 | Bc3 | Bc3Srgb) => (4, 16),
+            Self::Lightmap => (1, 16),
+        }
+    }
 }
 
 impl PageLayout {
@@ -58,7 +85,71 @@ impl PageLayout {
             side,
             gutter,
             planes,
+            pixels: tiles.map(|t| u32::from(t) * u32::from(side - 2 * u16::from(gutter))),
+            format: PageFormat::Image(ImageBlobFormat::Rgba8),
+            repeat: [false; 2],
         })
+    }
+    /// The streaming atlas ABI uses 128² pages with one BC block of padding.
+    pub fn image(pixels: [u32; 2], format: PageFormat, repeat: [bool; 2]) -> io::Result<Self> {
+        if pixels.iter().any(|&n| !(1..=65535).contains(&n)) {
+            return Err(invalid("invalid VT pixel extent"));
+        }
+        let tiles = pixels.map(|n| n.div_ceil(120) as u16);
+        let mut layout = Self::new(tiles, 128, 4, 1)?;
+        // Wrapping a partial compressed block changes the phase of all the
+        // following texels. Require aligned mips, or use the RGBA cook path.
+        if format.block().0 == 4
+            && (0..=layout.root().mip).any(|mip| {
+                (0..2).any(|i| repeat[i] && !(pixels[i] >> mip).max(1).is_multiple_of(4))
+            })
+        {
+            return Err(invalid(
+                "wrapped BC virtual texture requires block-aligned mips",
+            ));
+        }
+        layout.pixels = pixels;
+        layout.format = format;
+        layout.repeat = repeat;
+        Ok(layout)
+    }
+    pub fn format(self) -> PageFormat {
+        self.format
+    }
+    pub fn repeat(self) -> [bool; 2] {
+        self.repeat
+    }
+    pub fn pixels(self) -> [u32; 2] {
+        self.pixels
+    }
+    pub fn tiles(self) -> [u16; 2] {
+        self.tiles
+    }
+    pub fn inner(self) -> u16 {
+        self.side - 2 * u16::from(self.gutter)
+    }
+    pub fn plane_count(self) -> u8 {
+        self.planes
+    }
+    pub fn page_count(self) -> usize {
+        (0..=self.root().mip)
+            .map(|m| self.dims(m).into_iter().product::<usize>())
+            .sum()
+    }
+    pub fn at_uv(self, uv: [f32; 2], mip: u8) -> Option<PageKey> {
+        if mip > self.root().mip || uv.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let xy = std::array::from_fn(|i| {
+            let coord = if self.repeat[i] {
+                uv[i].rem_euclid(1.)
+            } else {
+                uv[i].clamp(0., 1.)
+            };
+            let n = (self.pixels[i] >> mip).max(1);
+            ((coord * n as f32) as u32).min(n - 1) as u16 / self.inner()
+        });
+        Some(PageKey { xy, mip })
     }
     pub fn side(self) -> u16 {
         self.side
@@ -73,7 +164,8 @@ impl PageLayout {
         ]
     }
     pub fn bytes(self) -> usize {
-        usize::from(self.side).pow(2) * 4 * usize::from(self.planes)
+        let (edge, bytes) = self.format.block();
+        (usize::from(self.side) / edge).pow(2) * bytes * usize::from(self.planes)
     }
     pub fn root(self) -> PageKey {
         let span = u32::from(self.tiles[0].max(self.tiles[1])).next_power_of_two();
@@ -85,7 +177,7 @@ impl PageLayout {
     fn dims(self, mip: u8) -> [usize; 2] {
         self.tiles.map(|n| usize::from(n).div_ceil(1usize << mip))
     }
-    fn pages(self) -> impl Iterator<Item = PageKey> {
+    pub fn pages(self) -> impl Iterator<Item = PageKey> {
         (0..=self.root().mip).flat_map(move |mip| {
             let [w, h] = self.dims(mip);
             (0..h).flat_map(move |z| {
@@ -96,7 +188,7 @@ impl PageLayout {
             })
         })
     }
-    fn index(self, key: PageKey) -> io::Result<usize> {
+    pub fn index(self, key: PageKey) -> io::Result<usize> {
         if key.mip > self.root().mip {
             return Err(invalid("invalid VT mip"));
         }
@@ -150,14 +242,17 @@ impl PageLayout {
         mut edit: impl FnMut([f32; 2], &mut [u8]),
     ) -> io::Result<()> {
         self.index(page)?;
-        if out.len() != self.bytes() {
+        if out.len() != self.bytes() || self.format.block() != (1, 4) {
             return Err(invalid("VT page byte count"));
         }
         let side = usize::from(self.side);
         let stride = side * side * 4;
         let planes = usize::from(self.planes);
         let inner = i32::from(self.side) - i32::from(self.gutter) * 2;
+        let size = self.pixels.map(|v| (v >> page.mip).max(1) as f32);
         let step = (1u32 << page.mip) as f32 / inner as f32;
+        let regular = self.pixels == self.tiles.map(|n| u32::from(n) * inner as u32)
+            && !self.repeat.contains(&true);
         let origin = page
             .xy
             .map(|v| i32::from(v) * inner - i32::from(self.gutter));
@@ -172,7 +267,17 @@ impl PageLayout {
                 }
                 let xy = std::array::from_fn(|i| {
                     let texel = origin[i] + [x, y][i] as i32;
-                    ((texel as f32 + 0.5) * step).clamp(0., f32::from(self.tiles[i]))
+                    if regular {
+                        // Preserve the world lattice even in the last partial mip.
+                        return ((texel as f32 + 0.5) * step).clamp(0., f32::from(self.tiles[i]));
+                    }
+                    let uv = (texel as f32 + 0.5) / size[i];
+                    let coord = if self.repeat[i] {
+                        uv.rem_euclid(1.)
+                    } else {
+                        uv.clamp(0., 1.)
+                    };
+                    coord * self.pixels[i] as f32 / inner as f32
                 });
                 edit(xy, values);
                 for (i, p) in values.as_chunks::<4>().0.iter().enumerate() {
@@ -233,6 +338,9 @@ impl PageArchive {
     #[cfg(feature = "world-cook")]
     pub fn cook(root: &Path, source: &impl PageProducer) -> io::Result<Digest> {
         let layout = source.layout();
+        if layout != PageLayout::new(layout.tiles, layout.side, layout.gutter, layout.planes)? {
+            return Err(invalid("world archive requires complete RGBA8 planes"));
+        }
         std::fs::create_dir(root)?;
         let mut buf = vec![0; layout.bytes()];
         let mut hashes = Vec::new();
