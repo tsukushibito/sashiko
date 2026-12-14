@@ -5,6 +5,8 @@ impl Desk {
     pub(super) fn inspector(&mut self, r: Rect) {
         let allowed = self.writable();
         let can_decide = self.can_decide();
+        let can_save = self.can_save();
+        let can_publish = self.can_publish();
         let ui = &mut self.ui;
         let p = ui.theme.colors;
         let [x, y] = r.min;
@@ -206,8 +208,6 @@ impl Desk {
             if self.conflict { p.warning } else { p.muted },
         );
         let text = R(x, mid + 150., w, bottom - 65. - (mid + 150.));
-        let ready =
-            allowed && self.dirty && !self.editor.text().trim().is_empty() && self.target.is_some();
         button(
             ui,
             R(x, bottom - 52., 72., 36.),
@@ -228,7 +228,7 @@ impl Desk {
             } else {
                 "指示を保存"
             },
-            ready || self.conflict,
+            can_save,
         );
         if let Some(i) = item {
             let title = proposal.map_or("Codex からの提案待ち", |a| a.summary.as_str());
@@ -287,7 +287,7 @@ impl Desk {
             A::Publish,
             Role::Primary,
             "一括確定",
-            allowed && self.prepared_preview.is_some(),
+            can_publish,
         );
         self.field(text, false, "どこを、どう変えたいですか？");
     }

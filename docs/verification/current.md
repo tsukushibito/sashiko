@@ -247,30 +247,41 @@ Vulkan の 3 走行の中央値は p95 が 34.96 → 17.46 ms（50.1 % 減）、
 
 <a id="world-review"></a>
 
-## ワールドレビューでの部分採用と次回起動
+## ワールドレビューの Sashiko UI と部分採用
 
-2026-12-14、`sashiko-kdhq`。Windows x64、GeForce RTX 3060、ドライバー 610.88。[残響の谷の操作手順](../guides/examples.md#world-review)と[原本・候補・起動版の設計](../design/open-world-action.md#world-review)に従い、試験用に複製した原本と素材で確認した。作品に試験用の丘や配置は追加していない。
+`sashiko-tsen`、基準 `8d125395`、Windows x64、GeForce RTX 3060、ドライバー 610.88。[残響の谷の操作手順](../guides/examples.md#world-review)と[原本・候補・起動版の設計](../design/open-world-action.md#world-review)に従い、複製した素材と試験用の原本で確認した。作品の制作原本には試験用の丘や配置を加えていない。旧形式の案件は移行対象外。
 
 | 確認したこと | 結果 |
 |---|---|
-| 撮影と視点の復元 | D3D12、Vulkan それぞれで開発検証付きの 960 × 540 を 12 枚撮影。離れた区画からの再訪、別の方向からの復帰、採用前後の切り替えを含む。同じ API 内で復元した 4 組の PNG と選択データがバイト単位で一致した。正面・裏側・側面の変更と地形だけの表示は画像が変化した。 |
-| 画面上の対象 | 両 API とも (368, 284) は手置きの岩、(576, 206) は要確認の木、(808, 375) は画像のみ、(595, 360) は地形。木の奥を地形に補正すると X/Y/Z が (58.972, 2.274, 159.175) m になった。 |
-| 指示別の採否 | 日本語の指示とクリップボードを確認。GUI で丘を採用し、別プロセスの CLI で岩を却下、木を再修正に変更。採用分だけのプレビューでは `2-4/terrain.json` と `3-4/terrain.json` が変わり、原本と起動版は未変更。 |
-| 同じ実行ファイルの再起動 | 確定をまたいで起動中の QA は変更格子 0 点のまま。新規起動は 89 点で手置き 3 件の位置は不変。X/Z (50, 190) m の標高は 3.65189 m から 1.65189 m に変化し、通常版・画面なし QA・展開した配布版で版と値が一致した。 |
-| 競合と中断 | 古い版、原本の外部変更、確定トークンの不一致、同じ出力先の同時利用を拒否。原本の交換中、クック失敗、起動版を切り替えた直後の停止を模擬し、同じ確定操作で復旧できた。 |
-| 描画と既存の QA | 最適化した開発検証あり・なしで [ウィンドウ撮影](../../crates/sashiko-renderer/tests/window_capture.rs)の実機試験を各 2 件実行。表示色と深度、リサイズとスロット不足を確認し、開発検証で警告・エラー 0 件。両 API の録画を同じ素材で画面なし再生し、23 操作、173 tick、8 状態が一致。 |
-| 配布 | 一度別の版を準備した出力先から ZIP を作り、採用版のワールド 6 ファイルだけが入り、旧版、制作原本、レビュー、開発ツールを含まないことを確認。展開後に通常版と個人用エディターを両 API で起動した。 |
+| [制作ツールの UI](../design/gui-framework.md#studio) | 3D、静止画、比較を同じウィンドウで切り替えた。3 配色、角丸と直角の枠線、SDF 日本語、長文入力、幅変更と折りたたみの復元、ローカル下書きと指示の分離を確認。IME の未確定入力は UI のイベント試験で扱った。 |
+| [実機のレビュー](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | 開発検証付きの最適化ビルドで Vulkan と D3D12 を実行。最初のブラシの軌跡を保持し、1536 × 918 から 1216 × 732 への変更と復帰をまたいで UI を含まない 1280 × 720 の撮影を確認。地形だけの表示、外部提案の自動再読込、左右比較、差分、同じカメラでの 3D 切り替え、注釈の表示切り替え、採用分だけの確認と一括確定を試した。変更前の画像は元の撮影と一致。開発検証で警告・エラー 0 件。 |
+| [視点の復元](../../examples/echoes-of-the-valley/tests/review_gpu.rs) | 両 API で 960 × 540 を各 12 枚撮影。区画の再訪や採用前後の切り替えを含む各 4 組で、同じ API 内の PNG と選択データのハッシュが一致した。正面・裏側・側面の変更と地形だけの表示では画像が変化した。 |
+| 対象の補正 | (368, 284) は手置きの岩、(576, 206) は要確認の木、(808, 375) は画像のみ、(595, 360) は地形。木の奥を明示して背後の地形を選択できた。 |
+| 人と Codex の往復 | Windows ランチャーから起動して画面全体を保存。CLI で景観と地形の 2 視点を撮影、日本語の指示と地形の提案を各 2 件登録した。2 視点の比較から 1 件を採用、1 件を却下すると採用分は 1 視点、変更ファイルは `2-4/terrain.json` と `3-4/terrain.json` に絞られた。 |
+| [競合・復旧と起動版](../../examples/echoes-of-the-valley/tests/review.rs) | 古い版、原本・起動版の不一致、満たせない依存、異なるトークンを拒否。指示の競合では下書きと外部版の両方を保持できた。原本の交換途中、再クック、同じ確定要求の再実行を試した。確定時に起動中の QA の変更格子は 0 点のまま。再起動後は採用版と同じ格子数で、手置きの配置を保って X/Z (50, 190) m の標高が 2 m 下がった。 |
+| [ウィンドウ撮影](../../crates/sashiko-renderer/tests/window_capture.rs) | 最適化した開発検証あり・なしでそれぞれ 2 件成功。表示色と深度、フィルム、解像度変更、スロットの使用中とリサイズを検証した。 |
+| 配布とシェーダー | 残響の谷のキャッシュ済み素材から Windows の ZIP を作成し、選択された起動版のファイル集合を検証。地形と手動配置を含む試験用の版でも区画ファイルを照合した。標準シェーダー再生成、202 件の WGSL、マニフェストとツール試験に合格した。 |
 
-関連 4 パッケージの最適化した CPU 試験は開発検証あり・なしで各 175 件、指示ボックスと復旧の Python 試験は 9 件成功した。
+### 計測範囲と再現
 
-ビューアーで同じ視点を復元したとき、区画の描画順によって境界に差が出たため、区画の順序を固定した。[再現試験](../../tools/echoes/verify_review.py)は元の画像の保存に依存せず、同じ実行内の画像と対象を照合する。素材を準備した後、未使用の出力先を指定する。
+`memory-profiling`、最適化・開発検証なし。両 API で 3D、静止画、左右比較の入力なしの定常区間を各 24 フレーム測定した。各区間でアプリの更新・描画それぞれの Rust の確保・再確保・解放は 0 回、Renderer のネイティブ資源生成・破棄、ネイティブメモリ確保・解放、VMA のホストメモリ操作は 0 回。プールのリセットを資源生成には数えない。別に計測した winit のイベント処理は各区間で 24 回確保、再確保 0 回、24 回解放。文字入力、アトラスの更新、写真や版の入れ替え、リサイズ、撮影、ドライバー内部はこの定常測定に含まない。
+
+事前に素材を準備し、未使用の出力先を指定する。`review_gpu` は両 API を順に試す。`integrated_review` は API ごとに出力先を変える。メモリを測るときは `development-validation` を `memory-profiling` に変更する。
 
 ```powershell
-python -B -m unittest discover -s tools/world_review
-python -B tools/echoes/verify_review.py "$run/game" "$run/review-check"
+cargo test --locked --no-default-features -p echoes-of-the-valley --features qa,review-studio --test review
+$env:SASHIKO_REVIEW_ASSETS = "$run/game"
+$env:SASHIKO_REVIEW_OUTPUT = "$run/restore-check"
+cargo test --release --locked -p echoes-of-the-valley --features review,qa,development-validation --test review_gpu -- --ignored
+foreach ($api in "vulkan", "d3d12") {
+    $env:SASHIKO_REVIEW_API = $api
+    $env:SASHIKO_REVIEW_OUTPUT = "$run/studio-$api"
+    cargo test --release --locked -p echoes-of-the-valley --features review,qa,development-validation --lib -- --ignored --exact desktop::review::studio::tests::integrated_review --nocapture --test-threads=1
+    if ($LASTEXITCODE) { throw "studio failed ($api)" }
+}
 ```
 
-衝突の移動は三角形の内部で確認した。格子の頂点ちょうどに垂直なレイを当てると結果を得られない場合があり、`sashiko-67z6` で追跡している。物理的な電源断、他の GPU や作品、通常フレーム全体のメモリ操作と性能の再計測は今回の試験範囲外。
+実際の IME 候補選択、物理的な電源断、ほかの GPU と作品は未検証。衝突の確認は三角形の内部で行う。格子の頂点ちょうどに垂直なレイを当てると結果を得られない場合があり、`sashiko-67z6` で追跡している。
 
 <a id="echoes"></a>
 

@@ -49,8 +49,20 @@ impl NativeInput {
             y as f32 * h / self.size[1].max(1) as f32,
         ]
     }
-    pub fn process(&mut self, desk: &mut Desk) {
+    pub fn process(&mut self, desk: &mut Desk) -> crate::Result<bool> {
+        let size = self.logical();
+        let mut prepared = false;
         for pending in self.queue.drain(..) {
+            // A preceding event in this batch can open a modal or change
+            // selection. Refresh hit targets before the next discrete input.
+            // Keep pointer motion and text runs coalesced until then.
+            if matches!(
+                pending,
+                Pending::Paste
+                    | Pending::Ui(Event::Button(..) | Event::Key(_, true, _) | Event::Wheel(_))
+            ) {
+                prepared |= desk.prepare(size)?;
+            }
             let event = match pending {
                 Pending::Ui(event) => event,
                 Pending::Paste => {
@@ -75,6 +87,7 @@ impl NativeInput {
                 desk.report(format!("コピーできませんでした ({e})"));
             }
         }
+        Ok(prepared)
     }
     pub fn cursor(&mut self, desk: &Desk, window: &NativeWindow) {
         let next = desk.field_cursor().map(|r| {

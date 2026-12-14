@@ -171,7 +171,7 @@ impl Theme {
     pub fn new(scheme: Scheme, shape: Shape) -> Self {
         let (radius, outline) = match shape {
             Shape::Soft => (7., 0.),
-            Shape::Square => (1., 1.),
+            Shape::Square => (0., 1.),
         };
         Self {
             colors: Palette::from_scheme(scheme),

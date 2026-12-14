@@ -243,8 +243,14 @@ impl Desk {
                 message = "この下書きを破棄して、最後に保存した内容に戻します。".into()
             }
             Modal::Conflict | Modal::Replace => {
-                message=if modal==Modal::Conflict{"保存済みの内容と下書きが異なります。外部版に戻すと下書きを破棄します。別の指示として保存すれば両方を残せます。"}else{"この指示を更新すると、現在の修正案と判断が取り消されます。両方を残すには別の指示として保存してください。"}.into();
-                let ready = self.target.is_some() && !self.editor.text().trim().is_empty();
+                message = if modal == Modal::Conflict {
+                    "保存済みの内容と下書きが異なります。外部版に戻すと下書きを破棄します。別の指示として保存すれば両方を残せます。"
+                } else {
+                    "この指示を更新すると、現在の修正案と判断が取り消されます。両方を残すには別の指示として保存してください。"
+                }.into();
+                let ready = self.review.data.published.is_none()
+                    && self.target.is_some()
+                    && !self.editor.text().trim().is_empty();
                 button(
                     ui,
                     R(x, b, 180., 36.),
@@ -263,6 +269,9 @@ impl Desk {
                         v.changed.len(),
                         v.changed.join("\n")
                     );
+                    if self.dirty || self.local.has_edits() {
+                        message.push_str("\n\n保存していない下書きは確定に含まれません。");
+                    }
                 }
             }
             Modal::Details => {

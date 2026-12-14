@@ -185,6 +185,11 @@ impl Local {
     pub fn save_layout(&self) -> Result<()> {
         storage::write(&self.inbox.join(".local/layout.json"), &self.prefs)
     }
+    /// Publish the new slot and retire the previous slot in one file replacement.
+    pub fn transfer(&mut self, previous: &str, d: &Draft) -> Result<()> {
+        self.saved.drafts.remove(previous);
+        self.remember(d, true)
+    }
     pub fn remember(&mut self, d: &Draft, dirty: bool) -> Result<()> {
         let key = d.slot();
         if dirty {

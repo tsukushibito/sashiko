@@ -28,7 +28,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | Codex から入力を送り、同じ tick の状態や画面を確認する | [固定更新と割り当て](design/game-engine.md#fixed-input)・[操作プロトコル](guides/development.md#input-inspector)・[「残響の谷」の実行例](guides/examples.md#valley-input-qa)・[照合結果](verification/current.md#valley-input-qa) |
 | ゲームの映像・音声で操作を選び、直前の区間を確認する | [対話プレイと自動 QA](guides/examples.md#valley-media-qa)・[固定 tick の履歴と消去](design/live-inspector.md#valley-media)・[実機での照合](verification/current.md#valley-input-qa) |
 | 「残響の谷」を遊ぶ、配置を編集する、Windows 版を作る | [起動と操作](guides/examples.md#echoes-of-the-valley)・[ゲームの構成](design/open-world-action.md#echoes)・[実機での検証](verification/current.md#echoes) |
-| 地形と手置きの配置を確認し、Codex に画像で修正を依頼する | [ワールドレビューの使い方](guides/examples.md#world-review)・[区画原本と一括確定](design/open-world-action.md#world-review)・[採用分と次回起動の検証](verification/current.md#world-review) |
+| 地形と手置きの配置を確認し、Codex に画像で修正を依頼する | [ワールドレビューの使い方](guides/examples.md#world-review)・[外観と SDF 文字](design/gui-framework.md#studio)・[区画原本と一括確定](design/open-world-action.md#world-review)・[採用分と次回起動の検証](verification/current.md#world-review) |
 | 広域描画の計画と仮想ジオメトリの設計を確認し、植生の表示を比較する | [Phase 6 の統合計画](design/open-world-action.md#world-drawing)・[仮想ジオメトリ](design/open-world-action.md#virtual-geometry)・[比較手順](guides/examples.md#world-drawing)・[実機での比較](verification/current.md#world-drawing) |
 | オープンワールドの開発計画を確認し、3 区画の往復を試したい | [Phase 1〜7 と実行手順](design/open-world-action.md)・[区画の再訪、メモリと時間的 AA の検証](verification/current.md#open-world) |
 | ゲーム用の素材を取り込み、配布・差し替えたい | [Rust での装備の取込と配布](guides/tooling.md#equipment-cook)、[既存エンジンの比較、オフラインと実行時の責務、規模別の受け入れ条件](design/asset-pipeline.md) |
@@ -75,7 +75,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 利用手順 | [HTML文書](guides/html-docs.md) | フレームワーク比較とmdBook選定、ビルド、閲覧、配布・更新 |
 | 設計 | [Sashiko 独自の 3D 物理エンジン](design/physics.md) | CPU の移動と剛体、GPU 一括処理との切り替え、決定性、保存形式、容量不足からの再試行 |
 | 設計 | [ライブインスペクタ](design/live-inspector.md) | ECS に依存しない個体の識別、CLI と JSON、観測時点・履歴・編集の契約 |
-| 設計 | [ゲーム本編の GUI フレームワーク](design/gui-framework.md) | HUD・メニューの状態と入力、描画資源の寿命、SDR 合成、実装順と受入条件 |
+| 設計 | [Sashiko UI の設計](design/gui-framework.md) | HUD・メニュー・制作ツールの入力、スタイルと SDF 文字、描画資源の寿命、SDR 合成 |
 | 実装規約 | [製品版と開発用の検証方針](guides/validation-policy.md) | 保証を置く境界、製品から外す検証、実行状態・失敗処理、ビルド構成と受入 |
 | 実装指針 | [Vulkanベストプラクティス](guides/vulkan-best-practices.md) | 一次資料に基づく能力照会、同期・寿命、メモリ、描画・Compute、WSI、検証・性能 |
 | 実装指針 | [RenderGraphベストプラクティス](guides/rendergraph-best-practices.md) | 公開設計の比較、依存・内容・寿命、コンパイル、同期、資源配置、並列化、検証 |

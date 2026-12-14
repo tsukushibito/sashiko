@@ -77,8 +77,16 @@ Beads の親課題は `sashiko-h0nu`。**Phase 1〜4 を P1、Phase 5〜7 を P2
 ### 共通部分と作品の境界
 
 - [sashiko-asset の world](../../crates/sashiko-asset/src/world.rs) は格子、区画、レイヤー、配置 ID、索引とバイナリの読込を持つ。`world-cook` で[テキストの読込とクック](../../crates/sashiko-asset/src/world/cook.rs)を加える。[制作操作](../../crates/sashiko/src/authoring/world.rs)は地形ブラシと ID による追加・移動・削除を複製に適用する。ブラシを適用する規則とゲーム固有の検査は作品側から渡す。
-- [視点と選択](../../crates/sashiko/src/authoring/review.rs)は `world-review` で使う。[指示ボックス](../../tools/world_review/review.py)、[注釈](../../tools/world_review/annotations.py)、[比較](../../tools/world_review/render.py)、[一括確定](../../tools/world_review/publication.py)は共通の開発ツールに置く。作品の起動スクリプトが Worktree、原本、制作コマンド、配置の種類、初期視点を指定する。案件ファイルから実行コマンドを決めない。
-- [谷のアダプター](../../examples/echoes-of-the-valley/src/valley/world.rs)は作品と基礎地形の版、保護区域、配置間隔、容量を検査し、通常版と同じ `Layout` へ変換する。[valley-world](../../examples/echoes-of-the-valley/src/bin/valley-world.rs) は原本ディレクトリと新規出力先を引数に、操作の JSON 配列を標準入力から受ける。テキストとバイナリを読み戻して一致を確認し、版と接地後の位置を返す。[独立ビューアー](../../examples/echoes-of-the-valley/src/desktop/review.rs)は `review` で有効になり、通常のゲーム進行やセーブを動かさない。
+- [視点と選択](../../crates/sashiko/src/authoring/review.rs)は `world-review` で使う。Rust の `sashiko-world-review` に[指示ボックス](../../tools/world-review/src/inbox.rs)、[注釈](../../tools/world-review/src/annotation.rs)、[比較](../../tools/world-review/src/render.rs)、[一括確定](../../tools/world-review/src/publish.rs)を置く。[CLI](../../tools/world-review/src/cli.rs) と [Sashiko UI の画面](../../tools/world-review/src/studio.rs) が同じ操作と版管理を使う。`Project` はチェックアウト、原本、配置の種類、初期視点と作品固有の操作を指定する。案件から実行ファイルやスクリプトを指定できない。
+- [谷のアダプター](../../examples/echoes-of-the-valley/src/review.rs)は[通常版のワールド](../../examples/echoes-of-the-valley/src/valley/world.rs)と同じ `Layout`、基礎地形、保護区域、配置間隔、容量を使う。`review-cli` で画面のない制作操作、`review-studio` で UI とローカル保存、Windows の `review` で[独立した実機描画](../../examples/echoes-of-the-valley/src/desktop/review/studio.rs)を追加する。ゲームの進行やセーブは動かさない。
+
+### レビュー画面と指示の共有
+
+一つのウィンドウの中央に 3D、静止画、左右比較、差分を切り替えて表示する。[制作ツール用 UI](gui-framework.md#studio) で左に保存視点、右に指示一覧、対象、入力欄と採否を置く。左右の幅、左列と指示一覧の開閉、テーマ、部品の形は `reviews-v2/.local/layout.json` に保存する。右の入力欄は一覧を閉じても残る。旧形式の `reviews` は自動移行しない。
+
+- 基準の 3D で注釈を描き始めると、最初の押下でカメラを固定する。撮影処理とペンの移動を並行し、画像と選択情報の到着、ペンの解放がそろってから静止画へ印を確定する。座標は表示の拡大と余白を除いた元画像の画素で保持する。明示的な撮影にも同じ経路を使う。
+- 日本語の未確定入力はエディターが保持する。確定した本文と印は案件内の指示または新規指示の視点ごとに `.local` へ退避する。明示保存した指示だけが `review.json`、注釈画像、CLI、クリップボードの依頼文の対象になる。GUI の下書きには単一書き手のロックを使う。CLI からの提案と採否は案件の版を指定して更新できる。
+- ファイルの置換を検出して再読込する。編集中の指示の内容・案・判断を照合し、競合したら外部版を使うか手元の変更を別の指示として残す。別の指示だけの更新なら下書きを保つ。比較用の画像は視点と版ごとに区別し、外部更新が来たら確認済みの状態を解除する。
 
 ### 区画原本と起動版
 

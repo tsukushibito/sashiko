@@ -420,7 +420,7 @@ mod studio {
     use super::*;
     use sashiko_world_review::{
         cli::GuiOptions,
-        studio::{Action, Desk, Event, Key, Pointer, View},
+        studio::{Action, Desk, Event, Key, Modifiers, Pointer, View},
     };
 
     fn open(r: &Review) -> Desk {
@@ -456,6 +456,16 @@ mod studio {
         let mut desk = open(&r);
         act(&mut desk, Action::Tool(Tool::Path));
         act(&mut desk, Action::Display(View::Live));
+        act(&mut desk, Action::Edit);
+        desk.event(Event::Text("この先の斜面を整える".into()))
+            .unwrap();
+        let ctrl = Modifiers {
+            ctrl: true,
+            shift: false,
+        };
+        desk.event(Event::Key(Key::Enter, true, ctrl)).unwrap();
+        assert!(desk.review().data.instructions.is_empty());
+        assert!(desk.field_cursor().is_some());
         let pose = desk.scene().pose;
         stroke(&mut desk, [16, 17], [35, 40]);
         assert!(desk.busy());
@@ -468,6 +478,7 @@ mod studio {
         desk.received(tmp.path()).unwrap();
         assert_eq!(desk.view(), View::Still);
         assert_eq!(desk.snapshot().frame, "F002");
+        assert_eq!(desk.snapshot().text, "この先の斜面を整える");
         assert_eq!(desk.snapshot().strokes[0].points, [[16, 17], [35, 40]]);
         assert!(!desk.busy());
         act(&mut desk, Action::Undo);
@@ -480,6 +491,7 @@ mod studio {
         let style = desk.ui().theme;
         act(&mut desk, Action::Close);
         act(&mut desk, Action::Frame(0));
+        assert!(desk.snapshot().text.is_empty());
         assert!(desk.snapshot().strokes.is_empty());
         act(&mut desk, Action::Frame(1));
         assert_eq!(desk.snapshot().strokes.len(), 1);
@@ -487,11 +499,94 @@ mod studio {
         drop(desk);
         let mut desk = open(&r);
         assert_eq!(desk.ui().theme, style);
+        assert_eq!(desk.snapshot().text, "この先の斜面を整える");
         assert_eq!(desk.snapshot().strokes[0].points, [[16, 17], [35, 40]]);
         for size in [[950., 640.], [1280., 720.], [1720., 1040.]] {
             desk.prepare(size).unwrap();
             assert!(!desk.prepare(size).unwrap());
         }
+    }
+    fn drag(d: &mut Desk, from: [f32; 2], to: [f32; 2]) {
+        for event in [
+            Event::Move(from),
+            Event::Button(Pointer::Left, true, Default::default()),
+            Event::Move(to),
+            Event::Button(Pointer::Left, false, Default::default()),
+        ] {
+            d.event(event).unwrap();
+            d.prepare([1440., 880.]).unwrap();
+        }
+    }
+    #[test]
+    fn panel_changes_keep_the_editor_and_persist_after_resize() {
+        let (_tmp, r) = fixture();
+        let mut d = open(&r);
+        let area = d.canvas().area;
+        let find = |d: &Desk, a| {
+            (0..1440)
+                .find(|x| d.ui().action_at([*x as f32, 310.]) == Some(a))
+                .unwrap() as f32
+        };
+        let x = find(&d, Action::Left);
+        drag(&mut d, [x, 310.], [266., 310.]);
+        let x = find(&d, Action::Right);
+        drag(&mut d, [x, 310.], [995., 310.]);
+        let wide = d.canvas().area;
+        assert!(wide.min[0] > area.min[0] && wide.max[0] < area.max[0]);
+        act(&mut d, Action::Fold);
+        act(&mut d, Action::Navigator);
+        assert!(d.canvas().area.min[0] < area.min[0]);
+        d.prepare([920., 650.]).unwrap();
+        act(&mut d, Action::Edit);
+        let text = "岩を動かす 🪨\r\n".repeat(55);
+        d.event(Event::Text(text.clone())).unwrap();
+        d.prepare([920., 650.]).unwrap();
+        assert!(d.field_cursor().is_some_and(|r| r.max[1] < 650.));
+        assert_eq!(d.snapshot().text, text.replace("\r\n", "\n"));
+        d.flush().unwrap();
+        drop(d);
+        let mut d = open(&r);
+        assert!(d.canvas().area.min[0] < area.min[0]);
+        act(&mut d, Action::Navigator);
+        assert_eq!(d.canvas().area, wide);
+        act(&mut d, Action::Edit);
+        let folded_y = d.field_cursor().unwrap().min[1];
+        act(&mut d, Action::Fold);
+        act(&mut d, Action::Edit);
+        assert!(d.field_cursor().unwrap().min[1] >= folded_y);
+        assert_eq!(d.snapshot().text, text.replace("\r\n", "\n"));
+    }
+    #[test]
+    fn shortcut_and_button_share_save_state_and_only_publish_once() {
+        let (_tmp, r) = fixture();
+        let mut d = open(&r);
+        let ctrl = Modifiers {
+            ctrl: true,
+            shift: false,
+        };
+        stroke(&mut d, [10, 9], [10, 9]);
+        act(&mut d, Action::Edit);
+        d.event(Event::Text("  丘を下げる\r\n".into())).unwrap();
+        d.event(Event::Key(Key::Enter, true, ctrl)).unwrap();
+        let saved = d.review().data.revision;
+        assert_eq!(d.review().data.instructions.len(), 1);
+        act(&mut d, Action::Mode(Mode::Auto));
+        act(&mut d, Action::Edit);
+        d.event(Event::Key(Key::Left, true, Default::default()))
+            .unwrap();
+        assert_eq!(d.snapshot().text, "丘を下げる");
+        d.event(Event::Key(Key::Enter, true, ctrl)).unwrap();
+        act(&mut d, Action::Save);
+        assert_eq!(d.review().data.revision, saved);
+        act(&mut d, Action::Edit);
+        d.event(Event::Text("下書きの追記".into())).unwrap();
+        act(&mut d, Action::Prompt);
+        let prompt = d.take_copy().unwrap();
+        assert!(prompt.contains("review.json") && !prompt.contains("下書きの追記"));
+        assert_eq!(
+            r.reload().unwrap().data.instructions["I001"].note.text,
+            "丘を下げる"
+        );
     }
     #[test]
     fn local_drafts_survive_ime_tab_and_external_proposals() {

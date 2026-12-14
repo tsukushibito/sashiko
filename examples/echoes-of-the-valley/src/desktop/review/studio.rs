@@ -128,7 +128,7 @@ impl WindowGame<NativeInput> for Workbench {
             return Ok(());
         }
         self.readback()?;
-        controls.process(&mut self.desk);
+        let input_changed = controls.process(&mut self.desk)?;
         if let Err(e) = self.desk.tick(dt) {
             self.desk.report(e);
         }
@@ -136,7 +136,7 @@ impl WindowGame<NativeInput> for Workbench {
             .clamp_eye([-249., -20., -249.], [249., 230., 249.]);
         let new = self.load()?;
         self.update_scene(dt)?;
-        if self.desk.prepare(controls.logical())? || new {
+        if self.desk.prepare(controls.logical())? || input_changed || new {
             self.textures
                 .sync(&mut self.viewer.as_mut().unwrap().renderer, &self.desk)?;
         }

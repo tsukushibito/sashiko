@@ -370,7 +370,14 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
         "finalize" => r.finalize(rev, string("token").parse()?)?,
         _ => return Err(invalid("unknown command")),
     }
-    let mut result = json!({"path":r.path(),"revision":r.data.revision,"base":r.data.base,"candidate":r.data.candidate,"preview":r.data.preview,"published":r.data.published});
+    let mut result = json!({
+        "path": r.path(),
+        "revision": r.data.revision,
+        "base": r.data.base,
+        "candidate": r.data.candidate,
+        "preview": r.data.preview,
+        "published": r.data.published,
+    });
     result
         .as_object_mut()
         .unwrap()

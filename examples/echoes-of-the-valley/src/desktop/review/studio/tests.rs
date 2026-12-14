@@ -2,7 +2,7 @@
 //! final publication, use a fresh temporary project under the output folder.
 use super::*;
 use sashiko_world_review::{
-    Decision, Image, Mode, Proposal, Tool, storage,
+    Decision, Image, Mode, Proposal, Scope, Tool, storage,
     studio::{Action, Event, Key, Pointer, View},
 };
 
@@ -69,6 +69,24 @@ impl Driver {
             }
         }
     }
+    fn resize(&mut self, extent: [u32; 2]) -> Result<()> {
+        let mut size = self.app.native.inner_size();
+        [size.width, size.height] = extent;
+        if let Some(actual) = self.app.native.request_inner_size(size) {
+            self.host.queue_resize(actual.into());
+        }
+        let start = Instant::now();
+        loop {
+            self.frame()?;
+            if self.app.native.inner_size() == size {
+                return Ok(());
+            }
+            if start.elapsed() > Duration::from_secs(8) {
+                return Err("requested test window size unavailable".into());
+            }
+        }
+    }
+
     fn screen(&mut self, name: &str) -> Result<Image> {
         eprintln!("Capturing {name}");
         let path = self.path.join(format!("{name}.png"));
@@ -156,10 +174,16 @@ impl Driver {
         ))?;
         self.screen("draft")?;
         self.act(Action::Save)?;
+        self.resize([1216, 732])?;
         self.act(Action::Display(View::Live))?;
         self.act(Action::Terrain)?;
         self.act(Action::Capture)?;
-        self.screen("terrain")?;
+        assert_eq!(self.screen("terrain")?.size, [1216, 732]);
+        assert_eq!(
+            self.app.desk.review().frame("F002")?.image.size,
+            pose.extent
+        );
+        self.resize(dark.size)?;
         assert!(
             self.app
                 .desk
@@ -184,7 +208,14 @@ impl Driver {
                 reason: "斜面の傾斜を緩めて見通しを確保".into(),
             },
         )?;
-        self.app.desk.refresh()?;
+        // The native editor must observe the external rename on its own.
+        let then = Instant::now();
+        while self.app.desk.review().data.revision != external.data.revision {
+            self.frame()?;
+            if then.elapsed() > Duration::from_secs(8) {
+                return Err("external proposal was not observed".into());
+            }
+        }
         self.screen("proposal")?;
         #[cfg(feature = "memory-profiling")]
         self.measure("still")?;
@@ -219,7 +250,16 @@ impl Driver {
         self.act(Action::Close)?;
         self.act(Action::Decide(Decision::Accepted))?;
         self.act(Action::Preview)?;
-        self.screen("preview")?;
+        let preview = self.screen("preview")?;
+        self.act(Action::ToggleMarks)?;
+        let marked = self.screen("marked")?;
+        assert_ne!(preview.rgba, marked.rgba);
+        self.act(Action::ToggleMarks)?;
+        self.act(Action::CompareScope(Scope::Candidate))?;
+        self.act(Action::Publish)?;
+        self.act(Action::Confirm)?;
+        assert!(self.app.desk.review().data.published.is_none());
+        self.act(Action::CompareScope(Scope::Preview))?;
         assert_eq!(
             self.app
                 .desk

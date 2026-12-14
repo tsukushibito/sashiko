@@ -1,6 +1,6 @@
 use super::*;
-use crate::Tool;
 use crate::studio::LIVE;
+use crate::{Scope, Tool};
 impl Desk {
     pub(super) fn viewport(&mut self, area: Rect) {
         let [x, y] = area.min;
@@ -165,14 +165,20 @@ impl Desk {
                 ui.photo(b, id, radius);
             }
         };
+        let marks = if paired {
+            self.compare_marks
+        } else {
+            self.show_marks
+        };
+        let can_mark = !live && self.target.is_some();
+        let mark_image = |ui: &mut Ui| {
+            if can_mark && marks {
+                photo(ui, pictures::MASK);
+            }
+        };
         match self.view {
             View::Live => photo(ui, LIVE),
-            View::Still => {
-                photo(ui, pictures::STILL);
-                if self.target.is_some() {
-                    photo(ui, pictures::MASK);
-                }
-            }
+            View::Still => photo(ui, pictures::STILL),
             View::Before => photo(ui, pictures::BEFORE),
             View::After => photo(ui, pictures::AFTER),
             View::Difference => photo(ui, pictures::DIFFERENCE),
@@ -187,6 +193,7 @@ impl Desk {
                     photo(ui, pictures::AFTER);
                     ui.clip = viewport;
                 }
+                mark_image(ui);
                 let [_, cy] = viewport.center();
                 ui.region(R(at - 13., b.min[1], 26., b.size()[1]), A::Divider, true);
                 ui.fill(R(at - 1., b.min[1], 2., b.size()[1]), rgb(0xffffff));
@@ -201,6 +208,9 @@ impl Desk {
                     );
                 }
             }
+        }
+        if self.view != View::Split {
+            mark_image(ui);
         }
         if let Some(stroke) = &self.gesture {
             let brush = matches!(stroke.tool, Tool::Brush | Tool::Erase);
@@ -235,13 +245,10 @@ impl Desk {
             }
         }
         ui.clip = clip;
-        let is_preview = self.scope == crate::Scope::Preview && (paired || self.live_pair);
-        let badge = if is_preview {
-            "採用分"
-        } else if self.live_pair {
+        let comparing = paired || self.live_pair;
+        let is_preview = self.scope == Scope::Preview && comparing;
+        let badge = if self.live_pair {
             if self.after { "変更後" } else { "変更前" }
-        } else if paired {
-            "比較"
         } else if live {
             "LIVE"
         } else {
@@ -251,6 +258,38 @@ impl Desk {
         let tint = if is_preview { p.warning } else { p.accent };
         dot(ui, [x + 22., by + 12.], 7., tint);
         left(ui, R(x + 34., by, 53., 24.), badge, 12., tint);
+        let mut controls = x + 86.;
+        if comparing && self.review.data.preview.is_some() && self.review.data.candidate.is_some() {
+            ui.panel(R(controls, by - 3., 208., 30.), p.panel, ui.theme.radius);
+            for (i, (scope, name)) in [
+                (Scope::Candidate, "採用＋保留"),
+                (Scope::Preview, "採用分のみ"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                tab(
+                    ui,
+                    R(controls + 2. + i as f32 * 102., by - 1., 102., 26.),
+                    A::CompareScope(scope),
+                    name,
+                    self.scope == scope,
+                    true,
+                );
+            }
+            controls += 218.;
+        }
+        if can_mark {
+            tab(
+                ui,
+                R(controls, by - 2., 62., 28.),
+                A::ToggleMarks,
+                "注釈",
+                marks,
+                true,
+            );
+            controls += 72.;
+        }
         let hint = if self.live_pair {
             "Tab で変更前と変更後を切り替え"
         } else if live {
@@ -264,7 +303,10 @@ impl Desk {
         } else {
             "ホイールで拡大・縮小　 中ドラッグで移動"
         };
-        right(ui, R(x + 88., by, w - 106., 24.), hint, 12., p.muted);
+        let room = x + w - 18. - controls;
+        if room >= 248. {
+            right(ui, R(controls, by, room, 24.), hint, 12., p.muted);
+        }
         let ty = area.max[1] - 66.;
         if paired {
             let cell = ((w - 40.) / 4.).min(102.);

@@ -89,13 +89,27 @@ impl Desk {
             }
             self.choices = ids;
             self.open_modal(Modal::Placement);
-        } else {
+        } else if self.draft.note.mode != mode {
             self.draft.note.mode = mode;
             self.draft.note.placement = None;
             self.edited();
             self.reselect();
         }
         Ok(())
+    }
+    pub(super) fn can_save(&self) -> bool {
+        self.conflict
+            || (self.writable()
+                && self.dirty
+                && !self.editor.composing()
+                && !self.editor.text().trim().is_empty()
+                && self.target.is_some())
+    }
+    pub(super) fn can_publish(&self) -> bool {
+        self.writable()
+            && self.scope == Scope::Preview
+            && (self.view.paired() || self.live_pair)
+            && self.prepared_preview.is_some()
     }
     fn save_note(&mut self, copy: bool) -> Result<()> {
         if self.conflict && !copy {
@@ -119,6 +133,12 @@ impl Desk {
         self.dirty = false;
         self.conflict = false;
         self.draft = Draft::load(&self.review, &self.draft.note.frame, Some(&key))?;
+        // The inbox trims surrounding whitespace. Keep the editor on the
+        // committed text so merely moving the caret cannot dirty the note.
+        if self.editor.text() != self.draft.note.text {
+            self.editor.select_all();
+            self.editor.insert(&self.draft.note.text);
+        }
         self.selection.keys.clear();
         self.selection.keys.insert(key.clone());
         self.reset_comparison();
@@ -253,7 +273,7 @@ impl Desk {
     }
     pub fn action(&mut self, a: Action, mods: Modifiers) -> Result<()> {
         use Action::*;
-        if self.busy() {
+        if self.busy() || (a == Save && !self.can_save()) {
             return Ok(());
         }
         self.changed = true;
@@ -316,6 +336,15 @@ impl Desk {
             Display(View::Still) if self.frame.is_some() => self.set_still(),
             Display(v) if self.view.paired() && v.paired() => self.view = v,
             Compare => self.compare(self.scope, false)?,
+            CompareScope(scope) if scope != self.scope && self.live_pair => {
+                self.review.chosen(scope)?;
+                self.scope = scope;
+            }
+            CompareScope(scope) if scope != self.scope && self.view.paired() => {
+                self.compare(scope, false)?;
+            }
+            ToggleMarks if self.view.paired() => self.compare_marks = !self.compare_marks,
+            ToggleMarks if self.view == View::Still => self.show_marks = !self.show_marks,
             Switch if self.live_pair => self.after = !self.after,
             Side(after) if self.live_pair => self.after = after,
             Terrain => self.pose.terrain_only = !self.pose.terrain_only,
@@ -354,10 +383,14 @@ impl Desk {
                     .get(n)
                     .ok_or_else(|| invalid("unknown placement"))?
                     .clone();
-                self.draft.note.placement = Some(id);
-                self.draft.note.mode = crate::Mode::Manual;
-                self.edited();
-                self.reselect();
+                if self.draft.note.placement.as_ref() != Some(&id)
+                    || self.draft.note.mode != crate::Mode::Manual
+                {
+                    self.draft.note.placement = Some(id);
+                    self.draft.note.mode = crate::Mode::Manual;
+                    self.edited();
+                    self.reselect();
+                }
                 self.close_modal();
             }
             Save if self.conflict => self.open_modal(Modal::Conflict),
@@ -383,7 +416,7 @@ impl Desk {
                 self.prepared_preview = None;
                 self.compare(Scope::Preview, true)?;
             }
-            Publish if self.prepared_preview.is_some() => self.open_modal(Modal::Confirm),
+            Publish if self.can_publish() => self.open_modal(Modal::Confirm),
             Close => self.close_modal(),
             Confirm => self.confirm()?,
             Acknowledge => self.open_modal(Modal::Details),

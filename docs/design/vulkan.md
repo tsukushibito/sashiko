@@ -939,12 +939,22 @@ readback と表示へ渡す。Graph の転送・host read の依存、既存の 
 
 <a id="world-review-readback"></a>
 
-ワールドレビューでは `prepare_capture(assets, true)` で単一サンプルのシーン深度を
-同時採取する領域も確保する。`DisplayAndDepth` は一つの Graph から表示色と D32 に
-別々の転送・host read を要求し、共通の submit 完了後に両方の readback を消費する。
-要求タグは一つで、両方の寸法を保持する。ウィンドウの変更時に旧寸法の結果と新しい
-視点を混ぜない。通常の色のみの利用者は `false` を指定する。採取を要求していない
-フレームに転送や fence 待機を追加しない。CPU での対象判定とファイル生成は
+ワールドレビューでは `prepare_capture(assets, true)` で単一サンプルのシーン深度も
+受け取れるようにする。ウィンドウと独立したシーンの両方に必要な寸法を準備する。
+`DisplayAndDepth` は合成済みの表示色と D32、`SceneColorAndDepth` は UI 合成前の
+シーン色と同じ視点・寸法の D32 を使う。`DisplayColor` は操作画面全体の撮影に使う。
+色のみの場合は準備の `paired` に `false` を指定できる。
+
+[制作ツールの UI](gui-framework.md#studio) はネイティブ解像度のシーンを指定する。
+シーンの FXAA とトーンマッピングを先に済ませる。`Frame::compose_surface` は同じ
+Graph 内の画像ビューを参照し、線形の表示先に背景、シーン、静止画、SDF 文字を合成する。
+静止画ではシーンを省略できる。サンプリングと転送の両方を Graph に宣言し、画像の
+状態遷移、依存と寿命は通常の計画に従う。フレームを越えて一時ビューを保持しない。
+
+対の要求は同じ Graph から 2 件の転送・host read を行い、共通の submit 完了後に
+両方を消費する。要求タグと両方の寸法を保持し、リサイズ前の結果や別の視点を混ぜない。
+先行する結果を消費するまでスロットを再使用しない。撮影要求がないフレームには
+readback の転送や fence 待機を追加しない。CPU での投影とファイル生成は
 [レビュー撮影時](open-world-action.md#world-review)だけ行う。
 
 オフスクリーンでは、表示色（RGBA8）、単一サンプルのシーン深度（D32）、

@@ -77,6 +77,14 @@ impl Desk {
         }
         self.changed = true;
     }
+    fn insert_text(&mut self, text: &str) -> Result<()> {
+        let editor = self.input_editor();
+        if editor.text().len() - editor.selected().len() + text.len() > 65_536 {
+            return Err(invalid("入力は 64 KiB 以内にしてください。"));
+        }
+        editor.insert(text);
+        Ok(())
+    }
     fn key(&mut self, key: Key, down: bool, mods: Modifiers) -> Result<()> {
         use Key::*;
         let axis = [A, D, Q, E, S, W, Shift].iter().position(|k| *k == key);
@@ -105,7 +113,7 @@ impl Desk {
                         mods,
                     );
                 }
-                Enter => self.input_editor().insert("\n"),
+                Enter => self.insert_text("\n")?,
                 Backspace | Delete => self.input_editor().delete(key == Delete),
                 Left | Right => self.input_editor().move_grapheme(key == Right, mods.shift),
                 Up | Down | Home | End => {
@@ -158,6 +166,9 @@ impl Desk {
                 self.focus_next(mods.shift);
             }
             return Ok(());
+        }
+        if key == Enter && mods.ctrl && self.modal.is_none() {
+            return self.action(Action::Save, mods);
         }
         if key == Enter || (key == Space && self.modal.is_some()) {
             if let Some(a) = self.ui.input(Input::Activate).action {
@@ -366,11 +377,11 @@ impl Desk {
                 self.changed = true;
             }
             Event::Text(text) if self.focused => {
-                if self.input_editor().text().len() + text.len() > 65536 {
-                    return Err(invalid("入力は 64 KiB 以内にしてください。"));
+                if text.contains('\r') {
+                    self.insert_text(&text.replace("\r\n", "\n").replace('\r', "\n"))?;
+                } else {
+                    self.insert_text(&text)?;
                 }
-                let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.input_editor().insert(&normalized);
                 self.editor_change();
             }
             Event::Blur => {

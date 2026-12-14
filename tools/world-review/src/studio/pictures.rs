@@ -185,21 +185,22 @@ impl Desk {
             let key = self
                 .review
                 .capture(self.review.data.revision, &[dir.join("0000")])?;
-            // Text typed before the first shot travels with it. A draft
-            // belonging to an earlier shot remains pinned to that shot.
-            let carry = self.draft.note.frame.is_empty() && self.dirty;
-            if carry {
-                self.local.remember(&self.draft, false)?;
-                self.pending_save = None;
-            }
-            let text = carry.then(|| self.draft.note.text.clone());
+            // Unmarked new text can precede any shot. Never move an edit
+            // of a saved instruction or a gesture tied to earlier pixels.
+            let carry = (self.dirty
+                && self.draft.edit.is_none()
+                && self.draft.note.strokes.is_empty()
+                && !self.draft.note.text.is_empty())
+            .then(|| (self.draft.slot(), self.draft.note.text.clone()));
             self.selection.keys.clear();
             self.reset_comparison();
             self.activate(&key, None)?;
-            if let Some(text) = text {
+            if let Some((previous, text)) = carry {
                 self.editor.insert(&text);
                 self.draft.note.text = text;
                 self.edited();
+                self.local.transfer(&previous, &self.draft)?;
+                self.pending_save = None;
             }
             self.follow_selection();
             self.thumbnails()?;
@@ -241,6 +242,7 @@ impl Desk {
                 return Err(invalid("撮影を完了できませんでした。"));
             }
             self.draft.note.strokes.push(s);
+            self.show_marks = true;
             self.redo.clear();
             self.reselect();
             self.edited();
