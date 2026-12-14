@@ -6,8 +6,16 @@ mod sync;
 pub use sync::PhaseMap;
 mod blend;
 pub use blend::{BlendLine, BlendSpace, JointMask, LocalBuffer};
+mod correction;
+pub use correction::ModelLayer;
+mod contact;
+pub use contact::ContactWindow;
 mod batch;
 pub use batch::{PoseBatch, PoseSample};
+mod root;
+pub use root::RootMotion;
+mod warp;
+pub use warp::{MotionWarp, WarpLimits};
 mod playback;
 pub use playback::{Advance, Playback};
 
@@ -69,16 +77,26 @@ impl Skeleton {
     pub fn joint_count(&self) -> usize {
         self.parents.len()
     }
+
+    pub fn parents(&self) -> &[Option<usize>] {
+        &self.parents
+    }
 }
 
 /// Frame-major local translation, rotation and positive scale.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalPose {
     translation: Vec3,
     rotation: Quat,
     scale: Vec3,
 }
 impl LocalPose {
+    pub const IDENTITY: Self = Self {
+        translation: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        scale: Vec3::ONE,
+    };
+
     /// A local transform with an XYZW quaternion. Clip preparation validates its components.
     pub fn new(translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> Self {
         Self {
@@ -92,9 +110,15 @@ impl LocalPose {
         Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
     fn blend(self, to: Self, t: f32) -> Self {
+        // Constant channels (notably helper and finger joints) are common
+        // across clips. Keep identical rotations exact through every layer.
         Self {
             translation: self.translation.lerp(to.translation, t),
-            rotation: self.rotation.slerp(to.rotation, t),
+            rotation: if self.rotation == to.rotation {
+                self.rotation
+            } else {
+                self.rotation.slerp(to.rotation, t)
+            },
             scale: self.scale.lerp(to.scale, t),
         }
     }
@@ -118,9 +142,10 @@ pub struct ClipTimeline {
     frames: usize,
     hz: NonZeroU32,
     looping: bool,
-    markers: Vec<Marker>,
-    sync: Vec<Marker>,
-    root: Vec<DVec3>,
+    markers: Box<[Marker]>,
+    sync: Box<[Marker]>,
+    contacts: Box<[(usize, ContactWindow)]>,
+    root: Vec<RootMotion>,
 }
 impl Clip {
     /// Optional root translations are cumulative samples at frame boundaries,
@@ -145,6 +170,13 @@ impl Clip {
     ) -> Result<Self, AnimationError> {
         if timeline.frames.checked_mul(skeleton.joint_count()) != Some(local.len()) {
             return Err(Invalid("incomplete pose frame"));
+        }
+        if timeline
+            .contacts
+            .last()
+            .is_some_and(|(joint, _)| *joint >= skeleton.joint_count())
+        {
+            return Err(Invalid("contact joint outside skeleton"));
         }
         for p in &mut local {
             if !p.translation.is_finite()
@@ -260,12 +292,11 @@ impl ClipTimeline {
         if markers.iter().any(|e| e.frame >= frames) {
             return Err(Invalid("marker outside clip"));
         }
-        let root: Vec<_> = root.into_iter().map(DVec3::from_array).collect();
         markers.sort_by_key(|e| e.frame);
         if !root.is_empty()
             && (frames.checked_add(1) != Some(root.len())
-                || root[0] != DVec3::ZERO
-                || root.iter().any(|v| !v.is_finite()))
+                || root[0] != [0.; 3]
+                || root.iter().flatten().any(|v| !v.is_finite()))
         {
             return Err(Invalid("invalid root translation curve"));
         }
@@ -273,9 +304,16 @@ impl ClipTimeline {
             frames,
             hz,
             looping,
-            markers,
-            sync: Vec::new(),
-            root,
+            markers: markers.into_boxed_slice(),
+            sync: Box::default(),
+            contacts: Box::default(),
+            root: root
+                .into_iter()
+                .map(|p| RootMotion {
+                    translation: p,
+                    yaw: 0.,
+                })
+                .collect(),
         })
     }
     fn frame(&self, tick: u64, rate: NonZeroU32) -> u128 {
@@ -300,6 +338,10 @@ pub struct PoseWorkspace {
     matrices: Vec<Mat4>,
 }
 impl PoseWorkspace {
+    pub fn skeleton(&self) -> &Arc<Skeleton> {
+        &self.skeleton
+    }
+
     pub fn all(skeleton: &Arc<Skeleton>) -> Self {
         Self::prepare(skeleton, skeleton.order.iter().copied())
     }

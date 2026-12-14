@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 use std::{error::Error, io};
 
 mod history;
+#[cfg(feature = "world-review")]
+pub mod review;
+#[cfg(feature = "world-cook")]
+pub mod world;
 pub use history::EditHistory;
 
 /// Evaluate a cooked clip through the same timeline as the runtime for the

@@ -28,6 +28,8 @@ mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
 mod resolution;
+#[cfg(feature = "review")]
+mod review;
 mod scene;
 #[cfg(feature = "capture")]
 mod stream_check;
@@ -306,31 +308,33 @@ impl Session {
             self.encode = Some(
                 std::thread::Builder::new()
                     .name("capture PNG".into())
-                    .spawn(move || -> std::io::Result<()> {
-                        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-                        let mut png = png::Encoder::new(file, extent[0], extent[1]);
-                        png.set_color(png::ColorType::Rgba);
-                        png.set_depth(png::BitDepth::Eight);
-                        for pixel in rgba.as_chunks_mut::<4>().0 {
-                            for v in &mut pixel[..3] {
-                                let f = *v as f32 / 255.;
-                                *v = (255.
-                                    * if f <= 0.0031308 {
-                                        12.92 * f
-                                    } else {
-                                        1.055 * f.powf(1. / 2.4) - 0.055
-                                    })
-                                .round() as u8;
-                            }
-                            pixel[3] = 255;
-                        }
-                        png.write_header()?.write_image_data(&rgba)?;
-                        Ok(())
-                    })?,
+                    .spawn(move || write_png(&path, extent, &mut rgba))?,
             );
         }
         Ok(())
     }
+}
+#[cfg(feature = "capture")]
+fn write_png(path: &Path, extent: [u32; 2], rgba: &mut [u8]) -> std::io::Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut png = png::Encoder::new(file, extent[0], extent[1]);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        for v in &mut pixel[..3] {
+            let f = *v as f32 / 255.;
+            *v = (255.
+                * if f <= 0.0031308 {
+                    12.92 * f
+                } else {
+                    1.055 * f.powf(1. / 2.4) - 0.055
+                })
+            .round() as u8;
+        }
+        pixel[3] = 255;
+    }
+    png.write_header()?.write_image_data(rgba)?;
+    Ok(())
 }
 impl WindowGame<Controls> for Session {
     type Error = Box<dyn std::error::Error>;
@@ -414,7 +418,7 @@ impl WindowGame<Controls> for Session {
         self.collect()?;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
             self.view
-                .draw(frame, &mut self.hud, &self.app.game, &self.menu)
+                .draw(frame, Some(&mut self.hud), &self.app.game, &self.menu)
         };
         #[cfg(feature = "capture")]
         let wants_capture = self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames);
@@ -591,6 +595,18 @@ pub fn run() -> Result<()> {
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
+    #[cfg(feature = "review")]
+    if has("--review-session") {
+        return review::run(
+            &root,
+            Path::new(&arg("--review-session").ok_or("expected review session JSON")?),
+            has("--vulkan"),
+        );
+    }
+    #[cfg(not(feature = "review"))]
+    if has("--review-session") {
+        return Err("build with --features review for a world review session".into());
+    }
     let auto = has("--tour") || has("--replay") || has("--record");
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
@@ -777,6 +793,8 @@ pub fn run() -> Result<()> {
     if custom {
         game.world
             .set_layout(layout.as_ref().ok_or("layout needs a directory")?.read()?)?;
+    } else if !has("--replay") {
+        crate::install_world(&mut game, &root)?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
@@ -796,7 +814,7 @@ pub fn run() -> Result<()> {
                 std::thread::yield_now();
             }
         }
-        game.view = game.camera_at_title();
+        game.frame_title();
     }
     #[cfg(feature = "editor")]
     let editor =
@@ -826,6 +844,9 @@ pub fn run() -> Result<()> {
         .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
     let (view, renderer) = scene::View::open(
         &root,
+        game.world.layout(),
+        #[cfg(feature = "review")]
+        None,
         native.clone(),
         backend,
         window_config,
@@ -930,7 +951,9 @@ pub fn run() -> Result<()> {
     };
     #[cfg(feature = "capture")]
     if inspection || session.shot.is_some() {
-        session.renderer.prepare_capture(session.view.assets())?;
+        session
+            .renderer
+            .prepare_capture(session.view.assets(), false)?;
     }
     if session.budget.is_some() {
         session.renderer.set_graph_profiling(true)?;

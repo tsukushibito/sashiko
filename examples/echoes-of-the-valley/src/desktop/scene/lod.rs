@@ -48,6 +48,8 @@ pub(super) struct LodView<'a> {
     pub(super) focus: Vec3,
     pub(super) scale: f32,
     focal: f32,
+    #[cfg(feature = "review")]
+    pub(super) review: bool,
     tolerance: f32,
 }
 
@@ -57,15 +59,31 @@ impl<'a> LodView<'a> {
             game,
             focus,
             scale: if high { 1.45 } else { 1. },
+            #[cfg(feature = "review")]
+            review: false,
             focal: height as f32 * 0.5 / (super::super::VERTICAL_FOV * 0.5).to_radians().tan(),
             tolerance: if high { 1.4 } else { 2. },
         }
+    }
+
+    #[cfg(feature = "review")]
+    pub(super) fn for_review(mut self, height: u32, review: Option<&super::Review>) -> Self {
+        if let Some(settings) = review {
+            self.focal = height as f32 * 0.5 / (settings.fov_y * 0.5).to_radians().tan();
+            self.review = true;
+        }
+        self
     }
 
     pub(super) fn append(&self, item: &mut Placement, visible: &mut Vec<RenderObject>) {
         // Keep a single hysteresis decision for both meshes, including while
         // the placement is temporarily outside the distance limit.
         let rock = item.rock.as_mut().map(|rock| {
+            // A saved viewpoint must not depend on the approach direction.
+            #[cfg(feature = "review")]
+            if self.review {
+                rock.state = ScreenLod::default();
+            }
             let depth = (item.pos - self.game.view.eye).dot(self.game.view.forward);
             let blend = rock
                 .state

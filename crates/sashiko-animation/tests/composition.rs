@@ -82,6 +82,7 @@ fn timeline_and_terminal_fade_agree_across_long_catchup() {
     let end = timeline
         .interval(0, u64::MAX, rate, &mut [])
         .unwrap()
+        .motion
         .translation;
     assert_eq!(end, [16_777_217., 0., 0.]);
     assert!(timeline.interval(2, 1, rate, &mut []).is_err());
@@ -95,12 +96,12 @@ fn timeline_and_terminal_fade_agree_across_long_catchup() {
     p.crossfade(&a, u64::MAX.try_into().unwrap()).unwrap();
     assert!(p.is_transitioning());
     assert_eq!(
-        p.advance_to(1, &mut []).unwrap().translation,
+        p.advance_to(1, &mut []).unwrap().motion.translation,
         [8_388_608.5, 0., 0.]
     );
     assert!(!p.is_finished());
     assert_eq!(
-        p.advance_to(u64::MAX, &mut []).unwrap().translation,
+        p.advance_to(u64::MAX, &mut []).unwrap().motion.translation,
         [8_388_608.5, 0., 0.]
     );
     assert!(p.is_finished());

@@ -149,7 +149,7 @@ impl Display {
             && !self.capture_prepared
             && matches!(outcome, PresentOutcome::Presented { .. })
         {
-            self.renderer.prepare_capture(self.scene.assets())?;
+            self.renderer.prepare_capture(self.scene.assets(), false)?;
             self.capture_prepared = true;
         }
         self.window.request_redraw();

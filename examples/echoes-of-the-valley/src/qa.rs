@@ -74,7 +74,7 @@ impl<H: Host> World for Playback<H> {
     fn schemas(&self) -> &'static [Schema] {
         const PLAYER: &[Schema] = &[Schema {
             id: "Player",
-            version: 2,
+            version: 3,
             description: "Traveler and current controls",
             fields: &[
                 field("page", Kind::Text, "Active menu or play"),
@@ -85,6 +85,8 @@ impl<H: Host> World for Playback<H> {
                 field("sensitivity", Kind::Number, "Camera sensitivity"),
                 field("high", Kind::Bool, "High quality setting"),
                 field("clock", Kind::Number, "Simulation ticks since spawn"),
+                field("terrain_samples", Kind::Number, "Edited height samples"),
+                field("placements", Kind::Number, "Manually placed scenery"),
                 field("x", Kind::Number, "Feet X in metres"),
                 field("y", Kind::Number, "Feet Y in metres"),
                 field("z", Kind::Number, "Feet Z in metres"),
@@ -172,6 +174,8 @@ impl<H: Host> World for Playback<H> {
             "sensitivity" => Number(m.settings.sensitivity.into()),
             "high" => Bool(m.settings.high),
             "clock" => Number(g.clock as f64),
+            "terrain_samples" => Number(g.world.layout().terrain_samples() as f64),
+            "placements" => Number(g.world.layout().items().len() as f64),
             "x" => Number(g.player.x().into()),
             "y" => Number(g.player.y().into()),
             "z" => Number(g.player.z().into()),
@@ -268,7 +272,9 @@ impl Host for Headless {
                 if new {
                     self.saved = Progress::default();
                 }
-                self.game = Game::new(self.saved);
+                let mut game = Game::new(self.saved);
+                game.world.set_layout(self.game.world.layout().clone())?;
+                self.game = game;
                 menu.has_save = true;
                 menu.show(if self.saved.won {
                     Page::End
@@ -293,13 +299,18 @@ impl Host for Headless {
     }
 }
 
-pub fn headless() -> Result<(), Box<dyn Error>> {
-    let mut game = Game::new(Progress::default());
+pub fn headless(mut game: Game) -> Result<(), Box<dyn Error>> {
     for _ in 0..12 {
         tick(&mut game, Input::default())?;
     }
-    game.view = game.camera_at_title();
-    let host = Headless {
+    game.frame_title();
+    let host = headless_host(game);
+    serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
+    Ok(())
+}
+
+fn headless_host(game: Game) -> Headless {
+    Headless {
         game,
         saved: Progress::default(),
         menu: Menu {
@@ -312,7 +323,33 @@ pub fn headless() -> Result<(), Box<dyn Error>> {
             settings: Settings::default(),
             has_save: false,
         },
-    };
-    serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
-    Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echoes_of_the_valley::valley::{Brush, Layout};
+
+    #[test]
+    fn starting_and_retrying_use_the_initial_world() {
+        let mut game = Game::new(Progress::default());
+        let mut layout = Layout::default();
+        layout.sculpt([50., 190.], 2., 1., Brush::Raise).unwrap();
+        game.world.set_layout(layout.clone()).unwrap();
+        let mut host = headless_host(game);
+        for page in [Page::Title, Page::Defeat] {
+            host.menu.show(page);
+            host.apply(
+                Command {
+                    select: true,
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap();
+            assert_eq!(host.menu.page, Page::Play);
+            assert_eq!(host.game.world.layout(), &layout);
+        }
+    }
 }

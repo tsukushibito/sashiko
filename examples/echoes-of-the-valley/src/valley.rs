@@ -80,6 +80,7 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || x < -115. && z < 84. && z > -42.
 }
 mod layout;
+pub mod world;
 pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -582,11 +583,6 @@ fn footprint(p: Vec3) -> impl Iterator<Item = RegionId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
-    #[global_allocator]
-    static HEAP: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
-        sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
 
     #[cfg(all(windows, feature = "desktop", feature = "memory-profiling"))]
     #[test]

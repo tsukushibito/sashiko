@@ -1,7 +1,7 @@
-use echoes_of_the_valley::valley::{self, Layout, Surface, ground};
+use echoes_of_the_valley::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
-    mesh::{JointWeights, MeshData},
+    mesh::MeshData,
     pbr::{PbrVertex, Transform},
     pipeline::PipelineResult as Result,
 };
@@ -30,16 +30,6 @@ pub fn pose(p: Vec3, s: Vec3, yaw: f32) -> Transform {
         Vec3::new(-a, 0., b) * s.z(),
     )
 }
-pub fn link(a: Vec3, b: Vec3, r: f32, right: Vec3) -> Transform {
-    let d = (b - a) * 0.5;
-    let z = right.cross(d).normalize_or_zero();
-    basis(
-        (a + b) * 0.5,
-        d.cross(z).normalize_or_zero() * r,
-        d * 1.16,
-        z * r,
-    )
-}
 fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
     let n = n.normalize_or_zero();
     let t = if n.x().abs() < 0.97 { Vec3::X } else { Vec3::Z };
@@ -62,12 +52,23 @@ fn terrain_sample(p: Vec3, height: impl Fn(f32, f32) -> f32, uv: [f32; 2]) -> Pb
 
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
 /// neighbours change resolution independently.
-pub fn proxy(i: usize) -> Result<MeshData> {
+pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
     let r = valley::cell(i);
+    // Edited cells keep every 2 m sample, including odd lattice addresses.
+    // Preserve the original 4 m distant mesh on untouched terrain.
+    let edited = layout.changed(&Layout::default(), r);
+    let ground = |x, z| {
+        if edited {
+            layout.height(x, z)
+        } else {
+            valley::ground(x, z)
+        }
+    };
+    let segments = if edited { 50 } else { 25 };
     let grid = sashiko::physics::HeightGrid::sample(
         Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
-        25,
-        4.,
+        segments,
+        100. / segments as f32,
         ground,
     )?;
     let mut v: Vec<_> = grid
@@ -76,12 +77,14 @@ pub fn proxy(i: usize) -> Result<MeshData> {
         .map(|&p| terrain_vertex(p, ground))
         .collect();
     let mut indices = grid.triangles().as_flattened().to_vec();
-    for j in 0..25u32 {
+    let n = segments as u32;
+    let stride = n + 1;
+    for j in 0..n {
         for (a, b) in [
             (j, j + 1),
-            (650 + j, 651 + j),
-            (j * 26, j * 26 + 26),
-            (j * 26 + 25, j * 26 + 51),
+            (n * stride + j, n * stride + j + 1),
+            (j * stride, (j + 1) * stride),
+            (j * stride + n, (j + 1) * stride + n),
         ] {
             let k = v.len() as u32;
             for index in [a, b] {
@@ -156,7 +159,6 @@ pub fn cube() -> Result<MeshData> {
     Ok(MeshData::pbr(&v, &idx)?)
 }
 const SPHERE_STEPS: u32 = 10;
-pub const COSTUME_VERTICES: u32 = (SPHERE_STEPS + 1) * (SPHERE_STEPS * 2 + 1) * BONES as u32;
 fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, irregular: bool) {
     let steps = SPHERE_STEPS;
     let offset = v.len() as u32;
@@ -187,7 +189,6 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
-pub const BONES: usize = 10;
 /// The cooked tile stores tuft and cluster centers as local u16 coordinates.
 pub const TUFTS: usize = 4800;
 pub const CLUSTERS: usize = 400;
@@ -316,22 +317,6 @@ fn meadow(
         }
     }
     Ok(MeshData::pbr(&v, &indices)?)
-}
-pub fn costume() -> Result<MeshData> {
-    let mut v = vec![];
-    let mut idx = vec![];
-    let mut w = vec![];
-    for bone in 0..BONES {
-        sphere(&mut v, &mut idx, false);
-        w.resize(
-            v.len(),
-            JointWeights {
-                weights: [1., 0., 0., 0.],
-                joints: [bone as u16, 0, 0, 0],
-            },
-        );
-    }
-    Ok(MeshData::skinned_pbr(&v, &idx, BONES, &w)?)
 }
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];

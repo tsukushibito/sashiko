@@ -10,6 +10,54 @@ use std::{
 fn rate() -> NonZeroU32 {
     NonZeroU32::new(1).unwrap()
 }
+
+#[test]
+fn signed_turns_rotate_later_steps_across_seams_and_fade_boundaries() {
+    use sashiko_animation::{ClipTimeline, RootMotion};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let rig = Skeleton::new(vec![None]).unwrap();
+    let make = |angle, offset| {
+        Clip::from_timeline(
+            rig.clone(),
+            vec![local(DVec3::ZERO)],
+            ClipTimeline::new(1, rate(), true, vec![], vec![[0.; 3], [0., 0., offset]])
+                .unwrap()
+                .with_root_yaw(vec![0., angle])
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let turn = make(FRAC_PI_2, 1.);
+    let square = turn
+        .timeline()
+        .interval(0, 4, rate(), &mut [])
+        .unwrap()
+        .motion;
+    assert!(DVec3::from(square.translation).length() < 1e-12);
+    assert_eq!(square.yaw, TAU);
+    let corner = turn.timeline().phase_motion(-1., 1.).unwrap();
+    assert!(DVec3::from(corner.translation).abs_diff_eq(DVec3::new(1., 0., 1.), 1e-12));
+    assert_eq!(corner.yaw, PI);
+    let spin = make(-PI, 0.);
+    let mut grouped = Playback::new(&spin, rate());
+    let mut single = Playback::new(&spin, rate());
+    for p in [&mut grouped, &mut single] {
+        p.crossfade(&turn, 3.try_into().unwrap()).unwrap();
+    }
+    let all = grouped.advance_to(7, &mut []).unwrap().motion;
+    let expected = (1..=7).fold(RootMotion::IDENTITY, |acc, t| {
+        acc.then(single.advance_to(t, &mut []).unwrap().motion)
+    });
+    assert!(DVec3::from(all.translation).abs_diff_eq(expected.translation.into(), 1e-12));
+    assert!((all.yaw - expected.yaw).abs() < 1e-12);
+    let yaw_only = ClipTimeline::new(1, rate(), true, vec![], vec![])
+        .unwrap()
+        .with_root_yaw(vec![0., TAU])
+        .unwrap();
+    assert_eq!(yaw_only.motion_at_tick(1, 2.try_into().unwrap()).yaw, PI);
+    assert!(yaw_only.clone().with_root_yaw(vec![0., f64::NAN]).is_err());
+    assert!(yaw_only.with_root_yaw(vec![0.]).is_err());
+}
 fn local(translation: DVec3) -> LocalPose {
     LocalPose::new(translation.as_vec3().to_array(), [0., 0., 0., 1.], [1.; 3])
 }
@@ -43,7 +91,7 @@ fn retry_across_loops_preserves_time_and_marker_order() {
     assert_eq!(short, [99; 5]);
     let mut events = [0; 6];
     let result = player.advance_to(4, &mut events).unwrap();
-    assert_eq!(result.translation, [4., 0., 0.]);
+    assert_eq!(result.motion.translation, [4., 0., 0.]);
     assert_eq!(events, [11, 12, 10, 11, 12, 10]);
     let mut workspace = PoseWorkspace::all(&rig);
     for _ in 0..2 {
@@ -60,10 +108,10 @@ fn single_shot_holds_with_fractional_clock_and_no_repeated_events() {
     let clip = walking(rig.clone(), false);
     let mut player = Playback::new(&clip, NonZeroU32::new(2).unwrap());
     let first = player.advance_to(1, &mut []).unwrap();
-    assert_eq!(first.translation, [0.5, 0., 0.]);
+    assert_eq!(first.motion.translation, [0.5, 0., 0.]);
     let mut events = [0; 2];
     let last = player.advance_to(u64::MAX, &mut events).unwrap();
-    assert_eq!(last.translation, [1.5, 0., 0.]);
+    assert_eq!(last.motion.translation, [1.5, 0., 0.]);
     assert_eq!(events, [11, 12]);
     let mut out = PoseWorkspace::all(&rig);
     player.evaluate_pose(&mut out).unwrap();
@@ -108,7 +156,7 @@ fn turning_parent_and_partial_pose_agree_through_transition() {
         if tick > 1 {
             assert_eq!(events, [2]);
         }
-        displacement += DVec3::from_array(result.translation);
+        displacement += DVec3::from_array(result.motion.translation);
         player.evaluate_pose(&mut partial).unwrap();
         player.evaluate_pose(&mut full).unwrap();
         assert!(
@@ -127,7 +175,11 @@ fn turning_parent_and_partial_pose_agree_through_transition() {
         .crossfade(&target, NonZeroU64::new(2).unwrap())
         .unwrap();
     assert_eq!(
-        grouped.advance_to(4, &mut [0; 3]).unwrap().translation,
+        grouped
+            .advance_to(4, &mut [0; 3])
+            .unwrap()
+            .motion
+            .translation,
         displacement.to_array()
     );
     let wrong = Skeleton::new(vec![None, None, None]).unwrap();
@@ -143,12 +195,19 @@ fn synchronized_root_intervals_cross_the_seam_from_a_negative_phase() {
     let rig = Skeleton::new(vec![None]).unwrap();
     let looping = walking(rig.clone(), true);
     assert_eq!(
-        looping.timeline().phase_displacement(-0.25, 1.25).unwrap(),
+        looping
+            .timeline()
+            .phase_motion(-0.25, 1.25)
+            .unwrap()
+            .translation,
         [3., 0., 0.]
     );
     let once = walking(rig, false);
     assert_eq!(
-        once.timeline().phase_displacement(-0.25, 1.25).unwrap(),
+        once.timeline()
+            .phase_motion(-0.25, 1.25)
+            .unwrap()
+            .translation,
         [2., 0., 0.]
     );
 }

@@ -232,7 +232,9 @@ impl Meshes {
             deformable,
         })
     }
-    pub(crate) fn geometry(&self, mesh: MeshHandle) -> Result<&GeometryData, GraphError> {
+    /// Borrow the current source at an asset or authoring boundary. This is
+    /// the unskinned mesh and may differ from an older in-flight GPU version.
+    pub fn geometry(&self, mesh: MeshHandle) -> Result<&GeometryData, GraphError> {
         self.registry
             .geometry(mesh)
             .map_err(|e| GraphError::invalid_input(e.to_string()))

@@ -10,7 +10,7 @@ use sashiko::{
 use serde::{Deserialize, Serialize};
 use std::io;
 
-const BUDGET: usize = 8192;
+pub(super) const BUDGET: usize = 8192;
 const HEIGHT: i16 = 1200;
 
 fn editable([i, j]: [i16; 2]) -> bool {
@@ -62,6 +62,45 @@ pub struct Layout {
     terrain: TerrainEdits,
 }
 impl Layout {
+    pub(super) fn from_layers(layers: &sashiko::asset::world::Layers) -> io::Result<Self> {
+        let mut layout = Self {
+            terrain: TerrainEdits::from_samples(layers.terrain.clone())
+                .map_err(io::Error::other)?,
+            items: Vec::with_capacity(layers.placements.len()),
+        };
+        for item in &layers.placements {
+            let prop = match item.kind.as_str() {
+                "boulder" => Prop::Boulder,
+                "tree" => Prop::Tree,
+                "bush" => Prop::Bush,
+                _ => return Err(io::Error::other(format!("unknown prop {}", item.kind))),
+            };
+            layout.items.push(Placed {
+                prop,
+                x: item.x,
+                z: item.z,
+                scale: item.scale,
+                turn: item.turn,
+            });
+        }
+        layout.validate()?;
+        Ok(layout)
+    }
+
+    #[cfg(feature = "world-tools")]
+    pub(super) fn edit_terrain(
+        samples: &mut Vec<sashiko::asset::world::Sample>,
+        stroke: Stroke,
+    ) -> Result<(), &'static str> {
+        let mut layout = Self {
+            items: Vec::new(),
+            terrain: TerrainEdits::from_samples(std::mem::take(samples))?,
+        };
+        layout.sculpt(stroke.center, stroke.radius, stroke.strength, stroke.brush)?;
+        *samples = layout.terrain.samples().collect();
+        Ok(())
+    }
+
     pub fn sculpt(
         &mut self,
         center: Site,
@@ -96,7 +135,7 @@ impl Layout {
     pub fn height(&self, x: f32, z: f32) -> f32 {
         self.terrain.height([x * 0.5, z * 0.5], original)
     }
-    pub(super) fn changed(&self, other: &Self, r: RegionId) -> bool {
+    pub fn changed(&self, other: &Self, r: RegionId) -> bool {
         let inside = |&([x, z], _): &([i16; 2], i16)| {
             // Include the one-ring stencil used for boundary normals.
             (i32::from(x) - (r.x - 2) * 50).abs() <= 26
@@ -109,6 +148,10 @@ impl Layout {
     }
     pub fn items(&self) -> &[Placed] {
         &self.items
+    }
+    #[cfg(feature = "qa")]
+    pub fn terrain_samples(&self) -> usize {
+        self.terrain.samples().count()
     }
     fn check(previous: &[Placed], item: Placed) -> Result<(), &'static str> {
         if previous.len() >= MAX_PLACEMENTS {

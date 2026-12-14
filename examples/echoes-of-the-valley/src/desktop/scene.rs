@@ -84,6 +84,7 @@ impl Maps {
             "trunk",
             "crown",
             "boulder",
+            "traveller",
         ] {
             if name == "valley-fx" && fx.is_none() {
                 continue;
@@ -195,7 +196,7 @@ impl Library {
                 p.factors.normal_scale = 0.65;
             }
         }
-        if name == "bush" {
+        if matches!(name, "bush" | "traveller") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -216,6 +217,7 @@ impl Library {
     }
 }
 
+#[derive(Default)]
 pub struct Reconstruction<'a> {
     pub alternatives: &'a [sashiko_renderer::RenderScale],
     pub scale: sashiko_renderer::RenderScale,
@@ -225,6 +227,8 @@ pub struct Reconstruction<'a> {
 }
 
 pub struct View {
+    #[cfg(feature = "review")]
+    pub review: Option<Review>,
     grove: Option<grove::Grove>,
     post: Post,
     fx: Option<effects::Effects>,
@@ -239,12 +243,22 @@ pub struct View {
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
+    title_sun: Sun,
     bounds: Bounds,
+}
+#[cfg(feature = "review")]
+pub struct Review {
+    pub fov_y: f32,
+    pub terrain_only: bool,
+    pub after: bool,
+    alternate: [Option<RenderObject>; 25],
 }
 impl View {
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         folder: &Path,
+        layout: &Layout,
+        #[cfg(feature = "review")] comparison: Option<&Layout>,
         window: Arc<sashiko::window::NativeWindow>,
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
@@ -265,7 +279,7 @@ impl View {
             )
         };
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 132,
+            meshes: 132 + if cfg!(feature = "review") { 25 } else { 0 },
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
@@ -315,6 +329,8 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
+        let traveller = echoes_of_the_valley::Traveller::motions()
+            .load_mesh(|key| std::fs::read(folder.join(key)))?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
@@ -327,7 +343,7 @@ impl View {
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
                 landscape::INSTANCES + 256,
-                &[COSTUME_VERTICES],
+                &[traveller.skin().vertices.len().try_into()?],
             )?
         } else {
             temporal
@@ -380,15 +396,38 @@ impl View {
             maps,
         };
         let mut prepared = Vec::new();
-        let (landscape, palette) = landscape::generate(&mut lib, folder)?;
+        let (landscape, palette) = landscape::generate(&mut lib, folder, layout)?;
+        #[cfg(feature = "review")]
+        let review = if let Some(other) = comparison {
+            let mut alternate = [None; 25];
+            for (i, slot) in alternate.iter_mut().enumerate() {
+                if layout.changed(other, cell(i)) {
+                    let proxy = lib
+                        .shape(proxy(i, other)?, palette.soil)?
+                        .object(Transform::IDENTITY);
+                    prepared.push(proxy);
+                    *slot = Some(proxy);
+                }
+            }
+            Some(Review {
+                fov_y: super::VERTICAL_FOV,
+                terrain_only: false,
+                after: false,
+                alternate,
+            })
+        } else {
+            None
+        };
         let cover = stream::Cover::open(&mut lib, folder, palette)?;
         palette.prepare(&mut prepared);
-        let actors = actors::Cast::new(&mut lib, &mut prepared)?;
+        let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
         prepared.extend(landscape.iter().map(|v| v.o));
         let visible = Vec::with_capacity(
             prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            #[cfg(feature = "review")]
+            review,
             grove,
             post,
             fx,
@@ -407,6 +446,7 @@ impl View {
             prepared,
             visible,
             sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
+            title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], 41000.)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
         renderer.prepare_scene(world.assets())?;
@@ -465,7 +505,31 @@ impl View {
         let v = &mut self.visible;
         v.clear();
         let view = LodView::new(g, focus, height, high);
-        self.cover.draw_terrain(&view, v);
+        #[cfg(feature = "review")]
+        let view = view.for_review(height, self.review.as_ref());
+        #[cfg(feature = "review")]
+        let terrain_only = self.review.as_ref().is_some_and(|s| s.terrain_only);
+        #[cfg(not(feature = "review"))]
+        let terrain_only = false;
+        self.cover.draw_terrain(&view, v, terrain_only);
+        // The first 25 objects are the distant terrain cells. During review
+        // each version has immutable proxies for its changed cells.
+        for i in 0..25 {
+            if !self.cover.ready(g, cell(i)) {
+                let object = self.landscape[i].o;
+                #[cfg(feature = "review")]
+                let object = self
+                    .review
+                    .as_ref()
+                    .filter(|s| s.after)
+                    .and_then(|s| s.alternate[i])
+                    .unwrap_or(object);
+                v.push(object);
+            }
+        }
+        if terrain_only {
+            return Ok(());
+        }
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {
                 self.palette.draw(g.world.layout(), item, v);
@@ -495,28 +559,30 @@ impl View {
             marker.casts_shadow = false;
             v.push(marker);
         }
-        // The first 25 objects are coarse terrain cells, one per address.
-        for i in 0..25 {
-            if !self.cover.ready(g, cell(i)) {
-                v.push(self.landscape[i].o);
-            }
-        }
         for item in &mut self.landscape[25..] {
             view.append(item, v);
         }
         self.cover.draw_placements(&view, v);
+        #[cfg(feature = "review")]
+        if self.review.is_some() {
+            return Ok(());
+        }
         self.actors.animate(g, &mut self.lib.meshes, v)?;
         Ok(())
     }
     pub fn draw(
         &mut self,
         frame: &mut Frame<'_>,
-        ui: &mut super::hud::Hud,
+        ui: Option<&mut super::hud::Hud>,
         game: &Game,
         menu: &super::Menu,
     ) -> Result<()> {
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
-            .with_sun(self.sun)
+            .with_sun(if menu.page == super::Page::Title {
+                self.title_sun
+            } else {
+                self.sun
+            })
             .with_bounds(self.bounds);
         scene.environment = Some(
             self.cover
@@ -531,7 +597,12 @@ impl View {
             let camera = self.post.profile.camera(eye);
             // Reserve focus pulls for the title and the relic discovery.
             let lens = if menu.page == super::Page::Title {
-                camera
+                camera.focus(
+                    (game.player + Vec3::Y * 1.58 - Vec3::from_array(eye))
+                        .dot(game.view.forward)
+                        .max(0.6),
+                    0.6,
+                )?
             } else {
                 let relic = at(RELIC) + Vec3::Y * 1.3;
                 let weight = if game.progress.relic || game.progress.seals != 3 {
@@ -559,7 +630,11 @@ impl View {
             };
             frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
         }
-        if let Some(grove) = &mut self.grove {
+        #[cfg(feature = "review")]
+        let show_grove = !self.review.as_ref().is_some_and(|s| s.terrain_only);
+        #[cfg(not(feature = "review"))]
+        let show_grove = true;
+        if show_grove && let Some(grove) = &mut self.grove {
             grove.draw(frame, game, menu.settings.high)?;
         }
         let effects = if let Some(fx) = &mut self.fx {
@@ -575,7 +650,9 @@ impl View {
             frame.draw_scene(scene, 1.)?;
             None
         };
-        ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)?;
+        if let Some(ui) = ui {
+            ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)?;
+        }
         if let Some((fx, atlas)) = effects
             && menu.page == super::Page::Play
         {
@@ -586,6 +663,42 @@ impl View {
     #[cfg(feature = "capture")]
     pub fn report(&self) {
         self.cover.report();
+    }
+    #[cfg(feature = "review")]
+    pub fn settled(&self, game: &Game, menu: &super::Menu) -> bool {
+        self.complete(game, menu) && self.cover.settled()
+    }
+
+    #[cfg(feature = "review")]
+    pub fn selection(
+        &self,
+        game: &Game,
+        camera: CameraView,
+        depth: &[u8],
+    ) -> Result<sashiko::authoring::review::Selection> {
+        let mut map = sashiko::authoring::review::Selection::new(camera, depth)?;
+        for i in 0..25 {
+            if let Some(s) = game.world.surface(cell(i))
+                && self.cover.ready(game, cell(i))
+            {
+                map.terrain(
+                    s.grid.vertices().iter().map(|v| v.to_array()),
+                    s.grid.triangles(),
+                )?;
+            }
+        }
+        if self.review.as_ref().is_some_and(|s| !s.terrain_only) {
+            let mut parts = Vec::with_capacity(3);
+            let layout = game.world.layout();
+            for (i, &item) in layout.items().iter().enumerate() {
+                if game.world.active(id(item.position())) {
+                    parts.clear();
+                    self.palette.draw(layout, item, &mut parts);
+                    map.placement(i.try_into()?, &self.lib.meshes, &parts)?;
+                }
+            }
+        }
+        Ok(map)
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
         self.lib.meshes.release_gpu(rt)?;

@@ -172,7 +172,11 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
         #[cfg(feature = "d3d12")]
         RuntimeConfig::D3D12(Default::default()),
     ] {
-        for samples in [SampleCount::X4, SampleCount::X1] {
+        for (samples, plane) in [
+            (SampleCount::X4, CapturePlane::DisplayColor),
+            (SampleCount::X1, CapturePlane::SceneDepth),
+            (SampleCount::X1, CapturePlane::DisplayAndDepth),
+        ] {
             let mut host = Host::default();
             let deadline = Instant::now() + WAIT;
             while host.0.is_none() {
@@ -204,23 +208,37 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 window_config.frames_in_flight = 2.try_into()?;
                 window_config.presentation.max_frames = 1;
             }
+            let full = sashiko_renderer::RenderScale::default();
+            let initial = if plane == CapturePlane::DisplayAndDepth {
+                sashiko_renderer::RenderScale::percent(50)?
+            } else {
+                full
+            };
             let mut r = WindowRenderer::new_configured(
                 window.clone(),
                 backend,
                 camera,
                 config,
                 SceneAssets::new(&mut meshes, &mut materials, &[])
+                    .with_render_scale(initial)
+                    .with_render_scale_options(&[full])
                     .with_display_programs(display::neutral(backend)?)
                     .with_pbr_shaders(output_assets::pbr(backend))
                     .with_output_programs(output_assets::load(
                         backend,
                         sashiko_renderer::passes::output::SdrOutput::display(false),
                     )?)
-                    .with_frame_canvas(frame_canvas::load(backend, false, true)?),
+                    .with_frame_canvas(frame_canvas::load(backend, true, true)?),
                 window_config,
                 |_| Ok(()),
             )?;
-            r.prepare_capture(SceneAssets::new(&mut meshes, &mut materials, &[]))?;
+            r.prepare_capture(
+                SceneAssets::new(&mut meshes, &mut materials, &[]),
+                plane == CapturePlane::DisplayAndDepth,
+            )?;
+            assert_eq!(r.render_extent(), initial.extent(extent));
+            r.set_render_scale(full)?;
+            assert_eq!(r.render_extent(), extent);
             assert_eq!(
                 r.runtime_info().limits().frames,
                 window_config.frames_in_flight.get()
@@ -235,11 +253,6 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
             } else {
                 r.set_profiling(true)?;
             }
-            let plane = if samples == SampleCount::X1 {
-                CapturePlane::SceneDepth
-            } else {
-                CapturePlane::DisplayColor
-            };
             for (index, size) in [extent, [192, 112]].into_iter().enumerate() {
                 let deadline = Instant::now() + WAIT;
                 if index > 0 {
@@ -253,6 +266,20 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     let image = r.take_capture()?.expect("first capture");
                     assert_eq!((image.tag, image.extent), (0, extent));
                     assert_eq!(image.plane, plane);
+                    if plane == CapturePlane::DisplayAndDepth {
+                        let (size, depth) = image.scene_depth.expect("same-frame D32");
+                        assert_eq!(extent, size);
+                        assert_eq!(depth.len(), image.bytes.len());
+                        assert!(
+                            depth
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .all(|v| f32::from_le_bytes(*v) == 1.0)
+                        );
+                    } else {
+                        assert!(image.scene_depth.is_none());
+                    }
                     if plane == CapturePlane::SceneDepth {
                         assert_eq!(
                             image.bytes.len(),

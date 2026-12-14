@@ -166,7 +166,11 @@ impl Palette {
         v.extend(parts.iter().map(|piece| piece.object(t)));
     }
 }
-pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placement>, Palette)> {
+pub(super) fn generate(
+    lib: &mut Library,
+    folder: &Path,
+    layout: &Layout,
+) -> Result<(Vec<Placement>, Palette)> {
     let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
     let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
     let slab = lib.shape(cube()?, stone)?;
@@ -211,7 +215,7 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
         let r = cell(i);
         let center = at([(r.x - 2) as f32 * 100., (r.z - 2) as f32 * 100.]);
         place(
-            lib.shape(proxy(i)?, sand)?,
+            lib.shape(proxy(i, layout)?, sand)?,
             center,
             Transform::IDENTITY,
             0.,

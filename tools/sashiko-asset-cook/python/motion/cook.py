@@ -1,0 +1,295 @@
+"""Cook selected local animation clips and skins. All retargeting happens here."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
+
+import encode
+from inputs import HERE, HUMAN, PRIMARY, digest, model, source, verify
+from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
+from scene import Rig
+
+
+def resample(rotations, offsets, frames, looping):
+    # Loops have a synthetic end boundary. One-shots retain the end pose.
+    before = np.linspace(0, 1, len(rotations))
+    after = np.linspace(0, 1, frames, endpoint=not looping)
+    if np.array_equal(before, after):
+        return rotations, offsets
+    world = np.stack(
+        [
+            Slerp(before, Rotation.from_matrix(bone))(after).as_matrix()
+            for bone in rotations.transpose(1, 0, 2, 3)
+        ],
+        axis=1,
+    )
+    values = np.stack(
+        [np.interp(after, before, a) for a in offsets.reshape(len(before), -1).T], axis=1
+    )
+    return world, values.reshape(frames, -1, 3)
+
+
+def annotate(tracks, item, frames, endpoints=None):
+    # Intervals describe the final take, after mirroring and phase shifts.
+    # Only the target joint index, not the recipe's role or name, is shipped.
+    contacts = {}
+    for role, window in item.get("stance", {}).items():
+        if not endpoints or role not in endpoints or endpoints[role] in contacts:
+            raise ValueError(f"missing or duplicate contact endpoint: {role}")
+        if not isinstance(window, list) or len(window) != 2:
+            raise ValueError(f"expected [start, duration] for {role}")
+        start, duration = window
+        if (
+            any(type(v) not in (float, int) for v in window)
+            or not 0 <= start < 1
+            or not 0 < duration <= 1
+            or (not item.get("loop") and start + duration > 1)
+        ):
+            raise ValueError(f"invalid contact interval for {role}")
+        joint = endpoints[role]
+        contacts[joint] = dict(joint=joint, start=start, duration=duration)
+    if contacts:
+        tracks["contacts"] = [contacts[j] for j in sorted(contacts)]
+    if item.get("steps"):
+        tracks["events"] = tracks["sync_markers"] = [
+            {"frame": 0, "id": 1},
+            {"frame": frames // 2, "id": 2},
+        ]
+    for key in ("events", "sync_markers"):
+        if key in item:
+            tracks[key] = item[key]
+        ids, times = set(), set()
+        for event in tracks.get(key, []):
+            if (
+                set(event) != {"frame", "id"}
+                or type(event["frame"]) is not int
+                or not 0 <= event["frame"] < frames
+                or type(event["id"]) is not int
+                or not 0 <= event["id"] < 2**32
+            ):
+                raise ValueError(f"invalid {key} marker {event}")
+            if key == "sync_markers" and (event["id"] in ids or event["frame"] in times):
+                raise ValueError("sync markers require unique ids and frames")
+            ids.add(event["id"])
+            times.add(event["frame"])
+    for key, shape in (("root_translation", (frames + 1, 3)), ("root_yaw", (frames + 1,))):
+        if key in item:
+            values = np.asarray(item[key])
+            if (
+                values.shape != shape
+                or values.dtype.kind not in "fiu"
+                or not np.isfinite(values).all()
+                or np.any(values[0] != 0)
+            ):
+                raise ValueError(f"{key}: expected {shape} boundary samples starting at zero")
+            tracks[key] = item[key]
+
+
+def convert(motion, target, src, dst, item, posture=None):
+    mapping = RetargetMap(motion.rig, target, src, dst)
+    tracks = {}
+    loop = item.get("loop", False)
+    frames = item.get("frames", round((len(motion.positions) - 1) * 60 / motion.hz) + int(not loop))
+    if frames < 2:
+        raise ValueError("empty clip")
+    if item.get("extract_turn"):
+        if loop or item.get("center") or item.get("speed"):
+            raise ValueError("turn extraction requires an uncentered one-shot")
+        chains = mapping.src.chains
+        path, angle = extract_turn(motion, mapping.pivot, chains["leg_l"][0], chains["leg_r"][0])
+        if item.get("mirror"):
+            path[:, 0] *= -1
+            angle *= -1
+        # One-shots hold their last pose through the final tick.
+        before = np.linspace(0, 1, len(angle))
+        after = np.r_[np.linspace(0, 1, frames), 1.0]
+        root = np.stack([np.interp(after, before, axis) for axis in path.T], axis=1)
+        tracks["root_translation"] = (root * mapping.scale).round(7).tolist()
+        tracks["root_yaw"] = np.interp(after, before, angle).round(7).tolist()
+    elif item.get("center"):
+        chains = mapping.src.chains
+        trajectory = center_stride(motion, mapping.pivot, chains["leg_l"][0], chains["leg_r"][0])
+        if item.get("extract"):
+            travel = trajectory[-1] * mapping.scale
+            if item.get("mirror"):
+                travel[0] *= -1
+            tracks["root_translation"] = (
+                np.linspace([0.0] * 3, travel, frames + 1).round(7).tolist()
+            )
+    world, offsets = mapping.convert(motion)
+    if item.get("pin", True):
+        mapping.pin(motion, world, offsets)
+    if item.get("ground"):
+        # Use the low ankle envelope to remove only the constant capture-floor offset.
+        feet = list(mapping.dst.contacts.values())
+        y = target.fk(world, offsets)[:, feet, 1] - target.bind[feet, 1]
+        offsets[:, mapping.hip, 1] -= np.percentile(y, 8)
+    if loop:
+        seamless(world, offsets)
+    world, offsets = resample(world, offsets, frames, loop)
+    if "phase" in item:
+        if not loop:
+            raise ValueError("phase shift requires a loop")
+        world, offsets = (np.roll(a, -item["phase"], axis=0) for a in (world, offsets))
+    if item.get("mirror"):
+        world, offsets = mirror(target, world, offsets)
+    mapping.pose_unmapped(world, posture)
+    if "speed" in item:
+        base, peak = item["speed"]
+        path = np.zeros((frames + 1, 3))
+        phase = np.arange(frames, 0, -1) * np.pi / frames
+        path[1:, 2] = np.cumsum((base + (peak - base) * np.sin(phase)) / 60.0)
+        tracks["root_translation"] = path.tolist()
+    annotate(tracks, item, frames, mapping.dst.contacts)
+    return world, offsets, loop, tracks
+
+
+def fingerprint():
+    import PIL
+    import scipy
+
+    # Local modifications also invalidate the cache, independent of Git state.
+    parts = ["motion-v1", sys.version, np.__version__, scipy.__version__, PIL.__version__]
+    parts.extend(
+        p.read_text("utf8") for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")
+    )
+    return hashlib.sha256(encode.compact(parts)).hexdigest()
+
+
+def cached_file(folder, content, ext):
+    if not isinstance(content, str) or len(content) != 64 or not content.isalnum():
+        return False
+    path = folder / (content + ext)
+    return path.is_file() and digest(path) == content
+
+
+def read_index(path):
+    try:
+        item = json.loads(path.read_text("utf8"))
+        return item if isinstance(item, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def geometry(inputs, folder, cache, hashes, name, item):
+    # Clip choices and mapping edits don't invalidate a mesh. Include the
+    # checked-in Primary geometry as well as all external model sources.
+    spec = {k: v for k, v in item.items() if k not in ("clips", "profile", "postures", "sockets")}
+    if spec["model"] == "primary":
+        sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
+    elif spec["model"] == "makehuman":
+        sources = {k: hashes[k] for k in HUMAN}
+    else:
+        sources = hashes[spec["model"]]
+    index = cache / (
+        "model-" + hashlib.sha256(encode.compact([spec, sources])).hexdigest() + ".json"
+    )
+    saved = read_index(index)
+    texture = folder / (name + ".png")
+    if (
+        texture.is_file()
+        and digest(texture) == saved.get("albedo")
+        and cached_file(folder, saved.get("mesh"), ".smesh")
+        and cached_file(folder, saved.get("rig"), ".srig")
+    ):
+        # Preserve authoring precision for a new clip baked against a warm mesh.
+        rig = Rig(saved["names"], saved["parents"], np.asarray(saved["bind"]))
+        if encode.rest(folder, rig) == saved["rig"]:
+            return rig, saved["rig"], saved["mesh"]
+    rig, parts = model(inputs, item)
+    key = encode.rest(folder, rig)
+    mesh = encode.geometry(folder, key, rig, parts, texture.name)
+    index.write_bytes(
+        encode.compact(
+            dict(
+                rig=key,
+                mesh=mesh,
+                albedo=digest(texture),
+                names=rig.names,
+                parents=rig.parents,
+                bind=rig.bind.tolist(),
+            )
+        )
+    )
+    return rig, key, mesh
+
+
+def cook(args):
+    recipe = json.loads(args.recipe.read_text("utf8"))
+    profiles = recipe["profiles"]
+    targets, files = {}, set()
+    for name in args.targets or recipe["targets"]:
+        if not name.isidentifier():
+            raise ValueError(f"invalid target name {name}")
+        item = recipe["targets"][name]
+        clips = [n for n in item["clips"] if not args.clips or n in args.clips]
+        if not clips:
+            continue
+        targets[name] = item, clips
+        files.update(recipe["clips"][n]["file"] for n in clips)
+        if item["model"] == "makehuman":
+            files.update(HUMAN)
+        elif item["model"] != "primary":
+            files.add(item["model"])
+    if not targets or (
+        args.clips and set(args.clips).difference(n for _, clips in targets.values() for n in clips)
+    ):
+        raise ValueError("no target consumes the requested selection")
+    hashes = verify(args.inputs, files, args.fetch)
+    folder = args.output
+    folder.mkdir(parents=True, exist_ok=True)
+    build_id = fingerprint()
+    bridge = digest(HERE / "fbx.py")
+    cache = args.inputs / "motion-cache" / build_id
+    cache.mkdir(parents=True, exist_ok=True)
+    selected = [recipe["clips"][k] for _, clips in targets.values() for k in clips]
+    for name, (item, clips) in targets.items():
+        rig, key, mesh = geometry(args.inputs, folder, cache, hashes, name, item)
+        dst = profiles[item["profile"]]
+        selection = {}
+        for clip in clips:
+            spec = recipe["clips"][clip]
+            src = profiles[spec["profile"]]
+            posture = item.get("postures", {}).get(spec.get("posture"))
+            data_hash = hashes[spec["file"]]
+            token = hashlib.sha256(
+                encode.compact([build_id, data_hash, spec, src, dst, key, posture])
+            ).hexdigest()
+            index = cache / (token + ".json")
+            content = read_index(index).get("clip")
+            if cached_file(folder, content, ".sclip"):
+                selection[clip] = content
+                print(name, clip, "reused", content[:12])
+                continue
+            motion = source(
+                args.inputs / spec["file"],
+                spec,
+                args.inputs / "motion-cache" / bridge / data_hash,
+                args.bpy,
+                selected,
+            )
+            data = convert(motion, rig, src, dst, spec, posture)
+            content = encode.animation(folder, key, rig, *data)
+            selection[clip] = content
+            index.write_bytes(encode.compact({"clip": content}))
+            print(name, clip, len(data[0]), "frames", content[:12])
+        chains = SkeletonProfile.resolve(rig, dst, item.get("sockets")).chains
+        document = dict(version=1, rig=key, mesh=mesh, clips=selection, chains=chains)
+        (folder / (name + ".json")).write_bytes(encode.compact(document) + b"\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inputs", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--recipe", type=Path, default=HERE / "recipes.json")
+    parser.add_argument("--targets", nargs="+")
+    parser.add_argument("--clips", nargs="+")
+    parser.add_argument("--fetch", action="store_true", help="download missing pinned inputs")
+    parser.add_argument("--bpy", type=Path, help="path to Python with bpy for FBX")
+    cook(parser.parse_args())

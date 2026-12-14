@@ -1,0 +1,253 @@
+//! Sparse Y-up world layers. All addresses are derived from typed coordinates.
+//! A reader resolves the active index once and never follows a moving pointer
+//! while loading its chunks. Changes are installed at the next open.
+use crate::{Digest, invalid};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+#[cfg(feature = "world-cook")]
+mod cook;
+
+/// Integer metres for the origin, region width and distance between samples.
+/// Sample addresses are global lattice coordinates, placements are in metres.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grid {
+    pub world: String,
+    /// Identifies the procedural base and the project's placement vocabulary.
+    pub base: u32,
+    pub origin: [i32; 2],
+    pub dimensions: [u16; 2],
+    pub region_m: u16,
+    pub step_m: u16,
+}
+
+impl Grid {
+    pub fn owner(&self, point: [i16; 2], terrain: bool) -> io::Result<[u16; 2]> {
+        let mut cell = [0; 2];
+        let scale = if terrain { self.step_m } else { 1 };
+        if self.region_m == 0 || scale == 0 {
+            return Err(invalid("zero world grid spacing"));
+        }
+        for axis in 0..2 {
+            let metres = i64::from(point[axis]) * i64::from(scale);
+            let offset = metres - i64::from(self.origin[axis]);
+            let size = i64::from(self.region_m);
+            let end = size * i64::from(self.dimensions[axis]);
+            // Interior seams belong to the positive neighbour. The final
+            // sample belongs to the last cell, including the outer corner.
+            if end == 0 || offset < 0 || offset > end || (!terrain && offset == end) {
+                return Err(invalid(format!("outside world grid: {point:?}")));
+            }
+            cell[axis] = (offset.min(end - 1) / size) as u16;
+        }
+        Ok(cell)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub samples: usize,
+    pub placements: usize,
+}
+
+/// ID is stable across moves. Scale, turn and kind are project-defined codes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub id: String,
+    pub kind: String,
+    pub x: i16,
+    pub z: i16,
+    pub scale: u8,
+    pub turn: u8,
+}
+
+pub type Sample = ([i16; 2], i16);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Layers {
+    pub terrain: Vec<Sample>,
+    pub placements: Vec<Placement>,
+}
+
+fn identifier(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+impl Layers {
+    fn check(&mut self, grid: &Grid, limits: Limits) -> io::Result<()> {
+        if grid.world.is_empty()
+            || grid.dimensions.contains(&0)
+            || grid.step_m == 0
+            || grid.region_m == 0
+            || !grid.region_m.is_multiple_of(grid.step_m)
+            || self.terrain.len() > limits.samples
+            || self.placements.len() > limits.placements
+        {
+            return Err(invalid("invalid world grid or layer capacity exceeded"));
+        }
+        self.terrain.sort_unstable_by_key(|s| s.0);
+        self.placements.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        if self.terrain.windows(2).any(|p| p[0].0 == p[1].0)
+            || self.terrain.iter().any(|(_, d)| *d == 0)
+        {
+            return Err(invalid("duplicate or empty terrain sample"));
+        }
+        if self.placements.windows(2).any(|p| p[0].id == p[1].id)
+            || self
+                .placements
+                .iter()
+                .any(|p| !identifier(&p.id) || !identifier(&p.kind))
+        {
+            return Err(invalid("duplicate or invalid placement ID or kind"));
+        }
+        Ok(())
+    }
+
+    /// Load the active generation. The caller supplies the expected project
+    /// contract and independent limits before any variable-sized chunk is read.
+    pub fn open(root: &Path, expected: &Grid, limits: Limits) -> io::Result<(Digest, Self)> {
+        let pointer = bounded(&root.join("current"), 65)?;
+        let revision = std::str::from_utf8(&pointer)
+            .map_err(invalid)?
+            .trim_end()
+            .parse::<Digest>()?;
+        let path = root.join(revision.to_string());
+        let bytes = bounded(&path.join("index.json"), 4 << 20)?;
+        if Digest::of(&bytes) != revision {
+            return Err(invalid("corrupt world index"));
+        }
+        let index: Index = serde_json::from_slice(&bytes)?;
+        if index.version != VERSION || index.grid != *expected {
+            return Err(invalid("unsupported world version or different base grid"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut layers = Self::default();
+        for chunk in index.chunks {
+            if !seen.insert((chunk.cell, chunk.layer)) {
+                return Err(invalid("duplicate world chunk"));
+            }
+            let max = match chunk.layer {
+                Layer::Terrain => (limits.samples - layers.terrain.len()).saturating_mul(6),
+                Layer::Placements => {
+                    (limits.placements - layers.placements.len()).saturating_mul(136)
+                }
+            };
+            let file = chunk.filename();
+            if chunk.bytes == 0 || chunk.bytes > max {
+                return Err(invalid(format!("invalid chunk size: {file}")));
+            }
+            let bytes = bounded(&path.join(&file), chunk.bytes)?;
+            if bytes.len() != chunk.bytes || Digest::of(&bytes) != chunk.hash {
+                return Err(invalid(format!("corrupt world chunk: {file}")));
+            }
+            let mut input = bytes.as_slice();
+            while !input.is_empty() {
+                let mut short = || {
+                    let mut n = [0; 2];
+                    input.read_exact(&mut n)?;
+                    Ok::<_, io::Error>(i16::from_le_bytes(n))
+                };
+                let (x, z) = (short()?, short()?);
+                if expected.owner([x, z], chunk.layer == Layer::Terrain)? != chunk.cell {
+                    return Err(invalid(format!("wrong owner: {file}")));
+                }
+                match chunk.layer {
+                    Layer::Terrain => layers.terrain.push(([x, z], short()?)),
+                    Layer::Placements => {
+                        if layers.placements.len() == limits.placements {
+                            return Err(invalid("placement capacity exceeded"));
+                        }
+                        let mut header = [0; 4];
+                        input.read_exact(&mut header)?;
+                        let [scale, turn, n, m] = header;
+                        let mut string = |n: u8| {
+                            let bytes = input
+                                .split_off(..usize::from(n))
+                                .ok_or_else(|| invalid("truncated placement"))?;
+                            std::str::from_utf8(bytes)
+                                .map(str::to_owned)
+                                .map_err(invalid)
+                        };
+                        layers.placements.push(Placement {
+                            id: string(n)?,
+                            kind: string(m)?,
+                            x,
+                            z,
+                            scale,
+                            turn,
+                        });
+                    }
+                }
+            }
+        }
+        layers.check(expected, limits)?;
+        Ok((revision, layers))
+    }
+}
+
+fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    File::open(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?
+        .take((max as u64).saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() > max {
+        return Err(invalid(format!("oversized file: {}", path.display())));
+    }
+    Ok(buf)
+}
+
+const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Index {
+    version: u32,
+    grid: Grid,
+    chunks: Vec<Chunk>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chunk {
+    cell: [u16; 2],
+    layer: Layer,
+    bytes: usize,
+    hash: Digest,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Layer {
+    Terrain,
+    Placements,
+}
+
+impl Layer {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Terrain => "terrain",
+            Self::Placements => "placements",
+        }
+    }
+}
+
+impl Chunk {
+    fn filename(&self) -> String {
+        format!(
+            "{}-{}-{}.bin",
+            self.cell[0],
+            self.cell[1],
+            self.layer.name()
+        )
+    }
+}

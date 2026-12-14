@@ -64,3 +64,8 @@
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
 /crates/sashiko/tests/fixtures/characters/*.skin binary
+/examples/characters/*.sclip binary
+/examples/characters/*.smesh binary
+/examples/characters/*.srig -text
+/examples/characters/*.json text eol=lf
+/tools/sashiko-asset-cook/python/motion/*.py text eol=lf

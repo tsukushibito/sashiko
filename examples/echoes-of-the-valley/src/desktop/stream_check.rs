@@ -38,7 +38,7 @@ impl Session {
         if game.tick(Default::default()) && !game.world.ready(game.player) {
             return Err("checkpoint advanced without a floor".into());
         }
-        game.view = game.camera_at_title();
+        game.frame_title();
         Ok(())
     }
 }

@@ -86,6 +86,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
+name = "animation-lab"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "sashiko",
+ "sashiko-heap",
+ "sashiko-renderer",
+ "swash",
+]
+
+[[package]]
 name = "anstyle"
 version = "1.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -673,6 +684,7 @@ version = "1.0.0"
 dependencies = [
  "png",
  "sashiko",
+ "sashiko-heap",
  "sashiko-renderer",
  "serde",
  "serde_json",

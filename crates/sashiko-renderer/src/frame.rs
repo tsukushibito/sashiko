@@ -46,6 +46,9 @@ pub struct WindowCapture<'a> {
     pub plane: CapturePlane,
     pub exposure: Option<DisplayExposure>,
     pub bytes: &'a [u8],
+    /// D32 at its native scene extent, from the same submission as the color.
+    /// Present only for DisplayAndDepth.
+    pub scene_depth: Option<([u32; 2], &'a [u8])>,
 }
 
 #[cfg(feature = "window-capture")]
@@ -53,7 +56,16 @@ pub struct WindowCapture<'a> {
 pub enum CapturePlane {
     DisplayColor,
     SceneDepth,
+    DisplayAndDepth,
 }
+
+#[cfg(all(
+    windows,
+    feature = "window-capture",
+    feature = "presentation",
+    any(feature = "vulkan", feature = "d3d12")
+))]
+const PAIRED_DEPTH: &str = "frame scene depth";
 
 const EXPOSURE_READBACK: &str = "capture camera exposure";
 #[derive(Clone, Copy, Debug)]
@@ -116,7 +128,7 @@ enum FrameDestination {
         feature = "window-capture",
         any(feature = "vulkan", feature = "d3d12")
     ))]
-    CaptureWindow(sashiko_renderer_core::PresentationConfig),
+    CaptureWindow(sashiko_renderer_core::PresentationConfig, bool),
 }
 
 impl FrameDestination {
@@ -147,7 +159,7 @@ impl FrameDestination {
                 feature = "window-capture",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            Self::CaptureWindow(_) => SdrOutput::display(fxaa),
+            Self::CaptureWindow(..) => SdrOutput::display(fxaa),
         }
     }
 }
@@ -401,11 +413,16 @@ impl Renderer {
                 target
             };
         #[cfg(feature = "window-capture")]
+        let depth = {
+            // Prepared scales are monotone in both axes. Paired capture uses a
+            // separate readback even when the display is larger than the scene.
+            let [w, h] = *extents.iter().max().expect("one or more render extents");
+            ImageDesc::depth32(w, h)
+        };
+        #[cfg(feature = "window-capture")]
         let readback_size = {
-            let depth = ImageDesc::depth32(scene.extent[0], scene.extent[1]);
-            if scene.extent != camera.extent
-                && crate::pipeline::transfer_footprint(depth)?
-                    > crate::pipeline::transfer_footprint(readback_size)?
+            if crate::pipeline::transfer_footprint(depth)?
+                > crate::pipeline::transfer_footprint(readback_size)?
             {
                 depth
             } else {
@@ -486,9 +503,12 @@ impl Renderer {
                 feature = "window-capture",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            FrameDestination::CaptureWindow(presentation) => {
+            FrameDestination::CaptureWindow(presentation, paired) => {
                 prep.reserve_image(target, presentation.max_frames)?;
                 plan.reserve_readback(READBACK, readback_size)?;
+                if paired {
+                    plan.reserve_readback(PAIRED_DEPTH, depth)?;
+                }
             }
         }
         Ok(plan)

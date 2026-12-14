@@ -235,6 +235,9 @@ struct Patch {
 }
 
 impl Patch {
+    fn needs_flowers(&self, focus: Vec3) -> bool {
+        self.flowers.iter().any(|f| (f.pos - focus).length() < 85.)
+    }
     fn draw_terrain(&mut self, visible: &mut Vec<RenderObject>) {
         for mut terrain in self.parts[..2].iter().copied() {
             terrain.transform = terrain.transform.with_terrain_morph(self.morph);
@@ -499,12 +502,10 @@ impl Cover {
             return Ok(Some(Work::Terrain));
         }
         let visitor = {
-            let mut visitors = self.cells.resident().filter_map(|(r, p)| {
-                p.flowers
-                    .iter()
-                    .any(|f| (f.pos - focus).length() < 85.)
-                    .then_some(r.region())
-            });
+            let mut visitors = self
+                .cells
+                .resident()
+                .filter_map(|(r, p)| p.needs_flowers(focus).then_some(r.region()));
             let visitor = visitors.next();
             #[cfg(feature = "capture")]
             streams
@@ -682,12 +683,31 @@ impl Cover {
             None
         }
     }
+    fn patches(&mut self, view: &LodView<'_>, mut visit: impl FnMut(RegionId, &mut Patch)) {
+        #[cfg(feature = "review")]
+        if view.review {
+            // The order of resident slots depends on the camera's approach.
+            let mut patches = [const { None }; 25];
+            for (r, patch) in self.cells.resident_mut() {
+                let id = r.region();
+                if current(view.game, id, &patch.surface) {
+                    patches[(id.x + id.z * 5) as usize] = Some((id, patch));
+                }
+            }
+            for (id, patch) in patches.into_iter().flatten() {
+                visit(id, patch);
+            }
+            return;
+        }
+        for (r, patch) in self.cells.resident_mut() {
+            if current(view.game, r.region(), &patch.surface) {
+                visit(r.region(), patch);
+            }
+        }
+    }
     pub(super) fn draw_placements(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
         let pieces = self.models.pieces();
-        for (r, patch) in self.cells.resident_mut() {
-            if !current(view.game, r.region(), &patch.surface) {
-                continue;
-            }
+        self.patches(view, |_, patch| {
             for item in &mut patch.placements {
                 view.append(item, visible);
             }
@@ -696,7 +716,7 @@ impl Cover {
                     view.append(&mut flower.place(models), visible);
                 }
             }
-        }
+        });
     }
 
     #[cfg(feature = "editor")]
@@ -708,13 +728,23 @@ impl Cover {
             .filter(|&r| self.cells.loading(r))
             .count();
     }
-    pub(super) fn draw_terrain(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
-        for (r, patch) in self.cells.resident_mut() {
-            if current(view.game, r.region(), &patch.surface) {
-                patch.draw_terrain(visible);
-                patch.draw_meadow(r.region(), view, visible);
+    pub(super) fn draw_terrain(
+        &mut self,
+        view: &LodView<'_>,
+        visible: &mut Vec<RenderObject>,
+        terrain_only: bool,
+    ) {
+        self.patches(view, |r, patch| {
+            patch.draw_terrain(visible);
+            if !terrain_only {
+                patch.draw_meadow(r, view, visible);
             }
-        }
+        });
+    }
+
+    #[cfg(feature = "review")]
+    pub(super) fn settled(&self) -> bool {
+        self.cells.resident().all(|(_, p)| p.morph == 0)
     }
 
     #[cfg(feature = "capture")]
@@ -729,7 +759,8 @@ impl Cover {
             .filter(|&r| in_bounds(r) && include(r))
             .all(|r| self.ready(g, r))
             && self.counts[4] == 0
-            && self.models.pieces().is_some()
+            && (self.models.pieces().is_some()
+                || !self.cells.resident().any(|(_, p)| p.needs_flowers(focus)))
     }
 
     #[cfg(feature = "capture")]
