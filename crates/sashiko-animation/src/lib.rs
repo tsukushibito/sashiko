@@ -6,6 +6,8 @@ mod sync;
 pub use sync::PhaseMap;
 mod blend;
 pub use blend::{BlendLine, BlendSpace, JointMask, LocalBuffer};
+mod correction;
+pub use correction::ModelLayer;
 mod batch;
 pub use batch::{PoseBatch, PoseSample};
 mod root;

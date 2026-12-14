@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 import encode
 from inputs import HERE, HUMAN, digest, model, source, verify
-from retarget import RetargetMap, center_stride, mirror, seamless
+from retarget import RetargetMap, SkeletonProfile, center_stride, mirror, seamless
 
 
 def resample(rotations, offsets, frames, looping):
@@ -157,7 +157,8 @@ def cook(args):
             selection[clip] = content
             index.write_bytes(encode.compact({"clip": content}))
             print(name, clip, len(data[0]), "frames", content[:12])
-        document = dict(version=1, rig=key, mesh=mesh, clips=selection)
+        chains = SkeletonProfile.resolve(rig, dst).chains
+        document = dict(version=1, rig=key, mesh=mesh, clips=selection, chains=chains)
         (folder / (name + ".json")).write_bytes(encode.compact(document) + b"\n")
 
 

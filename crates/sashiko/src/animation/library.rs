@@ -15,6 +15,8 @@ struct Manifest {
     version: u32,
     rig: Digest,
     clips: BTreeMap<String, Digest>,
+    #[serde(default)]
+    chains: BTreeMap<String, Vec<usize>>,
     mesh: Option<Digest>,
 }
 
@@ -110,6 +112,7 @@ pub struct AnimationLibrary {
 /// A prepared selection of shared, immutable motion data.
 pub struct MotionSet {
     rig: Arc<MotionRig>,
+    chains: BTreeMap<String, Vec<usize>>,
     clips: BTreeMap<String, Arc<PoseClip>>,
     mesh: Option<Digest>,
 }
@@ -156,6 +159,18 @@ impl AnimationLibrary {
             let bytes = checked_read(file.rig, "srig", &mut read)?;
             Arc::new(MotionRig::decode(file.rig, &bytes)?)
         };
+        let parents = rig.skeleton.parents();
+        for (role, chain) in &file.chains {
+            if role.is_empty()
+                || chain.is_empty()
+                || chain[0] >= parents.len()
+                || chain
+                    .windows(2)
+                    .any(|p| parents.get(p[1]) != Some(&Some(p[0])))
+            {
+                return Err("invalid motion chain".into());
+            }
+        }
         let mut pending: BTreeMap<Digest, Arc<PoseClip>> = BTreeMap::new();
         let mut clips = BTreeMap::new();
         let mut remaining = self.remaining;
@@ -182,6 +197,7 @@ impl AnimationLibrary {
         self.clips.append(&mut pending);
         Ok(MotionSet {
             rig,
+            chains: file.chains,
             clips,
             mesh: file.mesh,
         })
@@ -202,6 +218,18 @@ fn checked_read(
 }
 
 impl MotionSet {
+    /// Semantic paths are resolved by the cooker. Joint names and counts may differ by rig.
+    pub fn chain(&self, role: &str) -> CatalogResult<&[usize]> {
+        self.chains
+            .get(role)
+            .map(Vec::as_slice)
+            .ok_or_else(|| format!("unknown chain {role}").into())
+    }
+
+    pub fn chains(&self) -> impl Iterator<Item = (&str, &[usize])> {
+        self.chains.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
+    }
+
     pub fn rig(&self) -> &Arc<MotionRig> {
         &self.rig
     }

@@ -1,8 +1,10 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
 mod ik;
 mod library;
+mod plant;
 pub use ik::{LegIk, LegPose};
 pub use library::{AnimationLibrary, MeshBinding, MotionRig, MotionSet};
+pub use plant::{FootPlacement, FootSupport, LegChain, PlantSettings, PlantedFoot};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};
@@ -17,8 +19,8 @@ use rig::Rig;
 pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, PreparedAnimation};
 pub use sashiko_animation::{
     Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, JointMask,
-    LocalBuffer, LocalPose, Marker, PhaseMap, Playback, PoseBatch, PoseSample, PoseWorkspace,
-    RootMotion, Skeleton,
+    LocalBuffer, LocalPose, Marker, ModelLayer, PhaseMap, Playback, PoseBatch, PoseSample,
+    PoseWorkspace, RootMotion, Skeleton,
 };
 use std::{
     collections::{BTreeMap, HashSet},

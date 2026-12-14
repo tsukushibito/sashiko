@@ -1,0 +1,202 @@
+#![cfg(all(feature = "animation", feature = "physics"))]
+use sashiko::{
+    animation::{
+        AnimationLibrary, FootPlacement, FootSupport, LegChain, MotionSet, PlantSettings,
+        PoseWorkspace,
+    },
+    math::{Pose3, Rotation3, Vec3},
+    physics::{BodyKind, ColliderId, PhysicsWorld},
+};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[test]
+fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l", "leg_r"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (ground, _) = world.add_box(
+        Pose3::from_translation(-Vec3::Y * 0.1),
+        Vec3::new(2., 0.1, 10.),
+        BodyKind::Fixed,
+    )?;
+    for (gait, duration) in [("walk", 0.39), ("run", 0.24)] {
+        let clip = set.clip(gait)?;
+        let timeline = clip.timeline();
+        let mut first = [None; 2];
+        let mut worst = 0_f32;
+        let mut planted = 0;
+        placement.reset();
+        for tick in 0..timeline.frames() * 2 {
+            let phase = tick as f64 / timeline.frames() as f64;
+            let travel = timeline.phase_motion(0., phase)?.translation;
+            let location = Pose3::from_translation(travel.map(|v| v as f32).into());
+            clip.sample_phase(phase.fract())?.evaluate(&mut pose)?;
+            placement.advance(&mut pose, location, |i, sole| {
+                if (0.06..duration).contains(&(phase - 0.5 * i as f64).rem_euclid(1.)) {
+                    FootSupport::cast(&world, sole, 0.4, 0.4)
+                } else {
+                    None
+                }
+            })?;
+            for (i, foot) in placement.feet().enumerate() {
+                if let Some(target) = foot.target {
+                    let anchor = *first[i].get_or_insert(target);
+                    worst = worst.max((foot.sole - anchor).length());
+                    planted += 1;
+                } else {
+                    first[i] = None;
+                }
+            }
+        }
+        println!("{gait} {planted} locked samples, max {worst:.8} m");
+        assert!(planted > 20 && worst < 0.01);
+    }
+    placement.reset();
+    world.set_pose(ground, Pose3::from_translation(-Vec3::Y * 0.51))?;
+    set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
+    let shin = |pose: &PoseWorkspace| {
+        let pos = |i| {
+            let [x, y, z, _] = pose.joint(i).unwrap()[3];
+            Vec3::new(x, y, z)
+        };
+        let path = set.chain("leg_l").unwrap();
+        (pos(path[2]) - pos(path[1])).length()
+    };
+    let before = shin(&pose);
+    placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
+        FootSupport::cast(&world, sole, 0.1, 0.5)
+    })?;
+    assert!(placement.feet().all(|f| f.limited));
+    assert!((before - shin(&pose)).abs() < 1e-5);
+    Ok(())
+}
+
+fn actor(name: &str, legs: &[&str]) -> Result<(MotionSet, FootPlacement<ColliderId>)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/characters");
+    let set = AnimationLibrary::new(50_000).open(&folder.join(format!("{name}.json")), &[])?;
+    let chains = legs
+        .iter()
+        .map(|&role| {
+            let pole = if role.starts_with("front") {
+                -Vec3::Z
+            } else {
+                Vec3::Z
+            };
+            Ok(LegChain::from_chain(set.rig(), set.chain(role)?, pole)?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let placement = FootPlacement::new(
+        set.rig(),
+        PlantSettings {
+            pelvis: set.chain("body")?[0],
+            max_shift: 0.16,
+            max_tilt: 0.22,
+            max_lock_distance: 0.5,
+            release_ticks: 4,
+        },
+        &chains,
+    )?;
+    Ok((set, placement))
+}
+
+#[test]
+fn soles_remain_fixed_in_translating_and_turning_support_space_until_lift_off() -> Result<()> {
+    for (name, clip, legs) in [
+        ("traveller", "idle", &["leg_l", "leg_r"][..]),
+        (
+            "shepherd",
+            "survey",
+            &["front_l", "front_r", "hind_l", "hind_r"][..],
+        ),
+    ] {
+        let (set, mut placement) = actor(name, legs)?;
+        let mut pose = PoseWorkspace::all(set.rig().skeleton());
+        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let (platform, _) =
+            world.add_box(Pose3::IDENTITY, Vec3::new(2., 0.1, 2.), BodyKind::Fixed)?;
+        let mut local = [Vec3::ZERO; 4];
+        let mut worst = 0_f32;
+        for tick in 0..90 {
+            let t = tick as f32 / 60.;
+            let yaw = Rotation3::from_axis_angle(Vec3::Y, t * 0.65)?;
+            let base = Vec3::new(2. * t, t.sin() * 0.2, 1.4 * t);
+            let surface = Pose3::new(base - Vec3::Y * 0.1, yaw);
+            world.set_pose(platform, surface)?;
+            let player = Pose3::new(base + yaw.rotate_vector(Vec3::Z * t * 0.03), yaw);
+            let action = set.clip(clip)?;
+            action
+                .sample_at(tick, action.timeline().sample_rate())
+                .evaluate(&mut pose)?;
+            placement.advance(&mut pose, player, |_, p| {
+                FootSupport::cast(&world, p, 0.4, 0.4)
+            })?;
+            assert_eq!(placement.feet().len(), legs.len());
+            for (i, foot) in placement.feet().enumerate() {
+                let point = foot.target.expect("contact was lost");
+                if tick == 0 {
+                    local[i] = point - surface.translation;
+                }
+                let expected = surface.transform_point(local[i]);
+                let slip = (foot.sole - expected).length();
+                worst = worst.max(slip);
+                assert!(slip < 0.01, "{name} {tick}/{i} {slip} m, {foot:?}");
+                // Also check the actual corrected joint, independently of reported error.
+                let tip = *set.chain(legs[i])?.last().unwrap();
+                let [x, y, z, _] = pose.joint(tip).unwrap()[3];
+                let clearance = set.rig().bind_matrix(tip).unwrap()[3][1];
+                let actual = player.transform_point(Vec3::new(x, y, z)) - Vec3::Y * clearance;
+                assert!((actual - expected).length() < 0.01);
+            }
+        }
+        println!("{name} worst planted error {worst:.8} m");
+        for _ in 0..4 {
+            set.clip(clip)?.sample_phase(0.)?.evaluate(&mut pose)?;
+            placement.advance(&mut pose, Pose3::IDENTITY, |_, _| None)?;
+            assert!(placement.feet().all(|f| f.target.is_none()));
+        }
+        assert!(placement.feet().all(|f| f.weight == 0.));
+    }
+    Ok(())
+}
+
+#[test]
+fn slope_tilts_body_within_limit_and_replaced_support_cannot_reuse_anchor() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l", "leg_r"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let slope = Rotation3::from_axis_angle(Vec3::Z, 0.35)?;
+    let (platform, _) = world.add_box(
+        Pose3::new(slope.rotate_vector(-Vec3::Y * 0.1), slope),
+        Vec3::new(1., 0.1, 1.),
+        BodyKind::Fixed,
+    )?;
+    for _ in 0..15 {
+        set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
+        placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
+            FootSupport::cast(&world, sole, 0.4, 0.4)
+        })?;
+    }
+    assert!((0.18..0.221).contains(&placement.body_tilt()));
+    assert!((-0.16..=0.).contains(&placement.pelvis_shift()));
+    world.remove_body(platform)?;
+    world.add_box(
+        Pose3::from_translation(-Vec3::Y * 0.1),
+        Vec3::new(1., 0.1, 1.),
+        BodyKind::Fixed,
+    )?;
+    set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
+    placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
+        FootSupport::cast(&world, sole, 0.4, 0.4)
+    })?;
+    assert!(
+        placement
+            .feet()
+            .all(|f| f.target.is_none() && f.weight < 1.)
+    );
+    placement.reset();
+    assert_eq!(placement.pelvis_shift(), 0.);
+    assert_eq!(placement.body_tilt(), 0.);
+    Ok(())
+}
