@@ -4,6 +4,7 @@ from queue import Empty, Queue
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter.font import Font
 
 from . import render
 from .board import Board
@@ -16,6 +17,7 @@ STATUS = {"waiting": ("未提案", DIM), "pending": ("確認待ち", GOLD),
           "accepted": ("採用", MINT), "rejected": ("却下", DIM), "rework": ("再修正", ROSE)}
 MODES = {"自動認識": "auto", "地形（遮蔽物の奥を含む）": "terrain", "画像のみ": "image"}
 TOOLS = {"pin": "ピン", "path": "経路", "brush": "ペイント", "erase": "消しゴム"}
+SCOPES = {"candidate": "採用＋確認待ち", "preview": "採用分のみ"}
 
 
 def font(size=14, bold=False):
@@ -87,6 +89,8 @@ class Desk:
         self.busy = self.dirty = self.stale = False
         self.response = Queue()
         self.scope = "candidate"
+        self.preview_ready = False
+        self.note_font = Font(root, font=font())
         self.target = None
         self.options = []
         self.mode = tk.StringVar(value="pin")
@@ -103,14 +107,14 @@ class Desk:
         if path or self.paths:
             self.open(path or self.paths[0])
         else:
-            self.create("残響の谷" if project.game.name == "echoes-of-the-valley" else project.game.name)
+            self.create(project.title or project.game.name)
         self.root.after(100, self.poll)
 
     def build(self, backend):
         top = row(self.root, BG, padx=19, pady=(15, 12))
         label(top, "Sashiko", MINT, 23, True).pack(side="left")
         label(top, "  /  ワールドレビュー", TEXT, 18, True).pack(side="left", padx=(0, 20))
-        self.inboxes = combo(top, 26, [], self.open_choice)
+        self.inboxes = combo(top, 34, [], self.open_choice)
         button(top, "新規", self.new_review)
         button(top, "更新", self.refresh)
         self.copy_button = button(top, "指示をコピー", self.copy, True, "right")
@@ -137,6 +141,9 @@ class Desk:
         self.backend.current(int(backend == "vulkan"))
         self.live_compare = button(nav, "3D 比較", lambda: self.compare(True), side="right")
         hint = row(left, padx=14, pady=(0, 9))
+        self.scopes = combo(hint, 13, list(SCOPES.values()), self.choose_scope)
+        self.scopes.pack_configure(side="right", padx=0)
+        self.scopes.config(state="disabled")
         self.camera = label(hint, color=DIM, size=13)
         self.camera.pack(side="left")
         dock = row(left, side="bottom", padx=12, pady=(9, 12))
@@ -179,7 +186,6 @@ class Desk:
         self.preview_button = button(final, "採用分をプレビュー", self.preview, fill="x", expand=True)
         self.final_button = button(final, "一括確定", self.confirm, True, fill="x", expand=True)
         listing = tk.Frame(side, bg=BG)
-        listing.pack(fill="both", expand=True, padx=14)
         self.tree = ttk.Treeview(listing, columns=("id", "decision", "note"), show="", selectmode="extended",
                                  height=4)
         for name, width in (("id", 50), ("decision", 70), ("note", 195)):
@@ -193,7 +199,9 @@ class Desk:
         for event in ("<ButtonPress-1>", "<KeyPress>"):
             self.tree.bind(event, lambda _: "break" if self.busy else None)
         self.tree.bind("<<TreeviewSelect>>", self.pick)
-        self.details = row(side, padx=14, pady=(9, 0))
+        # Reserve the decision controls before giving the inbox excess space.
+        self.details = row(side, side="bottom", padx=14, pady=(9, 0))
+        listing.pack(fill="both", expand=True, padx=14)
         self.heading = label(self.details, "指示を作成", TEXT, 15, True)
         self.heading.pack(fill="x")
         self.mode_row = row(self.details, pady=(7, 2))
@@ -205,16 +213,34 @@ class Desk:
                             highlightthickness=1, highlightbackground=LINE, highlightcolor=MINT)
         self.text.pack(fill="x")
         self.text.bind("<<Modified>>", self.edited)
-        self.save = button(row(self.details, pady=5), "指示を保存   Ctrl + Enter", self.save_note,
+        self.save_row = row(self.details, pady=5)
+        self.save = button(self.save_row, "指示を保存   Ctrl + Enter", self.save_note,
                            True, fill="x", expand=True)
-        self.proposal = label(self.details, color=GOLD, size=14, wraplength=336)
-        self.proposal.pack(fill="x", pady=(4, 5))
-        choices = row(self.details, pady=(3, 4))
+        self.description = row(self.details, pady=(8, 5))
+        self.proposal = tk.Text(self.description, height=3, bg=PANEL, fg=GOLD, wrap="char",
+                                font=font(14), relief="flat", state="disabled", width=32)
+        bar = ttk.Scrollbar(self.description, orient="vertical", command=self.proposal.yview)
+        self.proposal.config(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.proposal.pack(side="left", fill="x", expand=True)
+        self.choices = row(self.details, pady=(3, 4))
         self.actions = {}
         for name, title in (("accepted", "採用"), ("rejected", "却下"),
                             ("rework", "再修正"), ("pending", "保留")):
-            self.actions[name] = button(choices, title, lambda n=name: self.decide(n),
+            self.actions[name] = button(self.choices, title, lambda n=name: self.decide(n),
                                         name == "accepted", fill="x", expand=True)
+
+    def describe(self, text, decisions=False):
+        self.proposal.config(state="normal")
+        self.proposal.delete("1.0", "end")
+        self.proposal.insert("1.0", text)
+        self.proposal.config(state="disabled")
+        for action in self.actions.values():
+            enable(action, decisions)
+        if decisions:
+            self.choices.pack(fill="x", pady=(3, 4))
+        else:
+            self.choices.pack_forget()
 
     def message(self, text, color=DIM):
         self.status.config(text=text, fg=color)
@@ -230,6 +256,8 @@ class Desk:
         self.board.editing = False
         self.inboxes.config(state="disabled")
         self.views.config(state="disabled")
+        self.scopes.config(state="disabled")
+        enable(self.final_button, False)
         self.target_box.config(state="disabled")
         self.text.config(state="disabled")
 
@@ -253,6 +281,7 @@ class Desk:
                 self.board.editing = self.was_editing
                 self.text.config(state="normal" if self.was_editing else "disabled")
                 self.target_box.config(state="readonly" if self.was_editing else "disabled")
+                self.scope_controls()
                 if error:
                     self.error(error)
                 else:
@@ -336,6 +365,8 @@ class Desk:
         self.stale = self.dirty = False
         self.stamp.config(text=f"r{data['revision']}   ·   {data['base'][:8]}")
         self.scope = "preview" if data["preview"] else "candidate"
+        self.scopes.set(SCOPES[self.scope])
+        self.preview_ready = False
         self.views.config(values=[f"{k}   {'地形' if v['viewpoint']['terrain_only'] else '景観'}"
                                   for k, v in data["frames"].items()])
         self.tree.delete(*self.tree.get_children())
@@ -343,7 +374,13 @@ class Desk:
         for key, item in data["instructions"].items():
             state = item["decision"]
             totals[state] += 1
-            self.tree.insert("", "end", iid=key, values=(key, STATUS[state][0], item["text"].splitlines()[0]),
+            first_line = item["text"].splitlines()[0]
+            if self.note_font.measure(first_line) > 190:
+                first_line = first_line[:40]
+                while first_line and self.note_font.measure(first_line + "…") > 190:
+                    first_line = first_line[:-1]
+                first_line += "…"
+            self.tree.insert("", "end", iid=key, values=(key, STATUS[state][0], first_line),
                              tags=(state,))
         done = bool(data["published"])
         summary = f"採用 {totals['accepted']}    却下 {totals['rejected']}    再修正 {totals['rework']}"
@@ -361,14 +398,15 @@ class Desk:
         if data["preview"] and not done:
             # A CLI text preview may exist even after a failed GUI capture.
             # The desk enables confirmation only once all reviewed views exist.
-            enable(self.final_button, self.project.transaction.exists() or all(
-                render.comparison(r, k, "preview") for k in r.comparison_frames("preview")))
+            self.preview_ready = self.project.transaction.exists() or all(
+                render.comparison(r, k, "preview") for k in r.comparison_frames("preview"))
+        self.scope_controls()
         if not data["frames"]:
             self.key = self.frame = self.selected = self.replacing = self.target = None
             self.camera.config(text="視点を選ぶには「3D で撮影」を開きます。")
             self.heading.config(text="最初の撮影を待っています")
             self.target_info.config(text="")
-            self.proposal.config(text="")
+            self.describe("")
             self.text.config(state="normal")
             self.text.delete("1.0", "end")
             self.text.edit_modified(False)
@@ -397,7 +435,25 @@ class Desk:
             widget.config(state="normal" if active else "disabled")
         for widget in (self.save, self.clear_button, self.undo_button):
             enable(widget, active)
+        if active:
+            self.save_row.pack(before=self.description, fill="x", pady=5)
+        else:
+            self.save_row.pack_forget()
         self.target_box.config(state="readonly" if active else "disabled")
+
+    def scope_controls(self):
+        data = self.review.data if self.review else {}
+        enabled = data.get("preview") and not data["published"] and not self.busy
+        self.scopes.config(state="readonly" if enabled else "disabled")
+        enable(self.final_button, enabled and self.preview_ready and self.scope == "preview"
+               and not self.board.editing and not self.dirty)
+
+    def choose_scope(self):
+        if self.frame and self.review.data["preview"] and self.discard():
+            self.scope = list(SCOPES)[self.scopes.current()]
+            self.display(self.selected, self.key, compare_view=self.selected is None)
+        else:
+            self.scopes.set(SCOPES[self.scope])
 
     def display(self, key, frame, editing=False, compare_view=False):
         r = self.review
@@ -450,12 +506,11 @@ class Desk:
             text = "「指示をコピー」で Codex に渡せます。"
         elif compare_view and not data["published"]:
             text = "この視点に指示を追加するには「＋ 指示」を選びます。"
-        self.proposal.config(text=text[:150])
         decision = bool(proposal and not can_edit and not data["published"] and item["decision"] != "rework")
-        for action in self.actions.values():
-            enable(action, decision)
+        self.describe(text, decision)
         active = not can_edit and data[self.scope] is not None
         enable(self.live_compare, active)
+        self.scope_controls()
         self.show("original")
         self.message("右ドラッグで見回す   /   WASD 移動   QE 高さ   T 地形   Tab 変更前後   Enter 撮影して戻る")
         if active:
@@ -631,7 +686,7 @@ class Desk:
                         prepare, lambda key: self.open(r.path, key))
 
     def confirm(self):
-        if self.busy or not self.review or self.dirty:
+        if self.busy or not self.review or self.dirty or self.scope != "preview" or not self.preview_ready:
             return
         r = self.review
         preview = r.data["preview"]

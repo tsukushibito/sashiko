@@ -222,7 +222,12 @@ impl Viewer {
             } else {
                 "準備完了"
             };
-            self.native.set_title(&format!("残響の谷    {version} ・ {layer}   {status}    |    WASD 移動   QE 高さ   右ドラッグ 見回す   T 地形   Tab 比較   Enter 撮影して戻る"));
+            let keys = if self.candidate.is_some() {
+                "Tab 変更前後   Esc 戻る"
+            } else {
+                "Space 撮影   Enter 撮影して戻る"
+            };
+            self.native.set_title(&format!("残響の谷    {version} ・ {layer}   {status}    |    WASD 移動   QE 高さ   右ドラッグ 見回す   T 地形   {keys}"));
         }
     }
 
@@ -251,10 +256,10 @@ impl Viewer {
         } else {
             &self.base
         };
-        let dir = self
-            .request
-            .output
-            .join(format!(".capturing-{}", self.written));
+        // The request owns a fresh private output directory. Publish the
+        // manifest last. An open reader of a PNG on Windows must not prevent
+        // completing the shot by holding a parent directory rename open.
+        let dir = self.request.output.join(format!("{:04}", self.written));
         fs::create_dir(&dir)?;
         let mut rgba = image.bytes.to_vec();
         write_png(&dir.join("color.png"), extent, &mut rgba)?;
@@ -267,14 +272,9 @@ impl Viewer {
             "grid":world::grid(),"placements":version.layers.placements,"exposure_ev":-13,
             "backend":self.backend,
         });
-        fs::write(
-            dir.join("frame.json"),
-            serde_json::to_vec_pretty(&manifest)?,
-        )?;
-        fs::rename(
-            dir,
-            self.request.output.join(format!("{:04}", self.written)),
-        )?;
+        let pending = dir.join("frame.json.tmp");
+        fs::write(&pending, serde_json::to_vec_pretty(&manifest)?)?;
+        fs::rename(pending, dir.join("frame.json"))?;
         self.written += 1;
         self.requested = false;
         self.next(input)?;
@@ -317,17 +317,27 @@ impl WindowGame<Controls3d> for Viewer {
                 self.switch(!self.after)?;
             }
             if std::mem::take(&mut input.capture) {
-                check(self.pose)?;
-                self.requested = true;
-                self.serial += 1;
-                self.changed = Instant::now();
+                if self.candidate.is_some() {
+                    input.quit |= input.finish;
+                } else {
+                    check(self.pose)?;
+                    self.requested = true;
+                    self.invalidate();
+                }
             }
         }
         self.game.view = orbit(self.pose);
         self.game.clock = self.pose.tick;
         self.game.player = Vec3::new(self.pose.eye[0], 0., self.pose.eye[2]);
         self.game.world.update(self.game.player, self.game.clock);
-        self.renderer.set_camera(camera(self.pose)?.camera);
+        let view = camera(self.pose)?.camera;
+        if self.ready == 0 {
+            // A restored view or version must not inherit the previous
+            // viewpoint's vegetation LOD history, even for resident blocks.
+            self.renderer.cut_camera(view)?;
+        } else {
+            self.renderer.set_camera(view);
+        }
         let state = self
             .view
             .review

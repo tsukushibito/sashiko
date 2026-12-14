@@ -49,7 +49,7 @@ pub(super) struct LodView<'a> {
     pub(super) scale: f32,
     focal: f32,
     #[cfg(feature = "review")]
-    review: bool,
+    pub(super) review: bool,
     tolerance: f32,
 }
 

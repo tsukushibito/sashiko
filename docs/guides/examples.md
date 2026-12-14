@@ -33,7 +33,7 @@ python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
 
-[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のゲーム用データに UI、シェーダー、旅人のメッシュとテクスチャを反映するには `--ui-only` を指定します。旅人の骨格と使用する 11 動作は実行ファイルに含まれるので、動作を更新したときは再ビルドします。
+[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のゲーム用データに UI、シェーダー、旅人のメッシュとテクスチャ、[制作原本](#world-review)からクックしたワールドを反映するには `--ui-only` を指定します。旅人の骨格と使用する 11 動作は実行ファイルに含まれるので、動作を更新したときは再ビルドします。
 
 ```powershell
 python -B tools/echoes/package.py $run --with-editor
@@ -127,6 +127,90 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 木や岩などを追加できるのは 32 個までです。街道や遺跡では木や岩を置けない場所があります。地形と配置の保存先はユーザーディレクトリの `layout/data.json` です。通常版を `echoes-of-the-valley.exe --layout` で起動すると、保存した地形と配置で遊べます。編集した谷の進行は `playtest` に保存し、通常の `journey` と分けています。`--user` を使うときは両方に同じパスを渡してください。
 
+<a id="world-review"></a>
+
+### ワールドレビューで Codex に修正を依頼する
+
+**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形と手置きの木・岩・低木を変更できます。自動生成物は表示し、地形の変化に追従させます。散布規則や生成された個体の編集は後続の作業です。
+
+#### Windows で開く
+
+[ソースから起動する](#ソースから起動する)と同じ環境に Python の Tk とデスクトップが必要です。初回は専用の出力先を用意します。別の Worktree は別の素材フォルダーを使ってください。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-kdhq"
+python -m pip install -r tools/echoes/requirements.txt
+python -B tools/echoes/prepare.py $run
+python -B tools/echoes/review.py gui --assets "$run/game"
+```
+
+すでに準備済みなら最後の行だけで開けます。初回は原本と起動版を照合し、自由カメラの初期視点を撮影します。処理中は下部に進捗を表示します。初回ビルドには時間がかかります。レビューは `$run/reviews/<ID>/review.json` に保存します。上部の一覧から開き直せます。特定の案件を開くときは `gui --review <review.json のパス>` を使います。
+
+| 作業 | 操作 |
+|---|---|
+| 位置を決める | 「3D で撮影」を選び、WASD で移動、Q/E で下降・上昇。Shift で加速、右ドラッグか方向キーで見回し、ホイールで画角を調整します。Home で開始視点に戻ります。 |
+| 地形を見渡す | T で地形だけの表示と景観込みの表示を切り替えます。タイトルの「準備完了」が目印です。 |
+| 視点を残す | Space で追加撮影、Enter で撮影して戻ります。Esc で撮影を終了します。撮影済みの視点は F001 などの番号で選べます。「再撮影」は現在の保存視点を使い、新しい画像を残します。 |
+| 指示を付ける | 「＋ 指示」でピンを打つか、経路や範囲をドラッグします。取り消し、消しゴム、太さの変更ができます。水色の輪郭と右欄の対象を確認し、日本語の指示を入力して Ctrl+Enter で保存します。別々に採否を決めたいものは指示を分けます。 |
+| 対象を補正する | 木の奥の斜面には「地形（遮蔽物の奥を含む）」を選びます。画面にある手置きの ID も指定できます。葉や複数の対象をまたいで「要確認」と出たら範囲を調整します。遠景、空、意図だけを伝えたい場合は「画像のみ」を使います。 |
+| 依頼する | 「指示をコピー」で参照先と依頼文をクリップボードに入れ、同じチェックアウトにアクセスできる Codex のチャットに貼り付けます。画像を含むレビュー一式はローカルに残ります。 |
+| 比較する | 案が届くと元画像、変更前、左右比較、変更後、差分を選べます。左右の境界をドラッグし、必要なら「注釈」を外します。「3D 比較」は任意の位置で Tab を押すとカメラを保って前後を切り替えます。Esc で戻ります。 |
+| 採否を決める | 指示ボックスで採用・却下・再修正・保留を選びます。複数選択も可能です。再修正は理由を記入して Codex に再度依頼します。「修正」で指示自体を書き直すと、その提案と採否が取り消されます。 |
+| 制作原本を更新する | 「採用分をプレビュー」で比較を開きます。「採用＋確認待ち」と「採用分のみ」を切り替えて確認し、「採用分のみ」で「一括確定」を選びます。対象と変更ファイルを確認して保存に同意すると反映されます。起動中のゲームはそのままです。次回は同じ `--assets` を指定して通常版を起動します。 |
+
+#### 別セッションから操作する
+
+[谷の CLI](../../tools/echoes/review.py) と画面は一つの指示ボックスを共有します。以下は PowerShell 7 での例です。自分のレビューを指定し、`show` の `directory` を起点に `frames` の元画像と、`instructions` の注釈画像・本文・対象を照合します。数値は例です。区画境界の丘を下げる I001 に対し、書き込み前に読み取った版を渡します。
+
+```powershell
+$review = Read-Host "コピーした依頼文の review.json のパス"
+$tool = "tools/echoes/review.py"
+$r = python -B $tool show $review | ConvertFrom-Json
+$r.instructions.I001
+'[{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}]' |
+    python -B $tool propose $review --revision $r.revision --id I001 --ops - --summary "境界の丘を最大2 m下げる"
+$r = python -B $tool show $review | ConvertFrom-Json
+python -B $tool compare $review --revision $r.revision
+```
+
+`--ops` は UTF-8 の JSON 配列のファイル、または標準入力を示す `-` です。谷では水平面を X/Z、標高を Y として距離を m で扱います。
+
+| 操作 | JSON 配列に入れる要素の例 |
+|---|---|
+| 地形 | `{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}`。ブラシは `raise`、`lower`、`flatten`、`smooth`、`restore` です。 |
+| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
+| 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
+| 削除 | `{"op":"remove","id":"rock-01"}` |
+
+必要な先行案があれば `propose` に `--requires I001 --reason "丘の形に合わせて配置"` を付けます。静止画比較の結果は `comparisons` に返ります。指定視点の 3D 比較には `compare` に `--frame F001 --live` を加えます。次の操作は依頼者が判断した内容に合わせて実行します。
+
+```powershell
+# 3 件の提案から丘だけを採用する例
+$r = python -B $tool show $review | ConvertFrom-Json
+python -B $tool decide $review --revision $r.revision --accept I001 --reject I002 --rework I003 "木の位置をもう少し手前に"
+$r = python -B $tool show $review | ConvertFrom-Json
+$p = python -B $tool preview $review --revision $r.revision | ConvertFrom-Json
+$p.preview
+python -B $tool compare $review --revision $p.revision --scope preview
+```
+
+採用分の操作、原本の差分と比較を確認し、一括確定の指示が出た時点で、**確認したときの版とトークン**を渡します。
+
+```powershell
+python -B $tool finalize $review --revision $p.revision --token $p.preview.token
+```
+
+画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。`capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
+
+#### 競合や中断から戻る
+
+- 他のセッションが更新したら、`show` または「更新」で変更を確認します。古い版をそのまま再送すると拒否されます。編集中の指示は更新する前に控えてください。
+- 原本や起動版が基準から変わったときは、表示された変更を確認し、対象の Worktree で素材を準備し直して新規レビューを作成します。採否の操作だけでは原本は変わりません。
+- 一括確定の途中で停止したら、`.world-transaction/owner.json` のレビュー、版、トークンを使って同じ `finalize` を再実行します。「source saved」「activation pending」の場合は原本が保存済みで、起動用の切り替えが残っています。容量不足などを解消して再試行します。復旧中に原本を外部から編集した場合は、新旧の両方を保全し、差分を確認します。
+- 配布物には確定した一つの版を同梱します。個人用の `--layout` はユーザーの保存内容を使い、通しプレイの `--replay` は録画に含まれる配置と地形を使います。`--layout` と `--replay` の併用時は両者の一致が必要です。
+
+[データと確定処理の設計](../design/open-world-action.md#world-review)・[検証条件と結果](../verification/current.md#world-review)
+
 <a id="valley-input-qa"></a>
 
 ### Codex から入力を送り、同じ操作を再現する
@@ -141,7 +225,7 @@ python -B tools/inspect/valley.py $game "$qa/cpu"
 python -B tools/inspect/valley.py $game "$qa/cpu" --replay-only
 ```
 
-初回は `tape.json` に入力、`checks.json` に 8 地点の状態を保存し、別プロセスで再生して全項目を比較します。`--replay-only` は保存済みの 2 ファイルを使い、比較だけを繰り返します。Linux では実行ファイル名の `.exe` を外してください。記録にはデバイスの操作、アクション、無操作の時間が含まれます。再生では初期状態、割り当て、感度を揃えます。下の通しプレイの `--record` はゲーム用に変換した操作と地形・配置を保存する別の形式です。
+初回は `tape.json` に入力、`checks.json` に 8 地点の状態を保存し、別プロセスで再生して全項目を比較します。`--replay-only` は保存済みの 2 ファイルを使い、比較だけを繰り返します。Linux では実行ファイル名の `.exe` を外してください。記録にはデバイスの操作、アクション、無操作の時間が含まれます。再生では初期状態、割り当て、感度を揃えます。下の通しプレイの `--record` はゲーム用に変換した操作と地形・配置を保存する別の形式です。 画面付きの記録に `--assets` を指定したときは、直後の CPU 再生も同じフォルダーから読み込みます。後で再生する場合は `--replay-only --assets <同じ版のフォルダー>` を使います。`Player` の `terrain_samples` と `placements` で起動中の編集点数と手置き数を確認できます。
 
 Windows で画面も確認するには、[ソースから起動する](#ソースから起動する)の手順で作成した `$run/game` を指定します。
 

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/inspect"))
 from valley import Valley
 from echoes.review import PROJECT
 from world_review.annotations import Frame
-from world_review.cook import compile_world, publish, verify
+from world_review.cook import atomic_write, compile_world, exclusive, publish, verify
 from world_review.publication import finalize, prepare
 from world_review.review import Review, encode, sources
 
@@ -195,6 +195,34 @@ class Workflow(unittest.TestCase):
         file = next((self.active / self.version).glob("*.bin"))
         file.write_bytes(file.read_bytes()[:-1])
         self.assertRaisesRegex(ValueError, "chunk", self.r.preview, 2)
+
+    def test_shared_asset_destination_is_locked_before_exchanging_source(self):
+        version, confirmed = self.preview()
+        with exclusive(self.active / ".publish.lock"):
+            self.assertRaises(OSError, finalize, self.r, version, confirmed)
+        self.assertEqual(sources(self.project.source), self.original)
+        self.assertEqual(verify(self.active), self.version)
+        self.assertFalse(self.project.transaction.exists())
+        finalize(self.r, version, confirmed)
+
+    def test_interrupt_after_activation_records_success_on_retry(self):
+        version, confirmed = self.preview()
+        preview = self.r.data["preview"]
+
+        def fail_report(path, contents):
+            if path == self.r.path:
+                raise OSError("disk full")
+            atomic_write(path, contents)
+
+        with patch("world_review.publication.atomic_write", side_effect=fail_report):
+            self.assertRaisesRegex(ValueError, "source and game updated",
+                                   finalize, self.r, version, confirmed)
+        self.assertEqual(verify(self.active), preview["revision"])
+        self.assertTrue(self.project.transaction.exists())
+        fresh = Review(self.project, self.r.path)
+        finalize(fresh, version, confirmed)
+        self.assertEqual(fresh.data["published"]["revision"], preview["revision"])
+        self.assertFalse(self.project.transaction.exists())
 
     def test_an_open_session_keeps_its_layout_until_the_next_process(self):
         version, confirmed = self.preview()

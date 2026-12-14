@@ -8,15 +8,16 @@ import subprocess
 import tempfile
 
 from .annotations import Frame, fingerprint
-from .cook import verify
+from .cook import exclusive, rename, verify
 from .review import encode, read
 
 
-def executable(project):
+def executable(project, *, validation=False):
     name = project.game.name
     target = project.root / "target"
+    features = "review,development-validation" if validation else "review"
     subprocess.run(["cargo", "build", "--release", "--locked", "-p", name, "--bin", name,
-                    "--features", "review", "--target-dir", str(target)],
+                    "--features", features, "--target-dir", str(target)],
                    cwd=project.root, check=True)
     return target / "release" / (name + (".exe" if os.name == "nt" else ""))
 
@@ -49,6 +50,8 @@ def run(review, backend, view, dest, version=None, live=False, binary=None):
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip() or "viewer failed")
     shots = sorted(p for p in dest.iterdir() if p.is_dir() and p.name.isdecimal())
+    if any(not (shot / "frame.json").is_file() for shot in shots):
+        raise ValueError("incomplete capture, no shots were imported")
     if not live and len(shots) != len(request["shots"]):
         raise ValueError("incomplete comparison")
     for index, path in enumerate(shots):
@@ -95,7 +98,7 @@ def comparison(review, key, scope):
 def compare(review, expected, key, scope, live=False, binary=None):
     if scope not in ("candidate", "preview") or not review.data[scope]:
         raise ValueError(f"no {scope} to compare")
-    if review.data["revision"] != expected:
+    if review.data["revision"] != expected or review.load()["revision"] != expected:
         raise ValueError("reload the review before rendering")
     frame, version, folder = pair(review, key, scope)
     if live or not comparison(review, key, scope):
@@ -103,6 +106,8 @@ def compare(review, expected, key, scope, live=False, binary=None):
             paths = run(review, frame.info["backend"], frame.view, Path(tmp) / "frames",
                         version=version, live=live, binary=binary)
             if live:
+                if review.load()["revision"] != expected:
+                    raise ValueError("review changed during the 3D comparison; reload the current proposals")
                 return None
             prepared = Path(tmp) / "pair"
             prepared.mkdir()
@@ -116,8 +121,11 @@ def compare(review, expected, key, scope, live=False, binary=None):
                 shutil.copyfile(path / "color.png", prepared / (label + ".png"))
             (prepared / "compare.json").write_bytes(encode(info))
             folder.parent.mkdir(exist_ok=True)
-            if not folder.exists():
-                prepared.rename(folder)
+            with exclusive(review.folder / ".lock"):
+                if review.load()["revision"] != expected:
+                    raise ValueError("review changed while rendering; discard the result")
+                if not folder.exists():
+                    rename(prepared, folder)
     if review.load()["revision"] != expected:
         raise ValueError("review changed while rendering; discard the result")
     return comparison(review, key, scope)

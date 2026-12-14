@@ -3,7 +3,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from .cook import atomic_write, compile_world, exclusive, publish, verify
+from .cook import atomic_write, compile_world, exclusive, publish_locked, rename, verify
 from .review import changes, encode, read, sources, token
 
 
@@ -38,7 +38,7 @@ def prepare(review, data, owner):
         # even if the application was interrupted between the two renames.
         owner["new"] = sources(new)
         atomic_write(stage / "owner.json", encode(owner))
-        stage.rename(project.transaction)
+        rename(stage, project.transaction)
 
 
 def install(source, txn, original, approved):
@@ -48,15 +48,15 @@ def install(source, txn, original, approved):
         changed = changes(original, sources(source))
         if changed:
             raise ValueError(f"source changed during publication: {changed}")
-        source.rename(old)
+        rename(source, old)
     if not source.exists():
         try:
             if sources(old) != original or sources(staged) != approved:
                 raise ValueError("source changed during directory exchange")
-            staged.rename(source)
+            rename(staged, source)
         except BaseException:
             if not source.exists():
-                old.rename(source)
+                rename(old, source)
             raise
     if sources(source) != approved or sources(old) != original:
         raise ValueError("files changed after exchange; preserve both directories and inspect the transaction")
@@ -81,13 +81,17 @@ def resume_world(review, data, owner):
             prepared = rebuilt / "world"
         if sources(review.project.source) != owner["new"]:
             raise ValueError("source changed before activating the generation")
-        publish(prepared, current, expected=data["base"])
+        publish_locked(prepared, current, expected=data["base"])
 
 
 def finalize(review, expected, confirmed):
     project = review.project
     txn = project.transaction
-    with exclusive(review.folder / ".lock"), exclusive(project.game / ".world.sashiko-edit.lock"):
+    # Two worktrees can point at the same development assets. Exclude a
+    # competing prepare or publication before exchanging any originals.
+    with (exclusive(review.folder / ".lock"),
+          exclusive(project.game / ".world.sashiko-edit.lock"),
+          exclusive(review.assets / "world/.publish.lock")):
         data = review.load()
         if Path(data["source"]) != project.source or Path(data["worktree"]) != project.root:
             raise ValueError("cannot publish from a different worktree")
@@ -108,7 +112,9 @@ def finalize(review, expected, confirmed):
             if (data["revision"] != expected or not preview or preview["token"] != confirmed
                     or token(data) != confirmed
                     or review.ordered(data, ("accepted",)) != preview["instructions"]):
-                raise ValueError("review or selection changed; preview the accepted instructions again")
+                accepted = ", ".join(review.ordered(data, ("accepted",))) or "none"
+                raise ValueError(f"review, selection or token changed (r{expected} → r{data['revision']}, "
+                                 f"accepted: {accepted}); preview the accepted instructions again")
             if not txn.exists():
                 review.check(data, expected)
                 for key in preview["instructions"]:
@@ -126,7 +132,11 @@ def finalize(review, expected, confirmed):
             data["published"] = {"revision": preview["revision"], "token": confirmed,
                                  "instructions": preview["instructions"], "changed": preview["changed"]}
             data["revision"] += 1
-            atomic_write(review.path, encode(data))
+            try:
+                atomic_write(review.path, encode(data))
+            except OSError as e:
+                raise ValueError("source and game updated; recording the result failed. "
+                                 f"Retry finalize with the same token: {e}") from e
         review.data = data
         if txn.exists():
             # Retain the exact former originals with the review for audit.

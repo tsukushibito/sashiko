@@ -8,6 +8,20 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+
+
+def rename(source, destination, *, replace=False):
+    """Windows can hold a directory briefly after reading a newly closed file."""
+    operation = os.replace if replace else os.rename
+    for attempt in range(6):
+        try:
+            operation(source, destination)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.01 * 2**attempt)
 
 
 def atomic_write(path, data):
@@ -22,7 +36,7 @@ def atomic_write(path, data):
             tmp.unlink(missing_ok=True)
             raise
     try:
-        os.replace(tmp, path)
+        rename(tmp, path, replace=True)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -74,25 +88,29 @@ def verify(root):
 
 
 def publish(snapshot, root, expected=None):
-    """Copy into the destination volume before a single pointer replacement."""
-    revision, files = generation(lambda name: (snapshot / name).read_bytes())
     root.mkdir(parents=True, exist_ok=True)
     with exclusive(root / ".publish.lock"):
-        if expected is not None and verify(root) != expected:
-            raise ValueError("active world changed since preview")
-        dest = root / revision
-        if not dest.exists():
-            with tempfile.TemporaryDirectory(dir=root) as folder:
-                staging = Path(folder)
-                (staging / revision).mkdir()
-                for name in files:
-                    shutil.copyfile(snapshot / name, staging / name)
-                if verify(staging) != revision:
-                    raise ValueError("staged world revision changed")
-                (staging / revision).rename(dest)
-        pointer = (revision + "\n").encode("ascii")
-        generation(lambda name: pointer if name == "current" else (root / name).read_bytes())
-        atomic_write(root / "current", pointer)
+        return publish_locked(snapshot, root, expected)
+
+
+def publish_locked(snapshot, root, expected):
+    """Copy a complete generation under the destination's .publish.lock."""
+    revision, files = generation(lambda name: (snapshot / name).read_bytes())
+    if expected is not None and verify(root) != expected:
+        raise ValueError("active world changed since preview")
+    dest = root / revision
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            staging = Path(folder)
+            (staging / revision).mkdir()
+            for name in files:
+                shutil.copyfile(snapshot / name, staging / name)
+            if verify(staging) != revision:
+                raise ValueError("staged world revision changed")
+            rename(staging / revision, dest)
+    pointer = (revision + "\n").encode("ascii")
+    generation(lambda name: pointer if name == "current" else (root / name).read_bytes())
+    atomic_write(root / "current", pointer)
     return revision
 
 

@@ -11,7 +11,7 @@ import tempfile
 from uuid import uuid4
 
 from .annotations import Frame, fingerprint
-from .cook import atomic_write, build_adapter, compile_world, exclusive, verify
+from .cook import atomic_write, build_adapter, compile_world, exclusive, rename, verify
 
 
 def encode(value):
@@ -61,6 +61,8 @@ class Project:
     entry: Path
     viewpoint: dict
     kinds: tuple
+    title: str = ""
+    masked_kinds: tuple = ()
 
     @property
     def source(self):
@@ -103,7 +105,7 @@ class Review:
                 "published": None,
             }
             atomic_write(folder / "review.json", encode(data))
-            folder.rename(inbox / name)
+            rename(folder, inbox / name)
         return cls(project, inbox / name / "review.json")
 
     def __init__(self, project, path):
@@ -159,7 +161,8 @@ class Review:
         data = data or self.data
         if not re.fullmatch("F[0-9]+", key) or key not in data["frames"]:
             raise ValueError(f"unknown frame {key}")
-        return Frame(self.folder / "frames" / key, data["base"], data["frames"][key]["hashes"])
+        return Frame(self.folder / "frames" / key, data["base"], data["frames"][key]["hashes"],
+                     self.project.masked_kinds)
 
     def capture(self, expected, paths):
         """Only immutable original shots can become instruction targets."""
@@ -177,7 +180,7 @@ class Review:
                     key = f"F{int(key[1:])+1:03d}"
                     dest = dest.parent / key
                 hashes = fingerprint(path)
-                path.rename(dest)
+                rename(path, dest)
                 data["frames"][key] = {"hashes": hashes, "viewpoint": shot.view,
                                        "backend": shot.info["backend"],
                                        "image": f"frames/{key}/color.png",
@@ -204,10 +207,12 @@ class Review:
 
     def prompt(self):
         args = f'python -B "{self.project.entry}" show "{self.path}"'
-        return (f"「{self.data['title']}」のワールドレビューを確認してください。\n"
+        return (f"「{self.data['title']}」のワールドレビュー（コピー時 r{self.data['revision']}）を確認してください。\n"
                 f"{args}\n"
-                "各指示の元画像・注釈・対象を確認し、地形と手置き配置だけを propose で修正してください。"
-                "自動生成物は編集対象外です。必要な確認を行い、比較結果を報告してください。"
+                "最新の指示と採否を読み、未提案（waiting）と再修正（rework）について、"
+                "元画像・注釈・対象と修正理由を照合してください。"
+                "地形と手置き配置に限って propose で案を作り、compare で比較して結果を報告してください。"
+                "自動生成物は編集対象外です。ほかの案と判断を保持し、"
                 "採否の変更と一括確定は私が明示したときに行ってください。")
 
     def show(self):
@@ -228,6 +233,9 @@ class Review:
     def propose(self, expected, key, operations, summary, requires=(), reason=""):
         if not isinstance(operations, list) or not operations:
             raise ValueError("provide a nonempty JSON array of world operations")
+        for op in operations:
+            if not isinstance(op, dict) or not isinstance(op.get("item", {}), dict):
+                raise ValueError("each operation and placement must be a JSON object")
         with self.change(expected) as data:
             item = data["instructions"][key]
             self.frame(item["frame"], data)
@@ -286,6 +294,8 @@ class Review:
                 placement = op.get("id") or op.get("item", {}).get("id")
                 if placement is None:
                     continue
+                if not isinstance(placement, str):
+                    raise ValueError(f"{key} needs a string placement ID")
                 earlier = owners.get(placement)
                 if earlier and earlier != key and earlier not in ancestors[key]:
                     raise ValueError(f"{key} and {earlier} both edit {placement}; specify a dependency")
@@ -311,7 +321,7 @@ class Review:
                     raise ValueError(f"damaged candidate {revision}")
             else:
                 folder.parent.mkdir(exist_ok=True)
-                prepared.rename(folder)
+                rename(prepared, folder)
         return {"revision": revision, "instructions": keys, "files": manifest,
                 "changed": changes(data["snapshot"], manifest), "positions": report["positions"],
                 "placements": report["placements"], "samples": report["samples"]}

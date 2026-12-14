@@ -57,8 +57,9 @@ def spans(points):
 
 
 class Frame:
-    def __init__(self, folder, revision, expected=None):
+    def __init__(self, folder, revision, expected=None, masked_kinds=()):
         self.folder = folder
+        self.masked_kinds = masked_kinds
         if expected is not None and fingerprint(folder) != expected:
             raise ValueError(f"frame changed after capture: {folder}")
         self.info = json.loads((folder / "frame.json").read_bytes())
@@ -79,7 +80,15 @@ class Frame:
         if (self.labels.max() >= len(self.items)+3 or not np.all((self.depth >= 0) & (self.depth <= 1))
                 or len({p["id"] for p in self.items}) != len(self.items)):
             raise ValueError("invalid frame selection map")
-        self.inverse = np.linalg.inv(np.array(self.info["clip_from_world"]).T)
+        matrix = np.array(self.info["clip_from_world"], dtype=float)
+        step = self.info["grid"]["step_m"]
+        if (matrix.shape != (4, 4) or not np.isfinite(matrix).all()
+                or type(step) is not int or not 1 <= step <= 65535):
+            raise ValueError("invalid frame transform or lattice spacing")
+        try:
+            self.inverse = np.linalg.inv(matrix.T)
+        except np.linalg.LinAlgError as e:
+            raise ValueError("singular frame transform") from e
 
     def terrain(self, mask):
         """Unproject pixel centers using the saved top-origin clip transform."""
@@ -113,7 +122,7 @@ class Frame:
         key, count = counts.most_common(1)[0]
         share = count / sum(counts.values())
         ambiguous = share < 0.75 or key == 2
-        if key >= 3 and self.items[key-3]["kind"] in ("tree", "bush"):
+        if key >= 3 and self.items[key-3]["kind"] in self.masked_kinds:
             ambiguous = True
         if mode == "manual":
             key = next((i+3 for i, p in enumerate(self.items) if p["id"] == placement), None)
