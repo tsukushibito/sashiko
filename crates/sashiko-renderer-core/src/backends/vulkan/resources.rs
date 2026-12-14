@@ -61,7 +61,15 @@ impl DeviceBuffer {
     pub(super) fn new(
         owner: Arc<MemoryOwner>,
         size: u64,
+        name: &str,
+    ) -> Result<Self, RuntimeError> {
+        Self::allocate(owner, size, name, vk::BufferUsageFlags::empty())
+    }
+    pub(super) fn allocate(
+        owner: Arc<MemoryOwner>,
+        size: u64,
         #[cfg_attr(not(feature = "vulkan-diagnostics"), allow(unused_variables))] name: &str,
+        extra: vk::BufferUsageFlags,
     ) -> Result<Self, RuntimeError> {
         owner
             .device
@@ -79,7 +87,14 @@ impl DeviceBuffer {
                 );
                 // SAFETY: VMA and its Device are retained by owner. This request
                 // creates an unaliased, device-only buffer with no escaped mapping.
-                let result = unsafe { owner.raw.create_buffer(info, allocation) };
+                let mut info = *info;
+                info.usage |= extra;
+                if owner.address {
+                    info.usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                        | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR;
+                }
+                // SAFETY: Device address use is enabled for both device and allocator.
+                let result = unsafe { owner.raw.create_buffer(&info, allocation) };
                 if let Err(result) = result {
                     owner.device.observe_result(result);
                 }

@@ -158,6 +158,7 @@ pub struct RasterBuildMetrics {
 pub(crate) struct GraphStorage {
     pub(super) raster_metrics: Option<RasterBuildMetrics>,
     pub(crate) id: u64,
+    pub(crate) builds_as: bool,
     pub(crate) resources: Vec<Resource>,
     pub(crate) passes: Vec<Pass>,
     pub(crate) exports: Vec<usize>,
@@ -234,6 +235,7 @@ impl GraphStorage {
         raster_binding_access_ranges.resize(capacity.bindings, 0..0);
         Ok(Self {
             id: 0,
+            builds_as: false,
             raster_metrics: None,
             resources: buffer(capacity.resources, GraphCapacityKind::Resources)?,
             passes: buffer(capacity.passes, GraphCapacityKind::Passes)?,
@@ -288,6 +290,7 @@ impl GraphStorage {
     fn reset(&mut self, id: u64) {
         self.clear_raster_ranges();
         self.id = id;
+        self.builds_as = false;
         self.passes.clear();
         self.resources.clear();
         self.exports.clear();

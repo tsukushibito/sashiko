@@ -554,10 +554,12 @@ impl std::fmt::Debug for StaticRayQueryScene {
     }
 }
 
-/// One immutable, completed TLAS and all BLAS referenced by its instances.
+/// One immutable TLAS with all referenced BLAS. A Graph build can anchor
+/// this binding to its producer until the queue accepts that graph.
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 #[derive(Clone)]
 pub struct StaticRayQueryScene {
+    pub(crate) producer: Option<crate::graph::PassHandle>,
     binding: SceneBinding,
     primitive_count: std::num::NonZeroU32,
     pub(crate) lifetime: Arc<dyn Send + Sync>,
@@ -599,6 +601,7 @@ impl StaticRayQueryScene {
         lifetime: Arc<dyn Send + Sync>,
     ) -> Self {
         Self {
+            producer: None,
             binding: SceneBinding::Dxr(device, address),
             primitive_count,
             lifetime,
@@ -648,6 +651,7 @@ impl StaticRayQueryScene {
         lifetime: Arc<dyn Send + Sync>,
     ) -> Self {
         Self {
+            producer: None,
             binding: SceneBinding::Vulkan(device, handle),
             primitive_count,
             lifetime,
@@ -1162,7 +1166,7 @@ impl ManagedProgram {
         }
     }
 
-    /// Select a completed TLAS for subsequent dispatches of this kernel.
+    /// Select an accepted TLAS or the producing graph’s TLAS for subsequent dispatches.
     /// Earlier Graphs retain the scene captured when their passes were added.
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn set_ray_query_scene(

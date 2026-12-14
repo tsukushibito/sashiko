@@ -416,7 +416,7 @@ impl<'a> BufferLookup<'a> {
         )
     }
 
-    pub(super) fn buffer_id(&self, handle: BufferHandle) -> Result<usize, GraphError> {
+    pub(crate) fn buffer_id(&self, handle: BufferHandle) -> Result<usize, GraphError> {
         if handle.graph != self.id {
             return Err(
                 GraphError::new(GraphErrorKind::WrongOwner, "foreign graph buffer handle")
@@ -888,7 +888,7 @@ impl Graph {
         let storage = self.data();
         BufferLookup::new(storage.id, &storage.resources, &storage.names)
     }
-    pub(super) fn buffer_id(&self, handle: BufferHandle) -> Result<usize, GraphError> {
+    pub(crate) fn buffer_id(&self, handle: BufferHandle) -> Result<usize, GraphError> {
         self.buffer_lookup().buffer_id(handle)
     }
     pub(super) fn image_id(&self, handle: ImageHandle) -> Result<usize, GraphError> {

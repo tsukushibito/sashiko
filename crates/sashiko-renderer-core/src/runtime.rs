@@ -70,7 +70,7 @@ use crate::graph::{CompiledGraph, ImportBuffer, ImportImage, ResourceKey};
 pub struct Runtime {
     limits: RuntimeLimits,
     config: RuntimeConfig,
-    inner: RuntimeInner,
+    pub(crate) inner: RuntimeInner,
     image_releases: std::sync::Arc<managed_image::ImageReleases>,
 }
 
@@ -78,7 +78,7 @@ pub struct Runtime {
     clippy::large_enum_variant,
     reason = "one fixed owner per runtime, with each backend stored inline"
 )]
-enum RuntimeInner {
+pub(crate) enum RuntimeInner {
     #[cfg(sashiko_webgpu)]
     WebGpu(crate::webgpu::engine::Engine),
     #[cfg(feature = "vulkan")]

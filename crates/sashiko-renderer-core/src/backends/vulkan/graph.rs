@@ -338,7 +338,7 @@ impl Drop for Registration<'_> {
 /// no Vulkan handles. One mutable submit transaction serializes state planning.
 pub struct VulkanRuntime {
     ray_query_enabled: bool,
-    owner: Arc<MemoryOwner>,
+    pub(super) owner: Arc<MemoryOwner>,
     #[cfg(any(test, feature = "vulkan-diagnostics"))]
     diagnostics: DiagnosticsHandle,
     execution: ExecutionPool,
@@ -945,7 +945,7 @@ impl VulkanRuntime {
         let Some(device) = VulkanDevice::try_ray_queries(instance)? else {
             return Ok(None);
         };
-        let mut runtime = Self::from_device(config, diagnostics, device)?;
+        let mut runtime = Self::from_device(config, diagnostics, device, true)?;
         runtime.ray_query_enabled = true;
         Ok(Some(runtime))
     }
@@ -979,7 +979,7 @@ impl VulkanRuntime {
         let diagnostics = Diagnostics::new();
         // SAFETY: The caller guarantees the documented Vulkan adoption contract.
         let device = unsafe { VulkanDevice::from_host(host, diagnostics.clone()) }?;
-        Self::from_device(config, diagnostics, device)
+        Self::from_device(config, diagnostics, device, false)
     }
 
     /// Select native validation independently of optimization and Renderer checks.
@@ -992,7 +992,7 @@ impl VulkanRuntime {
         let diagnostics = Diagnostics::new();
         let instance = VulkanInstance::with_validation(diagnostics.clone(), validation)?;
         let device = VulkanDevice::new(instance)?;
-        Self::from_device(config, diagnostics, device)
+        Self::from_device(config, diagnostics, device, false)
     }
 
     fn validate_config(config: RuntimeConfig) -> Result<(), RuntimeError> {
@@ -1013,8 +1013,9 @@ impl VulkanRuntime {
         config: RuntimeConfig,
         _diagnostics: DiagnosticsHandle,
         device: VulkanDevice,
+        ray_query: bool,
     ) -> Result<Self, RuntimeError> {
-        let allocator = VulkanAllocator::new(device)?;
+        let allocator = VulkanAllocator::with_address(device, ray_query)?;
         let owner = allocator.owner;
         let execution = ExecutionPool::new(Arc::clone(&owner), config.execution_slots)?;
         let upload = SharedStaging::new(

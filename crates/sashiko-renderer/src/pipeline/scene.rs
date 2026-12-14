@@ -288,7 +288,7 @@ pub struct SceneInput<'a> {
         crate::pbr::DdgiView,
     )>,
     pub(super) surfaces: Option<(&'a ResidentBakedLighting, f32)>,
-    pub(super) poses: Option<&'a std::cell::RefCell<crate::mesh::FramePoses>>,
+    pub(crate) poses: Option<&'a std::cell::RefCell<crate::mesh::FramePoses>>,
     pub meshes: &'a Meshes,
     pub materials: &'a Materials,
     pub objects: &'a [RenderObject],
@@ -363,7 +363,7 @@ impl<'a> SceneInput<'a> {
                 .import_geometry(graph, object.mesh, Some(posed))?,
         )
     }
-    pub(super) fn pose_stream(
+    pub(crate) fn pose_stream(
         &self,
         graph: &mut Graph,
         id: crate::mesh::SkinPoseId,

@@ -26,7 +26,7 @@ impl VulkanRuntime {
         let instance = WindowSurface::instance(diagnostics.clone(), validation)?;
         let surface = WindowSurface::new(window, instance)?;
         let device = VulkanDevice::for_presentation(Arc::clone(&surface.instance), Some(&surface))?;
-        let runtime = Self::from_device(config, diagnostics, device)?;
+        let runtime = Self::from_device(config, diagnostics, device, false)?;
         let presenter = runtime.presenter_for_surface(surface, size, presentation)?;
         Ok((runtime, presenter))
     }
@@ -41,7 +41,7 @@ impl VulkanRuntime {
         let diagnostics = Diagnostics::new();
         let instance = WindowSurface::instance(diagnostics.clone(), validation)?;
         let device = VulkanDevice::for_presentation(instance, None)?;
-        Self::from_device(config, diagnostics, device)
+        Self::from_device(config, diagnostics, device, false)
     }
 
     /// Attach a host window to a runtime created with Vulkan presentation enabled.

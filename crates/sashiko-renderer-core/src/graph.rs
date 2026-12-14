@@ -36,6 +36,8 @@ use std::{
     },
 };
 
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+mod acceleration;
 mod accesses;
 mod analysis;
 mod attachments;

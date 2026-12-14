@@ -504,15 +504,14 @@ fn validate_purpose(
 ) -> Result<(), GraphError> {
     use AccessPurpose::*;
     let mode = match purpose {
-        CopySource | Uniform | StorageRead | Sampled | Vertex | Index | Indirect => {
-            access == AccessKind::Read
-        }
+        CopySource | Uniform | StorageRead | Sampled | Vertex | Index | Indirect
+        | AccelerationInput => access == AccessKind::Read,
         CopyDestination | StorageWrite | ColorResolve => access == AccessKind::Write,
         StorageReadWrite => access == AccessKind::ReadWrite,
         ColorAttachment | DepthAttachment => access != AccessKind::Read,
     };
     let domain = match purpose {
-        ColorResolve | Indirect => false,
+        ColorResolve | Indirect | AccelerationInput => false,
         CopySource | CopyDestination => kind == PassKind::Copy,
         Uniform => kind == PassKind::Compute && matches!(desc, ResourceDesc::Buffer(_)),
         StorageRead | StorageWrite | StorageReadWrite => {

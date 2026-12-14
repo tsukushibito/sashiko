@@ -1125,6 +1125,16 @@ impl FrameWork {
         let mut registry = pool.registry.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(graph) = &self.plan {
             registry.validate(graph)?;
+            if graph.data().builds_as {
+                for &i in &graph.data().order {
+                    if let crate::graph::Operation::Acceleration(c) =
+                        &graph.data().passes[i].operation
+                        && c.submitted()
+                    {
+                        return Err(D3D12RuntimeError::invalid("AS build already submitted"));
+                    }
+                }
+            }
         }
         let list: ID3D12CommandList = self.slot().list.0.clone().into();
         let fence = self.slot().fence.0.clone();
@@ -1152,6 +1162,17 @@ impl FrameWork {
         }
         if let Some(graph) = self.plan.take() {
             registry.commit(&graph, self.slot_mut());
+            if graph.data().builds_as {
+                for &i in &graph.data().order {
+                    if let crate::graph::Operation::Acceleration(c) =
+                        &graph.data().passes[i].operation
+                    {
+                        c.accept();
+                    }
+                }
+
+                self.plan = Some(graph);
+            }
         }
         // Canonical provenance has moved into the registry. Release the old
         // backing's content pins while retaining prepared arrays and GPU leases.

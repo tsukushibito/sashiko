@@ -1,0 +1,558 @@
+//! Prepared, single-queue hardware ray query resources. Native handles never
+//! cross the public boundary. Each graph writes fresh, exclusively leased slots.
+#[cfg(all(feature = "d3d12", windows))]
+use crate::backends::d3d12::acceleration as dx;
+#[cfg(feature = "vulkan")]
+use crate::backends::vulkan::acceleration as vk;
+use crate::{
+    graph::{BufferDesc, BufferHandle, Graph, GraphCapacityKind, GraphError, PassHandle},
+    program::StaticRayQueryScene,
+    runtime::{ExecutionError, FrameCompletion, Runtime, RuntimeInner},
+};
+use std::{
+    num::NonZeroU32,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// One indexed opaque triangle geometry. Positions are float3 at byte zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriangleLayout {
+    pub vertices: u32,
+    pub triangles: u32,
+    pub stride: u32,
+    pub deformable: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct GeometryClass {
+    pub layout: TriangleLayout,
+    /// Include resident meshes, in-flight replacements and retained graphs.
+    pub slots: usize,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CompactionClass {
+    pub bytes: u64,
+    pub slots: usize,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct PoolConfig<'a> {
+    pub geometries: &'a [GeometryClass],
+    pub compact: &'a [CompactionClass],
+    pub instances: u32,
+    pub scenes: usize,
+    pub hit_records: NonZeroU32,
+    /// Bound on AS storage and reusable scratch, excluding graph working set buffers.
+    pub max_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layout {
+    Mesh(TriangleLayout),
+    Scene(u32),
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Sizes {
+    pub result: u64,
+    pub scratch: u64,
+}
+
+pub(crate) enum Native {
+    #[cfg(feature = "vulkan")]
+    Vulkan(vk::Storage),
+    #[cfg(all(feature = "d3d12", windows))]
+    Dxr(dx::Storage),
+}
+pub(crate) struct Slot {
+    pub native: Native,
+    bytes: u64,
+    class: Option<Layout>,
+    layout: Layout,
+    owner: u64,
+    children: Vec<BottomLevel>,
+    pub submitted: AtomicBool,
+}
+impl Slot {
+    pub(crate) fn address(&self) -> u64 {
+        match &self.native {
+            #[cfg(feature = "vulkan")]
+            Native::Vulkan(s) => s.address(),
+            #[cfg(all(feature = "d3d12", windows))]
+            Native::Dxr(s) => s.address(),
+        }
+    }
+    fn accepted(&self) -> bool {
+        self.submitted.load(Ordering::Acquire)
+    }
+}
+#[derive(Clone)]
+pub struct BottomLevel {
+    slot: Arc<Slot>,
+    producer: PassHandle,
+}
+impl BottomLevel {
+    pub fn bytes(&self) -> u64 {
+        self.slot.bytes
+    }
+    pub fn layout(&self) -> TriangleLayout {
+        let Layout::Mesh(layout) = self.slot.layout else {
+            unreachable!()
+        };
+        layout
+    }
+    pub fn submitted(&self) -> bool {
+        self.slot.accepted()
+    }
+}
+/// The size can only be obtained from the actual graph readback for this BLAS.
+pub struct SizeQuery {
+    slot: Arc<Slot>,
+    pass: PassHandle,
+}
+pub struct CompactSize {
+    slot: Arc<Slot>,
+    bytes: u64,
+}
+impl CompactSize {
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+impl SizeQuery {
+    pub fn resolve(&self, completed: &mut FrameCompletion) -> Result<CompactSize, ExecutionError> {
+        let mut bytes = [0; 8];
+        completed.readback_into(self.pass, &mut bytes)?;
+        let bytes = u64::from_le_bytes(bytes);
+        if bytes == 0 {
+            return Err(ExecutionError::invalid("zero compacted AS size"));
+        }
+        Ok(CompactSize {
+            slot: self.slot.clone(),
+            bytes,
+        })
+    }
+}
+
+/// One frame's immutable binding. Before acceptance it is usable only in the
+/// producing graph. Retaining this value pins the complete BLAS hierarchy.
+#[derive(Clone)]
+pub struct RayTracingSceneView {
+    slot: Arc<Slot>,
+    producer: PassHandle,
+    bound: NonZeroU32,
+}
+impl RayTracingSceneView {
+    pub fn submitted(&self) -> bool {
+        self.slot.accepted()
+    }
+    pub fn binding(&self) -> StaticRayQueryScene {
+        let mut binding = match &self.slot.native {
+            #[cfg(feature = "vulkan")]
+            Native::Vulkan(s) => s.scene(self.bound, self.slot.clone()),
+            #[cfg(all(feature = "d3d12", windows))]
+            Native::Dxr(s) => s.scene(self.bound, self.slot.clone()),
+        };
+        binding.producer = (!self.submitted()).then_some(self.producer);
+        binding
+    }
+    pub fn bytes(&self) -> u64 {
+        self.slot.bytes
+    }
+}
+#[derive(Clone)]
+pub struct Instance {
+    pub blas: BottomLevel,
+    pub transform: [[f32; 4]; 3],
+    pub record_offset: u32,
+    pub mask: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Inputs {
+    Mesh {
+        layout: TriangleLayout,
+        vertices: usize,
+        indices: usize,
+    },
+    Scene {
+        instances: usize,
+        count: u32,
+    },
+    Compact,
+}
+
+#[derive(Clone)]
+pub(crate) struct Command {
+    pub dst: Arc<Slot>,
+    pub src: Option<Arc<Slot>>,
+    pub inputs: Inputs,
+    pub query: Option<usize>,
+}
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inputs.fmt(f)
+    }
+}
+impl Command {
+    pub fn submitted(&self) -> bool {
+        self.dst.accepted()
+    }
+    pub fn accept(&self) {
+        self.dst.submitted.store(true, Ordering::Release);
+    }
+}
+
+pub struct AccelerationPool {
+    owner: u64,
+    slots: Vec<Arc<Slot>>,
+    records: Vec<u8>,
+    producers: Vec<PassHandle>,
+    instances: u32,
+    hit_records: NonZeroU32,
+    reserved: u64,
+    scratch: u64,
+    query: bool,
+}
+impl Runtime {
+    /// Returns None when this runtime was not opened with hardware ray queries.
+    pub fn prepare_acceleration(
+        &self,
+        config: PoolConfig<'_>,
+    ) -> Result<Option<AccelerationPool>, ExecutionError> {
+        match &self.inner {
+            #[cfg(feature = "vulkan")]
+            RuntimeInner::Vulkan(rt) => rt.prepare_acceleration(config),
+            #[cfg(all(feature = "d3d12", windows))]
+            RuntimeInner::D3D12(rt) => rt.prepare_acceleration(config),
+        }
+    }
+}
+
+impl AccelerationPool {
+    pub(crate) fn prepare<F>(
+        c: PoolConfig<'_>,
+        mut sizes: impl FnMut(Layout) -> Result<Sizes, ExecutionError>,
+        allocate: impl FnOnce(u64) -> Result<F, ExecutionError>,
+    ) -> Result<Self, ExecutionError>
+    where
+        F: FnMut(bool, u64, bool) -> Result<Native, ExecutionError>,
+    {
+        let invalid = || ExecutionError::invalid("invalid or over-budget acceleration working set");
+        if c.geometries.is_empty()
+            || c.instances == 0
+            || c.instances > 1 << 24
+            || c.scenes == 0
+            || c.hit_records.get() > i32::MAX as u32
+        {
+            return Err(invalid());
+        }
+        let mut plan = Vec::new();
+        let mut scratch = 0;
+        for class in c.geometries {
+            let m = class.layout;
+            if m.vertices == 0
+                || m.triangles == 0
+                || m.triangles > u32::MAX / 3
+                || m.stride < 12
+                || !m.stride.is_multiple_of(4)
+                || class.slots == 0
+            {
+                return Err(invalid());
+            }
+            let layout = Layout::Mesh(m);
+            let s = sizes(layout)?;
+            scratch = scratch.max(s.scratch);
+            plan.push((Some(layout), s.result, class.slots));
+        }
+        let scene = Layout::Scene(c.instances);
+        let s = sizes(scene)?;
+        scratch = scratch.max(s.scratch);
+        plan.push((Some(scene), s.result, c.scenes));
+        for class in c.compact {
+            if class.bytes == 0 || class.slots == 0 {
+                return Err(invalid());
+            }
+            plan.push((None, class.bytes, class.slots));
+        }
+        let reserved = plan
+            .iter()
+            .try_fold(scratch, |sum, (_, bytes, n)| {
+                sum.checked_add(bytes.checked_mul(*n as u64)?)
+            })
+            .filter(|v| *v <= c.max_bytes)
+            .ok_or_else(invalid)?;
+        let mut alloc = allocate(scratch)?;
+        let mut slots = Vec::new();
+        let owner = crate::graph::next_id();
+        for (class, bytes, n) in plan {
+            let top = class == Some(scene);
+            let query =
+                !c.compact.is_empty() && matches!(class,Some(Layout::Mesh(m)) if !m.deformable);
+            slots.try_reserve(n).map_err(|_| invalid())?;
+            for _ in 0..n {
+                slots.push(Arc::new(Slot {
+                    native: alloc(top, bytes, query)?,
+                    bytes,
+                    class,
+                    layout: class.unwrap_or(scene),
+                    owner,
+                    children: Vec::with_capacity(if top { c.instances as usize } else { 0 }),
+                    submitted: AtomicBool::new(false),
+                }));
+            }
+        }
+        Ok(Self {
+            owner,
+            slots,
+            records: Vec::with_capacity(c.instances as usize * 64),
+            producers: Vec::with_capacity(c.instances as usize),
+            instances: c.instances,
+            hit_records: c.hit_records,
+            reserved,
+            scratch,
+            query: !c.compact.is_empty(),
+        })
+    }
+    pub fn reserved_bytes(&self) -> u64 {
+        self.reserved
+    }
+    pub fn scratch_bytes(&self) -> u64 {
+        self.scratch
+    }
+    pub fn occupied_bytes(&self) -> u64 {
+        self.slots
+            .iter()
+            .filter(|s| Arc::strong_count(s) > 1)
+            .map(|s| s.bytes)
+            .sum()
+    }
+    pub fn collect(&mut self) {
+        for s in &mut self.slots {
+            if let Some(slot) = Arc::get_mut(s) {
+                slot.children.clear();
+            }
+        }
+    }
+    fn acquire(
+        &mut self,
+        class: Option<Layout>,
+        min: u64,
+        max: u64,
+        layout: Layout,
+    ) -> Result<&mut Arc<Slot>, GraphError> {
+        let index = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.class == class && s.bytes >= min && s.bytes < max && Arc::strong_count(s) == 1
+            })
+            .min_by_key(|(_, s)| s.bytes)
+            .map(|(i, _)| i)
+            .ok_or_else(|| {
+                GraphError::capacity_error(
+                    GraphCapacityKind::InputRecords("AS slots"),
+                    self.slots.len(),
+                    None,
+                )
+            })?;
+        let slot = &mut self.slots[index];
+        let s = Arc::get_mut(slot).expect("pool holds the only reference");
+        s.children.clear();
+        s.layout = layout;
+        *s.submitted.get_mut() = false;
+        Ok(slot)
+    }
+    /// # Safety
+    /// Inputs must remain valid opaque indexed triangles for every execution.
+    /// Positions are finite float3 at offset zero and u32 indices are in range.
+    /// A refit must use the original index values and unchanged topology.
+    pub unsafe fn triangles(
+        &mut self,
+        g: &mut Graph,
+        layout: TriangleLayout,
+        vertices: BufferHandle,
+        indices: BufferHandle,
+        previous: Option<&BottomLevel>,
+    ) -> Result<(BottomLevel, Option<SizeQuery>), GraphError> {
+        if let Some(p) = previous
+            && (p.slot.owner != self.owner
+                || !p.submitted()
+                || !layout.deformable
+                || p.layout() != layout)
+        {
+            return Err(GraphError::invalid_input("invalid AS update source"));
+        }
+        let size = if self.query && !layout.deformable {
+            Some(g.buffer("AS compact size", BufferDesc { size: 8 })?)
+        } else {
+            None
+        };
+        let key = Layout::Mesh(layout);
+        let slot = self.acquire(Some(key), 0, u64::MAX, key)?.clone();
+        let producer = g.acceleration(
+            if previous.is_some() {
+                "BLAS refit"
+            } else {
+                "BLAS build"
+            },
+            Command {
+                dst: slot.clone(),
+                src: previous.map(|p| p.slot.clone()),
+                inputs: Inputs::Mesh {
+                    layout,
+                    vertices: g.buffer_id(vertices)?,
+                    indices: g.buffer_id(indices)?,
+                },
+                query: size.map(|b| b.index),
+            },
+        )?;
+        let query = if let Some(b) = size {
+            Some(SizeQuery {
+                slot: slot.clone(),
+                pass: g.readback_buffer("AS size readback", b, 0, 8)?,
+            })
+        } else {
+            None
+        };
+        Ok((BottomLevel { slot, producer }, query))
+    }
+
+    pub fn compact(
+        &mut self,
+        g: &mut Graph,
+        src: &BottomLevel,
+        size: &CompactSize,
+    ) -> Result<Option<BottomLevel>, GraphError> {
+        if src.slot.owner != self.owner
+            || !src.submitted()
+            || !Arc::ptr_eq(&src.slot, &size.slot)
+            || src.layout().deformable
+        {
+            return Err(GraphError::invalid_input("invalid AS compaction source"));
+        }
+        if !self
+            .slots
+            .iter()
+            .any(|s| s.class.is_none() && s.bytes >= size.bytes && s.bytes < src.bytes())
+        {
+            return Ok(None);
+        }
+        let slot = self
+            .acquire(None, size.bytes, src.bytes(), src.slot.layout)?
+            .clone();
+        let producer = g.acceleration(
+            "BLAS compact",
+            Command {
+                dst: slot.clone(),
+                src: Some(src.slot.clone()),
+                inputs: Inputs::Compact,
+                query: None,
+            },
+        )?;
+        Ok(Some(BottomLevel { slot, producer }))
+    }
+
+    pub fn scene(
+        &mut self,
+        g: &mut Graph,
+        instances: &[Instance],
+        previous: Option<&RayTracingSceneView>,
+    ) -> Result<RayTracingSceneView, GraphError> {
+        let count = instances.len();
+        if count > self.instances as usize {
+            return Err(GraphError::capacity_error(
+                GraphCapacityKind::InputRecords("AS instances"),
+                self.instances as usize,
+                Some(count),
+            ));
+        }
+        if previous.is_some_and(|p| p.slot.owner != self.owner || !p.submitted()) {
+            return Err(GraphError::invalid_input("invalid TLAS source"));
+        }
+        let src = previous
+            .filter(|p| p.slot.children.len() == count)
+            .map(|p| p.slot.clone());
+        self.records.clear();
+        self.producers.clear();
+        for i in instances {
+            let b = &i.blas;
+            if b.slot.owner != self.owner
+                || (!b.submitted() && b.producer.graph != g.graph_id())
+                || i.record_offset >= 1 << 24
+                || i.record_offset
+                    .checked_add(b.layout().triangles)
+                    .is_none_or(|end| end > self.hit_records.get())
+                || !invertible(i.transform)
+            {
+                return Err(GraphError::invalid_input("invalid TLAS instance"));
+            }
+            if !b.submitted() {
+                self.producers.push(b.producer);
+            }
+            self.records
+                .extend(i.transform.into_iter().flatten().flat_map(f32::to_le_bytes));
+            self.records
+                .extend((i.record_offset | (u32::from(i.mask) << 24)).to_le_bytes());
+            self.records.extend(0u32.to_le_bytes());
+            self.records.extend(b.slot.address().to_le_bytes());
+        }
+        if count == 0 {
+            self.records.resize(64, 0);
+        }
+        // Graph capacity is per distinct producer, independent of instancing.
+        self.producers.sort_unstable_by_key(|pass| pass.index);
+        self.producers.dedup();
+        for &pass in &self.producers {
+            g.check_as_dependency(pass, self.producers.len())?;
+        }
+        let input = g.buffer(
+            "AS instances",
+            BufferDesc {
+                size: u64::from(self.instances) * 64,
+            },
+        )?;
+        g.upload_buffer("AS instance upload", input, 0, &self.records)?;
+        let class = Layout::Scene(self.instances);
+        let bound = self.hit_records;
+        let dst = self.acquire(Some(class), 0, u64::MAX, Layout::Scene(count as u32))?;
+        Arc::get_mut(dst)
+            .unwrap()
+            .children
+            .extend(instances.iter().map(|i| i.blas.clone()));
+        let producer = g.acceleration(
+            if src.is_some() {
+                "TLAS update"
+            } else {
+                "TLAS build"
+            },
+            Command {
+                dst: dst.clone(),
+                src,
+                inputs: Inputs::Scene {
+                    instances: input.index,
+                    count: count as u32,
+                },
+                query: None,
+            },
+        )?;
+        let slot = dst.clone();
+        for &pass in &self.producers {
+            g.depends_on(producer, pass)?;
+        }
+        Ok(RayTracingSceneView {
+            slot,
+            producer,
+            bound,
+        })
+    }
+}
+
+pub fn invertible(transform: [[f32; 4]; 3]) -> bool {
+    if transform.iter().flatten().any(|x| !x.is_finite()) {
+        return false;
+    }
+    let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = transform;
+    (a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)).is_normal()
+}

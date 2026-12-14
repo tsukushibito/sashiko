@@ -253,6 +253,8 @@ pub enum AccessPurpose {
     Index,
     /// Device reads of a renderer-encoded indirect argument buffer.
     Indirect,
+    /// Geometry and instance data read by a hardware AS build.
+    AccelerationInput,
     ColorAttachment,
     ColorResolve,
     DepthAttachment,
@@ -418,6 +420,8 @@ pub(crate) struct IndirectDrawOperands {
     )
 )]
 pub(crate) enum Operation {
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    Acceleration(crate::acceleration::Command),
     UploadBuffer {
         dst: usize,
         offset: u64,

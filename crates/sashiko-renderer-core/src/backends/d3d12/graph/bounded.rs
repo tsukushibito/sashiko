@@ -289,6 +289,18 @@ fn requirements_inner(
                 super::raster::use_image(graph, *src, resource_map, storage)?;
                 super::raster::use_image(graph, *dst, resource_map, storage)?;
             }
+            Operation::Acceleration(_) => {
+                for a in graph.data().accesses(pass) {
+                    use_buffer(
+                        graph,
+                        a.resource,
+                        resource_map,
+                        &mut used,
+                        capacity.buffer_bytes,
+                        capacity.buffers,
+                    )?;
+                }
+            }
             Operation::Dispatch {
                 program,
                 bindings,
@@ -807,6 +819,9 @@ pub(super) fn prepare(
                     source,
                     destination,
                 } => super::raster::copy_image(work.slot_mut(), *src, *dst, *source, *destination),
+                Operation::Acceleration(cmd) => {
+                    super::super::acceleration::record(work.slot_mut(), &owner, cmd)?
+                }
                 Operation::Dispatch { .. } => super::super::compute::record(
                     work.slot_mut(),
                     &owner,

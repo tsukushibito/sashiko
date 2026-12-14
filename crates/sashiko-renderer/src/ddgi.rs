@@ -4,6 +4,10 @@
 //! Preparation selects the shader variants and resource contracts in
 //! `kernels`. The resulting `plan` drives both reservation and recording.
 //! `layout` defines buffer footprints and the observation key.
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+mod surfaces;
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+pub use surfaces::DdgiSurfaces;
 mod kernels;
 mod layout;
 mod placement;
@@ -84,6 +88,7 @@ pub struct DdgiObservation {
 }
 pub struct PreparedDdgi {
     plan: Plan,
+    reset_graph: Option<u64>,
     tracking: Option<DdgiTracking>,
     upload: Vec<[u8; 4]>,
     ray_bytes: u64,
@@ -117,7 +122,27 @@ impl PreparedDdgi {
         placement: &DdgiPlacement,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
+        if placement.triangles != scene.primitive_count().get() as usize {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "DDGI surface geometry count",
+            ));
+        }
         Self::build(Backend::Hardware(&scene), placement, receiver_groups)
+    }
+
+    /// Probe seeding uses the supplied reference geometry. Dynamic hit indices
+    /// address the manager's fixed-size record table, including unused ranges.
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    pub fn new_managed(
+        view: &crate::acceleration::RayTracingSceneView,
+        placement: &DdgiPlacement,
+        receiver_groups: u32,
+    ) -> Result<Self, ShaderImportError> {
+        Self::build(
+            Backend::Hardware(&view.binding()),
+            placement,
+            receiver_groups,
+        )
     }
 
     /// Use the compute path on Vulkan, D3D12 or WebGPU. No acceleration structures, device
@@ -160,6 +185,7 @@ impl PreparedDdgi {
         let profile = Profile::new(backend, placement, receiver_groups)?;
         Ok(Self {
             plan: Plan::prepare(&profile)?,
+            reset_graph: None,
             tracking: placement.tracking,
             volume: placement.volume,
             ray_bytes: profile.ray_bytes,
@@ -223,6 +249,14 @@ impl PreparedDdgi {
                 "camera anchor required for scrolling DDGI",
             ));
         }
+        let lighting = if self.reset_graph == Some(g.graph_id()) {
+            DdgiLighting {
+                frame: 0,
+                ..lighting
+            }
+        } else {
+            lighting
+        };
         let snapshot = self.volume.frame_bytes(lighting)?;
         g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
         self.plan.update(g, b, None)
@@ -267,6 +301,14 @@ impl PreparedDdgi {
                 "DDGI convergence state does not match layout",
             ));
         }
+        let lighting = if self.reset_graph == Some(g.graph_id()) {
+            DdgiLighting {
+                frame: 0,
+                ..lighting
+            }
+        } else {
+            lighting
+        };
         let snapshot = self.volume.frame_bytes(lighting)?;
         self.upload[..FRAME_BYTES as usize / 4]
             .as_flattened_mut()

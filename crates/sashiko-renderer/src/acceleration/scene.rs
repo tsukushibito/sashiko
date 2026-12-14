@@ -1,0 +1,201 @@
+//! Bounded placement table. A mesh/LOD/pose tuple has exactly one BLAS.
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+fn generation() -> u64 {
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |x| x.checked_add(1))
+        .expect("scene generations exhausted")
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlasHandle {
+    pub(super) index: usize,
+    generation: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RayTracingInstanceId {
+    index: usize,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Geometry {
+    pub mesh: MeshHandle,
+    pub lod: u16,
+    pub pose: Option<SkinPoseId>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub blas: BlasHandle,
+    /// Row-major object-to-world affine transform.
+    pub transform: [[f32; 4]; 3],
+    pub record_offset: u32,
+    pub mask: u8,
+}
+impl Placement {
+    pub fn new(blas: BlasHandle, record_offset: u32) -> Self {
+        Self {
+            blas,
+            record_offset,
+            mask: 255,
+            transform: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+        }
+    }
+}
+pub(super) struct Entry {
+    pub handle: BlasHandle,
+    pub geometry: Geometry,
+    refs: usize,
+}
+pub struct RayTracingScene {
+    pub(super) revision: u64,
+    pub(super) meshes: Vec<Option<Entry>>,
+    pub(super) placements: Vec<Option<(RayTracingInstanceId, Placement)>>,
+    lookup: std::collections::HashMap<Geometry, BlasHandle>,
+}
+impl RayTracingScene {
+    pub fn new(meshes: usize, instances: usize) -> Self {
+        Self {
+            revision: generation(),
+            meshes: (0..meshes).map(|_| None).collect(),
+            placements: vec![None; instances],
+            lookup: std::collections::HashMap::with_capacity(meshes),
+        }
+    }
+    pub fn register(&mut self, geometry: Geometry) -> Result<BlasHandle, GraphError> {
+        if let Some(&handle) = self.lookup.get(&geometry) {
+            return Ok(handle);
+        }
+        let index = self
+            .meshes
+            .iter()
+            .position(Option::is_none)
+            .ok_or_else(|| capacity("BLAS cache", self.meshes.len()))?;
+        let handle = BlasHandle {
+            index,
+            generation: generation(),
+        };
+        self.meshes[index] = Some(Entry {
+            handle,
+            geometry,
+            refs: 0,
+        });
+        self.lookup.insert(geometry, handle);
+        Ok(handle)
+    }
+    fn get(&self, h: BlasHandle) -> Result<&Entry, GraphError> {
+        self.meshes
+            .get(h.index)
+            .and_then(Option::as_ref)
+            .filter(|e| e.handle == h)
+            .ok_or_else(|| GraphError::invalid_input("stale or foreign BLAS handle"))
+    }
+    pub fn unregister(&mut self, h: BlasHandle) -> Result<(), GraphError> {
+        let entry = self.get(h)?;
+        if entry.refs != 0 {
+            return Err(GraphError::invalid_input("BLAS still has placements"));
+        }
+        let geometry = entry.geometry;
+        self.lookup.remove(&geometry);
+        self.meshes[h.index] = None;
+        Ok(())
+    }
+    fn validate(&self, p: Placement) -> Result<(), GraphError> {
+        self.get(p.blas)?;
+        if p.record_offset >= 1 << 24 || !core_as::invertible(p.transform) {
+            return Err(GraphError::invalid_input("invalid ray placement"));
+        }
+        Ok(())
+    }
+    pub fn add(&mut self, p: Placement) -> Result<RayTracingInstanceId, GraphError> {
+        self.validate(p)?;
+        let index = self
+            .placements
+            .iter()
+            .position(Option::is_none)
+            .ok_or_else(|| capacity("TLAS instances", self.placements.len()))?;
+        let id = RayTracingInstanceId {
+            index,
+            generation: generation(),
+        };
+        self.placements[index] = Some((id, p));
+        self.meshes[p.blas.index].as_mut().unwrap().refs += 1;
+        self.invalidate();
+        Ok(id)
+    }
+    pub fn placement(&self, id: RayTracingInstanceId) -> Result<Placement, GraphError> {
+        self.placements
+            .get(id.index)
+            .copied()
+            .flatten()
+            .filter(|(i, _)| *i == id)
+            .map(|(_, p)| p)
+            .ok_or_else(|| GraphError::invalid_input("stale or foreign ray instance"))
+    }
+    pub fn update(&mut self, id: RayTracingInstanceId, p: Placement) -> Result<(), GraphError> {
+        let old = self.placement(id)?;
+        if p == old {
+            return Ok(());
+        }
+        self.validate(p)?;
+        self.meshes[old.blas.index].as_mut().unwrap().refs -= 1;
+        self.meshes[p.blas.index].as_mut().unwrap().refs += 1;
+        self.placements[id.index] = Some((id, p));
+        self.invalidate();
+        Ok(())
+    }
+    pub fn remove(&mut self, id: RayTracingInstanceId) -> Result<(), GraphError> {
+        let old = self.placement(id)?;
+        self.meshes[old.blas.index].as_mut().unwrap().refs -= 1;
+        self.placements[id.index] = None;
+        self.invalidate();
+        Ok(())
+    }
+    /// Signal a material change without changing the geometry.
+    pub fn invalidate(&mut self) {
+        self.revision = generation();
+    }
+    pub(super) fn active(&self, index: usize) -> Option<&Entry> {
+        self.meshes[index].as_ref().filter(|e| e.refs > 0)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        mesh::{MeshCapacity, MeshData},
+        pbr::PbrVertex,
+    };
+    #[test]
+    fn shares_only_matching_versions_and_rejects_dangling_references() {
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 1,
+        })
+        .unwrap();
+        let v = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2]).unwrap();
+        let mesh = meshes
+            .create(MeshData::pbr(&[v; 3], &[0, 1, 2]).unwrap())
+            .unwrap();
+        let geo = Geometry {
+            mesh,
+            lod: 0,
+            pose: None,
+        };
+        let mut s = RayTracingScene::new(2, 2);
+        let a = s.register(geo).unwrap();
+        let b = s.register(Geometry { lod: 1, ..geo }).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a, s.register(geo).unwrap());
+        let p = s.add(Placement::new(a, 0)).unwrap();
+        let q = s.add(Placement::new(a, 1)).unwrap();
+        assert!(s.add(Placement::new(b, 2)).is_err());
+        s.update(p, Placement::new(b, 0)).unwrap();
+        assert!(s.unregister(a).is_err());
+        s.remove(q).unwrap();
+        s.unregister(a).unwrap();
+        assert_ne!(a, s.register(geo).unwrap());
+        assert!(s.update(p, Placement::new(a, 0)).is_err());
+        assert!(s.remove(q).is_err());
+    }
+}

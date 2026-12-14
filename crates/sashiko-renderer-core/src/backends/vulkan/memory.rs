@@ -36,6 +36,7 @@ impl Error for AllocatorInitError {
 pub(super) struct MemoryOwner {
     pub(super) raw: vk_mem::Allocator,
     pub(super) device: VulkanDevice,
+    pub(super) address: bool,
 }
 
 pub(super) struct VulkanAllocator {
@@ -43,7 +44,14 @@ pub(super) struct VulkanAllocator {
 }
 
 impl VulkanAllocator {
+    #[cfg(test)]
     pub(super) fn new(device: VulkanDevice) -> Result<Self, AllocatorInitError> {
+        Self::with_address(device, false)
+    }
+    pub(super) fn with_address(
+        device: VulkanDevice,
+        address: bool,
+    ) -> Result<Self, AllocatorInitError> {
         let mut create_info = vk_mem::AllocatorCreateInfo::new(
             device.instance_raw(),
             device.raw(),
@@ -51,6 +59,9 @@ impl VulkanAllocator {
         );
         // Both an owned and a host-supplied instance support this 1.3 baseline.
         create_info.vulkan_api_version = REQUIRED_API;
+        if address {
+            create_info.flags |= vk_mem::AllocatorCreateFlags::BUFFER_DEVICE_ADDRESS;
+        }
         #[cfg(feature = "memory-profiling")]
         let host_callbacks = profiling::host_callbacks();
         #[cfg(feature = "memory-profiling")]
@@ -82,7 +93,11 @@ impl VulkanAllocator {
             error
         })?;
         let allocator = Self {
-            owner: Arc::new(MemoryOwner { raw, device }),
+            owner: Arc::new(MemoryOwner {
+                raw,
+                device,
+                address,
+            }),
         };
         tracing::info!(target: LOG_TARGET, device = allocator.owner.device.name(),
             device_type = ?allocator.owner.device.device_type(), vulkan_api = "1.3",

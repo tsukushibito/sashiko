@@ -167,6 +167,10 @@ impl GeometryData {
     pub fn storage_byte_len(&self) -> u64 {
         self.storage.as_ref().map_or(0, |v| v.len() as u64)
     }
+    /// Inspect immutable CPU records once when establishing a position layout.
+    pub fn vertex_bytes(&self) -> &[u8] {
+        &self.vertices
+    }
     pub fn vertex_stride(&self) -> u32 {
         self.vertex_stride
     }

@@ -4,6 +4,7 @@ use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKin
 use std::sync::Arc;
 use std::{borrow::Cow, fmt};
 
+pub(crate) mod acceleration;
 mod compute;
 mod device;
 mod diagnostics;

@@ -1,0 +1,28 @@
+#version 460
+// Keep the BRDF payload, replacing just the oriented world-space face normal.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Positions { uint vertices[]; };
+layout(std430, binding = 1) readonly buffer Topology { uint indices[]; };
+layout(std430, binding = 2) readonly buffer Instance { vec4 rows[3]; uvec4 rangeInfo; };
+layout(std430, binding = 3) buffer Surfaces { vec4 world[]; };
+
+vec3 position(uint id, uint stride) {
+    uint i = id * stride;
+    return uintBitsToFloat(uvec3(vertices[i], vertices[i+1], vertices[i+2]));
+}
+vec3 vectorToWorld(vec3 v) {
+    return vec3(dot(rows[0].xyz,v), dot(rows[1].xyz,v), dot(rows[2].xyz,v));
+}
+void main() {
+    uint tri = gl_GlobalInvocationID.x;
+    uint stride = rangeInfo.x;
+    uint base = rangeInfo.y;
+    uint capacity = uint(world.length()) / 2;
+    if (stride < 3 || base >= capacity || tri >= capacity-base || tri >= uint(indices.length())/3) return;
+    uvec3 ids = uvec3(indices[3*tri],indices[3*tri+1],indices[3*tri+2]);
+    if (any(greaterThanEqual(ids,uvec3(uint(vertices.length()) / stride)))) return;
+    vec3 a = position(ids.x,stride);
+    vec3 n = cross(vectorToWorld(position(ids.y,stride)-a), vectorToWorld(position(ids.z,stride)-a));
+    float len = length(n);
+    if (len > 0. && !isinf(len)) world[2*(base+tri)].xyz = n/len;
+}

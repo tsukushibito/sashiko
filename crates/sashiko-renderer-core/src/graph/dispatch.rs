@@ -267,7 +267,11 @@ impl Graph {
         bindings: &[Binding],
         active_grid: Option<[u32; 2]>,
     ) -> Result<PassHandle, GraphError> {
-        self.build_pass(name, |graph| {
+        #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+        if let Some(producer) = program.ray_query_scene().and_then(|s| s.producer) {
+            self.check_as_dependency(producer, 1)?;
+        }
+        let pass = self.build_pass(name, |graph| {
             let contract = program.dispatch_contract();
             let first_access = graph.data().accesses.len();
             let buffer_grid = BufferGrid::from_dispatch(contract.workgroups, active_grid)?;
@@ -309,7 +313,12 @@ impl Graph {
                 accesses,
                 false,
             ))
-        })
+        })?;
+        #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+        if let Some(producer) = program.ray_query_scene().and_then(|s| s.producer) {
+            self.depends_on(pass, producer)?;
+        }
+        Ok(pass)
     }
 
     fn validate_dispatch_image_layouts(

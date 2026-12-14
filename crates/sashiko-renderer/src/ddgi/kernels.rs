@@ -57,7 +57,7 @@ impl<'a> Profile<'a> {
             }
             Backend::Sdf(data) => (data.triangle_count() as u32, data.bytes().len() as u64),
         };
-        if placement.triangles != triangles as usize {
+        if sdf && placement.triangles != triangles as usize {
             return Err(ShaderImportError::InvalidDescriptor(
                 "DDGI surface geometry count",
             ));
@@ -142,7 +142,7 @@ fn bytes(name: &str, ext: &str) -> Option<&'static [u8]> {
     include!(concat!(env!("OUT_DIR"), "/ddgi_shaders.rs"))
 }
 
-fn binaries(name: &str) -> ShaderBinaries<&'static [u8]> {
+pub(super) fn binaries(name: &str) -> ShaderBinaries<&'static [u8]> {
     // Instrumentation is Vulkan-only. Other backends run the corresponding
     // non-instrumented code and never write the optional counters.
     #[cfg(feature = "vulkan-diagnostics")]

@@ -96,6 +96,8 @@ fn indexed_bounds(
     Bounds::new(min, max)
 }
 struct Layout {
+    #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+    ray_vertices: Option<u32>,
     shadow_envelope: Option<crate::pbr::ShadowCapsule>,
     position_at_start: bool,
     skin: Option<Arc<skin::Skin>>,
@@ -108,6 +110,21 @@ struct Layout {
 impl MeshData {
     fn into_parts(self) -> (GeometryData, Arc<Layout>) {
         let layout = Layout {
+            #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+            ray_vertices: {
+                let stride = self.geometry.vertex_stride() as usize;
+                (stride >= 12
+                    && stride.is_multiple_of(4)
+                    && self.geometry.vertex_bytes().chunks_exact(stride).all(|v| {
+                        v[..12]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .all(|b| f32::from_le_bytes(*b).is_finite())
+                    }))
+                .then(|| u32::try_from(self.geometry.vertex_count()).ok())
+                .flatten()
+            },
             position_at_start: self.attributes.iter().any(|a| {
                 a.location == 0
                     && a.offset == 0
@@ -188,6 +205,31 @@ pub struct Meshes {
     batch: UploadBatch,
 }
 impl Meshes {
+    #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+    pub fn ray_layout(
+        &self,
+        mesh: MeshHandle,
+        deformable: bool,
+    ) -> Result<crate::core::acceleration::TriangleLayout, GraphError> {
+        let asset = self
+            .assets
+            .get(&mesh)
+            .ok_or_else(|| GraphError::invalid_input("unknown ray mesh"))?;
+        let l = asset.drawable_layout();
+        if !l.position_at_start || (deformable && l.skin.is_none()) {
+            return Err(GraphError::invalid_input(
+                "expected indexed mesh with position at offset zero",
+            ));
+        }
+        Ok(crate::core::acceleration::TriangleLayout {
+            vertices: l
+                .ray_vertices
+                .ok_or_else(|| GraphError::invalid_input("invalid AS vertex data"))?,
+            triangles: l.index_count / 3,
+            stride: l.vertex_stride,
+            deformable,
+        })
+    }
     pub(crate) fn geometry(&self, mesh: MeshHandle) -> Result<&GeometryData, GraphError> {
         self.registry
             .geometry(mesh)

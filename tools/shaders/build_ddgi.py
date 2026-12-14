@@ -91,6 +91,8 @@ def main():
     tools = Path(__file__).resolve().parent
     shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
     variants = {
+        "as-surfaces": [""],
+        "as-intersect": [""],
         "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics", "regional", "regional-metrics"],
         "blend": ["", "tracked", "variability", "regional", "regional-radiance"],
         "regional-select": [""],
@@ -146,7 +148,7 @@ def main():
     for stage, prefixes in variants.items():
         for prefix in prefixes:
             defs = []
-            traces = stage in ("trace", "sample", "relocate", "paper-pilot", "paper-dynamic") or (
+            traces = stage in ("as-intersect", "trace", "sample", "relocate", "paper-pilot", "paper-dynamic") or (
                 stage == "paper-walk" and prefix != "dynamic"
             )
             name = prefix
@@ -198,7 +200,7 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 scratch = Path(tmp)
                 files.add(dxil(shaders / output, scratch, traces))
-                if not traces and (stage != "blend" or prefix.startswith("sdf")):
+                if not traces and stage != "as-surfaces" and (stage != "blend" or prefix.startswith("sdf")):
                     files.add(wgsl(stage, defs, shaders / output, scratch, args.naga))
     inventory = {}
     for name in sorted(files):

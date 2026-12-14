@@ -238,6 +238,7 @@ impl Snapshot {
 /// Recording operands contain no CPU upload payload. The shared input's last
 /// owner can disappear as soon as staging/provenance no longer needs it.
 enum PreparedOperation {
+    Acceleration(crate::acceleration::Command),
     UploadBuffer {
         dst: usize,
         offset: u64,
@@ -286,6 +287,7 @@ enum PreparedOperation {
 impl PreparedOperation {
     fn from_graph(graph: &CompiledGraph, operation: &Operation) -> Result<Self, RuntimeError> {
         Ok(match *operation {
+            Operation::Acceleration(ref cmd) => Self::Acceleration(cmd.clone()),
             Operation::UploadBuffer { dst, offset, .. } => Self::UploadBuffer {
                 dst,
                 offset,
@@ -854,6 +856,7 @@ impl GraphWork {
                                 })?;
                         readbacks.push((index, Some(range)));
                     }
+                    Operation::Acceleration(cmd) => super::super::acceleration::check(&owner, cmd)?,
                     Operation::Dispatch {
                         scene,
                         program,
@@ -1115,6 +1118,11 @@ fn usage(purpose: AccessPurpose, stages: crate::program::ShaderStages) -> Use {
         Index => (
             vk::PipelineStageFlags2::INDEX_INPUT,
             vk::AccessFlags2::INDEX_READ,
+            vk::ImageLayout::UNDEFINED,
+        ),
+        AccelerationInput => (
+            vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_BUILD_KHR,
+            vk::AccessFlags2::SHADER_READ,
             vk::ImageLayout::UNDEFINED,
         ),
         Indirect => (

@@ -306,6 +306,11 @@ impl TransferPayload for GraphWork {
                         device.raw().cmd_begin_rendering(command, &info);
                         device.raw().cmd_end_rendering(command);
                     }
+                    PreparedOperation::Acceleration(cmd) => {
+                        super::super::super::acceleration::record(cmd, command, |i| {
+                            self.physical[i].as_ref().unwrap().buffer().handle
+                        });
+                    }
                     PreparedOperation::Dispatch { workgroups } => {
                         self.compute.as_ref().unwrap().record(
                             command,
@@ -337,6 +342,13 @@ impl TransferPayload for GraphWork {
     }
 
     fn submitted(&mut self) {
+        if self.plan.as_ref().is_some_and(|plan| plan.data().builds_as) {
+            for p in &self.passes {
+                if let PreparedOperation::Acceleration(c) = &p.operation {
+                    c.accept();
+                }
+            }
+        }
         // No allocation, logging or application callbacks at this commit point.
         let data = &mut **self.data.as_mut().unwrap();
         for index in 0..data.active_resources {

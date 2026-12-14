@@ -94,7 +94,8 @@ fn ddgi_shaders() {
             "wgsl" => env::var_os("CARGO_FEATURE_WEBGPU").is_some(),
             _ => false,
         };
-        if !enabled
+        if name == "as-intersect"
+            || !enabled
             || (name.contains("metrics-")
                 && env::var_os("CARGO_FEATURE_VULKAN_DIAGNOSTICS").is_none())
         {

@@ -1,0 +1,14 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// Acceptance fixture only. One deterministic ray for build/refit/copy comparisons.
+layout(local_size_x=1) in;
+layout(binding=15) uniform accelerationStructureEXT scene;
+layout(std430,binding=0) writeonly buffer Result { vec4 hit; };
+void main() {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT,255,vec3(0.25,0.25,10.),0.001,vec3(0.,0.,-1.),100.);
+    while(rayQueryProceedEXT(q)) {}
+    hit = vec4(-1.);
+    if(rayQueryGetIntersectionTypeEXT(q,true) != gl_RayQueryCommittedIntersectionNoneEXT)
+        hit = vec4(rayQueryGetIntersectionTEXT(q,true),float(rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)),float(rayQueryGetIntersectionPrimitiveIndexEXT(q,true)),1.);
+}

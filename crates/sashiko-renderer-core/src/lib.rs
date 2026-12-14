@@ -17,6 +17,8 @@ extern crate self as sashiko_renderer_core;
 #[path = "../fixtures/image_transform.rs"]
 mod image_transform;
 
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+pub mod acceleration;
 pub mod capacity;
 pub mod geometry;
 pub mod graph;

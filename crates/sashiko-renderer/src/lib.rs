@@ -56,6 +56,8 @@
 /// Shared graph, runtime and native interoperation APIs used by drawing passes.
 pub use sashiko_renderer_core as core;
 
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+pub mod acceleration;
 pub mod canvas;
 #[cfg(any(
     feature = "vulkan",

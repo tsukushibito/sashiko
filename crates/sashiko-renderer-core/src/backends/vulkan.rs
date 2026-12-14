@@ -1,5 +1,6 @@
 //! Private Vulkan bootstrap, memory ownership, and single-queue transfers.
 
+pub(crate) mod acceleration;
 mod buffer;
 mod device;
 pub use device::{VulkanHostDevice, VulkanHostFeatures};
