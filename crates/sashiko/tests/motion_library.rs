@@ -3,6 +3,56 @@ use sashiko::animation::{AnimationLibrary, PoseWorkspace};
 use sashiko_asset::Digest;
 use std::{collections::HashMap, io, sync::Arc};
 
+#[test]
+fn selected_captures_follow_distinct_human_and_quadruped_rest_lengths()
+-> Result<(), Box<dyn std::error::Error>> {
+    use glam::{Mat4, Vec3};
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/characters");
+    let mut library = AnimationLibrary::new(150_000);
+    for (name, count, gait, joint) in [
+        ("traveller", 53, "walk", "foot_l"),
+        ("primary", 62, "walk", "foot_l"),
+        ("fox", 24, "prowl", "b_LeftHand_011"),
+        ("shepherd", 31, "prowl", "Front_Paw_L"),
+    ] {
+        let set = library.open(&folder.join(format!("{name}.json")), &[])?;
+        let mesh = set.load_mesh(|key| std::fs::read(folder.join(key)))?;
+        let rig = set.rig();
+        assert_eq!(rig.skeleton().joint_count(), count);
+        assert_eq!(mesh.palette_len(), count);
+        let mut pose = PoseWorkspace::all(rig.skeleton());
+        let pos = |m: [[f32; 4]; 4]| Mat4::from_cols_array_2d(&m).w_axis.truncate();
+        let foot = rig.joint(joint).unwrap();
+        let parent = rig.skeleton().parents()[foot].unwrap();
+        let expected =
+            pos(rig.bind_matrix(parent).unwrap()).distance(pos(rig.bind_matrix(foot).unwrap()));
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for action in set.names() {
+            let clip = set.clip(action)?;
+            for frame in 0..clip.timeline().frames() {
+                clip.sample_at(frame as u64, clip.timeline().sample_rate())
+                    .evaluate(&mut pose)?;
+                let ankle = pos(pose.joint(foot).unwrap());
+                let knee = pos(pose.joint(parent).unwrap());
+                assert!(
+                    (ankle.distance(knee) - expected).abs() < 1e-5,
+                    "{name}/{action}"
+                );
+                if action == gait {
+                    min = min.min(ankle);
+                    max = max.max(ankle);
+                }
+            }
+        }
+        assert!(max.z - min.z > 0.25 && max.y - min.y > 0.04, "{name}");
+        if name == "primary" {
+            assert!(set.clip("roll").is_err());
+        }
+    }
+    Ok(())
+}
+
 type Files = HashMap<String, Vec<u8>>;
 fn asset(files: &mut Files, ext: &str, data: Vec<u8>) -> Digest {
     let digest = Digest::of(&data);
