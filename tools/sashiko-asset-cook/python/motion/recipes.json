@@ -62,6 +62,7 @@
   "clips": {
     "idle": {"file":"Neutral_ID.bvh","profile":"100style","range":[1256,1496],"loop":true,"center":true,"ground":true},
     "walk": {"file":"Neutral_FW.bvh","profile":"100style","range":[575,656],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
+    "turn": {"file":"Neutral_FW.bvh","profile":"100style","range":[1523,1608],"extract_turn":true,"ground":true},
     "run": {"file":"Neutral_FR.bvh","profile":"100style","range":[495,543],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
     "back": {"file":"Neutral_BW.bvh","profile":"100style","range":[517,591],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
     "left": {"file":"Neutral_SW.bvh","profile":"100style","range":[609,678],"loop":true,"center":true,"ground":true,"steps":true,"extract":true},
@@ -76,7 +77,7 @@
     "bound": {"file":"fox.glb","scale":0.01,"profile":"fox","action":"Run","loop":true}
   },
   "targets": {
-    "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate"]},
+    "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"]},
     "primary": {"model":"primary","profile":"human","clips":["idle","walk","run"]},
     "fox": {"model":"fox.glb","scale":0.01,"profile":"fox","clips":["survey","prowl","bound"]},
     "shepherd": {"model":"dog.glb","profile":"shepherd","clips":["survey","prowl","bound"]}

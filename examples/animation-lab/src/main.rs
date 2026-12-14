@@ -1,0 +1,122 @@
+//! Two skeleton pairs and a swept, fixed-target root-motion comparison.
+//! The same simulation drives the native viewer and the portable checks.
+#[cfg(all(windows, feature = "desktop"))]
+mod desktop;
+mod lab;
+mod trial;
+
+use lab::{Bank, Lab, Mode};
+use sashiko::animation::RootMotion;
+use std::{num::NonZeroU32, path::Path};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../characters");
+
+fn main() -> Result<()> {
+    let bank = Bank::load(Path::new(DATA))?;
+    #[cfg(all(windows, feature = "desktop"))]
+    if !std::env::args().any(|s| s == "--check") {
+        return desktop::run(&bank);
+    }
+    check(&bank)
+}
+
+fn check(bank: &Bank) -> Result<()> {
+    let mut lab = Lab::new(bank)?;
+    for mode in [Mode::Human, Mode::Quadruped] {
+        for index in 0..3 {
+            lab.select(mode, index, false)?;
+            let mut worst = 0_f32;
+            let mut locked = [0_u8; 2];
+            let mut limits = 0;
+            let mut samples = 0;
+            for _ in 0..2 * lab.duration() {
+                for (actor, mask) in lab.pair().iter().zip(&mut locked) {
+                    for (leg, foot) in actor.feet.feet().enumerate() {
+                        if let Some(anchor) = foot.target {
+                            if foot.limited {
+                                limits += 1;
+                                continue;
+                            }
+                            *mask |= 1 << leg;
+                            samples += 1;
+                            worst = worst.max((anchor - foot.sole).length());
+                        }
+                    }
+                }
+                lab.step()?;
+            }
+            let expected = if mode == Mode::Human { 3 } else { 15 };
+            let [a, b] = lab.pair();
+            println!(
+                "{mode:?} {}  {} / {} joints  {samples} stance samples  {limits} limited  max {worst:.7} m",
+                lab.clip_name(),
+                a.set.rig().skeleton().joint_count(),
+                b.set.rig().skeleton().joint_count()
+            );
+            if limits != 0 || locked != [expected; 2] || worst >= 0.01 {
+                return Err(format!(
+                    "{} contact error, planted masks {locked:?}",
+                    lab.clip_name()
+                )
+                .into());
+            }
+        }
+    }
+    for index in 0..3 {
+        lab.select(Mode::Target, index, false)?;
+        let end = lab.duration();
+        let mut distance = f64::INFINITY;
+        let mut yaw = f64::INFINITY;
+        let mut touch = None;
+        let mut authored = RootMotion::IDENTITY;
+        for _ in 1..end {
+            lab.step()?;
+            let trial = lab.trial.as_ref().unwrap();
+            if lab.tick == trial.end {
+                (distance, yaw) = trial.error();
+                authored = trial.nominal;
+            }
+            if let Some(d) = trial.contact_error(&lab.actors[1], lab.tick)
+                && touch.replace(d).is_some()
+            {
+                return Err("duplicate reach".into());
+            }
+        }
+        println!(
+            "{}  authored {authored:.3?}  target error {distance:.7} m  {yaw:.5} deg  hand {touch:?} m",
+            lab.clip_name()
+        );
+        if distance >= 0.01 || yaw >= 1. || (index == 0 && !touch.is_some_and(|d| d < 0.01)) {
+            return Err("failed fixed-target approach".into());
+        }
+        if index < 2 {
+            lab.select(Mode::Target, index, true)?;
+            for _ in 1..end {
+                lab.step()?;
+            }
+            let trial = lab.trial.as_ref().unwrap();
+            if !trial.blocked || !trial.warp.is_cancelled() || trial.actual.translation[2] > 0.55 {
+                return Err("missed capsule obstruction".into());
+            }
+            println!(
+                "{} blocked at {:.3} m",
+                lab.clip_name(),
+                trial.actual.translation[2]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exercise_the_same_fixed_ticks_as_the_viewer() -> Result<()> {
+        let bank = Bank::load(Path::new(DATA))?;
+        check(&bank)
+    }
+}

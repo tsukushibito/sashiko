@@ -1,0 +1,278 @@
+use super::{RATE, Result, trial::Trial};
+use sashiko::{
+    animation::{
+        AnimationLibrary, FootPlacement, FootSupport, LegChain, LocalBuffer, MotionSet,
+        PlantSettings, PoseWorkspace, RootMotion,
+    },
+    math::{Pose3, Vec3},
+    physics::{BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
+};
+use std::path::Path;
+
+const HUMAN: [&str; 3] = ["idle", "walk", "run"];
+const QUAD: [&str; 3] = ["survey", "prowl", "bound"];
+const ACTION: [&str; 3] = ["approach", "lunge", "turn"];
+pub const MODELS: [&str; 4] = ["primary", "traveller", "fox", "shepherd"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Human,
+    Quadruped,
+    Target,
+}
+
+pub struct Bank {
+    pub sets: [MotionSet; 4],
+    floor: PhysicsWorld,
+    blocked: PhysicsWorld,
+    motor: CapsuleMotor,
+}
+
+impl Bank {
+    pub fn load(folder: &Path) -> Result<Self> {
+        let mut library = AnimationLibrary::new(100_000);
+        let mut load = |i: usize, names: &[&str]| {
+            library.open(&folder.join(format!("{}.json", MODELS[i])), names)
+        };
+        let sets = [
+            load(0, &HUMAN)?,
+            load(1, &["idle", "walk", "run", "resonate", "turn"])?,
+            load(2, &QUAD)?,
+            load(3, &QUAD)?,
+        ];
+        let ground = || -> Result<PhysicsWorld> {
+            let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+            world.add_box(
+                Pose3::from_translation(-Vec3::Y),
+                Vec3::new(12., 1., 12.),
+                BodyKind::Fixed,
+            )?;
+            Ok(world)
+        };
+        let mut blocked = ground()?;
+        blocked.add_box(
+            Pose3::from_translation(Vec3::new(0., 0.65, 0.90)),
+            Vec3::new(1., 0.65, 0.08),
+            BodyKind::Fixed,
+        )?;
+        Ok(Self {
+            sets,
+            floor: ground()?,
+            blocked,
+            motor: CapsuleMotor::new(0.30, 1.78, 0.2, 0.85, 0.2)?,
+        })
+    }
+}
+
+pub struct Actor<'a> {
+    pub set: &'a MotionSet,
+    pub pose: PoseWorkspace,
+    pub feet: FootPlacement<ColliderId>,
+    pub root: Pose3,
+}
+
+impl<'a> Actor<'a> {
+    fn new(set: &'a MotionSet, quad: bool) -> Result<Self> {
+        let roles: &[&str] = if quad {
+            &["front_l", "front_r", "hind_l", "hind_r"]
+        } else {
+            &["leg_l", "leg_r"]
+        };
+        let rig = set.rig();
+        let legs = roles
+            .iter()
+            .map(|&key| {
+                let bend = if key.starts_with("front") {
+                    -Vec3::Z
+                } else {
+                    Vec3::Z
+                };
+                Ok(LegChain::from_chain(rig, set.chain(key)?, bend)?)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            set,
+            pose: PoseWorkspace::all(rig.skeleton()),
+            root: Pose3::IDENTITY,
+            feet: FootPlacement::new(
+                rig,
+                PlantSettings {
+                    pelvis: set.chain("body")?[0],
+                    max_shift: 0.16,
+                    max_tilt: 0.22,
+                    max_lock_distance: 0.46,
+                    release_ticks: 4,
+                },
+                &legs,
+            )?,
+        })
+    }
+
+    pub fn joint(&self, joint: usize) -> Vec3 {
+        let [x, y, z, _] = self.pose.joint(joint).unwrap()[3];
+        Vec3::new(x, y, z)
+    }
+
+    fn sample(&mut self, world: &PhysicsWorld, name: &str, tick: u64, plant: bool) -> Result<()> {
+        let clip = self.set.clip(name)?;
+        let phase = tick as f64 / clip.timeline().frames() as f64;
+        clip.interpolated_at(tick, RATE).evaluate(&mut self.pose)?;
+        // Fox actions are in-place. Simulate a floor moving by one stride
+        // per cycle, scaled to the target's rest-leg length.
+        let travel = match name {
+            "prowl" | "bound" => {
+                let hip = self.set.chain("hind_l")?[0];
+                let h = self.set.rig().bind_matrix(hip).unwrap()[3][1];
+                let stride = if name == "prowl" { 1.6 } else { 4.4 };
+                RootMotion {
+                    translation: [0., 0., phase * f64::from(h * stride)],
+                    yaw: 0.,
+                }
+            }
+            _ => clip.timeline().phase_motion(0., phase)?,
+        };
+        self.root = Pose3::from_translation(travel.translation.map(|v| v as f32).into());
+        self.feet.advance(&mut self.pose, self.root, |leg, sole| {
+            if plant && stance(name, leg, phase.fract()) {
+                FootSupport::cast(world, sole, 0.4, 0.4)
+            } else {
+                None
+            }
+        })?;
+        Ok(())
+    }
+}
+
+// Contact intervals measured in each take. The left hind stance crosses the seam.
+fn stance(name: &str, leg: usize, phase: f64) -> bool {
+    let (start, length) = match name {
+        "walk" => (0.06 + 0.5 * leg as f64, 0.33),
+        "run" => (0.06 + 0.5 * leg as f64, 0.18),
+        "prowl" => [(0.08, 0.38), (0.58, 0.38), (0.76, 0.32), (0.26, 0.32)][leg],
+        "bound" => [(0.54, 0.18), (0.40, 0.14), (0.97, 0.17), (0.09, 0.18)][leg],
+        _ => return true,
+    };
+    (phase - start).rem_euclid(1.) < length
+}
+
+pub struct Lab<'a> {
+    bank: &'a Bank,
+    pub actors: [Actor<'a>; 4],
+    pub trial: Option<Trial<'a>>,
+    pub mode: Mode,
+    pub index: usize,
+    pub tick: u64,
+    pub wall: bool,
+    pub plant: bool,
+    pub paths: Vec<[Vec3; 2]>,
+    blend: LocalBuffer,
+}
+
+impl<'a> Lab<'a> {
+    pub fn new(bank: &'a Bank) -> Result<Self> {
+        let [a, b, c, d] = &bank.sets;
+        let mut lab = Self {
+            bank,
+            actors: [
+                Actor::new(a, false)?,
+                Actor::new(b, false)?,
+                Actor::new(c, true)?,
+                Actor::new(d, true)?,
+            ],
+            trial: None,
+            mode: Mode::Quadruped,
+            index: 1,
+            tick: 0,
+            wall: false,
+            plant: true,
+            paths: Vec::with_capacity(90),
+            blend: LocalBuffer::new(b.rig().skeleton()),
+        };
+        lab.select(Mode::Quadruped, 1, false)?;
+        Ok(lab)
+    }
+
+    pub fn pair(&self) -> &[Actor<'a>; 2] {
+        let start = if self.mode == Mode::Quadruped { 2 } else { 0 };
+        self.actors[start..start + 2].try_into().unwrap()
+    }
+
+    pub fn clip_name(&self) -> &'static str {
+        match self.mode {
+            Mode::Human => HUMAN[self.index],
+            Mode::Quadruped => QUAD[self.index],
+            Mode::Target => ACTION[self.index],
+        }
+    }
+
+    pub fn duration(&self) -> u64 {
+        if let Some(t) = &self.trial {
+            return t.end + 48;
+        }
+        self.pair()[0]
+            .set
+            .clip(self.clip_name())
+            .unwrap()
+            .timeline()
+            .frames() as u64
+    }
+
+    pub fn select(&mut self, mode: Mode, index: usize, wall: bool) -> Result<()> {
+        if index >= 3 {
+            return Err("choose 1, 2 or 3".into());
+        }
+        self.mode = mode;
+        self.index = index;
+        self.tick = 0;
+        self.paths.clear();
+        self.wall = mode == Mode::Target && index < 2 && wall;
+        for actor in &mut self.actors {
+            actor.feet.reset();
+            actor.root = Pose3::IDENTITY;
+        }
+        self.trial = if mode == Mode::Target {
+            Some(Trial::new(&self.bank.sets[1], index)?)
+        } else {
+            None
+        };
+        self.evaluate()
+    }
+
+    pub fn step(&mut self) -> Result<()> {
+        self.tick += 1;
+        if self.tick >= self.duration() {
+            return self.select(self.mode, self.index, self.wall);
+        }
+        self.evaluate()
+    }
+
+    fn evaluate(&mut self) -> Result<()> {
+        if let Some(trial) = &mut self.trial {
+            let world = if self.wall {
+                &self.bank.blocked
+            } else {
+                &self.bank.floor
+            };
+            trial.step(
+                self.tick,
+                &self.bank.motor,
+                world,
+                &mut self.actors[1],
+                &mut self.blend,
+            )?;
+            if self.tick <= trial.end {
+                self.paths.push(
+                    [trial.nominal, trial.actual]
+                        .map(|r| Vec3::from_array(r.translation.map(|v| v as f32))),
+                );
+            }
+        } else {
+            let name = self.clip_name();
+            let start = if self.mode == Mode::Quadruped { 2 } else { 0 };
+            for actor in &mut self.actors[start..start + 2] {
+                actor.sample(&self.bank.floor, name, self.tick, self.plant)?;
+            }
+        }
+        Ok(())
+    }
+}

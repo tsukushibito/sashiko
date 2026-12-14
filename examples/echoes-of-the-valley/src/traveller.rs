@@ -42,7 +42,7 @@ fn assets() -> &'static Assets {
 impl Assets {
     fn load() -> Result<Self> {
         let motion = AnimationLibrary::new(50000).prepare(
-            include_bytes!("../../characters/traveller.json"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")),
             &[],
             embedded,
         )?;

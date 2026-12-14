@@ -1,0 +1,24 @@
+[package]
+name = "animation-lab"
+description = "Compare retargeted motions, planted feet and fixed-target root warps"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+desktop = ["sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12", "dep:sashiko-renderer", "dep:png", "dep:swash"]
+development-validation = ["sashiko/development-validation"]
+capture = ["desktop", "sashiko-renderer/window-capture"]
+
+[dependencies]
+sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["physics", "animation"] }
+
+[target.'cfg(windows)'.dependencies]
+sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+png = { version = "0.18", optional = true }
+swash = { version = "0.2", optional = true }
+
+[lints]
+workspace = true

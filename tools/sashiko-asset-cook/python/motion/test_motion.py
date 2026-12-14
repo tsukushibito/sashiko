@@ -6,7 +6,7 @@ import numpy as np
 
 from cook import convert
 from encode import channel
-from retarget import RetargetMap, SkeletonProfile, mirror
+from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
 from scene import Motion, Rig, yaw
 
 
@@ -21,6 +21,21 @@ PROFILE = {"family": "custom", "chains": {"body": [["spine", "Hips"], "head"]}}
 
 
 class MotionTests(unittest.TestCase):
+    def test_curved_capture_round_trips_across_heading_wrap(self):
+        rig = Rig(
+            ["hip", "left", "right"],
+            [None, 0, 0],
+            np.array([[0., 1., 0.], [0.1, 1., 0.], [-0.1, 1., 0.]]),
+        )
+        angles = np.linspace(2, 9, 12)
+        world = np.repeat(yaw(angles)[:, None], 3, axis=1)
+        path = np.column_stack((np.sin(angles), np.zeros(12), np.cos(angles)))
+        motion = Motion(rig, rig.fk(world) + path[:, None], world, 60)
+        translation, heading = extract_turn(motion, 0, 1, 2)
+        np.testing.assert_allclose(heading, angles - 2, atol=1e-7)
+        np.testing.assert_allclose(apply(yaw(2), translation) + path[0], path, atol=1e-7)
+        np.testing.assert_allclose(motion.positions, np.tile(rig.bind, (12, 1, 1)), atol=1e-7)
+
     def test_untagged_or_ambiguous_chains_do_not_silently_map(self):
         rig = ribbon(3)
         rig.names[1] = "Spine"

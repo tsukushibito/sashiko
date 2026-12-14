@@ -202,6 +202,20 @@ class RetargetMap:
             r[:, b] = rotation_between(v, axis * length[:, None] - knee) @ r[:, b]
 
 
+def extract_turn(motion, hip, left, right):
+    """Split a curved path from an in-place pose, retaining signed revolutions."""
+    across = motion.positions[:, left] - motion.positions[:, right]
+    if np.any(np.linalg.norm(across[:, [0, 2]], axis=1) < 1e-6):
+        raise ValueError("undefined heading")
+    heading = np.unwrap(np.arctan2(-across[:, 2], across[:, 0]))
+    trajectory = motion.positions[:, hip].copy()
+    trajectory[:, 1] = 0.0
+    basis = yaw(-heading)[:, None]
+    motion.positions = apply(basis, motion.positions - trajectory[:, None])
+    motion.rotations = basis @ motion.rotations
+    return apply(basis[0, 0], trajectory - trajectory[0]), heading - heading[0]
+
+
 def center_stride(motion, hip, left, right):
     """Remove horizontal travel and mean heading, retaining pelvis sway."""
     across = motion.positions[:, left] - motion.positions[:, right]

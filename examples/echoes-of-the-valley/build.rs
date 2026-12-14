@@ -5,7 +5,22 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 fn main() {
     let path = "../characters/traveller.json";
     println!("cargo:rerun-if-changed={path}");
-    let set: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let mut set: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    // Keep lab-only takes out of the simulation binary and sample budget.
+    let used = [
+        "idle", "walk", "run", "left", "right", "back", "takeoff", "air", "land", "roll",
+        "resonate",
+    ];
+    set["clips"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| used.contains(&name.as_str()));
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(
+        out.join("traveller.json"),
+        serde_json::to_vec(&set).unwrap(),
+    )
+    .unwrap();
     let clips = set["clips"]
         .as_object()
         .unwrap()
@@ -22,9 +37,5 @@ fn main() {
         }
     }
     source.push_str("_=> Err(std::io::ErrorKind::NotFound.into())} }");
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("traveller.rs"),
-        source,
-    )
-    .unwrap();
+    fs::write(out.join("traveller.rs"), source).unwrap();
 }

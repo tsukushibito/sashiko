@@ -19,8 +19,8 @@ use rig::Rig;
 pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, PreparedAnimation};
 pub use sashiko_animation::{
     Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, JointMask,
-    LocalBuffer, LocalPose, Marker, ModelLayer, PhaseMap, Playback, PoseBatch, PoseSample,
-    PoseWorkspace, RootMotion, Skeleton,
+    LocalBuffer, LocalPose, Marker, ModelLayer, MotionWarp, PhaseMap, Playback, PoseBatch,
+    PoseSample, PoseWorkspace, RootMotion, Skeleton, WarpLimits,
 };
 use std::{
     collections::{BTreeMap, HashSet},

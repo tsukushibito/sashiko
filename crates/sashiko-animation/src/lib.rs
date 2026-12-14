@@ -12,6 +12,8 @@ mod batch;
 pub use batch::{PoseBatch, PoseSample};
 mod root;
 pub use root::RootMotion;
+mod warp;
+pub use warp::{MotionWarp, WarpLimits};
 mod playback;
 pub use playback::{Advance, Playback};
 

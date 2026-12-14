@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 import encode
 from inputs import HERE, HUMAN, digest, model, source, verify
-from retarget import RetargetMap, SkeletonProfile, center_stride, mirror, seamless
+from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
 
 
 def resample(rotations, offsets, frames, looping):
@@ -41,7 +41,21 @@ def convert(motion, target, src, dst, item):
     frames = item.get("frames", round((len(motion.positions) - 1) * 60 / motion.hz) + int(not loop))
     if frames < 2:
         raise ValueError("empty clip")
-    if item.get("center"):
+    if item.get("extract_turn"):
+        if loop or item.get("center") or item.get("speed"):
+            raise ValueError("turn extraction requires an uncentered one-shot")
+        chains = mapping.src.chains
+        path, angle = extract_turn(motion, mapping.pivot, chains["leg_l"][0], chains["leg_r"][0])
+        if item.get("mirror"):
+            path[:, 0] *= -1
+            angle *= -1
+        # One-shots hold their last pose through the final tick.
+        before = np.linspace(0, 1, len(angle))
+        after = np.r_[np.linspace(0, 1, frames), 1.0]
+        root = np.stack([np.interp(after, before, axis) for axis in path.T], axis=1)
+        tracks["root_translation"] = (root * mapping.scale).round(7).tolist()
+        tracks["root_yaw"] = np.interp(after, before, angle).round(7).tolist()
+    elif item.get("center"):
         chains = mapping.src.chains
         trajectory = center_stride(motion, mapping.pivot, chains["leg_l"][0], chains["leg_r"][0])
         if item.get("extract"):
