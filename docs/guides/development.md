@@ -566,7 +566,7 @@ push・PRでは `changes` のログが変更パスごとの選択理由を示し
 
 同じ PR に追加の変更を送ると、PR 全体の差分を調べる新しい実行を残して以前の実行を取り消します。push は直前の差分だけを検査するため、それぞれの検証を残します。手動実行も独立です。再計測の際は、先に同じ構成の実行が進んでいないかを確認します。
 
-全構成では変更判定の直後から macOS の音声・物理再生と Windows の長いビルドを開始できるようにしています。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
+全構成では変更判定の直後から macOS 26（Arm64）の音声・物理再生と Windows の長いビルドを開始できるようにしています。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
 
 Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組にし、残りのワークスペースと並行して実行します。各組で `cargo test --release --tests` を1回実行し、単体・統合テストとテスト対象のサンプルやベンチを Cargo に選ばせます。新しいクレートは原則として後者に入ります。分割時にはクレートごとの有効な feature を `cargo tree` で元の一括ビルドと照合します。特に、クッカー経由で有効だった `shader-planning` はレンダラー側で明示します。
 
@@ -583,7 +583,9 @@ LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ�
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
 [物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。macOS の音声ジョブでは同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
-共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。Rust検証ジョブはバックエンドと試験の組み合わせごとにCargo依存のキャッシュを再利用します。
+共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。
+
+Windows の Cargo 依存キャッシュは容量を抑えるため、表示なしの単一 API は両 API 併用、D3D12 の表示ありは Vulkan の表示あり、Tracy は両 API 併用の開発構成から復元します。各グループで保存するのは復元元のジョブだけです。共有するのは依存キャッシュで、各ジョブの機能選択とテストは独立しています。差分検証で保存元が選ばれない場合も、不足する依存は Cargo がその場でビルドします。
 サンプルのCPU契約は代表構成で実行します。`windowed` の引数・再描画・終了処理、読戻しの容量と画素の判定は、Windowsの二API表示でDebugを1回実行します。実際の表示と最小化からの復帰は実機の `--smoke`・`--verify` で確認します。`frame_loop` の引数・容量・集計はLinux VulkanのReleaseで検証します。CPUのGraph構成例2本はLinuxでDebugのエントリーポイントを実行し、Releaseのテストで生成したパスを照合します。
 各backendは製品／開発検証＋dumpの両構成を確認し、Vulkanはrelease両構成と独立診断featureも確認します。
 これは表示の実GPU受入をCIで実行するという意味ではありません。

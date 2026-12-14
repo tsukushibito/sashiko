@@ -45,6 +45,23 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(all(result[k] for k in ("rust", "asset", "workers", "docs", "dependencies",
                                                 "linux_release", "cpu_release", "webgpu", "backend", "check")))
 
+    def test_dependency_cache_readers_have_a_single_producer_in_full_ci(self):
+        full = select(ALL)
+        for matrix in ("check_matrix", "backend_matrix"):
+            def key(lane):
+                return (lane.get("os", WINDOWS), lane.get("cache_backend", lane["backend"]),
+                        lane.get("cache_suite", lane.get("suite", "")))
+
+            writers = [key(lane) for lane in full[matrix]["include"] if "cache_backend" not in lane]
+            self.assertEqual(len(writers), len(set(writers)))
+            self.assertLess(len(writers), len(full[matrix]["include"]))
+            for areas in (ALL, {"vulkan"}, {"d3d12"}, {"presentation"}, {"cpu"}):
+                for lane in select(areas)[matrix]["include"]:
+                    self.assertIn(key(lane), writers)
+                    if "cache_backend" in lane:
+                        self.assertEqual(lane.get("os", WINDOWS), WINDOWS)
+                        self.assertTrue(lane.get("native_modes") or lane.get("configs"))
+
     def test_windows_release_modes_share_their_backend_checkout(self):
         # Dual presentation runs both modes in the release workspace instead.
         for areas, expected in [

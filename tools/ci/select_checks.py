@@ -93,9 +93,17 @@ def select(areas):
     for lane in configs:
         if lane["os"] == WINDOWS and lane["backend"] not in {"cpu", "presentation", DUAL + ",presentation"}:
             lane["native_modes"] = "shipping development"
+            # Read the existing dual-API or windowed dependency cache. A
+            # partial run without its producer can build missing crates locally.
+            if lane["backend"] in {"vulkan", "d3d12"}:
+                lane["cache_backend"] = DUAL
+            elif lane["backend"] == "d3d12,presentation":
+                lane["cache_backend"] = "vulkan,presentation"
     suites = [{"backend": backend, "suite": suite, "configs": tracy}
               for backend, suite, tracy in SUITES if areas.intersection(backend.split(","))]
     for lane in suites:
+        if lane["suite"] in {"tracy", "tracy-shipping"}:
+            lane.update(cache_backend=DUAL, cache_suite="tracy-development")
         if lane["suite"] == "tracy-shipping":
             lane["diagnostics"] = "vulkan-diagnostics d3d12-diagnostics"
         elif lane["suite"] == "tracy-development":

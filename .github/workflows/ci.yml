@@ -252,7 +252,7 @@ jobs:
   macos-audio:
     needs: changes
     if: needs.changes.outputs.workers == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
@@ -261,6 +261,7 @@ jobs:
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: macos-26
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build Core Audio output and run device-independent tests
         run: &audio-tests |
@@ -381,11 +382,13 @@ jobs:
         name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Cargo feature lists can contain commas. Hash BACKEND instead of putting it in the key.
           env-vars: BACKEND
-          # These lint lanes now also populate release dependencies. Give them writable cache entries.
-          key: ${{ matrix.suite || (runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && 'with-release') || '' }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: ${{ matrix.cache_suite || matrix.suite || (runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && 'with-release') || '' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && !matrix.cache_backend }}
+        # Only the cache lookup uses the producer's backend. Cargo commands
+        # inherit the actual matrix backend and resolve features independently.
+        env:
+          BACKEND: ${{ matrix.cache_backend || matrix.backend }}
       - name: Lint all targets in shipping and development configurations
         shell: pwsh
         run: |
