@@ -56,7 +56,7 @@ pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
     let r = valley::cell(i);
     // Edited cells keep every 2 m sample, including odd lattice addresses.
     // Preserve the original 4 m distant mesh on untouched terrain.
-    let edited = layout.changed(&Layout::default(), r);
+    let edited = layout.terrain_changed(&Layout::default(), r);
     let ground = |x, z| {
         if edited {
             layout.height(x, z)

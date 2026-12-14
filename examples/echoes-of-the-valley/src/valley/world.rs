@@ -4,7 +4,78 @@ use sashiko::asset::{
     Digest,
     world::{Grid, Layers, Limits},
 };
-use std::{io, path::Path};
+use sashiko::asset::{
+    vt::{PageArchive, PageKey, PageProducer, RuntimePages},
+    world::{BiomeMap, Snapshot},
+};
+use std::{io, path::Path, sync::Arc};
+
+/// The region loader and render worker hold the same immutable version.
+#[derive(Debug)]
+pub struct Landscape {
+    pub revision: Digest,
+    pub map: Arc<BiomeMap>,
+    pub archive: Arc<PageArchive>,
+}
+impl PartialEq for Landscape {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+    }
+}
+impl Eq for Landscape {}
+
+pub const SURFACE_SIDE: u16 = 128;
+pub const SURFACE_GUTTER: u8 = 2;
+pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
+
+impl Landscape {
+    fn check(map: &BiomeMap) -> io::Result<()> {
+        if map.materials() != MATERIALS {
+            return Err(io::Error::other(
+                "terrain palette does not match the valley",
+            ));
+        }
+        Ok(())
+    }
+    /// Orthographic runtime mask pass. The same project roads that reserve
+    /// space for the player expose compacted sand in the dry lowlands.
+    pub fn surface_page(&self, key: PageKey) -> io::Result<Vec<u8>> {
+        let source = self.archive.as_ref();
+        let mut bytes = vec![0; source.layout().bytes()];
+        let overlay = |[u, v]: [f32; 2], p: &mut [u8]| {
+            let x = u * 100. - 250.;
+            let z = v * 100. - 250.;
+            let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
+            let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
+            let trail = (f32::from(p[3]) * compacted).round() as u8;
+            p[3] -= trail;
+            p[0] = p[0].saturating_add(trail);
+        };
+        RuntimePages { source, overlay }.produce(key, &mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
+    let mut layout = Layout::from_layers(&snapshot.layers)?;
+    if let Some(map) = &snapshot.layers.biomes {
+        Landscape::check(map)?;
+        let archive = snapshot
+            .surface
+            .clone()
+            .ok_or_else(|| io::Error::other("valley surface pages missing"))?;
+        let pages = archive.layout();
+        if pages.side() != SURFACE_SIDE || pages.gutter() != SURFACE_GUTTER {
+            return Err(io::Error::other("incorrect valley VT page layout"));
+        }
+        layout.landscape = Some(Arc::new(Landscape {
+            revision: snapshot.revision,
+            map: map.clone(),
+            archive,
+        }));
+    }
+    Ok(layout)
+}
 
 pub fn grid() -> Grid {
     Grid {
@@ -23,8 +94,8 @@ pub const LIMITS: Limits = Limits {
 };
 
 pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
-    let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
-    Ok((revision, Layout::from_layers(&layers)?))
+    let snapshot = Layers::open(root, &grid(), LIMITS)?;
+    Ok((snapshot.revision, from_snapshot(&snapshot)?))
 }
 
 #[cfg(feature = "review-cli")]
@@ -68,8 +139,12 @@ pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
 
 #[cfg(feature = "review")]
 pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
-    let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
-    Ok((revision, Layout::from_layers(&layers)?, layers))
+    let snapshot = Layers::open(root, &grid(), LIMITS)?;
+    Ok((
+        snapshot.revision,
+        from_snapshot(&snapshot)?,
+        snapshot.layers,
+    ))
 }
 
 #[cfg(feature = "review-cli")]

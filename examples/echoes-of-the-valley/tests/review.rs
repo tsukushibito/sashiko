@@ -33,8 +33,9 @@ fn fixture() -> (Stage, Review) {
     fs::create_dir(&dir).unwrap();
     let mut viewpoint = p.viewpoint;
     viewpoint.extent = [96, 64];
-    let (_, layers) =
-        sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits).unwrap();
+    let layers = sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits)
+        .unwrap()
+        .layers;
     let m = Metadata {
         format: 1,
         revision: r.data.base,

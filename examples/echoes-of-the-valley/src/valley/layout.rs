@@ -57,6 +57,8 @@ impl Placed {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
+    #[serde(skip)]
+    pub(crate) landscape: Option<Arc<world::Landscape>>,
     items: Vec<Placed>,
     #[serde(default)]
     terrain: TerrainEdits,
@@ -64,6 +66,7 @@ pub struct Layout {
 impl Layout {
     pub(super) fn from_layers(layers: &sashiko::asset::world::Layers) -> io::Result<Self> {
         let mut layout = Self {
+            landscape: None,
             terrain: TerrainEdits::from_samples(layers.terrain.clone())
                 .map_err(io::Error::other)?,
             items: Vec::with_capacity(layers.placements.len()),
@@ -93,6 +96,7 @@ impl Layout {
         stroke: Stroke,
     ) -> Result<(), &'static str> {
         let mut layout = Self {
+            landscape: None,
             items: Vec::new(),
             terrain: TerrainEdits::from_samples(std::mem::take(samples))?,
         };
@@ -136,6 +140,9 @@ impl Layout {
         self.terrain.height([x * 0.5, z * 0.5], original)
     }
     pub fn changed(&self, other: &Self, r: RegionId) -> bool {
+        self.landscape != other.landscape || self.terrain_changed(other, r)
+    }
+    pub fn terrain_changed(&self, other: &Self, r: RegionId) -> bool {
         let inside = |&([x, z], _): &([i16; 2], i16)| {
             // Include the one-ring stencil used for boundary normals.
             (i32::from(x) - (r.x - 2) * 50).abs() <= 26

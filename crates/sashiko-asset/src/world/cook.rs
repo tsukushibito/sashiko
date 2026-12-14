@@ -179,6 +179,11 @@ impl Layers {
             version: VERSION,
             grid: grid.clone(),
             biomes: map.as_ref().map(|m| m.profile.clone()),
+            pages: map
+                .as_ref()
+                .map(|m| m.cook_surface(&folder))
+                .transpose()?
+                .flatten(),
             chunks: Vec::new(),
         };
         for (cell, data) in cells {
@@ -271,7 +276,10 @@ mod tests {
         };
         draft.write(&source, &grid, limits)?;
         let rev = layers.clone().cook(&grid, limits, &first)?;
-        assert_eq!(Layers::open(&first, &grid, limits)?, (rev, layers.clone()));
+        let opened = Layers::open(&first, &grid, limits)?;
+        assert_eq!(opened.revision, rev);
+        assert_eq!(opened.layers, layers);
+        assert!(opened.surface.is_none());
         let read = WorldSource::read(&source, &grid, limits)?;
         assert_eq!(read, draft);
         assert_eq!(read.layers.cook(&grid, limits, &second)?, rev);
@@ -319,7 +327,10 @@ mod tests {
         );
         let empty = root.join("empty");
         Layers::default().cook(&grid, limits, &empty)?;
-        assert_eq!(Layers::open(&empty, &grid, limits)?.1, Layers::default());
+        assert_eq!(
+            Layers::open(&empty, &grid, limits)?.layers,
+            Layers::default()
+        );
         fs::remove_dir_all(root)
     }
 }

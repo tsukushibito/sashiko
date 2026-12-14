@@ -46,6 +46,7 @@ pub struct BiomeInfo {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
+    pub paging: Option<SurfacePaging>,
     pub source: Digest,
     pub biomes: Vec<BiomeInfo>,
     pub materials: Vec<String>,
@@ -72,6 +73,9 @@ pub struct BiomeMap {
 impl BiomeMap {
     pub(super) fn allocate(grid: &Grid, p: Profile) -> io::Result<Self> {
         let size = lattice(grid)?;
+        if let Some(config) = p.paging {
+            config.layout(grid)?;
+        }
         let n = size[0] * size[1];
         let (b, m, f) = (p.biomes.len(), p.materials.len(), p.fields.len());
         if !(1..=MAX_BIOMES).contains(&b)

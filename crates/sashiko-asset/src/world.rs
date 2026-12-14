@@ -1,6 +1,7 @@
 //! Sparse Y-up world layers. All addresses are derived from typed coordinates.
 //! A reader resolves the active index once and never follows a moving pointer
 //! while loading its chunks. Changes are installed at the next open.
+use crate::vt::{PageArchive, PageProducer};
 use crate::{Digest, invalid};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,7 +18,9 @@ pub use cook::WorldSource;
 #[cfg(feature = "world-cook")]
 pub mod biome;
 mod habitat;
+mod surface;
 pub use habitat::{BiomeInfo, BiomeMap, BiomeSample, MAX_BIOMES, MAX_FIELDS, MAX_MATERIALS};
+pub use surface::SurfacePaging;
 
 /// Integer metres for the origin, region width and distance between samples.
 /// Sample addresses are global lattice coordinates, placements are in metres.
@@ -83,6 +86,24 @@ pub struct Layers {
     pub biomes: Option<std::sync::Arc<BiomeMap>>,
 }
 
+/// Immutable generation. Only the directory is read eagerly for virtual
+/// textures. Workers use its fixed generation path even after publication.
+#[derive(Debug)]
+pub struct Snapshot {
+    pub revision: Digest,
+    pub layers: Layers,
+    pub surface: Option<std::sync::Arc<PageArchive>>,
+}
+
+impl Snapshot {
+    pub fn verify_pages(&self) -> io::Result<()> {
+        if let Some(archive) = &self.surface {
+            archive.verify()?;
+        }
+        Ok(())
+    }
+}
+
 fn identifier(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
@@ -122,7 +143,7 @@ impl Layers {
 
     /// Load the active generation. The caller supplies the expected project
     /// contract and independent limits before any variable-sized chunk is read.
-    pub fn open(root: &Path, expected: &Grid, limits: Limits) -> io::Result<(Digest, Self)> {
+    pub fn open(root: &Path, expected: &Grid, limits: Limits) -> io::Result<Snapshot> {
         let pointer = bounded(&root.join("current"), 65)?;
         let revision = std::str::from_utf8(&pointer)
             .map_err(invalid)?
@@ -225,7 +246,25 @@ impl Layers {
         }
         layers.biomes = map.map(std::sync::Arc::new);
         layers.check(expected, limits)?;
-        Ok((revision, layers))
+        let surface = match (
+            layers.biomes.as_ref().and_then(|m| m.profile.paging),
+            index.pages,
+        ) {
+            (Some(config), Some(hash)) => {
+                let archive = PageArchive::open(&path.join("surface"), hash)?;
+                if archive.layout() != config.layout(expected)? {
+                    return Err(invalid("VT layout mismatch"));
+                }
+                Some(std::sync::Arc::new(archive))
+            }
+            (None, None) => None,
+            _ => return Err(invalid("missing or unexpected VT directory")),
+        };
+        Ok(Snapshot {
+            revision,
+            layers,
+            surface,
+        })
     }
 }
 
@@ -249,6 +288,7 @@ struct Index {
     version: u32,
     grid: Grid,
     biomes: Option<habitat::Profile>,
+    pages: Option<Digest>,
     chunks: Vec<Chunk>,
 }
 

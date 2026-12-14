@@ -60,6 +60,7 @@ impl BiomeSource {
         ))?);
         let profile = Profile {
             source,
+            paging: catalog.paging,
             biomes: defs
                 .iter()
                 .map(|(id, d)| BiomeInfo {

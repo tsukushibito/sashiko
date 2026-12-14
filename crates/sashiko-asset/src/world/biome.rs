@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 
 mod blend;
+pub(super) use blend::quantize;
 mod environment;
 pub use environment::EnvironmentProvider;
 mod source;
@@ -67,6 +68,8 @@ pub struct ScatterRule {
 #[serde(deny_unknown_fields)]
 pub struct BiomeCatalog {
     pub seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<super::SurfacePaging>,
     /// Material slots are shared with the project's terrain palette.
     pub materials: Vec<String>,
     pub fallback: String,
@@ -325,6 +328,7 @@ mod tests {
             }
         }
         let (grid, mut source) = example();
+        source.catalog.paging = Some(crate::world::SurfacePaging { side: 8, gutter: 1 });
         let flux = source.catalog.fields.get_mut("flux").unwrap();
         flux.provider = Some("moon_flux".into());
         flux.per_height = 0.125;
@@ -361,10 +365,14 @@ mod tests {
             samples: 0,
         };
         let rev = layers.clone().cook(&grid, limits, &path)?;
-        assert_eq!(
-            super::super::Layers::open(&path, &grid, limits)?,
-            (rev, layers)
-        );
+        let opened = super::super::Layers::open(&path, &grid, limits)?;
+        assert_eq!(opened.revision, rev);
+        assert_eq!(opened.layers, layers);
+        opened.verify_pages()?;
+        let dir = path.join(rev.to_string()).join("surface");
+        std::fs::write(dir.join("0-1-0.page"), [0])?;
+        let lazy = super::super::Layers::open(&path, &grid, limits)?;
+        assert!(lazy.verify_pages().is_err());
         std::fs::write(path.join(rev.to_string()).join("1-0-biomes.bin"), [0])?;
         assert!(super::super::Layers::open(&path, &grid, limits).is_err());
         std::fs::remove_dir_all(path)

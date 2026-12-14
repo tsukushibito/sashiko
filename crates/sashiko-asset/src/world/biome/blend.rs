@@ -39,7 +39,7 @@ fn smooth(values: &mut [f32], scratch: &mut [f32], [w, h]: [usize; 2], radius: u
 
 /// Largest remainders in canonical slot order. Store exact UNORM partitions
 /// so materials, the review map and scatter agree at the same address.
-pub(super) fn quantize(weights: &[f32], result: &mut [u8]) {
+pub(crate) fn quantize(weights: &[f32], result: &mut [u8]) {
     let mut fractions = [0.; MAX_BIOMES];
     let scale = 255.0 / weights.iter().sum::<f32>();
     let mut left = 255;

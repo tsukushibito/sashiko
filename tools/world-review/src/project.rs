@@ -43,9 +43,10 @@ impl Project {
         crate::storage::lock(&self.game.join(".world.sashiko-edit.lock"))
     }
     pub fn verify(&self, root: &Path) -> Result<Digest> {
-        let (revision, layers) = Layers::open(root, &self.grid, self.limits)?;
-        (self.positions)(&layers)?;
-        Ok(revision)
+        let snapshot = Layers::open(root, &self.grid, self.limits)?;
+        snapshot.verify_pages()?;
+        (self.positions)(&snapshot.layers)?;
+        Ok(snapshot.revision)
     }
     /// Produce a new, self-contained pair and check both round trips before use.
     pub fn compile(&self, source: &Path, output: &Path, ops: &[Operation]) -> Result<Report> {
@@ -56,9 +57,10 @@ impl Project {
         let (text, binary) = (output.join("source"), output.join("world"));
         draft.write(&text, &self.grid, self.limits)?;
         let revision = layers.clone().cook(&self.grid, self.limits, &binary)?;
-        let (loaded, decoded) = Layers::open(&binary, &self.grid, self.limits)?;
-        if loaded != revision
-            || decoded != layers
+        let decoded = Layers::open(&binary, &self.grid, self.limits)?;
+        decoded.verify_pages()?;
+        if decoded.revision != revision
+            || decoded.layers != layers
             || WorldSource::read(&text, &self.grid, self.limits)? != draft
         {
             return Err(invalid("world round trip mismatch"));
