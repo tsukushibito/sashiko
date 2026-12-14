@@ -21,5 +21,12 @@
   "properties": {
     "dust": 0.9,
     "mist": 0
+  },
+  "scatter": {
+    "tree": 0.00011,
+    "boulder": 0.00156,
+    "bush": 0.00087,
+    "grass": 0.019,
+    "flowers": 0.0012
   }
 }

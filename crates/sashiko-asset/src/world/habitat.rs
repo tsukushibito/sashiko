@@ -46,6 +46,8 @@ pub struct BiomeInfo {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
+    pub rules: Vec<RuleInfo>,
+    pub generated: usize,
     pub paging: Option<SurfacePaging>,
     pub source: Digest,
     pub biomes: Vec<BiomeInfo>,
@@ -61,6 +63,7 @@ fn valid_ids<'a>(ids: impl Iterator<Item = &'a String>) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BiomeMap {
+    pub(super) scatter: BTreeMap<[u16; 2], Vec<Generated>>,
     pub(super) grid: Grid,
     pub(super) profile: Profile,
     pub(super) size: [usize; 2],
@@ -79,6 +82,10 @@ impl BiomeMap {
         let n = size[0] * size[1];
         let (b, m, f) = (p.biomes.len(), p.materials.len(), p.fields.len());
         if !(1..=MAX_BIOMES).contains(&b)
+            || p.generated > scatter::MAX_GENERATED
+            || p.rules.len() > 256
+            || !valid_ids(p.rules.iter().map(|r| &r.id))
+            || p.rules.iter().any(|r| !identifier(&r.asset))
             || !(1..=MAX_MATERIALS).contains(&m)
             || !(2..=MAX_FIELDS).contains(&f)
             || p.fields[0] != "elevation"
@@ -92,6 +99,7 @@ impl BiomeMap {
             return Err(invalid("invalid biome profile or world capacity exceeded"));
         }
         Ok(Self {
+            scatter: BTreeMap::new(),
             grid: grid.clone(),
             profile: p,
             size,

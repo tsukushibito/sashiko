@@ -132,6 +132,14 @@ def cook(cache, out):
     for name in ["cliff_side", "cliff_side-normal", "gravelly_sand", "gravelly_sand-normal"]:
         texture(out, name, Image.open(cache / (name + ".jpg")).convert("RGBA"))
     terrain_palette(cache, out)
+    evergreen(cache, out)
+
+
+def evergreen(cache, out):
+    needles = Image.open(cache / "fir_tree_01-twig.jpg").convert("RGBA")
+    needles.putalpha(Image.open(cache / "fir_tree_01-alpha.jpg").convert("L"))
+    texture(out, "needles", needles)
+    texture(out, "bark", Image.open(cache / "fir_tree_01-bark.jpg").convert("RGBA"))
 
 
 def terrain_palette(cache, out):
@@ -166,26 +174,11 @@ def terrain_palette(cache, out):
 
 
 def region_assets(out):
-    """Bake regional scatter, seasonal albedo mips and a four second wildlife loop."""
+    """Bake seasonal albedo mips and a four second wildlife loop."""
     probes = [np.fromfile(out / (name + ".hdr16"), dtype="<f2").reshape(-1, 4)
               for name in ("sky-light", "reflection")]
     for i in range(25):
         rng = np.random.Generator(np.random.PCG64(1573 + i))
-        uv = rng.integers(0, 65536, (65536, 2), dtype=np.uint16)
-        x, z = (uv.T * (100.0 / 65536.0))
-        x += i % 5 * 100 - 250
-        z += i // 5 * 100 - 250
-        trail = np.abs(np.abs(x) - (194 - z))
-        field = np.cos(x * .08) + np.sin(z * .12)
-        patches = np.sin(x * .17 + z * .14) + .55 * np.sin(z * .4)
-        # Short grass on the path, long swathes of flowers along its margins.
-        clear = (np.abs(x) > 2.5) & (trail > 1.2) & ((np.abs(x - 160) > 20) | (np.abs(z - 10) > 8))
-        blades = uv[clear & (field > -.45)][:4800]
-        flowers = uv[clear & ((trail < 14) | (patches > .83))][:400]
-        if len(blades) != 4800 or len(flowers) != 400:
-            raise ValueError(f"scatter exhausted in cell {i}")
-        data = struct.pack("<4sI", b"VLY1", i) + np.vstack((blades, flowers)).astype("<u2").tobytes()
-        (out / f"meadow-{i:02}.tile").write_bytes(data)
         # Evaluate the colour field at texel centres in world metres.
         v, u = np.indices((256, 256))
         x = (u + .5) * (100 / 256) + i % 5 * 100 - 250

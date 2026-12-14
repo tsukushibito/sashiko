@@ -755,11 +755,12 @@ pub fn run() -> Result<()> {
             .configure(delay, has("--stream-fail-once"));
     }
     let mut game = Game::with_streams(Progress::default(), streams.clone());
+    crate::install_world(&mut game, &root)?;
     if custom {
+        let saved: crate::valley::Layout =
+            layout.as_ref().ok_or("layout needs a directory")?.read()?;
         game.world
-            .set_layout(layout.as_ref().ok_or("layout needs a directory")?.read()?)?;
-    } else if !has("--replay") {
-        crate::install_world(&mut game, &root)?;
+            .set_layout(saved.with_landscape(game.world.layout()))?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {

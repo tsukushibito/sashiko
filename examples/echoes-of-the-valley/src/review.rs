@@ -8,8 +8,8 @@ pub fn project(root: PathBuf) -> Project {
         game: root.join("examples/echoes-of-the-valley"),
         root,
         title: "残響の谷",
-        kinds: &["tree", "boulder", "bush"],
-        masked_kinds: &["tree", "bush"],
+        kinds: &["tree", "fir", "boulder", "bush"],
+        masked_kinds: &["tree", "fir", "bush"],
         viewpoint: Viewpoint {
             eye: [39., 11., 209.],
             yaw: 0.26,

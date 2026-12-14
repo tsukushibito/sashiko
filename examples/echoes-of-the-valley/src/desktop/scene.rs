@@ -101,6 +101,8 @@ impl Maps {
             "glyphs",
             "valley-fx",
             "bush",
+            "bark",
+            "needles",
             "trunk",
             "crown",
             "boulder",
@@ -266,7 +268,7 @@ impl Library {
                 p.factors.normal_scale = 0.65;
             }
         }
-        if matches!(name, "bush" | "traveller") {
+        if matches!(name, "bush" | "traveller" | "needles") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }

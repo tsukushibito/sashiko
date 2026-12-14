@@ -7,6 +7,11 @@ use crate::Digest;
 pub trait EnvironmentProvider {
     fn elevation(&self, xz: [f32; 2]) -> f32;
 
+    /// Project-owned clearances, gameplay paths and reserved landmarks.
+    fn allows(&self, _rule: &ScatterRule, _xz: [f32; 2], _scale: f32) -> bool {
+        true
+    }
+
     fn field(&self, key: &str, _xz: [f32; 2]) -> io::Result<f32> {
         Err(invalid(format!("unregistered environment field {key}")))
     }
@@ -29,7 +34,7 @@ pub(super) fn unit(n: u64) -> f32 {
     (mix(n) >> 40) as f32 / 16777216.0
 }
 
-fn noise(seed: u64, [x, z]: [f32; 2], wavelength: f32) -> f32 {
+pub(super) fn noise(seed: u64, [x, z]: [f32; 2], wavelength: f32) -> f32 {
     let [x, z] = [x, z].map(|v| v / wavelength);
     let smooth = |v: f32| {
         let t = v - v.floor();
@@ -59,6 +64,16 @@ impl BiomeSource {
             self.edits.density.iter().collect::<Vec<_>>(),
         ))?);
         let profile = Profile {
+            rules: catalog
+                .rules
+                .iter()
+                .map(|(id, rule)| super::super::RuleInfo {
+                    id: id.clone(),
+                    asset: rule.asset.clone(),
+                    ground_cover: rule.ground_cover,
+                })
+                .collect(),
+            generated: 0,
             source,
             paging: catalog.paging,
             biomes: defs
@@ -152,6 +167,7 @@ impl BiomeSource {
             }
             blend::quantize(&contributions[..row.len()], row);
         }
+        self.scatter(&defs, &mut map, provider)?;
         Ok(map)
     }
 }

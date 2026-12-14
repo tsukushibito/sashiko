@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, io};
 mod blend;
 pub(super) use blend::quantize;
 mod environment;
+mod scatter;
 pub use environment::EnvironmentProvider;
 mod source;
 pub use source::{BiomeSource, CellEdits, Paint};
@@ -58,6 +59,9 @@ pub struct ScatterRule {
     pub spacing_m: f32,
     /// A fixed candidate rate keeps individual IDs independent of density.
     pub candidates_per_m2: f32,
+    /// Continuous density modulation from patch noise in world metres.
+    #[serde(default)]
+    pub cluster_m: Option<f32>,
     #[serde(default)]
     pub ground_cover: bool,
     #[serde(default)]
@@ -130,6 +134,8 @@ fn valid_rule(r: &ScatterRule) -> bool {
         && (0.0..=1024.0).contains(&r.spacing_m)
         && r.candidates_per_m2 > 0.
         && r.candidates_per_m2 <= 256.
+        && r.cluster_m
+            .is_none_or(|size| size >= 0.01 && size.is_finite())
 }
 
 impl BiomeSource {
@@ -316,6 +322,62 @@ mod tests {
     }
 
     #[test]
+    fn scatter_is_partition_independent_and_respects_clearances() -> io::Result<()> {
+        struct Moon;
+        impl EnvironmentProvider for Moon {
+            fn elevation(&self, _: [f32; 2]) -> f32 {
+                0.
+            }
+            fn allows(&self, _: &ScatterRule, xz: [f32; 2], _: f32) -> bool {
+                xz[1] > -3.
+            }
+        }
+        let (mut grid, mut source) = example();
+        source.catalog.rules.insert(
+            "ore".into(),
+            serde_json::from_value(json!({
+                "asset":"quartz","scale":[1,2],"candidates_per_m2":2,"spacing_m":0.9
+            }))?,
+        );
+        source
+            .definitions
+            .get_mut("plain")
+            .unwrap()
+            .scatter
+            .insert("ore".into(), 2.);
+        let original = source.bake(&grid, &Moon)?;
+        let list = |map: &super::super::BiomeMap| {
+            map.instances()
+                .map(|g| (g.id, *g))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let first = list(&original);
+        assert!(first.len() > 12);
+        for p in first.values() {
+            assert!(p.xz[1] > -3.);
+            for q in first.values().filter(|q| q.id != p.id) {
+                assert!((p.xz[0] - q.xz[0]).hypot(p.xz[1] - q.xz[1]) >= 0.9);
+            }
+        }
+        grid.region_m = 8;
+        grid.dimensions = [1, 1];
+        assert_eq!(first, list(&source.bake(&grid, &Moon)?));
+        // Decreasing a zero-clearance rate strictly subsamples the same addresses.
+        source.catalog.rules.get_mut("ore").unwrap().spacing_m = 0.;
+        let all = list(&source.bake(&grid, &Moon)?);
+        source
+            .definitions
+            .get_mut("plain")
+            .unwrap()
+            .scatter
+            .insert("ore".into(), 0.5);
+        let thin = list(&source.bake(&grid, &Moon)?);
+        assert!(thin.len() < all.len() && !thin.is_empty());
+        assert!(thin.values().all(|g| all.get(&g.id) == Some(g)));
+        Ok(())
+    }
+
+    #[test]
     fn environment_and_blends_survive_binary_round_trip() -> io::Result<()> {
         struct Moon;
         impl EnvironmentProvider for Moon {
@@ -329,6 +391,18 @@ mod tests {
         }
         let (grid, mut source) = example();
         source.catalog.paging = Some(crate::world::SurfacePaging { side: 8, gutter: 1 });
+        source.catalog.rules.insert(
+            "ore".into(),
+            serde_json::from_value(json!({
+                "asset":"quartz","scale":[1,2],"candidates_per_m2":1,"spacing_m":0
+            }))?,
+        );
+        source
+            .definitions
+            .get_mut("plain")
+            .unwrap()
+            .scatter
+            .insert("ore".into(), 1.);
         let flux = source.catalog.fields.get_mut("flux").unwrap();
         flux.provider = Some("moon_flux".into());
         flux.per_height = 0.125;
@@ -337,6 +411,7 @@ mod tests {
             .environment
             .insert([0, 0], BTreeMap::from([("flux".into(), 2.)]));
         let map = source.bake(&grid, &Moon)?;
+        assert_eq!(map.instances().count(), 64);
         assert!(map.sample([-4.01, 0.]).is_none());
         let corner = map.sample([4., 4.]).unwrap();
         assert_eq!(corner.environment("slope"), Some(45.));

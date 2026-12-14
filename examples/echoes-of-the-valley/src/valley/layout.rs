@@ -13,7 +13,7 @@ use std::io;
 pub(super) const BUDGET: usize = 8192;
 const HEIGHT: i16 = 1200;
 
-fn editable([i, j]: [i16; 2]) -> bool {
+pub(super) fn editable([i, j]: [i16; 2]) -> bool {
     if !(-121..=121).contains(&i) || !(-121..=121).contains(&j) {
         return false;
     }
@@ -64,6 +64,27 @@ pub struct Layout {
     terrain: TerrainEdits,
 }
 impl Layout {
+    pub fn generated(
+        &self,
+        r: RegionId,
+    ) -> impl Iterator<
+        Item = (
+            &sashiko::asset::world::Generated,
+            &sashiko::asset::world::RuleInfo,
+        ),
+    > {
+        self.landscape.iter().flat_map(move |scene| {
+            scene
+                .map
+                .generated([r.x as u16, r.z as u16])
+                .iter()
+                .map(|g| (g, &scene.map.rules()[g.rule as usize]))
+        })
+    }
+    pub(crate) fn with_landscape(mut self, base: &Layout) -> Self {
+        self.landscape = base.landscape.clone();
+        self
+    }
     pub(super) fn from_layers(layers: &sashiko::asset::world::Layers) -> io::Result<Self> {
         let mut layout = Self {
             landscape: None,
@@ -72,12 +93,8 @@ impl Layout {
             items: Vec::with_capacity(layers.placements.len()),
         };
         for item in &layers.placements {
-            let prop = match item.kind.as_str() {
-                "boulder" => Prop::Boulder,
-                "tree" => Prop::Tree,
-                "bush" => Prop::Bush,
-                _ => return Err(io::Error::other(format!("unknown prop {}", item.kind))),
-            };
+            let prop = Prop::from_asset(&item.kind)
+                .ok_or_else(|| io::Error::other(format!("unknown prop {}", item.kind)))?;
             layout.items.push(Placed {
                 prop,
                 x: item.x,

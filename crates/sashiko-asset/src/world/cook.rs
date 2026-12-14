@@ -218,6 +218,7 @@ impl Layers {
             write(Layer::Placements, placements)?;
             if let Some(map) = &map {
                 write(Layer::Biomes, map.encode(cell)?)?;
+                write(Layer::Scatter, map.encode_scatter(cell))?;
             }
         }
         let bytes = serde_json::to_vec(&index)?;

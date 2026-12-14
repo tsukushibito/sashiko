@@ -18,6 +18,8 @@ pub use cook::WorldSource;
 #[cfg(feature = "world-cook")]
 pub mod biome;
 mod habitat;
+mod scatter;
+pub use scatter::{Generated, RuleInfo};
 mod surface;
 pub use habitat::{BiomeInfo, BiomeMap, BiomeSample, MAX_BIOMES, MAX_FIELDS, MAX_MATERIALS};
 pub use surface::SurfacePaging;
@@ -173,11 +175,14 @@ impl Layers {
         } else {
             0
         };
+        let mut generated = BTreeSet::new();
+        let expected_count = map.as_ref().map_or(0, |m| m.profile.generated);
         for chunk in index.chunks {
             if !seen.insert((chunk.cell, chunk.layer)) {
                 return Err(invalid("duplicate world chunk"));
             }
             let max = match chunk.layer {
+                Layer::Scatter => (expected_count - generated.len()) * scatter::RECORD_BYTES,
                 Layer::Biomes => map
                     .as_ref()
                     .ok_or_else(|| invalid("unexpected biome data"))?
@@ -200,6 +205,12 @@ impl Layers {
                 remaining -= 1;
                 continue;
             }
+            if chunk.layer == Layer::Scatter {
+                map.as_mut()
+                    .ok_or_else(|| invalid("unexpected scatter data"))?
+                    .decode_scatter(chunk.cell, &bytes, &mut generated)?;
+                continue;
+            }
             let mut input = bytes.as_slice();
             while !input.is_empty() {
                 let mut short = || {
@@ -212,7 +223,7 @@ impl Layers {
                     return Err(invalid(format!("wrong owner: {file}")));
                 }
                 match chunk.layer {
-                    Layer::Biomes => unreachable!(),
+                    Layer::Biomes | Layer::Scatter => unreachable!(),
                     Layer::Terrain => layers.terrain.push(([x, z], short()?)),
                     Layer::Placements => {
                         if layers.placements.len() == limits.placements {
@@ -241,7 +252,7 @@ impl Layers {
                 }
             }
         }
-        if remaining != 0 {
+        if remaining != 0 || expected_count != generated.len() {
             return Err(invalid("incomplete biome map"));
         }
         layers.biomes = map.map(std::sync::Arc::new);
@@ -307,6 +318,7 @@ enum Layer {
     Terrain,
     Placements,
     Biomes,
+    Scatter,
 }
 
 impl Layer {
@@ -315,6 +327,7 @@ impl Layer {
             Self::Terrain => "terrain",
             Self::Placements => "placements",
             Self::Biomes => "biomes",
+            Self::Scatter => "scatter",
         }
     }
 }

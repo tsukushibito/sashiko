@@ -108,7 +108,7 @@ impl Decoded {
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;
         let fallback = |kind: &str, e: &dyn std::fmt::Display| eprintln!("{kind}-{i:02}.tile: {e}");
-        let plants = vegetation(folder, i, &surface.layout)
+        let plants = vegetation(i, &surface.layout)
             .inspect_err(|e| fallback("meadow", e))
             .ok();
         let material = tile_bytes(folder, "material", i, *b"VMT1", ALBEDO + 4)

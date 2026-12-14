@@ -26,6 +26,9 @@ impl Eq for Landscape {}
 
 pub const SURFACE_SIDE: u16 = 128;
 pub const SURFACE_GUTTER: u8 = 2;
+pub const TUFTS: usize = 4800;
+pub const CLUSTERS: usize = 400;
+pub const PROP_LIMIT: usize = 64;
 pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
 
 impl Landscape {
@@ -34,6 +37,38 @@ impl Landscape {
             return Err(io::Error::other(
                 "terrain palette does not match the valley",
             ));
+        }
+        for rule in map.rules() {
+            let supported = if rule.ground_cover {
+                matches!(rule.asset.as_str(), "grass" | "flowers")
+            } else {
+                super::Prop::from_asset(&rule.asset).is_some()
+            };
+            if !supported {
+                return Err(io::Error::other(format!(
+                    "unsupported valley scatter asset for {}",
+                    rule.id
+                )));
+            }
+        }
+        for i in 0..25 {
+            let cell = [i % 5, i / 5];
+            let (mut props, mut grass, mut flowers) = (0, 0, 0);
+            for g in map.generated(cell) {
+                if !(0.1..=4.).contains(&g.scale) {
+                    return Err(io::Error::other("valley scatter scale outside 0.1..4"));
+                }
+                match map.rules()[g.rule as usize].asset.as_str() {
+                    "grass" => grass += 1,
+                    "flowers" => flowers += 1,
+                    _ => props += 1,
+                }
+            }
+            if props > PROP_LIMIT || grass > TUFTS || flowers > CLUSTERS {
+                return Err(io::Error::other(format!(
+                    "scatter capacity exceeded in {cell:?}: props {props}/{PROP_LIMIT}, grass {grass}/{TUFTS}, flowers {flowers}/{CLUSTERS}"
+                )));
+            }
         }
         Ok(())
     }
@@ -104,6 +139,29 @@ pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
     impl sashiko::asset::world::biome::EnvironmentProvider for ValleyFields {
         fn elevation(&self, [x, z]: [f32; 2]) -> f32 {
             self.0.height(x, z)
+        }
+        fn allows(
+            &self,
+            rule: &sashiko::asset::world::biome::ScatterRule,
+            [x, z]: [f32; 2],
+            scale: f32,
+        ) -> bool {
+            let origin = super::Vec3::new(x, 0., z);
+            let margin = if rule.ground_cover { 0.4 } else { scale };
+            if rule.ground_cover {
+                if (x.abs() + z - 194.).abs() < 1.8
+                    || x.abs() < 2.5
+                    || super::dist(origin, super::ARENA) < 27.
+                {
+                    return false;
+                }
+            } else if super::on_road(origin, margin) {
+                return false;
+            }
+            layout::editable([(x * 0.5).round() as i16, (z * 0.5).round() as i16])
+                && self.0.items().iter().all(|p| {
+                    super::dist(origin, [p.x.into(), p.z.into()]) > f32::from(p.scale) + margin
+                })
         }
         fn field(&self, key: &str, [x, z]: [f32; 2]) -> io::Result<f32> {
             match key {

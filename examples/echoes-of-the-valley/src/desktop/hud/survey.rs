@@ -28,6 +28,7 @@ impl Hud {
             } else {
                 match e.cursor.prop {
                     Prop::Tree => "樹木",
+                    Prop::Fir => "針葉樹",
                     Prop::Boulder => "岩石",
                     Prop::Bush => "低木",
                 }

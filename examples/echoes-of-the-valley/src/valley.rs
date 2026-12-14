@@ -86,64 +86,18 @@ pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Prop {
     Tree,
+    Fir,
     Boulder,
     Bush,
 }
-/// Deterministic placement shared by the visual LODs and streaming collision.
-pub fn scenery(mut add: impl FnMut(Prop, Vec3, Vec3, f32)) {
-    let mut seed = 6318u32;
-    let mut random = || {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed >> 8) as f32 / 16777216.
-    };
-    for i in 0..25 {
-        let r = cell(i);
-        for j in 0..30 {
-            let p = at([
-                (r.x - 2) as f32 * 100. + random() * 96. - 48.,
-                (r.z - 2) as f32 * 100. + random() * 96. - 48.,
-            ]);
-            let yaw = random() * std::f32::consts::TAU;
-            let scale = 1.2 + random() * 2.4;
-            if p.x().abs() < 5.
-                || dist(p, ARENA) < 32.
-                || (p.x() - 40.).abs() < 9.
-                || dist(p, [160., 12.]) < 34.
-            {
-                continue;
-            }
-            let kind = if j < 4 {
-                Prop::Tree
-            } else if j < 13 {
-                Prop::Boulder
-            } else {
-                Prop::Bush
-            };
-            if matches!(kind, Prop::Bush) || !on_road(p, scale) {
-                add(kind, p, Vec3::ONE * scale, yaw);
-            }
-        }
-    }
-    for s in [-1., 1.] {
-        for k in 0..25 {
-            let q = at([(27. + random() * 60.) * s, -157. + k as f32 * 13.2]) - Vec3::Y * 1.5;
-            let size = Vec3::new(7. + random() * 10., 5. + random() * 16., 8.);
-            if !on_road(q, size.x()) {
-                add(Prop::Boulder, q, size, random() * 6.);
-            }
-        }
-        for k in 0..20 {
-            let q = at([s * (5. + random() * 10.), 190. - random() * 13.]);
-            let kind = if k < 2 {
-                Prop::Tree
-            } else if k < 7 {
-                Prop::Boulder
-            } else {
-                Prop::Bush
-            };
-            if matches!(kind, Prop::Bush) || (q.x().abs() + q.z() - 194.).abs() > 5. {
-                add(kind, q, Vec3::ONE * (1. + random() * 2.2), random() * 6.);
-            }
+impl Prop {
+    pub fn from_asset(name: &str) -> Option<Self> {
+        match name {
+            "tree" => Some(Self::Tree),
+            "fir" => Some(Self::Fir),
+            "boulder" => Some(Self::Boulder),
+            "bush" => Some(Self::Bush),
+            _ => None,
         }
     }
 }
@@ -182,7 +136,7 @@ pub fn monuments(mut add: impl FnMut(Vec3, Vec3)) {
 }
 fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
     match kind {
-        Prop::Tree => Some((
+        Prop::Tree | Prop::Fir => Some((
             p + Vec3::Y * s.y(),
             Vec3::new(0.11 * s.x(), s.y(), 0.11 * s.z()),
         )),
@@ -198,21 +152,36 @@ fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scenery {
+    pub id: u64,
+    pub kind: Prop,
+    pub position: Vec3,
+    pub size: Vec3,
+    pub yaw: f32,
+}
 pub struct Surface {
     pub grid: HeightGrid,
     pub layout: Arc<Layout>,
-    pub props: Vec<(Prop, Vec3, Vec3, f32)>,
+    pub props: Vec<Scenery>,
     lease: Lease,
 }
 impl Surface {
     fn build(r: RegionId, layout: Arc<Layout>, lease: Lease) -> Self {
-        let mut props = Vec::new();
-        scenery(|kind, p, size, yaw| {
-            if id(p) == r {
-                let offset = layout.height(p.x(), p.z()) - ground(p.x(), p.z());
-                props.push((kind, p + Vec3::Y * offset, size, yaw));
-            }
-        });
+        let props = layout
+            .generated(r)
+            .filter_map(|(item, rule)| {
+                let kind = Prop::from_asset(&rule.asset)?;
+                let [x, z] = item.xz;
+                Some(Scenery {
+                    id: item.id,
+                    kind,
+                    position: Vec3::new(x, layout.height(x, z), z),
+                    size: Vec3::ONE * item.scale,
+                    yaw: item.yaw,
+                })
+            })
+            .collect();
         Self {
             lease,
             grid: grid(r, &layout),
@@ -296,7 +265,14 @@ impl Tile {
         };
         monuments(&mut collider);
         collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
-        for &(kind, p, s, yaw) in &surface.props {
+        for &Scenery {
+            kind,
+            position: p,
+            size: s,
+            yaw,
+            ..
+        } in &surface.props
+        {
             if let Some((center, half)) = prop_bounds(kind, p, s, yaw) {
                 collider(center, half)
             }

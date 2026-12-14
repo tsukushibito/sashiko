@@ -5,8 +5,7 @@ use crate::streaming::{AMBIENT, DRAW, FLOOR, MIB};
 // Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
 // Images, generated geometry and a material are all charged before I/O.
 const WEIGHTS: usize = PAGE_SIDE as usize * PAGE_SIDE as usize * 8;
-pub(super) const IO: u64 =
-    (8 * 3 + (TUFTS + CLUSTERS) * 4 + ALBEDO + 4 + DIFFUSE + SPECULAR + WEIGHTS) as u64;
+pub(super) const IO: u64 = (8 * 2 + ALBEDO + 4 + DIFFUSE + SPECULAR + WEIGHTS) as u64;
 const GPU: u64 = ((2601 * 2 + TUFTS * 18 + CLUSTERS * 78) * VERTEX_BYTES
     + (15000 * 2 + TUFTS * 18 + CLUSTERS * 144) * 4
     + MATERIAL_BYTES * 2

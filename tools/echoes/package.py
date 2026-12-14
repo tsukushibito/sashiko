@@ -30,7 +30,7 @@ def generation(read):
     for chunk in manifest["chunks"]:
         x, z = chunk["cell"]
         layer = chunk["layer"]
-        if (layer not in ("terrain", "placements", "biomes")
+        if (layer not in ("terrain", "placements", "biomes", "scatter")
                 or not all(type(v) is int and 0 <= v <= 65535 for v in (x, z))):
             raise ValueError("invalid chunk address")
         name = f"{revision}/{x}-{z}-{layer}.bin"
@@ -80,8 +80,11 @@ def check(reader, expected):
     if (expected.get(f"valley/{mesh.name}") != mesh.stem or
             "valley/traveller.rgba" not in expected or "valley/CREDITS.txt" not in expected):
         raise ValueError("missing traveller skin, albedo or credits")
+    for name in ["ground", "ground-normal", "bark", "needles"]:
+        if f"valley/{name}.rgba" not in expected:
+            raise ValueError(f"missing world texture {name}")
     for i in range(25):
-        for kind, magic, size in [("meadow", b"VLY1", 20808), ("material", b"VMT1", 349536),
+        for kind, magic, size in [("material", b"VMT1", 349536),
                                   ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
             name = f"valley/{kind}-{i:02}.tile"
             if name not in expected or reader.getinfo(name).file_size != size:

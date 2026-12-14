@@ -40,22 +40,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut g = Game::new(Default::default());
     let mut version = String::from("procedural");
+
+    // A source checkout's CPU-only QA run needs no art. An explicit
+    // asset directory and a packaged game must have a complete world.
+    let adjacent = std::env::current_exe()?.with_file_name("valley");
+    if let Some(root) = assets.or_else(|| adjacent.exists().then_some(adjacent)) {
+        version = install_world(&mut g, &root)?.to_string();
+    }
     if has("--layout") {
         use sashiko::save::{SaveSlot, user_directory};
         let dir = match args.windows(2).find(|pair| pair[0] == "--user") {
             Some(pair) => std::path::PathBuf::from(&pair[1]),
             None => user_directory("echoes-of-the-valley")?,
         };
-        g.world
-            .set_layout(SaveSlot::new(dir.join("layout")).read()?)?;
+        let saved: crate::valley::Layout = SaveSlot::new(dir.join("layout")).read()?;
+        g.world.set_layout(saved.with_landscape(g.world.layout()))?;
         version = "layout".into();
-    } else if !has("--replay") {
-        // A source checkout's CPU-only QA run needs no art. An explicit
-        // asset directory and a packaged game must have a complete world.
-        let adjacent = std::env::current_exe()?.with_file_name("valley");
-        if let Some(root) = assets.or_else(|| adjacent.exists().then_some(adjacent)) {
-            version = install_world(&mut g, &root)?.to_string();
-        }
     }
     #[cfg(feature = "qa")]
     if has("--inspect-stdio") {

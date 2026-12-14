@@ -1,8 +1,7 @@
 use super::*;
 
-// 30 props per cell, 90 additional rocks or shrubs and 930 flowers in the
-// entire valley. Each prop has at most three simultaneous parts.
-pub(super) const INSTANCES: usize = 3 * (30 * 9 + 90) + 930;
+// At most three simultaneous parts per prop, plus authored trail flowers.
+pub(super) const INSTANCES: usize = 3 * world::PROP_LIMIT * crate::streaming::CELLS + 930;
 pub(super) struct Flower {
     pub pos: Vec3,
     index: usize,
@@ -30,6 +29,7 @@ pub(super) struct Palette {
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
     tree: [Piece; 2],
+    fir: [Piece; 2],
     rock: Piece,
     bushes: [Piece; 3],
 }
@@ -39,6 +39,7 @@ impl Palette {
             .tree
             .into_iter()
             .chain(self.bushes)
+            .chain(self.fir)
             .chain([self.rock, self.ridge])
         {
             v.push(piece.object(Transform::IDENTITY))
@@ -87,11 +88,18 @@ impl Palette {
             (seed >> 8) as f32 / 16777216.
         };
 
-        for &(kind, p, size, yaw) in &surface.props {
+        for &Scenery {
+            kind,
+            position: p,
+            size,
+            yaw,
+            ..
+        } in &surface.props
+        {
             let t = pose(p, size, yaw);
             match kind {
-                Prop::Tree => {
-                    for piece in tree {
+                Prop::Tree | Prop::Fir => {
+                    for piece in if kind == Prop::Tree { tree } else { self.fir } {
                         place(piece, p, t, None, 145., false);
                     }
                 }
@@ -160,6 +168,7 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.tree,
+            Prop::Fir => &self.fir,
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
         };
@@ -194,6 +203,10 @@ pub(super) fn generate(
     let tree = [load("trunk", "trunk")?, load("crown", "crown")?];
     let ridge = load("ridge", "boulder")?;
     let near_rock = load("boulder", "boulder")?;
+    let [trunk, needles] = fir()?;
+    let bark = lib.paint("bark", [1.; 3], 0.)?;
+    let foliage = lib.paint("needles", [1.; 3], 0.)?;
+    let fir = [lib.shape(trunk, bark)?, lib.shape(needles, foliage)?];
     let mut world = Vec::new();
     let mut place =
         |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
@@ -373,6 +386,7 @@ pub(super) fn generate(
             soil: sand,
             cliff: stone,
             tree,
+            fir,
             rock: near_rock,
             bushes,
         },
