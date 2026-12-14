@@ -1,15 +1,24 @@
 //! Layout of placement, view and indirect buffers shared with the shaders.
-pub const CAPACITY: usize = 4096;
-pub const BLOCK_SIZE: usize = 256;
+include!(concat!(env!("OUT_DIR"), "/world_layout.rs"));
 pub(super) const BLOCKS: usize = CAPACITY / BLOCK_SIZE;
 // Cross over to one contiguous transfer when more than half a page changes.
 pub(super) const PATCH_LIMIT: usize = BLOCKS / 2;
-pub(super) const BINS: usize = 4;
-pub(super) const RECORD: usize = 64;
+pub(super) const HISTORY: u64 = (CAPACITY * size_of::<i32>()) as u64;
+pub(super) const GROUPS: u32 = (CAPACITY / GROUP_SIZE) as u32;
+// The managed shaders mask power-of-two indices and issue exact dispatches.
+// The reset mask travels as an exactly representable integer in a float lane.
+const _: () = {
+    assert!(BLOCKS.is_power_of_two() && BLOCKS <= u16::BITS as usize);
+    assert!(BINS == 4 && HEADER_WORDS >= BINS && HEADER_WORDS.is_multiple_of(64));
+    assert!(CAPACITY == 1 << COVERAGE_SHIFT && CAPACITY.is_multiple_of(BLOCK_SIZE));
+    assert!(BLOCK_SIZE.is_multiple_of(GROUP_SIZE) && HEADER_WORDS.is_multiple_of(GROUP_SIZE));
+    assert!(DETAIL_SHIFT == COVERAGE_SHIFT + 8 && DETAIL_SHIFT + 8 <= 32);
+    assert!(RECORD == size_of::<[f32; 16]>());
+};
 pub(super) const DATA: u64 = (CAPACITY * RECORD) as u64;
 pub(super) const BLOCK: u64 = (BLOCK_SIZE * RECORD) as u64;
-pub(super) const LIST: u64 = (64 + BINS as u64 * CAPACITY as u64) * 4;
-pub(super) const CAMERA: u64 = 128;
+pub(super) const LIST: u64 = (HEADER_WORDS + BINS * CAPACITY) as u64 * 4;
+pub(super) const CAMERA: u64 = size_of::<Camera>() as u64;
 pub(super) const PASS: &str = "world cover";
 pub(super) const VERTICES: u64 = 6 * 4 * 12;
 pub(super) const INDICES: u64 = 6 * 6 * 4;

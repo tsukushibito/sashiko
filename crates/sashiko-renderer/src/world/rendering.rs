@@ -1,5 +1,5 @@
 //! One bounded indirect draw per material and representation.
-use super::{Visibility, WorldPrograms, layout::*, visibility};
+use super::{WorldPrograms, layout::*, visibility};
 use crate::core::graph::*;
 /// Graph-local inputs. The PBR recipe supplies depth only after all opaque
 /// draws; the prepared command encoder is borrowed for that recording alone.
@@ -9,7 +9,7 @@ pub(crate) struct Draw<'a> {
     pub(super) data: BufferHandle,
     pub(super) view: BufferHandle,
     pub(super) list: BufferHandle,
-    pub(super) visibility: Visibility,
+    pub(super) gpu: Option<visibility::Gpu>,
     pub(super) batch: &'a std::cell::RefCell<IndexedInstanceBatch>,
 }
 impl Draw<'_> {
@@ -31,7 +31,9 @@ impl Draw<'_> {
             buffer(1, data, DATA),
             buffer(2, list, LIST),
         ];
-        visibility::classify(g, p, self.visibility, bindings, list, depth)?;
+        if let Some(gpu) = self.gpu {
+            gpu.classify(g, p, bindings, list, depth)?;
+        }
         g.export_buffer(data)?;
         // The two detailed materials each have a crossed pair of cards. The
         // other two bins use a single camera-facing impostor with matching fade.

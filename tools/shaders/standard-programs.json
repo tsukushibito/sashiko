@@ -1578,6 +1578,8 @@
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",
         "vfx/vfx.hlsli",
+        "geometry/lod.hlsli",
+        "visibility/world_layout.hlsli",
         "visibility/world.hlsli"
       ],
       "spirv_arguments": [

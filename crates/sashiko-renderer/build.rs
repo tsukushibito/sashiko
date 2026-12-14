@@ -7,11 +7,16 @@ fn manifest(path: &str) -> Value {
 }
 
 fn main() {
+    shared_layout(
+        "shaders/visibility/world_layout.hlsli",
+        "WORLD",
+        "world_layout.rs",
+    );
     if env::var_os("CARGO_FEATURE_VULKAN").is_some()
         || env::var_os("CARGO_FEATURE_D3D12").is_some()
         || env::var_os("CARGO_FEATURE_WEBGPU").is_some()
     {
-        ddgi_layout();
+        shared_layout("shaders/ddgi/layout.glsl", "DDGI", "ddgi_layout.rs");
         ddgi_shaders();
     }
     let modules: BTreeMap<String, [Value; 3]> =
@@ -39,26 +44,35 @@ fn main() {
     .unwrap();
 }
 
-// Only literal uint definitions belong in this shared header. Expressions
-// and conditionals would require emulating the GLSL preprocessor in Rust.
-fn ddgi_layout() {
-    let path = "shaders/ddgi/layout.glsl";
+// Share literal constants without a shader compiler or a second preprocessor.
+fn shared_layout(path: &str, namespace: &str, output: &str) {
     println!("cargo:rerun-if-changed={path}");
+    let prefix = format!("#define {namespace}_");
     let mut code = String::new();
     for line in fs::read_to_string(path).unwrap().lines() {
-        let Some(pair) = line.strip_prefix("#define DDGI_") else {
+        let Some(pair) = line.strip_prefix(&prefix) else {
             continue;
         };
-        let (name, value) = pair.split_once(' ').expect("DDGI layout definition");
-        let value: u32 = value
-            .strip_suffix('u')
-            .expect("DDGI uint literal")
-            .parse()
-            .unwrap();
-        code.push_str(&format!("pub(super) const {name}: usize = {value};\n"));
+        let (name, value) = pair.split_once(' ').expect("layout definition");
+        let visibility = if namespace == "WORLD" && matches!(name, "CAPACITY" | "BLOCK_SIZE") {
+            "pub"
+        } else {
+            "pub(super)"
+        };
+        if let Some(number) = value.strip_suffix('u') {
+            let literal: u32 = number.parse().expect("unsigned layout constant");
+            code.push_str(&format!("{visibility} const {name}: usize = {literal};\n"));
+        } else {
+            assert!(
+                namespace == "WORLD"
+                    && value.contains('.')
+                    && value.parse::<f32>().is_ok_and(f32::is_finite)
+            );
+            code.push_str(&format!("{visibility} const {name}: f32 = {value};\n"));
+        }
     }
     fs::write(
-        Path::new(&env::var_os("OUT_DIR").unwrap()).join("ddgi_layout.rs"),
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join(output),
         code,
     )
     .unwrap();

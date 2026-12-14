@@ -1,5 +1,5 @@
 //! Shared projection and the optional current-frame depth pyramid.
-use super::{Visibility, WorldPrograms, WorldView, layout::*};
+use super::{WorldPrograms, WorldView, layout::*};
 use crate::{
     core::graph::*,
     pbr::{Sun, ViewInput},
@@ -21,7 +21,7 @@ pub(super) fn parameters(
     sun: Sun,
     extent: [u32; 2],
     options: WorldView,
-    reset: bool,
+    reset: u16,
 ) -> Camera {
     let mut params = [[0.; 4]; 8];
     let m = camera.clip_from_world();
@@ -38,25 +38,27 @@ pub(super) fn parameters(
     let scale =
         camera.pre_exposure * (0.18 + 0.42 * sun.direction()[1].max(0.)) / std::f32::consts::PI;
     params[6][..3].copy_from_slice(&sun.rgb_lux().map(|x| (x * scale).min(65504.)));
-    params[7] = [
-        options.density,
-        if reset { 1. } else { 0. },
-        options.wind_phase,
-        0.,
-    ];
+    params[7] = [options.density, f32::from(reset), options.wind_phase, 0.];
     params
 }
-pub(super) fn classify(
-    g: &mut Graph,
-    p: &WorldPrograms,
-    mode: Visibility,
-    bindings: [Binding; 3],
-    list: BufferHandle,
-    depth: ImageHandle,
-) -> Result<(), GraphError> {
-    if mode != Visibility::Cpu {
+#[derive(Clone, Copy)]
+pub(super) struct Gpu {
+    pub(super) history: BufferHandle,
+    pub(super) occlusion: bool,
+}
+
+impl Gpu {
+    pub(super) fn classify(
+        self,
+        g: &mut Graph,
+        p: &WorldPrograms,
+        bindings: [Binding; 3],
+        list: BufferHandle,
+        depth: ImageHandle,
+    ) -> Result<(), GraphError> {
+        let history = buffer(3, self.history, HISTORY);
         g.dispatch(PASS, &p.reset, &[buffer(0, list, LIST)])?;
-        if mode == Visibility::HiZ {
+        if self.occlusion {
             let desc = g.image_desc(depth)?;
             let extent = [desc.width, desc.height];
             let mut src = depth;
@@ -82,12 +84,18 @@ pub(super) fn classify(
                     bindings[0],
                     bindings[1],
                     bindings[2],
-                    image(3, g.image_view(src, 0, 0)?),
+                    history,
+                    image(4, g.image_view(src, 0, 0)?),
                 ],
             )?;
         } else {
-            g.dispatch(PASS, &p.cull, &bindings)?;
+            g.dispatch(
+                PASS,
+                &p.cull,
+                &[bindings[0], bindings[1], bindings[2], history],
+            )?;
         }
+        g.export_buffer(self.history)?;
+        Ok(())
     }
-    Ok(())
 }

@@ -51,7 +51,10 @@ impl WorldPrograms {
                         },
                     )
                 } else {
-                    ([64, 1, 1], DispatchWorkgroups::Fixed([groups, 1, 1]))
+                    (
+                        [GROUP_SIZE as u32, 1, 1],
+                        DispatchWorkgroups::Fixed([groups, 1, 1]),
+                    )
                 };
                 // SAFETY: private call sites below pair digest-pinned kernels with their exact
                 // bounded dispatch. Init/patch write disjoint lanes (block masked to 0..15).
@@ -72,7 +75,11 @@ impl WorldPrograms {
                 }?)
             };
         let c = |b, k, s| slot(b, k, s, S::COMPUTE);
-        let init = compute(0, &[c(1, StorageRead, DATA), c(2, StorageWrite, DATA)], 64)?;
+        let init = compute(
+            0,
+            &[c(1, StorageRead, DATA), c(2, StorageWrite, DATA)],
+            GROUPS,
+        )?;
         let patch = compute(
             1,
             &[
@@ -80,17 +87,22 @@ impl WorldPrograms {
                 c(2, StorageReadWrite, DATA),
                 c(3, Uniform, 16),
             ],
-            4,
+            (BLOCK_SIZE / GROUP_SIZE) as u32,
         )?;
-        let reset = compute(2, &[c(0, StorageWrite, LIST)], (LIST / 256) as u32)?;
+        let reset = compute(
+            2,
+            &[c(0, StorageWrite, LIST)],
+            (LIST as usize / (GROUP_SIZE * size_of::<u32>())) as u32,
+        )?;
         let slots = [
             c(0, Uniform, CAMERA),
-            c(1, StorageReadWrite, DATA),
+            c(1, StorageRead, DATA),
             c(2, StorageReadWrite, LIST),
-            c(3, SampledImage, 0),
+            c(3, StorageReadWrite, HISTORY),
+            c(4, SampledImage, 0),
         ];
-        let cull = compute(3, &slots[..3], 64)?;
-        let occlude = compute(4, &slots, 64)?;
+        let cull = compute(3, &slots[..4], GROUPS)?;
+        let occlude = compute(4, &slots, GROUPS)?;
         let dst = BindingLayout {
             group: 1,
             ..c(0, StorageImageWrite(ImageFormat::Rgba16Float), 0)
@@ -170,6 +182,7 @@ impl WorldPrograms {
             DATA,
             DATA,
             LIST,
+            HISTORY,
             BLOCK,
             16,
             templates.size,
@@ -189,12 +202,13 @@ impl WorldPrograms {
                 ..Default::default()
             })?;
         }
-        p.add_graph_requirements(GraphRequirements::imports(PASS, 1, 1)?)?;
+        p.add_graph_requirements(GraphRequirements::imports(PASS, 2, 1)?)?;
         p.add_graph_requirements(GraphRequirements {
-            resources: 10,
-            passes: 7,
-            accesses: 8,
-            upload_bytes: (CAMERA + VERTICES + INDICES + DATA + LIST + templates.size) as usize,
+            resources: 11,
+            passes: 8,
+            accesses: 9,
+            upload_bytes: (CAMERA + VERTICES + INDICES + DATA + LIST + HISTORY + templates.size)
+                as usize,
             name_bytes: 512,
             ..Default::default()
         })?;

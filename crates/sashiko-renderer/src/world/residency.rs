@@ -16,6 +16,8 @@ struct Pending {
     data: BufferHandle,
     versions: [u64; BLOCKS],
     options: WorldView,
+    reset: u16,
+    gpu_history: Option<BufferHandle>,
 }
 pub(crate) struct State {
     resident: Option<ImportBuffer>,
@@ -48,15 +50,18 @@ impl State {
     }
     pub(crate) fn accept(&mut self, s: &FrameSubmission) -> PipelineResult<()> {
         if let Some(p) = self.pending.take().filter(|_| self.recorded) {
-            self.resident = Some(s.export_buffer(p.data)?);
+            let resident = s.export_buffer(p.data)?;
+            self.history
+                .accept(s, p.options.visibility, p.gpu_history)?;
+            self.resident = Some(resident);
             self.versions = p.versions;
-            self.history.accept(p.options.visibility);
         } else {
             self.cut();
         }
         Ok(())
     }
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
+        self.history.close(rt)?;
         if let Some(b) = &self.resident {
             rt.delete(b.key())?;
             self.resident = None;
@@ -85,7 +90,8 @@ impl State {
             g.buffer(PASS, BufferDesc { size: DATA })?
         };
         let dirty = (0..BLOCKS).filter(|&i| self.versions[i] != page.versions()[i]);
-        let count = dirty.clone().count();
+        let changes = dirty.clone().fold(0u16, |mask, i| mask | (1 << i));
+        let count = changes.count_ones() as usize;
         let size = if self.resident.is_none() || count > PATCH_LIMIT {
             let source = upload(g, page.slots().as_flattened())?;
             g.dispatch(
@@ -119,6 +125,8 @@ impl State {
         self.pending = Some(Pending {
             data,
             versions: *page.versions(),
+            reset: self.history.reset_mask(options.visibility, changes),
+            gpu_history: None,
             options,
         });
         Ok(size)
@@ -131,11 +139,16 @@ impl State {
         sun: Sun,
         extent: [u32; 2],
     ) -> Result<Option<Draw<'a>>, GraphError> {
-        let Some(pending) = self.pending else {
+        let Some(pending) = self.pending.as_mut() else {
             return Ok(None);
         };
-        let Pending { data, options, .. } = pending;
-        let params = visibility::parameters(camera, sun, extent, options, self.history.reset_gpu());
+        let Pending {
+            data,
+            options,
+            reset,
+            ..
+        } = *pending;
+        let params = visibility::parameters(camera, sun, extent, options, reset);
         let view = upload(
             g,
             params
@@ -144,22 +157,25 @@ impl State {
                 .as_flattened(),
         )?;
         let list = g.buffer(PASS, BufferDesc { size: LIST })?;
-        if options.visibility == Visibility::Cpu {
-            let bytes = self.reference.classify(
-                &params,
-                &mut self.history,
-                self.versions,
-                pending.versions,
-            );
+        let gpu = if options.visibility == Visibility::Cpu {
+            let bytes = self.reference.classify(&params, &mut self.history, reset);
             g.upload_buffer(PASS, list, 0, bytes)?;
-        }
+            None
+        } else {
+            let history = self.history.import(g)?;
+            pending.gpu_history = Some(history);
+            Some(visibility::Gpu {
+                history,
+                occlusion: options.visibility == Visibility::HiZ,
+            })
+        };
         self.recorded = true;
         Ok(Some(Draw {
             programs,
             data,
             view,
             list,
-            visibility: options.visibility,
+            gpu,
             batch: &self.batch,
         }))
     }

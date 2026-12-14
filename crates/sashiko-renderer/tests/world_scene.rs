@@ -19,7 +19,7 @@ use sashiko_renderer::{
         StandardConfig, Technique, ViewId,
     },
     unlit_forward::IDENTITY,
-    world::{Material, Plant, Visibility, WorldPage, WorldPrograms, WorldView},
+    world::{BLOCK_SIZE, Material, Plant, Visibility, WorldPage, WorldPrograms, WorldView},
 };
 use std::time::Duration;
 
@@ -119,9 +119,11 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
     let behind = draw(&mut renderer, &page, Visibility::HiZ, 2., &glass[1..])?;
     let mut covered = 0;
     for ((tree, near), far) in green
-        .chunks_exact(4)
-        .zip(front.chunks_exact(4))
-        .zip(behind.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(front.as_chunks::<4>().0.iter())
+        .zip(behind.as_chunks::<4>().0.iter())
     {
         if tree[1] > 128 {
             covered += 1;
@@ -138,6 +140,74 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
         }
     }
     assert!(covered > 0);
+    // Approach the threshold from the detailed side. A cut must invalidate even
+    // invisible entries. Bulk uploads must leave the unchanged tree alone.
+    if technique == Technique::Forward {
+        let threshold = TREE.half_width * SIDE as f32 * 0.5;
+        let mut reference = None;
+        for mode in [Visibility::Cpu, Visibility::Frustum, Visibility::HiZ] {
+            renderer.cut_camera(camera(0.)?)?;
+            let fresh = draw(&mut renderer, &page, mode, threshold, &[])?;
+            draw(&mut renderer, &page, mode, 2., &[])?;
+            let detailed = draw(&mut renderer, &page, mode, threshold, &[])?;
+            assert!(fresh != detailed);
+            let (cpu_fresh, cpu_detailed) =
+                reference.get_or_insert_with(|| (fresh.clone(), detailed.clone()));
+            assert!(fresh == *cpu_fresh && detailed == *cpu_detailed);
+            renderer.cut_camera(camera(5.)?)?;
+            let hidden = draw(&mut renderer, &page, mode, threshold, &[])?;
+            assert!(hidden.as_chunks::<4>().0.iter().all(|pixel| pixel[1] == 0));
+            renderer.set_camera(camera(0.)?);
+            assert!(
+                draw(&mut renderer, &page, mode, threshold, &[])? == fresh,
+                "{mode:?}: stale history after cut"
+            );
+            // Changing another slot in this block invalidates its prior decision.
+            draw(&mut renderer, &page, mode, 2., &[])?;
+            page.set(
+                1,
+                Some(Plant {
+                    root: [10., -0.7, 0.65],
+                    ..TREE
+                }),
+            )?;
+            assert!(draw(&mut renderer, &page, mode, threshold, &[])? == fresh);
+            page.set(1, None)?;
+            for count in [8, 9] {
+                draw(&mut renderer, &page, mode, 2., &[])?;
+                for i in 1..=count {
+                    page.set(
+                        i * BLOCK_SIZE,
+                        Some(Plant {
+                            root: [10. + (i as f32), -0.7, 0.65],
+                            ..TREE
+                        }),
+                    )?;
+                }
+                assert!(
+                    draw(&mut renderer, &page, mode, threshold, &[])? == detailed,
+                    "{mode:?}: unrelated edits to {count} blocks changed LOD"
+                );
+                for i in 1..=count {
+                    page.set(i * BLOCK_SIZE, None)?;
+                }
+                draw(&mut renderer, &page, mode, threshold, &[])?;
+            }
+        }
+        let (fresh, detailed) = reference.unwrap();
+        // The two GPU modes share history. CPU and GPU must not resurrect
+        // decisions left behind before a switch to the other processor.
+        for mode in [
+            Visibility::Cpu,
+            Visibility::Frustum,
+            Visibility::Cpu,
+            Visibility::HiZ,
+        ] {
+            assert!(draw(&mut renderer, &page, mode, threshold, &[])? == fresh);
+            draw(&mut renderer, &page, mode, 2., &[])?;
+        }
+        assert!(draw(&mut renderer, &page, Visibility::Frustum, threshold, &[])? == detailed);
+    }
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
     mats.clear(&mut rt)?;

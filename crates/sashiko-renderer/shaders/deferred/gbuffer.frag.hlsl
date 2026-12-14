@@ -1,3 +1,4 @@
+#include "lod.hlsli"
 #include "material_sampling.hlsli"
 #include "octahedral.hlsli"
 
@@ -46,12 +47,7 @@ GBuffer main(PixelInput input) {
 #endif
     );
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
-    uint transition = input.mirrored >> 1;
-    if (transition != 0u) {
-        float rank = frac(52.982*frac(dot(floor(input.pixel.xy),float2(.06711,.00584))));
-        bool fine = rank < float(transition & 255u)/255.;
-        if (fine == ((transition & 256u) != 0u)) discard;
-    }
+    apply_lod_coverage(input.mirrored, input.pixel.xy);
 #endif
     GBuffer result;
     result.base_metallic = float4(surface.base_color, surface.metallic);

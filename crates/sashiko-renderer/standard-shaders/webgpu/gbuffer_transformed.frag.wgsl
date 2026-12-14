@@ -640,6 +640,19 @@ fn apply_lightmap_0( s_0 : ptr<function, Surface_0>,  slot_0 : u32,  front_0 : b
     return;
 }
 
+fn apply_lod_coverage_0( flags_1 : u32,  position_1 : vec2<f32>)
+{
+    var transition_0 : u32 = (flags_1 >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(position_1), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
+    return;
+}
+
 fn oct_wrap_0( components_0 : vec2<f32>) -> vec2<f32>
 {
     var _S51 : f32;
@@ -779,14 +792,7 @@ fn main( _S58 : pixelInput_0, @builtin(position) pixel_1 : vec4<f32>, @builtin(f
     var _S61 : MaterialSample_0 = sample_material_0(_S59.world_normal_2, _S59.world_tangent_2, _S59.texcoord_2, _S60);
     var surface_1 : Surface_0 = _S61.surface_0;
     apply_lightmap_0(&(surface_1), _S59.lightmap_slot_1, _S60, _S59.lightmap_uv_1, _S59.world_position_1);
-    var transition_0 : u32 = ((_S59.mirrored_1) >> (u32(1)));
-    if(transition_0 != u32(0))
-    {
-        if(((fract(52.98199844360351562f * fract(dot(floor(_S59.pixel_0.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
-        {
-            discard;
-        }
-    }
+    apply_lod_coverage_0(_S59.mirrored_1, _S59.pixel_0.xy);
     var result_2 : GBuffer_0;
     result_2.base_metallic_0 = vec4<f32>(surface_1.base_color_0, surface_1.metallic_0);
     result_2.normal_roughness_0 = vec4<f32>(oct_encode_0(surface_1.normal_0), surface_1.roughness_0, pack_geometric_normal_0(surface_1.geometric_normal_0));

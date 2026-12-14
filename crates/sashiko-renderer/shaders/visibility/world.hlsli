@@ -1,4 +1,5 @@
-// Four 16-byte lanes per instance. w of albedo stores the previous LOD.
+#include "world_layout.hlsli"
+// Four 16-byte lanes per placement. History is a separate per-view array.
 struct Plant {
     float4 base_height;
     float4 width_sway_range_kind;
@@ -10,7 +11,7 @@ cbuffer WorldCamera : register(b0) {
     float4 eye_time;
     float4 screen; // width, height, focal length in pixels, detail threshold
     float4 light;
-    float4 tuning; // density, history reset, wind phase, reserved
+    float4 tuning; // density, exact integer block reset mask, wind phase, reserved
 };
 float4 project(float3 p) {
     return columns[0]*p.x+columns[1]*p.y+columns[2]*p.z+columns[3];

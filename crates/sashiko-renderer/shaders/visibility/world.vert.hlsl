@@ -2,9 +2,9 @@
 StructuredBuffer<Plant> instances : register(t1);
 StructuredBuffer<uint> ids : register(t2);
 WorldPixel main(float3 v : TEXCOORD0, uint instance : SV_InstanceID) {
-    uint bin=asuint(v.z)&3u;
-    uint entry=ids[64+4096*bin+(instance&4095u)];
-    Plant p=instances[entry&4095u];
+    uint bin=asuint(v.z)&(WORLD_BINS-1u);
+    uint entry=ids[WORLD_HEADER_WORDS+WORLD_CAPACITY*bin+(instance&(WORLD_CAPACITY-1u))];
+    Plant p=instances[entry&(WORLD_CAPACITY-1u)];
     float3 root=p.base_height.xyz;
     float2 side=float2(eye_time.z-root.z,root.x-eye_time.x);
     side=dot(side,side)>.00001?normalize(side):float2(1,0);
@@ -24,7 +24,7 @@ WorldPixel main(float3 v : TEXCOORD0, uint instance : SV_InstanceID) {
     o.position=clip;
     o.uv=v.xy;
     o.color=float4(p.albedo.rgb*light.rgb,float(bin>>1));
-    float coverage=float((entry>>12)&255u)/255.;
-    o.fade=float2(p.group.w<0.?-coverage:coverage,float((entry>>20)&255u)/255.+float(bin&1u)*2.);
+    float coverage=float((entry>>WORLD_COVERAGE_SHIFT)&255u)/255.;
+    o.fade=float2(p.group.w<0.?-coverage:coverage,float((entry>>WORLD_DETAIL_SHIFT)&255u)/255.+float(bin&1u)*2.);
     return o;
 }

@@ -209,7 +209,20 @@ fn sample_material_0( world_normal_0 : vec3<f32>,  world_tangent_0 : vec4<f32>, 
     return result_0;
 }
 
-fn indirect_visibility_0( position_0 : vec3<f32>,  normal_1 : vec3<f32>,  pixel_0 : vec2<f32>) -> f32
+fn apply_lod_coverage_0( flags_1 : u32,  position_0 : vec2<f32>)
+{
+    var transition_0 : u32 = (flags_1 >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(position_0), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
+    return;
+}
+
+fn indirect_visibility_0( position_1 : vec3<f32>,  normal_1 : vec3<f32>,  pixel_0 : vec2<f32>) -> f32
 {
     var width_1 : u32;
     var height_0 : u32;
@@ -245,7 +258,7 @@ fn indirect_visibility_0( position_0 : vec3<f32>,  normal_1 : vec3<f32>,  pixel_
         var _S24 : vec3<f32> = a_0.xyz;
         var segment_0 : vec3<f32> = _S23.xyz - _S24;
         var lighting_0 : vec4<f32> = shadow_texel_0(_S22 + u32(2), width_1);
-        var delta_0 : vec3<f32> = _S24 + segment_0 * vec3<f32>(saturate(dot(position_0 - _S24, segment_0) / max(dot(segment_0, segment_0), 9.99999968265522539e-21f))) - position_0;
+        var delta_0 : vec3<f32> = _S24 + segment_0 * vec3<f32>(saturate(dot(position_1 - _S24, segment_0) / max(dot(segment_0, segment_0), 9.99999968265522539e-21f))) - position_1;
         var distance_0 : f32 = length(delta_0);
         var _S25 : f32 = a_0.w;
         var _S26 : bool;
@@ -347,12 +360,12 @@ fn pack_geometric_normal_0( direction_1 : vec3<f32>) -> f32
     return (unpack2x16float((u32(1024) + _S33.x + (((_S33.y) << (u32(7)))))).x);
 }
 
-fn half_receiver_0( position_1 : vec3<f32>,  normal_2 : vec3<f32>,  pixel_1 : vec3<f32>) -> vec4<f32>
+fn half_receiver_0( position_2 : vec3<f32>,  normal_2 : vec3<f32>,  pixel_1 : vec3<f32>) -> vec4<f32>
 {
     var _S34 : vec4<f32> = shadow_texel_0(u32(0), u32(1));
     var full_extent_0 : vec2<f32> = _S34.zw;
     var scaled_depth_0 : f32 = pixel_1.z * 1024.0f;
-    var _S35 : f32 = indirect_visibility_0(position_1, normal_2, pixel_1.xy * full_extent_0 / ceil(full_extent_0 * vec2<f32>(0.5f)));
+    var _S35 : f32 = indirect_visibility_0(position_2, normal_2, pixel_1.xy * full_extent_0 / ceil(full_extent_0 * vec2<f32>(0.5f)));
     return vec4<f32>(_S35, floor(scaled_depth_0), fract(scaled_depth_0), pack_geometric_normal_0(normal_2));
 }
 
@@ -404,14 +417,7 @@ fn main( _S36 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(f
     var _S40 : vec2<f32> = ceil(_S39.zw * vec2<f32>(0.5f));
     var _S41 : vec4<f32> = shadow_texel_0(u32(0), u32(1));
     var sampled_0 : MaterialSample_0 = sample_material_0(_S37.world_normal_2, _S37.world_tangent_2, _S37.texcoord_2, _S38, _S40 / _S41.zw);
-    var transition_0 : u32 = ((_S37.mirrored_1) >> (u32(1)));
-    if(transition_0 != u32(0))
-    {
-        if(((fract(52.98199844360351562f * fract(dot(floor(_S37.pixel_2.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
-        {
-            discard;
-        }
-    }
+    apply_lod_coverage_0(_S37.mirrored_1, _S37.pixel_2.xy);
     if((_S37.lightmap_slot_1) == u32(0))
     {
         discard;
