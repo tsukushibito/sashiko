@@ -260,3 +260,26 @@ fn chunked_import_never_applies_a_prefix_or_overruns_capacity() {
     assert!(v.advance(held));
     assert!(!v.advance(held));
 }
+
+#[test]
+fn observing_input_sees_only_consumed_events_in_order_and_reset_boundaries() {
+    let mut devices = controller(4);
+    let key = Key {
+        key: 26,
+        down: true,
+    };
+    let up = Key {
+        key: 26,
+        down: false,
+    };
+    let mut seen = Vec::new();
+    devices.schedule(1, key).unwrap();
+    devices.schedule(1, up).unwrap();
+    devices.schedule(3, key).unwrap();
+    devices.advance_observed(|e| seen.push(e), |_| ());
+    assert_eq!(&seen, &[key, up]);
+    devices.reset().unwrap();
+    devices.advance_observed(|e| seen.push(e), |_| ());
+    devices.advance_observed(|e| seen.push(e), |_| ());
+    assert_eq!(&seen, &[key, up, Reset]);
+}

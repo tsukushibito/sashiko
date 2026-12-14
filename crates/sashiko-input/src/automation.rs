@@ -77,6 +77,7 @@ pub struct VirtualInput<A> {
     recording: Option<Tape<A>>,
     upload: Option<Tape<A>>,
     playing_until: Option<u64>,
+    reset_before_sample: bool,
 }
 
 impl<A: Eq + Copy> VirtualInput<A> {
@@ -92,6 +93,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
             recording: None,
             upload: None,
             playing_until: None,
+            reset_before_sample: false,
         }
     }
 
@@ -170,6 +172,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
         self.upload = None;
         self.pending.clear();
         self.devices.reset_virtual();
+        self.reset_before_sample = !self.recording();
         if self.recording() {
             self.schedule(self.tick + 1, Event::Reset)?;
         }
@@ -186,6 +189,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
             return Err(InputError::Busy);
         }
         self.devices.reset_virtual();
+        self.reset_before_sample = self.tick > 0;
         self.recording = Some(Tape {
             version: 1,
             hz: self.hz,
@@ -270,6 +274,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
             earliest = tick;
         }
         self.devices.reset_virtual();
+        self.reset_before_sample = self.tick > 0;
         self.playing_until = (tape.ticks > 0).then_some(end);
         for &Timed { tick, event } in &tape.events {
             self.pending.push_back(Timed {
@@ -283,7 +288,20 @@ impl<A: Eq + Copy> VirtualInput<A> {
     /// Call once per accepted input tick with the same read-only sampling
     /// function as the real host. Presentation retries reuse its result.
     pub fn advance<T>(&mut self, sample: impl FnOnce(&DeviceInput<A>) -> T) -> T {
+        self.advance_observed(|_| {}, sample)
+    }
+
+    /// Observe the events consumed by this sample, including device resets
+    /// between recordings. Future or canceled events are never reported.
+    pub fn advance_observed<T>(
+        &mut self,
+        mut observe: impl FnMut(Event<A>),
+        sample: impl FnOnce(&DeviceInput<A>) -> T,
+    ) -> T {
         self.tick = self.tick.checked_add(1).expect("input tick overflow");
+        if std::mem::take(&mut self.reset_before_sample) {
+            observe(Event::Reset);
+        }
         if let Some(tape) = &mut self.recording {
             tape.ticks += 1;
         }
@@ -295,6 +313,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
                     event,
                 });
             }
+            observe(event);
             let d = &mut self.devices;
             match event {
                 Event::Key { key, down } => d.button(Button::Key(key), down),
@@ -315,6 +334,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
         if self.playing_until == Some(self.tick) {
             self.devices.reset_virtual();
             self.playing_until = None;
+            self.reset_before_sample = true;
         }
         result
     }

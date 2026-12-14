@@ -82,7 +82,7 @@ pub trait World {
         None
     }
     /// An optional tick-indexed image source, only in a QA session.
-    fn media(&self) -> Option<&media::Media> {
+    fn media(&mut self) -> Option<&mut dyn media::Source> {
         None
     }
     /// Optional audio diagnostic snapshot at the same committed host boundary.

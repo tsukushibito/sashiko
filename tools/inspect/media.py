@@ -39,6 +39,25 @@ class Clip:
     def end(self):
         return self.samples[-1].tick
 
+    def __post_init__(self):
+        if (not self.samples or self.fps not in (15, 30) or self.start < 0
+                or not 0 <= self.end - self.start <= MAX_TICKS):
+            raise ValueError("invalid clip")
+        previous, tag = self.start, -1
+        for sample in self.samples:
+            stride = sample.tick - previous
+            if ((stride not in (2, 4) or stride % (HZ // self.fps))
+                    and not (stride == 0 and len(self.samples) == 1)):
+                raise ValueError("invalid video interval")
+            if (len(sample.pcm) != 4 * PER_TICK * stride or sample.frame <= tag
+                    or len(sample.rgb) != 3 * SIZE[0] * SIZE[1]):
+                raise ValueError("incomplete or out-of-order media")
+            previous, tag = sample.tick, sample.frame
+
+    @property
+    def count(self):
+        return (self.end - self.start) * self.fps // HZ
+
     def levels(self):
         """Digital full scale is 1.0. Report pre-quantization clipping separately."""
         data = np.frombuffer(b"".join(s.pcm for s in self.samples), "<i2").astype(np.float64)
@@ -61,19 +80,21 @@ class Clip:
             audio = mux.add_stream("alac", rate=RATE)
             audio.layout = "stereo"
             audio.format = "s16p"
-            for i, sample in enumerate(self.samples):
-                if (sample.tick != self.start + (i + 1) * (HZ // self.fps)
-                        or len(sample.pcm) != 4 * (RATE // self.fps)):
-                    raise ValueError("incomplete interval")
+            cursor = self.start
+            for sample in self.samples:
                 pixels = np.frombuffer(sample.rgb, np.uint8).reshape(SIZE[1], SIZE[0], 3)
-                frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
-                frame.pts = i
-                frame.time_base = Fraction(1, self.fps)
-                mux.mux(video.encode(frame))
+                # At a 15 -> 30 fps boundary hold the longer image for two
+                # frames. The audio interval is encoded exactly once.
+                for t in range(cursor, sample.tick, HZ // self.fps):
+                    frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+                    frame.pts = (t - self.start) * self.fps // HZ
+                    frame.time_base = Fraction(1, self.fps)
+                    mux.mux(video.encode(frame))
                 pcm = np.frombuffer(sample.pcm, "<i2").reshape(-1, 2)
                 block = av.AudioFrame.from_ndarray(np.ascontiguousarray(pcm.T, dtype=np.int16),
                                                    format="s16p", layout="stereo")
-                block.pts = i * (RATE // self.fps)
+                block.pts = (cursor - self.start) * PER_TICK
+                cursor = sample.tick
                 block.sample_rate = RATE
                 block.time_base = Fraction(1, RATE)
                 mux.mux(audio.encode(block))
@@ -82,7 +103,7 @@ class Clip:
         data = output.getvalue()
         with av.open(io.BytesIO(data)) as container:
             pts = [f.pts * f.time_base for f in container.decode(video=0)]
-        if pts != [Fraction(i, self.fps) for i in range(len(self.samples))]:
+        if pts != [Fraction(i, self.fps) for i in range(self.count)]:
             raise ValueError("encoded video has missing or mistimed frames")
         raw = b"".join(s.pcm for s in self.samples)
         offset = 0
@@ -134,6 +155,18 @@ class MediaSession(Valley):
             raise ValueError("invalid media packet")
         return Sample(int(packet["tick"]), int(packet["frame"]), rgb, pcm, packet["clipped"])
 
+    def rewind(self, start, end, *, trace=False):
+        """Fetch an already observed interval, leaving input and audio clocks untouched."""
+        manifest = self.call("media.clip", start=start, end=end, trace=trace)
+        if not 0 < len(manifest["frames"]) <= MAX_TICKS // 2:
+            raise ValueError("invalid clip length")
+        clip = Clip(start, manifest["fps"], tuple(self.frame(int(i)) for i in manifest["frames"]))
+        if clip.end != end or (int(manifest["start"]), int(manifest["end"])) != (start, end):
+            raise ValueError("unexpected clip bounds")
+        if not trace and ("events" in manifest or "inputs" in manifest):
+            raise ValueError("unexpected trace")
+        return clip, manifest
+
     def capture(self, ticks=0, fps=15):
         """Capture (current, current+ticks]. Zero ticks returns one still."""
         if fps not in (15, 30) or not 0 <= ticks <= MAX_TICKS or ticks % (HZ // fps):
@@ -157,12 +190,10 @@ class MediaSession(Valley):
             raise RuntimeError(job)
         self.tick = start + ticks
         samples = tuple(self.frame(int(job["first_frame"]) + i) for i in range(count))
-        expected = range(start + HZ // fps, self.tick + 1, HZ // fps) if ticks else [start]
-        if [s.tick for s in samples] != list(expected) or any(
-                len(s.pcm) != (4 * RATE // fps if ticks else 0) for s in samples) or any(
-                a.frame >= b.frame for a, b in zip(samples, samples[1:])):
-            raise ValueError("out-of-order capture")
-        return Clip(start, fps, samples)
+        clip = Clip(start, fps, samples)
+        if clip.end != self.tick or (ticks and clip.count != len(samples)):
+            raise ValueError("unexpected sample intervals")
+        return clip
 
 
 def main():

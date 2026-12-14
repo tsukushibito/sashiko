@@ -1,7 +1,10 @@
 //! Tick-indexed, bounded capture for an inspector host. A sequence owns the
 //! input clock until the last requested image has been read back.
 use base64::{Engine, engine::general_purpose::STANDARD};
+use sashiko_input::automation::Event as DeviceEvent;
+use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 
 /// Total input ticks, not the mutable game clock (which may stop in a menu).
 pub const HZ: u32 = 60;
@@ -40,7 +43,24 @@ impl Sequence {
     }
 }
 
+/// Object-safe view so a World can keep device events in its native action type.
+pub trait Source {
+    fn read(&self, id: u64) -> Result<Value, &'static str>;
+    fn history(&self) -> Value;
+    fn clip(&self, start: u64, end: u64, trace: bool) -> Result<Value, &'static str>;
+    fn clear(&mut self);
+}
+
+const TRACE_LIMIT: usize = 8192;
+
+enum Marker<A> {
+    Input(DeviceEvent<A>),
+    Game { kind: &'static str, subject: u64 },
+}
+
 struct Image {
+    id: Option<u64>,
+    start: u64,
     tick: u64,
     tag: u64,
     rgb: Box<[u8]>,
@@ -48,30 +68,44 @@ struct Image {
     clipped: usize,
 }
 
-/// A fixed allocation for one host, outside the normal presentation path.
-/// IDs are never reused: referring to overwritten pixels is an error.
-pub struct Media {
-    images: Vec<Image>,
+impl Image {
+    fn new() -> Self {
+        Self {
+            id: None,
+            start: 0,
+            tick: 0,
+            tag: 0,
+            rgb: vec![0; RGB_BYTES].into_boxed_slice(),
+            audio: Vec::with_capacity(MAX_SAMPLES * 4),
+            clipped: 0,
+        }
+    }
+
+    fn descriptor(&self) -> Value {
+        json!({"id":self.id.unwrap().to_string(),"start":self.start.to_string(),
+            "tick":self.tick.to_string(),"frame":self.tag.to_string()})
+    }
+}
+
+/// Provision all storage once. The ring stays in chronological order, even
+/// when an independent still consumes an ID between successive recordings.
+pub struct Media<A> {
+    images: VecDeque<Image>,
+    still: Image,
+    tick: u64,
     next: u64,
-    len: usize,
+    trace: VecDeque<(u64, Marker<A>)>,
+    lost_through: u64,
     srgb: [u8; 256],
 }
 
-impl Media {
+impl<A> Media<A> {
     pub fn prepare() -> Self {
         Self::with_capacity(CAPACITY)
     }
 
     fn with_capacity(capacity: usize) -> Self {
-        let images = (0..capacity)
-            .map(|_| Image {
-                tick: 0,
-                tag: 0,
-                rgb: vec![0; RGB_BYTES].into_boxed_slice(),
-                audio: Vec::with_capacity(MAX_SAMPLES * 4),
-                clipped: 0,
-            })
-            .collect();
+        let images = (0..capacity).map(|_| Image::new()).collect();
         let srgb = std::array::from_fn(|i| {
             let f = i as f32 / 255.;
             (255.
@@ -84,8 +118,11 @@ impl Media {
         });
         Self {
             images,
+            still: Image::new(),
+            tick: 0,
             next: 0,
-            len: 0,
+            trace: VecDeque::with_capacity(TRACE_LIMIT),
+            lost_through: 0,
             srgb,
         }
     }
@@ -94,8 +131,38 @@ impl Media {
         self.next
     }
 
-    pub fn begin(&mut self) {
-        self.len = 0;
+    fn cutoff(&self) -> u64 {
+        self.tick.saturating_sub(u64::from(MAX_TICKS))
+    }
+
+    /// Called even for ordinary steps that produce no images. Do not let
+    /// stale images survive simply because the client stopped requesting them.
+    pub fn advance(&mut self, tick: u64) {
+        self.tick = tick;
+        while self.trace.front().is_some_and(|(t, _)| *t <= self.cutoff()) {
+            self.trace.pop_front();
+        }
+    }
+
+    fn mark(&mut self, marker: Marker<A>) {
+        if self.trace.len() == TRACE_LIMIT {
+            self.lost_through = self.trace.pop_front().unwrap().0;
+        }
+        self.trace.push_back((self.tick, marker));
+    }
+
+    pub fn input(&mut self, event: DeviceEvent<A>) {
+        self.mark(Marker::Input(event));
+    }
+
+    pub fn event(&mut self, kind: &'static str, subject: u64) {
+        self.mark(Marker::Game { kind, subject });
+    }
+
+    fn available(&self) -> impl Iterator<Item = &Image> {
+        self.images
+            .iter()
+            .filter(|i| i.id.is_some() && i.start >= self.cutoff())
     }
 
     /// The renderer lends completed linear RGBA8 pixels only until it reuses
@@ -125,11 +192,25 @@ impl Media {
         {
             return Err("BAD_AUDIO");
         }
-        if self.len == self.images.len() {
-            return Err("CAPACITY");
+        let start = tick - stride as u64;
+        if tick != self.tick
+            || (stride != 0
+                && self
+                    .images
+                    .back()
+                    .is_some_and(|i| i.id.is_some() && start < i.tick))
+        {
+            return Err("BAD_INTERVAL");
         }
         let next = self.next.checked_add(1).ok_or("CAPACITY")?;
-        let image = &mut self.images[self.len];
+        let image = if stride == 0 {
+            &mut self.still
+        } else {
+            self.images.rotate_left(1);
+            self.images.back_mut().unwrap()
+        };
+        image.id = Some(self.next);
+        image.start = start;
         let scale = (WIDTH as f64 / w as f64).min(HEIGHT as f64 / h as f64);
         let cols = ((w as f64 * scale).round() as usize).clamp(1, WIDTH);
         let rows = ((h as f64 * scale).round() as usize).clamp(1, HEIGHT);
@@ -174,22 +255,91 @@ impl Media {
         image.tick = tick;
         image.tag = tag;
         self.next = next;
-        self.len += 1;
         Ok(())
     }
+}
 
-    pub(crate) fn read(&self, id: u64) -> Result<Value, &'static str> {
-        let index = id
-            .checked_sub(self.next - self.len as u64)
-            .and_then(|i| usize::try_from(i).ok())
-            .filter(|i| *i < self.len)
+impl<A: Serialize> Source for Media<A> {
+    fn read(&self, id: u64) -> Result<Value, &'static str> {
+        let image = self
+            .available()
+            .chain(std::iter::once(&self.still))
+            .find(|i| i.id == Some(id) && i.start >= self.cutoff())
             .ok_or("FRAME_EXPIRED")?;
-        let image = &self.images[index];
         Ok(
             json!({"id":id.to_string(),"tick":image.tick.to_string(),"frame":image.tag.to_string(),
             "size":[WIDTH,HEIGHT],"rgb24":STANDARD.encode(&image.rgb),
             "rate":AUDIO_RATE,"pcm_s16le":STANDARD.encode(&image.audio),"clipped":image.clipped}),
         )
+    }
+
+    fn history(&self) -> Value {
+        json!({"tick":self.tick.to_string(),"max_ticks":MAX_TICKS,
+            "frames":self.available().map(Image::descriptor).collect::<Vec<_>>()})
+    }
+
+    /// The half-open interval (start, end] must contain complete samples.
+    /// Never splice over omitted steps or return only part of the trace.
+    fn clip(&self, start: u64, end: u64, trace: bool) -> Result<Value, &'static str> {
+        if start >= end || end > self.tick {
+            return Err("BAD_RANGE");
+        }
+        if start < self.cutoff() {
+            return Err("HISTORY_EXPIRED");
+        }
+        let mut frames = Vec::new();
+        let mut cursor = start;
+        let mut fps = 0;
+        for frame in self.available().filter(|f| f.tick > start && f.start < end) {
+            if frame.start > cursor {
+                return Err("MEDIA_GAP");
+            }
+            if frame.start != cursor || frame.tick > end {
+                return Err("BAD_BOUNDARY");
+            }
+            frames.push(frame.id.unwrap().to_string());
+            fps = fps.max(u64::from(HZ) / (frame.tick - frame.start));
+            cursor = frame.tick;
+        }
+        if cursor != end {
+            return Err("MEDIA_GAP");
+        }
+        let mut result =
+            json!({"start":start.to_string(),"end":end.to_string(),"fps":fps,"frames":frames});
+        if trace {
+            if start < self.lost_through {
+                return Err("TRACE_EXPIRED");
+            }
+            let mut inputs = Vec::new();
+            let mut events = Vec::new();
+            for (tick, marker) in self.trace.iter().filter(|(t, _)| start < *t && *t <= end) {
+                match marker {
+                    Marker::Input(event) => {
+                        inputs.push(json!({"tick":tick.to_string(),"event":event}))
+                    }
+                    Marker::Game { kind, subject } => events.push(
+                        json!({"tick":tick.to_string(),"kind":kind,"subject":subject.to_string()}),
+                    ),
+                }
+            }
+            result["inputs"] = Value::Array(inputs);
+            result["events"] = Value::Array(events);
+        }
+        Ok(result)
+    }
+
+    fn clear(&mut self) {
+        for image in self
+            .images
+            .iter_mut()
+            .chain(std::iter::once(&mut self.still))
+        {
+            image.id = None;
+            image.rgb.fill(0);
+            image.audio.fill(0);
+        }
+        self.trace.clear();
+        self.lost_through = self.tick;
     }
 }
 
@@ -208,8 +358,9 @@ mod tests {
     }
     #[test]
     fn invalid_input_does_not_publish_or_replace_an_image() {
-        let mut m = Media::with_capacity(1);
+        let mut m = Media::<u8>::with_capacity(1);
         let pixel = [255, 0, 0, 255];
+        m.advance(4);
         m.push(4, 9, [1, 1], &pixel, &[]).unwrap();
         assert!(m.push(5, 10, [2, 2], &pixel, &[]).is_err());
         let p = m.read(0).unwrap();
@@ -219,7 +370,7 @@ mod tests {
         assert_eq!(&rgb[..3], &[0, 0, 0]);
         assert_eq!(&rgb[WIDTH * 3 / 2..][..3], &[255, 0, 0]);
         assert!(m.read(u64::MAX).is_err());
-        m.begin();
+        m.advance(6);
         m.push(6, 12, [1, 1], &pixel, &[]).unwrap();
         assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
         assert_eq!(m.read(1).unwrap()["tick"], "6");
@@ -227,7 +378,8 @@ mod tests {
 
     #[test]
     fn stereo_is_interleaved_little_endian_and_never_partly_published() {
-        let mut m = Media::with_capacity(1);
+        let mut m = Media::<u8>::with_capacity(1);
+        m.advance(2);
         let pixel = [0; 4];
         let mut pcm = vec![[0.; 2]; 2 * SAMPLES_PER_TICK];
         pcm[0] = [-1., 1.];
@@ -246,5 +398,70 @@ mod tests {
         assert_eq!(frame["clipped"], 1);
         assert_eq!(audio.len(), 4 * pcm.len());
         assert_eq!(&audio[..8], &[0, 128, 255, 127, 0, 64, 0, 128]);
+    }
+
+    fn picture(m: &mut Media<u8>, tick: u64, stride: usize) {
+        m.advance(tick);
+        let audio = [[0.; 2]; MAX_SAMPLES];
+        m.push(
+            tick,
+            tick * 3,
+            [1, 1],
+            &[255; 4],
+            &audio[..stride * SAMPLES_PER_TICK],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn stills_do_not_evict_a_clip_and_reused_slots_never_alias() {
+        let mut m = Media::<u8>::with_capacity(2);
+        m.advance(1);
+        m.input(DeviceEvent::Key {
+            key: 26,
+            down: true,
+        });
+        picture(&mut m, 4, 4);
+        picture(&mut m, 4, 0);
+        m.advance(5);
+        m.event("landed", 1);
+        picture(&mut m, 6, 2);
+        let clip = m.clip(0, 6, true).unwrap();
+        assert_eq!(clip["frames"], json!(["0", "2"]));
+        assert_eq!(clip["fps"], 30);
+        assert_eq!(clip["events"][0]["tick"], "5");
+        assert_eq!(clip["inputs"][0]["event"]["key"], 26);
+        assert_eq!(m.clip(4, 6, true).unwrap()["inputs"], json!([]));
+        assert!(m.clip(0, 6, false).unwrap().get("events").is_none());
+        assert_eq!(m.clip(2, 6, false), Err("BAD_BOUNDARY"));
+        assert_eq!(m.clip(0, 5, false), Err("BAD_BOUNDARY"));
+        picture(&mut m, 8, 2);
+        assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
+        assert_eq!(m.read(1).unwrap()["tick"], "4");
+        assert_eq!(m.history()["frames"][0]["id"], "2");
+        m.clear();
+        assert_eq!(m.history()["frames"], json!([]));
+        assert_eq!(m.read(1), Err("FRAME_EXPIRED"));
+        picture(&mut m, 10, 2);
+        assert_eq!(m.clip(8, 10, true).unwrap()["frames"], json!(["4"]));
+    }
+
+    #[test]
+    fn gaps_old_ranges_and_trace_overflow_are_explicit() {
+        let mut m = Media::<u8>::with_capacity(2);
+        picture(&mut m, 4, 4);
+        for _ in 0..=TRACE_LIMIT {
+            m.event("collision", 1);
+        }
+        assert_eq!(m.clip(0, 4, true), Err("TRACE_EXPIRED"));
+        assert!(m.clip(0, 4, false).is_ok());
+        picture(&mut m, 10, 2);
+        assert_eq!(m.clip(0, 10, true), Err("MEDIA_GAP"));
+        m.advance(301);
+        assert_eq!(m.clip(0, 4, true), Err("HISTORY_EXPIRED"));
+        assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
+        assert!(m.clip(8, 10, true).is_ok());
+        m.advance(311);
+        assert_eq!(m.history()["frames"], json!([]));
     }
 }

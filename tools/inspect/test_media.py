@@ -40,6 +40,14 @@ class MediaTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Clip(17, 15, (dataclasses.replace(frame, **change),)).encode()
 
+    def test_rate_change_holds_the_image_but_does_not_repeat_audio(self):
+        slow = self.make_clip(15, 1).samples[0]
+        fast = dataclasses.replace(self.make_clip(30, 1).samples[0], tick=23, frame=35)
+        clip = Clip(17, 30, (slow, fast))
+        with av.open(io.BytesIO(clip.encode())) as source:
+            self.assertEqual(source.streams.video[0].frames, 3)
+            self.assertEqual(sum(f.samples for f in source.decode(audio=0)), 4800)
+
     def test_exports_never_overwrite(self):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "clip.mp4"

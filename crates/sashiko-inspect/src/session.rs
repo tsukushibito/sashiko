@@ -484,6 +484,20 @@ impl<W: World> Session<W> {
         }
         let id = &request.id;
         match request.operation {
+            Operation::MediaHistory => Ok(self.world.media().ok_or("UNSUPPORTED")?.history()),
+            Operation::MediaClip { start, end, trace } => self
+                .world
+                .media()
+                .ok_or("UNSUPPORTED")?
+                .clip(start, end, trace),
+            Operation::MediaClear => {
+                if !self.paused {
+                    return Err("RUNNING");
+                }
+                self.can_advance()?;
+                self.world.media().ok_or("UNSUPPORTED")?.clear();
+                Ok(json!({"state":"cleared"}))
+            }
             Operation::MediaRead { frame } => self.world.media().ok_or("UNSUPPORTED")?.read(frame),
             Operation::Input(_) | Operation::Wait { pause: true, .. }
                 if self
@@ -506,7 +520,7 @@ impl<W: World> Session<W> {
                     operations.extend(["capture", "job"]);
                 }
                 if self.world.media().is_some() {
-                    operations.push("media.read");
+                    operations.extend(["media.read", "media.history", "media.clip", "media.clear"]);
                 }
                 if self.world.audio().is_some() {
                     operations.push("audio");

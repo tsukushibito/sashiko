@@ -2,7 +2,7 @@
 //! continues while input ticks are stopped, including retirement and PNG jobs.
 use super::{Controls, Game, Menu, Presentation, Result, Session, WindowGame, WindowHost};
 use crate::{
-    controls::Command,
+    controls::{Act, Command},
     qa::{self, Host, Playback},
 };
 use sashiko::audio::{AudioRenderer, Frame, RATE};
@@ -23,8 +23,8 @@ impl Host for &mut Session {
     fn menu(&self) -> &Menu {
         &self.menu
     }
-    fn media(&self) -> Option<&Media> {
-        self.media.as_ref().map(|s| &s.frames)
+    fn media(&mut self) -> Option<&mut Media<Act>> {
+        self.media.as_mut().map(|s| &mut s.frames)
     }
     fn apply(&mut self, cmd: Command, pad: bool) -> Result<()> {
         self.menu.pad = pad;
@@ -44,7 +44,7 @@ impl Host for &mut Session {
                 let g = &self.app.game;
                 music.offline_stream(self.menu.focus(g), g.world.streams())?;
             }
-            media.mix()?;
+            media.mix();
         }
         Ok(())
     }
@@ -53,11 +53,17 @@ impl Host for &mut Session {
 /// At most one outstanding renderer readback. Repeated presents never
 /// change the input tick associated with an accepted draw.
 pub(super) struct Stream {
-    frames: Media,
-    pending: Option<(u64, u64)>,
+    frames: Media<Act>,
+    pending: Option<Pending>,
     audio: Option<AudioRenderer>,
     pcm: Box<[Frame]>,
-    used: Option<usize>,
+}
+
+struct Pending {
+    tick: u64,
+    tag: u64,
+    stride: u32,
+    at: Instant,
 }
 
 impl Stream {
@@ -70,36 +76,38 @@ impl Stream {
             pending: None,
             audio,
             pcm: vec![[0.; 2]; MAX_SAMPLES].into_boxed_slice(),
-            used: None,
         }
     }
-    /// Advance exactly once after each committed input, even during pre-roll.
-    /// Unobserved ticks render into the same scratch block and are discarded.
-    fn mix(&mut self) -> Result<()> {
-        let first = self.used.unwrap_or(0);
-        let end = first + SAMPLES_PER_TICK;
-        let block = self
-            .pcm
-            .get_mut(first..end)
-            .ok_or("audio interval overflow")?;
+    /// Keep the four most recent ticks, including pre-roll. Reading a still
+    /// does not consume a sample or disturb the next interval.
+    fn mix(&mut self) {
         if let Some(audio) = &mut self.audio {
-            audio.render(block);
+            self.pcm.copy_within(SAMPLES_PER_TICK.., 0);
+            audio.render(&mut self.pcm[MAX_SAMPLES - SAMPLES_PER_TICK..]);
         }
-        if self.used.is_some() {
-            self.used = Some(end);
-        }
-        Ok(())
     }
+
+    fn request(&mut self, tick: u64, tag: u64, stride: u32) {
+        self.pending = Some(Pending {
+            tick,
+            tag,
+            stride,
+            at: Instant::now(),
+        });
+    }
+
     pub(super) fn requested(&self, frame: u64) -> bool {
-        self.pending.is_some_and(|(_, tag)| tag == frame)
+        self.pending.as_ref().is_some_and(|p| p.tag == frame)
     }
+
     pub(super) fn receive(&mut self, tag: u64, size: [u32; 2], rgba: &[u8]) -> Result<()> {
-        let (tick, expected) = self.pending.take().ok_or("unexpected video frame")?;
-        if tag != expected {
+        let p = self.pending.take().ok_or("unexpected video frame")?;
+        if tag != p.tag {
             return Err("capture tag changed".into());
         }
-        let end = self.used.take().ok_or("missing audio interval")?;
-        self.frames.push(tick, tag, size, rgba, &self.pcm[..end])?;
+        let from = MAX_SAMPLES - p.stride as usize * SAMPLES_PER_TICK;
+        self.frames
+            .push(p.tick, tag, size, rgba, &self.pcm[from..])?;
         Ok(())
     }
 }
@@ -109,7 +117,6 @@ struct Recording {
     first: u64,
     sequence: Sequence,
     fps: u32,
-    requested: Instant,
 }
 
 pub(super) fn run(
@@ -129,7 +136,7 @@ pub(super) fn run(
             layers: vec![],
             depth_limit: None,
             video_unavailable: game.media.is_none().then_some("use --qa-media"),
-            clip_unavailable: Some("use the sequence reader"),
+            clip_unavailable: game.media.is_none().then_some("use --qa-media"),
         },
         8.try_into()?,
     );
@@ -140,6 +147,7 @@ pub(super) fn run(
         wait_for_scene: std::env::args_os().any(|s| s == "--qa-wait-scene"),
         waiting: None,
         recording: None,
+        auto_ticks: 0,
         capture: None,
         next: Instant::now(),
     };
@@ -153,6 +161,7 @@ struct Runner<'a> {
     port: StdioPort<()>,
     directory: Option<&'a Path>,
     recording: Option<Recording>,
+    auto_ticks: u32,
     wait_for_scene: bool,
     waiting: Option<(sashiko::inspect::jobs::Ticket, Instant)>,
     capture: Option<(u64, PathBuf)>,
@@ -164,9 +173,6 @@ impl Runner<'_> {
         let recording = self.recording.as_mut().unwrap();
         let stream = self.inspector.world().host.media.as_ref().unwrap();
         if stream.pending.is_some() {
-            if recording.requested.elapsed() > Duration::from_secs(30) {
-                return Err("video readback timed out".into());
-            }
             return Ok(());
         }
         if stream.frames.next_frame() - recording.first == u64::from(recording.sequence.count()) {
@@ -183,14 +189,15 @@ impl Runner<'_> {
             self.recording = None;
             return Ok(());
         }
-        self.inspector.world_mut().host.media.as_mut().unwrap().used = Some(0);
         for _ in 0..recording.sequence.stride() {
             self.inspector.step_sequence(recording.id)?;
         }
         let tick = self.inspector.tick();
         let app = &mut self.inspector.world_mut().host;
-        app.media.as_mut().unwrap().pending = Some((tick, app.frames));
-        recording.requested = Instant::now();
+        app.media
+            .as_mut()
+            .unwrap()
+            .request(tick, app.frames, recording.sequence.stride());
         Ok(())
     }
 
@@ -246,13 +253,11 @@ impl Runner<'_> {
                 let fps = ticket.request.fps.unwrap_or(15);
                 let sequence = Sequence::new(ticket.request.ticks.unwrap(), fps)?;
                 let stream = app.media.as_mut().unwrap();
-                stream.frames.begin();
                 self.recording = Some(Recording {
                     id: ticket.id,
                     first: stream.frames.next_frame(),
                     sequence,
                     fps,
-                    requested: Instant::now(),
                 });
                 return self.advance_recording();
             }
@@ -273,18 +278,42 @@ impl WindowGame<Controls> for Runner<'_> {
         self.inspector.world_mut().host.resize(size, retrying)
     }
     fn update(&mut self, inputs: &mut Controls, _: Duration) -> Result<()> {
-        if self.recording.is_some() {
-            self.inspector.world_mut().host.collect()?;
+        let app = &mut self.inspector.world_mut().host;
+        if app.media.is_some() {
+            app.collect()?;
+            if let Some(p) = app.media.as_ref().and_then(|s| s.pending.as_ref()) {
+                if p.at.elapsed() > Duration::from_secs(30) {
+                    return Err("video readback timed out".into());
+                }
+                // Manual jobs already lock input. During automatic playback,
+                // finish the current readback before accepting a pause + step.
+                if self.recording.is_none() {
+                    return app.sync_view();
+                }
+            }
         }
+        let before = self.inspector.tick();
         if !self.port.poll(&mut self.inspector) || self.inspector.world().host.quit {
             inputs.request_quit();
             return Ok(());
         }
         let now = Instant::now();
+        if self.inspector.is_paused() || before != self.inspector.tick() {
+            self.auto_ticks = 0;
+        }
         if self.inspector.is_paused() {
             self.next = now;
         } else if now >= self.next {
             self.inspector.step()?;
+            let tick = self.inspector.tick();
+            let app = &mut self.inspector.world_mut().host;
+            if let Some(media) = &mut app.media {
+                self.auto_ticks += 1;
+                if self.auto_ticks == 4 {
+                    media.request(tick, app.frames, self.auto_ticks);
+                    self.auto_ticks = 0;
+                }
+            }
             self.next = now + Duration::from_secs_f64(1. / 60.);
         }
         self.capture()?;

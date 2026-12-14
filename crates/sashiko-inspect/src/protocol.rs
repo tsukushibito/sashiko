@@ -21,6 +21,17 @@ pub(crate) enum Operation {
     MediaRead {
         frame: u64,
     },
+    #[serde(rename = "media.history")]
+    MediaHistory,
+    #[serde(rename = "media.clip")]
+    MediaClip {
+        start: u64,
+        end: u64,
+        #[serde(default)]
+        trace: bool,
+    },
+    #[serde(rename = "media.clear")]
+    MediaClear,
     Pick {
         pointer: crate::picking::Pointer,
     },

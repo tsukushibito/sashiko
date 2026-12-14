@@ -157,7 +157,7 @@ python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulk
 15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `tools/inspect/requirements.txt` にあります。
 
 ```powershell
-python -B tools/inspect/media.py target/release/echoes-of-the-valley.exe --assets <game> --tape <tape.json> --start 40 --ticks 60
+python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/tape.json" --start 40 --ticks 60
 ```
 
 通常はゲームの個人データ、フレーム、MP4 のいずれもディスクに保存しません。
