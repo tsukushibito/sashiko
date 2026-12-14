@@ -57,6 +57,43 @@ impl Menu {
         g.player
     }
 }
+enum Profile {
+    Disk {
+        save: SaveSlot,
+        settings: SaveSlot,
+    },
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    Memory(Progress),
+}
+
+impl Profile {
+    fn progress(&mut self, new: Option<Progress>) -> Result<Progress> {
+        match self {
+            Self::Disk { save, .. } => Ok(match new {
+                Some(value) => save.update(|p| *p = value)?,
+                None => save.read()?,
+            }),
+            #[cfg(all(feature = "qa", feature = "capture"))]
+            Self::Memory(saved) => {
+                if let Some(new) = new {
+                    *saved = new;
+                }
+                Ok(*saved)
+            }
+        }
+    }
+    fn settings(&self, value: Settings) -> Result<()> {
+        match self {
+            Self::Disk { settings, .. } => {
+                settings.update(|p: &mut Settings| *p = value)?;
+            }
+            #[cfg(all(feature = "qa", feature = "capture"))]
+            Self::Memory(_) => {}
+        }
+        Ok(())
+    }
+}
+
 struct Session {
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
@@ -66,8 +103,9 @@ struct Session {
     app: App<Game>,
     size: [u32; 2],
     grabbed: bool,
-    save: SaveSlot,
-    settings: SaveSlot,
+    profile_data: Profile,
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    media: Option<inspection::Stream>,
     sound: Option<audio::Music>,
     pilot: Option<Tour>,
     deferred: Option<echoes_of_the_valley::Input>,
@@ -101,12 +139,7 @@ fn hz() -> NonZeroU32 {
 }
 impl Session {
     fn start(&mut self, new: bool) -> Result<()> {
-        let progress = if new {
-            self.save
-                .update(|p: &mut Progress| *p = Progress::default())?
-        } else {
-            self.save.read()?
-        };
+        let progress = self.profile_data.progress(new.then(Progress::default))?;
         self.restart(progress)
     }
 
@@ -146,7 +179,7 @@ impl Session {
             Effect::Start(new) => return self.start(new),
             Effect::Settings => {
                 let settings = self.menu.settings;
-                self.settings.update(|p: &mut Settings| *p = settings)?;
+                self.profile_data.settings(settings)?;
                 if let Some(sound) = &mut self.sound {
                     sound.volume(settings.volume);
                 }
@@ -196,7 +229,7 @@ impl Session {
         }
         self.view.tick_effects(g, before)?;
         if g.progress != before && self.pilot.is_none() {
-            self.save.update(|p: &mut Progress| *p = g.progress)?;
+            self.profile_data.progress(Some(g.progress))?;
         }
         if g.dead > 0 {
             m.show(Page::Defeat);
@@ -255,7 +288,11 @@ impl Session {
     #[cfg(feature = "capture")]
     fn collect(&mut self) -> Result<()> {
         if let Some(image) = self.renderer.take_capture()? {
-            let (path, _) = self.shot.take().unwrap();
+            #[cfg(feature = "qa")]
+            if let Some(stream) = &mut self.media {
+                return stream.receive(image.tag, image.extent, image.bytes);
+            }
+            let (path, _) = self.shot.take().ok_or("unexpected capture")?;
             // One bounded diagnostic snapshot. Never encode PNG on the
             // presentation thread. Join the writer and propagate errors at exit.
             let extent = image.extent;
@@ -374,9 +411,15 @@ impl WindowGame<Controls> for Session {
                 .draw(frame, &mut self.hud, &self.app.game, &self.menu)
         };
         #[cfg(feature = "capture")]
-        let outcome = if self.renderer.capture_available()
-            && self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames)
-        {
+        let wants_capture = self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames);
+        #[cfg(all(feature = "capture", feature = "qa"))]
+        let wants_capture = wants_capture
+            || self
+                .media
+                .as_ref()
+                .is_some_and(|m| m.requested(self.frames));
+        #[cfg(feature = "capture")]
+        let outcome = if self.renderer.capture_available() && wants_capture {
             self.renderer.draw_with_capture(
                 self.frames,
                 sashiko_renderer::CapturePlane::DisplayColor,
@@ -536,21 +579,51 @@ pub fn run() -> Result<()> {
                     .into(),
             );
         }
-        let dir = PathBuf::from(
-            arg("--qa-dir").ok_or("supply a new --qa-dir for saves and screenshots")?,
-        );
-        std::fs::create_dir(&dir)?;
-        dir.canonicalize()?
+        if has("--qa-media") {
+            if has("--qa-dir") {
+                return Err("in-memory media does not use --qa-dir".into());
+            }
+            None
+        } else {
+            let dir =
+                PathBuf::from(arg("--qa-dir").ok_or("use --qa-media or supply a new --qa-dir")?);
+            std::fs::create_dir(&dir)?;
+            Some(dir.canonicalize()?)
+        }
     } else {
-        user_path()?
+        if has("--qa-media") {
+            return Err("--qa-media requires --inspect-stdio".into());
+        }
+        Some(user_path()?)
     };
     #[cfg(not(all(feature = "qa", feature = "capture")))]
-    let data = user_path()?;
-    let layout = SaveSlot::new(data.join("layout"));
+    let data = Some(user_path()?);
+    let layout = data.as_ref().map(|d| SaveSlot::new(d.join("layout")));
     let custom = editing || has("--layout");
-    let save = SaveSlot::new(data.join(if custom { "playtest" } else { "journey" }));
-    let settings = SaveSlot::new(data.join("options"));
-    let val: Settings = settings.read()?;
+    let (profile_data, val, has_save) = match &data {
+        Some(data) => {
+            let path = data.join(if custom { "playtest" } else { "journey" });
+            let has_save = path.join("data.json").exists();
+            let settings = SaveSlot::new(data.join("options"));
+            let val: Settings = settings.read()?;
+            (
+                Profile::Disk {
+                    save: SaveSlot::new(path),
+                    settings,
+                },
+                val,
+                has_save,
+            )
+        }
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        None => (
+            Profile::Memory(Progress::default()),
+            Settings::default(),
+            false,
+        ),
+        #[cfg(not(all(feature = "qa", feature = "capture")))]
+        None => unreachable!(),
+    };
     if editing && auto {
         return Err("use --layout for noninteractive playback".into());
     }
@@ -646,7 +719,8 @@ pub fn run() -> Result<()> {
     }
     let mut game = Game::with_streams(Progress::default(), streams.clone());
     if custom {
-        game.world.set_layout(layout.read()?)?;
+        game.world
+            .set_layout(layout.as_ref().ok_or("layout needs a directory")?.read()?)?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
@@ -669,7 +743,8 @@ pub fn run() -> Result<()> {
         game.view = game.camera_at_title();
     }
     #[cfg(feature = "editor")]
-    let editor = editing.then(|| editor::Editor::new(layout, &mut game));
+    let editor =
+        editing.then(|| editor::Editor::new(layout.expect("editor uses disk saves"), &mut game));
     #[cfg(all(feature = "editor", feature = "capture"))]
     let editor = editor.map(|mut editor| {
         if has("--sculpt-preview") {
@@ -720,13 +795,7 @@ pub fn run() -> Result<()> {
         row: 0,
         pad: false,
         settings: val,
-        has_save: data
-            .join(if custom {
-                "playtest/data.json"
-            } else {
-                "journey/data.json"
-            })
-            .exists(),
+        has_save,
     };
     let sound = if has("--mute") {
         None
@@ -741,8 +810,9 @@ pub fn run() -> Result<()> {
         view,
         hud: hud::Hud::new(Path::new(&root))?,
         menu,
-        save,
-        settings,
+        profile_data,
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        media: data.is_none().then(inspection::Stream::new),
         sound,
         size,
         grabbed: false,
@@ -797,7 +867,7 @@ pub fn run() -> Result<()> {
     }
     #[cfg(all(feature = "qa", feature = "capture"))]
     if inspection {
-        let result = inspection::run(host, &mut session, &data);
+        let result = inspection::run(host, &mut session, data.as_deref());
         session.finish_capture()?;
         session.view.drain(&mut session.renderer)?;
         let mut rt = session.renderer.into_runtime()?;

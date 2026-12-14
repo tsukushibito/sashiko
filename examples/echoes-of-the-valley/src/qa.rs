@@ -19,6 +19,9 @@ use std::{
 pub trait Host {
     fn game(&self) -> &Game;
     fn menu(&self) -> &Menu;
+    fn media(&self) -> Option<&sashiko::inspect::media::Media> {
+        None
+    }
     fn apply(&mut self, cmd: Command, pad: bool) -> Result<(), Box<dyn Error>>;
 }
 
@@ -62,6 +65,9 @@ impl<H: Host> World for Playback<H> {
     type Facts = ();
     fn input(&mut self) -> Option<&mut dyn InputPort> {
         Some(&mut self.devices)
+    }
+    fn media(&self) -> Option<&sashiko::inspect::media::Media> {
+        self.host.media()
     }
     fn schemas(&self) -> &'static [Schema] {
         const PLAYER: &[Schema] = &[Schema {

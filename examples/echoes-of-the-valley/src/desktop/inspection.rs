@@ -8,6 +8,7 @@ use crate::{
 use sashiko::inspect::{
     Session as Inspector, StdioPort,
     jobs::{Action, Capabilities, Jobs, Status},
+    media::{Media, Sequence},
 };
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +21,9 @@ impl Host for &mut Session {
     }
     fn menu(&self) -> &Menu {
         &self.menu
+    }
+    fn media(&self) -> Option<&Media> {
+        self.media.as_ref().map(|s| &s.frames)
     }
     fn apply(&mut self, cmd: Command, pad: bool) -> Result<()> {
         self.menu.pad = pad;
@@ -37,16 +41,59 @@ impl Host for &mut Session {
     }
 }
 
-pub(super) fn run(host: WindowHost<Controls>, game: &mut Session, directory: &Path) -> Result<()> {
+/// At most one outstanding renderer readback. Repeated presents never
+/// change the input tick associated with an accepted draw.
+pub(super) struct Stream {
+    frames: Media,
+    pending: Option<(u64, u64)>,
+}
+
+impl Stream {
+    pub(super) fn new() -> Self {
+        Self {
+            frames: Media::prepare(),
+            pending: None,
+        }
+    }
+    pub(super) fn requested(&self, frame: u64) -> bool {
+        self.pending.is_some_and(|(_, tag)| tag == frame)
+    }
+    pub(super) fn receive(&mut self, tag: u64, size: [u32; 2], rgba: &[u8]) -> Result<()> {
+        let (tick, expected) = self.pending.take().ok_or("unexpected video frame")?;
+        if tag != expected {
+            return Err("capture tag changed".into());
+        }
+        self.frames.push(tick, tag, size, rgba)?;
+        Ok(())
+    }
+}
+
+struct Recording {
+    id: u64,
+    first: u64,
+    sequence: Sequence,
+    fps: u32,
+    requested: Instant,
+}
+
+pub(super) fn run(
+    host: WindowHost<Controls>,
+    game: &mut Session,
+    directory: Option<&Path>,
+) -> Result<()> {
     let jobs = Jobs::new(
         Capabilities {
-            actions: vec![Action::Screenshot],
+            actions: vec![if game.media.is_some() {
+                Action::Sequence
+            } else {
+                Action::Screenshot
+            }],
             views: vec!["main".into()],
             stages: vec!["final_srgb_ui".into()],
             layers: vec![],
             depth_limit: None,
-            video_unavailable: Some("still images only"),
-            clip_unavailable: Some("still images only"),
+            video_unavailable: game.media.is_none().then_some("use --qa-media"),
+            clip_unavailable: Some("use the sequence reader"),
         },
         8.try_into()?,
     );
@@ -56,6 +103,7 @@ pub(super) fn run(host: WindowHost<Controls>, game: &mut Session, directory: &Pa
         directory,
         wait_for_scene: std::env::args_os().any(|s| s == "--qa-wait-scene"),
         waiting: None,
+        recording: None,
         capture: None,
         next: Instant::now(),
     };
@@ -67,7 +115,8 @@ pub(super) fn run(host: WindowHost<Controls>, game: &mut Session, directory: &Pa
 struct Runner<'a> {
     inspector: Inspector<Playback<&'a mut Session>>,
     port: StdioPort<()>,
-    directory: &'a Path,
+    directory: Option<&'a Path>,
+    recording: Option<Recording>,
     wait_for_scene: bool,
     waiting: Option<(sashiko::inspect::jobs::Ticket, Instant)>,
     capture: Option<(u64, PathBuf)>,
@@ -75,7 +124,43 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    fn advance_recording(&mut self) -> Result<()> {
+        let recording = self.recording.as_mut().unwrap();
+        let stream = self.inspector.world().host.media.as_ref().unwrap();
+        if stream.pending.is_some() {
+            if recording.requested.elapsed() > Duration::from_secs(30) {
+                return Err("video readback timed out".into());
+            }
+            return Ok(());
+        }
+        if stream.frames.next_frame() - recording.first == u64::from(recording.sequence.count()) {
+            let status = Status::Recorded {
+                first_frame: recording.first.to_string(),
+                frames: recording.sequence.count(),
+                end_tick: self.inspector.tick().to_string(),
+                fps: recording.fps,
+            };
+            self.inspector
+                .jobs()
+                .unwrap()
+                .update(recording.id, status)?;
+            self.recording = None;
+            return Ok(());
+        }
+        for _ in 0..recording.sequence.stride() {
+            self.inspector.step_sequence(recording.id)?;
+        }
+        let tick = self.inspector.tick();
+        let app = &mut self.inspector.world_mut().host;
+        app.media.as_mut().unwrap().pending = Some((tick, app.frames));
+        recording.requested = Instant::now();
+        Ok(())
+    }
+
     fn capture(&mut self) -> Result<()> {
+        if self.recording.is_some() {
+            return self.advance_recording();
+        }
         let app = &mut self.inspector.world_mut().host;
         if let Some((id, path)) = &self.capture {
             if !app.encode.as_ref().is_some_and(|job| job.is_finished()) {
@@ -120,8 +205,23 @@ impl Runner<'_> {
                 }
                 return Ok(());
             }
+            if ticket.request.action == Action::Sequence {
+                let fps = ticket.request.fps.unwrap_or(15);
+                let sequence = Sequence::new(ticket.request.ticks.unwrap(), fps)?;
+                let stream = app.media.as_mut().unwrap();
+                stream.frames.begin();
+                self.recording = Some(Recording {
+                    id: ticket.id,
+                    first: stream.frames.next_frame(),
+                    sequence,
+                    fps,
+                    requested: Instant::now(),
+                });
+                return self.advance_recording();
+            }
             let path = self
                 .directory
+                .ok_or("missing screenshot directory")?
                 .join(format!("tick-{}-{}.png", ticket.requested_tick, ticket.id));
             app.shot = Some((path.clone(), app.frames));
             self.capture = Some((ticket.id, path));
@@ -136,8 +236,12 @@ impl WindowGame<Controls> for Runner<'_> {
         self.inspector.world_mut().host.resize(size, retrying)
     }
     fn update(&mut self, inputs: &mut Controls, _: Duration) -> Result<()> {
+        if self.recording.is_some() {
+            self.inspector.world_mut().host.collect()?;
+        }
         if !self.port.poll(&mut self.inspector) || self.inspector.world().host.quit {
             inputs.request_quit();
+            return Ok(());
         }
         let now = Instant::now();
         if self.inspector.is_paused() {
@@ -146,8 +250,8 @@ impl WindowGame<Controls> for Runner<'_> {
             self.inspector.step()?;
             self.next = now + Duration::from_secs_f64(1. / 60.);
         }
-        self.inspector.world_mut().host.sync_view()?;
-        self.capture()
+        self.capture()?;
+        self.inspector.world_mut().host.sync_view()
     }
     fn draw(&mut self) -> Result<Presentation> {
         self.inspector.world_mut().host.draw()

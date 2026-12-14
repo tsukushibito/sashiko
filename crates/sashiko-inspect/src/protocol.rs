@@ -17,6 +17,10 @@ pub(crate) struct Request {
 pub(crate) enum Operation {
     Hello,
     Audio,
+    #[serde(rename = "media.read")]
+    MediaRead {
+        frame: u64,
+    },
     Pick {
         pointer: crate::picking::Pointer,
     },

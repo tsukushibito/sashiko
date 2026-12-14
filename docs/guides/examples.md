@@ -153,6 +153,18 @@ python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulk
 
 各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
 
+映像による QA は `--qa-media` で実行します。次のコマンドは入力記録の tick 40 から 100 までを
+15 fps で取り出します。Python の依存は `tools/inspect/requirements.txt` にあります。
+
+```powershell
+python -B tools/inspect/media.py target/release/echoes-of-the-valley.exe --assets <game> --tape <tape.json> --start 40 --ticks 60
+```
+
+通常はゲームの個人データ、フレーム、MP4 のいずれもディスクに保存しません。
+必要な 1 本を残す場合だけ `--output <未使用のファイル名.mp4>` を指定し、確認が済んだら削除します。
+`--vulkan`、`--fps 30`、区画の準備中を含める `--immediate` も選べます。
+[区間とデータ形式](../design/live-inspector.md)
+
 独自のシナリオではゲームを `--headless --inspect-stdio` で起動し、停止中に標準入力へ [Live Inspector の要求](development.md#input-inspector)を 1 行ずつ送ります。画面付きなら `--inspect-stdio --qa-dir <新規フォルダー> --assets <game> --small --mute` を指定します。親フォルダーは先に作成してください。実デバイスのゲーム入力を止め、通常のセーブと設定を使わずに開始します。標準入力を閉じて終了します。
 
 次の例の `PLAYER` は `find` の応答にある `result.objects[0].id` に置き換えてください。

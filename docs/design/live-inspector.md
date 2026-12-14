@@ -107,6 +107,25 @@ sashiko inspect read --session play-1 --world game --snapshot snap-91 --object p
 
 負荷が上限に達したら、要求の縮小または再試行が可能な容量エラーを返す。クライアントの遅延でゲーム更新を待たせない。診断用のバッファを準備時に確保し、通常更新で増設しない。出荷構成では収集コード、診断専用の型記述・文字列・保持領域、接続口、通信依存をビルドから外す。最適化した開発構成でも観測できるようにする。[フレームメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../guides/validation-policy.md)
 
+### 『残響の谷』の固定 tick 映像
+
+`--inspect-stdio --qa-media` はプロセス内のデータだけで起動する。セーブと設定もメモリに置く。
+停止中に `{"id":"v","op":"capture","request":{"action":"sequence","ticks":60,"fps":15}}`
+を送る。60 Hz の入力時計で (開始, 終了] を進める。15 fps は 4 tick 間隔、30 fps は
+2 tick 間隔で、上限は 300 tick（5 秒）。間隔に合わない長さは拒否する。
+0 tick なら時刻を変えずに静止画 1 枚を得る。メニューで止まるゲーム内時計とは区別する。
+採取中は別の tick 進行、入力変更、停止条件の登録、追加採取を拒否する。
+1 枚ずつレンダラーの確保済みの読出し枠を使い、完了した描画の番号と入力 tick を対応付ける。
+リトライ中や区画の準備中も入力は進めない。
+
+`job` の終端 `recorded` に `first_frame`、`frames`、`end_tick`、`fps` が入る。
+先頭から順に `{"id":"r","op":"media.read","frame":0}` で 1 枚ずつ取得する。
+frame 引数は session 内の通し ID。返却する `frame` は実際の描画番号。
+`rgb24` は最終画面を線形空間で縮小し、縦横比を維持して黒帯を足した 640×360 sRGB の
+上からの行順のバイト列を Base64 にしたもの。古い ID に別の画像を返さず `FRAME_EXPIRED` とする。
+クライアントは H.264 の MP4 をメモリ内で生成し、全フレームをデコードして枚数と時刻を検査する。
+[クライアントの実行方法](../guides/examples.md#valley-input-qa)
+
 ## 開発時の採取ジョブと報告の交換形式
 
 ホストは接続時の `hello` で、対象 view、採取段階、静止画・動画などの利用可能な操作を返す。
