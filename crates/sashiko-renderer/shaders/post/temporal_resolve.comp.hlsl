@@ -1,8 +1,12 @@
 // Scene-linear opaque RGB. History alpha is positive linear view depth in metres.
-// Motion = previous pixel - current pixel, expected previous depth, current depth.
+// Motion = previous jittered pixel - current jittered pixel, expected previous depth, current depth.
 Texture2D<float4> scene : register(t0, space0);
 Texture2D<float4> motion_depth : register(t1, space0);
 Texture2D<float4> history : register(t2, space0);
+cbuffer Projection : register(b3, space0) {
+    float2 jitter;       // Shift of projected geometry in current pixels.
+    float2 jitter_delta; // Previous shift minus current shift.
+};
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
 [[vk::ext_decorate(25)]]
@@ -22,9 +26,36 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= width || id.y >= height) return;
     int2 p = int2(id.xy);
     int2 end = size_of(scene) - 1;
-    float3 color = scene.Load(int3(min(p, end), 0)).rgb;
-    float4 motion = motion_depth.Load(int3(min(p, size_of(motion_depth) - 1), 0));
-    float2 previous = float2(p) + motion.xy;
+    // The stable output centre p lies at p + jitter in the current raster.
+    // Reconstruct it even on cuts and disocclusions. Reuse the same taps
+    // for the history clamp.
+    float4 centre = scene.Load(int3(min(p, end), 0));
+    float3 low = centre.rgb, high = centre.rgb;
+    float3 color = 0;
+    [unroll] for (int j = -1; j <= 1; ++j) {
+        [unroll] for (int i = -1; i <= 1; ++i) {
+            float3 tap = scene.Load(int3(clamp(p + int2(i, j), 0, end), 0)).rgb;
+            float2 w = saturate(1.0 - abs(float2(i, j) - jitter));
+            color += tap * (w.x * w.y);
+            low = min(low, tap);
+            high = max(high, tap);
+        }
+    }
+    // At silhouettes, jitter can switch the centre between two surfaces.
+    // Dilate the foreground velocity and its depth together, keeping cuts.
+    int2 motion_end = size_of(motion_depth) - 1;
+    float4 motion = motion_depth.Load(int3(min(p, motion_end), 0));
+    if (motion.z > 0 && motion.w > 0 && any(jitter != 0)) {
+        [unroll] for (int y = -1; y <= 1; y += 2) {
+            [unroll] for (int x = -1; x <= 1; x += 2) {
+                float4 tap = motion_depth.Load(int3(clamp(p + int2(x, y), 0, motion_end), 0));
+                if (tap.w > 0 && tap.w < motion.w) motion = tap;
+            }
+        }
+    }
+    // History is already on the stable grid. Keep only physical displacement.
+    float2 displacement = motion.xy - jitter_delta;
+    float2 previous = float2(p) + displacement;
     int2 last = size_of(history) - 1;
     if (motion.z > 0 && motion.w > 0 && all(previous >= 0) && all(previous <= float2(last))) {
         // Reject each bilinear tap independently before filtering across a silhouette.
@@ -43,16 +74,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         if (weight > 0) {
-            float3 low = color, high = color;
-            [unroll] for (int j = -1; j <= 1; ++j) {
-                [unroll] for (int i = -1; i <= 1; ++i) {
-                    float3 sample_rgb = scene.Load(int3(clamp(p + int2(i, j), 0, end), 0)).rgb;
-                    low = min(low, sample_rgb);
-                    high = max(high, sample_rgb);
-                }
-            }
-            float3 previous_color=(sum / weight)*scene.Load(int3(min(p,end),0)).a;
-            float speed=smoothstep(1.,24.,length(motion.xy));
+            float3 previous_color = (sum / weight) * centre.a;
+            float speed = smoothstep(1., 24., length(displacement));
             float confidence=1.-0.65*speed;
             color=lerp(color,clamp(previous_color,low,high),0.875*weight*confidence);
         }
