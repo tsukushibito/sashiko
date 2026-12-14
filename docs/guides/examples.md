@@ -63,7 +63,19 @@ foreach ($mode in "cpu","gpu","hiz","off") {
 }
 ```
 
-Vulkan では起動引数に `--vulkan` を加えます。配布版の高速移動の比較には `--tour --stride 16 --mute`、等速には `--tour --stride 1 --mute` を使い、同じ API と解像度で提示間隔を比較します。`--gpu-profile` は計測のため提示ごとに GPU を待ちます。通常プレイの体感と長いフレームの調査はこの指定を外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。[実機での比較](../verification/current.md#world-drawing)
+Vulkan では起動引数に `--vulkan` を加えます。配布構成（`--features desktop`）で高速移動を比べるには `--tour --stride 16 --mute`、等速には `--tour --stride 1 --mute` を使います。提示枠の既定値は Vulkan で 1、D3D12 で 2 です。同じ API と解像度で `--present-frames 1` と `--present-frames 2` を切り替え、提示間隔の p95、p99、25 ms を超えた回数を比べてください。描画・転送用の Graph は常に 2 枠です。[実機での比較](../verification/current.md#valley-pacing)
+
+Windows の配布構成はコンソールを開きません。上の手順で準備した素材を使い、次のように標準出力を受け取ると、各走行が終わるたびに結果を読めます。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features desktop
+foreach ($slots in 2,1) {
+    Write-Output "Vulkan --present-frames $slots"
+    python -B -c "import subprocess, sys; print(subprocess.check_output(sys.argv[1:]).decode())" ./target/release/echoes-of-the-valley.exe --assets "$run/game" --user "$run/player" --vulkan --tour --stride 16 --mute --present-frames $slots
+}
+```
+
+アプリは、前の提示要求が受理されてから次の要求が受理されるまでの時間を測ります。`--gpu-profile` は提示ごとに GPU を待つため、通常の提示間隔の測定では外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。
 
 <a id="camera-post"></a>
 

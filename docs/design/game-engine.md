@@ -66,6 +66,8 @@ Sashiko は、少人数のチームと AI が同じシーンを編集し、同�
 
 静的三角形の登録には `add_static_mesh`、衝突するカメラの距離制限には `sweep_ball` を使う。`CapsuleMotor::resolve` は直立カプセルの移動結果を返し、ゲームがその変位を一度適用する。プレイヤーの位置はカプセルの下端で表す。物理ワールドにキャラクター自身の剛体を登録する必要はない。
 
+静的メッシュを配信するときは読み込み側で `PreparedStaticMesh::new`、高さ格子には `HeightGrid::prepare_collision` を使う。姿勢の位置、頂点、三角形の添字と縮退を確認し、Rapier の空間検索用の木を含む形状を用意する。準備済みの値は元の配列から独立しており、物理ワールドのハンドルを持たない。シミュレーション側で有効な区画の返信だけを `install` で消費し、剛体の追加と削除を終えてから `synchronize` する。同期的に登録する `add_static_mesh` も同じ準備処理を使う。
+
 剛体・コライダーの ID には生成元のワールド識別子を含める。同じプロセスでワールドを作り直すと、その最初の剛体にも以前とは異なる ID が付く。`remove_body` は対応するコライダーも撤去する。`pose`、`set_translation`、`impulse`、`remove_body` は別ワールドまたは撤去済みの剛体 ID に `WrongWorld` を返す。リプレイにはシーンと入力を記録する。
 
 現行の[屋外の往復例](open-world-action.md#小規模な往復例の試し方)は、区画を公開した後でカプセルを移動させる。旧 Survivor で動的な箱を押したときの挙動と計測値は[剛体の検証記録](../verification/current.md#physics-box)に残す。

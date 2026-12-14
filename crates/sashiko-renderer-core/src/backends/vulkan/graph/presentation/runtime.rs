@@ -196,8 +196,9 @@ impl VulkanRuntime {
         }
         // Reserve before acquire, so ordinary runtime capacity exhaustion never
         // leaves an acquired image or a signaled acquire Semaphore behind.
-        let reservation = self.execution.reserve()?;
-        let Some(index) = inner.slot(chain.format, source.image().view)? else {
+        let Some((index, reservation)) =
+            inner.reserve_slot(&self.execution, chain.format, source.image().view)?
+        else {
             return Ok(PresentOutcome::NotReady);
         };
         let slot = Arc::clone(inner.slots[index].slot());

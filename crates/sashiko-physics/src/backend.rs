@@ -11,7 +11,7 @@ use std::{
 mod character;
 mod terrain;
 pub use character::{CapsuleMotor, CharacterMove};
-pub use terrain::HeightGrid;
+pub use terrain::{HeightGrid, PreparedStaticMesh};
 
 /// Execution context for physics worlds. Clones reuse the same team.
 /// Default worlds use the calling Rayon context, including on the Web.
@@ -157,6 +157,7 @@ impl PhysicsWorld {
     }
 
     /// Prepare static collision at a load boundary. Triangles use mesh-local vertices.
+    /// Use [`PreparedStaticMesh`] to build the shape on a loader thread.
     /// Call `synchronize` after inserting or removing a batch, before querying.
     pub fn add_static_mesh(
         &mut self,
@@ -164,33 +165,7 @@ impl PhysicsWorld {
         vertices: &[Vec3],
         triangles: &[[u32; 3]],
     ) -> Result<(BodyId, ColliderId), &'static str> {
-        if !pose.translation.to_array().into_iter().all(f32::is_finite)
-            || triangles.is_empty()
-            || vertices
-                .iter()
-                .any(|v| !v.to_array().into_iter().all(f32::is_finite))
-        {
-            return Err("expected finite mesh data and at least one triangle");
-        }
-        for &[a, b, c] in triangles {
-            let get = |i: u32| {
-                vertices
-                    .get(i as usize)
-                    .copied()
-                    .ok_or("invalid triangle index")
-            };
-            let (a, b, c) = (get(a)?, get(b)?, get(c)?);
-            let n = (b - a).cross(c - a);
-            if n.normalize_or_zero() == Vec3::ZERO {
-                return Err("degenerate triangle");
-            }
-        }
-        let shape = r::ColliderBuilder::trimesh(
-            vertices.iter().copied().map(vector).collect(),
-            triangles.to_vec(),
-        )
-        .map_err(|_| "cannot prepare collision mesh")?;
-        Ok(self.insert(pose, r::RigidBodyBuilder::fixed(), shape))
+        Ok(PreparedStaticMesh::new(pose, vertices, triangles)?.install(self))
     }
 
     fn insert(

@@ -385,6 +385,8 @@ GPU が完了したものから枠を返す。全枠が使用中なら、イベ�
 Windows では `WindowRenderer::draw` のクロージャに同じ Frame を受け取り、シーンと HUD を記録する。
 表示待ちの再試行では、すでに受理した画像を提示する。UI だけを描くフレームでは `draw_overlay` から開始できる。
 
+`WindowRenderer::new_configured` の第 6 引数には `WindowRendererConfig::new(frames_in_flight)` を渡す。`frames_in_flight` は描画と転送で共有する Graph 枠数。`presentation.max_frames` は同時に保持できる提示要求の数で、希望するスワップチェーン画像数 `presentation.desired_images` とも独立している。[残響の谷の比較手順](examples.md#world-drawing)
+
 ウィンドウの GPU 時間を調べるには準備後に `set_profiling(true)` を呼び、各 `draw` の試行と最後の `wait_idle` の後で `take_graph_profile` と `take_presentation_profile` を回収する。Graph と提示用コマンドの GPU 区間を分けて扱い、通常版の提示間隔は計測を無効にした別走で採る。[研究施設の実行例](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/src/window.rs)
 
 空からモデルを追加するときは、ロードの境界で `renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, scene.objects()))?` を呼ぶ。

@@ -15,7 +15,7 @@ mod frame_canvas;
 #[path = "../examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer::{
-    CapturePlane, WindowRenderer,
+    CapturePlane, WindowRenderer, WindowRendererConfig,
     canvas::{Layer, Paint},
     material::Materials,
     mesh::{MeshCapacity, Meshes},
@@ -27,8 +27,9 @@ use sashiko_renderer::{
 };
 use sashiko_renderer_core::{
     PresentOutcome,
+    capacity::RuntimeCapacityKind,
     graph::{RasterRect, SampleCount},
-    runtime::RuntimeConfig,
+    runtime::{ExecutionError, RuntimeConfig},
 };
 use std::{
     num::NonZeroUsize,
@@ -198,6 +199,11 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
             };
             let mut config = StandardConfig::new(extent);
             config.samples = samples;
+            let mut window_config = WindowRendererConfig::new(NonZeroUsize::MIN);
+            if samples == SampleCount::X1 {
+                window_config.frames_in_flight = 2.try_into()?;
+                window_config.presentation.max_frames = 1;
+            }
             let mut r = WindowRenderer::new_configured(
                 window.clone(),
                 backend,
@@ -211,10 +217,14 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                         sashiko_renderer::passes::output::SdrOutput::display(false),
                     )?)
                     .with_frame_canvas(frame_canvas::load(backend, false, true)?),
-                NonZeroUsize::MIN,
+                window_config,
                 |_| Ok(()),
             )?;
             r.prepare_capture(SceneAssets::new(&mut meshes, &mut materials, &[]))?;
+            assert_eq!(
+                r.runtime_info().limits().frames,
+                window_config.frames_in_flight.get()
+            );
             if samples == SampleCount::X4 {
                 assert!(
                     r.draw_with_capture(0, CapturePlane::SceneDepth, |_| panic!(
@@ -222,6 +232,8 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     ))
                     .is_err()
                 );
+            } else {
+                r.set_profiling(true)?;
             }
             let plane = if samples == SampleCount::X1 {
                 CapturePlane::SceneDepth
@@ -293,10 +305,53 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     r.draw_with_capture(9, plane, |_| panic!("slot occupied"))
                         .is_err()
                 );
+                if index == 0 && samples == SampleCount::X1 {
+                    retry_with_one_presentation_slot(
+                        &mut r,
+                        &mut events,
+                        &mut host,
+                        SceneInput::new(&meshes, &materials, &[]),
+                    )?;
+                    r.set_profiling(false)?;
+                }
             }
             // Shut down with the second readback still owned by the renderer.
             validation::check_validation(r.into_runtime()?)?;
         }
     }
     Ok(())
+}
+
+fn retry_with_one_presentation_slot(
+    r: &mut WindowRenderer,
+    events: &mut EventLoop<()>,
+    host: &mut Host,
+    scene: SceneInput<'_>,
+) -> PipelineResult<()> {
+    // One unread presentation sample fills the single slot. A second Graph
+    // can still submit. Draining the sample must unblock that same image.
+    assert!(r.wait_idle(WAIT)?);
+    let err = r
+        .draw(|f| {
+            f.draw_scene(scene, 1.)?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<ExecutionError>()
+            .and_then(ExecutionError::capacity)
+            .map(|limit| limit.resource),
+        Some(RuntimeCapacityKind::TimingSamples),
+        "{err}"
+    );
+    assert!(r.take_presentation_profile().is_some());
+    let deadline = Instant::now() + WAIT;
+    loop {
+        events.pump_app_events(Some(Duration::ZERO), host);
+        match r.draw(|_| panic!("queued image was lost"))? {
+            PresentOutcome::Presented { .. } => return Ok(()),
+            PresentOutcome::NotReady => assert!(Instant::now() < deadline),
+            other => panic!("unexpected retry outcome {other:?}"),
+        }
+    }
 }

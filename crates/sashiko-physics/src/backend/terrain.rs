@@ -1,5 +1,53 @@
-use super::{BodyId, ColliderId, PhysicsWorld};
+use super::{BodyId, ColliderId, PhysicsWorld, r, vector};
 use sashiko_math::{Pose3, Vec3};
+
+/// A validated, world-independent triangle mesh ready for publication.
+/// Building the spatial index needs no access to the simulation.
+pub struct PreparedStaticMesh {
+    pose: Pose3,
+    shape: r::ColliderBuilder,
+}
+
+impl PreparedStaticMesh {
+    pub fn new(
+        pose: Pose3,
+        vertices: &[Vec3],
+        triangles: &[[u32; 3]],
+    ) -> Result<Self, &'static str> {
+        if !pose.translation.to_array().into_iter().all(f32::is_finite)
+            || triangles.is_empty()
+            || vertices
+                .iter()
+                .any(|v| !v.to_array().into_iter().all(f32::is_finite))
+        {
+            return Err("expected finite mesh data and at least one triangle");
+        }
+        for &[a, b, c] in triangles {
+            let get = |i: u32| {
+                vertices
+                    .get(i as usize)
+                    .copied()
+                    .ok_or("invalid triangle index")
+            };
+            let (a, b, c) = (get(a)?, get(b)?, get(c)?);
+            let n = (b - a).cross(c - a);
+            if n.normalize_or_zero() == Vec3::ZERO {
+                return Err("degenerate triangle");
+            }
+        }
+        let shape = r::ColliderBuilder::trimesh(
+            vertices.iter().copied().map(vector).collect(),
+            triangles.to_vec(),
+        )
+        .map_err(|_| "cannot prepare collision mesh")?;
+        Ok(Self { pose, shape })
+    }
+
+    /// Insert at a simulation boundary. Synchronize the world after the batch.
+    pub fn install(self, world: &mut PhysicsWorld) -> (BodyId, ColliderId) {
+        world.insert(self.pose, r::RigidBodyBuilder::fixed(), self.shape)
+    }
+}
 
 /// A square, Y-up height patch in metres. Build on a loader thread and share
 /// the *same* diagonal and boundary samples with graphics and collision.
@@ -54,8 +102,8 @@ impl HeightGrid {
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.faces
     }
-    pub fn install(&self, world: &mut PhysicsWorld) -> Result<(BodyId, ColliderId), &'static str> {
-        world.add_static_mesh(Pose3::IDENTITY, &self.points, &self.faces)
+    pub fn prepare_collision(&self) -> Result<PreparedStaticMesh, &'static str> {
+        PreparedStaticMesh::new(Pose3::IDENTITY, &self.points, &self.faces)
     }
 }
 
@@ -66,13 +114,27 @@ mod tests {
     #[test]
     fn collision_and_draw_surface_share_a_diagonal() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let patch = HeightGrid::sample(Vec3::ZERO, 2, 1., |x, z| x * z).unwrap();
-        patch.install(&mut world).unwrap();
+        let shape = std::thread::spawn(|| {
+            HeightGrid::sample(Vec3::ZERO, 2, 1., |x, z| x * z)
+                .unwrap()
+                .prepare_collision()
+                .unwrap()
+        })
+        .join()
+        .unwrap();
+        let (body, _) = shape.install(&mut world);
         world.synchronize();
         let hit = world
             .ray(Vec3::new(0.75, 2., 0.75), -Vec3::Y * 3., Bodies::Fixed)
             .unwrap();
         assert!((hit.point.y() - 0.5).abs() < 0.001);
+        world.remove_body(body).unwrap();
+        world.synchronize();
+        assert!(
+            world
+                .ray(Vec3::new(0.75, 2., 0.75), -Vec3::Y * 3., Bodies::Fixed)
+                .is_none()
+        );
         assert!(HeightGrid::sample(Vec3::ZERO, 1, 1., |_, _| f32::NAN).is_err());
     }
 }
