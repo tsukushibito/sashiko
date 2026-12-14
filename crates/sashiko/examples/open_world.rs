@@ -26,7 +26,8 @@ use std::{
     collections::BTreeSet,
     error::Error,
     num::NonZeroU32,
-    sync::mpsc::{Receiver, SyncSender, sync_channel},
+    sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+    thread::{self, Thread},
 };
 
 const SIDE: f32 = 8.;
@@ -86,22 +87,58 @@ impl Terrain {
 // One bounded I/O worker. A completed request carries the identity issued
 // before the read, even if the player has already turned back.
 struct Loader {
-    send: SyncSender<Request>,
+    sender: Option<SyncSender<Request>>,
+    reader: Thread,
     ready: Receiver<(Request, std::result::Result<Terrain, String>)>,
 }
 impl Loader {
-    fn start() -> (Self, std::thread::JoinHandle<()>) {
+    fn start() -> (Self, thread::JoinHandle<()>) {
         let (send, inbox) = sync_channel::<Request>(1);
         let (outbox, ready) = sync_channel(1);
-        let worker = std::thread::spawn(move || {
-            for ticket in inbox {
+        let worker = thread::spawn(move || {
+            // A first blocking recv can allocate after publishing the first
+            // reply, inside the next walking interval. Sleep on the worker's
+            // own token instead. Recheck the channel on every wake.
+            loop {
+                let ticket = match inbox.try_recv() {
+                    Ok(ticket) => ticket,
+                    Err(TryRecvError::Empty) => {
+                        thread::park();
+                        continue;
+                    }
+                    Err(TryRecvError::Disconnected) => break,
+                };
                 let data = Terrain::read(ticket.region()).map_err(|e| e.to_string());
                 if outbox.send((ticket, data)).is_err() {
                     break;
                 }
             }
         });
-        (Self { send, ready }, worker)
+        let reader = worker.thread().clone();
+        (
+            Self {
+                sender: Some(send),
+                reader,
+                ready,
+            },
+            worker,
+        )
+    }
+
+    fn request(&self, ticket: Request) -> Result<()> {
+        self.sender.as_ref().ok_or("loader closed")?.send(ticket)?;
+        // An unpark before park leaves a token, so a request cannot be
+        // missed between the empty check and sleeping.
+        self.reader.unpark();
+        Ok(())
+    }
+}
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        // Close before waking, including on early return from a crossing.
+        drop(self.sender.take());
+        self.reader.unpark();
     }
 }
 
@@ -291,7 +328,7 @@ impl Trip {
             .regions
             .request(destination)
             .map_err(|e| format!("{e:?}"))?;
-        loader.send.send(request)?;
+        loader.request(request)?;
         // Advance on the current floor. This deterministic demo has an explicit
         // load boundary 16 ticks after requesting, before approaching the seam.
         for _ in 0..16 {
@@ -408,4 +445,27 @@ fn main() -> Result<()> {
         trip.markers
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn loader_can_wake_after_a_failed_read_and_stop_between_requests() {
+        let (loader, worker) = Loader::start();
+        let mut regions = Regions::<()>::new(1);
+        let missing = RegionId { x: -1, z: 0 };
+        for region in [missing, HOME, BRIDGE, HOME] {
+            let ticket = regions.request(region).unwrap();
+            loader.request(ticket).unwrap();
+            let (returned, terrain) = loader.ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(returned, ticket);
+            assert_eq!(terrain.is_ok(), region != missing);
+            assert!(regions.cancel(ticket));
+        }
+        drop(loader);
+        worker.join().unwrap();
+    }
 }
