@@ -1,5 +1,8 @@
 use super::{KeyCode, WindowControls, poll_gamepad};
-use crate::input::{Button, DeviceInput};
+use crate::{
+    input::{Button, DeviceInput, PointerPhase, Wheel},
+    math::Vec2,
+};
 
 pub struct WindowInput<A> {
     pub devices: DeviceInput<A>,
@@ -23,9 +26,15 @@ impl<A: Eq + Copy> WindowInput<A> {
 }
 
 impl<A: Eq + Copy> WindowControls for WindowInput<A> {
-    fn mouse_motion(&mut self, [x, y]: [f64; 2]) {
+    fn cursor_moved(&mut self, [x, y]: [f64; 2]) {
         self.devices
-            .mouse_motion(crate::math::Vec2::new(x as f32, y as f32));
+            .mouse(PointerPhase::Move(Vec2::new(x as f32, y as f32)));
+    }
+    fn mouse_wheel(&mut self, wheel: Wheel) {
+        self.devices.scroll(wheel);
+    }
+    fn mouse_motion(&mut self, [x, y]: [f64; 2]) {
+        self.devices.mouse_motion(Vec2::new(x as f32, y as f32));
     }
     fn key(&mut self, key: KeyCode, pressed: bool) {
         if !self.devices.focused() {
@@ -78,8 +87,38 @@ impl<A: Eq + Copy> WindowControls for WindowInput<A> {
             KeyCode::Backspace => 42,
             KeyCode::Tab => 43,
             KeyCode::Space => 44,
+            KeyCode::Minus => 45,
+            KeyCode::Equal => 46,
+            KeyCode::BracketLeft => 47,
+            KeyCode::BracketRight => 48,
+            KeyCode::Backslash => 49,
+            KeyCode::Semicolon => 51,
+            KeyCode::Quote => 52,
+            KeyCode::Backquote => 53,
+            KeyCode::Comma => 54,
+            KeyCode::Period => 55,
+            KeyCode::Slash => 56,
+            KeyCode::CapsLock => 57,
+            KeyCode::F1 => 58,
+            KeyCode::F2 => 59,
+            KeyCode::F3 => 60,
+            KeyCode::F4 => 61,
+            KeyCode::F5 => 62,
             KeyCode::F6 => 63,
             KeyCode::F7 => 64,
+            KeyCode::F8 => 65,
+            KeyCode::F9 => 66,
+            KeyCode::F10 => 67,
+            KeyCode::F11 => 68,
+            KeyCode::F12 => 69,
+            KeyCode::Insert => 73,
+            KeyCode::Home => 74,
+            KeyCode::PageUp => 75,
+            KeyCode::Delete => 76,
+            KeyCode::End => 77,
+            KeyCode::PageDown => 78,
+            KeyCode::AltLeft => 226,
+            KeyCode::AltRight => 230,
             KeyCode::ArrowRight => 79,
             KeyCode::ArrowLeft => 80,
             KeyCode::ArrowDown => 81,
@@ -96,7 +135,11 @@ impl<A: Eq + Copy> WindowControls for WindowInput<A> {
         }
     }
     fn mouse_button(&mut self, button: u16, down: bool) {
-        self.devices.button(Button::Mouse(button), down);
+        self.devices.mouse(if down {
+            PointerPhase::Down(button)
+        } else {
+            PointerPhase::Up(button)
+        });
     }
     fn quit_requested(&self) -> bool {
         self.quit

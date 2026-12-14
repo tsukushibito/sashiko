@@ -2477,6 +2477,7 @@ dependencies = [
  "sashiko-animation-character",
  "sashiko-asset",
  "sashiko-audio",
+ "sashiko-input",
  "sashiko-inspect",
  "sashiko-jobs",
  "sashiko-math",
@@ -2591,6 +2592,14 @@ dependencies = [
 [[package]]
 name = "sashiko-heap"
 version = "0.1.0"
+
+[[package]]
+name = "sashiko-input"
+version = "0.1.0"
+dependencies = [
+ "sashiko-heap",
+ "sashiko-math",
+]
 
 [[package]]
 name = "sashiko-inspect"

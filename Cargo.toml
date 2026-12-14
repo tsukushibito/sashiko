@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/sashiko",
+    "crates/sashiko-input",
     "crates/sashiko-audio",
     "crates/sashiko-vfx",
     "tools/audio",

@@ -1,6 +1,8 @@
 //! Map device buttons to gameplay actions, retaining edges until a simulation tick.
 mod devices;
+mod pointer;
 pub use devices::{Axis, Button, DeviceInput, PadState, key, pad};
+pub use pointer::{PointerCapture, PointerId, PointerPhase, Wheel};
 
 #[derive(Clone, Copy)]
 struct Binding<K, A> {
@@ -38,6 +40,10 @@ impl<K: Eq + Copy, A: Eq + Copy> ActionMap<K, A> {
             }
         }
         map
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = (K, A)> + '_ {
+        self.bindings.iter().map(|b| (b.key, b.action))
     }
 
     pub fn button(&mut self, key: K, down: bool) {

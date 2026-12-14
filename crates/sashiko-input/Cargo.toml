@@ -1,0 +1,16 @@
+[package]
+name = "sashiko-input"
+description = "Device-independent fixed-tick input for Sashiko"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+sashiko-math = { version = "0.1.0", path = "../sashiko-math" }
+
+[dev-dependencies]
+sashiko-heap.workspace = true
+
+[lints]
+workspace = true
