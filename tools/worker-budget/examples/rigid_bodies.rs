@@ -1,5 +1,6 @@
 //! Native comparison against the retired Rapier configuration.
 //! Arguments are dynamic box count, participants, trials and scene.
+//! Add `settle` to a scatter or drop scene to track ground penetration and sleep.
 //! Add `pools` with `--features physics-rayon` to compare schedulers.
 //! Enable `physics-heap` separately to count the allocator calls during each push interval.
 //! A zero budget compares the defaults. Otherwise both use the given budget.
@@ -43,6 +44,7 @@ trait Simulation {
     fn step(&mut self);
     fn impulse(&mut self, id: Self::Id, impulse: Vec3);
     fn position(&self, id: Self::Id) -> Vec3;
+    fn bottom_and_sleep(&self, id: Self::Id, half: Vec3) -> (f32, bool);
     fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3);
 }
 
@@ -61,6 +63,15 @@ impl Simulation for PhysicsWorld {
     }
     fn position(&self, id: BodyId) -> Vec3 {
         self.pose(id).unwrap().translation
+    }
+    fn bottom_and_sleep(&self, id: BodyId, half: Vec3) -> (f32, bool) {
+        let pose = self.pose(id).unwrap();
+        let radius = |v| pose.transform_vector(v).y().abs();
+        let bottom = pose.translation.y()
+            - radius(Vec3::X * half.x())
+            - radius(Vec3::Y * half.y())
+            - radius(Vec3::Z * half.z());
+        (bottom, self.sleeping(id).unwrap())
     }
     fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3) {
         let hit = black_box(self.ray(origin, delta, Bodies::All).unwrap());
@@ -94,6 +105,19 @@ impl Simulation for r::PhysicsWorld {
     }
     fn position(&self, id: Self::Id) -> Vec3 {
         self.bodies[id].translation().to_array().into()
+    }
+    fn bottom_and_sleep(&self, id: Self::Id, half: Vec3) -> (f32, bool) {
+        let body = &self.bodies[id];
+        let radius = |v: Vec3| {
+            (*body.rotation() * r::Vector::from_array(v.to_array()))
+                .y
+                .abs()
+        };
+        let bottom = body.translation().y
+            - radius(Vec3::X * half.x())
+            - radius(Vec3::Y * half.y())
+            - radius(Vec3::Z * half.z());
+        (bottom, body.is_sleeping())
     }
     fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3) {
         let ray = r::Ray::new(
@@ -150,11 +174,72 @@ impl Push {
     }
 }
 
+fn scatter_half(i: usize, cuboids: bool) -> Vec3 {
+    if cuboids && !i.is_multiple_of(3) {
+        Vec3::new(
+            0.4 + (i % 5) as f32 * 0.025,
+            0.5,
+            0.49 - (i % 7) as f32 * 0.02,
+        )
+    } else {
+        Vec3::ONE * 0.5
+    }
+}
+
+// Keep the pose and sleep scans out of both the normal timing mode and the
+// accumulated simulation time. Different engines can take different numbers
+// of steps to settle after the last impulse, or hit the horizon still awake.
+fn settle<S: Simulation>(world: &mut S, bodies: &[(S::Id, Vec3, Vec3)], cuboids: bool) {
+    let mut penetration = 0f32;
+    let mut peak = 0;
+    let mut total = std::time::Duration::ZERO;
+    let mut driven = std::time::Duration::ZERO;
+    const HORIZON: usize = 1500;
+    for tick in 1..=HORIZON {
+        let start = Instant::now();
+        if tick <= SAMPLES {
+            for &(id, kick, _) in bodies {
+                world.impulse(id, kick);
+            }
+        }
+        world.step();
+        total += start.elapsed();
+        if tick == SAMPLES {
+            driven = total;
+        }
+        let mut active = 0;
+        for (i, &(id, _, _)) in bodies.iter().enumerate() {
+            let (y, asleep) = world.bottom_and_sleep(id, scatter_half(i, cuboids));
+            assert!(y.is_finite());
+            if -y > penetration {
+                penetration = -y;
+                peak = tick;
+            }
+            active += usize::from(!asleep);
+        }
+        if (tick >= SAMPLES && active == 0) || tick == HORIZON {
+            println!(
+                "{tick},{active},{penetration:.9},{peak},{},{}",
+                driven.as_nanos(),
+                (total - driven).as_nanos()
+            );
+            break;
+        }
+    }
+}
+
 // Distinct directions and initial offsets prevent neighbouring columns
 // from following one trajectory. The same seed is reset for every engine.
 // A falling pile has no initial interval at rest, so leave the three
 // static measurements empty rather than reporting zero time.
-fn scatter(world: &mut impl Simulation, n: usize, layers: usize, spacing: f32, cuboids: bool) {
+fn scatter(
+    world: &mut impl Simulation,
+    n: usize,
+    layers: usize,
+    spacing: f32,
+    cuboids: bool,
+    settling: bool,
+) {
     let width = (n / layers).isqrt() + 1;
     let space = (2. * width as f32 + 5.).max(128.);
     world.insert(-Vec3::Y, Vec3::new(space, 1., space), BodyKind::Fixed);
@@ -179,15 +264,7 @@ fn scatter(world: &mut impl Simulation, n: usize, layers: usize, spacing: f32, c
             y,
             z * spacing + offset * (next() - 0.5),
         );
-        let half = if cuboids && i % 3 != 0 {
-            Vec3::new(
-                0.4 + (i % 5) as f32 * 0.025,
-                0.5,
-                0.49 - (i % 7) as f32 * 0.02,
-            )
-        } else {
-            Vec3::ONE * 0.5
-        };
+        let half = scatter_half(i, cuboids);
         let id = world.insert(
             p,
             half,
@@ -201,6 +278,9 @@ fn scatter(world: &mut impl Simulation, n: usize, layers: usize, spacing: f32, c
     }
     for _ in 0..if layers > 1 { 6 } else { WARMUP } {
         world.step();
+    }
+    if settling {
+        return settle(world, &bodies, cuboids);
     }
     let push = Push::measure(|| {
         for &(id, kick, _) in &bodies {
@@ -227,14 +307,14 @@ fn scatter(world: &mut impl Simulation, n: usize, layers: usize, spacing: f32, c
     push.report(dx, height_change);
 }
 
-fn measure(world: &mut impl Simulation, n: usize, scene: Scene) {
+fn measure(world: &mut impl Simulation, n: usize, scene: Scene, settling: bool) {
     if let Scene::Scatter {
         layers,
         spacing,
         cuboids,
     } = scene
     {
-        return scatter(world, n, layers, spacing, cuboids);
+        return scatter(world, n, layers, spacing, cuboids, settling);
     }
     let width = ((n.max(256) - 1).isqrt() + 1).next_power_of_two();
     let space = 2. * width as f32;
@@ -421,10 +501,11 @@ fn main() {
     assert!((1..=65536).contains(&n) && runs > 0);
     // Zero reproduces the prior default configuration (Rapier global
     // parallelism and a serial Sashiko caller). Positive counts match budgets.
-    let pools = match args.next().as_deref() {
-        Some("pools") => true,
-        None => false,
-        _ => panic!("expected pools or no fifth argument"),
+    let (pools, settling) = match args.next().as_deref() {
+        Some("pools") => (true, false),
+        Some("settle") if matches!(scene, Scene::Scatter { .. }) => (false, true),
+        None => (false, false),
+        _ => panic!("expected pools, settle for scatter/crowd/drop/cuboids, or no fifth argument"),
     };
     assert!(args.next().is_none() && (!pools || threads > 1));
     let jobs = workers(threads, false);
@@ -435,12 +516,16 @@ fn main() {
             .build_global()
             .unwrap();
     }
-    print!(
-        "trial,engine,rest_mean_ns,rays_p50_ns,rays_p95_ns,push_p50_ns,push_p95_ns,dx_m,max_height_change_m"
-    );
-    #[cfg(feature = "physics-heap")]
-    print!(",alloc,alloc_zeroed,realloc,dealloc");
-    println!();
+    if settling {
+        println!("trial,engine,ticks,active,max_penetration_m,peak_tick,push_ns,coast_ns");
+    } else {
+        print!(
+            "trial,engine,rest_mean_ns,rays_p50_ns,rays_p95_ns,push_p50_ns,push_p95_ns,dx_m,max_height_change_m"
+        );
+        #[cfg(feature = "physics-heap")]
+        print!(",alloc,alloc_zeroed,realloc,dealloc");
+        println!();
+    }
     let mut reference = None;
     for trial in 0..runs {
         for turn in 0..2 {
@@ -450,7 +535,7 @@ fn main() {
                 world.gravity = r::Vector::new(0., -9.81, 0.);
                 world.integration_parameters.dt = 1. / 60.;
                 print!("{trial},rapier,");
-                measure(&mut world, n, scene);
+                measure(&mut world, n, scene, settling);
             } else {
                 let mut world = PhysicsWorld::prepare(PhysicsConfig {
                     capacity: PhysicsCapacity {
@@ -469,7 +554,7 @@ fn main() {
                     world.set_workers(jobs.clone());
                     print!("{trial},sashiko,");
                 }
-                measure(&mut world, n, scene);
+                measure(&mut world, n, scene, settling);
                 let hash = world.state_hash();
                 assert_eq!(
                     *reference.get_or_insert(hash),
