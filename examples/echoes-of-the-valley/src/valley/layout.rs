@@ -149,6 +149,10 @@ impl Layout {
     pub fn items(&self) -> &[Placed] {
         &self.items
     }
+    #[cfg(feature = "qa")]
+    pub fn terrain_samples(&self) -> usize {
+        self.terrain.samples().count()
+    }
     fn check(previous: &[Placed], item: Placed) -> Result<(), &'static str> {
         if previous.len() >= MAX_PLACEMENTS {
             return Err("配置できる上限に達しました");

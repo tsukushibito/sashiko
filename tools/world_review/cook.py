@@ -118,7 +118,9 @@ def build_adapter(root, game, name, offline=False):
 
 def prepare_world(root, game, name, assets, offline):
     adapter = build_adapter(root, game, name, offline)
-    with tempfile.TemporaryDirectory(dir=assets) as tmp:
+    with exclusive(game / ".world.sashiko-edit.lock"), tempfile.TemporaryDirectory(dir=assets) as tmp:
+        if (game / ".world-transaction").exists():
+            raise ValueError("finish the interrupted world review publication first")
         output = Path(tmp) / "build"
         compile_world(adapter, game / "world", output, [])
         publish(output / "world", assets / "world")

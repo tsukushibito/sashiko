@@ -17,8 +17,10 @@ class InspectorError(RuntimeError):
 class Valley:
     """One paused session. The inspector owns stdout until stdin is closed."""
 
-    def __init__(self, binary, window=None):
+    def __init__(self, binary, window=None, *, assets=None):
         args = ["--headless"] if window is None else window
+        if assets is not None:
+            args = [*args, "--assets", assets]
         self.expect_window = window is not None
         self.process = subprocess.Popen(
             [binary, "--inspect-stdio", *args], stdin=subprocess.PIPE,
@@ -241,10 +243,10 @@ def exercise(game, output):
     )
 
 
-def replay(binary, output):
+def replay(binary, output, assets=None):
     tape = json.loads((output / "tape.json").read_text(encoding="utf-8"))
     checks = json.loads((output / "checks.json").read_text(encoding="utf-8"))["checks"]
-    with Valley(binary) as game:
+    with Valley(binary, assets=assets) as game:
         game.connect()
         game.replay(tape)
         for check in checks:
@@ -266,8 +268,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.vulkan and not args.assets:
         parser.error("--vulkan requires --assets")
-    if args.replay_only and args.assets:
-        parser.error("--replay-only uses the CPU host")
     if not args.replay_only:
         args.output.mkdir(parents=True, exist_ok=False)
         window = None
@@ -277,4 +277,4 @@ if __name__ == "__main__":
                 window.append("--vulkan")
         with Valley(args.binary.resolve(), window) as session:
             exercise(session, args.output)
-    replay(args.binary.resolve(), args.output)
+    replay(args.binary.resolve(), args.output, args.assets)

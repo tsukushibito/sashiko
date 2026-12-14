@@ -129,11 +129,11 @@ class Play:
                     turns=self.turns, tape=tape)
 
 
-def replay(binary, report):
+def replay(binary, report, assets):
     """Check the recorded inputs in a new process. Only QA reads internal state."""
     qa = report["mode"] == "qa"
     checks = 0
-    with Valley(binary) as other:
+    with Valley(binary, assets=assets) as other:
         other.connect(inspect=qa)
         other.replay(report["tape"])
         for turn in report["turns"]:
@@ -286,7 +286,7 @@ def main():
         report["binary_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     report["backend"] = "vulkan" if args.vulkan else "d3d12"
     report["wait_scene"] = not args.immediate
-    report["replay"] = replay(binary, report)
+    report["replay"] = replay(binary, report, args.assets)
     if not report["replay"]["ok"]:
         report.update(verdict="fail", summary="Replay did not reproduce the observed state")
     if args.report:

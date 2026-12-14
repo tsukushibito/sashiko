@@ -6,6 +6,8 @@
 .beads/proxieddb/
 *.gate.lock*
 *.sashiko-edit.lock
+/examples/echoes-of-the-valley/.world-transaction/
+/examples/echoes-of-the-valley/.world-stage-*/
 
 # Local downloaded tools
 .tools/
