@@ -119,6 +119,35 @@ struct Saved {
     drafts: BTreeMap<String, Draft>,
 }
 
+/// All writers publish by directory-local rename. Watch that directory
+/// through a retained handle. Do not reopen and parse the document on every
+/// timer tick. Writes still recheck the revision while holding the file lock.
+pub(super) struct Observed {
+    dir: fs::File,
+    pub seen: std::time::SystemTime,
+}
+impl Observed {
+    pub fn new(folder: &Path) -> Result<Self> {
+        let mut options = fs::File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        let dir = options.open(folder)?;
+        let seen = dir.metadata()?.modified()?;
+        Ok(Self { dir, seen })
+    }
+    pub fn stamp(&self) -> Result<std::time::SystemTime> {
+        self.dir.metadata()?.modified()
+    }
+    pub fn changed(&self) -> Result<bool> {
+        Ok(self.stamp()? != self.seen)
+    }
+}
+
 pub(super) struct Local {
     pub prefs: Preferences,
     pub inbox: PathBuf,

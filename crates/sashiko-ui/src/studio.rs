@@ -334,6 +334,30 @@ impl<A: Copy + Hash + Eq> Studio<A> {
         let Some(l) = self.text_layout(label, size, None) else {
             return;
         };
+        let l = if l.size()[0] > r.size()[0] {
+            // Shorten at a grapheme boundary. Measuring the shaped prefix
+            // handles proportional Latin and Japanese in a single row.
+            use unicode_segmentation::UnicodeSegmentation;
+            let mut end = 0;
+            let mut candidate = String::new();
+            let mut fitted = None;
+            for g in label.graphemes(true) {
+                end += g.len();
+                candidate.clear();
+                candidate.push_str(&label[..end]);
+                candidate.push('…');
+                let Some(next) = self.text_layout(&candidate, size, None) else {
+                    return;
+                };
+                if next.size()[0] > r.size()[0] {
+                    break;
+                }
+                fitted = Some(next);
+            }
+            fitted.unwrap_or(l)
+        } else {
+            l
+        };
         let [w, h] = l.size();
         let x = match align {
             Align::Left => r.min[0],

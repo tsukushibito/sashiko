@@ -18,7 +18,7 @@ use sashiko_ui::{
     editor::TextEditor,
     studio::Studio,
     text::{TextEngine, TextLayout},
-    workspace::{Canvas, Selection},
+    workspace::{Canvas, Scroll, Selection},
 };
 use std::{
     collections::VecDeque,
@@ -153,7 +153,9 @@ pub struct Desk {
     editor: TextEditor,
     dialog_editor: TextEditor,
     field: Option<(Arc<TextLayout>, [f32; 2], Rect)>,
-    scroll: f32,
+    scroll: Scroll,
+    dialog_scroll: Scroll,
+    follow_caret: bool,
     focused: bool,
     dirty: bool,
     pending_save: Option<Instant>,
@@ -184,6 +186,7 @@ pub struct Desk {
     status: String,
     error: String,
     last_poll: Instant,
+    observed: local::Observed,
     changed: bool,
     cursor: [f32; 2],
     drag: Option<Drag>,
@@ -214,6 +217,8 @@ impl Desk {
 
     fn from_review(review: Review, backend: String) -> Result<Self> {
         let local = Local::open(&review)?;
+        let observed = local::Observed::new(&review.folder)?;
+        let review = review.reload()?;
         let (key, edit) = local.active(&review);
         let (draft, dirty) = local.restore(&review, key, edit)?;
         let frame = (!key.is_empty()).then(|| review.frame(key)).transpose()?;
@@ -245,7 +250,9 @@ impl Desk {
             editor,
             dialog_editor: TextEditor::default(),
             field: None,
-            scroll: 0.,
+            scroll: Scroll::default(),
+            dialog_scroll: Scroll::default(),
+            follow_caret: true,
             focused: false,
             dirty,
             pending_save: None,
@@ -281,6 +288,7 @@ impl Desk {
             .into(),
             error: String::new(),
             last_poll: Instant::now(),
+            observed,
             changed: true,
             cursor: [0.; 2],
             drag: None,
@@ -390,7 +398,8 @@ impl Desk {
         self.canvas.fit();
         self.editor = TextEditor::default();
         self.editor.insert(&draft.note.text);
-        self.scroll = 0.;
+        self.scroll = Scroll::default();
+        self.follow_caret = true;
         self.dirty = dirty;
         self.draft = draft;
         self.redo.clear();
@@ -407,7 +416,9 @@ impl Desk {
         if self.busy() {
             return Ok(());
         }
+        let stamp = self.observed.stamp()?;
         let fresh = self.review.reload()?;
+        self.observed.seen = stamp;
         if fresh.data.revision == self.review.data.revision {
             return Ok(());
         }
@@ -466,7 +477,9 @@ impl Desk {
             && self.last_poll.elapsed() >= Duration::from_millis(850)
         {
             self.last_poll = Instant::now();
-            self.refresh()?;
+            if self.observed.changed()? {
+                self.refresh()?;
+            }
         }
         if self.can_fly() && self.axes[..6].contains(&true) {
             let speed = if self.axes[6] { 52. } else { 10. } * dt.as_secs_f32().min(0.10);

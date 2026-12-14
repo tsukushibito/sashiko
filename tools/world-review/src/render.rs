@@ -146,13 +146,23 @@ impl Review {
             after,
         }))
     }
-    pub fn store_comparison(&self, key: &str, scope: Scope, output: &Path) -> Result<Pair> {
+    /// Read the numbered before and after subdirectories of a single render batch.
+    pub fn store_comparison(
+        &self,
+        key: &str,
+        scope: Scope,
+        output: &Path,
+        pair_index: usize,
+    ) -> Result<Pair> {
+        let first = pair_index
+            .checked_mul(2)
+            .ok_or_else(|| invalid("invalid comparison index"))?;
         let original = self.frame(key)?;
         let stage = Stage::new(&self.folder)?;
         let pair = stage.path().join("pair");
         fs::create_dir(&pair)?;
         let write = |after: bool, revision: Digest, name: &str| -> Result<Digest> {
-            let dir = output.join(if after { "0001" } else { "0000" });
+            let dir = output.join(format!("{:04}", first + usize::from(after)));
             let frame = Frame::open(&dir, revision)?;
             let a = &original.info;
             let b = &frame.info;

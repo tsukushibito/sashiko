@@ -105,31 +105,35 @@ impl Desk {
                 );
             }
             let end = if can_compare { end - 100. } else { end };
-            button(
-                ui,
-                R(end - 32., y + 11., 32., 32.),
-                A::ZoomIn,
-                Role::Ghost,
-                "＋",
-                true,
-            );
+            if w >= 480. {
+                button(
+                    ui,
+                    R(end - 32., y + 11., 32., 32.),
+                    A::ZoomIn,
+                    Role::Ghost,
+                    "＋",
+                    true,
+                );
+            }
             let label = format!("{:.0}%", self.canvas.zoom * 100.);
             button(
                 ui,
-                R(end - 99., y + 11., 66., 32.),
+                R(end - if w >= 480. { 99. } else { 66. }, y + 11., 66., 32.),
                 A::Fit,
                 Role::Button,
                 &label,
                 true,
             );
-            button(
-                ui,
-                R(end - 132., y + 11., 32., 32.),
-                A::ZoomOut,
-                Role::Ghost,
-                "−",
-                true,
-            );
+            if w >= 480. {
+                button(
+                    ui,
+                    R(end - 132., y + 11., 32., 32.),
+                    A::ZoomOut,
+                    Role::Ghost,
+                    "−",
+                    true,
+                );
+            }
         }
         ui.fill(R(x, y + 53., w, 1.), p.line);
         self.canvas.area = R(x + 14., y + 70., w - 28., h - 182.);

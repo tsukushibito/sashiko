@@ -194,6 +194,7 @@ impl Desk {
             }
             let text = carry.then(|| self.draft.note.text.clone());
             self.selection.keys.clear();
+            self.reset_comparison();
             self.activate(&key, None)?;
             if let Some(text) = text {
                 self.editor.insert(&text);
@@ -210,7 +211,7 @@ impl Desk {
         } else if !self.last_pair {
             self.last_pair = true;
         } else if let Job::Pair(scope) = kind {
-            let pair = self.review.store_comparison(&key, scope, dir)?;
+            let pair = self.review.store_comparison(&key, scope, dir, 0)?;
             self.last_pair = false;
             self.jobs.pop_front();
             if key == self.draft.note.frame {

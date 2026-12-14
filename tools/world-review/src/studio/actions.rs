@@ -7,7 +7,8 @@ impl Desk {
         self.editor.set_preedit("");
         self.axes.fill(false);
         self.dialog_editor = TextEditor::default();
-        self.scroll = 0.;
+        self.dialog_scroll = Default::default();
+        self.follow_caret = true;
         self.focused = matches!(modal, Modal::New | Modal::Rework);
         self.modal = Some(modal);
         self.dialog_page = 0;
@@ -18,7 +19,8 @@ impl Desk {
     pub(super) fn close_modal(&mut self) {
         self.modal = None;
         self.focused = false;
-        self.scroll = 0.;
+        self.dialog_scroll = Default::default();
+        self.follow_caret = true;
         self.changed = true;
     }
     fn switch_case(&mut self, review: Review) -> Result<()> {
@@ -142,7 +144,7 @@ impl Desk {
         self.close_modal();
         self.activate(&frame, key.as_deref())
     }
-    fn reset_comparison(&mut self) {
+    pub(super) fn reset_comparison(&mut self) {
         self.prepared_preview = None;
         self.scope = Scope::Candidate;
         self.live_pair = false;

@@ -572,7 +572,7 @@ impl Game {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "memory-profiling")]
+    #[cfg(all(feature = "memory-profiling", not(all(windows, feature = "desktop"))))]
     #[global_allocator]
     static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
         sashiko_heap::CountingAllocator::new(std::alloc::System);

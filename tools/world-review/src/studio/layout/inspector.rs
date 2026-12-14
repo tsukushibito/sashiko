@@ -316,16 +316,19 @@ impl Desk {
         };
         let prior = ui.clip;
         ui.clip = clip;
-        let mut scroll = if active { self.scroll } else { 0. };
-        let height = clip.size()[1];
-        if focus && let Some(c) = l.caret() {
-            scroll = scroll.min(c.min[1]).max(c.max[1] - height);
+        let scroll = if dialog {
+            &mut self.dialog_scroll
+        } else {
+            &mut self.scroll
+        };
+        scroll.resize(clip.size()[1], l.size()[1]);
+        if focus
+            && self.follow_caret
+            && let Some(c) = l.caret()
+        {
+            scroll.reveal(c.min[1], c.max[1]);
         }
-        scroll = scroll.min((l.size()[1] - height).max(0.)).max(0.);
-        if active {
-            self.scroll = scroll;
-        }
-        let origin = [clip.min[0], clip.min[1] - scroll];
+        let origin = [clip.min[0], clip.min[1] - scroll.offset()];
         let translate = |a: Rect| {
             R(
                 a.min[0] + origin[0],
@@ -354,6 +357,9 @@ impl Desk {
             ui.fill(R(r.min[0], r.min[1] + 2., 1.5, r.size()[1] - 4.), p.accent);
         }
         ui.clip = prior;
+        if let Some(thumb) = scroll.thumb(R(r.max[0] - 7., clip.min[1], 3., clip.size()[1])) {
+            ui.panel(thumb, p.subtle, 1.5);
+        }
         if active {
             self.field = Some((l, origin, clip));
         }

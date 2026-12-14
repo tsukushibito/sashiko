@@ -304,7 +304,14 @@ impl Desk {
             && let Some(text) = ui.text_layout(&message, 14., Some(w))
         {
             let clip = R(x, y, w, b - y - 18.);
-            ui.text([x, y], clip, text, p.text);
+            self.dialog_scroll.resize(clip.size()[1], text.size()[1]);
+            ui.text([x, y - self.dialog_scroll.offset()], clip, text, p.text);
+            if let Some(thumb) = self
+                .dialog_scroll
+                .thumb(R(x + w + 7., y, 4., clip.size()[1]))
+            {
+                ui.panel(thumb, p.subtle, 2.);
+            }
         }
     }
 }

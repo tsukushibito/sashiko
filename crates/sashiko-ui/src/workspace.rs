@@ -32,14 +32,19 @@ impl Panels {
         let [w, h] = area.size();
         let [x, y] = area.min;
         let inspector_min = 300f32.min(w * 0.48);
+        let reserve = if !self.collapsed && w >= 900. {
+            568.
+        } else {
+            422.
+        };
         let right = self
             .right
-            .clamp(inspector_min, 540f32.min((w - 400.).max(inspector_min)));
+            .clamp(inspector_min, 540f32.min((w - reserve).max(inspector_min)));
         let available = w - right;
-        let left = if self.collapsed || available < 640. {
+        let left = if self.collapsed || available < 568. {
             0.
         } else {
-            self.left.clamp(138., 364f32.min(available - 488.))
+            self.left.clamp(138., 364f32.min(available - 422.))
         };
         let split = x + available;
         Columns {
@@ -119,6 +124,43 @@ impl Canvas {
     }
 }
 
+/// A clipped vertical document, in logical units. User scrolling and explicit
+/// caret-following are independent so a wheel can read past the selection.
+#[derive(Clone, Copy, Default)]
+pub struct Scroll {
+    offset: f32,
+    viewport: f32,
+    content: f32,
+}
+impl Scroll {
+    pub fn offset(self) -> f32 {
+        self.offset
+    }
+    pub fn resize(&mut self, viewport: f32, content: f32) {
+        self.viewport = viewport.max(0.);
+        self.content = content.max(self.viewport);
+        self.by(0.);
+    }
+    pub fn by(&mut self, delta: f32) {
+        if delta.is_finite() {
+            self.offset = (self.offset + delta).clamp(0., self.content - self.viewport);
+        }
+    }
+    pub fn reveal(&mut self, top: f32, bottom: f32) {
+        let start = self.offset.min(top).max(bottom - self.viewport);
+        self.by(start - self.offset);
+    }
+    pub fn thumb(self, track: Rect) -> Option<Rect> {
+        if self.content <= self.viewport {
+            return None;
+        }
+        let [w, h] = track.size();
+        let length = (h * self.viewport / self.content).max(14.).min(h);
+        let top = (h - length) * self.offset / (self.content - self.viewport);
+        Some(Rect::xywh(track.min[0], track.min[1] + top, w, length))
+    }
+}
+
 /// The order of a view and the keys of the selected items are independent.
 #[derive(Clone, Debug)]
 pub struct Selection<K> {
@@ -178,6 +220,19 @@ mod tests {
         canvas.fit();
         assert_eq!(canvas.point(pixel), p);
     }
+    #[test]
+    fn scroll_reaches_both_ends_and_reclamps_when_content_changes() {
+        let mut s = Scroll::default();
+        s.resize(120., 900.);
+        let bar = Rect::xywh(7., 2., 3., 120.);
+        s.reveal(880., 900.);
+        assert_eq!(s.thumb(bar).unwrap().max, bar.max);
+        s.by(-1000.);
+        assert_eq!(s.thumb(bar).unwrap().min, bar.min);
+        s.resize(120., 110.);
+        assert!(s.thumb(bar).is_none());
+    }
+
     #[test]
     fn temporary_reflow_preserves_user_widths() {
         let panels = Panels::default();

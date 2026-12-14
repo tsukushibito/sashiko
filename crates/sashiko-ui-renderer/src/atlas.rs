@@ -3,10 +3,10 @@
 use crate::ResolvedImage;
 use sashiko_renderer::core::graph::{Graph, GraphError, ImageDesc, ImageView};
 use sashiko_ui::{
-    Rect,
+    DisplayList, ImageId, Paint, Rect,
     text::{GlyphId, TextLayout},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct GlyphAtlas {
     desc: ImageDesc,
@@ -17,11 +17,46 @@ pub struct GlyphAtlas {
 #[derive(Debug, PartialEq, Eq)]
 pub struct AtlasFull;
 
+fn glyphs(list: &DisplayList) -> impl Iterator<Item = GlyphId> + '_ {
+    list.draws().iter().filter_map(|d| match d.paint {
+        Paint::Distance { glyph, .. }
+        | Paint::Image(ImageId::Glyph(glyph))
+        | Paint::Texture {
+            image: ImageId::Glyph(glyph),
+            ..
+        } => Some(glyph),
+        _ => None,
+    })
+}
+
 impl GlyphAtlas {
     pub fn prepare<'a>(
         width: u32,
         height: u32,
         layouts: impl IntoIterator<Item = &'a TextLayout>,
+    ) -> Result<Self, AtlasFull> {
+        Self::prepare_filtered(width, height, layouts, |_| true)
+    }
+
+    /// Off-screen portions of a long document do not consume atlas space.
+    /// Keep the layouts which own the masks alive until this call returns.
+    pub fn prepare_visible<'a>(
+        width: u32,
+        height: u32,
+        layouts: impl IntoIterator<Item = &'a TextLayout>,
+        list: &DisplayList,
+    ) -> Result<Self, AtlasFull> {
+        let visible: HashSet<_> = glyphs(list).collect();
+        Self::prepare_filtered(width, height, layouts, |id| visible.contains(&id))
+    }
+    pub fn covers(&self, list: &DisplayList) -> bool {
+        glyphs(list).all(|id| self.contains(id))
+    }
+    fn prepare_filtered<'a>(
+        width: u32,
+        height: u32,
+        layouts: impl IntoIterator<Item = &'a TextLayout>,
+        include: impl Fn(GlyphId) -> bool,
     ) -> Result<Self, AtlasFull> {
         let len = (width as usize)
             .checked_mul(height as usize)
@@ -38,7 +73,7 @@ impl GlyphAtlas {
         for layout in layouts {
             for glyph in layout.glyphs() {
                 let mask = &glyph.mask;
-                if slots.contains_key(&mask.id()) {
+                if !include(mask.id()) || slots.contains_key(&mask.id()) {
                     continue;
                 }
                 let [w, h] = mask.size();

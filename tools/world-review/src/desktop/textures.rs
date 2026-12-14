@@ -55,11 +55,8 @@ impl Textures {
     }
     pub fn sync(&mut self, window: &mut WindowRenderer, desk: &Desk) -> Result<()> {
         let ui = desk.ui();
-        if self.atlas.as_ref().is_none_or(|a| {
-            ui.layouts()
-                .any(|l| l.glyphs().iter().any(|g| !a.contains(g.mask.id())))
-        }) {
-            let atlas = GlyphAtlas::prepare(PAGE, PAGE, ui.layouts())
+        if self.atlas.as_ref().is_none_or(|a| !a.covers(ui.list())) {
+            let atlas = GlyphAtlas::prepare_visible(PAGE, PAGE, ui.layouts(), ui.list())
                 .map_err(|_| "review glyph atlas is full")?;
             let owner = upload(window, atlas.desc(), atlas.pixels())?;
             self.slots[0] = Some((0, owner));

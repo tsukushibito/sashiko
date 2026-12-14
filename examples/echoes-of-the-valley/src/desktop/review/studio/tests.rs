@@ -33,6 +33,11 @@ impl Driver {
         Ok(())
     }
     fn frame(&mut self) -> Result<()> {
+        self.pump()?;
+        self.update()?;
+        self.present()
+    }
+    fn pump(&mut self) -> Result<()> {
         self.host.pump(Duration::ZERO);
         if self.host.closed() {
             return Err("window closed during smoke test".into());
@@ -40,8 +45,13 @@ impl Driver {
         if let Some(size) = self.host.take_resize() {
             self.app.resize(size, false)?;
         }
+        Ok(())
+    }
+    fn update(&mut self) -> Result<()> {
         self.app
-            .update(self.host.input(), Duration::from_millis(16))?;
+            .update(self.host.input(), Duration::from_millis(16))
+    }
+    fn present(&mut self) -> Result<()> {
         let now = Instant::now();
         loop {
             match self.app.draw()? {
@@ -69,9 +79,42 @@ impl Driver {
         }
         Ok(Image::open(&path)?)
     }
+    #[cfg(feature = "memory-profiling")]
+    fn measure(&mut self, label: &str) -> Result<()> {
+        use sashiko_renderer::core::measurement::Snapshot;
+        self.app.desk.flush()?;
+        for _ in 0..6 {
+            self.frame()?;
+        }
+        let mut totals = [Snapshot::default(); 3];
+        for _ in 0..24 {
+            let before = Snapshot::now();
+            self.pump()?;
+            let events = Snapshot::now();
+            self.update()?;
+            let updated = Snapshot::now();
+            self.present()?;
+            let done = Snapshot::now();
+            totals[0].accumulate(events.since(before));
+            totals[1].accumulate(updated.since(events));
+            totals[2].accumulate(done.since(updated));
+        }
+        for (name, s) in ["winit", "update", "render"].into_iter().zip(totals) {
+            assert!(!s.overflowed);
+            eprintln!(
+                "{label} / {name} (24 frames) heap={:?}, native={:?}, VMA host={:?}",
+                s.rust.map(|v| v.calls),
+                s.native,
+                s.vma_host.map(|v| v.calls)
+            );
+        }
+        Ok(())
+    }
     fn exercise(&mut self) -> Result<()> {
         let base = self.app.desk.scene().base;
         let dark = self.screen("dark")?;
+        #[cfg(feature = "memory-profiling")]
+        self.measure("live")?;
         let pose = self.app.desk.scene().pose;
         self.act(Action::Tool(Tool::Brush))?;
         self.frame()?;
@@ -143,6 +186,8 @@ impl Driver {
         )?;
         self.app.desk.refresh()?;
         self.screen("proposal")?;
+        #[cfg(feature = "memory-profiling")]
+        self.measure("still")?;
         self.act(Action::Settings)?;
         self.act(Action::Theme(1))?;
         self.act(Action::Shape)?;
@@ -150,6 +195,8 @@ impl Driver {
         self.act(Action::Close)?;
         self.act(Action::Compare)?;
         self.screen("split")?;
+        #[cfg(feature = "memory-profiling")]
+        self.measure("split")?;
         assert_eq!(self.app.desk.view(), View::Split);
         let pair = external
             .comparison("F001", sashiko_world_review::Scope::Candidate)?

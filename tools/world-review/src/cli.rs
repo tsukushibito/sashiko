@@ -307,20 +307,60 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
             };
             let mut pairs = json!({});
             let live = a.get_flag("live");
+            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
             for key in keys {
                 if !live && let Some(pair) = r.comparison(&key, scope)? {
                     pairs[&key] = json!(pair.folder);
                     continue;
                 }
-                let stage = Stage::new(&r.folder)?;
-                let output = stage.path().join("shots");
-                let frame = r.frame(&key)?;
-                let request = r.request(frame.info.viewpoint, Some(scope), live, output.clone())?;
-                host.render(&r.data.assets, &frame.info.backend, request)?;
+                let f = r.frame(&key)?.info;
+                groups
+                    .entry((f.backend, f.viewpoint.extent))
+                    .or_default()
+                    .push((key, f.viewpoint));
                 if live {
                     break;
                 }
-                pairs[&key] = json!(r.store_comparison(&key, scope, &output)?.folder);
+            }
+            for (index, ((backend, _), items)) in groups.into_iter().enumerate() {
+                if index != 0 {
+                    // winit permits only one event loop per process. Mixed
+                    // backends or extents require a different window/device.
+                    for (key, _) in items {
+                        let result = std::process::Command::new(std::env::current_exe()?)
+                            .arg("compare")
+                            .arg(r.path())
+                            .arg("--revision")
+                            .arg(rev.to_string())
+                            .arg("--scope")
+                            .arg(string("scope"))
+                            .arg("--frame")
+                            .arg(&key)
+                            .output()?;
+                        if !result.status.success() {
+                            return Err(invalid(String::from_utf8_lossy(&result.stdout)));
+                        }
+                        let pair = r
+                            .comparison(&key, scope)?
+                            .ok_or_else(|| invalid("missing comparison result"))?;
+                        pairs[&key] = json!(pair.folder);
+                    }
+                    continue;
+                }
+                let stage = Stage::new(&r.folder)?;
+                let output = stage.path().join("shots");
+                let mut request = r.request(items[0].1, Some(scope), live, output.clone())?;
+                for &(_, viewpoint) in items.iter().skip(1) {
+                    request
+                        .shots
+                        .extend([false, true].map(|after| crate::Shot { viewpoint, after }));
+                }
+                host.render(&r.data.assets, &backend, request)?;
+                if !live {
+                    for (i, (key, _)) in items.into_iter().enumerate() {
+                        pairs[&key] = json!(r.store_comparison(&key, scope, &output, i)?.folder);
+                    }
+                }
             }
             if r.reload()?.data.revision != rev {
                 return Err(invalid("review changed while rendering"));

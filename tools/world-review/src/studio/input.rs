@@ -65,10 +65,12 @@ impl Desk {
         if let Some((l, o, _)) = &self.field
             && let Some(i) = l.hit([point[0] - o[0], point[1] - o[1]])
         {
+            self.follow_caret = true;
             self.input_editor().place(i, extend);
         }
     }
     fn editor_change(&mut self) {
+        self.follow_caret = true;
         if self.modal.is_none() && self.editor.text() != self.draft.note.text {
             self.editor.text().clone_into(&mut self.draft.note.text);
             self.edited();
@@ -326,7 +328,17 @@ impl Desk {
         let step = if n > 0. { -1 } else { 1 };
         let p = self.cursor;
         if self.modal.is_some() {
+            self.dialog_scroll.by(-n * 44.);
+            self.follow_caret = false;
             self.page(step)?;
+        } else if self
+            .field
+            .as_ref()
+            .is_some_and(|(_, _, clip)| clip.contains(p))
+        {
+            self.scroll.by(-n * 44.);
+            self.follow_caret = false;
+            self.changed = true;
         } else if self.canvas.area.contains(p) {
             if self.view != View::Live {
                 self.canvas.zoom_at(p, 1.18f32.powf(n));
@@ -349,6 +361,7 @@ impl Desk {
             Event::Wheel(n) => self.wheel(n)?,
             Event::Key(k, down, m) => self.key(k, down, m)?,
             Event::Compose(v, r) if self.focused => {
+                self.follow_caret = true;
                 self.input_editor().compose(&v, r);
                 self.changed = true;
             }
