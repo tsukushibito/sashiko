@@ -1,6 +1,6 @@
 use super::{Player, Result, hud::Hud, stage};
 use crate::{
-    DATA,
+    Resources,
     lab::{Bank, MODELS, Mode},
 };
 use sashiko::{animation::MeshBinding, window::NativeWindow};
@@ -53,8 +53,8 @@ pub struct Scene {
     hud: Hud,
 }
 
-fn albedo(name: &str) -> Result<(ImageDesc, Vec<u8>)> {
-    let path = Path::new(DATA).join(format!("{name}.png"));
+fn albedo(folder: &Path, name: &str) -> Result<(ImageDesc, Vec<u8>)> {
+    let path = folder.join(format!("{name}.png"));
     let mut reader = png::Decoder::new(BufReader::new(fs::File::open(path)?)).read_info()?;
     let info = reader.info();
     if info.color_type != png::ColorType::Rgba
@@ -76,9 +76,13 @@ fn albedo(name: &str) -> Result<(ImageDesc, Vec<u8>)> {
 
 fn upload(
     renderer: &mut WindowRenderer,
+    folder: &Path,
     glyphs: (ImageDesc, Vec<u8>),
 ) -> Result<Vec<ManagedImage>> {
-    let mut raw = MODELS.into_iter().map(albedo).collect::<Result<Vec<_>>>()?;
+    let mut raw = MODELS
+        .into_iter()
+        .map(|name| albedo(folder, name))
+        .collect::<Result<Vec<_>>>()?;
     raw.push(glyphs);
     let desc = raw.iter().map(|(d, _)| *d).collect::<Vec<_>>();
     let samplers = PbrParams::default().samplers;
@@ -117,18 +121,19 @@ fn upload(
 impl Scene {
     pub fn new(
         bank: &Bank,
+        assets: &Resources,
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
     ) -> Result<(Self, WindowRenderer)> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/sashiko-renderer");
-        let dir = root.join("standard-shaders");
+        let dir = assets.path("shaders", "crates/sashiko-renderer/standard-shaders");
+        let canvas = assets.path("shaders", "crates/sashiko-renderer/tests/fixtures/shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {
-                root.join("tests/fixtures/shaders")
+                &canvas
             } else {
-                dir.clone()
+                &dir
             };
             fs::read(
                 folder
@@ -183,12 +188,17 @@ impl Scene {
             window_config,
             |_| Ok(()),
         )?;
-        let (hud, atlas) = Hud::load()?;
-        let images = upload(&mut renderer, atlas)?;
+        let font = assets.path(
+            "NotoSansJP-Regular.otf",
+            "examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf",
+        );
+        let (hud, atlas) = Hud::load(&font)?;
+        let folder = assets.characters();
+        let images = upload(&mut renderer, &folder, atlas)?;
         let mut prepared = Vec::new();
         let mut skins = Vec::new();
         for (i, set) in bank.sets.iter().enumerate() {
-            let binding = set.load_mesh(|name| fs::read(Path::new(DATA).join(name)))?;
+            let binding = set.load_mesh(|name| fs::read(folder.join(name)))?;
             let mut params = PbrParams::color([1.; 4]);
             let map = images[i].snapshot();
             params.textures.base_color = Some(map.clone().into());

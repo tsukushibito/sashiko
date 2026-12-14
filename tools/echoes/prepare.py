@@ -18,6 +18,7 @@ GAME = ROOT / "examples/echoes-of-the-valley"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
 from shaders import pack_agx
+import desktop_package
 
 
 def fetch(cache, offline):
@@ -251,12 +252,7 @@ def prepare(folder, offline, ui_only):
         raise ValueError("traveller mesh digest changed")
     shutil.copy(mesh, out)
     texture(out, "traveller", Image.open(mesh.parent / "traveller.png").convert("RGBA"))
-    for backend in ("d3d12", "vulkan"):
-        renderer = ROOT / "crates/sashiko-renderer"
-        dest = out / "shaders" / backend
-        shutil.copytree(renderer / "standard-shaders" / backend, dest, dirs_exist_ok=True)
-        for file in (renderer / "tests/fixtures/shaders" / backend).glob("canvas*.frag.*"):
-            shutil.copy(file, dest)
+    desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
     return out

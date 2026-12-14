@@ -37,11 +37,8 @@ pub struct Hud {
 }
 
 impl Hud {
-    pub fn load() -> Result<(Self, (ImageDesc, Vec<u8>))> {
-        let bytes = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../renderer-scenes/assets/gui/NotoSansJP-Regular.otf"
-        ))?;
+    pub fn load(path: &std::path::Path) -> Result<(Self, (ImageDesc, Vec<u8>))> {
+        let bytes = std::fs::read(path)?;
         let font = FontRef::from_index(&bytes, 0).ok_or("invalid lab font")?;
         let mut cache = ScaleContext::new();
         let mut scaler = cache.builder(font).size(EM).build();

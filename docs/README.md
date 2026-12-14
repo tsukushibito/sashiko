@@ -22,7 +22,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
 | 効果音、会話、空間音響、動的 BGM を組み込みたい | [音声の機能と契約](design/game-engine.md#game-audio)・[取り込み、編集と再生](guides/tooling.md#game-audio)・[信号と負荷の測定](verification/current.md#game-audio) |
 | 粒子・光の軌跡・足跡を 3D や UI に加えたい | [VFX の再生と素材](design/game-engine.md#game-vfx)・[実行と調整](guides/examples.md#game-vfx)・[画質と負荷](verification/current.md#game-vfx) |
-| 骨格アニメーションを再生・合成し、キャラクター制御や描画に組み込みたい | [アニメーションのクレート構成、固定 tick、GPU スキニングと受け入れ条件](design/animation.md) |
+| 人型・四足型の動きを変換し、キャラクターの制御や描画に組み込む | [比較サンプルと素材の再生成](guides/examples.md#animation-lab)・[アニメーション設計と保存形式](design/animation.md)・[接地、位置・向きの補正、性能](verification/current.md#character-motion) |
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/current.md#standard-renderer-jobs) |
 | 最初のゲームの完成像と直近の実装順を知りたい | [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md) |
 | Codex から入力を送り、同じ tick の状態や画面を確認する | [固定更新と割り当て](design/game-engine.md#fixed-input)・[操作プロトコル](guides/development.md#input-inspector)・[「残響の谷」の実行例](guides/examples.md#valley-input-qa)・[照合結果](verification/current.md#valley-input-qa) |

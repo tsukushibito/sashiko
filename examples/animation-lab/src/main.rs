@@ -7,7 +7,7 @@ mod trial;
 
 use lab::{Bank, Lab, Mode};
 use sashiko::animation::RootMotion;
-use std::{num::NonZeroU32, path::Path};
+use std::{num::NonZeroU32, path::PathBuf};
 
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
@@ -16,13 +16,33 @@ static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../characters");
+
+/// All resources come from one source. A damaged package must not silently
+/// borrow assets from the developer's checkout.
+struct Resources(Option<PathBuf>);
+
+impl Resources {
+    fn path(&self, package: &str, checkout: &str) -> PathBuf {
+        match &self.0 {
+            Some(root) => root.join(package),
+            None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(checkout),
+        }
+    }
+
+    fn characters(&self) -> PathBuf {
+        self.path("characters", "examples/characters")
+    }
+}
 
 fn main() -> Result<()> {
-    let bank = Bank::load(Path::new(DATA))?;
+    let root = std::env::current_exe()?.with_file_name("motion-lab");
+    let assets = Resources(root.try_exists()?.then_some(root));
+    let bank = Bank::load(&assets.characters())?;
     #[cfg(all(windows, feature = "desktop"))]
-    if !std::env::args().any(|s| s == "--check") {
-        return desktop::run(&bank);
+    if !std::env::args_os().any(|s| s == "--check") {
+        return desktop::run(&bank, &assets);
     }
     check(&bank)
 }
@@ -153,7 +173,7 @@ mod tests {
 
     #[test]
     fn exercise_the_same_fixed_ticks_as_the_viewer() -> Result<()> {
-        let bank = Bank::load(Path::new(DATA))?;
+        let bank = Bank::load(&Resources(None).characters())?;
         check(&bank)
     }
 
@@ -161,7 +181,7 @@ mod tests {
     #[test]
     #[ignore = "process-wide allocator, run alone"]
     fn prepared_switches_and_loops() -> Result<()> {
-        let bank = Bank::load(Path::new(DATA))?;
+        let bank = Bank::load(&Resources(None).characters())?;
         let mut lab = Lab::new(&bank)?;
         let mut cycle = || -> Result<()> {
             for mode in [Mode::Quadruped, Mode::Human, Mode::Target] {

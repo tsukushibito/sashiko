@@ -55,7 +55,7 @@ def surface(points, uv, corners, weights, image):
     return Part(points[pos], index.reshape(-1, 3), uv[uv_idx], slots, values, image, normals[pos])
 
 
-def fit(archive, item, body, weights, rigid=None, texture=None, tint=(1.0, 1.0, 1.0)):
+def fit(archive, item, body, weights, rigid=None, texture=None, tint=(1.0, 1.0, 1.0), tuck=None):
     (path,) = [n for n in archive.namelist() if n.endswith("/" + item + ".mhclo")]
     directory = PurePosixPath(path).parent
     scale = np.ones(3)
@@ -83,6 +83,14 @@ def fit(archive, item, body, weights, rigid=None, texture=None, tint=(1.0, 1.0, 
     source = table[:, :3].astype(int)
     coeff = table[:, 3:6, None]
     p = (body[source] * coeff).sum(axis=1) + table[:, 6:] * scale
+    if tuck is not None:
+        # Both garments fit the bare body. Taper the sweater inside the
+        # waistband before computing normals, keeping the sleeves untouched.
+        pelvis, rib = tuck
+        t = np.clip((rib[1] - p[:, 1]) / (rib[1] - pelvis[1]), 0, 1)
+        t[np.abs(p[:, 0] - pelvis[0]) > 1.5 * (rib[1] - pelvis[1])] = 0
+        taper = (0.22 * t**2 * (3 - 2 * t))[:, None]
+        p[:, ::2] += (pelvis[::2] - p[:, ::2]) * taper
     rest, uv, groups = obj(archive.read(geometry))
     if len(rest) != len(p):
         raise ValueError(f"{item} vertex count differs")
@@ -153,7 +161,14 @@ def traveller(folder):
         brows = fit(archive, "eyebrow001", body, weights, head)
         hair = fit(archive, "ponytail01", body, weights, head)
     with ZipFile(folder / "shirts01.zip") as archive:
-        shirt = fit(archive, "toigo_fisherman_sweater", body, weights, tint=(0.33, 1.46, 2.05))
+        shirt = fit(
+            archive,
+            "toigo_fisherman_sweater",
+            body,
+            weights,
+            tint=(0.33, 1.46, 2.05),
+            tuck=bind[[names.index(joint) for joint in ("pelvis", "spine_02")]],
+        )
     with ZipFile(folder / "pants01.zip") as archive:
         pants = fit(archive, "cortu_cargo_pants", body, weights, tint=(1.4, 1.7, 1.9))
         # This garment is opaque. Its diffuse map stores a mask in alpha.

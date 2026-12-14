@@ -248,7 +248,7 @@ impl WindowGame<Input> for Session<'_> {
     }
 }
 
-pub fn run(bank: &Bank) -> Result<()> {
+pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
     let args = std::env::args_os().collect::<Vec<_>>();
     let has = |s: &str| args.iter().any(|a| a == s);
     let value = |s: &str| args.windows(2).find(|w| w[0] == s).map(|w| &w[1]);
@@ -317,7 +317,8 @@ pub fn run(bank: &Bank) -> Result<()> {
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
-    let (scene, renderer) = scene::Scene::new(bank, window, backend, stage::view(&player, size)?)?;
+    let (scene, renderer) =
+        scene::Scene::new(bank, assets, window, backend, stage::view(&player, size)?)?;
     let mut session = Session {
         scene,
         renderer,
