@@ -28,6 +28,32 @@ pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
 }
 
 #[cfg(feature = "review-cli")]
+pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
+    struct ValleyFields(Layout);
+    impl sashiko::asset::world::biome::EnvironmentProvider for ValleyFields {
+        fn elevation(&self, [x, z]: [f32; 2]) -> f32 {
+            self.0.height(x, z)
+        }
+        fn field(&self, key: &str, [x, z]: [f32; 2]) -> io::Result<f32> {
+            match key {
+                "trail_distance" => {
+                    Ok((x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2)
+                }
+                _ => Err(io::Error::other(format!(
+                    "unknown valley environment field {key}"
+                ))),
+            }
+        }
+    }
+    let mut layers = source.layers.clone();
+    if let Some(biomes) = &source.biomes {
+        let fields = ValleyFields(Layout::from_layers(&layers)?);
+        layers.biomes = Some(std::sync::Arc::new(biomes.bake(&grid(), &fields)?));
+    }
+    Ok(layers)
+}
+
+#[cfg(feature = "review-cli")]
 pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
     let layout = Layout::from_layers(layers)?;
     Ok(layout

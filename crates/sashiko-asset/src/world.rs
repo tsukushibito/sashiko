@@ -16,6 +16,8 @@ mod cook;
 pub use cook::WorldSource;
 #[cfg(feature = "world-cook")]
 pub mod biome;
+mod habitat;
+pub use habitat::{BiomeInfo, BiomeMap, BiomeSample, MAX_BIOMES, MAX_FIELDS, MAX_MATERIALS};
 
 /// Integer metres for the origin, region width and distance between samples.
 /// Sample addresses are global lattice coordinates, placements are in metres.
@@ -74,10 +76,11 @@ pub struct Placement {
 
 pub type Sample = ([i16; 2], i16);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layers {
     pub terrain: Vec<Sample>,
     pub placements: Vec<Placement>,
+    pub biomes: Option<std::sync::Arc<BiomeMap>>,
 }
 
 fn identifier(s: &str) -> bool {
@@ -95,6 +98,7 @@ impl Layers {
             || !grid.region_m.is_multiple_of(grid.step_m)
             || self.terrain.len() > limits.samples
             || self.placements.len() > limits.placements
+            || self.biomes.as_ref().is_some_and(|map| map.grid() != grid)
         {
             return Err(invalid("invalid world grid or layer capacity exceeded"));
         }
@@ -135,11 +139,28 @@ impl Layers {
         }
         let mut seen = BTreeSet::new();
         let mut layers = Self::default();
+        let mut map = index
+            .biomes
+            .map(|profile| BiomeMap::allocate(expected, profile))
+            .transpose()?;
+        let mut remaining = if map.is_some() {
+            expected
+                .dimensions
+                .map(usize::from)
+                .into_iter()
+                .product::<usize>()
+        } else {
+            0
+        };
         for chunk in index.chunks {
             if !seen.insert((chunk.cell, chunk.layer)) {
                 return Err(invalid("duplicate world chunk"));
             }
             let max = match chunk.layer {
+                Layer::Biomes => map
+                    .as_ref()
+                    .ok_or_else(|| invalid("unexpected biome data"))?
+                    .bytes(chunk.cell)?,
                 Layer::Terrain => (limits.samples - layers.terrain.len()).saturating_mul(6),
                 Layer::Placements => {
                     (limits.placements - layers.placements.len()).saturating_mul(136)
@@ -153,6 +174,11 @@ impl Layers {
             if bytes.len() != chunk.bytes || Digest::of(&bytes) != chunk.hash {
                 return Err(invalid(format!("corrupt world chunk: {file}")));
             }
+            if chunk.layer == Layer::Biomes {
+                map.as_mut().unwrap().decode(chunk.cell, &bytes)?;
+                remaining -= 1;
+                continue;
+            }
             let mut input = bytes.as_slice();
             while !input.is_empty() {
                 let mut short = || {
@@ -165,6 +191,7 @@ impl Layers {
                     return Err(invalid(format!("wrong owner: {file}")));
                 }
                 match chunk.layer {
+                    Layer::Biomes => unreachable!(),
                     Layer::Terrain => layers.terrain.push(([x, z], short()?)),
                     Layer::Placements => {
                         if layers.placements.len() == limits.placements {
@@ -193,6 +220,10 @@ impl Layers {
                 }
             }
         }
+        if remaining != 0 {
+            return Err(invalid("incomplete biome map"));
+        }
+        layers.biomes = map.map(std::sync::Arc::new);
         layers.check(expected, limits)?;
         Ok((revision, layers))
     }
@@ -210,13 +241,14 @@ fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Index {
     version: u32,
     grid: Grid,
+    biomes: Option<habitat::Profile>,
     chunks: Vec<Chunk>,
 }
 
@@ -234,6 +266,7 @@ struct Chunk {
 enum Layer {
     Terrain,
     Placements,
+    Biomes,
 }
 
 impl Layer {
@@ -241,6 +274,7 @@ impl Layer {
         match self {
             Self::Terrain => "terrain",
             Self::Placements => "placements",
+            Self::Biomes => "biomes",
         }
     }
 }

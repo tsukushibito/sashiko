@@ -163,13 +163,22 @@ impl Layers {
     /// Caller must verify project-specific policy before publishing.
     pub fn cook(mut self, grid: &Grid, limits: Limits, output: &Path) -> io::Result<Digest> {
         self.check(grid, limits)?;
-        let cells = self.partition(grid)?;
+        let map = self.biomes.take();
+        let mut cells = self.partition(grid)?;
+        if map.is_some() {
+            for x in 0..grid.dimensions[0] {
+                for z in 0..grid.dimensions[1] {
+                    cells.entry([x, z]).or_default();
+                }
+            }
+        }
         fs::create_dir(output)?;
         let folder = output.join("staging");
         fs::create_dir(&folder)?;
         let mut index = Index {
             version: VERSION,
             grid: grid.clone(),
+            biomes: map.as_ref().map(|m| m.profile.clone()),
             chunks: Vec::new(),
         };
         for (cell, data) in cells {
@@ -202,6 +211,9 @@ impl Layers {
                 placements.extend(p.kind.as_bytes());
             }
             write(Layer::Placements, placements)?;
+            if let Some(map) = &map {
+                write(Layer::Biomes, map.encode(cell)?)?;
+            }
         }
         let bytes = serde_json::to_vec(&index)?;
         let revision = Digest::of(&bytes);
@@ -241,6 +253,7 @@ mod tests {
             placements: 2,
         };
         let layers = Layers {
+            biomes: None,
             terrain: vec![([-1, 0], -20), ([0, 0], 15), ([8, 8], 1)],
             placements: vec![Placement {
                 id: "pine-1".into(),

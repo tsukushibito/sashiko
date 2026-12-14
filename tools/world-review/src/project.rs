@@ -19,6 +19,7 @@ pub struct Project {
     pub grid: Grid,
     pub limits: Limits,
     pub edit: fn(&Layers, &[Operation]) -> Result<Layers>,
+    pub bake: fn(&WorldSource) -> Result<Layers>,
     pub positions: fn(&Layers) -> Result<Vec<[f32; 3]>>,
 }
 
@@ -50,24 +51,18 @@ impl Project {
     pub fn compile(&self, source: &Path, output: &Path, ops: &[Operation]) -> Result<Report> {
         let mut draft = WorldSource::read(source, &self.grid, self.limits)?;
         draft.layers = (self.edit)(&draft.layers, ops)?;
-        if draft.biomes.is_some() {
-            return Err(invalid("project requires a biome compiler"));
-        }
+        let layers = (self.bake)(&draft)?;
         fs::create_dir(output)?;
         let (text, binary) = (output.join("source"), output.join("world"));
         draft.write(&text, &self.grid, self.limits)?;
-        let revision = draft
-            .layers
-            .clone()
-            .cook(&self.grid, self.limits, &binary)?;
+        let revision = layers.clone().cook(&self.grid, self.limits, &binary)?;
         let (loaded, decoded) = Layers::open(&binary, &self.grid, self.limits)?;
         if loaded != revision
-            || decoded != draft.layers
+            || decoded != layers
             || WorldSource::read(&text, &self.grid, self.limits)? != draft
         {
             return Err(invalid("world round trip mismatch"));
         }
-        let layers = draft.layers;
         let positions = (self.positions)(&layers)?;
         Ok(Report {
             revision,

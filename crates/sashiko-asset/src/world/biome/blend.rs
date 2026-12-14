@@ -1,32 +1,6 @@
 use super::*;
 
-/// Return the complete terrain lattice, including the last shared edge.
-/// Capacity checks precede all allocations based on external grid sizes.
-pub(crate) fn lattice(grid: &Grid) -> io::Result<[usize; 2]> {
-    let step = i32::from(grid.step_m);
-    if step == 0
-        || grid.region_m == 0
-        || !grid.region_m.is_multiple_of(grid.step_m)
-        || grid.dimensions.contains(&0)
-    {
-        return Err(invalid("invalid biome grid spacing"));
-    }
-    let dims = grid
-        .dimensions
-        .map(|d| 1 + usize::from(d) * usize::from(grid.region_m / grid.step_m));
-    for (&n, origin) in dims.iter().zip(grid.origin) {
-        if origin % step != 0
-            || i16::try_from(origin / step).is_err()
-            || i16::try_from(i64::from(origin / step) + n as i64 - 1).is_err()
-        {
-            return Err(invalid("biome lattice must fit world sample coordinates"));
-        }
-    }
-    if dims[0].saturating_mul(dims[1]) > 16 << 20 {
-        return Err(invalid("biome lattice exceeds cook capacity"));
-    }
-    Ok(dims)
-}
+use super::super::habitat::lattice;
 
 pub(super) fn point(grid: &Grid, width: usize, i: usize) -> [i16; 2] {
     let start = grid.origin.map(|n| n / i32::from(grid.step_m));

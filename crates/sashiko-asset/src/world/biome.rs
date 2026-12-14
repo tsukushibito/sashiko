@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 
 mod blend;
+mod environment;
+pub use environment::EnvironmentProvider;
 mod source;
 pub use source::{BiomeSource, CellEdits, Paint};
 
@@ -105,9 +107,7 @@ impl BiomeDefinition {
     }
 }
 
-pub const MAX_BIOMES: usize = 64;
-pub const MAX_MATERIALS: usize = 8;
-pub const MAX_FIELDS: usize = 32;
+use super::{MAX_BIOMES, MAX_FIELDS, MAX_MATERIALS};
 
 fn unique_names<'a>(names: impl IntoIterator<Item = &'a String>) -> io::Result<()> {
     let mut seen = std::collections::BTreeSet::new();
@@ -309,6 +309,64 @@ mod tests {
         assert_eq!(WorldSource::read(&path, &grid, limits)?, doc);
         std::fs::rename(path.join("1-1"), path.join("0-1"))?;
         assert!(WorldSource::read(&path, &grid, limits).is_err());
+        std::fs::remove_dir_all(path)
+    }
+
+    #[test]
+    fn environment_and_blends_survive_binary_round_trip() -> io::Result<()> {
+        struct Moon;
+        impl EnvironmentProvider for Moon {
+            fn elevation(&self, [x, _]: [f32; 2]) -> f32 {
+                x
+            }
+            fn field(&self, id: &str, _: [f32; 2]) -> io::Result<f32> {
+                assert_eq!(id, "moon_flux");
+                Ok(1.)
+            }
+        }
+        let (grid, mut source) = example();
+        let flux = source.catalog.fields.get_mut("flux").unwrap();
+        flux.provider = Some("moon_flux".into());
+        flux.per_height = 0.125;
+        source
+            .edits
+            .environment
+            .insert([0, 0], BTreeMap::from([("flux".into(), 2.)]));
+        let map = source.bake(&grid, &Moon)?;
+        assert!(map.sample([-4.01, 0.]).is_none());
+        let corner = map.sample([4., 4.]).unwrap();
+        assert_eq!(corner.environment("slope"), Some(45.));
+        assert_eq!(corner.environment("flux"), Some(1.5));
+        assert_eq!(map.sample([0., 0.]).unwrap().overrides(), 1);
+        assert_eq!(
+            map.sample([1., 0.]).unwrap().environment("flux"),
+            Some(1.625)
+        );
+        assert_eq!(corner.dominant().id, "vein");
+        assert_eq!(corner.property("gravity"), 2.);
+        let layers = super::super::Layers {
+            biomes: Some(map.into()),
+            ..Default::default()
+        };
+        let path = std::env::temp_dir().join(format!(
+            "sashiko-field-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let limits = Limits {
+            placements: 0,
+            samples: 0,
+        };
+        let rev = layers.clone().cook(&grid, limits, &path)?;
+        assert_eq!(
+            super::super::Layers::open(&path, &grid, limits)?,
+            (rev, layers)
+        );
+        std::fs::write(path.join(rev.to_string()).join("1-0-biomes.bin"), [0])?;
+        assert!(super::super::Layers::open(&path, &grid, limits).is_err());
         std::fs::remove_dir_all(path)
     }
 
