@@ -873,3 +873,71 @@ fn sleeping_support_wakes_with_the_same_separation_after_a_solver_change() {
         assert!(!world.sleeping(bottom).unwrap());
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
+    // The rotated bounds overlap all adjacent cells, including the
+    // diagonals. Only the immediate neighbours along X actually touch.
+    let capacity = |contacts| PhysicsCapacity {
+        bodies: 12 * 12 * 12,
+        pairs: 20_000,
+        contacts,
+        joints: 0,
+    };
+    let make = |contacts| {
+        let mut world = PhysicsWorld::prepare(PhysicsConfig {
+            capacity: capacity(contacts),
+            ..Default::default()
+        })
+        .unwrap();
+        let rotation =
+            sashiko_math::Rotation3::from_unnormalized([0.075, 0.075, 0.075, 1.]).unwrap();
+        let mut ids = Vec::new();
+        for i in 0..12 * 12 * 12 {
+            let p = Vec3::new(
+                (i % 12) as f32 * 0.985,
+                ((i / 12) % 12) as f32 * 1.1,
+                (i / 144) as f32 * 1.1,
+            );
+            let (id, _) = world
+                .add_box(Pose3::new(p, rotation), Vec3::ONE * 0.5, DYNAMIC)
+                .unwrap();
+            world
+                .set_velocity(id, Vec3::ZERO, Vec3::new(0.12, 0.2, 0.25))
+                .unwrap();
+            ids.push(id);
+        }
+        (world, ids)
+    };
+    let (mut serial, a) = make(20_000);
+    let (mut parallel, b) = make(1);
+    parallel.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let before = parallel.state_hash();
+    assert_eq!(
+        parallel.step(),
+        Err(PhysicsError::Capacity(Limit::Contacts))
+    );
+    assert_eq!(parallel.state_hash(), before);
+    parallel.reserve(capacity(4096)).unwrap();
+    for tick in 0..6 {
+        if (1..4).contains(&tick) {
+            for (world, ids) in [(&mut serial, &a), (&mut parallel, &b)] {
+                for (i, &id) in ids.iter().enumerate() {
+                    let impulse = if i % 2 == 0 { 0.02 } else { -0.03 };
+                    world.impulse(id, Vec3::Z * impulse).unwrap();
+                }
+            }
+        }
+        serial.step().unwrap();
+        parallel.step().unwrap();
+        if tick == 0 {
+            assert_eq!(parallel.events().len(), 11 * 12 * 12);
+        }
+        assert_eq!(parallel.state_hash(), serial.state_hash(), "tick {tick}");
+    }
+}

@@ -412,6 +412,81 @@ impl Workspace {
         Ok(true)
     }
 
+    // With all sleep counters reset there is no wake propagation or
+    // sleeping contact to preserve. For large sweeps, avoid a serial
+    // compaction pass over several MB of manifolds. Each job compacts
+    // its own run in the ordinary solver's prepared hit buffer. A second
+    // wave copies these runs in input order after checking the total.
+    fn collect_active(
+        &mut self,
+        previous: &[Manifold],
+        meshes: &[Option<Arc<Mesh>>],
+        dt: f32,
+        limit: usize,
+        team: &SharedJobs,
+        empty: Manifold,
+    ) -> Result<(), PhysicsError> {
+        let slots = &self.next.slots;
+        let pairs = &self.pairs;
+        let contacts = &mut self.next.manifolds;
+        self.hits.resize(pairs.len(), None);
+        let hits = &mut self.hits;
+        let mut counts = [0usize; 64];
+        let ranges = (team.parallelism().get() * 2).min(counts.len());
+        let width = pairs.len().div_ceil(ranges);
+        let fill = |start: usize, out: &mut [Option<super::Hit>], count: &mut usize| {
+            let batch = &pairs[start..start + out.len()];
+            let mut used = 0;
+            for (pair, source) in super::match_history(batch, previous) {
+                let [a, b] = pair.ids.map(|k| slots[k.slot].as_ref().unwrap());
+                let old = previous.get(source);
+                if let Some(contact) = super::create::<true>(pair, a, b, meshes, dt, old) {
+                    out[used] = Some(super::Hit {
+                        contact,
+                        body: None,
+                        began: old.is_none(),
+                    });
+                    used += 1;
+                }
+            }
+            *count = used;
+        };
+        team.with(|jobs| {
+            jobs.batch(|batch| {
+                batch.scope(|s| {
+                    let mut runs = hits.chunks_mut(width).zip(&mut counts);
+                    let (first, n) = runs.next().unwrap();
+                    for (i, (out, count)) in runs.enumerate() {
+                        let fill = &fill;
+                        s.spawn(move || fill((i + 1) * width, out, count));
+                    }
+                    fill(0, first, n);
+                });
+                let total = counts.iter().sum();
+                if total > limit {
+                    return Err(PhysicsError::Capacity(super::Limit::Contacts));
+                }
+                contacts.resize(total, empty);
+                batch.scope(|s| {
+                    let mut rest = contacts.as_mut_slice();
+                    for (run, count) in hits.chunks(width).zip(counts) {
+                        if count == 0 {
+                            continue;
+                        }
+                        let (out, tail) = rest.split_at_mut(count);
+                        rest = tail;
+                        s.spawn(move || {
+                            for (m, hit) in out.iter_mut().zip(run) {
+                                *m = hit.as_ref().unwrap().contact;
+                            }
+                        });
+                    }
+                });
+                Ok(())
+            })
+        })
+    }
+
     // Each pair can write directly into the next frame's contact array
     // when it fits. Otherwise use the general hit buffer: misses cannot
     // count against the actual contact limit.
@@ -426,14 +501,8 @@ impl Workspace {
     ) -> Result<(), PhysicsError> {
         let slots = &self.next.slots;
         let pairs = &self.pairs;
-        if pairs.len() > limit {
-            self.next.manifolds.clear();
-            self.next.manifolds.extend_from_slice(previous);
-            return self.narrow::<true>(meshes, dt, limit, workers);
-        }
-        let contacts = &mut self.next.manifolds;
         if pairs.is_empty() {
-            contacts.clear();
+            self.next.manifolds.clear();
             return Ok(());
         }
         // A zero-length manifold is a temporary miss, removed before events or solving.
@@ -446,6 +515,18 @@ impl Workspace {
             friction: 0.,
             reusable: false,
         };
+        if all_reset
+            && pairs.len() >= 16_384
+            && let Some(team) = workers.filter(|w| w.parallelism().get() > 1)
+        {
+            return self.collect_active(previous, meshes, dt, limit, team, absent);
+        }
+        if pairs.len() > limit {
+            self.next.manifolds.clear();
+            self.next.manifolds.extend_from_slice(previous);
+            return self.narrow::<true>(meshes, dt, limit, workers);
+        }
+        let contacts = &mut self.next.manifolds;
         contacts.resize(pairs.len(), absent);
         let pending = &mut self.pending;
         pending.resize(pairs.len(), 0);
