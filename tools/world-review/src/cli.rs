@@ -1,8 +1,7 @@
 //! UTF-8 JSON handoff for local tools. The same Review methods back the GUI.
 use crate::{
     Decision, Mode, Note, Project, Proposal, RenderRequest, Result, Review, Scope, Viewpoint,
-    invalid,
-    storage::{self, Stage},
+    invalid, storage,
 };
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde::de::DeserializeOwned;
@@ -240,7 +239,7 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
             } else {
                 project.viewpoint
             };
-            let stage = Stage::new(&r.folder)?;
+            let stage = r.render_stage()?;
             let output = stage.path().join("shots");
             let live = a.get_flag("live");
             pose.overhead = (pose.overhead || a.get_flag("overview")) && !live;
@@ -365,7 +364,7 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
                     }
                     continue;
                 }
-                let stage = Stage::new(&r.folder)?;
+                let stage = r.render_stage()?;
                 let output = stage.path().join("shots");
                 let mut request = r.request(items[0].1, Some(scope), live, output.clone())?;
                 for &(_, viewpoint) in items.iter().skip(1) {

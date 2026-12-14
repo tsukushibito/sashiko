@@ -91,6 +91,8 @@ pub struct Review {
     pub project: Project,
     pub folder: PathBuf,
     pub data: Data,
+    #[cfg(feature = "studio")]
+    pub(crate) last_write: Option<std::time::SystemTime>,
 }
 
 fn valid_id(s: &str, prefix: char) -> bool {
@@ -234,6 +236,7 @@ impl Review {
         let stage = Stage::new(&inbox)?;
         let temp = stage.path().join("case");
         fs::create_dir(&temp)?;
+        fs::create_dir(temp.join("comparisons"))?;
         let base = project.compile(&source, &temp.join("base"), &[])?.revision;
         let snapshot = sources(&temp.join("base/source"))?;
         if project.verify(&assets.join("world"))? != base || sources(&source)? != original {
@@ -265,6 +268,8 @@ impl Review {
             project: project.clone(),
             folder,
             data,
+            #[cfg(feature = "studio")]
+            last_write: None,
         })
     }
 
@@ -304,7 +309,19 @@ impl Review {
             project: project.clone(),
             folder,
             data,
+            #[cfg(feature = "studio")]
+            last_write: None,
         })
+    }
+    /// Called under the case lock, after the atomic rename and local staging.
+    /// A writer arriving after unlock must never be mistaken for our own change.
+    pub(crate) fn committed(&mut self, fresh: Self) {
+        *self = fresh;
+        #[cfg(feature = "studio")]
+        {
+            // A failed observation must not turn a successful write into an error.
+            self.last_write = self.folder.metadata().and_then(|m| m.modified()).ok();
+        }
     }
     pub fn reload(&self) -> Result<Self> {
         Self::open(&self.project, &self.path())
@@ -359,7 +376,7 @@ impl Review {
             preview.token = Some(token);
         }
         storage::write(&self.path(), &fresh.data)?;
-        *self = fresh;
+        self.committed(fresh);
         Ok(result)
     }
 

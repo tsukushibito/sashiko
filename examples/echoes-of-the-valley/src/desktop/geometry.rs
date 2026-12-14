@@ -195,8 +195,21 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
-/// The cooked tile stores tuft and cluster centers as local u16 coordinates.
-pub use crate::valley::world::{CLUSTERS, TUFTS};
+use crate::valley::world::Population;
+/// Product of the area's peak population and the procedural mesh topology.
+/// Stream reservations and the decoder must use exactly the same byte classes.
+pub const fn plant_sizes(peak: Population) -> [[usize; 2]; 3] {
+    [
+        [peak.grass * 18; 2],
+        [peak.flowers * 42, peak.flowers * 108],
+        [peak.flowers * 36; 2],
+    ]
+}
+pub struct PlantMesh {
+    pub mesh: MeshData,
+    pub indices: u32,
+}
+pub type Vegetation = [Option<PlantMesh>; 3];
 
 pub fn tile_bytes(
     folder: &Path,
@@ -220,15 +233,26 @@ pub fn tile_bytes(
     Ok(bytes)
 }
 
-pub fn vegetation(i: usize, layout: &Layout) -> Result<[MeshData; 3]> {
+pub fn vegetation(i: usize, layout: &Layout, peak: Population) -> Result<Vegetation> {
     let tile = valley::cell(i);
     let rows = |key: &'static str| {
         layout
             .generated(tile)
             .filter_map(move |(g, r)| (r.asset == key).then_some(g))
     };
-    let (petals, stems) = drifts(layout, rows("flowers"))?;
-    Ok([meadow(i, layout, rows("grass"))?, petals, stems])
+    let [tufts, petals, stems] = plant_sizes(peak);
+    let mut grass = rows("grass").peekable();
+    let grass = if grass.peek().is_some() {
+        Some(meadow(i, layout, grass, tufts)?)
+    } else {
+        None
+    };
+    let mut flowers = rows("flowers").peekable();
+    if flowers.peek().is_none() {
+        return Ok([grass, None, None]);
+    }
+    let (petals, stems) = drifts(layout, flowers, petals, stems)?;
+    Ok([grass, Some(petals), Some(stems)])
 }
 
 fn variation(id: u64) -> impl FnMut() -> f32 {
@@ -239,29 +263,35 @@ fn variation(id: u64) -> impl FnMut() -> f32 {
     }
 }
 
-// Match prepared buffer classes exactly, including empty regions.
-// Repeated indices are degenerate and leave the visible bounds unchanged.
+// Match the prepared classes for all nonempty regions. Upload capacity
+// and the active draw range are distinct. Padding never expands bounds.
 fn cover_mesh(
     mut vertices: Vec<PbrVertex>,
     mut indices: Vec<u32>,
     counts: [usize; 2],
-) -> Result<MeshData> {
-    if vertices.len() > counts[0] || indices.len() > counts[1] {
+) -> Result<PlantMesh> {
+    if vertices.is_empty() || vertices.len() > counts[0] || indices.len() > counts[1] {
         return Err("ground cover exceeds its prepared class".into());
     }
-    vertices.resize(counts[0], vert(Vec3::ZERO, Vec3::Y, [0., 0.]));
+    let used = indices.len().try_into()?;
+    vertices.resize(counts[0], vertices[0]);
     indices.resize(counts[1], 0);
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(PlantMesh {
+        mesh: MeshData::pbr(&vertices, &indices)?,
+        indices: used,
+    })
 }
 
 fn drifts<'a>(
     layout: &Layout,
     positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
-) -> Result<(MeshData, MeshData)> {
-    let mut stems = Vec::with_capacity(CLUSTERS * 36);
-    let mut stem_indices = Vec::with_capacity(CLUSTERS * 36);
-    let mut v = Vec::with_capacity(CLUSTERS * 42);
-    let mut indices = Vec::with_capacity(CLUSTERS * 108);
+    petal_size: [usize; 2],
+    stem_size: [usize; 2],
+) -> Result<(PlantMesh, PlantMesh)> {
+    let mut stems = Vec::with_capacity(stem_size[0]);
+    let mut stem_indices = Vec::with_capacity(stem_size[1]);
+    let mut v = Vec::with_capacity(petal_size[0]);
+    let mut indices = Vec::with_capacity(petal_size[1]);
     for g in positions {
         let [center_x, center_z] = g.xz;
         let mut rng = variation(g.id);
@@ -289,8 +319,8 @@ fn drifts<'a>(
         }
     }
     Ok((
-        cover_mesh(v, indices, [CLUSTERS * 42, CLUSTERS * 108])?,
-        cover_mesh(stems, stem_indices, [CLUSTERS * 36, CLUSTERS * 36])?,
+        cover_mesh(v, indices, petal_size)?,
+        cover_mesh(stems, stem_indices, stem_size)?,
     ))
 }
 /// Crossed, tapered seed heads scattered over the curved terrain. One mesh
@@ -299,9 +329,10 @@ fn meadow<'a>(
     i: usize,
     layout: &Layout,
     positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
-) -> Result<MeshData> {
-    let mut v = Vec::with_capacity(TUFTS * 18);
-    let mut indices = Vec::with_capacity(TUFTS * 18);
+    size: [usize; 2],
+) -> Result<PlantMesh> {
+    let mut v = Vec::with_capacity(size[0]);
+    let mut indices = Vec::with_capacity(size[1]);
     for g in positions {
         let [x, z] = g.xz;
         let mut rng = variation(g.id);
@@ -329,7 +360,7 @@ fn meadow<'a>(
             indices.extend([base, base + 1, base + 2]);
         }
     }
-    cover_mesh(v, indices, [TUFTS * 18, TUFTS * 18])
+    cover_mesh(v, indices, size)
 }
 
 // Tapered trunk and staggered whorls. The two intersecting cards on each

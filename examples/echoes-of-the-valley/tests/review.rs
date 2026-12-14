@@ -275,6 +275,47 @@ fn copy_tree(source: &Path, dest: &Path) {
     }
 }
 
+#[test]
+fn a_project_can_add_a_biome_without_changing_the_valley_adapter() {
+    let tmp = Stage::new(&std::env::temp_dir()).unwrap();
+    let p = project(tmp.path().canonicalize().unwrap());
+    fs::create_dir_all(&p.game).unwrap();
+    copy_tree(
+        &echoes_of_the_valley::review::checkout().source(),
+        &p.source(),
+    );
+    storage::write(
+        &p.source().join("biomes/wet_forest.json"),
+        &json!({
+            "name":"湿潤林", "parent":"forest", "priority":6, "color":[35,94,99],
+            "conditions":{"moisture":{"min":0.85,"max":2.0,"falloff":0.05}},
+            "scatter":{"fir":0}, "properties":{"mist":0.9,"echo":0.65}
+        }),
+    )
+    .unwrap();
+    let assets = p.root.join("game");
+    p.prepare(&assets).unwrap();
+    let snapshot =
+        sashiko::asset::world::Layers::open(&assets.join("world"), &p.grid, p.limits).unwrap();
+    snapshot.surface.unwrap().verify().unwrap();
+    let map = snapshot.layers.biomes.unwrap();
+    let [width, height] = map.size();
+    let point = (0..height)
+        .flat_map(|z| (0..width).map(move |x| [x, z]))
+        .map(|xy| {
+            std::array::from_fn(|i| {
+                p.grid.origin[i] as f32 + xy[i] as f32 * f32::from(p.grid.step_m)
+            })
+        })
+        .map(|xz| map.sample(xz).unwrap())
+        .find(|s| s.dominant().id == "wet_forest")
+        .expect("the new biome should cover part of the valley");
+    assert_eq!(point.dominant().name, "湿潤林");
+    assert_eq!(point.dominant().properties["dust"], 0);
+    assert!(point.property("echo") > 0.);
+    assert!(point.environment("moisture").unwrap() > 0.7);
+}
+
 /// Real valley sources in a disposable project, independent of art and GPU.
 #[cfg(feature = "review-studio")]
 fn biome_project() -> (Stage, Review) {

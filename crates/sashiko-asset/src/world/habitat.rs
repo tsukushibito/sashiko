@@ -43,6 +43,14 @@ pub struct BiomeInfo {
     pub properties: BTreeMap<String, serde_json::Value>,
 }
 
+// Numeric properties participate in f32 interpolation. Reject an overflowing
+// JSON number even when its current weight is zero (infinity * 0 is NaN).
+pub(super) fn valid_properties(properties: &BTreeMap<String, serde_json::Value>) -> bool {
+    properties.iter().all(|(key, value)| {
+        identifier(key) && value.as_f64().is_none_or(|v| (v as f32).is_finite())
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
@@ -141,7 +149,9 @@ impl BiomeMap {
             || !valid_ids(p.fields.iter())
             || !valid_ids(p.biomes.iter().map(|v| &v.id))
             || !valid_ids(p.materials.iter())
-            || p.biomes.iter().any(|info| info.name.is_empty())
+            || p.biomes
+                .iter()
+                .any(|info| info.name.trim().is_empty() || !valid_properties(&info.properties))
             || n.saturating_mul(b + m + f * 4 + 1) > 256 << 20
         {
             return Err(invalid("invalid biome profile or world capacity exceeded"));
@@ -321,7 +331,10 @@ impl<'a> BiomeSample<'a> {
     }
     pub fn environment(&self, name: &str) -> Option<f32> {
         let slot = self.map.fields().iter().position(|k| k == name)?;
-        Some(self.interpolate(|i| self.map.environment[i * self.map.fields().len() + slot]))
+        Some(self.environment_at(slot))
+    }
+    pub(super) fn environment_at(&self, slot: usize) -> f32 {
+        self.interpolate(|i| self.map.environment[i * self.map.fields().len() + slot])
     }
     pub fn property(&self, key: &str) -> f32 {
         self.map

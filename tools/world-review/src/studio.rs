@@ -484,6 +484,9 @@ impl Desk {
         self.thumbnails()
     }
     pub fn tick(&mut self, dt: Duration) -> Result<()> {
+        if let Some(stamp) = self.review.last_write.take() {
+            self.observed.seen = stamp;
+        }
         if self
             .pending_save
             .is_some_and(|i| i.elapsed() >= Duration::from_millis(350))

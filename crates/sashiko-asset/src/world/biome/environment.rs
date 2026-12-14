@@ -138,12 +138,7 @@ impl BiomeSource {
             let (dx, dz) = (derivative(i % w, w, 1), derivative(i / w, h, w));
             map.environment[i * count + 1] = (dx * dx + dz * dz).sqrt().atan().to_degrees();
         }
-        let first = blend::point(grid, w, 0);
-        map.weights = self.distribution(grid, |p, name| {
-            let [x, z] = std::array::from_fn(|a| (i32::from(p[a]) - i32::from(first[a])) as usize);
-            let slot = map.fields().iter().position(|id| id == name).unwrap();
-            map.environment[(z * w + x) * count + slot]
-        })?;
+        self.blend(&defs, &mut map)?;
         let materials: Vec<_> = defs
             .values()
             .map(|d| {

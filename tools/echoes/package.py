@@ -13,6 +13,12 @@ from prepare import GAME, ROOT, prepare, traveller_mesh
 import desktop_package
 import package_game
 
+REGION_TILES = {
+    "material": (b"VMT1", 349536),
+    "light": (b"VLI1", 365576),
+    "ambient": (b"VAM1", 96008),
+}
+
 
 def generation(read):
     """Validate and list only the active files in a directory or package."""
@@ -84,8 +90,7 @@ def check(reader, expected):
         if f"valley/{name}.rgba" not in expected:
             raise ValueError(f"missing world texture {name}")
     for i in range(25):
-        for kind, magic, size in [("material", b"VMT1", 349536),
-                                  ("light", b"VLI1", 365576), ("ambient", b"VAM1", 96008)]:
+        for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
             if name not in expected or reader.getinfo(name).file_size != size:
                 raise ValueError(f"missing or incomplete region asset {name}")
@@ -125,7 +130,8 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", traveller_mesh().name, "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["*.mesh", traveller_mesh().name, "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+                  *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   *desktop_package.SHADERS, *["world/" + name for name in world_files]]
     }), encoding="utf-8")

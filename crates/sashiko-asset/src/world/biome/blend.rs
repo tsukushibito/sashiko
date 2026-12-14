@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::habitat::lattice;
+use super::super::BiomeMap;
 
 pub(super) fn point(grid: &Grid, width: usize, i: usize) -> [i16; 2] {
     let start = grid.origin.map(|n| n / i32::from(grid.step_m));
@@ -65,14 +65,13 @@ impl BiomeSource {
     /// Row-major weights in catalog ID order (X changes fastest). Highest
     /// priority covers lower levels; equal priority shares by suitability.
     /// The fallback fills all unclaimed weight. Paint is the final local pass.
-    pub fn distribution(
+    pub(super) fn blend(
         &self,
-        grid: &Grid,
-        field: impl Fn([i16; 2], &str) -> f32,
-    ) -> io::Result<Vec<u8>> {
-        let dims = lattice(grid)?;
-        let defs = self.resolve()?;
-        self.edits.validate(self, grid)?;
+        defs: &BTreeMap<String, BiomeDefinition>,
+        map: &mut BiomeMap,
+    ) -> io::Result<()> {
+        let grid = &map.grid;
+        let dims = map.size;
         let n = dims[0] * dims[1];
         let count = defs.len();
         if n * count > 64 << 20 {
@@ -83,7 +82,6 @@ impl BiomeSource {
             .iter()
             .position(|k| **k == self.catalog.fallback)
             .unwrap();
-        let mut out = vec![0; n * count];
         let mut scores = vec![0.; n * count];
         let mut tmp = vec![0.; n];
         let mut order = Vec::new();
@@ -93,15 +91,20 @@ impl BiomeSource {
             }
             order.push((std::cmp::Reverse(def.priority.unwrap_or_default()), j));
             let values = &mut scores[j * n..(j + 1) * n];
-            for (i, v) in values.iter_mut().enumerate() {
-                let p = point(grid, dims[0], i);
-                *v = 1.;
-                for (key, c) in &def.conditions {
-                    let x = field(p, key);
-                    if !x.is_finite() {
-                        return Err(invalid(format!("non-finite {key} for {id}")));
-                    }
-                    *v *= c.weight(x);
+            values.fill(1.);
+            // Input rows are already finite. Resolve each column once per
+            // condition and stream over the same rows as the environment pass.
+            for (key, c) in &def.conditions {
+                let slot = map
+                    .fields()
+                    .iter()
+                    .position(|k| k == key)
+                    .ok_or_else(|| invalid(format!("unknown field {key} for {id}")))?;
+                for (v, row) in values
+                    .iter_mut()
+                    .zip(map.environment.chunks_exact(map.fields().len()))
+                {
+                    *v *= c.weight(row[slot]);
                 }
             }
             let radius =
@@ -112,7 +115,7 @@ impl BiomeSource {
         }
         order.sort_unstable();
         let mut weights = [0.; MAX_BIOMES];
-        for (i, row) in out.chunks_exact_mut(count).enumerate() {
+        for (i, row) in map.weights.chunks_exact_mut(count).enumerate() {
             let mut remaining = 1.;
             for group in order.chunk_by(|a, b| a.0 == b.0) {
                 let sum: f32 = group.iter().map(|&(_, j)| scores[j * n + i]).sum();
@@ -131,6 +134,6 @@ impl BiomeSource {
             }
             quantize(&weights[..count], row);
         }
-        Ok(out)
+        Ok(())
     }
 }

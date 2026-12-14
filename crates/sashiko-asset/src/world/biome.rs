@@ -229,10 +229,10 @@ impl BiomeSource {
                         .get(id)
                         .is_none_or(|r| !(0.0..=r.candidates_per_m2).contains(v))
                 })
-                || def.properties.keys().any(|k| !identifier(k))
+                || !super::habitat::valid_properties(&def.properties)
             {
                 return Err(invalid(format!(
-                    "invalid biome {key}: check name, color, conditions, materials and scatter"
+                    "invalid biome {key}: check name, color, conditions, materials, scatter and properties"
                 )));
             }
             result.insert(key.clone(), def);
@@ -281,8 +281,18 @@ mod tests {
         let (grid, mut src) = example();
         let resolved = src.resolve()?;
         assert_eq!(resolved["vein"].properties["gravity"], 2);
-        let flux = |[x, _]: [i16; 2], _: &str| if x >= 0 { 1. } else { 0. };
-        let weights = src.distribution(&grid, flux)?;
+        struct Flux;
+        impl EnvironmentProvider for Flux {
+            fn elevation(&self, _: [f32; 2]) -> f32 {
+                0.
+            }
+            fn field(&self, _: &str, [x, _]: [f32; 2]) -> io::Result<f32> {
+                Ok(if x >= 0. { 1. } else { 0. })
+            }
+        }
+        src.catalog.fields.get_mut("flux").unwrap().provider = Some("flux".into());
+        let original = src.bake(&grid, &Flux)?;
+        let weights = original.biome_weights();
         assert_eq!(&weights[..10], &[255, 0, 170, 85, 85, 170, 0, 255, 0, 255]);
         src.edits.biomes.insert(
             [0, 0],
@@ -294,7 +304,8 @@ mod tests {
         src.edits
             .environment
             .insert([2, 2], BTreeMap::from([("flux".into(), 1.)]));
-        let edited = src.distribution(&grid, flux)?;
+        let changed = src.bake(&grid, &Flux)?;
+        let edited = changed.biome_weights();
         assert_eq!(&edited[24..26], &[255, 0]);
         assert_eq!(&weights[..24], &edited[..24]);
         assert_eq!(&weights[26..], &edited[26..]);
@@ -498,6 +509,13 @@ mod tests {
         }
         let mut src = base.clone();
         src.catalog.fields.clear();
+        assert!(src.resolve().is_err());
+        let mut src = base.clone();
+        src.definitions
+            .get_mut("vein")
+            .unwrap()
+            .properties
+            .insert("gravity".into(), json!(1.0e100));
         assert!(src.resolve().is_err());
         let mut src = base;
         src.catalog.materials.pop();

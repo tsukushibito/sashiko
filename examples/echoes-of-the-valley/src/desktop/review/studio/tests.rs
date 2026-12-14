@@ -2,11 +2,11 @@
 //! final publication, use a fresh temporary project under the output folder.
 use super::*;
 use sashiko_world_review::{
-    Decision, Image, Mode, Proposal, Scope, Tool, storage,
+    Decision, Image, Mode, Proposal, ReviewLayer, Scope, Tool,
     studio::{Action, Event, Key, Pointer, View},
 };
 
-fn copy_art(root: &Path, dst: &Path) -> Result<()> {
+fn copy_tree(root: &Path, dst: &Path) -> Result<()> {
     fs::create_dir(dst)?;
     for entry in fs::read_dir(root)? {
         let f = entry?;
@@ -15,7 +15,7 @@ fn copy_art(root: &Path, dst: &Path) -> Result<()> {
         }
         let path = dst.join(f.file_name());
         if f.file_type()?.is_dir() {
-            copy_art(&f.path(), &path)?;
+            copy_tree(&f.path(), &path)?;
         } else if f.file_type()?.is_file() {
             fs::copy(f.path(), path)?;
         }
@@ -105,7 +105,9 @@ impl Driver {
             self.frame()?;
         }
         let mut totals = [Snapshot::default(); 3];
-        for _ in 0..24 {
+        // Include an inbox poll at 60 Hz, even if it just ran before warmup.
+        const FRAMES: usize = 72;
+        for _ in 0..FRAMES {
             let before = Snapshot::now();
             self.pump()?;
             let events = Snapshot::now();
@@ -120,7 +122,7 @@ impl Driver {
         for (name, s) in ["winit", "update", "render"].into_iter().zip(totals) {
             assert!(!s.overflowed);
             eprintln!(
-                "{label} / {name} (24 frames) heap={:?}, native={:?}, VMA host={:?}",
+                "{label} / {name} ({FRAMES} frames) heap={:?}, native={:?}, VMA host={:?}",
                 s.rust.map(|v| v.calls),
                 s.native,
                 s.vma_host.map(|v| v.calls)
@@ -193,17 +195,43 @@ impl Driver {
                 .viewpoint
                 .terrain_only
         );
+        self.act(Action::Overview)?;
+        // Suspend and restore at the presentation boundary while the new
+        // overview is still waiting for UI texture transfer or completion.
+        self.pump()?;
+        self.update()?;
+        assert!(matches!(self.app.draw()?, Presentation::Retry));
+        self.app.resize([0, 0], true)?;
+        self.app.resize(dark.size, true)?;
+        self.present()?;
+        self.screen("overview")?;
+        let map = self.app.desk.review().frame("F003")?.info.viewpoint;
+        assert!(map.overhead);
+        assert_eq!(map.layer, ReviewLayer::Biomes);
+        #[cfg(feature = "memory-profiling")]
+        self.measure("overview")?;
+        self.act(Action::Display(View::Live))?;
+        self.act(Action::Capture)?;
+        self.screen("biomes")?;
+        let diagnostic = self.app.desk.review().frame("F004")?;
+        assert!(!diagnostic.info.viewpoint.overhead);
+        assert_eq!(diagnostic.info.viewpoint.layer, map.layer);
+        let terrain = self.app.desk.review().frame("F002")?;
+        assert_eq!(diagnostic.info.viewpoint.eye, terrain.info.viewpoint.eye);
+        assert_ne!(diagnostic.image.rgba, terrain.image.rgba);
         self.act(Action::Note(0))?;
         let mut external = self.app.desk.review().reload()?;
-        let operation = serde_json::from_value(
-            json!({"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":3,"brush":"lower"}}),
-        )?;
+        let operations = serde_json::from_value(json!([
+            {"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":3,"brush":"lower"}},
+            {"op":"set_biome","area":{"shape":"circle","center":[50,190],"radius":12},
+             "biome":"grassland","strength":1.0}
+        ]))?;
         external.propose(
             external.data.revision,
             "I001",
             Proposal {
-                operations: vec![operation],
-                summary: "岩場へ続く斜面を低くする".into(),
+                operations,
+                summary: "岩場へ続く斜面を低くして草地にする".into(),
                 requires: Vec::new(),
                 reason: "斜面の傾斜を緩めて見通しを確保".into(),
             },
@@ -299,9 +327,12 @@ fn integrated_review() -> Result<()> {
     if assets.starts_with(src.canonicalize()?) {
         return Err("test output must be outside assets".into());
     }
-    copy_art(&src, &assets)?;
-    fs::create_dir_all(project.source())?;
-    storage::write(&project.source().join("world.json"), &project.grid)?;
+    copy_tree(&src, &assets)?;
+    fs::create_dir_all(&project.game)?;
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("world"),
+        &project.source(),
+    )?;
     project.prepare(&assets)?;
     let (host, app) = open(
         &project,

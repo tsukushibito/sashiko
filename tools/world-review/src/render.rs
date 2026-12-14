@@ -48,6 +48,13 @@ struct Colors {
     after: Digest,
 }
 impl Review {
+    /// Keep transient captures and derived comparisons below the watched
+    /// directory. Dropping a stage must not look like a review.json rename.
+    pub fn render_stage(&self) -> Result<Stage> {
+        let dir = self.folder.join("comparisons");
+        fs::create_dir_all(&dir)?;
+        Stage::new(&dir)
+    }
     pub fn chosen(&self, scope: Scope) -> Result<&Version> {
         match scope {
             Scope::Candidate => self.data.candidate.as_ref(),
@@ -158,7 +165,7 @@ impl Review {
             .checked_mul(2)
             .ok_or_else(|| invalid("invalid comparison index"))?;
         let original = self.frame(key)?;
-        let stage = Stage::new(&self.folder)?;
+        let stage = self.render_stage()?;
         let pair = stage.path().join("pair");
         fs::create_dir(&pair)?;
         let write = |after: bool, revision: Digest, name: &str| -> Result<Digest> {
@@ -198,7 +205,6 @@ impl Review {
             return Err(invalid("render result belongs to a previous revision"));
         }
         if !folder.exists() {
-            fs::create_dir_all(folder.parent().unwrap())?;
             fs::rename(pair, &folder)?;
         }
         self.comparison(key, scope)?

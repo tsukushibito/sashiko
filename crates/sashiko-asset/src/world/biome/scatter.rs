@@ -139,17 +139,34 @@ impl BiomeSource {
             let seed = seed_for(self.catalog.seed, name);
             let rates = defs
                 .values()
-                .map(|d| d.scatter.get(name).copied().unwrap_or_default())
+                .enumerate()
+                .filter_map(|(i, d)| d.scatter.get(name).filter(|v| **v > 0.).map(|&v| (i, v)))
+                .collect::<Vec<_>>();
+            if rates.is_empty() {
+                continue;
+            }
+            let conditions = rule
+                .conditions
+                .iter()
+                .map(|(key, c)| {
+                    let column = map
+                        .fields()
+                        .iter()
+                        .position(|f| f == key)
+                        .expect("resolved environment field");
+                    (column, c)
+                })
                 .collect::<Vec<_>>();
             let trials = (area * rule.candidates_per_m2).ceil() as usize;
             pool.reserve_trials(trials.saturating_mul((w - 1) * (h - 1)))?;
-            let mut multiplier = vec![1.; w * h];
+            let mut multiplier = None;
             for (p, values) in &self.edits.density {
                 if let Some(&v) = values.get(name) {
                     let offset = |i: usize| {
                         (i32::from(p[i]) - grid.origin[i] / i32::from(grid.step_m)) as usize
                     };
-                    multiplier[offset(1) * w + offset(0)] = v;
+                    multiplier.get_or_insert_with(|| vec![1.; w * h])[offset(1) * w + offset(0)] =
+                        v;
                 }
             }
             for z in 0..h - 1 {
@@ -169,20 +186,28 @@ impl BiomeSource {
                         };
                         let mut density: f32 = rates
                             .iter()
-                            .enumerate()
-                            .map(|(i, v)| v * sample.weight(i).unwrap())
+                            .map(|&(i, v)| v * sample.weight(i).unwrap())
                             .sum();
                         if density == 0. {
                             continue;
                         }
-                        density *= sample
-                            .mix
-                            .into_iter()
-                            .zip(sample.indices)
-                            .map(|(t, i)| t * multiplier[i])
-                            .sum::<f32>();
-                        for (key, condition) in &rule.conditions {
-                            density *= condition.weight(sample.environment(key).unwrap());
+                        // Keep the same rounding for a unit multiplier even
+                        // if a remote edit introduces the first painted point.
+                        density *= if let Some(m) = &multiplier {
+                            sample
+                                .mix
+                                .into_iter()
+                                .zip(sample.indices)
+                                .map(|(t, i)| t * m[i])
+                                .sum::<f32>()
+                        } else {
+                            sample.mix.into_iter().sum::<f32>()
+                        };
+                        for &(column, condition) in &conditions {
+                            density *= condition.weight(sample.environment_at(column));
+                        }
+                        if density == 0. {
+                            continue;
                         }
                         if let Some(width) = rule.cluster_m {
                             density *= (1. + 1.8 * noise(seed, xz, width)).max(0.);

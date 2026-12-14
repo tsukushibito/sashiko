@@ -339,7 +339,7 @@ impl crate::Review {
             .frames
             .get(key)
             .ok_or_else(|| invalid("missing overview"))?;
-        let stage = crate::storage::Stage::new(&self.folder)?;
+        let stage = self.render_stage()?;
         let output = stage.path().join("shots");
         self.overview(frame.viewpoint, &frame.backend, Some(scope), &output)?;
         self.store_comparison(key, scope, &output, 0)

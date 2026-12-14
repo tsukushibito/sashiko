@@ -165,10 +165,10 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 #### Windows で開く
 
-[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。Python は初回の素材準備に使います。準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
+[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-kdhq"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-2k2o"
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run
 & ./tools/echoes/install-review.ps1 $run
@@ -215,6 +215,23 @@ $r = & $tool show $review | ConvertFrom-Json
 | 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`fir`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
 | 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
 | 削除 | `{"op":"remove","id":"rock-01"}` |
+
+#### ゲーム独自のバイオームを作る
+
+谷の例では [カタログ](../../examples/echoes-of-the-valley/world/biomes/catalog.json) に素材と散布規則、同じフォルダーの各 JSON にバイオームを定義します。既存の材質と規則を使う場合は JSON を 1 ファイル追加できます。例えば `world/biomes/wet_forest.json` を次の内容にすると、[針葉樹林](../../examples/echoes-of-the-valley/world/biomes/forest.json) の気温条件、地表や草花を引き継いだ「湿潤林」ができます。
+
+```json
+{
+  "name": "湿潤林", "parent": "forest", "priority": 6, "color": [35, 94, 99],
+  "conditions": {"moisture": {"min": 0.85, "max": 2.0, "falloff": 0.05}},
+  "scatter": {"fir": 0},
+  "properties": {"mist": 0.9, "echo": 0.65}
+}
+```
+
+湿度が 0.85 以上の場所を中心に、針葉樹林より優先して割り当てます。モミの密度は 0 で、境界では隣のバイオームの密度が混ざります。谷は `mist` を霧に使います。追加した `echo` はゲームのコードから `sample.property("echo")` で混合後の数値を取得できます。音に反映する処理は作品側で用意します。
+
+作業中の案件は開始時の原本を参照します。新しい定義を試すときは、別の制作コピーで原本を変更してから `valley-review prepare --assets <素材フォルダー>` でクックし、新しい案件の俯瞰図で分布を確認してください。材質の種類や生成モデルも増やすときは、作品の素材と描画・衝突の対応を更新します。[分布、継承、仮想ページの仕組み](../design/open-world-action.md#biome)
 
 #### バイオーム・散布・個体の修正案
 
@@ -370,10 +387,12 @@ GPU なしで以下を実行できます。自動操作はプレイヤーと同�
 
 ```powershell
 New-Item -ItemType Directory -Force $run
-cargo run --locked --release -p echoes-of-the-valley -- --record "$run/route.json"
-cargo run --locked --release -p echoes-of-the-valley -- --replay "$run/route.json"
+cargo run --locked --release -p echoes-of-the-valley -- --assets "$run/game" --record "$run/route.json"
+cargo run --locked --release -p echoes-of-the-valley -- --assets "$run/game" --replay "$run/route.json"
 cargo test --locked --release -p echoes-of-the-valley
 ```
+
+バイオームと生成物を含めて確認するには、あらかじめ素材を準備し、録画と再生の両方で同じ `--assets` を指定してください。採用を確定して起動版が変わると、古い録画は開始前に停止します。素材を用意せず手続き生成の地形だけで試すときは、両方から `--assets "$run/game"` を外します。
 
 Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/current.md#echoes)
 

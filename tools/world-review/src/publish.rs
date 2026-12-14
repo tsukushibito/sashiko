@@ -246,7 +246,7 @@ impl Review {
             let garbage = Stage::new(&r.project.game)?;
             fs::rename(txn, garbage.path().join("published"))?;
         }
-        *self = r;
+        self.committed(r);
         Ok(())
     }
 }

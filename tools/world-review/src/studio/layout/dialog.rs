@@ -159,24 +159,20 @@ impl Desk {
                         );
                     } else if modal == Modal::Layers {
                         if let Some(s) = &self.survey {
-                            let (layer, label) = &s.layers[n];
+                            let layer = &s.layers[n];
                             let fg = ui.control(
                                 R(x, y, w, 38.),
                                 Button::new(A::Layer(n), Role::Row)
-                                    .selected(*layer == self.pose.layer),
+                                    .selected(layer.kind == self.pose.layer),
                             );
-                            left(ui, R(x + 11., y, w - 90., 38.), label, 14., fg);
-                            if let crate::ReviewLayer::Environment(index) = layer {
-                                let key = &s.map.fields()[*index as usize];
-                                if let Some([a, b]) = s.map.environment_range(key) {
-                                    right(
-                                        ui,
-                                        R(x + w - 208., y, 192., 38.),
-                                        &format!("{a:.2}  –  {b:.2}"),
-                                        12.,
-                                        p.muted,
-                                    );
-                                }
+                            let room = if layer.range.is_some() {
+                                w - 235.
+                            } else {
+                                w - 22.
+                            };
+                            left(ui, R(x + 11., y, room, 38.), &layer.caption, 14., fg);
+                            if let Some(range) = &layer.range {
+                                right(ui, R(x + w - 208., y, 192., 38.), range, 12., p.muted);
                             }
                         }
                     } else {

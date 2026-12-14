@@ -18,6 +18,7 @@ pub struct Landscape {
     pub revision: Digest,
     pub map: Arc<BiomeMap>,
     pub archive: Arc<PageArchive>,
+    pub peak: Population,
 }
 impl PartialEq for Landscape {
     fn eq(&self, other: &Self) -> bool {
@@ -33,6 +34,24 @@ pub const CLUSTERS: usize = 400;
 pub const PROP_LIMIT: usize = 64;
 pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
 
+/// One prepared class per kind, shared across every cell that can be
+/// streamed into the same view (including both sides of a comparison).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Population {
+    pub props: usize,
+    pub grass: usize,
+    pub flowers: usize,
+}
+impl Population {
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            props: self.props.max(other.props),
+            grass: self.grass.max(other.grass),
+            flowers: self.flowers.max(other.flowers),
+        }
+    }
+}
+
 impl Landscape {
     pub fn is_diagnostic(&self) -> bool {
         #[cfg(feature = "review")]
@@ -44,7 +63,7 @@ impl Landscape {
             false
         }
     }
-    fn check(map: &BiomeMap) -> io::Result<()> {
+    fn check(map: &BiomeMap) -> io::Result<Population> {
         if map.materials() != MATERIALS {
             return Err(io::Error::other(
                 "terrain palette does not match the valley",
@@ -63,6 +82,7 @@ impl Landscape {
                 )));
             }
         }
+        let mut peak = Population::default();
         for i in 0..25 {
             let cell = [i % 5, i / 5];
             let (mut props, mut grass, mut flowers) = (0, 0, 0);
@@ -81,8 +101,13 @@ impl Landscape {
                     "scatter capacity exceeded in {cell:?}: props {props}/{PROP_LIMIT}, grass {grass}/{TUFTS}, flowers {flowers}/{CLUSTERS}"
                 )));
             }
+            peak = peak.union(Population {
+                props,
+                grass,
+                flowers,
+            });
         }
-        Ok(())
+        Ok(peak)
     }
     /// Orthographic runtime mask pass. The same project roads that reserve
     /// space for the player expose compacted sand in the dry lowlands.
@@ -114,7 +139,7 @@ impl Landscape {
 fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
     let mut layout = Layout::from_layers(&snapshot.layers)?;
     if let Some(map) = &snapshot.layers.biomes {
-        Landscape::check(map)?;
+        let peak = Landscape::check(map)?;
         let archive = snapshot
             .surface
             .clone()
@@ -127,6 +152,7 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
             #[cfg(feature = "review")]
             colors: None,
             revision: snapshot.revision,
+            peak,
             map: map.clone(),
             archive,
         }));

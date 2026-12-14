@@ -74,6 +74,7 @@ impl Maps {
         folder: &Path,
         renderer: &mut WindowRenderer,
         worlds: [Option<&world::Landscape>; 2],
+        peak: world::Population,
         fx: Option<&effects::Effects>,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
@@ -113,7 +114,9 @@ impl Maps {
             if name == "valley-fx" && fx.is_none() {
                 continue;
             }
-            if name.starts_with("ground") && !virtual_terrain {
+            if name.starts_with("ground") && !virtual_terrain
+                || name.starts_with("gravelly_sand") && virtual_terrain
+            {
                 continue;
             }
             let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
@@ -167,7 +170,7 @@ impl Maps {
         if renderer
             .replace_asset_reservations(
                 "valley maps",
-                &stream::buffers(),
+                &stream::buffers(peak, virtual_terrain),
                 &descs,
                 &[s.base_color, s.normal, s.orm, s.emissive],
             )?
@@ -299,6 +302,7 @@ pub struct View {
     fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
+    instances: usize,
     cover: stream::Cover,
     palette: landscape::Palette,
     air: [temporal::Atmosphere; 3],
@@ -337,6 +341,25 @@ impl View {
         world: Option<&str>,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
+        // A view prepares one set of image and ground mesh classes. A mixed
+        // pair would need both the procedural and virtual terrain resources.
+        #[cfg(feature = "review")]
+        if comparison.is_some_and(|other| other.landscape.is_some() != layout.landscape.is_some()) {
+            return Err("cannot compare worlds with different terrain formats".into());
+        }
+        #[cfg(feature = "review")]
+        let second = comparison
+            .and_then(|other| other.landscape.as_deref())
+            .filter(|v| Some(*v) != layout.landscape.as_deref());
+        #[cfg(not(feature = "review"))]
+        let second = None;
+        let worlds = [layout.landscape.as_deref(), second];
+        let peak = worlds
+            .into_iter()
+            .flatten()
+            .map(|s| s.peak)
+            .fold(world::Population::default(), world::Population::union);
+        let instances = landscape::instances(peak);
         let shaders = folder.join("shaders");
         let read = |n: &str| {
             std::fs::read(
@@ -427,7 +450,7 @@ impl View {
                 format,
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
-                landscape::INSTANCES + 256,
+                instances + 256,
                 &[traveller.skin().vertices.len().try_into()?],
             )?
         } else {
@@ -476,16 +499,11 @@ impl View {
             window_config,
             |_| Ok(()),
         )?;
-        #[cfg(feature = "review")]
-        let second = comparison
-            .and_then(|other| other.landscape.as_deref())
-            .filter(|v| Some(*v) != layout.landscape.as_deref());
-        #[cfg(not(feature = "review"))]
-        let second = None;
         let maps = Maps::load(
             folder,
             &mut renderer,
-            [layout.landscape.as_deref(), second],
+            worlds,
+            peak,
             fx.as_ref(),
             #[cfg(feature = "review")]
             studio,
@@ -515,7 +533,7 @@ impl View {
                 }
             }
             Some(Review {
-                picks: Vec::with_capacity(landscape::INSTANCES),
+                picks: Vec::with_capacity(instances),
                 fov_y: super::VERTICAL_FOV,
                 terrain_only: false,
                 after: false,
@@ -524,14 +542,15 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, palette)?;
+        let cover = stream::Cover::open(&mut lib, folder, palette, peak)?;
         palette.prepare(&mut prepared);
         let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
         prepared.extend(landscape.iter().map(|v| v.o));
         let visible = Vec::with_capacity(
-            prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
+            prepared.len() + instances + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            instances,
             #[cfg(feature = "review")]
             review,
             grove,
@@ -578,7 +597,7 @@ impl View {
             &mut self.lib.materials,
             &self.prepared,
         );
-        assets.reserve_pbr_instances(landscape::INSTANCES);
+        assets.reserve_pbr_instances(self.instances);
         self.cover.prepare(&mut assets);
         assets
     }

@@ -1,18 +1,41 @@
 use super::{Desk, Job, Result, View, invalid};
-use crate::{ReviewLayer, landscape, storage::Stage};
+use crate::{ReviewLayer, landscape};
 use sashiko::asset::world::BiomeMap;
 use std::sync::Arc;
 
 pub(super) struct Survey {
     pub map: Arc<BiomeMap>,
-    pub layers: Vec<(ReviewLayer, String)>,
+    pub layers: Vec<Layer>,
 }
+pub(super) struct Layer {
+    pub kind: ReviewLayer,
+    pub caption: String,
+    pub legend: Vec<([u8; 3], String)>,
+    pub range: Option<String>,
+}
+
 impl Survey {
     pub fn new(map: Arc<BiomeMap>) -> Self {
-        Self {
-            layers: landscape::layers(&map),
-            map,
-        }
+        // The reference map stays immutable until the case is replaced.
+        // Do not rescan every lattice channel when painting a menu row.
+        let layers = landscape::layers(&map)
+            .into_iter()
+            .map(|(kind, caption)| {
+                let range = if let ReviewLayer::Environment(i) = kind {
+                    map.environment_range(&map.fields()[i as usize])
+                        .map(|[a, b]| format!("{a:.2}  –  {b:.2}"))
+                } else {
+                    None
+                };
+                Layer {
+                    kind,
+                    caption,
+                    range,
+                    legend: landscape::legend(&map, kind),
+                }
+            })
+            .collect();
+        Self { layers, map }
     }
 }
 
@@ -26,7 +49,7 @@ impl Desk {
         if pose.layer == ReviewLayer::Surface {
             pose.layer = ReviewLayer::Biomes;
         }
-        let stage = Stage::new(&self.review.folder)?;
+        let stage = self.review.render_stage()?;
         let dir = stage.path().join("maps");
         self.review.overview(pose, &self.backend, None, &dir)?;
         self.jobs.push_back((Job::Original, String::new()));
@@ -38,10 +61,11 @@ impl Desk {
     }
 
     pub(super) fn choose_layer(&mut self, index: usize) -> Result<()> {
-        let &(layer, _) = self
+        let layer = self
             .survey
             .as_ref()
             .and_then(|s| s.layers.get(index))
+            .map(|l| l.kind)
             .ok_or_else(|| invalid("このレイヤーは利用できません"))?;
         self.close_modal();
         if self.pose.overhead && layer == ReviewLayer::Surface {

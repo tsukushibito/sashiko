@@ -1,7 +1,9 @@
 use super::*;
 
 // At most three simultaneous parts per prop, plus authored trail flowers.
-pub(super) const INSTANCES: usize = 3 * world::PROP_LIMIT * crate::streaming::CELLS + 930;
+pub(super) fn instances(peak: world::Population) -> usize {
+    3 * peak.props * crate::streaming::CELLS + 930
+}
 pub(super) struct Flower {
     pub pos: Vec3,
     index: usize,
@@ -61,7 +63,7 @@ impl Palette {
             ..
         } = self;
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
-        let mut world = Vec::new();
+        let mut world = Vec::with_capacity(surface.props.len() * 3);
         let mut place = |piece: Piece,
                          prop: &Scenery,
                          transform: Transform,
