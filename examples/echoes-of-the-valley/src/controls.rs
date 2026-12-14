@@ -1,4 +1,4 @@
-use echoes_of_the_valley::Input;
+use crate::Input;
 use sashiko::input::{Button, DeviceInput, key, pad};
 #[cfg(all(windows, feature = "desktop"))]
 use sashiko::window::{KeyCode, WindowInput};

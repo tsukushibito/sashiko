@@ -1,6 +1,6 @@
 use super::*;
-use echoes_of_the_valley::Traveller;
-use echoes_of_the_valley::{Phase, dir};
+use crate::Traveller;
+use crate::{Phase, dir};
 use sashiko::animation::MeshBinding;
 
 pub(super) struct Cast {

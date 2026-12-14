@@ -1,9 +1,9 @@
 use crate::tour::Tour;
+use crate::{Game, Progress};
 use crate::{
     controls,
     menu::{Effect, Menu, Page, Settings},
 };
-use echoes_of_the_valley::{Game, Progress};
 use sashiko::{
     App,
     save::{SaveSlot, user_directory},
@@ -28,7 +28,7 @@ mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
 #[cfg(feature = "review")]
-mod review;
+pub(crate) mod review;
 mod scene;
 #[cfg(feature = "capture")]
 mod stream_check;
@@ -110,7 +110,7 @@ struct Session {
     media: Option<inspection::Stream>,
     sound: Option<audio::Music>,
     pilot: Option<Tour>,
-    deferred: Option<echoes_of_the_valley::Input>,
+    deferred: Option<crate::Input>,
     stride: u32,
     #[cfg(feature = "memory-profiling")]
     baseline: Option<Snapshot>,
@@ -171,7 +171,7 @@ impl Session {
     fn command(
         &mut self,
         c: Command,
-        advance: impl FnOnce(&mut Game, echoes_of_the_valley::Input) -> Result<bool>,
+        advance: impl FnOnce(&mut Game, crate::Input) -> Result<bool>,
     ) -> Result<()> {
         match self.menu.route(&c) {
             Effect::Stay => {
@@ -547,7 +547,9 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return review::run(
             &root,
-            Path::new(&arg("--review-session").ok_or("expected review session JSON")?),
+            serde_json::from_slice(&std::fs::read(
+                arg("--review-session").ok_or("expected review session JSON")?,
+            )?)?,
             has("--vulkan"),
         );
     }
@@ -700,7 +702,7 @@ pub fn run() -> Result<()> {
     )?;
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
-    use echoes_of_the_valley::streaming::Streams;
+    use crate::streaming::Streams;
     #[cfg(not(feature = "capture"))]
     let streams = Streams::new();
     #[cfg(feature = "capture")]

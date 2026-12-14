@@ -2,9 +2,9 @@
 //! brush rules, budgets, vocabulary and the final gameplay constraints.
 use crate::asset::world::{Layers, Placement, Sample};
 use crate::space::sculpt::Stroke;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     /// Coordinates and radius are in metres in the authoring API.

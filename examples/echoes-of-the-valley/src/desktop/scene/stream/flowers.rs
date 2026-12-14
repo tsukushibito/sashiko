@@ -1,7 +1,7 @@
 //! Many patches can reference the same pair of authored flower models. Keep
 //! exactly one copy from first approach until the last visitor leaves.
 use super::*;
-use echoes_of_the_valley::streaming::FLOWER_LIMIT;
+use crate::streaming::FLOWER_LIMIT;
 use sashiko_renderer::core::runtime::TextureUpload;
 
 // Vertex/index counts of the two pinned meshes, checked at decode.

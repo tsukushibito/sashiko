@@ -1,0 +1,50 @@
+use crate::valley::world;
+use sashiko_world_review::{Project, Viewpoint, cli};
+use std::path::PathBuf;
+
+/// Resolve the project from the launcher, never from the review document.
+pub fn project(root: PathBuf) -> Project {
+    Project {
+        game: root.join("examples/echoes-of-the-valley"),
+        root,
+        title: "残響の谷",
+        kinds: &["tree", "boulder", "bush"],
+        masked_kinds: &["tree", "bush"],
+        viewpoint: Viewpoint {
+            eye: [39., 11., 209.],
+            yaw: 0.26,
+            pitch: -0.25,
+            fov_y: 58.,
+            extent: [1280, 720],
+            tick: 240,
+            terrain_only: false,
+        },
+        grid: world::grid(),
+        limits: world::LIMITS,
+        edit: world::edit,
+        positions: world::positions,
+    }
+}
+
+pub fn checkout() -> Project {
+    let game = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    project(game.parent().unwrap().parent().unwrap().to_owned())
+}
+
+struct Valley;
+impl cli::Display for Valley {
+    #[cfg(all(windows, feature = "review"))]
+    fn render(
+        &self,
+        assets: &std::path::Path,
+        backend: &str,
+        request: sashiko_world_review::RenderRequest,
+    ) -> std::io::Result<()> {
+        crate::desktop::review::run(assets, request, backend == "vulkan")
+            .map_err(|e| std::io::Error::other(e.to_string()))
+    }
+}
+
+pub fn main() -> std::process::ExitCode {
+    cli::main("valley-review", &checkout(), &Valley)
+}

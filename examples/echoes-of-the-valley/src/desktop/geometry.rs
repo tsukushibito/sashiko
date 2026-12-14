@@ -1,4 +1,4 @@
-use echoes_of_the_valley::valley::{self, Layout, Surface};
+use crate::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     mesh::MeshData,

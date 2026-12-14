@@ -1,5 +1,5 @@
 use super::*;
-use echoes_of_the_valley::{Progress, Sound, dir};
+use crate::{Progress, Sound, dir};
 use sashiko::vfx::{PlayError, VfxCapacity, VfxHandle, VfxLayer, VfxLibrary, VfxWorld};
 
 pub(super) struct Effects {

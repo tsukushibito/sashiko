@@ -1,5 +1,5 @@
 use super::geometry::*;
-use echoes_of_the_valley::{Game, valley::*};
+use crate::{Game, valley::*};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -318,8 +318,8 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
-        let traveller = echoes_of_the_valley::Traveller::motions()
-            .load_mesh(|key| std::fs::read(folder.join(key)))?;
+        let traveller =
+            crate::Traveller::motions().load_mesh(|key| std::fs::read(folder.join(key)))?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {

@@ -1,5 +1,5 @@
 //! Deterministic input source for both the window and the CPU-only executable.
-use echoes_of_the_valley::{Game, Input, Progress, route::Pilot, valley::Layout};
+use crate::{Game, Input, Progress, route::Pilot, valley::Layout};
 use sashiko::{app::Replay, save::SaveData};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -158,7 +158,7 @@ impl Tour {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echoes_of_the_valley::valley::{Placed, Prop};
+    use crate::valley::{Placed, Prop};
 
     #[test]
     fn input_recording_carries_the_collision_layout_and_checks_explicit_override() {
@@ -176,12 +176,7 @@ mod tests {
             .unwrap();
         initial
             .layout
-            .sculpt(
-                [30., 192.],
-                8.,
-                2.,
-                echoes_of_the_valley::valley::Brush::Raise,
-            )
+            .sculpt([30., 192.], 8., 2., crate::valley::Brush::Raise)
             .unwrap();
         let original = serde_json::to_vec(&initial).unwrap();
         let saved: Start = serde_json::from_slice(&original).unwrap();

@@ -3,7 +3,7 @@ use super::{
     SaveSlot,
     controls::{Act, Command},
 };
-use echoes_of_the_valley::{Game, valley::*};
+use crate::{Game, valley::*};
 use sashiko::{authoring::EditHistory, math::Vec3, space::OrbitView};
 
 pub(crate) struct Editor {

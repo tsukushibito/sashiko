@@ -686,6 +686,7 @@ dependencies = [
  "sashiko",
  "sashiko-heap",
  "sashiko-renderer",
+ "sashiko-world-review",
  "serde",
  "serde_json",
 ]
@@ -2788,6 +2789,18 @@ dependencies = [
  "sashiko-jobs",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "sashiko-world-review"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "glam 0.30.10",
+ "png",
+ "sashiko",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

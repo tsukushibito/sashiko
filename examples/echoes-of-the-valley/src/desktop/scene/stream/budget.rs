@@ -1,7 +1,7 @@
 //! One admission pass per simulation update. Only its remaining upload
 //! allowance can survive a presentation retry.
 use super::*;
-use echoes_of_the_valley::streaming::{AMBIENT, DRAW, FLOOR, MIB};
+use crate::streaming::{AMBIENT, DRAW, FLOOR, MIB};
 // Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
 // Images, generated geometry and a material are all charged before I/O.
 pub(super) const IO: u64 =

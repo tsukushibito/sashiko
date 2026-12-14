@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "world-cook",
-    derive(Deserialize),
+    derive(Deserialize, Serialize),
     serde(rename_all = "snake_case")
 )]
 pub enum Brush {
@@ -18,7 +18,7 @@ pub enum Brush {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     feature = "world-cook",
-    derive(Deserialize),
+    derive(Deserialize, Serialize),
     serde(deny_unknown_fields)
 )]
 pub struct Stroke {

@@ -1,7 +1,7 @@
 //! Separate Windows host for authoring. Uses the game's streams, collision
 //! and display path, without ticking the adventure or opening a save slot.
 use super::*;
-use echoes_of_the_valley::valley::{self, Layout, world};
+use crate::valley::{self, Layout, world};
 use sashiko::{
     asset::{Digest, world::Layers},
     authoring::review::Viewpoint,
@@ -10,27 +10,9 @@ use sashiko::{
     window::{KeyCode, WindowControls},
 };
 use sashiko_renderer::{CapturePlane, pipeline::CameraView};
-use serde::Deserialize;
+use sashiko_world_review::RenderRequest as Request;
 use serde_json::json;
-use std::{collections::VecDeque, fs, io::BufWriter};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    base: PathBuf,
-    candidate: Option<PathBuf>,
-    output: PathBuf,
-    viewpoint: Viewpoint,
-    #[serde(default)]
-    shots: VecDeque<Shot>,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Shot {
-    viewpoint: Viewpoint,
-    after: bool,
-}
+use std::{fs, io::BufWriter};
 
 struct Version {
     revision: Digest,
@@ -401,8 +383,7 @@ impl WindowGame<Controls3d> for Viewer {
     }
 }
 
-pub(super) fn run(assets: &Path, file: &Path, vulkan: bool) -> Result<()> {
-    let request: Request = serde_json::from_slice(&fs::read(file)?)?;
+pub(crate) fn run(assets: &Path, request: Request, vulkan: bool) -> Result<()> {
     let base = Version::read(&request.base)?;
     let candidate = request
         .candidate

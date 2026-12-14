@@ -10,7 +10,8 @@ publish = false
 [features]
 default = []
 world-tools = ["sashiko/world-cook"]
-review = ["capture", "sashiko/world-review"]
+review-cli = ["world-tools", "dep:sashiko-world-review"]
+review = ["review-cli", "capture", "sashiko/world-review"]
 qa = ["sashiko/live-inspector"]
 desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
@@ -19,6 +20,7 @@ memory-profiling = ["sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 
 [dependencies]
+sashiko-world-review = { version = "0.1.0", path = "../../tools/world-review", optional=true }
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["asset", "physics", "animation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -40,3 +42,8 @@ workspace = true
 name = "valley-world"
 path = "src/bin/valley-world.rs"
 required-features = ["world-tools"]
+
+[[bin]]
+name = "valley-review"
+path = "src/bin/valley-review.rs"
+required-features = ["review-cli"]

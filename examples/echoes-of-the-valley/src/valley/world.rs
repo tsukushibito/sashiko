@@ -27,6 +27,19 @@ pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
     Ok((revision, Layout::from_layers(&layers)?))
 }
 
+#[cfg(feature = "review-cli")]
+pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
+    let layout = Layout::from_layers(layers)?;
+    Ok(layout
+        .items()
+        .iter()
+        .map(|&item| {
+            let p = layout.position(item);
+            [p.x(), p.y(), p.z()]
+        })
+        .collect())
+}
+
 #[cfg(feature = "review")]
 pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
     let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
