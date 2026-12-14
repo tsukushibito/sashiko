@@ -6,6 +6,7 @@
 |---|---|---|
 | 地形上を歩く、カメラのめり込みを防ぐ | `CapsuleMotor::resolve`、`sweep_ball` | ゲームが変位を一度だけ適用する。[屋外の往復](../verification/current.md#open-world)で接地と費用を確認する。 |
 | 箱を積む、押す、動く床に載せる | `PhysicsWorld::step` | [固定 tick](#world) で接触とジョイントを同じ順序で解く。 |
+| 大量の箱を並列に解く | `PhysicsWorld::set_workers` | 既定は逐次実行。起動時に[ホストの共通チーム](game-engine.md#共通-cpu-ジョブ)を渡す。[配置と並列度ごとの測定](../verification/current.md#physics-rigid-bodies)を参照。 |
 | レイをまとめて投げる、破片を動かす | `PhysicsBatch::rays`、`advance` | [実行先](#execution)と[決定性](#determinism)の組み合わせを選ぶ。 |
 | リプレイの途中から再開する | `snapshot`、`write_snapshot`、`restore_bytes` | [ゲームと物理の同じ tick を保存する](#snapshot)。 |
 | 定常時に確保・再確保・解放を避ける | `PhysicsCapacity`、`reserve` | [容量の単位と再試行](#memory)を決め、[実測](../verification/current.md#physics)を確認する。 |
@@ -82,6 +83,8 @@ fn scene() -> Result<PhysicsWorld, PhysicsError> {
 最初の反復と並行して確定済みの接触キーから開始・終了を求める。速度の更新がそろってから剛体ごとに積分し、最後に接触面ごとの出力枠へ力積を書き戻す。各サブステップで動いた剛体を記録し、両方の積分が済んでから島全体の休止可否を決める。イベントと力積を含め、いずれも tick の成功まで公開しない。
 
 すべての動的剛体の休止カウンターが 0 なら、どの島でも最小値は 0 で、今回の接触をすべて解く。そこで、この場合だけ休止のための島の結合・集計と、接触開始によるカウンターの再設定を省く。起きている剛体でも休止までの経過を持つことがある。カウンターが一つでも正なら通常どおり島ごとに判定する。
+
+全カウンターが 0 で、衝突候補が 16,384 組以上あり、共通ジョブの並列度が 2 以上なら、接触の抽出も並列に行う。候補を連続した範囲に分け、通常の判定用に確保した配列の各範囲の先頭に、実際に接触した組だけを順に詰める。範囲数は参加人数の 2 倍まで、最大 64。各範囲の件数から出力先を決め、合計が接触容量に収まることを確認してから並列に転記する。候補の数が接触容量を超えていても、実際の接触が収まれば処理できる。ジョブが終わる順序で接触の順序は変わらない。
 
 各サブステップでは重力と直前の力積を適用し、色順の反復を 4 回行い、位置と姿勢を更新する。後半は接触面の向きと作用点の相対位置を保持し、前半終了時の接触点間の相対速度を法線に射影して隙間を更新する。休止中の接触は解法をまたいで復帰し得るので、隙間（m）と要求速度（m/s）を個別に保つ。
 
@@ -221,6 +224,14 @@ cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies -- 
 cargo run --locked --release -p sashiko-worker-budget --features physics-rayon --example rigid_bodies -- 4096 4 10 oblique pools
 cargo run --locked --release -p sashiko-worker-budget --features physics-rayon,physics-heap --example rigid_bodies -- 4096 4 3 oblique pools
 ```
+
+実際にアニメーションと重なる場合は [物理と姿勢の比較ツール](../../tools/worker-budget/examples/physics_overlap.rs) を使う。引数は箱の数、両方のホストを含む総並列度、姿勢の数、箱の配置、試行数。総並列度と姿勢の数は正の 4 の倍数を指定する。単層・回転固定の `single` と、上記の `crowd` に対応する。
+
+```sh
+cargo run --locked --release -p sashiko-worker-budget --example physics_overlap -- 4096 8 2048 crowd 10
+```
+
+`sequential` は 1 人のホストが同じチームで物理と姿勢を順に処理する。`shared` は 2 人のホストがチームを共有し、`split6_2` なら物理 6 人・姿勢 2 人の独立したチームを同時に使う。物理と姿勢の分割比は 3 対 1、1 対 1、1 対 3。試行ごとに実行順を入れ替える。90 tick にわたって毎回、両方の処理が完了するまでの時間を測り、中央値と p95 を出す。最後に物理の指紋と姿勢の末端位置を照合する。
 
 [実機試験](../../crates/sashiko-physics/tests/compute.rs)は通常の CPU 試験から分離している。次は両 API を搭載した Windows の PowerShell での例。必要なドライバーと検証機能は[開発手順](../guides/development.md)に従う。単一 API の環境では対象 feature だけを選ぶ。
 
