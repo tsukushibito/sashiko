@@ -30,6 +30,9 @@ pub struct GeometrySettings {
     pub shadows: bool,
     #[serde(default)]
     pub lightmaps: bool,
+    /// Prepare native skin and eye surfaces for this transform tier.
+    #[serde(default)]
+    pub characters: bool,
 }
 
 impl GeometrySettings {
@@ -54,7 +57,7 @@ impl GeometrySettings {
                 max_local_lights: usize::from(self.local_lights),
                 max_indirect_shadow_capsules: usize::from(self.indirect_shadows),
                 max_lightmapped_draws: usize::from(self.lightmaps),
-                max_character_draws: 0,
+                max_character_draws: usize::from(self.characters),
             };
             let pipeline = GeometryPipeline::new(
                 GeometryPrograms::metadata(technique, self.local_lights),
@@ -163,6 +166,7 @@ mod tests {
             shadows: true,
             indirect_shadows: false,
             lightmaps: false,
+            characters: false,
         };
         let mut settings = ShaderSettings {
             geometry: vec![geometry(Technique::Forward, false, 16)],
@@ -180,6 +184,34 @@ mod tests {
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
         assert!(combined.contains_key("deferred_local_lights.frag"));
+    }
+
+    #[test]
+    fn character_profiles_select_native_modules_for_the_requested_tier() {
+        let mut settings: ShaderSettings = serde_json::from_str(
+            r#"{"geometry":[{"techniques":["forward_plus","deferred"],"characters":true,
+                "local_lights":true,"max_transforms":32}]}"#,
+        )
+        .unwrap();
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+            let plan = resolve(format, [&settings]).unwrap();
+            for module in [
+                "character_small.vert",
+                "character.frag",
+                "character_forward_plus.frag",
+                "character_all_lights.frag",
+            ] {
+                assert!(plan.contains_key(module), "{module}");
+            }
+            assert!(!plan.contains_key("character.vert"));
+        }
+        assert!(resolve(ShaderFormat::Wgsl, [&settings]).is_err());
+        settings.geometry[0].max_transforms = 1024;
+        let full = resolve(ShaderFormat::SpirV, [&settings]).unwrap();
+        assert!(full.contains_key("character.vert"));
+        assert!(!full.contains_key("character_small.vert"));
+        settings.geometry[0].max_transforms = 0;
+        assert!(resolve(ShaderFormat::SpirV, [&settings]).is_err());
     }
 
     #[test]

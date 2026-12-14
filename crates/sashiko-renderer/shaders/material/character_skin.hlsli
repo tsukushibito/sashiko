@@ -38,11 +38,15 @@ float skin_moments(uint cascade, float3 world, float sigma) {
     return variance / (variance + blocker * blocker);
 }
 
+uint shadow_cascade(float distance) {
+    return distance <= camera.shadow_splits.x ? 0u :
+        (distance <= camera.shadow_splits.y ? 1u : (distance <= camera.shadow_splits.z ? 2u : 3u));
+}
+
 float character_shadow(float3 world, float sigma) {
     float depth = dot(world - camera.eye.xyz, camera.camera_forward_blend.xyz);
     if (camera.environment.w <= 0.0 || depth < camera.eye.w || depth > camera.shadow_splits.w) return 1.0;
-    uint cascade = depth <= camera.shadow_splits.x ? 0u :
-        (depth <= camera.shadow_splits.y ? 1u : (depth <= camera.shadow_splits.z ? 2u : 3u));
+    uint cascade = shadow_cascade(depth);
     float visibility = skin_moments(cascade, world, sigma);
     float start = cascade == 0u ? camera.eye.w : camera.shadow_splits[max(cascade,1u)-1u];
     float end = camera.shadow_splits[cascade];
@@ -60,8 +64,7 @@ float transmission(float3 world, float3 n, float3 light, float radius) {
     float depth = dot(world - camera.eye.xyz, camera.camera_forward_blend.xyz);
     if (back <= 0.0 || camera.environment.w <= 0.0 || depth < camera.eye.w ||
         depth > camera.shadow_splits.w) return 0.0;
-    uint cascade = depth <= camera.shadow_splits.x ? 0u :
-        (depth <= camera.shadow_splits.y ? 1u : (depth <= camera.shadow_splits.z ? 2u : 3u));
+    uint cascade = shadow_cascade(depth);
     float4 clip = mul(float4(world,1), camera.shadow_view_projection[cascade]);
     if (!(clip.w > 1e-20)) return 0.0;
     float3 p = clip.xyz / clip.w;

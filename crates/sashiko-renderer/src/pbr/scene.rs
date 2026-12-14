@@ -741,7 +741,8 @@ impl PreparedScene {
                 &extended[..1]
             },
         };
-        let transparent_bindings = Bindings::Scene {
+        // All forward surfaces need full lighting, including in Deferred views.
+        let forward_bindings = Bindings::Scene {
             programs,
             stage: ShadowStage::Off,
             half: None,
@@ -839,34 +840,23 @@ impl PreparedScene {
         self.transparent.record(
             graph,
             &programs.world.blend,
-            transparent_bindings,
+            forward_bindings,
             frame.materials,
             frame.transparent,
             blend_model.zip(transforms),
         )?;
-        self.characters.clear();
-        if let Some(forward) = frame.forward_draws
-            && !forward.characters.is_empty()
-        {
-            let table = transforms.expect("character draws always reserve a transform");
-            let program = programs
-                .character
-                .as_ref()
-                .expect("character capacity was checked");
-            for draw in &forward.characters {
-                self.characters.push(transparent_bindings.character(
-                    graph,
-                    program,
-                    frame.materials[draw.geometry.material],
-                    table,
-                    draw,
-                )?);
-            }
-        }
+        let characters = CharacterBatch::record(
+            &mut self.characters,
+            graph,
+            &frame,
+            forward_bindings,
+            programs.character.as_ref(),
+            transforms,
+        )?;
         let (hdr, depth) = append_scene(
             graph,
             RasterScene {
-                characters: &self.characters,
+                characters,
                 camera,
                 lighting,
                 local_lights: point_lights,
@@ -956,9 +946,7 @@ impl PreparedScene {
             frame,
             DrawPass::Transparent,
         )?;
-        let characters = frame
-            .forward_draws
-            .map_or(&[][..], |f| f.characters.as_slice());
+        let characters = frame.character_draws();
         check_limit(
             GraphCapacityKind::Draws,
             self.limits.max_draws,
@@ -1175,8 +1163,60 @@ impl PreparedScene {
     }
 }
 
+impl PbrDrawInput<'_> {
+    fn character_draws(&self) -> &[crate::pipeline::CharacterDraw] {
+        self.forward_draws
+            .map_or(&[], |draws| draws.characters.as_slice())
+    }
+}
+
+/// Pair the selected sun / local-light program with its recorded operands.
+/// A scene without character draws never binds a character program.
+struct CharacterBatch<'a> {
+    program: &'a ManagedRasterProgram,
+    draws: &'a [RasterDraw],
+}
+
+impl<'a> CharacterBatch<'a> {
+    fn record(
+        scratch: &'a mut Vec<RasterDraw>,
+        graph: &mut Graph,
+        frame: &PbrDrawInput<'_>,
+        bindings: Bindings<'_>,
+        program: Option<&'a ManagedRasterProgram>,
+        transforms: Option<InstanceBuffer>,
+    ) -> Result<Option<Self>, GraphError> {
+        let draws = frame.character_draws();
+        if draws.is_empty() {
+            return Ok(None);
+        }
+        // StandardPipeline bounds this private queue by max_character_draws
+        // and assigns a transform even for identity instances.
+        let program = program.expect("character capacity was prepared");
+        let table = transforms.expect("character draws have model transforms");
+        scratch.clear();
+        for draw in draws {
+            scratch.push(bindings.character(
+                graph,
+                program,
+                frame.materials[draw.geometry.material],
+                table,
+                draw,
+            )?);
+        }
+        Ok(Some(Self {
+            program,
+            draws: scratch,
+        }))
+    }
+
+    fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        pass.draw_generated(self.program, self.draws.len(), |i| &self.draws[i])
+    }
+}
+
 pub(crate) struct RasterScene<'a> {
-    characters: &'a [RasterDraw],
+    characters: Option<CharacterBatch<'a>>,
     pub(crate) camera: BufferHandle,
     pub(crate) lighting: [Binding; 11],
     pub(crate) local_lights: Option<(ImageView, ImageView)>,
@@ -1195,13 +1235,8 @@ impl RasterScene<'_> {
         &self,
         pass: &mut RasterPass<'_, '_>,
     ) -> Result<(), GraphError> {
-        if !self.characters.is_empty() {
-            let program = self
-                .programs
-                .character
-                .as_ref()
-                .expect("prepared character draws");
-            pass.draw_generated(program, self.characters.len(), |i| &self.characters[i])?;
+        if let Some(batch) = &self.characters {
+            batch.draw(pass)?;
         }
         if let Some(draws) = self.forward_draws {
             draws.draw_opaque(pass)?

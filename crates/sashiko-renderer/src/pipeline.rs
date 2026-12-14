@@ -664,6 +664,38 @@ impl StandardPipeline {
         frame.camera_target = camera;
         append(&mut self.recipe, graph, frame.with_lights(lights))
     }
+    fn transform_index(&mut self, transform: Transform) -> Result<u32, GraphError> {
+        let key = transform.instance_key();
+        if let Some(&index) = self.transform_indices.get(&key) {
+            return Ok(index);
+        }
+        if self.transforms.len() >= self.limits.max_transforms {
+            return Err(GraphError::capacity_error(
+                sashiko_renderer_core::graph::GraphCapacityKind::Draws,
+                self.limits.max_transforms,
+                Some(self.transforms.len() + 1),
+            ));
+        }
+        let index = self.transforms.len() as u32;
+        self.transform_indices.insert(key, index);
+        self.transforms.push(transform);
+        Ok(index)
+    }
+
+    fn push_character(&mut self, draw: CharacterDraw) -> Result<(), GraphError> {
+        let queue = &mut self.forward.characters;
+        let limit = self.limits.max_character_draws;
+        if queue.len() >= limit {
+            return Err(GraphError::capacity_error(
+                sashiko_renderer_core::graph::GraphCapacityKind::InputRecords("character surfaces"),
+                limit,
+                Some(queue.len() + 1),
+            ));
+        }
+        queue.push(draw);
+        Ok(())
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "record one classified draw and its view visibility"
@@ -712,58 +744,32 @@ impl StandardPipeline {
                 material,
             };
             let character = matches!(instance, MaterialInstance::Pbr(surface) if surface.character);
+            if character && draw.lightmap.is_some() {
+                return Err(GraphError::invalid_input(
+                    "character surfaces do not use baked lightmaps",
+                ));
+            }
             let transform = draw
                 .transform
-                .or_else(|| character.then_some(Transform::IDENTITY));
-            let command = if let Some(transform) = transform {
-                let key = transform.instance_key();
-                let index = if let Some(&index) = self.transform_indices.get(&key) {
-                    index
-                } else {
-                    if self.transforms.len() >= self.limits.max_transforms {
-                        return Err(GraphError::capacity_error(
-                            sashiko_renderer_core::graph::GraphCapacityKind::Draws,
-                            self.limits.max_transforms,
-                            Some(self.transforms.len() + 1),
-                        ));
-                    }
-                    let index = self.transforms.len() as u32;
-                    self.transform_indices.insert(key, index);
-                    self.transforms.push(transform);
-                    index
-                };
-                if character {
-                    if draw.lightmap.is_some() {
-                        return Err(GraphError::invalid_input(
-                            "character surfaces do not use baked lightmaps",
-                        ));
-                    }
-                    if visible {
-                        let queue = &mut self.forward.characters;
-                        if queue.len() >= self.limits.max_character_draws {
-                            return Err(GraphError::capacity_error(
-                                sashiko_renderer_core::graph::GraphCapacityKind::InputRecords(
-                                    "character surfaces",
-                                ),
-                                self.limits.max_character_draws,
-                                Some(queue.len() + 1),
-                            ));
-                        }
-                        queue.push(CharacterDraw {
-                            geometry,
-                            transform: index,
-                            controls: draw.character,
-                        });
-                    }
-                    pbr::Draw::model(geometry, index)
-                } else if let Some(mut surface) = draw.lightmap {
-                    surface.transform = Some(index);
-                    pbr::Draw::Lightmapped { geometry, surface }
-                } else {
-                    pbr::Draw::model(geometry, index)
+                .or_else(|| character.then_some(Transform::IDENTITY))
+                .map(|transform| self.transform_index(transform))
+                .transpose()?;
+            // Skin and eyes retain the ordinary model command for shadow maps.
+            // Only the camera-facing command needs per-instance optical inputs.
+            let command = if let Some(mut surface) = draw.lightmap {
+                if transform.is_some() {
+                    surface.transform = transform;
                 }
-            } else if let Some(surface) = draw.lightmap {
                 pbr::Draw::Lightmapped { geometry, surface }
+            } else if let Some(index) = transform {
+                if visible && character {
+                    self.push_character(CharacterDraw {
+                        geometry,
+                        transform: index,
+                        controls: draw.character,
+                    })?;
+                }
+                pbr::Draw::model(geometry, index)
             } else {
                 pbr::Draw::WorldSpaceIndexed(geometry)
             };

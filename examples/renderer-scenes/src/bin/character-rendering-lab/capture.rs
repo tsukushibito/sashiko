@@ -72,9 +72,9 @@ pub(super) fn run(
     renderer: &mut SceneRenderer,
     scene: &Studio,
 ) -> PipelineResult<()> {
-    if let Some(shot) = &opts.replay {
+    if let super::Mode::Replay(shot) = &opts.mode {
         save(opts, shot, &draw(renderer, scene, shot, opts)?)?;
-    } else if opts.preview {
+    } else if matches!(opts.mode, super::Mode::Preview) {
         let mut out = std::io::stdout().lock();
         for line in std::io::stdin().lock().lines() {
             let shot: Shot = serde_json::from_str(&line?)?;

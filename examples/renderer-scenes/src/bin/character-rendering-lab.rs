@@ -5,20 +5,27 @@ mod assets;
 mod benchmark;
 #[path = "character-rendering-lab/capture.rs"]
 mod capture;
+#[path = "character-rendering-lab/options.rs"]
+mod options;
+mod validation {
+    use sashiko_renderer::core as sashiko_renderer_core;
+    include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
+}
 
 use assets::Studio;
 use glam::{Mat4, Vec3};
+use options::{Mode, Options};
 use sashiko_asset::AssetPackage;
 use sashiko_renderer::{
     core::{
         graph::{ImageDesc, PassHandle},
-        runtime::{FrameId, Runtime, RuntimeConfig},
+        runtime::FrameId,
     },
     passes::pbr::PbrShaderAssets,
-    pbr::{Bounds, LocalLight, PointLight, Projection, ShadowSettings, Sun, ViewInput},
+    pbr::{Bounds, Projection, ShadowSettings, Sun, ViewInput},
     pipeline::{
         CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneInput,
-        SceneRenderer, StandardConfig, Technique, ViewId,
+        SceneRenderer, StandardConfig, ViewId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -132,206 +139,6 @@ impl Shot {
     }
 }
 
-struct Options {
-    package: PathBuf,
-    output: PathBuf,
-    technique: Technique,
-    api: String,
-    filter: String,
-    variant: Variant,
-    extent: [u32; 2],
-    preview: bool,
-    replay: Option<Shot>,
-    bench: bool,
-    frames: usize,
-    warmup: usize,
-    repeats: usize,
-    lights: Vec<LocalLight>,
-    shadows: bool,
-    blended: bool,
-}
-
-impl Options {
-    fn light() -> PipelineResult<LocalLight> {
-        Ok(LocalLight::Point(PointLight::from_candela(
-            [-0.16, 0.14, 0.22],
-            0.62,
-            [0.76, 0.88, 1.0],
-            0.08,
-        )?))
-    }
-
-    fn technique_name(&self) -> &'static str {
-        match self.technique {
-            Technique::Forward => "forward",
-            Technique::ForwardPlus => "forward-plus",
-            Technique::Deferred => "deferred",
-        }
-    }
-
-    fn technique_from(name: &str) -> PipelineResult<Technique> {
-        Ok(match name {
-            "forward" => Technique::Forward,
-            "forward-plus" => Technique::ForwardPlus,
-            "deferred" => Technique::Deferred,
-            _ => return Err("expected forward, forward-plus or deferred".into()),
-        })
-    }
-
-    fn size(width: u32) -> PipelineResult<[u32; 2]> {
-        if !(160..=3840).contains(&width) || !width.is_multiple_of(16) {
-            return Err("expected width 160..3840 divisible by 16".into());
-        }
-        Ok([width, width * 9 / 16])
-    }
-
-    fn parse() -> PipelineResult<Self> {
-        let mut values = std::env::args().skip(1);
-        let mut assets = None;
-        let mut output = None;
-        let mut technique = Technique::Forward;
-        let mut api = String::from("vulkan");
-        let mut filter = String::new();
-        let mut extent = [1920, 1080];
-        let mut preview = false;
-        let mut replay = None;
-        let mut custom = false;
-        let mut bench = false;
-        let mut frames = 600;
-        let mut warmup = 120;
-        let mut repeats = 3;
-        let mut shadows = true;
-        let mut blended = true;
-        let mut lights = Vec::new();
-        let mut variant = Variant::Extended;
-        while let Some(key) = values.next() {
-            custom |= !matches!(key.as_str(), "--assets" | "--output" | "--replay");
-            match key.as_str() {
-                "--preview" => {
-                    preview = true;
-                    continue;
-                }
-                "--bench" => {
-                    bench = true;
-                    continue;
-                }
-                "--no-shadows" => {
-                    shadows = false;
-                    continue;
-                }
-                "--mask" => {
-                    blended = false;
-                    continue;
-                }
-                "--lamp" => {
-                    if !lights.is_empty() {
-                        return Err("only one studio lamp is available".into());
-                    }
-                    lights.push(Self::light()?);
-                    continue;
-                }
-                _ => {}
-            }
-            let value = values.next().ok_or("expected flag value")?;
-            match key.as_str() {
-                "--assets" => assets = Some(PathBuf::from(value)),
-                "--replay" => replay = Some(PathBuf::from(value)),
-                "--frames" => frames = value.parse()?,
-                "--warmup" => warmup = value.parse()?,
-                "--repeats" => repeats = value.parse()?,
-                "--output" => output = Some(PathBuf::from(value)),
-                "--technique" => technique = Self::technique_from(&value)?,
-                "--api" => api = value,
-                "--variant" => {
-                    variant = match value.as_str() {
-                        "pbr" => Variant::Pbr,
-                        "skin" => Variant::Skin,
-                        "extended" => Variant::Extended,
-                        _ => return Err("expected pbr, skin or extended".into()),
-                    }
-                }
-                "--shot" => filter = value,
-                "--width" => extent = Self::size(value.parse()?)?,
-                _ => return Err(format!("unknown option: {key}").into()),
-            }
-        }
-        if (preview && bench)
-            || !(1..=100000).contains(&frames)
-            || !(1..=100).contains(&repeats)
-            || warmup > 100000
-        {
-            return Err("invalid measurement parameters or conflicting modes".into());
-        }
-        let replay = if let Some(path) = replay {
-            if custom {
-                return Err("use --replay with --assets and --output only".into());
-            }
-            let capture: capture::Recipe = serde_json::from_reader(std::fs::File::open(path)?)?;
-            api = capture.api;
-            technique = Self::technique_from(&capture.technique)?;
-            extent = Self::size(capture.extent[0])?;
-            if extent != capture.extent {
-                return Err("unsupported aspect ratio".into());
-            }
-            shadows = capture.shadows;
-            if capture.lamp {
-                lights.push(Self::light()?);
-            }
-            Some(capture.shot)
-        } else {
-            None
-        };
-        Ok(Self {
-            package: assets.ok_or("--assets required")?,
-            replay,
-            frames,
-            warmup,
-            repeats,
-            bench,
-            lights,
-            shadows,
-            blended,
-            output: output.ok_or("--output required")?,
-            technique,
-            api,
-            filter,
-            variant,
-            extent,
-            preview,
-        })
-    }
-
-    fn backend(&self) -> PipelineResult<RuntimeConfig> {
-        let strict = cfg!(feature = "development-validation");
-        match self.api.as_str() {
-            "vulkan" => {
-                use sashiko_renderer::core::{runtime::VulkanConfig, vulkan::ValidationMode};
-                Ok(RuntimeConfig::Vulkan(VulkanConfig {
-                    validation: if strict {
-                        ValidationMode::Required
-                    } else {
-                        ValidationMode::Disabled
-                    },
-                    ..Default::default()
-                }))
-            }
-            #[cfg(all(windows, feature = "d3d12"))]
-            "d3d12" => {
-                use sashiko_renderer::core::{d3d12::D3D12ValidationMode, runtime::D3D12Config};
-                Ok(RuntimeConfig::D3D12(D3D12Config {
-                    validation: if strict {
-                        D3D12ValidationMode::Required
-                    } else {
-                        D3D12ValidationMode::Disabled
-                    },
-                    ..Default::default()
-                }))
-            }
-            _ => Err("select an enabled backend (vulkan or d3d12)".into()),
-        }
-    }
-}
-
 fn build(
     scene: &mut Studio,
     options: &Options,
@@ -368,22 +175,18 @@ fn build(
     let initial = scene.manifest.shots[0].camera(options.extent)?;
     let mut setup = RendererSetup::new(CameraGroup::standard(initial, programs, config));
     setup.additional_lights = options.lights.len();
-    if options.bench {
+    if options.benchmark() {
         setup.frames_in_flight = std::num::NonZeroUsize::new(2).unwrap();
     }
-    let images = scene.images()?;
     let mut plan = setup.prepare(scene.assets())?;
-    for &(_, desc) in &images {
-        plan.reserve_texture("character", desc)?;
-    }
-    if !options.bench {
+    if !options.benchmark() {
         plan.reserve_readback(
             "portrait",
             ImageDesc::rgba16_float(options.extent[0], options.extent[1]),
         )?;
     }
     let mut renderer = plan.build(backend)?;
-    scene.upload(&mut renderer, package, images)?;
+    scene.upload(&mut renderer, package)?;
     Ok(renderer)
 }
 
@@ -402,7 +205,7 @@ fn submit(
 ) -> PipelineResult<Submission> {
     let camera = shot.camera(options.extent)?;
     let env = scene.environment(shot.ambient);
-    let mut scratch = [scene.parts[0]; 15];
+    let mut scratch = scene.instance_buffer();
     let parts = scene.pose(shot, &mut scratch)?;
     let mut input = SceneInput::new(&scene.meshes, &scene.materials, parts)
         .with_lights(&options.lights)
@@ -412,7 +215,7 @@ fn submit(
     let mut frame = renderer.begin_frame()?;
     let bound = frame.bind_for_view(camera.id, input)?;
     let view = frame.draw_view(bound, &camera)?;
-    let read = if options.bench {
+    let read = if options.benchmark() {
         frame.graph().export_frame_image(view.color)?;
         None
     } else {
@@ -450,45 +253,15 @@ fn draw(
     Ok(bytes)
 }
 
-fn check(runtime: Runtime) -> PipelineResult<()> {
-    let strict = cfg!(feature = "development-validation");
-    if let Some(vulkan) = runtime.as_vulkan() {
-        let monitor = vulkan.validation_monitor();
-        drop(runtime);
-        let report = monitor.report();
-        if !report.is_clean()
-            || strict
-                && (report.core_validation != Some(true)
-                    || report.synchronization_validation != Some(true))
-        {
-            return Err(format!("Vulkan validation: {report:#?}").into());
-        }
-        return Ok(());
-    }
-    #[cfg(all(windows, feature = "d3d12"))]
-    if let Some(d3d12) = runtime.as_d3d12() {
-        let monitor = d3d12.validation_monitor();
-        drop(runtime);
-        let report = monitor.snapshot();
-        if !report.is_clean()
-            || report.debug_layer_enabled != strict
-            || report.gpu_based_validation_enabled != strict
-            || strict && !report.teardown_checked
-        {
-            return Err(format!("D3D12 validation: {report:#?}").into());
-        }
-        return Ok(());
-    }
-    Err("unexpected character renderer backend".into())
-}
-
 fn main() -> PipelineResult<()> {
-    let options = Options::parse()?;
+    let Some(options) = Options::parse()? else {
+        return Ok(());
+    };
     std::fs::create_dir_all(&options.output)?;
     let package = AssetPackage::open(&options.package)?;
     let mut scene = Studio::load(&package)?;
     let mut renderer = build(&mut scene, &options, &package)?;
-    if options.bench {
+    if options.benchmark() {
         benchmark::run(&options, &mut renderer, &scene)?;
     } else {
         capture::run(&options, &mut renderer, &scene)?;
@@ -497,5 +270,5 @@ fn main() -> PipelineResult<()> {
     scene.meshes.release_gpu(&mut runtime)?;
     scene.materials.clear(&mut runtime)?;
     drop(scene);
-    check(runtime)
+    validation::check_validation(runtime)
 }

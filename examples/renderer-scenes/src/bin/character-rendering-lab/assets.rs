@@ -14,7 +14,28 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Read;
 
-const PARTS: [&str; 6] = ["ira", "eyeL", "eyeR", "brows", "lashes", "lee"];
+#[derive(Clone, Copy)]
+enum Surface {
+    Skin,
+    Eye(&'static str),
+    Hair,
+}
+
+const IRA: [(&str, Surface); 5] = [
+    ("ira", Surface::Skin),
+    ("eyeL", Surface::Eye("contactL")),
+    ("eyeR", Surface::Eye("contactR")),
+    ("brows", Surface::Hair),
+    ("lashes", Surface::Hair),
+];
+const LEE: [(&str, Surface); 1] = [("lee", Surface::Skin)];
+const MAX_HEADS: usize = 3;
+const MAX_DRAWS: usize = MAX_HEADS * IRA.len();
+
+fn parts() -> impl Iterator<Item = (&'static str, Surface)> {
+    IRA.into_iter().chain(LEE)
+}
+
 pub const CHARCOAL: f32 = 13. / 255.;
 
 #[derive(Deserialize)]
@@ -92,9 +113,10 @@ impl Geometry {
 pub struct Studio {
     pub meshes: Meshes,
     pub materials: Materials,
-    pub parts: Vec<RenderObject>,
+    // Each mesh has a PBR baseline and a specialized material (blended for hair).
+    parts: Vec<[RenderObject; 2]>,
     pub manifest: Manifest,
-    pub textures: BTreeMap<String, ManagedImage>,
+    textures: BTreeMap<String, ManagedImage>,
 }
 
 impl Studio {
@@ -104,47 +126,46 @@ impl Studio {
             return Err("unsupported character package".into());
         }
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: PARTS.len(),
+            meshes: IRA.len() + LEE.len(),
             retired_mesh_versions: 1,
         })?;
         let mut materials = Materials::default();
-        let mut parts = Vec::new();
-        for name in PARTS {
+        let mut pairs = Vec::new();
+        for (name, surface) in parts() {
             let geometry = manifest.meshes.get(name).ok_or("missing head mesh")?;
             let handle = meshes.create(geometry.load(package, name)?)?;
-            let mat = materials.create_pbr(paint(name))?;
-            parts.push(RenderObject::new(handle, mat));
-        }
-        for (index, name) in PARTS.into_iter().enumerate() {
-            let mut object = parts[index];
-            object.material = match name {
-                "ira" | "lee" => materials.create_skin(SkinParams::default())?,
-                "eyeL" | "eyeR" => materials.create_eye(EyeParams::default())?,
-                _ => {
-                    let mut hair = paint(name);
-                    hair.factors.alpha_mode = AlphaMode::Blend;
-                    object.casts_shadow = false;
-                    materials.create_pbr(hair)?
+            let base = RenderObject::new(handle, materials.create_pbr(paint(surface, name))?);
+            let mut special = base;
+            special.material = match surface {
+                Surface::Skin => materials.create_skin(SkinParams::default())?,
+                Surface::Eye(_) => materials.create_eye(EyeParams::default())?,
+                Surface::Hair => {
+                    special.casts_shadow = false;
+                    materials.create_pbr(blended(name))?
                 }
             };
-            parts.push(object);
+            pairs.push([base, special]);
         }
         Ok(Self {
             meshes,
             materials,
-            parts,
+            parts: pairs,
             manifest,
             textures: BTreeMap::new(),
         })
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {
-        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.parts);
-        assets.reserve_pbr_instances(10);
+        let mut assets = SceneAssets::new(
+            &mut self.meshes,
+            &mut self.materials,
+            self.parts.as_flattened(),
+        );
+        assets.reserve_pbr_instances((MAX_HEADS - 1) * IRA.len());
         assets
     }
 
-    pub fn images(&self) -> PipelineResult<Vec<(String, ImageDesc)>> {
+    fn images(&self) -> PipelineResult<Vec<(String, ImageDesc)>> {
         let mut descriptors = Vec::new();
         for (name, map) in &self.manifest.maps {
             let s = map.size;
@@ -168,8 +189,17 @@ impl Studio {
         &mut self,
         renderer: &mut SceneRenderer,
         package: &AssetPackage,
-        images: Vec<(String, ImageDesc)>,
     ) -> PipelineResult<()> {
+        let images = self.images()?;
+        // All images stay resident. The single outstanding transfer needs
+        // staging space for the largest mip chain in each execution slot.
+        let descriptors: Vec<_> = images.iter().map(|(_, desc)| *desc).collect();
+        if renderer
+            .replace_asset_reservations("character", &[], &descriptors, &[])?
+            .is_pending()
+        {
+            return Err("unexpected presentation during headless asset preparation".into());
+        }
         for (name, desc) in images {
             let data = match name.as_str() {
                 "irradiance" => pixel([std::f32::consts::PI; 3]),
@@ -188,13 +218,20 @@ impl Studio {
                 .ok_or("texture upload timeout")?;
             self.textures.insert(name, owner);
         }
-        for (index, name) in PARTS.into_iter().enumerate() {
-            let part = self.parts[index];
-            let specialized = self.parts[index + PARTS.len()].material;
-            let mut params = paint(name);
-            let surface = match name {
-                "eyeL" | "eyeR" => "eye",
-                _ => name,
+        self.bind_textures()?;
+        self.materials.collect_gpu(renderer.runtime())?;
+        renderer.prepare_assets(self.assets())?;
+        Ok(())
+    }
+
+    fn bind_textures(&mut self) -> PipelineResult<()> {
+        for ((name, kind), [part, special]) in parts().zip(&self.parts) {
+            let specialized = special.material;
+            let mut params = paint(kind, name);
+            let surface = if matches!(kind, Surface::Eye(_)) {
+                "eye"
+            } else {
+                name
             };
             let map = |name: &str| -> PipelineResult<Option<MaterialTexture>> {
                 Ok(Some(
@@ -207,13 +244,13 @@ impl Studio {
                 ))
             };
             params.textures.base_color = map(surface)?;
-            if !matches!(name, "lashes" | "brows") {
+            if !matches!(kind, Surface::Hair) {
                 params.textures.normal = map(&format!("{surface}-normal"))?;
             }
             self.materials.update_pbr(part.material, params)?;
             let geometry = &self.manifest.meshes[name];
-            match name {
-                "ira" | "lee" => self.materials.update_skin(
+            match kind {
+                Surface::Skin => self.materials.update_skin(
                     specialized,
                     SkinParams {
                         albedo: map(name)?,
@@ -224,32 +261,25 @@ impl Studio {
                         ..SkinParams::default()
                     },
                 )?,
-                "eyeL" | "eyeR" => self.materials.update_eye(
+                Surface::Eye(contact) => self.materials.update_eye(
                     specialized,
                     EyeParams {
                         sclera: map("sclera")?,
                         normal: map("eye-normal")?,
                         iris: map("iris")?,
-                        contact: map(if name == "eyeL" {
-                            "contactL"
-                        } else {
-                            "contactR"
-                        })?,
+                        contact: map(contact)?,
                         center: geometry.pivot,
                         metres_per_uv: geometry.metres_per_uv,
                         ..EyeParams::default()
                     },
                 )?,
-                _ => {
-                    let mut hair = paint(name);
-                    hair.factors.alpha_mode = AlphaMode::Blend;
+                Surface::Hair => {
+                    let mut hair = blended(name);
                     hair.textures.base_color = map(name)?;
                     self.materials.update_pbr(specialized, hair)?;
                 }
             }
         }
-        self.materials.collect_gpu(renderer.runtime())?;
-        renderer.prepare_assets(self.assets())?;
         Ok(())
     }
 
@@ -265,57 +295,37 @@ impl Studio {
         }
     }
 
+    pub fn instance_buffer(&self) -> [RenderObject; MAX_DRAWS] {
+        [self.parts[0][0]; MAX_DRAWS]
+    }
+
     pub fn pose<'a>(
         &self,
         shot: &Shot,
-        out: &'a mut [RenderObject; 15],
+        out: &'a mut [RenderObject; MAX_DRAWS],
     ) -> PipelineResult<&'a [RenderObject]> {
-        if !(1..=3).contains(&shot.heads) {
+        if !(1..=MAX_HEADS).contains(&shot.heads) {
             return Err("expected one to three heads".into());
         }
-        let parts = match shot.model {
-            Model::Ira => 0..5,
-            Model::Lee => 5..6,
+        let (rig, pairs) = match shot.model {
+            Model::Ira => (&IRA[..], &self.parts[..IRA.len()]),
+            Model::Lee => (&LEE[..], &self.parts[IRA.len()..]),
         };
-        let offset = if shot.variant == Variant::Pbr {
-            0
-        } else {
-            PARTS.len()
-        };
-        let mut settings = CharacterControls::default();
-        settings.diffusion = shot.diffusion;
-        settings.transmission = shot.transmission;
-        settings.dual_lobe = shot.dual_lobe;
-        settings.refraction = shot.variant == Variant::Extended && shot.refraction;
-        settings.eyelid_contact = shot.variant == Variant::Extended && shot.contact;
+        let settings = shot.controls();
         let mut count = 0;
         for i in 0..shot.heads {
             let translation = Vec3::X * (i as f32 - (shot.heads - 1) as f32 * 0.5) * 0.27;
-            for index in parts.clone() {
-                let selected = if matches!(index, 3 | 4) {
-                    if shot.masked { 0 } else { PARTS.len() }
-                } else {
-                    offset
+            for (&(name, kind), pair) in rig.iter().zip(pairs) {
+                let special = match kind {
+                    Surface::Hair => !shot.masked,
+                    _ => shot.variant != Variant::Pbr,
                 };
-                let mut part = self.parts[selected + index];
+                let mut part = pair[usize::from(special)];
                 let mut transform = Mat4::from_translation(translation);
                 part.character = settings;
-                if matches!(index, 1 | 2) {
-                    let pivot = Vec3::from(self.manifest.meshes[PARTS[index]].pivot);
-                    let angle = if let Some(point) = shot.fixation {
-                        let relative = Vec3::from(point) - pivot - translation;
-                        if relative.z <= 0. {
-                            return Err("fixation must be in front of the face".into());
-                        }
-                        [
-                            relative.x.atan2(relative.z),
-                            relative.y.atan2(relative.x.hypot(relative.z)),
-                        ]
-                    } else {
-                        shot.gaze.map(f32::to_radians)
-                    };
-                    let rotation = Quat::from_rotation_y(angle[0].clamp(-0.55, 0.55))
-                        * Quat::from_rotation_x(-angle[1].clamp(-0.35, 0.35));
+                if let Surface::Eye(_) = kind {
+                    let pivot = Vec3::from(self.manifest.meshes[name].pivot);
+                    let rotation = eye_rotation(pivot + translation, shot.fixation, shot.gaze)?;
                     transform *= Mat4::from_translation(pivot)
                         * Mat4::from_quat(rotation)
                         * Mat4::from_translation(-pivot);
@@ -331,6 +341,35 @@ impl Studio {
     }
 }
 
+impl Shot {
+    fn controls(&self) -> CharacterControls {
+        let mut settings = CharacterControls::default();
+        settings.diffusion = self.diffusion;
+        settings.transmission = self.transmission;
+        settings.dual_lobe = self.dual_lobe;
+        settings.refraction = self.variant == Variant::Extended && self.refraction;
+        settings.eyelid_contact = self.variant == Variant::Extended && self.contact;
+        settings
+    }
+}
+
+fn eye_rotation(socket: Vec3, fixation: Option<[f32; 3]>, gaze: [f32; 2]) -> PipelineResult<Quat> {
+    let [yaw, pitch] = if let Some(point) = fixation {
+        let relative = Vec3::from(point) - socket;
+        if relative.z <= 0. {
+            return Err("fixation must be in front of the face".into());
+        }
+        [
+            relative.x.atan2(relative.z),
+            relative.y.atan2(relative.x.hypot(relative.z)),
+        ]
+    } else {
+        gaze.map(f32::to_radians)
+    };
+    Ok(Quat::from_rotation_y(yaw.clamp(-0.55, 0.55))
+        * Quat::from_rotation_x(-pitch.clamp(-0.35, 0.35)))
+}
+
 fn pixel(rgb: [f32; 3]) -> Vec<u8> {
     [rgb[0], rgb[1], rgb[2], 1.]
         .into_iter()
@@ -338,20 +377,42 @@ fn pixel(rgb: [f32; 3]) -> Vec<u8> {
         .collect()
 }
 
-fn paint(name: &str) -> PbrParams {
+fn blended(name: &str) -> PbrParams {
+    let mut p = paint(Surface::Hair, name);
+    p.factors.alpha_mode = AlphaMode::Blend;
+    p
+}
+
+fn paint(surface: Surface, name: &str) -> PbrParams {
     let mut p = PbrParams::default();
-    p.factors.roughness = match name {
-        "eyeL" | "eyeR" => {
+    p.factors.roughness = match surface {
+        Surface::Eye(_) => {
             p.factors.normal_scale = 0.05;
             0.16
         }
-        "brows" | "lashes" => {
+        Surface::Hair => {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = if name == "brows" { 0.38 } else { 0.415 };
             p.factors.double_sided = true;
             0.75
         }
-        _ => 0.51,
+        Surface::Skin => 0.51,
     };
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn eyes_converge_on_a_world_target_at_different_angles() -> PipelineResult<()> {
+        let target = Vec3::new(0.02, 0.06, 0.5);
+        for socket in [Vec3::X * -0.033, Vec3::X * 0.033] {
+            let rotation = eye_rotation(socket, Some(target.to_array()), [0.; 2])?;
+            let facing = rotation * Vec3::Z;
+            assert!(facing.abs_diff_eq((target - socket).normalize(), 1e-6));
+        }
+        assert!(eye_rotation(Vec3::ZERO, Some([0., 0., -1.]), [0.; 2]).is_err());
+        Ok(())
+    }
 }
