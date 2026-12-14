@@ -24,6 +24,7 @@ mod editor;
 mod geometry;
 mod hud;
 mod scene;
+const VERTICAL_FOV: f32 = 58.;
 use controls::{Command, Controls};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,7 +209,7 @@ impl Session {
             self.app
                 .game
                 .view
-                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
                 .camera,
         )?;
         self.menu.has_save = true;
@@ -233,7 +234,7 @@ impl Session {
                     if e.active != prior {
                         self.renderer.cut_camera(
                             g.view
-                                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
                                 .camera,
                         )?;
                     }
@@ -432,7 +433,7 @@ impl WindowGame<Controls> for Session {
         let g = &self.app.game;
         self.renderer.set_camera(
             g.view
-                .view(ViewId(0), self.size, 58., [0.08, 1350.])?
+                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
                 .camera,
         );
         self.view
@@ -493,7 +494,7 @@ impl WindowGame<Controls> for Session {
             PresentOutcome::RecreateRequired => Presentation::Resize,
             _ => {
                 self.view
-                    .retry_transfer(&self.app.game, &self.menu, &mut self.renderer)?;
+                    .retry_transfer(&self.app.game, &mut self.renderer)?;
                 Presentation::Retry
             }
         })
@@ -671,7 +672,9 @@ pub fn run() -> Result<()> {
     if has("--look-up") {
         game.view.forward = (game.view.forward + sashiko::math::Vec3::Y * 0.67).normalize_or_zero();
     }
-    let camera = game.view.view(ViewId(0), size, 58., [0.08, 1350.])?;
+    let camera = game
+        .view
+        .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
     let (view, renderer) = scene::View::open(
         &root,
         native.clone(),

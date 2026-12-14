@@ -82,6 +82,12 @@ impl Models {
     }
 }
 
+pub(super) enum Lane {
+    Free,
+    Busy,
+    Ready(Request),
+}
+
 struct Textures {
     sources: [Source; 2],
     images: [Option<ManagedImage>; 2],
@@ -98,7 +104,7 @@ impl Textures {
         }
         Ok(true)
     }
-    fn submit(&mut self, renderer: &mut WindowRenderer, blocked: &mut bool) -> Result<bool> {
+    fn submit(&mut self, renderer: &mut WindowRenderer, turn: &mut Turn) -> Result<bool> {
         let Some(i) = self.images.iter().position(Option::is_none) else {
             return Ok(true);
         };
@@ -106,7 +112,7 @@ impl Textures {
             "valley maps",
             &mut self.chunk,
             &self.sources[i].pixels,
-            BUDGET.bytes,
+            turn.budget.bytes,
         ) {
             Ok((t, owner)) => {
                 self.ticket = Some(t);
@@ -115,7 +121,7 @@ impl Textures {
                     self.chunk = TextureUpload::new(desc());
                 }
             }
-            Err(e) if retry(&e, blocked) => {}
+            Err(e) if turn.defer(&e) => {}
             Err(e) => return Err(e.into()),
         }
         Ok(false)
@@ -178,15 +184,13 @@ impl Flowers {
         Ok(())
     }
     /// The first patch names the request. Any other patch can keep it live.
-    /// Return true while this group occupies the shared transfer lane.
-    pub(super) fn update(
+    pub(super) fn schedule(
         &mut self,
         visitor: Option<RegionId>,
         lib: &mut Library,
         renderer: &mut WindowRenderer,
         collect: &mut bool,
-        blocked: &mut bool,
-    ) -> Result<bool> {
+    ) -> Result<Lane> {
         let ticket = self.slot.requests().next();
         let Some(r) = ticket else {
             if let Some((_, stale)) = self.io.try_finish()? {
@@ -200,12 +204,12 @@ impl Flowers {
                     self.slot.cancel(req);
                 }
             }
-            return Ok(false);
+            return Ok(Lane::Free);
         };
         if let Some(u) = &mut self.upload
             && !u.poll(renderer)?
         {
-            return Ok(true);
+            return Ok(Lane::Busy);
         }
         if visitor.is_none() {
             if self.slot.cancel(r) {
@@ -222,46 +226,56 @@ impl Flowers {
                     self.counts[1] += 1;
                 }
             }
-            return Ok(*collect);
+            return Ok(if *collect { Lane::Busy } else { Lane::Free });
         }
         if !self.slot.loading(r) {
-            return Ok(false);
+            return Ok(Lane::Free);
         }
-        if self.stage.is_none() {
-            if self.upload.is_none() {
-                let Some((request, data)) = self.io.try_finish()? else {
-                    return Ok(false);
-                };
-                if request != r {
-                    return Ok(false);
-                }
-                let sources = match data {
-                    Ok(s) => s,
-                    Err(e) => {
-                        eprintln!("flower assets: {e}");
-                        self.slot.publish(r, 0, || Ok::<_, ()>(None)).unwrap();
-                        return Ok(false);
-                    }
-                };
-                renderer.check_texture_support(desc(), true)?;
-                self.upload = Some(Textures {
-                    sources,
-                    images: [None, None],
-                    chunk: TextureUpload::new(desc()),
-                    ticket: None,
-                });
+        if self.stage.is_none() && self.upload.is_none() {
+            let Some((request, data)) = self.io.try_finish()? else {
+                return Ok(Lane::Free);
+            };
+            if request != r {
+                return Ok(Lane::Free);
             }
-            if !self.upload.as_mut().unwrap().submit(renderer, blocked)? {
-                return Ok(true);
+            let sources = match data {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("flower assets: {e}");
+                    self.slot.publish(r, 0, || Ok::<_, ()>(None)).unwrap();
+                    return Ok(Lane::Free);
+                }
+            };
+            renderer.check_texture_support(desc(), true)?;
+            self.upload = Some(Textures {
+                sources,
+                images: [None, None],
+                chunk: TextureUpload::new(desc()),
+                ticket: None,
+            });
+        }
+        Ok(Lane::Ready(r))
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        r: Request,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+        turn: &mut Turn,
+    ) -> Result<()> {
+        if self.stage.is_none() {
+            if !self.upload.as_mut().unwrap().submit(renderer, turn)? {
+                return Ok(());
             }
             let models = self.upload.take().unwrap().stage(lib)?;
             let candidate = AssetCandidate::new(&lib.meshes, &lib.materials, &models.objects())?;
             self.stage = Some((models, candidate));
         }
         let (_, candidate) = self.stage.as_mut().unwrap();
-        match renderer.poll_candidate(candidate, &mut lib.meshes, &mut lib.materials, BUDGET) {
-            Ok(v) if v.is_pending() => return Ok(true),
-            Err(e) if retry(&e, blocked) => return Ok(true),
+        match renderer.poll_candidate(candidate, &mut lib.meshes, &mut lib.materials, turn.budget) {
+            Ok(v) if v.is_pending() => return Ok(()),
+            Err(e) if turn.defer(&e) => return Ok(()),
             Err(e) => return Err(e.into()),
             Ok(_) => {}
         }
@@ -279,7 +293,7 @@ impl Flowers {
         {
             self.counts[0] += 1;
         }
-        Ok(true)
+        Ok(())
     }
     #[cfg(feature = "capture")]
     pub(super) fn report(&self) {

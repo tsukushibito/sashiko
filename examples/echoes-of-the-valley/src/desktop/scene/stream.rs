@@ -10,42 +10,19 @@ use sashiko_renderer::{
     pipeline::{AssetCandidate, RetireAssets, UploadBudget},
 };
 
+mod budget;
 mod flowers;
-const BUDGET: UploadBudget = UploadBudget {
-    bytes: 1024 * 1024,
-    submissions: 1,
-};
+use budget::{Admission, Turn, Work};
+#[cfg(feature = "capture")]
+use budget::{IO, TILE};
+
+const IO_SLOTS: usize = 2;
 const CELLS: usize = 9;
 const PARTS: usize = 5;
 pub(super) const SLOTS: usize = (CELLS + 1) * PARTS + 2;
 const DIFFUSE: usize = 16384;
 const SPECULAR: usize = 349184;
 const ALBEDO: usize = 349524;
-// Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
-// Images, generated geometry and a material are all charged before I/O.
-const IO: u64 = (8 * 3 + (TUFTS + CLUSTERS) * 4 + ALBEDO + 4 + DIFFUSE + SPECULAR) as u64;
-const GPU: u64 = ((2601 * 2 + TUFTS * 18 + CLUSTERS * 78) * VERTEX_BYTES
-    + (15000 * 2 + TUFTS * 18 + CLUSTERS * 144) * 4
-    + MATERIAL_BYTES
-    + ALBEDO
-    + DIFFUSE
-    + SPECULAR) as u64;
-const TILE: StreamCost = StreamCost {
-    cpu_bytes: GPU + 2 * 1024 * 1024,
-    gpu_bytes: GPU,
-    io_bytes: 0,
-    upload_bytes: 0,
-    cpu_micros: 0,
-};
-const MIB: u64 = 1024 * 1024;
-const LIMITS: StreamCost = StreamCost {
-    cpu_bytes: 120 * MIB,
-    gpu_bytes: 96 * MIB,
-    io_bytes: 2 * IO,
-    upload_bytes: BUDGET.bytes,
-    cpu_micros: 1200,
-};
-
 fn textures() -> [ImageDesc; 3] {
     let mut color = ImageDesc::rgba8_srgb(256, 256);
     color.mip_levels = 9;
@@ -147,18 +124,6 @@ impl Decoded {
     }
 }
 
-fn retry(e: &AssetPrepareError, blocked: &mut bool) -> bool {
-    *blocked = e.capacity().is_some_and(|c| {
-        matches!(
-            c.recovery(),
-            CapacityRecovery::Poll
-                | CapacityRecovery::ReleaseResults
-                | CapacityRecovery::ReleaseOwners
-        )
-    });
-    *blocked
-}
-
 struct Upload {
     request: Request,
     data: Decoded,
@@ -177,18 +142,21 @@ impl Upload {
         }
         Ok(true)
     }
-    fn advance(&mut self, renderer: &mut WindowRenderer, blocked: &mut bool) -> Result<bool> {
+    fn advance(&mut self, renderer: &mut WindowRenderer, turn: &mut Turn) -> Result<bool> {
         for (i, desc) in textures().into_iter().enumerate().skip(self.next) {
             let Some(bytes) = self.data.bytes(i) else {
                 continue;
             };
+            if bytes.len() as u64 > turn.budget.bytes {
+                return Err("terrain image exceeds one transfer".into());
+            }
             match renderer.upload_texture_mips("valley maps", desc, 0..desc.mip_levels, bytes) {
                 Ok((ticket, image)) => {
                     self.ticket = Some(ticket);
                     self.images[i] = Some(image);
                     self.next = i + 1;
                 }
-                Err(e) if retry(&e, blocked) => {}
+                Err(e) if turn.defer(&e) => {}
                 Err(e) => return Err(e.into()),
             }
             return Ok(false);
@@ -258,6 +226,30 @@ struct Patch {
 }
 
 impl Patch {
+    fn draw_terrain(&mut self, visible: &mut Vec<RenderObject>) {
+        for mut terrain in self.parts[..2].iter().copied() {
+            terrain.transform = terrain.transform.with_terrain_morph(self.morph);
+            visible.push(terrain);
+        }
+        self.morph = self.morph.saturating_sub(17);
+    }
+
+    fn draw_meadow(&self, cell: RegionId, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
+        if self.parts.len() != PARTS {
+            return;
+        }
+        let center = at([(cell.x - 2) as f32 * 100., (cell.z - 2) as f32 * 100.]);
+        let distance = (view.focus - center).length();
+        for (mut part, range) in self.parts[2..].iter().copied().zip([115., 105., 105.]) {
+            let coverage = fade(distance, range * view.scale);
+            if coverage > 0 {
+                part.transform = part.transform.with_lod_coverage(coverage, false);
+                part.casts_shadow &= distance < 65. * view.scale;
+                visible.push(part);
+            }
+        }
+    }
+
     fn retire(
         self,
         lib: &mut Library,
@@ -298,8 +290,9 @@ pub(super) struct Cover {
     transfer: Option<Transfer>,
     paints: [MaterialHandle; 4],
     collect: bool,
-    pub(super) blocked: bool,
-    pub(super) pressure: u8,
+    retiring: usize,
+    retry: Option<Turn>,
+    pressure: u8,
     #[cfg(feature = "capture")]
     admitted: u64,
     #[cfg(feature = "capture")]
@@ -322,13 +315,14 @@ impl Cover {
         let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
         Ok(Self {
             models: flowers::Flowers::open(folder)?,
-            io: RegionLoader::with_payload(2.try_into()?, move |r, s| {
+            io: RegionLoader::with_payload(IO_SLOTS.try_into()?, move |r, s| {
                 Decoded::read(&root, r, s, palette).map_err(|e| e.to_string())
             })?,
             cells: Regions::new(CELLS),
             paints: [palette.soil, palette.cliff, grass, petals],
             collect: false,
-            blocked: false,
+            retiring: 0,
+            retry: None,
             pressure: 0,
             #[cfg(feature = "capture")]
             admitted: 0,
@@ -377,6 +371,7 @@ impl Cover {
             if self.transfer.as_ref().is_some_and(|t| t.request == request) {
                 let mut t = self.transfer.take().unwrap();
                 t.patch.retire(lib, renderer, Some(&mut t.candidate))?;
+                self.retiring += 1;
                 self.collect = true;
             }
             #[cfg(feature = "capture")]
@@ -388,6 +383,7 @@ impl Cover {
                 .retire(request)
                 .unwrap()
                 .retire(lib, renderer, None)?;
+            self.retiring += 1;
             self.collect = true;
             #[cfg(feature = "capture")]
             {
@@ -397,16 +393,17 @@ impl Cover {
         Ok(())
     }
 
-    pub(super) fn update(
-        &mut self,
-        g: &Game,
-        focus: Vec3,
-        lib: &mut Library,
-        renderer: &mut WindowRenderer,
-    ) -> Result<()> {
-        self.blocked = false;
-        let here = id(focus);
-        let old = self.cells.requests().find(|&r| {
+    // A long frame reduces speculative work for the next twelve frames.
+    pub(super) fn pace(&mut self, interval: Duration) {
+        self.pressure = if interval > Duration::from_millis(25) && self.pressure == 0 {
+            12
+        } else {
+            self.pressure.saturating_sub(1)
+        };
+    }
+
+    fn obsolete(&self, g: &Game, here: RegionId) -> Option<Request> {
+        self.cells.requests().find(|&r| {
             let cell = r.region();
             !here.neighbors_or_same(cell)
                 || !g.world.active(cell)
@@ -418,24 +415,19 @@ impl Cover {
                     .transfer
                     .as_ref()
                     .is_some_and(|t| t.request == r && !current(g, cell, &t.patch.surface))
-        });
-        if let Some(r) = old {
-            return self.unload(r, lib, renderer);
-        }
-        let mut budget = StreamBudget::new(LIMITS);
-        // Hold one extra slot for the retiring version. Device pools also
-        // enforce the real last-use fence and can reject a new transfer.
-        let used = self.cells.requests().count() as u64 + 1;
-        if !budget.admit(TILE, used) {
-            return Err("resident terrain exceeds configured budget".into());
-        }
-        // One serialized poll/transfer is reserved even during backpressure.
-        let upload_budget = UploadBudget {
-            bytes: budget.remaining().upload_bytes,
-            submissions: 1,
-        };
-        let critical = !self.cells.requests().any(|r| r.region() == here);
-        let mut admitted_current = false;
+        })
+    }
+
+    fn admit(&mut self, g: &Game, focus: Vec3, here: RegionId) -> Result<UploadBudget> {
+        let needs_current = !self.cells.requests().any(|r| r.region() == here);
+        let mut admission = Admission::new(
+            self.cells.resident().count(),
+            self.io.available(),
+            self.upload.is_some() || self.transfer.is_some(),
+            self.retiring,
+            needs_current,
+            self.pressure,
+        )?;
         for region in g
             .world
             .priority(focus)
@@ -451,26 +443,13 @@ impl Cover {
             if self.cells.requests().any(|r| r.region() == region) {
                 continue;
             }
-            let speculative = region != here;
-            let cost = StreamCost {
-                io_bytes: IO,
-                cpu_micros: if speculative { 650 } else { 350 },
-                ..TILE
-            };
-            // Under pressure, keep draining polls and start the current
-            // cell immediately. Allow periodic background work to avoid starvation.
-            if (speculative
-                && ((critical && !admitted_current)
-                    || self.pressure > 0 && !self.pressure.is_multiple_of(4)))
-                || !budget.admit(cost, 1)
-            {
+            if !admission.request(region == here) {
                 #[cfg(feature = "capture")]
                 {
                     self.deferred += 1;
                 }
                 break;
             }
-            admitted_current |= region == here;
             let request = self.cells.request(region).expect("at most nine neighbors");
             if !self.io.try_start_with(request, surface.clone())? {
                 self.cells.cancel(request);
@@ -481,47 +460,125 @@ impl Cover {
                 self.admitted += IO;
             }
         }
+        Ok(admission.into_upload_budget())
+    }
+
+    fn collect_retired(
+        &mut self,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<bool> {
         if self.collect {
             if renderer.collect_assets(&mut lib.meshes, &mut lib.materials)? != 0 {
-                return Ok(());
+                return Ok(false);
             }
+            // Native pools still enforce last use by draws after transfers finish.
             self.collect = false;
+            self.retiring = 0;
         }
-        if self.transfer.is_none() && self.upload.is_none() {
-            let visitor = self.cells.resident().find_map(|(r, p)| {
-                p.flowers
-                    .iter()
-                    .any(|f| (f.pos - focus).length() < 85.)
-                    .then_some(r.region())
-            });
-            if self
-                .models
-                .update(visitor, lib, renderer, &mut self.collect, &mut self.blocked)?
-            {
-                return Ok(());
-            }
+        Ok(true)
+    }
+
+    fn schedule(
+        &mut self,
+        focus: Vec3,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<Option<Work>> {
+        if self.upload.is_some() || self.transfer.is_some() {
+            return Ok(Some(Work::Terrain));
         }
+        let visitor = self.cells.resident().find_map(|(r, p)| {
+            p.flowers
+                .iter()
+                .any(|f| (f.pos - focus).length() < 85.)
+                .then_some(r.region())
+        });
+        match self
+            .models
+            .schedule(visitor, lib, renderer, &mut self.collect)?
+        {
+            flowers::Lane::Ready(r) => return Ok(Some(Work::Flowers(r))),
+            flowers::Lane::Busy => return Ok(None),
+            flowers::Lane::Free => {}
+        }
+        let Some((request, result)) = self.io.try_finish()? else {
+            return Ok(None);
+        };
+        if !self.cells.loading(request) {
+            return Ok(None);
+        }
+        let data = result?;
+        #[cfg(feature = "capture")]
+        if data.plants.is_none() || data.light.is_none() || data.material.is_none() {
+            self.counts[4] += 1;
+        }
+        self.upload = Some(Upload {
+            request,
+            data,
+            next: 0,
+            ticket: None,
+            images: [None, None, None],
+        });
+        Ok(Some(Work::Terrain))
+    }
+
+    pub(super) fn update(
+        &mut self,
+        g: &Game,
+        focus: Vec3,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        self.retry = None;
+        let here = id(focus);
+        if let Some(old) = self.obsolete(g, here) {
+            return self.unload(old, lib, renderer);
+        }
+        let budget = self.admit(g, focus, here)?;
+        if self.collect_retired(lib, renderer)?
+            && let Some(work) = self.schedule(focus, lib, renderer)?
+        {
+            self.transfer_once(Turn::new(work, budget), g, lib, renderer)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retry_transfer(
+        &mut self,
+        g: &Game,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        if let Some(turn) = self.retry.take() {
+            self.transfer_once(turn, g, lib, renderer)?;
+        }
+        Ok(())
+    }
+
+    fn transfer_once(
+        &mut self,
+        mut turn: Turn,
+        g: &Game,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        match turn.work {
+            Work::Terrain => self.advance_terrain(&mut turn, g, lib, renderer)?,
+            Work::Flowers(r) => self.models.advance(r, lib, renderer, &mut turn)?,
+        }
+        self.retry = turn.retry();
+        Ok(())
+    }
+
+    fn advance_terrain(
+        &mut self,
+        turn: &mut Turn,
+        g: &Game,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
         if self.transfer.is_none() {
-            if self.upload.is_none() {
-                let Some((request, result)) = self.io.try_finish()? else {
-                    return Ok(());
-                };
-                if !self.cells.loading(request) {
-                    return Ok(());
-                }
-                let data = result?;
-                #[cfg(feature = "capture")]
-                if data.plants.is_none() || data.light.is_none() || data.material.is_none() {
-                    self.counts[4] += 1;
-                }
-                self.upload = Some(Upload {
-                    request,
-                    data,
-                    next: 0,
-                    ticket: None,
-                    images: [None, None, None],
-                });
-            }
             let u = self.upload.as_mut().unwrap();
             if !u.poll(renderer)? {
                 return Ok(());
@@ -531,20 +588,30 @@ impl Cover {
                 self.upload = None;
                 return Ok(());
             }
-            if !u.advance(renderer, &mut self.blocked)? {
+            if !u.advance(renderer, turn)? {
                 return Ok(());
             }
             self.transfer = Some(self.upload.take().unwrap().stage(lib, self.paints)?);
         }
+        self.publish_terrain(turn, g, lib, renderer)
+    }
+
+    fn publish_terrain(
+        &mut self,
+        turn: &mut Turn,
+        g: &Game,
+        lib: &mut Library,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
         let t = self.transfer.as_mut().unwrap();
         match renderer.poll_candidate(
             &mut t.candidate,
             &mut lib.meshes,
             &mut lib.materials,
-            upload_budget,
+            turn.budget,
         ) {
             Ok(poll) if poll.is_pending() => return Ok(()),
-            Err(e) if retry(&e, &mut self.blocked) => return Ok(()),
+            Err(e) if turn.defer(&e) => return Ok(()),
             Err(e) => return Err(e.into()),
             Ok(_) => {}
         }
@@ -578,19 +645,23 @@ impl Cover {
             None
         }
     }
-    pub(super) fn placements<'a>(&'a self, g: &'a Game) -> impl Iterator<Item = Placement> + 'a {
+    pub(super) fn draw_placements(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
         let pieces = self.models.pieces();
-        self.cells
-            .resident()
-            .filter(move |(r, p)| current(g, r.region(), &p.surface))
-            .flat_map(move |(_, p)| {
-                p.placements.iter().copied().chain(
-                    pieces
-                        .into_iter()
-                        .flat_map(|models| p.flowers.iter().map(move |f| f.place(models))),
-                )
-            })
+        for (r, patch) in self.cells.resident_mut() {
+            if !current(view.game, r.region(), &patch.surface) {
+                continue;
+            }
+            for item in &mut patch.placements {
+                view.append(item, visible);
+            }
+            if let Some(models) = pieces {
+                for flower in &patch.flowers {
+                    view.append(&mut flower.place(models), visible);
+                }
+            }
+        }
     }
+
     #[cfg(feature = "editor")]
     pub(super) fn inspect(&self, g: &Game, e: &mut super::super::editor::Editor) {
         e.ready = std::array::from_fn(|i| self.ready(g, cell(i)));
@@ -600,48 +671,15 @@ impl Cover {
             .filter(|&r| self.cells.loading(r))
             .count();
     }
-    pub(super) fn draw(
-        &mut self,
-        g: &Game,
-        focus: Vec3,
-        high: bool,
-        focal: f32,
-        visible: &mut Vec<RenderObject>,
-    ) {
-        for (r, p) in self.cells.resident_mut() {
-            let cell = r.region();
-            if !current(g, cell, &p.surface) {
-                continue;
-            }
-            for mut terrain in p.parts[..2].iter().copied() {
-                terrain.transform = terrain.transform.with_terrain_morph(p.morph);
-                visible.push(terrain);
-            }
-            p.morph = p.morph.saturating_sub(17);
-            for item in &mut p.placements {
-                if let Some(rock) = &mut item.rock {
-                    let depth = (item.pos - g.view.eye).dot(g.view.forward);
-                    rock.blend =
-                        rock.state
-                            .select(rock.error, focal, depth, if high { 1.4 } else { 2. });
-                }
-            }
-            if p.parts.len() == PARTS {
-                let distance =
-                    (focus - at([(cell.x - 2) as f32 * 100., (cell.z - 2) as f32 * 100.])).length();
-                let scale = if high { 1.45 } else { 1. };
-                for (i, mut part) in p.parts[2..].iter().copied().enumerate() {
-                    let limit = if i == 0 { 115. } else { 105. } * scale;
-                    let coverage = fade(distance, limit);
-                    if coverage > 0 {
-                        part.transform = part.transform.with_lod_coverage(coverage, false);
-                        part.casts_shadow &= distance < 65. * scale;
-                        visible.push(part);
-                    }
-                }
+    pub(super) fn draw_terrain(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
+        for (r, patch) in self.cells.resident_mut() {
+            if current(view.game, r.region(), &patch.surface) {
+                patch.draw_terrain(visible);
+                patch.draw_meadow(r.region(), view, visible);
             }
         }
     }
+
     #[cfg(feature = "capture")]
     pub(super) fn complete(&self, g: &Game, focus: Vec3) -> bool {
         id(focus)

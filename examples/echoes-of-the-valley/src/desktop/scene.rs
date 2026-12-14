@@ -31,10 +31,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sashiko_renderer::model::{LodBlend, ScreenLod};
-fn fade(distance: f32, limit: f32) -> u8 {
-    (((limit - distance) / (limit * 0.14).max(1.)).clamp(0., 1.) * 255.).round() as u8
-}
+mod lod;
+use lod::{LodView, RockLod, fade};
 mod actors;
 mod effects;
 mod grove;
@@ -54,13 +52,6 @@ impl Piece {
     }
 }
 
-#[derive(Clone, Copy)]
-struct RockLod {
-    coarse: bool,
-    error: f32,
-    state: ScreenLod,
-    blend: LodBlend,
-}
 #[derive(Clone, Copy)]
 struct Placement {
     rock: Option<RockLod>,
@@ -415,27 +406,12 @@ impl View {
         self.cover.prepare(&mut assets);
         assets
     }
-    // A long frame reduces speculative work for the next twelve frames.
     pub fn pace(&mut self, interval: Duration) {
-        self.cover.pressure = if interval > Duration::from_millis(25) && self.cover.pressure == 0 {
-            12
-        } else {
-            self.cover.pressure.saturating_sub(1)
-        };
+        self.cover.pace(interval);
     }
-    // WindowHost retries drawing without advancing the game. Retry only
-    // blocked work. A published patch enters the next normal visible set.
-    pub fn retry_transfer(
-        &mut self,
-        g: &Game,
-        menu: &super::Menu,
-        renderer: &mut WindowRenderer,
-    ) -> Result<()> {
-        if self.cover.blocked {
-            self.cover
-                .update(g, menu.focus(g), &mut self.lib, renderer)?;
-        }
-        Ok(())
+
+    pub fn retry_transfer(&mut self, g: &Game, renderer: &mut WindowRenderer) -> Result<()> {
+        self.cover.retry_transfer(g, &mut self.lib, renderer)
     }
 
     pub fn sync(
@@ -458,8 +434,8 @@ impl View {
         }
         let v = &mut self.visible;
         v.clear();
-        let focal = height as f32 * 0.5 / 29_f32.to_radians().tan();
-        self.cover.draw(g, focus, high, focal, v);
+        let view = LodView::new(g, focus, height, high);
+        self.cover.draw_terrain(&view, v);
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {
                 self.palette.draw(g.world.layout(), item, v);
@@ -495,64 +471,10 @@ impl View {
                 v.push(self.landscape[i].o);
             }
         }
-        for item in self.landscape[25..]
-            .iter()
-            .copied()
-            .chain(self.cover.placements(g))
-        {
-            let d = (item.pos - focus).length();
-            let scale = if high { 1.45 } else { 1. };
-            if d < item.near * scale || d > item.far * scale {
-                continue;
-            }
-            if item.sway && !g.world.active(id(item.pos)) {
-                continue;
-            }
-            let mut o = item.o;
-            if item.sway {
-                use std::hash::{DefaultHasher, Hash, Hasher};
-                let mut key = DefaultHasher::new();
-                (item.pos.to_array().map(f32::to_bits), o.mesh).hash(&mut key);
-                o.motion = Some(temporal::MotionId {
-                    instance: key.finish(),
-                    generation: 1,
-                });
-                let t = 0.037 * g.clock as f32 + item.pos.x() * 0.53 + item.pos.z() * 0.3;
-                let p = o.transform.transform_point([0.; 3]);
-                let axis = |a: Vec3| {
-                    Vec3::from_array(o.transform.transform_point(a.to_array()))
-                        - Vec3::from_array(p)
-                };
-                let y = axis(Vec3::Y);
-                o.transform = basis(
-                    p.into(),
-                    axis(Vec3::X),
-                    y + Vec3::X * y.length() * (t.sin() * 0.07),
-                    axis(Vec3::Z),
-                );
-            }
-            if let Some(RockLod { coarse, blend, .. }) = item.rock {
-                if (coarse && blend.fine == 255) || (!coarse && blend.fine == 0) {
-                    continue;
-                }
-                o.transform = o.transform.with_lod_coverage(blend.fine, coarse);
-                o.casts_shadow &= coarse != blend.fine_shadow;
-                if coarse && blend.fine == 0 {
-                    let coverage = fade(d, item.far * scale);
-                    if coverage == 0 {
-                        continue;
-                    }
-                    o.transform = o.transform.with_lod_coverage(coverage, false);
-                }
-            } else {
-                let coverage = fade(d, item.far * scale);
-                if coverage == 0 {
-                    continue;
-                }
-                o.transform = o.transform.with_lod_coverage(coverage, false);
-            }
-            v.push(o);
+        for item in &mut self.landscape[25..] {
+            view.append(item, v);
         }
+        self.cover.draw_placements(&view, v);
         self.actors.animate(g, &mut self.lib.meshes, v)?;
         Ok(())
     }

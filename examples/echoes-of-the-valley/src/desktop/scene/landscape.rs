@@ -62,7 +62,7 @@ impl Palette {
         let mut place = |piece: Piece,
                          pos: Vec3,
                          transform: Transform,
-                         rock: Option<(bool, f32)>,
+                         rock: Option<RockLod>,
                          far: f32,
                          sway: bool| {
             if id(pos) != r {
@@ -73,15 +73,7 @@ impl Palette {
                 o.casts_shadow = false;
             }
             world.push(Placement {
-                rock: rock.map(|(coarse, error)| RockLod {
-                    coarse,
-                    error,
-                    state: ScreenLod::default(),
-                    blend: LodBlend {
-                        fine: 255,
-                        fine_shadow: true,
-                    },
-                }),
+                rock,
                 o,
                 pos,
                 near: 0.,
@@ -107,8 +99,14 @@ impl Palette {
                     if size.x() < 5. {
                         // Artist estimate of displacement at unit scale.
                         let error = 0.025 * size.x().max(size.y()).max(size.z());
-                        place(near_rock, p, t, Some((false, error)), 174., false);
-                        place(ridge, p, t, Some((true, error)), 174., false);
+                        place(
+                            near_rock,
+                            p,
+                            t,
+                            Some(RockLod::new(ridge, error)),
+                            174.,
+                            false,
+                        );
                     } else {
                         place(ridge, p, t, None, 410., false);
                     }
