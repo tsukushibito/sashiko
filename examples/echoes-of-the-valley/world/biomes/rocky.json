@@ -1,0 +1,24 @@
+{
+  "name": "岩稜",
+  "color": [
+    144,
+    125,
+    119
+  ],
+  "priority": 30,
+  "blend_m": 4,
+  "conditions": {
+    "slope": {
+      "min": 32,
+      "max": 90,
+      "falloff": 12
+    }
+  },
+  "surface": {
+    "rock": 1
+  },
+  "properties": {
+    "dust": 0.03,
+    "mist": 0.11
+  }
+}

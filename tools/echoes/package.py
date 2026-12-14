@@ -24,13 +24,13 @@ def generation(read):
     if sha256(raw).hexdigest() != revision:
         raise ValueError("damaged world index")
     manifest = json.loads(raw)
-    if manifest["version"] != 1:
+    if manifest["version"] != 2:
         raise ValueError("unsupported world version")
     files = ["current", index]
     for chunk in manifest["chunks"]:
         x, z = chunk["cell"]
         layer = chunk["layer"]
-        if (layer not in ("terrain", "placements")
+        if (layer not in ("terrain", "placements", "biomes")
                 or not all(type(v) is int and 0 <= v <= 65535 for v in (x, z))):
             raise ValueError("invalid chunk address")
         name = f"{revision}/{x}-{z}-{layer}.bin"
@@ -39,6 +39,30 @@ def generation(read):
                 or sha256(data).hexdigest() != chunk["hash"]):
             raise ValueError(f"invalid world chunk {name}")
         files.append(name)
+    if manifest.get("pages"):
+        prefix = revision + "/surface/"
+        directory = prefix + "pages.json"
+        raw = read(directory)
+        if sha256(raw).hexdigest() != manifest["pages"]:
+            raise ValueError("damaged virtual surface directory")
+        files.append(directory)
+        pages = json.loads(raw)
+        if (pages["version"], pages["tiles"], pages["side"], pages["gutter"], pages["planes"]) != (
+                1, manifest["grid"]["dimensions"], 128, 2, 2):
+            raise ValueError("illegal virtual surface layout")
+        width, height = pages["tiles"]
+        hashes = iter(pages["hashes"])
+        for mip in range((max(width, height) - 1).bit_length() + 1):
+            for z in range(height):
+                for x in range(width):
+                    name = f"{prefix}{mip}-{x}-{z}.page"
+                    data = read(name)
+                    if len(data) != 128 * 128 * 8 or sha256(data).hexdigest() != next(hashes, None):
+                        raise ValueError(f"invalid virtual surface page {name}")
+                    files.append(name)
+            width, height = (width + 1) // 2, (height + 1) // 2
+        if list(hashes):
+            raise ValueError("unexpected virtual surface page")
     return revision, files
 
 

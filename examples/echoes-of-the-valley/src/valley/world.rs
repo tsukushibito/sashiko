@@ -119,7 +119,16 @@ pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
     let mut layers = source.layers.clone();
     if let Some(biomes) = &source.biomes {
         let fields = ValleyFields(Layout::from_layers(&layers)?);
-        layers.biomes = Some(std::sync::Arc::new(biomes.bake(&grid(), &fields)?));
+        let paging = biomes
+            .catalog
+            .paging
+            .ok_or_else(|| io::Error::other("missing valley surface paging"))?;
+        if paging.side != SURFACE_SIDE || paging.gutter != SURFACE_GUTTER {
+            return Err(io::Error::other("incorrect valley VT page layout"));
+        }
+        let map = biomes.bake(&grid(), &fields)?;
+        Landscape::check(&map)?;
+        layers.biomes = Some(Arc::new(map));
     }
     Ok(layers)
 }

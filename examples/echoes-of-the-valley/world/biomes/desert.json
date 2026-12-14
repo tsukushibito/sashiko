@@ -1,0 +1,25 @@
+{
+  "name": "砂漠",
+  "color": [
+    223,
+    165,
+    80
+  ],
+  "priority": 5,
+  "blend_m": 14,
+  "conditions": {
+    "moisture": {
+      "min": -2,
+      "max": 0.31,
+      "falloff": 0.15
+    }
+  },
+  "surface": {
+    "sand": 0.96,
+    "rock": 0.04
+  },
+  "properties": {
+    "dust": 0.9,
+    "mist": 0
+  }
+}

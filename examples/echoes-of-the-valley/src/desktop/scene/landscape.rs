@@ -171,7 +171,11 @@ pub(super) fn generate(
     folder: &Path,
     layout: &Layout,
 ) -> Result<(Vec<Placement>, Palette)> {
-    let sand = lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?;
+    let sand = if let Some(scene) = &layout.landscape {
+        lib.terrain(scene, None)?
+    } else {
+        lib.paint("gravelly_sand", [0.86, 0.72, 0.54], 0.)?
+    };
     let stone = lib.paint("cliff_side", [0.95, 0.74, 0.58], 0.)?;
     let slab = lib.shape(cube()?, stone)?;
     let rock = lib.shape(globe(true)?, stone)?;

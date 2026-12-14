@@ -64,17 +64,36 @@ struct Placement {
 struct Maps {
     images: BTreeMap<&'static str, ManagedImage>,
     environment: EnvironmentMaps,
+    roots: [Option<sashiko::asset::Digest>; 2],
 }
 
 impl Maps {
     fn load(
         folder: &Path,
         renderer: &mut WindowRenderer,
+        worlds: [Option<&world::Landscape>; 2],
         fx: Option<&effects::Effects>,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
         let mut raw = vec![];
+        let roots = worlds.map(|m| m.map(|w| w.revision));
+        for (scene, name) in worlds.into_iter().zip(["base-surface", "proposed-surface"]) {
+            use sashiko::asset::vt::PageProducer;
+            if let Some(scene) = scene {
+                let pages = scene.archive.layout();
+                let [w, h] = pages.extent();
+                raw.push((
+                    name,
+                    ImageDesc::rgba8(w, h),
+                    scene.surface_page(pages.root())?,
+                    0,
+                ));
+            }
+        }
+        let virtual_terrain = roots.iter().any(Option::is_some);
         for name in [
+            "ground",
+            "ground-normal",
             "gravelly_sand",
             "gravelly_sand-normal",
             "cliff_side",
@@ -88,6 +107,9 @@ impl Maps {
             "traveller",
         ] {
             if name == "valley-fx" && fx.is_none() {
+                continue;
+            }
+            if name.starts_with("ground") && !virtual_terrain {
                 continue;
             }
             let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
@@ -132,7 +154,7 @@ impl Maps {
             ));
         }
         let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
-        stream::reserve_images(&mut descs);
+        stream::reserve_images(&mut descs, virtual_terrain);
         #[cfg(feature = "review")]
         if let Some(extent) = studio {
             sashiko_world_review::desktop::Textures::reserve(&mut descs, extent);
@@ -178,6 +200,7 @@ impl Maps {
         Ok(Self {
             images,
             environment,
+            roots,
         })
     }
 }
@@ -188,6 +211,48 @@ struct Library {
     maps: Maps,
 }
 impl Library {
+    fn terrain(
+        &mut self,
+        scene: &world::Landscape,
+        detail: Option<([u16; 2], &ManagedImage)>,
+    ) -> Result<MaterialHandle> {
+        use sashiko::asset::vt::{PageKey, PageProducer};
+        use sashiko_renderer::material::TerrainParams;
+        let i = self
+            .maps
+            .roots
+            .iter()
+            .position(|&r| r == Some(scene.revision))
+            .ok_or("VT generation not prepared")?;
+        let root = &self.maps.images[["base-surface", "proposed-surface"][i]];
+        let layout = scene.archive.layout();
+        let key = detail.map_or(layout.root(), |(xy, _)| PageKey::leaf(xy));
+        let (page, image) = layout
+            .resolve(key, |k| {
+                if k == layout.root() {
+                    Some(root)
+                } else {
+                    detail.map(|(_, image)| image)
+                }
+            })
+            .ok_or("missing resident VT root")?;
+        let transform = |page| -> Result<[f32; 4]> {
+            let [sx, sz, ox, oz] = layout.transform(page)?;
+            // Terrain UV repeats every 5 m and starts at world zero.
+            Ok([sx * 0.05, sz * 0.05, ox + 2.5 * sx, oz + 2.5 * sz])
+        };
+        Ok(self.materials.create_terrain(TerrainParams {
+            albedo: self.maps.images["ground"].snapshot().clone(),
+            normal_roughness: self.maps.images["ground-normal"].snapshot().clone(),
+            page: image.snapshot().clone(),
+            root: root.snapshot().clone(),
+            page_uv: transform(page)?,
+            root_uv: transform(layout.root())?,
+            gutter: layout.gutter(),
+            normal_strength: 0.7,
+            visualize: false,
+        })?)
+    }
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
         let [r, g, b] = color;
         let mut p = PbrParams::color([r, g, b, 1.]);
@@ -406,9 +471,16 @@ impl View {
             window_config,
             |_| Ok(()),
         )?;
+        #[cfg(feature = "review")]
+        let second = comparison
+            .and_then(|other| other.landscape.as_deref())
+            .filter(|v| Some(*v) != layout.landscape.as_deref());
+        #[cfg(not(feature = "review"))]
+        let second = None;
         let maps = Maps::load(
             folder,
             &mut renderer,
+            [layout.landscape.as_deref(), second],
             fx.as_ref(),
             #[cfg(feature = "review")]
             studio,
@@ -423,10 +495,15 @@ impl View {
         #[cfg(feature = "review")]
         let review = if let Some(other) = comparison {
             let mut alternate = [None; 25];
+            let ground = if let Some(scene) = second {
+                lib.terrain(scene, None)?
+            } else {
+                palette.soil
+            };
             for (i, slot) in alternate.iter_mut().enumerate() {
                 if layout.changed(other, cell(i)) {
                     let proxy = lib
-                        .shape(proxy(i, other)?, palette.soil)?
+                        .shape(proxy(i, other)?, ground)?
                         .object(Transform::IDENTITY);
                     prepared.push(proxy);
                     *slot = Some(proxy);
@@ -612,8 +689,7 @@ impl View {
                 .lighting(game, id(menu.focus(game)))
                 .unwrap_or(&self.lib.maps.environment),
         );
-        // Blend by camera location, keeping distant ridges in cool air and
-        // passing through amber dust near the western ruins.
+        // Use the same world-space mixture as the surface under the camera.
         let eye = game.view.eye;
         if self.post.active {
             let eye = frame.scene_view().camera.eye();
@@ -637,8 +713,19 @@ impl View {
             };
             frame.set_post_process(lens)?;
         }
-        let dust = 1. - dist(eye, [-158., 42.]) / 125.;
-        let mist = 1. - dist(eye, [160., 10.]) / 96.;
+        let (dust, mist) = game
+            .world
+            .layout()
+            .landscape
+            .as_ref()
+            .and_then(|scene| scene.map.sample([eye.x(), eye.z()]))
+            .map(|sample| {
+                (
+                    sample.property("dust").clamp(0., 1.),
+                    sample.property("mist").clamp(0., 1.),
+                )
+            })
+            .unwrap_or((0., 0.));
         let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
         frame.set_atmosphere(
             self.air[0]

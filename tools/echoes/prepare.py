@@ -131,6 +131,38 @@ def cook(cache, out):
         texture(out, name, image)
     for name in ["cliff_side", "cliff_side-normal", "gravelly_sand", "gravelly_sand-normal"]:
         texture(out, name, Image.open(cache / (name + ".jpg")).convert("RGBA"))
+    terrain_palette(cache, out)
+
+
+def terrain_palette(cache, out):
+    """Independent mips and wrapped borders for a 4x2 terrain atlas."""
+    names = ["gravelly_sand", "cliff_side", "forrest_ground_03", "aerial_grass_rock", "snow_01"]
+    # Match the old valley's sand and stone tints. Scale albedo in linear light.
+    tints = [(0.86, 0.72, 0.54), (0.95, 0.74, 0.58), (0.91, 1, 0.83),
+             (0.72, 1, 0.62), (0.91, 0.97, 1)]
+    def load(name, normal):
+        if normal:
+            rgb = Image.open(cache / (name + "-normal.jpg")).convert("RGBA")
+            rough = cache / (name + "-rough.jpg")
+            rgb.putalpha(Image.open(rough).convert("L") if rough.exists() else 214)
+            return rgb
+        src = np.asarray(Image.open(cache / (name + ".jpg")).convert("RGB"), np.float32)
+        tinted = src * np.power(tints[names.index(name)], 1 / 2.2)
+        return Image.fromarray(np.rint(tinted).astype(np.uint8)).convert("RGBA")
+    for normal, output in [(False, "ground"), (True, "ground-normal")]:
+        sources = [load(name, normal) for name in names]
+        with (out / (output + ".rgba")).open("wb") as stream:
+            stream.write(struct.pack("<III", 2048, 1024, 5))
+            for side in [512, 256, 128, 64, 32]:
+                gutter = side // 32
+                inner = side - 2 * gutter
+                atlas = np.zeros((side * 2, side * 4, 4), np.uint8)
+                for i, source in enumerate(sources):
+                    data = source.resize((inner, inner), Image.Resampling.BOX)
+                    x, y = i % 4 * side, i // 4 * side
+                    atlas[y:y+side, x:x+side] = np.pad(
+                        np.asarray(data), ((gutter, gutter), (gutter, gutter), (0, 0)), mode="wrap")
+                stream.write(atlas.tobytes())
 
 
 def region_assets(out):

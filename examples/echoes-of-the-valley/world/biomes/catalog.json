@@ -1,0 +1,40 @@
+{
+  "seed": 6318,
+  "paging": {
+    "side": 128,
+    "gutter": 2
+  },
+  "materials": [
+    "sand",
+    "rock",
+    "forest",
+    "grass",
+    "snow"
+  ],
+  "fallback": "grassland",
+  "fields": {
+    "temperature": {
+      "base": 10,
+      "gradient": [
+        0.01,
+        0.052
+      ],
+      "per_height": -0.58,
+      "noise": 1.8,
+      "wavelength_m": 51
+    },
+    "moisture": {
+      "base": 0.48,
+      "gradient": [
+        -0.0025,
+        -0.00096
+      ],
+      "noise": 0.14,
+      "wavelength_m": 48
+    },
+    "trail": {
+      "provider": "trail_distance"
+    }
+  },
+  "rules": {}
+}

@@ -113,7 +113,7 @@ fn parent_height(points: &[Vec3], index: usize) -> f32 {
     (points[index - d].y() + points[index + d].y()) * 0.5
 }
 
-pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
+pub fn plane(surface: &Surface) -> Result<(MeshData, Option<MeshData>)> {
     let grid = &surface.grid;
     let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
@@ -122,6 +122,12 @@ pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
         .enumerate()
         .map(|(i, &p)| terrain_sample(p, ground, [parent_height(grid.vertices(), i), 0.2]))
         .collect();
+    if surface.layout.landscape.is_some() {
+        return Ok((
+            MeshData::pbr(&vertices, grid.triangles().as_flattened())?,
+            None,
+        ));
+    }
     // Partition the actual collider triangles. Both materials share positions and normals.
     let mut soil = Vec::new();
     let mut cliff = Vec::new();
@@ -138,10 +144,10 @@ pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
     // the cliff/soil split change on every stroke without growing that pool.
     soil.resize(15000, 0);
     cliff.resize(15000, 0);
-    Ok([
+    Ok((
         MeshData::pbr(&vertices, &soil)?,
-        MeshData::pbr(&vertices, &cliff)?,
-    ])
+        Some(MeshData::pbr(&vertices, &cliff)?),
+    ))
 }
 pub fn cube() -> Result<MeshData> {
     let mut v = vec![];
