@@ -98,6 +98,8 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 ### 移動、経路、足の接地
 
+この往復例は[独自の物理エンジンへ移行する際の最初の比較場面](physics.md#acceptance)にも使う。区画公開後の経路と歩行をそろえ、接地結果と[現在のヒープ操作の件数](../verification/current.md#open-world)を比較する。
+
 - [CapsuleMotor](../../crates/sashiko-physics/src/backend/character.rs) はカプセル底の座標と、重力を含む 1 tick 分の要求変位を受け取る。`Character::advance` の並進を一度渡し、返された実移動量だけをゲームへ適用する。接地は解決後の支持面を使う。衝突メッシュは登録時に頂点・三角形を検査し、剛体の撤去後は古い ID を拒否する。登録や撤去の後、時間を進めずに問い合わせる前に `synchronize` を呼ぶ。
 - [ThirdPerson](../../crates/sashiko/src/space/third_person.rs) は、固定更新でカメラ相対入力、注視、重力、跳躍、回避、支持面の移動を一度のカプセル移動にまとめる。`MotionSettings` の更新周波数を物理に合わせる。移動先の床が未準備なら水平移動を止め、重力を継続する。解決後の変位から支持面の変位を除き、`Gait` の歩幅、足音と足の接地目標を得る。転送や落下復帰時は `reset` で支持面・速度・入力の猶予を破棄する。
 - [OrbitCamera](../../crates/sashiko/src/space/orbit.rs) は注視点から球を掃引する。障害物が近づいたときは即座に縮め、離れたときは指定の割合で距離を戻す。`physics` だけで視点を計算でき、`rendering` を加えると透視投影の `CameraView` を作れる。
