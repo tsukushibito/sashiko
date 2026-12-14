@@ -1,8 +1,12 @@
 //! Opt-in native acceptance of the public virtual texture APIs.
 #![cfg(all(feature = "scene-viewer", not(target_arch = "wasm32")))]
 
-#[path = "../../../crates/sashiko-renderer/examples/support/validation.rs"]
-mod validation;
+#[path = "virtual_textures/pbr.rs"]
+mod pbr;
+mod validation {
+    use sashiko_renderer::core as sashiko_renderer_core;
+    include!("../../../crates/sashiko-renderer/examples/support/validation.rs");
+}
 
 use sashiko_asset::vt::{
     AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy, VirtualPlan, VirtualTextures,
@@ -113,7 +117,7 @@ fn cycle(mut config: RuntimeConfig) -> PipelineResult<()> {
             let origin = offset(atlas.origin(slot).unwrap());
             let mut tile = vec![0; l.bytes()];
             source.produce(p, &mut tile)?;
-            for (y, line) in tile.chunks_exact(512).enumerate() {
+            for (y, line) in tile.as_chunks::<512>().0.iter().enumerate() {
                 let i = origin + y * width * 4;
                 assert_eq!(&bytes[i..i + 512], line);
             }

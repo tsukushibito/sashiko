@@ -1,4 +1,4 @@
-use sashiko_renderer::core::runtime::Runtime;
+use sashiko_renderer_core::runtime::Runtime;
 use std::error::Error;
 pub fn check_validation(runtime: Runtime) -> Result<(), Box<dyn Error>> {
     let strict = cfg!(feature = "development-validation");

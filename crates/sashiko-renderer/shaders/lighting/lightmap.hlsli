@@ -1,3 +1,4 @@
+#include "virtual_texture.hlsli"
 // Page texels contain linear diffuse irradiance for consecutive lighting keys.
 // Rectangles include a filtering gutter. The descriptor selects the page pair.
 #ifdef COMPACT_LIGHTMAP
@@ -160,7 +161,7 @@ float filtered_sky_visibility(uint4 masks, float2 t, float3 reflected, float3 no
     float4 weights = float4((1-t.x)*(1-t.y),t.x*(1-t.y),(1-t.x)*t.y,t.x*t.y);
     return saturate(dot(visible,weights) / max(total,1e-20));
 }
-void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 position
+void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float4 grad, float3 position
 #ifdef INDIRECT_SHADOW
     , float3 pixel
 #ifdef SHADOW_HALF_RESOLVE
@@ -174,26 +175,45 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float3 po
     if (slot == 0u || camera.shadow_bias.w == 0.0 || camera.shadow_bias.w >= 16.0) return;
     uint2 dims;
     irradiance_image.GetDimensions(dims.x, dims.y);
-    uint last = dims.x * dims.y - 1u;
-    float4 header = surface_table(0u, dims);
-    if (slot > probe_index(header.x, last / 2u)) return;
-    uint keys = clamp(probe_index(header.y, 16u), 1u, 16u);
-    uint start = probe_index(header.z, last);
-    float4 rect = surface_table(2u * slot - 1u, dims);
-    uint origin = probe_index(front ? rect.x : rect.z, last);
-    uint pitch = probe_index(front ? rect.y : rect.w, 2048u);
-    float2 extent = clamp(surface_table(2u * slot, dims).xy, 1.0, 2048.0);
-    float2 coord = saturate(uv) * extent - 0.5;
-    int2 xy = (int2)floor(coord);
-    uint i = uint(int(origin) + xy.x + xy.y * int(pitch));
-    // A negative scenario word selects surface pages with ordinary environment diffuse.
-    float blend = camera.shadow_bias.w < 0.0 ? saturate(-1.0 - camera.shadow_bias.w) : baked_blend();
-    float phase = blend * (keys - 1u);
-    float4 p00 = surface_texel(i,dims,keys,phase,start);
-    float4 p10 = surface_texel(i+1u,dims,keys,phase,start);
-    float4 p01 = surface_texel(i+pitch,dims,keys,phase,start);
-    float4 p11 = surface_texel(i+pitch+1u,dims,keys,phase,start);
-    float2 t = frac(coord);
+    float4 header, p00, p10, p01, p11;
+    float2 t;
+#ifndef COMPACT_LIGHTMAP
+    // The high bit is disjoint from authored slots (at most 23 bits).
+    // Filter the four masks individually, including on the two sides of a tile.
+    if ((slot & 0x80000000u) != 0u) {
+        header = float4(0.0, 0.0, 0.0, float((slot >> 28u) & 3u));
+        float2 xy = vt_position(irradiance_image, dims, 6u, uv, grad.xy, grad.zw) - 0.5;
+        uint2 at = min(uint2(max(xy, 0.0)), dims - 1u);
+        uint2 next = min(at + 1u, dims - 1u);
+        p00 = irradiance_image.Load(int3(at, 0));
+        p10 = irradiance_image.Load(int3(next.x, at.y, 0));
+        p01 = irradiance_image.Load(int3(at.x, next.y, 0));
+        p11 = irradiance_image.Load(int3(next, 0));
+        t = frac(xy);
+    } else
+#endif
+    {
+        uint last = dims.x * dims.y - 1u;
+        header = surface_table(0u, dims);
+        if (slot > probe_index(header.x, last / 2u)) return;
+        uint keys = clamp(probe_index(header.y, 16u), 1u, 16u);
+        uint start = probe_index(header.z, last);
+        float4 rect = surface_table(2u * slot - 1u, dims);
+        uint origin = probe_index(front ? rect.x : rect.z, last);
+        uint pitch = probe_index(front ? rect.y : rect.w, 2048u);
+        float2 extent = clamp(surface_table(2u * slot, dims).xy, 1.0, 2048.0);
+        float2 coord = saturate(uv) * extent - 0.5;
+        int2 xy = (int2)floor(coord);
+        uint i = uint(int(origin) + xy.x + xy.y * int(pitch));
+        // A negative scenario word selects surface pages with ordinary environment diffuse.
+        float blend = camera.shadow_bias.w < 0.0 ? saturate(-1.0 - camera.shadow_bias.w) : baked_blend();
+        float phase = blend * (keys - 1u);
+        p00 = surface_texel(i,dims,keys,phase,start);
+        p10 = surface_texel(i+1u,dims,keys,phase,start);
+        p01 = surface_texel(i+pitch,dims,keys,phase,start);
+        p11 = surface_texel(i+pitch+1u,dims,keys,phase,start);
+        t = frac(coord);
+    }
     float3 irradiance = lerp(lerp(p00.rgb,p10.rgb,t.x),lerp(p01.rgb,p11.rgb,t.x),t.y);
 #ifdef COMPACT_LIGHTMAP
     uint flags = uint(header.w);

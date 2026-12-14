@@ -2,6 +2,10 @@
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
 mod atlas;
+#[cfg(feature = "renderer")]
+mod lightmap;
+#[cfg(feature = "renderer")]
+pub use lightmap::{LightmapFlags, LightmapTiles};
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 mod stream;
 pub use atlas::AtlasLayout;

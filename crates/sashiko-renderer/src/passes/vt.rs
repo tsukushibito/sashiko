@@ -88,7 +88,7 @@ impl FeedbackProgram {
         // The fragment shader has no descriptor accesses or side effects.
         unsafe {
             Ok(Self {
-                primary: ManagedRasterProgram::from_trusted_template(&PRIMARY, shaders.clone())?,
+                primary: ManagedRasterProgram::from_trusted_template(&PRIMARY, shaders)?,
                 secondary: ManagedRasterProgram::from_trusted_template(&SECONDARY, shaders)?,
             })
         }

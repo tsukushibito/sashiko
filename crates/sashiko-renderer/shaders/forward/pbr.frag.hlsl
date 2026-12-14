@@ -42,6 +42,7 @@ float4 main(PixelInput input) : SV_Target0 {
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
+    float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
     MaterialSample sampled = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing
 #ifdef SHADOW_RECEIVER
@@ -56,7 +57,7 @@ float4 main(PixelInput input) : SV_Target0 {
     if (input.lightmap_slot == 0u) discard;
     return half_receiver(input.world_position, surface.geometric_normal, input.pixel.xyz);
 #else
-    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, input.world_position
+    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, lightmap_grad, input.world_position
 #ifdef INDIRECT_SHADOW
         , input.pixel.xyz
 #ifdef SHADOW_HALF_RESOLVE

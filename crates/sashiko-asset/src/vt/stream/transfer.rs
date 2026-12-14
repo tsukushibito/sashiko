@@ -183,7 +183,9 @@ impl VirtualTextures {
 
     fn refresh(&mut self, rt: &Runtime) -> PipelineResult<()> {
         for &(id, _) in &self.copying {
-            self.images[id.index].image.refresh(rt)?;
+            let asset = &mut self.images[id.index];
+            asset.image.refresh(rt)?;
+            asset.live.publish(asset.image.snapshot())?;
         }
         Ok(())
     }

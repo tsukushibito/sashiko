@@ -13,6 +13,7 @@ use sashiko_renderer::{
         graph::{GraphPool, ImageDesc, ImportImage},
         runtime::{FrameId, ManagedImage, Runtime},
     },
+    material::{MaterialTexture, StreamingImage},
     passes::vt::{FeedbackSample, FeedbackTarget},
     pipeline::PipelineResult,
 };
@@ -39,6 +40,36 @@ pub enum TextureChoice {
     Resident,
     Mip,
     Virtual(TextureId),
+}
+
+impl TextureChoice {
+    /// Resolve one PBR slot at an asset update. Only a conventional selection
+    /// invokes the ordinary loader. The mip provider can reuse the previous
+    /// version with Runtime::upload_texture_mips, then rebind on completion.
+    pub fn bind(
+        self,
+        slot: crate::MaterialSlot,
+        stream: Option<&VirtualTextures>,
+        requested_mip: u32,
+        ordinary: impl FnOnce(u32) -> PipelineResult<ImportImage>,
+    ) -> PipelineResult<MaterialTexture> {
+        if let Self::Virtual(id) = self {
+            let stream = stream.ok_or("missing virtual texture stream")?;
+            let PageFormat::Image(format) = stream.table(id)?.layout().format() else {
+                return Err("cannot bind a lightmap as a material".into());
+            };
+            if format.is_srgb() != slot.is_srgb()
+                || (format == crate::ImageBlobFormat::Bc5 && slot != crate::MaterialSlot::Normal)
+            {
+                return Err("virtual image does not match material slot".into());
+            }
+            return stream.material_texture(id);
+        }
+        let first = if self == Self::Mip { requested_mip } else { 0 };
+        let image = ordinary(first)?;
+        let end = image.desc().mip_levels;
+        Ok(MaterialTexture::new(image, first..end)?)
+    }
 }
 
 /// Resolve the game policy once. An empty plan creates no worker, no pool,
@@ -187,6 +218,7 @@ impl VirtualPlan {
                 source: entry.source,
                 atlas,
                 table,
+                live: StreamingImage::new(image.snapshot())?,
                 image,
             });
         }
@@ -216,6 +248,7 @@ struct Image {
     atlas: AtlasLayout,
     table: PageTable,
     image: ManagedImage,
+    live: StreamingImage,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,6 +295,35 @@ impl VirtualTextures {
     }
     pub fn snapshot(&self, id: TextureId) -> io::Result<&ImportImage> {
         Ok(self.images[self.index(id)?].image.snapshot())
+    }
+    pub fn material_texture(&self, id: TextureId) -> PipelineResult<MaterialTexture> {
+        let image = &self.images[self.index(id)?];
+        let l = image.atlas.pages;
+        if (l.side(), l.gutter(), l.plane_count()) != (128, 4, 1) {
+            return Err("incompatible virtual material layout".into());
+        }
+        Ok(MaterialTexture::virtual_image(
+            image.live.clone(),
+            l.repeat(),
+        )?)
+    }
+    pub fn bind_lightmap(
+        &self,
+        lighting: &mut sashiko_renderer::pipeline::ResidentBakedLighting,
+        id: TextureId,
+        placements: &[u32],
+        flags: super::LightmapFlags,
+    ) -> PipelineResult<()> {
+        let image = &self.images[self.index(id)?];
+        if image.atlas.pages.format() != PageFormat::Lightmap {
+            return Err("expected a streamed surface lightmap".into());
+        }
+        Ok(lighting.add_virtual_surface(
+            image.live.clone(),
+            placements,
+            flags.rough_reflections,
+            flags.directional_sky,
+        )?)
     }
     pub fn stats(&self) -> StreamStats {
         self.stats

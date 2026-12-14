@@ -108,9 +108,9 @@ fn observe_caster(
         MaterialInstance::Pbr(p) => {
             if let Some(image) = p.coverage_image() {
                 // Even an offscreen caster in a cached tile depends on this snapshot.
-                graph.import_image("caster coverage", image)?;
+                graph.import_image("caster coverage", &image)?;
                 coverage = Some((image.key(), image.revision()));
-                graph.image_has_pending_write(image)
+                graph.image_has_pending_write(&image)
             } else {
                 false
             }

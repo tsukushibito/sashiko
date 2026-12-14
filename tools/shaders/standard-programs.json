@@ -1592,6 +1592,7 @@
         "lighting/local_lights.hlsli",
         "lighting/ltc_fit.hlsli",
         "material/material_sampling.hlsli",
+        "material/virtual_texture.hlsli",
         "geometry/octahedral.hlsli",
         "lighting/pbr_lighting.hlsli",
         "lighting/pbr_math.hlsli",
@@ -1623,6 +1624,7 @@
       "includes": [
         "shadow/virtual/grid.hlsli",
         "material/material_sampling.hlsli",
+        "material/virtual_texture.hlsli",
         "geometry/raster_abi.hlsli",
         "geometry/raster_vertex.hlsli",
         "shadow/virtual_shadow_lookup.hlsli",

@@ -36,9 +36,10 @@ GBuffer main(PixelInput input) {
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
+    float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
     Surface surface = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing).surface;
-    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, input.world_position
+    apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, lightmap_grad, input.world_position
 #ifdef INDIRECT_SHADOW
         , input.pixel.xyz
 #ifdef SHADOW_HALF_RESOLVE

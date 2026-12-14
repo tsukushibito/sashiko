@@ -2,6 +2,7 @@
 //! outside graph construction. Cloning a snapshot retains that exact revision.
 mod definition;
 mod residency;
+mod streaming;
 mod terrain;
 use crate::pbr::{self, DefaultViews, MaterialUniform};
 pub use crate::pbr::{MaterialFactors, MaterialSamplers, MaterialTextures};
@@ -16,6 +17,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
 
 /// Alpha interpretation used for scene classification and shadow rendering.
@@ -31,26 +33,37 @@ pub enum AlphaMode {
 /// The loader keeps the registration owner until the last using graph is submitted.
 #[derive(Clone, Debug)]
 pub struct MaterialTexture {
-    image: ImportImage,
+    image: TextureImage,
     mips: std::ops::Range<u32>,
 }
 
+#[derive(Clone, Debug)]
+enum TextureImage {
+    Fixed(ImportImage),
+    Atlas(StreamingImage, u8),
+}
+
 impl MaterialTexture {
+    fn snapshot(&self) -> ImportImage {
+        match &self.image {
+            TextureImage::Fixed(image) => image.clone(),
+            TextureImage::Atlas(atlas, _) => atlas.snapshot(),
+        }
+    }
+
     pub fn new(image: ImportImage, mips: std::ops::Range<u32>) -> Result<Self, GraphError> {
-        let map = Self { image, mips };
+        let map = Self {
+            image: TextureImage::Fixed(image),
+            mips,
+        };
         map.validate()?;
         Ok(map)
     }
 
     fn validate(&self) -> Result<(), GraphError> {
-        definition::check_texture(&self.image)?;
-        if self.mips.is_empty()
-            || self.mips.end > self.image.desc().mip_levels
-            || !self
-                .mips
-                .clone()
-                .all(|level| self.image.is_mip_initialized(level))
-        {
+        let image = self.snapshot();
+        definition::check_texture(&image)?;
+        if !image.contains_mips(self.mips.clone()) {
             return Err(GraphError::invalid_input(
                 "material requires an initialized mip range",
             ));
@@ -59,7 +72,7 @@ impl MaterialTexture {
     }
 
     fn view(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
-        let image = graph.import_image("material texture", &self.image)?;
+        let image = graph.import_image("material texture", &self.snapshot())?;
         graph.sampled_image_view(image, self.mips.start, self.mips.end - self.mips.start)
     }
 }
@@ -67,7 +80,10 @@ impl MaterialTexture {
 impl From<ImportImage> for MaterialTexture {
     fn from(image: ImportImage) -> Self {
         let mips = 0..image.desc().mip_levels;
-        Self { image, mips }
+        Self {
+            image: TextureImage::Fixed(image),
+            mips,
+        }
     }
 }
 
@@ -129,12 +145,12 @@ impl PbrMaterial {
             PbrSource::Imported { uploaded_by, .. } => uploaded_by,
         }
     }
-    pub(crate) fn coverage_image(&self) -> Option<&ImportImage> {
+    pub(crate) fn coverage_image(&self) -> Option<ImportImage> {
         self.textures
             .base_color
             .as_ref()
             .filter(|_| self.alpha == AlphaMode::Mask)
-            .map(|map| &map.image)
+            .map(MaterialTexture::snapshot)
     }
 
     fn new(params: PbrParams) -> Result<Self, GraphError> {
@@ -147,21 +163,34 @@ impl PbrMaterial {
         )
     }
     fn from_source(
-        source: PbrSource,
+        mut source: PbrSource,
         alpha: AlphaMode,
         textures: MaterialTextures<Option<MaterialTexture>>,
         samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
-        for texture in [
+        for (slot, texture) in [
             &textures.base_color,
             &textures.normal,
             &textures.orm,
             &textures.emissive,
         ]
         .into_iter()
-        .flatten()
+        .enumerate()
         {
-            texture.validate()?
+            let Some(texture) = texture else { continue };
+            texture.validate()?;
+            if let TextureImage::Atlas(_, tag) = &texture.image {
+                let PbrSource::Inline(bytes) = &mut source else {
+                    return Err(GraphError::invalid_input(
+                        "virtual images require PbrParams",
+                    ));
+                };
+                // Low byte retains the normal encoding. The other bits hold
+                // four independent atlas formats and wrap modes.
+                let mut flags = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
+                flags |= u32::from(*tag) << (8 + 5 * slot);
+                bytes[56..60].copy_from_slice(&flags.to_le_bytes());
+            }
         }
         Ok(Self {
             source,
