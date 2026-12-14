@@ -18,7 +18,7 @@ use std::{
 };
 
 /// One indexed opaque triangle geometry. Positions are float3 at byte zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TriangleLayout {
     pub vertices: u32,
     pub triangles: u32,
@@ -47,7 +47,7 @@ pub struct PoolConfig<'a> {
     pub max_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Layout {
     Mesh(TriangleLayout),
     Scene(u32),
@@ -302,6 +302,8 @@ impl AccelerationPool {
                 }));
             }
         }
+        // Group identical layouts. Compact slots come first in size order.
+        slots.sort_unstable_by_key(|s| (s.class, s.bytes));
         Ok(Self {
             owner,
             slots,
@@ -328,35 +330,53 @@ impl AccelerationPool {
             .sum()
     }
     pub fn collect(&mut self) {
-        for s in &mut self.slots {
+        // Only TLAS slots own children. They form the tail of the sorted pool.
+        for s in self
+            .slots
+            .iter_mut()
+            .rev()
+            .take_while(|s| matches!(s.class, Some(Layout::Scene(_))))
+        {
             if let Some(slot) = Arc::get_mut(s) {
                 slot.children.clear();
             }
         }
     }
-    fn acquire(
+
+    fn acquire(&mut self, layout: Layout) -> Result<&mut Arc<Slot>, GraphError> {
+        self.find_slot(Some(layout), 0, u64::MAX, layout)
+            .map_err(|limit| {
+                GraphError::capacity_error(
+                    match layout {
+                        Layout::Mesh(_) => GraphCapacityKind::BlasSlots,
+                        Layout::Scene(_) => GraphCapacityKind::TlasSlots,
+                    },
+                    limit,
+                    limit.checked_add(1),
+                )
+            })
+    }
+
+    /// A miss reports the number of compatible slots. Optional copies can
+    /// defer without constructing an error or allocating diagnostic context.
+    fn find_slot(
         &mut self,
         class: Option<Layout>,
         min: u64,
         max: u64,
         layout: Layout,
-    ) -> Result<&mut Arc<Slot>, GraphError> {
-        let index = self
+    ) -> Result<&mut Arc<Slot>, usize> {
+        let lo = self
             .slots
+            .partition_point(|s| (s.class, s.bytes) < (class, min));
+        let hi = self
+            .slots
+            .partition_point(|s| (s.class, s.bytes) < (class, max));
+        let index = self.slots[lo..hi]
             .iter()
-            .enumerate()
-            .filter(|(_, s)| {
-                s.class == class && s.bytes >= min && s.bytes < max && Arc::strong_count(s) == 1
-            })
-            .min_by_key(|(_, s)| s.bytes)
-            .map(|(i, _)| i)
-            .ok_or_else(|| {
-                GraphError::capacity_error(
-                    GraphCapacityKind::InputRecords("AS slots"),
-                    self.slots.len(),
-                    None,
-                )
-            })?;
+            .position(|s| Arc::strong_count(s) == 1)
+            .map(|i| lo + i)
+            .ok_or(hi - lo)?;
         let slot = &mut self.slots[index];
         let s = Arc::get_mut(slot).expect("pool holds the only reference");
         s.children.clear();
@@ -390,7 +410,7 @@ impl AccelerationPool {
             None
         };
         let key = Layout::Mesh(layout);
-        let slot = self.acquire(Some(key), 0, u64::MAX, key)?.clone();
+        let slot = self.acquire(key)?.clone();
         let producer = g.acceleration(
             if previous.is_some() {
                 "BLAS refit"
@@ -432,16 +452,13 @@ impl AccelerationPool {
         {
             return Err(GraphError::invalid_input("invalid AS compaction source"));
         }
-        if !self
-            .slots
-            .iter()
-            .any(|s| s.class.is_none() && s.bytes >= size.bytes && s.bytes < src.bytes())
-        {
+        if size.bytes >= src.bytes() {
             return Ok(None);
         }
-        let slot = self
-            .acquire(None, size.bytes, src.bytes(), src.slot.layout)?
-            .clone();
+        let Ok(slot) = self.find_slot(None, size.bytes, src.bytes(), src.slot.layout) else {
+            return Ok(None);
+        };
+        let slot = slot.clone();
         let producer = g.acceleration(
             "BLAS compact",
             Command {
@@ -516,7 +533,7 @@ impl AccelerationPool {
         g.upload_buffer("AS instance upload", input, 0, &self.records)?;
         let class = Layout::Scene(self.instances);
         let bound = self.hit_records;
-        let dst = self.acquire(Some(class), 0, u64::MAX, Layout::Scene(count as u32))?;
+        let dst = self.acquire(class)?;
         Arc::get_mut(dst)
             .unwrap()
             .children

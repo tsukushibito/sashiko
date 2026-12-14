@@ -393,6 +393,57 @@ impl Meshes {
     }
 }
 
+/// One preallocated sample for a BLAS built ahead of its TLAS. The owning
+/// scene entry associates the sample with exactly one mesh and pose.
+pub(crate) struct PoseSnapshot {
+    revision: u64,
+    bounds: Bounds,
+    data: PoseData,
+}
+
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+impl PoseSnapshot {
+    pub(crate) fn prepare(
+        meshes: &Meshes,
+        id: SkinPoseId,
+        mesh: MeshHandle,
+    ) -> Result<Self, GraphError> {
+        let pose = meshes
+            .poses
+            .get(&id)
+            .filter(|p| p.mesh == mesh)
+            .ok_or_else(|| GraphError::invalid_input("invalid AS skin pose"))?;
+        let data = match &pose.data {
+            PoseData::Compute(palette) => {
+                PoseData::Compute(vec![Transform::IDENTITY; palette.len()])
+            }
+            PoseData::Cpu { bytes, .. } => PoseData::Cpu {
+                bytes: vec![0; bytes.len()],
+                scratch: Vec::new(),
+            },
+        };
+        Ok(Self {
+            revision: 0,
+            bounds: pose.bounds,
+            data,
+        })
+    }
+    pub(crate) fn capture(&mut self, meshes: &Meshes, id: SkinPoseId) {
+        // The pose identity and storage shape are immutable. Planning checked
+        // the same pose against this mesh during the current shared borrow.
+        let pose = &meshes.poses[&id];
+        match (&mut self.data, &pose.data) {
+            (PoseData::Compute(dst), PoseData::Compute(src)) => dst.copy_from_slice(src),
+            (PoseData::Cpu { bytes: dst, .. }, PoseData::Cpu { bytes: src, .. }) => {
+                dst.copy_from_slice(src)
+            }
+            _ => unreachable!("pose format changed"),
+        }
+        self.revision = pose.revision;
+        self.bounds = pose.bounds;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FramePoses {
     streams: HashMap<SkinPoseId, PosedStream>,
@@ -423,6 +474,17 @@ impl FramePoses {
         id: SkinPoseId,
         mesh: MeshHandle,
     ) -> Result<PosedStream, GraphError> {
+        self.record_sample(graph, meshes, id, mesh, None)
+    }
+
+    pub(crate) fn record_sample(
+        &mut self,
+        graph: &mut Graph,
+        meshes: &Meshes,
+        id: SkinPoseId,
+        mesh: MeshHandle,
+        snapshot: Option<&PoseSnapshot>,
+    ) -> Result<PosedStream, GraphError> {
         if self.graph != graph.graph_id() {
             return Err(GraphError::invalid_input(
                 "pose requested outside the current frame graph",
@@ -433,8 +495,12 @@ impl FramePoses {
             .get(&mesh)
             .ok_or_else(|| GraphError::invalid_input("unknown skin mesh"))?;
         let pose = meshes.pose(id, mesh, asset.drawable_layout())?;
+        let (revision, bounds, data) = snapshot
+            .map_or((pose.revision, pose.bounds, &pose.data), |s| {
+                (s.revision, s.bounds, &s.data)
+            });
         if let Some(stream) = self.streams.get(&id)
-            && stream.revision == pose.revision
+            && stream.revision == revision
             && stream.mesh == mesh
         {
             return Ok(*stream);
@@ -446,7 +512,7 @@ impl FramePoses {
                 Some(self.streams.len() + 1),
             ));
         }
-        let (vertices, _uploaded) = match &pose.data {
+        let (vertices, _uploaded) = match data {
             PoseData::Compute(palette) => {
                 let bind = asset
                     .active
@@ -479,9 +545,9 @@ impl FramePoses {
             .fetch_add(_uploaded as u64, Ordering::Relaxed);
         let stream = PosedStream {
             mesh,
-            revision: pose.revision,
+            revision,
             vertices,
-            bounds: pose.bounds,
+            bounds,
         };
         self.streams.insert(id, stream);
         Ok(stream)
@@ -540,6 +606,50 @@ mod tests {
             unreachable!()
         };
         assert_eq!(stored.as_slice(), palette);
+    }
+
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    #[test]
+    fn held_cpu_pose_keeps_its_stream_when_the_live_pose_moves() {
+        let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+            .map(|p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+        let weight = JointWeights {
+            joints: [0; 4],
+            weights: [1., 0., 0., 0.],
+        };
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 1,
+        })
+        .unwrap();
+        let mesh = meshes
+            .create(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &[weight; 3]).unwrap())
+            .unwrap();
+        let id = meshes.create_pose(mesh).unwrap();
+        let mut held = PoseSnapshot::prepare(&meshes, id, mesh).unwrap();
+        held.capture(&meshes, id);
+        let moved = Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 3.]]).unwrap();
+        meshes.set_joint_transforms(id, &[moved]).unwrap();
+
+        let mut pool = crate::core::graph::GraphPool::new(Default::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let mut poses = FramePoses::default();
+        poses.reserve(1);
+        poses.begin(graph.graph_id());
+        let current = poses.record(&mut graph, &meshes, id, mesh).unwrap();
+        let previous = poses
+            .record_sample(&mut graph, &meshes, id, mesh, Some(&held))
+            .unwrap();
+        assert_ne!(current.vertices, previous.vertices);
+        assert_eq!(current.bounds.min()[2], 3.);
+        assert_eq!(previous.bounds.min()[2], 0.);
+        let PoseData::Cpu { bytes, .. } = &held.data else {
+            unreachable!()
+        };
+        assert_eq!(
+            &bytes[..crate::passes::pbr::VERTEX_BYTES],
+            &vertices[0].encode()
+        );
     }
 
     #[test]

@@ -527,7 +527,7 @@ pub(crate) struct BufferRange {
 #[derive(Clone)]
 pub struct ManagedProgram {
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-    scene: Option<StaticRayQueryScene>,
+    scene: Option<ProgramScene>,
     manifest: ProgramAsset<ComputeProgramDescriptor<'static>, OwnedComputeProgram>,
 }
 
@@ -551,6 +551,39 @@ impl std::fmt::Debug for StaticRayQueryScene {
         f.debug_struct("StaticRayQueryScene")
             .field("primitive_count", &self.primitive_count)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+#[derive(Clone)]
+enum ProgramScene {
+    Bound(StaticRayQueryScene),
+    // Keep the trusted shader's device and hit-index contract, but retain
+    // neither a native address nor a lease on the producer's AS pool.
+    #[cfg(feature = "vulkan")]
+    Vulkan(crate::vulkan::VulkanExternalDevice, std::num::NonZeroU32),
+    #[cfg(all(feature = "d3d12", windows))]
+    Dxr(crate::d3d12::D3D12ExternalDevice, std::num::NonZeroU32),
+}
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+impl ProgramScene {
+    fn accepts(&self, scene: &StaticRayQueryScene) -> bool {
+        match (self, &scene.binding) {
+            (Self::Bound(previous), _) => {
+                previous.compatible_device(scene)
+                    && previous.primitive_count == scene.primitive_count
+            }
+            #[cfg(feature = "vulkan")]
+            (Self::Vulkan(a, n), SceneBinding::Vulkan(b, _)) => {
+                a.device().handle() == b.device().handle() && *n == scene.primitive_count
+            }
+            #[cfg(all(feature = "d3d12", windows))]
+            (Self::Dxr(a, n), SceneBinding::Dxr(b, _)) => {
+                a.same_owner(b) && *n == scene.primitive_count
+            }
+            #[cfg(all(feature = "d3d12", windows, feature = "vulkan"))]
+            _ => false,
+        }
     }
 }
 
@@ -1150,7 +1183,44 @@ impl ManagedProgram {
 
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub(crate) fn ray_query_scene(&self) -> Option<&StaticRayQueryScene> {
-        self.scene.as_ref()
+        match &self.scene {
+            Some(ProgramScene::Bound(scene)) => Some(scene),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn ray_query_vulkan_device(&self) -> Option<&crate::vulkan::VulkanExternalDevice> {
+        match self.scene.as_ref()? {
+            ProgramScene::Bound(s) => s.vulkan().map(|(d, _)| d),
+            ProgramScene::Vulkan(d, _) => Some(d),
+            #[cfg(all(feature = "d3d12", windows))]
+            _ => None,
+        }
+    }
+
+    #[cfg(all(feature = "d3d12", windows))]
+    pub(crate) fn ray_query_dxr_device(&self) -> Option<&crate::d3d12::D3D12ExternalDevice> {
+        match self.scene.as_ref()? {
+            ProgramScene::Bound(s) => s.dxr().map(|(d, _)| d),
+            ProgramScene::Dxr(d, _) => Some(d),
+            #[cfg(feature = "vulkan")]
+            _ => None,
+        }
+    }
+
+    /// Release the binding between Graph recordings. A ray query program
+    /// remains preparable, but needs a compatible scene before dispatch.
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    pub fn clear_ray_query_scene(&mut self) {
+        if let Some(ProgramScene::Bound(s)) = &self.scene {
+            self.scene = Some(match &s.binding {
+                #[cfg(feature = "vulkan")]
+                SceneBinding::Vulkan(d, _) => ProgramScene::Vulkan(d.clone(), s.primitive_count),
+                #[cfg(all(feature = "d3d12", windows))]
+                SceneBinding::Dxr(d, _) => ProgramScene::Dxr(d.clone(), s.primitive_count),
+            });
+        }
     }
 
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
@@ -1179,12 +1249,12 @@ impl ManagedProgram {
             .ok_or(ShaderImportError::InvalidDescriptor(
                 "expected ray query program",
             ))?;
-        if !previous.compatible_device(scene) || previous.primitive_count != scene.primitive_count {
+        if !previous.accepts(scene) {
             return Err(ShaderImportError::InvalidDescriptor(
                 "incompatible ray query scene",
             ));
         }
-        self.scene = Some(scene.clone());
+        self.scene = Some(ProgramScene::Bound(scene.clone()));
         Ok(())
     }
 
@@ -1241,7 +1311,7 @@ impl ManagedProgram {
         }
         Ok(Self {
             #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-            scene,
+            scene: scene.map(ProgramScene::Bound),
             manifest: ProgramAsset::loaded(OwnedComputeProgram {
                 workgroup_size: descriptor.workgroup_size,
                 bindings: descriptor.bindings.into(),

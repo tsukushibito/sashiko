@@ -223,6 +223,7 @@ pub(super) fn schedule(
     config: DdgiTracking,
     camera: DdgiCamera,
     frame: u32,
+    reset: bool,
     data: &mut [[u8; 4]],
 ) -> Result<(), GraphError> {
     let (header, maps) = data.split_at_mut(FRAME_BYTES / 4);
@@ -270,7 +271,7 @@ pub(super) fn schedule(
         let local = &mut slots[base..base + n];
         let fair = budget.div_ceil(2);
         let first = (u64::from(frame) * fair as u64 % n as u64) as usize;
-        if frame != 0 && current == previous {
+        if !reset && current == previous {
             // Without newly exposed cells both halves of the budget are the
             // same circular run. Split at the wrap so both maps are linear.
             let head = budget.min(n - first);
@@ -295,7 +296,7 @@ pub(super) fn schedule(
         local.fill([0; 4]);
         for (p, word) in local.iter_mut().enumerate() {
             let mut pos = p as u32;
-            let mut fresh = frame == 0;
+            let mut fresh = reset;
             for i in 0..3 {
                 let size = volume.counts[i];
                 let coord = (pos % size + size - ring[i]) % size;
@@ -352,6 +353,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn consecutive_resets_still_visit_the_entire_grid() {
+        let volume = DdgiVolume::new([-1.; 3], [2.; 3], [2; 3]).unwrap();
+        let config = DdgiTracking::new(volume, 2, None, false).unwrap();
+        let camera = DdgiCamera {
+            current: [0.; 3],
+            previous: [0.; 3],
+        };
+        let mut data = vec![[0; 4]; config.frame_bytes() as usize / 4];
+        let mut seen = [false; 8];
+        for frame in 0..8 {
+            schedule(config, camera, frame, true, &mut data).unwrap();
+            let (slots, lanes) = data[FRAME_BYTES / 4..].split_at(8);
+            assert!(
+                slots
+                    .iter()
+                    .all(|&word| u32::from_le_bytes(word) >> 31 == 1)
+            );
+            for &lane in lanes {
+                seen[u32::from_le_bytes(lane) as usize] = true;
+            }
+        }
+        assert!(seen.into_iter().all(|b| b));
+    }
+    #[test]
     fn reflection_tiles_cross_a_publication_row_without_growing_history() {
         // 210 probes, 204 complete 10x10 tiles per row.
         let grid = DdgiVolume::new([-1.; 3], [1.; 3], [5, 7, 3]).unwrap();
@@ -380,7 +405,7 @@ mod tests {
             };
             let mut data = vec![[0xff; 4]; layout.frame_bytes() as usize / 4];
             for frame in (0..=n).chain([u32::MAX]) {
-                schedule(layout, camera, frame, &mut data).unwrap();
+                schedule(layout, camera, frame, frame == 0, &mut data).unwrap();
                 let maps = &data[FRAME_BYTES / 4..];
                 let (slots, lanes) = maps.split_at(layout.probes() as usize);
                 let mut expected = vec![u32::from(frame == 0) << 31; slots.len()];
@@ -455,9 +480,9 @@ mod tests {
             current: [step, -2. * step, 3. * step],
         };
         let mut data = vec![[0; 4]; layout.frame_bytes() as usize / 4];
-        schedule(layout, camera, 9, &mut data).unwrap();
+        schedule(layout, camera, 9, false, &mut data).unwrap();
         let snapshot = data.clone();
-        schedule(layout, camera, 9, &mut data).unwrap();
+        schedule(layout, camera, 9, false, &mut data).unwrap();
         assert_eq!(data, snapshot);
         let maps = &data[FRAME_BYTES / 4..];
         let word = |i: usize| u32::from_le_bytes(maps[i]);
@@ -470,7 +495,7 @@ mod tests {
         }
         let mut seen = [false; 250];
         for frame in 1..=42 {
-            schedule(layout, camera, frame, &mut data).unwrap();
+            schedule(layout, camera, frame, frame == 0, &mut data).unwrap();
             for p in data[FRAME_BYTES / 4 + 250..].iter() {
                 seen[u32::from_le_bytes(*p) as usize] = true;
             }
@@ -480,6 +505,6 @@ mod tests {
             current: [f32::NAN; 3],
             ..camera
         };
-        assert!(schedule(layout, invalid, 2, &mut data).is_err());
+        assert!(schedule(layout, invalid, 2, false, &mut data).is_err());
     }
 }

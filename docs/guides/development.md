@@ -177,6 +177,8 @@ Windows の CI は Playwright に固定した Chromium を使い、`--channel ch
 
 ハードウェアの Ray Query と DXR に対応する Windows 環境で実行する。AS は開発検証ありと、定常区間のメモリ計測用に検証を外した構成の両方を確認する。単一 API の場合は対応する feature を選ぶ。
 
+`acceleration` は通常の構築・圧縮・Refit、管理下の DDGI、4,096 配置の 3 シナリオを各 API で実行する。DDGI では TLAS 2 枠でのキャンセル後の再試行、更新を休んだ材質表、照明だけ見送ったときの履歴、追従格子の更新順、変形 2 件を 1 件ずつ構築したときの命中距離と法線を確認する。大規模配置の `record` は配置 1 件の変更から AS 記録まで、`frame` はレイ 1 本、読み戻し、完了待ちまで含む。`--nocapture` で各 12 回の暖機後の 64 回を表示する。
+
 ```powershell
 cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory-profiling,development-validation --test acceleration -- --ignored --test-threads=1
 cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture

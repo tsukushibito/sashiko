@@ -14,6 +14,87 @@ use crate::{
     pipeline::{PipelineResult, SceneInput},
 };
 
+/// Borrow a managed DDGI plan only while adding passes. Graph dispatches
+/// own their bindings, so dropping this scope never releases GPU work early.
+pub struct DdgiFrame<'a> {
+    plan: &'a mut PreparedDdgi,
+    graph: u64,
+    world: BufferHandle,
+    history: crate::acceleration::HistoryUpdate<'a>,
+    pub refreshed: bool,
+}
+impl DdgiFrame<'_> {
+    pub fn world(&self) -> BufferHandle {
+        self.world
+    }
+    pub fn resets_history(&self) -> bool {
+        self.history.needs_reset()
+    }
+
+    fn check(&self, g: &Graph, b: DdgiBuffers) -> Result<(), GraphError> {
+        if self.graph != g.graph_id() || b.world != self.world {
+            return Err(GraphError::invalid_input(
+                "DDGI requires this graph's bound world",
+            ));
+        }
+        Ok(())
+    }
+    /// Update a fixed grid. Binding or sampling alone does not consume a reset.
+    pub fn update(
+        &mut self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        mut lighting: DdgiLighting<'_>,
+    ) -> Result<(), GraphError> {
+        self.check(g, b)?;
+        if self.resets_history() {
+            lighting.frame = 0;
+        }
+        self.plan.update(g, b, lighting)?;
+        self.history.recorded();
+        Ok(())
+    }
+    /// Update a scrolling grid, optionally with adaptive convergence state.
+    pub fn update_camera(
+        &mut self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        camera: DdgiCamera,
+        lighting: DdgiLighting<'_>,
+        observation: Option<DdgiObservation>,
+    ) -> Result<(), GraphError> {
+        self.check(g, b)?;
+        self.plan
+            .update_tracked(g, b, camera, lighting, observation, self.resets_history())?;
+        self.history.recorded();
+        Ok(())
+    }
+    pub fn sample(
+        &self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        receivers: BufferHandle,
+        samples: BufferHandle,
+    ) -> Result<(), GraphError> {
+        self.check(g, b)?;
+        self.plan.sample(g, b, receivers, samples)
+    }
+    pub fn publish(
+        &self,
+        g: &mut Graph,
+        b: DdgiBuffers,
+        image: ImageHandle,
+    ) -> Result<ImageView, GraphError> {
+        self.check(g, b)?;
+        self.plan.publish(g, b, image)
+    }
+}
+impl Drop for DdgiFrame<'_> {
+    fn drop(&mut self) {
+        self.plan.clear_scene();
+    }
+}
+
 pub struct DdgiSurfaces {
     layouts: Vec<TriangleLayout>,
     programs: Vec<ManagedProgram>,
@@ -77,33 +158,47 @@ impl DdgiSurfaces {
     pub fn programs(&self) -> &[ManagedProgram] {
         &self.programs
     }
-    pub fn register(&self, rt: &mut Runtime) -> PipelineResult<ResourceKey> {
-        Ok(rt.register_buffer("DDGI world", BufferDesc { size: self.bytes })?)
+    /// Register one private world table per independently updated volume.
+    pub fn register(
+        &self,
+        rt: &mut Runtime,
+        manager: &mut AccelerationStructureManager,
+    ) -> PipelineResult<ResourceKey> {
+        let key = rt.register_buffer("DDGI world", BufferDesc { size: self.bytes })?;
+        manager.register_consumer(key);
+        Ok(key)
     }
-    /// Call immediately after manager.record[_view] with the same geometry.
-    /// The caller owns the table registration. Use the returned world handle
-    /// for all DDGI passes. The update in this graph resets history on change.
+    pub fn release(
+        &self,
+        rt: &mut Runtime,
+        manager: &mut AccelerationStructureManager,
+        key: ResourceKey,
+    ) -> PipelineResult<()> {
+        manager.release_consumer(rt, key)
+    }
+    /// Bind after record[_view] with the same geometry. Use the returned
+    /// frame for this graph's update and samples. The manager accepts or
+    /// cancels the table's new content version with the AS generation.
     /// Call scene.invalidate() for material edits before recording the graph.
     /// Different orientations require distinct record ranges.
-    pub fn bind(
+    pub fn bind<'a>(
         &self,
         g: &mut Graph,
-        as_manager: &mut AccelerationStructureManager,
-        ddgi: &mut PreparedDdgi,
+        as_manager: &'a mut AccelerationStructureManager,
+        ddgi: &'a mut PreparedDdgi,
         snapshot: &crate::core::graph::ImportBuffer,
         materials: &[[u8; 32]],
         scene: SceneInput<'_>,
-    ) -> PipelineResult<(BufferHandle, bool)> {
-        let (view, changed) = as_manager.selected(g)?;
-        let binding = view.binding();
+    ) -> PipelineResult<DdgiFrame<'a>> {
+        let selected = as_manager.select(g, snapshot.key())?;
+        let binding = selected.view.binding();
         if u64::from(binding.primitive_count().get()) * 32 != self.bytes
             || materials.len() as u64 * 32 != self.bytes
         {
             return Err("DDGI record count differs from the AS layout".into());
         }
-        ddgi.set_scene(&binding)?;
         let world = g.import_buffer("DDGI world", snapshot)?;
-        if changed {
+        if selected.refresh {
             g.upload_buffer("DDGI material records", world, 0, materials.as_flattened())?;
             for i in 0..as_manager.surface_count() {
                 let Some((key, p)) = as_manager.surface(i) else {
@@ -115,7 +210,7 @@ impl DdgiSurfaces {
                     .iter()
                     .position(|&l| l == layout)
                     .ok_or("unprepared DDGI geometry")?;
-                let mesh = as_manager.geometry(g, scene.meshes, scene.poses.map(|_| scene), key)?;
+                let mesh = as_manager.surface_mesh(g, scene, p)?;
                 let mut data = [[0; 4]; 16];
                 for (dst, v) in data.iter_mut().zip(p.transform.into_iter().flatten()) {
                     *dst = v.to_le_bytes()
@@ -139,7 +234,13 @@ impl DdgiSurfaces {
             }
             g.export_buffer(world)?;
         }
-        ddgi.reset_graph = changed.then_some(g.graph_id());
-        Ok((world, changed))
+        ddgi.set_scene(&binding)?;
+        Ok(DdgiFrame {
+            plan: ddgi,
+            world,
+            refreshed: selected.refresh,
+            graph: g.graph_id(),
+            history: as_manager.stage_consumer(selected),
+        })
     }
 }

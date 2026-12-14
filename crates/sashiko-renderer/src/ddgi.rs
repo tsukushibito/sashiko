@@ -7,7 +7,7 @@
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 mod surfaces;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-pub use surfaces::DdgiSurfaces;
+pub use surfaces::{DdgiFrame, DdgiSurfaces};
 mod kernels;
 mod layout;
 mod placement;
@@ -88,7 +88,6 @@ pub struct DdgiObservation {
 }
 pub struct PreparedDdgi {
     plan: Plan,
-    reset_graph: Option<u64>,
     tracking: Option<DdgiTracking>,
     upload: Vec<[u8; 4]>,
     ray_bytes: u64,
@@ -138,11 +137,20 @@ impl PreparedDdgi {
         placement: &DdgiPlacement,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
-        Self::build(
+        let mut prepared = Self::build(
             Backend::Hardware(&view.binding()),
             placement,
             receiver_groups,
-        )
+        )?;
+        prepared.clear_scene();
+        Ok(prepared)
+    }
+
+    #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+    fn clear_scene(&mut self) {
+        for p in &mut self.plan.programs {
+            p.clear_ray_query_scene();
+        }
     }
 
     /// Use the compute path on Vulkan, D3D12 or WebGPU. No acceleration structures, device
@@ -185,7 +193,6 @@ impl PreparedDdgi {
         let profile = Profile::new(backend, placement, receiver_groups)?;
         Ok(Self {
             plan: Plan::prepare(&profile)?,
-            reset_graph: None,
             tracking: placement.tracking,
             volume: placement.volume,
             ray_bytes: profile.ray_bytes,
@@ -249,14 +256,6 @@ impl PreparedDdgi {
                 "camera anchor required for scrolling DDGI",
             ));
         }
-        let lighting = if self.reset_graph == Some(g.graph_id()) {
-            DdgiLighting {
-                frame: 0,
-                ..lighting
-            }
-        } else {
-            lighting
-        };
         let snapshot = self.volume.frame_bytes(lighting)?;
         g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
         self.plan.update(g, b, None)
@@ -271,7 +270,7 @@ impl PreparedDdgi {
         camera: DdgiCamera,
         lighting: DdgiLighting<'_>,
     ) -> Result<(), GraphError> {
-        self.update_tracked(g, b, camera, lighting, None)
+        self.update_tracked(g, b, camera, lighting, None, false)
     }
 
     pub fn update_observed_camera(
@@ -282,7 +281,7 @@ impl PreparedDdgi {
         lighting: DdgiLighting<'_>,
         observation: DdgiObservation,
     ) -> Result<(), GraphError> {
-        self.update_tracked(g, b, camera, lighting, Some(observation))
+        self.update_tracked(g, b, camera, lighting, Some(observation), false)
     }
 
     fn update_tracked(
@@ -292,6 +291,7 @@ impl PreparedDdgi {
         camera: DdgiCamera,
         lighting: DdgiLighting<'_>,
         observation: Option<DdgiObservation>,
+        reset_history: bool,
     ) -> Result<(), GraphError> {
         let config = self
             .tracking
@@ -301,19 +301,22 @@ impl PreparedDdgi {
                 "DDGI convergence state does not match layout",
             ));
         }
-        let lighting = if self.reset_graph == Some(g.graph_id()) {
+        // History loss is independent of the application clock. Even
+        // consecutive resets must advance a sparse schedule.
+        let frame = lighting.frame;
+        let reset = frame == 0 || reset_history;
+        let snapshot = self.volume.frame_bytes(if reset {
             DdgiLighting {
                 frame: 0,
                 ..lighting
             }
         } else {
             lighting
-        };
-        let snapshot = self.volume.frame_bytes(lighting)?;
+        })?;
         self.upload[..FRAME_BYTES as usize / 4]
             .as_flattened_mut()
             .copy_from_slice(&snapshot);
-        tracking::schedule(config, camera, lighting.frame, &mut self.upload)?;
+        tracking::schedule(config, camera, frame, reset, &mut self.upload)?;
         if let Some(obs) = observation {
             layout::write_observation(&mut self.upload, config, obs)?;
         }

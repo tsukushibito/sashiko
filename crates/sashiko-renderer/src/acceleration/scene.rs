@@ -7,6 +7,36 @@ fn generation() -> u64 {
     NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |x| x.checked_add(1))
         .expect("scene generations exhausted")
 }
+/// Independent monotonic stamps let a consumer catch up across skipped
+/// submissions, including an edit followed by a pure transform or compaction.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub(crate) struct SceneVersion {
+    pub content: u64,
+    pub surfaces: u64,
+    pub history: u64,
+}
+impl SceneVersion {
+    pub(super) fn reset(&mut self) {
+        let id = generation();
+        *self = Self {
+            content: id,
+            surfaces: id,
+            history: id,
+        };
+    }
+    pub(super) fn deform(&mut self) {
+        self.content = generation();
+        self.surfaces = self.content;
+    }
+    pub(super) fn merge(self, other: Self) -> Self {
+        Self {
+            content: self.content.max(other.content),
+            surfaces: self.surfaces.max(other.surfaces),
+            history: self.history.max(other.history),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlasHandle {
     pub(super) index: usize,
@@ -45,24 +75,33 @@ impl Placement {
 pub(super) struct Entry {
     pub handle: BlasHandle,
     pub geometry: Geometry,
+    pub snapshot: Option<crate::mesh::PoseSnapshot>,
     refs: usize,
 }
 pub struct RayTracingScene {
-    pub(super) revision: u64,
+    pub(super) version: SceneVersion,
     pub(super) meshes: Vec<Option<Entry>>,
     pub(super) placements: Vec<Option<(RayTracingInstanceId, Placement)>>,
     lookup: std::collections::HashMap<Geometry, BlasHandle>,
 }
 impl RayTracingScene {
     pub fn new(meshes: usize, instances: usize) -> Self {
+        let mut version = SceneVersion::default();
+        version.reset();
         Self {
-            revision: generation(),
+            version,
             meshes: (0..meshes).map(|_| None).collect(),
             placements: vec![None; instances],
             lookup: std::collections::HashMap::with_capacity(meshes),
         }
     }
-    pub fn register(&mut self, geometry: Geometry) -> Result<BlasHandle, GraphError> {
+    /// Configuration boundary. Reserve one pose sample per distinct
+    /// skinned geometry for multi-frame construction.
+    pub fn register(
+        &mut self,
+        meshes: &Meshes,
+        geometry: Geometry,
+    ) -> Result<BlasHandle, GraphError> {
         if let Some(&handle) = self.lookup.get(&geometry) {
             return Ok(handle);
         }
@@ -78,6 +117,10 @@ impl RayTracingScene {
         self.meshes[index] = Some(Entry {
             handle,
             geometry,
+            snapshot: geometry
+                .pose
+                .map(|id| crate::mesh::PoseSnapshot::prepare(meshes, id, geometry.mesh))
+                .transpose()?,
             refs: 0,
         });
         self.lookup.insert(geometry, handle);
@@ -141,7 +184,19 @@ impl RayTracingScene {
         self.meshes[old.blas.index].as_mut().unwrap().refs -= 1;
         self.meshes[p.blas.index].as_mut().unwrap().refs += 1;
         self.placements[id.index] = Some((id, p));
-        self.invalidate();
+        if old.blas != p.blas || old.record_offset != p.record_offset {
+            self.invalidate();
+        } else if old
+            .transform
+            .iter()
+            .zip(p.transform)
+            .any(|(a, b)| a[..3] != b[..3])
+        {
+            self.version.deform();
+        } else {
+            // Translations and visibility masks need only a new TLAS.
+            self.version.content = generation();
+        }
         Ok(())
     }
     pub fn remove(&mut self, id: RayTracingInstanceId) -> Result<(), GraphError> {
@@ -153,8 +208,18 @@ impl RayTracingScene {
     }
     /// Signal a material change without changing the geometry.
     pub fn invalidate(&mut self) {
-        self.revision = generation();
+        self.version.reset();
     }
+    pub(super) fn capture_pose(&mut self, index: usize, meshes: &Meshes) {
+        let entry = self.meshes[index].as_mut().expect("scheduled geometry");
+        let pose = entry.geometry.pose.expect("deformable geometry");
+        entry
+            .snapshot
+            .as_mut()
+            .expect("reserved pose")
+            .capture(meshes, pose);
+    }
+
     pub(super) fn active(&self, index: usize) -> Option<&Entry> {
         self.meshes[index].as_ref().filter(|e| e.refs > 0)
     }
@@ -166,8 +231,7 @@ mod tests {
         mesh::{MeshCapacity, MeshData},
         pbr::PbrVertex,
     };
-    #[test]
-    fn shares_only_matching_versions_and_rejects_dangling_references() {
+    fn fixture() -> (Meshes, Geometry) {
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 1,
             retired_mesh_versions: 1,
@@ -182,11 +246,35 @@ mod tests {
             lod: 0,
             pose: None,
         };
+        (meshes, geo)
+    }
+    #[test]
+    fn moving_reorienting_and_repainting_invalidate_distinct_inputs() {
+        let (meshes, geo) = fixture();
+        let mut s = RayTracingScene::new(1, 1);
+        let a = s.register(&meshes, geo).unwrap();
+        let p = s.add(Placement::new(a, 0)).unwrap();
+        let before = s.version;
+        let mut object = s.placement(p).unwrap();
+        object.transform[2][3] = 2.;
+        s.update(p, object).unwrap();
+        assert_ne!(before.content, s.version.content);
+        assert_eq!(before.surfaces, s.version.surfaces);
+        object.transform[1][1] = 2.;
+        s.update(p, object).unwrap();
+        assert_ne!(before.surfaces, s.version.surfaces);
+        assert_eq!(before.history, s.version.history);
+        s.invalidate();
+        assert_ne!(before.history, s.version.history);
+    }
+    #[test]
+    fn shares_only_matching_versions_and_rejects_dangling_references() {
+        let (meshes, geo) = fixture();
         let mut s = RayTracingScene::new(2, 2);
-        let a = s.register(geo).unwrap();
-        let b = s.register(Geometry { lod: 1, ..geo }).unwrap();
+        let a = s.register(&meshes, geo).unwrap();
+        let b = s.register(&meshes, Geometry { lod: 1, ..geo }).unwrap();
         assert_ne!(a, b);
-        assert_eq!(a, s.register(geo).unwrap());
+        assert_eq!(a, s.register(&meshes, geo).unwrap());
         let p = s.add(Placement::new(a, 0)).unwrap();
         let q = s.add(Placement::new(a, 1)).unwrap();
         assert!(s.add(Placement::new(b, 2)).is_err());
@@ -194,7 +282,7 @@ mod tests {
         assert!(s.unregister(a).is_err());
         s.remove(q).unwrap();
         s.unregister(a).unwrap();
-        assert_ne!(a, s.register(geo).unwrap());
+        assert_ne!(a, s.register(&meshes, geo).unwrap());
         assert!(s.update(p, Placement::new(a, 0)).is_err());
         assert!(s.remove(q).is_err());
     }

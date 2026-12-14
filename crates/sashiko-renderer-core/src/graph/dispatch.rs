@@ -268,8 +268,13 @@ impl Graph {
         active_grid: Option<[u32; 2]>,
     ) -> Result<PassHandle, GraphError> {
         #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-        if let Some(producer) = program.ray_query_scene().and_then(|s| s.producer) {
-            self.check_as_dependency(producer, 1)?;
+        if program.uses_ray_query() {
+            let scene = program.ray_query_scene().ok_or_else(|| {
+                GraphError::invalid_input("bind a ray query scene before dispatch")
+            })?;
+            if let Some(producer) = scene.producer {
+                self.check_as_dependency(producer, 1)?;
+            }
         }
         let pass = self.build_pass(name, |graph| {
             let contract = program.dispatch_contract();

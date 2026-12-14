@@ -75,8 +75,11 @@ impl ComputePipeline {
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             });
         }
-        if let Some(scene) = managed.ray_query_scene() {
-            if scene.dxr().is_none_or(|(device, _)| !device.owns(owner)) {
+        if managed.uses_ray_query() {
+            if managed
+                .ray_query_dxr_device()
+                .is_none_or(|device| !device.owns(owner))
+            {
                 return Err(D3D12RuntimeError::wrong_owner(
                     "DXR scene belongs to a different device",
                 ));

@@ -14,6 +14,8 @@ use sashiko_renderer_core::{
 use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
 mod skin;
+#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+pub(crate) use skin::PoseSnapshot;
 mod upload;
 pub use skin::{ComputeSkinProgram, JointWeights, PreparedComputeSkin, SkinPoseId};
 pub(crate) use skin::{FramePoses, PosedStream};

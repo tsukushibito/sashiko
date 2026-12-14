@@ -10,6 +10,10 @@ use super::{AccessRange, PassHandle, ResourceHandle};
 pub enum GraphCapacityKind {
     /// All prepared Graph slots are retained, or no slots were prepared.
     Slots,
+    /// Geometry slots matching the required triangle layout.
+    BlasSlots,
+    /// Scene slots in the prepared acceleration pool.
+    TlasSlots,
     /// A snapshot's prepared input scratch is already connected.
     SnapshotInputs,
     /// Named input capacity supplied by a higher-level Graph producer.

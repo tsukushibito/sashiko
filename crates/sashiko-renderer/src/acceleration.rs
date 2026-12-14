@@ -1,6 +1,10 @@
-//! Shared, bounded runtime ray-tracing scene. Record once before all consumers,
-//! accept only the matching queue receipt, and resolve size queries on retirement.
+//! Select one immutable ray tracing scene for a graph. Publication and
+//! consumer versions advance together only on acceptance of that graph.
+mod consumer;
+use consumer::Consumer;
+pub(crate) use consumer::HistoryUpdate;
 mod scene;
+mod schedule;
 use crate::{
     core::{
         acceleration::{
@@ -15,7 +19,9 @@ use crate::{
 pub use core_as::{
     CompactionClass, GeometryClass, PoolConfig, RayTracingSceneView, TriangleLayout,
 };
+use scene::SceneVersion;
 pub use scene::{BlasHandle, Geometry, Placement, RayTracingInstanceId, RayTracingScene};
+use schedule::Schedule;
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuildBudget {
@@ -58,42 +64,38 @@ struct Version {
 }
 struct Cached {
     version: Version,
+    // A budgeted build that has not yet reached a published TLAS.
+    held: bool,
     blas: BottomLevel,
     query: Option<SizeQuery>,
     frame: Option<FrameId>,
     size: Option<CompactSize>,
 }
-struct Change {
-    index: usize,
-    version: Version,
-    layout: TriangleLayout,
-    age: u32,
-    replacement: bool,
-}
+
 struct Pending {
     graph: u64,
     scene: u64,
+    target: SceneVersion,
     view: Option<RayTracingSceneView>,
     stats: AccelerationStructureStats,
-    lighting_changed: bool,
 }
+
 pub struct AccelerationStructureManager {
     pub scene: RayTracingScene,
     pool: AccelerationPool,
     budget: BuildBudget,
     cache: Vec<Option<Cached>>,
     staged: Vec<Option<Cached>>,
-    age: Vec<u32>,
-    distance: Vec<f32>,
-    changes: Vec<Change>,
+    schedule: Schedule,
+    consumers: Vec<Consumer>,
     input: Vec<Instance>,
     poses: FramePoses,
     pending: Option<Pending>,
     current: Option<RayTracingSceneView>,
-    scene_version: u64,
+    requested: SceneVersion,
+    published: SceneVersion,
     revision: u64,
     stats: AccelerationStructureStats,
-    dirty: bool,
 }
 impl AccelerationStructureManager {
     pub fn prepare(
@@ -121,33 +123,19 @@ impl AccelerationStructureManager {
             budget: c.budget,
             cache: slots(),
             staged: slots(),
-            age: vec![0; c.meshes],
-            distance: vec![f32::INFINITY; c.meshes],
-            changes: Vec::with_capacity(c.meshes),
+            schedule: Schedule::new(c.meshes),
+            consumers: Vec::new(),
             input: Vec::with_capacity(c.pool.instances as usize),
             poses,
             pending: None,
             current: None,
-            scene_version: 0,
+            requested: SceneVersion::default(),
+            published: SceneVersion::default(),
             revision: 0,
             stats: Default::default(),
-            dirty: false,
         }))
     }
-    /// The selected generation and whether lighting inputs must be refreshed.
-    pub(crate) fn selected(&self, g: &Graph) -> Result<(&RayTracingSceneView, bool), GraphError> {
-        let pending = self
-            .pending
-            .as_ref()
-            .filter(|p| p.graph == g.graph_id() && p.scene == self.scene.revision)
-            .ok_or_else(|| GraphError::invalid_input("record AS after the last scene edit"))?;
-        let s = pending
-            .view
-            .as_ref()
-            .or(self.current.as_ref())
-            .ok_or_else(|| GraphError::invalid_input("no complete AS scene"))?;
-        Ok((s, pending.view.is_some() && pending.lighting_changed))
-    }
+
     pub(crate) fn surface(&self, index: usize) -> Option<(Geometry, Placement)> {
         let (_, placement) = self.scene.placements.get(index).copied().flatten()?;
         Some((self.scene.active(placement.blas.index)?.geometry, placement))
@@ -169,6 +157,7 @@ impl AccelerationStructureManager {
         self.pending = None;
         self.staged.fill_with(|| None);
         self.input.clear();
+        self.cancel_consumers();
     }
     /// Use within ViewFrame::with_geometry to share the posed streams.
     pub fn record_view(
@@ -188,7 +177,29 @@ impl AccelerationStructureManager {
     ) -> Result<Option<RayTracingSceneView>, GraphError> {
         self.record_inner(g, meshes, None, eye)
     }
-    pub(crate) fn geometry(
+    pub(crate) fn surface_mesh(
+        &mut self,
+        g: &mut Graph,
+        input: SceneInput<'_>,
+        p: Placement,
+    ) -> Result<Mesh, GraphError> {
+        let i = p.blas.index;
+        let entry = self.scene.active(i).expect("live placement");
+        // A staged replacement uses this graph's pose. An earlier build in
+        // the wave uses its recorded sample, even if the raster pose moved.
+        if self.staged[i].is_none()
+            && self.cache[i].as_ref().is_some_and(|v| v.held)
+            && let Some(id) = entry.geometry.pose
+        {
+            let mesh = entry.geometry.mesh;
+            let stream =
+                self.poses
+                    .record_sample(g, input.meshes, id, mesh, entry.snapshot.as_ref())?;
+            return input.meshes.import_geometry(g, mesh, Some(stream));
+        }
+        self.geometry(g, input.meshes, input.poses.map(|_| input), entry.geometry)
+    }
+    fn geometry(
         &mut self,
         g: &mut Graph,
         meshes: &Meshes,
@@ -222,147 +233,136 @@ impl AccelerationStructureManager {
         {
             return Err(GraphError::invalid_input("incompatible AS scene or eye"));
         }
-        self.cancel();
         self.pool.collect();
         self.poses.begin(g.graph_id());
-        self.changes.clear();
         let mut stats = AccelerationStructureStats::default();
-        for i in 0..self.cache.len() {
-            if self.cache[i].as_ref().is_some_and(|v| {
-                self.scene.meshes[i]
-                    .as_ref()
-                    .is_none_or(|e| e.handle != v.version.handle)
-            }) {
-                self.cache[i] = None;
-                self.age[i] = 0;
+        let mut target = self.requested.merge(self.scene.version);
+        self.schedule.plan(
+            &self.scene,
+            meshes,
+            &mut self.cache,
+            eye,
+            self.budget,
+            &mut stats,
+        )?;
+        let result = self.record_builds(g, meshes, input, &mut stats, &mut target);
+        let view = match result {
+            Ok(view) => view,
+            Err(e) => {
+                self.cancel();
+                return Err(e);
             }
-            let Some(entry) = self.scene.active(i) else {
-                continue;
-            };
-            let key = entry.geometry;
-            let Some(resident) = meshes.resident_revision(key.mesh) else {
-                meshes
-                    .source_revision(key.mesh)
-                    .map_err(|_| GraphError::invalid_input("unregistered ray mesh"))?;
-                stats.deferred += 1;
-                continue;
-            };
-            let version = Version {
-                handle: entry.handle,
-                resident,
-                pose: match key.pose {
-                    Some(id) => meshes.pose_metadata(id, key.mesh)?.1,
-                    None => 0,
-                },
-            };
-            if self.cache[i].as_ref().is_some_and(|v| v.version == version) {
-                continue;
-            }
-            let layout = meshes.ray_layout(key.mesh, key.pose.is_some())?;
-            self.changes.push(Change {
-                index: i,
-                version,
-                layout,
-                age: self.age[i],
-                replacement: self.cache[i].is_some(),
-            });
-        }
-        if self.changes.len() > 1 {
-            self.distance.fill(f32::INFINITY);
-            for (_, p) in self.scene.placements.iter().flatten() {
-                let distance = (0..3)
-                    .map(|k| (p.transform[k][3] - eye[k]).powi(2))
-                    .sum::<f32>();
-                let nearest = &mut self.distance[p.blas.index];
-                *nearest = nearest.min(distance);
-            }
-        }
-        self.changes.sort_unstable_by(|a, b| {
-            b.age
-                .cmp(&a.age)
-                .then(b.replacement.cmp(&a.replacement))
-                .then(self.distance[a.index].total_cmp(&self.distance[b.index]))
-                .then(a.index.cmp(&b.index))
-        });
-        for k in 0..self.changes.len() {
-            let Change {
-                index: i,
-                version,
-                layout,
-                ..
-            } = self.changes[k];
-            let cost = u64::from(layout.triangles);
-            if stats.blas_builds + stats.refits >= self.budget.blas_builds
-                || cost > self.budget.triangles - stats.triangles
-            {
-                stats.deferred += 1;
-                continue;
-            }
-            let key = self.scene.active(i).unwrap().geometry;
-            let mesh = self.geometry(g, meshes, input, key)?;
-            let source = self.cache[i]
-                .as_ref()
-                .filter(|v| v.version.resident == version.resident && layout.deformable)
-                .map(|v| &v.blas);
-            // SAFETY: Resident indices are validated by GeometryData and imported
-            // read-only. Meshes guarantees float3 positions and the skin uses the
-            // original indices. A different mesh/pose/geometry revision always
-            // creates a fresh BLAS. Only pose transforms may change on refit.
-            #[allow(unsafe_code)]
-            let (blas, query) = unsafe {
-                self.pool
-                    .triangles(g, layout, mesh.vertices, mesh.indices, source)
-            }?;
-            if source.is_some() {
-                stats.refits += 1
-            } else {
-                stats.blas_builds += 1
-            }
-            stats.triangles += cost;
-            self.staged[i] = Some(Cached {
-                version,
-                blas,
-                query,
-                frame: None,
-                size: None,
-            });
-        }
-        let lighting_changed =
-            self.scene_version != self.scene.revision || self.dirty || !self.changes.is_empty();
-        if stats.deferred == 0 && self.budget.copies != 0 {
-            self.compact(g, &mut stats)?;
-        }
-        let view = if stats.deferred == 0 && (lighting_changed || stats.compactions > 0) {
-            for (_, p) in self.scene.placements.iter().flatten() {
-                let i = p.blas.index;
-                let cached = self.staged[i].as_ref().or(self.cache[i].as_ref()).unwrap();
-                self.input.push(Instance {
-                    blas: cached.blas.clone(),
-                    transform: p.transform,
-                    record_offset: p.record_offset,
-                    mask: p.mask,
-                });
-            }
-            stats.instances = self.input.len();
-            if self.current.is_some() && stats.instances == self.stats.instances {
-                stats.tlas_updates = 1
-            } else {
-                stats.tlas_builds = 1
-            }
-            Some(self.pool.scene(g, &self.input, self.current.as_ref())?)
-        } else {
-            stats.instances = self.stats.instances;
-            None
         };
         let selected = view.as_ref().or(self.current.as_ref()).cloned();
         self.pending = Some(Pending {
             graph: g.graph_id(),
-            scene: self.scene.revision,
+            scene: self.scene.version.content,
+            target,
             view,
             stats,
-            lighting_changed,
         });
         Ok(selected)
+    }
+
+    fn build_geometry(
+        &mut self,
+        g: &mut Graph,
+        meshes: &Meshes,
+        input: Option<SceneInput<'_>>,
+        stats: &mut AccelerationStructureStats,
+        change: schedule::Change,
+    ) -> Result<(), GraphError> {
+        let schedule::Change {
+            index: i,
+            version,
+            layout,
+            ..
+        } = change;
+        let key = self.scene.active(i).unwrap().geometry;
+        let mesh = self.geometry(g, meshes, input, key)?;
+        let source = self.cache[i]
+            .as_ref()
+            .filter(|v| v.version.resident == version.resident && layout.deformable)
+            .map(|v| &v.blas);
+        // SAFETY: Resident indices are validated by GeometryData and imported
+        // read-only. Meshes guarantees float3 positions and the skin uses the
+        // original indices. A different mesh/pose/geometry revision always
+        // creates a fresh BLAS. Only pose transforms may change on refit.
+        #[allow(unsafe_code)]
+        let (blas, query) = unsafe {
+            self.pool
+                .triangles(g, layout, mesh.vertices, mesh.indices, source)
+        }?;
+        if source.is_some() {
+            stats.refits += 1
+        } else {
+            stats.blas_builds += 1
+        }
+        let held = stats.deferred != 0 && key.pose.is_some();
+        if held {
+            self.scene.capture_pose(i, meshes);
+        }
+        self.staged[i] = Some(Cached {
+            version,
+            blas,
+            held,
+            query,
+            frame: None,
+            size: None,
+        });
+        Ok(())
+    }
+
+    fn record_builds(
+        &mut self,
+        g: &mut Graph,
+        meshes: &Meshes,
+        input: Option<SceneInput<'_>>,
+        stats: &mut AccelerationStructureStats,
+        target: &mut SceneVersion,
+    ) -> Result<Option<RayTracingSceneView>, GraphError> {
+        for k in 0..self.schedule.selected {
+            self.build_geometry(g, meshes, input, stats, self.schedule.changes[k])?;
+        }
+        if stats.blas_builds > 0 {
+            target.reset()
+        } else if stats.refits > 0 {
+            target.deform()
+        }
+        if stats.deferred != 0 {
+            return Ok(None);
+        }
+        if self.budget.copies != 0 {
+            self.compact(g, stats)?;
+        }
+        if *target == self.published && stats.compactions == 0 {
+            return Ok(None);
+        }
+        self.build_scene(g, stats).map(Some)
+    }
+
+    fn build_scene(
+        &mut self,
+        g: &mut Graph,
+        stats: &mut AccelerationStructureStats,
+    ) -> Result<RayTracingSceneView, GraphError> {
+        for (_, p) in self.scene.placements.iter().flatten() {
+            let i = p.blas.index;
+            let cached = self.staged[i].as_ref().or(self.cache[i].as_ref()).unwrap();
+            self.input.push(Instance {
+                blas: cached.blas.clone(),
+                transform: p.transform,
+                record_offset: p.record_offset,
+                mask: p.mask,
+            });
+        }
+        stats.instances = self.input.len();
+        if self.current.is_some() && stats.instances == self.stats.instances {
+            stats.tlas_updates = 1
+        } else {
+            stats.tlas_builds = 1
+        }
+        self.pool.scene(g, &self.input, self.current.as_ref())
     }
     fn compact(
         &mut self,
@@ -378,27 +378,17 @@ impl AccelerationStructureManager {
             if self.scene.active(i).is_none() || self.staged[i].is_some() {
                 continue;
             }
-            match self.pool.compact(g, &v.blas, size) {
-                Ok(Some(blas)) => {
-                    stats.compactions += 1;
-                    stats.compact_bytes_saved += v.blas.bytes() - blas.bytes();
-                    self.staged[i] = Some(Cached {
-                        version: v.version,
-                        blas,
-                        query: None,
-                        frame: None,
-                        size: None,
-                    });
-                }
-                Ok(None) => {}
-                Err(e)
-                    if e.capacity().is_some_and(|x| {
-                        matches!(x.kind, GraphCapacityKind::InputRecords("AS slots"))
-                    }) =>
-                {
-                    continue;
-                }
-                Err(e) => return Err(e),
+            if let Some(blas) = self.pool.compact(g, &v.blas, size)? {
+                stats.compactions += 1;
+                stats.compact_bytes_saved += v.blas.bytes() - blas.bytes();
+                self.staged[i] = Some(Cached {
+                    version: v.version,
+                    held: false,
+                    blas,
+                    query: None,
+                    frame: None,
+                    size: None,
+                });
             }
         }
         Ok(())
@@ -414,19 +404,13 @@ impl AccelerationStructureManager {
             ));
         }
         let Pending {
-            scene,
+            target,
             view,
             mut stats,
-            lighting_changed,
             ..
         } = self.pending.take().unwrap();
-        for c in &self.changes {
-            self.age[c.index] = if self.staged[c.index].is_some() {
-                0
-            } else {
-                self.age[c.index].saturating_add(1)
-            };
-        }
+        self.schedule.accept(&self.staged);
+        self.accept_consumers();
         for (item, new) in self.cache.iter_mut().zip(&mut self.staged) {
             if let Some(mut v) = new.take() {
                 if v.query.is_some() {
@@ -435,22 +419,25 @@ impl AccelerationStructureManager {
                 *item = Some(v);
             }
             if let Some(v) = item {
+                if view.is_some() {
+                    v.held = false;
+                }
                 stats.resident_meshes += 1;
                 stats.resident_blas_bytes += v.blas.bytes();
             }
         }
+        self.requested = target;
         if let Some(view) = view {
             self.current = Some(view);
-            self.scene_version = scene;
-            if lighting_changed {
+            if self.published != target {
+                self.published = target;
                 self.revision = self
                     .revision
                     .checked_add(1)
                     .expect("AS revisions exhausted");
             }
-            self.dirty = false;
         } else {
-            self.dirty |= lighting_changed;
+            stats.instances = self.stats.instances;
         }
         self.input.clear();
         stats.reserved_bytes = self.pool.reserved_bytes();

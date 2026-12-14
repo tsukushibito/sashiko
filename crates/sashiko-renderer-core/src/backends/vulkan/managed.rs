@@ -64,7 +64,7 @@ impl ComputePipeline {
             .into_iter()
             .max()
             .unwrap_or(0)
-            .max(u32::from(managed.ray_query_scene().is_some()));
+            .max(u32::from(managed.uses_ray_query()));
         let image_count = bindings
             .iter()
             .filter(|b| b.kind.descriptor_class() == BindingType::SampledImage)
@@ -101,7 +101,7 @@ impl ComputePipeline {
                     + storage_count
                     + image_count
                     + storage_image_count
-                    + u32::from(managed.ray_query_scene().is_some())
+                    + u32::from(managed.uses_ray_query())
             || bindings.iter().any(|b| {
                 b.min_size
                     > match b.kind {
@@ -178,11 +178,11 @@ impl ComputePipeline {
             .ensure_active()
             .map_err(RuntimeError::device_unavailable)?;
         let group_count = Self::check_layout(&owner, managed)?;
-        let scene = managed.ray_query_scene();
-        if scene.is_some_and(|s| {
-            s.vulkan()
-                .is_none_or(|(device, _)| device.device().handle() != owner.device.raw().handle())
-        }) {
+        if managed.uses_ray_query()
+            && managed
+                .ray_query_vulkan_device()
+                .is_none_or(|device| device.device().handle() != owner.device.raw().handle())
+        {
             return Err(RuntimeError::wrong_owner(
                 "ray query scene belongs to another Vulkan device",
             ));
@@ -233,7 +233,7 @@ impl ComputePipeline {
                         .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 })
                 .collect::<Vec<_>>();
-            if group == 0 && managed.ray_query_scene().is_some() {
+            if group == 0 && managed.uses_ray_query() {
                 bindings.push(
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(crate::program::RAY_QUERY_BINDING)
