@@ -4,8 +4,8 @@ import io
 import unittest
 import wave
 
-from media import Clip, SIZE, Sample
-from play import BadChoice, plan, present
+from media import Clip, MediaSession, SIZE, Sample, present
+from play import BadChoice, Play, plan
 
 
 class PlayTest(unittest.TestCase):
@@ -24,6 +24,44 @@ class PlayTest(unittest.TestCase):
                         dict(look=[1, 5000]), dict(op="act", trace=True), dict(hold="up")]:
             with self.subTest(invalid=invalid), self.assertRaises(BadChoice):
                 plan(invalid, {"run"})
+
+    def test_player_uses_no_state_or_trace_requests(self):
+        class PlayerTransport(MediaSession):
+            # Replace only the inspector transport. Any accidental state
+            # lookup or trace request must fail this test.
+            def __init__(self):
+                self.tick = 0
+                self.expect_window = True
+
+            def call(self, op, **params):
+                if op == "hello":
+                    return {"state": {"paused": True}, "operations": ["input.devices", "capture",
+                            "media.read", "media.history", "media.clip", "media.clear"]}
+                if op == "input.record":
+                    return {"state": "recording"}
+                if op == "capture":
+                    return {"job": "j", "requested_tick": "0"}
+                if op == "job":
+                    return {"state": "recorded", "first_frame": "4", "frames": 1, "fps": 15,
+                            "end_tick": "4"}
+                if op == "media.clip" and params["trace"] is False:
+                    return {"frames": ["4"], "start": "0", "end": "4", "fps": 15}
+                if op == "input.stop":
+                    return {"ticks": 4, "events": []}
+                raise AssertionError((op, params))
+
+            def frame(self, index):
+                return Sample(4, index, bytes(SIZE[0] * SIZE[1] * 3), bytes(12800), 0)
+
+        play = Play(PlayerTransport(), "Listen", False)
+        decision, clip = play.act(dict(ticks=4))
+        again, rewind = play.rewind(dict(start=0))
+        self.assertEqual(clip, rewind)
+        for result in [decision, again]:
+            self.assertFalse(result.keys() & {"state", "events", "inputs"})
+        report = play.finish(dict(verdict="inconclusive", summary="A short turn"))
+        self.assertNotIn("pictures", report["turns"][0])
+        self.assertNotIn("video", report["turns"][0])
 
     def test_one_image_and_audio_or_movie_are_decodable_without_writing_files(self):
         rgb = bytes(SIZE[0] * SIZE[1] * 3)

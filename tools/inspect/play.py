@@ -4,62 +4,18 @@ A player receives the game picture, sound and input clock. Pass --qa to also
 receive named events and end-of-turn state. --auto exercises the latter mode.
 """
 import argparse
-import base64
 import hashlib
-import io
 import json
 import math
 import sys
-import wave
-from fractions import Fraction
 from pathlib import Path
 
-import av
-import numpy as np
-
-from media import HZ, MAX_TICKS, RATE, SIZE, MediaSession, export
+from media import MAX_DOCUMENT, MAX_TICKS, MediaSession, export, present, valid_interval
 from valley import InspectorError, Valley
 
 ACTIONS = frozenset("left right up down run jump dodge echo use guide lock pause confirm back".split())
 MAX_TURNS = 128
 MAX_EVENTS = 4096
-MAX_REPORT = 2 * 1024 * 1024
-
-
-def data_url(mime, data):
-    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
-
-
-def jpeg(frame):
-    encoder = av.CodecContext.create("mjpeg", "w")
-    encoder.width, encoder.height = SIZE
-    encoder.pix_fmt = "yuvj444p"
-    encoder.time_base = Fraction(1, 1)
-    frame = frame.reformat(format=encoder.pix_fmt)
-    frame.pts = 0
-    return data_url("image/jpeg", bytes(encoder.encode(frame)[0]))
-
-
-def present(clip, view, pictures):
-    """Return only data the recipient can consume. Never stage raw frames on disk."""
-    if not clip.count:
-        pixels = np.frombuffer(clip.samples[0].rgb, np.uint8).reshape(SIZE[1], SIZE[0], 3)
-        return {"image": jpeg(av.VideoFrame.from_ndarray(pixels, format="rgb24"))}
-    movie = clip.encode()
-    if view == "mp4":
-        return {"video": data_url("video/mp4", movie)}
-    selected = {clip.count - 1} if pictures == 1 else {
-        round(i * (clip.count - 1) / (pictures - 1)) for i in range(pictures)
-    }
-    with av.open(io.BytesIO(movie)) as source:
-        frames = [dict(tick=clip.start + (i + 1) * HZ // clip.fps, image=jpeg(frame))
-                  for i, frame in enumerate(source.decode(video=0)) if i in selected]
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as audio:
-        audio.setparams((2, 2, RATE, 0, "NONE", ""))
-        for sample in clip.samples:
-            audio.writeframesraw(sample.pcm)
-    return {"pictures": frames, "sound": data_url("audio/wav", buf.getvalue())}
 
 
 class BadChoice(ValueError):
@@ -87,8 +43,7 @@ def plan(command, held):
     check(command.keys() <= {"op", "ticks", "fps", "tap", "hold", "look", "reason"},
           "unexpected decision field")
     ticks, fps = command.get("ticks", 24), command.get("fps", 15)
-    check(type(ticks) is int and type(fps) is int and fps in (15, 30)
-          and 0 < ticks <= MAX_TICKS and ticks % (HZ // fps) == 0, "invalid duration or rate")
+    check(valid_interval(ticks, fps), "invalid duration or rate")
     taps, new = actions(command.get("tap", [])), actions(command.get("hold", []))
     check(taps.isdisjoint(held | new), "release held actions before tapping them")
     look = command.get("look", [0, 0])
@@ -336,7 +291,7 @@ def main():
         report.update(verdict="fail", summary="Replay did not reproduce the observed state")
     if args.report:
         data = json.dumps(report, ensure_ascii=False, allow_nan=False).encode("utf8")
-        if len(data) > MAX_REPORT:
+        if len(data) > MAX_DOCUMENT:
             raise ValueError("report exceeds 2 MiB")
         export(args.report, data)
     send(dict(report=report))

@@ -392,7 +392,14 @@ impl View {
     }
     #[cfg(feature = "capture")]
     pub fn complete(&self, game: &Game, menu: &super::Menu) -> bool {
-        self.cover.complete(game, menu.focus(game))
+        self.cover.complete(game, menu.focus(game), |_| true)
+    }
+    /// A paused inspector may wait for transfers, never for future simulation
+    /// ticks. Valley::update publishes at most one new terrain tile per tick.
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    pub fn published_ready(&self, game: &Game, menu: &super::Menu) -> bool {
+        self.cover
+            .complete(game, menu.focus(game), |r| game.world.active(r))
     }
     pub fn drain(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
         self.cover.drain(renderer)

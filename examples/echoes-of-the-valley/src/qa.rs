@@ -195,7 +195,7 @@ impl<H: Host> World for Playback<H> {
         let checkpoint = before.progress.checkpoint;
         let mut media = self.host.media();
         if let Some(frames) = &mut media {
-            frames.advance(self.devices.tick() + 1);
+            frames.advance(self.devices.tick() + 1)?;
         }
         let (command, pad) = self.devices.advance_observed(
             |event| {

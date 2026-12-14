@@ -1735,7 +1735,7 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 
 記録の `version` は 1。`hz` と `ticks` は記録全体の更新周波数と長さ、`events` の各 `tick` は記録開始から数えて 1 以上です。`input.stop` は確定済みの範囲だけを返し、未来の予約は残ります。記録中の `input.reset` は次の tick にリセットを記録します。再生中は追加入力を `INPUT_BUSY` で拒否し、最終 tick の消費後にデバイスを中立に戻します。
 
-『残響の谷』の `qa,capture` と `--inspect-stdio --qa-media` では、`capture` の `sequence` と `media.history`・`media.clip`・`media.read`・`media.clear` も使えます。[メモリ内の履歴と時刻](../design/live-inspector.md)・[対話プレイと QA レポート](examples.md#valley-input-qa)
+『残響の谷』の `qa,capture` と `--inspect-stdio --qa-media` では、`capture` の `sequence` と `media.history`・`media.clip`・`media.read`・`media.clear` も使えます。[メモリ内の履歴と時刻](../design/live-inspector.md#valley-media)・[対話プレイと QA レポート](examples.md#valley-media-qa)
 
 再生要求が 16 KiB を超える場合は `tape.events` を分割し、各要求に同じ `version`、`hz`、`ticks` を含めます。`input.replay` の `tape` と同じ階層に送信済みのイベント数 `offset`（初回 0）と後続の有無 `more` を指定します。途中の応答は次の `offset` を返します。`more:false` で全件の検査に成功した時点で予約が確定し、`end_tick` を返します。中断した受信は `input.reset` で破棄できます。[「残響の谷」の送信例とゲーム状態の照合](examples.md#valley-input-qa)
 

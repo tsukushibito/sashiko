@@ -151,7 +151,7 @@ python -B tools/inspect/valley.py $game "$qa/d3d12" --assets "$run/game"
 python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulkan
 ```
 
-各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
+各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で現在の tick までに公開された周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
 
 映像による QA は `--qa-media` で実行します。次のコマンドは入力記録の tick 40 から 100 までを
 15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `tools/inspect/requirements.txt` にあります。
@@ -163,7 +163,9 @@ python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/ta
 通常はゲームの個人データ、フレーム、MP4 のいずれもディスクに保存しません。
 必要な 1 本を残す場合だけ `--output <未使用のファイル名.mp4>` を指定し、確認が済んだら削除します。
 `--vulkan`、`--fps 30`、区画の準備中を含める `--immediate` も選べます。
-[区間とデータ形式](../design/live-inspector.md)
+[区間とデータ形式](../design/live-inspector.md#valley-media)
+
+<a id="valley-media-qa"></a>
 
 #### 画面と音から次の操作を選ぶ
 
@@ -172,6 +174,8 @@ Python 3.11 と `python -m pip install -r tools/inspect/requirements.txt` を使
 
 ```powershell
 python -B -u tools/inspect/play.py $game --assets "$run/game" --view frames --goal "共鳴で道を調べる"
+# 状態を読む自動検証は別セッションで実行
+python -B tools/inspect/play.py $game --assets "$run/game" --qa --auto
 ```
 
 最初の `ready` で使える操作名を確認します。標準入力から JSON を 1 行送り、次の応答を待ちます。

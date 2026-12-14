@@ -19,8 +19,8 @@ const CAPACITY: usize = (MAX_TICKS / 2) as usize;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sequence {
-    stride: u32,
-    count: u32,
+    ticks: u32,
+    fps: u32,
 }
 
 impl Sequence {
@@ -29,17 +29,19 @@ impl Sequence {
         if !matches!(fps, 15 | 30) || ticks > MAX_TICKS || !ticks.is_multiple_of(HZ / fps) {
             return Err("BAD_SEQUENCE");
         }
-        let stride = HZ / fps;
-        Ok(Self {
-            stride: if ticks == 0 { 0 } else { stride },
-            count: (ticks / stride).max(1),
-        })
+        Ok(Self { ticks, fps })
+    }
+    pub fn ticks(self) -> u32 {
+        self.ticks
+    }
+    pub fn fps(self) -> u32 {
+        self.fps
     }
     pub fn stride(self) -> u32 {
-        self.stride
+        if self.ticks == 0 { 0 } else { HZ / self.fps }
     }
     pub fn count(self) -> u32 {
-        self.count
+        (self.ticks * self.fps / HZ).max(1)
     }
 }
 
@@ -78,6 +80,52 @@ impl Image {
             rgb: vec![0; RGB_BYTES].into_boxed_slice(),
             audio: Vec::with_capacity(MAX_SAMPLES * 4),
             clipped: 0,
+        }
+    }
+
+    fn write_pixels(&mut self, w: usize, h: usize, rgba: &[u8], srgb: &[u8; 256]) {
+        let scale = (WIDTH as f64 / w as f64).min(HEIGHT as f64 / h as f64);
+        let cols = ((w as f64 * scale).round() as usize).clamp(1, WIDTH);
+        let rows = ((h as f64 * scale).round() as usize).clamp(1, HEIGHT);
+        if (cols, rows) != (WIDTH, HEIGHT) {
+            self.rgb.fill(0);
+        }
+        // Average in linear space before the sRGB transfer. The usual small
+        // window has exactly two source pixels per axis per output texel.
+        for y in 0..rows {
+            let y0 = y * h / rows;
+            let y1 = ((y + 1) * h / rows).max(y0 + 1);
+            for x in 0..cols {
+                let x0 = x * w / cols;
+                let x1 = ((x + 1) * w / cols).max(x0 + 1);
+                let mut sum = [0usize; 3];
+                for row in y0..y1 {
+                    for p in rgba[4 * (row * w + x0)..4 * (row * w + x1)]
+                        .as_chunks::<4>()
+                        .0
+                    {
+                        for c in 0..3 {
+                            sum[c] += usize::from(p[c]);
+                        }
+                    }
+                }
+                let n = (x1 - x0) * (y1 - y0);
+                let dst = 3 * ((y + (HEIGHT - rows) / 2) * WIDTH + x + (WIDTH - cols) / 2);
+                for (c, total) in sum.into_iter().enumerate() {
+                    self.rgb[dst + c] = srgb[(total + n / 2) / n];
+                }
+            }
+        }
+    }
+
+    fn write_audio(&mut self, pcm: &[[f32; 2]]) {
+        self.audio.clear();
+        self.clipped = 0;
+        for &s in pcm.as_flattened() {
+            self.clipped += usize::from(s.abs() > 1.);
+            // Rust's float -> integer cast saturates, including +1 at 32767.
+            self.audio
+                .extend_from_slice(&((s * 32768.).round() as i16).to_le_bytes());
         }
     }
 
@@ -137,11 +185,15 @@ impl<A> Media<A> {
 
     /// Called even for ordinary steps that produce no images. Do not let
     /// stale images survive simply because the client stopped requesting them.
-    pub fn advance(&mut self, tick: u64) {
+    pub fn advance(&mut self, tick: u64) -> Result<(), &'static str> {
+        if tick < self.tick {
+            return Err("PAST_TICK");
+        }
         self.tick = tick;
         while self.trace.front().is_some_and(|(t, _)| *t <= self.cutoff()) {
             self.trace.pop_front();
         }
+        Ok(())
     }
 
     fn mark(&mut self, marker: Marker<A>) {
@@ -211,47 +263,8 @@ impl<A> Media<A> {
         };
         image.id = Some(self.next);
         image.start = start;
-        let scale = (WIDTH as f64 / w as f64).min(HEIGHT as f64 / h as f64);
-        let cols = ((w as f64 * scale).round() as usize).clamp(1, WIDTH);
-        let rows = ((h as f64 * scale).round() as usize).clamp(1, HEIGHT);
-        if (cols, rows) != (WIDTH, HEIGHT) {
-            image.rgb.fill(0);
-        }
-        // Average in linear space before the sRGB transfer. The usual small
-        // window has exactly two source pixels per axis per output texel.
-        for y in 0..rows {
-            let y0 = y * h / rows;
-            let y1 = ((y + 1) * h / rows).max(y0 + 1);
-            for x in 0..cols {
-                let x0 = x * w / cols;
-                let x1 = ((x + 1) * w / cols).max(x0 + 1);
-                let mut sum = [0usize; 3];
-                for row in y0..y1 {
-                    for p in rgba[4 * (row * w + x0)..4 * (row * w + x1)]
-                        .as_chunks::<4>()
-                        .0
-                    {
-                        for c in 0..3 {
-                            sum[c] += usize::from(p[c]);
-                        }
-                    }
-                }
-                let n = (x1 - x0) * (y1 - y0);
-                let dst = 3 * ((y + (HEIGHT - rows) / 2) * WIDTH + x + (WIDTH - cols) / 2);
-                for (c, total) in sum.into_iter().enumerate() {
-                    image.rgb[dst + c] = self.srgb[(total + n / 2) / n];
-                }
-            }
-        }
-        image.audio.clear();
-        image.clipped = 0;
-        for &s in pcm.as_flattened() {
-            image.clipped += usize::from(s.abs() > 1.);
-            // Rust's float -> integer cast saturates, including +1 at 32767.
-            image
-                .audio
-                .extend_from_slice(&((s * 32768.).round() as i16).to_le_bytes());
-        }
+        image.write_pixels(w, h, rgba, &self.srgb);
+        image.write_audio(pcm);
         image.tick = tick;
         image.tag = tag;
         self.next = next;
@@ -360,7 +373,7 @@ mod tests {
     fn invalid_input_does_not_publish_or_replace_an_image() {
         let mut m = Media::<u8>::with_capacity(1);
         let pixel = [255, 0, 0, 255];
-        m.advance(4);
+        m.advance(4).unwrap();
         m.push(4, 9, [1, 1], &pixel, &[]).unwrap();
         assert!(m.push(5, 10, [2, 2], &pixel, &[]).is_err());
         let p = m.read(0).unwrap();
@@ -370,7 +383,7 @@ mod tests {
         assert_eq!(&rgb[..3], &[0, 0, 0]);
         assert_eq!(&rgb[WIDTH * 3 / 2..][..3], &[255, 0, 0]);
         assert!(m.read(u64::MAX).is_err());
-        m.advance(6);
+        m.advance(6).unwrap();
         m.push(6, 12, [1, 1], &pixel, &[]).unwrap();
         assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
         assert_eq!(m.read(1).unwrap()["tick"], "6");
@@ -379,7 +392,7 @@ mod tests {
     #[test]
     fn stereo_is_interleaved_little_endian_and_never_partly_published() {
         let mut m = Media::<u8>::with_capacity(1);
-        m.advance(2);
+        m.advance(2).unwrap();
         let pixel = [0; 4];
         let mut pcm = vec![[0.; 2]; 2 * SAMPLES_PER_TICK];
         pcm[0] = [-1., 1.];
@@ -401,7 +414,7 @@ mod tests {
     }
 
     fn picture(m: &mut Media<u8>, tick: u64, stride: usize) {
-        m.advance(tick);
+        m.advance(tick).unwrap();
         let audio = [[0.; 2]; MAX_SAMPLES];
         m.push(
             tick,
@@ -416,14 +429,14 @@ mod tests {
     #[test]
     fn stills_do_not_evict_a_clip_and_reused_slots_never_alias() {
         let mut m = Media::<u8>::with_capacity(2);
-        m.advance(1);
+        m.advance(1).unwrap();
         m.input(DeviceEvent::Key {
             key: 26,
             down: true,
         });
         picture(&mut m, 4, 4);
         picture(&mut m, 4, 0);
-        m.advance(5);
+        m.advance(5).unwrap();
         m.event("landed", 1);
         picture(&mut m, 6, 2);
         let clip = m.clip(0, 6, true).unwrap();
@@ -457,11 +470,13 @@ mod tests {
         assert!(m.clip(0, 4, false).is_ok());
         picture(&mut m, 10, 2);
         assert_eq!(m.clip(0, 10, true), Err("MEDIA_GAP"));
-        m.advance(301);
+        m.advance(301).unwrap();
         assert_eq!(m.clip(0, 4, true), Err("HISTORY_EXPIRED"));
         assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
         assert!(m.clip(8, 10, true).is_ok());
-        m.advance(311);
+        assert_eq!(m.advance(4), Err("PAST_TICK"));
+        assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
+        m.advance(311).unwrap();
         assert_eq!(m.history()["frames"], json!([]));
     }
 }

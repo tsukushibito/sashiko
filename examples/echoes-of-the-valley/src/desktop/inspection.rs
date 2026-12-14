@@ -112,11 +112,95 @@ impl Stream {
     }
 }
 
-struct Recording {
+/// The inspector serializes capture jobs. A job is always either waiting
+/// for a displayable sample, reading it back, or finishing an explicit PNG.
+struct Capture {
     id: u64,
-    first: u64,
-    sequence: Sequence,
-    fps: u32,
+    origin: u64,
+    started: Instant,
+    output: Output,
+}
+
+enum Output {
+    Screenshot,
+    Saving(PathBuf),
+    Sequence { first: u64, plan: Sequence },
+}
+
+impl Capture {
+    fn poll(
+        &mut self,
+        inspector: &mut Inspector<Playback<&mut Session>>,
+        directory: Option<&Path>,
+        wait_scene: bool,
+    ) -> Result<Option<Status>> {
+        let stride = match &self.output {
+            Output::Saving(path) => {
+                let encode = &mut inspector.world_mut().host.encode;
+                if !encode.as_ref().is_some_and(|job| job.is_finished()) {
+                    return Ok(None);
+                }
+                return Ok(Some(match encode.take().unwrap().join() {
+                    Ok(Ok(())) => Status::Complete {
+                        artifact: path.to_string_lossy().into_owned(),
+                    },
+                    Ok(Err(e)) => Status::Failed {
+                        reason: e.to_string(),
+                    },
+                    Err(_) => Status::Failed {
+                        reason: "PNG writer panicked".into(),
+                    },
+                }));
+            }
+            Output::Sequence { first, plan } => {
+                let stream = inspector.world().host.media.as_ref().unwrap();
+                if stream.pending.is_some() {
+                    return Ok(None);
+                }
+                let completed = stream.frames.next_frame() - first;
+                if completed == u64::from(plan.count()) {
+                    return Ok(Some(Status::Recorded {
+                        first_frame: first.to_string(),
+                        frames: plan.count(),
+                        end_tick: inspector.tick().to_string(),
+                        fps: plan.fps(),
+                    }));
+                }
+                // Recompute the very same target while the scene streams in.
+                // A retry, resize or delayed readback consumes no extra ticks.
+                let target = self.origin + (completed + 1) * u64::from(plan.stride());
+                while inspector.tick() < target {
+                    inspector.step_sequence(self.id)?;
+                }
+                Some(plan.stride())
+            }
+            Output::Screenshot => None,
+        };
+        let tick = inspector.tick();
+        let app = &mut inspector.world_mut().host;
+        // Check the world *after* applying inputs. Starting a game, crossing
+        // a tile boundary and returning to the title can all change the view.
+        if wait_scene && !app.view.published_ready(&app.app.game, &app.menu) {
+            return Ok(
+                (self.started.elapsed() > Duration::from_secs(120)).then(|| Status::Failed {
+                    reason: "scene did not become ready".into(),
+                }),
+            );
+        }
+        if let Some(stride) = stride {
+            app.media
+                .as_mut()
+                .unwrap()
+                .request(tick, app.frames, stride);
+        } else {
+            let path = directory
+                .ok_or("missing screenshot directory")?
+                .join(format!("tick-{tick}-{}.png", self.id));
+            app.shot = Some((path.clone(), app.frames));
+            self.output = Output::Saving(path);
+        }
+        Ok(None)
+    }
 }
 
 pub(super) fn run(
@@ -145,8 +229,6 @@ pub(super) fn run(
         port: StdioPort::open(),
         directory,
         wait_for_scene: std::env::args_os().any(|s| s == "--qa-wait-scene"),
-        waiting: None,
-        recording: None,
         auto_ticks: 0,
         capture: None,
         next: Instant::now(),
@@ -160,113 +242,44 @@ struct Runner<'a> {
     inspector: Inspector<Playback<&'a mut Session>>,
     port: StdioPort<()>,
     directory: Option<&'a Path>,
-    recording: Option<Recording>,
     auto_ticks: u32,
     wait_for_scene: bool,
-    waiting: Option<(sashiko::inspect::jobs::Ticket, Instant)>,
-    capture: Option<(u64, PathBuf)>,
+    capture: Option<Capture>,
     next: Instant,
 }
 
 impl Runner<'_> {
-    fn advance_recording(&mut self) -> Result<()> {
-        let recording = self.recording.as_mut().unwrap();
-        let stream = self.inspector.world().host.media.as_ref().unwrap();
-        if stream.pending.is_some() {
-            return Ok(());
-        }
-        if stream.frames.next_frame() - recording.first == u64::from(recording.sequence.count()) {
-            let status = Status::Recorded {
-                first_frame: recording.first.to_string(),
-                frames: recording.sequence.count(),
-                end_tick: self.inspector.tick().to_string(),
-                fps: recording.fps,
-            };
-            self.inspector
-                .jobs()
-                .unwrap()
-                .update(recording.id, status)?;
-            self.recording = None;
-            return Ok(());
-        }
-        for _ in 0..recording.sequence.stride() {
-            self.inspector.step_sequence(recording.id)?;
-        }
-        let tick = self.inspector.tick();
-        let app = &mut self.inspector.world_mut().host;
-        app.media
-            .as_mut()
-            .unwrap()
-            .request(tick, app.frames, recording.sequence.stride());
-        Ok(())
-    }
-
     fn capture(&mut self) -> Result<()> {
-        if self.recording.is_some() {
-            return self.advance_recording();
-        }
-        let app = &mut self.inspector.world_mut().host;
-        if let Some((id, path)) = &self.capture {
-            if !app.encode.as_ref().is_some_and(|job| job.is_finished()) {
+        if self.capture.is_none() {
+            let Some(ticket) = self.inspector.jobs().unwrap().take() else {
                 return Ok(());
-            }
-            let status = match app.encode.take().unwrap().join() {
-                Ok(Ok(())) => Status::Complete {
-                    artifact: path.to_string_lossy().into_owned(),
-                },
-                Ok(Err(e)) => Status::Failed {
-                    reason: e.to_string(),
-                },
-                Err(_) => Status::Failed {
-                    reason: "PNG writer panicked".into(),
-                },
             };
-            self.inspector.jobs().unwrap().update(*id, status)?;
+            let output = match ticket.sequence {
+                Some(plan) => Output::Sequence {
+                    first: self
+                        .inspector
+                        .world()
+                        .host
+                        .media
+                        .as_ref()
+                        .unwrap()
+                        .frames
+                        .next_frame(),
+                    plan,
+                },
+                None => Output::Screenshot,
+            };
+            self.capture = Some(Capture {
+                id: ticket.id,
+                origin: ticket.requested_tick,
+                started: Instant::now(),
+                output,
+            });
+        }
+        let job = self.capture.as_mut().unwrap();
+        if let Some(status) = job.poll(&mut self.inspector, self.directory, self.wait_for_scene)? {
+            self.inspector.jobs().unwrap().update(job.id, status)?;
             self.capture = None;
-        }
-        if self.waiting.is_none() {
-            self.waiting = self
-                .inspector
-                .jobs()
-                .unwrap()
-                .take()
-                .map(|t| (t, Instant::now()));
-        }
-        if let Some((ticket, start)) = self.waiting.take() {
-            let app = &mut self.inspector.world_mut().host;
-            // Keep presenting to service bounded transfers while the input
-            // clock is frozen. Never advance the game to force readiness.
-            if self.wait_for_scene && !app.view.complete(&app.app.game, &app.menu) {
-                if start.elapsed() > Duration::from_secs(120) {
-                    self.inspector.jobs().unwrap().update(
-                        ticket.id,
-                        Status::Failed {
-                            reason: "scene did not become ready".into(),
-                        },
-                    )?;
-                } else {
-                    self.waiting = Some((ticket, start));
-                }
-                return Ok(());
-            }
-            if ticket.request.action == Action::Sequence {
-                let fps = ticket.request.fps.unwrap_or(15);
-                let sequence = Sequence::new(ticket.request.ticks.unwrap(), fps)?;
-                let stream = app.media.as_mut().unwrap();
-                self.recording = Some(Recording {
-                    id: ticket.id,
-                    first: stream.frames.next_frame(),
-                    sequence,
-                    fps,
-                });
-                return self.advance_recording();
-            }
-            let path = self
-                .directory
-                .ok_or("missing screenshot directory")?
-                .join(format!("tick-{}-{}.png", ticket.requested_tick, ticket.id));
-            app.shot = Some((path.clone(), app.frames));
-            self.capture = Some((ticket.id, path));
         }
         Ok(())
     }
@@ -287,7 +300,7 @@ impl WindowGame<Controls> for Runner<'_> {
                 }
                 // Manual jobs already lock input. During automatic playback,
                 // finish the current readback before accepting a pause + step.
-                if self.recording.is_none() {
+                if self.capture.is_none() {
                     return app.sync_view();
                 }
             }

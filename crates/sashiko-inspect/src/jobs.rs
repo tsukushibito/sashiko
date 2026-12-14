@@ -1,4 +1,5 @@
 //! Bounded diagnostic requests shared by window controls, in-process tests and NDJSON.
+use crate::media::Sequence;
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, num::NonZeroUsize};
 
@@ -145,7 +146,7 @@ struct Entry {
     action: Action,
     id: u64,
     tick: u64,
-    sequence_end: Option<u64>,
+    sequence: Option<Sequence>,
     request: Option<CaptureRequest>,
     status: Status,
 }
@@ -154,6 +155,8 @@ pub struct Ticket {
     pub id: u64,
     pub requested_tick: u64,
     pub request: CaptureRequest,
+    /// Validated plan for a sequence request. The host never re-parses its limits.
+    pub sequence: Option<Sequence>,
 }
 
 pub struct Jobs {
@@ -181,8 +184,8 @@ impl Jobs {
     pub(crate) fn can_step_sequence(&self, id: u64, tick: u64) -> bool {
         self.entries.iter().any(|e| {
             e.id == id
-                && e.sequence_end
-                    .is_some_and(|end| (e.tick..end).contains(&tick))
+                && e.sequence
+                    .is_some_and(|plan| (e.tick..e.tick + u64::from(plan.ticks())).contains(&tick))
                 && matches!(e.status, Status::Running { .. })
         })
     }
@@ -210,13 +213,14 @@ impl Jobs {
         if request.stage == "scene_depth_d32" && request.action != Action::Report {
             return Err("UNSUPPORTED");
         }
-        let sequence_end = if request.action == Action::Sequence {
+        let sequence = if request.action == Action::Sequence {
             let ticks = request.ticks.ok_or("BAD_SEQUENCE")?;
-            crate::media::Sequence::new(ticks, request.fps.unwrap_or(15))?;
+            let plan = Sequence::new(ticks, request.fps.unwrap_or(15))?;
             if request.extent.is_some() {
                 return Err("UNSUPPORTED");
             }
-            Some(tick.checked_add(u64::from(ticks)).ok_or("CAPACITY")?)
+            tick.checked_add(u64::from(ticks)).ok_or("CAPACITY")?;
+            Some(plan)
         } else if request.ticks.is_some()
             || (request.action != Action::StartVideo
                 && (request.extent.is_some() || request.fps.is_some()))
@@ -244,7 +248,7 @@ impl Jobs {
             action: request.action,
             id,
             tick,
-            sequence_end,
+            sequence,
             request: Some(request),
             status: Status::Queued,
         });
@@ -261,6 +265,7 @@ impl Jobs {
             id: entry.id,
             requested_tick: entry.tick,
             request: entry.request.take()?,
+            sequence: entry.sequence,
         })
     }
 

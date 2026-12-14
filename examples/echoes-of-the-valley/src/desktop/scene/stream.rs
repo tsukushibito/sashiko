@@ -718,10 +718,15 @@ impl Cover {
     }
 
     #[cfg(feature = "capture")]
-    pub(super) fn complete(&self, g: &Game, focus: Vec3) -> bool {
+    pub(super) fn complete(
+        &self,
+        g: &Game,
+        focus: Vec3,
+        include: impl Fn(RegionId) -> bool,
+    ) -> bool {
         id(focus)
             .neighborhood()
-            .filter(|&r| in_bounds(r))
+            .filter(|&r| in_bounds(r) && include(r))
             .all(|r| self.ready(g, r))
             && self.counts[4] == 0
             && self.models.pieces().is_some()

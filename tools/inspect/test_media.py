@@ -4,6 +4,7 @@ import io
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import av
 import numpy as np
@@ -47,6 +48,17 @@ class MediaTest(unittest.TestCase):
         with av.open(io.BytesIO(clip.encode())) as source:
             self.assertEqual(source.streams.video[0].frames, 3)
             self.assertEqual(sum(f.samples for f in source.decode(audio=0)), 4800)
+
+    def test_failed_export_leaves_no_partial_media(self):
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "clip.mp4"
+            handle = target.open("xb")
+            with patch.object(Path, "open", return_value=handle), \
+                    patch.object(handle, "write", side_effect=OSError("disk full")), \
+                    self.assertRaises(OSError):
+                export(target, b"clip")
+            self.assertTrue(handle.closed)
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_exports_never_overwrite(self):
         with TemporaryDirectory() as directory:
