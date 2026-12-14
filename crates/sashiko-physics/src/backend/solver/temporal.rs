@@ -11,7 +11,9 @@ use sashiko_jobs::JobScope;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 mod packet;
+mod stabilize;
 use packet::Packet;
+use stabilize::Supports;
 
 const MIN_SPINNING: usize = 32;
 const COLORS: usize = 16;
@@ -209,6 +211,7 @@ fn integrate(
     state: &[Slot],
     dt: f32,
     next_gravity: Option<Vec3>,
+    supports: &Supports,
     scope: Option<&JobScope<'_, '_>>,
 ) -> Result<(), PhysicsError> {
     use std::sync::atomic::AtomicBool;
@@ -237,6 +240,9 @@ fn integrate(
                     return;
                 }
                 lane.set_velocity(next);
+            } else if !supports.correct(b) {
+                error.store(true, Relaxed);
+                return;
             }
         }
     };
@@ -300,6 +306,7 @@ impl Workspace {
         let slots = &mut self.next.slots;
         let contacts = &mut self.next.manifolds;
         let team = workers.filter(|w| w.parallelism().get() > 1 && packets.len() >= 24);
+        let supports = Supports::new(&initial.slots, meshes, self.broad.tree());
         // The contact keys stay immutable across both solves. Compute
         // transitions alongside the first solve, before publishing the
         // new impulses into these same manifolds.
@@ -326,6 +333,7 @@ impl Workspace {
                     state,
                     dt,
                     (phase + 1 < SUBSTEPS).then_some(gravity),
+                    &supports,
                     scope,
                 )
             };

@@ -35,6 +35,10 @@ impl BroadPhase {
         })
     }
 
+    pub(super) fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
     pub(super) fn reorder(&mut self, source: &Tree) {
         self.tree.copy_topology(source);
     }

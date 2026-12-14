@@ -238,9 +238,7 @@ fn distance_joint_keeps_length_then_releases() {
     assert!(w.pose(b).unwrap().translation.y() < -4.);
 }
 
-#[test]
-fn box_settles_across_a_triangle_seam() {
-    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+fn mesh_floor(w: &mut PhysicsWorld) {
     w.add_static_mesh(
         Pose3::IDENTITY,
         &[
@@ -252,6 +250,12 @@ fn box_settles_across_a_triangle_seam() {
         &[[0, 1, 2], [2, 1, 3]],
     )
     .unwrap();
+}
+
+#[test]
+fn box_settles_across_a_triangle_seam() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    mesh_floor(&mut w);
     let b = insert(&mut w, Vec3::Y * 2., false);
     for _ in 0..240 {
         w.step().unwrap();
@@ -535,4 +539,47 @@ fn collapsing_cuboids_stay_above_ground_and_come_to_rest() {
     assert!(fell);
     assert!(deepest > -0.01, "{deepest}");
     assert!(boxes.iter().all(|&(id, _)| world.sleeping(id).unwrap()));
+}
+
+#[test]
+fn a_redirected_box_stops_at_a_surface_outside_its_original_sweep() {
+    for mesh in [false, true] {
+        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        if mesh {
+            mesh_floor(&mut world);
+            for i in 0..10 {
+                world
+                    .add_box(
+                        Pose3::from_translation(Vec3::X * (40. + i as f32 * 3.)),
+                        Vec3::ONE,
+                        BodyKind::Fixed,
+                    )
+                    .unwrap();
+            }
+        } else {
+            floor(&mut world);
+        }
+        let lower = insert(&mut world, Vec3::Y * 0.52, false);
+        let upper = insert(&mut world, Vec3::Y * 1.53, false);
+        world
+            .set_velocity(upper, -Vec3::Y * 18., Vec3::ZERO)
+            .unwrap();
+        // Exercise a whole-tick contact graph among freely spinning boxes.
+        for i in 0..40 {
+            let id = insert(&mut world, Vec3::new(i as f32 * 2., 5., 3.), false);
+            world
+                .set_velocity(id, Vec3::ZERO, Vec3::X + Vec3::Z)
+                .unwrap();
+        }
+        world.step().unwrap();
+        let bottom = world.pose(lower).unwrap().translation.y() - 0.5;
+        assert!(
+            (-0.00101..0.002).contains(&bottom),
+            "mesh {mesh}, bottom {bottom}"
+        );
+        for _ in 0..15 {
+            world.step().unwrap();
+        }
+        assert!(world.pose(lower).unwrap().translation.y() >= 0.498);
+    }
 }

@@ -14,7 +14,7 @@ const DYNAMIC: BodyKind = BodyKind::Dynamic {
 #[test]
 fn fixed_input_is_bit_exact_for_all_job_counts() {
     let expected = fixture::replay(None, |_| {});
-    assert_eq!(fixture::digest(&expected), 0x8c8a_d04e_8727_e103);
+    assert_eq!(fixture::digest(&expected), 0x09b9_44ba_3da2_f50e);
     #[cfg(not(target_arch = "wasm32"))]
     for count in [1, 2, 4, 8, 9] {
         let jobs = sashiko_jobs::JobSystem::new(count.try_into().unwrap()).unwrap();
