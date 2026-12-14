@@ -2,6 +2,8 @@
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
 mod atlas;
+mod layers;
+pub use layers::{LayerStack, RuntimeLayer};
 #[cfg(feature = "renderer")]
 mod lightmap;
 #[cfg(feature = "renderer")]
@@ -10,7 +12,7 @@ pub use lightmap::{LightmapFlags, LightmapTiles};
 mod stream;
 pub use atlas::AtlasLayout;
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
-pub use stream::{Source, StreamStats, TextureChoice, TextureId, VirtualPlan, VirtualTextures};
+pub use stream::{StreamStats, TextureChoice, TextureId, VirtualPlan, VirtualTextures};
 mod pack;
 pub use pack::{ImageTiles, TilePack};
 mod policy;
@@ -247,6 +249,10 @@ impl PageLayout {
             g - f32::from(page.xy[1]) * s,
         ])
     }
+    fn regular_lattice(self) -> bool {
+        self.pixels == self.tiles.map(|n| u32::from(n) * u32::from(self.inner()))
+            && !self.repeat.contains(&true)
+    }
     /// Rasterize into caller-owned storage. Adjacent gutters and corners
     /// evaluate the same global integer texel, including at negative edges.
     pub fn compose(
@@ -265,8 +271,7 @@ impl PageLayout {
         let inner = i32::from(self.side) - i32::from(self.gutter) * 2;
         let size = self.pixels.map(|v| (v >> page.mip).max(1) as f32);
         let step = (1u32 << page.mip) as f32 / inner as f32;
-        let regular = self.pixels == self.tiles.map(|n| u32::from(n) * inner as u32)
-            && !self.repeat.contains(&true);
+        let regular = self.regular_lattice();
         let origin = page
             .xy
             .map(|v| i32::from(v) * inner - i32::from(self.gutter));
@@ -303,6 +308,8 @@ impl PageLayout {
         Ok(())
     }
 }
+
+pub type Source = std::sync::Arc<dyn PageProducer + Send + Sync>;
 
 /// Called by the owner's I/O workers. Producers never own native resources.
 pub trait PageProducer {

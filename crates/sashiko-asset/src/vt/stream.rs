@@ -4,7 +4,8 @@ mod transfer;
 mod worker;
 
 use super::{
-    AtlasLayout, PageFormat, PageKey, PageProducer, PageTable, PageTicket, Residency, TexturePolicy,
+    AtlasLayout, LayerStack, PageFormat, PageKey, PageTable, PageTicket, Residency, Source,
+    TexturePolicy,
 };
 use crate::invalid;
 use sashiko_renderer::{
@@ -26,8 +27,6 @@ use std::{
     time::Duration,
 };
 use worker::{Job, Worker};
-
-pub type Source = Arc<dyn PageProducer + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextureId {
@@ -336,6 +335,29 @@ impl VirtualTextures {
             l.inner(),
             l.repeat(),
         )?)
+    }
+    /// Install a new immutable layer snapshot at a change boundary. Invalidate
+    /// pending jobs carrying the prior pixels, even when they have completed
+    /// on the worker but have not yet been consumed here. The root stays pinned.
+    /// Retain previous revisions through their last outstanding read.
+    pub fn revise(
+        &mut self,
+        id: TextureId,
+        previous: &Arc<LayerStack>,
+        next: Arc<LayerStack>,
+    ) -> io::Result<usize> {
+        let index = self.index(id)?;
+        let image = &mut self.images[index];
+        let old: Source = previous.clone();
+        if !Arc::ptr_eq(&old, &image.source) {
+            return Err(invalid("stale runtime texture revision"));
+        }
+        let dirty = next.changes_from(previous)?;
+        for &key in &dirty {
+            image.table.invalidate(key)?;
+        }
+        image.source = next;
+        Ok(dirty.len())
     }
     pub fn begin_requests(&mut self) {
         for image in &mut self.images {

@@ -135,6 +135,12 @@ impl PageTable {
         self.requests.clear();
         self.cursor = 0;
         self.sorted = false;
+        // A stale fallback needs a fresh ticket even when feedback contains
+        // only leaf pages. The pinned root is always last in the directory.
+        if self.entries.last().is_some_and(|entry| entry.dirty) {
+            self.request(self.layout.root(), u32::MAX)
+                .expect("valid root");
+        }
     }
     pub fn request(&mut self, key: PageKey, weight: u32) -> io::Result<()> {
         let index = self.layout.index(key)?;
@@ -299,6 +305,9 @@ impl PageTable {
         entry.retry = 0;
         if let Some(s) = entry.pending {
             self.slots[s as usize].obsolete = true
+        }
+        if entry.slot.is_some() {
+            self.request(key, 1)?;
         }
         Ok(())
     }

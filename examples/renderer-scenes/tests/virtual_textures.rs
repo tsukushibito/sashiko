@@ -128,6 +128,96 @@ fn cycle(mut config: RuntimeConfig) -> PipelineResult<()> {
     drop(stream);
     validation::check_validation(runtime)
 }
+fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
+    use sashiko_asset::vt::{LayerStack, PageUse, RuntimeLayer, Source};
+    let layout = PageLayout::new([4, 2], 128, 4, 1)?;
+    let atlas = AtlasLayout::new(layout, 3)?;
+    let budget = 2 << 20;
+    let mut plan = VirtualPlan::new(
+        TexturePolicy {
+            resident_bytes: budget,
+            transfer_bytes: budget,
+            ..Default::default()
+        },
+        3,
+    );
+    let base: Source = Arc::new(TestSurface(layout));
+    let old = Arc::new(LayerStack::new(base.clone(), vec![])?);
+    let id = plan.register(old.clone(), 3)?;
+    let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
+    plan.prepare(&mut prep)?;
+    prep.reserve_readback("VT revision")?;
+    config.fit_preparation(&prep, 1 << 20, 1 << 20)?;
+    let mut rt = Runtime::new(
+        config,
+        prep.runtime_limits(Default::default())?,
+        prep.working_set(),
+    )?;
+    let mut pool = GraphPool::new(prep.graph_capacity(Default::default())?, 2)?;
+    let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
+    let near = PageKey::leaf([0, 0]);
+    let far = PageKey::leaf([3, 1]);
+    let update = |value| -> io::Result<_> {
+        let tint = RuntimeLayer::new([0.2; 2], [0.8; 2], move |_, p| p[0] = value)?;
+        Ok(Arc::new(LayerStack::new(base.clone(), vec![tint])?))
+    };
+    stream.begin_requests();
+    stream.prefetch(id, near, 2)?;
+    stream.prefetch(id, far, 1)?;
+    assert_eq!(stream.dispatch()?, 2);
+    // A completed-but-not-consumed job from the old revision must not win.
+    let first = update(181)?;
+    assert_eq!(stream.revise(id, &old, first.clone())?, 3);
+    assert!(stream.revise(id, &old, first.clone()).is_err());
+    settle(&mut stream, &mut rt, &mut pool, budget)?;
+    assert_eq!(stream.table(id)?.status(near)?, PageUse::Missing);
+    assert_eq!(stream.stats().published, 1);
+    let stable = stream.table(id)?.lookup(far);
+    let mut previous = None;
+    for (current, red) in [(first, 181), (update(217)?, 217)] {
+        if let Some(ref prior) = previous {
+            assert_eq!(stream.revise(id, prior, current.clone())?, 3);
+        }
+        stream.begin_requests();
+        stream.prefetch(id, near, 1)?;
+        stream.prefetch(id, far, 1)?;
+        assert_eq!(stream.dispatch()?, 2);
+        settle(&mut stream, &mut rt, &mut pool, budget)?;
+        assert_eq!(stream.table(id)?.lookup(far), stable);
+        assert_eq!(stream.stats().evicted, 0);
+        let mut g = pool.begin()?;
+        let image = g.import_image("VT revision", stream.snapshot(id)?)?;
+        let read = g.readback_image("VT revision", image)?;
+        let frame = rt.submit(&g.compile()?)?;
+        let mut data = vec![0; atlas.bytes()];
+        rt.wait_for_frame(frame.id(), TIMEOUT)?
+            .ok_or("revision timeout")?
+            .readback_into(read, &mut data)?;
+        for (key, offset) in [(near, 64), (layout.root(), 19)] {
+            let (resolved, slot) = stream.table(id)?.lookup(key).unwrap();
+            assert_eq!(resolved, key);
+            let [x, y] = atlas.origin(slot).unwrap();
+            let pixel = (y + offset) * atlas.extent()[0] + x + offset;
+            assert_eq!(data[pixel as usize * 4], red);
+        }
+        previous = Some(current);
+    }
+    drop(stream);
+    validation::check_validation(rt)
+}
+
+#[test]
+#[ignore = "requires Vulkan"]
+fn vulkan_revisions() -> PipelineResult<()> {
+    revisions(RuntimeConfig::Vulkan(Default::default()))
+}
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires D3D12"]
+fn d3d12_revisions() -> PipelineResult<()> {
+    revisions(RuntimeConfig::D3D12(Default::default()))
+}
+
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_cache() -> PipelineResult<()> {
