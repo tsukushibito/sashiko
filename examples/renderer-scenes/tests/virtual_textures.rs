@@ -1,0 +1,137 @@
+//! Opt-in native acceptance of the public virtual texture APIs.
+#![cfg(all(feature = "scene-viewer", not(target_arch = "wasm32")))]
+
+#[path = "../../../crates/sashiko-renderer/examples/support/validation.rs"]
+mod validation;
+
+use sashiko_asset::vt::{
+    AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy, VirtualPlan, VirtualTextures,
+};
+use sashiko_renderer::{
+    core::{
+        capacity::Preparation,
+        graph::{GraphCapacity, GraphPool},
+        runtime::{Runtime, RuntimeConfig},
+    },
+    pipeline::PipelineResult,
+};
+use std::{
+    io,
+    num::NonZeroUsize,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+struct TestSurface(PageLayout);
+impl PageProducer for TestSurface {
+    fn layout(&self) -> PageLayout {
+        self.0
+    }
+    fn produce(&self, p: PageKey, out: &mut [u8]) -> io::Result<()> {
+        self.0.compose(p, out, |[u, v], color| {
+            color.copy_from_slice(&[(u * 60.) as u8, (v * 80.) as u8, p.mip, 255]);
+        })
+    }
+}
+fn settle(
+    stream: &mut VirtualTextures,
+    rt: &mut Runtime,
+    pool: &mut GraphPool,
+    budget: u64,
+) -> PipelineResult<()> {
+    let end = Instant::now() + TIMEOUT;
+    while stream.has_work() {
+        if Instant::now() > end {
+            return Err("VT worker or transfer timeout".into());
+        }
+        let before = stream.stats().transfer_bytes;
+        stream.update(rt, pool)?;
+        assert!(stream.stats().transfer_bytes - before <= budget);
+        std::thread::yield_now();
+    }
+    Ok(())
+}
+
+fn cycle(mut config: RuntimeConfig) -> PipelineResult<()> {
+    let l = PageLayout::new([4, 3], 128, 4, 1)?;
+    let atlas = AtlasLayout::new(l, 3)?;
+    let budget = 65540;
+    let mut plan = VirtualPlan::new(
+        TexturePolicy {
+            resident_bytes: atlas.bytes() as u64,
+            transfer_bytes: budget,
+            ..Default::default()
+        },
+        2,
+    );
+    let source = Arc::new(TestSurface(l));
+    let id = plan.register(source.clone(), 3)?;
+    assert!(plan.register(source.clone(), 1).is_err());
+    let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
+    plan.prepare(&mut prep)?;
+    prep.reserve_readback("VT inspection")?;
+    config.fit_preparation(&prep, 1 << 20, 1 << 20)?;
+    let mut runtime = Runtime::new(
+        config,
+        prep.runtime_limits(Default::default())?,
+        prep.working_set(),
+    )?;
+    let mut pool = GraphPool::new(prep.graph_capacity(GraphCapacity::default())?, 2)?;
+    let mut stream = plan.load(&mut runtime, &mut pool, TIMEOUT)?.unwrap();
+    assert_eq!(stream.stats().resident_bytes, atlas.bytes() as u64);
+    for at in [[0, 0], [2, 0], [0, 1], [2, 1], [0, 0]] {
+        stream.begin_requests();
+        for x in 0..2 {
+            let page = PageKey::leaf([at[0] + x, at[1]]);
+            stream.prefetch(id, page, 1)?;
+            assert_eq!(stream.table(id)?.lookup(page), Some((l.root(), 0)));
+        }
+        assert_eq!(stream.dispatch()?, 2);
+        settle(&mut stream, &mut runtime, &mut pool, budget)?;
+        let mut g = pool.begin()?;
+        let image = g.import_image("VT inspection", stream.snapshot(id)?)?;
+        let read = g.readback_image("VT inspection", image)?;
+        let sent = runtime.submit(&g.compile()?)?;
+        let mut bytes = vec![0; atlas.bytes()];
+        runtime
+            .wait_for_frame(sent.id(), TIMEOUT)?
+            .ok_or("VT readback timeout")?
+            .readback_into(read, &mut bytes)?;
+        let width = atlas.extent()[0] as usize;
+        let offset = |[x, y]: [u32; 2]| (x as usize + width * y as usize) * 4;
+        let table = stream.table(id)?;
+        assert_eq!(table.resident().count(), 3);
+        for p in l.pages() {
+            let address = offset(atlas.entry(p)?);
+            let value = u16::from_le_bytes(bytes[address..address + 2].try_into()?);
+            let (selected, slot) = table.lookup(p).unwrap();
+            assert_eq!(value, if selected == p { slot + 1 } else { 0 });
+            if value == 0 {
+                continue;
+            }
+            let origin = offset(atlas.origin(slot).unwrap());
+            let mut tile = vec![0; l.bytes()];
+            source.produce(p, &mut tile)?;
+            for (y, line) in tile.chunks_exact(512).enumerate() {
+                let i = origin + y * width * 4;
+                assert_eq!(&bytes[i..i + 512], line);
+            }
+        }
+    }
+    assert_eq!(stream.stats().evicted, 8);
+    assert_eq!(stream.stats().published, 10);
+    drop(stream);
+    validation::check_validation(runtime)
+}
+#[test]
+#[ignore = "requires Vulkan"]
+fn vulkan_cache() -> PipelineResult<()> {
+    cycle(RuntimeConfig::Vulkan(Default::default()))
+}
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires D3D12"]
+fn d3d12_cache() -> PipelineResult<()> {
+    cycle(RuntimeConfig::D3D12(Default::default()))
+}

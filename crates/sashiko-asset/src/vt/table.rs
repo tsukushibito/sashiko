@@ -179,6 +179,9 @@ impl PageTable {
     /// Each visible page gets at most one ticket. If the working set is too
     /// large, avoid ping-pong between equally popular pages.
     pub fn reserve(&mut self) -> Option<PageTicket> {
+        if self.requests.is_empty() {
+            return None;
+        }
         if !self.sorted {
             self.prioritize();
         }

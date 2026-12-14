@@ -1,6 +1,12 @@
 //! Software virtual textures. A virtual page address never contains an
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
+mod atlas;
+#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+mod stream;
+pub use atlas::AtlasLayout;
+#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+pub use stream::{Source, StreamStats, TextureChoice, TextureId, VirtualPlan, VirtualTextures};
 mod pack;
 pub use pack::{ImageTiles, TilePack};
 mod policy;
