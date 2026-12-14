@@ -12,6 +12,10 @@ use std::{
 
 #[cfg(feature = "world-cook")]
 mod cook;
+#[cfg(feature = "world-cook")]
+pub use cook::WorldSource;
+#[cfg(feature = "world-cook")]
+pub mod biome;
 
 /// Integer metres for the origin, region width and distance between samples.
 /// Sample addresses are global lattice coordinates, placements are in metres.

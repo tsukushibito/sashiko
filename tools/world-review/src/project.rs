@@ -1,5 +1,5 @@
 use crate::{Digest, Operation, Result, Viewpoint, invalid};
-use sashiko::asset::world::{Grid, Layers, Limits, Placement};
+use sashiko::asset::world::{Grid, Layers, Limits, Placement, WorldSource};
 use serde::Serialize;
 use std::{
     fs,
@@ -48,20 +48,26 @@ impl Project {
     }
     /// Produce a new, self-contained pair and check both round trips before use.
     pub fn compile(&self, source: &Path, output: &Path, ops: &[Operation]) -> Result<Report> {
-        let base = Layers::source(source, &self.grid, self.limits)?;
-        let layers = (self.edit)(&base, ops)?;
+        let mut draft = WorldSource::read(source, &self.grid, self.limits)?;
+        draft.layers = (self.edit)(&draft.layers, ops)?;
+        if draft.biomes.is_some() {
+            return Err(invalid("project requires a biome compiler"));
+        }
         fs::create_dir(output)?;
         let (text, binary) = (output.join("source"), output.join("world"));
-        let revision = layers
+        draft.write(&text, &self.grid, self.limits)?;
+        let revision = draft
+            .layers
             .clone()
-            .cook(&self.grid, self.limits, &binary, Some(&text))?;
+            .cook(&self.grid, self.limits, &binary)?;
         let (loaded, decoded) = Layers::open(&binary, &self.grid, self.limits)?;
         if loaded != revision
-            || decoded != layers
-            || Layers::source(&text, &self.grid, self.limits)? != layers
+            || decoded != draft.layers
+            || WorldSource::read(&text, &self.grid, self.limits)? != draft
         {
             return Err(invalid("world round trip mismatch"));
         }
+        let layers = draft.layers;
         let positions = (self.positions)(&layers)?;
         Ok(Report {
             revision,
