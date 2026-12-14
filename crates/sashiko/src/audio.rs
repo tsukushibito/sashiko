@@ -96,11 +96,13 @@ mod tests {
             physics::{BodyKind, PhysicsWorld},
         };
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        world.add_box(
-            Pose3::from_translation(Vec3::X * 3.),
-            Vec3::new(0.5, 1., 1.),
-            BodyKind::Fixed,
-        );
+        world
+            .add_box(
+                Pose3::from_translation(Vec3::X * 3.),
+                Vec3::new(0.5, 1., 1.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
         world.synchronize();
         let listener = AudioListener::default();
         let mut emitter = AudioEmitter::default();

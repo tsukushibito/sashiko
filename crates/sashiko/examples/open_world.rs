@@ -8,7 +8,10 @@ use sashiko::{
         },
     },
     math::{Pose3, Vec3},
-    physics::{Bodies, BodyId, BodyKind, CapsuleMotor, PhysicsWorld},
+    physics::{
+        Bodies, BodyId, BodyKind, CapsuleMotor, PhysicsCapacity, PhysicsConfig, PhysicsError,
+        PhysicsWorld,
+    },
     regions::{RegionId, Regions, Request},
     save::{SaveData, SaveSlot},
     space::{NavMesh, OrbitCamera, WalkTriangle},
@@ -167,7 +170,12 @@ impl Trip {
         Ok(Self {
             regions: Regions::new(2),
             progress,
-            world: PhysicsWorld::new(Vec3::ZERO, 1. / 60.),
+            world: PhysicsWorld::prepare(PhysicsConfig {
+                gravity: Vec3::ZERO,
+                // Two resident floors and one wall.
+                capacity: PhysicsCapacity::queries(3),
+                ..Default::default()
+            })?,
             motor: CapsuleMotor::new(0.3, 1.8, 0.25, 0.8, 0.2)?,
             player: Character::new(Locomotion::new(gaits), actions),
             feet: Vec3::new(4., 0.52, 4.),
@@ -189,24 +197,27 @@ impl Trip {
                 let (floor, _) = self
                     .world
                     .add_static_mesh(Pose3::IDENTITY, &points, &FACES)?;
-                let wall = terrain.wall_x.map(|x| {
-                    self.world
-                        .add_box(
-                            Pose3::from_translation(id.relative_to(
-                                HOME,
-                                Vec3::new(x, 1., 4.),
-                                SIDE,
-                            )),
-                            Vec3::new(0.1, 2., 1.),
-                            BodyKind::Fixed,
-                        )
-                        .0
-                });
+                let wall = terrain
+                    .wall_x
+                    .map(|x| {
+                        self.world
+                            .add_box(
+                                Pose3::from_translation(id.relative_to(
+                                    HOME,
+                                    Vec3::new(x, 1., 4.),
+                                    SIDE,
+                                )),
+                                Vec3::new(0.1, 2., 1.),
+                                BodyKind::Fixed,
+                            )
+                            .map(|(body, _)| body)
+                    })
+                    .transpose()?;
                 self.world.synchronize();
                 let pickup = terrain
                     .pickup
                     .filter(|name| !self.progress.taken.contains(&(id, name.clone())));
-                Ok::<_, &'static str>(Resident {
+                Ok::<_, PhysicsError>(Resident {
                     floor,
                     points,
                     wall,

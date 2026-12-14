@@ -2665,8 +2665,11 @@ dependencies = [
 name = "sashiko-physics"
 version = "0.1.0"
 dependencies = [
- "rapier3d",
+ "libm",
+ "sashiko-heap",
+ "sashiko-jobs",
  "sashiko-math",
+ "sashiko-renderer-core",
 ]
 
 [[package]]

@@ -118,11 +118,13 @@ mod tests {
     #[test]
     fn retracts_for_thin_wall_then_recovers_without_snapping() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let (wall, _) = world.add_box(
-            Pose3::from_translation(Vec3::Z * 2.),
-            Vec3::new(1., 2., 0.01),
-            BodyKind::Fixed,
-        );
+        let (wall, _) = world
+            .add_box(
+                Pose3::from_translation(Vec3::Z * 2.),
+                Vec3::new(1., 2., 0.01),
+                BodyKind::Fixed,
+            )
+            .unwrap();
         world.synchronize();
         let mut camera = OrbitCamera::new(5., 0.2).unwrap();
         let blocked = camera.follow(&world, Vec3::ZERO, 0., 0., 0.25).unwrap();

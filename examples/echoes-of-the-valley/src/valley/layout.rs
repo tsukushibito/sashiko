@@ -168,6 +168,7 @@ impl Layout {
                 bodies.push(
                     physics
                         .add_box(Pose3::from_translation(center), half, BodyKind::Fixed)
+                        .expect("layout placement budget")
                         .0,
                 );
             }

@@ -54,7 +54,10 @@ impl HeightGrid {
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.faces
     }
-    pub fn install(&self, world: &mut PhysicsWorld) -> Result<(BodyId, ColliderId), &'static str> {
+    pub fn install(
+        &self,
+        world: &mut PhysicsWorld,
+    ) -> Result<(BodyId, ColliderId), super::PhysicsError> {
         world.add_static_mesh(Pose3::IDENTITY, &self.points, &self.faces)
     }
 }

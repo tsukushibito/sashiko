@@ -131,6 +131,19 @@ pub struct Rotation3(glam::Quat);
 impl Rotation3 {
     pub const IDENTITY: Self = Self(glam::Quat::IDENTITY);
 
+    /// Normalize XYZW components with the same scalar reduction on SIMD and
+    /// scalar targets. Integrators can supply an unnormalized quaternion.
+    pub fn from_unnormalized([x, y, z, w]: [f32; 4]) -> Result<Self, &'static str> {
+        let square = ((x * x + y * y) + z * z) + w * w;
+        if !square.is_normal() {
+            return Err("quaternion squared length must be finite and normal");
+        }
+        let length = square.sqrt();
+        Ok(Self(glam::Quat::from_array(
+            [x, y, z, w].map(|c| c / length),
+        )))
+    }
+
     pub fn from_axis_angle(axis: Vec3, radians: f32) -> Result<Self, &'static str> {
         let axis = axis
             .0

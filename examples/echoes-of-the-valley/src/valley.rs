@@ -1,7 +1,10 @@
 //! World-space metres. The dry river cuts across the eastern shrine.
 use sashiko::{
     math::{Pose3, Vec3},
-    physics::{BodyId, BodyKind, ColliderId, HeightGrid, PhysicsWorld},
+    physics::{
+        BodyId, BodyKind, ColliderId, HeightGrid, PhysicsCapacity, PhysicsConfig, PhysicsError,
+        PhysicsWorld,
+    },
     regions::{PublishError, RegionId, RegionLoader, Regions},
 };
 use std::sync::Arc;
@@ -247,7 +250,7 @@ impl Tile {
         r: RegionId,
         terrain: Terrain,
         layout: &Arc<Layout>,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, PhysicsError> {
         let surface = terrain.surface.current(r, layout);
         let mut bodies = vec![surface.grid.install(physics)?.0];
         let mut collider = |center: Vec3, half: Vec3| {
@@ -255,6 +258,7 @@ impl Tile {
                 bodies.push(
                     physics
                         .add_box(Pose3::from_translation(center), half, BodyKind::Fixed)
+                        .expect("bounded valley props")
                         .0,
                 );
             }
@@ -314,18 +318,28 @@ impl Valley {
     pub fn new() -> Self {
         let loader = RegionLoader::with_payload(9.try_into().unwrap(), Terrain::load)
             .expect("terrain worker");
-        let mut physics = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let lift = physics.add_box(
-            Pose3::from_translation(platform(0) - Vec3::Y * 25.),
-            Vec3::new(3., 0.25, 2.5),
-            BodyKind::Fixed,
-        );
+        // Only scene queries. Budget for all generated props and monuments,
+        // authored placements, and overlapping old/new tiles during edits.
+        let mut physics = PhysicsWorld::prepare(PhysicsConfig {
+            gravity: Vec3::ZERO,
+            capacity: PhysicsCapacity::queries(2048),
+            ..Default::default()
+        })
+        .expect("valley collision storage");
+        let lift = physics
+            .add_box(
+                Pose3::from_translation(platform(0) - Vec3::Y * 25.),
+                Vec3::new(3., 0.25, 2.5),
+                BodyKind::Fixed,
+            )
+            .expect("initial lift");
         let gate = physics
             .add_box(
                 Pose3::from_translation(at(PASS) + Vec3::Y * 2.),
                 Vec3::new(4.5, 3., 0.6),
                 BodyKind::Fixed,
             )
+            .expect("initial gate")
             .0;
         physics.synchronize();
         Self {

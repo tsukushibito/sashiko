@@ -274,11 +274,13 @@ mod tests {
     #[test]
     fn passenger_stays_planted_until_jump_and_resets_on_teleport() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let (body, support) = world.add_box(
-            Pose3::from_translation(-Vec3::Y),
-            Vec3::new(5., 1., 5.),
-            BodyKind::Fixed,
-        );
+        let (body, support) = world
+            .add_box(
+                Pose3::from_translation(-Vec3::Y),
+                Vec3::new(5., 1., 5.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
         world.synchronize();
         let mut driver = ThirdPerson::new(
             CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),

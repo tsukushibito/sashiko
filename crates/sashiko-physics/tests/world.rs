@@ -4,11 +4,13 @@ use sashiko_physics::{Bodies, BodyKind, PhysicsWorld, WrongWorld};
 #[test]
 fn synchronize_moves_the_query_without_advancing_time() {
     let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-    let (wall, id) = world.add_box(
-        Pose3::from_translation(Vec3::X * 3.),
-        Vec3::new(0.01, 1., 1.),
-        BodyKind::Fixed,
-    );
+    let (wall, id) = world
+        .add_box(
+            Pose3::from_translation(Vec3::X * 3.),
+            Vec3::new(0.01, 1., 1.),
+            BodyKind::Fixed,
+        )
+        .unwrap();
     world.synchronize();
     let cast = |world: &PhysicsWorld| {
         world
@@ -33,25 +35,29 @@ fn synchronize_moves_the_query_without_advancing_time() {
 #[test]
 fn dynamic_box_lands_and_rests_on_fixed_floor() {
     let mut world = PhysicsWorld::new(Vec3::Y * (-9.81), 1. / 60.);
-    world.add_box(
-        Pose3::from_translation(-Vec3::Y),
-        Vec3::new(4., 1., 4.),
-        BodyKind::Fixed,
-    );
-    let (body, _) = world.add_box(
-        Pose3::from_translation(Vec3::Y * 3.),
-        Vec3::ONE * 0.5,
-        BodyKind::Dynamic {
-            lock_rotation: true,
-        },
-    );
+    world
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(4., 1., 4.),
+            BodyKind::Fixed,
+        )
+        .unwrap();
+    let (body, _) = world
+        .add_box(
+            Pose3::from_translation(Vec3::Y * 3.),
+            Vec3::ONE * 0.5,
+            BodyKind::Dynamic {
+                lock_rotation: true,
+            },
+        )
+        .unwrap();
     for _ in 0..240 {
-        world.step();
+        world.step().unwrap();
     }
     let center = world.pose(body).unwrap().translation;
     assert!((center.y() - 0.5).abs() < 0.02);
     for _ in 0..60 {
-        world.step();
+        world.step().unwrap();
     }
     assert!((world.pose(body).unwrap().translation - center).length() < 0.001);
 }
@@ -61,11 +67,13 @@ fn rotated_body_uses_local_extents_and_world_axis_queries() {
     let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
     let center = Vec3::new(3., 4., 5.);
     let rotation = Rotation3::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2).unwrap();
-    let (body, _) = world.add_box(
-        Pose3::new(center, rotation),
-        Vec3::new(2., 0.1, 0.1),
-        BodyKind::Fixed,
-    );
+    let (body, _) = world
+        .add_box(
+            Pose3::new(center, rotation),
+            Vec3::new(2., 0.1, 0.1),
+            BodyKind::Fixed,
+        )
+        .unwrap();
     world.synchronize();
     let pose = world.pose(body).unwrap();
     assert!((pose.transform_point(Vec3::X) - (center + Vec3::Y)).length() < 1e-5);
@@ -84,13 +92,15 @@ fn rotated_body_uses_local_extents_and_world_axis_queries() {
 fn foreign_handles_are_rejected_across_worlds_and_restarts() {
     let spawn = || {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let (body, collider) = world.add_box(
-            Pose3::from_translation(Vec3::X * 3.),
-            Vec3::ONE,
-            BodyKind::Dynamic {
-                lock_rotation: true,
-            },
-        );
+        let (body, collider) = world
+            .add_box(
+                Pose3::from_translation(Vec3::X * 3.),
+                Vec3::ONE,
+                BodyKind::Dynamic {
+                    lock_rotation: true,
+                },
+            )
+            .unwrap();
         world.synchronize();
         (world, body, collider)
     };
@@ -104,7 +114,7 @@ fn foreign_handles_are_rejected_across_worlds_and_restarts() {
         Err(WrongWorld)
     );
     assert_eq!(second.impulse(old_body, Vec3::Y), Err(WrongWorld));
-    second.step();
+    second.step().unwrap();
     assert_eq!(second.pose(body).unwrap().translation, Vec3::X * 3.);
     assert_eq!(
         second

@@ -1,0 +1,211 @@
+//! This binary has a single test so other test threads cannot pollute the heap counters.
+use sashiko_heap::{CountingAllocator, HeapSnapshot};
+use sashiko_math::{Pose3, Vec3};
+use sashiko_physics::{BodyKind, PhysicsWorld};
+
+#[global_allocator]
+static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
+
+fn report(label: &str, times: &mut [std::time::Duration]) {
+    times.sort_unstable();
+    println!(
+        "{label} n={} median={:?} p95={:?}",
+        times.len(),
+        times[times.len() / 2],
+        times[(95 * times.len()).div_ceil(100) - 1]
+    );
+}
+
+#[test]
+fn steady_state() {
+    fixed_walk();
+    #[cfg(not(target_arch = "wasm32"))]
+    parallel_and_rollback();
+
+    let mut world = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    world
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(32., 1., 32.),
+            BodyKind::Fixed,
+        )
+        .unwrap();
+    let (body, _) = world
+        .add_box(
+            Pose3::from_translation(Vec3::Y * 0.5),
+            Vec3::ONE * 0.5,
+            BodyKind::Dynamic {
+                lock_rotation: true,
+            },
+        )
+        .unwrap();
+    for _ in 0..240 {
+        world.step().unwrap();
+    }
+    for push in [false, true] {
+        let mut times = [std::time::Duration::ZERO; 90];
+        let before = HeapSnapshot::now();
+        for time in &mut times {
+            let clock = std::time::Instant::now();
+            if push {
+                world.impulse(body, Vec3::X * 0.12).unwrap();
+            }
+            world.step().unwrap();
+            *time = clock.elapsed();
+        }
+        let cost = HeapSnapshot::now().since(before);
+        assert!(cost.is_allocation_free(), "{cost:?}");
+        let p = world.pose(body).unwrap().translation;
+        report(if push { "impulse" } else { "rest" }, &mut times);
+        println!(
+            "push={push} calls={:?} pos={p:?}",
+            cost.events.map(|event| event.calls)
+        );
+        assert!((p.y() - 0.5).abs() < 0.02);
+        assert_eq!(p.x() > 1., push);
+    }
+}
+
+// Use the original, fixed sequence even if a controller would reach the
+// target earlier. Installation, retirement, and the dodge are outside the
+// four timed windows, as in sashiko's open_world example.
+fn fixed_walk() {
+    use sashiko_physics::{Bodies, CapsuleMotor};
+    let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let motor = CapsuleMotor::new(0.3, 1.8, 0.25, 0.8, 0.2).unwrap();
+    let install = |w: &mut PhysicsWorld, cell: usize| {
+        let [l, r] = [[0., 1.], [1., 1.], [1., 0.]][cell];
+        let x = cell as f32 * 8.;
+        let points = [
+            Vec3::new(x, l, 3.),
+            Vec3::new(x, l, 5.),
+            Vec3::new(x + 8., r, 3.),
+            Vec3::new(x + 8., r, 5.),
+        ];
+        let floor = w
+            .add_static_mesh(Pose3::IDENTITY, &points, &[[0, 1, 2], [2, 1, 3]])
+            .unwrap();
+        let wall = (cell == 2).then(|| {
+            w.add_box(
+                Pose3::from_translation(Vec3::new(21., 1., 4.)),
+                Vec3::new(0.1, 2., 1.),
+                BodyKind::Fixed,
+            )
+            .unwrap()
+            .0
+        });
+        w.synchronize();
+        (floor.0, wall)
+    };
+    let mut pos = Vec3::new(4., 0.52, 4.);
+    let mut current = install(&mut w, 0);
+    let advance = |w: &PhysicsWorld, pos: &mut Vec3, dx: f32| {
+        let step = motor.resolve(w, *pos, Vec3::new(dx, -0.025, 0.), Bodies::Fixed);
+        let ground = step.ground.expect("lost support");
+        assert!(ground.normal.y() > 0.99 && !step.sliding && !step.hit_ceiling);
+        *pos += step.translation;
+    };
+    let mut total = HeapSnapshot::default();
+    for (cell, steps, dx) in [
+        (1, 116, 0.0625),
+        (2, 110, 0.0625),
+        (1, 129, -0.0625),
+        (0, 110, -0.0625),
+    ] {
+        for _ in 0..16 {
+            advance(&w, &mut pos, dx);
+        }
+        let next = install(&mut w, cell);
+        let before = HeapSnapshot::now();
+        for _ in 0..steps {
+            let x = pos.x();
+            advance(&w, &mut pos, dx);
+            assert!((pos.x() - x) * dx.signum() > 0.05);
+        }
+        total.accumulate(HeapSnapshot::now().since(before));
+        assert!(
+            (pos.x() - (4. + cell as f32 * 8.)).abs() < 0.2,
+            "{cell} {pos:?}"
+        );
+        w.remove_body(current.0).unwrap();
+        if let Some(wall) = current.1 {
+            w.remove_body(wall).unwrap();
+        }
+        w.synchronize();
+        current = next;
+        if cell == 2 {
+            for _ in 0..4 {
+                advance(&w, &mut pos, 0.5);
+            }
+            assert!((pos.x() - 20.594).abs() < 0.001);
+        }
+    }
+    println!(
+        "465 fixed walking ticks: {:?} final {pos:?}",
+        total.events.map(|e| e.calls)
+    );
+    assert!(total.is_allocation_free(), "{total:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parallel_and_rollback() {
+    use sashiko_physics::{Bodies, RayQuery};
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    w.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    w.add_box(
+        Pose3::from_translation(-Vec3::Y),
+        Vec3::new(512., 1., 4.),
+        BodyKind::Fixed,
+    )
+    .unwrap();
+    let keys: Vec<_> = (0..80)
+        .map(|i| {
+            w.add_box(
+                Pose3::from_translation(Vec3::new(i as f32 * 2., 0.5, 0.)),
+                Vec3::ONE * 0.5,
+                BodyKind::Dynamic {
+                    lock_rotation: true,
+                },
+            )
+            .unwrap()
+            .0
+            .key()
+        })
+        .collect();
+    let mut checkpoint = w.snapshot().unwrap();
+    let batch = [RayQuery {
+        origin: Vec3::Y * 2.,
+        delta: Vec3::Y * (-4.),
+        bodies: Bodies::All,
+    }; 256];
+    let mut out = [None; 256];
+    for _ in 0..12 {
+        w.step().unwrap();
+        w.rays(&batch, &mut out).unwrap();
+    }
+    let mut times = [std::time::Duration::ZERO; 120];
+    let start = HeapSnapshot::now();
+    for (tick, time) in times.iter_mut().enumerate() {
+        let clock = std::time::Instant::now();
+        checkpoint.capture(&w).unwrap();
+        for &key in &keys {
+            let id = w.body_id(key).unwrap();
+            w.impulse(id, Vec3::Z * (if tick % 2 == 0 { 0.10 } else { -0.10 }))
+                .unwrap();
+        }
+        w.step().unwrap();
+        w.rays(&batch, &mut out).unwrap();
+        assert!(out.iter().all(Option::is_some));
+        if tick % 17 == 0 {
+            w.restore(&checkpoint).unwrap();
+        }
+        *time = clock.elapsed();
+    }
+    let cost = HeapSnapshot::now().since(start);
+    report("80 bodies, 256 queries + history", &mut times);
+    assert!(cost.is_allocation_free(), "{cost:?}");
+}

@@ -1,352 +1,740 @@
-//! A fixed-step 3D world. Query displacements and hit fractions describe one segment.
-use rapier3d::{parry::query::ShapeCastOptions, prelude as r};
-use sashiko_math::{Aabb3, Pose3, Rotation3, Vec3};
+//! Fixed-tick physics. Handles identify both the issuing world and the particular
+//! incarnation of a slot. No simulation resource grows during a tick.
+use sashiko_jobs::SharedJobs;
+use sashiko_math::{Aabb3, Pose3, Vec3};
 use std::{
     fmt,
-    num::NonZeroUsize,
-    sync::Arc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
+mod batch;
+mod bvh;
 mod character;
+mod contacts;
+mod digest;
+mod distance;
+mod geometry;
+mod independent;
+mod query;
+mod sat;
+mod snapshot;
+mod solver;
 mod terrain;
+
+pub use batch::{Backend, BatchConfig, BatchError, GpuApi, PendingBatch, PhysicsBatch};
+use bvh::{Mesh, Tree};
 pub use character::{CapsuleMotor, CharacterMove};
+use geometry::{Bounds, Cuboid, Frame, finite};
+pub use independent::IndependentBox;
+pub use query::RayQuery;
+pub use snapshot::WorldSnapshot;
+use solver::{Manifold, Workspace};
 pub use terrain::HeightGrid;
 
-/// Execution context for physics worlds. Clones reuse the same team.
-/// Default worlds use the calling Rayon context, including on the Web.
-#[derive(Clone, Default)]
-pub struct PhysicsWorkers(Option<Arc<rapier3d::rayon::ThreadPool>>);
-
-impl PhysicsWorkers {
-    /// Start a dedicated team. The calling host waits while this team steps the world.
-    pub fn new(parallelism: NonZeroUsize) -> std::io::Result<Self> {
-        use rapier3d::rayon;
-        if parallelism.get() > rayon::max_num_threads() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "too many physics workers",
-            ));
-        }
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(parallelism.get())
-            .thread_name(|i| format!("sashiko-physics-{i}"))
-            .build()
-            .map_err(std::io::Error::other)?;
-        Ok(Self(Some(Arc::new(pool))))
-    }
-
-    /// Size of the dedicated team, or None when using the caller's context.
-    pub fn parallelism(&self) -> Option<NonZeroUsize> {
-        self.0
-            .as_ref()
-            .and_then(|pool| NonZeroUsize::new(pool.current_num_threads()))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WorldId(u64);
-
-impl WorldId {
-    fn allocate() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self(
-            NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                .expect("physics world IDs exhausted"),
-        )
-    }
-}
-
-/// A body operation received a foreign or retired ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WrongWorld;
-
-impl fmt::Display for WrongWorld {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("body is not live in this physics world")
-    }
-}
-impl std::error::Error for WrongWorld {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BodyId {
-    world: WorldId,
-    handle: r::RigidBodyHandle,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ColliderId {
-    world: WorldId,
-    handle: r::ColliderHandle,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bodies {
     All,
     Fixed,
     Dynamic,
 }
-impl Bodies {
-    fn filter(self) -> r::QueryFilter<'static> {
-        match self {
-            Self::All => r::QueryFilter::default(),
-            Self::Fixed => r::QueryFilter::only_fixed(),
-            Self::Dynamic => r::QueryFilter::only_dynamic(),
-        }
+
+/// A monotonic serial disambiguates slot reuse, including after streaming.
+/// Stable across a snapshot or a replay of the same input sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BodyKey {
+    serial: u64,
+    slot: usize,
+}
+
+impl BodyKey {
+    /// Unique within this world's input history, including recycled slots.
+    pub fn serial(self) -> u64 {
+        self.serial
     }
 }
-#[derive(Clone, Copy, Debug)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BodyId {
+    world: u64,
+    key: BodyKey,
+}
+impl BodyId {
+    pub fn key(self) -> BodyKey {
+        self.key
+    }
+    pub fn collider(self) -> ColliderId {
+        ColliderId(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColliderId(BodyId);
+impl ColliderId {
+    pub fn body(self) -> BodyId {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub collider: ColliderId,
+    /// Fraction of the input displacement, in [0, 1].
     pub fraction: f32,
     pub normal: Vec3,
     pub point: Vec3,
 }
 
-/// How a box participates in the simulation.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyKind {
     Fixed,
     Dynamic { lock_rotation: bool },
 }
 
-/// Body and collider IDs are local to the world that issued them.
-pub struct PhysicsWorld {
-    id: WorldId,
-    backend: r::PhysicsWorld,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    pub friction: f32,
+    pub restitution: f32,
 }
-fn vector(v: Vec3) -> r::Vector {
-    v.to_array().into()
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            friction: 0.5,
+            restitution: 0.,
+        }
+    }
+}
+
+/// Independent preparation limits. A pair counts a box against a box or a
+/// box against one candidate triangle. One contact stores up to four points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicsCapacity {
+    pub bodies: usize,
+    pub pairs: usize,
+    pub contacts: usize,
+    pub joints: usize,
+}
+impl Default for PhysicsCapacity {
+    fn default() -> Self {
+        Self {
+            bodies: 1024,
+            pairs: 2048,
+            contacts: 1024,
+            joints: 64,
+        }
+    }
+}
+impl PhysicsCapacity {
+    /// A scene used exclusively for queries needs no solver storage.
+    pub const fn queries(bodies: usize) -> Self {
+        Self {
+            bodies,
+            pairs: 0,
+            contacts: 0,
+            joints: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    Bodies,
+    Pairs,
+    Contacts,
+    Joints,
+    Results,
+    Batch,
+    Primitives,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhysicsError {
+    Capacity(Limit),
+    Allocation,
+    InvalidGeometry,
+    InvalidParameter,
+    WrongWorld,
+    IncompatibleSnapshot,
+    UnsupportedExecution,
+    NumericalFailure,
+    Exhausted,
+}
+pub use PhysicsError::WrongWorld;
+impl fmt::Display for PhysicsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "physics {self:?}")
+    }
+}
+impl std::error::Error for PhysicsError {}
+
+fn reserved<T>(capacity: usize) -> Result<Vec<T>, PhysicsError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(capacity)
+        .map_err(|_| PhysicsError::Allocation)?;
+    Ok(out)
+}
+
+fn next_world() -> Result<u64, PhysicsError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| PhysicsError::Exhausted)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Determinism {
+    None,
+    Local,
+    CrossPlatform,
+    CrossBackend,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicsConfig {
+    pub gravity: Vec3,
+    pub timestep: f32,
+    pub capacity: PhysicsCapacity,
+    pub determinism: Determinism,
+}
+impl Default for PhysicsConfig {
+    fn default() -> Self {
+        Self {
+            gravity: -Vec3::Y * 9.81,
+            timestep: 1. / 60.,
+            capacity: PhysicsCapacity::default(),
+            determinism: Determinism::Local,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactChange {
+    Began,
+    Ended,
+}
+
+/// Transitions for a body pair. Keys remain useful after a slot is retired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContactEvent {
+    pub pair: [BodyKey; 2],
+    pub change: ContactChange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JointKey(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JointId {
+    world: u64,
+    serial: u64,
+}
+impl JointId {
+    pub fn key(self) -> JointKey {
+        JointKey(self.serial)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Joint {
+    serial: u64,
+    pair: [BodyKey; 2],
+    distance: f32,
+    impulse: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Box(Vec3),
+    Mesh(Bounds),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Body {
+    key: BodyKey,
+    shape: Shape,
+    pose: Pose3,
+    velocity: Vec3,
+    spin: Vec3,
+    inv_mass: f32,
+    inv_inertia: Vec3,
+    material: Material,
+    quiet: u16,
+}
+
+impl Body {
+    fn dynamic(self) -> bool {
+        self.inv_mass > 0.
+    }
+    fn matches(self, filter: Bodies) -> bool {
+        filter == Bodies::All || (filter == Bodies::Dynamic) == self.dynamic()
+    }
+    fn bounds(self) -> Bounds {
+        match self.shape {
+            Shape::Box(half) => Cuboid::new(self.pose, half).bounds(),
+            Shape::Mesh(bounds) => Frame::new(self.pose).world_bounds(bounds),
+        }
+    }
+    fn cuboid(self) -> Cuboid {
+        let Shape::Box(half) = self.shape else {
+            unreachable!("dynamic shape")
+        };
+        Cuboid::new(self.pose, half)
+    }
+    fn awake(&mut self) {
+        self.quiet = 0;
+    }
+    fn inertia(&self, world: Vec3) -> Vec3 {
+        if self.inv_inertia == Vec3::ZERO {
+            return Vec3::ZERO;
+        }
+        if self.inv_inertia == Vec3::ONE * self.inv_inertia.x() {
+            return world * self.inv_inertia.x();
+        }
+        let frame = Frame::new(self.pose);
+        let v = frame.local_vector(world);
+        frame.rotate([0, 1, 2].map(|i| v[i] * self.inv_inertia[i]).into())
+    }
+}
+
+struct State {
+    touching: Vec<[BodyKey; 2]>,
+    slots: Vec<Option<Body>>,
+    free: Vec<usize>,
+    manifolds: Vec<Manifold>,
+    joints: Vec<Joint>,
+    events: Vec<ContactEvent>,
+    serial: u64,
+    tick: u64,
+    origin: [f64; 3],
+}
+
+impl State {
+    fn prepare(cap: PhysicsCapacity) -> Result<Self, PhysicsError> {
+        Ok(Self {
+            slots: reserved(cap.bodies)?,
+            touching: reserved(cap.contacts)?,
+            free: reserved(cap.bodies)?,
+            manifolds: reserved(cap.contacts)?,
+            joints: reserved(cap.joints)?,
+            events: reserved(
+                cap.contacts
+                    .checked_mul(solver::EVENTS_PER_CONTACT)
+                    .ok_or(PhysicsError::Allocation)?,
+            )?,
+            serial: 0,
+            tick: 0,
+            origin: [0.; 3],
+        })
+    }
+    fn next(&mut self) -> Result<u64, PhysicsError> {
+        self.serial = self.serial.checked_add(1).ok_or(PhysicsError::Exhausted)?;
+        Ok(self.serial)
+    }
+    fn find(&self, key: BodyKey) -> Option<&Body> {
+        self.slots.get(key.slot)?.as_ref().filter(|b| b.key == key)
+    }
+}
+
+/// One fully CPU-resident world. All queries can be executed without a graphics device.
+pub struct PhysicsWorld {
+    id: u64,
+    config: PhysicsConfig,
+    state: State,
+    meshes: Vec<Option<Arc<Mesh>>>,
+    tree: Tree,
+    dirty: bool,
+    work: Workspace,
+    workers: Option<SharedJobs>,
 }
 
 impl PhysicsWorld {
     pub fn new(gravity: Vec3, timestep: f32) -> Self {
-        assert!(timestep.is_finite() && timestep > 0.);
-        let mut world = r::PhysicsWorld::new();
-        world.gravity = vector(gravity);
-        world.integration_parameters.dt = timestep;
-        Self {
-            id: WorldId::allocate(),
-            backend: world,
+        Self::prepare(PhysicsConfig {
+            gravity,
+            timestep,
+            ..Default::default()
+        })
+        .expect("invalid physics world or out of memory")
+    }
+
+    pub fn prepare(config: PhysicsConfig) -> Result<Self, PhysicsError> {
+        if !finite(config.gravity)
+            || config.timestep <= 0.
+            || !solver::valid_timestep(config.timestep)
+        {
+            return Err(PhysicsError::InvalidParameter);
         }
-    }
-    /// Use this team for simulation steps and collision synchronization.
-    pub fn set_workers(&mut self, workers: PhysicsWorkers) {
-        self.backend.set_thread_pool(workers.0);
-    }
-
-    /// Clone the current context to reuse its workers in another world.
-    pub fn workers(&self) -> PhysicsWorkers {
-        PhysicsWorkers(self.backend.thread_pool())
-    }
-    /// Place a box at a world pose. Its half-extents are measured along its local axes.
-    pub fn add_box(&mut self, pose: Pose3, half: Vec3, kind: BodyKind) -> (BodyId, ColliderId) {
-        assert!(half.to_array().into_iter().all(|v| v.is_finite() && v > 0.));
-        let body = match kind {
-            BodyKind::Fixed => r::RigidBodyBuilder::fixed(),
-            BodyKind::Dynamic {
-                lock_rotation: true,
-            } => r::RigidBodyBuilder::dynamic().lock_rotations(),
-            BodyKind::Dynamic {
-                lock_rotation: false,
-            } => r::RigidBodyBuilder::dynamic(),
-        };
-        self.insert(
-            pose,
-            body,
-            r::ColliderBuilder::cuboid(half.x(), half.y(), half.z()),
-        )
+        if config.determinism == Determinism::CrossBackend
+            || (config.determinism == Determinism::CrossPlatform
+                && !cfg!(any(
+                    target_arch = "x86_64",
+                    target_arch = "wasm32",
+                    target_arch = "aarch64"
+                )))
+        {
+            return Err(PhysicsError::UnsupportedExecution);
+        }
+        let cap = config.capacity;
+        Ok(Self {
+            id: next_world()?,
+            config,
+            state: State::prepare(cap)?,
+            meshes: reserved(cap.bodies)?,
+            tree: Tree::prepare(cap.bodies)?,
+            dirty: false,
+            work: Workspace::prepare(cap)?,
+            workers: None,
+        })
     }
 
-    /// Prepare static collision at a load boundary. Triangles use mesh-local vertices.
-    /// Call `synchronize` after inserting or removing a batch, before querying.
+    pub fn config(&self) -> PhysicsConfig {
+        self.config
+    }
+    pub fn tick(&self) -> u64 {
+        self.state.tick
+    }
+    pub fn origin(&self) -> [f64; 3] {
+        self.state.origin
+    }
+    /// The last committed tick, in substep order. Within a substep, endings
+    /// precede beginnings, each ordered by pair. Borrow until the next edit.
+    pub fn events(&self) -> &[ContactEvent] {
+        &self.state.events
+    }
+
+    /// A host-owned team can also be shared with animation and rendering.
+    /// Passing None runs the same kernels on the caller alone.
+    pub fn set_workers(&mut self, workers: Option<SharedJobs>) {
+        self.workers = workers;
+    }
+
+    /// An explicit change boundary. Failure leaves the entire old world usable.
+    pub fn reserve(&mut self, cap: PhysicsCapacity) -> Result<(), PhysicsError> {
+        let old = self.config.capacity;
+        if cap.bodies < old.bodies
+            || cap.contacts < old.contacts
+            || cap.pairs < old.pairs
+            || cap.joints < old.joints
+        {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        let mut replacement = Self::prepare(PhysicsConfig {
+            capacity: cap,
+            ..self.config
+        })?;
+        replacement.id = self.id;
+        replacement.workers = self.workers.clone();
+        replacement.state.copy_from(&self.state);
+        replacement.meshes.extend(self.meshes.iter().cloned());
+        replacement.synchronize();
+        *self = replacement;
+        Ok(())
+    }
+
+    pub fn add_box(
+        &mut self,
+        pose: Pose3,
+        half: Vec3,
+        kind: BodyKind,
+    ) -> Result<(BodyId, ColliderId), PhysicsError> {
+        if !finite(half) || half.to_array().into_iter().any(|x| x <= 0.) {
+            return Err(PhysicsError::InvalidGeometry);
+        }
+        let mut mass = 0.;
+        let mut inertia = Vec3::ZERO;
+        if let BodyKind::Dynamic { lock_rotation } = kind {
+            // Uniform density of one mass unit per cubic metre.
+            mass = 1. / (8. * half.x() * half.y() * half.z());
+            if !lock_rotation {
+                inertia = [0, 1, 2]
+                    .map(|i| {
+                        let u = half[(i + 1) % 3];
+                        let v = half[(i + 2) % 3];
+                        3. * mass / (u * u + v * v)
+                    })
+                    .into();
+            }
+            if mass <= 0. || !mass.is_finite() || !finite(inertia) {
+                return Err(PhysicsError::InvalidGeometry);
+            }
+        }
+        self.insert(pose, Shape::Box(half), mass, inertia, None)
+    }
+
+    /// Asset preparation is a load boundary. Vertices are mesh-local.
     pub fn add_static_mesh(
         &mut self,
         pose: Pose3,
         vertices: &[Vec3],
         triangles: &[[u32; 3]],
-    ) -> Result<(BodyId, ColliderId), &'static str> {
-        if !pose.translation.to_array().into_iter().all(f32::is_finite)
-            || triangles.is_empty()
-            || vertices
-                .iter()
-                .any(|v| !v.to_array().into_iter().all(f32::is_finite))
-        {
-            return Err("expected finite mesh data and at least one triangle");
-        }
-        for &[a, b, c] in triangles {
-            let get = |i: u32| {
-                vertices
-                    .get(i as usize)
-                    .copied()
-                    .ok_or("invalid triangle index")
-            };
-            let (a, b, c) = (get(a)?, get(b)?, get(c)?);
-            let n = (b - a).cross(c - a);
-            if n.normalize_or_zero() == Vec3::ZERO {
-                return Err("degenerate triangle");
-            }
-        }
-        let shape = r::ColliderBuilder::trimesh(
-            vertices.iter().copied().map(vector).collect(),
-            triangles.to_vec(),
-        )
-        .map_err(|_| "cannot prepare collision mesh")?;
-        Ok(self.insert(pose, r::RigidBodyBuilder::fixed(), shape))
+    ) -> Result<(BodyId, ColliderId), PhysicsError> {
+        let mesh = Arc::new(Mesh::prepare(vertices, triangles)?);
+        self.insert(pose, Shape::Mesh(mesh.bounds), 0., Vec3::ZERO, Some(mesh))
     }
 
     fn insert(
         &mut self,
         pose: Pose3,
-        body: r::RigidBodyBuilder,
-        shape: r::ColliderBuilder,
-    ) -> (BodyId, ColliderId) {
-        let (body, collider) = self.backend.insert(
-            body.pose(r::Pose::from_parts(
-                vector(pose.translation),
-                r::Rotation::from_array(pose.rotation.into()),
-            )),
+        shape: Shape,
+        inv_mass: f32,
+        inv_inertia: Vec3,
+        mesh: Option<Arc<Mesh>>,
+    ) -> Result<(BodyId, ColliderId), PhysicsError> {
+        if !finite(pose.translation) {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        let slot = self
+            .state
+            .free
+            .last()
+            .copied()
+            .unwrap_or(self.state.slots.len());
+        if slot >= self.config.capacity.bodies {
+            return Err(PhysicsError::Capacity(Limit::Bodies));
+        }
+        let key = BodyKey {
+            serial: self.state.next()?,
+            slot,
+        };
+        let body = Some(Body {
+            key,
             shape,
-        );
-        (
-            BodyId {
-                world: self.id,
-                handle: body,
-            },
-            ColliderId {
-                world: self.id,
-                handle: collider,
-            },
-        )
+            pose,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            inv_mass,
+            inv_inertia,
+            material: Material::default(),
+            quiet: 0,
+        });
+        if self.state.free.pop().is_some() {
+            self.state.slots[slot] = body;
+            self.meshes[slot] = mesh;
+        } else {
+            self.state.slots.push(body);
+            self.meshes.push(mesh);
+        }
+        self.dirty = true;
+        let id = BodyId {
+            world: self.id,
+            key,
+        };
+        Ok((id, id.collider()))
     }
-    fn handle(&self, body: BodyId) -> Result<r::RigidBodyHandle, WrongWorld> {
-        if body.world == self.id && self.backend.bodies.contains(body.handle) {
-            Ok(body.handle)
+
+    fn index(&self, id: BodyId) -> Result<usize, PhysicsError> {
+        if id.world == self.id && self.state.find(id.key).is_some() {
+            Ok(id.key.slot)
         } else {
             Err(WrongWorld)
         }
     }
 
-    /// Remove a body and its colliders. Copies of its ID become invalid immediately.
-    pub fn remove_body(&mut self, body: BodyId) -> Result<(), WrongWorld> {
-        let handle = self.handle(body)?;
-        self.backend.remove_body(handle).ok_or(WrongWorld)?;
+    pub fn body_id(&self, key: BodyKey) -> Option<BodyId> {
+        self.state.find(key).map(|_| BodyId {
+            world: self.id,
+            key,
+        })
+    }
+
+    pub fn remove_body(&mut self, id: BodyId) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        self.invalidate(id.key);
+        self.state.joints.retain(|j| !j.pair.contains(&id.key));
+        self.state.slots[i] = None;
+        self.meshes[i] = None;
+        self.state.free.push(i);
+        self.dirty = true;
         Ok(())
     }
 
-    pub fn set_translation(&mut self, body: BodyId, value: Vec3) -> Result<(), WrongWorld> {
-        let handle = self.handle(body)?;
-        self.backend.bodies[handle].set_translation(vector(value), true);
-        Ok(())
-    }
-    /// Current rigid-body pose in world coordinates.
-    pub fn pose(&self, body: BodyId) -> Result<Pose3, WrongWorld> {
-        let b = &self.backend.bodies[self.handle(body)?];
-        Ok(Pose3::new(
-            b.translation().to_array().into(),
-            Rotation3::try_from(b.rotation().to_array()).expect("unit body rotation"),
-        ))
-    }
-    pub fn impulse(&mut self, body: BodyId, impulse: Vec3) -> Result<(), WrongWorld> {
-        let handle = self.handle(body)?;
-        self.backend.bodies[handle].apply_impulse(vector(impulse), true);
-        Ok(())
-    }
-    pub fn synchronize(&mut self) {
-        // Rapier's standalone collision pipeline does not enter the step's pool.
-        if let Some(pool) = self.backend.thread_pool() {
-            pool.install(|| self.backend.detect_collisions(&(), &()));
-        } else {
-            self.backend.detect_collisions(&(), &());
+    // A changed support may have been carrying an entire sleeping island.
+    fn invalidate(&mut self, key: BodyKey) {
+        self.state.manifolds.retain(|m| {
+            if m.pair.contains(&key) {
+                for k in m.pair {
+                    if let Some(b) = &mut self.state.slots[k.slot] {
+                        b.awake();
+                    }
+                }
+                false
+            } else {
+                true
+            }
+        });
+        for joint in &mut self.state.joints {
+            if joint.pair.contains(&key) {
+                joint.impulse = 0.;
+                for k in joint.pair {
+                    self.state.slots[k.slot].as_mut().unwrap().awake();
+                }
+            }
         }
     }
-    pub fn step(&mut self) {
-        self.backend.step();
+
+    pub fn set_translation(&mut self, id: BodyId, value: Vec3) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        if !finite(value) {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        self.invalidate(id.key);
+        let b = self.state.slots[i].as_mut().unwrap();
+        b.pose.translation = value;
+        b.awake();
+        self.dirty = true;
+        Ok(())
     }
-    pub fn ray(&self, origin: Vec3, delta: Vec3, bodies: Bodies) -> Option<Hit> {
-        let ray = r::Ray::new(vector(origin), vector(delta));
-        let (id, hit) = self
-            .backend
-            .cast_ray_and_get_normal(&ray, 1., true, bodies.filter())?;
-        Some(Hit {
-            collider: ColliderId {
-                world: self.id,
-                handle: id,
-            },
-            fraction: hit.time_of_impact,
-            normal: hit.normal.to_array().into(),
-            point: origin + delta * hit.time_of_impact,
+
+    pub fn set_material(&mut self, id: BodyId, material: Material) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        if !(material.friction * material.friction).is_finite()
+            || material.friction < 0.
+            || !(0. ..=1.).contains(&material.restitution)
+        {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        self.invalidate(id.key);
+        self.state.slots[i].as_mut().unwrap().material = material;
+        Ok(())
+    }
+
+    pub fn pose(&self, id: BodyId) -> Result<Pose3, PhysicsError> {
+        Ok(self.state.slots[self.index(id)?].as_ref().unwrap().pose)
+    }
+
+    pub fn velocity(&self, id: BodyId) -> Result<Vec3, PhysicsError> {
+        Ok(self.state.slots[self.index(id)?].as_ref().unwrap().velocity)
+    }
+
+    pub fn angular_velocity(&self, id: BodyId) -> Result<Vec3, PhysicsError> {
+        Ok(self.state.slots[self.index(id)?].as_ref().unwrap().spin)
+    }
+
+    pub fn sleeping(&self, id: BodyId) -> Result<bool, PhysicsError> {
+        Ok(self.state.slots[self.index(id)?].as_ref().unwrap().quiet >= solver::SLEEP)
+    }
+
+    pub fn impulse(&mut self, id: BodyId, impulse: Vec3) -> Result<(), PhysicsError> {
+        self.impulse_at(id, impulse, self.pose(id)?.translation)
+    }
+
+    pub fn impulse_at(
+        &mut self,
+        id: BodyId,
+        impulse: Vec3,
+        point: Vec3,
+    ) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        let body = self.state.slots[i].as_mut().unwrap();
+        if !finite(impulse) || !finite(point) {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        let v = body.velocity + impulse * body.inv_mass;
+        let w = body.spin + body.inertia((point - body.pose.translation).cross(impulse));
+        if !finite(v) || !finite(w) {
+            return Err(PhysicsError::NumericalFailure);
+        }
+        body.velocity = v;
+        body.spin = w;
+        body.awake();
+        Ok(())
+    }
+
+    /// A bilateral centre-to-centre distance constraint.
+    pub fn add_distance_joint(
+        &mut self,
+        a: BodyId,
+        b: BodyId,
+        distance: f32,
+    ) -> Result<JointId, PhysicsError> {
+        let i = self.index(a)?;
+        let j = self.index(b)?;
+        if a == b
+            || !distance.is_finite()
+            || distance <= 0.
+            || !(self.state.slots[i].unwrap().dynamic() || self.state.slots[j].unwrap().dynamic())
+        {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        if self.state.joints.len() == self.config.capacity.joints {
+            return Err(PhysicsError::Capacity(Limit::Joints));
+        }
+        let serial = self.state.next()?;
+        self.state.joints.push(Joint {
+            serial,
+            pair: [a.key, b.key],
+            distance,
+            impulse: 0.,
+        });
+        self.state.slots[i].as_mut().unwrap().awake();
+        self.state.slots[j].as_mut().unwrap().awake();
+        Ok(JointId {
+            world: self.id,
+            serial,
         })
     }
-    /// Sweep a world-axis-aligned box along a displacement in world coordinates.
-    pub fn sweep_box(&self, bounds: Aabb3, delta: Vec3, bodies: Bodies) -> Option<Hit> {
-        self.sweep(
-            bounds.center(),
-            delta,
-            &r::Cuboid::new(vector(bounds.half_extents())),
-            bodies,
-            false,
-        )
-    }
-    /// A camera already overlapping a wall must stop at the start of the sweep.
-    pub fn sweep_ball(
-        &self,
-        origin: Vec3,
-        radius: f32,
-        delta: Vec3,
-        bodies: Bodies,
-    ) -> Option<Hit> {
-        assert!(radius.is_finite() && radius > 0.);
-        self.sweep(origin, delta, &r::Ball::new(radius), bodies, true)
-    }
-    fn sweep(
-        &self,
-        origin: Vec3,
-        delta: Vec3,
-        shape: &dyn r::Shape,
-        bodies: Bodies,
-        stop_at_penetration: bool,
-    ) -> Option<Hit> {
-        let options = ShapeCastOptions {
-            max_time_of_impact: 1.,
-            stop_at_penetration,
-            ..Default::default()
-        };
-        let (id, hit) = self.backend.cast_shape(
-            &r::Pose::from_translation(vector(origin)),
-            vector(delta),
-            shape,
-            options,
-            bodies.filter(),
-        )?;
-        Some(Hit {
-            collider: ColliderId {
+
+    pub fn joint_id(&self, key: JointKey) -> Option<JointId> {
+        self.state
+            .joints
+            .iter()
+            .any(|j| j.serial == key.0)
+            .then_some(JointId {
                 world: self.id,
-                handle: id,
-            },
-            fraction: hit.time_of_impact,
-            normal: hit.normal1.to_array().into(),
-            point: hit.witness1.to_array().into(),
-        })
+                serial: key.0,
+            })
     }
-    /// Conservative broad-phase test over the entire translation, including both endpoints.
-    pub fn box_path_may_hit(&self, bounds: Aabb3, delta: Vec3, bodies: Bodies) -> bool {
-        let a = vector(bounds.center());
-        let b = a + vector(delta);
-        let half = vector(bounds.half_extents());
-        let swept = r::Aabb::new(a.min(b) - half, a.max(b) + half);
-        self.backend
-            .intersect_aabb_conservative(swept, bodies.filter())
-            .next()
-            .is_some()
+
+    pub fn remove_joint(&mut self, id: JointId) -> Result<(), PhysicsError> {
+        if id.world != self.id {
+            return Err(WrongWorld);
+        }
+        let i = self
+            .state
+            .joints
+            .iter()
+            .position(|j| j.serial == id.serial)
+            .ok_or(WrongWorld)?;
+        for key in self.state.joints.remove(i).pair {
+            self.state.slots[key.slot].as_mut().unwrap().awake();
+        }
+        Ok(())
     }
-    /// Test a world-axis-aligned box against the selected colliders.
-    pub fn overlaps_box(&self, bounds: Aabb3, bodies: Bodies) -> bool {
-        self.backend
-            .intersect_shape(
-                r::Pose::from_translation(vector(bounds.center())),
-                &r::Cuboid::new(vector(bounds.half_extents())),
-                bodies.filter(),
-            )
-            .next()
-            .is_some()
+
+    /// Move the local origin by delta without advancing time or waking a resting island.
+    pub fn shift_origin(&mut self, delta: Vec3) -> Result<(), PhysicsError> {
+        if !finite(delta)
+            || self
+                .state
+                .slots
+                .iter()
+                .flatten()
+                .any(|b| !finite(b.pose.translation - delta))
+        {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        for b in self.state.slots.iter_mut().flatten() {
+            b.pose.translation = b.pose.translation - delta;
+        }
+        for i in 0..3 {
+            self.state.origin[i] += f64::from(delta[i]);
+        }
+        self.dirty = true;
+        self.synchronize();
+        Ok(())
+    }
+
+    /// Publish top-level bounds after a batch of scene edits. Queries during
+    /// an edit use the same exact shapes without relying on old bounds.
+    pub fn synchronize(&mut self) {
+        self.tree.rebuild(
+            self.state
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| s.map(|b| (i, b.bounds()))),
+        );
+        self.dirty = false;
     }
 }

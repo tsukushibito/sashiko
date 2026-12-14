@@ -1,18 +1,21 @@
-use super::{Bodies, Hit, PhysicsWorld, Vec3, r, vector};
-use rapier3d::control::{
-    CharacterAutostep, CharacterLength::Absolute, KinematicCharacterController,
+use super::{
+    Bodies, Hit, PhysicsWorld, Vec3,
+    distance::Round,
+    geometry::{length, unit},
 };
 
-/// Vertical, query-only capsule. Positions refer to the bottom of the capsule.
-/// The game supplies one world displacement per fixed tick, including gravity and root motion.
+/// Query-only vertical capsule. The game supplies one world displacement per
+/// fixed tick including gravity, root motion and any moving support.
 pub struct CapsuleMotor {
-    shape: r::Capsule,
-    center: Vec3,
-    controller: KinematicCharacterController,
+    radius: f32,
+    center: f32,
     clearance: f32,
+    step: f32,
+    walkable: f32,
+    snap: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharacterMove {
     pub translation: Vec3,
     /// Walkable support at the resolved position. Empty while rising or on a steep slope.
@@ -42,27 +45,97 @@ impl CapsuleMotor {
         {
             return Err("invalid capsule, step, slope or snap");
         }
-        let clearance = radius * 0.02;
         Ok(Self {
-            shape: r::Capsule::new_y(height * 0.5 - radius, radius),
-            center: Vec3::Y * (height * 0.5),
-            controller: KinematicCharacterController {
-                offset: Absolute(clearance),
-                max_slope_climb_angle: slope,
-                min_slope_slide_angle: slope,
-                autostep: (step > 0.).then_some(CharacterAutostep {
-                    max_height: Absolute(step),
-                    min_width: Absolute(radius),
-                    include_dynamic_bodies: false,
-                }),
-                snap_to_ground: (snap > 0.).then_some(Absolute(snap)),
-                ..Default::default()
-            },
-            clearance,
+            radius,
+            center: height * 0.5,
+            clearance: radius * 0.02,
+            step,
+            walkable: libm::cosf(slope),
+            snap,
         })
     }
 
-    /// Does not move any rigid body. Apply only the returned translation to the game state.
+    fn at(&self, feet: Vec3) -> Round {
+        Round {
+            center: feet + Vec3::Y * self.center,
+            spine: self.center - self.radius,
+            radius: self.radius + self.clearance,
+        }
+    }
+
+    fn floor(&self, world: &PhysicsWorld, feet: Vec3, depth: f32, bodies: Bodies) -> Option<Hit> {
+        world
+            .sweep_round(self.at(feet), -Vec3::Y * depth, bodies, false)
+            .filter(|h| h.normal.y() >= self.walkable)
+    }
+
+    // Part way up a curb the lower hemisphere touches the corner. Its
+    // radial normal can be steeper than either tread. Only bridge that gap
+    // if the feet are still on the corner and BOTH treads are walkable,
+    // within one step of each other. A cliff or steep ramp fails this test.
+    fn support(&self, world: &PhysicsWorld, feet: Vec3, probe: f32, bodies: Bodies) -> Option<Hit> {
+        let h = world.sweep_round(self.at(feet), -Vec3::Y * probe, bodies, false)?;
+        if h.normal.y() >= self.walkable {
+            return Some(h);
+        }
+        if self.step == 0. || h.normal.y() <= 0. || h.point.y() <= feet.y() {
+            return None;
+        }
+        let offset = unit(Vec3::new(h.normal.x(), 0., h.normal.z()))? * self.clearance;
+        let down = -Vec3::Y * (self.step + self.clearance);
+        let low = world.ray(feet + Vec3::Y * self.clearance, down, bodies)?;
+        let high = world.ray(h.point - offset + Vec3::Y * self.step, down, bodies)?;
+        (low.normal.y() >= self.walkable
+            && high.normal.y() >= self.walkable
+            && high.collider == h.collider
+            && (high.point.y() - h.point.y()).abs() <= self.clearance
+            && high.point.y() - low.point.y() <= self.step + 1.0e-5)
+            .then_some(Hit {
+                fraction: h.fraction,
+                ..high
+            })
+    }
+
+    // Check headroom, a full support width ahead, and a walkable landing.
+    // The lookahead distance never contributes to the actual displacement.
+    fn climb(
+        &self,
+        world: &PhysicsWorld,
+        feet: Vec3,
+        lateral: Vec3,
+        bodies: Bodies,
+    ) -> Option<Vec3> {
+        if self.step == 0. {
+            return None;
+        }
+        let dir = unit(lateral)?;
+        let up = Vec3::Y * self.step;
+        let across = dir * (length(lateral) + self.radius);
+        if world
+            .sweep_round(self.at(feet), up, bodies, false)
+            .is_some()
+            || world
+                .sweep_round(self.at(feet + up), across, bodies, false)
+                .is_some()
+        {
+            return None;
+        }
+        let landing = self.floor(
+            world,
+            feet + up + across,
+            self.step + self.clearance,
+            bodies,
+        )?;
+        let rise = self.step - landing.fraction * (self.step + self.clearance);
+        if rise <= 0. || rise > self.step {
+            return None;
+        }
+        let target = feet + up + lateral;
+        let down = world.sweep_round(self.at(target), -up, bodies, false)?;
+        Some(target - up * down.fraction)
+    }
+
+    /// Does not move any rigid body. Apply only the returned translation.
     pub fn resolve(
         &self,
         world: &PhysicsWorld,
@@ -70,39 +143,75 @@ impl CapsuleMotor {
         delta: Vec3,
         bodies: Bodies,
     ) -> CharacterMove {
-        let queries = world.backend.query_pipeline_with_filter(bodies.filter());
+        let mut pos = feet;
+        let probe = self.clearance * 3.;
+        // Resolve a small initial overlap, e.g. a rising platform. Keep the
+        // iteration count bounded even when a level edit traps the capsule.
+        for _ in 0..4 {
+            let Some((depth, n)) = world.penetration(self.at(pos), bodies) else {
+                break;
+            };
+            pos += n * depth;
+        }
+        let supported = delta.y() <= 0. && self.support(world, pos, probe, bodies).is_some();
         let mut hit_ceiling = false;
-        let position = feet + self.center;
-        let movement = self.controller.move_shape(
-            world.backend.integration_parameters.dt,
-            &queries,
-            &self.shape,
-            &r::Pose::from_translation(vector(position)),
-            vector(delta),
-            |contact| {
-                hit_ceiling |= contact.hit.normal1.y < -0.5 && delta.y() > 0.;
-            },
-        );
-        let translation: Vec3 = movement.translation.to_array().into();
-        // Only the support under the final capsule counts, not a contact before sliding off a ledge.
-        let ground = if delta.y() <= 0. {
-            world
-                .sweep(
-                    position + translation,
-                    -Vec3::Y * (self.clearance * 3.),
-                    &self.shape,
-                    bodies,
-                    false,
-                )
-                .filter(|hit| hit.normal.y() >= self.controller.max_slope_climb_angle.cos())
-        } else {
-            None
-        };
+        let mut sliding = false;
+        let mut left = delta;
+        for _ in 0..8 {
+            if left.dot(left) < 1.0e-14 {
+                break;
+            }
+            let Some(hit) = world.sweep_round(self.at(pos), left, bodies, false) else {
+                pos += left;
+                break;
+            };
+            pos += left * hit.fraction;
+            left = left * (1. - hit.fraction);
+            let normal = hit.normal;
+            let y = normal.y();
+            hit_ceiling |= y < -0.5 && delta.y() > 0.;
+            let lateral = Vec3::new(left.x(), 0., left.z());
+            if supported
+                && y < self.walkable
+                && y >= 0.
+                && lateral.dot(normal) < 0.
+                && let Some(stepped) = self.climb(world, pos, lateral, bodies)
+            {
+                pos = stepped;
+                break;
+            }
+            let projected = left - normal * left.dot(normal).min(0.);
+            left = if y >= self.walkable && lateral == Vec3::ZERO {
+                // Gravity alone cannot move a planted character downhill.
+                Vec3::ZERO
+            } else if y > 0. && y < self.walkable && projected.y() > left.y().max(0.) {
+                // Prevent horizontal input from lifting us up an unwalkable slope.
+                let h = unit(Vec3::new(normal.x(), 0., normal.z())).unwrap_or(Vec3::ZERO);
+                left - h * left.dot(h).min(0.)
+            } else {
+                sliding |= y > 0. && y < self.walkable && projected.y() < 0.;
+                projected
+            };
+            // Separating by a tiny fraction of the skin avoids repeating a
+            // zero-time impact on a tangent after rounding the hit position.
+            pos += normal * (self.clearance * 0.001);
+        }
+        let mut ground = None;
+        if delta.y() <= 0. {
+            if supported
+                && self.snap > 0.
+                && let Some(h) = self.floor(world, pos, self.snap, bodies)
+            {
+                pos = pos - Vec3::Y * (self.snap * h.fraction);
+            }
+            // Never keep a contact from before sliding off a ledge.
+            ground = self.support(world, pos, probe, bodies);
+        }
         CharacterMove {
-            translation,
+            translation: pos - feet,
             ground,
             hit_ceiling,
-            sliding: movement.is_sliding_down_slope,
+            sliding: sliding && ground.is_none(),
         }
     }
 }
@@ -146,11 +255,13 @@ mod tests {
         let jump = motor.resolve(&world, feet, Vec3::Y * 0.1, Bodies::All);
         assert!(jump.translation.y() > 0.09 && jump.ground.is_none());
         world.remove_body(floor).unwrap();
-        world.add_box(
-            Pose3::from_translation(Vec3::Y * 5.),
-            Vec3::ONE,
-            BodyKind::Fixed,
-        );
+        world
+            .add_box(
+                Pose3::from_translation(Vec3::Y * 5.),
+                Vec3::ONE,
+                BodyKind::Fixed,
+            )
+            .unwrap();
         world.synchronize();
         assert!(world.pose(floor).is_err());
         assert!(world.remove_body(floor).is_err());
@@ -172,11 +283,13 @@ mod tests {
             ([3., 1., 0.], [0.1, 1., 2.]),
             ([0., 2.5, 0.], [5., 0.1, 2.]),
         ] {
-            world.add_box(
-                Pose3::from_translation(origin.into()),
-                half.into(),
-                BodyKind::Fixed,
-            );
+            world
+                .add_box(
+                    Pose3::from_translation(origin.into()),
+                    half.into(),
+                    BodyKind::Fixed,
+                )
+                .unwrap();
         }
         world.synchronize();
         let motor = CapsuleMotor::new(0.3, 1.8, 0.25, 0.8, 0.2).unwrap();

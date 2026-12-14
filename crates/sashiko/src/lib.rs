@@ -11,7 +11,7 @@ pub mod input;
 pub mod regions;
 #[cfg(feature = "live-inspector")]
 pub use sashiko_inspect as inspect;
-#[cfg(feature = "animation")]
+#[cfg(any(feature = "animation", feature = "physics"))]
 pub use sashiko_jobs as jobs;
 pub use sashiko_math as math;
 #[cfg(feature = "physics")]

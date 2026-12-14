@@ -57,7 +57,8 @@ inherits = "release"
 debug = 2
 strip = "none"
 
-# Parry 0.31 requires rstar 0.13, which pins heapless 0.8 (RUSTSEC-2026-0575..0582).
+# Only the tools/worker-budget Rapier comparison uses Parry 0.31.
+# It requires rstar 0.13, which pins heapless 0.8 (RUSTSEC-2026-0575..0582).
 # Remove the adapter when Parry can select rstar 0.14 directly.
 [patch.crates-io]
 # cosmic-text 0.19 requests fontdb 0.23, which uses the unmaintained
