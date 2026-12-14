@@ -95,6 +95,7 @@ impl Tour {
                 }
                 tape.initial
                     .restore(game, args.iter().any(|a| a == "--layout"))?;
+                eprintln!("world replay (embedded layout)");
                 Mode::Play(tape)
             }
             _ => {

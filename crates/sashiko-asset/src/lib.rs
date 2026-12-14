@@ -8,6 +8,7 @@ mod renderer;
 pub mod scene;
 pub mod skin;
 mod store;
+pub mod world;
 #[cfg(feature = "renderer")]
 pub use renderer::{MaterialBlob, Sampler};
 

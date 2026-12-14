@@ -18,6 +18,7 @@ GAME = ROOT / "examples/echoes-of-the-valley"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
 from shaders import pack_agx
+from world_review.cook import prepare_world
 
 
 def fetch(cache, offline):
@@ -246,6 +247,7 @@ def prepare(folder, offline, ui_only):
             shutil.copy(file, dest)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
+    prepare_world(ROOT, GAME, "valley-world", out, offline)
     return out
 
 

@@ -1,0 +1,8 @@
+{
+  "world": "echoes-of-the-valley",
+  "base": 1,
+  "origin": [-250, -250],
+  "dimensions": [5, 5],
+  "region_m": 100,
+  "step_m": 2
+}

@@ -80,6 +80,7 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || x < -115. && z < 84. && z > -42.
 }
 mod layout;
+pub mod world;
 pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

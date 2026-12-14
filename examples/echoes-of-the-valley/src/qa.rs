@@ -268,7 +268,9 @@ impl Host for Headless {
                 if new {
                     self.saved = Progress::default();
                 }
-                self.game = Game::new(self.saved);
+                let mut game = Game::new(self.saved);
+                game.world.set_layout(self.game.world.layout().clone())?;
+                self.game = game;
                 menu.has_save = true;
                 menu.show(if self.saved.won {
                     Page::End
@@ -293,13 +295,18 @@ impl Host for Headless {
     }
 }
 
-pub fn headless() -> Result<(), Box<dyn Error>> {
-    let mut game = Game::new(Progress::default());
+pub fn headless(mut game: Game) -> Result<(), Box<dyn Error>> {
     for _ in 0..12 {
         tick(&mut game, Input::default())?;
     }
     game.view = game.camera_at_title();
-    let host = Headless {
+    let host = headless_host(game);
+    serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
+    Ok(())
+}
+
+fn headless_host(game: Game) -> Headless {
+    Headless {
         game,
         saved: Progress::default(),
         menu: Menu {
@@ -312,7 +319,33 @@ pub fn headless() -> Result<(), Box<dyn Error>> {
             settings: Settings::default(),
             has_save: false,
         },
-    };
-    serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
-    Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echoes_of_the_valley::valley::{Brush, Layout};
+
+    #[test]
+    fn starting_and_retrying_use_the_initial_world() {
+        let mut game = Game::new(Progress::default());
+        let mut layout = Layout::default();
+        layout.sculpt([50., 190.], 2., 1., Brush::Raise).unwrap();
+        game.world.set_layout(layout.clone()).unwrap();
+        let mut host = headless_host(game);
+        for page in [Page::Title, Page::Defeat] {
+            host.menu.show(page);
+            host.apply(
+                Command {
+                    select: true,
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap();
+            assert_eq!(host.menu.page, Page::Play);
+            assert_eq!(host.game.world.layout(), &layout);
+        }
+    }
 }

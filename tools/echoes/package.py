@@ -11,6 +11,7 @@ import zipfile
 
 from prepare import GAME, ROOT, prepare
 import package_game
+from world_review.cook import generation
 
 
 def notices(destination):
@@ -62,6 +63,10 @@ def verify(archive):
             raise ValueError("incomplete archive")
         if "balanced" not in json.loads(reader.read("valley/postprocess.json")):
             raise ValueError("missing post-processing profile")
+        prefix = "valley/world/"
+        _, files = generation(lambda path: reader.read(prefix + path))
+        if {prefix + f for f in files} != {f for f in expected if f.startswith(prefix)}:
+            raise ValueError("package must contain exactly the active world")
         effects = json.loads(reader.read("valley/vfx.json"))
         if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
             raise ValueError("missing VFX atlas")
@@ -108,12 +113,14 @@ def build(folder, offline, with_editor=False):
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
     recipe = assets / "package.json"
+    _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
         "files": ["*.mesh", "*.tile", "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   "shaders/d3d12/*.dxil", "shaders/vulkan/*.spv",
-                  "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv"]
+                  "shaders/d3d12/output/*.dxil", "shaders/vulkan/output/*.spv",
+                  *["world/" + name for name in world_files]]
     }), encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         stage = Path(temporary) / "windows"

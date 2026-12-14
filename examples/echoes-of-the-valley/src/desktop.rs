@@ -725,6 +725,8 @@ pub fn run() -> Result<()> {
     if custom {
         game.world
             .set_layout(layout.as_ref().ok_or("layout needs a directory")?.read()?)?;
+    } else if !has("--replay") {
+        crate::install_world(&mut game, &root)?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
