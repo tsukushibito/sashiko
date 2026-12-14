@@ -23,14 +23,21 @@ static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
         slot(0, 0, BindingType::SampledImage),
         slot(0, 1, BindingType::SampledImage),
         slot(0, 2, BindingType::SampledImage),
+        slot(0, 3, BindingType::SampledImage),
+        slot(0, 4, BindingType::SampledImage),
         BindingLayout {
             min_size: super::OFFSET_BYTES,
-            ..slot(0, 3, BindingType::Uniform)
+            ..slot(0, 5, BindingType::Uniform)
         },
         slot(
             1,
             0,
             BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+        ),
+        slot(
+            1,
+            1,
+            BindingType::StorageImageWrite(ImageFormat::Rgba8Unorm),
         ),
     ],
     dispatch: DispatchContract {
@@ -38,7 +45,7 @@ static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
             group: 1,
             binding: 0,
         },
-        bytes: &[0, 0, 0, super::OFFSET_BYTES, 0],
+        bytes: &[0, 0, 0, 0, 0, super::OFFSET_BYTES, 0, 0],
     },
     shaders: ShaderBinaries::metadata_only(),
 };
@@ -55,7 +62,7 @@ pub(super) fn import(
     let shaders = crate::shader_assets::module(format, super::MODULE, bytes, &[])?;
     // SAFETY: the digest selects the reviewed 8x8 kernel with exactly this layout.
     // Reads are bounded by each source extent. Every in-range thread writes only its
-    // own destination pixel, including when the launch covers partial groups.
+    // own color and statistics pixels, guarded by both output dimensions.
     unsafe {
         ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
             shaders,

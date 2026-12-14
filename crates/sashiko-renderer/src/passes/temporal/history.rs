@@ -20,6 +20,8 @@ const MOTION: &str = "temporal motion";
 const HAZE: &str = "aerial perspective";
 const HISTORY: &str = "temporal history";
 const NEXT: &str = "next temporal history";
+const STATISTICS: &str = "temporal statistics";
+const NEXT_STATISTICS: &str = "next temporal statistics";
 
 impl History {
     pub(crate) fn set_clouds(
@@ -104,10 +106,14 @@ impl TemporalPrograms {
         let Some(resolve) = &self.resolve else {
             return Ok(());
         };
-        p.reserve_transient_image(NEXT, desc)?;
-        p.reserve_image(desc, 2)?;
-        for name in [HISTORY, NEXT] {
+        for (name, next, desc) in [
+            (HISTORY, NEXT, desc),
+            (STATISTICS, NEXT_STATISTICS, ImageDesc::rgba8(w, h)),
+        ] {
+            p.reserve_transient_image(next, desc)?;
+            p.reserve_image(desc, 2)?;
             p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
+            p.add_graph_requirements(GraphRequirements::imports(next, 1, 1)?)?;
         }
         resolve.reserve(p)
     }
@@ -132,12 +138,13 @@ pub(crate) struct History {
     pub(crate) atmosphere: Option<Atmosphere>,
     clouds: Option<(CloudLayer, [f32; 2])>,
     images: [Option<ImportImage>; 2],
+    statistics: [Option<ImportImage>; 2],
     view: Option<ViewInput>,
     index: u64,
     last: usize,
     prior: Pose,
     current: Pose,
-    pending: Option<(Option<ImageHandle>, ViewInput)>,
+    pending: Option<(Option<TemporalHistory>, ViewInput)>,
     geometry: geometry::GeometryHistory,
 }
 impl History {
@@ -166,7 +173,7 @@ impl History {
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         self.cut();
         self.geometry.close(rt)?;
-        for slot in &mut self.images {
+        for slot in self.images.iter_mut().chain(&mut self.statistics) {
             if let Some(image) = slot {
                 rt.delete(image.key())?;
                 *slot = None;
@@ -179,7 +186,10 @@ impl History {
             self.geometry.accept(submission)?;
             if let Some(image) = image {
                 let slot = 1 - self.last;
-                self.images[slot] = Some(submission.export_image(image)?);
+                let color = submission.export_image(image.color)?;
+                let stats = submission.export_image(image.statistics)?;
+                self.images[slot] = Some(color);
+                self.statistics[slot] = Some(stats);
                 self.last = slot;
             }
             self.view = Some(view);
@@ -343,20 +353,39 @@ impl History {
             self.pending = Some((None, view));
             return Ok((scene, velocity));
         };
-        let previous = if let Some(p) = &self.images[self.last] {
-            g.import_image(HISTORY, p)?
-        } else {
-            hdr
+        let previous = match (&self.images[self.last], &self.statistics[self.last]) {
+            (Some(color), Some(statistics)) if rows[9][0] > 0. => Some(TemporalHistory {
+                color: g.import_image(HISTORY, color)?,
+                statistics: g.import_image(STATISTICS, statistics)?,
+            }),
+            _ => None,
         };
-        let next = if let Some(p) = &self.images[1 - self.last] {
-            g.import_image(NEXT, p)?
-        } else {
-            g.image(NEXT, desc)?
+        let slot = 1 - self.last;
+        let next = TemporalHistory {
+            color: match &self.images[slot] {
+                Some(image) => g.import_image(NEXT, image)?,
+                None => g.image(NEXT, desc)?,
+            },
+            statistics: match &self.statistics[slot] {
+                Some(image) => g.import_image(NEXT_STATISTICS, image)?,
+                None => g.image(NEXT_STATISTICS, ImageDesc::rgba8(desc.width, desc.height))?,
+            },
         };
-        resolve.record(g, scene, velocity, previous, next, Some(self.index))?;
-        g.export_image(next)?;
+        resolve.record(
+            g,
+            TemporalInput {
+                scene,
+                motion: velocity,
+                reactive: None,
+                previous,
+                destination: next,
+                jitter_frame: Some(self.index),
+            },
+        )?;
+        g.export_image(next.color)?;
+        g.export_image(next.statistics)?;
         self.pending = Some((Some(next), view));
-        Ok((next, velocity))
+        Ok((next.color, velocity))
     }
 }
 
