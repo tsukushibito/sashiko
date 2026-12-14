@@ -195,6 +195,7 @@ impl Editor {
             g.player += Vec3::Y * dy;
             self.previous.eye += Vec3::Y * dy;
             g.motion.reset();
+            g.traveller.reset(g.motion.facing());
         }
         if self.pending {
             self.status = "編集を反映しました";

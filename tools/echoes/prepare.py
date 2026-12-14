@@ -1,4 +1,4 @@
-"""Prepare the offline game directory. No build script or runtime network access."""
+"""Prepare the offline game directory. No runtime network access."""
 import argparse
 import hashlib
 import json
@@ -238,6 +238,13 @@ def prepare(folder, offline, ui_only):
         region_assets(out)
     letters(out)
     effects(out)
+    characters = ROOT / "examples/characters"
+    traveller = json.loads((characters / "traveller.json").read_bytes())
+    mesh = characters / (traveller["mesh"] + ".smesh")
+    if hashlib.sha256(mesh.read_bytes()).hexdigest() != traveller["mesh"]:
+        raise ValueError("traveller mesh digest changed")
+    shutil.copy(mesh, out)
+    texture(out, "traveller", Image.open(characters / "traveller.png").convert("RGBA"))
     for backend in ("d3d12", "vulkan"):
         renderer = ROOT / "crates/sashiko-renderer"
         dest = out / "shaders" / backend

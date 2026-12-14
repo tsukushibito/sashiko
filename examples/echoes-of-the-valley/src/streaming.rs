@@ -231,6 +231,7 @@ mod tests {
             assert!(!game.tick(input));
         }
         assert_eq!((game.clock, game.yaw, game.world.published), (0, 0., 0));
+        assert_eq!(game.traveller.tick(), 0);
         assert!(streams.usage().deferred > 0);
         drop(pressure);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -239,6 +240,7 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!((game.clock, game.yaw), (1, 0.25));
+        assert_eq!(game.traveller.tick(), 1);
         assert!(game.world.ready(game.player));
     }
 

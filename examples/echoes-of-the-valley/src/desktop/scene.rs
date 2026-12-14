@@ -84,6 +84,7 @@ impl Maps {
             "trunk",
             "crown",
             "boulder",
+            "traveller",
         ] {
             if name == "valley-fx" && fx.is_none() {
                 continue;
@@ -195,7 +196,7 @@ impl Library {
                 p.factors.normal_scale = 0.65;
             }
         }
-        if name == "bush" {
+        if matches!(name, "bush" | "traveller") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -231,6 +232,7 @@ pub struct View {
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
+    title_sun: Sun,
     bounds: Bounds,
 }
 impl View {
@@ -305,6 +307,8 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
+        let traveller = echoes_of_the_valley::Traveller::motions()
+            .load_mesh(|key| std::fs::read(folder.join(key)))?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
@@ -316,7 +320,7 @@ impl View {
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
                 landscape::INSTANCES + 256,
-                &[COSTUME_VERTICES],
+                &[traveller.skin().vertices.len().try_into()?],
             )?
         } else {
             temporal
@@ -361,7 +365,7 @@ impl View {
         let (landscape, palette) = landscape::generate(&mut lib, folder)?;
         let cover = stream::Cover::open(&mut lib, folder, palette)?;
         palette.prepare(&mut prepared);
-        let actors = actors::Cast::new(&mut lib, &mut prepared)?;
+        let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
         prepared.extend(landscape.iter().map(|v| v.o));
         let visible = Vec::with_capacity(
             prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
@@ -385,6 +389,7 @@ impl View {
             prepared,
             visible,
             sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
+            title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], 41000.)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
         renderer.prepare_scene(world.assets())?;
@@ -487,7 +492,11 @@ impl View {
         menu: &super::Menu,
     ) -> Result<()> {
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
-            .with_sun(self.sun)
+            .with_sun(if menu.page == super::Page::Title {
+                self.title_sun
+            } else {
+                self.sun
+            })
             .with_bounds(self.bounds);
         scene.environment = Some(
             self.cover
@@ -502,7 +511,12 @@ impl View {
             let camera = self.post.profile.camera(eye);
             // Reserve focus pulls for the title and the relic discovery.
             let lens = if menu.page == super::Page::Title {
-                camera
+                camera.focus(
+                    (game.player + Vec3::Y * 1.58 - Vec3::from_array(eye))
+                        .dot(game.view.forward)
+                        .max(0.6),
+                    0.6,
+                )?
             } else {
                 let relic = at(RELIC) + Vec3::Y * 1.3;
                 let weight = if game.progress.relic || game.progress.seals != 3 {

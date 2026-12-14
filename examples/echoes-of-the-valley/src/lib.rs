@@ -2,6 +2,8 @@
 pub mod route;
 mod sentinel;
 pub mod streaming;
+mod traveller;
+pub use traveller::Traveller;
 pub mod valley;
 
 use sashiko::{
@@ -9,7 +11,7 @@ use sashiko::{
     math::Vec3,
     physics::CapsuleMotor,
     save::SaveData,
-    space::{MotionEvent, MotionInput, MotionSettings, OrbitCamera, OrbitView, ThirdPerson},
+    space::{MotionInput, MotionSettings, MotionStep, OrbitCamera, OrbitView, ThirdPerson},
 };
 pub use sentinel::{Phase, Sentinel};
 use serde::{Deserialize, Serialize};
@@ -126,6 +128,7 @@ pub struct Game {
     pub yaw: f32,
     pub pitch: f32,
     pub motion: ThirdPerson,
+    pub traveller: Traveller,
     pub sentinel: Sentinel,
     pub locked: bool,
     pub hp: u8,
@@ -184,8 +187,10 @@ impl Game {
                 CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
                 yaw,
                 MotionSettings::default(),
+                Traveller::roll(),
             )
             .unwrap(),
+            traveller: Traveller::new(yaw),
             sentinel: Sentinel::new(),
             locked: false,
             hp: 4,
@@ -213,12 +218,12 @@ impl Game {
             in_pass: false,
         }
     }
-    pub fn camera_at_title(&self) -> OrbitView {
-        let eye = self.player + Vec3::new(-2.2, 1.6, 4.0);
-        OrbitView {
-            eye,
-            forward: Vec3::new(0.06, -0.073, -1.).normalize_or_zero(),
-        }
+    pub fn frame_title(&mut self) {
+        self.traveller.preview();
+        self.view = OrbitView {
+            eye: self.player + Vec3::new(-1.42, 1.34, 2.81),
+            forward: Vec3::new(0.02, -0.138, -1.).normalize_or_zero(),
+        };
     }
     pub fn tell(&mut self, s: &'static str, sound: Sound) {
         self.message = s;
@@ -269,7 +274,7 @@ impl Game {
             ([160., 21.], "動く石の舟で渓谷を渡る")
         }
     }
-    fn movement(&mut self, i: Input) {
+    fn movement(&mut self, i: Input) -> MotionStep {
         let mut platform_delta = None;
         if self.progress.bridge && dist(self.player, [160., 10.]) < 56. {
             let old = platform(self.lift_time);
@@ -292,16 +297,15 @@ impl Game {
             jump: i.jump,
             dodge: i.dodge,
         };
-        match self.motion.step(
+        let resolved = self.motion.step(
             &self.world.physics,
             &mut self.player,
             intent,
             platform_delta,
             |wish| wish.x().abs() <= 245. && wish.z().abs() <= 245. && self.world.ready(wish),
-        ) {
-            MotionEvent::Dodge => self.sound = Sound::Dodge,
-            MotionEvent::Footstep => self.sound = Sound::Step,
-            MotionEvent::None => {}
+        );
+        if resolved.started_dodge {
+            self.sound = Sound::Dodge;
         }
         if self.motion.support() == Some(self.world.lift.1)
             && self.lift_time > 0
@@ -312,9 +316,12 @@ impl Game {
         if self.player.y() < -3. && dist(self.player, [160., 10.]) < 23. {
             self.player = at([160., 24.]) + Vec3::Y * 0.25;
             self.motion.reset();
+            self.traveller.reset(self.motion.facing());
             self.lifted = false;
             self.tell("渓谷に落ちた　石の舟を待とう", Sound::Miss);
+            return MotionStep::default();
         }
+        resolved
     }
     pub fn near(&self, p: Site, r: f32) -> bool {
         dist(self.player, p) < r
@@ -465,7 +472,7 @@ impl Game {
             self.yaw = wrap(self.yaw + i.look[0]);
         }
         self.pitch = (self.pitch + i.look[1]).clamp(-0.55, 1.06);
-        self.movement(i);
+        let resolved = self.movement(i);
         if self.progress.unlocked() && self.progress.seals < 3 && self.near(ARENA, 28.) {
             if self.progress.checkpoint != 6 {
                 self.progress.checkpoint = 6;
@@ -484,8 +491,10 @@ impl Game {
                 self.sound = Sound::Warning;
             }
         }
+        let mut resonate = false;
         if self.dead == 0 {
             if self.echo.tick(i.echo, self.motion.rolling() < 10, 5, 20) {
+                resonate = true;
                 self.resonate();
             }
             if i.use_item {
@@ -499,6 +508,20 @@ impl Game {
                 self.progress.checkpoint = 8;
                 self.tell("谷を抜けた　記録を持ち帰ろう", Sound::Success);
             }
+        }
+        if self
+            .traveller
+            .advance(
+                &self.world.physics,
+                self.player,
+                &self.motion,
+                resolved,
+                resonate,
+            )
+            .expect("prepared traveller state")
+            && matches!(self.sound, Sound::Quiet)
+        {
+            self.sound = Sound::Step;
         }
         // Pan up smoothly on approach so the giant's telegraph stays visible.
         let framing = if arena {
@@ -528,6 +551,71 @@ mod tests {
         while !g.tick(input) {
             std::thread::yield_now()
         }
+    }
+
+    #[test]
+    fn spawn_stands_jump_lands_and_gameplay_timers_survive_a_layer_interruption() {
+        use sashiko::animation::character::TravelState::*;
+        let mut game = Game::new(Default::default());
+        for _ in 0..14 {
+            advance(&mut game, Input::default());
+            assert_eq!(game.traveller.state(), Ground);
+        }
+        advance(
+            &mut game,
+            Input {
+                jump: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(game.traveller.state(), Takeoff);
+        let mut flight = false;
+        let mut landing = false;
+        for _ in 0..85 {
+            advance(&mut game, Input::default());
+            flight |= game.traveller.state() == Airborne;
+            landing |= flight && game.traveller.state() == Landing;
+        }
+        assert!(flight && landing && game.traveller.state() == Ground);
+
+        let idle = game.player;
+        advance(
+            &mut game,
+            Input {
+                echo: true,
+                ..Default::default()
+            },
+        );
+        let hand = *Traveller::motions().chain("arm_l").unwrap().last().unwrap();
+        let start = game.traveller.pose().joint(hand).unwrap()[3][2];
+        for _ in 0..16 {
+            advance(&mut game, Input::default());
+        }
+        assert!(game.traveller.pose().joint(hand).unwrap()[3][2] > start + 0.12);
+        assert!((game.player - idle).length() < 0.001);
+        let begin = game.player;
+        for i in 0..43 {
+            advance(
+                &mut game,
+                Input {
+                    dodge: true,
+                    echo: i == 15,
+                    ..Default::default()
+                },
+            );
+            let expected = if i == 42 { 24 } else { 24u8.saturating_sub(i) };
+            assert_eq!(game.motion.rolling(), expected);
+            if i == 15 {
+                assert_eq!(game.pulse, 60);
+            }
+            if i == 23 {
+                let distance = Traveller::roll().iter().map(|d| d.forward).sum::<f32>();
+                // The ground at camp slopes up. Collision may shorten the
+                // step, but display root motion must never be added again.
+                assert!((0.95 * distance..=distance + 0.001).contains(&(game.player - begin).x()));
+            }
+        }
+        assert_eq!(game.traveller.tick(), game.clock);
     }
 
     #[test]

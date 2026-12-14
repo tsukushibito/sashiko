@@ -1,7 +1,7 @@
 use echoes_of_the_valley::valley::{self, Layout, Surface, ground};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
-    mesh::{JointWeights, MeshData},
+    mesh::MeshData,
     pbr::{PbrVertex, Transform},
     pipeline::PipelineResult as Result,
 };
@@ -28,16 +28,6 @@ pub fn pose(p: Vec3, s: Vec3, yaw: f32) -> Transform {
         Vec3::new(b, 0., a) * s.x(),
         Vec3::Y * s.y(),
         Vec3::new(-a, 0., b) * s.z(),
-    )
-}
-pub fn link(a: Vec3, b: Vec3, r: f32, right: Vec3) -> Transform {
-    let d = (b - a) * 0.5;
-    let z = right.cross(d).normalize_or_zero();
-    basis(
-        (a + b) * 0.5,
-        d.cross(z).normalize_or_zero() * r,
-        d * 1.16,
-        z * r,
     )
 }
 fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
@@ -156,7 +146,6 @@ pub fn cube() -> Result<MeshData> {
     Ok(MeshData::pbr(&v, &idx)?)
 }
 const SPHERE_STEPS: u32 = 10;
-pub const COSTUME_VERTICES: u32 = (SPHERE_STEPS + 1) * (SPHERE_STEPS * 2 + 1) * BONES as u32;
 fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, irregular: bool) {
     let steps = SPHERE_STEPS;
     let offset = v.len() as u32;
@@ -187,7 +176,6 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
-pub const BONES: usize = 10;
 /// The cooked tile stores tuft and cluster centers as local u16 coordinates.
 pub const TUFTS: usize = 4800;
 pub const CLUSTERS: usize = 400;
@@ -316,22 +304,6 @@ fn meadow(
         }
     }
     Ok(MeshData::pbr(&v, &indices)?)
-}
-pub fn costume() -> Result<MeshData> {
-    let mut v = vec![];
-    let mut idx = vec![];
-    let mut w = vec![];
-    for bone in 0..BONES {
-        sphere(&mut v, &mut idx, false);
-        w.resize(
-            v.len(),
-            JointWeights {
-                weights: [1., 0., 0., 0.],
-                joints: [bone as u16, 0, 0, 0],
-            },
-        );
-    }
-    Ok(MeshData::skinned_pbr(&v, &idx, BONES, &w)?)
 }
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];
