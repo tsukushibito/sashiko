@@ -68,6 +68,7 @@ struct Options {
     api: String,
     objects: usize,
     visible: u32,
+    all_casters: bool,
     workload: Workload,
     team: NonZeroUsize,
     scene: bool,
@@ -89,6 +90,7 @@ impl Options {
             api: String::new(),
             objects: 50000,
             visible: 50,
+            all_casters: false,
             workload: Workload::Opaque,
             team: NonZeroUsize::new(4).unwrap(),
             scene: false,
@@ -112,6 +114,7 @@ impl Options {
                 "--api" => out.api = value()?,
                 "--objects" => out.objects = value()?.parse()?,
                 "--visible" => out.visible = value()?.parse()?,
+                "--all-casters" => out.all_casters = true,
                 "--workload" => {
                     out.workload = match value()?.as_str() {
                         "opaque" => Workload::Opaque,
@@ -140,6 +143,9 @@ impl Options {
                 "--report" => out.report = value()?.into(),
                 _ => return Err(format!("unknown option {flag}").into()),
             }
+        }
+        if out.all_casters && !out.workload.shadow() {
+            return Err("--all-casters requires a shadow workload".into());
         }
         if out.auto && (out.graph || out.native || out.scene) {
             return Err("--auto and forced stages are mutually exclusive".into());
@@ -241,7 +247,7 @@ impl Scene {
             let mut object = RenderObject::new(mesh, paint[material]).with_transform(transform(
                 placement(i, options.objects, options.visible, SEED),
             )?);
-            object.casts_shadow = options.workload.shadow() && i % 10 == 0;
+            object.casts_shadow = options.workload.shadow() && (options.all_casters || i % 10 == 0);
             objects.push(object);
         }
         Ok(Self {
@@ -485,7 +491,23 @@ fn measure(
     #[cfg(feature = "memory-profiling")]
     let memory = {
         let delta = sashiko_renderer_core::measurement::Snapshot::now().since(before);
-        json!({"allocation_free":delta.is_allocation_free(),"rust":delta.rust.map(|v|v.calls),
+        #[cfg(all(windows, feature = "d3d12"))]
+        let descriptors =
+            renderer.runtime().as_d3d12().map(|runtime| {
+                (0..2)
+                    .map(|slot| {
+                        runtime.descriptor_stats(slot).map(|v| json!({
+                "heap_capacity":v.heap_capacity, "handle_increment":v.handle_increment,
+                "raster_capacity":v.raster_capacity, "raster_used":v.raster_used,
+                "compute_capacity":v.compute_capacity, "compute_used":v.compute_used,
+                "raster_cache_bytes":v.raster_cache_bytes
+            }))
+                    })
+                    .collect::<Vec<_>>()
+            });
+        #[cfg(not(all(windows, feature = "d3d12")))]
+        let descriptors = Value::Null;
+        json!({"d3d12_slots":descriptors,"allocation_free":delta.is_allocation_free(),"rust":delta.rust.map(|v|v.calls),
             "vma_host":delta.vma_host.map(|v|v.calls),"native":delta.native,"overflowed":delta.overflowed})
     };
     #[cfg(not(feature = "memory-profiling"))]

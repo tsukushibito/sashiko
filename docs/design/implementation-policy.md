@@ -2168,7 +2168,7 @@ bufferの要求sizeはライブラリの上限2 GiB以内とし、実際のnativ
 製品pool初期化の全ての部分失敗を注入した証拠とは区別する。
 
 DEFAULT、UPLOAD、READBACKのcommitted resourceを使い、legacy barrierで全bufferの状態を追跡する。
-`D3D12RuntimeConfig::capacity`の`D3D12FrameCapacity`でexecution/result/resource/operation枠、
+`D3D12RuntimeConfig::capacity`の`D3D12FrameCapacity`でexecution/result/resource枠、パス数（`operations`）と総描画数（`draws`）、
 buffer operand数と最大logical size、upload・readback・scratchのbyte上限を明示し、runtime初期化で全枠を作成する。
 `D3D12Runtime::new_with_working_set`は`D3D12BufferClass { size, count }`、画像classとProgramを受け、
 必要な実サイズの物理bufferをglobalな個数で直接準備する。初期の均一な最大size poolを先に作らない。
@@ -2216,7 +2216,7 @@ globalな準備数で、execution数を自動で掛けない。登録済み資�
 空のworking setを、登録資源の将来のdeleteまで含む恒久的なpool禁止としては扱わない。
 登録資源のkey・内容revision・初期化範囲・provenanceとnative資源を保持する。
 再準備後のGraphには、既存の`ImportBuffer`と`ImportImage`をそのまま渡せる。
-各execution leaseは物理資源を共有registryから借り、専用のRTV/DSVとdraw別SRVの枠を所有する。
+各execution leaseは物理資源を共有registryから借り、専用のRTV/DSVと画像View用の枠を所有する。
 samplerはDeviceのshader-visible heapに明示準備する。Graphのsampler operandが指定する不変のslotを使い、
 新classにない登録画像のdescriptor枠も補う。
 Rasterとattachment操作は[共通の対応範囲](rendergraph.md#対応範囲と処理の境界)に従い、
@@ -2231,10 +2231,9 @@ root CBV/SRV/UAVとdescriptor tableを導く。依存dispatchは別passとし、
 必要なread/write依存へUAV barrierを置く。descriptorはslotの命令記録・実GPU完了まで排他で保持する。
 single-layer 2Dの複数mipは、mip0から順のpacked chainをuploadし、全levelの内容を確立する。
 levelごとの`GetCopyableFootprints`とrow pitch／配置offsetを使い、prepared stagingの範囲内へ配置する。
-sampled Viewは任意のcount1 mip、またはbase0からの全chainを選べる。
-部分的な複数mip範囲とarrayは未対応として拒否し、native resource stateは画像全体を保守的に管理する。
+sampled Viewは単一layerの空でない連続mip範囲を選べる。arrayは未対応で、native resource stateは画像全体を保守的に管理する。
 画像copy/readbackはmip数1に限定し、同extent/formatのRGBA8/RGBA16F copyをCOPY_SOURCE/DEST状態で行う。
-一度準備した各drawのdescriptorは未投入cancelまたは実Fence完了まで再利用しない。
+記録したdescriptorは未投入cancelまたは実Fence完了まで上書きしない。
 D3D12は選択color Programごとのdepth有／無を準備する。Vulkanはprepared画像にD32がある場合だけ
 depth有のcolor Programも準備する。buffer-onlyの初期化ではどちらもgraphicsの能力を要求しない。
 
@@ -2285,8 +2284,22 @@ hitでは既存descriptorを変更しない。keyはnative所有者を追加保�
 記録・pending GPUからの参照を満たす。正常Fence完了または未投入cancel後のexclusive slot resetで、
 使用bucketだけ消してからregistryがphysical資源を付け替える。Graphの論理IDや前frameのpointer一致を
 再利用根拠としない。OOM・未知完了・pending処理ではこのresetへ進めず、従来の保持契約を維持する。
-descriptor容量の事前検査は引き続き全binding occurrenceの保守的上限であり、unique View数の予算ではない。
-SRV再利用による新しい容量受理範囲や、密な入力の時間改善は未計測のまま主張しない。
+
+実行枠ごとに、明示準備時の画像とProgramからshader-visible heapを次のように分割する。
+
+- Rasterは「`draws × 最大sampled画像数`」と「準備済み画像ごとの連続mip範囲数の和」の小さい方を上限とする。
+  登録済み画像も含め、各画像枠は記録中に一つの物理画像と一つのsampled formatに対応する。
+  mipが `m` 段なら開始段と長さの組は最大 `m × (m + 1) / 2` 通り。キーの自由度を増やす際はこの上限も見直す。
+  同じViewの参照回数を消費数に加算せず、記録時は新規SRVだけが空き枠を消費する。
+- Computeはdispatchごとに新しく書くため、`operations × 最大画像binding数` を予約する。
+  共通RuntimeはGraphのパス数と描画数を別々に渡す。1パスに多数の描画があってもdispatch数は増えない。
+- 合計は最小1枚、最大100万枚。超過や演算不能は `Descriptors / Reconfigure` で拒否する。
+  再準備の失敗時も元の構成を保持する。通常時はパス・描画・Computeの必要数、bufferの整列・範囲、
+  SRV追加時の空きを検査し、満杯でも既存キーを使える。暗黙の増設やGPU待機は行わない。
+
+[全5万件の実機検証](../verification/current.md#standard-renderer-jobs)では予約量と実使用量を分けた。
+`memory-profiling` の `descriptor_stats` は利用可能な実行枠の直近の記録を返す。未投入の取消も含み、最大使用量は追跡しない。
+
 任意Tracyの`renderer.d3d12.raster.create_srv` child zoneはmiss時の実CreateSRV呼出しだけを囲み、
 発行数を観測する。旧descriptor区間はleafだったためselfとinclusiveが等しく、新構成との時間比較は
 同じ親区間のinclusiveを使う。新selfはこのchildを除くため旧selfとの差を削減時間とみなさない。

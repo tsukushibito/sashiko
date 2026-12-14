@@ -699,6 +699,7 @@ pub fn d3d12(baseline: bool) {
     config.capacity.results = IN_FLIGHT * 2;
     config.capacity.resources = 16;
     config.capacity.operations = 32;
+    config.capacity.draws = 32;
     config.capacity.provenance_segments_per_resource = 16;
     config.capacity.index_prefixes_per_resource = 16;
     config.capacity.buffers = 4;

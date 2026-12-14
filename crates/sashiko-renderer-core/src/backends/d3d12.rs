@@ -37,6 +37,8 @@ pub use memory::{
 };
 #[cfg(feature = "presentation")]
 pub use presentation::D3D12Presenter;
+#[cfg(feature = "memory-profiling")]
+pub use raster_storage::D3D12DescriptorStats;
 pub use raster_storage::D3D12ImageClass;
 
 /// Native validation is independent of optimization and Renderer diagnostics.
@@ -326,9 +328,10 @@ impl D3D12Runtime {
     /// Registered resources remain in addition to this free working set.
     /// Physical class counts are global, independent of execution-slot count.
     /// Raster requests select the exact Program and attachment sample count.
-    /// Empty image and Program lists are allowed. Image descriptors reserve
-    /// `operations` Raster slots plus `operations * max_compute_image_bindings`
-    /// Compute slots; the entire shader-visible heap must fit its native limit.
+    /// Empty image and Program lists are allowed. Raster reserves at most one
+    /// SRV per contiguous mip range of each prepared image, further bounded by
+    /// draws times the largest sampled layout. Compute reserves one maximum
+    /// image layout per operation. Both partitions must fit one visible heap.
     pub fn prepare_graph_working_set(
         &mut self,
         buffers: Option<&[D3D12BufferClass]>,
