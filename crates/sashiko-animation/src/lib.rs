@@ -8,6 +8,8 @@ mod blend;
 pub use blend::{BlendLine, BlendSpace, JointMask, LocalBuffer};
 mod correction;
 pub use correction::ModelLayer;
+mod contact;
+pub use contact::ContactWindow;
 mod batch;
 pub use batch::{PoseBatch, PoseSample};
 mod root;
@@ -140,8 +142,9 @@ pub struct ClipTimeline {
     frames: usize,
     hz: NonZeroU32,
     looping: bool,
-    markers: Vec<Marker>,
-    sync: Vec<Marker>,
+    markers: Box<[Marker]>,
+    sync: Box<[Marker]>,
+    contacts: Box<[(usize, ContactWindow)]>,
     root: Vec<RootMotion>,
 }
 impl Clip {
@@ -167,6 +170,13 @@ impl Clip {
     ) -> Result<Self, AnimationError> {
         if timeline.frames.checked_mul(skeleton.joint_count()) != Some(local.len()) {
             return Err(Invalid("incomplete pose frame"));
+        }
+        if timeline
+            .contacts
+            .last()
+            .is_some_and(|(joint, _)| *joint >= skeleton.joint_count())
+        {
+            return Err(Invalid("contact joint outside skeleton"));
         }
         for p in &mut local {
             if !p.translation.is_finite()
@@ -294,8 +304,9 @@ impl ClipTimeline {
             frames,
             hz,
             looping,
-            markers,
-            sync: Vec::new(),
+            markers: markers.into_boxed_slice(),
+            sync: Box::default(),
+            contacts: Box::default(),
             root: root
                 .into_iter()
                 .map(|p| RootMotion {

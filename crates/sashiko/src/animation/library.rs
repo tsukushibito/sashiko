@@ -20,6 +20,34 @@ struct Manifest {
     mesh: Option<Digest>,
 }
 
+/// Parse once when preparing several clip selections from the same asset.
+/// A selection keeps only its own clip handles and the shared chain table.
+pub struct MotionManifest {
+    rig: Digest,
+    clips: BTreeMap<String, Digest>,
+    chains: Arc<BTreeMap<String, Vec<usize>>>,
+    mesh: Option<Digest>,
+}
+
+impl MotionManifest {
+    pub fn parse(data: &[u8]) -> CatalogResult<Self> {
+        let file: Manifest = serde_json::from_slice(data)?;
+        if file.version != 1 || file.clips.is_empty() || file.clips.contains_key("") {
+            return Err("invalid motion manifest".into());
+        }
+        Ok(Self {
+            rig: file.rig,
+            clips: file.clips,
+            chains: Arc::new(file.chains),
+            mesh: file.mesh,
+        })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.clips.keys().map(String::as_str)
+    }
+}
+
 /// Names are authoring identities, independent of a mesh's palette ordering.
 pub struct MotionRig {
     id: Digest,
@@ -87,7 +115,9 @@ impl MotionRig {
             .checked_mul(timeline.frames())
             .filter(|&n| n <= budget)
             .ok_or("motion sample budget exceeded")?;
-        let mut local = vec![LocalPose::IDENTITY; count];
+        let mut local = Vec::new();
+        local.try_reserve_exact(count)?;
+        local.resize(count, LocalPose::IDENTITY);
         tracks.expand(&self.rest.joints, &mut local, |v| {
             LocalPose::new(v.translation, v.rotation, v.scale)
         })?;
@@ -110,7 +140,7 @@ pub struct AnimationLibrary {
 /// A prepared selection of shared, immutable motion data.
 pub struct MotionSet {
     rig: Arc<MotionRig>,
-    chains: BTreeMap<String, Vec<usize>>,
+    chains: Arc<BTreeMap<String, Vec<usize>>>,
     clips: BTreeMap<String, Arc<PoseClip>>,
     mesh: Option<Digest>,
 }
@@ -132,24 +162,20 @@ impl AnimationLibrary {
     /// selection means all named clips. No geometry or textures are loaded.
     pub fn open(&mut self, path: &Path, selection: &[&str]) -> CatalogResult<MotionSet> {
         let dir = path.parent().ok_or("missing motion library directory")?;
-        self.prepare(&fs::read(path)?, selection, |key| fs::read(dir.join(key)))
+        let manifest = MotionManifest::parse(&fs::read(path)?)?;
+        self.prepare(&manifest, selection, |key| fs::read(dir.join(key)))
     }
 
     /// Load from a pack or memory. A failed request cannot publish a partial set
     /// or consume a caller's budget.
     pub fn prepare<B: AsRef<[u8]>>(
         &mut self,
-        manifest: &[u8],
+        file: &MotionManifest,
         selection: &[&str],
         mut read: impl FnMut(&str) -> std::io::Result<B>,
     ) -> CatalogResult<MotionSet> {
-        let file: Manifest = serde_json::from_slice(manifest)?;
-        if file.version != 1
-            || file.clips.is_empty()
-            || file.clips.contains_key("")
-            || selection.iter().any(|name| !file.clips.contains_key(*name))
-        {
-            return Err("invalid motion set or unknown selection".into());
+        if selection.iter().any(|name| !file.clips.contains_key(*name)) {
+            return Err("unknown motion selection".into());
         }
         let rig = if let Some(rig) = self.rigs.get(&file.rig) {
             rig.clone()
@@ -158,7 +184,7 @@ impl AnimationLibrary {
             Arc::new(MotionRig::decode(file.rig, bytes.as_ref())?)
         };
         let parents = rig.skeleton.parents();
-        for (role, chain) in &file.chains {
+        for (role, chain) in file.chains.iter() {
             if role.is_empty()
                 || chain.is_empty()
                 || chain[0] >= parents.len()
@@ -172,10 +198,7 @@ impl AnimationLibrary {
         let mut pending: BTreeMap<Digest, Arc<PoseClip>> = BTreeMap::new();
         let mut clips = BTreeMap::new();
         let mut remaining = self.remaining;
-        for (name, id) in file.clips {
-            if !selection.is_empty() && !selection.contains(&name.as_str()) {
-                continue;
-            }
+        let mut load = |name: &str, id| -> CatalogResult<()> {
             let clip = if let Some(c) = self.clips.get(&id).or_else(|| pending.get(&id)) {
                 if !Arc::ptr_eq(c.skeleton(), rig.skeleton()) {
                     return Err("incompatible cached clip".into());
@@ -188,14 +211,24 @@ impl AnimationLibrary {
                 pending.insert(id, clip.clone());
                 clip
             };
-            clips.insert(name, clip);
+            clips.insert(name.to_owned(), clip);
+            Ok(())
+        };
+        if selection.is_empty() {
+            for (name, &id) in &file.clips {
+                load(name, id)?;
+            }
+        } else {
+            for &name in selection {
+                load(name, file.clips[name])?;
+            }
         }
         self.remaining = remaining;
         self.rigs.entry(file.rig).or_insert_with(|| rig.clone());
         self.clips.append(&mut pending);
         Ok(MotionSet {
             rig,
-            chains: file.chains,
+            chains: file.chains.clone(),
             clips,
             mesh: file.mesh,
         })

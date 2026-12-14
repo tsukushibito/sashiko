@@ -1,9 +1,6 @@
 //! Approach a stone, lunge to a mark, or turn on the spot. The target
 //! is fixed before playback. Physics always owns the resulting position.
-use crate::{
-    RATE, Result,
-    lab::{Actor, stance},
-};
+use crate::{RATE, Result, lab::Actor};
 use sashiko::{
     animation::{FootSupport, LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits},
     math::{Pose3, Rotation3, Vec3},
@@ -38,6 +35,9 @@ pub fn frame(root: RootMotion) -> Pose3 {
 
 impl<'a> Trial<'a> {
     pub fn new(actor: &mut Actor<'a>, index: usize, start: RootMotion) -> Result<Self> {
+        if index < 2 {
+            actor.select(MOVES[index])?;
+        }
         let set = actor.set;
         let movement = set.clip(MOVES[index])?;
         let reach = set.clip("resonate")?;
@@ -176,6 +176,7 @@ impl<'a> Trial<'a> {
         ])?;
         blend.sample().evaluate(&mut actor.pose)?;
         let phase = t as f64 / self.end as f64;
+        let contacts = [actor.stance(0), actor.stance(1)];
         actor
             .feet
             .advance(&mut actor.pose, actor.root, |leg, point| {
@@ -183,8 +184,7 @@ impl<'a> Trial<'a> {
                     // Preserve the authored pivot through the turn.
                     fade == 1.
                 } else {
-                    let (start, length) = stance(MOVES[self.index], leg);
-                    t == self.end || (phase - start).rem_euclid(1.) < length
+                    t == self.end || contacts[leg].contains(phase)
                 };
                 if planted {
                     FootSupport::cast(world, point, 0.4, 0.4)

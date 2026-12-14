@@ -73,6 +73,19 @@ class MotionTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 annotate({}, invalid, 4)
 
+    def test_contact_intervals_use_destination_joints_and_allow_loop_seams(self):
+        tracks = {}
+        item = {"loop": True, "stance": {"hind": [0.9, 0.4]}}
+        annotate(tracks, item, 60, {"hind": 4})
+        self.assertEqual(tracks["contacts"], [{"joint": 4, "start": 0.9, "duration": 0.4}])
+        with self.assertRaises(ValueError):
+            annotate({}, item, 60, {"front": 4})
+        with self.assertRaises(ValueError):
+            annotate({}, dict(item, loop=False), 60, {"hind": 4})
+        for bad in ([0, 0], [-0.1, 1], [0.3, 1.1], [0], [0.1, True]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                annotate({}, {"stance": {"hind": bad}}, 60, {"hind": 4})
+
     def test_selected_bake_reuses_compatible_files_and_repairs_a_damaged_clip(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)

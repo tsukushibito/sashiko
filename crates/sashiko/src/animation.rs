@@ -3,7 +3,7 @@ mod ik;
 mod library;
 mod plant;
 pub use ik::{LegIk, LegPose};
-pub use library::{AnimationLibrary, MeshBinding, MotionRig, MotionSet};
+pub use library::{AnimationLibrary, MeshBinding, MotionManifest, MotionRig, MotionSet};
 pub use plant::{FootPlacement, FootSupport, LegChain, PlantSettings, PlantedFoot};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
@@ -18,9 +18,9 @@ use rig::Rig;
 #[cfg(feature = "rendering")]
 pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, PreparedAnimation};
 pub use sashiko_animation::{
-    Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, JointMask,
-    LocalBuffer, LocalPose, Marker, ModelLayer, MotionWarp, PhaseMap, Playback, PoseBatch,
-    PoseSample, PoseWorkspace, RootMotion, Skeleton, WarpLimits,
+    Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, ContactWindow,
+    JointMask, LocalBuffer, LocalPose, Marker, ModelLayer, MotionWarp, PhaseMap, Playback,
+    PoseBatch, PoseSample, PoseWorkspace, RootMotion, Skeleton, WarpLimits,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -65,6 +65,8 @@ struct Tracks {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sync_markers: Vec<ClipEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contacts: Vec<Contact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     root_translation: Vec<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     root_yaw: Vec<f64>,
@@ -75,6 +77,14 @@ struct Tracks {
 struct ClipEvent {
     frame: usize,
     id: u32,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Contact {
+    joint: usize,
+    start: f64,
+    duration: f64,
 }
 
 /// Serializable clip timing and gameplay tracks for simulation and replay.
@@ -100,6 +110,21 @@ impl TimelineAsset {
                 })
                 .collect(),
             self.tracks.root_translation.clone(),
+        )?
+        .with_contacts(
+            self.tracks
+                .contacts
+                .iter()
+                .map(|c| {
+                    (
+                        c.joint,
+                        ContactWindow {
+                            start: c.start,
+                            duration: c.duration,
+                        },
+                    )
+                })
+                .collect(),
         )?
         .with_sync_markers(
             self.tracks

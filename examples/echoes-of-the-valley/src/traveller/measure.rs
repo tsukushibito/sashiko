@@ -27,7 +27,10 @@ fn loading() -> Result<()> {
             let start = Instant::now();
             let mut library = AnimationLibrary::new(budget);
             let set = library.prepare(
-                include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")),
+                &MotionManifest::parse(include_bytes!(concat!(
+                    env!("OUT_DIR"),
+                    "/traveller.json"
+                )))?,
                 selection,
                 |key| {
                     let b = embedded(key)?;

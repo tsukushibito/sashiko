@@ -1,5 +1,5 @@
 #![cfg(feature = "animation")]
-use sashiko::animation::{AnimationLibrary, PoseWorkspace};
+use sashiko::animation::{AnimationLibrary, MotionManifest, PoseWorkspace};
 use sashiko_asset::Digest;
 use std::{collections::HashMap, io, sync::Arc};
 
@@ -95,10 +95,11 @@ fn sharing_is_by_rest_skeleton_and_clip_not_mesh_or_name() {
     let a = clip(&mut files, first, 0.5);
     let b = clip(&mut files, first, 1.);
     let manifest = |rig: Digest, mesh: u8| {
-        serde_json::to_vec(&serde_json::json!({
+        let data = serde_json::to_vec(&serde_json::json!({
             "version":1,"rig":rig,"mesh":Digest::of(&[mesh]),"clips":{"walk":a,"same":a,"run":b}
         }))
-        .unwrap()
+        .unwrap();
+        MotionManifest::parse(&data).unwrap()
     };
     let mut bank = AnimationLibrary::new(2);
     let mut fetch = |path: &str| {
@@ -138,13 +139,61 @@ fn sharing_is_by_rest_skeleton_and_clip_not_mesh_or_name() {
 }
 
 #[test]
+fn selecting_from_one_manifest_is_incremental_and_atomic() {
+    let mut files = Files::new();
+    let id = rig(&mut files, 1.);
+    let a = clip(&mut files, id, 0.25);
+    let b = clip(&mut files, id, 0.75);
+    let data = serde_json::to_vec(&serde_json::json!({
+        "version":1, "rig":id, "clips":{"walk":a,"run":b}, "chains":{"prop":[0]}
+    }))
+    .unwrap();
+    let manifest = MotionManifest::parse(&data).unwrap();
+    let mut library = AnimationLibrary::new(4);
+    let mut reads = vec![];
+    let mut read = |key: &str| {
+        reads.push(key.to_owned());
+        Ok(files[key].as_slice())
+    };
+    let first = library.prepare(&manifest, &["walk"], &mut read).unwrap();
+    assert!(
+        library
+            .prepare(&manifest, &["run", "missing"], &mut read)
+            .is_err()
+    );
+    assert_eq!(library.remaining_samples(), 2);
+    let second = library
+        .prepare(&manifest, &["run", "walk", "walk"], &mut read)
+        .unwrap();
+    assert_eq!(
+        reads,
+        [
+            format!("{id}.srig"),
+            format!("{a}.sclip"),
+            format!("{b}.sclip")
+        ]
+    );
+    assert_eq!(library.remaining_samples(), 0);
+    assert!(Arc::ptr_eq(
+        first.clip("walk").unwrap(),
+        second.clip("walk").unwrap()
+    ));
+    assert_eq!(first.names().collect::<Vec<_>>(), ["walk"]);
+    assert!(second.names().eq(manifest.names()));
+    drop((manifest, library));
+    assert_eq!(second.endpoint("prop").unwrap(), 0);
+}
+
+#[test]
 fn wrong_rest_pose_and_corrupt_content_fail_before_publication() {
     let mut files = Files::new();
     let first = rig(&mut files, 1.);
     let other = rig(&mut files, 2.);
     let a = clip(&mut files, first, 0.5);
     let manifest = |rig: Digest| {
-        serde_json::to_vec(&serde_json::json!({"version":1,"rig":rig,"clips":{"a":a}})).unwrap()
+        let data = serde_json::to_vec(&serde_json::json!({"version":1,"rig":rig,"clips":{"a":a}}))
+            .unwrap();
+        MotionManifest::parse(&data).unwrap()
     };
     let mut bank = AnimationLibrary::new(100);
     assert!(

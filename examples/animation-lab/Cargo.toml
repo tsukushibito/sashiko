@@ -24,3 +24,8 @@ swash = { version = "0.2", optional = true }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "library"
+harness = false
+required-features = ["memory-profiling"]

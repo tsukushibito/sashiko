@@ -11,10 +11,13 @@ fn main() {
         "idle", "walk", "run", "left", "right", "back", "takeoff", "air", "land", "roll",
         "resonate",
     ];
-    set["clips"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|name, _| used.contains(&name.as_str()));
+    let clips = set["clips"].as_object_mut().expect("traveller clip table");
+    clips.retain(|name, _| used.contains(&name.as_str()));
+    assert_eq!(
+        clips.len(),
+        used.len(),
+        "incomplete traveller clip selection"
+    );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
         out.join("traveller.json"),

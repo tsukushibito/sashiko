@@ -2,8 +2,8 @@
 use crate::{dir, wrap};
 use sashiko::{
     animation::{
-        AnimationLibrary, FootPlacement, FootSupport, JointMask, LegChain, LocalBuffer, MotionSet,
-        PlantSettings, PoseWorkspace,
+        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, JointMask, LegChain,
+        LocalBuffer, MotionManifest, MotionSet, PlantSettings, PoseWorkspace,
         character::{
             Action, ActionClip, ActionSet, AirClips, Character, DirectionalPose, DirectionalSet,
             Gaits, Interrupt, Locomotion, Notification, Slot, TravelState,
@@ -25,12 +25,47 @@ const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A shorter side step releases its trailing foot sooner. Resolve the
+/// authored intervals once per endpoint and blend during diagonal travel.
+struct Stance {
+    walk: ContactWindow,
+    back: ContactWindow,
+    left: ContactWindow,
+    right: ContactWindow,
+    run: ContactWindow,
+}
+
+impl Stance {
+    fn load(set: &MotionSet, tip: usize) -> Result<Self> {
+        let contact = |name| -> Result<ContactWindow> {
+            set.clip(name)?
+                .timeline()
+                .contact(tip)
+                .ok_or_else(|| format!("missing foot contact for {name}").into())
+        };
+        Ok(Self {
+            walk: contact("walk")?,
+            back: contact("back")?,
+            left: contact("left")?,
+            right: contact("right")?,
+            run: contact("run")?,
+        })
+    }
+
+    fn blended(&self, [x, z]: [f32; 2], lateral: f32, run: f32) -> ContactWindow {
+        let forward = if z < 0. { self.back } else { self.walk };
+        let side = if x < 0. { self.right } else { self.left };
+        forward.lerp(side, lateral).lerp(self.run, run)
+    }
+}
+
 struct Assets {
     motion: MotionSet,
     gaits: Arc<Gaits>,
     field: Arc<DirectionalSet>,
     layers: Arc<ActionSet>,
     legs: [LegChain; 2],
+    stance: [Stance; 2],
     roll: Arc<[RollStep]>,
 }
 
@@ -42,7 +77,7 @@ fn assets() -> &'static Assets {
 impl Assets {
     fn load() -> Result<Self> {
         let motion = AnimationLibrary::new(50000).prepare(
-            include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")),
+            &MotionManifest::parse(include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")))?,
             &[],
             embedded,
         )?;
@@ -136,12 +171,14 @@ impl Assets {
             LegChain::from_chain(rig, motion.chain("leg_l")?, Vec3::Z)?,
             LegChain::from_chain(rig, motion.chain("leg_r")?, Vec3::Z)?,
         ];
+        let [left, right] = legs.map(|leg| Stance::load(&motion, leg.tip));
         Ok(Self {
             motion,
             gaits,
             field,
             layers,
             legs,
+            stance: [left?, right?],
             roll,
         })
     }
@@ -153,6 +190,7 @@ pub struct Traveller {
     local: LocalBuffer,
     pose: PoseWorkspace,
     feet: FootPlacement<ColliderId>,
+    stance: &'static [Stance; 2],
     heading: f32,
     queued: bool,
     settled: bool,
@@ -206,6 +244,7 @@ impl Traveller {
             base: DirectionalPose::new(a.field.clone(), RATE, 5),
             local: LocalBuffer::new(skeleton),
             pose,
+            stance: &a.stance,
             feet: FootPlacement::new(
                 rig,
                 PlantSettings {
@@ -299,13 +338,12 @@ impl Traveller {
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
         let walking = self.base.state() == TravelState::Ground;
-        // A side step covers less ground than a forward stride. Lift the
-        // trailing foot earlier so its ankle stays inside the leg's reach.
         let lateral = (velocity[0].abs() / speed.max(0.1)).min(1.);
-        let lift = 0.39 - 0.15 * run - 0.10 * lateral * (1. - run);
         self.feet.advance(&mut self.pose, frame, |leg, p| {
-            let cycle = (phase - 0.5 * leg as f64).rem_euclid(1.);
-            let planted = speed == 0. || (0.06..f64::from(lift)).contains(&cycle);
+            let planted = speed == 0.
+                || self.stance[leg]
+                    .blended(velocity, lateral, run)
+                    .contains(phase);
             if grounded && !rolling && (planted || !walking) {
                 FootSupport::cast(world, p, 0.36, 0.4)
             } else {

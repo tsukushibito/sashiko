@@ -59,7 +59,7 @@ impl ClipTimeline {
         {
             return Err(Invalid("invalid sync markers"));
         }
-        self.sync = markers;
+        self.sync = markers.into_boxed_slice();
         Ok(self)
     }
     pub fn sync_markers(&self) -> &[Marker] {

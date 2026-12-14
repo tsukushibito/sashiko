@@ -34,7 +34,27 @@ def resample(rotations, offsets, frames, looping):
     return world, values.reshape(frames, -1, 3)
 
 
-def annotate(tracks, item, frames):
+def annotate(tracks, item, frames, endpoints=None):
+    # Intervals describe the final take, after mirroring and phase shifts.
+    # Only the target joint index, not the recipe's role or name, is shipped.
+    contacts = {}
+    for role, window in item.get("stance", {}).items():
+        if not endpoints or role not in endpoints or endpoints[role] in contacts:
+            raise ValueError(f"missing or duplicate contact endpoint: {role}")
+        if not isinstance(window, list) or len(window) != 2:
+            raise ValueError(f"expected [start, duration] for {role}")
+        start, duration = window
+        if (
+            any(type(v) not in (float, int) for v in window)
+            or not 0 <= start < 1
+            or not 0 < duration <= 1
+            or (not item.get("loop") and start + duration > 1)
+        ):
+            raise ValueError(f"invalid contact interval for {role}")
+        joint = endpoints[role]
+        contacts[joint] = dict(joint=joint, start=start, duration=duration)
+    if contacts:
+        tracks["contacts"] = [contacts[j] for j in sorted(contacts)]
     if item.get("steps"):
         tracks["events"] = tracks["sync_markers"] = [
             {"frame": 0, "id": 1},
@@ -125,7 +145,7 @@ def convert(motion, target, src, dst, item, posture=None):
         phase = np.arange(frames, 0, -1) * np.pi / frames
         path[1:, 2] = np.cumsum((base + (peak - base) * np.sin(phase)) / 60.0)
         tracks["root_translation"] = path.tolist()
-    annotate(tracks, item, frames)
+    annotate(tracks, item, frames, mapping.dst.contacts)
     return world, offsets, loop, tracks
 
 

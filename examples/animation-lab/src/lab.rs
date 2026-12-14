@@ -1,8 +1,8 @@
 use super::{RATE, Result, trial::Trial};
 use sashiko::{
     animation::{
-        AnimationLibrary, FootPlacement, FootSupport, LegChain, LocalBuffer, MotionSet,
-        PlantSettings, PoseClip, PoseWorkspace, RootMotion,
+        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, LegChain, LocalBuffer,
+        MotionSet, PlantSettings, PoseClip, PoseWorkspace, RootMotion,
     },
     math::{Pose3, Vec3},
     physics::{Bodies, BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
@@ -107,6 +107,7 @@ impl Bank {
 pub struct Actor<'a> {
     pub set: &'a MotionSet,
     clip: &'a PoseClip,
+    contacts: Vec<(usize, ContactWindow)>,
     pub stride: Vec3,
     pub pose: PoseWorkspace,
     pub feet: FootPlacement<ColliderId>,
@@ -132,9 +133,21 @@ impl<'a> Actor<'a> {
                 Ok(LegChain::from_chain(rig, set.chain(key)?, bend)?)
             })
             .collect::<Result<Vec<_>>>()?;
+        let clip = set.clip(if quad { QUAD[0] } else { HUMAN[0] })?;
+        let contacts = legs
+            .iter()
+            .map(|leg| {
+                let window = clip
+                    .timeline()
+                    .contact(leg.tip)
+                    .ok_or("missing rest contact")?;
+                Ok((leg.tip, window))
+            })
+            .collect::<Result<_>>()?;
         Ok(Self {
             set,
-            clip: set.clip(if quad { QUAD[0] } else { HUMAN[0] })?,
+            clip,
+            contacts,
             stride: Vec3::ZERO,
             pose: PoseWorkspace::all(rig.skeleton()),
             root: Pose3::IDENTITY,
@@ -157,8 +170,19 @@ impl<'a> Actor<'a> {
         Vec3::new(x, y, z)
     }
 
-    fn select(&mut self, name: &str) -> Result<()> {
+    pub fn stance(&self, leg: usize) -> ContactWindow {
+        self.contacts[leg].1
+    }
+
+    pub fn select(&mut self, name: &str) -> Result<()> {
         self.clip = self.set.clip(name)?;
+        for (tip, window) in &mut self.contacts {
+            *window = self
+                .clip
+                .timeline()
+                .contact(*tip)
+                .ok_or("missing contact for this leg")?;
+        }
         // The measured strides were centered on linear paths by the cooker.
         // Fox actions are in-place, so scale a nominal stride by rest-leg length.
         self.stride = match name {
@@ -179,35 +203,24 @@ impl<'a> Actor<'a> {
         Ok(())
     }
 
-    fn sample(&mut self, world: &PhysicsWorld, name: &str, tick: u64, plant: bool) -> Result<()> {
+    fn sample(&mut self, world: &PhysicsWorld, tick: u64, plant: bool) -> Result<()> {
         let phase = tick as f64 / self.clip.timeline().frames() as f64;
         self.clip.sample_at(tick, RATE).evaluate(&mut self.pose)?;
         self.root = Pose3::from_translation(self.stride * phase as f32);
         self.feet.advance(&mut self.pose, self.root, |leg, sole| {
-            let (start, length) = stance(name, leg);
-            if !plant || (phase - start).rem_euclid(1.) >= length {
+            let window = self.contacts[leg].1;
+            if !plant || !window.contains(phase) {
                 return None;
             }
             let mut support = FootSupport::cast(world, sole, 0.4, 0.4)?;
             // Rebase a contact spanning the seam by the same stride as the
             // visible root. Both positions stay bounded over long previews.
-            if phase < start {
+            if phase < window.start {
                 support.pose.translation = support.pose.translation - self.stride;
             }
             Some(support)
         })?;
         Ok(())
-    }
-}
-
-// Contact intervals measured in each take. The left hind stance crosses the seam.
-pub(crate) fn stance(name: &str, leg: usize) -> (f64, f64) {
-    match name {
-        "walk" => (0.06 + 0.5 * leg as f64, 0.33),
-        "run" => (0.06 + 0.5 * leg as f64, 0.18),
-        "prowl" => [(0.08, 0.38), (0.58, 0.38), (0.76, 0.32), (0.26, 0.32)][leg],
-        "bound" => [(0.54, 0.18), (0.40, 0.14), (0.97, 0.17), (0.09, 0.18)][leg],
-        _ => (0., 1.),
     }
 }
 
@@ -326,10 +339,9 @@ impl<'a> Lab<'a> {
                 );
             }
         } else {
-            let name = self.clip_name();
             let start = if self.mode == Mode::Quadruped { 2 } else { 0 };
             for actor in &mut self.actors[start..start + 2] {
-                actor.sample(&self.bank.floor, name, self.tick, self.plant)?;
+                actor.sample(&self.bank.floor, self.tick, self.plant)?;
             }
         }
         Ok(())

@@ -21,9 +21,13 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
         Vec3::new(2., 0.1, 10.),
         BodyKind::Fixed,
     )?;
-    for (gait, duration) in [("walk", 0.39), ("run", 0.24)] {
+    for gait in ["walk", "run"] {
         let clip = set.clip(gait)?;
         let timeline = clip.timeline();
+        let contacts = [
+            timeline.contact(set.endpoint("leg_l")?).unwrap(),
+            timeline.contact(set.endpoint("leg_r")?).unwrap(),
+        ];
         let mut first = [None; 2];
         let mut worst = 0_f32;
         let mut planted = 0;
@@ -34,7 +38,7 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
             let location = Pose3::from_translation(travel.map(|v| v as f32).into());
             clip.sample_phase(phase.fract())?.evaluate(&mut pose)?;
             placement.advance(&mut pose, location, |i, sole| {
-                if (0.06..duration).contains(&(phase - 0.5 * i as f64).rem_euclid(1.)) {
+                if contacts[i].contains(phase) {
                     FootSupport::cast(&world, sole, 0.4, 0.4)
                 } else {
                     None
