@@ -221,6 +221,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn temporal_phase_and_raster_size_do_not_invalidate_cascades() {
+        use crate::passes::temporal::TemporalJitter;
+        let base = test_perspective([0.01, 500.]);
+        let calculate = |view| {
+            prepare(
+                view,
+                Sun::from_rgb_lux([0.3, 0.9, 0.1], [1.; 3]).unwrap(),
+                Bounds::new([-100.; 3], [100.; 3]).unwrap(),
+                Some(ShadowSettings::default()),
+                [0.; 3],
+            )
+            .unwrap()
+        };
+        let stable = calculate(base);
+        for i in 0..32 {
+            let size = if i % 2 == 0 { [320, 180] } else { [452, 254] };
+            let j = TemporalJitter::new(size, [640, 360], i).unwrap();
+            let raster = calculate(j.project(base).unwrap());
+            assert_ne!(stable.matrix(), raster.matrix());
+            assert_eq!(stable.shadow_matrices(), raster.shadow_matrices());
+        }
+    }
+
+    #[test]
     fn view_packs_projection_sun_ibl_and_each_cascade_in_shader_order() {
         let input = test_perspective([0.02, 500.0]);
         let sun = Sun::from_rgb_lux([1.0, 2.0, 3.0], [0.5, 1.0, 4.0]).unwrap();

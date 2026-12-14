@@ -35,10 +35,19 @@ impl SceneShadows {
     pub(crate) fn prepare(
         prep: &mut Preparation,
         extent: [u32; 2],
+        alternatives: &[[u32; 2]],
         capacity: usize,
         programs: super::VirtualShadowPrograms,
     ) -> Result<Self, GraphError> {
-        programs.reserve_camera_depth(prep, extent, capacity)?;
+        let sizes = std::iter::once(extent).chain(alternatives.iter().copied());
+        let reservations = sizes
+            .map(|size| {
+                let mut p = Preparation::new(prep.frames_in_flight());
+                programs.reserve_camera_depth(&mut p, size, capacity)?;
+                Ok(p)
+            })
+            .collect::<Result<Vec<_>, GraphError>>()?;
+        prep.add_alternatives(&reservations.iter().collect::<Vec<_>>())?;
         programs.reserve_requests(prep)?;
         programs.reserve_table(prep)?;
         programs.reserve_atlas(prep, capacity)?;
@@ -72,6 +81,10 @@ impl SceneShadows {
             casters: CasterBatch::new(capacity)?,
         })
     }
+    pub(crate) fn select_extent(&mut self, extent: [u32; 2]) {
+        self.extent = extent;
+    }
+
     pub(crate) fn clear(&mut self) {
         self.surfaces.clear();
         self.receivers.clear();

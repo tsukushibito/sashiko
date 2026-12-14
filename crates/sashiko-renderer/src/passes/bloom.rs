@@ -4,8 +4,10 @@ mod effect;
 #[allow(unsafe_code)]
 mod programs;
 
+pub(super) use effect::filter;
 pub use effect::{Bloom, BloomPrograms};
 use effect::{COMBINE_PASS, FILTER_PASSES, RESULT_IMAGE};
+pub(super) use programs::Kernel::Downsample;
 
 use sashiko_renderer_core::capacity::Preparation;
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageDesc, ImageHandle};

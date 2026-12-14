@@ -1,0 +1,385 @@
+//! Scene composition. Opaque history precedes lens effects and particles.
+//! The final display transform and overlays use the stable output grid.
+use super::*;
+use crate::{passes::post::PostProcessFrame, pbr::Sun, pipeline::ViewImages};
+
+type Film<'a> = (output::FilmOutput<'a>, &'a output::FilmProgram);
+
+#[derive(Clone, Copy)]
+struct Projection {
+    camera: CameraView,
+    resolved: [u32; 2],
+    #[cfg(feature = "vfx")]
+    stable: crate::pbr::ViewInput,
+}
+
+struct DisplayInput<'a> {
+    hdr: ImageHandle,
+    metered: Option<ImageHandle>,
+    resolved: [u32; 2],
+    scale: f32,
+    gain: f32,
+    film: Option<Film<'a>>,
+    physical: bool,
+}
+
+impl<'a> Frame<'a> {
+    pub(super) fn draw_with_output(
+        &mut self,
+        input: SceneInput<'_>,
+        scale: f32,
+        mut film: Option<Film<'_>>,
+        #[cfg(feature = "vfx")] effects: Option<(
+            &mut crate::vfx::VfxLayer,
+            crate::core::graph::ImageView,
+        )>,
+    ) -> Result<(), GraphError> {
+        if self.linear.is_some() {
+            return Err(GraphError::invalid_input(
+                "draw the main scene before its overlays",
+            ));
+        }
+        let projection = self.project_scene(scale, input.sun)?;
+        let Projection {
+            camera, resolved, ..
+        } = projection;
+        #[cfg(feature = "vfx")]
+        let vfx = self.prepare_effects(projection, effects, input.sun)?;
+        #[cfg(feature = "vfx")]
+        let input = {
+            let mut input = input;
+            input.decals = vfx.and_then(|d| d.decals());
+            input
+        };
+        let post = self.begin_post(camera, input.sun)?;
+        let physical = film.is_some();
+        let (images, hdr, velocity) = self.reconstruct(input, camera, post, &mut film)?;
+        self.scene_scale = Some(scale);
+        let metered = if post.is_some()
+            && let Some(eye) = self.eye.as_deref()
+            && eye.settings.mode == output::ExposureMode::Auto
+        {
+            Some(eye.meter(self.recording.graph(), hdr)?)
+        } else {
+            None
+        };
+        #[cfg(feature = "vfx")]
+        let before_optics = hdr;
+        let hdr = if let Some(p) = post {
+            p.optics(self.recording.graph(), hdr, images.depth, velocity)?
+        } else {
+            hdr
+        };
+        #[cfg(feature = "vfx")]
+        let hdr = self.compose_effects(vfx, images, hdr, before_optics, resolved)?;
+        if self.film_capture {
+            self.raw_film = Some(hdr);
+        }
+        let hdr = if let Some(p) = &post {
+            p.hdr(self.recording.graph(), hdr)?
+        } else {
+            hdr
+        };
+        self.map_to_display(DisplayInput {
+            hdr,
+            metered,
+            resolved,
+            scale,
+            gain: camera.camera.pre_exposure,
+            film,
+            physical,
+        })?;
+        if let Some(p) = post {
+            self.linear = Some(p.display(self.recording.graph(), self.linear.unwrap())?);
+        }
+        Ok(())
+    }
+
+    fn project_scene(&mut self, scale: f32, sun: Sun) -> Result<Projection, GraphError> {
+        let mut camera = self.camera;
+        let resolved = if self.film_capture {
+            camera.extent
+        } else {
+            self.programs
+                .resolved_extent(camera.extent, self.output_extent)
+        };
+        let gain = if self.film_capture || !self.standard_radiance {
+            1.
+        } else if let Some(eye) = &self.eye {
+            eye.pre_exposure(scale, sun)
+        } else {
+            scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
+        };
+        camera.camera.pre_exposure = gain;
+        if !self.film_capture && self.temporal.is_some() {
+            camera.camera = camera.camera.unit_clip_depth()?;
+        }
+        #[cfg(feature = "vfx")]
+        let stable = camera.camera;
+        if !self.film_capture
+            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
+        {
+            camera.camera = h.project(camera.camera, camera.extent, resolved, progs)?;
+        }
+        Ok(Projection {
+            camera,
+            resolved,
+            #[cfg(feature = "vfx")]
+            stable,
+        })
+    }
+
+    fn begin_post(
+        &mut self,
+        camera: CameraView,
+        sun: Sun,
+    ) -> Result<Option<PostProcessFrame<'a>>, GraphError> {
+        self.programs
+            .post
+            .as_ref()
+            .zip(self.post)
+            .map(|(p, settings)| {
+                let g = self.recording.graph();
+                let motion = self
+                    .temporal
+                    .as_deref()
+                    .map(|h| h.motion_context())
+                    .unwrap_or_else(|| crate::passes::post::CameraMotion {
+                        frame_index: g.graph_id(),
+                        ..Default::default()
+                    });
+                p.begin(g, settings, camera.camera, sun, motion)
+            })
+            .transpose()
+    }
+
+    fn reconstruct(
+        &mut self,
+        input: SceneInput<'_>,
+        camera: CameraView,
+        post: Option<PostProcessFrame<'_>>,
+        film: &mut Option<Film<'_>>,
+    ) -> Result<(ViewImages, ImageHandle, Option<ImageHandle>), GraphError> {
+        let gain = camera.camera.pre_exposure;
+        let mut input = input;
+        input.post = post;
+        if let (Some(w), Some(p)) = (self.world.as_deref_mut(), self.programs.world.as_ref()) {
+            input.world = w.prepare_draw(
+                self.recording.graph(),
+                p,
+                camera.camera,
+                input.sun,
+                camera.extent,
+                self.temporal.as_deref().map_or(0., |h| h.coverage_phase()),
+            )?;
+        }
+        let images = self.recording.draw_scene(&camera, input)?;
+        #[cfg(feature = "window-capture")]
+        {
+            self.depth = images.depth;
+        }
+
+        // The film pass consumes coverage in alpha. Motion and temporal
+        // reconstruction subsequently reuse alpha for exposure and depth.
+
+        let (hdr, velocity) = if !self.film_capture
+            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
+        {
+            let (hdr, mv) = self.recording.with_geometry(input, |g, scene| {
+                let source = if let Some((mut film, program)) = film.take() {
+                    film.light_scale *= gain;
+                    film.shift_rays(h.raster_shift());
+                    let image = g.image(output::exposure::FILM, g.image_desc(images.color)?)?;
+                    let view = g.image_view(images.color, 0, 0)?;
+                    output::film_composite(g, TONE_MAP, view, image, film, program)?;
+                    image
+                } else {
+                    images.color
+                };
+                h.record(
+                    progs,
+                    g,
+                    camera.camera,
+                    input.sun,
+                    images
+                        .depth
+                        .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
+                    (source, Some(scene)),
+                )
+            })?;
+            (hdr, Some(mv))
+        } else {
+            (images.color, None)
+        };
+        Ok((images, hdr, velocity))
+    }
+
+    #[cfg(feature = "vfx")]
+    fn prepare_effects<'f>(
+        &mut self,
+        projection: Projection,
+        effects: Option<(&'f mut crate::vfx::VfxLayer, crate::core::graph::ImageView)>,
+        sun: Sun,
+    ) -> Result<Option<crate::vfx::DrawList<'f>>, GraphError>
+    where
+        'a: 'f,
+    {
+        let Projection {
+            camera,
+            resolved,
+            stable,
+        } = projection;
+        let vfx = if let Some((layer, atlas)) = effects.and_then(|(layer, atlas)| {
+            layer.reset_recording();
+            (layer.world.stats().particles > 0).then_some((layer, atlas))
+        }) {
+            if self.film_capture {
+                return Err(GraphError::invalid_input(
+                    "world VFX requires a display frame",
+                ));
+            }
+            let p = self
+                .programs
+                .vfx
+                .as_ref()
+                .ok_or_else(|| GraphError::invalid_input("VFX not prepared"))?;
+            let air = self.temporal.as_ref().and_then(|h| h.atmosphere);
+            Some(layer.world(
+                self.recording.graph(),
+                p,
+                atlas,
+                (
+                    &CameraView {
+                        extent: resolved,
+                        camera: stable,
+                        ..self.camera
+                    },
+                    camera.camera,
+                ),
+                sun,
+                air,
+            )?)
+        } else {
+            None
+        };
+        Ok(vfx)
+    }
+
+    #[cfg(feature = "vfx")]
+    fn compose_effects(
+        &mut self,
+        vfx: Option<crate::vfx::DrawList<'_>>,
+        images: ViewImages,
+        hdr: ImageHandle,
+        before_optics: ImageHandle,
+        resolved: [u32; 2],
+    ) -> Result<ImageHandle, GraphError> {
+        let hdr = if let Some(draw) = vfx.filter(|d| d.sprites()) {
+            let g = self.recording.graph();
+            let depth = images
+                .depth
+                .ok_or_else(|| GraphError::invalid_input("VFX requires depth"))?;
+            // Keep particles out of exported history. Optics, atmosphere
+            // and supersampled history reduction already own private targets.
+            let composite = if hdr == before_optics
+                && self
+                    .programs
+                    .temporal
+                    .as_ref()
+                    .is_some_and(|p| p.outputs_history())
+            {
+                let target = if resolved == self.camera.extent {
+                    images.color
+                } else {
+                    g.image(
+                        VFX_BACKGROUND,
+                        ImageDesc::rgba16_float(resolved[0], resolved[1]),
+                    )?
+                };
+                g.copy_image(VFX_BACKGROUND, hdr, target)?;
+                target
+            } else {
+                hdr
+            };
+            draw.compose(g, composite, depth)?;
+            composite
+        } else {
+            hdr
+        };
+        Ok(hdr)
+    }
+
+    fn map_to_display(&mut self, input: DisplayInput<'_>) -> Result<(), GraphError> {
+        let DisplayInput {
+            hdr,
+            metered,
+            resolved,
+            scale,
+            gain,
+            film,
+            physical,
+        } = input;
+        let view = self.graph().image_view(hdr, 0, 0)?;
+        let scaled = resolved != self.output_extent;
+        let target = if scaled {
+            let [w, h] = self.camera.extent;
+            self.graph()
+                .image(SCENE_LINEAR, ImageDesc::rgba16_float(w, h))?
+        } else {
+            self.new_target()?
+        };
+        if let Some(eye) = self.eye.as_deref() {
+            let g = self.recording.graph();
+            let source = if let Some((mut film, program)) = film {
+                film.light_scale *= gain;
+                let [w, h] = resolved;
+                let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
+                output::film_composite(g, TONE_MAP, view, image, film, program)?;
+                self.raw_film = Some(image);
+                image
+            } else {
+                hdr
+            };
+            self.update = eye.draw(
+                g,
+                source,
+                target,
+                scale,
+                gain,
+                self.delta,
+                metered,
+                self.post
+                    .map_or([-24., 4., 3., 1.], |p| p.settings().adaptation),
+            )?;
+        } else if let Some((film, program)) = film {
+            output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;
+            if self.film_capture {
+                self.raw_film = Some(target);
+            }
+        } else if physical {
+            // Linear camera output without display mapping. Give overlays
+            // a separate image even if the result is exported as history.
+            self.graph().copy_image(TONE_MAP, hdr, target)?;
+        } else {
+            self.programs.output()?.tone_map(
+                self.recording.graph(),
+                TONE_MAP,
+                view,
+                target,
+                scale / gain,
+            )?;
+        }
+        if scaled {
+            let image = self.graph().image_view(target, 0, 0)?;
+            let [w, h] = self.output_extent;
+            self.draw_overlay(&[Layer {
+                rect: sashiko_renderer_core::graph::RasterRect::new(0, 0, w, h),
+                clip: None,
+                paint: canvas::Paint::Image(image),
+            }])?;
+        } else {
+            self.linear = Some(target);
+        }
+        Ok(())
+    }
+}

@@ -46,6 +46,12 @@ struct ViewSlot<P: ViewPipeline> {
 }
 
 impl PreparedGroup<StandardPipeline> {
+    pub(super) fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
+        self.pipeline.select_extent(extent)?;
+        self.extent = extent;
+        Ok(())
+    }
+
     pub(super) fn set_scene_jobs(
         &mut self,
         jobs: sashiko_renderer_core::jobs::SharedJobs,

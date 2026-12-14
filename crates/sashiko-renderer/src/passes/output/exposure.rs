@@ -70,8 +70,6 @@ fn lut_desc() -> ImageDesc {
 
 pub(crate) fn prepare(
     plan: &mut PreparedSetup<'_>,
-    extent: [u32; 2],
-    film: bool,
     settings: CameraDisplay,
     programs: &DisplayPrograms,
 ) -> PipelineResult<()> {
@@ -83,9 +81,6 @@ pub(crate) fn prepare(
         plan.reserve_texture(LUT, lut_desc())?;
     }
     let p = plan.preparation_mut();
-    if film {
-        p.reserve_transient_image(FILM, ImageDesc::rgba16_float(extent[0], extent[1]))?;
-    }
     if settings.curve == ToneCurve::AgX {
         p.add_graph_requirements(GraphRequirements::imports(LUT, 1, 1)?)?;
     }

@@ -159,6 +159,37 @@ fn present_before_and_after_suspension_and_resize() -> PipelineResult<()> {
         assert!(streaming_ready, "window starved the stream reservation");
         assert!(view.take_graph_profile().is_none());
         assert!(view.take_presentation_profile().is_none());
+        // Consume only retired graph intervals while presentation stays
+        // fully asynchronous. Pending presents must not need timing slots.
+        view.set_graph_profiling(true)?;
+        let mut submitted = 0;
+        let mut timed = 0;
+        while submitted < 12 {
+            events.pump_app_events(Some(Duration::from_millis(1)), &mut host);
+            if matches!(
+                view.draw(|f| {
+                    f.draw_scene(SceneInput::new(&meshes, &materials, &[]), 1.)?;
+                    Ok(())
+                })?,
+                PresentOutcome::Presented { .. }
+            ) {
+                submitted += 1;
+            }
+            while let Some(sample) = view.take_graph_profile() {
+                assert!(matches!(
+                    sample.gpu,
+                    sashiko_renderer_core::GpuTiming::Available { .. }
+                ));
+                timed += 1;
+            }
+            assert!(Instant::now() < deadline, "asynchronous timing timed out");
+        }
+        assert!(view.wait_idle(Duration::from_secs(5))?);
+        while view.take_graph_profile().is_some() {
+            timed += 1;
+        }
+        assert_eq!(timed, submitted);
+        assert!(view.take_presentation_profile().is_none());
         view.set_profiling(true)?;
         loop {
             events.pump_app_events(Some(Duration::from_millis(1)), &mut host);

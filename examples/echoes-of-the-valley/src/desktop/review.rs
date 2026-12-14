@@ -448,7 +448,10 @@ pub(super) fn run(assets: &Path, file: &Path, vulkan: bool) -> Result<()> {
         backend,
         config,
         camera(pose)?,
-        true,
+        &super::resolution::Settings {
+            fxaa: true,
+            ..Default::default()
+        },
         scene::Post::open(assets, None, true)?,
         false,
         false,

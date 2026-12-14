@@ -55,11 +55,16 @@ mod gpu {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("standard-shaders")
             .join(format.asset_directory());
-        let programs = WorldPrograms::import(format, |name| -> Result<_, Box<dyn Error>> {
+        let read = |name: &str| -> Result<_, Box<dyn Error>> {
             Ok(std::fs::read(
                 root.join(format!("{name}.{}", format.extension())),
             )?)
-        })?;
+        };
+        let programs = WorldPrograms::import(format, read)?.with_motion(
+            format,
+            &read("world_motion.vert")?,
+            &read("world_motion.frag")?,
+        )?;
         let [w, h] = [129, 93];
         let mut prep = Preparation::new(NonZeroUsize::MIN);
         programs.reserve(&mut prep, [w, h], SampleCount::X1)?;
@@ -69,6 +74,10 @@ mod gpu {
             r.transient_attachment("color", color)?;
             r.transient_attachment("depth", depth)
         })?;
+        prep.reserve_raster_pass("velocity", SampleCount::X1, |r| {
+            r.transient_attachment("velocity", color)
+        })?;
+        prep.reserve_readback("wind")?;
         prep.reserve_readback("pixels")?;
         prep.reserve_readback("counts")?;
         // Match the window path: one upload pair per changed block can
@@ -166,7 +175,7 @@ mod gpu {
                 size as usize
             );
             let draw = state
-                .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
+                .prepare_draw(&mut g, &programs, camera, sun, [w, h], 0.)?
                 .unwrap();
             draw.record(&mut g, c, d)?;
             let list = draw.list;
@@ -266,7 +275,7 @@ mod gpu {
             assert_eq!(bytes, if changed { BLOCK as usize } else { 0 });
             transferred += bytes;
             let draw = state
-                .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
+                .prepare_draw(&mut g, &programs, camera, sun, [w, h], 0.)?
                 .unwrap();
             draw.record(&mut g, c, d)?;
             let list = draw.list;
@@ -324,7 +333,7 @@ mod gpu {
                 let replaced = step == 0 && mode == Visibility::Cpu;
                 assert_eq!(bytes, if replaced { DATA as usize } else { 0 });
                 let draw = state
-                    .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
+                    .prepare_draw(&mut g, &programs, camera, sun, [w, h], 0.)?
                     .unwrap();
                 draw.record(&mut g, c, d)?;
                 let list = draw.list;
@@ -372,7 +381,114 @@ mod gpu {
             }
         }
         state.close(&mut runtime)?;
+        check_wind(&mut runtime, &mut pool, &programs, camera, sun, [w, h])?;
         crate::validation::check_validation(runtime)
+    }
+    // Reuse the submitted color commands at Equal depth. Both sides of
+    // the masked silhouette must agree with the motion pass, including
+    // untouched background pixels. The two wind poses differ by 2*wind
+    // at each card tip and the raster linearly interpolates to the root.
+    fn check_wind(
+        runtime: &mut Runtime,
+        pool: &mut GraphPool,
+        programs: &WorldPrograms,
+        camera: ViewInput,
+        sun: Sun,
+        [w, h]: [u32; 2],
+    ) -> Result<(), Box<dyn Error>> {
+        use half::f16;
+        let mut state = State::new()?;
+        let mut page = WorldPage::default();
+        let plant = specimen();
+        page.set(CAPACITY - 1, Some(plant))?;
+        for (index, sign) in [1., -1., 1., -1.].into_iter().enumerate() {
+            if index == 2 {
+                page.set(
+                    CAPACITY - 1,
+                    Some(Plant {
+                        albedo: [0.3; 3],
+                        ..plant
+                    }),
+                )?;
+            }
+            let options = WorldView {
+                wind_phase: sign * std::f32::consts::FRAC_PI_2 - plant.root[2] * 0.3,
+                detail_pixels: 2.,
+                ..Default::default()
+            };
+            if index == 1 {
+                let mut g = pool.begin()?;
+                state.begin().update(&mut g, programs, &page, options)?;
+                state.prepare_draw(&mut g, programs, camera, sun, [w, h], 0.375)?;
+            }
+            let mut g = pool.begin()?;
+            let color = g.image("color", ImageDesc::rgba16_float(w, h))?;
+            let velocity = g.image("velocity", ImageDesc::rgba16_float(w, h))?;
+            let depth = g.image("depth", ImageDesc::depth32(w, h))?;
+            let clear = |image| -> Result<_, GraphError> {
+                Ok(Attachment {
+                    view: g.image_view(image, 0, 0)?,
+                    load: LoadOp::Clear([0.; 4]),
+                    store: StoreOp::Store,
+                })
+            };
+            g.attachment_pass(
+                "clear",
+                RasterAttachments {
+                    colors: &[clear(color)?, clear(velocity)?],
+                    color_resolves: &[],
+                    depth: Some(Attachment {
+                        view: g.image_view(depth, 0, 0)?,
+                        load: LoadOp::Clear(1.),
+                        store: StoreOp::Store,
+                    }),
+                },
+            )?;
+            state.begin().update(&mut g, programs, &page, options)?;
+            let draw = state
+                .prepare_draw(&mut g, programs, camera, sun, [w, h], 0.375)?
+                .unwrap();
+            draw.record(&mut g, color, depth)?;
+            draw.motion(&mut g, camera, depth, velocity)?;
+            let shaded = g.readback_image("pixels", color)?;
+            let motion = g.readback_image("wind", velocity)?;
+            let submission = runtime.submit(&g.compile()?)?;
+            state.accept(&submission)?;
+            let mut done = runtime
+                .wait_for_frame(submission.id(), Duration::from_secs(15))?
+                .ok_or("wind timeout")?;
+            let mut pixels = vec![0; w as usize * h as usize * 8];
+            let mut velocities = vec![0; pixels.len()];
+            done.readback_into(shaded, &mut pixels)?;
+            done.readback_into(motion, &mut velocities)?;
+            let mut seen = 0;
+            for (i, (color, mv)) in pixels
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(velocities.as_chunks::<8>().0)
+                .enumerate()
+            {
+                let [dx, dy, z, d] = std::array::from_fn(|j| {
+                    f16::from_le_bytes([mv[2 * j], mv[2 * j + 1]]).to_f32()
+                });
+                assert_eq!(d > 0., color != &[0; 8], "coverage pixel {i}");
+                if d > 0. {
+                    seen += 1;
+                    assert_eq!([dy, d], [0., 1.]);
+                    if index % 2 == 0 {
+                        assert_eq!([dx, z], [0., 0.]);
+                    } else {
+                        let y = 2. * ((i / w as usize) as f32 + 0.5) / h as f32 - 1.;
+                        let sway = w as f32 * plant.wind * (y - plant.root[1]) / plant.height;
+                        assert_eq!(z, 1.);
+                        assert!((dx - sway).abs() < 0.004, "pixel {i} {dx} vs {sway}");
+                    }
+                }
+            }
+            assert!(seen > 12);
+        }
+        state.close(runtime)
     }
     #[cfg(feature = "vulkan")]
     #[test]

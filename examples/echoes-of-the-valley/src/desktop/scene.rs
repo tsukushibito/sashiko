@@ -254,7 +254,7 @@ impl View {
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
         camera: CameraView,
-        fxaa: bool,
+        reconstruction: &super::resolution::Settings,
         mut post: Post,
         clear_sky: bool,
         vfx: bool,
@@ -274,8 +274,9 @@ impl View {
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
-        let fxaa =
-            fxaa || (post.active && post.quality == sashiko::post_process::PostProcessQuality::Low);
+        let fxaa = reconstruction.uses_fxaa(
+            post.active && post.quality == sashiko::post_process::PostProcessQuality::Low,
+        );
         let output = SdrOutput::display(fxaa);
         let mut config = StandardConfig::new(camera.extent);
         config.fxaa = fxaa;
@@ -292,6 +293,8 @@ impl View {
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_render_scale(reconstruction.scale)
+            .with_render_scale_options(reconstruction.alternatives())
             .with_output_programs(OutputPrograms::import(
                 format,
                 output,
@@ -325,7 +328,8 @@ impl View {
         } else {
             temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
         };
-        let temporal = if !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required()) {
+        let needs_motion = !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required());
+        let temporal = if needs_motion {
             temporal.with_object_motion(
                 format,
                 &read("object_motion.vert")?,
@@ -336,7 +340,14 @@ impl View {
         } else {
             temporal
         };
-        assets = assets.with_temporal_programs(temporal);
+        let temporal = if !fxaa && reconstruction.supersampled {
+            temporal.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
+        } else {
+            temporal
+        };
+        assets = assets.with_temporal_programs(
+            temporal.with_quality(reconstruction.quality.unwrap_or_default()),
+        );
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
             assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(
@@ -351,10 +362,16 @@ impl View {
         };
         let grove = grove::Grove::open(world)?;
         if grove.is_some() {
-            assets = assets.with_world_programs(sashiko::world::WorldPrograms::import(
-                format,
-                |n| -> Result<_> { Ok(read(n)?) },
-            )?);
+            let mut cover =
+                sashiko::world::WorldPrograms::import(format, |n| -> Result<_> { Ok(read(n)?) })?;
+            if needs_motion {
+                cover = cover.with_motion(
+                    format,
+                    &read("world_motion.vert")?,
+                    &read("world_motion.frag")?,
+                )?;
+            }
+            assets = assets.with_world_programs(cover);
         }
         assets.agx_lut = Some(&lut);
         let mut renderer = WindowRenderer::new_configured(

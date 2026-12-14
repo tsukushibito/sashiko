@@ -1,5 +1,6 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
+use crate::passes::post::CameraMotion;
 use crate::{
     pbr::{Sun, Transform},
     pbr_deferred::passes::inverse_bytes,
@@ -11,15 +12,9 @@ use sashiko_renderer_core::{
 };
 
 pub const MAX_MOTION_VOLUMES: usize = 32;
-pub const MOTION_MODULE: &str = "temporal_motion.comp";
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
 const ROWS: usize = CLOUDS + 6;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
-const CAMERA: &str = "temporal projection";
-const MOTION: &str = "temporal motion";
-const HAZE: &str = "aerial perspective";
-const HISTORY: &str = "temporal history";
-const NEXT: &str = "next temporal history";
 
 impl History {
     pub(crate) fn set_clouds(
@@ -32,84 +27,6 @@ impl History {
         }
         self.clouds = Some((layer, offset));
         Ok(())
-    }
-}
-
-/// Optional perspective, single-sample reconstruction before camera display.
-/// The default atmosphere is transparent.
-#[derive(Clone)]
-pub struct TemporalPrograms {
-    geometry: Option<geometry::GeometryProgram>,
-    motion: ManagedProgram,
-    resolve: Option<TemporalResolve>,
-}
-impl TemporalPrograms {
-    pub fn import(
-        format: ShaderFormat,
-        motion: &[u8],
-        resolve: &[u8],
-    ) -> Result<Self, ShaderImportError> {
-        Ok(Self {
-            geometry: None,
-            motion: program::motion(format, motion)?,
-            resolve: Some(TemporalResolve::import(format, resolve)?),
-        })
-    }
-    /// Run the depth-based atmospheric pass without jitter, history images or
-    /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
-    pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
-        Ok(Self {
-            geometry: None,
-            motion: program::motion(format, motion)?,
-            resolve: None,
-        })
-    }
-    /// Enable per-triangle reprojection. Reserve one vertex count per distinct
-    /// simultaneous skinned stream. Rigid objects need no stream copies.
-    pub fn with_object_motion(
-        mut self,
-        format: ShaderFormat,
-        vertex: &[u8],
-        fragment: &[u8],
-        max_objects: usize,
-        posed_vertex_counts: &[u32],
-    ) -> Result<Self, ShaderImportError> {
-        self.geometry = Some(geometry::GeometryProgram::import(
-            format,
-            vertex,
-            fragment,
-            max_objects,
-            posed_vertex_counts,
-        )?);
-        Ok(self)
-    }
-    pub(crate) fn reserve(&self, p: &mut Preparation, [w, h]: [u32; 2]) -> Result<(), GraphError> {
-        if let Some(geometry) = &self.geometry {
-            geometry.reserve(p)?;
-        }
-        let desc = ImageDesc::rgba16_float(w, h);
-        p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
-        p.add_graph_requirements(GraphRequirements {
-            resources: 1,
-            passes: 1,
-            accesses: 1,
-            upload_bytes: SIZE as usize,
-            name_bytes: 2 * CAMERA.len(),
-            ..Default::default()
-        })?;
-        for name in [MOTION, HAZE] {
-            p.reserve_transient_image(name, desc)?;
-        }
-        p.reserve_dispatch(MOTION, &self.motion)?;
-        let Some(resolve) = &self.resolve else {
-            return Ok(());
-        };
-        p.reserve_transient_image(NEXT, desc)?;
-        p.reserve_image(desc, 2)?;
-        for name in [HISTORY, NEXT] {
-            p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
-        }
-        resolve.reserve(p)
     }
 }
 
@@ -130,19 +47,25 @@ impl Default for Pose {
 #[derive(Default)]
 pub(crate) struct History {
     pub(crate) atmosphere: Option<Atmosphere>,
+    pub(crate) reactive: Option<ImageHandle>,
     clouds: Option<(CloudLayer, [f32; 2])>,
+    archive: Option<archive::Retained>,
     images: [Option<ImportImage>; 2],
+    statistics: [Option<ImportImage>; 2],
     view: Option<ViewInput>,
+    jitter: Option<TemporalJitter>,
+    previous_jitter: Option<TemporalJitter>,
     index: u64,
     last: usize,
     prior: Pose,
     current: Pose,
-    pending: Option<(Option<ImageHandle>, ViewInput)>,
+    pending: Option<(Option<TemporalHistory>, ViewInput)>,
     geometry: geometry::GeometryHistory,
 }
 impl History {
     pub(crate) fn prepared(programs: &TemporalPrograms) -> Box<Self> {
         Box::new(Self {
+            archive: programs.retains_frame().then(archive::Retained::default),
             geometry: programs
                 .geometry
                 .as_ref()
@@ -153,20 +76,31 @@ impl History {
     }
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.geometry.begin();
+        self.jitter = None;
         self.atmosphere = None;
+        self.reactive = None;
         self.clouds = None;
         self.pending = None;
         self.current.len = 0;
         self
     }
     pub(crate) fn cut(&mut self) {
+        if let Some(archive) = &mut self.archive {
+            archive.cut();
+        }
         self.view = None;
+        self.previous_jitter = None;
         self.index = 0;
     }
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         self.cut();
         self.geometry.close(rt)?;
-        for slot in &mut self.images {
+        for slot in self
+            .images
+            .iter_mut()
+            .chain(&mut self.statistics)
+            .chain(self.archive.iter_mut().map(|a| &mut a.image))
+        {
             if let Some(image) = slot {
                 rt.delete(image.key())?;
                 *slot = None;
@@ -179,39 +113,68 @@ impl History {
             self.geometry.accept(submission)?;
             if let Some(image) = image {
                 let slot = 1 - self.last;
-                self.images[slot] = Some(submission.export_image(image)?);
+                let color = submission.export_image(image.color)?;
+                let stats = submission.export_image(image.statistics)?;
+                if let Some(archive) = &mut self.archive {
+                    archive.accept(&mut self.images[self.last], self.index);
+                }
+                self.images[slot] = Some(color);
+                self.statistics[slot] = Some(stats);
                 self.last = slot;
             }
+            self.previous_jitter = self.jitter;
             self.view = Some(view);
             self.index = self.index.wrapping_add(1);
             self.prior = self.current;
         }
         Ok(())
     }
-    pub(crate) fn motion_context(
-        &self,
-        programs: &TemporalPrograms,
-    ) -> (Option<ViewInput>, [f32; 2], u64) {
-        let delta = if programs.resolve.is_some() && self.view.is_some() {
-            projection_offsets(self.index).1
+    /// A rank rotation independent of the power-of-two projection cycle.
+    /// The two rates are low discrepancy over short frame intervals.
+    pub(crate) fn coverage_phase(&self) -> f32 {
+        if self.jitter.is_some() {
+            ((self.index % 17) * 7 % 17) as f32 / 17.
+        } else {
+            0.
+        }
+    }
+
+    pub(crate) fn raster_shift(&self) -> [f32; 2] {
+        self.jitter.map(TemporalJitter::offset).unwrap_or_default()
+    }
+
+    pub(crate) fn motion_context(&self) -> CameraMotion {
+        let delta = if self.view.is_some() {
+            self.jitter.map(|j| j.delta).unwrap_or_default()
         } else {
             [0.; 2]
         };
-        (self.view, delta, self.index)
+        CameraMotion {
+            previous: self.view,
+            jitter_delta: delta,
+            frame_index: self.index,
+            raster_shift: self.raster_shift(),
+        }
     }
     pub(crate) fn project(
-        &self,
+        &mut self,
         view: ViewInput,
         extent: [u32; 2],
+        output: [u32; 2],
         programs: &TemporalPrograms,
     ) -> Result<ViewInput, GraphError> {
-        if matches!(view.projection(), crate::pbr::Projection::Orthographic) {
-            return Err(GraphError::invalid_input(
-                "temporal reconstruction requires perspective",
-            ));
-        }
         if programs.resolve.is_some() {
-            jittered_view(view, extent, self.index)
+            let mut jitter =
+                TemporalJitter::new(extent, programs.history_extent(output)?, self.index)?;
+            if let Some(previous) = self.previous_jitter {
+                jitter = jitter.with_previous(previous);
+            }
+            let projected = jitter.project(view)?;
+            if let Some(archive) = &mut self.archive {
+                archive.current = Some(view);
+            }
+            self.jitter = Some(jitter);
+            Ok(projected)
         } else {
             Ok(view)
         }
@@ -273,8 +236,8 @@ impl History {
             data[CLOUDS + 2] = [r, g, b, 0.];
             let illumination = Atmosphere::daylight(data[9][3], sy, [r, g, b]);
             data[CLOUDS + 4..].copy_from_slice(&illumination);
-            data[CLOUDS + 3] = [ex, ey, ez, (((self.index % 8) * 5) % 8) as f32 / 8.];
         }
+        data[CLOUDS + 3] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
         if let Some((layer, [x, z])) = self.clouds {
             data[CLOUDS] = layer.0;
             data[CLOUDS + 1][3] = x;
@@ -339,28 +302,75 @@ impl History {
                 velocity,
             )?;
         }
+        if let Some(world) = geometry.and_then(|input| input.world)
+            && let Some(previous) = self.view.filter(|_| rows[9][0] > 0.)
+        {
+            world.motion(g, previous, depth, velocity)?;
+        }
         let Some(resolve) = &programs.resolve else {
             self.pending = Some((None, view));
             return Ok((scene, velocity));
         };
-        let previous = if let Some(p) = &self.images[self.last] {
-            g.import_image(HISTORY, p)?
-        } else {
-            hdr
+        let sample = self
+            .jitter
+            .ok_or_else(|| GraphError::invalid_input("temporal view was not projected"))?;
+        let [w, h] = sample.display;
+        let desc = ImageDesc::rgba16_float(w, h);
+        let previous = match (&self.images[self.last], &self.statistics[self.last]) {
+            (Some(color), Some(statistics)) if rows[9][0] > 0. => Some(TemporalHistory {
+                color: g.import_image(HISTORY, color)?,
+                statistics: g.import_image(STATISTICS, statistics)?,
+            }),
+            _ => None,
         };
-        let next = if let Some(p) = &self.images[1 - self.last] {
-            g.import_image(NEXT, p)?
-        } else {
-            g.image(NEXT, desc)?
+        let slot = 1 - self.last;
+        let next = TemporalHistory {
+            color: match &self.images[slot] {
+                Some(image) => g.import_image(NEXT, image)?,
+                None => g.image(NEXT, desc)?,
+            },
+            statistics: match &self.statistics[slot] {
+                Some(image) => g.import_image(NEXT_STATISTICS, image)?,
+                None => g.image(NEXT_STATISTICS, ImageDesc::rgba8(desc.width, desc.height))?,
+            },
         };
-        resolve.record(g, scene, velocity, previous, next, Some(self.index))?;
-        g.export_image(next)?;
+        let archive = self
+            .archive
+            .as_mut()
+            .map(|a| a.record(g, previous.is_some()))
+            .transpose()?
+            .flatten();
+        resolve.record(
+            g,
+            TemporalInput {
+                scene,
+                motion: velocity,
+                reactive: self.reactive,
+                archive,
+                previous,
+                destination: next,
+                jitter: Some(sample),
+            },
+        )?;
+        g.export_image(next.color)?;
+        g.export_image(next.statistics)?;
         self.pending = Some((Some(next), view));
-        Ok((next, velocity))
+        let resolved = if let Some(reduce) = &programs.reduce {
+            crate::passes::bloom::filter(
+                g,
+                REDUCE,
+                reduce,
+                ImageDesc::rgba16_float(w / 2, h / 2),
+                next.color,
+            )?
+        } else {
+            next.color
+        };
+        Ok((resolved, velocity))
     }
 }
 
-fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
+pub(super) fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
     let bytes = inverse_bytes(matrix)?;
     Ok(std::array::from_fn(|i| {
         std::array::from_fn(|j| f32::from_le_bytes(bytes.as_chunks::<4>().0[4 * i + j]))
