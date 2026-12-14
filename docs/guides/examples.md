@@ -1013,6 +1013,7 @@ python -B "$tools/studio.py" "$work" --lab "$lab" --width 960 --api vulkan --tec
 | 表示 | 使い方 |
 |---|---|
 | `A` | `pbr` は標準材質、`skin` は肌と眼球の基本方式、`extended` は角膜屈折とまぶたの遮蔽を追加 |
+| `Skin diffusion` / `Sclera diffusion` | 肌と白目の散乱と影のぼかしを部位ごとに切り替える |
 | `B` | PBR、事前に撮影した NVIDIA、基本方式のいずれか。NVIDIA はプリセットの位置と照明を保つ |
 | `Split` / `Difference` | 左 B・右 A の境界を動かす。差分は表示 RGB の絶対差を 4 倍にしたもの |
 | `Reset` / `Save A` | プリセットに戻す。保存は Ctrl+S でも可能。`captures` に PNG、RGBA16F と JSON が残る |
@@ -1056,7 +1057,7 @@ foreach ($api in "vulkan","d3d12") {
 }
 ```
 
-`--bench` は読み戻しと表示を外し、カメラ・主光源・視線・瞳孔を動かす。`--warmup 120 --frames 600 --repeats 3` が既定値。接写、会話距離、3 人の比較と、接写で各効果を 1 つずつ無効にした計 14 条件を測る。例として `--shot close-extended` で接写の拡張方式を選べる。`benchmark.json` に各フレームとメモリカウンター、`summary.json` に分位点と同じ構図の差を出力する。`--require-zero` には `memory-profiling` が必要。
+`--bench` は読み戻しと表示を外し、カメラ・主光源・視線・瞳孔を動かす。`--warmup 120 --frames 600 --repeats 3` が既定値。接写、会話距離、3 人の比較と、接写で各効果を 1 つずつ無効にした計 15 条件を測る。`--shot close-extended` で接写の拡張方式を選べる。`close-no-diffusion` は肌だけ、`close-no-sclera-diffusion` は白目だけ散乱を無効にする。`benchmark.json` に各フレームとメモリカウンター、`summary.json` に分位点と同じ構図の差を出力する。`--require-zero` には `memory-profiling` が必要。
 
 原本を取得せずに実行できるテストもある。最後の 2 コマンドは Windows の実機で Vulkan と D3D12 の両方を使う。
 

@@ -92,6 +92,7 @@ impl Default for EyeParams {
 /// editing a shared material or uploading another texture or uniform.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharacterControls {
+    /// Filter shadows and scatter light in this draw's skin or sclera.
     pub diffusion: bool,
     pub transmission: bool,
     pub dual_lobe: bool,

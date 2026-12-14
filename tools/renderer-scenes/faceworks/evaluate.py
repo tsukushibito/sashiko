@@ -11,7 +11,8 @@ from shots import conditions
 
 BACKGROUND = np.float16(13 / 255)
 LUMA = np.array([.2126, .7152, .0722], "f")
-# Fixed pixel bounds selected on the reference, exclusive upper bounds.
+# Fixed bounds, exclusive upper edges. Both sclera samples are inside the
+# lid contour, checked by toggling skin and sclera diffusion independently.
 REGIONS = {
     "ira-front": {
         "cheek": (1040, 516, 1190, 675), "nose": (816, 530, 1045, 699),
@@ -23,10 +24,10 @@ REGIONS = {
         "forehead": (810, 190, 1110, 340), "ear": (1175, 433, 1304, 683),
     },
     "ira-eye": {
-        "iris": (853, 449, 1121, 676), "sclera": (1120, 500, 1230, 598),
+        "iris": (853, 449, 1121, 676), "sclera": (1145, 545, 1220, 615),
         "cornea": (859, 429, 1110, 620), "lashes": (695, 327, 1340, 442),
     },
-    "ira-eye-angle": {"iris": (876, 448, 1070, 678), "sclera": (1140, 528, 1250, 634)},
+    "ira-eye-angle": {"iris": (876, 448, 1070, 678), "sclera": (1174, 538, 1238, 615)},
     "ira-ear": {"ear": (628, 210, 1210, 897)},
     "lee-ear": {"ear": (603, 190, 1290, 919)},
 }

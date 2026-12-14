@@ -144,6 +144,7 @@ fn cases(scene: &Studio, opts: &Options) -> PipelineResult<Vec<(String, Shot)>> 
             ("skin", Variant::Skin),
             ("extended", Variant::Extended),
             ("no-diffusion", Variant::Extended),
+            ("no-sclera-diffusion", Variant::Extended),
             ("no-transmission", Variant::Extended),
             ("one-lobe", Variant::Extended),
             ("no-refraction", Variant::Extended),
@@ -162,6 +163,7 @@ fn cases(scene: &Studio, opts: &Options) -> PipelineResult<Vec<(String, Shot)>> 
             shot.masked = !opts.blended;
             match mode {
                 "no-diffusion" => shot.diffusion = false,
+                "no-sclera-diffusion" => shot.sclera_diffusion = false,
                 "no-transmission" => shot.transmission = false,
                 "one-lobe" => shot.dual_lobe = false,
                 "no-refraction" => shot.refraction = false,

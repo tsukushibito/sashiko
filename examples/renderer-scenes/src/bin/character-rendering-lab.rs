@@ -70,6 +70,8 @@ struct Shot {
     #[serde(default = "enabled")]
     diffusion: bool,
     #[serde(default = "enabled")]
+    sclera_diffusion: bool,
+    #[serde(default = "enabled")]
     transmission: bool,
     #[serde(default = "enabled")]
     dual_lobe: bool,

@@ -168,6 +168,9 @@ impl Studio {
     fn images(&self) -> PipelineResult<Vec<(String, ImageDesc)>> {
         let mut descriptors = Vec::new();
         for (name, map) in &self.manifest.maps {
+            if matches!(name.as_str(), "irradiance" | "reflection" | "brdf") {
+                return Err("character map conflicts with the studio environment".into());
+            }
             let s = map.size;
             if !s.is_power_of_two() || s > 4096 {
                 return Err("unsupported character map dimensions".into());
@@ -311,7 +314,6 @@ impl Studio {
             Model::Ira => (&IRA[..], &self.parts[..IRA.len()]),
             Model::Lee => (&LEE[..], &self.parts[IRA.len()..]),
         };
-        let settings = shot.controls();
         let mut count = 0;
         for i in 0..shot.heads {
             let translation = Vec3::X * (i as f32 - (shot.heads - 1) as f32 * 0.5) * 0.27;
@@ -322,14 +324,14 @@ impl Studio {
                 };
                 let mut part = pair[usize::from(special)];
                 let mut transform = Mat4::from_translation(translation);
-                part.character = settings;
+                part.character = shot.controls(kind);
                 if let Surface::Eye(_) = kind {
                     let pivot = Vec3::from(self.manifest.meshes[name].pivot);
                     let rotation = eye_rotation(pivot + translation, shot.fixation, shot.gaze)?;
                     transform *= Mat4::from_translation(pivot)
                         * Mat4::from_quat(rotation)
                         * Mat4::from_translation(-pivot);
-                    part.character = settings.with_eye(shot.pupil, rotation.to_array())?;
+                    part.character = part.character.with_eye(shot.pupil, rotation.to_array())?;
                 }
                 part.transform =
                     Transform::new(std::array::from_fn(|i| transform.row(i).to_array()))?;
@@ -342,9 +344,13 @@ impl Studio {
 }
 
 impl Shot {
-    fn controls(&self) -> CharacterControls {
+    fn controls(&self, kind: Surface) -> CharacterControls {
         let mut settings = CharacterControls::default();
-        settings.diffusion = self.diffusion;
+        settings.diffusion = match kind {
+            Surface::Eye(_) => self.sclera_diffusion,
+            Surface::Skin => self.diffusion,
+            Surface::Hair => false,
+        };
         settings.transmission = self.transmission;
         settings.dual_lobe = self.dual_lobe;
         settings.refraction = self.variant == Variant::Extended && self.refraction;
@@ -404,6 +410,22 @@ fn paint(surface: Surface, name: &str) -> PbrParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_and_sclera_diffusion_can_be_isolated() -> PipelineResult<()> {
+        let mut shot: Shot = serde_json::from_str(
+            r#"{"name":"front","model":"ira","eye":[0,0,1],"target":[0,0,0],"fov":0.5,"light":[0,0,1]}"#,
+        )?;
+        let eye = Surface::Eye("contactL");
+        assert!(shot.controls(eye).diffusion && shot.controls(Surface::Skin).diffusion);
+        shot.diffusion = false;
+        assert!(shot.controls(eye).diffusion && !shot.controls(Surface::Skin).diffusion);
+        shot.diffusion = true;
+        shot.sclera_diffusion = false;
+        assert!(!shot.controls(eye).diffusion && shot.controls(Surface::Skin).diffusion);
+        Ok(())
+    }
+
     #[test]
     fn eyes_converge_on_a_world_target_at_different_angles() -> PipelineResult<()> {
         let target = Vec3::new(0.02, 0.06, 0.5);

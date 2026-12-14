@@ -162,7 +162,8 @@ class Studio:
         ttk.Checkbutton(controls, text="Converge on target", variable=self.converge,
                         command=self.request).pack(anchor="w")
         self.effects = {}
-        for label, key in [("Skin diffusion", "diffusion"), ("Transmission", "transmission"),
+        for label, key in [("Skin diffusion", "diffusion"), ("Sclera diffusion", "sclera_diffusion"),
+                           ("Transmission", "transmission"),
                            ("Second lobe", "dual_lobe"), ("Refraction", "refraction"),
                            ("Eyelid contact", "contact"), ("Mask brows / lashes", "masked")]:
             var = tk.BooleanVar(value=True)
