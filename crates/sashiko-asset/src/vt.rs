@@ -2,6 +2,7 @@
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
 mod policy;
+mod table;
 use crate::{Digest, ImageBlobFormat, invalid};
 pub use policy::{Residency, TexturePolicy};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
+pub use table::{PageTable, PageTicket, PageUse};
 
 /// Mip zero is the finest level. A parent covers four children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

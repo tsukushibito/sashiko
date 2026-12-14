@@ -1,0 +1,367 @@
+//! Fixed-capacity page residency. The owner retains each ticket until the
+//! read is cancelled or its transfer completes. A read never evicts a page.
+use super::{PageKey, PageLayout};
+use crate::invalid;
+use std::{
+    io,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageTicket {
+    table: u64,
+    serial: u64,
+    index: usize,
+    key: PageKey,
+    slot: u16,
+}
+
+impl PageTicket {
+    pub fn key(self) -> PageKey {
+        self.key
+    }
+    pub fn slot(self) -> u16 {
+        self.slot
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageUse {
+    Missing,
+    Reading,
+    Transferring,
+    Resident(u16),
+    /// A prior version is still usable while a replacement is prepared.
+    Dirty(u16),
+}
+
+#[derive(Default)]
+struct Entry {
+    slot: Option<u16>,
+    pending: Option<u16>,
+    dirty: bool,
+    touched: u64,
+    votes: u32,
+    retry: u64,
+}
+#[derive(Default)]
+struct Slot {
+    published: Option<PageKey>,
+    reservation: Option<PageTicket>,
+    submitted: bool,
+    obsolete: bool,
+}
+
+pub struct PageTable {
+    id: u64,
+    serial: u64,
+    layout: PageLayout,
+    epoch: u64,
+    entries: Box<[Entry]>,
+    slots: Box<[Slot]>,
+    requests: Vec<(usize, PageKey)>,
+    candidates: Vec<u16>,
+    cursor: usize,
+    sorted: bool,
+}
+
+impl PageTable {
+    /// Slot zero contains the uploaded root before the first draw.
+    pub fn new(layout: PageLayout, capacity: u16) -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if capacity == 0 || usize::from(capacity) > layout.page_count() {
+            return Err(invalid("invalid VT page capacity"));
+        }
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .map_err(|_| invalid("VT table id exhausted"))?;
+        let mut entries = layout
+            .pages()
+            .map(|_| Entry::default())
+            .collect::<Box<[_]>>();
+        let mut slots = (0..capacity).map(|_| Slot::default()).collect::<Box<[_]>>();
+        slots[0].published = Some(layout.root());
+        entries[layout.index(layout.root())?].slot = Some(0);
+        Ok(Self {
+            id,
+            layout,
+            serial: 0,
+            epoch: 1,
+            entries,
+            slots,
+            requests: Vec::with_capacity(layout.page_count()),
+            candidates: Vec::with_capacity(capacity as usize),
+            cursor: 0,
+            sorted: false,
+        })
+    }
+    pub fn layout(&self) -> PageLayout {
+        self.layout
+    }
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+    pub fn resident(&self) -> impl Iterator<Item = (PageKey, u16)> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| Some((s.published?, i as u16)))
+    }
+    pub fn lookup(&self, key: PageKey) -> Option<(PageKey, u16)> {
+        self.layout
+            .resolve(key, |k| self.entries[self.layout.index(k).ok()?].slot)
+    }
+    pub fn status(&self, key: PageKey) -> io::Result<PageUse> {
+        let entry = &self.entries[self.layout.index(key)?];
+        Ok(if let Some(s) = entry.pending {
+            if self.slots[s as usize].submitted {
+                PageUse::Transferring
+            } else {
+                PageUse::Reading
+            }
+        } else if let Some(s) = entry.slot {
+            if entry.dirty {
+                PageUse::Dirty(s)
+            } else {
+                PageUse::Resident(s)
+            }
+        } else {
+            PageUse::Missing
+        })
+    }
+    /// Start a new demand set. The previous frame's visibility is retained for LRU.
+    pub fn begin_requests(&mut self) {
+        self.epoch = self.epoch.checked_add(1).expect("VT epoch exhausted");
+        self.requests.clear();
+        self.cursor = 0;
+        self.sorted = false;
+    }
+    pub fn request(&mut self, key: PageKey, weight: u32) -> io::Result<()> {
+        let index = self.layout.index(key)?;
+        let entry = &mut self.entries[index];
+        if entry.touched != self.epoch {
+            entry.touched = self.epoch;
+            entry.votes = 0;
+            self.requests.push((index, key));
+        }
+        entry.votes = entry.votes.saturating_add(weight);
+        self.sorted = false;
+        Ok(())
+    }
+    fn prioritize(&mut self) {
+        use std::cmp::Reverse;
+        let entries = &self.entries;
+        self.requests.sort_unstable_by_key(|&(i, key)| {
+            (
+                Reverse(key == self.layout.root()),
+                Reverse(entries[i].dirty),
+                Reverse(entries[i].votes),
+                i,
+            )
+        });
+        self.candidates.clear();
+        self.candidates.extend(
+            (1..self.slots.len())
+                .filter(|&i| self.slots[i].reservation.is_none())
+                .map(|i| i as u16),
+        );
+        // Least recently requested first, then the least screen coverage.
+        self.candidates.sort_unstable_by_key(|&i| {
+            let priority = self.slots[i as usize].published.map(|k| {
+                let e = &entries[self.layout.index(k).unwrap()];
+                (e.touched, e.votes)
+            });
+            (Reverse(priority), Reverse(i))
+        });
+        self.cursor = 0;
+        self.sorted = true;
+    }
+    /// Each visible page gets at most one ticket. If the working set is too
+    /// large, avoid ping-pong between equally popular pages.
+    pub fn reserve(&mut self) -> Option<PageTicket> {
+        if !self.sorted {
+            self.prioritize();
+        }
+        while let Some(&(index, key)) = self.requests.get(self.cursor) {
+            self.cursor += 1;
+            let e = &self.entries[index];
+            if e.pending.is_some() || e.retry > self.epoch || (e.slot.is_some() && !e.dirty) {
+                continue;
+            }
+            let slot = if let Some(slot) = e.slot {
+                if self.slots[slot as usize].reservation.is_some() {
+                    continue;
+                }
+                slot
+            } else {
+                while self
+                    .candidates
+                    .last()
+                    .is_some_and(|&i| self.slots[i as usize].reservation.is_some())
+                {
+                    self.candidates.pop();
+                }
+                let Some(&candidate) = self.candidates.last() else {
+                    continue;
+                };
+                if let Some(old) = self.slots[candidate as usize].published {
+                    let prev = &self.entries[self.layout.index(old).unwrap()];
+                    if prev.touched == self.epoch && prev.votes >= e.votes {
+                        continue;
+                    }
+                }
+                self.candidates.pop().unwrap()
+            };
+            self.serial = self
+                .serial
+                .checked_add(1)
+                .expect("VT transfer id exhausted");
+            let ticket = PageTicket {
+                table: self.id,
+                serial: self.serial,
+                index,
+                key,
+                slot,
+            };
+            self.entries[index].pending = Some(slot);
+            let s = &mut self.slots[slot as usize];
+            s.reservation = Some(ticket);
+            s.obsolete = false;
+            s.submitted = false;
+            return Some(ticket);
+        }
+        None
+    }
+    fn slot(&self, t: PageTicket) -> Option<&Slot> {
+        self.slots
+            .get(t.slot as usize)
+            .filter(|s| s.reservation == Some(t))
+    }
+    /// The mapping to remove in the same graph as the replacement copy.
+    pub fn victim(&self, t: PageTicket) -> Option<PageKey> {
+        self.slot(t)?.published.filter(|&key| key != t.key)
+    }
+    pub fn ready_to_upload(&self, t: PageTicket) -> bool {
+        self.slot(t).is_some_and(|s| !s.submitted && !s.obsolete)
+    }
+    /// Undo a read or a rejected submission. A submitted transfer must retire.
+    pub fn cancel(&mut self, t: PageTicket, backoff: u32) -> bool {
+        if self.slot(t).is_none_or(|s| s.submitted) {
+            return false;
+        }
+        self.slots[t.slot as usize].reservation = None;
+        let entry = &mut self.entries[t.index];
+        entry.pending = None;
+        entry.retry = self.epoch.saturating_add(u64::from(backoff));
+        true
+    }
+    /// Call only after acceptance of a graph which unmaps the victim and writes
+    /// the physical page. Graph dependencies order this after prior consumers.
+    pub fn submitted(&mut self, t: PageTicket) -> bool {
+        if !self.ready_to_upload(t) {
+            return false;
+        }
+        if let Some(old) = self.victim(t) {
+            self.entries[self.layout.index(old).unwrap()].slot = None;
+            self.slots[t.slot as usize].published = None;
+        }
+        self.slots[t.slot as usize].submitted = true;
+        true
+    }
+    pub fn can_publish(&self, t: PageTicket) -> bool {
+        self.slot(t).is_some_and(|s| s.submitted && !s.obsolete)
+    }
+    /// The owner has observed actual transfer completion. For a GPU directory,
+    /// enqueue the corresponding table patch before permitting a new consumer.
+    pub fn completed(&mut self, t: PageTicket) -> bool {
+        if self.slot(t).is_none_or(|s| !s.submitted) {
+            return false;
+        }
+        let s = &mut self.slots[t.slot as usize];
+        let entry = &mut self.entries[t.index];
+        s.reservation = None;
+        entry.pending = None;
+        if s.obsolete {
+            return false;
+        }
+        s.published = Some(t.key);
+        entry.slot = Some(t.slot);
+        entry.dirty = false;
+        true
+    }
+    /// Mark the content as out of date. A late worker cannot clear this mark.
+    pub fn invalidate(&mut self, key: PageKey) -> io::Result<()> {
+        let entry = &mut self.entries[self.layout.index(key)?];
+        entry.dirty = true;
+        entry.retry = 0;
+        if let Some(s) = entry.pending {
+            self.slots[s as usize].obsolete = true
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn reserve(table: &mut PageTable, key: PageKey) -> PageTicket {
+        table.begin_requests();
+        table.request(key, 1).unwrap();
+        table.reserve().unwrap()
+    }
+    #[test]
+    fn failed_reads_and_late_completions_do_not_publish_or_steal_slots() {
+        let layout = PageLayout::new([3, 1], 128, 4, 1).unwrap();
+        let a = PageKey::leaf([0, 0]);
+        let b = PageKey::leaf([1, 0]);
+        let mut t = PageTable::new(layout, 2).unwrap();
+        let first = reserve(&mut t, a);
+        assert!(!t.completed(first));
+        assert!(t.submitted(first));
+        assert_eq!(t.lookup(a), Some((layout.root(), 0)));
+        assert!(t.completed(first));
+        let read = reserve(&mut t, b);
+        assert_eq!(t.victim(read), Some(a));
+        assert!(t.cancel(read, 0));
+        assert_eq!(t.lookup(a), Some((a, 1)));
+        let next = reserve(&mut t, b);
+        assert!(!t.submitted(read));
+        assert!(t.submitted(next));
+        assert!(!t.cancel(next, 0));
+        assert_eq!(t.lookup(a), Some((layout.root(), 0)));
+        t.invalidate(b).unwrap();
+        assert!(!t.can_publish(next));
+        assert!(!t.completed(next));
+        let retry = reserve(&mut t, b);
+        assert!(t.submitted(retry));
+        assert!(t.completed(retry));
+        assert!(!t.completed(next));
+        assert_eq!(t.lookup(b), Some((b, 1)));
+    }
+    #[test]
+    fn collapsed_votes_and_preserved_root_choose_the_more_visible_page() {
+        let l = PageLayout::new([4, 3], 128, 2, 1).unwrap();
+        let mut t = PageTable::new(l, 2).unwrap();
+        let a = PageKey::leaf([0, 0]);
+        let b = PageKey::leaf([3, 2]);
+        for (p, n) in [(a, 3), (b, 2), (b, 2)] {
+            t.request(p, n).unwrap();
+        }
+        let best = t.reserve().unwrap();
+        assert_eq!(best.key(), b);
+        assert!(t.reserve().is_none());
+        assert!(t.submitted(best));
+        assert!(t.completed(best));
+        t.begin_requests();
+        t.request(b, 3).unwrap();
+        t.request(a, 3).unwrap();
+        assert!(t.reserve().is_none());
+        t.invalidate(l.root()).unwrap();
+        let root = reserve(&mut t, l.root());
+        assert_eq!(root.slot(), 0);
+        assert!(t.submitted(root));
+        assert_eq!(t.lookup(a), Some((l.root(), 0)));
+        assert!(t.completed(root));
+        assert_eq!(t.status(l.root()).unwrap(), PageUse::Resident(0));
+    }
+}
