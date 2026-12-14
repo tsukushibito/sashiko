@@ -1,8 +1,8 @@
 """Reuse Windows Cargo release outputs, including linked test executables.
 
-The immutable snapshot key covers every Git input except the explicitly
-listed portable crate sources. If one of those varies, discard its products
-and all reverse dependents before Cargo uses the restored target directory.
+The immutable snapshot key covers Git inputs except known prose and the
+explicitly listed portable crate sources. If a portable crate changes,
+discard its products and all reverse dependents before reusing the build.
 Cargo still discovers, links when necessary, and executes the original suite.
 """
 
@@ -12,6 +12,8 @@ import json
 import os
 import subprocess
 from pathlib import Path, PurePosixPath
+
+from select_checks import is_prose
 
 
 PORTABLE = {"sashiko-math", "sashiko-physics", "sashiko-animation-character"}
@@ -27,6 +29,10 @@ def inventory(entries):
             continue
         _, raw = entry.split(b"\t", 1)
         path = PurePosixPath(os.fsdecode(raw))
+        # Keep excluded files at their real checkout time. Only verified
+        # inputs may receive an old mtime when preparing a linked cache hit.
+        if is_prose(path):
+            continue
         tracked.append(path)
         parts = path.parts
         if (len(parts) >= 4 and parts[0] == "crates" and parts[1] in PORTABLE

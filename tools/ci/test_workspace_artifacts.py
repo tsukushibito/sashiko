@@ -19,6 +19,15 @@ class LinkedArtifactsTests(unittest.TestCase):
                      "crates/sashiko-physics/tests/input.bin", ".cargo/config.toml"):
             self.assertNotEqual(fixed, inventory(shared + entry(src) + entry(path))[0])
 
+    def test_prose_neither_invalidates_artifacts_nor_gets_backdated(self):
+        code = entry("crates/sashiko/src/lib.rs")
+        snapshot = inventory(code)
+        for path in ("AGENTS.md", "docs/guides/development.md", "docs/verification/current.md"):
+            self.assertEqual(inventory(code + entry(path)), snapshot)
+        for path in ("docs/verification/fixture.png", "crates/sashiko/README.md",
+                     ".github/workflows/ci.yml", "tools/ci/select_checks.py"):
+            self.assertNotEqual(inventory(code + entry(path))[0], snapshot[0])
+
     def test_invalidate_transitive_consumers_including_test_cycles(self):
         deps = {"math": [], "physics": ["math"], "game": ["physics", "fixture"],
                 "fixture": ["game"], "renderer": []}
