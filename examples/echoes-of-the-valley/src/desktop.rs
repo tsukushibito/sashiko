@@ -165,10 +165,20 @@ struct Session {
     stride: u32,
     #[cfg(feature = "memory-profiling")]
     baseline: Option<Snapshot>,
+    #[cfg(feature = "memory-profiling")]
+    last_presented: Snapshot,
+    #[cfg(feature = "memory-profiling")]
+    memory_start: u64,
     timings: Vec<f64>,
+    #[cfg(feature = "capture")]
+    cpu: [Duration; 3],
+    #[cfg(feature = "capture")]
+    worst: (Duration, u64, [Duration; 3]),
     quit: bool,
     #[cfg(feature = "capture")]
     shot: Option<(PathBuf, u64)>,
+    #[cfg(feature = "capture")]
+    encode: Option<std::thread::JoinHandle<std::io::Result<()>>>,
     #[cfg(feature = "capture")]
     profile: Option<sashiko::profiling::WindowTimings>,
     #[cfg(feature = "capture")]
@@ -326,25 +336,35 @@ impl Session {
     fn collect(&mut self) -> Result<()> {
         if let Some(image) = self.renderer.take_capture()? {
             let (path, _) = self.shot.take().unwrap();
-            let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-            let mut png = png::Encoder::new(file, image.extent[0], image.extent[1]);
-            png.set_color(png::ColorType::Rgba);
-            png.set_depth(png::BitDepth::Eight);
+            // One bounded diagnostic snapshot. Never encode PNG on the
+            // presentation thread. Join the writer and propagate errors at exit.
+            let extent = image.extent;
             let mut rgba = image.bytes.to_vec();
-            for pixel in rgba.as_chunks_mut::<4>().0 {
-                for v in &mut pixel[..3] {
-                    let f = *v as f32 / 255.;
-                    *v = (255.
-                        * if f <= 0.0031308 {
-                            12.92 * f
-                        } else {
-                            1.055 * f.powf(1. / 2.4) - 0.055
-                        })
-                    .round() as u8;
-                }
-                pixel[3] = 255;
-            }
-            png.write_header()?.write_image_data(&rgba)?;
+            self.encode = Some(
+                std::thread::Builder::new()
+                    .name("capture PNG".into())
+                    .spawn(move || -> std::io::Result<()> {
+                        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+                        let mut png = png::Encoder::new(file, extent[0], extent[1]);
+                        png.set_color(png::ColorType::Rgba);
+                        png.set_depth(png::BitDepth::Eight);
+                        for pixel in rgba.as_chunks_mut::<4>().0 {
+                            for v in &mut pixel[..3] {
+                                let f = *v as f32 / 255.;
+                                *v = (255.
+                                    * if f <= 0.0031308 {
+                                        12.92 * f
+                                    } else {
+                                        1.055 * f.powf(1. / 2.4) - 0.055
+                                    })
+                                .round() as u8;
+                            }
+                            pixel[3] = 255;
+                        }
+                        png.write_header()?.write_image_data(&rgba)?;
+                        Ok(())
+                    })?,
+            );
         }
         Ok(())
     }
@@ -366,6 +386,8 @@ impl WindowGame<Controls> for Session {
         Ok(())
     }
     fn update(&mut self, inputs: &mut Controls, elapsed: Duration) -> Result<()> {
+        #[cfg(feature = "capture")]
+        let start = Instant::now();
         if self.quit {
             inputs.request_quit();
         }
@@ -405,22 +427,32 @@ impl WindowGame<Controls> for Session {
             }
             self.command(cmd)?;
         }
+        #[cfg(feature = "capture")]
+        let simulated = Instant::now();
         let g = &self.app.game;
         self.renderer.set_camera(
             g.view
                 .view(ViewId(0), self.size, 58., [0.08, 1350.])?
                 .camera,
         );
-        self.view.sync(g, &mut self.menu, &mut self.renderer)?;
+        self.view
+            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
         if let Some(sound) = &mut self.sound
             && let Err(e) = sound.stream(self.menu.focus(g))
         {
             eprintln!("audio: {e}");
             self.sound = None;
         }
+        #[cfg(feature = "capture")]
+        {
+            self.cpu[0] += simulated - start;
+            self.cpu[1] += simulated.elapsed();
+        }
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
+        #[cfg(feature = "capture")]
+        let start = Instant::now();
         #[cfg(feature = "capture")]
         self.collect()?;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
@@ -452,6 +484,10 @@ impl WindowGame<Controls> for Session {
             }
             profile.poll(&mut self.renderer);
         }
+        #[cfg(feature = "capture")]
+        {
+            self.cpu[2] += start.elapsed();
+        }
         Ok(match outcome {
             PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
             PresentOutcome::RecreateRequired => Presentation::Resize,
@@ -464,9 +500,20 @@ impl WindowGame<Controls> for Session {
     }
     fn presented(&mut self, interval: Duration) {
         self.frames += 1;
+        self.view.pace(interval);
+        #[cfg(feature = "capture")]
+        {
+            if self.frames > 120 && interval > self.worst.0 {
+                self.worst = (interval, self.frames, self.cpu);
+            }
+            self.cpu = [Duration::ZERO; 3];
+        }
         #[cfg(feature = "memory-profiling")]
-        if self.frames == 120 {
-            self.baseline = Some(Snapshot::now());
+        {
+            self.last_presented = Snapshot::now();
+            if self.frames == self.memory_start {
+                self.baseline = Some(self.last_presented);
+            }
         }
         #[cfg(feature = "capture")]
         if self.resize_check.is_some() && matches!(self.frames, 24 | 72) {
@@ -634,6 +681,10 @@ pub fn run() -> Result<()> {
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),
         !has("--no-vfx"),
+        arg("--world")
+            .as_deref()
+            .map(|s| s.to_str().ok_or("invalid --world"))
+            .transpose()?,
     )?;
     let menu = Menu {
         #[cfg(feature = "editor")]
@@ -676,6 +727,14 @@ pub fn run() -> Result<()> {
         app: App::new(game, hz()),
         #[cfg(feature = "memory-profiling")]
         baseline: None,
+        #[cfg(feature = "memory-profiling")]
+        last_presented: Snapshot::default(),
+        #[cfg(feature = "memory-profiling")]
+        memory_start: arg("--memory-start")
+            .map(|v| v.to_string_lossy().parse::<u64>())
+            .transpose()?
+            .unwrap_or(120)
+            .max(1),
         quit: false,
         pilot,
         deferred: None,
@@ -683,9 +742,15 @@ pub fn run() -> Result<()> {
         frames: 0,
         timings: Vec::with_capacity(36000),
         #[cfg(feature = "capture")]
+        cpu: Default::default(),
+        #[cfg(feature = "capture")]
+        worst: Default::default(),
+        #[cfg(feature = "capture")]
         resize_check: has("--check-resize").then_some(0),
         #[cfg(feature = "capture")]
         profile: None,
+        #[cfg(feature = "capture")]
+        encode: None,
         #[cfg(feature = "capture")]
         shot: arg("--shot").map(|path| {
             (
@@ -707,9 +772,24 @@ pub fn run() -> Result<()> {
         session.profile = Some(sashiko::profiling::WindowTimings::new(count));
     }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
+    #[cfg(feature = "capture")]
+    if session.worst.1 != 0 {
+        let (interval, n, [update, stream, draw]) = session.worst;
+        println!(
+            "longest frame {n} {interval:?} simulation {update:?} scene/audio {stream:?} draw/present {draw:?}"
+        );
+    }
     #[cfg(feature = "memory-profiling")]
     if let Some(base) = session.baseline {
-        println!("frame 120..end: {:?}", Snapshot::now().since(base));
+        println!(
+            "frame {}..last presentation {:?}",
+            session.memory_start,
+            session.last_presented.since(base)
+        );
+        println!(
+            "event loop exit {:?}",
+            Snapshot::now().since(session.last_presented)
+        );
     }
     #[cfg(feature = "capture")]
     if let Some(sound) = &session.sound {
@@ -724,7 +804,13 @@ pub fn run() -> Result<()> {
             let GpuTiming::Available { elapsed, .. } = graph.gpu else {
                 return Err("missing GPU graph time".into());
             };
-            println!("gpu_ns {} draws {}", elapsed.as_nanos(), graph.raster_draws);
+            println!(
+                "gpu_ns {} draws {} cpu_ns {}",
+                elapsed.as_nanos(),
+                graph.raster_draws,
+                (graph.cpu_prepare + graph.cpu_record + graph.cpu_submit + graph.cpu_retire)
+                    .as_nanos()
+            );
         }
     }
     #[cfg(feature = "capture")]
@@ -734,6 +820,10 @@ pub fn run() -> Result<()> {
         if session.shot.is_some() {
             return Err("missed screen capture".into());
         }
+    }
+    #[cfg(feature = "capture")]
+    if let Some(job) = session.encode.take() {
+        job.join().map_err(|_| "capture writer panicked")??;
     }
     #[cfg(feature = "capture")]
     let complete = session.view.complete(&session.app.game, &session.menu);

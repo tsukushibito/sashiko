@@ -14,6 +14,7 @@ impl Flower {
         let mut o = models[self.index].object(self.transform);
         o.casts_shadow = false;
         Placement {
+            rock: None,
             o,
             pos: self.pos,
             near: 0.,
@@ -58,23 +59,36 @@ impl Palette {
         } = self;
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
         let mut world = Vec::new();
-        let mut place =
-            |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
-                if id(pos) != r {
-                    return;
-                }
-                let mut o = piece.object(transform);
-                if sway || far < 25. || near > 80. {
-                    o.casts_shadow = false;
-                }
-                world.push(Placement {
-                    o,
-                    pos,
-                    near,
-                    far,
-                    sway,
-                });
-            };
+        let mut place = |piece: Piece,
+                         pos: Vec3,
+                         transform: Transform,
+                         rock: Option<(bool, f32)>,
+                         far: f32,
+                         sway: bool| {
+            if id(pos) != r {
+                return;
+            }
+            let mut o = piece.object(transform);
+            if sway || far < 25. {
+                o.casts_shadow = false;
+            }
+            world.push(Placement {
+                rock: rock.map(|(coarse, error)| RockLod {
+                    coarse,
+                    error,
+                    state: ScreenLod::default(),
+                    blend: LodBlend {
+                        fine: 255,
+                        fine_shadow: true,
+                    },
+                }),
+                o,
+                pos,
+                near: 0.,
+                far,
+                sway,
+            });
+        };
         let mut seed = 6318u32;
         let mut random = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -86,20 +100,22 @@ impl Palette {
             match kind {
                 Prop::Tree => {
                     for piece in tree {
-                        place(piece, p, t, 0., 145., false);
+                        place(piece, p, t, None, 145., false);
                     }
                 }
                 Prop::Boulder => {
                     if size.x() < 5. {
-                        place(near_rock, p, t, 0., 29., false);
-                        place(ridge, p, t, 29., 174., false);
+                        // Artist estimate of displacement at unit scale.
+                        let error = 0.025 * size.x().max(size.y()).max(size.z());
+                        place(near_rock, p, t, Some((false, error)), 174., false);
+                        place(ridge, p, t, Some((true, error)), 174., false);
                     } else {
-                        place(ridge, p, t, 0., 410., false);
+                        place(ridge, p, t, None, 410., false);
                     }
                 }
                 Prop::Bush => {
                     for piece in bushes {
-                        place(piece, p, t, 0., 59., true);
+                        place(piece, p, t, None, 59., true);
                     }
                 }
             }
@@ -180,6 +196,7 @@ pub(super) fn generate(lib: &mut Library, folder: &Path) -> Result<(Vec<Placemen
                 o.casts_shadow = false;
             }
             world.push(Placement {
+                rock: None,
                 o,
                 pos,
                 near,

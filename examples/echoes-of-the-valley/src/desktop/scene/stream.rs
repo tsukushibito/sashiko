@@ -2,7 +2,7 @@
 //! single publication. Shared models, the distant proxy and sky remain visible
 //! independently of the I/O and device queues.
 use super::*;
-use sashiko::regions::{RegionId, RegionLoader, Regions, Request};
+use sashiko::regions::{RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost};
 use sashiko_renderer::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
@@ -21,6 +21,30 @@ pub(super) const SLOTS: usize = (CELLS + 1) * PARTS + 2;
 const DIFFUSE: usize = 16384;
 const SPECULAR: usize = 349184;
 const ALBEDO: usize = 349524;
+// Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
+// Images, generated geometry and a material are all charged before I/O.
+const IO: u64 = (8 * 3 + (TUFTS + CLUSTERS) * 4 + ALBEDO + 4 + DIFFUSE + SPECULAR) as u64;
+const GPU: u64 = ((2601 * 2 + TUFTS * 18 + CLUSTERS * 78) * VERTEX_BYTES
+    + (15000 * 2 + TUFTS * 18 + CLUSTERS * 144) * 4
+    + MATERIAL_BYTES
+    + ALBEDO
+    + DIFFUSE
+    + SPECULAR) as u64;
+const TILE: StreamCost = StreamCost {
+    cpu_bytes: GPU + 2 * 1024 * 1024,
+    gpu_bytes: GPU,
+    io_bytes: 0,
+    upload_bytes: 0,
+    cpu_micros: 0,
+};
+const MIB: u64 = 1024 * 1024;
+const LIMITS: StreamCost = StreamCost {
+    cpu_bytes: 120 * MIB,
+    gpu_bytes: 96 * MIB,
+    io_bytes: 2 * IO,
+    upload_bytes: BUDGET.bytes,
+    cpu_micros: 1200,
+};
 
 fn textures() -> [ImageDesc; 3] {
     let mut color = ImageDesc::rgba8_srgb(256, 256);
@@ -211,6 +235,7 @@ impl Upload {
             candidate,
             patch: Patch {
                 surface: self.data.surface,
+                morph: 255,
                 parts,
                 placements: self.data.placements,
                 flowers: self.data.flowers,
@@ -222,6 +247,7 @@ impl Upload {
     }
 }
 struct Patch {
+    morph: u8,
     surface: Arc<Surface>,
     parts: Vec<RenderObject>,
     placements: Vec<Placement>,
@@ -273,6 +299,11 @@ pub(super) struct Cover {
     paints: [MaterialHandle; 4],
     collect: bool,
     pub(super) blocked: bool,
+    pub(super) pressure: u8,
+    #[cfg(feature = "capture")]
+    admitted: u64,
+    #[cfg(feature = "capture")]
+    deferred: u64,
     #[cfg(feature = "capture")]
     counts: [usize; 5],
 }
@@ -298,6 +329,11 @@ impl Cover {
             paints: [palette.soil, palette.cliff, grass, petals],
             collect: false,
             blocked: false,
+            pressure: 0,
+            #[cfg(feature = "capture")]
+            admitted: 0,
+            #[cfg(feature = "capture")]
+            deferred: 0,
             transfer: None,
             upload: None,
             #[cfg(feature = "capture")]
@@ -386,7 +422,26 @@ impl Cover {
         if let Some(r) = old {
             return self.unload(r, lib, renderer);
         }
-        for region in here.neighborhood().filter(|&r| in_bounds(r)) {
+        let mut budget = StreamBudget::new(LIMITS);
+        // Hold one extra slot for the retiring version. Device pools also
+        // enforce the real last-use fence and can reject a new transfer.
+        let used = self.cells.requests().count() as u64 + 1;
+        if !budget.admit(TILE, used) {
+            return Err("resident terrain exceeds configured budget".into());
+        }
+        // One serialized poll/transfer is reserved even during backpressure.
+        let upload_budget = UploadBudget {
+            bytes: budget.remaining().upload_bytes,
+            submissions: 1,
+        };
+        let critical = !self.cells.requests().any(|r| r.region() == here);
+        let mut admitted_current = false;
+        for region in g
+            .world
+            .priority(focus)
+            .ordered(here)
+            .filter(|&r| in_bounds(r))
+        {
             if self.io.available() == 0 {
                 break;
             }
@@ -396,10 +451,34 @@ impl Cover {
             if self.cells.requests().any(|r| r.region() == region) {
                 continue;
             }
+            let speculative = region != here;
+            let cost = StreamCost {
+                io_bytes: IO,
+                cpu_micros: if speculative { 650 } else { 350 },
+                ..TILE
+            };
+            // Under pressure, keep draining polls and start the current
+            // cell immediately. Allow periodic background work to avoid starvation.
+            if (speculative
+                && ((critical && !admitted_current)
+                    || self.pressure > 0 && !self.pressure.is_multiple_of(4)))
+                || !budget.admit(cost, 1)
+            {
+                #[cfg(feature = "capture")]
+                {
+                    self.deferred += 1;
+                }
+                break;
+            }
+            admitted_current |= region == here;
             let request = self.cells.request(region).expect("at most nine neighbors");
             if !self.io.try_start_with(request, surface.clone())? {
                 self.cells.cancel(request);
                 break;
+            }
+            #[cfg(feature = "capture")]
+            {
+                self.admitted += IO;
             }
         }
         if self.collect {
@@ -462,7 +541,7 @@ impl Cover {
             &mut t.candidate,
             &mut lib.meshes,
             &mut lib.materials,
-            BUDGET,
+            upload_budget,
         ) {
             Ok(poll) if poll.is_pending() => return Ok(()),
             Err(e) if retry(&e, &mut self.blocked) => return Ok(()),
@@ -521,22 +600,44 @@ impl Cover {
             .filter(|&r| self.cells.loading(r))
             .count();
     }
-    pub(super) fn draw(&self, g: &Game, focus: Vec3, high: bool, visible: &mut Vec<RenderObject>) {
-        for (r, p) in self.cells.resident() {
+    pub(super) fn draw(
+        &mut self,
+        g: &Game,
+        focus: Vec3,
+        high: bool,
+        focal: f32,
+        visible: &mut Vec<RenderObject>,
+    ) {
+        for (r, p) in self.cells.resident_mut() {
             let cell = r.region();
             if !current(g, cell, &p.surface) {
                 continue;
             }
-            visible.extend_from_slice(&p.parts[..2]);
+            for mut terrain in p.parts[..2].iter().copied() {
+                terrain.transform = terrain.transform.with_terrain_morph(p.morph);
+                visible.push(terrain);
+            }
+            p.morph = p.morph.saturating_sub(17);
+            for item in &mut p.placements {
+                if let Some(rock) = &mut item.rock {
+                    let depth = (item.pos - g.view.eye).dot(g.view.forward);
+                    rock.blend =
+                        rock.state
+                            .select(rock.error, focal, depth, if high { 1.4 } else { 2. });
+                }
+            }
             if p.parts.len() == PARTS {
                 let distance =
                     (focus - at([(cell.x - 2) as f32 * 100., (cell.z - 2) as f32 * 100.])).length();
                 let scale = if high { 1.45 } else { 1. };
-                if distance < 115. * scale {
-                    visible.push(p.parts[2]);
-                }
-                if distance < 105. * scale {
-                    visible.extend_from_slice(&p.parts[3..]);
+                for (i, mut part) in p.parts[2..].iter().copied().enumerate() {
+                    let limit = if i == 0 { 115. } else { 105. } * scale;
+                    let coverage = fade(distance, limit);
+                    if coverage > 0 {
+                        part.transform = part.transform.with_lod_coverage(coverage, false);
+                        part.casts_shadow &= distance < 65. * scale;
+                        visible.push(part);
+                    }
                 }
             }
         }
@@ -554,6 +655,10 @@ impl Cover {
     #[cfg(feature = "capture")]
     pub(super) fn report(&self) {
         self.models.report();
+        println!(
+            "terrain requests {} bytes, deferred {} times, payload per cell CPU {} GPU {}",
+            self.admitted, self.deferred, TILE.cpu_bytes, TILE.gpu_bytes
+        );
         let [installed, retired, cancelled, peak, errors] = self.counts;
         println!(
             "regions installed={installed} retired={retired} cancelled={cancelled} peak={peak} errors={errors}"

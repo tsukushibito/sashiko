@@ -850,11 +850,19 @@ fn main( _S76 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(f
     _S77.lightmap_slot_1 = _S76.lightmap_slot_0;
     _S77.pixel_2 = pixel_3;
     _S77.front_facing_1 = front_facing_2;
-    var _S78 : bool = (_S77.front_facing_1) != ((_S77.mirrored_1) != u32(0));
+    var _S78 : bool = (_S77.front_facing_1) != ((((_S77.mirrored_1) & (u32(1)))) != u32(0));
     _S77.front_facing_1 = _S78;
     var _S79 : MaterialSample_0 = sample_material_0(_S77.world_normal_2, _S77.world_tangent_2, _S77.texcoord_2, _S78);
     var surface_1 : Surface_0 = _S79.surface_0;
     apply_lightmap_0(&(surface_1), _S77.lightmap_slot_1, _S78, _S77.lightmap_uv_1, _S77.world_position_1, _S77.pixel_2.xyz);
+    var transition_0 : u32 = ((_S77.mirrored_1) >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(_S77.pixel_2.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
     var result_2 : GBuffer_0;
     result_2.base_metallic_0 = vec4<f32>(surface_1.base_color_0, surface_1.metallic_0);
     result_2.normal_roughness_0 = vec4<f32>(oct_encode_0(surface_1.normal_0), surface_1.roughness_0, pack_geometric_normal_0(surface_1.geometric_normal_0));

@@ -292,6 +292,9 @@ pub struct Valley {
     gate: Option<BodyId>,
     pub published: u64,
     center: Option<RegionId>,
+    last_player: Option<Vec3>,
+    velocity: Vec3,
+    forward: Vec3,
 }
 pub fn in_bounds(r: RegionId) -> bool {
     (0..5).contains(&r.x) && (0..5).contains(&r.z)
@@ -334,6 +337,9 @@ impl Valley {
             gate: Some(gate),
             published: 0,
             center: None,
+            last_player: None,
+            velocity: Vec3::ZERO,
+            forward: Vec3::ZERO,
         }
     }
     pub fn active(&self, r: RegionId) -> bool {
@@ -386,6 +392,29 @@ impl Valley {
             self.physics.synchronize();
         }
     }
+    pub(crate) fn observe(&mut self, p: Vec3, forward: Vec3) {
+        self.forward = forward;
+        if let Some(last) = self.last_player.replace(p) {
+            let delta = p - last;
+            self.velocity = if delta.length() > 2. {
+                Vec3::ZERO
+            } else {
+                self.velocity * 0.75 + delta * 15.
+            };
+        }
+    }
+    /// Predicted position four seconds ahead, in units of one 100 m cell.
+    /// The cone only affects ordering. Never drop an off-camera floor.
+    pub fn priority(&self, p: Vec3) -> sashiko::regions::Prefetch {
+        let r = id(p);
+        let center = Vec3::new((r.x - 2) as f32 * 100., 0., (r.z - 2) as f32 * 100.);
+        sashiko::regions::Prefetch {
+            offset: (p - center) * 0.01,
+            lookahead: self.velocity * 0.04,
+            forward: self.forward,
+            half_fov_cos: 0.71,
+        }
+    }
     pub(crate) fn prefetch(&mut self, p: Vec3) {
         let here = id(p);
         let mut dirty = false;
@@ -403,7 +432,7 @@ impl Valley {
                     dirty = true;
                 }
             }
-            for r in here.neighborhood().filter(|&r| in_bounds(r)) {
+            for r in self.priority(p).ordered(here).filter(|&r| in_bounds(r)) {
                 if self.regions.requests().any(|ticket| ticket.region() == r) {
                     continue;
                 }

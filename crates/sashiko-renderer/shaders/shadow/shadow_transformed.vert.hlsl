@@ -26,6 +26,11 @@ ShadowVertex main(
 ) {
     uint cascade = min(parameters.cascade_index, 3u);
     uint address = transform_address(parameters.first_transform, instance_id);
+    float morph = asfloat(transform_table.Load(address + 92u));
+    if (morph >= 1.) {
+        position.y = lerp(position.y,uv.x,morph-1.);
+        uv = position.xz*uv.y;
+    }
     float3 world = transform_position(load_transform_rows(address), position);
     ShadowVertex output;
     output.clip_position = project_vertex(camera.shadow_view_projection[cascade], world);

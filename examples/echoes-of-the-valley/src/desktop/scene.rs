@@ -31,8 +31,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use sashiko_renderer::model::{LodBlend, ScreenLod};
+fn fade(distance: f32, limit: f32) -> u8 {
+    (((limit - distance) / (limit * 0.14).max(1.)).clamp(0., 1.) * 255.).round() as u8
+}
 mod actors;
 mod effects;
+mod grove;
 mod landscape;
 mod post;
 mod stream;
@@ -50,7 +55,15 @@ impl Piece {
 }
 
 #[derive(Clone, Copy)]
+struct RockLod {
+    coarse: bool,
+    error: f32,
+    state: ScreenLod,
+    blend: LodBlend,
+}
+#[derive(Clone, Copy)]
 struct Placement {
+    rock: Option<RockLod>,
     o: RenderObject,
     pos: Vec3,
     near: f32,
@@ -213,6 +226,7 @@ impl Library {
 }
 
 pub struct View {
+    grove: Option<grove::Grove>,
     post: Post,
     fx: Option<effects::Effects>,
     lib: Library,
@@ -239,6 +253,7 @@ impl View {
         mut post: Post,
         clear_sky: bool,
         vfx: bool,
+        world: Option<&str>,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
         let shaders = folder.join("shaders");
@@ -327,6 +342,13 @@ impl View {
         } else {
             None
         };
+        let grove = grove::Grove::open(world)?;
+        if grove.is_some() {
+            assets = assets.with_world_programs(sashiko::world::WorldPrograms::import(
+                format,
+                |n| -> Result<_> { Ok(read(n)?) },
+            )?);
+        }
         assets.agx_lut = Some(&lut);
         let mut renderer = WindowRenderer::new_configured(
             window,
@@ -353,6 +375,7 @@ impl View {
             prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            grove,
             post,
             fx,
             lib,
@@ -392,9 +415,16 @@ impl View {
         self.cover.prepare(&mut assets);
         assets
     }
-    // WindowHost retries drawing without advancing the game. If an asset
-    // submission lost the last slot, retry only that work before the next draw.
-    // A newly published patch enters the visible set on the next normal sync.
+    // A long frame reduces speculative work for the next twelve frames.
+    pub fn pace(&mut self, interval: Duration) {
+        self.cover.pressure = if interval > Duration::from_millis(25) && self.cover.pressure == 0 {
+            12
+        } else {
+            self.cover.pressure.saturating_sub(1)
+        };
+    }
+    // WindowHost retries drawing without advancing the game. Retry only
+    // blocked work. A published patch enters the next normal visible set.
     pub fn retry_transfer(
         &mut self,
         g: &Game,
@@ -413,10 +443,14 @@ impl View {
         g: &Game,
         menu: &mut super::Menu,
         renderer: &mut WindowRenderer,
+        height: u32,
     ) -> Result<()> {
         let focus = menu.focus(g);
         let high = menu.settings.high;
         self.cover.update(g, focus, &mut self.lib, renderer)?;
+        if let Some(grove) = &mut self.grove {
+            grove.sync(g, focus)?;
+        }
         #[cfg(feature = "editor")]
         if let Some(e) = &mut menu.editor {
             self.cover.inspect(g, e);
@@ -424,7 +458,8 @@ impl View {
         }
         let v = &mut self.visible;
         v.clear();
-        self.cover.draw(g, focus, high, v);
+        let focal = height as f32 * 0.5 / 29_f32.to_radians().tan();
+        self.cover.draw(g, focus, high, focal, v);
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {
                 self.palette.draw(g.world.layout(), item, v);
@@ -496,6 +531,26 @@ impl View {
                     axis(Vec3::Z),
                 );
             }
+            if let Some(RockLod { coarse, blend, .. }) = item.rock {
+                if (coarse && blend.fine == 255) || (!coarse && blend.fine == 0) {
+                    continue;
+                }
+                o.transform = o.transform.with_lod_coverage(blend.fine, coarse);
+                o.casts_shadow &= coarse != blend.fine_shadow;
+                if coarse && blend.fine == 0 {
+                    let coverage = fade(d, item.far * scale);
+                    if coverage == 0 {
+                        continue;
+                    }
+                    o.transform = o.transform.with_lod_coverage(coverage, false);
+                }
+            } else {
+                let coverage = fade(d, item.far * scale);
+                if coverage == 0 {
+                    continue;
+                }
+                o.transform = o.transform.with_lod_coverage(coverage, false);
+            }
             v.push(o);
         }
         self.actors.animate(g, &mut self.lib.meshes, v)?;
@@ -551,6 +606,9 @@ impl View {
                 game.clock as f32 / 60.
             };
             frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
+        }
+        if let Some(grove) = &mut self.grove {
+            grove.draw(frame, game, menu.settings.high)?;
         }
         let effects = if let Some(fx) = &mut self.fx {
             let g = frame.graph();

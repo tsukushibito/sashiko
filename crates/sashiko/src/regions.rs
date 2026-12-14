@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod loader;
+mod scheduling;
 pub use loader::{LoaderStopped, RegionLoader};
+pub use scheduling::{Prefetch, StreamBudget, StreamCost};
 
 /// Stable horizontal grid coordinates, also suitable for saves with a local placement ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

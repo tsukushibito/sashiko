@@ -1,0 +1,144 @@
+use super::*;
+use crate::core::{ImageFormat, program::*};
+use crate::shader_assets::{self, ShaderFormat};
+
+const fn slot(binding: u32, kind: BindingType, size: u64, stages: ShaderStages) -> BindingLayout {
+    BindingLayout {
+        group: 0,
+        binding,
+        kind,
+        min_size: size,
+        stages,
+    }
+}
+impl WorldPrograms {
+    pub const MODULES: [&'static str; 9] = [
+        "world_init.comp",
+        "world_patch.comp",
+        "world_reset.comp",
+        "world_cull.comp",
+        "world_occlusion.comp",
+        "world_z.comp",
+        "world_reduce.comp",
+        "world.vert",
+        "world.frag",
+    ];
+
+    /// Load exactly the reviewed kernels. Each view reserves one 4096-slot page.
+    pub fn import<E: From<ShaderImportError>>(
+        format: ShaderFormat,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
+    ) -> Result<Self, E> {
+        use BindingType::*;
+        use ShaderStages as S;
+        let names = Self::MODULES;
+        let mut compute =
+            |i: usize, bindings: &[BindingLayout], groups: u32| -> Result<ManagedProgram, E> {
+                let name = names[i];
+                let bytes = read(name)?;
+                let shaders = shader_assets::module(format, name, &bytes, &[])?;
+                let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
+                let (workgroup_size, workgroups) = if groups == 0 {
+                    (
+                        [8, 8, 1],
+                        DispatchWorkgroups::Image2d {
+                            group: 1,
+                            binding: 0,
+                        },
+                    )
+                } else {
+                    ([64, 1, 1], DispatchWorkgroups::Fixed([groups, 1, 1]))
+                };
+                // SAFETY: private call sites below pair digest-pinned kernels with their exact
+                // bounded dispatch. Init/patch write disjoint lanes (block masked to 0..15).
+                // Each cull lane owns its history and appends at most once per bin. Atomic
+                // tickets modulo 4096 remain distinct even across u32 wrap. Depth reductions
+                // guard output tails and clamp every source coordinate to the bound view.
+                Ok(unsafe {
+                    ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                        entry: "main",
+                        workgroup_size,
+                        bindings,
+                        dispatch: DispatchContract {
+                            workgroups,
+                            bytes: &sizes,
+                        },
+                        shaders,
+                    })
+                }?)
+            };
+        let c = |b, k, s| slot(b, k, s, S::COMPUTE);
+        let init = compute(0, &[c(1, StorageRead, DATA), c(2, StorageWrite, DATA)], 64)?;
+        let patch = compute(
+            1,
+            &[
+                c(1, StorageRead, BLOCK),
+                c(2, StorageReadWrite, DATA),
+                c(3, Uniform, 16),
+            ],
+            4,
+        )?;
+        let reset = compute(2, &[c(0, StorageWrite, LIST)], (LIST / 256) as u32)?;
+        let slots = [
+            c(0, Uniform, CAMERA),
+            c(1, StorageReadWrite, DATA),
+            c(2, StorageReadWrite, LIST),
+            c(3, SampledImage, 0),
+        ];
+        let cull = compute(3, &slots[..3], 64)?;
+        let occlude = compute(4, &slots, 64)?;
+        let dst = BindingLayout {
+            group: 1,
+            ..c(0, StorageImageWrite(ImageFormat::Rgba16Float), 0)
+        };
+        let z = compute(5, &[c(0, SampledDepth, 0), dst], 0)?;
+        let reduce = compute(6, &[c(0, SampledImage, 0), dst], 0)?;
+        let vert = read(names[7])?;
+        let frag = read(names[8])?;
+        let shaders = shader_assets::raster(format, (names[7], names[8]), &vert, &frag, None, &[])?;
+        // SAFETY: the reviewed VS reads one float3. Bin, instance and resident
+        // slot indices are masked independently. The fragment only clips and shades.
+        let draw = unsafe {
+            ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                entry: "main",
+                vertex_stride: 12,
+                secondary_vertex_stride: 0,
+                vertex_attributes: &[VertexAttribute {
+                    stream: 0,
+                    location: 0,
+                    offset: 0,
+                    format: VertexFormat::Float32x3,
+                }],
+                parameters: RasterParameterLayout {
+                    size: 0,
+                    stages: S::EMPTY,
+                },
+                color_outputs: &[ImageFormat::Rgba16Float],
+                bindings: &[
+                    slot(0, Uniform, CAMERA, S::VERTEX),
+                    slot(1, StorageRead, DATA, S::VERTEX),
+                    slot(2, StorageRead, LIST, S::VERTEX),
+                ],
+                binding_bytes: &[CAMERA, DATA, LIST],
+                sampling_pairs: &[],
+                blend: BlendState::Replace,
+                depth: DepthState::Required {
+                    compare: CompareOp::Less,
+                    write: true,
+                    require_load: true,
+                },
+                shaders,
+            })
+        }?;
+        Ok(Self {
+            init,
+            patch,
+            reset,
+            cull,
+            occlude,
+            z,
+            reduce,
+            draw,
+        })
+    }
+}

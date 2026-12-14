@@ -193,5 +193,14 @@
   "reflect_compact_pbr_all_lights_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "reflect_compact_pbr_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
   "reflect_compact_half_pbr_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
-  "reflect_compact_pbr_all_lights_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders"
+  "reflect_compact_pbr_all_lights_transformed_indirect_shadow.frag": "crates/sashiko-renderer/standard-shaders",
+  "world_init.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_patch.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_reset.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_cull.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_occlusion.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_z.comp": "crates/sashiko-renderer/standard-shaders",
+  "world_reduce.comp": "crates/sashiko-renderer/standard-shaders",
+  "world.vert": "crates/sashiko-renderer/standard-shaders",
+  "world.frag": "crates/sashiko-renderer/standard-shaders"
 }

@@ -171,6 +171,11 @@ impl WindowRenderer {
             presenter,
             renderer: Renderer {
                 config,
+                world: frame_programs
+                    .world
+                    .as_ref()
+                    .map(|_| crate::world::State::new())
+                    .transpose()?,
                 temporal: frame_programs
                     .temporal
                     .as_ref()
@@ -558,6 +563,9 @@ impl WindowRenderer {
             let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
             let submission = frame.recording.submit()?;
+            if let Some(w) = frame.world {
+                w.accept(&submission)?;
+            }
             if let Some(h) = frame.temporal {
                 h.accept(&submission)?;
             }

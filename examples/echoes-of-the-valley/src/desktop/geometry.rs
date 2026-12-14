@@ -48,13 +48,16 @@ fn vert(p: Vec3, n: Vec3, uv: [f32; 2]) -> PbrVertex {
 }
 // The same slope must face the sun on both sides of the streaming boundary.
 fn terrain_vertex(p: Vec3, height: impl Fn(f32, f32) -> f32) -> PbrVertex {
+    terrain_sample(p, height, [p.x() / 5., p.z() / 5.])
+}
+fn terrain_sample(p: Vec3, height: impl Fn(f32, f32) -> f32, uv: [f32; 2]) -> PbrVertex {
     let (x, z) = (p.x(), p.z());
     let normal = Vec3::new(
         height(x - 1., z) - height(x + 1., z),
         2.,
         height(x, z - 1.) - height(x, z + 1.),
     );
-    vert(p, normal, [x / 5., z / 5.])
+    vert(p, normal, uv)
 }
 
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
@@ -91,13 +94,30 @@ pub fn proxy(i: usize) -> Result<MeshData> {
     Ok(MeshData::pbr(&v, &indices)?)
 }
 
+// Half-step vertices interpolate along the exact parent triangle diagonal
+// (south west to north east). Keep the shared perimeter fixed across cells.
+fn parent_height(points: &[Vec3], index: usize) -> f32 {
+    let (x, z) = (index % 51, index / 51);
+    if x == 0 || z == 0 || x == 50 || z == 50 {
+        return points[index].y();
+    }
+    let d = match (x % 2, z % 2) {
+        (1, 1) => 50,
+        (1, 0) => 1,
+        (0, 1) => 51,
+        _ => 0,
+    };
+    (points[index - d].y() + points[index + d].y()) * 0.5
+}
+
 pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
     let grid = &surface.grid;
     let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
         .vertices()
         .iter()
-        .map(|&p| terrain_vertex(p, ground))
+        .enumerate()
+        .map(|(i, &p)| terrain_sample(p, ground, [parent_height(grid.vertices(), i), 0.2]))
         .collect();
     // Partition the actual collider triangles. Both materials share positions and normals.
     let mut soil = Vec::new();
@@ -375,4 +395,26 @@ fn decode_mesh(raw: &[u8], expected: Option<(usize, usize)>) -> Result<MeshData>
         .map(u32::from_le_bytes)
         .collect::<Vec<_>>();
     Ok(MeshData::pbr(&v, &idx)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn morph_preserves_shared_boundary_and_matches_parent_diagonal() {
+        let points: Vec<_> = (0..51 * 51)
+            .map(|i| {
+                let (x, z) = ((i % 51) as f32, (i / 51) as f32);
+                Vec3::new(x, x * z + x * x + z * z, z)
+            })
+            .collect();
+        for i in [0, 1, 50, 51, 101, 51 * 50 + 5] {
+            assert_eq!(parent_height(&points, i), points[i].y());
+        }
+        assert_eq!(
+            parent_height(&points, 52),
+            (points[2].y() + points[102].y()) * 0.5
+        );
+        assert_eq!(parent_height(&points, 104), points[104].y());
+    }
 }

@@ -8,6 +8,58 @@ use crate::{
 use sashiko_renderer_core::graph::GraphError;
 use std::{collections::HashMap, sync::Arc};
 
+/// Per-view hysteresis for a pair of representations. Reset on identity or camera cuts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScreenLod {
+    fine: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LodBlend {
+    /// Complementary, screen-door coverage. Apply the same value to both objects.
+    pub fine: u8,
+    /// Only one mesh should cast a shadow, even during the blend.
+    pub fine_shadow: bool,
+}
+
+impl ScreenLod {
+    /// Perspective error in screen pixels. The caller supplies a conservative world
+    /// error (including model scale) and the current vertical focal length in pixels.
+    /// Near-plane intersections and uncertain arithmetic keep the detailed mesh.
+    pub fn select(
+        &mut self,
+        error: f32,
+        focal_pixels: f32,
+        depth: f32,
+        tolerance: f32,
+    ) -> LodBlend {
+        let ratio = error * focal_pixels / (depth * tolerance);
+        if !ratio.is_finite() || depth <= 0. || tolerance <= 0. || focal_pixels <= 0. || error < 0.
+        {
+            self.fine = Some(true);
+            return LodBlend {
+                fine: 255,
+                fine_shadow: true,
+            };
+        }
+        let fine = if ratio > 1.12 {
+            true
+        } else if ratio < 0.88 {
+            false
+        } else {
+            self.fine.unwrap_or(ratio >= 1.)
+        };
+        self.fine = Some(fine);
+        // Both sides converge at the ends of the blend band. Keep a
+        // conservative bias toward the existing mesh inside the deadband.
+        let mix = ((ratio - 1.) * 2. + if fine { 0.58 } else { 0.42 }).clamp(0., 1.);
+        LodBlend {
+            fine: (mix * 255.).round() as u8,
+            fine_shadow: fine,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ModelPart {
     pub mesh: MeshHandle,
@@ -231,6 +283,33 @@ mod tests {
         pipeline::{SceneAssets, ViewId},
         unlit_forward::IDENTITY,
     };
+
+    #[test]
+    fn lod_holds_shadow_owner_across_noise_and_converges_on_a_cut() {
+        let mut lod = ScreenLod::default();
+        let fine = lod.select(1., 100., 10., 2.);
+        assert_eq!(fine.fine, 255);
+        for d in [49., 52., 48., 51.] {
+            let b = lod.select(1., 100., d, 2.);
+            assert!(b.fine_shadow && b.fine > 0 && b.fine < 255);
+        }
+        let far = lod.select(1., 100., 120., 2.);
+        assert!(!far.fine_shadow && far.fine == 0);
+        assert!(!lod.select(1., 100., 49., 2.).fine_shadow);
+        assert_eq!(lod.select(1., 100., -1., 2.).fine, 255);
+        assert_eq!(lod.select(f32::NAN, 100., 10., 2.).fine, 255);
+    }
+    #[test]
+    fn overlapping_lods_share_geometry_but_have_distinct_draw_keys() {
+        let t = Transform::IDENTITY;
+        assert_ne!(
+            t.with_lod_coverage(128, false).instance_key(),
+            t.with_lod_coverage(128, true).instance_key()
+        );
+        assert_ne!(t.with_terrain_morph(0).instance_key(), t.instance_key());
+        assert_eq!(t.with_lod_coverage(255, false), t);
+        assert_eq!(t.with_lod_coverage(0, true), t);
+    }
 
     #[test]
     fn material_parts_and_coarse_lods_share_one_proxy_asset_per_instance() {

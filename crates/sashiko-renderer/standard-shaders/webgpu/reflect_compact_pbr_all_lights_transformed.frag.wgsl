@@ -3384,11 +3384,12 @@ struct PixelInput_0
     mirrored_1 : u32,
      lightmap_uv_1 : vec2<f32>,
     lightmap_slot_1 : u32,
+     pixel_2 : vec4<f32>,
      front_facing_1 : bool,
 };
 
 @fragment
-fn main( _S346 : pixelInput_0, @builtin(front_facing) front_facing_2 : bool) -> ShadedPixel_0
+fn main( _S346 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(front_facing) front_facing_2 : bool) -> ShadedPixel_0
 {
     post_diffuse_0 = _S224();
     post_specular_0 = _S225();
@@ -3401,13 +3402,22 @@ fn main( _S346 : pixelInput_0, @builtin(front_facing) front_facing_2 : bool) -> 
     _S347.mirrored_1 = _S346.mirrored_0;
     _S347.lightmap_uv_1 = _S346.lightmap_uv_0;
     _S347.lightmap_slot_1 = _S346.lightmap_slot_0;
+    _S347.pixel_2 = pixel_3;
     _S347.front_facing_1 = front_facing_2;
     var receiver_plane_1 : vec3<f32> = unit_or_0(cross(dpdx(_S347.world_position_1), dpdy(_S347.world_position_1)), vec3<f32>(0.0f, 0.0f, 0.0f));
-    var _S348 : bool = (_S347.front_facing_1) != ((_S347.mirrored_1) != u32(0));
+    var _S348 : bool = (_S347.front_facing_1) != ((((_S347.mirrored_1) & (u32(1)))) != u32(0));
     _S347.front_facing_1 = _S348;
     var sampled_0 : MaterialSample_0 = sample_material_0(_S347.world_normal_2, _S347.world_tangent_2, _S347.texcoord_2, _S348);
+    var transition_0 : u32 = ((_S347.mirrored_1) >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(_S347.pixel_2.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
     var surface_3 : Surface_0 = sampled_0.surface_0;
-    apply_lightmap_0(&(surface_3), _S347.lightmap_slot_1, _S348, _S347.lightmap_uv_1, _S347.world_position_1);
+    apply_lightmap_0(&(surface_3), _S347.lightmap_slot_1, _S347.front_facing_1, _S347.lightmap_uv_1, _S347.world_position_1);
     var brdf_1 : BrdfInputs_0 = make_brdf_inputs_0(_S347.world_position_1, surface_3);
     var color_0 : vec3<f32> = evaluate_lighting_0(_S347.world_position_1, surface_3, brdf_1, receiver_plane_1);
     var pixel_center_1 : vec2<f32> = vec2<f32>(0.0f);

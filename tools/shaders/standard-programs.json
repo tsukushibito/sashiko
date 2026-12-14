@@ -1496,6 +1496,57 @@
         "POST_SURFACE=2"
       ],
       "group": "standard"
+    },
+    "world_init.comp": {
+      "source": "visibility/world_update.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "world_patch.comp": {
+      "source": "visibility/world_update.comp.hlsl",
+      "defines": [
+        "PATCH=1"
+      ],
+      "group": "standard"
+    },
+    "world_reset.comp": {
+      "source": "visibility/world_reset.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "world_cull.comp": {
+      "source": "visibility/world_cull.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "world_occlusion.comp": {
+      "source": "visibility/world_cull.comp.hlsl",
+      "defines": [
+        "OCCLUSION=1"
+      ],
+      "group": "standard"
+    },
+    "world_z.comp": {
+      "source": "visibility/world_z.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "world_reduce.comp": {
+      "source": "visibility/world_z.comp.hlsl",
+      "defines": [
+        "REDUCE=1"
+      ],
+      "group": "standard"
+    },
+    "world.vert": {
+      "source": "visibility/world.vert.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "world.frag": {
+      "source": "visibility/world.frag.hlsl",
+      "defines": [],
+      "group": "standard"
     }
   },
   "groups": {
@@ -1526,7 +1577,8 @@
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",
-        "vfx/vfx.hlsli"
+        "vfx/vfx.hlsli",
+        "visibility/world.hlsli"
       ],
       "spirv_arguments": [
         "-spirv",

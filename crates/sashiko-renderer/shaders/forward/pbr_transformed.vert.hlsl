@@ -45,6 +45,12 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
     uint address = transform_address(parameters.first_transform, instance_id);
     TransformRows model = load_transform_rows(address);
     TransformRows normal = load_transform_rows(address + 48u);
+    // A terrain vertex carries its parent height and planar UV scale.
+    float2 uv = vertex.uv;
+    if (normal.z.w >= 1.) {
+        vertex.position.y = lerp(vertex.position.y,uv.x,normal.z.w-1.);
+        uv = vertex.position.xz*uv.y;
+    }
     float3 world = transform_position(model, vertex.position);
 
     PbrVertex output;
@@ -56,7 +62,9 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
     // front-face classification is restored in the fragment shader.
     float handedness = output.mirrored != 0u ? -vertex.tangent.w : vertex.tangent.w;
     output.world_tangent = float4(transform_direction(model, vertex.tangent.xyz), handedness);
-    output.texcoord = vertex.uv;
+    output.texcoord = uv;
+    // Bit 0 is still mirror parity. The two LODs share one threshold.
+    output.mirrored |= uint(normal.y.w) << 1;
 #ifdef RENDERER_LIGHTMAP
     output.lightmap_uv = vertex.surface_uv.xy;
     output.lightmap_slot = parameters.slot + (uint)vertex.surface_uv.z;

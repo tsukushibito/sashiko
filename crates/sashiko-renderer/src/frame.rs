@@ -157,6 +157,7 @@ pub(crate) struct FramePrograms {
     #[cfg(feature = "vfx")]
     pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
     pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
+    pub(crate) world: Option<crate::world::WorldPrograms>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
@@ -181,6 +182,7 @@ impl FramePrograms {
 
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
+    world: Option<Box<crate::world::State>>,
     temporal: Option<Box<crate::passes::temporal::History>>,
     config: StandardConfig,
     programs: FramePrograms,
@@ -298,6 +300,9 @@ impl Renderer {
         #[cfg(feature = "vfx")]
         if let Some(progs) = &programs.vfx {
             progs.reserve(prep, config.samples)?;
+        }
+        if let Some(w) = &programs.world {
+            w.reserve(prep, scene.extent, config.samples)?;
         }
         if let Some(post) = &programs.post {
             if config.display.is_none() {
@@ -465,6 +470,11 @@ impl Renderer {
             .transpose()?;
         Ok(Self {
             config,
+            world: frame_programs
+                .world
+                .as_ref()
+                .map(|_| crate::world::State::new())
+                .transpose()?,
             temporal: frame_programs
                 .temporal
                 .as_ref()
@@ -541,6 +551,9 @@ impl Renderer {
     }
     /// Set a discontinuous camera transform and discard prior temporal reuse.
     pub fn cut_camera(&mut self, view: crate::pbr::ViewInput) -> PipelineResult<()> {
+        if let Some(w) = &mut self.world {
+            w.cut();
+        }
         self.drawing.camera_cut(self.camera.id)?;
         if let Some(h) = self.temporal.as_mut() {
             h.cut();
@@ -607,6 +620,9 @@ impl Renderer {
             }
             if let Some(h) = self.temporal.as_mut() {
                 h.close(self.drawing.runtime())?;
+            }
+            if let Some(w) = self.world.as_mut() {
+                w.cut();
             }
             self.camera = camera;
             self.scene_extent = scene_extent;
@@ -804,6 +820,7 @@ impl Renderer {
             raw_film: None,
             post: None,
             standard_radiance,
+            world: self.world.as_deref_mut().map(crate::world::State::begin),
             temporal: self
                 .temporal
                 .as_deref_mut()
@@ -818,6 +835,9 @@ impl Renderer {
     }
 
     pub fn into_runtime(mut self) -> PipelineResult<Runtime> {
+        if let Some(w) = &mut self.world {
+            w.close(self.drawing.runtime())?;
+        }
         if let Some(eye) = &mut self.eye {
             eye.close(self.drawing.runtime())?;
         }
@@ -954,6 +974,7 @@ impl Drop for Capture {
 }
 
 pub struct Frame<'a> {
+    world: Option<&'a mut crate::world::State>,
     #[cfg(feature = "vfx")]
     vfx_overlays: usize,
     temporal: Option<&'a mut crate::passes::temporal::History>,
@@ -1042,6 +1063,22 @@ impl Frame<'_> {
     pub fn set_display_delta(&mut self, elapsed: Duration) {
         self.delta = Some(elapsed.as_secs_f32());
     }
+    /// Before drawing the scene, stage one page and return instance bytes
+    /// transferred this frame. A cancelled recording never publishes a revision.
+    pub fn set_world(
+        &mut self,
+        page: &crate::world::WorldPage,
+        view: crate::world::WorldView,
+    ) -> Result<usize, GraphError> {
+        let (Some(w), Some(p)) = (self.world.as_deref_mut(), self.programs.world.as_ref()) else {
+            return Err(GraphError::invalid_input("world programs not prepared"));
+        };
+        if self.linear.is_some() {
+            return Err(GraphError::invalid_input("set world before scene"));
+        }
+        w.update(self.recording.graph(), p, page, view)
+    }
+
     /// Camera and actual 3D resolution used for view-dependent extraction and LOD.
     pub fn scene_view(&self) -> &CameraView {
         &self.camera
@@ -1239,6 +1276,16 @@ impl Frame<'_> {
         let mut input = input;
         input.post = post;
         let images = self.recording.draw_scene(&camera, input)?;
+        if let (Some(w), Some(p)) = (self.world.as_deref_mut(), self.programs.world.as_ref()) {
+            w.draw(
+                self.recording.graph(),
+                p,
+                camera.camera,
+                input.sun,
+                images.color,
+                images.depth,
+            )?;
+        }
         #[cfg(feature = "window-capture")]
         {
             self.depth = images.depth;
@@ -1473,6 +1520,9 @@ impl Frame<'_> {
         };
         let pixels = self.graph().readback_image(READBACK, image)?;
         let accepted: FrameSubmission = self.recording.submit()?;
+        if let Some(w) = self.world {
+            w.accept(&accepted)?;
+        }
         if let Some(h) = self.temporal {
             h.accept(&accepted)?;
         }

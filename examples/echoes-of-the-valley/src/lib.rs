@@ -430,6 +430,7 @@ impl Game {
         if !self.world.update(self.player, self.clock) || !self.world.ready(self.player) {
             return false;
         }
+        self.world.observe(self.player, self.view.forward);
         if self.progress.won || self.dead > 0 {
             return true;
         }

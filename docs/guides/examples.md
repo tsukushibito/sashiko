@@ -41,6 +41,30 @@ python -B tools/echoes/package.py $run --with-editor
 
 このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。
 
+<a id="world-drawing"></a>
+
+### 「残響の谷」で植生の描画と区画転送を比べる
+
+以前の素材ディレクトリを使う場合も `prepare.py` を実行して、変換表に対応したシェーダーと新しい植生シェーダーを揃えます。素材の原本があれば `--offline` を使えます。
+
+| 引数 | 追加の草木の扱い |
+|---|---|
+| `--world gpu`（標準） | GPU で表示範囲、LOD、密度を判定し、材質と LOD ごとにまとめて間接描画します。 |
+| `--world cpu` | 同じ草木と描画方式で表示判定を CPU に移します。 |
+| `--world hiz` | GPU 判定に現在の深度による遮蔽を追加します。 |
+| `--world off` | 追加の植生レイヤーを省きます。既存の草、花、岩、樹木は残ります。 |
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.1"
+python -B tools/echoes/prepare.py $run
+cargo build --release --locked -p echoes-of-the-valley --features capture,editor
+foreach ($mode in "cpu","gpu","hiz","off") {
+    ./target/release/echoes-of-the-valley.exe --assets "$run/game" --user "$run/player" --mute --tour --stride 2 --frames 360 --gpu-profile --world $mode
+}
+```
+
+Vulkan では起動引数に `--vulkan` を加えます。`--gpu-profile` は計測のため提示ごとに GPU を待ちます。通常プレイの体感と長いフレームの調査はこの指定を外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。[実機での比較](../verification/current.md#world-drawing)
+
 <a id="camera-post"></a>
 
 ### 同じ場面でカメラの効果を比較する

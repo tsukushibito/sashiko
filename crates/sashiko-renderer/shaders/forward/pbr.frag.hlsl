@@ -21,7 +21,7 @@ struct PixelInput {
 #endif
     BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
     BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
-#if BISTRO_LOCAL_LIGHTS == 2 || defined(INDIRECT_SHADOW)
+#if BISTRO_LOCAL_LIGHTS == 2 || defined(INDIRECT_SHADOW) || defined(BISTRO_TRANSFORMED_DIRECTIONS)
     float4 pixel : SV_Position;
 #endif
     bool front_facing : SV_IsFrontFace;
@@ -39,7 +39,7 @@ float4 main(PixelInput input) : SV_Target0 {
     float2 depth_slope = float2(ddx(input.pixel.z), ddy(input.pixel.z));
 #endif
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
-    input.front_facing = input.front_facing != (input.mirrored != 0u);
+    input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
     MaterialSample sampled = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing
@@ -47,6 +47,14 @@ float4 main(PixelInput input) : SV_Target0 {
         , ceil(shadow_texel(0u, 1u).zw * 0.5) / shadow_texel(0u, 1u).zw
 #endif
     );
+#ifdef BISTRO_TRANSFORMED_DIRECTIONS
+    uint transition = input.mirrored >> 1;
+    if (transition != 0u) {
+        float rank = frac(52.982*frac(dot(floor(input.pixel.xy),float2(.06711,.00584))));
+        bool fine = rank < float(transition & 255u)/255.;
+        if (fine == ((transition & 256u) != 0u)) discard;
+    }
+#endif
     Surface surface = sampled.surface;
 #ifdef SHADOW_RECEIVER
     if (input.lightmap_slot == 0u) discard;

@@ -84,6 +84,7 @@ pub mod shader_plan;
 pub mod unlit_forward;
 #[cfg(feature = "vfx")]
 pub mod vfx;
+pub mod world;
 
 /// Recovery actions for capacity failures during asset preparation.
 pub use sashiko_renderer_core::capacity::{CapacityRecovery, RuntimeCapacityError};

@@ -398,12 +398,20 @@ fn main( _S36 : pixelInput_0, @builtin(position) pixel_3 : vec4<f32>, @builtin(f
     _S37.lightmap_slot_1 = _S36.lightmap_slot_0;
     _S37.pixel_2 = pixel_3;
     _S37.front_facing_1 = front_facing_2;
-    var _S38 : bool = (_S37.front_facing_1) != ((_S37.mirrored_1) != u32(0));
+    var _S38 : bool = (_S37.front_facing_1) != ((((_S37.mirrored_1) & (u32(1)))) != u32(0));
     _S37.front_facing_1 = _S38;
     var _S39 : vec4<f32> = shadow_texel_0(u32(0), u32(1));
     var _S40 : vec2<f32> = ceil(_S39.zw * vec2<f32>(0.5f));
     var _S41 : vec4<f32> = shadow_texel_0(u32(0), u32(1));
     var sampled_0 : MaterialSample_0 = sample_material_0(_S37.world_normal_2, _S37.world_tangent_2, _S37.texcoord_2, _S38, _S40 / _S41.zw);
+    var transition_0 : u32 = ((_S37.mirrored_1) >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(_S37.pixel_2.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
     if((_S37.lightmap_slot_1) == u32(0))
     {
         discard;

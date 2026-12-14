@@ -25,6 +25,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/current.md#standard-renderer-jobs) |
 | 最初のゲームの完成像と直近の実装順を知りたい | [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md) |
 | 「残響の谷」を遊ぶ、配置を編集する、Windows 版を作る | [起動と操作](guides/examples.md#echoes-of-the-valley)・[ゲームの構成](design/open-world-action.md#echoes)・[実機での検証](verification/current.md#echoes) |
+| 広域描画の計画と仮想ジオメトリの設計を確認し、植生の表示を比較する | [Phase 6 の統合計画](design/open-world-action.md#world-drawing)・[仮想ジオメトリ](design/open-world-action.md#virtual-geometry)・[比較手順](guides/examples.md#world-drawing)・[実機での比較](verification/current.md#world-drawing) |
 | オープンワールドの開発計画を確認し、3 区画の往復を試したい | [Phase 1〜7 と実行手順](design/open-world-action.md)・[区画の再訪、メモリと時間的 AA の検証](verification/current.md#open-world) |
 | ゲーム用の素材を取り込み、配布・差し替えたい | [Rust での装備の取込と配布](guides/tooling.md#equipment-cook)、[既存エンジンの比較、オフラインと実行時の責務、規模別の受け入れ条件](design/asset-pipeline.md) |
 | Git worktree で大型の素材を扱いたい | [原本の選択取得、変換済みデータの共有、worktree 別の世代管理と受け入れ条件](design/asset-pipeline.md#worktree-storage) |

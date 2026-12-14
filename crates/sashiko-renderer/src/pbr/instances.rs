@@ -154,6 +154,39 @@ impl Transform {
         self.normal[0][3] < 0.
     }
 
+    /// Standard transformed Forward/Deferred camera pass. Supply the same
+    /// threshold to the fine and coarse objects and omit zero-coverage objects.
+    /// Choose one shadow caster separately. Skip zero coverage on the CPU when possible.
+    #[must_use]
+    pub fn with_lod_coverage(mut self, fine: u8, coarse: bool) -> Self {
+        self.normal[1][3] = if (!coarse && fine == 255) || (coarse && fine == 0) {
+            0.
+        } else if !coarse && fine == 0 {
+            // Nonzero transition with a zero threshold rejects every fragment.
+            512.
+        } else if coarse {
+            256. + fine as f32
+        } else {
+            fine as f32
+        };
+        self
+    }
+
+    /// Standard PBR and CSM terrain layout. Vertices carry [parent height,
+    /// planar UV scale] in UV0. The local bounds must contain both surfaces.
+    #[must_use]
+    pub fn with_terrain_morph(mut self, parent_weight: u8) -> Self {
+        self.normal[2][3] = 1. + parent_weight as f32 / 255.;
+        self
+    }
+
+    pub(crate) fn instance_key(self) -> ([[u32; 4]; 3], [u32; 2]) {
+        (
+            self.model_key(),
+            [self.normal[1][3].to_bits(), self.normal[2][3].to_bits()],
+        )
+    }
+
     /// Encode the canonical 96-byte transform record.
     pub fn encode(self) -> [u8; TRANSFORM_BYTES] {
         let mut bytes = [0; TRANSFORM_BYTES];

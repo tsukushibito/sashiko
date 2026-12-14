@@ -19,6 +19,8 @@ use std::{
     ops::Range,
 };
 
+type InstanceKey = ([[u32; 4]; 3], [u32; 2]);
+
 mod classification;
 pub(crate) use classification::material_casts_shadow;
 mod geometry;
@@ -186,7 +188,7 @@ pub struct StandardPipeline {
     casters: [Vec<pbr::Draw>; pbr::CASCADE_COUNT],
     shadow_capsules: Vec<pbr::ShadowCapsule>,
     transforms: Vec<Transform>,
-    transform_indices: HashMap<[[u32; 4]; 3], u32>,
+    transform_indices: HashMap<InstanceKey, u32>,
     connected: Vec<Draw>,
     classification: classification::Classification,
     auto_jobs: Option<StandardJobPolicy>,
@@ -647,7 +649,7 @@ impl StandardPipeline {
                 material,
             };
             let command = if let Some(transform) = draw.transform {
-                let key = transform.model_key();
+                let key = transform.instance_key();
                 let index = if let Some(&index) = self.transform_indices.get(&key) {
                     index
                 } else {

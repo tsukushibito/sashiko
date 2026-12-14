@@ -1089,11 +1089,19 @@ fn main( _S117 : pixelInput_0, @builtin(position) pixel_4 : vec4<f32>, @builtin(
     _S118.pixel_3 = pixel_4;
     _S118.front_facing_1 = front_facing_2;
     var depth_slope_1 : vec2<f32> = vec2<f32>(dpdx(_S118.pixel_3.z), dpdy(_S118.pixel_3.z));
-    var _S119 : bool = (_S118.front_facing_1) != ((_S118.mirrored_1) != u32(0));
+    var _S119 : bool = (_S118.front_facing_1) != ((((_S118.mirrored_1) & (u32(1)))) != u32(0));
     _S118.front_facing_1 = _S119;
     var _S120 : MaterialSample_0 = sample_material_0(_S118.world_normal_2, _S118.world_tangent_2, _S118.texcoord_2, _S119);
     var surface_1 : Surface_0 = _S120.surface_0;
     apply_lightmap_0(&(surface_1), _S118.lightmap_slot_1, _S119, _S118.lightmap_uv_1, _S118.world_position_1, _S118.pixel_3.xyz, depth_slope_1);
+    var transition_0 : u32 = ((_S118.mirrored_1) >> (u32(1)));
+    if(transition_0 != u32(0))
+    {
+        if(((fract(52.98199844360351562f * fract(dot(floor(_S118.pixel_3.xy), vec2<f32>(0.06711000204086304f, 0.00584000023081899f))))) < (f32((transition_0 & (u32(255)))) / 255.0f)) == (((transition_0 & (u32(256)))) != u32(0)))
+        {
+            discard;
+        }
+    }
     var result_2 : GBuffer_0;
     result_2.base_metallic_0 = vec4<f32>(surface_1.base_color_0, surface_1.metallic_0);
     result_2.normal_roughness_0 = vec4<f32>(oct_encode_0(surface_1.normal_0), surface_1.roughness_0, pack_geometric_normal_0(surface_1.geometric_normal_0));

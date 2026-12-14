@@ -108,6 +108,12 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Reserve a resident vegetation page and material/LOD indirect bins.
+    pub fn with_world_programs(mut self, programs: crate::world::WorldPrograms) -> Self {
+        self.frame_programs.world = Some(programs);
+        self
+    }
+
     /// Prepare compute, indirect draws and reserved world / overlay capacity.
     #[cfg(feature = "vfx")]
     pub fn with_vfx_programs(mut self, programs: crate::vfx::VfxPrograms) -> Self {
