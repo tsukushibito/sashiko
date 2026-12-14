@@ -1,10 +1,12 @@
 """Small, redistributable fixtures. No NVIDIA assets or GPU required."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 import numpy as np
 from cook import composite_eye, curvature, geometry, mips
-from evaluate import metrics
+from evaluate import check_conditions, metrics
+from reference import SIZE, reference_rows
 from optics import diffusion_table, lid_contact
 from performance import summarize
 from shots import conditions
@@ -39,6 +41,24 @@ class CookTests(unittest.TestCase):
         shots = list(conditions())
         self.assertEqual(len({s["name"] for s in shots}), 48)
         self.assertTrue(all(s["model"] == "ira" for s in shots if "eye" in s["name"]))
+
+    def test_reject_changed_camera_and_stale_reference_order(self):
+        shots = list(conditions())[:2]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for shot in shots:
+                capture = dict(shot=dict(shot, heads=1, ambient=1), extent=SIZE, lamp=False)
+                path = root / (shot["name"] + ".json")
+                path.write_text(json.dumps(capture), encoding="ascii")
+            check_conditions(root, shots)
+            capture["shot"]["eye"] = [0., 0., 0.]
+            path.write_text(json.dumps(capture), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "mismatched eye"):
+                check_conditions(root, shots)
+            (root / "shots.txt").write_text(reference_rows(shots), encoding="ascii")
+            check_conditions(root, shots)
+            with self.assertRaisesRegex(ValueError, "reference conditions"):
+                check_conditions(root, shots[::-1])
 
     def test_flat_diffusion_recovers_lambert_and_a_red_terminator(self):
         table = diffusion_table(64)

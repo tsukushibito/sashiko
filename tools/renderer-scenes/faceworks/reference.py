@@ -122,6 +122,15 @@ def displayed(rgb):
     return np.rint(255 * (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06)).astype("uint8")
 
 
+def reference_rows(shots):
+    rows = []
+    for shot in shots:
+        coords = [x * 100 for x in (*shot["eye"], *shot["target"])]
+        rows.append(" ".join(map(str, [int(shot["model"] == "lee"), *coords,
+                                       shot["fov"], *shot["light"]])))
+    return "\n".join(rows)
+
+
 def run(work, rebuild):
     src = checkout(work)
     build = work / "reference-build"
@@ -131,12 +140,7 @@ def run(work, rebuild):
     shots = list(conditions())
     dest = work / "nvidia"
     dest.mkdir(exist_ok=True)
-    rows = []
-    for shot in shots:
-        coords = [x * 100 for x in shot["eye"] + shot["target"]]
-        rows.append(" ".join(map(str, [int(shot["model"] == "lee"), *coords,
-                                       shot["fov"], *shot["light"]])))
-    (dest / "shots.txt").write_text("\n".join(rows), encoding="ascii")
+    (dest / "shots.txt").write_text(reference_rows(shots), encoding="ascii")
     subprocess.run([exe], cwd=dest, check=True, timeout=150,
                    env=dict(os.environ, FACEWORKS_MEDIA=str(src / "samples/media") + "\\"))
     for i, shot in enumerate(shots):

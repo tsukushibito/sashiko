@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from reference import SIZE, displayed
+from reference import SIZE, displayed, reference_rows
 from shots import conditions
 
 BACKGROUND = np.float16(13 / 255)
@@ -108,8 +108,42 @@ def average(shots):
     return summary
 
 
+def review(work, results):
+    """Keep all images local and reuse the already computed per-shot scores."""
+    for name in [results["reference"], *results["variants"]]:
+        if Path(name).name != name or name in ("", ".", "..") or "/" in name or "\\" in name:
+            raise ValueError("review expects capture directory names directly under work")
+    template = Path(__file__).with_name("review.html").read_text(encoding="utf8")
+    data = json.dumps(results, allow_nan=False).replace("<", "\\u003c")
+    (work / "review.html").write_text(template.replace("__DATA__", data), encoding="utf8")
+
+
+def check_conditions(folder, shots):
+    """Reject stale reference inputs and mismatched camera or light settings."""
+    rows = folder / "shots.txt"
+    if rows.is_file():
+        if rows.read_text(encoding="ascii").splitlines() != reference_rows(shots).splitlines():
+            raise ValueError(f"reference conditions changed: {rows}")
+        return
+    for shot in shots:
+        path = folder / (shot["name"] + ".json")
+        capture = json.loads(path.read_bytes())
+        actual = capture["shot"]
+        if (tuple(capture["extent"]) != SIZE or capture["lamp"] or
+                actual["heads"] != 1 or actual["ambient"] != 1 or
+                any(actual[k] != shot[k] for k in ("model", "name"))):
+            raise ValueError(f"wrong capture settings: {path}")
+        for key in ("eye", "target", "fov", "light"):
+            if (np.shape(actual[key]) != np.shape(shot[key]) or
+                    not np.allclose(actual[key], shot[key], atol=1e-7, rtol=1e-6)):
+                raise ValueError(f"mismatched {key}: {path}")
+
+
 def evaluate(work, reference, candidates, out, jobs):
-    names = [s["name"] for s in conditions()]
+    shots = list(conditions())
+    for directory in (reference, *candidates):
+        check_conditions(work / directory, shots)
+    names = [s["name"] for s in shots]
     cv2.setNumThreads(1)
 
     def compare(name):
@@ -130,6 +164,7 @@ def evaluate(work, reference, candidates, out, jobs):
         result["variants"][label] = dict(groups=groups, shots=shots)
         print(label, groups["all"]["foreground"])
     out.write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf8")
+    return result
 
 
 if __name__ == "__main__":
@@ -139,5 +174,8 @@ if __name__ == "__main__":
     parser.add_argument("--reference", default="nvidia")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--review", action="store_true", help="write work/review.html with a split view")
     args = parser.parse_args()
-    evaluate(args.work, args.reference, args.candidates, args.output or args.work / "metrics.json", args.jobs)
+    data = evaluate(args.work, args.reference, args.candidates, args.output or args.work / "metrics.json", args.jobs)
+    if args.review:
+        review(args.work, data)
