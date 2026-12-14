@@ -129,6 +129,11 @@
       "defines": [],
       "group": "standard"
     },
+    "ui.frag": {
+      "source": "canvas/ui.frag.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "shadow.vert": {
       "source": "shadow/shadow.vert.hlsl",
       "defines": [],
@@ -241,6 +246,44 @@
       ],
       "group": "standard",
       "inline_cb7": true
+    },
+    "character.vert": {
+      "source": "forward/character.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true,
+      "inline_cb7": true
+    },
+    "character_small.vert": {
+      "source": "forward/character.vert.hlsl",
+      "defines": [
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "native_only": true,
+      "inline_cb7": true
+    },
+    "character.frag": {
+      "source": "forward/character.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "character_all_lights.frag": {
+      "source": "forward/character.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "character_forward_plus.frag": {
+      "source": "forward/character.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard",
+      "native_only": true
     },
     "pbr_transformed.vert": {
       "source": "forward/pbr_transformed.vert.hlsl",
@@ -1568,6 +1611,9 @@
     "standard": {
       "includes": [
         "post/bloom/bloom.hlsli",
+        "forward/character_vertex.hlsli",
+        "material/character_skin.hlsli",
+        "material/character_eye.hlsli",
         "lighting/diffuse_brdf.hlsli",
         "geometry/direction_scale.hlsli",
         "lighting/eon_balance.hlsli",

@@ -1,6 +1,8 @@
 #ifndef PBR_TRANSFORMS_HLSLI
 #define PBR_TRANSFORMS_HLSLI
 
+#include "direction_scale.hlsli"
+
 // Read-only six-row records. The descriptor declares the full initialized
 // prefix matching the compiled table length, independently of draw operands.
 #ifndef RENDERER_TRANSFORM_RECORDS
@@ -41,6 +43,20 @@ float3 transform_linear(TransformRows rows, float3 value) {
     precise float3 xy = x + y;
     precise float3 xyz = xy + z;
     return xyz;
+}
+
+float3 transform_direction(TransformRows rows, float3 value) {
+    uint magnitude = max(max_direction_magnitude(rows.x.xyz),
+        max(max_direction_magnitude(rows.y.xyz), max_direction_magnitude(rows.z.xyz)));
+    int shift = extreme_direction_shift(magnitude);
+    if (shift != 0) {
+        // Apply one common factor across rows and vertices so perspective
+        // interpolation preserves the original direction field.
+        rows.x.xyz = shift_direction(rows.x.xyz, shift);
+        rows.y.xyz = shift_direction(rows.y.xyz, shift);
+        rows.z.xyz = shift_direction(rows.z.xyz, shift);
+    }
+    return transform_linear(rows, value);
 }
 
 float3 transform_position(TransformRows rows, float3 value) {

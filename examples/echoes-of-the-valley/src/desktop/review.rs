@@ -1,7 +1,8 @@
 //! Separate Windows host for authoring. Uses the game's streams, collision
 //! and display path, without ticking the adventure or opening a save slot.
 use super::*;
-use echoes_of_the_valley::valley::{self, Layout, world};
+pub(crate) mod studio;
+use crate::valley::{self, Layout, world};
 use sashiko::{
     asset::{Digest, world::Layers},
     authoring::review::Viewpoint,
@@ -10,27 +11,9 @@ use sashiko::{
     window::{KeyCode, WindowControls},
 };
 use sashiko_renderer::{CapturePlane, pipeline::CameraView};
-use serde::Deserialize;
+use sashiko_world_review::RenderRequest as Request;
 use serde_json::json;
-use std::{collections::VecDeque, fs, io::BufWriter};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    base: PathBuf,
-    candidate: Option<PathBuf>,
-    output: PathBuf,
-    viewpoint: Viewpoint,
-    #[serde(default)]
-    shots: VecDeque<Shot>,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Shot {
-    viewpoint: Viewpoint,
-    after: bool,
-}
+use std::{fs, io::BufWriter};
 
 struct Version {
     revision: Digest,
@@ -148,6 +131,7 @@ fn check(p: Viewpoint) -> Result<()> {
 }
 
 struct Viewer {
+    studio: bool,
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
     view: scene::View,
@@ -250,7 +234,7 @@ impl Viewer {
             return Err("review requires native-resolution depth".into());
         }
         let camera = camera(self.pose)?;
-        let map = self.view.selection(&self.game, camera, depth)?;
+        let (map, generated) = self.view.selection(&self.game, camera, depth)?;
         let version = if self.after {
             self.candidate.as_ref().ok_or("missing candidate")?
         } else {
@@ -270,6 +254,7 @@ impl Viewer {
             "viewpoint":self.pose,"clip_from_world":camera.camera.clip_from_world(),
             "viewport":[0,0,extent[0],extent[1]],"focus_cell":[cell.x,cell.z],
             "grid":world::grid(),"placements":version.layers.placements,"exposure_ev":-13,
+            "generated":generated,
             "backend":self.backend,
         });
         let pending = dir.join("frame.json.tmp");
@@ -301,7 +286,7 @@ impl WindowGame<Controls3d> for Viewer {
         if self.receive(input)? {
             return Ok(());
         }
-        if !self.batch && !self.requested {
+        if !self.studio && !self.batch && !self.requested {
             let old = self.pose;
             if std::mem::take(&mut input.reset) {
                 self.pose = Viewpoint {
@@ -362,22 +347,52 @@ impl WindowGame<Controls3d> for Viewer {
         if self.requested && self.changed.elapsed() > Duration::from_secs(55) {
             return Err("detailed terrain or assets did not become ready".into());
         }
-        self.title();
+        if !self.studio {
+            self.title();
+        }
         Ok(())
     }
 
     fn draw(&mut self) -> Result<Presentation> {
+        self.render(None, None)
+    }
+    fn presented(&mut self, interval: Duration) {
+        self.view.pace(interval);
+    }
+}
+impl Viewer {
+    fn render(
+        &mut self,
+        surface: Option<(
+            &sashiko_world_review::studio::Desk,
+            &mut sashiko_world_review::desktop::Textures,
+        )>,
+        snapshot: Option<u64>,
+    ) -> Result<Presentation> {
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
-            self.view.draw(frame, None, &self.game, &self.menu)
+            if surface.as_ref().is_none_or(|(d, _)| d.scene().visible) {
+                self.view.draw(frame, None, &self.game, &self.menu)?;
+            }
+            if let Some((desk, textures)) = surface {
+                textures.draw(frame, desk)?;
+            }
+            Ok(())
         };
-        let outcome = if self.requested
+        let outcome = if let Some(tag) = snapshot {
+            self.renderer
+                .draw_with_capture(tag, CapturePlane::DisplayColor, draw)?
+        } else if self.requested
             && self.ready >= 2
             && self.inflight.is_none()
             && self.renderer.capture_available()
         {
             let result = self.renderer.draw_with_capture(
                 self.serial,
-                CapturePlane::DisplayAndDepth,
+                if self.studio {
+                    CapturePlane::SceneColorAndDepth
+                } else {
+                    CapturePlane::DisplayAndDepth
+                },
                 draw,
             )?;
             if !self.renderer.capture_available() {
@@ -396,106 +411,148 @@ impl WindowGame<Controls3d> for Viewer {
             }
         })
     }
-    fn presented(&mut self, interval: Duration) {
-        self.view.pace(interval);
+    fn close(mut self) -> Result<()> {
+        self.view.drain(&mut self.renderer)?;
+        let mut runtime = self.renderer.into_runtime()?;
+        self.view.close(&mut runtime)?;
+        validation(runtime)
+    }
+
+    fn open(
+        assets: &Path,
+        request: Request,
+        vulkan: bool,
+        native: Arc<NativeWindow>,
+        studio: bool,
+    ) -> Result<Self> {
+        let mut base = Version::read(&request.base)?;
+        let mut candidate = request
+            .candidate
+            .as_deref()
+            .map(Version::read)
+            .transpose()?;
+        let pose = request.viewpoint;
+        check(pose)?;
+        if !pose.overhead && pose.layer != sashiko_world_review::ReviewLayer::Surface {
+            let reference = base.layers.biomes.clone().ok_or("missing biome map")?;
+            for version in std::iter::once(&mut base).chain(candidate.iter_mut()) {
+                let landscape = Arc::make_mut(
+                    version
+                        .layout
+                        .landscape
+                        .as_mut()
+                        .ok_or("missing landscape")?,
+                );
+                landscape.colors = Some(Arc::new(sashiko_world_review::landscape::Colors::new(
+                    &landscape.map,
+                    &reference,
+                    pose.layer,
+                )?));
+            }
+        }
+        for shot in &request.shots {
+            check(shot.viewpoint)?;
+            if shot.viewpoint.extent != pose.extent
+                || shot.viewpoint.layer != pose.layer
+                || shot.viewpoint.overhead
+                || shot.after && candidate.is_none()
+            {
+                return Err("invalid comparison sequence".into());
+            }
+        }
+        let count = request.shots.len();
+        if !studio {
+            fs::create_dir(&request.output)?;
+        }
+        let mut game = Game::new(Progress::default());
+        game.world.set_layout(base.layout.clone())?;
+        if count > 0 {
+            native.set_resizable(false);
+        }
+        let mut config = WindowRendererConfig::new(2usize.try_into()?);
+        let backend = if vulkan {
+            config.presentation.max_frames = 1;
+            RuntimeConfig::Vulkan(Default::default())
+        } else {
+            RuntimeConfig::D3D12(Default::default())
+        };
+        // Fixed exposure and FXAA: no jitter, history, moving actors or overlays.
+        let comparison = candidate.as_ref().unwrap_or(&base);
+        let mut output = camera(pose)?;
+        if studio {
+            output.extent = native.inner_size().into();
+        }
+        let (mut view, mut renderer) = scene::View::open(
+            assets,
+            &base.layout,
+            Some(&comparison.layout),
+            studio.then_some(pose.extent),
+            native.clone(),
+            backend,
+            config,
+            output,
+            &super::resolution::Settings {
+                fxaa: true,
+                ..Default::default()
+            },
+            scene::Post::open(assets, None, true)?,
+            false,
+            false,
+            None,
+        )?;
+        if studio {
+            renderer.set_scene_extent(Some(pose.extent), view.assets())?;
+        }
+        renderer.prepare_capture(view.assets(), true)?;
+        Ok(Viewer {
+            studio,
+            native,
+            view,
+            renderer,
+            game,
+            base,
+            candidate,
+            request,
+            pose,
+            menu: Menu {
+                #[cfg(feature = "editor")]
+                editor: None,
+                page: Page::Play,
+                from: Page::Play,
+                row: 0,
+                pad: false,
+                settings: Settings::default(),
+                has_save: false,
+            },
+            ready: 0,
+            after: false,
+            batch: count > 0,
+            written: 0,
+            title: None,
+            serial: 1,
+            requested: false,
+            inflight: None,
+            changed: Instant::now(),
+            backend: if vulkan { "vulkan" } else { "d3d12" },
+        })
     }
 }
 
-pub(super) fn run(assets: &Path, file: &Path, vulkan: bool) -> Result<()> {
-    let request: Request = serde_json::from_slice(&fs::read(file)?)?;
-    let base = Version::read(&request.base)?;
-    let candidate = request
-        .candidate
-        .as_deref()
-        .map(Version::read)
-        .transpose()?;
-    let pose = request.viewpoint;
-    check(pose)?;
-    for shot in &request.shots {
-        check(shot.viewpoint)?;
-        if shot.viewpoint.extent != pose.extent || shot.after && candidate.is_none() {
-            return Err("invalid comparison sequence".into());
-        }
-    }
+pub(crate) fn run(assets: &Path, request: Request, vulkan: bool) -> Result<()> {
     let count = request.shots.len();
-    fs::create_dir(&request.output)?;
-    let mut game = Game::new(Progress::default());
-    game.world.set_layout(base.layout.clone())?;
     let mut host = WindowHost::open(
         "Sashiko   /   残響の谷   読込中",
-        pose.extent,
+        request.viewpoint.extent,
         Controls3d::default(),
         Duration::from_secs(20),
     )?;
-    let native = host.window();
-    if count > 0 {
-        native.set_resizable(false);
-    }
-    let mut config = WindowRendererConfig::new(2usize.try_into()?);
-    let backend = if vulkan {
-        config.presentation.max_frames = 1;
-        RuntimeConfig::Vulkan(Default::default())
-    } else {
-        RuntimeConfig::D3D12(Default::default())
-    };
-    // Fixed exposure and FXAA: no jitter, history, moving actors or overlays.
-    let comparison = candidate.as_ref().unwrap_or(&base);
-    let (mut view, mut renderer) = scene::View::open(
-        assets,
-        &base.layout,
-        Some(&comparison.layout),
-        native.clone(),
-        backend,
-        config,
-        camera(pose)?,
-        &super::resolution::Settings {
-            fxaa: true,
-            ..Default::default()
-        },
-        scene::Post::open(assets, None, true)?,
-        false,
-        false,
-        None,
-    )?;
-    renderer.prepare_capture(view.assets(), true)?;
-    let mut viewer = Viewer {
-        native,
-        view,
-        renderer,
-        game,
-        base,
-        candidate,
-        request,
-        pose,
-        menu: Menu {
-            #[cfg(feature = "editor")]
-            editor: None,
-            page: Page::Play,
-            from: Page::Play,
-            row: 0,
-            pad: false,
-            settings: Settings::default(),
-            has_save: false,
-        },
-        ready: 0,
-        after: false,
-        batch: count > 0,
-        written: 0,
-        title: None,
-        serial: 1,
-        requested: false,
-        inflight: None,
-        changed: Instant::now(),
-        backend: if vulkan { "vulkan" } else { "d3d12" },
-    };
+    let mut viewer = Viewer::open(assets, request, vulkan, host.window(), false)?;
     viewer.next(host.input())?;
     let result = host.run(&mut viewer, None, Duration::from_secs(60));
-    viewer.view.drain(&mut viewer.renderer)?;
-    let mut runtime = viewer.renderer.into_runtime()?;
-    viewer.view.close(&mut runtime)?;
-    validation(runtime)?;
+    let written = viewer.written;
+    viewer.close()?;
     result?;
-    if viewer.written < count {
+    if written < count {
         return Err("incomplete review capture".into());
     }
     Ok(())

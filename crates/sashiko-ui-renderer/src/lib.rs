@@ -10,6 +10,7 @@ use sashiko_renderer::{
 use sashiko_ui::{DisplayList, ImageId, Paint, Rect};
 
 pub mod atlas;
+pub mod surface;
 
 pub struct ResolvedImage {
     pub view: ImageView,
@@ -31,11 +32,18 @@ pub struct Programs<'a> {
 
 #[derive(Debug)]
 pub enum RecordError {
+    MissingStyledProgram,
     Capacity { required: usize },
     MissingImage(ImageId),
     InvalidGeometry,
     Graph(GraphError),
 }
+impl std::fmt::Display for RecordError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UI recording failed: {self:?}")
+    }
+}
+impl std::error::Error for RecordError {}
 
 pub struct UiRenderer {
     layers: Vec<Layer>,
@@ -89,6 +97,10 @@ impl UiRenderer {
                 continue;
             };
             let (paint, rect) = match draw.paint {
+                Paint::Rounded { .. }
+                | Paint::Line { .. }
+                | Paint::Texture { .. }
+                | Paint::Distance { .. } => return Err(RecordError::MissingStyledProgram),
                 Paint::Fill(color) => (canvas::Paint::Color(color), scissor),
                 Paint::Image(id) => {
                     let source = resolve(id).ok_or(RecordError::MissingImage(id))?;

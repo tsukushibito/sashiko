@@ -1,5 +1,5 @@
 use super::geometry::*;
-use echoes_of_the_valley::{Game, valley::*};
+use crate::{Game, valley::*};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -54,6 +54,8 @@ impl Piece {
 
 #[derive(Clone, Copy)]
 struct Placement {
+    #[cfg(feature = "review")]
+    generated: u64,
     rock: Option<RockLod>,
     o: RenderObject,
     pos: Vec3,
@@ -64,16 +66,37 @@ struct Placement {
 struct Maps {
     images: BTreeMap<&'static str, ManagedImage>,
     environment: EnvironmentMaps,
+    roots: [Option<sashiko::asset::Digest>; 2],
 }
 
 impl Maps {
     fn load(
         folder: &Path,
         renderer: &mut WindowRenderer,
+        worlds: [Option<&world::Landscape>; 2],
+        peak: world::Population,
         fx: Option<&effects::Effects>,
+        #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
         let mut raw = vec![];
+        let roots = worlds.map(|m| m.map(|w| w.revision));
+        for (scene, name) in worlds.into_iter().zip(["base-surface", "proposed-surface"]) {
+            use sashiko::asset::vt::PageProducer;
+            if let Some(scene) = scene {
+                let pages = scene.archive.layout();
+                let [w, h] = pages.extent();
+                raw.push((
+                    name,
+                    ImageDesc::rgba8(w, h),
+                    scene.surface_page(pages.root())?,
+                    0,
+                ));
+            }
+        }
+        let virtual_terrain = roots.iter().any(Option::is_some);
         for name in [
+            "ground",
+            "ground-normal",
             "gravelly_sand",
             "gravelly_sand-normal",
             "cliff_side",
@@ -81,12 +104,19 @@ impl Maps {
             "glyphs",
             "valley-fx",
             "bush",
+            "bark",
+            "needles",
             "trunk",
             "crown",
             "boulder",
             "traveller",
         ] {
             if name == "valley-fx" && fx.is_none() {
+                continue;
+            }
+            if name.starts_with("ground") && !virtual_terrain
+                || name.starts_with("gravelly_sand") && virtual_terrain
+            {
                 continue;
             }
             let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
@@ -131,12 +161,16 @@ impl Maps {
             ));
         }
         let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
-        stream::reserve_images(&mut descs);
+        stream::reserve_images(&mut descs, virtual_terrain);
+        #[cfg(feature = "review")]
+        if let Some(extent) = studio {
+            sashiko_world_review::desktop::Textures::reserve(&mut descs, extent);
+        }
         let s = PbrParams::default().samplers;
         if renderer
             .replace_asset_reservations(
                 "valley maps",
-                &stream::buffers(),
+                &stream::buffers(peak, virtual_terrain),
                 &descs,
                 &[s.base_color, s.normal, s.orm, s.emissive],
             )?
@@ -173,6 +207,7 @@ impl Maps {
         Ok(Self {
             images,
             environment,
+            roots,
         })
     }
 }
@@ -183,6 +218,48 @@ struct Library {
     maps: Maps,
 }
 impl Library {
+    fn terrain(
+        &mut self,
+        scene: &world::Landscape,
+        detail: Option<([u16; 2], &ManagedImage)>,
+    ) -> Result<MaterialHandle> {
+        use sashiko::asset::vt::{PageKey, PageProducer};
+        use sashiko_renderer::material::TerrainParams;
+        let i = self
+            .maps
+            .roots
+            .iter()
+            .position(|&r| r == Some(scene.revision))
+            .ok_or("VT generation not prepared")?;
+        let root = &self.maps.images[["base-surface", "proposed-surface"][i]];
+        let layout = scene.archive.layout();
+        let key = detail.map_or(layout.root(), |(xy, _)| PageKey::leaf(xy));
+        let (page, image) = layout
+            .resolve(key, |k| {
+                if k == layout.root() {
+                    Some(root)
+                } else {
+                    detail.map(|(_, image)| image)
+                }
+            })
+            .ok_or("missing resident VT root")?;
+        let transform = |page| -> Result<[f32; 4]> {
+            let [sx, sz, ox, oz] = layout.transform(page)?;
+            // Terrain UV repeats every 5 m and starts at world zero.
+            Ok([sx * 0.05, sz * 0.05, ox + 2.5 * sx, oz + 2.5 * sz])
+        };
+        Ok(self.materials.create_terrain(TerrainParams {
+            albedo: self.maps.images["ground"].snapshot().clone(),
+            normal_roughness: self.maps.images["ground-normal"].snapshot().clone(),
+            page: image.snapshot().clone(),
+            root: root.snapshot().clone(),
+            page_uv: transform(page)?,
+            root_uv: transform(layout.root())?,
+            gutter: layout.gutter(),
+            normal_strength: 0.7,
+            visualize: scene.is_diagnostic(),
+        })?)
+    }
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
         let [r, g, b] = color;
         let mut p = PbrParams::color([r, g, b, 1.]);
@@ -196,7 +273,7 @@ impl Library {
                 p.factors.normal_scale = 0.65;
             }
         }
-        if matches!(name, "bush" | "traveller") {
+        if matches!(name, "bush" | "traveller" | "needles") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -225,6 +302,7 @@ pub struct View {
     fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
+    instances: usize,
     cover: stream::Cover,
     palette: landscape::Palette,
     air: [temporal::Atmosphere; 3],
@@ -239,6 +317,7 @@ pub struct View {
 }
 #[cfg(feature = "review")]
 pub struct Review {
+    picks: Vec<(u64, usize)>,
     pub fov_y: f32,
     pub terrain_only: bool,
     pub after: bool,
@@ -250,6 +329,7 @@ impl View {
         folder: &Path,
         layout: &Layout,
         #[cfg(feature = "review")] comparison: Option<&Layout>,
+        #[cfg(feature = "review")] studio: Option<[u32; 2]>,
         window: Arc<sashiko::window::NativeWindow>,
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
@@ -261,6 +341,25 @@ impl View {
         world: Option<&str>,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
+        // A view prepares one set of image and ground mesh classes. A mixed
+        // pair would need both the procedural and virtual terrain resources.
+        #[cfg(feature = "review")]
+        if comparison.is_some_and(|other| other.landscape.is_some() != layout.landscape.is_some()) {
+            return Err("cannot compare worlds with different terrain formats".into());
+        }
+        #[cfg(feature = "review")]
+        let second = comparison
+            .and_then(|other| other.landscape.as_deref())
+            .filter(|v| Some(*v) != layout.landscape.as_deref());
+        #[cfg(not(feature = "review"))]
+        let second = None;
+        let worlds = [layout.landscape.as_deref(), second];
+        let peak = worlds
+            .into_iter()
+            .flatten()
+            .map(|s| s.peak)
+            .fold(world::Population::default(), world::Population::union);
+        let instances = landscape::instances(peak);
         let shaders = folder.join("shaders");
         let read = |n: &str| {
             std::fs::read(
@@ -277,9 +376,13 @@ impl View {
         let fxaa = reconstruction.uses_fxaa(
             post.active && post.quality == sashiko::post_process::PostProcessQuality::Low,
         );
-        let output = SdrOutput::display(fxaa);
+        #[cfg(feature = "review")]
+        let output_fxaa = fxaa && studio.is_none();
+        #[cfg(not(feature = "review"))]
+        let output_fxaa = fxaa;
+        let output = SdrOutput::display(output_fxaa);
         let mut config = StandardConfig::new(camera.extent);
-        config.fxaa = fxaa;
+        config.fxaa = output_fxaa;
         config.display = Some(CameraDisplay {
             curve: ToneCurve::AgX,
             mode: ExposureMode::Fixed(-13.),
@@ -292,6 +395,23 @@ impl View {
         });
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
+        let canvas = FrameCanvas::import(
+            format,
+            Some(&read(CanvasFragment::Image.module())?),
+            Some(&read(CanvasFragment::Fill.module())?),
+        )?;
+        #[cfg(feature = "review")]
+        let canvas = if studio.is_some() {
+            let shader = read(OutputFragment::Sdr(SdrOutput::display(fxaa)).module())?;
+            canvas.with_surface(sashiko_world_review::desktop::native_program(
+                format,
+                fxaa,
+                &shader,
+                sashiko_world_review::studio::UI_DRAWS,
+            )?)
+        } else {
+            canvas
+        };
         let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[])
             .with_render_scale(reconstruction.scale)
             .with_render_scale_options(reconstruction.alternatives())
@@ -306,11 +426,7 @@ impl View {
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
             )?)
-            .with_frame_canvas(FrameCanvas::import(
-                format,
-                Some(&read(CanvasFragment::Image.module())?),
-                Some(&read(CanvasFragment::Fill.module())?),
-            )?);
+            .with_frame_canvas(canvas);
         if post.active {
             let p = sashiko::post_process::PostProcessPrograms::import(
                 &post.profile,
@@ -321,8 +437,8 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
-        let traveller = echoes_of_the_valley::Traveller::motions()
-            .load_mesh(|key| std::fs::read(folder.join(key)))?;
+        let traveller =
+            crate::Traveller::motions().load_mesh(|key| std::fs::read(folder.join(key)))?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
@@ -334,7 +450,7 @@ impl View {
                 format,
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
-                landscape::INSTANCES + 256,
+                instances + 256,
                 &[traveller.skin().vertices.len().try_into()?],
             )?
         } else {
@@ -383,7 +499,15 @@ impl View {
             window_config,
             |_| Ok(()),
         )?;
-        let maps = Maps::load(folder, &mut renderer, fx.as_ref())?;
+        let maps = Maps::load(
+            folder,
+            &mut renderer,
+            worlds,
+            peak,
+            fx.as_ref(),
+            #[cfg(feature = "review")]
+            studio,
+        )?;
         let mut lib = Library {
             meshes,
             materials,
@@ -394,16 +518,22 @@ impl View {
         #[cfg(feature = "review")]
         let review = if let Some(other) = comparison {
             let mut alternate = [None; 25];
+            let ground = if let Some(scene) = second {
+                lib.terrain(scene, None)?
+            } else {
+                palette.soil
+            };
             for (i, slot) in alternate.iter_mut().enumerate() {
                 if layout.changed(other, cell(i)) {
                     let proxy = lib
-                        .shape(proxy(i, other)?, palette.soil)?
+                        .shape(proxy(i, other)?, ground)?
                         .object(Transform::IDENTITY);
                     prepared.push(proxy);
                     *slot = Some(proxy);
                 }
             }
             Some(Review {
+                picks: Vec::with_capacity(instances),
                 fov_y: super::VERTICAL_FOV,
                 terrain_only: false,
                 after: false,
@@ -412,14 +542,15 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, palette)?;
+        let cover = stream::Cover::open(&mut lib, folder, palette, peak)?;
         palette.prepare(&mut prepared);
         let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
         prepared.extend(landscape.iter().map(|v| v.o));
         let visible = Vec::with_capacity(
-            prepared.len() + landscape::INSTANCES + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
+            prepared.len() + instances + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            instances,
             #[cfg(feature = "review")]
             review,
             grove,
@@ -466,7 +597,7 @@ impl View {
             &mut self.lib.materials,
             &self.prepared,
         );
-        assets.reserve_pbr_instances(landscape::INSTANCES);
+        assets.reserve_pbr_instances(self.instances);
         self.cover.prepare(&mut assets);
         assets
     }
@@ -556,7 +687,12 @@ impl View {
         for item in &mut self.landscape[25..] {
             view.append(item, v);
         }
-        self.cover.draw_placements(&view, v);
+        self.cover.draw_placements(
+            &view,
+            v,
+            #[cfg(feature = "review")]
+            self.review.as_mut(),
+        );
         #[cfg(feature = "review")]
         if self.review.is_some() {
             return Ok(());
@@ -583,8 +719,7 @@ impl View {
                 .lighting(game, id(menu.focus(game)))
                 .unwrap_or(&self.lib.maps.environment),
         );
-        // Blend by camera location, keeping distant ridges in cool air and
-        // passing through amber dust near the western ruins.
+        // Use the same world-space mixture as the surface under the camera.
         let eye = game.view.eye;
         if self.post.active {
             let eye = frame.scene_view().camera.eye();
@@ -608,8 +743,19 @@ impl View {
             };
             frame.set_post_process(lens)?;
         }
-        let dust = 1. - dist(eye, [-158., 42.]) / 125.;
-        let mist = 1. - dist(eye, [160., 10.]) / 96.;
+        let (dust, mist) = game
+            .world
+            .layout()
+            .landscape
+            .as_ref()
+            .and_then(|scene| scene.map.sample([eye.x(), eye.z()]))
+            .map(|sample| {
+                (
+                    sample.property("dust").clamp(0., 1.),
+                    sample.property("mist").clamp(0., 1.),
+                )
+            })
+            .unwrap_or((0., 0.));
         let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
         frame.set_atmosphere(
             self.air[0]
@@ -669,8 +815,12 @@ impl View {
         game: &Game,
         camera: CameraView,
         depth: &[u8],
-    ) -> Result<sashiko::authoring::review::Selection> {
+    ) -> Result<(
+        sashiko::authoring::review::Selection,
+        Vec<sashiko_world_review::landscape::Instance>,
+    )> {
         let mut map = sashiko::authoring::review::Selection::new(camera, depth)?;
+        let mut instances = vec![];
         for i in 0..25 {
             if let Some(s) = game.world.surface(cell(i))
                 && self.cover.ready(game, cell(i))
@@ -681,7 +831,7 @@ impl View {
                 )?;
             }
         }
-        if self.review.as_ref().is_some_and(|s| !s.terrain_only) {
+        if let Some(state) = self.review.as_ref().filter(|s| !s.terrain_only) {
             let mut parts = Vec::with_capacity(3);
             let layout = game.world.layout();
             for (i, &item) in layout.items().iter().enumerate() {
@@ -691,8 +841,32 @@ impl View {
                     map.placement(i.try_into()?, &self.lib.meshes, &parts)?;
                 }
             }
+            let mut ordinals = BTreeMap::new();
+            for i in 0..25 {
+                if !game.world.active(cell(i)) {
+                    continue;
+                }
+                for (item, rule) in layout.generated(cell(i)).filter(|(_, r)| !r.ground_cover) {
+                    ordinals.insert(
+                        item.id,
+                        u16::try_from(layout.items().len() + instances.len())?,
+                    );
+                    instances.push(sashiko_world_review::landscape::Instance::new(item, rule));
+                }
+            }
+            // Project exactly the drawn instances, including sway and both
+            // rock LODs during a transition. The captured D32 resolves occlusion.
+            for (id, index) in &state.picks {
+                if let Some(&ordinal) = ordinals.get(id) {
+                    map.placement(
+                        ordinal,
+                        &self.lib.meshes,
+                        std::slice::from_ref(&self.visible[*index]),
+                    )?;
+                }
+            }
         }
-        Ok(map)
+        Ok((map, instances))
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
         self.lib.meshes.release_gpu(rt)?;

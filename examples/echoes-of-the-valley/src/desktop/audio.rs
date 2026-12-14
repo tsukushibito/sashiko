@@ -1,5 +1,5 @@
 use super::Result;
-use echoes_of_the_valley::{
+use crate::{
     Game, Sound,
     streaming::{
         AMBIENT, AMBIENT_FILE, AMBIENT_PCM, AUDIO_IO, FLOOR, Kind, Lease, Loaded, Stage, Streams,
@@ -113,7 +113,7 @@ impl Ambient {
             }
         }
         if self.region.requests().next().is_none()
-            && echoes_of_the_valley::valley::in_bounds(here)
+            && crate::valley::in_bounds(here)
             && self.io.available() != 0
             && let Some(lease) = streams.request(Kind::Ambient, AMBIENT, AMBIENT_FILE, FLOOR)?
         {
@@ -262,7 +262,7 @@ impl Music {
     // A full tail queue still needs the renderer to advance, so only wait on I/O.
     #[cfg(all(feature = "qa", feature = "capture"))]
     pub(super) fn offline_stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
-        let here = echoes_of_the_valley::valley::id(p);
+        let here = crate::valley::id(p);
         let start = std::time::Instant::now();
         loop {
             self.stream(p, streams)?;
@@ -281,11 +281,8 @@ impl Music {
         }
     }
     pub fn stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
-        self.ambient.update(
-            &mut self.mixer,
-            echoes_of_the_valley::valley::id(p),
-            streams,
-        )
+        self.ambient
+            .update(&mut self.mixer, crate::valley::id(p), streams)
     }
     #[cfg(feature = "capture")]
     pub fn report(&self) {
@@ -352,7 +349,7 @@ mod tests {
         let mut block = [[0.; 2]; 512];
         let deadline = Instant::now() + Duration::from_secs(5);
         for i in 0..=TAILS {
-            let here = echoes_of_the_valley::valley::cell(i);
+            let here = crate::valley::cell(i);
             while ambient.region.active(here).is_none() {
                 ambient.update(&mut control, here, &streams)?;
                 assert!(Instant::now() < deadline);
@@ -361,7 +358,7 @@ mod tests {
             render.render(&mut block);
         }
         assert_eq!(ambient.tails.len(), TAILS);
-        let next = echoes_of_the_valley::valley::cell(TAILS + 1);
+        let next = crate::valley::cell(TAILS + 1);
         let held = streams.usage().reserved;
         ambient.update(&mut control, next, &streams)?;
         assert!(ambient.region.active(next).is_none());

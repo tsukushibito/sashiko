@@ -8,7 +8,7 @@
 
 - [Sashiko ゲームエンジン設計](design/game-engine.md)
 - [Sashiko 独自の 3D 物理エンジンの設計方針](design/physics.md)
-- [ゲーム本編の GUI フレームワーク設計方針](design/gui-framework.md)
+- [Sashiko UI の設計と制作ツールへの適用](design/gui-framework.md)
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
 

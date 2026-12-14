@@ -4,7 +4,161 @@ use sashiko::asset::{
     Digest,
     world::{Grid, Layers, Limits},
 };
-use std::{io, path::Path};
+use sashiko::asset::{
+    vt::{PageArchive, PageKey, PageProducer, RuntimePages},
+    world::{BiomeMap, Snapshot},
+};
+use std::{io, path::Path, sync::Arc};
+
+/// The region loader and render worker hold the same immutable version.
+#[derive(Clone, Debug)]
+pub struct Landscape {
+    #[cfg(feature = "review")]
+    pub colors: Option<Arc<sashiko_world_review::landscape::Colors>>,
+    pub revision: Digest,
+    pub map: Arc<BiomeMap>,
+    pub archive: Arc<PageArchive>,
+    pub peak: Population,
+}
+impl PartialEq for Landscape {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+    }
+}
+impl Eq for Landscape {}
+
+pub const SURFACE_SIDE: u16 = 128;
+pub const SURFACE_GUTTER: u8 = 2;
+pub const TUFTS: usize = 4800;
+pub const CLUSTERS: usize = 400;
+pub const PROP_LIMIT: usize = 64;
+pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
+
+/// One prepared class per kind, shared across every cell that can be
+/// streamed into the same view (including both sides of a comparison).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Population {
+    pub props: usize,
+    pub grass: usize,
+    pub flowers: usize,
+}
+impl Population {
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            props: self.props.max(other.props),
+            grass: self.grass.max(other.grass),
+            flowers: self.flowers.max(other.flowers),
+        }
+    }
+}
+
+impl Landscape {
+    pub fn is_diagnostic(&self) -> bool {
+        #[cfg(feature = "review")]
+        {
+            self.colors.is_some()
+        }
+        #[cfg(not(feature = "review"))]
+        {
+            false
+        }
+    }
+    fn check(map: &BiomeMap) -> io::Result<Population> {
+        if map.materials() != MATERIALS {
+            return Err(io::Error::other(
+                "terrain palette does not match the valley",
+            ));
+        }
+        for rule in map.rules() {
+            let supported = if rule.ground_cover {
+                matches!(rule.asset.as_str(), "grass" | "flowers")
+            } else {
+                super::Prop::from_asset(&rule.asset).is_some()
+            };
+            if !supported {
+                return Err(io::Error::other(format!(
+                    "unsupported valley scatter asset for {}",
+                    rule.id
+                )));
+            }
+        }
+        let mut peak = Population::default();
+        for i in 0..25 {
+            let cell = [i % 5, i / 5];
+            let (mut props, mut grass, mut flowers) = (0, 0, 0);
+            for g in map.generated(cell) {
+                if !(0.1..=4.).contains(&g.scale) {
+                    return Err(io::Error::other("valley scatter scale outside 0.1..4"));
+                }
+                match map.rules()[g.rule as usize].asset.as_str() {
+                    "grass" => grass += 1,
+                    "flowers" => flowers += 1,
+                    _ => props += 1,
+                }
+            }
+            if props > PROP_LIMIT || grass > TUFTS || flowers > CLUSTERS {
+                return Err(io::Error::other(format!(
+                    "scatter capacity exceeded in {cell:?}: props {props}/{PROP_LIMIT}, grass {grass}/{TUFTS}, flowers {flowers}/{CLUSTERS}"
+                )));
+            }
+            peak = peak.union(Population {
+                props,
+                grass,
+                flowers,
+            });
+        }
+        Ok(peak)
+    }
+    /// Orthographic runtime mask pass. The same project roads that reserve
+    /// space for the player expose compacted sand in the dry lowlands.
+    pub fn surface_page(&self, key: PageKey) -> io::Result<Vec<u8>> {
+        let source = self.archive.as_ref();
+        let mut bytes = vec![0; source.layout().bytes()];
+        let overlay = |[u, v]: [f32; 2], p: &mut [u8]| {
+            let x = u * 100. - 250.;
+            let z = v * 100. - 250.;
+            #[cfg(feature = "review")]
+            if let Some(colors) = &self.colors {
+                let rgb = colors
+                    .color([x, z])
+                    .map(|n| (255. * (f32::from(n) / 255.).powf(2.2)).round() as u8);
+                p[..3].copy_from_slice(&rgb);
+                return;
+            }
+            let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
+            let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
+            let trail = (f32::from(p[3]) * compacted).round() as u8;
+            p[3] -= trail;
+            p[0] = p[0].saturating_add(trail);
+        };
+        RuntimePages { source, overlay }.produce(key, &mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
+    let mut layout = Layout::from_layers(&snapshot.layers)?;
+    if let Some(map) = &snapshot.layers.biomes {
+        let peak = Landscape::check(map)?;
+        let archive = snapshot
+            .surface
+            .clone()
+            .ok_or_else(|| io::Error::other("valley surface pages missing"))?;
+        let pages = archive.layout();
+        if pages.side() != SURFACE_SIDE || pages.gutter() != SURFACE_GUTTER {
+            return Err(io::Error::other("incorrect valley VT page layout"));
+        }
+        layout.landscape = Some(Arc::new(Landscape {
+            #[cfg(feature = "review")]
+            colors: None,
+            revision: snapshot.revision,
+            peak,
+            map: map.clone(),
+            archive,
+        }));
+    }
+    Ok(layout)
+}
 
 pub fn grid() -> Grid {
     Grid {
@@ -23,29 +177,111 @@ pub const LIMITS: Limits = Limits {
 };
 
 pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
-    let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
-    Ok((revision, Layout::from_layers(&layers)?))
+    let snapshot = Layers::open(root, &grid(), LIMITS)?;
+    Ok((snapshot.revision, from_snapshot(&snapshot)?))
+}
+
+#[cfg(feature = "review-cli")]
+pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
+    struct ValleyFields(Layout);
+    impl sashiko::asset::world::biome::EnvironmentProvider for ValleyFields {
+        fn elevation(&self, [x, z]: [f32; 2]) -> f32 {
+            self.0.height(x, z)
+        }
+        fn allows(
+            &self,
+            rule: &sashiko::asset::world::biome::ScatterRule,
+            [x, z]: [f32; 2],
+            scale: f32,
+        ) -> bool {
+            let origin = super::Vec3::new(x, 0., z);
+            let margin = if rule.ground_cover { 0.4 } else { scale };
+            if rule.ground_cover {
+                if (x.abs() + z - 194.).abs() < 1.8
+                    || x.abs() < 2.5
+                    || super::dist(origin, super::ARENA) < 27.
+                {
+                    return false;
+                }
+            } else if super::on_road(origin, margin) {
+                return false;
+            }
+            layout::editable([(x * 0.5).round() as i16, (z * 0.5).round() as i16])
+                && self.0.items().iter().all(|p| {
+                    super::dist(origin, [p.x.into(), p.z.into()]) > f32::from(p.scale) + margin
+                })
+        }
+        fn field(&self, key: &str, [x, z]: [f32; 2]) -> io::Result<f32> {
+            match key {
+                "trail_distance" => {
+                    Ok((x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2)
+                }
+                _ => Err(io::Error::other(format!(
+                    "unknown valley environment field {key}"
+                ))),
+            }
+        }
+    }
+    let mut layers = source.layers.clone();
+    if let Some(biomes) = &source.biomes {
+        let fields = ValleyFields(Layout::from_layers(&layers)?);
+        let paging = biomes
+            .catalog
+            .paging
+            .ok_or_else(|| io::Error::other("missing valley surface paging"))?;
+        if paging.side != SURFACE_SIDE || paging.gutter != SURFACE_GUTTER {
+            return Err(io::Error::other("incorrect valley VT page layout"));
+        }
+        let map = biomes.bake(&grid(), &fields)?;
+        Landscape::check(&map)?;
+        layers.biomes = Some(Arc::new(map));
+    }
+    Ok(layers)
+}
+
+#[cfg(feature = "review-cli")]
+pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
+    let layout = Layout::from_layers(layers)?;
+    Ok(layout
+        .items()
+        .iter()
+        .map(|&item| {
+            let p = layout.position(item);
+            [p.x(), p.y(), p.z()]
+        })
+        .collect())
 }
 
 #[cfg(feature = "review")]
 pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
-    let (revision, layers) = Layers::open(root, &grid(), LIMITS)?;
-    Ok((revision, Layout::from_layers(&layers)?, layers))
+    let snapshot = Layers::open(root, &grid(), LIMITS)?;
+    Ok((
+        snapshot.revision,
+        from_snapshot(&snapshot)?,
+        snapshot.layers,
+    ))
 }
 
-#[cfg(feature = "world-tools")]
+#[cfg(feature = "review-cli")]
 pub fn edit(
-    base: &Layers,
+    draft: sashiko::asset::world::WorldSource,
+    original: Option<&BiomeMap>,
     operations: &[sashiko::authoring::world::Operation],
-) -> io::Result<Layers> {
-    Layout::from_layers(base)?;
-    let result = sashiko::authoring::world::apply(base, operations, Layout::edit_terrain)
-        .map_err(io::Error::other)?;
-    Layout::from_layers(&result)?;
+) -> io::Result<sashiko::asset::world::WorldSource> {
+    Layout::from_layers(&draft.layers)?;
+    let result = sashiko::authoring::world::apply(
+        draft,
+        &grid(),
+        original,
+        operations,
+        Layout::edit_terrain,
+    )
+    .map_err(io::Error::other)?;
+    Layout::from_layers(&result.layers)?;
     Ok(result)
 }
 
-#[cfg(all(test, feature = "world-tools"))]
+#[cfg(all(test, feature = "review-cli"))]
 mod tests {
     use super::*;
     use crate::valley::{Valley, at};
@@ -55,6 +291,14 @@ mod tests {
 
     fn command(s: &str) -> Operation {
         serde_json::from_str(s).unwrap()
+    }
+
+    fn edit(base: &Layers, operations: &[Operation]) -> io::Result<Layers> {
+        let source = sashiko::asset::world::WorldSource {
+            layers: base.clone(),
+            biomes: None,
+        };
+        Ok(super::edit(source, None, operations)?.layers)
     }
 
     #[test]

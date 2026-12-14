@@ -1,5 +1,5 @@
 //! Deterministic input source for both the window and the CPU-only executable.
-use echoes_of_the_valley::{Game, Input, Progress, route::Pilot, valley::Layout};
+use crate::{Game, Input, Progress, route::Pilot, valley::Layout};
 use sashiko::{app::Replay, save::SaveData};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,21 +17,29 @@ struct Start {
     progress: Progress,
     #[serde(default)]
     layout: Layout,
+    #[serde(default)]
+    world_revision: Option<sashiko::asset::Digest>,
 }
 
 impl Start {
     fn restore(&self, game: &mut Game, require_current: bool) -> io::Result<()> {
         self.layout.validate()?;
-        if self.layout != *game.world.layout() {
+        let world = game.world.layout();
+        if self.world_revision != world.landscape.as_ref().map(|l| l.revision) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "replay requires the recorded world generation",
+            ));
+        }
+        let layout = self.layout.clone().with_landscape(world);
+        if layout != *world {
             if require_current {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "layout differs from the recording; omit --layout to use the embedded placements",
                 ));
             }
-            game.world
-                .set_layout(self.layout.clone())
-                .map_err(io::Error::other)?;
+            game.world.set_layout(layout).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -68,6 +76,7 @@ impl Tour {
                     Start {
                         progress: game.progress,
                         layout: game.world.layout().clone(),
+                        world_revision: game.world.layout().landscape.as_ref().map(|l| l.revision),
                     },
                     rate,
                     Vec::with_capacity(30000),
@@ -158,7 +167,7 @@ impl Tour {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echoes_of_the_valley::valley::{Placed, Prop};
+    use crate::valley::{Placed, Prop};
 
     #[test]
     fn input_recording_carries_the_collision_layout_and_checks_explicit_override() {
@@ -176,12 +185,7 @@ mod tests {
             .unwrap();
         initial
             .layout
-            .sculpt(
-                [30., 192.],
-                8.,
-                2.,
-                echoes_of_the_valley::valley::Brush::Raise,
-            )
+            .sculpt([30., 192.], 8., 2., crate::valley::Brush::Raise)
             .unwrap();
         let original = serde_json::to_vec(&initial).unwrap();
         let saved: Start = serde_json::from_slice(&original).unwrap();

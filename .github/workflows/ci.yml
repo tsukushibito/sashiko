@@ -132,7 +132,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: python -m pip install -r tools/bistro/requirements.txt -r tools/sashiko-asset-cook/python/motion/requirements.txt
+      - run: python -m pip install -r tools/bistro/requirements.txt -r tools/sashiko-asset-cook/python/motion/requirements.txt -r tools/renderer-scenes/faceworks/requirements.txt
+      - name: Test character maps and comparison metrics with synthetic inputs
+        run: python -B tools/renderer-scenes/faceworks/test_cook.py
       - run: python -B -m unittest discover -s tools/bistro -p 'test_*.py'
       - name: Test Tracy planning, identity, and disk-backed zone analysis without GPU access
         run: python -B -m unittest discover -s tools/tracy -p 'test_*.py'
@@ -440,9 +442,8 @@ jobs:
       - name: Verify world cooking, selection, partial adoption and recovery
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         run: |
-          python -m pip install -r tools/world_review/requirements.txt
-          cargo test --locked --no-default-features -p sashiko -p sashiko-asset -p echoes-of-the-valley --features echoes-of-the-valley/qa,echoes-of-the-valley/world-tools,sashiko/world-review --lib --bins -- world:: authoring::review qa::
-          python -B -m unittest discover -s tools/world_review
+          cargo test --locked --no-default-features -p sashiko -p sashiko-asset -p echoes-of-the-valley --features echoes-of-the-valley/qa,echoes-of-the-valley/review-studio,sashiko/world-review --lib --bins -- world:: authoring::review qa::
+          cargo test --locked --no-default-features -p echoes-of-the-valley --features qa,review-studio --test review
       - name: Verify scene editing, writer recovery and cooked clip sampling
         if: matrix.backend == 'cpu'
         shell: pwsh
@@ -476,6 +477,9 @@ jobs:
       - name: Test windowed event-loop contracts without a GPU
         if: runner.os == 'Windows' && matrix.backend == 'vulkan,d3d12,presentation'
         run: cargo test --locked -p sashiko-renderer-core --example windowed --no-default-features --features vulkan,d3d12,presentation
+      - name: Check native World Review input, composition and GPU test targets
+        if: runner.os == 'Windows' && matrix.backend == 'vulkan,d3d12,presentation'
+        run: cargo clippy --locked --no-default-features --all-targets -p echoes-of-the-valley -p sashiko-world-review -p sashiko-ui-renderer --features echoes-of-the-valley/review,echoes-of-the-valley/qa -- -D warnings
       - name: Exercise the CPU Graph composition examples
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         shell: pwsh
@@ -496,12 +500,12 @@ jobs:
           cargo check --locked -p sashiko-renderer --example pbr_forward --no-default-features --features $env:BACKEND
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p sashiko-renderer --test pbr_gpu --no-default-features --features $env:BACKEND
-      - name: Test the native scene viewer
+      - name: Test the native scene viewer and character lab without GPU access
         if: matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
           $features = "$env:BACKEND,tracy,development-validation,graph-diagnostics"
-          cargo test --locked -p renderer-scenes --no-default-features --features "scene-viewer,$features" --bin scene-viewer
+          cargo test --locked -p renderer-scenes --no-default-features --features "scene-viewer,character-lab,$features" --bin scene-viewer --bin character-rendering-lab
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the CPU frame-memory workload
         if: runner.os == 'Windows' && matrix.backend == 'cpu'

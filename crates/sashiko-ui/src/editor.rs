@@ -37,6 +37,25 @@ impl TextEditor {
     pub fn selected(&self) -> &str {
         &self.text[self.selection()]
     }
+    pub fn composing(&self) -> bool {
+        !self.preedit.is_empty()
+    }
+
+    /// An index obtained by shaped text hit testing can fall inside a cluster.
+    pub fn place(&mut self, byte: usize, extend: bool) {
+        if self.composing() {
+            return;
+        }
+        self.caret = self
+            .text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .find(|&i| i >= byte)
+            .unwrap_or(self.text.len());
+        if !extend {
+            self.anchor = self.caret;
+        }
+    }
     pub fn select_all(&mut self) {
         self.preedit.clear();
         self.anchor = 0;

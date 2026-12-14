@@ -34,6 +34,19 @@ impl std::fmt::Debug for PbrShaderAssets {
     }
 }
 impl PbrShaderAssets {
+    pub(crate) fn check_character_support(&self) -> Result<(), GraphError> {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|lib| lib.format == ShaderFormat::Wgsl)
+            || self.1 != 0
+        {
+            return Err(GraphError::invalid_input(
+                "character materials require native HDR color without auxiliary surface outputs",
+            ));
+        }
+        Ok(())
+    }
     pub(crate) fn set_surfaces(&mut self, count: usize) {
         self.1 = count;
     }

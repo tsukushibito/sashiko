@@ -51,7 +51,7 @@ pub struct WindowCapture<'a> {
     pub exposure: Option<DisplayExposure>,
     pub bytes: &'a [u8],
     /// D32 at its native scene extent, from the same submission as the color.
-    /// Present only for DisplayAndDepth.
+    /// Present only for the paired capture planes.
     pub scene_depth: Option<([u32; 2], &'a [u8])>,
 }
 
@@ -61,6 +61,8 @@ pub enum CapturePlane {
     DisplayColor,
     SceneDepth,
     DisplayAndDepth,
+    /// Native scene pixels after its display pass and before the surface UI.
+    SceneColorAndDepth,
 }
 
 #[cfg(all(
@@ -116,6 +118,8 @@ const TRANSFER: &str = "frame output transfer";
 const READBACK: &str = "frame pixels";
 const TONE_MAP: &str = "frame tone map";
 const SCENE_LINEAR: &str = "scene display linear";
+const SURFACE_VIEW: &str = "surface scene view";
+const SURFACE_TRANSFER: &str = "surface scene transfer";
 
 #[derive(Clone)]
 enum FrameDestination {
@@ -343,6 +347,19 @@ impl Renderer {
         }
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
+        if let Some(surface) = &canvas.surface {
+            if config.fxaa || programs.post.is_some() {
+                return Err(
+                    "a styled surface provides its own scene antialiasing and display pass".into(),
+                );
+            }
+            prep.reserve_sampler(surface.encoding.sampler());
+            prep.reserve_sampler(sashiko_renderer_core::program::SamplerDescriptor::LinearClamp);
+            prep.reserve_raster_pass("styled surface", SampleCount::X1, |pass| {
+                pass.attachment()?;
+                pass.draws(&surface.program, surface.capacity)
+            })?;
+        }
         prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.draws(&output.tone_pipeline().program, 1)
@@ -759,6 +776,7 @@ impl Renderer {
             #[cfg(feature = "vfx")]
             vfx_overlays: 0,
             linear: None,
+            surface_view: None,
             raw_film: None,
             post: None,
             standard_radiance,
@@ -936,6 +954,7 @@ pub struct Frame<'a> {
     output_extent: [u32; 2],
     film_capture: bool,
     linear: Option<ImageHandle>,
+    surface_view: Option<ImageHandle>,
 }
 
 impl Frame<'_> {
@@ -1165,6 +1184,39 @@ impl Frame<'_> {
             #[cfg(feature = "vfx")]
             None,
         )
+    }
+
+    /// Compose a styled surface after the optional native-resolution scene.
+    /// The callback receives the only scene view for this frame. Its commands
+    /// must establish the entire linear target (including the background).
+    pub fn compose_surface(
+        &mut self,
+        record: impl FnOnce(
+            &mut Graph,
+            ImageHandle,
+            [u32; 2],
+            Option<sashiko_renderer_core::graph::ImageView>,
+            &canvas::SurfaceProgram,
+        ) -> PipelineResult<()>,
+    ) -> PipelineResult<()> {
+        if self.linear.is_some() {
+            return Err("surface already composed".into());
+        }
+        let target = self.new_target()?;
+        let program = self
+            .programs
+            .canvas
+            .surface
+            .as_deref()
+            .ok_or("styled surface is not prepared")?;
+        let g = self.recording.graph();
+        let view = self
+            .surface_view
+            .map(|image| g.image_view(image, 0, 0))
+            .transpose()?;
+        record(g, target, self.output_extent, view, program)?;
+        self.linear = Some(target);
+        Ok(())
     }
 
     /// Draw premultiplied layers at output resolution. A UI-only frame starts clear.

@@ -3,7 +3,7 @@
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation, WorkingSet};
 use sashiko_renderer_core::graph::{
     Binding, BufferDesc, BufferHandle, Graph, GraphCapacityKind, GraphError, ImageDesc,
-    ImageHandle, ImageView, RasterPass, SampleCount,
+    ImageHandle, ImageView, RasterDraw, RasterPass, SampleCount,
 };
 use sashiko_renderer_core::program::{
     ManagedRasterProgram, RasterPipelineRequest, SamplerDescriptor,
@@ -34,6 +34,7 @@ pub struct Programs {
 }
 
 pub(crate) struct ScenePrograms {
+    character: Option<ManagedRasterProgram>,
     world: Programs,
     model: Option<Programs>,
     surfaces: Surfaces,
@@ -43,8 +44,15 @@ pub(crate) struct ScenePrograms {
 type Surfaces = [[[[Option<ManagedRasterProgram>; 2]; 4]; 2]; 2];
 
 impl ScenePrograms {
-    fn new(world: Programs, model: Option<(InstanceTier, TransformTechnique)>) -> Self {
+    fn new(
+        world: Programs,
+        model: Option<(InstanceTier, TransformTechnique)>,
+        characters: bool,
+    ) -> Self {
         Self {
+            character: model
+                .filter(|_| characters)
+                .map(|(tier, technique)| crate::passes::pbr::character_program(tier, technique)),
             world,
             model: model.map(|(tier, technique)| transformed_programs(tier, technique)),
             surfaces: Default::default(),
@@ -60,6 +68,10 @@ impl ScenePrograms {
         standard: bool,
     ) -> Result<Vec<RasterPipelineRequest>, GraphError> {
         let mut raster = Vec::new();
+        if let Some(character) = self.character.as_mut() {
+            *character = imports.resolve(character.clone())?;
+            raster.push(pipeline(character.clone(), SampleCount::X1));
+        }
         for (model, programs) in std::iter::once(&mut self.world)
             .chain(self.model.iter_mut())
             .enumerate()
@@ -176,7 +188,11 @@ impl LocalLights {
             blend: raster_program(tiled, true),
             shadow: shadow_program(),
         };
-        let mut programs = ScenePrograms::new(world, tier.map(|tier| (tier, lit)));
+        let mut programs = ScenePrograms::new(
+            world,
+            tier.map(|tier| (tier, lit)),
+            limits.max_character_draws > 0,
+        );
         let mask = if tiled {
             Some((
                 layout.tile_mask_desc(config.extent[0], config.extent[1])?,
@@ -239,6 +255,7 @@ pub(crate) struct PreparedScene {
     mode: DrawMode,
     pub(crate) shadow_workspace: Option<super::indirect_shadow::Workspace>,
     instances: Option<PreparedInstances>,
+    characters: Vec<RasterDraw>,
     opaque: Batch,
     transparent: Batch,
     shadow: Batch,
@@ -264,7 +281,22 @@ impl PreparedScene {
             TransformTechnique::ForwardPlus => TransformTechnique::Forward,
             other => other,
         });
-        let mut programs = ScenePrograms::new(programs, tier.zip(fallback_technique));
+        if limits.max_character_draws > 0 {
+            if config.samples != SampleCount::X1
+                || tier.is_none()
+                || limits.max_character_draws > limits.max_draws
+            {
+                return Err(GraphError::invalid_input(
+                    "character surfaces require 1x sampling and model transforms within the draw budget",
+                ));
+            }
+            config.shader_assets.check_character_support()?;
+        }
+        let mut programs = ScenePrograms::new(
+            programs,
+            tier.zip(fallback_technique),
+            limits.max_character_draws > 0,
+        );
         let [width, height] = config.extent;
         if !config.clear_color.into_iter().all(f32::is_finite) {
             return Err(GraphError::invalid_input("PBR clear color must be finite"));
@@ -391,6 +423,19 @@ impl PreparedScene {
         let largest_programs = local_lights
             .as_ref()
             .map_or(&programs, |lights| &lights.programs);
+        if let Some(program) = &largest_programs.character {
+            // Camera draws replace ordinary PBR draws. Only the extra inline
+            // words and the direct bindings are unique to this batch.
+            preparation.add_graph_requirements(GraphRequirements {
+                raster_constant_words: checked(limits.max_character_draws.checked_mul(7))?,
+                bindings: checked(
+                    limits
+                        .max_character_draws
+                        .checked_mul(program.bindings().len()),
+                )?,
+                ..Default::default()
+            })?;
+        }
         let scene_accesses = std::iter::once(&largest_programs.world)
             .chain(largest_programs.model.iter())
             .map(|programs| {
@@ -525,6 +570,7 @@ impl PreparedScene {
             local_lights,
             mode,
             instances,
+            characters: Vec::with_capacity(limits.max_character_draws),
             opaque: Batch::prepare(
                 limits.max_materials,
                 limits.max_draws,
@@ -695,7 +741,8 @@ impl PreparedScene {
                 &extended[..1]
             },
         };
-        let transparent_bindings = Bindings::Scene {
+        // All forward surfaces need full lighting, including in Deferred views.
+        let forward_bindings = Bindings::Scene {
             programs,
             stage: ShadowStage::Off,
             half: None,
@@ -793,14 +840,23 @@ impl PreparedScene {
         self.transparent.record(
             graph,
             &programs.world.blend,
-            transparent_bindings,
+            forward_bindings,
             frame.materials,
             frame.transparent,
             blend_model.zip(transforms),
         )?;
+        let characters = CharacterBatch::record(
+            &mut self.characters,
+            graph,
+            &frame,
+            forward_bindings,
+            programs.character.as_ref(),
+            transforms,
+        )?;
         let (hdr, depth) = append_scene(
             graph,
             RasterScene {
+                characters,
                 camera,
                 lighting,
                 local_lights: point_lights,
@@ -890,12 +946,20 @@ impl PreparedScene {
             frame,
             DrawPass::Transparent,
         )?;
+        let characters = frame.character_draws();
         check_limit(
             GraphCapacityKind::Draws,
             self.limits.max_draws,
-            opaque_commands.checked_add(transparent_commands),
+            opaque_commands
+                .checked_add(transparent_commands)
+                .and_then(|n| n.checked_add(characters.len())),
         )?;
         let mut transform_end = opaque_end.max(transparent_end);
+        if !characters.is_empty() {
+            // The private queue was built from this view's checked mesh and
+            // material indices. It can also contain non-casting draws.
+            transform_end = frame.transforms.len();
+        }
         match (self.config.shadows, frame.sun_shadows) {
             (Some(_), SunShadows::Virtual(sun)) => {
                 if self.config.camera_storage == CameraStorage::PreUploaded {
@@ -1099,7 +1163,60 @@ impl PreparedScene {
     }
 }
 
+impl PbrDrawInput<'_> {
+    fn character_draws(&self) -> &[crate::pipeline::CharacterDraw] {
+        self.forward_draws
+            .map_or(&[], |draws| draws.characters.as_slice())
+    }
+}
+
+/// Pair the selected sun / local-light program with its recorded operands.
+/// A scene without character draws never binds a character program.
+struct CharacterBatch<'a> {
+    program: &'a ManagedRasterProgram,
+    draws: &'a [RasterDraw],
+}
+
+impl<'a> CharacterBatch<'a> {
+    fn record(
+        scratch: &'a mut Vec<RasterDraw>,
+        graph: &mut Graph,
+        frame: &PbrDrawInput<'_>,
+        bindings: Bindings<'_>,
+        program: Option<&'a ManagedRasterProgram>,
+        transforms: Option<InstanceBuffer>,
+    ) -> Result<Option<Self>, GraphError> {
+        let draws = frame.character_draws();
+        if draws.is_empty() {
+            return Ok(None);
+        }
+        // StandardPipeline bounds this private queue by max_character_draws
+        // and assigns a transform even for identity instances.
+        let program = program.expect("character capacity was prepared");
+        let table = transforms.expect("character draws have model transforms");
+        scratch.clear();
+        for draw in draws {
+            scratch.push(bindings.character(
+                graph,
+                program,
+                frame.materials[draw.geometry.material],
+                table,
+                draw,
+            )?);
+        }
+        Ok(Some(Self {
+            program,
+            draws: scratch,
+        }))
+    }
+
+    fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        pass.draw_generated(self.program, self.draws.len(), |i| &self.draws[i])
+    }
+}
+
 pub(crate) struct RasterScene<'a> {
+    characters: Option<CharacterBatch<'a>>,
     pub(crate) camera: BufferHandle,
     pub(crate) lighting: [Binding; 11],
     pub(crate) local_lights: Option<(ImageView, ImageView)>,
@@ -1118,6 +1235,9 @@ impl RasterScene<'_> {
         &self,
         pass: &mut RasterPass<'_, '_>,
     ) -> Result<(), GraphError> {
+        if let Some(batch) = &self.characters {
+            batch.draw(pass)?;
+        }
         if let Some(draws) = self.forward_draws {
             draws.draw_opaque(pass)?
         }

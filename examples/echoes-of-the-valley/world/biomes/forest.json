@@ -1,0 +1,38 @@
+{
+  "name": "針葉樹林",
+  "color": [
+    47,
+    120,
+    85
+  ],
+  "priority": 4,
+  "blend_m": 14,
+  "conditions": {
+    "moisture": {
+      "min": 0.73,
+      "max": 2,
+      "falloff": 0.18
+    },
+    "temperature": {
+      "min": 3,
+      "max": 32,
+      "falloff": 4
+    }
+  },
+  "surface": {
+    "forest": 0.84,
+    "grass": 0.16
+  },
+  "properties": {
+    "dust": 0,
+    "mist": 0.74
+  },
+  "scatter": {
+    "fir": 0.0065,
+    "tree": 0.00022,
+    "boulder": 0.00046,
+    "bush": 0.002,
+    "grass": 0.156,
+    "flowers": 0.009
+  }
+}

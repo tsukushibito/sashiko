@@ -1,2 +1,3 @@
--r ../world_review/requirements.txt
+numpy==1.26.4
+Pillow==11.1.0
 opencv-python-headless==4.11.0.86

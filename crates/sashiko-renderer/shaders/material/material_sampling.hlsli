@@ -52,6 +52,56 @@ struct MaterialSample {
     float output_alpha;
 };
 
+// Opaque terrain uses the same four texture bindings as ordinary PBR.
+// Two stacked RGBA planes hold the eight influence channels. The second
+// page is the always-resident parent for distant pixels and missing edges.
+void sample_terrain(float2 uv, float2 dx, float2 dy,
+                    out float3 albedo, out float3 normal, out float roughness) {
+    float2 local = uv * material.base_factor.xy + material.base_factor.zw;
+    float2 tail = uv * material.emissive_normal_scale.xy + material.emissive_normal_scale.zw;
+    float2 edge = min(local, 1.0 - local) - material.metallic_roughness_occlusion_cutoff.xx;
+    float2 footprint = max(abs(dx), abs(dy)) * material.base_factor.xy;
+    float fade = saturate(min(edge.x, edge.y) * 48.0) *
+        saturate(2.0 - max(footprint.x, footprint.y) * material.metallic_roughness_occlusion_cutoff.z);
+    float2 a = local * float2(1.0, 0.5);
+    float2 b = tail * float2(1.0, 0.5);
+    float4 low = lerp(emissive_image.SampleLevel(emissive_sampler, b, 0.0),
+                      orm_image.SampleLevel(orm_sampler, a, 0.0), fade);
+    if (material.flags.z == 4u) {
+        albedo = low.rgb;
+        normal = float3(0.0,0.0,1.0);
+        roughness = 1.0;
+        return;
+    }
+    float2 next = float2(0.0, 0.5);
+    float4 high = lerp(emissive_image.SampleLevel(emissive_sampler, b + next, 0.0),
+                       orm_image.SampleLevel(orm_sampler, a + next, 0.0), fade);
+    float2 tile = float2(0.25, 0.5);
+    // The outer 1/32 of each atlas cell repeats the opposite edge at
+    // every mip. Derivatives are taken before wrapping the tile UV.
+    float2 scale = tile * 0.9375;
+    float2 within = frac(uv) * scale + tile * 0.03125;
+    albedo = 0.0;
+    normal = 0.0;
+    roughness = 0.0;
+    float total = 0.0;
+    for (uint i = 0u; i < 8u; ++i) {
+        float w = i < 4u ? low[i & 3u] : high[i & 3u];
+        if (w > 0.0) {
+            float2 coord = within + float2(i & 3u, i >> 2u) * tile;
+            float4 packed = normal_image.SampleGrad(normal_sampler, coord, dx * scale, dy * scale);
+            albedo += w * base_image.SampleGrad(material_sampler, coord, dx * scale, dy * scale).rgb;
+            normal += w * (packed.xyz * 2.0 - 1.0);
+            roughness += w * packed.w;
+            total += w;
+        }
+    }
+    float inv = rcp(max(total, 0.0001));
+    albedo *= inv;
+    normal *= inv;
+    roughness = saturate(roughness * inv);
+}
+
 MaterialSample sample_material(
     float3 world_normal, float4 world_tangent, float2 texcoord, bool front_facing
 #ifdef SHADOW_RECEIVER
@@ -67,7 +117,10 @@ MaterialSample sample_material(
     dy *= pixel_scale.y;
 #endif
     if (!front_facing && material.flags.y == 0u) { discard; }
-    float4 base = material.base_factor * base_image.SampleGrad(material_sampler, texcoord, dx, dy);
+    float4 base = 1.0;
+    if (material.flags.z < 3u) {
+        base = material.base_factor * base_image.SampleGrad(material_sampler, texcoord, dx, dy);
+    }
     float alpha = clamp(base.a, 0.0, 1.0);
     uint alpha_mode = material.flags.x;
     if ((alpha_mode == 1u && alpha < material.metallic_roughness_occlusion_cutoff.w)
@@ -83,15 +136,32 @@ MaterialSample sample_material(
     return result;
 #else
     MaterialSample result;
-    result.surface.base_color = base.rgb;
     result.output_alpha = alpha_mode == 2u ? alpha : 1.0;
-    float3 orm = orm_image.SampleGrad(orm_sampler, texcoord, dx, dy).rgb;
-    result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
-    result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
+    float3 mapped;
+    if (material.flags.z >= 3u) {
+        sample_terrain(texcoord, dx, dy, result.surface.base_color, mapped, result.surface.roughness);
+        mapped.xy *= material.metallic_roughness_occlusion_cutoff.y;
+        result.surface.metallic = 0.0;
+        result.surface.occlusion = 1.0;
+        result.surface.emissive = 0.0;
+    } else {
+        result.surface.base_color = base.rgb;
+        float3 orm = orm_image.SampleGrad(orm_sampler, texcoord, dx, dy).rgb;
+        result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
+        result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
+        result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
+        mapped = normal_image.SampleGrad(normal_sampler, texcoord, dx, dy).xyz * 2.0 - 1.0;
+        if (material.flags.z != 0u) {
+            if (material.flags.z == 2u) mapped.y = -mapped.y;
+            mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
+        }
+        mapped.xy *= material.emissive_normal_scale.w;
+        result.surface.emissive = material.emissive_normal_scale.rgb *
+            emissive_image.SampleGrad(emissive_sampler, texcoord, dx, dy).rgb;
+    }
     result.surface.diffuse_model = material.flags.w & 3u;
     result.surface.diffuse_roughness = (material.flags.w & 4u) != 0u
         ? float(material.flags.w >> 8u) / 65535.0 : result.surface.roughness;
-    result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     // Even with bounded vertex coefficients, anisotropic transforms can
     // produce a tiny interpolated direction. Scale before normalization
@@ -105,16 +175,8 @@ MaterialSample sample_material(
         abs(n.z) < 0.9 ? unit_or(cross(float3(0.0, 0.0, 1.0), n), float3(1.0, 0.0, 0.0))
                       : unit_or(cross(float3(0.0, 1.0, 0.0), n), float3(1.0, 0.0, 0.0)));
     float3 b = cross(n, t) * (world_tangent.w < 0.0 ? -1.0 : 1.0);
-    float3 mapped = normal_image.SampleGrad(normal_sampler, texcoord, dx, dy).xyz * 2.0 - 1.0;
-    if (material.flags.z != 0u) {
-        if (material.flags.z == 2u) mapped.y = -mapped.y;
-        mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
-    }
-    mapped.xy *= material.emissive_normal_scale.w;
     n = unit_or(t * mapped.x + b * mapped.y + n * mapped.z, n);
     result.surface.normal = front_facing ? n : -n;
-    result.surface.emissive = material.emissive_normal_scale.rgb *
-        emissive_image.SampleGrad(emissive_sampler, texcoord, dx, dy).rgb;
     return result;
 #endif
 }

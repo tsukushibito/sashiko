@@ -1,0 +1,20 @@
+{
+  "DigitalIra/00_diffuse_albedo.bmp": "0ef53a44c5e10daf180e0eb5b7f9988cfe3265912cff4948c28206e686485699",
+  "DigitalIra/00_specular_albedo.bmp": "51e1bf354c01f5413b57b3b23b4c99987fb0141b91e48fe5ba94928d1bcc2aa3",
+  "DigitalIra/00_specular_normal_tangent.bmp": "b4f9b722f902fb800420f6164192966ec41e27e3f3bd86436af599c86ae3b15e",
+  "DigitalIra/brows.dds": "4901e652ee1b1a9ab463de58f1c11261f1b9e4308065c32f7701a87e14f4c4c1",
+  "DigitalIra/Brows.obj": "40ed5678b48fbb2c1f6a2f4b50214c7551d1b45eee0bd39a86f2f9a39e28ce0a",
+  "DigitalIra/eyeballNormalMap.bmp": "6f53c9d9374117452c0622647448638ba8ef33cae120548f0e27a6d0ffc5fa70",
+  "DigitalIra/EyeL.obj": "9fccb90086e064d50be3aa2ee6f3ea77db3d004eaccc9e0668c622e8a8456b2d",
+  "DigitalIra/EyeR.obj": "7f5d30b17f636459e192d21483706bc44e4c5078ec0c9a51237b91dceeac071d",
+  "DigitalIra/HumanHead.obj": "6675565eb5683de10cf8baff36cb00333732b22feaa11c176e362dd12048f18d",
+  "DigitalIra/HumanHead_deepscatter.bmp": "cb8c1e58c9c7dc34f58e61a02d95c70c671e1869b4768b5ad8cfdac0d3789ae7",
+  "DigitalIra/iris.bmp": "fe6cb919a01cbe709655e38291c696c72758a7923262db6f88f795de7f7f5047",
+  "DigitalIra/lashes.dds": "b29782bc04b19e4bb58057154f9a98341f3e6adf750560d8f19ea517fd65aae4",
+  "DigitalIra/Lashes.obj": "0a0da2e3478b7d78e66e33572b207357e17c222f3c532dd8e522fb8618e7d9d5",
+  "DigitalIra/sclera_col.bmp": "737c70958b5e8b40f086fb4453e69db6e49b680e7dc802bdadd1529999829a30",
+  "LPSHead/deepscatter.bmp": "63c80669637fe61ac4495ae5df92f396f343e0ea2b6a126df2e58336215e0902",
+  "LPSHead/head.obj": "7a905ea80ebed7334a52d5d3796933187bb7b7da303c7717a5f5ef8bcb985549",
+  "LPSHead/lambertian.jpg": "4fc7297835e2081cb914d1a8507fc837687102eed7bd3c6bed25b72960a09e08",
+  "LPSHead/normal.bmp": "1c4d400c61fe25e074b4948e1c67341fc1addc5aebef514a3f3ee3299da695e3"
+}

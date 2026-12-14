@@ -332,6 +332,7 @@ impl RendererSetup {
         let mut seen_definitions = HashSet::new();
         let mut definitions = Vec::new();
         let mut pbr_objects = 0;
+        let mut characters = 0usize;
         let mut mapped = 0usize;
         let mut has_surface_mesh = false;
         let mut casters = assets.preloaded_pairs;
@@ -347,8 +348,14 @@ impl RendererSetup {
                 return Err("submesh exceeds the staged index buffer".into());
             }
             let instance = assets.materials.get(object.material)?;
-            if matches!(instance, MaterialInstance::Pbr(_)) {
+            if let MaterialInstance::Pbr(material) = instance {
                 pbr_objects += 1;
+                if material.character {
+                    if virtual_sun || object.placement().is_some() {
+                        return Err("character materials require dynamic lighting and cascaded or disabled sun shadows".into());
+                    }
+                    characters += 1;
+                }
                 if object.placement().is_some() {
                     if geometry.secondary_byte_len() == 0 {
                         return Err("static placement requires a mesh with lightmap UVs".into());
@@ -410,6 +417,11 @@ impl RendererSetup {
             )
         };
         let limits = SceneLimits {
+            max_character_draws: if characters == 0 {
+                0
+            } else {
+                instances(characters.min(assets.draws))?
+            },
             max_indirect_shadow_capsules: assets.shadow_count()?,
             max_lightmapped_draws: if has_surface_mesh {
                 room(mapped.min(assets.draws))?

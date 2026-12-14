@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>顔の描画比較 · Sashiko</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#f3eee3;background:#121417;font:15px/1.5 "Yu Gothic UI",sans-serif}
+main{max-width:1480px;margin:auto;padding:22px clamp(14px,3vw,48px)}
+header,nav,.pair,.stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #3b3c3f;padding-bottom:14px}
+h1{font-size:clamp(20px,3vw,28px);margin:0;letter-spacing:.03em}
+small,footer{font-size:13px;color:#babbbd}
+strong{font:600 14px monospace;letter-spacing:.15em;color:#ebbf80}
+nav{justify-content:space-between;margin:18px 0}
+.pair{gap:8px}
+select,button{background:#212429;color:inherit;font:inherit;border:1px solid #44474a;
+border-radius:5px;padding:7px 11px;cursor:pointer}
+button:hover,button[aria-pressed=true]{border-color:#d3a96d;color:#f9cc8c}
+select:focus-visible,button:focus-visible,.view:focus-within{outline:2px solid #f9cc8c}
+.view{position:relative;overflow:hidden;background:#292c2e;aspect-ratio:16/9;--split:50%;border-radius:6px}
+.view img,.view .over,.view input{position:absolute;width:100%;height:100%;inset:0}
+.view img{object-fit:contain}
+.view .over{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+.view input{margin:0;opacity:0;cursor:ew-resize;z-index:3}
+.divider{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:#f8d087;pointer-events:none}
+.divider:after{content:"◂ ▸";position:absolute;bottom:5%;left:1px;transform:translateX(-50%);width:42px;
+line-height:42px;border-radius:50%;font-size:19px;text-align:center;background:#f8d087;color:#241e17}
+.view b{position:absolute;background:#15171cde;padding:6px 12px;top:14px;left:14px;border-radius:4px;font-size:13px}
+.view b.right{left:auto;right:14px}
+.view.detail img{object-fit:cover;transform:scale(1.85)}
+.stats{gap:0;margin:20px 0;align-items:stretch;border-block:1px solid #393c40}
+.stats div{flex:1 1 185px;padding:10px 8px 12px}
+.stats span{display:block;font:500 23px/1.5 monospace;font-variant-numeric:tabular-nums}
+.stats small{display:block}
+footer{margin:12px 0}
+a{color:#e6be81}
+@media(max-width:760px){.view b{padding:4px;top:4px;left:4px;font-size:11px}.view b.right{right:4px}.stats div{flex:1 1 45%}select,button{font-size:13px;padding:6px}}
+</style>
+<main>
+<header><div><strong>SASHIKO &nbsp; / &nbsp; CHARACTER LAB</strong><h1>肌と眼球の描画比較</h1></div>
+<small id="status"></small></header>
+<nav>
+<div class="pair">
+<button id="prev" aria-label="前の条件">←</button><select id="shot" aria-label="撮影条件"></select>
+<button id="next" aria-label="次の条件">→</button>
+<button id="zoom" aria-pressed="false">中央を拡大</button>
+</div>
+<div class="pair"><select id="left" aria-label="左の画像"></select><button id="swap" aria-label="左右を交換">⇄</button>
+<select id="right" aria-label="右の画像"></select></div>
+</nav>
+<section class="view" id="view" aria-label="左右をドラッグして比較">
+<img id="b" alt="右の画像">
+<div class="over"><img id="a" alt="左の画像"></div><div class="divider"></div>
+<b id="labelA"></b><b class="right" id="labelB"></b>
+<input id="split" type="range" min="0" max="100" value="50" aria-label="境界の位置">
+</section>
+<section class="stats" id="stats" aria-live="polite"></section>
+<footer>境界をドラッグすると、同じ位置の描画を比較できます。数値は各方式と参照画像の比較で、前景には両画像のどちらかに写る人物の領域を使います。
+SSIM は表示輝度で 1 に近いほど一致し、RGB MAE は線形色で小さいほど一致します。拡張方式は角膜屈折とまぶたの遮蔽を加えています。</footer>
+<footer>Digital Ira · <a href="https://github.com/NVIDIAGameWorks/FaceWorks">NVIDIA FaceWorks</a> &nbsp;／&nbsp;
+Infinite, 3D Head Scan by Lee Perry-Smith · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>
+（単位変換、曲率と材質マップの生成、再描画）</footer>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const el=id=>document.getElementById(id)
+const {reference,variants,resolution}=JSON.parse(el('data').textContent)
+const left=el('left'),right=el('right'),shot=el('shot')
+const keys=Object.keys(variants),shots=Object.keys(variants[keys[0]].shots)
+const titles={pbr:"標準 PBR",skin:"基本",extended:"拡張",nvidia:"NVIDIA D3D11"}
+const title=name=>titles[name.split('-').pop()]||name
+const views={front:"正面",quarter:"斜め",profile:"横顔",talk:"会話距離",ear:"耳",eye:"眼球","eye-angle":"眼球・斜め"}
+const lights={key:"主光",side:"側光",rim:"逆光",sky:"環境光"}
+for(const id of shots){
+  const parts=id.split('-'), model=parts.shift()==='ira'?"Digital Ira":"Lee Perry-Smith"
+  const light=lights[parts.pop()]
+  shot.add(new Option([model,views[parts.join('-')],light].join(" · "),id))
+}
+for(const key of [reference,...keys])for(const select of [left,right])select.add(new Option(title(key),key))
+left.value=reference
+right.value=keys.at(-1)
+function show(){
+  const name=shot.value
+  for(const [side,picture,label] of [[left,'a','labelA'],[right,'b','labelB']]){
+    el(picture).src=encodeURIComponent(side.value)+'/'+encodeURIComponent(name)+'.png'
+    el(label).textContent=title(side.value)
+  }
+  el("status").textContent=resolution.join(" × ")+"  ·  "+(shot.selectedIndex+1)+" / "+shots.length+" 条件"
+  el("stats").replaceChildren()
+  for(const key of keys){
+    const details=variants[key],stats=details.shots[name].foreground
+    const card=document.createElement("div")
+    for(const [tag,text] of [["small",title(key)+"  ·  前景 SSIM"],["span",stats.ssim.toFixed(4)],
+        ["small","RGB MAE  "+stats.rgb_mae.toFixed(5)],["small","全条件 SSIM  "+details.groups.all.foreground.ssim.toFixed(4)]]){
+      const item=document.createElement(tag)
+      item.textContent=text
+      card.append(item)
+    }
+    el("stats").append(card)
+  }
+}
+function step(n){shot.selectedIndex=(shot.selectedIndex+n+shots.length)%shots.length;show()}
+el("prev").onclick=()=>step(-1)
+el("next").onclick=()=>step(1)
+for(const box of [shot,left,right])box.onchange=show
+el("swap").onclick=()=>{[left.value,right.value]=[right.value,left.value];show()}
+el("split").oninput=e=>el('view').style.setProperty('--split',e.target.value+'%')
+el("zoom").onclick=()=>el("zoom").setAttribute("aria-pressed",el("view").classList.toggle("detail"))
+show()
+</script>
+</html>

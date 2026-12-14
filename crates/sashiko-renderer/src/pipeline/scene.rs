@@ -54,6 +54,8 @@ pub enum IndirectShadowSource {
 /// Geometry and material selection, independent of any frame Graph or camera.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderObject {
+    /// Instance-local optical controls for skin and eyes. Other surfaces ignore these.
+    pub character: crate::material::CharacterControls,
     pub mesh: MeshHandle,
     /// Stable, per-view identity for moving opaque or masked triangles.
     pub motion: Option<crate::passes::temporal::MotionId>,
@@ -75,6 +77,7 @@ pub struct RenderObject {
 impl RenderObject {
     pub fn new(mesh: MeshHandle, material: MaterialHandle) -> Self {
         Self {
+            character: Default::default(),
             mesh,
             motion: None,
             lightmap: None,

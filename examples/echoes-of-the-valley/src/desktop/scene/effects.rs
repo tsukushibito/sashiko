@@ -1,5 +1,5 @@
 use super::*;
-use echoes_of_the_valley::{Progress, Sound, dir};
+use crate::{Progress, Sound, dir};
 use sashiko::vfx::{PlayError, VfxCapacity, VfxHandle, VfxLayer, VfxLibrary, VfxWorld};
 
 pub(super) struct Effects {
@@ -104,7 +104,14 @@ impl View {
         w.tick();
         fx.hud.world.tick();
         match g.sound {
-            Sound::Step => {
+            Sound::Step
+                if g.world
+                    .layout()
+                    .landscape
+                    .as_ref()
+                    .and_then(|scene| scene.map.sample([p.x(), p.z()]))
+                    .is_none_or(|s| s.property("dust") > 0.25) =>
+            {
                 fx.foot = -fx.foot;
                 let yaw = g.motion.facing();
                 let foot = p + dir(yaw).cross(Vec3::Y) * (0.115 * fx.foot);

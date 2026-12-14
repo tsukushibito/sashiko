@@ -122,6 +122,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         pbr::SceneLimits {
             max_indirect_shadow_capsules: 0,
             max_lightmapped_draws: 0,
+            max_character_draws: 0,
             frames_in_flight: NonZeroUsize::MIN,
             max_draws: 8,
             max_materials: 6,
@@ -513,6 +514,7 @@ fn draw_after_resize(
     let limits = pbr::SceneLimits {
         max_indirect_shadow_capsules: 0,
         max_lightmapped_draws: 0,
+        max_character_draws: 0,
         frames_in_flight: n,
         max_draws: 1,
         max_materials: 1,

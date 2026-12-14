@@ -122,6 +122,8 @@ pub struct SceneLimits {
     pub max_indirect_shadow_capsules: usize,
     /// Maximum static lightmapped commands in this view.
     pub max_lightmapped_draws: usize,
+    /// Opaque skin and eye draws sharing the Forward lighting resources.
+    pub max_character_draws: usize,
     /// Maximum local lights per view. Zero reserves no light data or programs.
     pub max_local_lights: usize,
     /// Maximum shadow-casting rectangles in one view.

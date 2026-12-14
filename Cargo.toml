@@ -6,6 +6,7 @@ members = [
     "crates/sashiko-vfx",
     "tools/audio",
     "tools/audio-studio",
+    "tools/world-review",
     "crates/sashiko-ui",
     "crates/sashiko-ui-renderer",
     "crates/sashiko-math",

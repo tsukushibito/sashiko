@@ -1,4 +1,4 @@
-use echoes_of_the_valley::valley::{self, Layout, Surface};
+use crate::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     mesh::MeshData,
@@ -56,7 +56,7 @@ pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
     let r = valley::cell(i);
     // Edited cells keep every 2 m sample, including odd lattice addresses.
     // Preserve the original 4 m distant mesh on untouched terrain.
-    let edited = layout.changed(&Layout::default(), r);
+    let edited = layout.terrain_changed(&Layout::default(), r);
     let ground = |x, z| {
         if edited {
             layout.height(x, z)
@@ -113,7 +113,7 @@ fn parent_height(points: &[Vec3], index: usize) -> f32 {
     (points[index - d].y() + points[index + d].y()) * 0.5
 }
 
-pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
+pub fn plane(surface: &Surface) -> Result<(MeshData, Option<MeshData>)> {
     let grid = &surface.grid;
     let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
@@ -122,6 +122,12 @@ pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
         .enumerate()
         .map(|(i, &p)| terrain_sample(p, ground, [parent_height(grid.vertices(), i), 0.2]))
         .collect();
+    if surface.layout.landscape.is_some() {
+        return Ok((
+            MeshData::pbr(&vertices, grid.triangles().as_flattened())?,
+            None,
+        ));
+    }
     // Partition the actual collider triangles. Both materials share positions and normals.
     let mut soil = Vec::new();
     let mut cliff = Vec::new();
@@ -138,10 +144,10 @@ pub fn plane(surface: &Surface) -> Result<[MeshData; 2]> {
     // the cliff/soil split change on every stroke without growing that pool.
     soil.resize(15000, 0);
     cliff.resize(15000, 0);
-    Ok([
+    Ok((
         MeshData::pbr(&vertices, &soil)?,
-        MeshData::pbr(&vertices, &cliff)?,
-    ])
+        Some(MeshData::pbr(&vertices, &cliff)?),
+    ))
 }
 pub fn cube() -> Result<MeshData> {
     let mut v = vec![];
@@ -189,9 +195,21 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
-/// The cooked tile stores tuft and cluster centers as local u16 coordinates.
-pub const TUFTS: usize = 4800;
-pub const CLUSTERS: usize = 400;
+use crate::valley::world::Population;
+/// Product of the area's peak population and the procedural mesh topology.
+/// Stream reservations and the decoder must use exactly the same byte classes.
+pub const fn plant_sizes(peak: Population) -> [[usize; 2]; 3] {
+    [
+        [peak.grass * 18; 2],
+        [peak.flowers * 42, peak.flowers * 108],
+        [peak.flowers * 36; 2],
+    ]
+}
+pub struct PlantMesh {
+    pub mesh: MeshData,
+    pub indices: u32,
+}
+pub type Vegetation = [Option<PlantMesh>; 3];
 
 pub fn tile_bytes(
     folder: &Path,
@@ -215,44 +233,73 @@ pub fn tile_bytes(
     Ok(bytes)
 }
 
-pub fn vegetation(folder: &Path, i: usize, layout: &Layout) -> Result<[MeshData; 3]> {
-    let bytes = tile_bytes(folder, "meadow", i, *b"VLY1", (TUFTS + CLUSTERS) * 4)?;
+pub fn vegetation(i: usize, layout: &Layout, peak: Population) -> Result<Vegetation> {
     let tile = valley::cell(i);
-    let position = |p: &[u8; 4]| {
-        let coord = |cell: i32, a, b| {
-            cell as f32 * 100. - 250. + f32::from(u16::from_le_bytes([a, b])) * (100. / 65536.)
-        };
-        (coord(tile.x, p[0], p[1]), coord(tile.z, p[2], p[3]))
+    let rows = |key: &'static str| {
+        layout
+            .generated(tile)
+            .filter_map(move |(g, r)| (r.asset == key).then_some(g))
     };
-    let (grass, flowers) = bytes.split_at(TUFTS * 4);
-    let (petals, stems) = drifts(i, layout, flowers.as_chunks::<4>().0.iter().map(position))?;
-    Ok([
-        meadow(i, layout, grass.as_chunks::<4>().0.iter().map(position))?,
-        petals,
-        stems,
-    ])
+    let [tufts, petals, stems] = plant_sizes(peak);
+    let mut grass = rows("grass").peekable();
+    let grass = if grass.peek().is_some() {
+        Some(meadow(i, layout, grass, tufts)?)
+    } else {
+        None
+    };
+    let mut flowers = rows("flowers").peekable();
+    if flowers.peek().is_none() {
+        return Ok([grass, None, None]);
+    }
+    let (petals, stems) = drifts(layout, flowers, petals, stems)?;
+    Ok([grass, Some(petals), Some(stems)])
 }
 
-fn drifts(
-    i: usize,
-    layout: &Layout,
-    positions: impl Iterator<Item = (f32, f32)>,
-) -> Result<(MeshData, MeshData)> {
-    let mut stems = Vec::with_capacity(CLUSTERS * 36);
-    let mut stem_indices = Vec::with_capacity(CLUSTERS * 36);
-    let mut seed = 7513u32 + i as u32;
-    let mut rng = || {
+fn variation(id: u64) -> impl FnMut() -> f32 {
+    let mut seed = (id ^ (id >> 32)) as u32;
+    move || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) as f32 / 16777216.
-    };
-    let mut v = Vec::with_capacity(CLUSTERS * 42);
-    let mut indices = Vec::with_capacity(CLUSTERS * 108);
-    for (center_x, center_z) in positions {
+    }
+}
+
+// Match the prepared classes for all nonempty regions. Upload capacity
+// and the active draw range are distinct. Padding never expands bounds.
+fn cover_mesh(
+    mut vertices: Vec<PbrVertex>,
+    mut indices: Vec<u32>,
+    counts: [usize; 2],
+) -> Result<PlantMesh> {
+    if vertices.is_empty() || vertices.len() > counts[0] || indices.len() > counts[1] {
+        return Err("ground cover exceeds its prepared class".into());
+    }
+    let used = indices.len().try_into()?;
+    vertices.resize(counts[0], vertices[0]);
+    indices.resize(counts[1], 0);
+    Ok(PlantMesh {
+        mesh: MeshData::pbr(&vertices, &indices)?,
+        indices: used,
+    })
+}
+
+fn drifts<'a>(
+    layout: &Layout,
+    positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
+    petal_size: [usize; 2],
+    stem_size: [usize; 2],
+) -> Result<(PlantMesh, PlantMesh)> {
+    let mut stems = Vec::with_capacity(stem_size[0]);
+    let mut stem_indices = Vec::with_capacity(stem_size[1]);
+    let mut v = Vec::with_capacity(petal_size[0]);
+    let mut indices = Vec::with_capacity(petal_size[1]);
+    for g in positions {
+        let [center_x, center_z] = g.xz;
+        let mut rng = variation(g.id);
         for _ in 0..6 {
             let x = center_x + rng() * 3. - 1.5;
             let z = center_z + rng() * 3. - 1.5;
-            let p = Vec3::new(x, layout.height(x, z) + 0.19 + 0.16 * rng(), z);
-            let r = 0.034 + 0.04 * rng();
+            let p = Vec3::new(x, layout.height(x, z) + g.scale * (0.19 + 0.16 * rng()), z);
+            let r = g.scale * (0.034 + 0.04 * rng());
             let root = Vec3::new(x, layout.height(x, z) - 0.09, z);
             let b = stems.len() as u32;
             for d in [Vec3::X, Vec3::Z] {
@@ -272,27 +319,24 @@ fn drifts(
         }
     }
     Ok((
-        MeshData::pbr(&v, &indices)?,
-        MeshData::pbr(&stems, &stem_indices)?,
+        cover_mesh(v, indices, petal_size)?,
+        cover_mesh(stems, stem_indices, stem_size)?,
     ))
 }
 /// Crossed, tapered seed heads scattered over the curved terrain. One mesh
 /// per patch rather than a draw and a transform per plant.
-fn meadow(
+fn meadow<'a>(
     i: usize,
     layout: &Layout,
-    positions: impl Iterator<Item = (f32, f32)>,
-) -> Result<MeshData> {
-    let mut seed = 1573u32 + i as u32;
-    let mut rng = || {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed >> 8) as f32 / 16777216.
-    };
-    let mut v = Vec::with_capacity(TUFTS * 18);
-    let mut indices = Vec::with_capacity(TUFTS * 18);
-    for (x, z) in positions {
-        let moisture = (0.5 + (x * 0.11).sin() * 0.3 + (z * 0.17).cos() * 0.2).clamp(0., 1.);
-        let h = (0.18 + 0.45 * rng()) * (0.62 + 0.74 * moisture);
+    positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
+    size: [usize; 2],
+) -> Result<PlantMesh> {
+    let mut v = Vec::with_capacity(size[0]);
+    let mut indices = Vec::with_capacity(size[1]);
+    for g in positions {
+        let [x, z] = g.xz;
+        let mut rng = variation(g.id);
+        let h = (0.18 + 0.45 * rng()) * g.scale;
         let p = Vec3::new(x, layout.height(x, z) - 0.04, z);
         let cell = valley::cell(i);
         let uv = [
@@ -316,8 +360,71 @@ fn meadow(
             indices.extend([base, base + 1, base + 2]);
         }
     }
-    Ok(MeshData::pbr(&v, &indices)?)
+    cover_mesh(v, indices, size)
 }
+
+// Tapered trunk and staggered whorls. The two intersecting cards on each
+// branch use the dense central spray of the fir twig atlas.
+pub fn fir() -> Result<[MeshData; 2]> {
+    let mut v = Vec::new();
+    let mut idx = Vec::new();
+    let mut quad = |p: [Vec3; 4], n: Vec3, uv: [f32; 4]| {
+        let first = v.len() as u32;
+        let [l, t, r, b] = uv;
+        for (point, texcoord) in p.into_iter().zip([[l, b], [r, b], [r, t], [l, t]]) {
+            v.push(vert(point, n, texcoord));
+        }
+        idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+    };
+    let axis = |a: f32| Vec3::new(a.sin(), 0., a.cos());
+    for i in 0..10 {
+        let a = i as f32 * TAU / 10.;
+        let (u, w) = (axis(a), axis(a + TAU / 10.));
+        let base = Vec3::Y * -0.14;
+        let top = Vec3::Y * 2.72;
+        quad(
+            [
+                base + u * 0.097,
+                base + w * 0.097,
+                top + w * 0.012,
+                top + u * 0.012,
+            ],
+            u + w,
+            [a / TAU, 0., a / TAU + 0.1, 3.],
+        );
+    }
+    let trunk = MeshData::pbr(&v, &idx)?;
+    v.clear();
+    idx.clear();
+    let mut rng = variation(2183);
+    for level in 0..16 {
+        let t = level as f32 / 16.;
+        for spoke in 0..9 {
+            let a = spoke as f32 * TAU / 9. + level as f32 * 2.4 + rng() * 0.2;
+            let radial = axis(a);
+            let side = axis(a + PI * 0.5);
+            let base = Vec3::Y * (0.49 + 2.17 * t + 0.12 * rng());
+            let length = (0.99 - 0.83 * t) * (0.83 + 0.24 * rng());
+            let tip = base + radial * length + Vec3::Y * (0.3 * t - 0.23 * length);
+            let normal = (Vec3::Y * 0.72 + radial * 0.65).normalize_or_zero();
+            for cross in [side, (side * 0.48 + Vec3::Y * 0.72)] {
+                let span = cross * (length * 0.49);
+                let first = v.len() as u32;
+                for (p, uv) in [
+                    (base - span, [0.295, 0.78]),
+                    (base + span, [0.65, 0.78]),
+                    (tip + span, [0.65, 0.398]),
+                    (tip - span, [0.295, 0.398]),
+                ] {
+                    v.push(vert(p, normal, uv));
+                }
+                idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            }
+        }
+    }
+    Ok([trunk, MeshData::pbr(&v, &idx)?])
+}
+
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];
     let mut idx = vec![];

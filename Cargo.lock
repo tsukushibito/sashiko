@@ -686,6 +686,7 @@ dependencies = [
  "sashiko",
  "sashiko-heap",
  "sashiko-renderer",
+ "sashiko-world-review",
  "serde",
  "serde_json",
 ]
@@ -2373,6 +2374,7 @@ dependencies = [
  "exr",
  "half",
  "png",
+ "sashiko",
  "sashiko-asset",
  "sashiko-lighting",
  "sashiko-renderer",
@@ -2791,6 +2793,22 @@ dependencies = [
  "sashiko-physics",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "sashiko-world-review"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clipboard-win",
+ "png",
+ "sashiko",
+ "sashiko-renderer",
+ "sashiko-ui",
+ "sashiko-ui-renderer",
+ "serde",
+ "serde_json",
+ "winit",
 ]
 
 [[package]]

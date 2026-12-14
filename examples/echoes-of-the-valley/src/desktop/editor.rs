@@ -3,7 +3,7 @@ use super::{
     SaveSlot,
     controls::{Act, Command},
 };
-use echoes_of_the_valley::{Game, valley::*};
+use crate::{Game, valley::*};
 use sashiko::{authoring::EditHistory, math::Vec3, space::OrbitView};
 
 pub(crate) struct Editor {
@@ -110,7 +110,7 @@ impl Editor {
         g.world.update(p, g.clock);
         let zoom = if self.sculpting {
             f32::from(self.radius) * 0.16 + 0.5
-        } else if self.cursor.prop == Prop::Tree {
+        } else if matches!(self.cursor.prop, Prop::Tree | Prop::Fir) {
             (f32::from(self.cursor.scale) * 0.55).max(1.)
         } else {
             1.
@@ -175,6 +175,7 @@ impl Editor {
                     .slot
                     .read()
                     .map_err(|_| "読込失敗　現在の配置を保持しました")?;
+                self.saved.landscape = self.history.current().landscape.clone();
                 self.history.push(self.saved.clone());
                 Ok("保存した地形と配置を読み込みました")
             }
@@ -262,7 +263,8 @@ impl Editor {
             Some(Scale) if self.sculpting => self.radius = self.radius % 16 + 4,
             Some(Cycle) => {
                 self.cursor.prop = match self.cursor.prop {
-                    Prop::Tree => Prop::Boulder,
+                    Prop::Tree => Prop::Fir,
+                    Prop::Fir => Prop::Boulder,
                     Prop::Boulder => Prop::Bush,
                     Prop::Bush => Prop::Tree,
                 }

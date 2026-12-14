@@ -34,7 +34,7 @@ impl<'a> Frame<'a> {
             crate::core::graph::ImageView,
         )>,
     ) -> Result<(), GraphError> {
-        if self.linear.is_some() {
+        if self.linear.is_some() || self.surface_view.is_some() {
             return Err(GraphError::invalid_input(
                 "draw the main scene before its overlays",
             ));
@@ -321,7 +321,7 @@ impl<'a> Frame<'a> {
         } = input;
         let view = self.graph().image_view(hdr, 0, 0)?;
         let scaled = resolved != self.output_extent;
-        let target = if scaled {
+        let target = if scaled || self.programs.canvas.surface.is_some() {
             let [w, h] = self.camera.extent;
             self.graph()
                 .image(SCENE_LINEAR, ImageDesc::rgba16_float(w, h))?
@@ -369,7 +369,14 @@ impl<'a> Frame<'a> {
                 scale / gain,
             )?;
         }
-        if scaled {
+        if let Some(surface) = &self.programs.canvas.surface {
+            let [w, h] = self.camera.extent;
+            let graph = self.recording.graph();
+            let source = graph.image_view(target, 0, 0)?;
+            let dst = graph.image(SURFACE_VIEW, ImageDesc::rgba8(w, h))?;
+            surface.scene.write(graph, SURFACE_TRANSFER, source, dst)?;
+            self.surface_view = Some(dst);
+        } else if scaled {
             let image = self.graph().image_view(target, 0, 0)?;
             let [w, h] = self.output_extent;
             self.draw_overlay(&[Layer {

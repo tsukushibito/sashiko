@@ -100,7 +100,19 @@ impl FramePrograms {
                 prep.reserve_copy(TONE_MAP)?;
             }
         }
-        if resolved != display || (self.film.is_some() && render != display) {
+        if let Some(surface) = &self.canvas.surface {
+            // This texture and its pick/depth grid always have the same size.
+            // Display-size history cannot represent that native camera grid.
+            if resolved != render {
+                return Err("native surface capture requires raster-size reconstruction".into());
+            }
+            let [w, h] = render;
+            prep.reserve_transient_image(SCENE_LINEAR, ImageDesc::rgba16_float(w, h))?;
+            prep.reserve_raster_pass(SURFACE_TRANSFER, SampleCount::X1, |pass| {
+                pass.transient_attachment(SURFACE_VIEW, ImageDesc::rgba8(w, h))?;
+                pass.draws(&surface.scene.pipeline().program, 1)
+            })?;
+        } else if resolved != display || (self.film.is_some() && render != display) {
             let image = self
                 .canvas
                 .image

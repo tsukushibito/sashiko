@@ -1,7 +1,7 @@
 use super::{Menu, Page, Result};
 #[cfg(feature = "editor")]
 mod survey;
-use echoes_of_the_valley::{Game, Phase, angle, valley::*, wrap};
+use crate::{Game, Phase, angle, valley::*, wrap};
 use sashiko_renderer::{
     Frame,
     canvas::{Layer, Paint},

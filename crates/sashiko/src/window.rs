@@ -3,13 +3,14 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub use winit::event::WindowEvent;
 pub use winit::keyboard::KeyCode;
 pub use winit::window::CursorGrabMode;
 pub use winit::window::Window as NativeWindow;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{ElementState, WindowEvent},
+    event::ElementState,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::PhysicalKey,
     platform::{pump_events::EventLoopExtPumpEvents, windows::EventLoopBuilderExtWindows},
@@ -24,6 +25,11 @@ mod gamepad;
 pub use gamepad::poll_gamepad;
 
 pub trait WindowControls {
+    /// Native text, IME and high-DPI tools can consume an event before it
+    /// reaches physical game bindings. Return false to keep host handling.
+    fn window_input(&mut self, _event: &WindowEvent) -> bool {
+        false
+    }
     fn mouse_motion(&mut self, _delta: [f64; 2]) {}
     fn mouse_wheel(&mut self, _wheel: crate::input::Wheel) {}
     fn cursor_moved(&mut self, _point: [f64; 2]) {}
@@ -77,6 +83,9 @@ impl<A: WindowControls> ApplicationHandler for State<A> {
         }
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.controls.window_input(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => self.closed = true,
             WindowEvent::Resized(size) => self.resized = Some([size.width, size.height]),

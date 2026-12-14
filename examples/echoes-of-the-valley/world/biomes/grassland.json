@@ -1,0 +1,24 @@
+{
+  "name": "草原",
+  "color": [
+    150,
+    188,
+    82
+  ],
+  "surface": {
+    "grass": 0.84,
+    "sand": 0.16
+  },
+  "properties": {
+    "dust": 0.1,
+    "mist": 0.09
+  },
+  "scatter": {
+    "fir": 0.00017,
+    "tree": 0.00046,
+    "boulder": 0.00056,
+    "bush": 0.0016,
+    "grass": 0.336,
+    "flowers": 0.031
+  }
+}

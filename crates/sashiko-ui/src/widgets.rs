@@ -422,6 +422,14 @@ impl<A: Copy> Screen<A> {
     pub fn focused(&self) -> Option<usize> {
         self.nodes.iter().position(|n| Some(n.serial) == self.focus)
     }
+    pub fn focused_action(&self) -> Option<A> {
+        self.focused().and_then(|i| self.nodes[i].button())
+    }
+    pub fn pressed_action(&self) -> Option<A> {
+        self.pressed
+            .and_then(|s| self.nodes.iter().find(|n| n.serial == s))
+            .and_then(Node::button)
+    }
 
     /// Bookmark a focus target across replacement of the whole view.
     pub fn focus_path(&self) -> Option<Vec<u64>> {

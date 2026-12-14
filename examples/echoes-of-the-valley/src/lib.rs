@@ -1,4 +1,28 @@
 //! Echoes of the Valley. The window and replay drive this same 60 Hz world.
+mod app;
+pub use app::run;
+#[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
+mod controls;
+#[cfg(all(windows, feature = "desktop"))]
+mod desktop;
+#[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
+mod menu;
+#[cfg(feature = "qa")]
+mod qa;
+#[cfg(feature = "review-cli")]
+pub mod review;
+mod tour;
+
+fn install_world(
+    game: &mut crate::Game,
+    root: &std::path::Path,
+) -> Result<sashiko::asset::Digest, Box<dyn std::error::Error>> {
+    let (revision, layout) = crate::valley::world::open(&root.join("world"))?;
+    game.world.set_layout(layout)?;
+    eprintln!("world {revision}");
+    Ok(revision)
+}
+
 pub mod route;
 mod sentinel;
 pub mod streaming;
@@ -548,7 +572,7 @@ impl Game {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "memory-profiling")]
+    #[cfg(all(feature = "memory-profiling", not(all(windows, feature = "desktop"))))]
     #[global_allocator]
     static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
         sashiko_heap::CountingAllocator::new(std::alloc::System);

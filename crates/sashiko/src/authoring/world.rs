@@ -1,10 +1,19 @@
 //! Operation lists are applied to an isolated snapshot. Projects supply
 //! brush rules, budgets, vocabulary and the final gameplay constraints.
-use crate::asset::world::{Layers, Placement, Sample};
+use crate::asset::world::{
+    Grid, Placement,
+    biome::{BiomeDefinition, ScatterRule},
+};
 use crate::space::sculpt::Stroke;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+mod area;
+mod edit;
+pub use area::Area;
+use area::Point;
+pub use edit::apply;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     /// Coordinates and radius are in metres in the authoring API.
@@ -24,59 +33,105 @@ pub enum Operation {
     Remove {
         id: String,
     },
+    SetBiome {
+        area: Area,
+        biome: String,
+        strength: f32,
+    },
+    SetEnvironment {
+        area: Area,
+        field: String,
+        value: f32,
+    },
+    SetDensity {
+        area: Area,
+        rule: String,
+        multiplier: f32,
+    },
+    UpdateBiome {
+        id: String,
+        definition: Box<BiomeDefinition>,
+    },
+    UpdateScatter {
+        id: String,
+        rule: Box<ScatterRule>,
+    },
+    ExcludeGenerated {
+        id: String,
+    },
+    PinGenerated {
+        id: String,
+    },
+    /// Moving a generated instance pins it. Y is always derived from terrain.
+    MoveGenerated {
+        id: String,
+        xz: [f32; 2],
+        yaw: Option<f32>,
+        scale: Option<f32>,
+    },
+    ClearOverride {
+        target: OverrideTarget,
+    },
 }
 
-/// A rejected command never changes the caller's snapshot. There is no
-/// operation that addresses generated scenery or selects by nearest object.
-pub fn apply(
-    base: &Layers,
-    operations: &[Operation],
-    sculpt: impl Fn(&mut Vec<Sample>, Stroke) -> Result<(), &'static str>,
-) -> Result<Layers, String> {
-    let mut result = base.clone();
-    for (index, edit) in operations.iter().enumerate() {
-        let items = &mut result.placements;
-        let find = |id: &str| {
-            items
-                .iter()
-                .position(|p| p.id == id)
-                .ok_or_else(|| format!("operation {index}: unknown manual placement {id}"))
-        };
-        match edit {
-            Operation::Sculpt { stroke } => sculpt(&mut result.terrain, *stroke)
-                .map_err(|e| format!("operation {index}: {e}"))?,
-            Operation::Add { item } => {
-                if find(&item.id).is_ok() {
-                    return Err(format!(
-                        "operation {index}: duplicate placement {}",
-                        item.id
-                    ));
-                }
-                items.push(item.clone());
-            }
-            Operation::Remove { id } => {
-                items.remove(find(id)?);
-            }
-            Operation::Move {
-                id,
-                x,
-                z,
-                scale,
-                turn,
-            } => {
-                let i = find(id)?;
-                let item = &mut items[i];
-                item.x = *x;
-                item.z = *z;
-                if let Some(s) = scale {
-                    item.scale = *s;
-                }
-                if let Some(t) = turn {
-                    item.turn = *t;
-                }
-            }
-        }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "layer", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OverrideTarget {
+    Biome { area: Area },
+    Environment { area: Area, field: String },
+    Density { area: Area, rule: String },
+    Generated { id: String },
+}
+
+/// Two proposals writing the same address must declare an order. Independent
+/// fields or rules may share points. Additive sculpting already has an order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum EditKey<'a> {
+    Placement(&'a str),
+    Instance(&'a str),
+    Definition(&'a str),
+    Scatter(&'a str),
+    Biome(Point),
+    Environment(&'a str, Point),
+    Density(&'a str, Point),
+}
+
+impl Operation {
+    pub fn writes(&self, grid: &Grid) -> Result<Vec<EditKey<'_>>, String> {
+        use EditKey::*;
+        use OverrideTarget as T;
+        Ok(match self {
+            Self::Sculpt { .. } => vec![],
+            Self::Add { item } => vec![Placement(&item.id)],
+            Self::Remove { id } | Self::Move { id, .. } => vec![Placement(id)],
+            Self::UpdateBiome { id, .. } => vec![Definition(id)],
+            Self::UpdateScatter { id, .. } => vec![Scatter(id)],
+            Self::PinGenerated { id }
+            | Self::ExcludeGenerated { id }
+            | Self::MoveGenerated { id, .. }
+            | Self::ClearOverride {
+                target: T::Generated { id },
+            } => vec![Instance(id)],
+            Self::SetBiome { area, .. }
+            | Self::ClearOverride {
+                target: T::Biome { area },
+            } => area.points(grid)?.into_iter().map(Biome).collect(),
+            Self::SetDensity { area, rule, .. }
+            | Self::ClearOverride {
+                target: T::Density { area, rule },
+            } => area
+                .points(grid)?
+                .into_iter()
+                .map(|p| Density(rule, p))
+                .collect(),
+            Self::SetEnvironment { area, field, .. }
+            | Self::ClearOverride {
+                target: T::Environment { area, field },
+            } => area
+                .points(grid)?
+                .into_iter()
+                .map(|p| Environment(field, p))
+                .collect(),
+        })
     }
-    result.placements.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    Ok(result)
 }

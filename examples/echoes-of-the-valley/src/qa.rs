@@ -1,9 +1,9 @@
 //! Development-only inspection of the same menu, commands and 60 Hz game.
+use crate::{Game, Input, Progress};
 use crate::{
     controls::{self, Act, Command},
     menu::{Effect, Menu, Page, Settings},
 };
-use echoes_of_the_valley::{Game, Input, Progress};
 use sashiko::{
     input::automation::VirtualInput,
     inspect::{
@@ -329,7 +329,7 @@ fn headless_host(game: Game) -> Headless {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echoes_of_the_valley::valley::{Brush, Layout};
+    use crate::valley::{Brush, Layout};
 
     #[test]
     fn starting_and_retrying_use_the_initial_world() {

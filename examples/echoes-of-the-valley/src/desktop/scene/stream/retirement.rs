@@ -2,7 +2,7 @@
 //! the last accepted draw that may reference the asset. Later draws never
 //! extend the wait. Presentation only uses the finished frame image.
 use super::*;
-use echoes_of_the_valley::streaming::DRAW;
+use crate::streaming::DRAW;
 
 struct Pending {
     last_draw: Option<FrameId>,

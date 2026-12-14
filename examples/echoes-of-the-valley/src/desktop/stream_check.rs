@@ -1,6 +1,6 @@
 //! Capture-only reproducible checkpoint changes and shutdown accounting.
 use super::*;
-use echoes_of_the_valley::streaming::Streams;
+use crate::streaming::Streams;
 use sashiko::regions::StreamMemory;
 use sashiko::save::SaveData;
 use serde_json::{Value, json};

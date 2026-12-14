@@ -1,6 +1,6 @@
-# ゲーム本編の GUI フレームワーク設計方針
+# Sashiko UI の設計と制作ツールへの適用
 
-HUD、メニュー、インベントリ、設定画面は、Rust の型付き Builder でゲーム状態から宣言する。UI ランタイムはノードを保持し、入力を型付きの Action としてゲームへ返す。本書は実装と受入の基準を定める。以下は初版のクレート構成とし、公開メソッド名、テキストライブラリ、対象機種ごとの時間予算は試作で決める。
+HUD、メニュー、インベントリ、設定画面は、Rust の型付き Builder でゲーム状態から宣言する。UI ランタイムはノードを保持し、入力を型付きの Action としてゲームへ返す。本書は実装と受入の基準を定める。制作ツールでは同じ入力と描画の仕組みを使い、長い文章、画像の比較、繰り返し使うパネルの配置を扱う。
 
 ## クレートの依存方向と呼び出し元
 
@@ -29,6 +29,18 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 | `sashiko-renderer` | Graph、描画資源、パスの実行と完了を管理する。GUI クレートへの依存は持たない。 |
 
 実行時はエンジンのフレーム処理が両者を接続する。UI ランタイムから確定済み Display List を受け取り、描画先と一緒にアダプターへ渡し、組み立てた Graph を Renderer で実行する。
+
+<a id="studio"></a>
+
+## 制作ツールのスタイルと SDF 文字
+
+[`Studio<Action>`](../../crates/sashiko-ui/src/studio.rs) は `Screen` に入力領域を登録し、同じ論理座標で `DisplayList` に描画する。モデル、入力状態、外観、レイアウトが変わったときに組み直し、背後の 3D だけが動くフレームには前回の命令列を使う。[ワールドレビュー](open-world-action.md#world-review) がこの経路を使う。
+
+- [`Theme`](../../crates/sashiko-ui/src/style.rs) は `Scheme` の配色と `Shape` の角・枠線を独立して選ぶ。`resolve` はボタン、主要操作、ツール、タブ、入力欄、行などの役割と、ホバー、押下、フォーカス、選択、無効の状態から前景・背景・枠を決める。作品はパレットを差し替え、`Button::styled` で個々の部品に指定できる。画像、視点、選択と編集中の文字列を保ったまま外観を変える。
+- [`Panels`、`Canvas`、`Selection`](../../crates/sashiko-ui/src/workspace.rs) は伸縮可能な列と境界、画像を収める矩形・ズーム・移動・画素の逆変換、複数選択を持つ。狭いときの幅制限と明示指定を分ける。永続化先、案件や視点の識別子、業務上の判断は利用側が所有する。
+- [`TextEngine`](../../crates/sashiko-ui/src/text.rs) の既定は被覆率。`Studio` は `Rasterization::SignedDistance` を選び、文字の配置とヒットテストには指定サイズの cosmic-text の結果を使う。字形は 48 px/em に揃え、周囲に 6 px の余白を確保する。輪郭の部分被覆を初期値に[縦横の距離変換](../../crates/sashiko-ui/src/text/distance.rs)を行い、内外の距離差を幅 10 px の単一チャンネルに符号化する。同じフォント・字形の距離場は表示サイズをまたいで共有する。描画時には拡大率を含む距離幅を渡し、[ピクセル内の 4 点](../../crates/sashiko-renderer/shaders/canvas/ui.frag.hlsl)から被覆率を得る。長文のスクロールではクリップにかかる字形だけをアトラスに要求する。
+- [`SurfaceRenderer`](../../crates/sashiko-ui-renderer/src/surface.rs) は線分、角丸、枠線、距離場、sRGB 画像と線形画像を描画順に記録する。`Frame::compose_surface` では必要に応じて同一 Graph 内のシーン画像を受け取り、ウィンドウ寸法の線形ターゲット全体を構成する。シーンの FXAA は UI 合成前に終える。表示と[撮影範囲](vulkan.md#world-review-readback)を区別する。
+- [レビューの画像管理](../../tools/world-review/src/desktop/textures.rs) は表示中のアトラス、サムネイルと写真の容量を準備し、変更時だけ不足する世代を転送する。地形の配信や提示が Graph・実行・結果の枠を使用中なら、UI を再構築せず同じ提示を再試行する。未受理の画像だけを再送し、受理後はチケットで完了を確認する。変更分が揃ってから表示し、投入済み Graph は旧スナップショットを保持する。リサイズと終了時に受理済みの転送を回収する。編集・文字の整形・撮影・切り替えと定常描画の[計測範囲](../verification/current.md#biome)を区別する。
 
 ## 状態の所有と更新
 
