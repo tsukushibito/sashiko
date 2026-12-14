@@ -242,7 +242,7 @@ fn shared_destination_source_and_token_checked_before_writes() {
     let lock = fs::File::open(r.data.original_world().join(".publish.lock")).unwrap();
     lock.try_lock().unwrap();
     assert!(r.finalize(v, token).is_err());
-    drop(lock);
+    lock.unlock().unwrap();
     assert!(r.finalize(v, r.data.base).is_err());
     let file = r.project.source().join("world.json");
     let mut bytes = fs::read(&file).unwrap();

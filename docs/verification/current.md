@@ -256,6 +256,7 @@ Vulkan の 3 走行の中央値は p95 が 34.96 → 17.46 ms（50.1 % 減）、
 | [制作ツールの UI](../design/gui-framework.md#studio) | 3D、静止画、比較を同じウィンドウで切り替えた。3 配色、角丸と直角の枠線、SDF 日本語、長文入力、幅変更と折りたたみの復元、ローカル下書きと指示の分離を確認。IME の未確定入力は UI のイベント試験で扱った。 |
 | [実機のレビュー](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | 開発検証付きの最適化ビルドで Vulkan と D3D12 を実行。最初のブラシの軌跡を保持し、1536 × 918 から 1216 × 732 への変更と復帰をまたいで UI を含まない 1280 × 720 の撮影を確認。地形だけの表示、外部提案の自動再読込、左右比較、差分、同じカメラでの 3D 切り替え、注釈の表示切り替え、採用分だけの確認と一括確定を試した。変更前の画像は元の撮影と一致。開発検証で警告・エラー 0 件。 |
 | [視点の復元](../../examples/echoes-of-the-valley/tests/review_gpu.rs) | 両 API で 960 × 540 を各 12 枚撮影。区画の再訪や採用前後の切り替えを含む各 4 組で、同じ API 内の PNG と選択データのハッシュが一致した。正面・裏側・側面の変更と地形だけの表示では画像が変化した。 |
+| [書き込みの排他](../../tools/world-review/src/storage.rs) | Linux で子プロセスにファイル記述子を継承させ、親が閉じるだけでは次の書き込みが拒まれる状況を再現。明示的な解放で次の書き手が取得できた。回帰試験では複製したハンドルを生かしたまま次の更新を始め、そのハンドルを閉じても新しい書き手の排他が続くことを確認した。 |
 | 対象の補正 | (368, 284) は手置きの岩、(576, 206) は要確認の木、(808, 375) は画像のみ、(595, 360) は地形。木の奥を明示して背後の地形を選択できた。 |
 | 人と Codex の往復 | Windows ランチャーから起動して画面全体を保存。CLI で景観と地形の 2 視点を撮影、日本語の指示と地形の提案を各 2 件登録した。2 視点の比較から 1 件を採用、1 件を却下すると採用分は 1 視点、変更ファイルは `2-4/terrain.json` と `3-4/terrain.json` に絞られた。 |
 | [競合・復旧と起動版](../../examples/echoes-of-the-valley/tests/review.rs) | 古い版、原本・起動版の不一致、満たせない依存、異なるトークンを拒否。指示の競合では下書きと外部版の両方を保持できた。原本の交換途中、再クック、同じ確定要求の再実行を試した。確定時に起動中の QA の変更格子は 0 点のまま。再起動後は採用版と同じ格子数で、手置きの配置を保って X/Z (50, 190) m の標高が 2 m 下がった。 |
@@ -269,6 +270,7 @@ Vulkan の 3 走行の中央値は p95 が 34.96 → 17.46 ms（50.1 % 減）、
 事前に素材を準備し、未使用の出力先を指定する。`review_gpu` は両 API を順に試す。`integrated_review` は API ごとに出力先を変える。メモリを測るときは `development-validation` を `memory-profiling` に変更する。
 
 ```powershell
+cargo test --locked --no-default-features -p sashiko-world-review --lib
 cargo test --locked --no-default-features -p echoes-of-the-valley --features qa,review-studio --test review
 $env:SASHIKO_REVIEW_ASSETS = "$run/game"
 $env:SASHIKO_REVIEW_OUTPUT = "$run/restore-check"

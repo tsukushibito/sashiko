@@ -152,7 +152,7 @@ pub(super) struct Local {
     pub prefs: Preferences,
     pub inbox: PathBuf,
     file: PathBuf,
-    _writer: fs::File,
+    _writer: storage::FileLock,
     saved: Saved,
 }
 

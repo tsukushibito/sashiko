@@ -51,16 +51,33 @@ pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
-pub(crate) fn lock(path: &Path) -> Result<File> {
+/// A child spawned by another thread can briefly inherit the open file
+/// description between fork and exec. End ownership at the writer's scope
+/// boundary, even when closing our handle would leave another one alive.
+#[must_use]
+pub(crate) struct FileLock(File);
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn lock(path: &Path) -> Result<FileLock> {
     let f = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)?;
-    f.try_lock()
-        .map_err(|e| io::Error::other(format!("{} は使用中です ({e})", path.display())))?;
-    Ok(f)
+    match f.try_lock() {
+        Ok(()) => Ok(FileLock(f)),
+        Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!("{} は使用中です", path.display()),
+        )),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// A unique private directory. A rename of its child commits prepared output.
@@ -132,4 +149,24 @@ pub(crate) fn copy_files(src: &Path, dest: &Path, files: &Files) -> Result<()> {
         fs::write(path, bytes)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_writer_can_start_with_an_inherited_handle_still_open() -> Result<()> {
+        let temp = Stage::new(&std::env::temp_dir())?;
+        let path = temp.path().join(".lock");
+        let first = lock(&path)?;
+        // A duplicate shares the open file description, as it would after fork.
+        let inherited = first.0.try_clone()?;
+        assert!(lock(&path).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock));
+        drop(first);
+        let _next = lock(&path)?;
+        drop(inherited);
+        assert!(lock(&path).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock));
+        Ok(())
+    }
 }

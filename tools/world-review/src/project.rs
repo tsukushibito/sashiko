@@ -38,7 +38,7 @@ impl Project {
     pub(crate) fn transaction(&self) -> PathBuf {
         self.game.join(".world-transaction")
     }
-    pub(crate) fn source_lock(&self) -> Result<fs::File> {
+    pub(crate) fn source_lock(&self) -> Result<crate::storage::FileLock> {
         crate::storage::lock(&self.game.join(".world.sashiko-edit.lock"))
     }
     pub fn verify(&self, root: &Path) -> Result<Digest> {
