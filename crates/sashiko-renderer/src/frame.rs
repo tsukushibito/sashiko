@@ -1275,17 +1275,16 @@ impl Frame<'_> {
             .transpose()?;
         let mut input = input;
         input.post = post;
-        let images = self.recording.draw_scene(&camera, input)?;
         if let (Some(w), Some(p)) = (self.world.as_deref_mut(), self.programs.world.as_ref()) {
-            w.draw(
+            input.world = w.prepare_draw(
                 self.recording.graph(),
                 p,
                 camera.camera,
                 input.sun,
-                images.color,
-                images.depth,
+                camera.extent,
             )?;
         }
+        let images = self.recording.draw_scene(&camera, input)?;
         #[cfg(feature = "window-capture")]
         {
             self.depth = images.depth;

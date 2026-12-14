@@ -156,6 +156,7 @@ impl Prepared {
         } = *self.common.config();
         let clear_color = frame.view.exposed_clear(clear_color);
         let count = self.common.config().shader_assets.1;
+        let world = frame.world;
         let post = frame.post;
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
@@ -181,6 +182,7 @@ impl Prepared {
                         scene.draw_forward_opaque(pass)
                     },
                 ),
+                world,
                 #[cfg(feature = "vfx")]
                 decals,
             )

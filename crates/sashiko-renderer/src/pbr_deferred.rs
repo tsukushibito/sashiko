@@ -110,6 +110,7 @@ impl Prepared {
         let [width, height] = config.extent;
         let view_projection = *frame.view.matrix();
         let mut gbuffer = None;
+        let world = frame.world;
         let post = frame.post;
         let clear = frame.view.exposed_clear(config.clear_color);
         #[cfg(feature = "vfx")]
@@ -181,8 +182,15 @@ impl Prepared {
             } else {
                 opaque
             };
-            forward(graph, opaque, scene.has_transparency)?;
-            gbuffer = (!scene.has_forward_opaque()).then_some(views);
+            if let Some(layer) = world {
+                forward(graph, opaque, false)?;
+                layer.record(graph, hdr, depth)?;
+                forward(graph, false, scene.has_transparency)?;
+            } else {
+                forward(graph, opaque, scene.has_transparency)?;
+            }
+            // A later depth writer invalidates the link to the deferred planes.
+            gbuffer = (!scene.has_forward_opaque() && world.is_none()).then_some(views);
             Ok((hdr, Some(depth)))
         })?;
         Ok(SceneImages { gbuffer, ..scene })

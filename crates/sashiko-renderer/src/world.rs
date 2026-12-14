@@ -288,7 +288,7 @@ pub(crate) struct State {
     versions: [u64; BLOCKS],
     pending: Option<Pending>,
     recorded: bool,
-    batch: IndexedInstanceBatch,
+    batch: std::cell::RefCell<IndexedInstanceBatch>,
     cpu: Box<[Packed]>,
     list: Box<[[u8; 4]]>,
     cpu_lod: [Box<[i8]>; 2],
@@ -302,7 +302,7 @@ impl State {
             versions: [0; BLOCKS],
             pending: None,
             recorded: false,
-            batch: IndexedInstanceBatch::new(BINS)?,
+            batch: IndexedInstanceBatch::new(BINS)?.into(),
             cpu: vec![[0; RECORD]; CAPACITY].into_boxed_slice(),
             list: vec![[0; 4]; LIST as usize / 4].into_boxed_slice(),
             cpu_lod: std::array::from_fn(|_| vec![0; CAPACITY].into_boxed_slice()),
@@ -400,22 +400,18 @@ impl State {
         });
         Ok(size)
     }
-    pub(crate) fn draw(
-        &mut self,
+    pub(crate) fn prepare_draw<'a>(
+        &'a mut self,
         g: &mut Graph,
-        p: &WorldPrograms,
+        programs: &'a WorldPrograms,
         camera: ViewInput,
         sun: Sun,
-        color: ImageHandle,
-        depth: Option<ImageHandle>,
-    ) -> Result<Option<BufferHandle>, GraphError> {
+        extent: [u32; 2],
+    ) -> Result<Option<Draw<'a>>, GraphError> {
         let Some(pending) = self.pending else {
             return Ok(None);
         };
         let Pending { data, options, .. } = pending;
-        let depth = depth.ok_or_else(|| GraphError::invalid_input("world cover requires depth"))?;
-        let desc = g.image_desc(depth)?;
-        let extent = [desc.width, desc.height];
         let mut params = [[0.; 4]; 8];
         let m = camera.clip_from_world();
         params[..4].copy_from_slice(&m);
@@ -446,98 +442,19 @@ impl State {
                 .as_flattened(),
         )?;
         let list = g.buffer(PASS, BufferDesc { size: LIST })?;
-        let bindings = [
-            buffer(0, view, CAMERA),
-            buffer(1, data, DATA),
-            buffer(2, list, LIST),
-        ];
         if options.visibility == Visibility::Cpu {
             self.reference(&params, pending);
             g.upload_buffer(PASS, list, 0, self.list.as_flattened())?;
-        } else {
-            g.dispatch(PASS, &p.reset, &[buffer(0, list, LIST)])?;
-            if options.visibility == Visibility::HiZ {
-                let mut src = depth;
-                for (desc, k) in levels(extent).into_iter().zip([&p.z, &p.reduce]) {
-                    let out = g.image(PASS, desc)?;
-                    g.dispatch(
-                        PASS,
-                        k,
-                        &[
-                            image(0, g.image_view(src, 0, 0)?),
-                            Binding {
-                                group: 1,
-                                ..image(0, g.image_view(out, 0, 0)?)
-                            },
-                        ],
-                    )?;
-                    src = out;
-                }
-                g.dispatch(
-                    PASS,
-                    &p.occlude,
-                    &[
-                        bindings[0],
-                        bindings[1],
-                        bindings[2],
-                        image(3, g.image_view(src, 0, 0)?),
-                    ],
-                )?;
-            } else {
-                g.dispatch(PASS, &p.cull, &bindings)?;
-            }
         }
-        g.export_buffer(data)?;
-        // The two detailed materials each have a crossed pair of cards. The
-        // other two bins use a single camera-facing impostor with matching fade.
-        let vertices = [0u32, 4, 1, 2, 6, 3].map(|kind| {
-            [[-1f32, 0.], [1., 0.], [-1., 1.], [1., 1.]]
-                .map(|[x, y]| [x, y, f32::from_bits(1f32.to_bits() | kind)].map(f32::to_le_bytes))
-        });
-        let indices = std::array::from_fn::<_, 6, _>(|i| {
-            [0, 1, 2, 2, 1, 3].map(|j| (i as u32 * 4 + j).to_le_bytes())
-        });
-        let vb = upload(g, vertices.as_flattened().as_flattened().as_flattened())?;
-        let ib = upload(g, indices.as_flattened().as_flattened())?;
-        self.batch.clear();
-        for (first_index, index_count) in [(0, 12), (12, 6), (18, 12), (30, 6)] {
-            self.batch.push(
-                vb,
-                ib,
-                IndexedIndirectTemplate {
-                    first_index,
-                    index_count,
-                },
-                CAPACITY as u32,
-            )?;
-        }
-        let encoded = self.batch.encode(g, PASS, list)?;
-        let set = g.raster_bindings(&p.draw, &bindings)?;
-        let attachment = |view| Attachment {
-            view,
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        };
-        g.raster(
-            PASS,
-            RasterAttachments {
-                colors: &[attachment(g.image_view(color, 0, 0)?)],
-                color_resolves: &[],
-                depth: Some(Attachment {
-                    view: g.image_view(depth, 0, 0)?,
-                    load: LoadOp::Load,
-                    store: StoreOp::Store,
-                }),
-            },
-            |pass| {
-                for args in encoded.commands() {
-                    pass.draw_indirect(&p.draw, args, Some(set), RasterConstants::default())?;
-                }
-                Ok(())
-            },
-        )?;
         self.recorded = true;
-        Ok(Some(list))
+        Ok(Some(Draw {
+            programs,
+            data,
+            view,
+            list,
+            visibility: options.visibility,
+            batch: &self.batch,
+        }))
     }
 
     // Reference path for A/B captures. Uses the same geometry, density and sorting
@@ -619,6 +536,128 @@ impl State {
         for (dst, n) in self.list.iter_mut().zip(counts) {
             *dst = (n as u32).to_le_bytes();
         }
+    }
+}
+
+/// Graph-local inputs. The PBR recipe supplies depth only after all opaque
+/// draws; the prepared command encoder is borrowed for that recording alone.
+#[derive(Clone, Copy)]
+pub(crate) struct Draw<'a> {
+    programs: &'a WorldPrograms,
+    data: BufferHandle,
+    view: BufferHandle,
+    list: BufferHandle,
+    visibility: Visibility,
+    batch: &'a std::cell::RefCell<IndexedInstanceBatch>,
+}
+impl Draw<'_> {
+    pub(crate) fn record(
+        self,
+        g: &mut Graph,
+        color: ImageHandle,
+        depth: ImageHandle,
+    ) -> Result<(), GraphError> {
+        let Self {
+            programs: p,
+            data,
+            view,
+            list,
+            ..
+        } = self;
+        let desc = g.image_desc(depth)?;
+        let extent = [desc.width, desc.height];
+        let bindings = [
+            buffer(0, view, CAMERA),
+            buffer(1, data, DATA),
+            buffer(2, list, LIST),
+        ];
+        if self.visibility != Visibility::Cpu {
+            g.dispatch(PASS, &p.reset, &[buffer(0, list, LIST)])?;
+            if self.visibility == Visibility::HiZ {
+                let mut src = depth;
+                for (desc, k) in levels(extent).into_iter().zip([&p.z, &p.reduce]) {
+                    let out = g.image(PASS, desc)?;
+                    g.dispatch(
+                        PASS,
+                        k,
+                        &[
+                            image(0, g.image_view(src, 0, 0)?),
+                            Binding {
+                                group: 1,
+                                ..image(0, g.image_view(out, 0, 0)?)
+                            },
+                        ],
+                    )?;
+                    src = out;
+                }
+                g.dispatch(
+                    PASS,
+                    &p.occlude,
+                    &[
+                        bindings[0],
+                        bindings[1],
+                        bindings[2],
+                        image(3, g.image_view(src, 0, 0)?),
+                    ],
+                )?;
+            } else {
+                g.dispatch(PASS, &p.cull, &bindings)?;
+            }
+        }
+        g.export_buffer(data)?;
+        // The two detailed materials each have a crossed pair of cards. The
+        // other two bins use a single camera-facing impostor with matching fade.
+        let vertices = [0u32, 4, 1, 2, 6, 3].map(|kind| {
+            [[-1f32, 0.], [1., 0.], [-1., 1.], [1., 1.]]
+                .map(|[x, y]| [x, y, f32::from_bits(1f32.to_bits() | kind)].map(f32::to_le_bytes))
+        });
+        let indices = std::array::from_fn::<_, 6, _>(|i| {
+            [0, 1, 2, 2, 1, 3].map(|j| (i as u32 * 4 + j).to_le_bytes())
+        });
+        let vb = upload(g, vertices.as_flattened().as_flattened().as_flattened())?;
+        let ib = upload(g, indices.as_flattened().as_flattened())?;
+        let mut batch = self
+            .batch
+            .try_borrow_mut()
+            .map_err(|_| GraphError::invalid_input("world batch is already recording"))?;
+        batch.clear();
+        for (first_index, index_count) in [(0, 12), (12, 6), (18, 12), (30, 6)] {
+            batch.push(
+                vb,
+                ib,
+                IndexedIndirectTemplate {
+                    first_index,
+                    index_count,
+                },
+                CAPACITY as u32,
+            )?;
+        }
+        let encoded = batch.encode(g, PASS, list)?;
+        let set = g.raster_bindings(&p.draw, &bindings)?;
+        let attachment = |view| Attachment {
+            view,
+            load: LoadOp::Load,
+            store: StoreOp::Store,
+        };
+        g.raster(
+            PASS,
+            RasterAttachments {
+                colors: &[attachment(g.image_view(color, 0, 0)?)],
+                color_resolves: &[],
+                depth: Some(Attachment {
+                    view: g.image_view(depth, 0, 0)?,
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                }),
+            },
+            |pass| {
+                for args in encoded.commands() {
+                    pass.draw_indirect(&p.draw, args, Some(set), RasterConstants::default())?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
     }
 }
 

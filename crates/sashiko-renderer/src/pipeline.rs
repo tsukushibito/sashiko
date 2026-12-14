@@ -566,6 +566,7 @@ impl StandardPipeline {
             &self.rect_casters,
             defaults,
         )?;
+        frame.world = scene.and_then(|s| s.world);
         frame.post = scene.and_then(|s| s.post);
         #[cfg(feature = "vfx")]
         {

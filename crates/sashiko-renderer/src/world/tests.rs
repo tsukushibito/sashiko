@@ -157,9 +157,11 @@ mod gpu {
                 state.begin().update(&mut g, &programs, &page, opts)?,
                 size as usize
             );
-            let list = state
-                .draw(&mut g, &programs, camera, sun, c, Some(d))?
+            let draw = state
+                .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
                 .unwrap();
+            draw.record(&mut g, c, d)?;
+            let list = draw.list;
             let counts = g.readback_buffer("counts", list, 0, 16)?;
             let pixels = g.readback_image("pixels", c)?;
             let submitted = runtime.submit(&g.compile()?)?;
@@ -255,9 +257,11 @@ mod gpu {
             let bytes = state.begin().update(&mut g, &programs, &page, opts)?;
             assert_eq!(bytes, if changed { BLOCK as usize } else { 0 });
             transferred += bytes;
-            let list = state
-                .draw(&mut g, &programs, camera, sun, c, Some(d))?
+            let draw = state
+                .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
                 .unwrap();
+            draw.record(&mut g, c, d)?;
+            let list = draw.list;
             let counts = g.readback_buffer("counts", list, 0, 16)?;
             let read = g.readback_image("pixels", c)?;
             let submitted = runtime.submit(&g.compile()?)?;
@@ -311,9 +315,11 @@ mod gpu {
                 let bytes = state.begin().update(&mut g, &programs, &page, opts)?;
                 let replaced = step == 0 && mode == Visibility::Cpu;
                 assert_eq!(bytes, if replaced { DATA as usize } else { 0 });
-                let list = state
-                    .draw(&mut g, &programs, camera, sun, c, Some(d))?
+                let draw = state
+                    .prepare_draw(&mut g, &programs, camera, sun, [w, h])?
                     .unwrap();
+                draw.record(&mut g, c, d)?;
+                let list = draw.list;
                 let read = g.readback_buffer("counts", list, 0, LIST)?;
                 let submitted = runtime.submit(&g.compile()?)?;
                 state.accept(&submitted)?;
