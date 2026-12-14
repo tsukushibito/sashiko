@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 /// Total input ticks, not the mutable game clock (which may stop in a menu).
 pub const HZ: u32 = 60;
 pub const MAX_TICKS: u32 = 5 * HZ;
+pub const AUDIO_RATE: u32 = 48_000;
+pub const SAMPLES_PER_TICK: usize = (AUDIO_RATE / HZ) as usize;
+pub const MAX_SAMPLES: usize = SAMPLES_PER_TICK * 4;
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 360;
 const RGB_BYTES: usize = WIDTH * HEIGHT * 3;
@@ -41,6 +44,8 @@ struct Image {
     tick: u64,
     tag: u64,
     rgb: Box<[u8]>,
+    audio: Vec<u8>,
+    clipped: usize,
 }
 
 /// A fixed allocation for one host, outside the normal presentation path.
@@ -63,6 +68,8 @@ impl Media {
                 tick: 0,
                 tag: 0,
                 rgb: vec![0; RGB_BYTES].into_boxed_slice(),
+                audio: Vec::with_capacity(MAX_SAMPLES * 4),
+                clipped: 0,
             })
             .collect();
         let srgb = std::array::from_fn(|i| {
@@ -99,6 +106,7 @@ impl Media {
         tag: u64,
         [width, height]: [u32; 2],
         rgba: &[u8],
+        pcm: &[[f32; 2]],
     ) -> Result<(), &'static str> {
         let (w, h) = (width as usize, height as usize);
         if w > 16_384
@@ -108,6 +116,14 @@ impl Media {
             || w.checked_mul(h).and_then(|n| n.checked_mul(4)) != Some(rgba.len())
         {
             return Err("BAD_FRAME");
+        }
+        let stride = pcm.len() / SAMPLES_PER_TICK;
+        if !matches!(stride, 0 | 2 | 4)
+            || !pcm.len().is_multiple_of(SAMPLES_PER_TICK)
+            || stride as u64 > tick
+            || !pcm.as_flattened().iter().all(|s| s.is_finite())
+        {
+            return Err("BAD_AUDIO");
         }
         if self.len == self.images.len() {
             return Err("CAPACITY");
@@ -146,6 +162,15 @@ impl Media {
                 }
             }
         }
+        image.audio.clear();
+        image.clipped = 0;
+        for &s in pcm.as_flattened() {
+            image.clipped += usize::from(s.abs() > 1.);
+            // Rust's float -> integer cast saturates, including +1 at 32767.
+            image
+                .audio
+                .extend_from_slice(&((s * 32768.).round() as i16).to_le_bytes());
+        }
         image.tick = tick;
         image.tag = tag;
         self.next = next;
@@ -162,7 +187,8 @@ impl Media {
         let image = &self.images[index];
         Ok(
             json!({"id":id.to_string(),"tick":image.tick.to_string(),"frame":image.tag.to_string(),
-            "size":[WIDTH,HEIGHT],"rgb24":STANDARD.encode(&image.rgb)}),
+            "size":[WIDTH,HEIGHT],"rgb24":STANDARD.encode(&image.rgb),
+            "rate":AUDIO_RATE,"pcm_s16le":STANDARD.encode(&image.audio),"clipped":image.clipped}),
         )
     }
 }
@@ -184,8 +210,8 @@ mod tests {
     fn invalid_input_does_not_publish_or_replace_an_image() {
         let mut m = Media::with_capacity(1);
         let pixel = [255, 0, 0, 255];
-        m.push(4, 9, [1, 1], &pixel).unwrap();
-        assert!(m.push(5, 10, [2, 2], &pixel).is_err());
+        m.push(4, 9, [1, 1], &pixel, &[]).unwrap();
+        assert!(m.push(5, 10, [2, 2], &pixel, &[]).is_err());
         let p = m.read(0).unwrap();
         assert_eq!(p["tick"], "4");
         assert_eq!(p["frame"], "9");
@@ -194,8 +220,31 @@ mod tests {
         assert_eq!(&rgb[WIDTH * 3 / 2..][..3], &[255, 0, 0]);
         assert!(m.read(u64::MAX).is_err());
         m.begin();
-        m.push(6, 12, [1, 1], &pixel).unwrap();
+        m.push(6, 12, [1, 1], &pixel, &[]).unwrap();
         assert_eq!(m.read(0), Err("FRAME_EXPIRED"));
         assert_eq!(m.read(1).unwrap()["tick"], "6");
+    }
+
+    #[test]
+    fn stereo_is_interleaved_little_endian_and_never_partly_published() {
+        let mut m = Media::with_capacity(1);
+        let pixel = [0; 4];
+        let mut pcm = vec![[0.; 2]; 2 * SAMPLES_PER_TICK];
+        pcm[0] = [-1., 1.];
+        pcm[1] = [0.5, -2.];
+        assert_eq!(m.push(2, 1, [1, 1], &pixel, &pcm[1..]), Err("BAD_AUDIO"));
+        pcm[2][1] = f32::NAN;
+        assert_eq!(m.push(2, 1, [1, 1], &pixel, &pcm), Err("BAD_AUDIO"));
+        assert_eq!(m.next_frame(), 0);
+        pcm[2][1] = 0.;
+        m.push(2, 1, [1, 1], &pixel, &pcm).unwrap();
+        let frame = m.read(0).unwrap();
+        let audio = STANDARD
+            .decode(frame["pcm_s16le"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(frame["rate"], 48_000);
+        assert_eq!(frame["clipped"], 1);
+        assert_eq!(audio.len(), 4 * pcm.len());
+        assert_eq!(&audio[..8], &[0, 128, 255, 127, 0, 64, 0, 128]);
     }
 }

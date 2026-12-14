@@ -154,7 +154,7 @@ python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulk
 各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
 
 映像による QA は `--qa-media` で実行します。次のコマンドは入力記録の tick 40 から 100 までを
-15 fps で取り出します。Python の依存は `tools/inspect/requirements.txt` にあります。
+15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `tools/inspect/requirements.txt` にあります。
 
 ```powershell
 python -B tools/inspect/media.py target/release/echoes-of-the-valley.exe --assets <game> --tape <tape.json> --start 40 --ticks 60

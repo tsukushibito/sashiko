@@ -251,6 +251,10 @@ impl Session {
         );
         self.view
             .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        if self.media.is_some() {
+            return Ok(());
+        }
         if let Some(sound) = &mut self.sound
             && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
         {
@@ -797,13 +801,29 @@ pub fn run() -> Result<()> {
         settings: val,
         has_save,
     };
-    let sound = if has("--mute") {
-        None
-    } else {
-        audio::Music::open(val.volume, &root)
-            .map_err(|e| eprintln!("audio: {e}"))
-            .ok()
+    let live_audio = || {
+        if has("--mute") {
+            None
+        } else {
+            audio::Music::open(val.volume, &root)
+                .map_err(|e| eprintln!("audio: {e}"))
+                .ok()
+        }
     };
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let (sound, media) = if data.is_none() {
+        let (sound, renderer) = if has("--mute") {
+            (None, None)
+        } else {
+            let (music, renderer) = audio::Music::prepare(val.volume, &root)?;
+            (Some(music), Some(renderer))
+        };
+        (sound, Some(inspection::Stream::new(renderer)))
+    } else {
+        (live_audio(), None)
+    };
+    #[cfg(not(all(feature = "qa", feature = "capture")))]
+    let sound = live_audio();
     let mut session = Session {
         native,
         renderer,
@@ -812,7 +832,7 @@ pub fn run() -> Result<()> {
         menu,
         profile_data,
         #[cfg(all(feature = "qa", feature = "capture"))]
-        media: data.is_none().then(inspection::Stream::new),
+        media,
         sound,
         size,
         grabbed: false,

@@ -5,10 +5,11 @@ use crate::{
     controls::Command,
     qa::{self, Host, Playback},
 };
+use sashiko::audio::{AudioRenderer, Frame, RATE};
 use sashiko::inspect::{
     Session as Inspector, StdioPort,
     jobs::{Action, Capabilities, Jobs, Status},
-    media::{Media, Sequence},
+    media::{AUDIO_RATE, MAX_SAMPLES, Media, SAMPLES_PER_TICK, Sequence},
 };
 use std::{
     path::{Path, PathBuf},
@@ -37,7 +38,15 @@ impl Host for &mut Session {
         self.command(cmd, |game, input| {
             qa::tick(game, input)?;
             Ok(true)
-        })
+        })?;
+        if let Some(media) = &mut self.media {
+            if let Some(music) = &mut self.sound {
+                let g = &self.app.game;
+                music.offline_stream(self.menu.focus(g), g.world.streams())?;
+            }
+            media.mix()?;
+        }
+        Ok(())
     }
 }
 
@@ -46,14 +55,40 @@ impl Host for &mut Session {
 pub(super) struct Stream {
     frames: Media,
     pending: Option<(u64, u64)>,
+    audio: Option<AudioRenderer>,
+    pcm: Box<[Frame]>,
+    used: Option<usize>,
 }
 
 impl Stream {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(audio: Option<AudioRenderer>) -> Self {
+        const {
+            assert!(RATE == AUDIO_RATE);
+        }
         Self {
             frames: Media::prepare(),
             pending: None,
+            audio,
+            pcm: vec![[0.; 2]; MAX_SAMPLES].into_boxed_slice(),
+            used: None,
         }
+    }
+    /// Advance exactly once after each committed input, even during pre-roll.
+    /// Unobserved ticks render into the same scratch block and are discarded.
+    fn mix(&mut self) -> Result<()> {
+        let first = self.used.unwrap_or(0);
+        let end = first + SAMPLES_PER_TICK;
+        let block = self
+            .pcm
+            .get_mut(first..end)
+            .ok_or("audio interval overflow")?;
+        if let Some(audio) = &mut self.audio {
+            audio.render(block);
+        }
+        if self.used.is_some() {
+            self.used = Some(end);
+        }
+        Ok(())
     }
     pub(super) fn requested(&self, frame: u64) -> bool {
         self.pending.is_some_and(|(_, tag)| tag == frame)
@@ -63,7 +98,8 @@ impl Stream {
         if tag != expected {
             return Err("capture tag changed".into());
         }
-        self.frames.push(tick, tag, size, rgba)?;
+        let end = self.used.take().ok_or("missing audio interval")?;
+        self.frames.push(tick, tag, size, rgba, &self.pcm[..end])?;
         Ok(())
     }
 }
@@ -147,6 +183,7 @@ impl Runner<'_> {
             self.recording = None;
             return Ok(());
         }
+        self.inspector.world_mut().host.media.as_mut().unwrap().used = Some(0);
         for _ in 0..recording.sequence.stride() {
             self.inspector.step_sequence(recording.id)?;
         }

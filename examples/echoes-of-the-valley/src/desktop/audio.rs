@@ -9,8 +9,8 @@ use echoes_of_the_valley::{
 };
 use sashiko::{
     audio::{
-        AudioClip, AudioController, AudioEmitter, AudioError, AudioListener, AudioOutput, BusId,
-        ClipId, Play, Space, VoiceId,
+        AudioClip, AudioController, AudioEmitter, AudioError, AudioListener, AudioOutput,
+        AudioRenderer, BusId, ClipId, Play, Space, VoiceId,
     },
     math::{Pose3, Rotation3, Vec3},
     regions::{RegionId, RegionLoader, Regions, StreamMemory},
@@ -19,7 +19,7 @@ use std::f32::consts::TAU;
 
 pub struct Music {
     mixer: AudioController,
-    _out: AudioOutput,
+    _out: Option<AudioOutput>,
     sounds: Vec<ClipId>,
     ambient: Ambient,
 }
@@ -229,6 +229,13 @@ fn synth(index: usize) -> Result<AudioClip> {
 }
 impl Music {
     pub fn open(volume: u8, root: &std::path::Path) -> Result<Self> {
+        let (mut music, renderer) = Self::prepare(volume, root)?;
+        let mut output = AudioOutput::new(renderer);
+        output.connect(None)?;
+        music._out = Some(output);
+        Ok(music)
+    }
+    pub(super) fn prepare(volume: u8, root: &std::path::Path) -> Result<(Self, AudioRenderer)> {
         let (mut mixer, r) = AudioController::new(Default::default())?;
         let mut sounds = vec![];
         for n in 0..12 {
@@ -242,16 +249,36 @@ impl Music {
                 ..Default::default()
             },
         )?;
-        let mut output = AudioOutput::new(r);
-        output.connect(None)?;
         let mut s = Self {
             mixer,
             sounds,
-            _out: output,
+            _out: None,
             ambient: Ambient::new(root)?,
         };
         s.volume(volume);
-        Ok(s)
+        Ok((s, r))
+    }
+    // In offline mode a pending tile is settled before its first sample.
+    // A full tail queue still needs the renderer to advance, so only wait on I/O.
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    pub(super) fn offline_stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
+        let here = echoes_of_the_valley::valley::id(p);
+        let start = std::time::Instant::now();
+        loop {
+            self.stream(p, streams)?;
+            match self.ambient.region.active(here) {
+                Some((Some(_), _)) => return Ok(()),
+                Some((None, _)) => return Err("missing ambient audio".into()),
+                None if !self.ambient.region.requests().any(|r| r.region() == here) => {
+                    return Ok(());
+                }
+                None => {}
+            }
+            if start.elapsed() > std::time::Duration::from_secs(5) {
+                return Err("ambient read timed out".into());
+            }
+            std::thread::yield_now();
+        }
     }
     pub fn stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
         self.ambient.update(
