@@ -8,6 +8,7 @@ default-run = "scene-viewer"
 description = "Reference scene applications for Lucy, Sponza, Bistro and Namaqualand"
 
 [features]
+character-lab = ["vulkan", "dep:sashiko-asset", "dep:serde", "dep:glam", "dep:half", "dep:png"]
 post-scene = ["vulkan", "dep:png", "dep:half"]
 vfx-scene = ["vulkan", "dep:sashiko-vfx", "sashiko-renderer/vfx", "dep:png", "dep:half"]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
@@ -25,6 +26,11 @@ presentation = ["sashiko-renderer/presentation", "dep:winit"]
 tracy = ["sashiko-renderer/tracy"]
 
 [[bin]]
+name = "character-rendering-lab"
+path = "src/bin/character-rendering-lab.rs"
+required-features = ["character-lab"]
+
+[[bin]]
 name = "scene-viewer"
 path = "src/bin/scene-viewer.rs"
 required-features = ["scene-viewer"]
@@ -40,6 +46,7 @@ path = "src/bin/vfx.rs"
 required-features = ["vfx-scene"]
 
 [dependencies]
+glam = { version = "0.30", optional = true }
 sashiko-vfx = { version = "0.1.0", path = "../../crates/sashiko-vfx", optional = true }
 half = { version = "2.7.1", optional = true }
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", optional = true }
