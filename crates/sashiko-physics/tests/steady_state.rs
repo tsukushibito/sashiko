@@ -349,17 +349,20 @@ fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
     const DYNAMIC: BodyKind = BodyKind::Dynamic {
         lock_rotation: false,
     };
-    // The rotated bounds overlap all adjacent cells, including the
-    // diagonals. Only the immediate neighbours along X actually touch.
-    let capacity = |contacts| PhysicsCapacity {
+    // Padded bounds include all 26 neighbours inside the grid. The
+    // larger central gap along Y excludes one plane of cross-layer pairs
+    // from the exact sweeps. Only neighbours along X actually touch.
+    const ALL: usize = (34 * 34 * 34 - 12 * 12 * 12) / 2;
+    const SWEPT: usize = ALL - 34 * 34;
+    let capacity = |pairs, contacts| PhysicsCapacity {
         bodies: 12 * 12 * 12,
-        pairs: 20_000,
+        pairs,
         contacts,
         joints: 0,
     };
-    let make = |contacts| {
+    let make = |pairs, contacts| {
         let mut world = PhysicsWorld::prepare(PhysicsConfig {
-            capacity: capacity(contacts),
+            capacity: capacity(pairs, contacts),
             ..Default::default()
         })
         .unwrap();
@@ -367,9 +370,10 @@ fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
             sashiko_math::Rotation3::from_unnormalized([0.075, 0.075, 0.075, 1.]).unwrap();
         let mut ids = Vec::new();
         for i in 0..12 * 12 * 12 {
+            let row = (i / 12) % 12;
             let p = Vec3::new(
                 (i % 12) as f32 * 0.985,
-                ((i / 12) % 12) as f32 * 1.1,
+                row as f32 * 1.1 + if row < 6 { 0. } else { 0.23 },
                 (i / 144) as f32 * 1.1,
             );
             let (id, _) = world
@@ -382,8 +386,8 @@ fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
         }
         (world, ids)
     };
-    let (mut serial, a) = make(20_000);
-    let (mut parallel, b) = make(1);
+    let (mut serial, a) = make(20_000, 20_000);
+    let (mut parallel, b) = make(SWEPT - 1, 1);
     parallel.set_workers(Some(
         sashiko_jobs::JobSystem::new(4.try_into().unwrap())
             .unwrap()
@@ -391,13 +395,18 @@ fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
     ));
     let before = parallel.state_hash();
     let start = HeapSnapshot::now();
+    assert_eq!(parallel.step(), Err(PhysicsError::Capacity(Limit::Pairs)));
+    assert_eq!(parallel.state_hash(), before);
+    let mut cost = HeapSnapshot::now().since(start);
+    parallel.reserve(capacity(SWEPT, 1)).unwrap();
+    let start = HeapSnapshot::now();
     assert_eq!(
         parallel.step(),
         Err(PhysicsError::Capacity(Limit::Contacts))
     );
     assert_eq!(parallel.state_hash(), before);
-    let mut cost = HeapSnapshot::now().since(start);
-    parallel.reserve(capacity(4096)).unwrap();
+    cost.accumulate(HeapSnapshot::now().since(start));
+    parallel.reserve(capacity(20_000, 4096)).unwrap();
     let start = HeapSnapshot::now();
     for tick in 0..6 {
         if (1..4).contains(&tick) {

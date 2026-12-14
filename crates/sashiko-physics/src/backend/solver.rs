@@ -752,7 +752,7 @@ impl PhysicsWorld {
                     &w.next.slots,
                     &self.meshes,
                     dt,
-                    &mut w.pairs,
+                    (&mut w.pairs, &mut w.pending),
                     cap.pairs,
                     self.workers.as_ref(),
                 )?;

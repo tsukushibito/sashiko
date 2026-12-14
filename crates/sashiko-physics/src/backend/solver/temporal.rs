@@ -280,7 +280,7 @@ impl Workspace {
             &self.next.slots,
             meshes,
             config.timestep,
-            &mut self.pairs,
+            (&mut self.pairs, &mut self.pending),
             config.capacity.pairs,
             workers,
         )?;

@@ -323,12 +323,104 @@ impl BroadPhase {
         true
     }
 
+    // Each cached pair can produce at most one exact pair when both
+    // shapes are boxes. First mark the overlaps, then give each run its
+    // exact output range. Skewed work cannot exhaust a local quota.
+    fn filter_boxes(
+        &self,
+        slots: &[Option<Body>],
+        pairs: &mut Vec<Pair>,
+        masks: &mut Vec<usize>,
+        limit: usize,
+        team: &super::SharedJobs,
+    ) -> Result<(), PhysicsError> {
+        const BITS: usize = usize::BITS as usize;
+        let input = &self.candidates;
+        let regions = &self.regions;
+        let key = |i: usize| slots[i].as_ref().unwrap().key;
+        let mut counts = [0; 32];
+        let ranges = (2 * team.parallelism().get())
+            .min(counts.len())
+            .min(input.len().div_ceil(2048));
+        let words = input.len().div_ceil(BITS);
+        let width = words.div_ceil(ranges);
+        // The pending-index buffer is idle until the narrow phase. Even
+        // the padded list has at most 2 * limit pairs, so these masks fit.
+        masks.resize(words, 0);
+        let mark = |start: usize, part: &mut [usize], count: &mut usize| {
+            let mut n = 0;
+            for (word, chunk) in part.iter_mut().zip(input[start..].chunks(BITS)) {
+                let mut bits = 0;
+                for (i, &pair) in chunk.iter().enumerate() {
+                    bits |= usize::from(overlap(slots, regions, pair).is_some()) << i;
+                }
+                *word = bits;
+                n += bits.count_ones() as usize;
+            }
+            *count = n;
+        };
+        // Visit set bits in ascending order, preserving the stable pair
+        // order across word and job boundaries.
+        let emit = |start: usize, part: &[usize], out: &mut [Pair]| {
+            let mut output = out.iter_mut();
+            for (i, &word) in part.iter().enumerate() {
+                let mut bits = word;
+                let base = start + i * BITS;
+                while bits != 0 {
+                    let j = base + bits.trailing_zeros() as usize;
+                    *output.next().unwrap() = Pair {
+                        ids: input[j].map(key),
+                        index: 0,
+                    };
+                    bits &= bits - 1;
+                }
+            }
+        };
+        team.with(|jobs| {
+            jobs.batch(|batch| {
+                batch.scope(|s| {
+                    let mut parts = masks.chunks_mut(width).zip(&mut counts);
+                    let (first, n) = parts.next().unwrap();
+                    for (i, (part, count)) in parts.enumerate() {
+                        let mark = &mark;
+                        s.spawn(move || mark((i + 1) * width * BITS, part, count));
+                    }
+                    mark(0, first, n);
+                });
+                let total = counts.iter().sum();
+                if total > limit {
+                    return Err(PhysicsError::Capacity(Limit::Pairs));
+                }
+                pairs.resize(
+                    total,
+                    Pair {
+                        ids: input[0].map(key),
+                        index: 0,
+                    },
+                );
+                batch.scope(|s| {
+                    let mut rest = pairs.as_mut_slice();
+                    for (i, (part, n)) in masks.chunks(width).zip(counts).enumerate() {
+                        if n == 0 {
+                            continue;
+                        }
+                        let (out, tail) = rest.split_at_mut(n);
+                        rest = tail;
+                        let emit = &emit;
+                        s.spawn(move || emit(i * width * BITS, part, out));
+                    }
+                });
+                Ok(())
+            })
+        })
+    }
+
     pub(super) fn collect(
         &mut self,
         slots: &[Option<Body>],
         meshes: &[Option<Arc<Mesh>>],
         dt: f32,
-        pairs: &mut Vec<Pair>,
+        (pairs, masks): (&mut Vec<Pair>, &mut Vec<usize>),
         limit: usize,
         workers: Option<&super::SharedJobs>,
     ) -> Result<(), PhysicsError> {
@@ -391,17 +483,21 @@ impl BroadPhase {
                 }
             }
         }
+        // A triangle mesh may expand a single body pair into many
+        // exact pairs. Retain the per-triangle path for these scenes.
+        if self.cached
+            && self.candidates.len() >= 8192
+            && let Some(team) = workers.filter(|t| t.parallelism().get() > 1)
+            && meshes.iter().all(Option::is_none)
+        {
+            return self.filter_boxes(slots, pairs, masks, limit, team);
+        }
         pairs.clear();
         let regions = &self.regions;
         let mut emit = |[i, j]: [usize; 2]| {
-            let mut sweep = regions[i].swept;
-            if regions[i].rotation > 0. && !slots[j].as_ref().unwrap().dynamic() {
-                sweep = sweep.expanded(regions[i].rotation);
-            }
-            let swept = sweep.expanded(SKIN);
-            if !swept.overlaps(regions[j].swept) {
+            let Some(swept) = overlap(slots, regions, [i, j]) else {
                 return true;
-            }
+            };
             let a = slots[i].as_ref().unwrap();
             let b = slots[j].as_ref().unwrap();
             let start = pairs.len();
@@ -447,6 +543,17 @@ impl BroadPhase {
         }
         Ok(())
     }
+}
+
+#[inline]
+fn overlap(slots: &[Option<Body>], regions: &[Region], [i, j]: [usize; 2]) -> Option<Bounds> {
+    let mut sweep = regions[i].swept;
+    let rotation = regions[i].rotation;
+    if rotation > 0. && !slots[j].as_ref().unwrap().dynamic() {
+        sweep = sweep.expanded(rotation);
+    }
+    let swept = sweep.expanded(SKIN);
+    swept.overlaps(regions[j].swept).then_some(swept)
 }
 
 fn envelope(b: &Body, swept: Bounds, dt: f32) -> Bounds {
