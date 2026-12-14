@@ -1,4 +1,6 @@
 //! Windows viewer. The same resident assets are used for every mode.
+#[cfg(feature = "capture")]
+mod capture;
 mod hud;
 mod scene;
 mod stage;
@@ -92,7 +94,9 @@ impl Player<'_> {
             KeyR => self.choose(mode, index, wall)?,
             KeyW if mode == Mode::Target && index < 2 => self.choose(mode, index, !wall)?,
             KeyC if mode == Mode::Target => {
-                if let Some(t) = &mut self.lab.trial {
+                if let Some(t) = &mut self.lab.trial
+                    && self.lab.tick < t.end
+                {
                     t.warp.cancel();
                 }
             }
@@ -145,7 +149,7 @@ struct Session<'a> {
     #[cfg(feature = "memory-profiling")]
     memory: (Option<Snapshot>, Snapshot),
     #[cfg(feature = "capture")]
-    capture: bool,
+    capture: Option<capture::Output>,
 }
 
 impl WindowGame<Input> for Session<'_> {
@@ -158,12 +162,10 @@ impl WindowGame<Input> for Session<'_> {
 
     fn update(&mut self, input: &mut Input, elapsed: Duration) -> Result<()> {
         let p = &mut self.player;
-        for key in std::mem::take(&mut input.commands).into_iter().flatten() {
-            p.command(key)?;
-        }
-        let [x, y] = std::mem::take(&mut input.delta);
-        p.yaw += x;
-        p.pitch = (p.pitch + y).clamp(-0.11, 0.74);
+        #[cfg(feature = "capture")]
+        let fixed = self.capture.is_some();
+        #[cfg(not(feature = "capture"))]
+        let fixed = false;
         if self.exercise {
             // Deterministic native smoke test including mode switches and blocks.
             let n = self.frames % 660;
@@ -180,11 +182,25 @@ impl WindowGame<Input> for Session<'_> {
             for _ in 0..3 {
                 p.lab.step()?;
             }
-        } else if !p.paused {
-            p.pending += elapsed.as_secs_f64().min(0.2) * SPEED[p.speed] * 60.;
-            while p.pending >= 1. {
+        } else if fixed {
+            // One sample per successfully presented frame, independent of
+            // wall time, live input, readback latency and retries.
+            if self.frames > 0 {
                 p.lab.step()?;
-                p.pending -= 1.;
+            }
+        } else {
+            for key in std::mem::take(&mut input.commands).into_iter().flatten() {
+                p.command(key)?;
+            }
+            let [x, y] = std::mem::take(&mut input.delta);
+            p.yaw += x;
+            p.pitch = (p.pitch + y).clamp(-0.11, 0.74);
+            if !p.paused {
+                p.pending += elapsed.as_secs_f64().min(0.2) * SPEED[p.speed] * 60.;
+                while p.pending >= 1. {
+                    p.lab.step()?;
+                    p.pending -= 1.;
+                }
             }
         }
         let view = stage::view(p, self.size)?;
@@ -196,9 +212,9 @@ impl WindowGame<Input> for Session<'_> {
     fn draw(&mut self) -> Result<Presentation> {
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.scene.draw(frame, &self.player);
         #[cfg(feature = "capture")]
-        let result = if self.capture && self.frames == 0 {
+        let result = if self.capture.is_some() && self.renderer.capture_available() {
             self.renderer.draw_with_capture(
-                0,
+                self.frames,
                 sashiko_renderer::CapturePlane::DisplayColor,
                 draw,
             )?
@@ -208,7 +224,13 @@ impl WindowGame<Input> for Session<'_> {
         #[cfg(not(feature = "capture"))]
         let result = self.renderer.draw(draw)?;
         Ok(match result {
-            PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
+            PresentOutcome::Presented { .. } => {
+                #[cfg(feature = "capture")]
+                if let Some(output) = &mut self.capture {
+                    output.write(&mut self.renderer, self.frames)?;
+                }
+                Presentation::Presented(Instant::now())
+            }
             PresentOutcome::RecreateRequired => Presentation::Resize,
             _ => Presentation::Retry,
         })
@@ -246,7 +268,7 @@ pub fn run(bank: &Bank) -> Result<()> {
         lab: Lab::new(bank)?,
         speed: 2,
         pending: 0.,
-        paused: has("--frame"),
+        paused: has("--frame") && !has("--sequence"),
         bones: has("--bones"),
         yaw: 0.,
         pitch: 0.,
@@ -261,9 +283,26 @@ pub fn run(bank: &Bank) -> Result<()> {
     if let Some(t) = number("--frame")? {
         player.seek(t as u64)?;
     }
-    #[cfg(not(feature = "capture"))]
-    if has("--shot") {
-        return Err("--shot requires the capture feature".into());
+    let limit = number("--frames")?
+        .or_else(|| has("--sequence").then(|| player.lab.duration() as usize))
+        .or_else(|| has("--shot").then_some(1))
+        .or_else(|| has("--exercise").then_some(660));
+    if limit == Some(0) {
+        return Err("expected a positive frame count".into());
+    }
+    if has("--sequence") || has("--shot") {
+        if !cfg!(feature = "capture") {
+            return Err("--shot and --sequence require the capture feature".into());
+        }
+        if has("--exercise") || has("--sequence") && has("--shot") {
+            return Err("choose one of --shot, --sequence or --exercise".into());
+        }
+        if has("--shot") && limit != Some(1) {
+            return Err("use --sequence to save more than one frame".into());
+        }
+        if value("--sequence").or(value("--shot")).is_none() {
+            return Err("missing capture path".into());
+        }
     }
     let host = WindowHost::open(
         "Sashiko     /     Motion Lab",
@@ -289,15 +328,12 @@ pub fn run(bank: &Bank) -> Result<()> {
         #[cfg(feature = "memory-profiling")]
         memory: (None, Snapshot::default()),
         #[cfg(feature = "capture")]
-        capture: has("--shot"),
+        capture: capture::Output::new(value("--shot"), value("--sequence"), size)?,
     };
     #[cfg(feature = "capture")]
-    if session.capture {
+    if session.capture.is_some() {
         session.renderer.prepare_capture(session.scene.assets())?;
     }
-    let limit = number("--frames")?
-        .or_else(|| has("--shot").then_some(3))
-        .or_else(|| has("--exercise").then_some(660));
     host.run(&mut session, limit, Duration::from_secs(30))?;
     #[cfg(feature = "memory-profiling")]
     if let (Some(start), end) = session.memory {
@@ -310,45 +346,13 @@ pub fn run(bank: &Bank) -> Result<()> {
             );
         }
     }
-    #[cfg(feature = "capture")]
-    if let Some(path) = value("--shot") {
-        save(&mut session.renderer, path.as_ref())?;
-    }
     let mut runtime = session.renderer.into_runtime()?;
     session.scene.close(&mut runtime)?;
     validation(runtime)?;
+    if limit.is_some_and(|n| session.frames != n as u64) {
+        return Err("viewer closed before all requested frames were presented".into());
+    }
     println!("{} frames presented", session.frames);
-    Ok(())
-}
-
-#[cfg(feature = "capture")]
-fn save(renderer: &mut WindowRenderer, path: &std::path::Path) -> Result<()> {
-    if !renderer.wait_idle(Duration::from_secs(15))? {
-        return Err("readback timed out".into());
-    }
-    let shot = renderer.take_capture()?.ok_or("missing readback")?;
-    let mut bytes = shot.bytes.to_vec();
-    for pixel in bytes.as_chunks_mut::<4>().0 {
-        for c in &mut pixel[..3] {
-            let x = *c as f32 / 255.;
-            *c = (255.
-                * if x < 0.0031308 {
-                    x * 12.92
-                } else {
-                    1.055 * x.powf(1. / 2.4) - 0.055
-                })
-            .round() as u8;
-        }
-        pixel[3] = 255;
-    }
-    let mut png = png::Encoder::new(
-        std::io::BufWriter::new(std::fs::File::create_new(path)?),
-        shot.extent[0],
-        shot.extent[1],
-    );
-    png.set_color(png::ColorType::Rgba);
-    png.set_depth(png::BitDepth::Eight);
-    png.write_header()?.write_image_data(&bytes)?;
     Ok(())
 }
 

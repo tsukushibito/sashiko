@@ -100,16 +100,41 @@ fn check(bank: &Bank) -> Result<()> {
             "{}  authored {authored:.3?}  target error {distance:.7} m  {yaw:.5} deg  hand {touch:?} m",
             lab.clip_name()
         );
-        if distance >= 0.01 || yaw >= 1. || (index == 0 && !touch.is_some_and(|d| d < 0.01)) {
+        if distance >= 0.001 || yaw >= 0.1 || (index == 0 && !touch.is_some_and(|d| d < 0.001)) {
             return Err("failed fixed-target approach".into());
         }
         if index < 2 {
             lab.select(Mode::Target, index, true)?;
+            let mut stopped = None;
+            let front = lab::WALL_CENTER.z() - lab::WALL_HALF.z();
             for _ in 1..end {
                 lab.step()?;
+                let trial = lab.trial.as_ref().unwrap();
+                let actor = &lab.actors[1];
+                for j in 0..actor.set.rig().skeleton().joint_count() {
+                    let point = actor.root.transform_point(actor.joint(j));
+                    if point.z() >= front && point.y() <= lab::WALL_CENTER.y() + lab::WALL_HALF.y()
+                    {
+                        return Err(format!(
+                            "{} entered the wall on tick {}, joint {j} at {point:?}",
+                            lab.clip_name(),
+                            lab.tick,
+                        )
+                        .into());
+                    }
+                }
+                if trial.blocked()
+                    && (trial.actual != *stopped.get_or_insert(trial.actual)
+                        || trial.touch.is_some())
+                {
+                    return Err("blocked action did not stop".into());
+                }
             }
             let trial = lab.trial.as_ref().unwrap();
-            if !trial.blocked || !trial.warp.is_cancelled() || trial.actual.translation[2] > 0.55 {
+            if !trial.blocked()
+                || !trial.warp.is_cancelled()
+                || trial.actual.translation[2] > f64::from(front - lab::RADIUS)
+            {
                 return Err("missed capsule obstruction".into());
             }
             println!(

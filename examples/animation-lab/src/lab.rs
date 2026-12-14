@@ -2,10 +2,10 @@ use super::{RATE, Result, trial::Trial};
 use sashiko::{
     animation::{
         AnimationLibrary, FootPlacement, FootSupport, LegChain, LocalBuffer, MotionSet,
-        PlantSettings, PoseClip, PoseWorkspace,
+        PlantSettings, PoseClip, PoseWorkspace, RootMotion,
     },
     math::{Pose3, Vec3},
-    physics::{BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
+    physics::{Bodies, BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
 };
 use std::path::Path;
 
@@ -13,6 +13,9 @@ const HUMAN: [&str; 3] = ["idle", "walk", "run"];
 const QUAD: [&str; 3] = ["survey", "prowl", "bound"];
 const ACTION: [&str; 3] = ["approach", "lunge", "turn"];
 pub const MODELS: [&str; 4] = ["primary", "traveller", "fox", "shepherd"];
+pub const WALL_CENTER: Vec3 = Vec3::new(0., 0.65, 0.90);
+pub const WALL_HALF: Vec3 = Vec3::new(1., 0.65, 0.08);
+pub const RADIUS: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -27,6 +30,7 @@ pub struct Bank {
     floor: PhysicsWorld,
     blocked: PhysicsWorld,
     motor: CapsuleMotor,
+    start: RootMotion,
 }
 
 impl Bank {
@@ -72,16 +76,30 @@ impl Bank {
         };
         let mut blocked = ground()?;
         blocked.add_box(
-            Pose3::from_translation(Vec3::new(0., 0.65, 0.90)),
-            Vec3::new(1., 0.65, 0.08),
+            Pose3::from_translation(WALL_CENTER),
+            WALL_HALF,
             BodyKind::Fixed,
         )?;
+        // Resolve the capsule's clearance once on the common start surface.
+        // Both authored and corrected paths start at the same supported pose.
+        let floor = ground()?;
+        // The recorded running arm swing reaches 0.40 m ahead of the
+        // actor. Reserve clearance for the fingers during the stop blend.
+        let motor = CapsuleMotor::new(RADIUS, 1.78, 0.2, 0.85, 0.2)?;
+        let settled = motor.resolve(&floor, Vec3::ZERO, Vec3::ZERO, Bodies::Fixed);
+        if settled.ground.is_none() {
+            return Err("missing start surface".into());
+        }
         Ok(Self {
             sets,
             path_capacity,
-            floor: ground()?,
+            floor,
             blocked,
-            motor: CapsuleMotor::new(0.30, 1.78, 0.2, 0.85, 0.2)?,
+            motor,
+            start: RootMotion {
+                translation: settled.translation.to_array().map(f64::from),
+                yaw: 0.,
+            },
         })
     }
 }
@@ -183,7 +201,7 @@ impl<'a> Actor<'a> {
 }
 
 // Contact intervals measured in each take. The left hind stance crosses the seam.
-fn stance(name: &str, leg: usize) -> (f64, f64) {
+pub(crate) fn stance(name: &str, leg: usize) -> (f64, f64) {
     match name {
         "walk" => (0.06 + 0.5 * leg as f64, 0.33),
         "run" => (0.06 + 0.5 * leg as f64, 0.18),
@@ -264,7 +282,7 @@ impl<'a> Lab<'a> {
             actor.root = Pose3::IDENTITY;
         }
         self.trial = if mode == Mode::Target {
-            Some(Trial::new(&mut self.actors[1], index)?)
+            Some(Trial::new(&mut self.actors[1], index, self.bank.start)?)
         } else {
             let name = self.clip_name();
             let start = if mode == Mode::Quadruped { 2 } else { 0 };

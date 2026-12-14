@@ -201,8 +201,8 @@ impl Hud {
         if let Some(t) = &lab.trial {
             let (d, a) = t.error();
             self.rect(28., 84., 319., 102., INK);
-            self.rect(28., 84., 4., 102., if t.blocked { GOLD } else { MINT });
-            let state = if t.blocked {
+            self.rect(28., 84., 4., 102., if t.blocked() { GOLD } else { MINT });
+            let state = if t.blocked() {
                 "衝突で中断"
             } else if t.warp.is_cancelled() {
                 "中断"

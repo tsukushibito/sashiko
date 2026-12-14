@@ -1,7 +1,7 @@
 //! Study floor, live rig overlay and authoring guides, all ordinary PBR instances.
 use super::{Mode, Player, Result};
 use crate::{
-    lab::{Actor, Bank},
+    lab::{Actor, Bank, WALL_CENTER, WALL_HALF},
     trial,
 };
 use sashiko::{
@@ -318,12 +318,7 @@ impl Stage {
             )));
         }
         if wall {
-            block(
-                out,
-                self.wall,
-                Vec3::new(0., 0.65, 0.90),
-                Vec3::new(1., 0.65, 0.08),
-            );
+            block(out, self.wall, WALL_CENTER, WALL_HALF);
         }
         for (i, root) in [t.nominal, t.actual].into_iter().enumerate() {
             let frame = trial::frame(root);
