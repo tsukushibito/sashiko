@@ -2,7 +2,7 @@ use super::{RATE, Result, trial::Trial};
 use sashiko::{
     animation::{
         AnimationLibrary, FootPlacement, FootSupport, LegChain, LocalBuffer, MotionSet,
-        PlantSettings, PoseWorkspace, RootMotion,
+        PlantSettings, PoseClip, PoseWorkspace,
     },
     math::{Pose3, Vec3},
     physics::{BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
@@ -23,6 +23,7 @@ pub enum Mode {
 
 pub struct Bank {
     pub sets: [MotionSet; 4],
+    pub path_capacity: usize,
     floor: PhysicsWorld,
     blocked: PhysicsWorld,
     motor: CapsuleMotor,
@@ -40,6 +41,26 @@ impl Bank {
             load(2, &QUAD)?,
             load(3, &QUAD)?,
         ];
+        let mut path_capacity = 0;
+        for name in super::trial::MOVES {
+            path_capacity = path_capacity.max(sets[1].clip(name)?.timeline().frames() + 1);
+        }
+        for set in &sets {
+            for name in set.names() {
+                if set.clip(name)?.timeline().sample_rate() != RATE {
+                    return Err("lab takes must match the fixed clock".into());
+                }
+            }
+        }
+        for (pair, names) in [(&sets[..2], HUMAN), (&sets[2..], QUAD)] {
+            for name in names {
+                if pair[0].clip(name)?.timeline().frames()
+                    != pair[1].clip(name)?.timeline().frames()
+                {
+                    return Err("matched takes must have equal duration".into());
+                }
+            }
+        }
         let ground = || -> Result<PhysicsWorld> {
             let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
             world.add_box(
@@ -57,6 +78,7 @@ impl Bank {
         )?;
         Ok(Self {
             sets,
+            path_capacity,
             floor: ground()?,
             blocked,
             motor: CapsuleMotor::new(0.30, 1.78, 0.2, 0.85, 0.2)?,
@@ -66,6 +88,8 @@ impl Bank {
 
 pub struct Actor<'a> {
     pub set: &'a MotionSet,
+    clip: &'a PoseClip,
+    pub stride: Vec3,
     pub pose: PoseWorkspace,
     pub feet: FootPlacement<ColliderId>,
     pub root: Pose3,
@@ -92,6 +116,8 @@ impl<'a> Actor<'a> {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             set,
+            clip: set.clip(if quad { QUAD[0] } else { HUMAN[0] })?,
+            stride: Vec3::ZERO,
             pose: PoseWorkspace::all(rig.skeleton()),
             root: Pose3::IDENTITY,
             feet: FootPlacement::new(
@@ -113,46 +139,58 @@ impl<'a> Actor<'a> {
         Vec3::new(x, y, z)
     }
 
-    fn sample(&mut self, world: &PhysicsWorld, name: &str, tick: u64, plant: bool) -> Result<()> {
-        let clip = self.set.clip(name)?;
-        let phase = tick as f64 / clip.timeline().frames() as f64;
-        clip.interpolated_at(tick, RATE).evaluate(&mut self.pose)?;
-        // Fox actions are in-place. Simulate a floor moving by one stride
-        // per cycle, scaled to the target's rest-leg length.
-        let travel = match name {
+    fn select(&mut self, name: &str) -> Result<()> {
+        self.clip = self.set.clip(name)?;
+        // The measured strides were centered on linear paths by the cooker.
+        // Fox actions are in-place, so scale a nominal stride by rest-leg length.
+        self.stride = match name {
             "prowl" | "bound" => {
                 let hip = self.set.chain("hind_l")?[0];
                 let h = self.set.rig().bind_matrix(hip).unwrap()[3][1];
                 let stride = if name == "prowl" { 1.6 } else { 4.4 };
-                RootMotion {
-                    translation: [0., 0., phase * f64::from(h * stride)],
-                    yaw: 0.,
-                }
+                Vec3::Z * (h * stride)
             }
-            _ => clip.timeline().phase_motion(0., phase)?,
+            _ => self
+                .clip
+                .timeline()
+                .phase_motion(0., 1.)?
+                .translation
+                .map(|v| v as f32)
+                .into(),
         };
-        self.root = Pose3::from_translation(travel.translation.map(|v| v as f32).into());
+        Ok(())
+    }
+
+    fn sample(&mut self, world: &PhysicsWorld, name: &str, tick: u64, plant: bool) -> Result<()> {
+        let phase = tick as f64 / self.clip.timeline().frames() as f64;
+        self.clip.sample_at(tick, RATE).evaluate(&mut self.pose)?;
+        self.root = Pose3::from_translation(self.stride * phase as f32);
         self.feet.advance(&mut self.pose, self.root, |leg, sole| {
-            if plant && stance(name, leg, phase.fract()) {
-                FootSupport::cast(world, sole, 0.4, 0.4)
-            } else {
-                None
+            let (start, length) = stance(name, leg);
+            if !plant || (phase - start).rem_euclid(1.) >= length {
+                return None;
             }
+            let mut support = FootSupport::cast(world, sole, 0.4, 0.4)?;
+            // Rebase a contact spanning the seam by the same stride as the
+            // visible root. Both positions stay bounded over long previews.
+            if phase < start {
+                support.pose.translation = support.pose.translation - self.stride;
+            }
+            Some(support)
         })?;
         Ok(())
     }
 }
 
 // Contact intervals measured in each take. The left hind stance crosses the seam.
-fn stance(name: &str, leg: usize, phase: f64) -> bool {
-    let (start, length) = match name {
+fn stance(name: &str, leg: usize) -> (f64, f64) {
+    match name {
         "walk" => (0.06 + 0.5 * leg as f64, 0.33),
         "run" => (0.06 + 0.5 * leg as f64, 0.18),
         "prowl" => [(0.08, 0.38), (0.58, 0.38), (0.76, 0.32), (0.26, 0.32)][leg],
         "bound" => [(0.54, 0.18), (0.40, 0.14), (0.97, 0.17), (0.09, 0.18)][leg],
-        _ => return true,
-    };
-    (phase - start).rem_euclid(1.) < length
+        _ => (0., 1.),
+    }
 }
 
 pub struct Lab<'a> {
@@ -185,7 +223,7 @@ impl<'a> Lab<'a> {
             tick: 0,
             wall: false,
             plant: true,
-            paths: Vec::with_capacity(90),
+            paths: Vec::with_capacity(bank.path_capacity),
             blend: LocalBuffer::new(b.rig().skeleton()),
         };
         lab.select(Mode::Quadruped, 1, false)?;
@@ -209,12 +247,7 @@ impl<'a> Lab<'a> {
         if let Some(t) = &self.trial {
             return t.end + 48;
         }
-        self.pair()[0]
-            .set
-            .clip(self.clip_name())
-            .unwrap()
-            .timeline()
-            .frames() as u64
+        self.pair()[0].clip.timeline().frames() as u64
     }
 
     pub fn select(&mut self, mode: Mode, index: usize, wall: bool) -> Result<()> {
@@ -231,8 +264,13 @@ impl<'a> Lab<'a> {
             actor.root = Pose3::IDENTITY;
         }
         self.trial = if mode == Mode::Target {
-            Some(Trial::new(&self.bank.sets[1], index)?)
+            Some(Trial::new(&mut self.actors[1], index)?)
         } else {
+            let name = self.clip_name();
+            let start = if mode == Mode::Quadruped { 2 } else { 0 };
+            for actor in &mut self.actors[start..start + 2] {
+                actor.select(name)?;
+            }
             None
         };
         self.evaluate()
@@ -241,7 +279,10 @@ impl<'a> Lab<'a> {
     pub fn step(&mut self) -> Result<()> {
         self.tick += 1;
         if self.tick >= self.duration() {
-            return self.select(self.mode, self.index, self.wall);
+            if self.trial.is_some() {
+                return self.select(self.mode, self.index, self.wall);
+            }
+            self.tick = 0;
         }
         self.evaluate()
     }

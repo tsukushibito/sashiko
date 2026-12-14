@@ -213,7 +213,7 @@ impl Scene {
                 palette,
             });
         }
-        let stage = stage::Stage::new(&mut meshes, &mut materials, &mut prepared)?;
+        let stage = stage::Stage::new(bank, &mut meshes, &mut materials, &mut prepared)?;
         let mut scene = Self {
             meshes,
             materials,
@@ -222,7 +222,7 @@ impl Scene {
             prepared,
             hud,
             stage,
-            visible: Vec::with_capacity(stage::CAPACITY),
+            visible: Vec::with_capacity(stage::capacity(bank)),
             lights: [
                 LocalLight::Point(PointLight::from_candela(
                     [2.4, 2.8, -1.8],
@@ -247,7 +247,7 @@ impl Scene {
     pub fn assets(&mut self) -> SceneAssets<'_> {
         let mut a = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.prepared)
             .with_lights(&self.lights);
-        a.reserve_pbr_instances(stage::CAPACITY);
+        a.reserve_pbr_instances(self.visible.capacity());
         a
     }
 

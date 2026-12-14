@@ -9,6 +9,11 @@ use lab::{Bank, Lab, Mode};
 use sashiko::animation::RootMotion;
 use std::{num::NonZeroU32, path::Path};
 
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
+    sashiko_heap::CountingAllocator::new(std::alloc::System);
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../characters");
@@ -31,8 +36,10 @@ fn check(bank: &Bank) -> Result<()> {
             let mut locked = [0_u8; 2];
             let mut limits = 0;
             let mut samples = 0;
-            for _ in 0..2 * lab.duration() {
-                for (actor, mask) in lab.pair().iter().zip(&mut locked) {
+            let mut anchors = [[None; 4]; 2];
+            for tick in 0..2 * lab.duration() {
+                let cycle = (tick / lab.duration()) as f32;
+                for (i, (actor, mask)) in lab.pair().iter().zip(&mut locked).enumerate() {
                     for (leg, foot) in actor.feet.feet().enumerate() {
                         if let Some(anchor) = foot.target {
                             if foot.limited {
@@ -41,7 +48,12 @@ fn check(bank: &Bank) -> Result<()> {
                             }
                             *mask |= 1 << leg;
                             samples += 1;
-                            worst = worst.max((anchor - foot.sole).length());
+                            let first =
+                                anchors[i][leg].get_or_insert(anchor + actor.stride * cycle);
+                            worst =
+                                worst.max((*first - (foot.sole + actor.stride * cycle)).length());
+                        } else {
+                            anchors[i][leg] = None;
                         }
                     }
                 }
@@ -118,5 +130,31 @@ mod tests {
     fn exercise_the_same_fixed_ticks_as_the_viewer() -> Result<()> {
         let bank = Bank::load(Path::new(DATA))?;
         check(&bank)
+    }
+
+    #[cfg(feature = "memory-profiling")]
+    #[test]
+    #[ignore = "process-wide allocator, run alone"]
+    fn prepared_switches_and_loops() -> Result<()> {
+        let bank = Bank::load(Path::new(DATA))?;
+        let mut lab = Lab::new(&bank)?;
+        let mut cycle = || -> Result<()> {
+            for mode in [Mode::Quadruped, Mode::Human, Mode::Target] {
+                for i in 0..3 {
+                    lab.select(mode, i, false)?;
+                    for _ in 0..2 * lab.duration() {
+                        lab.step()?;
+                        std::hint::black_box(&lab);
+                    }
+                }
+            }
+            Ok(())
+        };
+        cycle()?;
+        let before = sashiko_heap::HeapSnapshot::now();
+        cycle()?;
+        let delta = sashiko_heap::HeapSnapshot::now().since(before);
+        assert!(delta.is_allocation_free(), "{delta:?}");
+        Ok(())
     }
 }

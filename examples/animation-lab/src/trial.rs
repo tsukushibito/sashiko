@@ -2,13 +2,13 @@
 //! is fixed before playback. Physics always owns the resulting position.
 use crate::{RATE, Result, lab::Actor};
 use sashiko::{
-    animation::{
-        LocalBuffer, MotionSet, MotionWarp, PoseClip, PoseWorkspace, RootMotion, WarpLimits,
-    },
+    animation::{LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits},
     math::{Pose3, Rotation3, Vec3},
     physics::{Bodies, CapsuleMotor, PhysicsWorld},
 };
 use std::f64::consts::PI;
+
+pub const MOVES: [&str; 3] = ["walk", "run", "turn"];
 
 pub struct Trial<'a> {
     pub nominal: RootMotion,
@@ -33,8 +33,9 @@ pub fn frame(root: RootMotion) -> Pose3 {
 }
 
 impl<'a> Trial<'a> {
-    pub fn new(set: &'a MotionSet, index: usize) -> Result<Self> {
-        let movement = set.clip(["walk", "run", "turn"][index])?;
+    pub fn new(actor: &mut Actor<'a>, index: usize) -> Result<Self> {
+        let set = actor.set;
+        let movement = set.clip(MOVES[index])?;
         let reach = set.clip("resonate")?;
         let end = movement.timeline().frames() as u64;
         let fingertip = set
@@ -50,14 +51,12 @@ impl<'a> Trial<'a> {
                 .markers()
                 .first()
                 .ok_or("missing reach marker")?;
-            let mut pose = PoseWorkspace::subset(set.rig().skeleton(), &[fingertip])?;
             reach
                 .sample_at(marker.frame as u64, RATE)
-                .evaluate(&mut pose)?;
-            let [x, y, z, _] = pose.joint(fingertip).unwrap()[3];
+                .evaluate(&mut actor.pose)?;
             let yaw = 0.26;
-            let point =
-                stone - Rotation3::from_axis_angle(Vec3::Y, yaw)?.rotate_vector(Vec3::new(x, y, z));
+            let point = stone
+                - Rotation3::from_axis_angle(Vec3::Y, yaw)?.rotate_vector(actor.joint(fingertip));
             RootMotion {
                 translation: [point.x().into(), 0., point.z().into()],
                 yaw: yaw.into(),

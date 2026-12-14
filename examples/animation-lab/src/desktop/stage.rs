@@ -1,6 +1,9 @@
 //! Study floor, live rig overlay and authoring guides, all ordinary PBR instances.
 use super::{Mode, Player, Result};
-use crate::{lab::Actor, trial};
+use crate::{
+    lab::{Actor, Bank},
+    trial,
+};
 use sashiko::{
     math::{Pose3, Rotation3, Vec3},
     space::OrbitView,
@@ -13,9 +16,21 @@ use sashiko_renderer::{
 };
 use std::f32::consts::TAU;
 
-// 2 instances per joint, up to 4 contacts each, 50 grid lines and 2 stands.
-// Trials have only one skin and add up to two paths of 86 segments each.
-pub const CAPACITY: usize = 480;
+/// 51 floor pieces plus the larger of a pair of rigs and a warp trial.
+/// The latter needs room for both trajectories, a target and an obstacle.
+pub fn capacity(bank: &Bank) -> usize {
+    let joints = bank
+        .sets
+        .each_ref()
+        .map(|set| set.rig().skeleton().joint_count());
+    let pair = (joints[0] + joints[1]).max(joints[2] + joints[3]);
+    51 + (pair * 2 + 2 * (1 + 2 + 4)).max(2 * joints[1] + 2 * bank.path_capacity + 16)
+}
+
+struct Joint {
+    parent: Option<usize>,
+    mapped: bool,
+}
 type Draws = Vec<RenderObject>;
 
 pub(super) fn view(player: &Player<'_>, extent: [u32; 2]) -> Result<CameraView> {
@@ -97,6 +112,7 @@ fn ring(inner: f32) -> Result<MeshData> {
 }
 
 pub(super) struct Stage {
+    links: [Vec<Joint>; 4],
     floor: RenderObject,
     grid: RenderObject,
     stand: RenderObject,
@@ -128,10 +144,21 @@ fn line(out: &mut Draws, object: RenderObject, a: Vec3, b: Vec3, radius: f32) {
 
 impl Stage {
     pub fn new(
+        bank: &Bank,
         meshes: &mut Meshes,
         materials: &mut Materials,
         prepared: &mut Draws,
     ) -> Result<Self> {
+        let mut links = std::array::from_fn(|_| Vec::new());
+        for (set, skeleton) in bank.sets.iter().zip(&mut links) {
+            let body = set.chain("body")?[0];
+            for (i, &parent) in set.rig().skeleton().parents().iter().enumerate() {
+                skeleton.push(Joint {
+                    parent: parent.filter(|_| i != body),
+                    mapped: set.chains().any(|(_, joints)| joints.contains(&i)),
+                });
+            }
+        }
         let unit = meshes.create(cube()?)?;
         let disc = meshes.create(ring(0.001)?)?;
         let ring = meshes.create(ring(0.992)?)?;
@@ -148,6 +175,7 @@ impl Stage {
         let gold = [0.89, 0.45, 0.09];
         let mint = [0.04, 0.77, 0.69];
         Ok(Self {
+            links,
             floor: paint(unit, [0.038, 0.058, 0.085], 0.49, false)?,
             grid: paint(unit, [0.064, 0.091, 0.124], 0.64, false)?,
             stand: paint(disc, [0.10, 0.135, 0.17], 0.24, false)?,
@@ -225,23 +253,19 @@ impl Stage {
             pose
         };
         if player.bones {
-            self.skeleton(out, actor, pose, view.camera.eye().into(), side);
+            self.skeleton(out, actor, pose, view.camera.eye().into(), index);
         }
         Ok(model(pose, Vec3::ONE))
     }
 
-    fn skeleton(&self, out: &mut Draws, actor: &Actor<'_>, pose: Pose3, eye: Vec3, side: usize) {
+    fn skeleton(&self, out: &mut Draws, actor: &Actor<'_>, pose: Pose3, eye: Vec3, index: usize) {
         // Move the diagnostics along camera rays, keeping the projected shape
         // while allowing bones inside the skin to remain visible.
         let point = |i| eye + (pose.transform_point(actor.joint(i)) - eye) * 0.42;
-        for (i, parent) in actor.set.rig().skeleton().parents().iter().enumerate() {
-            let Some(parent) = *parent else {
-                continue;
-            };
-            let mapped = actor.set.chains().any(|(_, joints)| joints.contains(&i));
+        for (i, &Joint { parent, mapped }) in self.links[index].iter().enumerate() {
             let size = if mapped { 0.0045 } else { 0.0016 };
-            let color = if mapped { side } else { 2 };
-            if i != actor.set.chain("body").unwrap()[0] {
+            let color = if mapped { index % 2 } else { 2 };
+            if let Some(parent) = parent {
                 line(out, self.lines[color], point(parent), point(i), size);
             }
             if mapped {

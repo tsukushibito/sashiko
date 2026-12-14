@@ -8,6 +8,8 @@ use super::{
     lab::{Bank, Lab, Mode},
 };
 use sashiko::window::{KeyCode, Presentation, WindowControls, WindowGame, WindowHost};
+#[cfg(feature = "memory-profiling")]
+use sashiko_renderer::core::measurement::Snapshot;
 use sashiko_renderer::{
     WindowRenderer,
     core::{
@@ -140,6 +142,8 @@ struct Session<'a> {
     size: [u32; 2],
     frames: u64,
     exercise: bool,
+    #[cfg(feature = "memory-profiling")]
+    memory: (Option<Snapshot>, Snapshot),
     #[cfg(feature = "capture")]
     capture: bool,
 }
@@ -212,6 +216,13 @@ impl WindowGame<Input> for Session<'_> {
 
     fn presented(&mut self, _: Duration) {
         self.frames += 1;
+        #[cfg(feature = "memory-profiling")]
+        {
+            self.memory.1 = Snapshot::now();
+            if self.frames == if self.exercise { 660 } else { 120 } {
+                self.memory.0 = Some(self.memory.1);
+            }
+        }
     }
 }
 
@@ -275,6 +286,8 @@ pub fn run(bank: &Bank) -> Result<()> {
         size,
         frames: 0,
         exercise: has("--exercise"),
+        #[cfg(feature = "memory-profiling")]
+        memory: (None, Snapshot::default()),
         #[cfg(feature = "capture")]
         capture: has("--shot"),
     };
@@ -286,6 +299,17 @@ pub fn run(bank: &Bank) -> Result<()> {
         .or_else(|| has("--shot").then_some(3))
         .or_else(|| has("--exercise").then_some(660));
     host.run(&mut session, limit, Duration::from_secs(30))?;
+    #[cfg(feature = "memory-profiling")]
+    if let (Some(start), end) = session.memory {
+        let first = if session.exercise { 660 } else { 120 };
+        if session.frames > first {
+            println!(
+                "presentations {first}..{} {:?}",
+                session.frames,
+                end.since(start)
+            );
+        }
+    }
     #[cfg(feature = "capture")]
     if let Some(path) = value("--shot") {
         save(&mut session.renderer, path.as_ref())?;

@@ -10,9 +10,11 @@ publish = false
 default = []
 desktop = ["sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12", "dep:sashiko-renderer", "dep:png", "dep:swash"]
 development-validation = ["sashiko/development-validation"]
+memory-profiling = ["sashiko/memory-profiling","dep:sashiko-heap"]
 capture = ["desktop", "sashiko-renderer/window-capture"]
 
 [dependencies]
+sashiko-heap = { workspace = true, optional = true }
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["physics", "animation"] }
 
 [target.'cfg(windows)'.dependencies]
