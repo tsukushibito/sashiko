@@ -16,7 +16,6 @@ sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features =
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 png = "0.18"
-glam = "0.30"
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"] }
 
 [target.'cfg(windows)'.dependencies]

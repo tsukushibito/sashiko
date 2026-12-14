@@ -2797,7 +2797,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clipboard-win",
- "glam 0.30.10",
  "png",
  "sashiko",
  "sashiko-renderer",

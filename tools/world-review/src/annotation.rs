@@ -1,8 +1,8 @@
 //! Fixed source-pixel annotations. Only a deliberate ground correction can
 //! see through a foreground object. The label and terrain plane are independent.
 use crate::{Digest, Image, Result, Viewpoint, invalid};
-use glam::{DMat4, DVec3, DVec4};
 use sashiko::asset::world::{Grid, Placement};
+use sashiko::authoring::review::CaptureProjection;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -100,7 +100,7 @@ pub struct Frame {
     pub hashes: BTreeMap<String, Digest>,
     labels: Vec<u16>,
     depths: Vec<f32>,
-    inverse: DMat4,
+    projection: CaptureProjection,
 }
 pub struct Annotation {
     pub target: Target,
@@ -224,10 +224,8 @@ impl Frame {
         {
             return Err(invalid("unexpected capture metadata"));
         }
-        let inverse = DMat4::from_cols_array_2d(&info.clip_from_world).inverse();
-        if !inverse.is_finite() {
-            return Err(invalid("singular projection"));
-        }
+        let projection = CaptureProjection::new(info.clip_from_world, [w, h])
+            .ok_or_else(|| invalid("singular projection"))?;
         let image = Image::decode(&read("color.png")?)?;
         let n = (w * h) as usize;
         let bytes = read("selection.bin")?;
@@ -251,37 +249,30 @@ impl Frame {
             hashes,
             labels,
             depths,
-            inverse,
+            projection,
         })
     }
 
     fn terrain(&self, selected: &[bool]) -> Result<Subject> {
-        let [w, h] = self.image.size;
+        let w = self.image.size[0];
         let step_m = self.info.grid.step_m;
         let mut samples = BTreeSet::new();
-        let mut sum = DVec3::ZERO;
-        let mut min = DVec3::splat(f64::INFINITY);
-        let mut max = -min;
+        let mut sum = [0.; 3];
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
         let mut pixels = 0usize;
         for (i, _) in selected.iter().enumerate().filter(|(_, v)| **v) {
-            let u = (i as u32 % w) as f64 + 0.5;
-            let v = (i as u32 / w) as f64 + 0.5;
-            let p = self.inverse
-                * DVec4::new(
-                    2. * u / w as f64 - 1.,
-                    2. * v / h as f64 - 1.,
-                    self.depths[i] as f64,
-                    1.,
-                );
-            let p = p.truncate() / p.w;
-            if !p.is_finite() {
-                return Err(invalid("invalid capture projection"));
+            let p = self
+                .projection
+                .world_at([i as u32 % w, i as u32 / w], self.depths[i])
+                .ok_or_else(|| invalid("invalid capture projection"))?;
+            for axis in 0..3 {
+                sum[axis] += p[axis];
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
             }
-            sum += p;
-            min = min.min(p);
-            max = max.max(p);
             pixels += 1;
-            samples.insert([p.z, p.x].map(|a| (a / f64::from(step_m)).round_ties_even() as i32));
+            samples.insert([p[2], p[0]].map(|a| (a / f64::from(step_m)).round_ties_even() as i32));
         }
         if pixels == 0 {
             return Err(invalid(
@@ -299,9 +290,9 @@ impl Frame {
                 grid_spans.push([z, x, x]);
             }
         }
-        let rounded = |p: DVec3| (p * 1000.).round().to_array().map(|v| v / 1000.);
+        let rounded = |p: [f64; 3]| p.map(|v| (v * 1000.).round() / 1000.);
         Ok(Subject::Terrain {
-            center: rounded(sum / pixels as f64),
+            center: rounded(sum.map(|v| v / pixels as f64)),
             min: rounded(min),
             max: rounded(max),
             step_m,
