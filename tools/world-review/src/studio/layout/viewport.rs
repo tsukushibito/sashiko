@@ -136,7 +136,98 @@ impl Desk {
             }
         }
         ui.fill(R(x, y + 53., w, 1.), p.line);
-        self.canvas.area = R(x + 14., y + 70., w - 28., h - 182.);
+        let row = if let Some(s) = &self.survey {
+            let top = y + 63.;
+            let layer = if live {
+                self.pose.layer
+            } else {
+                self.frame
+                    .as_ref()
+                    .map_or(self.pose.layer, |f| f.info.viewpoint.layer)
+            };
+            let map = !live
+                && self
+                    .frame
+                    .as_ref()
+                    .is_some_and(|f| f.info.viewpoint.overhead);
+            let caption = s
+                .layers
+                .iter()
+                .find(|(v, _)| *v == layer)
+                .map_or("レイヤー", |(_, v)| v.as_str());
+            tab(
+                ui,
+                R(x + 14., top, 62., 29.),
+                A::Overview,
+                "俯瞰",
+                map,
+                writable && !self.live_pair && !paired,
+            );
+            let enabled = live || map && writable && !paired;
+            let fg = ui.control(
+                R(x + 81., top, 129., 29.),
+                Button::new(A::Layers, Role::Button).enabled(enabled),
+            );
+            center(ui, R(x + 84., top, 107., 29.), caption, 13., fg);
+            if enabled {
+                path(
+                    ui,
+                    [x + 194., top + 15.],
+                    &[[-4., -2.], [0., 2.], [4., -2.]],
+                    1.6,
+                    fg,
+                );
+            }
+            let jump = map && !paired && self.target.as_ref().and_then(|t| t.focus()).is_some();
+            if jump {
+                button(
+                    ui,
+                    R(x + w - 127., top, 113., 29.),
+                    A::Jump,
+                    Role::Primary,
+                    "地点を 3D で",
+                    true,
+                );
+            }
+            let mut left_edge = x + 228.;
+            let right_edge = x + w - if jump { 137. } else { 12. };
+            if layer == crate::ReviewLayer::Surface {
+                if right_edge - left_edge > 176. {
+                    left(
+                        ui,
+                        R(left_edge, top, right_edge - left_edge, 29.),
+                        "地表と生成物の表示",
+                        12.,
+                        p.muted,
+                    );
+                }
+            } else {
+                for (color, label) in crate::landscape::legend(&s.map, layer) {
+                    let space = label
+                        .chars()
+                        .map(|c| if c.is_ascii() { 7. } else { 12. })
+                        .sum::<f32>()
+                        + 30.;
+                    if left_edge + space > right_edge {
+                        break;
+                    }
+                    let [r, g, b] = color.map(u32::from);
+                    dot(ui, [left_edge, top + 15.], 9., rgb(r << 16 | g << 8 | b));
+                    left(
+                        ui,
+                        R(left_edge + 10., top, space - 12., 29.),
+                        &label,
+                        12.,
+                        p.muted,
+                    );
+                    left_edge += space;
+                }
+            }
+            39.
+        } else {
+            0.
+        };
+        self.canvas.area = R(x + 14., y + 70. + row, w - 28., h - 182. - row);
         self.canvas.pan_by([0.; 2]);
         let canvas = self.canvas;
         let b = canvas.bounds();
@@ -211,6 +302,128 @@ impl Desk {
         }
         if self.view != View::Split {
             mark_image(ui);
+        }
+        if !live
+            && !paired
+            && let Some(frame) = self.frame.as_ref().filter(|f| f.info.viewpoint.overhead)
+            && let Some(s) = &self.survey
+        {
+            let [cx, cy] = b.center();
+            let px = canvas.scale()
+                * (frame.info.clip_from_world[0][0] as f32 * canvas.pixels[0] as f32 * 0.5);
+            let width =
+                f32::from(frame.info.grid.region_m) * f32::from(frame.info.grid.dimensions[0]) * px;
+            let margin = (cx - width * 0.5 - b.min[0]).min(b.max[0] - cx - width * 0.5);
+            if margin >= 142. && canvas.zoom == 1. && b.size()[1] > 235. {
+                let x = b.min[0] + 18.;
+                let y = b.min[1] + 18.;
+                let soft = rgb(0x9aafbd);
+                let white = rgb(0xeff6fa);
+                let cyan = rgb(0x67dfc1);
+                left(ui, R(x, y, 115., 22.), "ワールド全域", 13., white);
+                let grid = &frame.info.grid;
+                left(
+                    ui,
+                    R(x, y + 24., 122., 20.),
+                    &format!("{} × {}  区画", grid.dimensions[0], grid.dimensions[1]),
+                    12.,
+                    soft,
+                );
+                let count = frame.info.generated.len();
+                if !frame.info.viewpoint.terrain_only {
+                    for (i, (c, label)) in [
+                        (0xd5ede4, format!("生成物   {count}")),
+                        (0xffac3d, "固定済み".to_owned()),
+                        (0xff5f47, "手置き".to_owned()),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let row = y + 62. + i as f32 * 23.;
+                        dot(ui, [x + 5., row + 11.], 7., rgb(*c));
+                        left(ui, R(x + 19., row, 105., 22.), label, 12., white);
+                    }
+                }
+                let north = [b.max[0] - 46., y + 32.];
+                center(ui, R(north[0] - 15., y, 30., 20.), "N", 13., white);
+                path(
+                    ui,
+                    north,
+                    &[[-7., 9.], [0., -9.], [7., 9.], [0., 5.], [-7., 9.]],
+                    1.6,
+                    cyan,
+                );
+                let scale = f32::from(grid.region_m);
+                let scale = scale / (scale * px / 100.).ceil().max(1.);
+                let dx = scale * px;
+                let ruler = b.max[1] - 24.;
+                path(
+                    ui,
+                    [x, ruler],
+                    &[[0., -5.], [0., 0.], [dx, 0.], [dx, -5.]],
+                    1.6,
+                    white,
+                );
+                left(
+                    ui,
+                    R(x, ruler - 30., 104., 22.),
+                    &format!("{scale:.0} m"),
+                    12.,
+                    soft,
+                );
+                let hover = canvas
+                    .pixel(self.cursor)
+                    .and_then(|xy| frame.ground(xy))
+                    .map(|p| [p[0] as f32, p[2] as f32]);
+                let selected = self.target.as_ref().and_then(|t| t.focus());
+                if let Some(pos) = hover.or(selected)
+                    && let Some(sample) = s.map.sample(pos)
+                {
+                    let x = b.max[0] - margin + 16.;
+                    left(
+                        ui,
+                        R(x, cy - 76., margin - 24., 22.),
+                        &sample.dominant().name,
+                        15.,
+                        cyan,
+                    );
+                    let mut line = |line: f32, key: &str, v: f32| {
+                        left(
+                            ui,
+                            R(x, cy + line, margin - 24., 22.),
+                            &format!("{key}   {v:.1}"),
+                            12.,
+                            white,
+                        );
+                    };
+                    line(-47., "X", pos[0]);
+                    line(-24., "Z", pos[1]);
+                    line(4., "標高", sample.environment("elevation").unwrap());
+                    line(27., "傾斜", sample.environment("slope").unwrap());
+                    if let crate::ReviewLayer::Environment(index) = frame.info.viewpoint.layer
+                        && index >= 2
+                        && let Some(field) = s.map.fields().get(index as usize)
+                    {
+                        line(50., field, sample.environment(field).unwrap());
+                    }
+                } else {
+                    let x = b.max[0] - margin + 16.;
+                    left(
+                        ui,
+                        R(x, cy - 28., margin - 20., 24.),
+                        "地図をポイント",
+                        12.,
+                        white,
+                    );
+                    left(
+                        ui,
+                        R(x, cy, margin - 20., 24.),
+                        "座標と標高を表示",
+                        12.,
+                        soft,
+                    );
+                }
+            }
         }
         if let Some(stroke) = &self.gesture {
             let brush = matches!(stroke.tool, Tool::Brush | Tool::Erase);

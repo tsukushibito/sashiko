@@ -124,6 +124,17 @@ impl BiomeMap {
     pub fn fields(&self) -> &[String] {
         &self.profile.fields
     }
+    /// Compute the display range once at the start of a diagnostic view.
+    pub fn environment_range(&self, name: &str) -> Option<[f32; 2]> {
+        let column = self.fields().iter().position(|key| key == name)?;
+        Some(
+            self.environment
+                .chunks_exact(self.fields().len())
+                .fold([f32::INFINITY, f32::NEG_INFINITY], |[lo, hi], row| {
+                    [lo.min(row[column]), hi.max(row[column])]
+                }),
+        )
+    }
     pub fn source_digest(&self) -> Digest {
         self.profile.source
     }

@@ -1,7 +1,7 @@
 //! Versioned local inbox shared by a project CLI and its desktop review surface.
 //! The project supplies the world constraints and renderer, never the inbox file.
 pub use sashiko::asset::Digest;
-pub use sashiko::authoring::review::Viewpoint;
+pub use sashiko::authoring::review::{ReviewLayer, Viewpoint};
 pub use sashiko::authoring::world::Operation;
 
 mod annotation;
@@ -10,6 +10,7 @@ pub mod cli;
 pub mod desktop;
 mod image;
 mod inbox;
+pub mod landscape;
 mod project;
 mod publish;
 mod render;

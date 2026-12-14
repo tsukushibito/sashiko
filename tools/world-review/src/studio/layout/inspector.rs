@@ -150,12 +150,13 @@ impl Desk {
             )
         };
         right(ui, R(x + 96., mid + 9., w - 96., 26.), &hint, 12., p.muted);
-        let tw = (w - 6.) / 4.;
+        let tw = (w - 6.) / 5.;
         ui.panel(R(x, mid + 42., w, 36.), p.canvas, ui.theme.radius);
         for (i, (m, label)) in [
             (Mode::Auto, "自動"),
             (Mode::Terrain, "地形"),
-            (Mode::Manual, "手動配置"),
+            (Mode::Manual, "手置き"),
+            (Mode::Generated, "生成物"),
             (Mode::Image, "画像"),
         ]
         .into_iter()
@@ -174,9 +175,16 @@ impl Desk {
             let name = match &t.subject {
                 Subject::Image { .. } => "画像上の位置".into(),
                 Subject::Terrain { center, .. } => {
-                    format!("地形   X {:.1}   Z {:.1}", center[0], center[2])
+                    let biome = t.landscape.as_ref().map_or("地形", |p| p.biome.as_str());
+                    format!("{biome}   X {:.1}   Z {:.1}", center[0], center[2])
                 }
                 Subject::Manual { placement } => format!("{}  ·  {}", placement.kind, placement.id),
+                Subject::Generated { instance } => format!(
+                    "{}  ·  {}  {}",
+                    instance.rule,
+                    instance.id,
+                    if instance.pinned { "固定" } else { "" }
+                ),
             };
             if t.uncertain {
                 (format!("要確認  ·  {name}"), p.warning)

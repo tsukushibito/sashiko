@@ -88,7 +88,10 @@ impl Desk {
         self.target = None;
         self.pictures.put(
             MASK,
-            result.map(|a| {
+            result.map(|mut a| {
+                if let Some(s) = &self.survey {
+                    a.target.describe(&s.map);
+                }
                 self.target = Some(a.target);
                 a.overlay
             }),
@@ -125,6 +128,11 @@ impl Desk {
         let mut current_pair = None;
         for key in frames {
             if let Some(pair) = self.review.comparison(&key, scope)? {
+                if key == self.draft.note.frame {
+                    current_pair = Some(pair);
+                }
+            } else if self.review.data.frames[&key].viewpoint.overhead {
+                let pair = self.review.compare_overview(&key, scope)?;
                 if key == self.draft.note.frame {
                     current_pair = Some(pair);
                 }

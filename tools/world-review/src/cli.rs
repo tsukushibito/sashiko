@@ -85,6 +85,11 @@ fn parser(name: &'static str) -> Command {
         .subcommand(command("prompt", "Codex への依頼文を取得"))
         .subcommand(
             change("capture", "視点を撮影する")
+                .arg(
+                    option("overview")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("live"),
+                )
                 .arg(backend())
                 .arg(live())
                 .arg(path("viewpoint").conflicts_with("frame"))
@@ -97,7 +102,7 @@ fn parser(name: &'static str) -> Command {
                 .arg(path("strokes").required(true))
                 .arg(
                     option("mode")
-                        .value_parser(["auto", "image", "manual", "terrain"])
+                        .value_parser(["auto", "image", "manual", "terrain", "generated"])
                         .default_value("auto"),
                 )
                 .arg(option("placement"))
@@ -228,7 +233,7 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
         "capture" => {
             r.check(rev)?;
             let backend = string("backend");
-            let pose: Viewpoint = if let Some(p) = path("viewpoint") {
+            let mut pose: Viewpoint = if let Some(p) = path("viewpoint") {
                 input(&p)?
             } else if let Some(key) = arg(a, "frame") {
                 r.frame(key)?.info.viewpoint
@@ -238,11 +243,19 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
             let stage = Stage::new(&r.folder)?;
             let output = stage.path().join("shots");
             let live = a.get_flag("live");
-            host.render(
-                &r.data.assets,
-                &backend,
-                r.request(pose, None, live, output.clone())?,
-            )?;
+            pose.overhead = (pose.overhead || a.get_flag("overview")) && !live;
+            if pose.overhead {
+                if pose.layer == crate::ReviewLayer::Surface {
+                    pose.layer = crate::ReviewLayer::Biomes;
+                }
+                r.overview(pose, &backend, None, &output)?;
+            } else {
+                host.render(
+                    &r.data.assets,
+                    &backend,
+                    r.request(pose, None, live, output.clone())?,
+                )?;
+            }
             let mut shots: Vec<_> = fs::read_dir(output)?
                 .map(|e| e.map(|v| v.path()))
                 .collect::<Result<_>>()?;
@@ -313,16 +326,21 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
                     pairs[&key] = json!(pair.folder);
                     continue;
                 }
-                let f = r.frame(&key)?.info;
+                let mut f = r.frame(&key)?.info;
+                if f.viewpoint.overhead && !live {
+                    pairs[&key] = json!(r.compare_overview(&key, scope)?.folder);
+                    continue;
+                }
+                f.viewpoint.overhead = false;
                 groups
-                    .entry((f.backend, f.viewpoint.extent))
+                    .entry((f.backend, f.viewpoint.extent, f.viewpoint.layer))
                     .or_default()
                     .push((key, f.viewpoint));
                 if live {
                     break;
                 }
             }
-            for (index, ((backend, _), items)) in groups.into_iter().enumerate() {
+            for (index, ((backend, _, _), items)) in groups.into_iter().enumerate() {
                 if index != 0 {
                     // winit permits only one event loop per process. Mixed
                     // backends or extents require a different window/device.

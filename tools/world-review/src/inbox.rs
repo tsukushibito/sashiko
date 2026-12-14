@@ -424,7 +424,10 @@ impl Review {
         self.change(expected, |r| {
             note.text = required(&note.text)?;
             let frame = r.frame(&note.frame)?;
-            let marked = frame.select(&note, r.project.masked_kinds)?;
+            let mut marked = frame.select(&note, r.project.masked_kinds)?;
+            if let Some(map) = r.layers(r.data.base)?.biomes {
+                marked.target.describe(&map);
+            }
             let key = match replace {
                 Some(k) if r.data.instructions.contains_key(k) => k.to_owned(),
                 Some(_) => return Err(invalid("unknown instruction")),

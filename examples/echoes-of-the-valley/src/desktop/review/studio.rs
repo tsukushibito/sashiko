@@ -25,6 +25,9 @@ impl Workbench {
         let scene = self.desk.scene();
         if self.viewer.as_ref().is_some_and(|v| {
             v.base.revision == scene.base
+                && (!scene.visible
+                    || (v.request.viewpoint.layer == scene.pose.layer
+                        && !v.request.viewpoint.overhead))
                 && v.pose.extent == scene.pose.extent
                 && scene
                     .version

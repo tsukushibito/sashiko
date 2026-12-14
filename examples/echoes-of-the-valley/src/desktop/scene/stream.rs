@@ -746,11 +746,27 @@ impl Cover {
             }
         }
     }
-    pub(super) fn draw_placements(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
+    pub(super) fn draw_placements(
+        &mut self,
+        view: &LodView<'_>,
+        visible: &mut Vec<RenderObject>,
+        #[cfg(feature = "review")] mut review: Option<&mut Review>,
+    ) {
+        #[cfg(feature = "review")]
+        if let Some(s) = &mut review {
+            s.picks.clear()
+        }
         let pieces = self.models.pieces();
         self.patches(view, |_, patch| {
             for item in &mut patch.placements {
+                #[cfg(feature = "review")]
+                let start = visible.len();
                 view.append(item, visible);
+                #[cfg(feature = "review")]
+                if let Some(s) = &mut review {
+                    s.picks
+                        .extend((start..visible.len()).map(|i| (item.generated, i)));
+                }
             }
             if let Some(models) = pieces {
                 for flower in &patch.flowers {

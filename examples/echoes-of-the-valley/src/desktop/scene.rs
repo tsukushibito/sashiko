@@ -54,6 +54,8 @@ impl Piece {
 
 #[derive(Clone, Copy)]
 struct Placement {
+    #[cfg(feature = "review")]
+    generated: u64,
     rock: Option<RockLod>,
     o: RenderObject,
     pos: Vec3,
@@ -252,7 +254,7 @@ impl Library {
             root_uv: transform(layout.root())?,
             gutter: layout.gutter(),
             normal_strength: 0.7,
-            visualize: false,
+            visualize: scene.is_diagnostic(),
         })?)
     }
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
@@ -311,6 +313,7 @@ pub struct View {
 }
 #[cfg(feature = "review")]
 pub struct Review {
+    picks: Vec<(u64, usize)>,
     pub fov_y: f32,
     pub terrain_only: bool,
     pub after: bool,
@@ -512,6 +515,7 @@ impl View {
                 }
             }
             Some(Review {
+                picks: Vec::with_capacity(landscape::INSTANCES),
                 fov_y: super::VERTICAL_FOV,
                 terrain_only: false,
                 after: false,
@@ -664,7 +668,12 @@ impl View {
         for item in &mut self.landscape[25..] {
             view.append(item, v);
         }
-        self.cover.draw_placements(&view, v);
+        self.cover.draw_placements(
+            &view,
+            v,
+            #[cfg(feature = "review")]
+            self.review.as_mut(),
+        );
         #[cfg(feature = "review")]
         if self.review.is_some() {
             return Ok(());
@@ -787,8 +796,12 @@ impl View {
         game: &Game,
         camera: CameraView,
         depth: &[u8],
-    ) -> Result<sashiko::authoring::review::Selection> {
+    ) -> Result<(
+        sashiko::authoring::review::Selection,
+        Vec<sashiko_world_review::landscape::Instance>,
+    )> {
         let mut map = sashiko::authoring::review::Selection::new(camera, depth)?;
+        let mut instances = vec![];
         for i in 0..25 {
             if let Some(s) = game.world.surface(cell(i))
                 && self.cover.ready(game, cell(i))
@@ -799,7 +812,7 @@ impl View {
                 )?;
             }
         }
-        if self.review.as_ref().is_some_and(|s| !s.terrain_only) {
+        if let Some(state) = self.review.as_ref().filter(|s| !s.terrain_only) {
             let mut parts = Vec::with_capacity(3);
             let layout = game.world.layout();
             for (i, &item) in layout.items().iter().enumerate() {
@@ -809,8 +822,32 @@ impl View {
                     map.placement(i.try_into()?, &self.lib.meshes, &parts)?;
                 }
             }
+            let mut ordinals = BTreeMap::new();
+            for i in 0..25 {
+                if !game.world.active(cell(i)) {
+                    continue;
+                }
+                for (item, rule) in layout.generated(cell(i)).filter(|(_, r)| !r.ground_cover) {
+                    ordinals.insert(
+                        item.id,
+                        u16::try_from(layout.items().len() + instances.len())?,
+                    );
+                    instances.push(sashiko_world_review::landscape::Instance::new(item, rule));
+                }
+            }
+            // Project exactly the drawn instances, including sway and both
+            // rock LODs during a transition. The captured D32 resolves occlusion.
+            for (id, index) in &state.picks {
+                if let Some(&ordinal) = ordinals.get(id) {
+                    map.placement(
+                        ordinal,
+                        &self.lib.meshes,
+                        std::slice::from_ref(&self.visible[*index]),
+                    )?;
+                }
+            }
         }
-        Ok(map)
+        Ok((map, instances))
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
         self.lib.meshes.release_gpu(rt)?;

@@ -11,8 +11,10 @@ use sashiko::asset::{
 use std::{io, path::Path, sync::Arc};
 
 /// The region loader and render worker hold the same immutable version.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Landscape {
+    #[cfg(feature = "review")]
+    pub colors: Option<Arc<sashiko_world_review::landscape::Colors>>,
     pub revision: Digest,
     pub map: Arc<BiomeMap>,
     pub archive: Arc<PageArchive>,
@@ -32,6 +34,16 @@ pub const PROP_LIMIT: usize = 64;
 pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
 
 impl Landscape {
+    pub fn is_diagnostic(&self) -> bool {
+        #[cfg(feature = "review")]
+        {
+            self.colors.is_some()
+        }
+        #[cfg(not(feature = "review"))]
+        {
+            false
+        }
+    }
     fn check(map: &BiomeMap) -> io::Result<()> {
         if map.materials() != MATERIALS {
             return Err(io::Error::other(
@@ -80,6 +92,14 @@ impl Landscape {
         let overlay = |[u, v]: [f32; 2], p: &mut [u8]| {
             let x = u * 100. - 250.;
             let z = v * 100. - 250.;
+            #[cfg(feature = "review")]
+            if let Some(colors) = &self.colors {
+                let rgb = colors
+                    .color([x, z])
+                    .map(|n| (255. * (f32::from(n) / 255.).powf(2.2)).round() as u8);
+                p[..3].copy_from_slice(&rgb);
+                return;
+            }
             let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
             let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
             let trail = (f32::from(p[3]) * compacted).round() as u8;
@@ -104,6 +124,8 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
             return Err(io::Error::other("incorrect valley VT page layout"));
         }
         layout.landscape = Some(Arc::new(Landscape {
+            #[cfg(feature = "review")]
+            colors: None,
             revision: snapshot.revision,
             map: map.clone(),
             archive,

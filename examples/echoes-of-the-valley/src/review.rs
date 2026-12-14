@@ -18,6 +18,8 @@ pub fn project(root: PathBuf) -> Project {
             extent: [1280, 720],
             tick: 240,
             terrain_only: false,
+            layer: Default::default(),
+            overhead: false,
         },
         grid: world::grid(),
         limits: world::LIMITS,

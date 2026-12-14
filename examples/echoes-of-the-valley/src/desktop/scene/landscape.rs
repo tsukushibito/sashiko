@@ -13,6 +13,8 @@ impl Flower {
         let mut o = models[self.index].object(self.transform);
         o.casts_shadow = false;
         Placement {
+            #[cfg(feature = "review")]
+            generated: 0,
             rock: None,
             o,
             pos: self.pos,
@@ -61,19 +63,19 @@ impl Palette {
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
         let mut world = Vec::new();
         let mut place = |piece: Piece,
-                         pos: Vec3,
+                         prop: &Scenery,
                          transform: Transform,
                          rock: Option<RockLod>,
                          far: f32,
                          sway: bool| {
-            if id(pos) != r {
-                return;
-            }
+            let pos = prop.position;
             let mut o = piece.object(transform);
             if sway || far < 25. {
                 o.casts_shadow = false;
             }
             world.push(Placement {
+                #[cfg(feature = "review")]
+                generated: prop.id,
                 rock,
                 o,
                 pos,
@@ -88,19 +90,19 @@ impl Palette {
             (seed >> 8) as f32 / 16777216.
         };
 
-        for &Scenery {
-            kind,
-            position: p,
-            size,
-            yaw,
-            ..
-        } in &surface.props
-        {
+        for prop in &surface.props {
+            let Scenery {
+                kind,
+                position: p,
+                size,
+                yaw,
+                ..
+            } = *prop;
             let t = pose(p, size, yaw);
             match kind {
                 Prop::Tree | Prop::Fir => {
                     for piece in if kind == Prop::Tree { tree } else { self.fir } {
-                        place(piece, p, t, None, 145., false);
+                        place(piece, prop, t, None, 145., false);
                     }
                 }
                 Prop::Boulder => {
@@ -109,19 +111,19 @@ impl Palette {
                         let error = 0.025 * size.x().max(size.y()).max(size.z());
                         place(
                             near_rock,
-                            p,
+                            prop,
                             t,
                             Some(RockLod::new(ridge, error)),
                             174.,
                             false,
                         );
                     } else {
-                        place(ridge, p, t, None, 410., false);
+                        place(ridge, prop, t, None, 410., false);
                     }
                 }
                 Prop::Bush => {
                     for piece in bushes {
-                        place(piece, p, t, None, 59., true);
+                        place(piece, prop, t, None, 59., true);
                     }
                 }
             }
@@ -215,6 +217,8 @@ pub(super) fn generate(
                 o.casts_shadow = false;
             }
             world.push(Placement {
+                #[cfg(feature = "review")]
+                generated: 0,
                 rock: None,
                 o,
                 pos,

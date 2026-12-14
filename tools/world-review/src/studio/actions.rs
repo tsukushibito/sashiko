@@ -72,7 +72,29 @@ impl Desk {
         self.thumbnails()
     }
     fn set_mode(&mut self, mode: Mode) -> Result<()> {
-        if mode == Mode::Manual {
+        if mode == Mode::Generated {
+            let mut ids = self
+                .target
+                .as_ref()
+                .map(|t| t.generated_candidates.clone())
+                .unwrap_or_default();
+            if let Some(frame) = &self.frame {
+                let known: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
+                ids.extend(
+                    frame
+                        .visible_generated()
+                        .filter(|g| !known.contains(&g.id))
+                        .map(|g| g.id.clone()),
+                );
+            }
+            if ids.is_empty() {
+                return Err(invalid(
+                    "選択できる生成物がありません。草花は地形の範囲で指定してください。",
+                ));
+            }
+            self.choices = ids;
+            self.open_modal(Modal::Generated);
+        } else if mode == Mode::Manual {
             let mut ids = Vec::new();
             if let Some(t) = &self.target {
                 ids.clone_from(&t.manual_candidates);
@@ -180,6 +202,8 @@ impl Desk {
         self.after = false;
         self.view = View::Still;
         if let Some(frame) = &self.frame {
+            self.pose.overhead = frame.info.viewpoint.overhead;
+            self.pose.layer = frame.info.viewpoint.layer;
             self.canvas.pixels = frame.image.size;
         }
     }
@@ -247,7 +271,8 @@ impl Desk {
         if let Some(modal) = self.modal {
             let count = match modal {
                 Modal::Cases => self.cases.len(),
-                Modal::Placement => self.choices.len(),
+                Modal::Placement | Modal::Generated => self.choices.len(),
+                Modal::Layers => self.survey.as_ref().map_or(0, |s| s.layers.len()),
                 _ => 0,
             };
             self.dialog_page = self
@@ -329,6 +354,7 @@ impl Desk {
                     }
                 }
                 self.after = self.live_pair;
+                self.pose.overhead = false;
                 self.view = View::Live;
                 self.canvas.pixels = self.pose.extent;
                 self.canvas.fit();
@@ -348,11 +374,17 @@ impl Desk {
             Switch if self.live_pair => self.after = !self.after,
             Side(after) if self.live_pair => self.after = after,
             Terrain => self.pose.terrain_only = !self.pose.terrain_only,
+            Overview if self.view == View::Still && self.pose.overhead => self.canvas.fit(),
+            Overview => self.overview()?,
+            Jump => self.jump()?,
+            Layers if self.survey.is_some() => self.open_modal(Modal::Layers),
+            Layer(n) => self.choose_layer(n)?,
             Home => {
                 self.pose = self
                     .frame
                     .as_ref()
-                    .map_or(self.review.project.viewpoint, |f| f.info.viewpoint)
+                    .map_or(self.review.project.viewpoint, |f| f.info.viewpoint);
+                self.pose.overhead = false;
             }
             Capture => self.capture()?,
             Tool(tool) => self.tool = tool,
@@ -378,16 +410,19 @@ impl Desk {
             ),
             Mode(m) => self.set_mode(m)?,
             Placement(n) => {
+                let mode = if self.modal == Some(Modal::Generated) {
+                    crate::Mode::Generated
+                } else {
+                    crate::Mode::Manual
+                };
                 let id = self
                     .choices
                     .get(n)
                     .ok_or_else(|| invalid("unknown placement"))?
                     .clone();
-                if self.draft.note.placement.as_ref() != Some(&id)
-                    || self.draft.note.mode != crate::Mode::Manual
-                {
+                if self.draft.note.placement.as_ref() != Some(&id) || self.draft.note.mode != mode {
                     self.draft.note.placement = Some(id);
-                    self.draft.note.mode = crate::Mode::Manual;
+                    self.draft.note.mode = mode;
                     self.edited();
                     self.reselect();
                 }
