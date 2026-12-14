@@ -8,6 +8,12 @@ import time
 from pathlib import Path
 
 
+class InspectorError(RuntimeError):
+    def __init__(self, operation, code):
+        self.code = code
+        super().__init__(f"{operation} failed: {code}")
+
+
 class Valley:
     """One paused session. The inspector owns stdout until stdin is closed."""
 
@@ -18,23 +24,35 @@ class Valley:
             [binary, "--inspect-stdio", *args], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, encoding="utf-8",
         )
-        self.responses = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
+        # The controller issues one request at a time, plus at most one wait.
+        self.responses = queue.Queue(maxsize=4)
+        self.overflow = threading.Event()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         self.counter = 0
         self.tick = 0
+
+    def _queue(self, line):
+        try:
+            self.responses.put_nowait(line)
+        except queue.Full:
+            self.overflow.set()
 
     def _read(self):
         try:
             for line in self.process.stdout:
-                self.responses.put(line)
+                self._queue(line)
         finally:
-            self.responses.put(None)
+            self._queue(None)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             code = self.process.wait(timeout=30)
             if code and not exc[0]:
@@ -42,7 +60,11 @@ class Valley:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-            raise
+            if not exc[0]:
+                raise
+        finally:
+            self.reader.join(timeout=2)
+            self.process.stdout.close()
 
     def call(self, op, **params):
         self.counter += 1
@@ -53,20 +75,33 @@ class Valley:
         return self.receive(ident, op)
 
     def receive(self, ident, op):
-        line = self.responses.get(timeout=60)
+        if self.overflow.is_set():
+            raise RuntimeError("inspector exceeded the response limit")
+        # The window prepares the renderer and scene before reading stdin.
+        startup = self.expect_window and op == "hello" and self.counter == 1
+        timeout = 180 if startup else 60
+        try:
+            line = self.responses.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError(f"no inspector reply to {op} within {timeout}s") from None
         if line is None:
             raise RuntimeError(f"unexpected EOF waiting for {op}")
         message = json.loads(line)
-        if message.get("id") != ident or not message.get("ok"):
-            raise RuntimeError((op, message))
+        if message.get("id") != ident:
+            raise RuntimeError(f"unexpected response waiting for {op}")
+        if not message.get("ok"):
+            raise InspectorError(op, message["error"]["code"])
         return message["result"]
 
-    def connect(self):
+    def connect(self, *, inspect=True):
         hello = self.call("hello")
-        assert hello["state"]["paused"] and "input.devices" in hello["operations"]
+        if not hello["state"]["paused"] or "input.devices" not in hello["operations"]:
+            raise RuntimeError("expected paused virtual devices")
         self.desktop = "capture" in hello["operations"]
         if self.desktop != self.expect_window:
             raise RuntimeError("expected a capture-enabled window" if self.expect_window else "expected headless QA")
+        if not inspect:
+            return
         self.player = self.call("find", kind="Player")["objects"][0]["id"]
         self.fields = [f["id"] for f in self.call("schema", kind="Player")["fields"]]
 
@@ -75,7 +110,8 @@ class Valley:
             count = min(600, ticks)
             state = self.call("step", ticks=count)
             self.tick += count
-            assert int(state["tick"]) == self.tick and state["paused"], state
+            if int(state["tick"]) != self.tick or not state["paused"]:
+                raise RuntimeError(f"unexpected tick after step: {state}")
             ticks -= count
 
     def step_until(self, event, limit, fields):
@@ -97,14 +133,14 @@ class Valley:
             more = offset + 32 < len(events)
             part = dict(tape, events=events[offset:offset + 32])
             ack = self.call("input.replay", tape=part, offset=offset, more=more)
-            if more:
-                assert ack["offset"] == offset + 32
-            else:
-                assert int(ack["end_tick"]) == self.tick + tape["ticks"]
+            if ((more and ack["offset"] != offset + 32)
+                    or (not more and int(ack["end_tick"]) != self.tick + tape["ticks"])):
+                raise RuntimeError("inconsistent input replay acknowledgement")
 
     def read(self):
         result = self.call("read", object=self.player, fields=self.fields)
-        assert int(result["tick"]) == self.tick
+        if int(result["tick"]) != self.tick:
+            raise RuntimeError("read from a different tick")
         return result["values"]
 
     def tap(self, action):
@@ -112,21 +148,27 @@ class Valley:
             self.call("input.action", action=action, down=down)
         self.step(1)
 
-    def capture(self):
-        ticket = self.call("capture", request={"action": "screenshot"})
-        assert int(ticket["requested_tick"]) == self.tick
-        deadline = time.monotonic() + 135
+    def capture_job(self, request, terminal, timeout):
+        ticket = self.call("capture", request=request)
+        if int(ticket["requested_tick"]) != self.tick:
+            raise RuntimeError("unexpected capture start")
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             job = self.call("job", job=ticket["job"])
-            if job["state"] == "complete":
-                path = Path(job["artifact"])
-                with path.open("rb") as f:
-                    assert f.read(8) == b"\x89PNG\r\n\x1a\n", path
-                return path.name
-            if job["state"] != "running" and job["state"] != "queued":
+            if job["state"] == terminal:
+                return job
+            if job["state"] not in ("queued", "running"):
                 raise RuntimeError(job)
-            time.sleep(0.02)
+            time.sleep(0.04)
         raise TimeoutError(ticket)
+
+    def capture(self):
+        job = self.capture_job({"action": "screenshot"}, "complete", 135)
+        path = Path(job["artifact"])
+        with path.open("rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ValueError("invalid screenshot")
+        return path.name
 
 
 def exercise(game, output):

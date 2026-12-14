@@ -1,6 +1,7 @@
 //! Optional, storage-independent inspection at completed simulation ticks.
 pub mod input;
 pub mod jobs;
+pub mod media;
 pub mod picking;
 mod protocol;
 pub mod report;
@@ -78,6 +79,10 @@ pub trait World {
     type Facts: Copy + Serialize;
     /// Opt in to virtual input only in an exclusive QA session.
     fn input(&mut self) -> Option<&mut dyn input::InputPort> {
+        None
+    }
+    /// An optional tick-indexed image source, only in a QA session.
+    fn media(&mut self) -> Option<&mut dyn media::Source> {
         None
     }
     /// Optional audio diagnostic snapshot at the same committed host boundary.

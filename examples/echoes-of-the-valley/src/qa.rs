@@ -8,7 +8,9 @@ use sashiko::{
     input::automation::VirtualInput,
     inspect::{
         Event, EventSchema, Field, Journal, Kind, Object, ObjectId, Schema, Value, World,
-        input::InputPort, serve_stdio,
+        input::InputPort,
+        media::{Media, Source},
+        serve_stdio,
     },
 };
 use std::{
@@ -19,6 +21,9 @@ use std::{
 pub trait Host {
     fn game(&self) -> &Game;
     fn menu(&self) -> &Menu;
+    fn media(&mut self) -> Option<&mut Media<Act>> {
+        None
+    }
     fn apply(&mut self, cmd: Command, pad: bool) -> Result<(), Box<dyn Error>>;
 }
 
@@ -63,10 +68,13 @@ impl<H: Host> World for Playback<H> {
     fn input(&mut self) -> Option<&mut dyn InputPort> {
         Some(&mut self.devices)
     }
+    fn media(&mut self) -> Option<&mut dyn Source> {
+        self.host.media().map(|m| m as &mut dyn Source)
+    }
     fn schemas(&self) -> &'static [Schema] {
         const PLAYER: &[Schema] = &[Schema {
             id: "Player",
-            version: 1,
+            version: 2,
             description: "Traveler and current controls",
             fields: &[
                 field("page", Kind::Text, "Active menu or play"),
@@ -89,6 +97,26 @@ impl<H: Host> World for Playback<H> {
                 field("won", Kind::Bool, "Completed the return"),
             ],
             events: &[
+                EventSchema {
+                    id: "left_ground",
+                    description: "Lost ground support",
+                    fields: &[],
+                },
+                EventSchema {
+                    id: "landed",
+                    description: "Regained ground support",
+                    fields: &[],
+                },
+                EventSchema {
+                    id: "damaged",
+                    description: "Lost health",
+                    fields: &[],
+                },
+                EventSchema {
+                    id: "checkpoint",
+                    description: "Changed checkpoint",
+                    fields: &[],
+                },
                 EventSchema {
                     id: "page_changed",
                     description: "Changed page",
@@ -161,14 +189,36 @@ impl<H: Host> World for Playback<H> {
         let page = self.host.menu().page;
         let rolling = self.host.game().motion.rolling();
         let sensitivity = self.host.menu().settings.sensitivity;
-        let (command, pad) = self
-            .devices
-            .advance(|d| (controls::command(d, sensitivity), d.using_gamepad()));
+        let before = self.host.game();
+        let grounded = before.motion.support().is_some();
+        let hp = before.hp;
+        let checkpoint = before.progress.checkpoint;
+        let mut media = self.host.media();
+        if let Some(frames) = &mut media {
+            frames.advance(self.devices.tick() + 1)?;
+        }
+        let (command, pad) = self.devices.advance_observed(
+            |event| {
+                if let Some(frames) = &mut media {
+                    frames.input(event);
+                }
+            },
+            |d| (controls::command(d, sensitivity), d.using_gamepad()),
+        );
         self.host.apply(command, pad).map_err(|e| {
             eprintln!("QA update: {e}");
             "UPDATE_FAILED"
         })?;
+        let menu = self.host.menu().page;
+        let game = self.host.game();
+        let started = rolling == 0 && game.motion.rolling() > 0;
+        let supported = game.motion.support().is_some();
+        let damaged = game.hp < hp;
+        let changed = game.progress.checkpoint != checkpoint;
         let mut emit = |kind| {
+            if let Some(frames) = self.host.media() {
+                frames.event(kind, 1);
+            }
             journal.emit(Event {
                 kind,
                 subject: 1,
@@ -176,11 +226,22 @@ impl<H: Host> World for Playback<H> {
                 facts: (),
             })
         };
-        if self.host.menu().page != page {
+        if menu != page {
             emit("page_changed");
         }
-        if rolling == 0 && self.host.game().motion.rolling() > 0 {
+        if started {
             emit("dodge_started");
+        }
+        if page == Page::Play {
+            if supported != grounded {
+                emit(if supported { "landed" } else { "left_ground" });
+            }
+            if damaged {
+                emit("damaged");
+            }
+            if changed {
+                emit("checkpoint");
+            }
         }
         Ok(())
     }

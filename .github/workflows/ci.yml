@@ -419,6 +419,11 @@ jobs:
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $output = Join-Path $env:RUNNER_TEMP "valley-input"
           python -B tools/inspect/valley.py "target/debug/echoes-of-the-valley$suffix" $output
+      - name: Check tick-aligned movies, game audio and player decisions
+        if: runner.os == 'Linux' && matrix.backend == 'cpu'
+        run: |
+          python -m pip install -r tools/inspect/requirements.txt
+          python -B -m unittest discover -s tools/inspect
       - name: Verify scene editing, writer recovery and cooked clip sampling
         if: matrix.backend == 'cpu'
         shell: pwsh

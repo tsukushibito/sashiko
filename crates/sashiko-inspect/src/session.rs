@@ -1,3 +1,4 @@
+use crate::jobs::Action;
 use crate::protocol::{Filter, Operation, Projection, Record, Request, Result, answer};
 use crate::{Event, ObjectId, Value as FieldValue, World};
 use serde_json::{Map, Value, json};
@@ -232,7 +233,7 @@ impl<W: World> Session<W> {
         if self
             .jobs
             .as_ref()
-            .is_some_and(crate::jobs::Jobs::screenshot_pending)
+            .is_some_and(|j| j.pending(Action::Screenshot) || j.pending(Action::Sequence))
         {
             return Err("CAPTURE_PENDING");
         }
@@ -242,6 +243,26 @@ impl<W: World> Session<W> {
     /// Commit one tick, then resolve waiting conditions before any subsequent tick.
     pub fn step(&mut self) -> Result<()> {
         self.can_advance()?;
+        self.commit_tick()
+    }
+
+    /// Only the owner of the running capture can advance this stopped host.
+    pub fn step_sequence(&mut self, id: u64) -> Result<()> {
+        if let Some(reason) = self.failed {
+            return Err(reason);
+        }
+        if !self.paused
+            || !self
+                .jobs
+                .as_ref()
+                .is_some_and(|j| j.can_step_sequence(id, self.tick()))
+        {
+            return Err("BAD_JOB_STATE");
+        }
+        self.commit_tick()
+    }
+
+    fn commit_tick(&mut self) -> Result<()> {
         self.journal.tick = self.journal.tick.checked_add(1).ok_or("CAPACITY")?;
         if let Err(reason) = self.world.step(&mut Journal {
             history: &mut self.journal,
@@ -463,6 +484,29 @@ impl<W: World> Session<W> {
         }
         let id = &request.id;
         match request.operation {
+            Operation::MediaHistory => Ok(self.world.media().ok_or("UNSUPPORTED")?.history()),
+            Operation::MediaClip { start, end, trace } => self
+                .world
+                .media()
+                .ok_or("UNSUPPORTED")?
+                .clip(start, end, trace),
+            Operation::MediaClear => {
+                if !self.paused {
+                    return Err("RUNNING");
+                }
+                self.can_advance()?;
+                self.world.media().ok_or("UNSUPPORTED")?.clear();
+                Ok(json!({"state":"cleared"}))
+            }
+            Operation::MediaRead { frame } => self.world.media().ok_or("UNSUPPORTED")?.read(frame),
+            Operation::Input(_) | Operation::Wait { pause: true, .. }
+                if self
+                    .jobs
+                    .as_ref()
+                    .is_some_and(|j| j.pending(Action::Sequence)) =>
+            {
+                Err("CAPTURE_PENDING")
+            }
             Operation::Input(command) => self.world.input().ok_or("UNSUPPORTED")?.command(command),
             Operation::Hello => {
                 let mut operations = vec![
@@ -474,6 +518,9 @@ impl<W: World> Session<W> {
                 }
                 if self.jobs.is_some() {
                     operations.extend(["capture", "job"]);
+                }
+                if self.world.media().is_some() {
+                    operations.extend(["media.read", "media.history", "media.clip", "media.clear"]);
                 }
                 if self.world.audio().is_some() {
                     operations.push("audio");
@@ -490,8 +537,20 @@ impl<W: World> Session<W> {
             Operation::Selected => Ok(self.selection()),
             Operation::Audio => self.world.audio().ok_or("AUDIO_UNAVAILABLE"),
             Operation::Capture { request } => {
-                if request.action == crate::jobs::Action::Screenshot && !self.paused {
+                if matches!(request.action, Action::Screenshot | Action::Sequence) && !self.paused {
                     return Err("RUNNING");
+                }
+                if request.action == Action::Sequence {
+                    if self.world.media().is_none() {
+                        return Err("UNSUPPORTED");
+                    }
+                    if self
+                        .subscriptions
+                        .iter()
+                        .any(|s| s.ready.is_none() && s.wait.as_ref().is_some_and(|w| w.pause))
+                    {
+                        return Err("PAUSE_PENDING");
+                    }
                 }
                 let tick = self.tick();
                 let id = self

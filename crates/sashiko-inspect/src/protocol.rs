@@ -17,6 +17,21 @@ pub(crate) struct Request {
 pub(crate) enum Operation {
     Hello,
     Audio,
+    #[serde(rename = "media.read")]
+    MediaRead {
+        frame: u64,
+    },
+    #[serde(rename = "media.history")]
+    MediaHistory,
+    #[serde(rename = "media.clip")]
+    MediaClip {
+        start: u64,
+        end: u64,
+        #[serde(default)]
+        trace: bool,
+    },
+    #[serde(rename = "media.clear")]
+    MediaClear,
     Pick {
         pointer: crate::picking::Pointer,
     },

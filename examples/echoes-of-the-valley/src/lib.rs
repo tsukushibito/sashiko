@@ -332,6 +332,7 @@ impl Game {
         for (j, p) in BLOOMS.into_iter().enumerate() {
             if !self.progress.blooms.contains(j) && self.near(p, 14.) {
                 self.tell("紋章が浮かんだ　光が消える前に調べる", Sound::Note(j));
+                self.timeout = u16::from(self.pulse);
                 return;
             }
         }
@@ -621,6 +622,34 @@ mod tests {
             }
         }
         assert_eq!(game.traveller.tick(), game.clock);
+    }
+
+    #[test]
+    fn bloom_hint_expires_when_the_inspection_window_closes() {
+        let mut g = Game::new(Progress::default());
+        g.player = at(BLOOMS[0]);
+        let echo = Input {
+            echo: true,
+            ..Default::default()
+        };
+        let inspect = Input {
+            use_item: true,
+            ..Default::default()
+        };
+        advance(&mut g, echo);
+        assert_eq!(g.pulse, 60);
+        for _ in 1..60 {
+            advance(&mut g, Input::default());
+        }
+        assert!(g.timeout > 0 && g.pulse == 1);
+        advance(&mut g, Input::default());
+        assert_eq!((g.timeout, g.pulse), (0, 0));
+        advance(&mut g, inspect);
+        assert!(!g.progress.blooms.contains(0));
+        advance(&mut g, echo);
+        advance(&mut g, inspect);
+        assert!(g.progress.blooms.contains(0));
+        assert!(g.timeout > u16::from(g.pulse));
     }
 
     #[test]

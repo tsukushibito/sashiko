@@ -1,4 +1,5 @@
 use super::*;
+use crate::jobs::Jobs;
 use crate::{EventSchema, Field, Kind, Object, Schema};
 use std::collections::BTreeMap;
 
@@ -297,27 +298,31 @@ fn batch_stops_at_wait_boundary_and_unregistered_hosts_reject_input() {
     assert_eq!(s.request(batch(), now), Err("RUNNING"));
 }
 
-#[test]
-fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
-    use crate::jobs::{Action, Capabilities, Jobs, Status};
-    let jobs = Jobs::new(
+fn capture_jobs() -> Jobs {
+    use crate::jobs::Capabilities;
+    Jobs::new(
         Capabilities {
-            actions: vec![Action::Screenshot],
+            actions: vec![Action::Screenshot, Action::Sequence],
             views: vec!["main".into()],
-            stages: vec!["final_color".into()],
+            stages: vec!["final_srgb_ui".into()],
             layers: vec![],
             depth_limit: None,
             video_unavailable: None,
             clip_unavailable: None,
         },
         std::num::NonZeroUsize::MIN,
-    );
-    let mut s = Session::new(Arena(Rows::new())).with_jobs(jobs);
+    )
+}
+
+#[test]
+fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
+    use crate::jobs::Status;
+    let mut s = Session::new(Arena(Rows::new())).with_jobs(capture_jobs());
     let op = |v| serde_json::from_value(v).unwrap();
     let now = Instant::now();
     let capture = || {
         op(
-            json!({"id":"q","op":"capture","request":{"action":"screenshot","view":"main","stage":"final_color"}}),
+            json!({"id":"q","op":"capture","request":{"action":"screenshot","view":"main","stage":"final_srgb_ui"}}),
         )
     };
     s.set_paused(false).unwrap();
@@ -348,4 +353,55 @@ fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
         s.request(op(json!({"id":"s","op":"step"})), now).unwrap()["tick"],
         "1"
     );
+}
+
+#[test]
+fn only_the_running_sequence_can_advance_and_only_as_far_as_requested() {
+    use crate::jobs::{CaptureRequest, Status};
+    let mut s = Session::new(Arena(Rows::new())).with_jobs(capture_jobs());
+    let now = Instant::now();
+    let mut request = CaptureRequest::new(Action::Sequence);
+    request.fps = Some(30);
+    request.ticks = Some(2);
+    let id = s.jobs().unwrap().submit(0, request.clone()).unwrap();
+    assert_eq!(s.step_sequence(id), Err("BAD_JOB_STATE"));
+    assert_eq!(
+        s.jobs().unwrap().submit(0, request.clone()),
+        Err("CAPTURE_PENDING")
+    );
+    assert_eq!(s.jobs().unwrap().take().unwrap().id, id);
+    for commands in [
+        json!({"op":"input.reset","id":"r"}),
+        json!({"op":"wait","pause":true,"event":"removed","id":"w"}),
+        json!({"op":"resume","id":"c"}),
+        json!({"op":"step","id":"s"}),
+    ] {
+        assert_eq!(
+            s.request(serde_json::from_value(commands).unwrap(), now),
+            Err("CAPTURE_PENDING")
+        );
+    }
+    assert_eq!(s.step_sequence(id + 1), Err("BAD_JOB_STATE"));
+    s.step_sequence(id).unwrap();
+    s.step_sequence(id).unwrap();
+    assert_eq!(s.step_sequence(id), Err("BAD_JOB_STATE"));
+    assert_eq!(s.tick(), 2);
+    assert!(s.is_paused());
+    s.jobs()
+        .unwrap()
+        .update(
+            id,
+            Status::Recorded {
+                first_frame: "0".into(),
+                frames: 1,
+                end_tick: "2".into(),
+                fps: 30,
+            },
+        )
+        .unwrap();
+    s.step().unwrap();
+    request.ticks = Some(0);
+    let still = s.jobs().unwrap().submit(3, request).unwrap();
+    s.jobs().unwrap().take().unwrap();
+    assert_eq!(s.step_sequence(still), Err("BAD_JOB_STATE"));
 }

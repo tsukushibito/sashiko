@@ -1,4 +1,5 @@
 //! Bounded diagnostic requests shared by window controls, in-process tests and NDJSON.
+use crate::media::Sequence;
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, num::NonZeroUsize};
 
@@ -7,6 +8,8 @@ use std::{collections::VecDeque, num::NonZeroUsize};
 pub enum Action {
     /// A single PNG of a paused host's current tick.
     Screenshot,
+    /// A fixed-duration sequence or a still (ticks = 0) held in memory.
+    Sequence,
     Report,
     StartVideo,
     StopVideo,
@@ -54,6 +57,7 @@ pub struct CaptureRequest {
     pub stage: String,
     pub extent: Option<[u32; 2]>,
     pub fps: Option<u32>,
+    pub ticks: Option<u32>,
     pub layers: Option<RenderLayers>,
     pub trigger: Option<Trigger>,
     /// Host monotonic time for internally generated triggers.
@@ -76,6 +80,7 @@ impl CaptureRequest {
             stage: final_color(),
             extent: None,
             fps: None,
+            ticks: None,
             layers: None,
             trigger: None,
             raised_ns: None,
@@ -98,12 +103,29 @@ pub struct Capabilities {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
     Queued,
-    Running { phase: &'static str },
-    Complete { artifact: String },
+    Running {
+        phase: &'static str,
+    },
+    Complete {
+        artifact: String,
+    },
+    Recorded {
+        first_frame: String,
+        frames: u32,
+        end_tick: String,
+        fps: u32,
+    },
     Applied,
-    Linked { job: String },
-    Partial { artifact: String, reason: String },
-    Failed { reason: String },
+    Linked {
+        job: String,
+    },
+    Partial {
+        artifact: String,
+        reason: String,
+    },
+    Failed {
+        reason: String,
+    },
 }
 
 impl Status {
@@ -113,6 +135,7 @@ impl Status {
             Self::Complete { .. }
                 | Self::Partial { .. }
                 | Self::Failed { .. }
+                | Self::Recorded { .. }
                 | Self::Applied
                 | Self::Linked { .. }
         )
@@ -123,6 +146,7 @@ struct Entry {
     action: Action,
     id: u64,
     tick: u64,
+    sequence: Option<Sequence>,
     request: Option<CaptureRequest>,
     status: Status,
 }
@@ -131,6 +155,8 @@ pub struct Ticket {
     pub id: u64,
     pub requested_tick: u64,
     pub request: CaptureRequest,
+    /// Validated plan for a sequence request. The host never re-parses its limits.
+    pub sequence: Option<Sequence>,
 }
 
 pub struct Jobs {
@@ -150,10 +176,18 @@ impl Jobs {
         }
     }
 
-    pub(crate) fn screenshot_pending(&self) -> bool {
+    pub(crate) fn pending(&self, action: Action) -> bool {
         self.entries
             .iter()
-            .any(|entry| entry.action == Action::Screenshot && !entry.status.terminal())
+            .any(|e| e.action == action && !e.status.terminal())
+    }
+    pub(crate) fn can_step_sequence(&self, id: u64, tick: u64) -> bool {
+        self.entries.iter().any(|e| {
+            e.id == id
+                && e.sequence
+                    .is_some_and(|plan| (e.tick..e.tick + u64::from(plan.ticks())).contains(&tick))
+                && matches!(e.status, Status::Running { .. })
+        })
     }
 
     pub fn capabilities(&self) -> &Capabilities {
@@ -179,10 +213,26 @@ impl Jobs {
         if request.stage == "scene_depth_d32" && request.action != Action::Report {
             return Err("UNSUPPORTED");
         }
-        if request.action != Action::StartVideo
-            && (request.extent.is_some() || request.fps.is_some())
+        let sequence = if request.action == Action::Sequence {
+            let ticks = request.ticks.ok_or("BAD_SEQUENCE")?;
+            let plan = Sequence::new(ticks, request.fps.unwrap_or(15))?;
+            if request.extent.is_some() {
+                return Err("UNSUPPORTED");
+            }
+            tick.checked_add(u64::from(ticks)).ok_or("CAPACITY")?;
+            Some(plan)
+        } else if request.ticks.is_some()
+            || (request.action != Action::StartVideo
+                && (request.extent.is_some() || request.fps.is_some()))
         {
             return Err("UNSUPPORTED");
+        } else {
+            None
+        };
+        if self.pending(Action::Sequence)
+            || (request.action == Action::Sequence && self.pending(Action::Screenshot))
+        {
+            return Err("CAPTURE_PENDING");
         }
         let id = self.next;
         let next = id.checked_add(1).ok_or("CAPACITY")?;
@@ -198,6 +248,7 @@ impl Jobs {
             action: request.action,
             id,
             tick,
+            sequence,
             request: Some(request),
             status: Status::Queued,
         });
@@ -214,6 +265,7 @@ impl Jobs {
             id: entry.id,
             requested_tick: entry.tick,
             request: entry.request.take()?,
+            sequence: entry.sequence,
         })
     }
 
