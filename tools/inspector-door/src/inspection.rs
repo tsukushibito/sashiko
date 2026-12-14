@@ -151,7 +151,8 @@ impl World for Game {
             _ => None,
         }
     }
-    fn step(&mut self, journal: &mut Journal<Facts>) {
-        self.update(Some(journal))
+    fn step(&mut self, journal: &mut Journal<Facts>) -> Result<(), &'static str> {
+        self.update(Some(journal));
+        Ok(())
     }
 }

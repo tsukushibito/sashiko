@@ -97,6 +97,7 @@ pub struct Session<W: World> {
     name: Arc<str>,
     journal: History<W::Facts>,
     pub(crate) paused: bool,
+    failed: Option<&'static str>,
     snapshots: Vec<Snapshot>,
     next_snapshot: u64,
     subscriptions: Vec<Subscription<W::Facts>>,
@@ -119,6 +120,7 @@ impl<W: World> Session<W> {
             selected: None,
             name: name.into(),
             paused: true,
+            failed: None,
             journal: History {
                 entries: VecDeque::with_capacity(HISTORY),
                 sequence: 0,
@@ -219,13 +221,23 @@ impl<W: World> Session<W> {
     }
 
     /// Commit one tick, then resolve waiting conditions before any subsequent tick.
-    pub fn step(&mut self) {
-        self.journal.tick = self.journal.tick.checked_add(1).expect("tick overflow");
-        self.world.step(&mut Journal {
+    pub fn step(&mut self) -> Result<()> {
+        if let Some(reason) = self.failed {
+            return Err(reason);
+        }
+        self.journal.tick = self.journal.tick.checked_add(1).ok_or("CAPACITY")?;
+        if let Err(reason) = self.world.step(&mut Journal {
             history: &mut self.journal,
             subscriptions: &mut self.subscriptions,
-        });
+        }) {
+            self.journal.tick -= 1;
+            self.failed = Some(reason);
+            self.subscriptions.clear();
+            self.paused = true;
+            return Err(reason);
+        }
         self.resolve_waits(Instant::now());
+        Ok(())
     }
 
     fn key(&self, id: ObjectId) -> String {
@@ -429,13 +441,28 @@ impl<W: World> Session<W> {
     }
 
     pub(crate) fn request(&mut self, request: Request, now: Instant) -> Result<Value> {
+        if let Some(reason) = self.failed {
+            return Err(reason);
+        }
         let id = &request.id;
         match request.operation {
+            Operation::Resume | Operation::Step { .. }
+                if self
+                    .jobs
+                    .as_ref()
+                    .is_some_and(crate::jobs::Jobs::screenshot_pending) =>
+            {
+                Err("CAPTURE_PENDING")
+            }
+            Operation::Input(command) => self.world.input().ok_or("UNSUPPORTED")?.command(command),
             Operation::Hello => {
                 let mut operations = vec![
                     "hello", "schema", "find", "read", "snapshot", "wait", "watch", "cancel",
                     "pause", "step", "resume",
                 ];
+                if self.world.input().is_some() {
+                    operations.extend_from_slice(crate::input::OPERATIONS);
+                }
                 if self.jobs.is_some() {
                     operations.extend(["capture", "job"]);
                 }
@@ -454,6 +481,9 @@ impl<W: World> Session<W> {
             Operation::Selected => Ok(self.selection()),
             Operation::Audio => self.world.audio().ok_or("AUDIO_UNAVAILABLE"),
             Operation::Capture { request } => {
+                if request.action == crate::jobs::Action::Screenshot && !self.paused {
+                    return Err("RUNNING");
+                }
                 let tick = self.tick();
                 let id = self
                     .jobs
@@ -549,9 +579,23 @@ impl<W: World> Session<W> {
                 self.paused = true;
                 Ok(self.status())
             }
-            Operation::Step if !self.paused => Err("RUNNING"),
-            Operation::Step => {
-                self.step();
+            Operation::Step { .. } if !self.paused => Err("RUNNING"),
+            Operation::Step { ticks } => {
+                if !(1..=600).contains(&ticks) {
+                    return Err("BAD_TICKS");
+                }
+                // A matching wait with pause=true must stop the batch at
+                // the event tick, before any later input can take effect.
+                self.paused = false;
+                for _ in 0..ticks {
+                    let outcome = self.step();
+                    if self.paused || outcome.is_err() {
+                        self.paused = true;
+                        outcome?;
+                        break;
+                    }
+                }
+                self.paused = true;
                 Ok(self.status())
             }
             Operation::Resume => {
@@ -628,6 +672,9 @@ impl<W: World> Session<W> {
     }
 
     pub(crate) fn notification(&mut self, now: Instant) -> Option<Delivery<W::Facts>> {
+        if self.failed.is_some() {
+            return None;
+        }
         self.resolve_waits(now);
         for i in 0..self.subscriptions.len() {
             let sub = &self.subscriptions[i];

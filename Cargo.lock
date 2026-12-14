@@ -2606,6 +2606,7 @@ dependencies = [
 name = "sashiko-inspect"
 version = "0.1.0"
 dependencies = [
+ "sashiko-input",
  "serde",
  "serde_json",
 ]

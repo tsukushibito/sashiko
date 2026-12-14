@@ -68,8 +68,17 @@ pub(crate) enum Operation {
         subscription: String,
     },
     Pause,
-    Step,
+    Step {
+        #[serde(default = "one")]
+        ticks: u32,
+    },
     Resume,
+    #[serde(untagged)]
+    Input(crate::input::Command),
+}
+
+fn one() -> u32 {
+    1
 }
 
 fn page() -> usize {

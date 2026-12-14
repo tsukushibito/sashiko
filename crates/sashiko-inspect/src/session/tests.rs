@@ -111,14 +111,15 @@ impl<S: Storage> World for Arena<S> {
         });
         hp
     }
-    fn step(&mut self, events: &mut Journal<()>) {
+    fn step(&mut self, events: &mut Journal<()>) -> Result<()> {
         events.emit(Event {
             kind: "removed",
             subject: 1,
             actor: None,
             facts: (),
         });
-        self.0.replace_first()
+        self.0.replace_first();
+        Ok(())
     }
 }
 
@@ -137,7 +138,7 @@ fn check_storage<S: Storage>() {
         )
         .unwrap();
     session.selected = Some((1, json!({"frame":"1","tick":"0"})));
-    session.step();
+    session.step().unwrap();
     assert_eq!(session.selection()["state"], "OBJECT_GONE");
     assert_eq!(session.selection()["object"], first);
     assert_eq!(session.read(&first, &hp, None, start), Err("OBJECT_GONE"));
@@ -176,7 +177,7 @@ fn audio_is_discovered_only_while_the_host_provides_it() {
         session.request(op("audio"), now).unwrap()["stats"]["physical"],
         2
     );
-    session.step();
+    session.step().unwrap();
     let hello = session.request(op("hello"), now).unwrap();
     assert!(
         !hello["operations"]
@@ -198,7 +199,7 @@ fn cancelling_and_reusing_a_watch_preserves_the_world_and_journal() {
     let mut session = Session::new(Arena(Rows::new()));
     for _ in 0..=SUBSCRIPTIONS {
         session.watch("observer", "removed").unwrap();
-        session.step();
+        session.step().unwrap();
         session.cancel("observer").unwrap();
         let ended = session.poll().unwrap().into_json();
         assert_eq!(ended["id"], "observer");
@@ -262,4 +263,85 @@ fn armed_wait_pins_a_transient_event_before_the_ring_wraps() {
     let terminal = s.poll().unwrap().into_json();
     assert_eq!(terminal["result"]["event"]["sequence"], "1");
     assert_eq!(terminal["result"]["event"]["self"], s.key(0));
+}
+
+#[test]
+fn batch_stops_at_wait_boundary_and_unregistered_hosts_reject_input() {
+    let mut s = Session::new(Arena(Rows::new()));
+    let op = |v| serde_json::from_value(v).unwrap();
+    let now = Instant::now();
+    assert_eq!(
+        s.request(op(json!({"id":"a","op":"input.reset"})), now),
+        Err("UNSUPPORTED")
+    );
+    for ticks in [0, 601] {
+        assert_eq!(
+            s.request(op(json!({"id":"s","op":"step","ticks":ticks})), now),
+            Err("BAD_TICKS")
+        );
+    }
+    s.request(
+        op(json!({"id":"sub","op":"wait","event":"removed","pause":true})),
+        now,
+    )
+    .unwrap();
+    let batch = || op(json!({"id":"s","op":"step","ticks":5}));
+    assert_eq!(s.request(batch(), now).unwrap()["tick"], "1");
+    assert!(s.is_paused());
+    assert_eq!(
+        s.poll().unwrap().into_json()["result"]["event"]["tick"],
+        "1"
+    );
+    assert_eq!(s.request(batch(), now).unwrap()["tick"], "6");
+    s.set_paused(false);
+    assert_eq!(s.request(batch(), now), Err("RUNNING"));
+}
+
+#[test]
+fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
+    use crate::jobs::{Action, Capabilities, Jobs, Status};
+    let jobs = Jobs::new(
+        Capabilities {
+            actions: vec![Action::Screenshot],
+            views: vec!["main".into()],
+            stages: vec!["final_color".into()],
+            layers: vec![],
+            depth_limit: None,
+            video_unavailable: None,
+            clip_unavailable: None,
+        },
+        std::num::NonZeroUsize::MIN,
+    );
+    let mut s = Session::new(Arena(Rows::new())).with_jobs(jobs);
+    let op = |v| serde_json::from_value(v).unwrap();
+    let now = Instant::now();
+    let capture = || {
+        op(
+            json!({"id":"q","op":"capture","request":{"action":"screenshot","view":"main","stage":"final_color"}}),
+        )
+    };
+    s.set_paused(false);
+    assert_eq!(s.request(capture(), now), Err("RUNNING"));
+    s.set_paused(true);
+    assert_eq!(s.request(capture(), now).unwrap()["requested_tick"], "0");
+    let ticket = s.jobs().unwrap().take().unwrap();
+    for name in ["step", "resume"] {
+        assert_eq!(
+            s.request(op(json!({"id":"s","op":name})), now),
+            Err("CAPTURE_PENDING")
+        );
+    }
+    s.jobs()
+        .unwrap()
+        .update(
+            ticket.id,
+            Status::Failed {
+                reason: "disk".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        s.request(op(json!({"id":"s","op":"step"})), now).unwrap()["tick"],
+        "1"
+    );
 }

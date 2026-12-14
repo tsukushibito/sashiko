@@ -50,7 +50,7 @@ pub fn run(mode: &str, n: usize) -> Result<(), Box<dyn Error>> {
             let mut session = sashiko::inspect::Session::new(Game::new());
             session.watch("bench", "unlock_denied")?;
             sample(n, session.journal_bytes(), || {
-                session.step();
+                session.step().expect("door update is infallible");
                 drop(black_box(session.poll()));
                 black_box(session.world());
             });

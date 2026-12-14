@@ -5,6 +5,8 @@ use std::{collections::VecDeque, num::NonZeroUsize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    /// A single PNG of a paused host's current tick.
+    Screenshot,
     Report,
     StartVideo,
     StopVideo,
@@ -146,6 +148,12 @@ impl Jobs {
             limit: limit.get(),
             next: 1,
         }
+    }
+
+    pub(crate) fn screenshot_pending(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.action == Action::Screenshot && !entry.status.terminal())
     }
 
     pub fn capabilities(&self) -> &Capabilities {
