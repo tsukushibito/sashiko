@@ -29,7 +29,7 @@ pub struct Shot {
     pub after: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Scope {
     #[default]
     Candidate,

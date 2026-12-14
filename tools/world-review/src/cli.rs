@@ -20,6 +20,7 @@ pub struct GuiOptions {
     pub inbox: Option<PathBuf>,
     pub review: Option<PathBuf>,
     pub backend: String,
+    pub capture_ui: Option<PathBuf>,
 }
 
 /// Only the desktop adapter needs to initialize a renderer.
@@ -65,7 +66,13 @@ fn parser(name: &'static str) -> Command {
                 .arg(path("assets"))
                 .arg(path("inbox"))
                 .arg(path("review"))
+                .arg(path("capture-ui").help("画面全体を PNG で保存して終了"))
                 .arg(backend()),
+        )
+        .subcommand(
+            Command::new("prepare")
+                .about("制作原本から起動用ワールドをクック")
+                .arg(path("assets").required(true)),
         )
         .subcommand(
             Command::new("create")
@@ -157,6 +164,9 @@ fn values(a: &ArgMatches, n: &str) -> Vec<String> {
 fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> Result<Value> {
     let path = |n: &str| a.get_one::<PathBuf>(n).cloned();
     let string = |n: &str| arg(a, n).unwrap_or_default().to_owned();
+    if action == "prepare" {
+        return Ok(json!({"revision":project.prepare(&path("assets").unwrap())?}));
+    }
     if action == "gui" {
         host.gui(
             project,
@@ -165,6 +175,7 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
                 inbox: path("inbox"),
                 review: path("review"),
                 backend: string("backend"),
+                capture_ui: path("capture-ui"),
             },
         )?;
         return Ok(Value::Null);

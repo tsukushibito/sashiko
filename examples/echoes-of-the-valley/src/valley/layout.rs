@@ -87,7 +87,7 @@ impl Layout {
         Ok(layout)
     }
 
-    #[cfg(feature = "world-tools")]
+    #[cfg(feature = "review-cli")]
     pub(super) fn edit_terrain(
         samples: &mut Vec<sashiko::asset::world::Sample>,
         stroke: Stroke,

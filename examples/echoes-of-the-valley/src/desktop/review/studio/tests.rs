@@ -1,0 +1,234 @@
+//! Real Windows window, renderer and local files. All writes, including the
+//! final publication, use a fresh temporary project under the output folder.
+use super::*;
+use sashiko_world_review::{
+    Decision, Image, Mode, Proposal, Tool, storage,
+    studio::{Action, Event, Key, Pointer, View},
+};
+
+fn copy_art(root: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir(dst)?;
+    for entry in fs::read_dir(root)? {
+        let f = entry?;
+        if f.file_name() == "world" {
+            continue;
+        }
+        let path = dst.join(f.file_name());
+        if f.file_type()?.is_dir() {
+            copy_art(&f.path(), &path)?;
+        } else if f.file_type()?.is_file() {
+            fs::copy(f.path(), path)?;
+        }
+    }
+    Ok(())
+}
+struct Driver {
+    app: Workbench,
+    host: WindowHost<NativeInput>,
+    path: PathBuf,
+}
+impl Driver {
+    fn act(&mut self, a: Action) -> Result<()> {
+        self.app.desk.action(a, Default::default())?;
+        Ok(())
+    }
+    fn frame(&mut self) -> Result<()> {
+        self.host.pump(Duration::ZERO);
+        if self.host.closed() {
+            return Err("window closed during smoke test".into());
+        }
+        if let Some(size) = self.host.take_resize() {
+            self.app.resize(size, false)?;
+        }
+        self.app
+            .update(self.host.input(), Duration::from_millis(16))?;
+        let now = Instant::now();
+        loop {
+            match self.app.draw()? {
+                Presentation::Presented(_) => {
+                    self.app.presented(Duration::from_millis(16));
+                    return Ok(());
+                }
+                Presentation::Resize => {
+                    self.app.resize(self.app.native.inner_size().into(), true)?
+                }
+                Presentation::Retry => std::thread::yield_now(),
+            }
+            if now.elapsed() > Duration::from_secs(60) {
+                return Err("smoke presentation timeout".into());
+            }
+        }
+    }
+    fn screen(&mut self, name: &str) -> Result<Image> {
+        eprintln!("Capturing {name}");
+        let path = self.path.join(format!("{name}.png"));
+        self.app.screenshot = Some(path.clone());
+        self.app.since = Instant::now();
+        while self.app.screenshot.is_some() {
+            self.frame()?;
+        }
+        Ok(Image::open(&path)?)
+    }
+    fn exercise(&mut self) -> Result<()> {
+        let base = self.app.desk.scene().base;
+        let dark = self.screen("dark")?;
+        let pose = self.app.desk.scene().pose;
+        self.act(Action::Tool(Tool::Brush))?;
+        self.frame()?;
+        let c = self.app.desk.canvas();
+        let input = |d: &mut Desk, e: Event| d.event(e);
+        let d = &mut self.app.desk;
+        input(d, Event::Move(c.point([430, 465])))?;
+        input(d, Event::Button(Pointer::Left, true, Default::default()))?;
+        for p in [
+            [462, 452],
+            [514, 430],
+            [570, 422],
+            [622, 429],
+            [657, 454],
+            [686, 479],
+        ] {
+            input(d, Event::Move(c.point(p)))?;
+        }
+        input(d, Event::Button(Pointer::Left, false, Default::default()))?;
+        assert!(d.busy());
+        let start = Instant::now();
+        while self.app.desk.busy() {
+            self.frame()?;
+            if start.elapsed() > Duration::from_secs(75) {
+                return Err("original shot timed out".into());
+            }
+        }
+        let d = &self.app.desk;
+        assert_eq!(d.view(), View::Still);
+        assert_eq!(d.snapshot().strokes[0].points[0], [430, 465]);
+        let original = d.review().frame("F001")?;
+        assert_eq!(original.info.viewpoint, pose);
+        assert_eq!(original.image.size, pose.extent);
+        assert_ne!(original.image.size, dark.size);
+        self.act(Action::Mode(Mode::Terrain))?;
+        self.act(Action::Edit)?;
+        self.app.desk.event(Event::Text(
+            "手前の斜面を少し低くして、奥の岩場への見通しを良くしてください。".into(),
+        ))?;
+        self.screen("draft")?;
+        self.act(Action::Save)?;
+        self.act(Action::Display(View::Live))?;
+        self.act(Action::Terrain)?;
+        self.act(Action::Capture)?;
+        self.screen("terrain")?;
+        assert!(
+            self.app
+                .desk
+                .review()
+                .frame("F002")?
+                .info
+                .viewpoint
+                .terrain_only
+        );
+        self.act(Action::Note(0))?;
+        let mut external = self.app.desk.review().reload()?;
+        let operation = serde_json::from_value(
+            json!({"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":3,"brush":"lower"}}),
+        )?;
+        external.propose(
+            external.data.revision,
+            "I001",
+            Proposal {
+                operations: vec![operation],
+                summary: "岩場へ続く斜面を低くする".into(),
+                requires: Vec::new(),
+                reason: "斜面の傾斜を緩めて見通しを確保".into(),
+            },
+        )?;
+        self.app.desk.refresh()?;
+        self.screen("proposal")?;
+        self.act(Action::Settings)?;
+        self.act(Action::Theme(1))?;
+        self.act(Action::Shape)?;
+        self.screen("light-settings")?;
+        self.act(Action::Close)?;
+        self.act(Action::Compare)?;
+        self.screen("split")?;
+        assert_eq!(self.app.desk.view(), View::Split);
+        let pair = external
+            .comparison("F001", sashiko_world_review::Scope::Candidate)?
+            .ok_or("missing pair")?;
+        assert_eq!(pair.before.rgba, original.image.rgba);
+        assert_ne!(pair.before.rgba, pair.after.rgba);
+        self.act(Action::Display(View::Difference))?;
+        self.screen("difference")?;
+        self.act(Action::LivePair)?;
+        let after = self.screen("after")?;
+        self.app
+            .desk
+            .event(Event::Key(Key::Tab, true, Default::default()))?;
+        let before = self.screen("before")?;
+        assert_ne!(after.rgba, before.rgba);
+        assert_eq!(self.app.desk.scene().pose, pose);
+        self.act(Action::Settings)?;
+        self.act(Action::Theme(2))?;
+        self.act(Action::Shape)?;
+        self.act(Action::Close)?;
+        self.act(Action::Decide(Decision::Accepted))?;
+        self.act(Action::Preview)?;
+        self.screen("preview")?;
+        assert_eq!(
+            self.app
+                .desk
+                .review()
+                .project
+                .verify(&self.app.desk.review().data.original_world())?,
+            base
+        );
+        self.act(Action::Publish)?;
+        self.screen("confirm")?;
+        self.act(Action::Confirm)?;
+        let d = &self.app.desk.review().data;
+        assert_ne!(
+            d.published.as_ref().ok_or("missing publication")?.revision,
+            base
+        );
+        self.screen("published")?;
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "Windows GPU, validation layers, SASHIKO_REVIEW_ASSETS, SASHIKO_REVIEW_OUTPUT and SASHIKO_REVIEW_API"]
+fn integrated_review() -> Result<()> {
+    let backend = std::env::var("SASHIKO_REVIEW_API")?;
+    assert!(matches!(backend.as_str(), "d3d12" | "vulkan"));
+    let src = PathBuf::from(
+        std::env::var_os("SASHIKO_REVIEW_ASSETS").ok_or("missing SASHIKO_REVIEW_ASSETS")?,
+    );
+    let path = PathBuf::from(
+        std::env::var_os("SASHIKO_REVIEW_OUTPUT").ok_or("missing SASHIKO_REVIEW_OUTPUT")?,
+    );
+    fs::create_dir(&path)?;
+    let path = path.canonicalize()?;
+    let project = crate::review::project(path.clone());
+    let assets = path.join("game");
+    if assets.starts_with(src.canonicalize()?) {
+        return Err("test output must be outside assets".into());
+    }
+    copy_art(&src, &assets)?;
+    fs::create_dir_all(project.source())?;
+    storage::write(&project.source().join("world.json"), &project.grid)?;
+    project.prepare(&assets)?;
+    let (host, app) = open(
+        &project,
+        GuiOptions {
+            backend,
+            assets: Some(assets),
+            review: None,
+            inbox: None,
+            capture_ui: None,
+        },
+    )?;
+    let mut test = Driver { host, app, path };
+    let result = test.exercise();
+    let released = test.app.release();
+    result?;
+    released
+}

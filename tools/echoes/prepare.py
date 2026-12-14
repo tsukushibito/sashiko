@@ -18,7 +18,6 @@ GAME = ROOT / "examples/echoes-of-the-valley"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
 from shaders import pack_agx
-from world_review.cook import prepare_world
 import desktop_package
 
 
@@ -256,7 +255,11 @@ def prepare(folder, offline, ui_only):
     desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
-    prepare_world(ROOT, GAME, "valley-world", out, offline)
+    command = ["cargo", "run", "--locked", "--quiet", "--target-dir", str(ROOT / "target"),
+               "-p", GAME.name, "--features", "review-cli", "--bin", "valley-review"]
+    if offline:
+        command.append("--offline")
+    subprocess.run([*command, "--", "prepare", "--assets", str(out.resolve())], cwd=ROOT, check=True)
     return out
 
 

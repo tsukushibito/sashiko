@@ -440,9 +440,8 @@ jobs:
       - name: Verify world cooking, selection, partial adoption and recovery
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         run: |
-          python -m pip install -r tools/world_review/requirements.txt
-          cargo test --locked --no-default-features -p sashiko -p sashiko-asset -p echoes-of-the-valley --features echoes-of-the-valley/qa,echoes-of-the-valley/world-tools,sashiko/world-review --lib --bins -- world:: authoring::review qa::
-          python -B -m unittest discover -s tools/world_review
+          cargo test --locked --no-default-features -p sashiko -p sashiko-asset -p echoes-of-the-valley --features echoes-of-the-valley/qa,echoes-of-the-valley/review-studio,sashiko/world-review --lib --bins -- world:: authoring::review qa::
+          cargo test --locked --no-default-features -p echoes-of-the-valley --features qa,review-studio --test review
       - name: Verify scene editing, writer recovery and cooked clip sampling
         if: matrix.backend == 'cpu'
         shell: pwsh

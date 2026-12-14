@@ -6,12 +6,16 @@ pub use sashiko::authoring::world::Operation;
 
 mod annotation;
 pub mod cli;
+#[cfg(all(feature = "desktop", windows))]
+pub mod desktop;
 mod image;
 mod inbox;
 mod project;
 mod publish;
 mod render;
 pub mod storage;
+#[cfg(feature = "studio")]
+pub mod studio;
 pub use annotation::{Annotation, Frame, Mark, Metadata, Mode, Note, Subject, Target, Tool, paint};
 pub use image::Image;
 pub use inbox::{Data, Decision, FrameRef, Instruction, Proposal, Review, Version};

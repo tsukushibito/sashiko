@@ -414,3 +414,130 @@ fn active_game_keeps_its_snapshot_across_publication() {
     .unwrap();
     assert!(!probe().status.success());
 }
+
+#[cfg(feature = "review-studio")]
+mod studio {
+    use super::*;
+    use sashiko_world_review::{
+        cli::GuiOptions,
+        studio::{Action, Desk, Event, Key, Pointer, View},
+    };
+
+    fn open(r: &Review) -> Desk {
+        let mut desk = Desk::open(
+            &r.project,
+            GuiOptions {
+                assets: None,
+                inbox: None,
+                review: Some(r.path()),
+                backend: "vulkan".into(),
+                capture_ui: None,
+            },
+        )
+        .unwrap();
+        assert!(desk.prepare([1440., 880.]).unwrap());
+        desk
+    }
+    fn act(d: &mut Desk, a: Action) {
+        d.action(a, Default::default()).unwrap();
+        d.prepare([1440., 880.]).unwrap();
+    }
+    fn stroke(d: &mut Desk, a: [u32; 2], b: [u32; 2]) {
+        d.event(Event::Move(d.canvas().point(a))).unwrap();
+        d.event(Event::Button(Pointer::Left, true, Default::default()))
+            .unwrap();
+        d.event(Event::Move(d.canvas().point(b))).unwrap();
+        d.event(Event::Button(Pointer::Left, false, Default::default()))
+            .unwrap();
+    }
+    #[test]
+    fn original_first_stroke_is_held_until_color_and_selection_arrive() {
+        let (tmp, r) = fixture();
+        let mut desk = open(&r);
+        act(&mut desk, Action::Tool(Tool::Path));
+        act(&mut desk, Action::Display(View::Live));
+        let pose = desk.scene().pose;
+        stroke(&mut desk, [16, 17], [35, 40]);
+        assert!(desk.busy());
+        assert!(desk.snapshot().strokes.is_empty());
+        desk.event(Event::Key(Key::W, true, Default::default()))
+            .unwrap();
+        desk.tick(std::time::Duration::from_millis(80)).unwrap();
+        assert_eq!(pose, desk.scene().pose);
+        fs::rename(tmp.path().join("shot"), tmp.path().join("0000")).unwrap();
+        desk.received(tmp.path()).unwrap();
+        assert_eq!(desk.view(), View::Still);
+        assert_eq!(desk.snapshot().frame, "F002");
+        assert_eq!(desk.snapshot().strokes[0].points, [[16, 17], [35, 40]]);
+        assert!(!desk.busy());
+        act(&mut desk, Action::Undo);
+        assert!(desk.snapshot().strokes.is_empty());
+        act(&mut desk, Action::Redo);
+        assert_eq!(desk.snapshot().strokes.len(), 1);
+        act(&mut desk, Action::Settings);
+        act(&mut desk, Action::Theme(2));
+        act(&mut desk, Action::Shape);
+        let style = desk.ui().theme;
+        act(&mut desk, Action::Close);
+        act(&mut desk, Action::Frame(0));
+        assert!(desk.snapshot().strokes.is_empty());
+        act(&mut desk, Action::Frame(1));
+        assert_eq!(desk.snapshot().strokes.len(), 1);
+        desk.flush().unwrap();
+        drop(desk);
+        let mut desk = open(&r);
+        assert_eq!(desk.ui().theme, style);
+        assert_eq!(desk.snapshot().strokes[0].points, [[16, 17], [35, 40]]);
+        for size in [[950., 640.], [1280., 720.], [1720., 1040.]] {
+            desk.prepare(size).unwrap();
+            assert!(!desk.prepare(size).unwrap());
+        }
+    }
+    #[test]
+    fn local_drafts_survive_ime_tab_and_external_proposals() {
+        let (_tmp, mut r) = fixture();
+        let mut desk = open(&r);
+        stroke(&mut desk, [10, 9], [10, 9]);
+        act(&mut desk, Action::Edit);
+        desk.event(Event::Compose("なだらか".into(), Some((0, 3))))
+            .unwrap();
+        assert!(desk.snapshot().text.is_empty());
+        desk.event(Event::Text("斜面をなだらかに".into())).unwrap();
+        act(&mut desk, Action::Display(View::Live));
+        let pose = desk.scene().pose;
+        act(&mut desk, Action::Edit);
+        desk.event(Event::Key(Key::W, true, Default::default()))
+            .unwrap();
+        desk.tick(std::time::Duration::from_millis(50)).unwrap();
+        assert_eq!(desk.scene().pose, pose);
+        act(&mut desk, Action::Display(View::Still));
+        desk.flush().unwrap();
+        assert!(r.reload().unwrap().data.instructions.is_empty());
+        drop(desk);
+        let mut desk = open(&r);
+        assert_eq!(desk.snapshot().text, "斜面をなだらかに");
+        act(&mut desk, Action::Save);
+        act(&mut desk, Action::Edit);
+        desk.event(Event::Text("。岩を移動".into())).unwrap();
+        r = r.reload().unwrap();
+        r.annotate(r.data.revision, note(), None).unwrap();
+        desk.refresh().unwrap();
+        assert!(!desk.has_conflict());
+        assert!(desk.snapshot().text.ends_with("。岩を移動"));
+        r.propose(r.data.revision, "I001", proposal(HILL)).unwrap();
+        desk.refresh().unwrap();
+        assert!(desk.has_conflict());
+        desk.prepare([1440., 880.]).unwrap();
+        act(&mut desk, Action::SaveCopy);
+        let notes = &desk.review().data.instructions;
+        assert!(notes["I001"].proposal.is_some());
+        assert_eq!(notes["I003"].note.text, "斜面をなだらかに。岩を移動");
+        assert!(notes["I003"].proposal.is_none());
+        act(&mut desk, Action::Note(0));
+        act(&mut desk, Action::Decide(Decision::Accepted));
+        act(&mut desk, Action::Preview);
+        assert!(desk.busy());
+        assert_eq!(desk.capture_index(), 0);
+        assert!(desk.review().data.published.is_none());
+    }
+}

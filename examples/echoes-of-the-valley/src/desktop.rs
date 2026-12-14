@@ -797,6 +797,8 @@ pub fn run() -> Result<()> {
         game.world.layout(),
         #[cfg(feature = "review")]
         None,
+        #[cfg(feature = "review")]
+        None,
         native.clone(),
         backend,
         window_config,

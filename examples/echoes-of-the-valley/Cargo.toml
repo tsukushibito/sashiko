@@ -9,9 +9,9 @@ publish = false
 
 [features]
 default = []
-world-tools = ["sashiko/world-cook"]
-review-cli = ["world-tools", "dep:sashiko-world-review"]
-review = ["review-cli", "capture", "sashiko/world-review"]
+review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
+review-studio = ["review-cli","sashiko-world-review/studio"]
+review = ["review-studio", "capture", "sashiko/world-review","sashiko-world-review/desktop"]
 qa = ["sashiko/live-inspector"]
 desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
@@ -37,11 +37,6 @@ png = { version = "0.18", optional = true }
 
 [lints]
 workspace = true
-
-[[bin]]
-name = "valley-world"
-path = "src/bin/valley-world.rs"
-required-features = ["world-tools"]
 
 [[bin]]
 name = "valley-review"

@@ -46,7 +46,7 @@ pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
     Ok((revision, Layout::from_layers(&layers)?, layers))
 }
 
-#[cfg(feature = "world-tools")]
+#[cfg(feature = "review-cli")]
 pub fn edit(
     base: &Layers,
     operations: &[sashiko::authoring::world::Operation],
@@ -58,7 +58,7 @@ pub fn edit(
     Ok(result)
 }
 
-#[cfg(all(test, feature = "world-tools"))]
+#[cfg(all(test, feature = "review-cli"))]
 mod tests {
     use super::*;
     use crate::valley::{Valley, at};

@@ -1,5 +1,7 @@
 """Build and verify the self-contained Windows x64 sample. Never uploads it."""
 import argparse
+from hashlib import sha256
+import re
 import json
 from pathlib import Path
 import shutil
@@ -10,7 +12,34 @@ import tempfile
 from prepare import GAME, ROOT, prepare, traveller_mesh
 import desktop_package
 import package_game
-from world_review.cook import generation
+
+
+def generation(read):
+    """Validate and list only the active files in a directory or package."""
+    revision = read("current").decode("ascii").strip()
+    if not re.fullmatch("[a-f0-9]{64}", revision):
+        raise ValueError("invalid world revision")
+    index = revision + "/index.json"
+    raw = read(index)
+    if sha256(raw).hexdigest() != revision:
+        raise ValueError("damaged world index")
+    manifest = json.loads(raw)
+    if manifest["version"] != 1:
+        raise ValueError("unsupported world version")
+    files = ["current", index]
+    for chunk in manifest["chunks"]:
+        x, z = chunk["cell"]
+        layer = chunk["layer"]
+        if (layer not in ("terrain", "placements")
+                or not all(type(v) is int and 0 <= v <= 65535 for v in (x, z))):
+            raise ValueError("invalid chunk address")
+        name = f"{revision}/{x}-{z}-{layer}.bin"
+        data = read(name)
+        if (name in files or not data or len(data) != chunk["bytes"]
+                or sha256(data).hexdigest() != chunk["hash"]):
+            raise ValueError(f"invalid world chunk {name}")
+        files.append(name)
+    return revision, files
 
 
 def check(reader, expected):

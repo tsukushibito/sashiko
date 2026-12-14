@@ -71,6 +71,7 @@ impl Maps {
         folder: &Path,
         renderer: &mut WindowRenderer,
         fx: Option<&effects::Effects>,
+        #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
         let mut raw = vec![];
         for name in [
@@ -132,6 +133,10 @@ impl Maps {
         }
         let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
         stream::reserve_images(&mut descs);
+        #[cfg(feature = "review")]
+        if let Some(extent) = studio {
+            sashiko_world_review::desktop::Textures::reserve(&mut descs, extent);
+        }
         let s = PbrParams::default().samplers;
         if renderer
             .replace_asset_reservations(
@@ -250,6 +255,7 @@ impl View {
         folder: &Path,
         layout: &Layout,
         #[cfg(feature = "review")] comparison: Option<&Layout>,
+        #[cfg(feature = "review")] studio: Option<[u32; 2]>,
         window: Arc<sashiko::window::NativeWindow>,
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
@@ -276,9 +282,13 @@ impl View {
         let mut materials = Materials::default();
         let fxaa =
             fxaa || (post.active && post.quality == sashiko::post_process::PostProcessQuality::Low);
-        let output = SdrOutput::display(fxaa);
+        #[cfg(feature = "review")]
+        let output_fxaa = fxaa && studio.is_none();
+        #[cfg(not(feature = "review"))]
+        let output_fxaa = fxaa;
+        let output = SdrOutput::display(output_fxaa);
         let mut config = StandardConfig::new(camera.extent);
-        config.fxaa = fxaa;
+        config.fxaa = output_fxaa;
         config.display = Some(CameraDisplay {
             curve: ToneCurve::AgX,
             mode: ExposureMode::Fixed(-13.),
@@ -291,6 +301,23 @@ impl View {
         });
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
+        let canvas = FrameCanvas::import(
+            format,
+            Some(&read(CanvasFragment::Image.module())?),
+            Some(&read(CanvasFragment::Fill.module())?),
+        )?;
+        #[cfg(feature = "review")]
+        let canvas = if studio.is_some() {
+            let shader = read(OutputFragment::Sdr(SdrOutput::display(fxaa)).module())?;
+            canvas.with_surface(sashiko_world_review::desktop::native_program(
+                format,
+                fxaa,
+                &shader,
+                sashiko_world_review::studio::UI_DRAWS,
+            )?)
+        } else {
+            canvas
+        };
         let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[])
             .with_output_programs(OutputPrograms::import(
                 format,
@@ -303,11 +330,7 @@ impl View {
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
             )?)
-            .with_frame_canvas(FrameCanvas::import(
-                format,
-                Some(&read(CanvasFragment::Image.module())?),
-                Some(&read(CanvasFragment::Fill.module())?),
-            )?);
+            .with_frame_canvas(canvas);
         if post.active {
             let p = sashiko::post_process::PostProcessPrograms::import(
                 &post.profile,
@@ -366,7 +389,13 @@ impl View {
             window_config,
             |_| Ok(()),
         )?;
-        let maps = Maps::load(folder, &mut renderer, fx.as_ref())?;
+        let maps = Maps::load(
+            folder,
+            &mut renderer,
+            fx.as_ref(),
+            #[cfg(feature = "review")]
+            studio,
+        )?;
         let mut lib = Library {
             meshes,
             materials,

@@ -34,6 +34,11 @@ pub fn checkout() -> Project {
 struct Valley;
 impl cli::Display for Valley {
     #[cfg(all(windows, feature = "review"))]
+    fn gui(&self, project: &Project, options: cli::GuiOptions) -> std::io::Result<()> {
+        crate::desktop::review::studio::run(project, options)
+            .map_err(|e| std::io::Error::other(e.to_string()))
+    }
+    #[cfg(all(windows, feature = "review"))]
     fn render(
         &self,
         assets: &std::path::Path,
