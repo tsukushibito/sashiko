@@ -14,9 +14,9 @@ const DYNAMIC: BodyKind = BodyKind::Dynamic {
 #[test]
 fn fixed_input_is_bit_exact_for_all_job_counts() {
     let expected = fixture::replay(None, |_| {});
-    assert_eq!(fixture::digest(&expected), 0xcd68_0cf1_c842_a80f);
+    assert_eq!(fixture::digest(&expected), 0x8c8a_d04e_8727_e103);
     #[cfg(not(target_arch = "wasm32"))]
-    for count in [1, 2, 4] {
+    for count in [1, 2, 4, 8, 9] {
         let jobs = sashiko_jobs::JobSystem::new(count.try_into().unwrap()).unwrap();
         let actual = fixture::replay(Some(jobs.into()), |world| {
             let mut bytes = vec![0; world.snapshot_size()];
@@ -381,4 +381,495 @@ fn incompatible_rules_and_invalid_inputs_are_rejected_at_the_boundary() {
         Err(PhysicsError::InvalidParameter)
     );
     assert_eq!(w.state_hash(), hash);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn packed_islands_match_a_fresh_world_across_contact_loss_sleep_and_reuse() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    w.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let floor = w
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(96., 1., 96.),
+            BodyKind::Fixed,
+        )
+        .unwrap()
+        .0;
+    // Interleaved slot order forces the solver to gather disjoint
+    // components even though every stack rests on the same support.
+    let mut boxes = Vec::new();
+    for row in [0., 1.] {
+        for i in 0..40 {
+            let p = Vec3::new(3. * (i as f32 - 20.), 0.5 + row, 0.);
+            boxes.push(
+                w.add_box(Pose3::from_translation(p), Vec3::ONE * 0.5, DYNAMIC)
+                    .unwrap()
+                    .0,
+            );
+        }
+    }
+    let mut reference = PhysicsWorld::prepare(w.config()).unwrap();
+    let mut bytes = vec![0; 256 * 1024];
+    let mut link = None;
+    for tick in 0..190 {
+        match tick {
+            65 => assert!(boxes.iter().all(|&id| w.sleeping(id).unwrap())),
+            70..=85 => {
+                // Switch from stacks alone to a mixture that includes a
+                // box whose pressure can be solved in closed form.
+                if tick == 74 {
+                    boxes.push(
+                        w.add_box(
+                            Pose3::from_translation(Vec3::new(0., 0.5, 4.)),
+                            Vec3::ONE * 0.5,
+                            DYNAMIC,
+                        )
+                        .unwrap()
+                        .0,
+                    );
+                }
+                for &id in &boxes {
+                    w.impulse(id, Vec3::X * 0.12).unwrap();
+                }
+            }
+            86 => w.impulse(boxes[49], Vec3::Y * 3.).unwrap(),
+            97 => w.move_platform(floor, Vec3::new(0., -0.98, 0.)).unwrap(),
+            99 => w.shift_origin(Vec3::Z * 12.).unwrap(),
+            106 => link = Some(w.add_distance_joint(boxes[1], boxes[2], 2.8).unwrap()),
+            114 => w.remove_joint(link.take().unwrap()).unwrap(),
+            121 => {
+                let pose = w.pose(boxes[6]).unwrap();
+                w.remove_body(boxes[6]).unwrap();
+                boxes[6] = w.add_box(pose, Vec3::ONE * 0.5, DYNAMIC).unwrap().0;
+                w.synchronize();
+            }
+            _ => {}
+        }
+        let len = w.write_snapshot(&mut bytes).unwrap();
+        reference.restore_bytes(&bytes[..len], &[]).unwrap();
+        reference.step().unwrap();
+        w.step().unwrap();
+        assert_eq!(reference.state_hash(), w.state_hash(), "tick {tick}");
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn partially_awake_contacts_match_uncached_steps_and_queries() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    w.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let floor = w
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(32., 1., 32.),
+            BodyKind::Fixed,
+        )
+        .unwrap()
+        .0;
+    let boxes: Vec<_> = (0..128)
+        .map(|i| {
+            let p = Vec3::new(
+                (i % 16) as f32 * 1.3 - 9.75,
+                0.5,
+                (i / 16) as f32 * 3. - 10.5,
+            );
+            w.add_box(
+                Pose3::from_translation(p),
+                Vec3::ONE * 0.5,
+                BodyKind::Dynamic {
+                    lock_rotation: i % 2 == 0,
+                },
+            )
+            .unwrap()
+            .0
+        })
+        .collect();
+    let mut reference = PhysicsWorld::prepare(w.config()).unwrap();
+    let mut bytes = vec![0; 256 * 1024];
+    for tick in 0..170 {
+        match tick {
+            64 => assert!(boxes.iter().all(|&id| w.sleeping(id).unwrap())),
+            68..=97 => {
+                // Neighbouring envelopes overlap even before any boxes
+                // meet. One leaves the floor while the rest slide past it.
+                if tick == 72 {
+                    w.impulse(boxes[79], Vec3::Y * 3.).unwrap();
+                }
+                if tick == 88 {
+                    w.impulse(boxes[1], Vec3::X * 8.).unwrap();
+                }
+                for &id in &boxes[0..80] {
+                    w.impulse(id, Vec3::X * 0.12).unwrap();
+                }
+            }
+            98 => w.impulse(boxes[95], Vec3::Y * 2.).unwrap(),
+            100 => w
+                .set_material(
+                    boxes[0],
+                    Material {
+                        friction: 0.2,
+                        restitution: 0.,
+                    },
+                )
+                .unwrap(),
+            117 => w.move_platform(floor, Vec3::new(0.1, -1., 0.)).unwrap(),
+            120 => w.shift_origin(Vec3::X * 3.).unwrap(),
+            132 => w.set_translation(boxes[1], Vec3::Y * 4.).unwrap(),
+            _ => {}
+        }
+        let len = w.write_snapshot(&mut bytes).unwrap();
+        reference.restore_bytes(&bytes[..len], &[]).unwrap();
+        reference.step().unwrap();
+        w.step().unwrap();
+        assert_eq!(reference.state_hash(), w.state_hash(), "tick {tick}");
+        let ray = |world: &PhysicsWorld| {
+            let origin = w.pose(boxes[0]).unwrap().translation + Vec3::Y * 3.;
+            let h = world.ray(origin, -Vec3::Y * 6., Bodies::Dynamic).unwrap();
+            (h.collider.body().key(), h.fraction, h.normal)
+        };
+        assert_eq!(ray(&w), ray(&reference));
+    }
+}
+
+#[test]
+fn leaving_an_isolated_pair_can_exhaust_capacity_without_publishing() {
+    let small = PhysicsCapacity {
+        bodies: 3,
+        pairs: 2,
+        contacts: 2,
+        joints: 0,
+    };
+    let full = PhysicsCapacity {
+        pairs: 3,
+        contacts: 3,
+        ..small
+    };
+    let mut world = simulation(small);
+    let moving = world
+        .add_box(
+            Pose3::from_translation(Vec3::new(-3., 0.5, 0.)),
+            Vec3::ONE * 0.5,
+            DYNAMIC,
+        )
+        .unwrap()
+        .0;
+    for _ in 0..8 {
+        world.step().unwrap();
+    }
+    world.impulse(moving, Vec3::X * 300.).unwrap();
+    let before = world.state_hash();
+    let mut reference = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: full,
+        ..world.config()
+    })
+    .unwrap();
+    reference.restore(&world.snapshot().unwrap()).unwrap();
+    reference.step().unwrap();
+    assert_eq!(world.step(), Err(PhysicsError::Capacity(Limit::Pairs)));
+    assert_eq!(before, world.state_hash());
+    world.reserve(full).unwrap();
+    world.step().unwrap();
+    assert_eq!(world.state_hash(), reference.state_hash());
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn connected_grid_matches_serial_steps_with_uneven_pair_counts() {
+    let config = PhysicsConfig {
+        capacity: PhysicsCapacity {
+            bodies: 513,
+            pairs: 1650,
+            contacts: 1650,
+            joints: 0,
+        },
+        ..Default::default()
+    };
+    let mut reference = PhysicsWorld::prepare(config).unwrap();
+    let mut w = PhysicsWorld::prepare(config).unwrap();
+    w.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    // Concentrate the contacts in the first half of the body slots.
+    // The complete list fits, even though a range can exceed its share.
+    let create = |w: &mut PhysicsWorld| {
+        w.add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(64., 1., 64.),
+            BodyKind::Fixed,
+        )
+        .unwrap();
+        (0..512)
+            .map(|i| {
+                let x = (i % 16) as f32;
+                let z = ((i / 16) % 16) as f32;
+                let p = if i < 256 {
+                    Vec3::new(x, 0.5, z)
+                } else {
+                    Vec3::new(2. * x - 31., 0.5, 2. * z - 33.)
+                };
+                w.add_box(
+                    Pose3::from_translation(p),
+                    Vec3::ONE * 0.5,
+                    BodyKind::Dynamic {
+                        lock_rotation: true,
+                    },
+                )
+                .unwrap()
+                .0
+            })
+            .collect::<Vec<_>>()
+    };
+    let serial = create(&mut reference);
+    let shared = create(&mut w);
+    let advance = |w: &mut PhysicsWorld, ids: &[sashiko_physics::BodyId], tick: usize| {
+        for &id in ids {
+            w.impulse(id, Vec3::X * 0.12).unwrap();
+        }
+        if tick == 9 {
+            w.impulse(ids[0], Vec3::X * 2.).unwrap();
+        }
+        if tick == 13 {
+            w.impulse(ids[72], Vec3::Y * 2.).unwrap();
+        }
+        w.step().unwrap();
+    };
+    for tick in 0..18 {
+        advance(&mut reference, &serial, tick);
+        advance(&mut w, &shared, tick);
+        assert_eq!(reference.state_hash(), w.state_hash(), "tick {tick}");
+    }
+    assert!(w.pose(shared[72]).unwrap().translation.y() > 0.55);
+}
+
+#[test]
+fn a_sliding_box_finds_a_sleeping_neighbour_after_several_bounds_updates() {
+    // Only one of the eight boxes moves. Its new neighbour has a
+    // smaller key. The floor already uses every candidate slot.
+    let small = PhysicsCapacity {
+        bodies: 9,
+        pairs: 8,
+        contacts: 8,
+        joints: 0,
+    };
+    let full = PhysicsCapacity {
+        pairs: 9,
+        contacts: 9,
+        ..small
+    };
+    let mut w = simulation(small);
+    for i in 1..=6 {
+        w.add_box(
+            Pose3::from_translation(Vec3::new(0., 0.5, 3. * i as f32)),
+            Vec3::ONE * 0.5,
+            DYNAMIC,
+        )
+        .unwrap();
+    }
+    let moving = w
+        .add_box(
+            Pose3::from_translation(Vec3::new(-4., 0.5, 0.)),
+            Vec3::ONE * 0.5,
+            DYNAMIC,
+        )
+        .unwrap()
+        .0;
+    for _ in 0..100 {
+        w.step().unwrap();
+    }
+    assert!(w.sleeping(moving).unwrap());
+    let mut reference = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: full,
+        ..w.config()
+    })
+    .unwrap();
+    w.impulse(moving, Vec3::X * 6.).unwrap();
+    for tick in 0..90 {
+        reference.restore(&w.snapshot().unwrap()).unwrap();
+        reference.step().unwrap();
+        let before = w.state_hash();
+        match w.step() {
+            Ok(()) => assert_eq!(w.state_hash(), reference.state_hash(), "tick {tick}"),
+            Err(PhysicsError::Capacity(Limit::Pairs)) => {
+                assert!(tick > 15);
+                assert_eq!(w.state_hash(), before);
+                w.reserve(full).unwrap();
+                w.step().unwrap();
+                assert_eq!(w.state_hash(), reference.state_hash());
+                assert!(w.events().iter().any(|e|e.change==ContactChange::Began && e.pair.contains(&moving.key())));
+                return;
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+    panic!("the slide never reached the other box");
+}
+
+#[test]
+fn many_rotating_contacts_use_only_actual_manifold_capacity() {
+    // Parallel narrow phase can write directly when the contacts buffer
+    // fits every candidate. These angled, separated boxes have overlapping
+    // bounds, so the tighter buffer must compact actual hits first.
+    let capacity = |contacts| PhysicsCapacity {
+        bodies: 129,
+        pairs: 1024,
+        contacts,
+        joints: 0,
+    };
+    let make = |contacts| {
+        let mut w = PhysicsWorld::prepare(PhysicsConfig {
+            capacity: capacity(contacts),
+            ..Default::default()
+        })
+        .unwrap();
+        w.add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(32., 1., 32.),
+            BodyKind::Fixed,
+        )
+        .unwrap();
+        let rotation = sashiko_math::Rotation3::from_unnormalized([0., 0.4, 0., 1.]).unwrap();
+        for i in 0..128 {
+            let p = Vec3::new((i % 16) as f32 - 7.5, 0.5, (i / 16) as f32 * 3. - 10.);
+            let (id, _) = w
+                .add_box(Pose3::new(p, rotation), Vec3::new(0.75, 0.5, 0.14), DYNAMIC)
+                .unwrap();
+            w.set_velocity(id, Vec3::ZERO, Vec3::new(0.2, 0.12, -0.08))
+                .unwrap();
+        }
+        w
+    };
+    let mut tight = make(127);
+    let mut roomy = make(1024);
+    #[cfg(not(target_arch = "wasm32"))]
+    tight.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let before = tight.state_hash();
+    assert_eq!(tight.step(), Err(PhysicsError::Capacity(Limit::Contacts)));
+    assert_eq!(tight.state_hash(), before);
+    tight.reserve(capacity(128)).unwrap();
+    for tick in 0..32 {
+        tight.step().unwrap();
+        roomy.step().unwrap();
+        if tick == 0 {
+            assert_eq!(tight.events().len(), 128);
+        }
+        assert_eq!(tight.state_hash(), roomy.state_hash(), "tick {tick}");
+    }
+}
+
+#[test]
+fn many_supports_on_one_body_do_not_drop_contacts() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    let mut boxes = Vec::new();
+    for i in 0..32 {
+        let (b, _) = w
+            .add_box(
+                Pose3::from_translation(Vec3::new(2. * i as f32, 0.5, 0.)),
+                Vec3::ONE * 0.5,
+                DYNAMIC,
+            )
+            .unwrap();
+        w.set_velocity(b, Vec3::ZERO, Vec3::new(0.1, 0.03, -0.1))
+            .unwrap();
+        boxes.push(b);
+    }
+    // The centre box spans more independent supports than there are
+    // parallel colors. A serial retry must still publish every pair once.
+    let mut supports = Vec::new();
+    for i in 0..25 {
+        let p = Vec3::new(
+            (i % 5) as f32 * 0.18 - 0.36,
+            -0.5,
+            (i / 5) as f32 * 0.18 - 0.36,
+        );
+        let (id, _) = w
+            .add_box(
+                Pose3::from_translation(p),
+                Vec3::new(0.08, 0.5, 0.08),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        supports.push(id.key());
+    }
+    w.step().unwrap();
+    for support in supports {
+        assert_eq!(
+            w.events()
+                .iter()
+                .filter(|e| e.change == ContactChange::Began && e.pair == [boxes[0].key(), support])
+                .count(),
+            1
+        );
+    }
+    assert!((w.pose(boxes[0]).unwrap().translation.y() - 0.5).abs() < 0.01);
+    assert!(w.pose(boxes[1]).unwrap().translation.y() < 0.5);
+}
+
+#[test]
+fn sleeping_support_wakes_with_the_same_separation_after_a_solver_change() {
+    for from_temporal in [false, true] {
+        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        world
+            .add_box(
+                Pose3::from_translation(-Vec3::Y),
+                Vec3::ONE,
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        // This small positive gap is inside the contact skin. Its target
+        // normal velocity is negative, whereas its geometric gap is positive.
+        let mut add = |p| {
+            world
+                .add_box(Pose3::from_translation(p), Vec3::ONE * 0.5, DYNAMIC)
+                .unwrap()
+                .0
+        };
+        let bottom = add(Vec3::Y * 0.50075);
+        let top = add(Vec3::Y * 1.50075);
+        let rotors: Vec<_> = (0..40)
+            .map(|i| add(Vec3::new(i as f32 * 3., 10., 5.)))
+            .collect();
+        let spin = Vec3::new(0.3, 0., 0.25);
+        if from_temporal {
+            for &id in &rotors {
+                world.set_velocity(id, Vec3::ZERO, spin).unwrap();
+            }
+        }
+        for _ in 0..80 {
+            world.step().unwrap();
+        }
+        assert!(world.sleeping(bottom).unwrap());
+        for &id in &rotors {
+            world
+                .set_velocity(
+                    id,
+                    Vec3::ZERO,
+                    if from_temporal { Vec3::ZERO } else { spin },
+                )
+                .unwrap();
+        }
+        world.impulse(top, -Vec3::Y * 0.1).unwrap();
+        let mut bytes = vec![0; world.snapshot_size()];
+        world.write_snapshot(&mut bytes).unwrap();
+        let mut fresh = PhysicsWorld::prepare(world.config()).unwrap();
+        fresh.restore_bytes(&bytes, &[]).unwrap();
+        world.step().unwrap();
+        fresh.step().unwrap();
+        assert_eq!(world.state_hash(), fresh.state_hash());
+        assert!(!world.sleeping(bottom).unwrap());
+    }
 }

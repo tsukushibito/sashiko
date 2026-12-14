@@ -2,7 +2,7 @@
 //! world identities, pointers, padding and target-dependent usize widths vary.
 use super::{BodyKey, ContactChange, PhysicsWorld, Shape, Vec3, geometry::Triangle};
 
-pub(super) const RULES: &[u8] = b"sashiko-physics/1";
+pub(super) const RULES: &[u8] = b"sashiko-physics/2";
 
 pub(super) struct Digest(pub u64);
 

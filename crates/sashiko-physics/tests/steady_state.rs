@@ -21,7 +21,10 @@ fn steady_state() {
     fixed_walk();
     prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]
-    parallel_and_rollback();
+    {
+        parallel_and_rollback();
+        piles();
+    }
 
     let mut world = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
     world
@@ -251,6 +254,88 @@ fn parallel_and_rollback() {
     report(
         "80 bodies, 256 queries + history + serialization",
         &mut times,
+    );
+    assert!(cost.is_allocation_free(), "{cost:?}");
+}
+
+// Exercise the parallel island path, including the change from an idle
+// scene to 1,024 active boxes, without a second test thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn piles() {
+    use sashiko_physics::{PhysicsCapacity, PhysicsConfig};
+    let start = HeapSnapshot::now();
+    let mut world = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: PhysicsCapacity {
+            bodies: 1025,
+            pairs: 4096,
+            contacts: 2048,
+            joints: 1,
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let prepared = HeapSnapshot::now().since(start);
+    world.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let floor = world
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(64., 1., 64.),
+            BodyKind::Fixed,
+        )
+        .unwrap()
+        .0;
+    let ids: Vec<_> = (0..1024)
+        .map(|i| {
+            world
+                .add_box(
+                    Pose3::from_translation(Vec3::new(
+                        (i % 32) as f32 * 2. - 31.,
+                        0.5 + (i / 512) as f32,
+                        ((i / 32) % 16) as f32 * 2. - 15.,
+                    )),
+                    if i % 3 == 0 {
+                        Vec3::new(0.43, 0.5, 0.45)
+                    } else {
+                        Vec3::ONE * 0.5
+                    },
+                    BodyKind::Dynamic {
+                        lock_rotation: false,
+                    },
+                )
+                .unwrap()
+                .0
+        })
+        .collect();
+    let before = HeapSnapshot::now();
+    for _ in 0..80 {
+        world.step().unwrap();
+    }
+    assert!(ids.iter().all(|&id| world.sleeping(id).unwrap()));
+    for tick in 0..90 {
+        for (index, &id) in ids.iter().enumerate() {
+            let z = if index % 2 == 0 { 0.072 } else { -0.072 };
+            let kick = Vec3::new(0.096, 0., z);
+            if tick == 0 {
+                let point = world.pose(id).unwrap().translation + Vec3::Y * 0.2;
+                world.impulse_at(id, kick, point).unwrap();
+            } else {
+                world.impulse(id, kick).unwrap();
+            }
+        }
+        world.step().unwrap();
+    }
+    world.remove_body(floor).unwrap();
+    world.step().unwrap();
+    assert!(world.events().iter().any(|e| e.pair.contains(&floor.key())));
+    let cost = HeapSnapshot::now().since(before);
+    println!(
+        "1024 boxes, prepare bytes={:?} tick calls={:?}",
+        prepared.events.map(|e| e.bytes),
+        cost.events.map(|e| e.calls)
     );
     assert!(cost.is_allocation_free(), "{cost:?}");
 }

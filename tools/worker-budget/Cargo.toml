@@ -16,6 +16,8 @@ path = "src/main.rs"
 test = false
 
 [features]
+physics-rayon = ["sashiko-jobs/experimental-rayon"]
+physics-heap = []
 web-threads = ["sashiko-jobs/web-threads"]
 
 [dependencies]
@@ -28,6 +30,10 @@ sashiko-jobs = { path = "../../crates/sashiko-jobs", version = "0.1.0" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+sashiko-math = { path = "../../crates/sashiko-math", version = "0.1.0" }
+sashiko-physics = { path = "../../crates/sashiko-physics", version = "0.1.0" }
 
 [lints]
 workspace = true

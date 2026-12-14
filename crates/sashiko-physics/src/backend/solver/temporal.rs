@@ -1,0 +1,472 @@
+//! Temporal contact solve for many bodies rotating about several axes.
+//! Build the swept graph once per tick, keep both integration steps,
+//! update point separation between them, and solve disjoint contacts in
+//! parallel even when the dynamic bodies form one large connected island.
+use super::{
+    Arc, Body, Manifold, Mesh, PhysicsCapacity, PhysicsError, SLEEP, SUBSTEPS, SharedJobs, State,
+    Vec3, Workspace, advance_body, reserved, rest,
+};
+use crate::backend::{PhysicsConfig, Shape};
+use sashiko_jobs::JobScope;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+mod packet;
+use packet::Packet;
+
+const MIN_SPINNING: usize = 32;
+const COLORS: usize = 16;
+const BINS: usize = COLORS * 8;
+const PASSES: usize = 4;
+
+// Select from physical input alone, never from a prior plan, available
+// scratch, or the worker count. Fast translation and large angular sweeps
+// require new geometry in each half step. Prescribed motion, bounce and
+// joints retain the ordinary solver's event and impact handling.
+pub(super) fn eligible(state: &State, config: &PhysicsConfig) -> bool {
+    if state.slots.len() < MIN_SPINNING || !state.joints.is_empty() {
+        return false;
+    }
+    let dt = config.timestep;
+    let mut spinning = 0;
+    for b in state.slots.iter().flatten() {
+        if b.target.is_some() || b.material.restitution != 0. {
+            return false;
+        }
+        if !b.dynamic() {
+            continue;
+        }
+        let Shape::Box(half) = b.shape else {
+            return false;
+        };
+        let h = half.x().min(half.y()).min(half.z());
+        let end = b.velocity + config.gravity * dt;
+        if b.velocity.dot(b.velocity).max(end.dot(end)) * dt * dt > h * h
+            || b.spin.dot(b.spin) * dt * dt > 0.16
+        {
+            return false;
+        }
+        if b.spin != Vec3::ZERO && b.spin.to_array().into_iter().filter(|&s| s != 0.).count() > 1 {
+            spinning += 1;
+        }
+    }
+    spinning >= MIN_SPINNING
+}
+
+// Each active dynamic endpoint has exactly one writer in a color.
+// Scoped joins separate colors. The atomics allow scattered mutable
+// endpoints through a shared slice in safe Rust. There are no concurrent
+// reductions, and the per-component accesses need no extra ordering.
+#[derive(Default)]
+struct Slot {
+    velocity: [AtomicU32; 3],
+    spin: [AtomicU32; 3],
+    used: u32,
+    dynamic: bool,
+}
+
+impl Slot {
+    fn velocity(&self) -> Vec3 {
+        [0, 1, 2]
+            .map(|i| f32::from_bits(self.velocity[i].load(Relaxed)))
+            .into()
+    }
+    fn spin(&self) -> Vec3 {
+        [0, 1, 2]
+            .map(|i| f32::from_bits(self.spin[i].load(Relaxed)))
+            .into()
+    }
+    fn set_velocity(&self, v: Vec3) {
+        for (p, f) in self.velocity.iter().zip(v.to_array()) {
+            p.store(f.to_bits(), Relaxed);
+        }
+    }
+    fn set(&self, v: Vec3, w: Vec3) {
+        self.set_velocity(v);
+        for (p, f) in self.spin.iter().zip(w.to_array()) {
+            p.store(f.to_bits(), Relaxed);
+        }
+    }
+}
+
+pub(super) struct Graph {
+    state: Vec<Slot>,
+    // Indexed by manifold. First the bin number, then the packet lane
+    // for parallel publication. Sleeping contacts have no lane.
+    lanes: Vec<usize>,
+    packets: Vec<Packet>,
+}
+
+impl Graph {
+    pub(super) fn prepare(cap: PhysicsCapacity) -> Result<Self, PhysicsError> {
+        // Each nonempty bin may need one final partial packet.
+        Ok(Self {
+            state: reserved(cap.bodies)?,
+            lanes: reserved(cap.contacts)?,
+            packets: reserved(cap.contacts.min(cap.contacts.div_ceil(4) + BINS))?,
+        })
+    }
+
+    // First available color in stable manifold order. Each color has
+    // eight bins (1..4 anchors, fixed or dynamic second endpoint). Fixed
+    // supports have no writable state and can be shared by all colors.
+    fn schedule(
+        &mut self,
+        slots: &[Option<Body>],
+        contacts: &[Manifold],
+        active: &[usize],
+    ) -> Option<[usize; COLORS]> {
+        self.state.resize_with(slots.len(), Slot::default);
+        for b in slots.iter().flatten() {
+            let lane = &mut self.state[b.key.slot];
+            lane.used = 0;
+            lane.dynamic = b.dynamic();
+            lane.set(b.velocity, b.spin);
+        }
+        self.lanes.resize(contacts.len(), usize::MAX);
+        if active.len() != contacts.len() {
+            self.lanes.fill(usize::MAX);
+        }
+        let mut counts = [0usize; BINS];
+        for &index in active {
+            let m = &contacts[index];
+            let [a, b] = m.pair.map(|k| k.slot);
+            let moving = self.state[b].dynamic;
+            let color = (self.state[a].used | self.state[b].used).trailing_ones() as usize;
+            if color >= COLORS {
+                return None;
+            }
+            self.state[a].used |= 1 << color;
+            if moving {
+                self.state[b].used |= 1 << color;
+            }
+            let bin = color * 8 + usize::from(moving) * 4 + m.len - 1;
+            self.lanes[index] = bin;
+            counts[bin] += 1;
+        }
+        let mut end = [0; COLORS];
+        let mut total = 0;
+        for (i, bin) in counts.iter_mut().enumerate() {
+            let size = bin.div_ceil(4);
+            *bin = total * 4;
+            total += size;
+            end[i / 8] = total;
+        }
+        self.packets.resize_with(total, Packet::default);
+        for &index in active {
+            let cursor = &mut counts[self.lanes[index]];
+            self.lanes[index] = *cursor;
+            let group = &mut self.packets[*cursor / 4].source;
+            if (*cursor).is_multiple_of(4) {
+                group.fill(index);
+            } else {
+                group[*cursor % 4] = index;
+            }
+            *cursor += 1;
+        }
+        Some(end)
+    }
+}
+
+fn sweep(
+    rows: &mut [Packet],
+    end: &[usize],
+    workers: Option<&JobScope<'_, '_>>,
+    solve: impl Fn(&mut Packet) + Send + Sync,
+) {
+    let mut start = 0;
+    for &i in end {
+        let chunk = &mut rows[start..i];
+        start = i;
+        if let Some(team) = workers.filter(|t| chunk.len() >= 24 && t.parallelism().get() > 1) {
+            team.scope(|s| {
+                // Amortize each color's join and leave room for stealing.
+                // On large teams cap short waves to limit contention on the
+                // submitting queue. Allow more splits as the wave grows.
+                let n = s.parallelism().get();
+                let ranges = if n <= 8 {
+                    n * 2
+                } else {
+                    (n * 2).min(8.max(chunk.len().div_ceil(128)))
+                };
+                let grain = chunk.len().div_ceil(ranges).max(12);
+                let (host, workers) = chunk.split_at_mut(grain);
+                for batch in workers.chunks_mut(grain) {
+                    let solve = &solve;
+                    s.spawn(move || batch.iter_mut().for_each(solve));
+                }
+                host.iter_mut().for_each(&solve);
+            });
+        } else {
+            chunk.iter_mut().for_each(&solve);
+        }
+    }
+}
+
+// Body slots are private to each range. Defer the island-wide wake
+// decision until both integrations are complete.
+fn integrate(
+    slots: &mut [Option<Body>],
+    state: &[Slot],
+    dt: f32,
+    next_gravity: Option<Vec3>,
+    scope: Option<&JobScope<'_, '_>>,
+) -> Result<(), PhysicsError> {
+    use std::sync::atomic::AtomicBool;
+    let error = AtomicBool::new(false);
+    let run = |_: usize, chunk: &mut [Option<Body>]| {
+        for b in chunk
+            .iter_mut()
+            .flatten()
+            .filter(|b| b.dynamic() && b.quiet < SLEEP)
+        {
+            let lane = &state[b.key.slot];
+            b.velocity = lane.velocity();
+            b.spin = lane.spin();
+            match advance_body(b, dt) {
+                Ok(true) => b.quiet = 0,
+                Ok(false) => (),
+                Err(_) => {
+                    error.store(true, Relaxed);
+                    return;
+                }
+            }
+            if let Some(g) = next_gravity {
+                let next = b.velocity + g;
+                if !super::finite(next) {
+                    error.store(true, Relaxed);
+                    return;
+                }
+                lane.set_velocity(next);
+            }
+        }
+    };
+    if let Some(j) = scope.filter(|_| slots.len() >= 256) {
+        j.scope(|s| s.for_each_chunk_mut(slots, 64.try_into().unwrap(), run));
+    } else {
+        run(0, slots);
+    }
+    if error.into_inner() {
+        Err(PhysicsError::NumericalFailure)
+    } else {
+        Ok(())
+    }
+}
+
+impl Workspace {
+    // Work stays private until every color has finished. If a body has
+    // too many neighbours to color, abandon the plan without dropping
+    // a constraint and start again from the unmodified input.
+    pub(super) fn temporal_tick(
+        &mut self,
+        initial: &State,
+        meshes: &[Option<Arc<Mesh>>],
+        config: &PhysicsConfig,
+        workers: Option<&SharedJobs>,
+    ) -> Result<bool, PhysicsError> {
+        self.invalidate();
+        self.next.copy_structure(initial);
+        self.next.events.clear();
+        let dt = config.timestep / f32::from(SUBSTEPS);
+        let gravity = config.gravity * dt;
+        self.gravity(gravity)?;
+        self.broad.collect(
+            &self.next.slots,
+            meshes,
+            config.timestep,
+            &mut self.pairs,
+            config.capacity.pairs,
+            workers,
+        )?;
+        self.index_links::<true>();
+        self.temporal_contacts(
+            &initial.manifolds,
+            meshes,
+            config.timestep,
+            config.capacity.contacts,
+            workers,
+        )?;
+        self.connect::<true>();
+        let Some(end) = self
+            .graph
+            .schedule(&self.next.slots, &self.next.manifolds, &self.coupled)
+        else {
+            return Ok(false);
+        };
+        let Graph {
+            state,
+            packets,
+            lanes,
+        } = &mut self.graph;
+        let slots = &mut self.next.slots;
+        let contacts = &mut self.next.manifolds;
+        let team = workers.filter(|w| w.parallelism().get() > 1 && packets.len() >= 24);
+        // The contact keys stay immutable across both solves. Compute
+        // transitions alongside the first solve, before publishing the
+        // new impulses into these same manifolds.
+        for phase in 0..SUBSTEPS {
+            let contacts = &*contacts;
+            let events = &mut self.next.events;
+            let new = &mut self.touching;
+            let old = &mut self.next.touching;
+            let mut solve = |scope: Option<&JobScope<'_, '_>>| {
+                if phase == 0 {
+                    sweep(packets, &end, scope, |block| {
+                        block.prepare(contacts, slots, state, dt)
+                    });
+                } else {
+                    sweep(packets, &end, scope, |block| {
+                        block.refresh(slots, state, dt)
+                    });
+                }
+                for _ in 0..PASSES {
+                    sweep(packets, &end, scope, |block| block.solve(state));
+                }
+                integrate(
+                    slots,
+                    state,
+                    dt,
+                    (phase + 1 < SUBSTEPS).then_some(gravity),
+                    scope,
+                )
+            };
+            if let Some(team) = team {
+                team.with(|j| {
+                    j.batch(|scope| {
+                        if phase == 0 {
+                            scope.spawn(move || super::transitions(contacts, old, new, events));
+                        }
+                        solve(Some(scope))
+                    })
+                })?;
+            } else {
+                if phase == 0 {
+                    super::transitions(contacts, old, new, events);
+                }
+                solve(None)?;
+            }
+        }
+        // Reset each moving island once both substeps have finished.
+        for b in slots
+            .iter()
+            .flatten()
+            .filter(|b| b.dynamic() && b.quiet == 0)
+        {
+            let parent = self.islands[b.key.slot].parent;
+            self.islands[parent].quiet = 0;
+        }
+        let publish = |start: usize, chunk: &mut [Manifold]| {
+            for (m, &lane) in chunk.iter_mut().zip(&lanes[start..]) {
+                if lane != usize::MAX {
+                    packets[lane / 4].publish_lane(m, lane % 4);
+                }
+            }
+        };
+        if let Some(team) = team.filter(|_| contacts.len() >= 384) {
+            team.with(|j| {
+                j.scope(|s| s.for_each_chunk_mut(contacts, 64.try_into().unwrap(), publish))
+            });
+        } else {
+            publish(0, contacts);
+        }
+        for b in slots
+            .iter_mut()
+            .flatten()
+            .filter(|b| b.dynamic() && b.quiet < SLEEP)
+        {
+            let parent = self.islands[b.key.slot].parent;
+            // Any motion in this tick starts a new quiet interval.
+            let quiet = self.islands[parent].quiet;
+            rest(b, if quiet == 0 { 0 } else { quiet + SUBSTEPS - 1 });
+        }
+        Ok(true)
+    }
+
+    // Each pair can write directly into the next frame's contact array
+    // when it fits. Otherwise use the general hit buffer: misses cannot
+    // count against the actual contact limit.
+    fn temporal_contacts(
+        &mut self,
+        previous: &[Manifold],
+        meshes: &[Option<Arc<Mesh>>],
+        dt: f32,
+        limit: usize,
+        workers: Option<&SharedJobs>,
+    ) -> Result<(), PhysicsError> {
+        let slots = &self.next.slots;
+        let pairs = &self.pairs;
+        if pairs.len() > limit {
+            self.next.manifolds.clear();
+            self.next.manifolds.extend_from_slice(previous);
+            return self.narrow::<true>(meshes, dt, limit, workers);
+        }
+        let contacts = &mut self.next.manifolds;
+        if pairs.is_empty() {
+            contacts.clear();
+            return Ok(());
+        }
+        // A zero-length manifold is a temporary miss, removed before events or solving.
+        let absent = Manifold {
+            pair: pairs[0].ids,
+            normal: Vec3::ZERO,
+            len: 0,
+            points: [super::Point::default(); 4],
+            index: 0,
+            friction: 0.,
+            reusable: false,
+        };
+        contacts.resize(pairs.len(), absent);
+        let pending = &mut self.pending;
+        pending.resize(pairs.len(), 0);
+        let fill = |start: usize, chunk: &mut [Manifold], history: &mut [usize]| {
+            let matches = super::match_history(&pairs[start..], previous);
+            for ((m, index), (pair, source)) in chunk.iter_mut().zip(history).zip(matches) {
+                *index = source;
+                let old = previous.get(source);
+                if let Some(same) = old.filter(|p| p.reusable && super::at_rest(slots, p.pair)) {
+                    *m = *same;
+                    continue;
+                }
+                let [a, b] = pair.ids.map(|k| slots[k.slot].as_ref().unwrap());
+                if let Some(mut new) = super::create::<true>(pair, a, b, meshes, dt, old) {
+                    new.reusable = super::at_rest(slots, pair.ids)
+                        && old.is_some_and(|p| new.history_matches(p));
+                    *m = new;
+                } else {
+                    m.len = 0;
+                }
+            }
+        };
+        if let Some(team) = workers.filter(|w| w.parallelism().get() > 1 && pairs.len() >= 64) {
+            team.with(|j| {
+                j.scope(|s| {
+                    let grain = contacts.len().div_ceil(2 * s.parallelism().get()).max(32);
+                    let mut parts = contacts
+                        .chunks_mut(grain)
+                        .zip(pending.chunks_mut(grain))
+                        .enumerate();
+                    let (_, (first, head)) = parts.next().unwrap();
+                    for (i, (slice, history)) in parts {
+                        s.spawn(move || fill(i * grain, slice, history));
+                    }
+                    fill(0, first, head)
+                })
+            });
+        } else {
+            fill(0, contacts, pending);
+        }
+        let mut cursor = 0;
+        let slots = &mut self.next.slots;
+        contacts.retain(|m| {
+            let new = pending[cursor] == usize::MAX;
+            cursor += 1;
+            if m.len == 0 {
+                return false;
+            }
+            if new {
+                slots[m.pair[0].slot].as_mut().unwrap().awake();
+            }
+            true
+        });
+        Ok(())
+    }
+}

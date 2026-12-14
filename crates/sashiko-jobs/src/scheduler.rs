@@ -27,11 +27,19 @@ struct LocalQueue {
     available: AtomicBool,
 }
 impl LocalQueue {
-    fn pop(&self, owner: bool) -> Option<Task> {
+    fn pop(&self, owner: bool, retrying: bool) -> Option<Task> {
         if !self.available.load(SeqCst) {
             return None;
         }
-        let mut tasks = self.tasks.lock().unwrap();
+        // During the bounded retries many helpers can reach the producer
+        // together. Do not queue behind one another or stall the producer.
+        // The final scan under the sleep gate still inspects every ready
+        // queue with a blocking lock before parking.
+        let mut tasks = if retrying {
+            self.tasks.try_lock().ok()?
+        } else {
+            self.tasks.lock().unwrap()
+        };
         let task = if owner {
             tasks.pop_back()
         } else {
@@ -51,6 +59,8 @@ pub(crate) struct Scheduler {
     queues: Vec<LocalQueue>,
     gate: Mutex<()>,
     wake: Condvar,
+    #[cfg(not(target_arch = "wasm32"))]
+    batch: AtomicBool,
     sleeping: AtomicUsize,
     joining: AtomicUsize,
     ready: AtomicUsize,
@@ -81,6 +91,8 @@ impl Scheduler {
             queues,
             gate: Mutex::new(()),
             wake: Condvar::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            batch: false.into(),
             sleeping: 0.into(),
             joining: 0.into(),
             ready: 0.into(),
@@ -144,13 +156,13 @@ impl Scheduler {
         self.signal(false);
         Ok(())
     }
-    fn take(&self, lane: usize) -> Option<Task> {
-        if let Some(task) = self.queues[lane].pop(true) {
+    fn take(&self, lane: usize, retrying: bool) -> Option<Task> {
+        if let Some(task) = self.queues[lane].pop(true, false) {
             return Some(task);
         }
         for offset in 1..self.queues.len() {
             let victim = (lane + offset) % self.queues.len();
-            if let Some(task) = self.queues[victim].pop(false) {
+            if let Some(task) = self.queues[victim].pop(false, retrying) {
                 #[cfg(feature = "scheduler-metrics")]
                 self.counters[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Some(task);
@@ -170,11 +182,45 @@ impl Scheduler {
             self.signal(true);
         }
     }
+    // Only the owner of the team can begin a batch, and it keeps
+    // exclusive access through the final join, including unwinding.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn batch(&self) -> impl Drop + '_ {
+        struct Reset<'a>(&'a AtomicBool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        self.batch.store(true, std::sync::atomic::Ordering::Relaxed);
+        Reset(&self.batch)
+    }
+    fn retries(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.batch.load(std::sync::atomic::Ordering::Relaxed) {
+            return 320;
+        }
+        0
+    }
     fn help_until(&self, joining: bool, done: impl Fn() -> bool) {
         let lane = self.lane();
+        let mut spins = if joining { self.retries() } else { 0 };
+        // Small teams rarely queue behind one another for long enough
+        // to make a missed steal and a second scan worthwhile.
+        let many_helpers = self.helpers >= 8;
         while !done() {
-            if let Some(task) = self.take(lane) {
+            if let Some(task) = self.take(lane, many_helpers && spins > 0) {
                 self.execute(task);
+                spins = self.retries();
+                continue;
+            }
+            // Short barriers in a batch often complete before a park and
+            // wake round trip. Still help on each retry. A stale hint
+            // cannot skip the normal gate and predicate rechecks.
+            if spins > 0 {
+                spins -= 1;
+                std::hint::spin_loop();
+                std::hint::spin_loop();
                 continue;
             }
             let gate = self.gate.lock().unwrap();
@@ -184,7 +230,7 @@ impl Scheduler {
             }
             // Recheck all predicates after registering so a publisher cannot
             // slip between the empty scan and the condition-variable wait.
-            let task = if done() { None } else { self.take(lane) };
+            let task = if done() { None } else { self.take(lane, false) };
             if task.is_none() && !done() {
                 // A joining thread also executes ready work. Only measure the
                 // time it actually enters a wait for outstanding jobs.
@@ -213,6 +259,7 @@ impl Scheduler {
             self.sleeping.fetch_sub(1, SeqCst);
             if let Some(task) = task {
                 self.execute(task);
+                spins = self.retries();
             }
         }
     }

@@ -259,3 +259,280 @@ fn box_settles_across_a_triangle_seam() {
     assert!((w.pose(b).unwrap().translation - Vec3::Y * 0.5).length() < 0.01);
     assert!(w.sleeping(b).unwrap());
 }
+
+#[test]
+fn friction_does_not_lock_rotation_when_pressure_leaves_the_face() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    floor(&mut w);
+    // Sliding on a wide base permits a resultant through the centre of
+    // mass. The same friction on a tall narrow box must generate torque.
+    let mut slide = |x, half: Vec3| {
+        let id = w
+            .add_box(
+                Pose3::from_translation(Vec3::new(x, half.y(), 0.)),
+                half,
+                BodyKind::Dynamic {
+                    lock_rotation: false,
+                },
+            )
+            .unwrap()
+            .0;
+        w.set_velocity(id, Vec3::X * 2., Vec3::ZERO).unwrap();
+        id
+    };
+    let cube = slide(-5., Vec3::ONE * 0.5);
+    let tall = slide(5., Vec3::new(0.15, 1., 0.5));
+    w.step().unwrap();
+    let expected = 2. - 0.5 * 9.81 / 60.;
+    assert!((w.velocity(cube).unwrap().x() - expected).abs() < 1e-5);
+    assert_eq!(w.angular_velocity(cube).unwrap(), Vec3::ZERO);
+    assert!(w.angular_velocity(tall).unwrap().z() < -0.001);
+}
+
+#[test]
+fn cached_neighbours_neither_spend_capacity_nor_hide_incoming_boxes() {
+    use sashiko_physics::{PhysicsCapacity, PhysicsConfig};
+    let mut w = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: PhysicsCapacity {
+            bodies: 3,
+            contacts: 1,
+            pairs: 1,
+            joints: 0,
+        },
+        gravity: Vec3::ZERO,
+        ..Default::default()
+    })
+    .unwrap();
+    let a = insert(&mut w, Vec3::ZERO, true);
+    for x in [-1.1, 1.1] {
+        insert(&mut w, Vec3::X * x, true);
+    }
+    for _ in 0..90 {
+        w.step().unwrap();
+    }
+    assert!(w.sleeping(a).unwrap());
+    assert!(w.events().is_empty());
+    w.impulse(a, Vec3::X * 12.).unwrap();
+    w.step().unwrap();
+    assert_eq!(w.events().len(), 1);
+    assert_eq!(w.events()[0].change, ContactChange::Began);
+    assert!(w.velocity(a).unwrap().x() < 11.);
+    assert!(w.pose(a).unwrap().translation.x() > 0.);
+}
+
+#[test]
+fn symmetric_columns_stay_in_plane_until_a_side_impulse() {
+    // No rotation lock. Change the gravity axis to exercise all three
+    // orientations of the contact section and the out-of-plane response.
+    for (up, push, side) in [
+        (Vec3::Y, Vec3::X, Vec3::Z),
+        (Vec3::Z, Vec3::Y, Vec3::X),
+        (-Vec3::X, Vec3::Z, Vec3::Y),
+    ] {
+        let mut w = PhysicsWorld::new(-up * 9.81, 1. / 60.);
+        let half = Vec3::ONE * 32. - up * (31. * up.dot(Vec3::ONE));
+        w.add_box(Pose3::from_translation(-up), half, BodyKind::Fixed)
+            .unwrap();
+        let column: Vec<_> = (0..8)
+            .map(|i| insert(&mut w, up * (0.5 + i as f32), false))
+            .collect();
+        for _ in 0..240 {
+            w.step().unwrap();
+        }
+        for (i, &id) in column.iter().enumerate() {
+            assert!(w.sleeping(id).unwrap());
+            assert!((w.pose(id).unwrap().translation.dot(up) - 0.5 - i as f32).abs() < 0.01);
+        }
+        let mut tipping = false;
+        for _ in 0..85 {
+            for &id in &column {
+                w.impulse(id, push * 0.12).unwrap();
+            }
+            w.step().unwrap();
+            for &id in &column {
+                let spin = w.angular_velocity(id).unwrap();
+                tipping |= spin.dot(side).abs() > 0.01;
+                assert_eq!(w.pose(id).unwrap().translation.dot(side), 0.);
+                assert_eq!(spin.cross(side), Vec3::ZERO);
+            }
+        }
+        assert!(tipping);
+        let top = column[7];
+        let origin = w.pose(top).unwrap().translation;
+        w.impulse_at(top, side * 2., origin + up * 0.25).unwrap();
+        w.step().unwrap();
+        assert!(w.pose(top).unwrap().translation.dot(side) > 0.001);
+        assert!(w.angular_velocity(top).unwrap().dot(push).abs() > 0.01);
+    }
+}
+
+#[test]
+fn solving_columns_together_preserves_each_independent_trajectory() {
+    check_columns(Vec3::Z);
+    check_columns(Vec3::new(0.6, 0., 0.8));
+}
+
+fn check_columns(spin: Vec3) {
+    let world = || {
+        let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+        floor(&mut w);
+        w
+    };
+    let column = |w: &mut PhysicsWorld, lane: usize| {
+        let z = Vec3::Z * (lane as f32 * 6. - 12.);
+        let ids = [0.5, 1.5, 2.5].map(|y| insert(w, z + Vec3::Y * y, false));
+        // Vary friction and spin so convergence differs even though the
+        // ordered contact graph and the initial spin axis are the same.
+        let speed = [0.0001, 0.15, -0.4, 0.7, -1.][lane];
+        w.set_material(
+            ids[1],
+            Material {
+                friction: lane as f32 * 0.25,
+                restitution: 0.,
+            },
+        )
+        .unwrap();
+        w.set_velocity(ids[2], Vec3::X * speed, spin * (-0.5 * speed))
+            .unwrap();
+        ids
+    };
+    let mut together = world();
+    let mut separate: Vec<_> = (0..5)
+        .map(|lane| {
+            let mut w = world();
+            let ids = column(&mut w, lane);
+            (w, ids, column(&mut together, lane))
+        })
+        .collect();
+    let sample = |w: &PhysicsWorld, id: BodyId| {
+        let pose = w.pose(id).unwrap();
+        let bits = |v: Vec3| v.to_array().map(f32::to_bits);
+        (
+            bits(pose.translation),
+            <[f32; 4]>::from(pose.rotation).map(f32::to_bits),
+            bits(w.velocity(id).unwrap()),
+            bits(w.angular_velocity(id).unwrap()),
+            w.sleeping(id).unwrap(),
+        )
+    };
+    for tick in 0..100 {
+        for (lane, (w, ids, group)) in separate.iter_mut().enumerate() {
+            if tick == 45 && lane == 2 {
+                // Break symmetry in just one column.
+                w.impulse(ids[2], Vec3::Z).unwrap();
+                together.impulse(group[2], Vec3::Z).unwrap();
+            }
+            w.step().unwrap();
+        }
+        together.step().unwrap();
+        for (lane, (w, ids, group)) in separate.iter().enumerate() {
+            for (&a, &b) in ids.iter().zip(group) {
+                assert_eq!(
+                    sample(w, a),
+                    sample(&together, b),
+                    "{spin:?}, tick {tick}, column {lane}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_turning_corner_approaches_the_support_only_for_a_tipping_axis() {
+    for axis in [Vec3::Y, Vec3::Z] {
+        let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let ground = floor(&mut w);
+        let id = insert(&mut w, Vec3::Y * 0.52, false);
+        w.set_velocity(id, Vec3::ZERO, axis * 6.).unwrap();
+        w.step().unwrap();
+        let touching = w.events().iter().any(|event| {
+            event.change == ContactChange::Began && event.pair == [id.key(), ground.key()]
+        });
+        if axis == Vec3::Y {
+            assert!(!touching);
+            assert_eq!(w.velocity(id).unwrap(), Vec3::ZERO);
+        } else {
+            assert!(touching);
+            assert!(w.velocity(id).unwrap().y() > 0.);
+            let corner = w
+                .pose(id)
+                .unwrap()
+                .transform_point(Vec3::new(-0.5, -0.5, 0.5));
+            assert!(corner.y() >= -0.001, "{corner:?}");
+        }
+    }
+}
+
+#[test]
+fn collapsing_cuboids_stay_above_ground_and_come_to_rest() {
+    let mut world = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    floor(&mut world);
+    let mut boxes = Vec::new();
+    for i in 0..128 {
+        let center = Vec3::new(
+            ((i % 8) as f32 - 3.5) * 1.35,
+            0.5 + (i / 64) as f32,
+            (((i / 8) % 8) as f32 - 3.5) * 1.35,
+        );
+        let half = Vec3::new(if i % 3 == 0 { 0.42 } else { 0.5 }, 0.5, 0.48);
+        let id = world
+            .add_box(
+                Pose3::from_translation(center),
+                half,
+                BodyKind::Dynamic {
+                    lock_rotation: false,
+                },
+            )
+            .unwrap()
+            .0;
+        boxes.push((id, half));
+    }
+    for _ in 0..80 {
+        world.step().unwrap();
+    }
+    assert!(boxes.iter().all(|&(id, _)| world.sleeping(id).unwrap()));
+    // Kick adjacent stacks in opposing directions, off their centers of mass.
+    // Test the lowest vertex, not just the body's center.
+    let mut spinning = 0;
+    let mut deepest = 0f32;
+    let mut fell = false;
+    for tick in 0..600 {
+        if tick < 90 {
+            for (i, &(id, _)) in boxes.iter().enumerate() {
+                let x = if (i + i / 64) % 2 == 0 { 0.118 } else { -0.096 };
+                let z = if (i / 8 + i / 64) % 2 == 0 {
+                    0.09
+                } else {
+                    -0.072
+                };
+                let at = world.pose(id).unwrap().translation + Vec3::Y * 0.3;
+                world.impulse_at(id, Vec3::new(x, 0., z), at).unwrap();
+            }
+        }
+        world.step().unwrap();
+        fell |= boxes[64..]
+            .iter()
+            .any(|&(id, _)| world.pose(id).unwrap().translation.y() < 0.7);
+        let mut active = 0;
+        for &(id, h) in &boxes {
+            let p = world.pose(id).unwrap();
+            let radius = |v| p.transform_vector(v).y().abs();
+            let low = p.translation.y()
+                - radius(Vec3::X * h.x())
+                - radius(Vec3::Y * h.y())
+                - radius(Vec3::Z * h.z());
+            assert!(low.is_finite(), "tick {tick}");
+            deepest = deepest.min(low);
+            let spin = world.angular_velocity(id).unwrap();
+            active += usize::from(spin.x().abs() > 0.01 && spin.z().abs() > 0.01);
+        }
+        spinning = spinning.max(active);
+        if tick >= 90 && boxes.iter().all(|&(id, _)| world.sleeping(id).unwrap()) {
+            break;
+        }
+    }
+    assert!(spinning >= 32, "{spinning}");
+    assert!(fell);
+    assert!(deepest > -0.01, "{deepest}");
+    assert!(boxes.iter().all(|&(id, _)| world.sleeping(id).unwrap()));
+}

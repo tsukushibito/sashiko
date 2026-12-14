@@ -117,6 +117,8 @@ impl Default for Material {
 
 /// Independent preparation limits. A pair counts a box against a box or a
 /// box against one candidate triangle. One contact stores up to four points.
+/// Size the pair budget for a swept interval (up to a full tick). Extra
+/// padding used only to cache neighbouring pairs does not consume this limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhysicsCapacity {
     pub bodies: usize,
@@ -325,6 +327,9 @@ impl Body {
     }
     fn bounds(self) -> Bounds {
         match self.shape {
+            Shape::Box(half) if self.pose.rotation == sashiko_math::Rotation3::IDENTITY => {
+                Bounds::around(self.pose.translation, half)
+            }
             Shape::Box(half) => Cuboid::new(self.pose, half).bounds(),
             Shape::Mesh(bounds) => Frame::new(self.pose).world_bounds(bounds),
         }
@@ -338,6 +343,7 @@ impl Body {
     fn awake(&mut self) {
         self.quiet = 0;
     }
+    #[inline(always)]
     fn inertia(&self, world: Vec3) -> Vec3 {
         if self.inv_inertia == Vec3::ZERO {
             return Vec3::ZERO;
@@ -345,7 +351,10 @@ impl Body {
         if self.inv_inertia == Vec3::ONE * self.inv_inertia.x() {
             return world * self.inv_inertia.x();
         }
-        let frame = Frame::new(self.pose);
+        self.anisotropic_inertia(Frame::new(self.pose), world)
+    }
+    #[inline]
+    fn anisotropic_inertia(&self, frame: Frame, world: Vec3) -> Vec3 {
         let v = frame.local_vector(world);
         frame.rotate([0, 1, 2].map(|i| v[i] * self.inv_inertia[i]).into())
     }
@@ -398,6 +407,9 @@ pub struct PhysicsWorld {
     meshes: Vec<Option<Arc<Mesh>>>,
     tree: Tree,
     dirty: bool,
+    // Set only after reaching a fixed point of the contact history. Any
+    // mutation of the inputs to step (including restore) must invalidate it.
+    settled: bool,
     work: Workspace,
     workers: Option<SharedJobs>,
 }
@@ -430,6 +442,7 @@ impl PhysicsWorld {
             meshes: reserved(cap.bodies)?,
             tree: Tree::prepare(cap.bodies)?,
             dirty: false,
+            settled: false,
             work: Workspace::prepare(cap)?,
             workers: None,
         })
@@ -444,14 +457,17 @@ impl PhysicsWorld {
     pub fn origin(&self) -> [f64; 3] {
         self.state.origin
     }
-    /// The last committed tick, in substep order. Within a substep, endings
-    /// precede beginnings, each ordered by pair. Borrow until the next edit.
+    /// The last committed tick, in contact update order. Each update emits
+    /// endings before beginnings, each ordered by pair. See [Self::step]
+    /// for the update cadence. Borrow until the next edit.
     pub fn events(&self) -> &[ContactEvent] {
         &self.state.events
     }
 
-    /// A host-owned team can also be shared with animation and rendering.
-    /// Passing None runs the same kernels on the caller alone.
+    /// Use the host's shared team for candidate search, contact generation,
+    /// constraint solving and ray batches. By default the caller runs alone.
+    /// The same team can be shared with animation and rendering. If it is
+    /// busy this world can continue on its caller without waiting for it.
     pub fn set_workers(&mut self, workers: Option<SharedJobs>) {
         self.workers = workers;
     }
@@ -544,6 +560,8 @@ impl PhysicsWorld {
             self.meshes.push(mesh);
         }
         self.dirty = true;
+        self.settled = false;
+        self.work.invalidate();
         let id = BodyId {
             world: self.id,
             key,
@@ -594,6 +612,8 @@ impl PhysicsWorld {
 
     // A changed support may have been carrying an entire sleeping island.
     fn invalidate(&mut self, key: BodyKey) {
+        self.settled = false;
+        self.work.invalidate();
         self.state.manifolds.retain(|m| {
             if m.pair.contains(&key) {
                 for k in m.pair {
@@ -722,6 +742,7 @@ impl PhysicsWorld {
         if !finite(v) || !finite(w) {
             return Err(PhysicsError::NumericalFailure);
         }
+        self.settled = false;
         body.velocity = v;
         body.spin = w;
         body.awake();
@@ -748,6 +769,8 @@ impl PhysicsWorld {
             return Err(PhysicsError::Capacity(Limit::Joints));
         }
         let serial = self.state.next()?;
+        self.settled = false;
+        self.work.invalidate();
         self.state.joints.push(Joint {
             serial,
             pair: [a.key, b.key],
@@ -783,6 +806,8 @@ impl PhysicsWorld {
             .iter()
             .position(|j| j.serial == id.serial)
             .ok_or(WrongWorld)?;
+        self.settled = false;
+        self.work.invalidate();
         for key in self.state.joints.remove(i).pair {
             self.state.slots[key.slot].as_mut().unwrap().awake();
         }
@@ -805,7 +830,12 @@ impl PhysicsWorld {
         for i in 0..3 {
             self.state.origin[i] += f64::from(delta[i]);
         }
+        // Rebasing may round relative positions even while asleep.
+        for m in &mut self.state.manifolds {
+            m.reusable = false;
+        }
         self.dirty = true;
+        self.settled = false;
         self.synchronize();
         Ok(())
     }
@@ -813,6 +843,14 @@ impl PhysicsWorld {
     /// Publish top-level bounds after a batch of scene edits. Queries during
     /// an edit use the same exact shapes without relying on old bounds.
     pub fn synchronize(&mut self) {
+        self.reindex();
+        self.work.reset();
+        self.dirty = false;
+    }
+
+    // Periodic repartitioning only changes BVH traversal order. It does
+    // not invalidate the conservative regions around the same leaves.
+    fn reindex(&mut self) {
         self.tree.rebuild(
             self.state
                 .slots
@@ -820,6 +858,6 @@ impl PhysicsWorld {
                 .enumerate()
                 .filter_map(|(i, s)| s.map(|b| (i, b.bounds()))),
         );
-        self.dirty = false;
+        self.work.reorder(&self.tree);
     }
 }

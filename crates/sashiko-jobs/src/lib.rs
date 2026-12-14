@@ -119,6 +119,35 @@ impl JobSystem {
         }
         SchedulerCounts::default()
     }
+    /// A scope containing a series of short, dependent scopes. The native
+    /// scheduler briefly retries after a job before parking. This trades
+    /// bounded extra CPU work for lower wake latency between joins.
+    /// The borrowing, completion and panic guarantees are those of [Self::scope].
+    /// Inline, web and Rayon backends use their normal scheduling.
+    ///
+    /// ```
+    /// use sashiko_jobs::JobSystem;
+    /// let mut v = [1, 2, 3, 4];
+    /// JobSystem::inline().batch(|b| {
+    ///     for _ in 0..3 {
+    ///         b.scope(|s| s.for_each_mut(&mut v, |x| *x *= 2));
+    ///     }
+    /// });
+    /// assert_eq!(v, [8, 16, 24, 32]);
+    /// ```
+    pub fn batch<'env, R>(
+        &'env mut self,
+        body: impl for<'s> FnOnce(&'s JobScope<'s, 'env>) -> R,
+    ) -> R {
+        let team = self.backend.team();
+        #[cfg(not(target_arch = "wasm32"))]
+        let _active = match team {
+            backend::Team::Workers(s) => Some(s.batch()),
+            _ => None,
+        };
+        scoped(team, body)
+    }
+
     /// Run the body on this host, then join all submissions and descendants.
     /// The first recorded job panic propagates after drain; a body panic takes precedence.
     pub fn scope<'env, R>(

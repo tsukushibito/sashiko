@@ -92,17 +92,34 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    #[inline]
     pub fn new(pose: Pose3) -> Self {
+        if pose.rotation == sashiko_math::Rotation3::IDENTITY {
+            return Self {
+                center: pose.translation,
+                axes: AXES,
+            };
+        }
         let [x, y, z, w] = <[f32; 4]>::from(pose.rotation);
-        let v = Vec3::new(x, y, z);
-        let axes = AXES.map(|e| {
-            let t = v.cross(e) * 2.;
-            e + t * w + v.cross(t)
-        });
+        // Rotate the three basis vectors with the same ordered cross
+        // products, omitting the terms multiplied by zero.
+        let [xx, yy, zz] = [x + x, y + y, z + z];
+        let axes = [
+            Vec3::new(1. + (-y * yy - z * zz), zz * w + x * yy, -yy * w + x * zz),
+            Vec3::new(-zz * w + y * xx, 1. + (-z * zz - x * xx), xx * w + y * zz),
+            Vec3::new(yy * w + z * xx, -xx * w + z * yy, 1. + (-x * xx - y * yy)),
+        ];
         Self {
             center: pose.translation,
             axes,
         }
+    }
+
+    #[inline]
+    pub fn aligned_on(self, i: usize) -> bool {
+        self.axes[i] == AXES[i]
+            && self.axes[(i + 1) % 3][i] == 0.
+            && self.axes[(i + 2) % 3][i] == 0.
     }
 
     pub fn rotate(self, v: Vec3) -> Vec3 {
