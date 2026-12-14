@@ -75,6 +75,7 @@ pub struct VirtualInput<A> {
     limit: usize,
     pending: VecDeque<Timed<A>>,
     recording: Option<Tape<A>>,
+    upload: Option<Tape<A>>,
     playing_until: Option<u64>,
 }
 
@@ -89,6 +90,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
             tick: 0,
             pending: VecDeque::with_capacity(capacity),
             recording: None,
+            upload: None,
             playing_until: None,
         }
     }
@@ -138,7 +140,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
     /// Equal timestamps are stable. Reserve recording space when accepting
     /// the event so that consuming a tick can never produce a partial tape.
     pub fn schedule(&mut self, tick: u64, event: Event<A>) -> Result<(), InputError> {
-        if self.playing_until.is_some() {
+        if self.playing_until.is_some() || self.upload.is_some() {
             return Err(InputError::Busy);
         }
         if tick <= self.tick {
@@ -165,6 +167,7 @@ impl<A: Eq + Copy> VirtualInput<A> {
             return Err(InputError::Capacity);
         }
         self.playing_until = None;
+        self.upload = None;
         self.pending.clear();
         self.devices.reset_virtual();
         if self.recording() {
@@ -175,7 +178,11 @@ impl<A: Eq + Copy> VirtualInput<A> {
 
     /// Start from neutral device state at an explicit setup boundary.
     pub fn record(&mut self) -> Result<(), InputError> {
-        if self.recording() || self.playing_until.is_some() || !self.pending.is_empty() {
+        if self.recording()
+            || self.playing_until.is_some()
+            || self.upload.is_some()
+            || !self.pending.is_empty()
+        {
             return Err(InputError::Busy);
         }
         self.devices.reset_virtual();
@@ -193,10 +200,55 @@ impl<A: Eq + Copy> VirtualInput<A> {
         self.recording.take().ok_or(InputError::NotRecording)
     }
 
+    /// Stage large tapes without relaxing the transport's message limit.
+    /// Offset counts events, not ticks. Validate the entire sequence only
+    /// when committing the final part. Reset aborts an interrupted upload.
+    pub fn replay_chunk(
+        &mut self,
+        offset: usize,
+        part: Tape<A>,
+        more: bool,
+    ) -> Result<(), InputError> {
+        if self.recording() || self.playing_until.is_some() || !self.pending.is_empty() {
+            return Err(InputError::Busy);
+        }
+        if offset == 0 && !more {
+            return self.replay(&part);
+        }
+        if part.events.is_empty() || self.upload.as_ref().map_or(0, |u| u.events.len()) != offset {
+            return Err(InputError::InvalidTape);
+        }
+        if part.events.len() > self.limit - offset {
+            return Err(InputError::Capacity);
+        }
+        if part.hz != self.hz || part.version != 1 {
+            return Err(InputError::InvalidTape);
+        }
+        let upload = self.upload.get_or_insert_with(|| Tape {
+            hz: self.hz,
+            version: 1,
+            ticks: part.ticks,
+            events: Vec::with_capacity(self.limit),
+        });
+        if part.ticks != upload.ticks {
+            return Err(InputError::InvalidTape);
+        }
+        upload.events.extend(part.events);
+        if more {
+            return Ok(());
+        }
+        let tape = self.upload.take().unwrap();
+        self.replay(&tape)
+    }
+
     /// Validate the entire tape before replacing device state. Timings on
     /// disk are relative to the beginning of the recording.
     pub fn replay(&mut self, tape: &Tape<A>) -> Result<(), InputError> {
-        if self.recording() || self.playing_until.is_some() || !self.pending.is_empty() {
+        if self.recording()
+            || self.playing_until.is_some()
+            || self.upload.is_some()
+            || !self.pending.is_empty()
+        {
             return Err(InputError::Busy);
         }
         let end = self

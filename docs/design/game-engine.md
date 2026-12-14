@@ -168,7 +168,7 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ### 固定更新の入力
 
-[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](../../examples/echoes-of-the-valley/src/desktop/controls.rs)
+[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](../../examples/echoes-of-the-valley/src/controls.rs)・[操作の記録と状態の照合](../guides/examples.md#valley-input-qa)
 
 マウス位置はクライアント領域の物理ピクセルで、未取得時は `None`。相対移動は `motion()`、行とピクセルを別々に累積したスクロールは `wheel()` で読む。`sample` のコールバックは読み取り専用で、終了時に `actions()` の押下・解放と両方の移動量をまとめて消費する。ドラッグを扱う UI は `PointerCapture` に対象と開始ボタンを保存し、同じボタンの解放または `Cancel` まで領域外でもその対象に送る。フォーカス喪失時は UI のキャプチャをキャンセルし、デバイス側も保留中の変化・位置・軸値を破棄する。
 

@@ -109,7 +109,13 @@ pub enum Command {
     #[serde(rename = "input.stop")]
     Stop,
     #[serde(rename = "input.replay")]
-    Replay { tape: Value },
+    Replay {
+        tape: Value,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default)]
+        more: bool,
+    },
 }
 
 /// Return a VirtualInput from World::input and sample it exactly once per
@@ -196,12 +202,16 @@ impl<A: Eq + Copy + Serialize + DeserializeOwned> InputPort for VirtualInput<A> 
                 let tape = self.stop().map_err(code)?;
                 return serde_json::to_value(tape).map_err(|_| "BAD_TAPE");
             }
-            Replay { tape } => {
-                let tape = serde_json::from_value(tape).map_err(|_| "BAD_TAPE")?;
-                self.replay(&tape).map_err(code)?;
-                return Ok(
-                    json!({"ticks":tape.ticks,"end_tick":(self.tick()+tape.ticks).to_string()}),
-                );
+            Replay { tape, offset, more } => {
+                let tape: sashiko_input::automation::Tape<A> =
+                    serde_json::from_value(tape).map_err(|_| "BAD_TAPE")?;
+                let ticks = tape.ticks;
+                let count = tape.events.len();
+                self.replay_chunk(offset, tape, more).map_err(code)?;
+                if more {
+                    return Ok(json!({"state":"receiving","offset":offset+count}));
+                }
+                return Ok(json!({"ticks":ticks,"end_tick":(self.tick()+ticks).to_string()}));
             }
         };
         let tick = at.unwrap_or(self.tick().checked_add(1).ok_or("CAPACITY")?);

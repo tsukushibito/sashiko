@@ -1721,6 +1721,10 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 | `input.record` / `input.stop` / `input.replay` | 予約のない状態で記録を開始。`stop` の `result` を保存し、同じ初期状態で `replay` の `tape` に渡す。再生の予約後は `ticks` 回進める。記録は操作の相対時刻と順序を保存する。 |
 | `capture` / `job` | 対応ホストで停止中に `{"id":"c","op":"capture","request":{"action":"screenshot"}}` を送り、`job` に応答のジョブ ID を指定する。終了まで `step` と `resume` は `CAPTURE_PENDING` になる。 |
 
+記録の `version` は 1。`hz` と `ticks` は記録全体の更新周波数と長さ、`events` の各 `tick` は記録開始から数えて 1 以上です。`input.stop` は確定済みの範囲だけを返し、未来の予約は残ります。記録中の `input.reset` は次の tick にリセットを記録します。再生中は追加入力を `INPUT_BUSY` で拒否し、最終 tick の消費後にデバイスを中立に戻します。
+
+再生要求が 16 KiB を超える場合は `tape.events` を分割し、各要求に同じ `version`、`hz`、`ticks` を含めます。`input.replay` の `tape` と同じ階層に送信済みのイベント数 `offset`（初回 0）と後続の有無 `more` を指定します。途中の応答は次の `offset` を返します。`more:false` で全件の検査に成功した時点で予約が確定し、`end_tick` を返します。中断した受信は `input.reset` で破棄できます。[「残響の谷」の送信例とゲーム状態の照合](examples.md#valley-input-qa)
+
 ### ビルドと受け入れ
 
 `live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../tools/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)

@@ -410,6 +410,15 @@ jobs:
           cargo build --locked -p inspector-door --features live-inspector
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/inspect/verify.py $binary --shipping $shipping
+      - name: Replay virtual devices and menu input in a fresh Valley process
+        if: matrix.backend == 'cpu'
+        shell: pwsh
+        run: |
+          cargo build --locked -p echoes-of-the-valley --features qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $output = Join-Path $env:RUNNER_TEMP "valley-input"
+          python -B tools/inspect/valley.py "target/debug/echoes-of-the-valley$suffix" $output
       - name: Verify scene editing, writer recovery and cooked clip sampling
         if: matrix.backend == 'cpu'
         shell: pwsh

@@ -162,8 +162,13 @@ impl<W: World> Session<W> {
     pub fn is_paused(&self) -> bool {
         self.paused
     }
-    pub fn set_paused(&mut self, pause: bool) {
+    /// Resuming follows the same capture and update guards as an NDJSON request.
+    pub fn set_paused(&mut self, pause: bool) -> Result<()> {
+        if !pause {
+            self.can_advance()?;
+        }
         self.paused = pause;
+        Ok(())
     }
     pub fn with_jobs(mut self, jobs: crate::jobs::Jobs) -> Self {
         self.jobs = Some(jobs);
@@ -220,11 +225,23 @@ impl<W: World> Session<W> {
         self.journal.entries.capacity() * std::mem::size_of::<Record<W::Facts>>()
     }
 
-    /// Commit one tick, then resolve waiting conditions before any subsequent tick.
-    pub fn step(&mut self) -> Result<()> {
+    fn can_advance(&self) -> Result<()> {
         if let Some(reason) = self.failed {
             return Err(reason);
         }
+        if self
+            .jobs
+            .as_ref()
+            .is_some_and(crate::jobs::Jobs::screenshot_pending)
+        {
+            return Err("CAPTURE_PENDING");
+        }
+        Ok(())
+    }
+
+    /// Commit one tick, then resolve waiting conditions before any subsequent tick.
+    pub fn step(&mut self) -> Result<()> {
+        self.can_advance()?;
         self.journal.tick = self.journal.tick.checked_add(1).ok_or("CAPACITY")?;
         if let Err(reason) = self.world.step(&mut Journal {
             history: &mut self.journal,
@@ -446,14 +463,6 @@ impl<W: World> Session<W> {
         }
         let id = &request.id;
         match request.operation {
-            Operation::Resume | Operation::Step { .. }
-                if self
-                    .jobs
-                    .as_ref()
-                    .is_some_and(crate::jobs::Jobs::screenshot_pending) =>
-            {
-                Err("CAPTURE_PENDING")
-            }
             Operation::Input(command) => self.world.input().ok_or("UNSUPPORTED")?.command(command),
             Operation::Hello => {
                 let mut operations = vec![
@@ -599,7 +608,7 @@ impl<W: World> Session<W> {
                 Ok(self.status())
             }
             Operation::Resume => {
-                self.paused = false;
+                self.set_paused(false)?;
                 Ok(self.status())
             }
         }

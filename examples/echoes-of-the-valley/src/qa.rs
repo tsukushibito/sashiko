@@ -1,0 +1,257 @@
+//! Development-only inspection of the same menu, commands and 60 Hz game.
+use crate::{
+    controls::{self, Act, Command},
+    menu::{Effect, Menu, Page, Settings},
+};
+use echoes_of_the_valley::{Game, Input, Progress};
+use sashiko::{
+    input::automation::VirtualInput,
+    inspect::{
+        Event, EventSchema, Field, Journal, Kind, Object, ObjectId, Schema, Value, World,
+        input::InputPort, serve_stdio,
+    },
+};
+use std::{
+    error::Error,
+    time::{Duration, Instant},
+};
+
+pub trait Host {
+    fn game(&self) -> &Game;
+    fn menu(&self) -> &Menu;
+    fn apply(&mut self, cmd: Command, pad: bool) -> Result<(), Box<dyn Error>>;
+}
+
+pub struct Playback<H> {
+    pub host: H,
+    devices: VirtualInput<Act>,
+}
+
+impl<H> Playback<H> {
+    pub fn new(host: H) -> Self {
+        Self {
+            host,
+            devices: VirtualInput::new(controls::devices(), 60.try_into().unwrap(), 4096),
+        }
+    }
+}
+
+// Input ticks continue through menus. Game::clock only advances in play.
+// A temporarily unavailable floor is not a second input opportunity.
+pub fn tick(game: &mut Game, input: Input) -> Result<(), Box<dyn Error>> {
+    let start = Instant::now();
+    while !game.tick(input) {
+        if start.elapsed() > Duration::from_secs(15) {
+            return Err("terrain did not become ready for the requested tick".into());
+        }
+        std::thread::yield_now();
+    }
+    Ok(())
+}
+
+const fn field(id: &'static str, kind: Kind, description: &'static str) -> Field {
+    Field {
+        id,
+        kind,
+        description,
+        unit: None,
+    }
+}
+
+impl<H: Host> World for Playback<H> {
+    type Facts = ();
+    fn input(&mut self) -> Option<&mut dyn InputPort> {
+        Some(&mut self.devices)
+    }
+    fn schemas(&self) -> &'static [Schema] {
+        const PLAYER: &[Schema] = &[Schema {
+            id: "Player",
+            version: 1,
+            description: "Traveler and current controls",
+            fields: &[
+                field("page", Kind::Text, "Active menu or play"),
+                field("row", Kind::Number, "Zero-based menu row"),
+                field("item", Kind::Text, "Label of the focused item"),
+                field("pad", Kind::Bool, "Gamepad prompts active"),
+                field("volume", Kind::Number, "Volume setting"),
+                field("sensitivity", Kind::Number, "Camera sensitivity"),
+                field("high", Kind::Bool, "High quality setting"),
+                field("clock", Kind::Number, "Simulation ticks since spawn"),
+                field("x", Kind::Number, "Feet X in metres"),
+                field("y", Kind::Number, "Feet Y in metres"),
+                field("z", Kind::Number, "Feet Z in metres"),
+                field("yaw", Kind::Number, "Camera yaw in radians"),
+                field("pitch", Kind::Number, "Camera pitch in radians"),
+                field("rolling", Kind::Number, "Remaining dodge ticks"),
+                field("grounded", Kind::Bool, "Standing on a collider"),
+                field("hp", Kind::Number, "Health"),
+                field("checkpoint", Kind::Number, "Latest checkpoint"),
+                field("won", Kind::Bool, "Completed the return"),
+            ],
+            events: &[
+                EventSchema {
+                    id: "page_changed",
+                    description: "Changed page",
+                    fields: &[],
+                },
+                EventSchema {
+                    id: "dodge_started",
+                    description: "Started rolling",
+                    fields: &[],
+                },
+            ],
+        }];
+        PLAYER
+    }
+    fn find(
+        &self,
+        kind: Option<&str>,
+        offset: usize,
+        limit: usize,
+        visit: &mut dyn FnMut(Object<'_>),
+    ) {
+        if offset == 0 && limit > 0 && kind.is_none_or(|k| k == "Player") {
+            visit(Object {
+                id: 1,
+                kind: "Player",
+                name: "Traveler",
+            });
+        }
+    }
+    fn object_type(&self, id: ObjectId) -> Option<&'static str> {
+        (id == 1).then_some("Player")
+    }
+    fn read(&self, id: ObjectId, field: &str) -> Option<Value<'_>> {
+        self.object_type(id)?;
+        let g = self.host.game();
+        let m = self.host.menu();
+        use Value::*;
+        Some(match field {
+            "page" => Text(match m.page {
+                Page::Title => "title",
+                Page::Play => "play",
+                Page::Pause => "pause",
+                Page::Help => "help",
+                Page::Options => "options",
+                Page::Confirm => "confirm",
+                Page::End => "end",
+                Page::Defeat => "defeat",
+            }),
+            "row" => Number(m.row as f64),
+            "item" => Text(m.items().get(m.row).map_or("", |i| i.label())),
+            "pad" => Bool(m.pad),
+            "volume" => Number(m.settings.volume.into()),
+            "sensitivity" => Number(m.settings.sensitivity.into()),
+            "high" => Bool(m.settings.high),
+            "clock" => Number(g.clock as f64),
+            "x" => Number(g.player.x().into()),
+            "y" => Number(g.player.y().into()),
+            "z" => Number(g.player.z().into()),
+            "yaw" => Number(g.yaw.into()),
+            "pitch" => Number(g.pitch.into()),
+            "rolling" => Number(g.motion.rolling().into()),
+            "grounded" => Bool(g.motion.support().is_some()),
+            "hp" => Number(g.hp.into()),
+            "checkpoint" => Number(g.progress.checkpoint.into()),
+            "won" => Bool(g.progress.won),
+            _ => return None,
+        })
+    }
+    fn step(&mut self, journal: &mut Journal<()>) -> Result<(), &'static str> {
+        let page = self.host.menu().page;
+        let rolling = self.host.game().motion.rolling();
+        let sensitivity = self.host.menu().settings.sensitivity;
+        let (command, pad) = self
+            .devices
+            .advance(|d| (controls::command(d, sensitivity), d.using_gamepad()));
+        self.host.apply(command, pad).map_err(|e| {
+            eprintln!("QA update: {e}");
+            "UPDATE_FAILED"
+        })?;
+        let mut emit = |kind| {
+            journal.emit(Event {
+                kind,
+                subject: 1,
+                actor: None,
+                facts: (),
+            })
+        };
+        if self.host.menu().page != page {
+            emit("page_changed");
+        }
+        if rolling == 0 && self.host.game().motion.rolling() > 0 {
+            emit("dodge_started");
+        }
+        Ok(())
+    }
+}
+
+struct Headless {
+    game: Game,
+    menu: Menu,
+    saved: Progress,
+}
+
+impl Host for Headless {
+    fn game(&self) -> &Game {
+        &self.game
+    }
+    fn menu(&self) -> &Menu {
+        &self.menu
+    }
+    fn apply(&mut self, cmd: Command, pad: bool) -> Result<(), Box<dyn Error>> {
+        let menu = &mut self.menu;
+        menu.pad = pad;
+        match menu.route(&cmd) {
+            Effect::Start(new) => {
+                if new {
+                    self.saved = Progress::default();
+                }
+                self.game = Game::new(self.saved);
+                menu.has_save = true;
+                menu.show(if self.saved.won {
+                    Page::End
+                } else {
+                    Page::Play
+                });
+            }
+            Effect::Play => {
+                tick(&mut self.game, cmd.input)?;
+                self.saved = self.game.progress;
+                if self.game.dead > 0 {
+                    menu.show(Page::Defeat);
+                }
+                if self.game.progress.won {
+                    menu.show(Page::End);
+                }
+            }
+            Effect::Stay | Effect::Settings => {}
+            Effect::Exit => return Err("close the inspection stream to quit".into()),
+        }
+        Ok(())
+    }
+}
+
+pub fn headless() -> Result<(), Box<dyn Error>> {
+    let mut game = Game::new(Progress::default());
+    for _ in 0..12 {
+        tick(&mut game, Input::default())?;
+    }
+    game.view = game.camera_at_title();
+    let host = Headless {
+        game,
+        saved: Progress::default(),
+        menu: Menu {
+            #[cfg(all(windows, feature = "editor"))]
+            editor: None,
+            page: Page::Title,
+            from: Page::Title,
+            row: 0,
+            pad: false,
+            settings: Settings::default(),
+            has_save: false,
+        },
+    };
+    serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
+    Ok(())
+}

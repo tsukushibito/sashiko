@@ -6,7 +6,7 @@ use super::{
 use echoes_of_the_valley::{Game, valley::*};
 use sashiko::{authoring::EditHistory, math::Vec3, space::OrbitView};
 
-pub(super) struct Editor {
+pub(crate) struct Editor {
     pub active: bool,
     pub selection: String,
     pub coordinates: String,

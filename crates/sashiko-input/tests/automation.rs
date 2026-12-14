@@ -215,3 +215,48 @@ fn reset_cancels_future_events_and_is_itself_replayable() {
     assert!(v.advance(held));
     assert!(!v.advance(held));
 }
+
+#[test]
+fn chunked_import_never_applies_a_prefix_or_overruns_capacity() {
+    let mut v = controller(2);
+    v.record().unwrap();
+    v.schedule(
+        1,
+        Action {
+            action: 1,
+            down: true,
+        },
+    )
+    .unwrap();
+    v.schedule(
+        2,
+        Action {
+            action: 1,
+            down: false,
+        },
+    )
+    .unwrap();
+    v.advance(|_| ());
+    v.advance(|_| ());
+    let mut first = v.stop().unwrap();
+    let whole = first.clone();
+    let mut last = whole.clone();
+    last.events = first.events.split_off(1);
+    let held = |d: &DeviceInput<u8>| d.actions().held(1);
+    v.replay_chunk(0, first.clone(), true).unwrap();
+    assert_eq!(v.replay_chunk(1, whole, false), Err(InputError::Capacity));
+    assert_eq!(
+        v.replay_chunk(2, last.clone(), false),
+        Err(InputError::InvalidTape)
+    );
+    assert!(!v.advance(held));
+    v.reset().unwrap();
+    assert_eq!(
+        v.replay_chunk(1, last.clone(), false),
+        Err(InputError::InvalidTape)
+    );
+    v.replay_chunk(0, first, true).unwrap();
+    v.replay_chunk(1, last, false).unwrap();
+    assert!(v.advance(held));
+    assert!(!v.advance(held));
+}

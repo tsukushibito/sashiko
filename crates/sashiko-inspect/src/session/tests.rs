@@ -293,7 +293,7 @@ fn batch_stops_at_wait_boundary_and_unregistered_hosts_reject_input() {
         "1"
     );
     assert_eq!(s.request(batch(), now).unwrap()["tick"], "6");
-    s.set_paused(false);
+    s.set_paused(false).unwrap();
     assert_eq!(s.request(batch(), now), Err("RUNNING"));
 }
 
@@ -320,11 +320,15 @@ fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
             json!({"id":"q","op":"capture","request":{"action":"screenshot","view":"main","stage":"final_color"}}),
         )
     };
-    s.set_paused(false);
+    s.set_paused(false).unwrap();
     assert_eq!(s.request(capture(), now), Err("RUNNING"));
-    s.set_paused(true);
+    s.set_paused(true).unwrap();
     assert_eq!(s.request(capture(), now).unwrap()["requested_tick"], "0");
+    assert_eq!(s.step(), Err("CAPTURE_PENDING"));
     let ticket = s.jobs().unwrap().take().unwrap();
+    assert_eq!(s.set_paused(false), Err("CAPTURE_PENDING"));
+    assert!(s.is_paused());
+    assert_eq!(s.tick(), ticket.requested_tick);
     for name in ["step", "resume"] {
         assert_eq!(
             s.request(op(json!({"id":"s","op":name})), now),

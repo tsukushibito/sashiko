@@ -127,6 +127,50 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 木や岩などを追加できるのは 32 個までです。街道や遺跡では木や岩を置けない場所があります。地形と配置の保存先はユーザーディレクトリの `layout/data.json` です。通常版を `echoes-of-the-valley.exe --layout` で起動すると、保存した地形と配置で遊べます。編集した谷の進行は `playtest` に保存し、通常の `journey` と分けています。`--user` を使うときは両方に同じパスを渡してください。
 
+<a id="valley-input-qa"></a>
+
+### Codex から入力を送り、同じ操作を再現する
+
+[QA クライアント](../../tools/inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
+
+```powershell
+$qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-wxvc.4"
+$game = "./target/release/echoes-of-the-valley.exe"
+cargo build --locked --release -p echoes-of-the-valley --features qa
+python -B tools/inspect/valley.py $game "$qa/cpu"
+python -B tools/inspect/valley.py $game "$qa/cpu" --replay-only
+```
+
+初回は `tape.json` に入力、`checks.json` に 8 地点の状態を保存し、別プロセスで再生して全項目を比較します。`--replay-only` は保存済みの 2 ファイルを使い、比較だけを繰り返します。Linux では実行ファイル名の `.exe` を外してください。記録にはデバイスの操作、アクション、無操作の時間が含まれます。再生では初期状態、割り当て、感度を揃えます。下の通しプレイの `--record` はゲーム用に変換した操作と地形・配置を保存する別の形式です。
+
+Windows で画面も確認するには、[ソースから起動する](#ソースから起動する)の手順で作成した `$run/game` を指定します。
+
+```powershell
+cargo build --locked --release -p echoes-of-the-valley --features qa,capture
+python -B tools/inspect/valley.py $game "$qa/d3d12" --assets "$run/game"
+python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulkan
+```
+
+各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
+
+独自のシナリオではゲームを `--headless --inspect-stdio` で起動し、停止中に標準入力へ [Live Inspector の要求](development.md#input-inspector)を 1 行ずつ送ります。画面付きなら `--inspect-stdio --qa-dir <新規フォルダー> --assets <game> --small --mute` を指定します。親フォルダーは先に作成してください。実デバイスのゲーム入力を止め、通常のセーブと設定を使わずに開始します。標準入力を閉じて終了します。
+
+次の例の `PLAYER` は `find` の応答にある `result.objects[0].id` に置き換えてください。
+
+```jsonl
+{"id":"1","op":"hello"}
+{"id":"2","op":"find","kind":"Player"}
+{"id":"3","op":"input.key","key":"Enter","down":true}
+{"id":"4","op":"input.key","key":"Enter","down":false}
+{"id":"5","op":"step","ticks":13}
+{"id":"6","op":"input.action","action":"jump","down":true}
+{"id":"7","op":"input.action","action":"jump","down":false}
+{"id":"8","op":"step","ticks":8}
+{"id":"9","op":"read","object":"PLAYER","fields":["page","clock","y","grounded"]}
+```
+
+入力は 60 Hz で、タイトルや休息中も `step` の回数だけ進みます。ゲーム内の `clock` は休息中に止まります。`schema` で `Player` の項目を調べ、`page_changed` と `dodge_started` を `wait` や `watch` で観測できます。入力の予約と記録は合計 4,096 イベントまでです。`qa` を外した配布用ビルドは操作要求を受け付けません。[入力の設計](../design/game-engine.md#fixed-input)・[検証結果](../verification/current.md#valley-input-qa)
+
 ### 通しプレイを再現する
 
 GPU なしで以下を実行できます。自動操作はプレイヤーと同じ固定更新に移動・共鳴などの入力を渡します。二度目は保存した入力を読み、帰還と完了 tick を確認します。`--record` は新規ファイルを指定します。`--layout --record` なら地形の差分と追加物の配置も記録します。再生時は `--replay` だけで記録時の地形と配置を復元し、ディスク上の配置には書き込みません。`--layout` も指定した場合は、現在の配置と記録が一致しなければ開始前に停止します。

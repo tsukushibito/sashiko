@@ -1,11 +1,17 @@
 use echoes_of_the_valley::Input;
-use sashiko::{
-    input::{Button, DeviceInput, key, pad},
-    window::{KeyCode, WindowInput},
-};
+use sashiko::input::{Button, DeviceInput, key, pad};
+#[cfg(all(windows, feature = "desktop"))]
+use sashiko::window::{KeyCode, WindowInput};
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "qa",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
 pub enum Act {
+    #[cfg(all(windows, feature = "desktop"))]
     ReloadPost,
+    #[cfg(all(windows, feature = "desktop"))]
     TogglePost,
     Left,
     Right,
@@ -21,32 +27,37 @@ pub enum Act {
     Pause,
     Confirm,
     Back,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Terrain,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Toggle,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Cycle,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Rotate,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Scale,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Undo,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Redo,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Save,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Load,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Remove,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     Debug,
 }
 use Act::*;
+#[cfg(all(windows, feature = "desktop"))]
 pub type Controls = WindowInput<Act>;
+#[cfg(all(windows, feature = "desktop"))]
 pub fn controls() -> Controls {
+    WindowInput::new(devices(), KeyCode::F12)
+}
+pub fn devices() -> DeviceInput<Act> {
     let bindings = [
         (key::A, Left),
         (key::D, Right),
@@ -64,29 +75,31 @@ pub fn controls() -> Controls {
         (Button::Mouse(0), Echo),
         (Button::Mouse(2), Lock),
         (key::E, Use),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::T, Terrain),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::M, Toggle),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::C, Cycle),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::Q, Rotate),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::R, Scale),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::Z, Undo),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::Y, Redo),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::P, Save),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::L, Load),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::X, Remove),
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         (key::V, Debug),
+        #[cfg(all(windows, feature = "desktop"))]
         (Button::Key(63), ReloadPost),
+        #[cfg(all(windows, feature = "desktop"))]
         (Button::Key(64), TogglePost),
         (key::TAB, Guide),
         (key::ESCAPE, Pause),
@@ -108,14 +121,16 @@ pub fn controls() -> Controls {
         (pad::SOUTH, Confirm),
         (pad::EAST, Back),
     ];
-    WindowInput::new(DeviceInput::new(&bindings), KeyCode::F12)
+    DeviceInput::new(&bindings)
 }
 #[derive(Default)]
 pub struct Command {
     pub input: Input,
-    #[cfg(feature = "editor")]
+    #[cfg(all(windows, feature = "editor"))]
     pub tool: Option<Act>,
+    #[cfg(all(windows, feature = "desktop"))]
     pub reload_post: bool,
+    #[cfg(all(windows, feature = "desktop"))]
     pub toggle_post: bool,
     pub pause: bool,
     pub back: bool,
@@ -123,6 +138,7 @@ pub struct Command {
     pub row: i32,
     pub adjust: i32,
 }
+#[cfg(all(windows, feature = "desktop"))]
 pub fn sample(input: &mut Controls, sensitivity: u8) -> Command {
     input.devices.sample(|d| command(d, sensitivity))
 }
@@ -148,13 +164,15 @@ pub fn command(dev: &DeviceInput<Act>, sensitivity: u8) -> Command {
             guide: b.held(Guide),
             lock: b.pressed(Lock),
         },
-        #[cfg(feature = "editor")]
+        #[cfg(all(windows, feature = "editor"))]
         tool: [
             Toggle, Terrain, Cycle, Rotate, Scale, Undo, Redo, Save, Load, Remove, Debug,
         ]
         .into_iter()
         .find(|a| b.pressed(*a)),
+        #[cfg(all(windows, feature = "desktop"))]
         reload_post: b.pressed(ReloadPost),
+        #[cfg(all(windows, feature = "desktop"))]
         toggle_post: b.pressed(TogglePost),
         pause: b.pressed(Pause),
         back: b.pressed(Back),
@@ -164,7 +182,7 @@ pub fn command(dev: &DeviceInput<Act>, sensitivity: u8) -> Command {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows, feature = "desktop"))]
 mod tests {
     use super::*;
     use sashiko::{input::PadState, math::Vec2, window::WindowControls};
