@@ -905,6 +905,10 @@ engineのupload jobは固定staging容量・cache atom整列・未回収submissi
 
 ## Windows Presentation
 
+`WindowRenderer::new_configured` は `WindowRendererConfig` で描画・転送の Graph 枠数と `PresentationConfig` を別々に受け取る。出力画像の予約とネイティブの提示枠には同じ `presentation.max_frames` を使い、リサイズと撮影の再準備でもこの枠数を引き継ぐ。既定は提示 2 枠、希望画像数 3、FIFO。
+
+「残響の谷」の Vulkan では Graph を 2 枠に保ち、提示を 1 枠にする。描画と区画転送を重ねられる一方、前の提示が残っているときは次の描画結果を保持して `NotReady` を返す。再試行中は同じ画像を使う。描画の再投入、入力の再消費、追加の GPU 待機は発生しない。既存の描画完了と提示フェンスの両方を確認してから枠を再利用する。枠を絞ると高負荷時には先行投入の余地が減るため、[RTX 3060 の走行結果](../verification/current.md#valley-pacing)を他の用途の既定値に広げていない。
+
 ウィンドウのリサイズなど描画資源の再構成では、表示用の結果とソースの利用が終わった後、[受理済みのアセット転送](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)の結果も回収してから Graph の作業領域を入れ替える。転送結果にも実行枠の利用権が残るため、描画の完了だけでは再構成できない。取消済みの転送も対象とし、続行中の候補は同じキューで次の更新から再開する。通常の描画や区画更新は待ち時間ゼロで完了を調べる。D3D12 と共通の [WindowRenderer](../../crates/sashiko-renderer/src/frame/window.rs) で処理し、追加のデバイス全体のアイドル待ちは行わない。
 
 自動露出のウィンドウは各フレームの 1×1 順応画像を予約済み領域に転送し、通常の退役時に readback を消費する。描画時は最後に完了した EV を使う。GPU 側の順応履歴はキュー上で更新し、PreExposure の決定のために追加の fence 待機を行わない。[露出の設計](implementation-policy.md#ゲームカメラの露出と表示変換)
@@ -989,7 +993,12 @@ EXT maintenance1を必須にしたため、画像ごとのbinary再利用に頼�
 present fenceのsignalは画面への表示完了そのものではない。
 Swapchainの破棄には、その世代への全presentと通常GPU参照の終了が必要になる。
 
-`present`はacquire前にRuntime実行枠を予約し、acquireはtimeout 0とする。
+`present` は表示元の検査と完了のポーリングを経て、再利用可能な提示枠を選ぶ。
+全枠が使用中なら、Runtime の実行枠を借りる前に `NotReady` を返す。未使用でも実行枠を返すときに
+コマンドプールとフェンスをリセットするため、再試行ごとの貸し出しを避ける。
+提示枠を選べたら、枠の書き換えや画像の取得より前に実行枠を予約する。
+実行枠が足りなければ従来の容量エラーを返し、取得済み画像や未消費のセマフォを残さない。
+acquire の timeout は 0 とする。
 容量不足、`NotReady`、ゼロextentの`Suspended`で通常frameに暗黙waitを加えない。
 実行枠はGraphと表示で共有するため、両submitの使用数を見た明示的なbackpressureが必要である。
 `PresentationConfig::vsync`は既定trueでFIFO、falseでIMMEDIATEを要求する。

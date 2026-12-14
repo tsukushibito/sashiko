@@ -2,7 +2,7 @@ use super::geometry::*;
 use echoes_of_the_valley::{Game, valley::*};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
-    Frame, WindowRenderer,
+    Frame, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::{
         graph::ImageDesc,
@@ -239,6 +239,7 @@ impl View {
         folder: &Path,
         window: Arc<sashiko::window::NativeWindow>,
         backend: RuntimeConfig,
+        window_config: WindowRendererConfig,
         camera: CameraView,
         fxaa: bool,
         mut post: Post,
@@ -347,7 +348,7 @@ impl View {
             camera,
             config,
             assets,
-            2usize.try_into()?,
+            window_config,
             |_| Ok(()),
         )?;
         let maps = Maps::load(folder, &mut renderer, fx.as_ref())?;

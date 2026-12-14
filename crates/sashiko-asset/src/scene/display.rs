@@ -389,7 +389,7 @@ impl DisplayScene {
             camera,
             config,
             assets,
-            frames,
+            sashiko_renderer::WindowRendererConfig::new(frames),
             |_| Ok(()),
         )?;
         scene.agx_lut = None;

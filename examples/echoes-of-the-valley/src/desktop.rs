@@ -6,7 +6,7 @@ use sashiko::{
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
 use sashiko_renderer::{
-    WindowRenderer,
+    WindowRenderer, WindowRendererConfig,
     core::{PresentOutcome, runtime::RuntimeConfig},
     pipeline::{PipelineResult as Result, ViewId},
 };
@@ -537,8 +537,9 @@ fn report(samples: &mut [f64]) {
     }
     samples.sort_by(f64::total_cmp);
     let n = samples.len();
+    let slow = n - samples.partition_point(|&ms| ms <= 25.);
     println!(
-        "{n} frames  {:.1} fps  median {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms",
+        "{n} frames  {:.1} fps  median {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms  >25 ms {slow}",
         1000. * n as f64 / samples.iter().sum::<f64>(),
         samples[n / 2],
         samples[n * 95 / 100],
@@ -604,11 +605,23 @@ pub fn run() -> Result<()> {
     let limit = arg("--frames")
         .map(|s| s.to_string_lossy().parse::<usize>())
         .transpose()?;
+    // Keep two Graph slots for streaming. Pace Vulkan FIFO at the presenter
+    // so the next draw can be recorded while the previous present retires.
+    let mut window_config = WindowRendererConfig::new(2usize.try_into()?);
     let backend = if has("--vulkan") {
+        window_config.presentation.max_frames = 1;
         RuntimeConfig::Vulkan(Default::default())
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
+    if has("--present-frames") {
+        window_config.presentation.max_frames =
+            match arg("--present-frames").as_deref().and_then(|v| v.to_str()) {
+                Some("1") => 1,
+                Some("2") => 2,
+                _ => return Err("--present-frames expects 1 or 2".into()),
+            };
+    }
     #[cfg(feature = "capture")]
     println!(
         "XInput slot 0 connected: {}",
@@ -679,6 +692,7 @@ pub fn run() -> Result<()> {
         &root,
         native.clone(),
         backend,
+        window_config,
         camera,
         has("--fxaa"),
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,

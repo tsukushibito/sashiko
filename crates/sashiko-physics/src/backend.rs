@@ -32,7 +32,7 @@ pub use independent::IndependentBox;
 pub use query::RayQuery;
 pub use snapshot::WorldSnapshot;
 use solver::{Manifold, Workspace};
-pub use terrain::HeightGrid;
+pub use terrain::{HeightGrid, PreparedStaticMesh};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bodies {
@@ -462,15 +462,15 @@ impl PhysicsWorld {
         self.insert(pose, Shape::Box(half), mass, inertia, None)
     }
 
-    /// Asset preparation is a load boundary. Vertices are mesh-local.
+    /// Prepare mesh-local triangles at a load boundary. Use [`PreparedStaticMesh`]
+    /// to build the index on a loader thread, then install at a tick boundary.
     pub fn add_static_mesh(
         &mut self,
         pose: Pose3,
         vertices: &[Vec3],
         triangles: &[[u32; 3]],
     ) -> Result<(BodyId, ColliderId), PhysicsError> {
-        let mesh = Arc::new(Mesh::prepare(vertices, triangles)?);
-        self.insert(pose, Shape::Mesh(mesh.bounds), 0., Vec3::ZERO, Some(mesh))
+        PreparedStaticMesh::new(pose, vertices, triangles)?.install(self)
     }
 
     fn insert(

@@ -3,7 +3,7 @@ use sashiko::{
     math::{Pose3, Vec3},
     physics::{
         BodyId, BodyKind, ColliderId, HeightGrid, PhysicsCapacity, PhysicsConfig, PhysicsError,
-        PhysicsWorld,
+        PhysicsWorld, PreparedStaticMesh,
     },
     regions::{PublishError, RegionId, RegionLoader, Regions},
 };
@@ -216,24 +216,31 @@ impl Surface {
             props,
         })
     }
-    fn current(self: Arc<Self>, r: RegionId, layout: &Arc<Layout>) -> Arc<Self> {
-        if !Arc::ptr_eq(&self.layout, layout) && self.layout.changed(layout, r) {
-            Self::build(r, layout.clone())
-        } else {
-            self
-        }
-    }
 }
 
 struct Terrain {
     surface: Arc<Surface>,
+    collision: Result<PreparedStaticMesh, PhysicsError>,
     paths: Option<sashiko::space::NavMesh>,
 }
 impl Terrain {
     fn load(r: RegionId, layout: Arc<Layout>) -> Self {
+        let surface = Surface::build(r, layout);
         Self {
-            surface: Surface::build(r, layout),
+            collision: surface.grid.prepare_collision(),
+            surface,
             paths: (r == id(at(ARENA))).then(crate::sentinel::arena_paths),
+        }
+    }
+
+    // An edit may have overtaken a queued load. Replace both the visible
+    // surface and its collision shape before publishing either one.
+    fn current(self, r: RegionId, layout: &Arc<Layout>) -> Self {
+        let previous = &self.surface.layout;
+        if !Arc::ptr_eq(previous, layout) && previous.changed(layout, r) {
+            Self::load(r, layout.clone())
+        } else {
+            self
         }
     }
 }
@@ -251,8 +258,12 @@ impl Tile {
         terrain: Terrain,
         layout: &Arc<Layout>,
     ) -> Result<Self, PhysicsError> {
-        let surface = terrain.surface.current(r, layout);
-        let mut bodies = vec![surface.grid.install(physics)?.0];
+        let Terrain {
+            surface,
+            collision,
+            paths,
+        } = terrain.current(r, layout);
+        let mut bodies = vec![collision?.install(physics)?.0];
         let mut collider = |center: Vec3, half: Vec3| {
             if id(center) == r {
                 bodies.push(
@@ -274,7 +285,7 @@ impl Tile {
         layout.install(physics, r, &mut authored);
         Ok(Self {
             surface,
-            paths: terrain.paths,
+            paths,
             bodies,
             authored,
         })

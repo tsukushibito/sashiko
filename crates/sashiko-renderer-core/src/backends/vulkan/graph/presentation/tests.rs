@@ -669,9 +669,21 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
             &mut measurements,
             &mut observations,
         );
+        measurements.renderer(Phase::Setup, || {
+            assert!(presenter.wait_idle(WAIT).unwrap());
+            // Keep an owner of each presentation slot to force a retry
+            // independently of GPU speed. No execution lease should cycle.
+            let slots = &presenter.inner.as_ref().unwrap().slots;
+            let _held: [_; IN_FLIGHT] = std::array::from_fn(|i| Arc::clone(slots[i].slot()));
+            let before = runtime.execution.stats();
+            assert_eq!(
+                runtime.present(&mut presenter, &first.image).unwrap(),
+                PresentOutcome::NotReady
+            );
+            assert_eq!(runtime.execution.stats(), before);
+        });
         // Hold completed timing samples until their fixed capacity is full.
         // This refusal must happen before another native image acquisition.
-        measurements.renderer(Phase::Setup, || assert!(presenter.wait_idle(WAIT).unwrap()));
         let start = Instant::now();
         while first.presented != IN_FLIGHT {
             pump(&mut event_loop, &mut host, &mut measurements);

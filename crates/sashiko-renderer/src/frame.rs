@@ -32,7 +32,7 @@ mod window;
     feature = "presentation",
     any(feature = "vulkan", feature = "d3d12")
 ))]
-pub use window::WindowRenderer;
+pub use window::{WindowRenderer, WindowRendererConfig};
 
 #[cfg(all(
     windows,

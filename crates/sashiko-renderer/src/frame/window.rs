@@ -3,7 +3,7 @@ use super::{Frame, FrameDestination, Renderer};
 use crate::pipeline::{CameraView, PipelineResult, SceneAssets};
 use raw_window_handle::HasWindowHandle;
 use sashiko_renderer_core::{
-    PresentOutcome, PresentationMetrics, SubmissionMetrics,
+    PresentOutcome, PresentationConfig, PresentationMetrics, SubmissionMetrics,
     graph::ImageDesc,
     runtime::{FrameId, Runtime, RuntimeConfig, WindowPresenter, WindowReadiness},
 };
@@ -12,6 +12,24 @@ use std::{
     num::NonZeroUsize,
     time::{Duration, Instant},
 };
+
+/// Graph concurrency and presentation capacity are independent. For example,
+/// two Graph slots can overlap a draw and an upload while a single presentation
+/// slot limits how far the application can queue display requests.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowRendererConfig {
+    pub frames_in_flight: NonZeroUsize,
+    pub presentation: PresentationConfig,
+}
+
+impl WindowRendererConfig {
+    pub fn new(frames_in_flight: NonZeroUsize) -> Self {
+        Self {
+            frames_in_flight,
+            presentation: PresentationConfig::default(),
+        }
+    }
+}
 
 pub struct WindowRenderer {
     presenter: WindowPresenter,
@@ -114,18 +132,20 @@ impl WindowRenderer {
             camera,
             crate::pipeline::StandardConfig::new(camera.extent),
             assets,
-            frames_in_flight,
+            WindowRendererConfig::new(frames_in_flight),
             configure,
         )
     }
 
+    /// Reserve display sources and native presentation slots from the same
+    /// settings. Resizing or preparing capture keeps these reservations.
     pub fn new_configured(
         window: impl HasWindowHandle + 'static,
         mut backend: RuntimeConfig,
         camera: CameraView,
         config: crate::pipeline::StandardConfig,
         mut assets: SceneAssets<'_>,
-        frames_in_flight: NonZeroUsize,
+        window_config: WindowRendererConfig,
         configure: impl FnOnce(
             &mut sashiko_renderer_core::capacity::Preparation,
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
@@ -134,7 +154,10 @@ impl WindowRenderer {
         let frame_programs = std::mem::take(&mut assets.frame_programs);
         let mut config = config;
         config.display.get_or_insert_with(Default::default);
-        let presentation = sashiko_renderer_core::PresentationConfig::default();
+        let WindowRendererConfig {
+            frames_in_flight,
+            presentation,
+        } = window_config;
         let destination = FrameDestination::Window(presentation);
         let mut plan = Renderer::prepare(
             camera,

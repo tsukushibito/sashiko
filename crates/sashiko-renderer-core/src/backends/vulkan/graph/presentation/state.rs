@@ -1,5 +1,6 @@
 //! Graph-owned pending submissions and bounded Swapchain generation retirement.
 
+use crate::backends::vulkan::transfer::{ExecutionPool, ExecutionReservation};
 use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind};
 
 use super::*;
@@ -217,14 +218,18 @@ impl Inner {
         Ok(())
     }
 
-    pub(super) fn slot(
+    pub(super) fn reserve_slot(
         &mut self,
+        execution: &ExecutionPool,
         format: vk::Format,
         source: vk::ImageView,
-    ) -> Result<Option<usize>, RuntimeError> {
+    ) -> Result<Option<(usize, ExecutionReservation)>, RuntimeError> {
+        // Returning even an unused execution lease resets its command pool
+        // and fence. Avoid that work on every retry while all slots are busy.
         let Some(index) = self.slots.iter().position(SlotRecord::reusable) else {
             return Ok(None);
         };
+        let reservation = execution.reserve()?;
         let program = Arc::clone(
             self.programs
                 .iter()
@@ -235,7 +240,7 @@ impl Inner {
         // Arc ownership; the source is held by the caller's canonical lease.
         // Cached programs and source images belong to this runtime's Device.
         unsafe { self.slots[index].prepare(program, source) }?;
-        Ok(Some(index))
+        Ok(Some((index, reservation)))
     }
     pub(super) fn idle(&self) -> bool {
         self.pending.is_empty() && self.slots.iter().all(SlotRecord::idle)
