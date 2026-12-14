@@ -630,6 +630,7 @@ mod tests {
             tile.remove(&mut physics);
         }
         eprintln!("largest cumulative requests per cell, prepare and install: {largest:?}");
+        assert!(largest.iter().sum::<u64>() <= crate::streaming::COLLISION.cpu_bytes);
     }
 
     #[test]
