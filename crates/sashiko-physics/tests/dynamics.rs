@@ -583,3 +583,44 @@ fn a_redirected_box_stops_at_a_surface_outside_its_original_sweep() {
         assert!(world.pose(lower).unwrap().translation.y() >= 0.498);
     }
 }
+
+#[test]
+fn striking_a_sleeping_chain_wakes_the_whole_chain_and_preserves_momentum() {
+    for spinning in [false, true] {
+        let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        // Disconnected tumbling bodies select the whole-tick solver without
+        // applying any external force to the chain.
+        if spinning {
+            for i in 0..40 {
+                let id = insert(&mut w, Vec3::new(2. * i as f32, 5., 0.), false);
+                w.set_velocity(id, Vec3::ZERO, Vec3::X + Vec3::Z).unwrap();
+            }
+        }
+        let chain: Vec<_> = (0..32)
+            .map(|i| insert(&mut w, Vec3::X * i as f32, false))
+            .collect();
+        let incoming = insert(&mut w, -Vec3::X * 3., false);
+        for _ in 0..80 {
+            w.step().unwrap();
+        }
+        assert!(chain.iter().all(|&id| w.sleeping(id).unwrap()));
+        w.impulse(incoming, Vec3::X * 6.).unwrap();
+        let mut hit = false;
+        for _ in 0..50 {
+            w.step().unwrap();
+            // Unit boxes have unit mass. Treating even one of the sleeping
+            // dynamic contacts as a fixed end loses the impact momentum.
+            let mut momentum = w.velocity(incoming).unwrap();
+            for &id in &chain {
+                momentum += w.velocity(id).unwrap();
+            }
+            let error = momentum - Vec3::X * 6.;
+            assert!(error.dot(error) < 1e-8, "{momentum:?}");
+            if !hit && w.velocity(chain[0]).unwrap().x() > 0. {
+                hit = true;
+                assert!(chain.iter().all(|&id| !w.sleeping(id).unwrap()));
+            }
+        }
+        assert!(hit);
+    }
+}
