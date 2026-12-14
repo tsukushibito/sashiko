@@ -8,6 +8,12 @@ import time
 from pathlib import Path
 
 
+class InspectorError(RuntimeError):
+    def __init__(self, operation, code):
+        self.code = code
+        super().__init__(f"{operation} failed: {code}")
+
+
 class Valley:
     """One paused session. The inspector owns stdout until stdin is closed."""
 
@@ -19,7 +25,8 @@ class Valley:
             stdout=subprocess.PIPE, encoding="utf-8",
         )
         self.responses = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         self.counter = 0
         self.tick = 0
 
@@ -34,7 +41,10 @@ class Valley:
         return self
 
     def __exit__(self, *exc):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             code = self.process.wait(timeout=30)
             if code and not exc[0]:
@@ -43,6 +53,9 @@ class Valley:
             self.process.kill()
             self.process.wait()
             raise
+        finally:
+            self.reader.join(timeout=2)
+            self.process.stdout.close()
 
     def call(self, op, **params):
         self.counter += 1
@@ -57,16 +70,21 @@ class Valley:
         if line is None:
             raise RuntimeError(f"unexpected EOF waiting for {op}")
         message = json.loads(line)
-        if message.get("id") != ident or not message.get("ok"):
-            raise RuntimeError((op, message))
+        if message.get("id") != ident:
+            raise RuntimeError(f"unexpected response waiting for {op}")
+        if not message.get("ok"):
+            raise InspectorError(op, message["error"]["code"])
         return message["result"]
 
-    def connect(self):
+    def connect(self, *, inspect=True):
         hello = self.call("hello")
-        assert hello["state"]["paused"] and "input.devices" in hello["operations"]
+        if not hello["state"]["paused"] or "input.devices" not in hello["operations"]:
+            raise RuntimeError("expected paused virtual devices")
         self.desktop = "capture" in hello["operations"]
         if self.desktop != self.expect_window:
             raise RuntimeError("expected a capture-enabled window" if self.expect_window else "expected headless QA")
+        if not inspect:
+            return
         self.player = self.call("find", kind="Player")["objects"][0]["id"]
         self.fields = [f["id"] for f in self.call("schema", kind="Player")["fields"]]
 

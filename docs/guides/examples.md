@@ -165,6 +165,46 @@ python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/ta
 `--vulkan`、`--fps 30`、区画の準備中を含める `--immediate` も選べます。
 [区間とデータ形式](../design/live-inspector.md)
 
+#### 画面と音から次の操作を選ぶ
+
+Python 3.11 と `python -m pip install -r tools/inspect/requirements.txt` を使います。
+ゲームとアセットは上の手順と同じです。次の例は専用の Inspector を起動して、1 行ごとに判断を受け取ります。
+
+```powershell
+python -B -u tools/inspect/play.py $game --assets "$run/game" --view frames --goal "共鳴で道を調べる"
+```
+
+最初の `ready` で使える操作名を確認します。標準入力から JSON を 1 行送り、次の応答を待ちます。
+Astra などから使うときは親プロセスが標準入出力をパイプでつなぎ、応答のデータ URL を
+画像・動画・音声の入力に渡します。Base64 を会話本文やログに出しません。
+このツール自体は AI サービスへの接続もモデルの自動起動もしません。
+
+```json
+{"op":"observe"}
+{"op":"act","ticks":16,"tap":["confirm"],"reason":"はじめからを選択"}
+{"op":"act","ticks":60,"hold":["up","run"],"tap":["echo"],"look":[-80,0],"reason":"左の光の方向に走りながら共鳴"}
+{"op":"rewind","start":16,"end":76}
+{"op":"finish","verdict":"inconclusive","start":16,"end":76,"summary":"共鳴後の反応を確認中"}
+```
+
+- `observe` は現在の静止画、`act` は次の 1 区間を返します。`hold` は保持したい操作の**全体**で、
+  省いたものは次の区間の最初に離します。`tap` は同じ tick に押して離す操作、
+  `look` は相対マウス移動です。1 区間は既定で 24 tick、15 fps。最大 300 tick。
+- 既定の `--view mp4` は音声付き MP4、`--view frames` はその動画から取り出した
+  時刻付き JPEG（`--pictures` で 1～12 枚）と全区間のステレオ WAV です。
+  `rewind` は直近 5 秒の完了済み区間を再表示します。操作は進みません。
+- プレイヤー視点ではゲームの内部状態・イベントを問い合わせません。
+  `--qa` を指定したときだけ各判断後の状態とイベントを付け、履歴にも操作とイベントを加えます。
+  `--qa --auto` では接地・移動距離・回避・ポーズ・再開と音声を調べるフィードバックテストを実行できます。
+- `finish` で `pass`、`fail`、`inconclusive` のいずれか、判定根拠と対象の tick を報告します。
+  最大 128 判断・4096 入力です。新しいヘッドレスプロセスで入力記録を最後まで再生し、
+  QA モードでは各判断後の公開フィールドも照合します。プレイヤー視点での再生確認は
+  入力の完走までで、画面の一致を保証しません。
+- JSON レポートは標準出力の `report` に返します。`--report <未使用のファイル名.json>` の場合だけ
+  入力記録を含むレポート 1 件（最大 2 MiB）を保存します。映像や音声は含めません。
+  再調査時は上の `media.py --tape` にこのファイルを渡し、同じビルドとアセットで必要な区間だけ再取得します。
+  標準入力を閉じると、明示的に保存していない履歴はセッションとともに消えます。
+
 独自のシナリオではゲームを `--headless --inspect-stdio` で起動し、停止中に標準入力へ [Live Inspector の要求](development.md#input-inspector)を 1 行ずつ送ります。画面付きなら `--inspect-stdio --qa-dir <新規フォルダー> --assets <game> --small --mute` を指定します。親フォルダーは先に作成してください。実デバイスのゲーム入力を止め、通常のセーブと設定を使わずに開始します。標準入力を閉じて終了します。
 
 次の例の `PLAYER` は `find` の応答にある `result.objects[0].id` に置き換えてください。

@@ -1,2 +1,2 @@
-av==15.1.0
+-r ../audio/requirements.txt
 numpy==1.26.4

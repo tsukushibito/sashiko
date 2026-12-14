@@ -213,12 +213,16 @@ def main():
         parser.error("invalid tick interval")
     if args.output and (args.output.suffix.lower() != ".mp4" or args.output.exists()):
         parser.error("choose an unused MP4 path")
+    if args.tape and args.tape.stat().st_size > 2 * 1024 * 1024:
+        parser.error("input document exceeds 2 MiB")
     tape = json.loads(args.tape.read_text(encoding="utf8")) if args.tape else None
+    if tape is not None and "tape" in tape:
+        tape = tape["tape"]
     if tape is not None and args.start + args.ticks > tape["ticks"]:
         parser.error("range exceeds the input tape")
     with MediaSession(args.binary, args.assets, vulkan=args.vulkan,
                       wait_scene=not args.immediate, mute=args.mute) as game:
-        game.connect()
+        game.connect(inspect=False)
         if tape is not None:
             game.replay(tape)
         game.step(args.start)
