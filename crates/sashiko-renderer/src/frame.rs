@@ -152,8 +152,44 @@ impl FrameDestination {
     }
 }
 
+/// Per-axis percentage of the display size used to render the 3D scene.
+/// A scene extent override takes precedence. HUD and display readback
+/// always retain the requested output resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderScale(u8);
+
+impl Default for RenderScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl RenderScale {
+    pub fn percent(percent: u8) -> Result<Self, GraphError> {
+        if !(50..=100).contains(&percent) {
+            return Err(GraphError::invalid_input(
+                "render scale must be 50..=100 percent",
+            ));
+        }
+        Ok(Self(percent))
+    }
+
+    pub fn as_percent(self) -> u8 {
+        self.0
+    }
+
+    pub fn extent(self, display: [u32; 2]) -> [u32; 2] {
+        display.map(|x| ((u64::from(x) * u64::from(self.0) + 50) / 100) as u32)
+    }
+}
+
+#[cfg(feature = "vfx")]
+const VFX_BACKGROUND: &str = "VFX background";
+
 #[derive(Clone, Default)]
 pub(crate) struct FramePrograms {
+    pub(crate) render_scale: RenderScale,
+    pub(crate) scale_options: Vec<RenderScale>,
     #[cfg(feature = "vfx")]
     pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
     pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
@@ -167,6 +203,85 @@ pub(crate) struct FramePrograms {
 }
 
 impl FramePrograms {
+    fn render_extent(&self, display: [u32; 2], exact: Option<[u32; 2]>) -> [u32; 2] {
+        exact.unwrap_or_else(|| self.render_scale.extent(display))
+    }
+
+    fn resolved_extent(&self, render: [u32; 2], display: [u32; 2]) -> [u32; 2] {
+        self.temporal
+            .as_ref()
+            .map_or(render, |t| t.resolved_extent(render, display))
+    }
+
+    fn reserve_variant(
+        &self,
+        frames: NonZeroUsize,
+        render: [u32; 2],
+        display: [u32; 2],
+        config: &StandardConfig,
+    ) -> PipelineResult<Preparation> {
+        let mut variant = Preparation::new(frames);
+        let prep = &mut variant;
+        let resolved = self.resolved_extent(render, display);
+        #[cfg(feature = "vfx")]
+        if let Some(progs) = &self.vfx {
+            progs.reserve(prep, config.samples)?;
+            if self.temporal.as_ref().is_some_and(|p| p.outputs_history()) {
+                prep.reserve_copy(VFX_BACKGROUND)?;
+                if resolved != render {
+                    prep.reserve_transient_image(
+                        VFX_BACKGROUND,
+                        ImageDesc::rgba16_float(resolved[0], resolved[1]),
+                    )?;
+                }
+            }
+        }
+        if let Some(w) = &self.world {
+            w.reserve(prep, render, config.samples)?;
+        }
+        if let Some(post) = &self.post {
+            if config.display.is_none() {
+                return Err("camera post requires a display curve".into());
+            }
+            if post.motion_required() && self.temporal.is_none() {
+                return Err("motion blur requires temporal motion".into());
+            }
+            post.reserve(prep, render, resolved, display)?;
+        }
+        if let Some(progs) = &self.temporal {
+            if !matches!(
+                config.samples,
+                sashiko_renderer_core::graph::SampleCount::X1
+            ) {
+                return Err("temporal reconstruction requires single-sample depth".into());
+            }
+            progs.reserve(prep, render, resolved)?;
+        }
+        if self.film.is_some() && (config.display.is_some() || self.temporal.is_some()) {
+            prep.reserve_transient_image(
+                output::exposure::FILM,
+                ImageDesc::rgba16_float(render[0], render[1]),
+            )?;
+            if config.display.is_none() {
+                prep.reserve_copy(TONE_MAP)?;
+            }
+        }
+        if resolved != display || (self.film.is_some() && render != display) {
+            let image = self
+                .canvas
+                .image
+                .as_ref()
+                .ok_or("scene scaling requires a Canvas image shader")?;
+            let [sw, sh] = render;
+            prep.reserve_transient_image(SCENE_LINEAR, ImageDesc::rgba16_float(sw, sh))?;
+            prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
+                pass.attachment()?;
+                pass.draws(image, 1)
+            })?;
+        }
+        Ok(variant)
+    }
+
     fn output(&self) -> Result<&output::OutputPrograms, GraphError> {
         self.output
             .as_ref()
@@ -224,9 +339,18 @@ impl Renderer {
     ) -> PipelineResult<PreparedSetup<'a>> {
         let canvas = &programs.canvas;
         let scene = CameraView {
-            extent: scene_extent.unwrap_or(camera.extent),
+            extent: programs.render_extent(camera.extent, scene_extent),
             ..camera
         };
+        let mut extents = vec![scene.extent];
+        if scene_extent.is_none() {
+            for &option in &programs.scale_options {
+                let size = option.extent(camera.extent);
+                if !extents.contains(&size) {
+                    extents.push(size);
+                }
+            }
+        }
         config.extent = scene.extent;
         if let Some(shaders) = &programs.pbr {
             config.shader_assets = shaders.clone();
@@ -245,7 +369,12 @@ impl Renderer {
             }
             config.shader_assets.set_surfaces(p.surface_count());
         }
-        let mut group = CameraGroup::standard(scene, destination.programs(), config.clone());
+        let mut group = CameraGroup::standard_with_extents(
+            scene,
+            destination.programs(),
+            config.clone(),
+            extents[1..].to_vec(),
+        );
         group.output = None;
         let mut setup = RendererSetup::new(group);
         setup.frames_in_flight = frames_in_flight;
@@ -261,9 +390,8 @@ impl Renderer {
             if programs.film.is_some() && matches!(destination, FrameDestination::Capture(_)) {
                 let film = ImageDesc::rgba16_float(scene.extent[0], scene.extent[1]);
                 let output = ImageDesc::rgba16_float(w, h);
-                if config.display.is_some()
-                    && crate::pipeline::transfer_footprint(film)?
-                        > crate::pipeline::transfer_footprint(output)?
+                if crate::pipeline::transfer_footprint(film)?
+                    > crate::pipeline::transfer_footprint(output)?
                 {
                     film
                 } else {
@@ -285,43 +413,19 @@ impl Renderer {
             }
         };
         if let Some(settings) = config.display {
-            output::exposure::prepare(
-                &mut plan,
-                scene.extent,
-                programs.film.is_some(),
-                settings,
-                programs.display()?,
-            )?;
+            output::exposure::prepare(&mut plan, settings, programs.display()?)?;
         }
         if config.display.is_some() {
             plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
         }
         let prep = plan.preparation_mut();
-        #[cfg(feature = "vfx")]
-        if let Some(progs) = &programs.vfx {
-            progs.reserve(prep, config.samples)?;
-        }
-        if let Some(w) = &programs.world {
-            w.reserve(prep, scene.extent, config.samples)?;
-        }
-        if let Some(post) = &programs.post {
-            if config.display.is_none() {
-                return Err("camera post requires a display curve".into());
-            }
-            if post.motion_required() && programs.temporal.is_none() {
-                return Err("motion blur requires temporal motion".into());
-            }
-            post.reserve(prep, scene.extent, camera.extent)?;
-        }
-        if let Some(progs) = &programs.temporal {
-            if !matches!(
-                config.samples,
-                sashiko_renderer_core::graph::SampleCount::X1
-            ) {
-                return Err("temporal reconstruction requires single-sample depth".into());
-            }
-            progs.reserve(prep, scene.extent)?;
-        }
+        let variants = extents
+            .iter()
+            .map(|&render| {
+                programs.reserve_variant(frames_in_flight, render, camera.extent, &config)
+            })
+            .collect::<PipelineResult<Vec<_>>>()?;
+        prep.add_alternatives(&variants.iter().collect::<Vec<_>>())?;
         if canvas.image.is_some() {
             prep.reserve_sampler(canvas::IMAGE_SAMPLER);
         }
@@ -336,26 +440,23 @@ impl Renderer {
         }
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
-        if scene.extent != camera.extent {
-            let image = canvas
-                .image
-                .as_ref()
-                .ok_or("scene scaling requires a Canvas image shader")?;
-            let [sw, sh] = scene.extent;
-            prep.reserve_transient_image(SCENE_LINEAR, ImageDesc::rgba16_float(sw, sh))?;
-            prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
-                pass.attachment()?;
-                pass.draws(image, 1)
-            })?;
-        }
         prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
             pass.attachment()?;
-            pass.draws(&output.tone_pipeline().program, 1)?;
-            if let Some(film) = &programs.film {
-                pass.draws(&film.0, 1)?;
-            }
-            Ok(())
+            pass.draws(&output.tone_pipeline().program, 1)
         })?;
+        if let Some(film) = &programs.film {
+            prep.add_graph_requirements(
+                sashiko_renderer_core::capacity::GraphRequirements::imports(
+                    "material texture",
+                    1,
+                    1,
+                )?,
+            )?;
+            prep.reserve_raster_pass(TONE_MAP, SampleCount::X1, |pass| {
+                pass.attachment()?;
+                pass.draws(&film.0, 1)
+            })?;
+        }
         prep.reserve_raster_pass("canvas", SampleCount::X1, |pass| {
             pass.attachment()?;
             for program in [&canvas.image, &canvas.fill].into_iter().flatten() {
@@ -575,9 +676,41 @@ impl Renderer {
         self.configure_view(camera, self.scene_extent, assets)
     }
 
+    /// Current raster size, including any scene override.
+    pub fn render_extent(&self) -> [u32; 2] {
+        self.programs
+            .render_extent(self.camera.extent, self.scene_extent)
+    }
+
+    /// Select a scale prepared by [SceneAssets::with_render_scale_options].
+    /// No device wait or resource creation. Temporal history stays on the
+    /// display grid. An explicit scene extent must first be cleared.
+    pub fn set_render_scale(&mut self, scale: RenderScale) -> PipelineResult<()> {
+        if self.scene_extent.is_some() {
+            return Err("an exact extent overrides render scale".into());
+        }
+        if self.programs.render_scale == scale {
+            return Ok(());
+        }
+        let choice = self
+            .programs
+            .scale_options
+            .iter_mut()
+            .find(|s| **s == scale)
+            .ok_or("render scale was not prepared")?;
+        let extent = scale.extent(self.camera.extent);
+        self.drawing
+            .parts_mut()
+            .0
+            .select_frame_extent(self.camera.id, extent)?;
+        std::mem::swap(&mut self.programs.render_scale, choice);
+        Ok(())
+    }
+
     /// Set the 3D render resolution at a change boundary. Overlays and captures
     /// of composed color use the full output size. Scene depth follows the 3D
-    /// render resolution. Pass `None` to follow output resizes again.
+    /// render resolution. Pass `None` to follow the configured percentage again.
+    /// A render-only change preserves compatible output-resolution history.
     pub fn set_scene_extent(
         &mut self,
         extent: Option<[u32; 2]>,
@@ -618,7 +751,14 @@ impl Renderer {
             {
                 eye.cut = true;
             }
-            if let Some(h) = self.temporal.as_mut() {
+            let old = self.render_extent();
+            let new = self.programs.render_extent(camera.extent, scene_extent);
+            let compatible = camera.id == self.camera.id
+                && camera.extent == self.camera.extent
+                && old != new
+                && self.programs.resolved_extent(old, camera.extent)
+                    == self.programs.resolved_extent(new, camera.extent);
+            if !compatible && let Some(h) = self.temporal.as_mut() {
                 h.close(self.drawing.runtime())?;
             }
             if let Some(w) = self.world.as_mut() {
@@ -803,13 +943,14 @@ impl Renderer {
         self.poll_abandoned_captures()?;
         // Application-defined color shaders have no standard radiance output ABI.
         let standard_radiance = self.drawing.definitions.is_empty();
+        let extent = self.render_extent();
         let recording = self.drawing.begin_frame()?;
         Ok(Frame {
             programs: &self.programs,
             recording,
             captures: &mut self.captures,
             camera: CameraView {
-                extent: self.scene_extent.unwrap_or(self.camera.extent),
+                extent,
                 ..self.camera
             },
             output_extent: self.camera.extent,
@@ -1018,6 +1159,31 @@ impl Frame<'_> {
         }
     }
 
+    /// Reject temporal history for animated shading or alpha blending
+    /// without usable motion. Supply an initialized, render-sized RGBA8
+    /// image in this frame's graph. Red 0 preserves normal confidence,
+    /// red 1 uses only the current frame. The mask expires with the frame.
+    pub fn set_temporal_reactivity(&mut self, mask: ImageHandle) -> Result<(), GraphError> {
+        if self.film_capture
+            || self.linear.is_some()
+            || !self
+                .programs
+                .temporal
+                .as_ref()
+                .is_some_and(|p| p.reconstructs())
+        {
+            return Err(GraphError::invalid_input(
+                "set reactivity before temporal reconstruction",
+            ));
+        }
+        let history = self
+            .temporal
+            .as_mut()
+            .ok_or_else(|| GraphError::invalid_input("missing temporal state"))?;
+        history.reactive = Some(mask);
+        Ok(())
+    }
+
     /// Supply up to 32 deformed unit spheres in stable order before drawing.
     /// Skin segments use these approximate motion volumes for reprojection.
     /// Cut the camera when reassigning indices. Ignored without temporal programs.
@@ -1077,6 +1243,11 @@ impl Frame<'_> {
             return Err(GraphError::invalid_input("set world before scene"));
         }
         w.update(self.recording.graph(), p, page, view)
+    }
+
+    /// Stable display and overlay dimensions, independent of 3D raster size.
+    pub fn output_extent(&self) -> [u32; 2] {
+        self.output_extent
     }
 
     /// Camera and actual 3D resolution used for view-dependent extraction and LOD.
@@ -1199,7 +1370,7 @@ impl Frame<'_> {
         &mut self,
         input: SceneInput<'_>,
         scale: f32,
-        film: Option<(output::FilmOutput<'_>, &output::FilmProgram)>,
+        mut film: Option<(output::FilmOutput<'_>, &output::FilmProgram)>,
         #[cfg(feature = "vfx")] effects: Option<(
             &mut crate::vfx::VfxLayer,
             crate::core::graph::ImageView,
@@ -1211,6 +1382,12 @@ impl Frame<'_> {
             ));
         }
         let mut camera = self.camera;
+        let resolved = if self.film_capture {
+            camera.extent
+        } else {
+            self.programs
+                .resolved_extent(camera.extent, self.output_extent)
+        };
         let gain = if self.film_capture || !self.standard_radiance {
             1.
         } else if let Some(eye) = &self.eye {
@@ -1219,10 +1396,15 @@ impl Frame<'_> {
             scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
         };
         camera.camera.pre_exposure = gain;
+        if !self.film_capture && self.temporal.is_some() {
+            camera.camera = camera.camera.unit_clip_depth()?;
+        }
+        #[cfg(feature = "vfx")]
+        let stable = camera.camera;
         if !self.film_capture
-            && let (Some(h), Some(progs)) = (self.temporal.as_ref(), &self.programs.temporal)
+            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
         {
-            camera.camera = h.project(camera.camera, camera.extent, progs)?;
+            camera.camera = h.project(camera.camera, camera.extent, resolved, progs)?;
         }
         #[cfg(feature = "vfx")]
         let vfx = if let Some((layer, atlas)) = effects.and_then(|(layer, atlas)| {
@@ -1244,7 +1426,14 @@ impl Frame<'_> {
                 self.recording.graph(),
                 p,
                 atlas,
-                (&self.camera, camera.camera),
+                (
+                    &CameraView {
+                        extent: resolved,
+                        camera: stable,
+                        ..self.camera
+                    },
+                    camera.camera,
+                ),
                 input.sun,
                 air,
             )?)
@@ -1267,9 +1456,8 @@ impl Frame<'_> {
                 let motion = self
                     .temporal
                     .as_deref()
-                    .zip(self.programs.temporal.as_ref())
-                    .map(|(h, t)| h.motion_context(t))
-                    .unwrap_or((None, [0.; 2], g.graph_id()));
+                    .map(|h| h.motion_context())
+                    .unwrap_or((None, [0.; 2], g.graph_id(), [0.; 2]));
                 p.begin(g, settings, camera.camera, input.sun, motion)
             })
             .transpose()?;
@@ -1282,6 +1470,7 @@ impl Frame<'_> {
                 camera.camera,
                 input.sun,
                 camera.extent,
+                self.temporal.as_deref().map_or(0., |h| h.coverage_phase()),
             )?;
         }
         let images = self.recording.draw_scene(&camera, input)?;
@@ -1290,10 +1479,23 @@ impl Frame<'_> {
             self.depth = images.depth;
         }
         self.scene_scale = Some(scale);
+        // The film pass consumes coverage in alpha. Motion and temporal
+        // reconstruction subsequently reuse alpha for exposure and depth.
+        let physical = film.is_some();
         let (hdr, velocity) = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
         {
             let (hdr, mv) = self.recording.with_geometry(input, |g, scene| {
+                let source = if let Some((mut film, program)) = film.take() {
+                    film.light_scale *= gain;
+                    film.shift_rays(h.raster_shift());
+                    let image = g.image(output::exposure::FILM, g.image_desc(images.color)?)?;
+                    let view = g.image_view(images.color, 0, 0)?;
+                    output::film_composite(g, TONE_MAP, view, image, film, program)?;
+                    image
+                } else {
+                    images.color
+                };
                 h.record(
                     progs,
                     g,
@@ -1302,7 +1504,7 @@ impl Frame<'_> {
                     images
                         .depth
                         .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                    (images.color, Some(scene)),
+                    (source, Some(scene)),
                 )
             })?;
             (hdr, Some(mv))
@@ -1317,6 +1519,8 @@ impl Frame<'_> {
         } else {
             None
         };
+        #[cfg(feature = "vfx")]
+        let before_optics = hdr;
         let hdr = if let Some(p) = post {
             p.optics(self.recording.graph(), hdr, images.depth, velocity)?
         } else {
@@ -1328,13 +1532,30 @@ impl Frame<'_> {
             let depth = images
                 .depth
                 .ok_or_else(|| GraphError::invalid_input("VFX requires depth"))?;
-            // The current scene color has been consumed. Reuse it as a
-            // composite target to keep exported history free of particles.
-            if hdr != images.color {
-                g.copy_image("VFX background", hdr, images.color)?;
-            }
-            draw.compose(g, images.color, depth)?;
-            images.color
+            // Keep particles out of exported history. Optics, atmosphere
+            // and supersampled history reduction already own private targets.
+            let composite = if hdr == before_optics
+                && self
+                    .programs
+                    .temporal
+                    .as_ref()
+                    .is_some_and(|p| p.outputs_history())
+            {
+                let target = if resolved == camera.extent {
+                    images.color
+                } else {
+                    g.image(
+                        VFX_BACKGROUND,
+                        ImageDesc::rgba16_float(resolved[0], resolved[1]),
+                    )?
+                };
+                g.copy_image(VFX_BACKGROUND, hdr, target)?;
+                target
+            } else {
+                hdr
+            };
+            draw.compose(g, composite, depth)?;
+            composite
         } else {
             hdr
         };
@@ -1347,7 +1568,7 @@ impl Frame<'_> {
             hdr
         };
         let view = self.graph().image_view(hdr, 0, 0)?;
-        let scaled = self.camera.extent != self.output_extent;
+        let scaled = resolved != self.output_extent;
         let target = if scaled {
             let [w, h] = self.camera.extent;
             self.graph()
@@ -1359,7 +1580,7 @@ impl Frame<'_> {
             let g = self.recording.graph();
             let source = if let Some((mut film, program)) = film {
                 film.light_scale *= gain;
-                let [w, h] = self.camera.extent;
+                let [w, h] = resolved;
                 let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
                 output::film_composite(g, TONE_MAP, view, image, film, program)?;
                 self.raw_film = Some(image);
@@ -1383,6 +1604,10 @@ impl Frame<'_> {
             if self.film_capture {
                 self.raw_film = Some(target);
             }
+        } else if physical {
+            // Linear camera output without display mapping. Give overlays
+            // a separate image even if the result is exported as history.
+            self.graph().copy_image(TONE_MAP, hdr, target)?;
         } else {
             self.programs.output()?.tone_map(
                 self.recording.graph(),

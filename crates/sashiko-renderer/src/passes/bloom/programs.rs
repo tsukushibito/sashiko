@@ -28,7 +28,7 @@ const COMBINE_BINDINGS: &[BindingLayout] = &[
 ];
 
 #[derive(Clone, Copy)]
-pub(super) enum Kernel {
+pub(in crate::passes) enum Kernel {
     Extract,
     Downsample,
     Tent,
@@ -37,7 +37,7 @@ pub(super) enum Kernel {
 }
 
 impl Kernel {
-    pub(super) const fn module(self) -> &'static str {
+    pub(in crate::passes) const fn module(self) -> &'static str {
         match self {
             Self::Extract => "bloom_extract_downsample.comp",
             Self::Downsample => "bloom_downsample.comp",
@@ -67,7 +67,7 @@ impl Kernel {
         }
     }
 
-    pub(super) fn import(
+    pub(in crate::passes) fn import(
         self,
         format: crate::shader_assets::ShaderFormat,
         bytes: &[u8],

@@ -1,5 +1,7 @@
 //! Host-owned temporal history, including a partial compute workgroup.
-use sashiko_renderer::passes::temporal::{TemporalHistory, TemporalInput, TemporalResolve};
+use sashiko_renderer::passes::temporal::{
+    TemporalHistory, TemporalInput, TemporalJitter, TemporalResolve,
+};
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{GraphError, GraphPool, ImageDesc},
@@ -45,12 +47,13 @@ fn temporal_history_cannot_alias_or_resize_in_place() -> Result<(), GraphError> 
                 .record(
                     &mut graph,
                     TemporalInput {
+                        archive: None,
                         scene,
                         motion,
                         reactive: None,
                         previous: Some(old),
                         destination,
-                        jitter_frame: None,
+                        jitter: None,
                     }
                 )
                 .is_err()
@@ -59,9 +62,110 @@ fn temporal_history_cannot_alias_or_resize_in_place() -> Result<(), GraphError> 
     Ok(())
 }
 
+#[test]
+fn reconstruction_checks_raster_output_and_retained_frame_independently() -> Result<(), GraphError>
+{
+    use sashiko_renderer::{
+        passes::temporal::{TemporalArchive, TemporalQuality},
+        pbr::{Projection, ViewInput},
+    };
+    let resolve = TemporalResolve::metadata();
+    let mut pool = GraphPool::new(Default::default(), 1)?;
+    let mut g = pool.begin()?;
+    let raster = ImageDesc::rgba16_float(5, 3);
+    let scene = g.image("raster", raster)?;
+    let motion = g.image("motion", raster)?;
+    let previous = TemporalHistory {
+        color: g.image("previous", SIZE)?,
+        statistics: g.image("previous statistics", STATS)?,
+    };
+    let destination = TemporalHistory {
+        color: g.image("output", SIZE)?,
+        statistics: g.image("statistics", STATS)?,
+    };
+    let view = ViewInput::new(
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 2., 1.],
+            [0., 0., -2., 0.],
+        ],
+        [0.; 3],
+        [0., 0., 1.],
+        [1., 2.],
+        Projection::Perspective,
+    )?;
+    let older = g.image("archive", SIZE)?;
+    let archive = |h| TemporalArchive::new(h, view, view, view, 1.).map(Some);
+    for value in [0., f32::NAN, 17.] {
+        assert!(TemporalArchive::new(older, view, view, view, value).is_err());
+    }
+    let ortho = ViewInput::new(
+        sashiko_renderer::unlit_forward::IDENTITY,
+        [0., 0., -1.],
+        [0., 0., 1.],
+        [1., 2.],
+        Projection::Orthographic,
+    )?;
+    assert!(TemporalArchive::new(older, view, ortho, view, 1.).is_err());
+    let input = TemporalInput {
+        scene,
+        motion,
+        reactive: Some(g.image("mask", ImageDesc::rgba8(5, 3))?),
+        previous: Some(previous),
+        destination,
+        archive: archive(older)?,
+        jitter: Some(TemporalJitter::new([5, 3], [9, 5], 3)?),
+    };
+    for invalid in [
+        TemporalInput {
+            jitter: None,
+            ..input
+        },
+        TemporalInput {
+            jitter: Some(TemporalJitter::new([5, 3], [8, 5], 3)?),
+            ..input
+        },
+        TemporalInput {
+            jitter: Some(TemporalJitter::new([4, 3], [9, 5], 3)?),
+            ..input
+        },
+        TemporalInput {
+            reactive: Some(previous.statistics),
+            ..input
+        },
+        TemporalInput {
+            previous: None,
+            ..input
+        },
+        TemporalInput {
+            archive: archive(scene)?,
+            ..input
+        },
+        TemporalInput {
+            archive: archive(destination.color)?,
+            ..input
+        },
+    ] {
+        assert!(resolve.record(&mut g, invalid).is_err(), "{invalid:?}");
+    }
+    assert!(
+        resolve
+            .clone()
+            .with_quality(TemporalQuality::Balanced)
+            .record(&mut g, input)
+            .is_err()
+    );
+    resolve.record(&mut g, input)
+}
+
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[path = "../examples/support/validation.rs"]
 mod validation;
+
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "temporal/reconstruction.rs"]
+mod reconstruction;
 
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 mod native {
@@ -173,12 +277,13 @@ mod native {
         resolve.record(
             &mut graph,
             TemporalInput {
+                archive: None,
                 scene,
                 motion,
                 reactive: None,
                 previous,
                 destination: output,
-                jitter_frame: None,
+                jitter: None,
             },
         )?;
         let capture = graph.readback_image("capture", output.color)?;
@@ -195,12 +300,13 @@ mod native {
         resolve.record(
             &mut graph,
             TemporalInput {
+                archive: None,
                 scene,
                 motion: still,
                 reactive: Some(mask),
                 previous: Some(output),
                 destination: next,
-                jitter_frame: None,
+                jitter: None,
             },
         )?;
         let next_capture = graph.readback_image("next capture", next.color)?;
@@ -228,9 +334,140 @@ mod native {
             }
         }
         drop(done);
+        check_shear(&mut runtime, &mut pool, &resolve)?;
+        check_recovery(&mut runtime, &mut pool, &resolve)?;
         check_jitter(&mut runtime, &mut pool, &resolve)?;
         check_coverage(&mut runtime, &mut pool, &resolve)?;
         super::validation::check_validation(runtime)
+    }
+
+    // Screen-space shear. The displaced raster centre and the stable
+    // output centre must not sample the same velocity.
+    fn check_shear(
+        runtime: &mut Runtime,
+        pool: &mut GraphPool,
+        resolve: &TemporalResolve,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut g = pool.begin()?;
+        let sample = TemporalJitter::from_offset([9, 5], [9, 5], [0.125, 0.375])?;
+        let [jx, jy] = sample.offset();
+        let scene = upload(&mut g, "horizontal ramp", |x, _| {
+            [x as f32 + 1. - jx, 0., 0., 1.]
+        })?;
+        let motion = upload(&mut g, "shear", |_, y| {
+            [0.25 + 0.5 * (y as f32 - 2. - jy), 0., 4., 4.]
+        })?;
+        let old = upload(&mut g, "prior ramp", |x, _| [x as f32 + 1., 0., 0., 4.])?;
+        let previous = Some(previous(&mut g, old)?);
+        let destination = target(&mut g)?;
+        resolve.record(
+            &mut g,
+            TemporalInput {
+                scene,
+                motion,
+                previous,
+                destination,
+                reactive: None,
+                archive: None,
+                jitter: Some(sample.with_previous(sample)),
+            },
+        )?;
+        let capture = g.readback_image("shear result", destination.color)?;
+        let submitted = runtime.submit(&g.compile()?)?;
+        let mut done = runtime
+            .wait_for_frame(submitted.id(), Duration::from_secs(30))?
+            .ok_or("shear timed out")?;
+        let mut data = [0; 45 * 8];
+        done.readback_into(capture, &mut data)?;
+        // Seven prior observations at x+1/4 plus the current observation at x.
+        let red = decode(&data.as_chunks::<8>().0[2 * 9 + 4])[0];
+        assert!(
+            (red - (5. + 0.875 * 0.25)).abs() < 0.005,
+            "sheared ramp {red}"
+        );
+        Ok(())
+    }
+
+    fn check_recovery(
+        runtime: &mut Runtime,
+        pool: &mut GraphPool,
+        resolve: &TemporalResolve,
+    ) -> Result<(), Box<dyn Error>> {
+        use sashiko_renderer::{
+            passes::temporal::TemporalArchive,
+            pbr::{Projection, ViewInput},
+        };
+        // The old camera projects a static surface one pixel to the right.
+        let view = |x| {
+            ViewInput::new(
+                [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [x, 0., 1.125, 1.],
+                    [0., 0., -1.125, 0.],
+                ],
+                [0.; 3],
+                [0., 0., 1.],
+                [1., 9.],
+                Projection::Perspective,
+            )
+        };
+        let mut graph = pool.begin()?;
+        let scene = upload(&mut graph, "now", |x, _| {
+            [if x % 2 == 0 { 0.125 } else { 0.875 }, 0., 0., 1.]
+        })?;
+        let motion = upload(&mut graph, "motion", |x, _| {
+            match x {
+                2 => [1., 0., 4., 4.], // Object moved independently of camera.
+                3 => [0., 0., 0., 4.], // No known previous pose.
+                6 => [0., 0., 5., 4.], // Moving toward camera.
+                _ => [0., 0., 4., 4.],
+            }
+        })?;
+        let blocked = upload(&mut graph, "foreground", |x, _| {
+            [0.25, 0., 0., if x == 7 { 4. } else { 1. }]
+        })?;
+        let previous = previous(&mut graph, blocked)?;
+        let old = upload(&mut graph, "old background", |x, _| match x {
+            0 => [0., 0., 0., 1.],
+            5 => [0.375, 0., 0., 2.], // Occluded in both frames.
+            6 => [8., 0., 0., 4.],    // Lighting changed.
+            _ => [0.375, 0., 0., 4.],
+        })?;
+        let archive = TemporalArchive::new(old, view(0.)?, view(0.)?, view(2. / 9.)?, 2.)?;
+        let mask = graph.image("reactive", STATS)?;
+        let mut bytes = [0; 45 * 4];
+        bytes[(2 * 9 + 1) * 4] = 255;
+        graph.upload_image("mask", mask, &bytes)?;
+        let destination = target(&mut graph)?;
+        resolve.record(
+            &mut graph,
+            TemporalInput {
+                scene,
+                motion,
+                previous: Some(previous),
+                destination,
+                archive: Some(archive),
+                reactive: Some(mask),
+                jitter: None,
+            },
+        )?;
+        let read = graph.readback_image("result", destination.color)?;
+        let submitted = runtime.submit(&graph.compile()?)?;
+        let mut done = runtime
+            .wait_for_frame(submitted.id(), Duration::from_secs(30))?
+            .ok_or("archive timed out")?;
+        let mut data = [0; 45 * 8];
+        done.readback_into(read, &mut data)?;
+        let red = |x: usize| decode(&data.as_chunks::<8>().0[2 * 9 + x])[0];
+        // The first pixel recovers using the older exposure. A reliable
+        // immediate observation in column seven always wins.
+        assert!((0.54..0.64).contains(&red(0)), "{}", red(0));
+        assert!((0.30..0.35).contains(&red(7)), "{}", red(7));
+        for x in [1, 2, 3, 4, 5, 6, 8] {
+            assert_eq!(red(x), if x % 2 == 0 { 0.125 } else { 0.875 }, "column {x}");
+        }
+        Ok(())
     }
 
     // Alternate a subpixel blade between two adjacent pixels. A single
@@ -241,7 +478,7 @@ mod native {
         pool: &mut GraphPool,
         resolve: &TemporalResolve,
     ) -> Result<(), Box<dyn Error>> {
-        use sashiko_renderer::passes::temporal::jitter;
+        let jitter = |i| TemporalJitter::new([9, 5], [9, 5], i).unwrap().offset();
         use sashiko_renderer_core::graph::ImportImage;
         let mut feedback: Option<(ImportImage, ImportImage)> = None;
         let mut last = 0.;
@@ -284,12 +521,13 @@ mod native {
             resolve.record(
                 &mut graph,
                 TemporalInput {
+                    archive: None,
                     scene,
                     motion,
                     reactive: None,
                     previous,
                     destination,
-                    jitter_frame: Some(frame),
+                    jitter: Some(TemporalJitter::new([9, 5], [9, 5], frame)?),
                 },
             )?;
             graph.export_image(destination.color)?;
@@ -336,7 +574,7 @@ mod native {
         let mut data = [0; 45 * 8];
         // A linear ramp sampled at the shifted raster positions must recover
         // the same pixel centres across the entire cycle, including wraparound.
-        use sashiko_renderer::passes::temporal::jitter;
+        let jitter = |i| TemporalJitter::new([9, 5], [9, 5], i).unwrap().offset();
         for frame in 0u64..8 {
             let [jx, jy] = jitter(frame);
             let [px, py] = jitter(frame.wrapping_sub(1));
@@ -366,12 +604,13 @@ mod native {
             resolve.record(
                 &mut graph,
                 TemporalInput {
+                    archive: None,
                     scene,
                     motion,
                     reactive: None,
                     previous,
                     destination: output,
-                    jitter_frame: Some(frame),
+                    jitter: Some(TemporalJitter::new([9, 5], [9, 5], frame)?),
                 },
             )?;
             let capture = graph.readback_image("ramp", output.color)?;

@@ -4,12 +4,16 @@ Texture2D<float4> motion_depth : register(t1, space0); // prev - now, predicted 
 Texture2D<float4> history : register(t2, space0); // alpha: linear Z
 Texture2D<float4> statistics : register(t3, space0);
 Texture2D<float4> reactive : register(t4, space0);
+Texture2D<float4> archived : register(t6, space0);
 cbuffer Projection : register(b5, space0) {
     float2 jitter;
     float2 jitter_delta;
     float has_history;
     float has_reactive;
-    float2 reserved;
+    float filter_mode; // 0 bilinear, 1 four taps/axis, 2 six taps/axis
+    float archive_exposure;
+    float4 camera_projection[4];
+    float4 archive_projection[4];
 };
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
@@ -34,6 +38,9 @@ float luma(float3 c) {
 
 struct Footprint {
     float3 color;
+    float3 detail;
+    float importance;
+    float upscale;
     float3 low;
     float3 high;
     float3 mean;
@@ -52,11 +59,11 @@ float2 quadratic(int2 offset, float2 phase) {
     return (1. - abs(i)) * (1. - phase * phase) + 0.5 * i * phase * (1. + i * phase);
 }
 
-Footprint gather_scene(int2 p) {
+Footprint gather_scene(int2 p, float2 phase, float2 scale) {
     int2 end = size_of(scene) - 1;
     int2 mv_end = size_of(motion_depth) - 1;
-    float4 centre = scene.Load(int3(min(p, end), 0));
-    float4 mv = motion_depth.Load(int3(min(p, mv_end), 0));
+    float4 centre = scene.Load(int3(clamp(p, 0, end), 0));
+    float4 mv = motion_depth.Load(int3(clamp(p, 0, mv_end), 0));
     Footprint s;
     s.low = s.high = centre.rgb;
     s.motion = mv;
@@ -64,15 +71,34 @@ Footprint gather_scene(int2 p) {
     s.exposure = centre.a;
     float3 sum = 0, squares = 0, smooth_color = 0, sharp = 0;
     float divergence = 0;
+    float2 slope_x = 0., slope_y = 0.;
+    float2 curvature_x = 0., curvature_y = 0.;
+    float2 centre_motion = (mv.xy - jitter_delta) * scale;
+    float moving = smoothstep(0.04, 0.32, length(centre_motion));
+    float radius2 = lerp(1.05, 1.15, moving);
+    float3 splat = 0.;
+    float mass = 0.;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
             int2 offset = int2(x, y);
             int2 q = p + offset;
             float3 c = scene.Load(int3(clamp(q, 0, end), 0)).rgb;
-            float2 w = saturate(1. - abs(float2(offset) - jitter));
+            float2 distance = float2(offset) - phase;
+            float2 w = saturate(1. - abs(distance));
             float3 delta = c - centre.rgb;
             smooth_color += delta * (w.x * w.y);
-            float2 k = quadratic(offset, jitter);
+            float2 k = quadratic(offset, phase);
+            // A quadratic B-spline on sky samples damps ray-march noise
+            // while reproducing a linear gradient at the shifted centre.
+            if (mv.w >= 65504.) k += 0.125 * (3. * abs(float2(offset)) - 2.);
+            // Accumulate actual subpixel observations into an output-sized
+            // filter. A phase with no nearby observation carries little
+            // information for this particular destination pixel.
+            float2 d = distance * scale;
+            float radial = saturate(1. - dot(d, d) / radius2);
+            float weight = radial * radial * radial;
+            splat += weight * delta;
+            mass += weight;
             sharp += delta * (k.x * k.y);
             sum += c;
             squares += c * c;
@@ -80,20 +106,53 @@ Footprint gather_scene(int2 p) {
             s.high = max(s.high, c);
             // A foreground tap owns its velocity *and* both depths. Never
             // manufacture correspondence for a cut or a newly spawned object.
-            if (mv.z > 0. && mv.w > 0. && any(jitter != 0.)) {
+            if ((filter_mode != 0. || x == 0 || y == 0) && mv.z > 0. && mv.w > 0. && any(jitter != 0.)) {
                 float4 tap = motion_depth.Load(int3(clamp(q, 0, mv_end), 0));
                 if (tap.w > 0. && tap.w < s.motion.w) s.motion = tap;
                 s.far_z = max(s.far_z, tap.w);
-                float2 diff = mv.xy - tap.xy;
+                if (y == 0 && x != 0) {
+                    slope_x += x * tap.xy;
+                    curvature_x += tap.xy - mv.xy;
+                }
+                if (x == 0 && y != 0) {
+                    slope_y += y * tap.xy;
+                    curvature_y += tap.xy - mv.xy;
+                }
+                float2 diff = (mv.xy - tap.xy) * scale;
                 divergence = max(divergence, dot(diff, diff));
             }
         }
     }
     s.color = lerp(centre.rgb + smooth_color, clamp(centre.rgb + sharp, s.low, s.high), 0.875);
+    // The integral of (1 - r^2/R^2)^3 on this disk is pi*R^2/4.
+    // Sky radiance is already a stochastically sampled integral. Giving
+    // individual cloud samples the weight of fine opaque geometry aliases
+    // the ray-march sequence with the reconstruction phase.
+    float upscale = s.motion.w >= 65504. ? 0. : saturate((max(scale.x,scale.y)-1.) * 3.);
+    s.importance = lerp(1., clamp(mass * scale.x * scale.y * 1.27323954 / radius2, 0.008, 14.), upscale);
+    float3 detail = mass > 1.e-5 ? clamp(centre.rgb + splat / mass, s.low, s.high) : s.color;
     s.mean = sum / 9.;
+    // Preserve first moments on smooth gradients. Near edges and very
+    // fine patterns the original subpixel observations carry more detail.
+    float3 slope = abs(sharp);
+    float3 variation = max(0., abs(s.mean - centre.rgb) - 1.e-5 * abs(centre.rgb));
+    float3 sharpness = variation / (0.10 * slope + variation + 1.e-6);
+    s.detail = lerp(s.color, detail, upscale * sharpness);
+    s.upscale = upscale;
     s.sigma = sqrt(max(0., squares / 9. - s.mean * s.mean));
     s.span = saturate(1. - s.motion.w / max(s.far_z, 1.e-5));
     s.divergence = smoothstep(0.04, 2.25, divergence);
+    // Project the actual output centre through a local affine motion
+    // field. At depth steps and disocclusions the nearest surface wins.
+    float2 curvature = max(abs(curvature_x), abs(curvature_y)) * scale;
+    if (filter_mode != 0. && s.span < 0.02 && s.motion.z > 0. && all(curvature < 0.125)) {
+        float2 dx = 0.5 * slope_x, dy = 0.5 * slope_y;
+        float determinant = (1. + dx.x) * (1. + dy.y) - dx.y * dy.x;
+        if (determinant > 0.5 && determinant < 2.) {
+            s.motion.xy = mv.xy + phase.x * dx + phase.y * dy;
+            s.divergence = min(s.divergence, saturate(abs(1. - determinant)));
+        }
+    }
     return s;
 }
 
@@ -136,11 +195,29 @@ Prior reproject(Footprint s, float2 pos) {
     float4 data = 0;
     float3 core = 0;
     float3 low = 65504., high = 0.;
-    // Correct the low-pass response of a bilinear history sample with
-    // a centred second difference per axis. These cubic weights preserve
-    // both constants and linear ramps, including diagonal motion.
-    float2 correction = 0.76 * f * (1. - f);
+    // Correct a bilinear sample with second and fourth differences along
+    // each axis. Odd terms restore phase at fractional velocities. All
+    // corrections have zero DC and first moment, preserving linear ramps.
+    float2 a = f * (1. - f);
+    float2 skew = a * (1. - 2. * f);
+    float2 c2 = a * (0.405 - 0.102 * a);
+    float2 c3 = skew * (0.115 - 0.042 * a);
+    float2 c4 = a * (0.242 + 0.154 * a);
+    float2 c5 = skew * (0.094 + 0.065 * a);
+    bool wide = filter_mode > 1.;
+    if (!wide) {
+        c2 = a * (0.71 + 0.12 * a);
+        c3 = skew * (0.25 + 0.05 * a);
+        c4 = c5 = 0.;
+    }
+    float2 dl = c2 * (1. - f) - c3, dr = c2 - dl;
+    float2 cl = c4 * (1. - f) - c5, cr = c4 - cl;
+    float2 left_weight = 2. * dl - dr + 6. * cl - 4. * cr;
+    float2 right_weight = 2. * dr - dl + 6. * cr - 4. * cl;
+    float2 before = -dl - 4. * cl + cr;
+    float2 after = -dr - 4. * cr + cl;
     float total = 0;
+    bool continuous = true;
     [unroll] for (int y = 0; y <= 1; ++y) {
         [unroll] for (int x = 0; x <= 1; ++x) {
             int2 q = min(base + int2(x, y), last);
@@ -148,9 +225,10 @@ Prior reproject(Footprint s, float2 pos) {
             float4 stats = statistics.Load(int3(min(q, stat_end), 0));
             float valid = correspondence(tap.a, stats.w, z, upper, tolerance, s.divergence);
             float w = (x ? f.x : 1. - f.x) * (y ? f.y : 1. - f.y);
+            continuous = continuous && (w == 0. || valid == 1.);
             w *= valid;
             float2 filter = float2(x ? f.x : 1. - f.x, y ? f.y : 1. - f.y);
-            core += tap.rgb * dot(correction, (1. - filter) * filter.yx);
+            core += tap.rgb * dot(float2(x ? right_weight.x : left_weight.x, y ? right_weight.y : left_weight.y), filter.yx);
             low = min(low, tap.rgb);
             high = max(high, tap.rgb);
             sum += tap.rgb * w;
@@ -158,32 +236,95 @@ Prior reproject(Footprint s, float2 pos) {
             total += w;
         }
     }
-    bool interior = (f.x == 0. || (base.x >= 1 && base.x + 2 <= last.x))
-        && (f.y == 0. || (base.y >= 1 && base.y + 2 <= last.y));
-    if (total > 0.999 && interior && any(correction > 0.001)) {
+    int margin = wide ? 2 : 1;
+    bool interior = (f.x == 0. || (base.x >= margin && base.x + 1 + margin <= last.x))
+        && (f.y == 0. || (base.y >= margin && base.y + 1 + margin <= last.y));
+    if (filter_mode != 0. && continuous && interior && any(a > 0.001)) {
         float3 edge = 0.;
         float2 depth_error = 0.;
+        float3 peaks = 0.;
         [unroll] for (int k = 0; k <= 1; ++k) {
-            float4 left = history.Load(int3(clamp(base + int2(-1,k), 0, last), 0));
-            float4 right = history.Load(int3(min(base + int2(2,k), last), 0));
-            float4 up = history.Load(int3(clamp(base + int2(k,-1), 0, last), 0));
-            float4 down = history.Load(int3(min(base + int2(k,2), last), 0));
+            float4 l = history.Load(int3(clamp(base + int2(-1,k), 0, last), 0));
+            float4 r = history.Load(int3(min(base + int2(2,k), last), 0));
+            float4 u = history.Load(int3(clamp(base + int2(k,-1), 0, last), 0));
+            float4 d = history.Load(int3(min(base + int2(k,2), last), 0));
             float2 w = k ? f : 1. - f;
-            edge += correction.x * lerp(left.rgb, right.rgb, f.x) * w.y
-                  + correction.y * lerp(up.rgb, down.rgb, f.y) * w.x;
-            depth_error = max(depth_error, w.yx * max(abs(float2(left.a,up.a)-z), abs(float2(right.a,down.a)-z)));
+            edge += (before.x * l.rgb + after.x * r.rgb) * w.y
+                  + (before.y * u.rgb + after.y * d.rgb) * w.x;
+            float2 e = max(abs(float2(l.a,u.a)-z),abs(float2(r.a,d.a)-z));
+            [branch] if (wide) {
+                float4 l2 = history.Load(int3(clamp(base + int2(-2,k), 0, last), 0));
+                float4 r2 = history.Load(int3(min(base + int2(3,k), last), 0));
+                float4 u2 = history.Load(int3(clamp(base + int2(k,-2), 0, last), 0));
+                float4 d2 = history.Load(int3(min(base + int2(k,3), last), 0));
+                edge += (cl.x * l2.rgb + cr.x * r2.rgb) * w.y
+                      + (cl.y * u2.rgb + cr.y * d2.rgb) * w.x;
+                e = max(e, max(abs(float2(l2.a,u2.a)-z),abs(float2(r2.a,d2.a)-z)));
+            }
+            depth_error = max(depth_error, sign(w.yx) * e);
+            peaks += (a.x * w.y) * min(abs(sum-l.rgb),abs(sum-r.rgb))
+                   + (a.y * w.x) * min(abs(sum-u.rgb),abs(sum-d.rgb));
         }
-        // Never overshoot the central footprint, even at an emissive edge.
         if ((f.x == 0. || depth_error.x <= tolerance + upper - z) &&
             (f.y == 0. || depth_error.y <= tolerance + upper - z)) {
-            float gain = 1. + 2. * (correction.x + correction.y);
-            sum = clamp(sum * gain - core - edge, low, high) * total;
+            float3 pad = 0.96 * peaks;
+            sum = clamp(sum + core + edge, max(0.,low-pad), high+pad);
         }
     }
     h.confidence = total;
     h.color = sum * (s.exposure / max(total, 1.e-5));
     h.data = data / max(total, 1.e-5);
     return h;
+}
+
+// Check whether a pixel whose last observation was occluded is consistent
+// with an older, stationary surface. Moving objects have no correspondence
+// beyond one frame. Reject them using both screen velocity and depth.
+Prior recover(Prior recent, Footprint s, float2 p, float2 extent, float2 displacement, float mask) {
+    if (archive_exposure <= 0. || recent.confidence >= 0.5 || mask > 0. ||
+        !(s.motion.z > 0. && s.motion.w > 0. && s.motion.w < 65504.) ||
+        s.divergence >= 0.25) return recent;
+    float2 ndc = (p + 0.5) * (2. / extent) - 1.;
+    float inv_z = rcp(s.motion.w);
+    float4 last = camera_projection[0] * ndc.x + camera_projection[1] * ndc.y
+                + camera_projection[2] + camera_projection[3] * inv_z;
+    if (!(last.w > 0. && abs(last.w * s.motion.w - s.motion.z) <= max(0.01, 0.01 * s.motion.z)))
+        return recent;
+    float2 error = (last.xy / last.w - ndc) * (0.5 * extent) - displacement;
+    if (!(dot(error, error) < 0.16)) return recent;
+    float4 old = archive_projection[0] * ndc.x + archive_projection[1] * ndc.y
+               + archive_projection[2] + archive_projection[3] * inv_z;
+    if (!(old.w > 0. && old.z >= 0. && old.z <= old.w)) return recent;
+    float2 q = (old.xy / old.w * 0.5 + 0.5) * extent - 0.5;
+    int2 end = size_of(archived) - 1;
+    if (!all(q >= 0.) || !all(q <= float2(end))) return recent;
+    int2 base = clamp(int2(floor(q)), 0, end);
+    float z = old.w * s.motion.w;
+    float2 f = frac(q);
+    float total = 0.;
+    float3 rgb = 0.;
+    [unroll] for (int y = 0; y < 2; ++y) {
+        [unroll] for (int x = 0; x < 2; ++x) {
+            float4 sample_color = archived.Load(int3(min(base + int2(x, y), end), 0));
+            float w = (x ? f.x : 1. - f.x) * (y ? f.y : 1. - f.y);
+            if (sample_color.a > 0. && abs(sample_color.a - z) <= max(0.01, z * 0.01)) {
+                rgb += sample_color.rgb * w;
+                total += w;
+            }
+        }
+    }
+    if (total < 0.75) return recent;
+    rgb *= archive_exposure / total;
+    // Only grant a short history to matches supported by today's lighting.
+    float3 lo = max(s.low, s.mean - 2.25 * s.sigma);
+    float3 hi = min(s.high, s.mean + 2.25 * s.sigma);
+    if (luma(abs(clamp(rgb, lo, hi) - rgb)) > 0.06 * (luma(s.color) + luma(rgb) + 1.e-4))
+        return recent;
+    Prior restored;
+    restored.color = rgb;
+    restored.confidence = 0.90 * total;
+    restored.data = float4(4. / 32., 128. / 255., 0., 0.);
+    return restored;
 }
 
 [numthreads(8, 8, 1)]
@@ -193,18 +334,23 @@ void main(uint3 id : SV_DispatchThreadID) {
     next_statistics.GetDimensions(sw, sh);
     if (id.x >= min(w, sw) || id.y >= min(h, sh)) return;
     int2 p = int2(id.xy);
-    Footprint s = gather_scene(p);
-    float2 displacement = s.motion.xy - jitter_delta;
+    float2 scale = float2(w, h) / float2(size_of(scene));
+    float2 pos = (float2(p) + 0.5) / scale - 0.5 + clamp(jitter,-0.5,0.5);
+    int2 origin = clamp(int2(floor(pos + 0.5)), -1, size_of(scene));
+    Footprint s = gather_scene(origin, pos - float2(origin), scale);
+    float2 displacement = (s.motion.xy - jitter_delta) * scale;
     // Suppress round-off in world position reconstruction at rest.
-    if (dot(displacement, displacement) < 0.000064) displacement = 0.;
+    float2 integer_motion = round(displacement);
+    displacement = lerp(integer_motion, displacement, step(0.008, abs(displacement-integer_motion)));
     Prior prior = reproject(s, float2(p) + displacement);
     float mask = 0.;
     if (has_reactive != 0.) {
-        mask = saturate(reactive.Load(int3(min(p, size_of(reactive) - 1), 0)).r);
+        mask = saturate(reactive.Load(int3(clamp(origin, 0, size_of(reactive) - 1), 0)).r);
     }
+    prior = recover(prior, s, float2(p), float2(w, h), displacement, mask);
     float confidence = prior.confidence * (1. - mask);
     float3 color = s.color;
-    float count = 1.;
+    float count = max(0.25, s.importance);
     float residual = 0., flicker = 0.;
     if (confidence > 0.) {
         float3 old = prior.color;
@@ -222,18 +368,33 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 clipped = clamp(old, low, high);
         float error = luma(abs(clipped - old)) / (now + then + 1.e-4);
         flicker *= 1. - smoothstep(0.20, 0.50, error);
-        float change = smoothstep(0.03, 0.25, error) * (1. - flicker);
+        // An input pixel far from this output centre gives weak evidence
+        // for rejecting a high-frequency feature. Still respond to large
+        // changes and keep the nearest surface test authoritative.
+        float protect = s.upscale * (1. - s.divergence)
+            * (1. - smoothstep(0.45, 2.80, s.importance))
+            * (1. - smoothstep(0.35, 0.56, error));
+        float retention = max(0.90 * flicker, protect);
+        float change = smoothstep(0.03, 0.25, error) * (1. - max(flicker,protect));
         float blur = smoothstep(0.01, 0.35, length(displacement));
         float limit = lerp(20., 10., blur) - 4. * speed + (10. - 6. * blur) * flicker;
-        float samples = min(round(32. * prior.data.x), limit);
+        if (filter_mode == 0.) limit *= 1. - 0.40 * blur;
+        float samples = min(32. * prior.data.x, limit);
+        if (all(scale == 1.)) samples = round(samples);
         float trust = confidence * (1. - change) * (1. - 0.72 * s.divergence);
-        float weight = trust * samples / (1. + samples);
-        color = lerp(color, lerp(clipped, old, 0.90 * flicker), weight);
-        count += samples * trust;
+        float settled = smoothstep(12., 20., samples) * (1. - blur) * (1. - change);
+        float prior_weight = samples * (1. + 0.15 * s.upscale * settled + blur * 0.22 * flicker);
+        float weight = trust * prior_weight / (s.importance + prior_weight);
+        float3 current = lerp(color, s.detail, trust);
+        float3 support = 0.60 * (s.high - s.low);
+        float3 retained = lerp(clipped, old, retention);
+        retained = lerp(retained, clamp(retained, s.low - support, s.high + support), saturate(2. * blur));
+        color = lerp(current, retained, weight);
+        count = lerp(count, s.importance + samples, trust);
     }
     // Typed FP16 stores may truncate. Round once, so long feedback chains
     // do not slowly darken over time.
     result[p] = float4(f16tof32(f32tof16(clamp(color, 0., 65504.))), s.motion.w);
     // RGBA8: effective samples, signed luminance innovation, flicker, Z span.
-    next_statistics[p] = saturate(float4(count / 32., (128. + 127. * residual) / 255., flicker, s.span));
+    next_statistics[p] = saturate(float4(count / 32., (128. + 127. * residual) / 255., flicker, s.span * (1. - s.divergence)));
 }

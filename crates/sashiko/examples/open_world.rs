@@ -18,7 +18,7 @@ use sashiko::{
     space::{NavMesh, OrbitCamera, WalkTriangle},
 };
 use sashiko_renderer::{
-    passes::temporal::{SurfacePoint, jittered_view},
+    passes::temporal::{SurfacePoint, TemporalJitter},
     pipeline::ViewId,
 };
 use serde::{Deserialize, Serialize};
@@ -269,7 +269,8 @@ impl Trip {
             .follow(&self.world, self.feet + Vec3::Y * 1.25, 0., 0.2, 0.25)?;
         let camera = view.view(ViewId(0), [1280, 720], 60., [0.05, 100.])?;
         let point = SurfacePoint {
-            view: jittered_view(camera.camera, camera.extent, self.player.tick())?,
+            view: TemporalJitter::new(camera.extent, camera.extent, self.player.tick())?
+                .project(camera.camera)?,
             position: pose.ankle.to_array(),
         };
         let motion = point.motion(self.last, camera.extent);

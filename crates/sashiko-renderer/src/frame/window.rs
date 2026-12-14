@@ -37,6 +37,7 @@ pub struct WindowRenderer {
     accepted: VecDeque<(FrameId, Option<super::ExposureReadback>)>,
     max_accepted: usize,
     profile: Option<VecDeque<SubmissionMetrics>>,
+    timing_presentation: bool,
     defer_for_asset_change: bool,
     #[cfg(feature = "window-capture")]
     capture: Option<CaptureBuffer>,
@@ -218,6 +219,7 @@ impl WindowRenderer {
             accepted: VecDeque::with_capacity(frames_in_flight.get()),
             max_accepted: frames_in_flight.get(),
             profile: None,
+            timing_presentation: false,
             defer_for_asset_change: false,
             #[cfg(feature = "window-capture")]
             capture: None,
@@ -268,6 +270,15 @@ impl WindowRenderer {
         self.renderer.prepare_scene(assets)
     }
 
+    /// Current internal raster resolution, including an exact override.
+    pub fn render_extent(&self) -> [u32; 2] {
+        self.renderer.render_extent()
+    }
+    /// Change to a prepared scale between frames, keeping the same window
+    /// and the display-resolution temporal history.
+    pub fn set_render_scale(&mut self, scale: super::RenderScale) -> PipelineResult<()> {
+        self.renderer.set_render_scale(scale)
+    }
     /// Set the 3D resolution independently of the window and its HUD.
     pub fn set_scene_extent(
         &mut self,
@@ -306,16 +317,37 @@ impl WindowRenderer {
     /// Configure timestamps at an idle change boundary. The graph and the
     /// fullscreen presentation commands have separate GPU intervals.
     pub fn set_profiling(&mut self, enabled: bool) -> PipelineResult<()> {
-        if self.profile.is_some() == enabled {
+        self.configure_timing(enabled, enabled)
+    }
+
+    /// Enable timing of scene graphs independently of the presenter.
+    /// Dynamic resolution can consume retired intervals without competing
+    /// with pending presents for the presenter's bounded query slots.
+    pub fn set_graph_profiling(&mut self, enabled: bool) -> PipelineResult<()> {
+        self.configure_timing(enabled, self.timing_presentation)
+    }
+
+    fn configure_timing(&mut self, graph: bool, presentation: bool) -> PipelineResult<()> {
+        let old = self.profile.is_some();
+        if old == graph && self.timing_presentation == presentation {
             return Ok(());
         }
         self.ready_for_change()?;
-        self.renderer.drawing.runtime().set_profiling(enabled)?;
-        if let Err(error) = self.presenter.set_profiling(enabled) {
-            self.renderer.drawing.runtime().set_profiling(!enabled)?;
+        if old != graph {
+            self.renderer.drawing.runtime().set_profiling(graph)?;
+        }
+        if self.timing_presentation != presentation
+            && let Err(error) = self.presenter.set_profiling(presentation)
+        {
+            if old != graph {
+                self.renderer.drawing.runtime().set_profiling(old)?;
+            }
             return Err(error.into());
         }
-        self.profile = enabled.then(|| VecDeque::with_capacity(self.max_accepted));
+        if old != graph {
+            self.profile = graph.then(|| VecDeque::with_capacity(self.max_accepted));
+        }
+        self.timing_presentation = presentation;
         Ok(())
     }
 

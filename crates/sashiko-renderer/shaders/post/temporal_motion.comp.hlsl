@@ -84,7 +84,11 @@ float3 clouds(float3 color, Air air, float3 dir, float limit, float mu, float2 p
     if (hi<=lo) return color;
     float thickness = slab.y-slab.x;
     float step_m = (hi-lo)/12;
-    float phase = eye.w<0 ? 0.5 : frac(52.982 * frac(dot(pixel,float2(0.06711,0.005837)))+eye.w);
+    // Decorrelate adjacent ray starts from the projection sequence.
+    // A fixed diagonal screen gradient survives averaging at 2x upscaling.
+    uint2 key = uint2(pixel);
+    float rotation = lattice(key.x + key.y * 65537u).x;
+    float phase = eye.w<0 ? 0.5 : frac(rotation+eye.w);
     float3 origin = eye.xyz - float3(sun_wind_x.w,slab.x,light_wind_z.w);
     float3 scale = float3(0.93,1,0.93)/thickness;
     float3 sun_step = sun_wind_x.xyz * (0.26*thickness) * scale;
@@ -149,7 +153,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
     }
-    bool sky = options.z>0 && d>=1.;
+    // The uncovered backdrop also needs rotation-only motion when
+    // supplied by a physical film or environment instead of the atmosphere.
+    bool sky = d>=1.;
     // Homogeneous direction stays well conditioned even at an infinite far plane.
     float3 ray = pos.xyz-eye.xyz*pos.w;
     if (sky) old = float4(ray,0.);
@@ -166,7 +172,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float mu = clamp(dot(dir,sun_wind_x.xyz),-1.,1.);
         Air air = daylight(mu);
         float distance_m = sky ? 65504. : len*z;
-        if (sky) {
+        if (sky && options.z>0.) {
             // Soft edge on a small, HDR-limited solar disc.
             color = incident.rgb*(32.*smoothstep(0.999978,0.999996,mu));
         }

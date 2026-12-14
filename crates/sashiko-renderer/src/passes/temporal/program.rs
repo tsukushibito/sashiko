@@ -29,6 +29,7 @@ static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
             min_size: super::OFFSET_BYTES,
             ..slot(0, 5, BindingType::Uniform)
         },
+        slot(0, 6, BindingType::SampledImage),
         slot(
             1,
             0,
@@ -45,7 +46,7 @@ static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
             group: 1,
             binding: 0,
         },
-        bytes: &[0, 0, 0, 0, 0, super::OFFSET_BYTES, 0, 0],
+        bytes: &[0, 0, 0, 0, 0, super::OFFSET_BYTES, 0, 0, 0],
     },
     shaders: ShaderBinaries::metadata_only(),
 };

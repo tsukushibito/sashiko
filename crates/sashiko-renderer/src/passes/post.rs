@@ -151,6 +151,7 @@ impl PostProcessPrograms {
         &self,
         p: &mut Preparation,
         extent: [u32; 2],
+        resolved: [u32; 2],
         output: [u32; 2],
     ) -> Result<(), GraphError> {
         if self.kernels.is_empty() {
@@ -195,7 +196,7 @@ impl PostProcessPrograms {
             self.reserve_pass(p, Pass::Occlude, extent)?;
         }
         for i in 0..self.levels {
-            let level = extent.map(|x| x.div_ceil(2 << i));
+            let level = resolved.map(|x| x.div_ceil(2 << i));
             self.reserve_pass(p, if i == 0 { Pass::Extract } else { Pass::Down }, level)?;
             if i + 1 < self.levels {
                 self.reserve_pass(p, Pass::Up, level)?;
@@ -205,7 +206,7 @@ impl PostProcessPrograms {
             self.reserve_pass(p, Pass::Lens, output)?;
         }
         if self.has(Pass::Defocus) {
-            self.reserve_pass(p, Pass::Defocus, half)?;
+            self.reserve_pass(p, Pass::Defocus, resolved.map(|x| x.div_ceil(2)))?;
         }
         for k in [
             Pass::Finish,
@@ -215,7 +216,7 @@ impl PostProcessPrograms {
             Pass::Flare,
         ] {
             if self.has(k) {
-                self.reserve_pass(p, k, extent)?;
+                self.reserve_pass(p, k, resolved)?;
             }
         }
         Ok(())
@@ -261,7 +262,7 @@ impl PostProcessPrograms {
         camera: CameraEffects,
         view: crate::pbr::ViewInput,
         sun: crate::pbr::Sun,
-        motion: (Option<crate::pbr::ViewInput>, [f32; 2], u64),
+        motion: (Option<crate::pbr::ViewInput>, [f32; 2], u64, [f32; 2]),
     ) -> Result<PostProcessFrame<'_>, GraphError> {
         let s = camera.0;
         if !self.supports_settings(s) {
@@ -271,7 +272,7 @@ impl PostProcessPrograms {
         }
         let grade = s.grade;
         let mut rows = [[0.; 4]; 25];
-        let (previous, jitter, index) = motion;
+        let (previous, jitter, index, shift) = motion;
         rows[16] = [
             s.object_blur,
             s.camera_blur,
@@ -298,7 +299,7 @@ impl PostProcessPrograms {
             }
         }
         rows[0] = [s.bloom, s.threshold, s.knee, s.spread];
-        rows[1] = [grade.saturation, grade.contrast, 0., 0.];
+        rows[1] = [grade.saturation, grade.contrast, shift[0], shift[1]];
         let warmth = (6500. / grade.kelvin).sqrt();
         rows[2] = [warmth, 1. - 0.25 * grade.tint, 1. / warmth, 0.];
         rows[3][..3].copy_from_slice(&grade.lift);

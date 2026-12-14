@@ -81,7 +81,7 @@ impl Hud {
         g: &Game,
         m: &Menu,
     ) -> Result<()> {
-        let [w, h] = frame.scene_view().extent;
+        let [w, h] = frame.output_extent();
         self.unit = (h as f32 / 720.).min(w as f32 / 1280.);
         self.width = w as f32 / self.unit;
         self.layers.clear();

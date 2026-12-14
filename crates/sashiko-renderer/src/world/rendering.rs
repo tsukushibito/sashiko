@@ -1,6 +1,9 @@
 //! One bounded indirect draw per material and representation.
 use super::{WorldPrograms, layout::*, visibility};
-use crate::core::graph::*;
+use crate::{
+    core::{graph::*, program::ManagedRasterProgram},
+    pbr::ViewInput,
+};
 /// Graph-local inputs. The PBR recipe supplies depth only after all opaque
 /// draws; the prepared command encoder is borrowed for that recording alone.
 #[derive(Clone, Copy)]
@@ -11,6 +14,8 @@ pub(crate) struct Draw<'a> {
     pub(super) list: BufferHandle,
     pub(super) gpu: Option<visibility::Gpu>,
     pub(super) batch: &'a std::cell::RefCell<IndexedInstanceBatch>,
+    pub(super) commands: &'a std::cell::Cell<Option<[IndexedIndirectArgs; BINS]>>,
+    pub(super) previous_wind: f32,
 }
 impl Draw<'_> {
     pub(crate) fn record(
@@ -22,15 +27,10 @@ impl Draw<'_> {
         let Self {
             programs: p,
             data,
-            view,
             list,
             ..
         } = self;
-        let bindings = [
-            buffer(0, view, CAMERA),
-            buffer(1, data, DATA),
-            buffer(2, list, LIST),
-        ];
+        let bindings = self.bindings();
         if let Some(gpu) = self.gpu {
             gpu.classify(g, p, bindings, list, depth)?;
         }
@@ -63,7 +63,61 @@ impl Draw<'_> {
             )?;
         }
         let encoded = batch.encode(g, PASS, list)?;
-        let set = g.raster_bindings(&p.draw, &bindings)?;
+        let mut args = encoded.commands();
+        let commands = std::array::from_fn(|_| args.next().expect("one command per world bin"));
+        self.draw(
+            g,
+            &p.draw,
+            commands,
+            [color, depth],
+            RasterConstants::default(),
+        )?;
+        if p.motion.is_some() {
+            self.commands.set(Some(commands));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn motion(
+        self,
+        g: &mut Graph,
+        previous: ViewInput,
+        depth: ImageHandle,
+        velocity: ImageHandle,
+    ) -> Result<(), GraphError> {
+        let (Some(program), Some(commands)) = (&self.programs.motion, self.commands.get()) else {
+            return Ok(());
+        };
+        let [x, y, z] = previous.eye();
+        let mut params = [[0; 4]; 5];
+        params[..4].copy_from_slice(&previous.clip_from_world().map(|v| v.map(f32::to_bits)));
+        params[4] = [x, y, z, self.previous_wind].map(f32::to_bits);
+        self.draw(
+            g,
+            program,
+            commands,
+            [velocity, depth],
+            RasterConstants::new(params.as_flattened())?,
+        )
+    }
+
+    fn bindings(self) -> [Binding; 3] {
+        [
+            buffer(0, self.view, CAMERA),
+            buffer(1, self.data, DATA),
+            buffer(2, self.list, LIST),
+        ]
+    }
+
+    fn draw(
+        self,
+        g: &mut Graph,
+        program: &ManagedRasterProgram,
+        commands: [IndexedIndirectArgs; BINS],
+        [color, depth]: [ImageHandle; 2],
+        params: RasterConstants,
+    ) -> Result<(), GraphError> {
+        let set = g.raster_bindings(program, &self.bindings())?;
         let attachment = |view| Attachment {
             view,
             load: LoadOp::Load,
@@ -81,8 +135,8 @@ impl Draw<'_> {
                 }),
             },
             |pass| {
-                for args in encoded.commands() {
-                    pass.draw_indirect(&p.draw, args, Some(set), RasterConstants::default())?;
+                for args in commands {
+                    pass.draw_indirect(program, args, Some(set), params)?;
                 }
                 Ok(())
             },

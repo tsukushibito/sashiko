@@ -174,6 +174,7 @@ pub struct StandardPipeline {
     virtual_shadows: Option<crate::passes::virtual_shadow::SceneShadows>,
     resources: Option<pbr::DefaultResources>,
     recipe: GeometryPipeline,
+    alternatives: Vec<([u32; 2], GeometryPipeline)>,
     preparation: Preparation,
     defaults: pbr::PreparedDefaults,
     config: pbr::Config,
@@ -204,6 +205,18 @@ impl StandardPipeline {
         limits: pbr::SceneLimits,
         definitions: &[MaterialDefinition],
     ) -> Result<Self, GraphError> {
+        Self::with_extents(programs, config, limits, definitions, &[])
+    }
+
+    // A Frame can opt into a finite set of scene resolutions. All variants
+    // use the same geometry contracts, persistent view state and material data.
+    fn with_extents(
+        programs: GeometryPrograms,
+        config: StandardConfig,
+        limits: pbr::SceneLimits,
+        definitions: &[MaterialDefinition],
+        extra: &[[u32; 2]],
+    ) -> Result<Self, GraphError> {
         if !definitions.is_empty() && config.samples != SampleCount::X1 {
             return Err(GraphError::invalid_input(
                 "custom materials support Forward 1x indexed draws only",
@@ -219,14 +232,31 @@ impl StandardPipeline {
             camera_storage: CameraStorage::Transient,
             output: None,
         };
+        let alternatives = extra
+            .iter()
+            .map(|&extent| {
+                let variant = pbr::Config {
+                    extent,
+                    ..config.clone()
+                };
+                Ok((
+                    extent,
+                    GeometryPipeline::new(programs.clone(), variant, limits)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, GraphError>>()?;
         let recipe = GeometryPipeline::new(programs, config.clone(), limits)?;
         let mut preparation = Preparation::new(limits.frames_in_flight);
-        preparation.add_alternatives(&[recipe.preparation()])?;
+        let choices = std::iter::once(recipe.preparation())
+            .chain(alternatives.iter().map(|(_, r)| r.preparation()))
+            .collect::<Vec<_>>();
+        preparation.add_alternatives(&choices)?;
         let virtual_shadows = shadow_programs
             .map(|programs| {
                 crate::passes::virtual_shadow::SceneShadows::prepare(
                     &mut preparation,
                     config.extent,
+                    extra,
                     limits.max_draws,
                     programs,
                 )
@@ -320,6 +350,7 @@ impl StandardPipeline {
             virtual_shadows,
             resources: None,
             recipe,
+            alternatives,
             preparation,
             defaults,
             config,
@@ -355,6 +386,23 @@ impl StandardPipeline {
             },
         })
     }
+    fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
+        if self.config.extent == extent {
+            return Ok(());
+        }
+        let (size, recipe) = self
+            .alternatives
+            .iter_mut()
+            .find(|(e, _)| *e == extent)
+            .ok_or_else(|| GraphError::invalid_input("scene size was not prepared"))?;
+        std::mem::swap(&mut self.recipe, recipe);
+        std::mem::swap(&mut self.config.extent, size);
+        if let Some(shadows) = &mut self.virtual_shadows {
+            shadows.select_extent(extent);
+        }
+        Ok(())
+    }
+
     pub fn preparation(&self) -> &Preparation {
         &self.preparation
     }

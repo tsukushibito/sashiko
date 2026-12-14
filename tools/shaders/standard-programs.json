@@ -1547,6 +1547,21 @@
       "source": "visibility/world.frag.hlsl",
       "defines": [],
       "group": "standard"
+    },
+    "world_motion.vert": {
+      "source": "visibility/world.vert.hlsl",
+      "defines": [
+        "WORLD_MOTION=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "world_motion.frag": {
+      "source": "visibility/world.frag.hlsl",
+      "defines": [
+        "WORLD_MOTION=1"
+      ],
+      "group": "standard"
     }
   },
   "groups": {

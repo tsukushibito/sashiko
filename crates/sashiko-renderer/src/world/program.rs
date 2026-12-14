@@ -111,10 +111,55 @@ impl WorldPrograms {
         let reduce = compute(6, &[c(0, SampledImage, 0), dst], 0)?;
         let vert = read(names[7])?;
         let frag = read(names[8])?;
-        let shaders = shader_assets::raster(format, (names[7], names[8]), &vert, &frag, None, &[])?;
+        let draw = Self::raster(format, &vert, &frag, false)?;
+        Ok(Self {
+            init,
+            patch,
+            reset,
+            cull,
+            occlude,
+            z,
+            reduce,
+            draw,
+            motion: None,
+        })
+    }
+
+    /// Add a depth-equal velocity pass for wind and camera-facing cards.
+    /// Uses the same classified instances and opaque indirect arguments as
+    /// the color pass. Replacement blocks have no valid previous motion.
+    pub fn with_motion(
+        mut self,
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        self.motion = Some(Self::raster(format, vertex, fragment, true)?);
+        Ok(self)
+    }
+
+    fn raster(
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+        motion: bool,
+    ) -> Result<ManagedRasterProgram, ShaderImportError> {
+        use BindingType::*;
+        use ShaderStages as S;
+        let names = if motion {
+            ("world_motion.vert", "world_motion.frag")
+        } else {
+            (Self::MODULES[7], Self::MODULES[8])
+        };
+        let inline = motion.then_some(D3D12InlineConstantBinding {
+            register: 7,
+            space: 0,
+        });
+        let shaders = shader_assets::raster(format, names, vertex, fragment, inline, &[])?;
         // SAFETY: the reviewed VS reads one float3. Bin, instance and resident
-        // slot indices are masked independently. The fragment only clips and shades.
-        let draw = unsafe {
+        // slot indices are masked independently. The velocity variant reads
+        // exactly 20 inline words and only writes at matching scene depth.
+        unsafe {
             ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                 entry: "main",
                 vertex_stride: 12,
@@ -126,8 +171,8 @@ impl WorldPrograms {
                     format: VertexFormat::Float32x3,
                 }],
                 parameters: RasterParameterLayout {
-                    size: 0,
-                    stages: S::EMPTY,
+                    size: if motion { 80 } else { 0 },
+                    stages: if motion { S::VERTEX } else { S::EMPTY },
                 },
                 color_outputs: &[ImageFormat::Rgba16Float],
                 bindings: &[
@@ -139,23 +184,17 @@ impl WorldPrograms {
                 sampling_pairs: &[],
                 blend: BlendState::Replace,
                 depth: DepthState::Required {
-                    compare: CompareOp::Less,
-                    write: true,
+                    compare: if motion {
+                        CompareOp::Equal
+                    } else {
+                        CompareOp::Less
+                    },
+                    write: !motion,
                     require_load: true,
                 },
                 shaders,
             })
-        }?;
-        Ok(Self {
-            init,
-            patch,
-            reset,
-            cull,
-            occlude,
-            z,
-            reduce,
-            draw,
-        })
+        }
     }
 }
 
@@ -224,10 +263,13 @@ impl WorldPrograms {
         ] {
             p.reserve_dispatch(PASS, program)?;
         }
-        p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
-            pass.attachment()?;
-            pass.attachment()?;
-            pass.indirect_batches(&self.draw, BINS)
-        })
+        for program in std::iter::once(&self.draw).chain(&self.motion) {
+            p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
+                pass.attachment()?;
+                pass.attachment()?;
+                pass.indirect_batches(program, BINS)
+            })?;
+        }
+        Ok(())
     }
 }

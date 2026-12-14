@@ -9,6 +9,8 @@ use sashiko_renderer_core::{
     program::{ManagedProgram, ShaderImportError},
 };
 
+mod archive;
+pub use archive::TemporalArchive;
 mod atmosphere;
 #[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
 mod atmosphere_gpu;
@@ -18,73 +20,16 @@ pub use geometry::MotionId;
 mod history;
 #[allow(unsafe_code)]
 mod program;
+mod sampling;
 pub use atmosphere::{Atmosphere, CloudLayer};
 pub(crate) use history::History;
-pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
+pub use history::{DOWNSAMPLE_MODULE, MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
+pub use sampling::TemporalJitter;
 
 const OFFSETS: &str = "Temporal projection offsets";
-const OFFSET_BYTES: u64 = 32;
+const OFFSET_BYTES: u64 = 10 * 16;
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";
-
-/// The shift of projected geometry in render pixels. The eight strata in
-/// each dimension have a zero centroid and cover all four quadrants twice.
-pub fn jitter(frame: u64) -> [f32; 2] {
-    const PATTERN: [[i8; 2]; 8] = [
-        [1, -3],
-        [-1, 3],
-        [5, 1],
-        [-3, -5],
-        [-5, 5],
-        [7, -7],
-        [3, 7],
-        [-7, -1],
-    ];
-    PATTERN[(frame % 8) as usize].map(|v| f32::from(v) / 16.)
-}
-
-fn projection_offsets(frame: u64) -> ([f32; 2], [f32; 2]) {
-    let current = jitter(frame);
-    let previous = jitter(frame.wrapping_sub(1));
-    (
-        current,
-        [previous[0] - current[0], previous[1] - current[1]],
-    )
-}
-
-/// Apply a centred eight-sample pattern to the original (unjittered) camera.
-/// Use the same index when retrying submission. Keep the stable view for culling
-/// with a suitable guard band and for fitting shadow cascades.
-pub fn jittered_view(
-    view: ViewInput,
-    extent: [u32; 2],
-    frame: u64,
-) -> Result<ViewInput, GraphError> {
-    use crate::pbr::Projection;
-    if extent.contains(&0) {
-        return Err(GraphError::invalid_input("empty temporal viewport"));
-    }
-    let [dx, dy] = jitter(frame);
-    let mut matrix = view.clip_from_world();
-    for column in &mut matrix {
-        column[0] += column[3] * 2. * dx / extent[0] as f32;
-        column[1] += column[3] * 2. * dy / extent[1] as f32;
-    }
-    let projection = match view.projection() {
-        Projection::Orthographic => Projection::Orthographic,
-        _ => Projection::Perspective,
-    };
-    let mut result = ViewInput::new(
-        matrix,
-        view.eye(),
-        view.forward(),
-        view.near_far(),
-        projection,
-    )?;
-    result.indirect_shadows = view.indirect_shadows;
-    result.pre_exposure = view.pre_exposure;
-    Ok(result)
-}
 
 /// A matching world-space surface point at the time this view was rasterized.
 /// Use post-deformation positions and the exact projection including any jitter.
@@ -141,6 +86,18 @@ pub struct TemporalHistory {
     pub statistics: ImageHandle,
 }
 
+/// Reconstruction cost, independently of render scale and other effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TemporalQuality {
+    /// Bilinear history, compact velocity footprint.
+    Performance,
+    /// Cubic history reconstruction and full velocity footprint.
+    Balanced,
+    /// Six-tap reconstruction per axis and an older color buffer for disocclusions.
+    #[default]
+    High,
+}
+
 /// Inputs for one view. Only use an accepted submission as the next history.
 #[derive(Clone, Copy, Debug)]
 pub struct TemporalInput {
@@ -153,22 +110,38 @@ pub struct TemporalInput {
     pub reactive: Option<ImageHandle>,
     /// None on first frame, camera cut or other discontinuity.
     pub previous: Option<TemporalHistory>,
+    /// Optional retained frame for high-quality disocclusion recovery.
+    pub archive: Option<TemporalArchive>,
     pub destination: TemporalHistory,
-    /// Same index as [jittered_view], or None for an unjittered raster.
-    pub jitter_frame: Option<u64>,
+    /// Projection used for this raster, or None for unjittered input.
+    pub jitter: Option<TemporalJitter>,
 }
 
 /// Immutable program. The host owns the source and history images.
 #[derive(Clone)]
-pub struct TemporalResolve(ManagedProgram);
+pub struct TemporalResolve {
+    program: ManagedProgram,
+    quality: TemporalQuality,
+}
 
 impl TemporalResolve {
     pub fn metadata() -> Self {
-        Self(program::metadata())
+        Self {
+            program: program::metadata(),
+            quality: TemporalQuality::default(),
+        }
     }
 
     pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
-        program::import(format, bytes).map(Self)
+        Ok(Self {
+            program: program::import(format, bytes)?,
+            quality: TemporalQuality::default(),
+        })
+    }
+
+    pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
+        self.quality = quality;
+        self
     }
 
     /// Reserve projection constants and one dispatch. Image storage and imports belong to the caller.
@@ -182,7 +155,7 @@ impl TemporalResolve {
             name_bytes: 2 * OFFSETS.len(),
             ..Default::default()
         })?;
-        plan.reserve_dispatch(PASS, &self.0)
+        plan.reserve_dispatch(PASS, &self.program)
     }
 
     /// Resolve at fixed pixel centres. The output may feed post-processing
@@ -194,29 +167,64 @@ impl TemporalResolve {
             reactive,
             previous,
             destination,
-            jitter_frame,
+            archive,
+            jitter,
         } = input;
         let desc = graph.image_desc(scene)?;
-        let stats = ImageDesc::rgba8(desc.width, desc.height);
+        let output = graph.image_desc(destination.color)?;
+        let render = [desc.width, desc.height];
+        let display = [output.width, output.height];
+        if jitter.is_some_and(|j| j.render != render || j.display != display)
+            || (render != display && jitter.is_none())
+            || desc.width > output.width
+            || desc.height > output.height
+        {
+            return Err(GraphError::invalid_input(
+                "inconsistent temporal projection or output size",
+            ));
+        }
+        let stats = ImageDesc::rgba8(output.width, output.height);
         if desc != ImageDesc::rgba16_float(desc.width, desc.height)
             || graph.image_desc(motion)? != desc
             || reactive
                 .map(|h| graph.image_desc(h))
                 .transpose()?
-                .is_some_and(|d| d != stats)
+                .is_some_and(|d| d != ImageDesc::rgba8(desc.width, desc.height))
         {
             return Err(GraphError::invalid_input("invalid temporal render buffers"));
         }
         for h in [Some(destination), previous].into_iter().flatten() {
-            if graph.image_desc(h.color)? != desc || graph.image_desc(h.statistics)? != stats {
+            if graph.image_desc(h.color)? != ImageDesc::rgba16_float(output.width, output.height)
+                || graph.image_desc(h.statistics)? != stats
+            {
                 return Err(GraphError::invalid_input(
                     "invalid temporal history buffers",
                 ));
             }
         }
-        let (shift, delta) = jitter_frame.map(projection_offsets).unwrap_or_default();
-        let flags = [previous.is_some(), reactive.is_some()].map(|v| f32::from(u8::from(v)));
-        let offsets = [shift, delta, flags, [0.; 2]].map(|pair| pair.map(f32::to_le_bytes));
+        let (shift, delta) = jitter.map(|j| (j.offset(), j.delta)).unwrap_or_default();
+        let mut rows = [[0.; 4]; 10];
+        rows[0] = [shift[0], shift[1], delta[0], delta[1]];
+        rows[1][0] = f32::from(previous.is_some());
+        rows[1][1] = f32::from(reactive.is_some());
+        rows[1][2] = match self.quality {
+            TemporalQuality::Performance => 0.,
+            TemporalQuality::Balanced => 1.,
+            TemporalQuality::High => 2.,
+        };
+        if let Some(old) = archive {
+            if previous.is_none()
+                || self.quality != TemporalQuality::High
+                || graph.image_desc(old.color)? != output
+            {
+                return Err(GraphError::invalid_input(
+                    "incompatible retained temporal frame",
+                ));
+            }
+            rows[1][3] = old.exposure;
+            rows[2..].copy_from_slice(&old.transforms);
+        }
+        let offsets = rows.map(|row| row.map(f32::to_le_bytes));
         // A sampled slot must remain bound even if the uniform disables it.
         let prior = previous.unwrap_or(TemporalHistory {
             color: scene,
@@ -233,7 +241,7 @@ impl TemporalResolve {
         };
         graph.dispatch(
             PASS,
-            &self.0,
+            &self.program,
             &[
                 image(0, 0, scene)?,
                 image(0, 1, motion)?,
@@ -249,6 +257,7 @@ impl TemporalResolve {
                         size: OFFSET_BYTES,
                     },
                 },
+                image(0, 6, archive.map_or(scene, |a| a.color))?,
                 image(1, 0, destination.color)?,
                 image(1, 1, destination.statistics)?,
             ],
@@ -282,7 +291,10 @@ mod tests {
         };
         let now = point(0.25, 0.5, 1.5);
         let jitter = |frame| SurfacePoint {
-            view: jittered_view(now.view, [8, 4], frame).unwrap(),
+            view: TemporalJitter::new([8, 4], [8, 4], frame)
+                .unwrap()
+                .project(now.view)
+                .unwrap(),
             ..now
         };
         assert_eq!(

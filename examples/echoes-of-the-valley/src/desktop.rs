@@ -27,6 +27,7 @@ mod geometry;
 mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
+mod resolution;
 mod scene;
 #[cfg(feature = "capture")]
 mod stream_check;
@@ -97,6 +98,7 @@ impl Profile {
 struct Session {
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
+    budget: Option<resolution::Budget>,
     view: scene::View,
     hud: hud::Hud,
     menu: Menu,
@@ -443,7 +445,18 @@ impl WindowGame<Controls> for Session {
             {
                 return Err("GPU profile drain timed out".into());
             }
-            profile.poll(&mut self.renderer);
+            if let (Some(timing), Some(control)) =
+                (profile.poll(&mut self.renderer), &mut self.budget)
+            {
+                control.observe(&mut self.renderer, timing)?;
+            }
+        }
+        if let Some(control) = &mut self.budget {
+            // Without the explicit benchmark, consume only retired GPU
+            // timestamps. Streaming, present and the next draw may overlap.
+            while let Some(metrics) = self.renderer.take_graph_profile() {
+                control.observe(&mut self.renderer, metrics.gpu)?;
+            }
         }
         #[cfg(feature = "capture")]
         {
@@ -536,6 +549,45 @@ pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     let has = |s: &str| args.iter().any(|a| a == s);
     let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
+    let render_scale = if has("--render-scale") {
+        let percent = arg("--render-scale")
+            .and_then(|v| v.to_str()?.parse::<u8>().ok())
+            .ok_or("--render-scale expects 50..100")?;
+        sashiko_renderer::RenderScale::percent(percent)?
+    } else {
+        sashiko_renderer::RenderScale::default()
+    };
+    use sashiko_renderer::passes::temporal::TemporalQuality;
+    let quality = if has("--temporal-quality") {
+        match arg("--temporal-quality")
+            .as_deref()
+            .and_then(|v| v.to_str())
+        {
+            Some("performance") => TemporalQuality::Performance,
+            Some("balanced") => TemporalQuality::Balanced,
+            Some("high") => TemporalQuality::High,
+            _ => return Err("--temporal-quality expects performance, balanced or high".into()),
+        }
+    } else {
+        TemporalQuality::default()
+    };
+    let budget = if has("--target-gpu-ms") {
+        let ms = arg("--target-gpu-ms")
+            .and_then(|v| v.to_str()?.parse::<f64>().ok())
+            .ok_or("--target-gpu-ms expects milliseconds")?;
+        Some(resolution::Budget::new(ms, render_scale)?)
+    } else {
+        None
+    };
+    let reconstruction = scene::Reconstruction {
+        alternatives: budget
+            .as_ref()
+            .map_or(&[], resolution::Budget::alternatives),
+        scale: render_scale,
+        quality,
+        supersampled: has("--supersampled-history"),
+        fxaa: has("--fxaa"),
+    };
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
@@ -778,7 +830,7 @@ pub fn run() -> Result<()> {
         backend,
         window_config,
         camera,
-        has("--fxaa"),
+        reconstruction,
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),
         !has("--no-vfx"),
@@ -825,6 +877,7 @@ pub fn run() -> Result<()> {
     #[cfg(not(all(feature = "qa", feature = "capture")))]
     let sound = live_audio();
     let mut session = Session {
+        budget,
         native,
         renderer,
         view,
@@ -878,6 +931,9 @@ pub fn run() -> Result<()> {
     #[cfg(feature = "capture")]
     if inspection || session.shot.is_some() {
         session.renderer.prepare_capture(session.view.assets())?;
+    }
+    if session.budget.is_some() {
+        session.renderer.set_graph_profiling(true)?;
     }
     #[cfg(feature = "capture")]
     if has("--gpu-profile") {
@@ -944,6 +1000,9 @@ pub fn run() -> Result<()> {
     session.view.drain(&mut session.renderer)?;
     #[cfg(feature = "capture")]
     session.view.report();
+    if let Some(budget) = &session.budget {
+        budget.report();
+    }
     let mut rt = session.renderer.into_runtime()?;
     session.view.close(&mut rt)?;
     validation(rt)?;

@@ -18,7 +18,7 @@ fn check(config: RuntimeConfig) -> Result<()> {
         .join(format!("{MOTION_MODULE}.{}", format.extension()));
     let programs = TemporalPrograms::atmosphere_only(format, &std::fs::read(file)?)?;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
-    programs.reserve(&mut prep, [9, 9])?;
+    programs.reserve(&mut prep, [9, 9], [9, 9])?;
     let hdr = ImageDesc::rgba16_float(9, 9);
     let depth = ImageDesc::depth32(9, 9);
     prep.reserve_image(hdr, 1)?;
