@@ -10,6 +10,8 @@ publish = false
 vfx = ["dep:sashiko-vfx", "sashiko-renderer?/vfx"]
 default = ["animation", "audio", "rendering"]
 asset = ["dep:sashiko-asset"]
+world-cook = ["asset", "sashiko-asset/world-cook"]
+world-review = ["rendering"]
 animation = ["asset", "dep:sashiko-animation", "dep:sashiko-animation-character", "dep:sashiko-jobs"]
 audio = ["dep:sashiko-audio"]
 audio-metrics = ["audio", "sashiko-audio/metrics"]
@@ -31,6 +33,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Input_X
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [dependencies]
+sashiko-input = { version = "0.1.0", path = "../sashiko-input" }
 sashiko-vfx = { path = "../sashiko-vfx", version = "0.1.0", optional = true }
 sashiko-jobs = { version = "0.1.0", path = "../sashiko-jobs", optional = true }
 sashiko-math = { version = "0.1.0", path = "../sashiko-math" }

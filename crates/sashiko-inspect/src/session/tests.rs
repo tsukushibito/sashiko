@@ -1,4 +1,5 @@
 use super::*;
+use crate::jobs::Jobs;
 use crate::{EventSchema, Field, Kind, Object, Schema};
 use std::collections::BTreeMap;
 
@@ -111,14 +112,15 @@ impl<S: Storage> World for Arena<S> {
         });
         hp
     }
-    fn step(&mut self, events: &mut Journal<()>) {
+    fn step(&mut self, events: &mut Journal<()>) -> Result<()> {
         events.emit(Event {
             kind: "removed",
             subject: 1,
             actor: None,
             facts: (),
         });
-        self.0.replace_first()
+        self.0.replace_first();
+        Ok(())
     }
 }
 
@@ -137,7 +139,7 @@ fn check_storage<S: Storage>() {
         )
         .unwrap();
     session.selected = Some((1, json!({"frame":"1","tick":"0"})));
-    session.step();
+    session.step().unwrap();
     assert_eq!(session.selection()["state"], "OBJECT_GONE");
     assert_eq!(session.selection()["object"], first);
     assert_eq!(session.read(&first, &hp, None, start), Err("OBJECT_GONE"));
@@ -176,7 +178,7 @@ fn audio_is_discovered_only_while_the_host_provides_it() {
         session.request(op("audio"), now).unwrap()["stats"]["physical"],
         2
     );
-    session.step();
+    session.step().unwrap();
     let hello = session.request(op("hello"), now).unwrap();
     assert!(
         !hello["operations"]
@@ -198,7 +200,7 @@ fn cancelling_and_reusing_a_watch_preserves_the_world_and_journal() {
     let mut session = Session::new(Arena(Rows::new()));
     for _ in 0..=SUBSCRIPTIONS {
         session.watch("observer", "removed").unwrap();
-        session.step();
+        session.step().unwrap();
         session.cancel("observer").unwrap();
         let ended = session.poll().unwrap().into_json();
         assert_eq!(ended["id"], "observer");
@@ -262,4 +264,144 @@ fn armed_wait_pins_a_transient_event_before_the_ring_wraps() {
     let terminal = s.poll().unwrap().into_json();
     assert_eq!(terminal["result"]["event"]["sequence"], "1");
     assert_eq!(terminal["result"]["event"]["self"], s.key(0));
+}
+
+#[test]
+fn batch_stops_at_wait_boundary_and_unregistered_hosts_reject_input() {
+    let mut s = Session::new(Arena(Rows::new()));
+    let op = |v| serde_json::from_value(v).unwrap();
+    let now = Instant::now();
+    assert_eq!(
+        s.request(op(json!({"id":"a","op":"input.reset"})), now),
+        Err("UNSUPPORTED")
+    );
+    for ticks in [0, 601] {
+        assert_eq!(
+            s.request(op(json!({"id":"s","op":"step","ticks":ticks})), now),
+            Err("BAD_TICKS")
+        );
+    }
+    s.request(
+        op(json!({"id":"sub","op":"wait","event":"removed","pause":true})),
+        now,
+    )
+    .unwrap();
+    let batch = || op(json!({"id":"s","op":"step","ticks":5}));
+    assert_eq!(s.request(batch(), now).unwrap()["tick"], "1");
+    assert!(s.is_paused());
+    assert_eq!(
+        s.poll().unwrap().into_json()["result"]["event"]["tick"],
+        "1"
+    );
+    assert_eq!(s.request(batch(), now).unwrap()["tick"], "6");
+    s.set_paused(false).unwrap();
+    assert_eq!(s.request(batch(), now), Err("RUNNING"));
+}
+
+fn capture_jobs() -> Jobs {
+    use crate::jobs::Capabilities;
+    Jobs::new(
+        Capabilities {
+            actions: vec![Action::Screenshot, Action::Sequence],
+            views: vec!["main".into()],
+            stages: vec!["final_srgb_ui".into()],
+            layers: vec![],
+            depth_limit: None,
+            video_unavailable: None,
+            clip_unavailable: None,
+        },
+        std::num::NonZeroUsize::MIN,
+    )
+}
+
+#[test]
+fn a_screenshot_pins_the_requested_tick_until_the_host_finishes() {
+    use crate::jobs::Status;
+    let mut s = Session::new(Arena(Rows::new())).with_jobs(capture_jobs());
+    let op = |v| serde_json::from_value(v).unwrap();
+    let now = Instant::now();
+    let capture = || {
+        op(
+            json!({"id":"q","op":"capture","request":{"action":"screenshot","view":"main","stage":"final_srgb_ui"}}),
+        )
+    };
+    s.set_paused(false).unwrap();
+    assert_eq!(s.request(capture(), now), Err("RUNNING"));
+    s.set_paused(true).unwrap();
+    assert_eq!(s.request(capture(), now).unwrap()["requested_tick"], "0");
+    assert_eq!(s.step(), Err("CAPTURE_PENDING"));
+    let ticket = s.jobs().unwrap().take().unwrap();
+    assert_eq!(s.set_paused(false), Err("CAPTURE_PENDING"));
+    assert!(s.is_paused());
+    assert_eq!(s.tick(), ticket.requested_tick);
+    for name in ["step", "resume"] {
+        assert_eq!(
+            s.request(op(json!({"id":"s","op":name})), now),
+            Err("CAPTURE_PENDING")
+        );
+    }
+    s.jobs()
+        .unwrap()
+        .update(
+            ticket.id,
+            Status::Failed {
+                reason: "disk".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        s.request(op(json!({"id":"s","op":"step"})), now).unwrap()["tick"],
+        "1"
+    );
+}
+
+#[test]
+fn only_the_running_sequence_can_advance_and_only_as_far_as_requested() {
+    use crate::jobs::{CaptureRequest, Status};
+    let mut s = Session::new(Arena(Rows::new())).with_jobs(capture_jobs());
+    let now = Instant::now();
+    let mut request = CaptureRequest::new(Action::Sequence);
+    request.fps = Some(30);
+    request.ticks = Some(2);
+    let id = s.jobs().unwrap().submit(0, request.clone()).unwrap();
+    assert_eq!(s.step_sequence(id), Err("BAD_JOB_STATE"));
+    assert_eq!(
+        s.jobs().unwrap().submit(0, request.clone()),
+        Err("CAPTURE_PENDING")
+    );
+    assert_eq!(s.jobs().unwrap().take().unwrap().id, id);
+    for commands in [
+        json!({"op":"input.reset","id":"r"}),
+        json!({"op":"wait","pause":true,"event":"removed","id":"w"}),
+        json!({"op":"resume","id":"c"}),
+        json!({"op":"step","id":"s"}),
+    ] {
+        assert_eq!(
+            s.request(serde_json::from_value(commands).unwrap(), now),
+            Err("CAPTURE_PENDING")
+        );
+    }
+    assert_eq!(s.step_sequence(id + 1), Err("BAD_JOB_STATE"));
+    s.step_sequence(id).unwrap();
+    s.step_sequence(id).unwrap();
+    assert_eq!(s.step_sequence(id), Err("BAD_JOB_STATE"));
+    assert_eq!(s.tick(), 2);
+    assert!(s.is_paused());
+    s.jobs()
+        .unwrap()
+        .update(
+            id,
+            Status::Recorded {
+                first_frame: "0".into(),
+                frames: 1,
+                end_tick: "2".into(),
+                fps: 30,
+            },
+        )
+        .unwrap();
+    s.step().unwrap();
+    request.ticks = Some(0);
+    let still = s.jobs().unwrap().submit(3, request).unwrap();
+    s.jobs().unwrap().take().unwrap();
+    assert_eq!(s.step_sequence(still), Err("BAD_JOB_STATE"));
 }

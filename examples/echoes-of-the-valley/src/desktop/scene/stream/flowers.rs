@@ -1,10 +1,19 @@
 //! Many patches can reference the same pair of authored flower models. Keep
 //! exactly one copy from first approach until the last visitor leaves.
 use super::*;
+use echoes_of_the_valley::streaming::FLOWER_LIMIT;
 use sashiko_renderer::core::runtime::TextureUpload;
 
 // Vertex/index counts of the two pinned meshes, checked at decode.
 const MODELS: [(&str, usize, usize); 2] = [("daisy", 3914, 10620), ("blue", 10241, 52779)];
+const MIPS: usize = 5_592_404;
+const VERTICES: usize = MODELS[0].1 + MODELS[1].1;
+const INDICES: usize = MODELS[0].2 + MODELS[1].2;
+const FILE_BYTES: u64 = (2 * (12 + MIPS + 8) + VERTICES * 32 + INDICES * 4) as u64;
+const MESH: u64 = (VERTICES * VERTEX_BYTES + INDICES * 4) as u64;
+const DEVICE: u64 = MESH + 2 * (MIPS + MATERIAL_BYTES) as u64;
+const LOAD: StreamMemory = StreamMemory::new(FLOWER_LIMIT.cpu_bytes, DEVICE);
+const _: () = assert!(DEVICE <= FLOWER_LIMIT.gpu_bytes && FILE_BYTES < LOAD.cpu_bytes);
 fn desc() -> ImageDesc {
     let mut d = ImageDesc::rgba8_srgb(1024, 1024);
     d.mip_levels = 11;
@@ -41,11 +50,11 @@ impl Source {
             != [d.width, d.height, d.mip_levels]
                 .map(u32::to_le_bytes)
                 .as_flattened()[..]
-            || file.metadata()?.len() != 12 + 5592404
+            || file.metadata()?.len() != 12 + MIPS as u64
         {
             return Err(format!("invalid {name} mip chain").into());
         }
-        let mut pixels = vec![0; 5592404];
+        let mut pixels = vec![0; MIPS];
         file.read_exact(&mut pixels)?;
         let mesh = bounded_model(folder, name, v, i)?;
         Ok(Self { mesh, pixels })
@@ -55,6 +64,7 @@ impl Source {
 struct Models {
     pieces: [Piece; 2],
     _images: [ManagedImage; 2],
+    lease: Lease,
 }
 impl Models {
     fn objects(&self) -> [RenderObject; 2] {
@@ -65,7 +75,7 @@ impl Models {
         lib: &mut Library,
         renderer: &mut WindowRenderer,
         cancel: Option<&mut AssetCandidate>,
-    ) -> Result<()> {
+    ) -> Result<Lease> {
         let pairs = self.pieces.map(|p| (p.mesh, p.mat));
         let retire = RetireAssets {
             meshes: &self.pieces.map(|p| p.mesh),
@@ -78,7 +88,7 @@ impl Models {
             let mut empty = AssetCandidate::new(&lib.meshes, &lib.materials, &[])?;
             renderer.commit_candidate(&mut empty, &mut lib.meshes, &mut lib.materials, retire)?;
         }
-        Ok(())
+        Ok(self.lease)
     }
 }
 
@@ -93,6 +103,7 @@ struct Textures {
     images: [Option<ManagedImage>; 2],
     chunk: TextureUpload,
     ticket: Option<FrameId>,
+    lease: Lease,
 }
 impl Textures {
     fn poll(&mut self, renderer: &mut WindowRenderer) -> Result<bool> {
@@ -108,6 +119,7 @@ impl Textures {
         let Some(i) = self.images.iter().position(Option::is_none) else {
             return Ok(true);
         };
+        let before = self.chunk.submitted_bytes();
         match renderer.upload_texture_chunk(
             "valley maps",
             &mut self.chunk,
@@ -115,6 +127,7 @@ impl Textures {
             turn.budget.bytes,
         ) {
             Ok((t, owner)) => {
+                turn.texture_sent(self.chunk.submitted_bytes() - before);
                 self.ticket = Some(t);
                 if let Some(image) = owner {
                     self.images[i] = Some(image);
@@ -139,14 +152,19 @@ impl Textures {
             let paint = lib.materials.create_pbr(p)?;
             lib.shape(source.mesh, paint)
         };
+        let pieces = [piece(a, &images[0])?, piece(b, &images[1])?];
+        let mut lease = self.lease;
+        lease.retain(StreamMemory::new(MESH, DEVICE));
         Ok(Models {
-            pieces: [piece(a, &images[0])?, piece(b, &images[1])?],
+            pieces,
+            lease,
             _images: images,
         })
     }
 }
+type Reply = std::result::Result<[Source; 2], String>;
 pub(super) struct Flowers {
-    io: RegionLoader<std::result::Result<[Source; 2], String>>,
+    io: RegionLoader<Loaded<Reply>, Lease>,
     slot: Regions<Option<Models>>,
     upload: Option<Textures>,
     stage: Option<(Models, AssetCandidate)>,
@@ -157,9 +175,9 @@ impl Flowers {
     pub(super) fn open(folder: &Path) -> Result<Self> {
         let folder = folder.to_owned();
         Ok(Self {
-            io: RegionLoader::new(1.try_into()?, move |_| {
+            io: RegionLoader::with_payload(1.try_into()?, move |_, lease: Lease| {
                 let load = |m| Source::read(&folder, m).map_err(|e| e.to_string());
-                Ok([load(MODELS[0])?, load(MODELS[1])?])
+                lease.load(|| Ok([load(MODELS[0])?, load(MODELS[1])?]))
             })?,
             slot: Regions::new(1),
             upload: None,
@@ -189,7 +207,8 @@ impl Flowers {
         visitor: Option<RegionId>,
         lib: &mut Library,
         renderer: &mut WindowRenderer,
-        collect: &mut bool,
+        retiring: &mut Retirements,
+        streams: &Streams,
     ) -> Result<Lane> {
         let ticket = self.slot.requests().next();
         let Some(r) = ticket else {
@@ -198,9 +217,12 @@ impl Flowers {
             }
             if let Some(r) = visitor
                 && self.io.is_idle()
+                && !retiring.holds_flowers()
+                && let Some(lease) =
+                    streams.request(Kind::Flowers, LOAD, FILE_BYTES, budget::PREFETCH_MARGIN)?
             {
                 let req = self.slot.request(r).unwrap();
-                if !self.io.try_start(req)? {
+                if !self.io.try_start_with(req, lease)? {
                     self.slot.cancel(req);
                 }
             }
@@ -215,29 +237,33 @@ impl Flowers {
             if self.slot.cancel(r) {
                 self.upload = None;
                 if let Some((models, mut candidate)) = self.stage.take() {
-                    models.release(lib, renderer, Some(&mut candidate))?;
-                    *collect = true;
+                    let lease = models.release(lib, renderer, Some(&mut candidate))?;
+                    retiring.flowers(lease, renderer);
                 }
             } else if let Some(models) = self.slot.retire(r).unwrap() {
-                models.release(lib, renderer, None)?;
-                *collect = true;
+                let lease = models.release(lib, renderer, None)?;
+                retiring.flowers(lease, renderer);
                 #[cfg(feature = "capture")]
                 {
                     self.counts[1] += 1;
                 }
             }
-            return Ok(if *collect { Lane::Busy } else { Lane::Free });
+            return Ok(if retiring.holds_flowers() {
+                Lane::Busy
+            } else {
+                Lane::Free
+            });
         }
         if !self.slot.loading(r) {
             return Ok(Lane::Free);
         }
         if self.stage.is_none() && self.upload.is_none() {
-            let Some((request, data)) = self.io.try_finish()? else {
+            let Some((request, loaded)) = self.io.try_finish()? else {
                 return Ok(Lane::Free);
             };
-            if request != r {
+            let Some((data, lease)) = loaded.accept(&mut self.slot, request) else {
                 return Ok(Lane::Free);
-            }
+            };
             let sources = match data {
                 Ok(s) => s,
                 Err(e) => {
@@ -247,7 +273,9 @@ impl Flowers {
                 }
             };
             renderer.check_texture_support(desc(), true)?;
+            lease.stage(Stage::Uploading);
             self.upload = Some(Textures {
+                lease,
                 sources,
                 images: [None, None],
                 chunk: TextureUpload::new(desc()),
@@ -273,7 +301,12 @@ impl Flowers {
             self.stage = Some((models, candidate));
         }
         let (_, candidate) = self.stage.as_mut().unwrap();
-        match renderer.poll_candidate(candidate, &mut lib.meshes, &mut lib.materials, turn.budget) {
+        match renderer.poll_candidate(
+            candidate,
+            &mut lib.meshes,
+            &mut lib.materials,
+            &mut turn.budget,
+        ) {
             Ok(v) if v.is_pending() => return Ok(()),
             Err(e) if turn.defer(&e) => return Ok(()),
             Err(e) => return Err(e.into()),
@@ -286,6 +319,7 @@ impl Flowers {
             RetireAssets::default(),
         )?;
         let (models, _) = self.stage.take().unwrap();
+        models.lease.stage(Stage::Resident);
         self.slot
             .publish(r, 0, || Ok::<_, ()>(Some(models)))
             .unwrap();

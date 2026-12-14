@@ -33,7 +33,7 @@ python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
 
-[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。UI の文字とシェーダーだけを更新する場合は `--ui-only` を指定します。
+[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のゲーム用データに UI、シェーダー、旅人のメッシュとテクスチャ、[制作原本](#world-review)からクックしたワールドを反映するには `--ui-only` を指定します。旅人の骨格と使用する 11 動作は実行ファイルに含まれるので、動作を更新したときは再ビルドします。
 
 ```powershell
 python -B tools/echoes/package.py $run --with-editor
@@ -127,6 +127,191 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 木や岩などを追加できるのは 32 個までです。街道や遺跡では木や岩を置けない場所があります。地形と配置の保存先はユーザーディレクトリの `layout/data.json` です。通常版を `echoes-of-the-valley.exe --layout` で起動すると、保存した地形と配置で遊べます。編集した谷の進行は `playtest` に保存し、通常の `journey` と分けています。`--user` を使うときは両方に同じパスを渡してください。
 
+<a id="world-review"></a>
+
+### ワールドレビューで Codex に修正を依頼する
+
+**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形と手置きの木・岩・低木を変更できます。自動生成物は表示し、地形の変化に追従させます。散布規則や生成された個体の編集は後続の作業です。
+
+#### Windows で開く
+
+[ソースから起動する](#ソースから起動する)と同じ環境に Python の Tk とデスクトップが必要です。初回は専用の出力先を用意します。別の Worktree は別の素材フォルダーを使ってください。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-kdhq"
+python -m pip install -r tools/echoes/requirements.txt
+python -B tools/echoes/prepare.py $run
+python -B tools/echoes/review.py gui --assets "$run/game"
+```
+
+すでに準備済みなら最後の行だけで開けます。初回は原本と起動版を照合し、自由カメラの初期視点を撮影します。処理中は下部に進捗を表示します。初回ビルドには時間がかかります。レビューは `$run/reviews/<ID>/review.json` に保存します。上部の一覧から開き直せます。特定の案件を開くときは `gui --review <review.json のパス>` を使います。
+
+| 作業 | 操作 |
+|---|---|
+| 位置を決める | 「3D で撮影」を選び、WASD で移動、Q/E で下降・上昇。Shift で加速、右ドラッグか方向キーで見回し、ホイールで画角を調整します。Home で開始視点に戻ります。 |
+| 地形を見渡す | T で地形だけの表示と景観込みの表示を切り替えます。タイトルの「準備完了」が目印です。 |
+| 視点を残す | Space で追加撮影、Enter で撮影して戻ります。Esc で撮影を終了します。撮影済みの視点は F001 などの番号で選べます。「再撮影」は現在の保存視点を使い、新しい画像を残します。 |
+| 指示を付ける | 「＋ 指示」でピンを打つか、経路や範囲をドラッグします。取り消し、消しゴム、太さの変更ができます。水色の輪郭と右欄の対象を確認し、日本語の指示を入力して Ctrl+Enter で保存します。別々に採否を決めたいものは指示を分けます。 |
+| 対象を補正する | 木の奥の斜面には「地形（遮蔽物の奥を含む）」を選びます。画面にある手置きの ID も指定できます。葉や複数の対象をまたいで「要確認」と出たら範囲を調整します。遠景、空、意図だけを伝えたい場合は「画像のみ」を使います。 |
+| 依頼する | 「指示をコピー」で参照先と依頼文をクリップボードに入れ、同じチェックアウトにアクセスできる Codex のチャットに貼り付けます。画像を含むレビュー一式はローカルに残ります。 |
+| 比較する | 案が届くと元画像、変更前、左右比較、変更後、差分を選べます。左右の境界をドラッグし、必要なら「注釈」を外します。「3D 比較」は任意の位置で Tab を押すとカメラを保って前後を切り替えます。Esc で戻ります。 |
+| 採否を決める | 指示ボックスで採用・却下・再修正・保留を選びます。複数選択も可能です。再修正は理由を記入して Codex に再度依頼します。「修正」で指示自体を書き直すと、その提案と採否が取り消されます。 |
+| 制作原本を更新する | 「採用分をプレビュー」で比較を開きます。「採用＋確認待ち」と「採用分のみ」を切り替えて確認し、「採用分のみ」で「一括確定」を選びます。対象と変更ファイルを確認して保存に同意すると反映されます。起動中のゲームはそのままです。次回は同じ `--assets` を指定して通常版を起動します。 |
+
+#### 別セッションから操作する
+
+[谷の CLI](../../tools/echoes/review.py) と画面は一つの指示ボックスを共有します。以下は PowerShell 7 での例です。自分のレビューを指定し、`show` の `directory` を起点に `frames` の元画像と、`instructions` の注釈画像・本文・対象を照合します。数値は例です。区画境界の丘を下げる I001 に対し、書き込み前に読み取った版を渡します。
+
+```powershell
+$review = Read-Host "コピーした依頼文の review.json のパス"
+$tool = "tools/echoes/review.py"
+$r = python -B $tool show $review | ConvertFrom-Json
+$r.instructions.I001
+'[{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}]' |
+    python -B $tool propose $review --revision $r.revision --id I001 --ops - --summary "境界の丘を最大2 m下げる"
+$r = python -B $tool show $review | ConvertFrom-Json
+python -B $tool compare $review --revision $r.revision
+```
+
+`--ops` は UTF-8 の JSON 配列のファイル、または標準入力を示す `-` です。谷では水平面を X/Z、標高を Y として距離を m で扱います。
+
+| 操作 | JSON 配列に入れる要素の例 |
+|---|---|
+| 地形 | `{"op":"sculpt","stroke":{"center":[50,190],"radius":11,"strength":2,"brush":"lower"}}`。ブラシは `raise`、`lower`、`flatten`、`smooth`、`restore` です。 |
+| 追加 | `{"op":"add","item":{"id":"rock-01","kind":"boulder","x":46,"z":190,"scale":3,"turn":1}}`。種類は `tree`、`boulder`、`bush`、倍率は 1〜4、向きは 45 度刻みで 0〜7 です。 |
+| 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
+| 削除 | `{"op":"remove","id":"rock-01"}` |
+
+必要な先行案があれば `propose` に `--requires I001 --reason "丘の形に合わせて配置"` を付けます。静止画比較の結果は `comparisons` に返ります。指定視点の 3D 比較には `compare` に `--frame F001 --live` を加えます。次の操作は依頼者が判断した内容に合わせて実行します。
+
+```powershell
+# 3 件の提案から丘だけを採用する例
+$r = python -B $tool show $review | ConvertFrom-Json
+python -B $tool decide $review --revision $r.revision --accept I001 --reject I002 --rework I003 "木の位置をもう少し手前に"
+$r = python -B $tool show $review | ConvertFrom-Json
+$p = python -B $tool preview $review --revision $r.revision | ConvertFrom-Json
+$p.preview
+python -B $tool compare $review --revision $p.revision --scope preview
+```
+
+採用分の操作、原本の差分と比較を確認し、一括確定の指示が出た時点で、**確認したときの版とトークン**を渡します。
+
+```powershell
+python -B $tool finalize $review --revision $p.revision --token $p.preview.token
+```
+
+画面なしでも `create --assets <game> --title <題名>`、`show`、`prompt`、`annotate`、`propose`、`decide`、`preview`、`finalize` を利用できます。`capture` と `compare` には Windows の実機描画が必要です。`capture` は `--live`、`--frame F001`、`--viewpoint <JSON>` や `--backend vulkan` に対応します。`annotate` の `--strokes` は左上原点の画素で、例は `[{"type":"pin","points":[[368,284]]}]` です。`path`、`brush`、`erase` も同じ形式で、ペイントと消しゴムには画素単位の `radius` を指定できます。各コマンドの残りの引数は `--help` で確認できます。
+
+#### 競合や中断から戻る
+
+- 他のセッションが更新したら、`show` または「更新」で変更を確認します。古い版をそのまま再送すると拒否されます。編集中の指示は更新する前に控えてください。
+- 原本や起動版が基準から変わったときは、表示された変更を確認し、対象の Worktree で素材を準備し直して新規レビューを作成します。採否の操作だけでは原本は変わりません。
+- 一括確定の途中で停止したら、`.world-transaction/owner.json` のレビュー、版、トークンを使って同じ `finalize` を再実行します。「source saved」「activation pending」の場合は原本が保存済みで、起動用の切り替えが残っています。容量不足などを解消して再試行します。復旧中に原本を外部から編集した場合は、新旧の両方を保全し、差分を確認します。
+- 配布物には確定した一つの版を同梱します。個人用の `--layout` はユーザーの保存内容を使い、通しプレイの `--replay` は録画に含まれる配置と地形を使います。`--layout` と `--replay` の併用時は両者の一致が必要です。
+
+[データと確定処理の設計](../design/open-world-action.md#world-review)・[検証条件と結果](../verification/current.md#world-review)
+
+<a id="valley-input-qa"></a>
+
+### Codex から入力を送り、同じ操作を再現する
+
+[QA クライアント](../../tools/inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
+
+```powershell
+$qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-wxvc.4"
+$game = "./target/release/echoes-of-the-valley.exe"
+cargo build --locked --release -p echoes-of-the-valley --features qa
+python -B tools/inspect/valley.py $game "$qa/cpu"
+python -B tools/inspect/valley.py $game "$qa/cpu" --replay-only
+```
+
+初回は `tape.json` に入力、`checks.json` に 8 地点の状態を保存し、別プロセスで再生して全項目を比較します。`--replay-only` は保存済みの 2 ファイルを使い、比較だけを繰り返します。Linux では実行ファイル名の `.exe` を外してください。記録にはデバイスの操作、アクション、無操作の時間が含まれます。再生では初期状態、割り当て、感度を揃えます。下の通しプレイの `--record` はゲーム用に変換した操作と地形・配置を保存する別の形式です。 画面付きの記録に `--assets` を指定したときは、直後の CPU 再生も同じフォルダーから読み込みます。後で再生する場合は `--replay-only --assets <同じ版のフォルダー>` を使います。`Player` の `terrain_samples` と `placements` で起動中の編集点数と手置き数を確認できます。
+
+Windows で画面も確認するには、[ソースから起動する](#ソースから起動する)の手順で作成した `$run/game` を指定します。
+
+```powershell
+cargo build --locked --release -p echoes-of-the-valley --features qa,capture
+python -B tools/inspect/valley.py $game "$qa/d3d12" --assets "$run/game"
+python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulkan
+```
+
+各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で現在の tick までに公開された周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
+
+映像による QA は `--qa-media` で実行します。次のコマンドは入力記録の tick 40 から 100 までを
+15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `tools/inspect/requirements.txt` にあります。
+
+```powershell
+python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/tape.json" --start 40 --ticks 60
+```
+
+通常はゲームの個人データ、フレーム、MP4 のいずれもディスクに保存しません。
+必要な 1 本を残す場合だけ `--output <未使用のファイル名.mp4>` を指定し、確認が済んだら削除します。
+`--vulkan`、`--fps 30`、区画の準備中を含める `--immediate` も選べます。
+[区間とデータ形式](../design/live-inspector.md#valley-media)
+
+<a id="valley-media-qa"></a>
+
+#### 画面と音から次の操作を選ぶ
+
+Python 3.11 と `python -m pip install -r tools/inspect/requirements.txt` を使います。
+ゲームとアセットは上の手順と同じです。次の例は専用の Inspector を起動して、1 行ごとに判断を受け取ります。
+
+```powershell
+python -B -u tools/inspect/play.py $game --assets "$run/game" --view frames --goal "共鳴で道を調べる"
+# 状態を読む自動検証は別セッションで実行
+python -B tools/inspect/play.py $game --assets "$run/game" --qa --auto
+```
+
+起動時は描画とシーンの準備を待ちます。画面付きの初回 `hello` は最大 180 秒、以後は 1 応答あたり最大 60 秒です。
+最初の `ready` で使える操作名を確認します。標準入力から JSON を 1 行送り、次の応答を待ちます。
+Astra などから使うときは親プロセスが標準入出力をパイプでつなぎ、応答のデータ URL を
+画像・動画・音声の入力に渡します。Base64 を会話本文やログに出しません。
+このツール自体は AI サービスへの接続もモデルの自動起動もしません。
+
+```json
+{"op":"observe"}
+{"op":"act","ticks":16,"tap":["confirm"],"reason":"はじめからを選択"}
+{"op":"act","ticks":60,"hold":["up","run"],"tap":["echo"],"look":[-80,0],"reason":"左の光の方向に走りながら共鳴"}
+{"op":"rewind","start":16,"end":76}
+{"op":"finish","verdict":"inconclusive","start":16,"end":76,"summary":"共鳴後の反応を確認中"}
+```
+
+- `observe` は現在の静止画、`act` は次の 1 区間を返します。`hold` は保持したい操作の**全体**で、
+  省いたものは次の区間の最初に離します。`tap` は同じ tick に押して離す操作、
+  `look` は相対マウス移動です。1 区間は既定で 24 tick、15 fps。最大 300 tick。
+- 既定の `--view mp4` は音声付き MP4、`--view frames` はその動画から取り出した
+  時刻付き JPEG（`--pictures` で 1～12 枚）と全区間のステレオ WAV です。
+  `rewind` は直近 5 秒の完了済み区間を再表示します。操作は進みません。
+- プレイヤー視点ではゲームの内部状態・イベントを問い合わせません。
+  `--qa` を指定したときだけ各判断後の状態とイベントを付け、履歴にも操作とイベントを加えます。
+  `--qa --auto` では接地・移動距離・回避・ポーズ・再開と音声を調べるフィードバックテストを実行できます。
+- `finish` で `pass`、`fail`、`inconclusive` のいずれか、判定根拠と対象の tick を報告します。
+  最大 128 判断・4096 入力です。新しいヘッドレスプロセスで入力記録を最後まで再生し、
+  QA モードでは各判断後の公開フィールドも照合します。プレイヤー視点での再生確認は
+  入力の完走までで、画面の一致を保証しません。
+- JSON レポートは標準出力の `report` に返します。`--report <未使用のファイル名.json>` の場合だけ
+  入力記録を含むレポート 1 件（最大 2 MiB）を保存します。映像や音声は含めません。
+  再調査時は上の `media.py --tape` にこのファイルを渡し、同じビルドとアセットで必要な区間だけ再取得します。
+  標準入力を閉じると、明示的に保存していない履歴はセッションとともに消えます。
+
+独自のシナリオではゲームを `--headless --inspect-stdio` で起動し、停止中に標準入力へ [Live Inspector の要求](development.md#input-inspector)を 1 行ずつ送ります。画面付きなら `--inspect-stdio --qa-dir <新規フォルダー> --assets <game> --small --mute` を指定します。親フォルダーは先に作成してください。実デバイスのゲーム入力を止め、通常のセーブと設定を使わずに開始します。標準入力を閉じて終了します。
+
+次の例の `PLAYER` は `find` の応答にある `result.objects[0].id` に置き換えてください。
+
+```jsonl
+{"id":"1","op":"hello"}
+{"id":"2","op":"find","kind":"Player"}
+{"id":"3","op":"input.key","key":"Enter","down":true}
+{"id":"4","op":"input.key","key":"Enter","down":false}
+{"id":"5","op":"step","ticks":13}
+{"id":"6","op":"input.action","action":"jump","down":true}
+{"id":"7","op":"input.action","action":"jump","down":false}
+{"id":"8","op":"step","ticks":8}
+{"id":"9","op":"read","object":"PLAYER","fields":["page","clock","y","grounded"]}
+```
+
+入力は 60 Hz で、タイトルや休息中も `step` の回数だけ進みます。ゲーム内の `clock` は休息中に止まります。`schema` で `Player` の項目を調べ、`page_changed` と `dodge_started` を `wait` や `watch` で観測できます。入力の予約と記録は合計 4,096 イベントまでです。`qa` を外した配布用ビルドは操作要求を受け付けません。[入力の設計](../design/game-engine.md#fixed-input)・[検証結果](../verification/current.md#valley-input-qa)
+
 ### 通しプレイを再現する
 
 GPU なしで以下を実行できます。自動操作はプレイヤーと同じ固定更新に移動・共鳴などの入力を渡します。二度目は保存した入力を読み、帰還と完了 tick を確認します。`--record` は新規ファイルを指定します。`--layout --record` なら地形の差分と追加物の配置も記録します。再生時は `--replay` だけで記録時の地形と配置を復元し、ディスク上の配置には書き込みません。`--layout` も指定した場合は、現在の配置と記録が一致しなければ開始前に停止します。
@@ -145,6 +330,90 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 `capture` ビルドでは `--look-up` でタイトルの視点を空に向けられます。`--gpu-profile --frames 360` を付けると、終了時に各フレームの描画グラフの GPU 時間（ns）と描画回数を出力します。計測専用に提示ごとに完了を待つため、通常のフレームレート測定や撮影とは分けてください。`capture,editor` では `--editor --sculpt-preview` で半径 12 m の隆起を 3 回試せます。自動保存はしません。
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
+
+#### 区画の読み込みと解放を測る
+
+Windows の `capture` ビルドでは `--stream-report ファイル名` で、予約のピークと終了時残量、資産別の要求・公開・取消・退役、推定ファイル量、受理済みの転送量、待ち時間、提示間隔を JSON に保存できます。検証時は専用の `--user` を指定してください。環境音の検証には使用可能な出力デバイスが必要です。`--mute` はミキサーと環境音の読み込みを省きます。
+
+次の例は既に用意した `$run/game` の素材を使います。`--stream-stress` はタイトルからキャンプ、対岸、花畑の間で再開を 8 回繰り返し、旅の保存データには書き込みません。最後の再開は 432 フレーム目です。障害を入れる例では各ファイルワーカーの仕事を 200 ms 遅らせ、描画区画、花、環境音で最初の要求を 1 回ずつ中断します。遅延は 0〜1,000 ms で指定できます。`--stream-tight` は再開試験中の共通上限を CPU 100 MiB、GPU 62 MiB に絞り、予算で受付を延期できたか確認します。通常の[見積もりと上限](../design/open-world-action.md#stream-memory)は別に設定しています。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features capture,editor,memory-profiling
+$game = "target/release/echoes-of-the-valley.exe"
+& $game --assets "$run/game" --user "$run/profile" --small --vulkan --stream-stress --stream-delay-ms 200 --stream-fail-once --frames 840 --check-camp --stream-report "$run/delay.json"
+& $game --assets "$run/game" --user "$run/profile" --small --stream-stress --stream-tight --frames 760 --check-camp --stream-report "$run/tight.json"
+```
+
+Windows で `psutil` と `pywin32` が使える場合、[計測スクリプト](../../tools/echoes/measure.py)で同じプロセスのプライベートバイト、ワーキングセット、専用 GPU メモリも約 250 ms ごとに採取できます。出力先には新しいディレクトリ名を指定します。計測専用のセーブでゲーム内音量を 0 にし、環境音の再生と解放は実行します。配布用の `desktop` ビルドを測るときはスクリプトの `--capture` を外してください。
+
+```powershell
+python -B tools/echoes/measure.py --capture $game "$run/game" "$run/west-vulkan" --tour --vulkan --stride 16
+```
+
+`game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/current.md#stream-memory)も参照してください。
+
+地形ワーカーの費用は次の隔離試験で測ります。固定容量の物理ワールドを準備してから、25 区画の生成と登録を別々に集計します。プロセス全体の確保カウンターを使うため、同じテスト実行ファイル内では他の試験を並行させません。
+
+```powershell
+cargo test --locked --release -p echoes-of-the-valley --features desktop,memory-profiling --lib profile_collision_loads -- --ignored --nocapture --test-threads=1
+```
+
+<a id="animation-lab"></a>
+
+## 人型と四足型の動き、固定目標への補正を比べる
+
+[animation-lab](../../examples/animation-lab/src/main.rs) は [変換済みの素材](../../examples/characters/CREDITS.txt) を使います。比較だけなら Python や原本の取得は不要です。最初のコマンドは画面を開かずに全動作の接地、目標との距離、障害物での停止を調べます。下の三つは Windows の実機用です。既定の D3D12 から Vulkan に切り替えるときは引数に `--vulkan` を加えます。
+
+Windows 版の ZIP は `python -B tools/package_animation_lab.py "$run/lab"` で作成できます。`$run` は下の撮影例の課題別ディレクトリです。ビルド済みの依存クレートを使う場合は `--offline` を指定できます。配布用の `animation-lab-win64.zip` は 4 体の表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` フォルダーから読み込みます。
+
+```powershell
+cargo run --locked --release -p animation-lab -- --check
+cargo run --locked --release -p animation-lab --features desktop
+cargo run --locked --release -p animation-lab --features desktop -- --human --bones
+cargo run --locked --release -p animation-lab --features desktop -- --warp --clip 1
+```
+
+| キー | 1 | 2 | 3 |
+|---|---|---|---|
+| Q で四足型 | 見回す | 歩く | 走る |
+| H で人型 | 待機 | 歩く | 走る |
+| T で固定目標 | 石碑に触れる | 踏み込む | 半回転 |
+
+四足型は Fox（24 関節）の動作をシェパード（31 関節）にも適用します。人型では同じ 100STYLE の実測動作を Quaternius（62 関節）と「残響の谷」の旅人（53 関節）に移しています。B で骨格を重ね、F で二体の接地補正を切り替えます。固定目標では W で接近・踏み込みの進路に壁を置き、C で残りの補正を取り消せます。Space で一時停止、左右キーで 1 tick ずつ移動、S で速度を 0.25・0.5・1・2 倍に変更、R で先頭に戻ります。視点の変更はドラッグまたは A / D、リセットは Home、終了は Esc です。
+
+`--clip 1` から `--clip 3` で動作を指定します。`--frame 97` は先頭を 0 とする 97 tick 目で停止します。撮影するときは `desktop` に代えて `capture` を有効にします。次の例は接触時の PNG 1 枚と、四足型の 1 周分を別々に保存します。連番は描画速度にかかわらず毎秒 60 枚分です。既存ファイルや既存の連番ディレクトリは上書きしません。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-evbe"
+New-Item -ItemType Directory -Path $run -Force | Out-Null
+cargo run --locked --release -p animation-lab --features capture -- --warp --frame 97 --shot "$run/contact.png"
+cargo run --locked --release -p animation-lab --features capture -- --clip 2 --sequence "$run/walk"
+```
+
+### クリップを選んで制作時に変換する
+
+Python 3.11 用の環境で次のように実行します。初回の `--fetch` は選択に必要な[原本](../../tools/sashiko-asset-cook/python/motion/sources.json)だけを取得し、SHA-256 を照合します。全組の再生成には約 609 MB の原本と、FBX 用に bpy 4.2.0 を入れた Python を使います。再実行時は `--fetch` を外してオフラインで処理できます。
+
+```powershell
+$tool = "tools/sashiko-asset-cook/python/motion"
+python -m pip install -r "$tool/requirements.txt"
+python -B "$tool/test_motion.py"
+python -B "$tool/cook.py" "$run/source" "$run/one" --fetch --targets primary --clips walk
+python -m pip install bpy==4.2.0
+python -B "$tool/cook.py" "$run/source" "$run/all" --fetch --bpy (Get-Command python).Source
+```
+
+[recipes.json](../../tools/sashiko-asset-cook/python/motion/recipes.json) の `profiles` で骨格の系統、関節列と別名、接地点、基準方向を定義します。`clips` で原本の区間、同期点、イベントとルート移動を設定し、`targets` でメッシュと必要な動作を選びます。装備や指先の役割は `sockets`、未対応の関節に与える姿勢は `postures` で指定します。後者はローカル軸と角度を表す回転ベクトルで、長さの単位は度です。別の設定ファイルは `--recipe` で指定します。
+
+接地する脚は `profiles` の `contacts` に末端の関節名を登録します。各クリップの `stance` は変換後の周期を 1 とした「開始位置、長さ」の組です。例えば `"hind_l": [0.76, 0.32]` は左の後ろ脚が周期の 76% から次の周期の 8% まで接地する指定です。姿勢の鏡映や開始位相の調整後に適用されます。ループしない動作で終端を超える設定や、同じ関節に複数の区間を指定することはできません。
+
+入力側の `motion-cache` は制作時だけ使います。出力先は同じ内容のデータを共有し、選択から外した旧ファイルも残します。配布量を比べるときは空の出力先を使ってください。配布には対象素材の作者、出典、ライセンス、変更点を記載したクレジットも含めます。[保存と共有の仕組み](../design/animation.md#animation-library)・[検証と性能](../verification/current.md#character-motion)
+
+準備時間を比べるには生成した JSON ファイルを渡します。次の例では 1 本、全件、同じ骨格で全件を再利用、1 本ずつ順に追加する場合を測ります。ファイルの読み込みとメッシュの準備は計測に含みません。
+
+```powershell
+cargo bench --locked -p animation-lab --features memory-profiling --bench library -- "$run/all/primary.json"
+```
 
 <a id="game-vfx"></a>
 

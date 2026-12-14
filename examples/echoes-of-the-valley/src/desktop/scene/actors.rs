@@ -1,22 +1,25 @@
 use super::*;
+use echoes_of_the_valley::Traveller;
 use echoes_of_the_valley::{Phase, dir};
-use sashiko::animation::LegIk;
+use sashiko::animation::MeshBinding;
 
 pub(super) struct Cast {
-    bones: [Transform; BONES],
+    bones: Vec<Transform>,
+    skin: MeshBinding,
+    chest: usize,
+    neck: usize,
+    hand: usize,
     suit: Piece,
     joints: SkinPoseId,
     cloth: Piece,
     leather: Piece,
     bag: Piece,
-    mask: Piece,
     stone: Piece,
     slab: Piece,
     gold: Piece,
     cyan: Piece,
     red: Piece,
     pub(super) ring: Piece,
-    legs: LegIk,
 }
 impl Cast {
     #[cfg(feature = "editor")]
@@ -39,9 +42,14 @@ impl Cast {
             v.push(dot);
         }
     }
-    pub(super) fn new(lib: &mut Library, prepared: &mut Vec<RenderObject>) -> Result<Self> {
-        let indigo = lib.paint("", [0.032, 0.067, 0.113], 0.)?;
-        let suit = lib.shape(costume()?, indigo)?;
+    pub(super) fn new(
+        lib: &mut Library,
+        prepared: &mut Vec<RenderObject>,
+        binding: MeshBinding,
+    ) -> Result<Self> {
+        let motion = Traveller::motions();
+        let material = lib.paint("traveller", [1.; 3], 0.)?;
+        let suit = lib.shape(binding.mesh_data()?, material)?;
         let joints = lib.meshes.create_pose(suit.mesh)?;
         let mut skin = suit.object(Transform::IDENTITY);
         skin.pose = Some(joints);
@@ -54,30 +62,29 @@ impl Cast {
         let cyan = lib.solid(ball, [0.07, 0.89, 1.], 27500.)?;
         let red = lib.solid(ball, [1., 0.05, 0.01], 39500.)?;
         let cloth = lib.solid(ball, [0.75, 0.155, 0.032], 0.)?;
-        let mask = lib.solid(ball, [0.09, 0.046, 0.027], 0.)?;
         let leather = lib.solid(ball, [0.18, 0.063, 0.017], 0.)?;
         let bag = lib.solid(slab.mesh, [0.24, 0.083, 0.022], 0.)?;
         let ring = lib.shape(ring()?, cyan.mat)?;
-        for part in [
-            cloth, leather, mask, bag, red, gold, cyan, stone, slab, ring,
-        ] {
+        for part in [cloth, leather, bag, red, gold, cyan, stone, slab, ring] {
             prepared.extend(std::iter::repeat_n(part.object(Transform::IDENTITY), 32));
         }
         Ok(Self {
-            bones: [Transform::IDENTITY; BONES],
+            bones: vec![Transform::IDENTITY; binding.palette_len()],
+            skin: binding,
+            chest: motion.endpoint("chest")?,
+            neck: motion.endpoint("neck")?,
+            hand: motion.endpoint("arm_l")?,
             suit,
             joints,
             cloth,
             leather,
             bag,
-            mask,
             stone,
             slab,
             gold,
             cyan,
             red,
             ring,
-            legs: LegIk::new(0.445, 0.44)?,
         })
     }
 
@@ -87,20 +94,73 @@ impl Cast {
         meshes: &mut Meshes,
         v: &mut Vec<RenderObject>,
     ) -> Result<()> {
-        let face = g.motion.facing();
-        let f = dir(face);
-        let x = f.cross(Vec3::Y);
+        let forward = dir(g.traveller.heading());
         let y = Vec3::Y;
+        let world = basis(g.player, y.cross(forward), y, forward);
         let t = g.clock as f32 / 60.;
-        let gait = g.motion.gait();
-        let stride = gait.weight;
-        let breath = (t * 2.3).sin() * 0.012;
-        let roll = gait.roll;
-        let hip = g.player + y * (0.924 + 0.025 * gait.bob() - 0.33 * roll);
-        let chest = hip + y * (0.36 + breath - roll * 0.12) + f * (0.07 * stride + 0.37 * roll);
-        let bones = &mut self.bones;
-        bones[0] = pose(hip, Vec3::new(0.198, 0.16, 0.16), face);
-        bones[1] = pose(chest, Vec3::new(0.23, 0.35, 0.145), face);
+        let pose_data = g.traveller.pose();
+        self.skin.write_palette(pose_data, &mut self.bones)?;
+        meshes.set_joint_transforms(self.joints, &self.bones)?;
+        // Rigid accessories use the same settled pose and world transform as skinning.
+        let socket = |joint| {
+            let cols = pose_data.joint(joint).expect("prepared traveller socket");
+            let xyz = |[x, y, z, _]: [f32; 4]| [x, y, z];
+            let dir = |v| Vec3::from_array(world.transform_normal(xyz(v)));
+            let origin = Vec3::from_array(world.transform_point(xyz(cols[3])));
+            let (x, y, z) = (dir(cols[0]), dir(cols[1]), dir(cols[2]));
+            move |[a, b, c]: [f32; 3], [w, h, d]: [f32; 3]| {
+                basis(origin + x * a + y * b + z * c, x * w, y * h, z * d)
+            }
+        };
+        let back = socket(self.chest);
+        let neck = socket(self.neck);
+        let hand = socket(self.hand);
+        let scarf_turn = 0.025 * (t * 6.).sin();
+        let gear = [
+            (self.cloth, neck([0., -0.018, 0.], [0.149, 0.064, 0.14])),
+            (self.cloth, neck([0., 0.014, -0.008], [0.113, 0.041, 0.115])),
+            (self.bag, back([0., 0.065, -0.182], [0.146, 0.163, 0.069])),
+            (
+                self.leather,
+                back([0., 0.19, -0.191], [0.175, 0.074, 0.087]),
+            ),
+            (
+                self.leather,
+                back([-0.098, 0.063, -0.254], [0.015, 0.162, 0.012]),
+            ),
+            (
+                self.leather,
+                back([0.098, 0.063, -0.254], [0.015, 0.162, 0.012]),
+            ),
+            (self.gold, back([0., 0.098, -0.26], [0.025, 0.025, 0.009])),
+            (
+                self.cloth,
+                back([0.16 + scarf_turn, 0.035, -0.244], [0.032, 0.20, 0.021]),
+            ),
+            (self.cyan, hand([0., 0., 0.], [0.036; 3])),
+            (
+                self.leather,
+                back([-0.117, 0.132, 0.064], [0.023, 0.154, 0.054]),
+            ),
+            (
+                self.leather,
+                back([0.117, 0.132, 0.064], [0.023, 0.154, 0.054]),
+            ),
+            (
+                self.gold,
+                back([-0.117, 0.127, 0.119], [0.017, 0.012, 0.007]),
+            ),
+            (
+                self.gold,
+                back([0.117, 0.127, 0.119], [0.017, 0.012, 0.007]),
+            ),
+        ];
+        for (i, (piece, transform)) in gear.into_iter().enumerate() {
+            v.push(piece.object(transform).with_motion(temporal::MotionId {
+                instance: ((i + 1) as u64) << 32,
+                generation: 0,
+            }));
+        }
         // Each group owns a separate counter so conditional parts cannot
         // renumber the following groups during animation.
         let mut counts = [0u32; 64];
@@ -115,116 +175,6 @@ impl Cast {
                     }),
             );
         };
-        for j in 0..2 {
-            let s = 2. * j as f32 - 1.;
-            let (swing, lift) = gait.leg(s);
-            let thigh = hip + x * (0.103 * s);
-            let foot = g.player + x * (0.122 * s) + f * (0.31 * swing - 0.11 * roll);
-            let target = gait.plant(
-                &g.world.physics,
-                foot,
-                0.097,
-                lift * 0.155,
-                if j == 0 { 0.24 } else { 0.08 },
-            );
-            let leg = self.legs.solve(thigh, target, f).ok_or("leg target")?;
-            let shoulder = chest + x * (0.226 * s) + y * 0.16;
-            let reach = if j == 1 {
-                (g.pulse as f32 / 45.).min(1.)
-            } else {
-                0.
-            };
-            let elbow = shoulder - y * 0.285 + f * (-swing * 0.16 + 0.28 * reach) + x * (s * 0.06);
-            let wrist =
-                elbow + y * (-0.225 + 0.19 * reach) + f * (0.176 - 0.137 * swing + 0.13 * reach);
-            let k = 2 + j * 4;
-            bones[k] = link(thigh, leg.knee, 0.108, x);
-            bones[k + 1] = link(leg.knee, leg.ankle, 0.08, x);
-            bones[k + 2] = link(shoulder, elbow, 0.09, x);
-            bones[k + 3] = link(elbow, wrist, 0.074, x);
-            put(
-                1,
-                self.leather,
-                leg.ankle + f * 0.05,
-                Vec3::new(0.089, 0.09, 0.17),
-                face,
-            );
-            put(2, self.mask, wrist, Vec3::ONE * 0.08, face);
-            put(
-                3,
-                self.leather,
-                chest + x * (s * 0.136) + f * 0.104,
-                Vec3::new(0.024, 0.285, 0.036),
-                face,
-            );
-            if j == 1 {
-                put(4, self.cyan, wrist + f * 0.068, Vec3::ONE * 0.058, face);
-            }
-        }
-        let head = chest + y * 0.325 + f * (0.044 + roll * 0.1);
-        put(5, self.cloth, head, Vec3::new(0.154, 0.192, 0.17), face);
-        put(
-            6,
-            self.mask,
-            head + f * 0.085,
-            Vec3::new(0.118, 0.144, 0.12),
-            face,
-        );
-        put(
-            7,
-            self.cloth,
-            head - y * 0.136,
-            Vec3::new(0.22, 0.081, 0.205),
-            face,
-        );
-        for side in [-1., 1.] {
-            put(
-                8,
-                self.cyan,
-                head + f * 0.196 + x * (0.043 * side) + y * 0.01,
-                Vec3::new(0.012, 0.022, 0.01),
-                face,
-            );
-        }
-        let bag = chest - f * 0.192 - y * 0.033;
-        put(9, self.bag, bag, Vec3::new(0.167, 0.209, 0.084), face);
-        put(
-            10,
-            self.leather,
-            bag + y * 0.16 - f * 0.036,
-            Vec3::new(0.236, 0.084, 0.108),
-            face,
-        );
-        put(
-            11,
-            self.gold,
-            bag - f * 0.087,
-            Vec3::new(0.045, 0.045, 0.013),
-            face,
-        );
-        put(
-            12,
-            self.cloth,
-            bag - x * 0.196 - y * 0.176 - f * (0.06 + 0.055 * (t * 7.).cos()),
-            Vec3::new(0.054, 0.285, 0.033),
-            face,
-        );
-        for s in [-1., 1.] {
-            put(
-                13,
-                self.leather,
-                bag - f * 0.09 + x * 0.117 * s,
-                Vec3::new(0.016, 0.206, 0.009),
-                face,
-            );
-            put(
-                14,
-                self.gold,
-                bag - f * 0.101 + x * 0.117 * s + y * 0.032,
-                Vec3::new(0.019, 0.014, 0.008),
-                face,
-            );
-        }
         let hover = (t * 2.4).sin() * 0.13;
         for (k, p) in BLOOMS.into_iter().enumerate() {
             let earned = g.progress.blooms.contains(k);
@@ -395,8 +345,7 @@ impl Cast {
                 0.,
             );
         }
-        meshes.set_joint_transforms(self.joints, &bones[..BONES])?;
-        let mut player = self.suit.object(Transform::IDENTITY);
+        let mut player = self.suit.object(world);
         player.pose = Some(self.joints);
         player.motion = Some(temporal::MotionId {
             instance: 0,

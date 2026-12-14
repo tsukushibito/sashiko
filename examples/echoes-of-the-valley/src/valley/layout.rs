@@ -10,7 +10,7 @@ use sashiko::{
 use serde::{Deserialize, Serialize};
 use std::io;
 
-const BUDGET: usize = 8192;
+pub(super) const BUDGET: usize = 8192;
 const HEIGHT: i16 = 1200;
 
 fn editable([i, j]: [i16; 2]) -> bool {
@@ -62,6 +62,45 @@ pub struct Layout {
     terrain: TerrainEdits,
 }
 impl Layout {
+    pub(super) fn from_layers(layers: &sashiko::asset::world::Layers) -> io::Result<Self> {
+        let mut layout = Self {
+            terrain: TerrainEdits::from_samples(layers.terrain.clone())
+                .map_err(io::Error::other)?,
+            items: Vec::with_capacity(layers.placements.len()),
+        };
+        for item in &layers.placements {
+            let prop = match item.kind.as_str() {
+                "boulder" => Prop::Boulder,
+                "tree" => Prop::Tree,
+                "bush" => Prop::Bush,
+                _ => return Err(io::Error::other(format!("unknown prop {}", item.kind))),
+            };
+            layout.items.push(Placed {
+                prop,
+                x: item.x,
+                z: item.z,
+                scale: item.scale,
+                turn: item.turn,
+            });
+        }
+        layout.validate()?;
+        Ok(layout)
+    }
+
+    #[cfg(feature = "world-tools")]
+    pub(super) fn edit_terrain(
+        samples: &mut Vec<sashiko::asset::world::Sample>,
+        stroke: Stroke,
+    ) -> Result<(), &'static str> {
+        let mut layout = Self {
+            items: Vec::new(),
+            terrain: TerrainEdits::from_samples(std::mem::take(samples))?,
+        };
+        layout.sculpt(stroke.center, stroke.radius, stroke.strength, stroke.brush)?;
+        *samples = layout.terrain.samples().collect();
+        Ok(())
+    }
+
     pub fn sculpt(
         &mut self,
         center: Site,
@@ -96,7 +135,7 @@ impl Layout {
     pub fn height(&self, x: f32, z: f32) -> f32 {
         self.terrain.height([x * 0.5, z * 0.5], original)
     }
-    pub(super) fn changed(&self, other: &Self, r: RegionId) -> bool {
+    pub fn changed(&self, other: &Self, r: RegionId) -> bool {
         let inside = |&([x, z], _): &([i16; 2], i16)| {
             // Include the one-ring stencil used for boundary normals.
             (i32::from(x) - (r.x - 2) * 50).abs() <= 26
@@ -109,6 +148,10 @@ impl Layout {
     }
     pub fn items(&self) -> &[Placed] {
         &self.items
+    }
+    #[cfg(feature = "qa")]
+    pub fn terrain_samples(&self) -> usize {
+        self.terrain.samples().count()
     }
     fn check(previous: &[Placed], item: Placed) -> Result<(), &'static str> {
         if previous.len() >= MAX_PLACEMENTS {
@@ -258,7 +301,7 @@ mod tests {
         valley.prefetch(p);
         let mut next = Layout::default();
         next.sculpt([50., 190.], 8., 2., Brush::Raise).unwrap();
-        valley.set_layout(next.clone());
+        valley.set_layout(next.clone()).unwrap();
         settle(&mut valley, p);
         let a = id(p - Vec3::X);
         let b = id(p);
@@ -286,14 +329,37 @@ mod tests {
         check(&valley, 2.);
         let before = valley.surface(a).unwrap().clone();
         next.sculpt([50., 190.], 8., 3., Brush::Lower).unwrap();
-        valley.set_layout(next);
+        // Enough room for just one side of the seam must change neither side.
+        use crate::streaming::{COLLISION, Kind};
+        use sashiko::regions::{StreamMemory, StreamReserveError};
+        let usage = valley.streams().usage();
+        let leave_one = usage.limit.cpu_bytes - usage.reserved.cpu_bytes - COLLISION.cpu_bytes;
+        let pressure = valley
+            .streams()
+            .request(
+                Kind::Patch,
+                StreamMemory::new(leave_one, 0),
+                0,
+                StreamMemory::ZERO,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            valley.set_layout(next.clone()),
+            Err(StreamReserveError::Busy)
+        );
+        assert!(Arc::ptr_eq(&before, valley.surface(a).unwrap()));
+        check(&valley, 2.);
+        drop(pressure);
+        assert_eq!(valley.streams().usage().reserved, usage.reserved);
+        valley.set_layout(next).unwrap();
         assert!(!Arc::ptr_eq(&before, valley.surface(a).unwrap()));
         check(&valley, -1.);
         settle(&mut valley, at([-160., -160.]));
         assert!(valley.surface(a).is_none());
         settle(&mut valley, p);
         check(&valley, -1.);
-        valley.set_layout(Layout::default());
+        valley.set_layout(Layout::default()).unwrap();
         check(&valley, 0.);
     }
 
@@ -321,13 +387,13 @@ mod tests {
         let floor = hit(&valley);
         let mut l = Layout::default();
         l.place(ROCK).unwrap();
-        valley.set_layout(l);
+        valley.set_layout(l).unwrap();
         assert!(hit(&valley) > floor + 1.);
         settle(&mut valley, at([-160., -160.]));
         assert!(!valley.active(id(p)));
         settle(&mut valley, p);
         assert!(hit(&valley) > floor + 1.);
-        valley.set_layout(Layout::default());
+        valley.set_layout(Layout::default()).unwrap();
         assert!((hit(&valley) - floor).abs() < 0.01);
     }
 }

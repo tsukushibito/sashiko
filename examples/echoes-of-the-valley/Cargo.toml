@@ -1,5 +1,6 @@
 [package]
 name = "echoes-of-the-valley"
+default-run = "echoes-of-the-valley"
 description = "残響の谷 — a third-person Sashiko adventure"
 version = "1.0.0"
 edition.workspace = true
@@ -8,16 +9,25 @@ publish = false
 
 [features]
 default = []
-desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/animation", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
+world-tools = ["sashiko/world-cook"]
+review = ["capture", "sashiko/world-review"]
+qa = ["sashiko/live-inspector"]
+desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
 editor = ["desktop"]
 memory-profiling = ["sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 
 [dependencies]
-sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["physics"] }
+sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["asset", "physics", "animation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[build-dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+sashiko-heap.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
@@ -25,3 +35,8 @@ png = { version = "0.18", optional = true }
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "valley-world"
+path = "src/bin/valley-world.rs"
+required-features = ["world-tools"]

@@ -1,0 +1,58 @@
+{
+  "Neutral_BW.bvh": {
+    "url": "https://drive.google.com/uc?id=1pmJ3GAceoi04kCmXsHvC56TJzKDEHh02&export=download",
+    "sha256": "cfa225ff3a29a38d11ecd1b72fa0d917ca6c3dc3b24b3d09a4cb5c28ee9dc5b9"
+  },
+  "Neutral_FR.bvh": {
+    "url": "https://drive.google.com/uc?id=1vkA3jzorKZ-8UsLGFxKur8imqhyFfnXR&export=download",
+    "sha256": "f46ca526027a3654c8939a0123413f6008906fb32125d5e885eafcaa830831cb"
+  },
+  "Neutral_FW.bvh": {
+    "url": "https://drive.google.com/uc?id=1-TqZdIJvpr-QVvAmYJREUZkuAgpAQSfd&export=download",
+    "sha256": "2f28800baa299547c42c257d1c926172542a1e69b46a3d3e6aa0aded0e9b40f6"
+  },
+  "Neutral_ID.bvh": {
+    "url": "https://drive.google.com/uc?id=1Vnz5wnFmOztNzaSBHjSt9v6y0pl0FK8X&export=download",
+    "sha256": "71aead2e3246bdb47a5b839cb3e60e0574e9a1a046c071cc147e2922a35f259f"
+  },
+  "Neutral_SW.bvh": {
+    "url": "https://drive.google.com/uc?id=1HzUccloKCjQgpObQ0ZXTEDW7-RllNwHX&export=download",
+    "sha256": "07225ded6df11c4eb97a7b42e6121a9e985ae7e8d0f56f9ca971429f9c507ad9"
+  },
+  "dog.glb": {
+    "url": "https://vinish-models.pages.dev/dogs/german-shepherd.glb",
+    "sha256": "87ae275179dbcb714afbcf04edc8c23c870d2443eaf13a97ec81e1e0dabd3e93"
+  },
+  "fox.glb": {
+    "url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Fox/glTF-Binary/Fox.glb",
+    "sha256": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7"
+  },
+  "makehuman_system_assets.zip": {
+    "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "sha256": "b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107"
+  },
+  "mpfb.zip": {
+    "url": "https://codeload.github.com/makehumancommunity/mpfb2/zip/refs/tags/v2.0.18",
+    "sha256": "ada7c4ff11e79cf6ed9b441bccabc52c9359f2848b988f66e89c14c30b21fed7"
+  },
+  "pants01.zip": {
+    "url": "https://files.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
+    "sha256": "e4e0ec60db34f279be291a83cfd7b342a7c5cf09bb7676682a5f39f4f6ac4ad9"
+  },
+  "quaternius/UAL1_Standard.fbx": {
+    "url": "https://raw.githubusercontent.com/zongjunlv/FPS/43d750b81ba3b86033656fa281e8a6d59f37609d/Assets/ThirdParty/Quaternius/UniversalAnimationLibrary/Animations/UAL1_Standard.fbx",
+    "sha256": "21b32d912da3cb93426d974fb945e86f5b2e86970acd2ce89905e0fbf9f1dcc2"
+  },
+  "shirts01.zip": {
+    "url": "https://files.makehumancommunity.org/asset_packs/shirts01/shirts01_cc0.zip",
+    "sha256": "a5a723b0e84a109bb190fcfeac7f1de4138d875da3e30fe5b3340eac9f38bcd3"
+  },
+  "shoes01.zip": {
+    "url": "https://files.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
+    "sha256": "ded3f70428505eabbf1f6d7b5f61196a7366ef20757103d276ad0ed336c35ada"
+  },
+  "skins01.zip": {
+    "url": "https://files.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip",
+    "sha256": "7495ab99287053bd19ff1636114e64b608994d9f7437fea6cc75ea387f96dba9"
+  }
+}

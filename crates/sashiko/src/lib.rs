@@ -7,7 +7,7 @@ pub mod cli;
 mod config;
 pub use config::EngineConfig;
 pub mod gameplay;
-pub mod input;
+pub use sashiko_input as input;
 pub mod regions;
 #[cfg(feature = "live-inspector")]
 pub use sashiko_inspect as inspect;

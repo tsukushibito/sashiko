@@ -10,22 +10,36 @@ pub enum Slot {
 /// A recording only needs timing. Display assets pair the same timeline with its masked pose.
 pub enum ActionClip {
     Timeline(ClipTimeline),
-    Posed { clip: Arc<Clip>, mask: JointMask },
+    Posed {
+        clip: Arc<Clip>,
+        mask: JointMask,
+    },
+    /// Additive action, with frame zero as the neutral pose.
+    Additive {
+        clip: Arc<Clip>,
+        mask: JointMask,
+    },
 }
 impl ActionClip {
     fn timeline(&self) -> &ClipTimeline {
         match self {
             Self::Timeline(t) => t,
-            Self::Posed { clip, .. } => clip.timeline(),
+            Self::Posed { clip, .. } | Self::Additive { clip, .. } => clip.timeline(),
         }
     }
+}
+/// Higher-priority requests may take over within this range of elapsed fixed ticks.
+pub struct Interrupt {
+    pub window: std::ops::Range<u64>,
+    /// Also accept a new instance of the same action, at most once per tick.
+    pub restart: bool,
 }
 pub struct Action {
     pub id: u32,
     pub clip: ActionClip,
     pub slot: Slot,
     pub priority: u32,
-    pub interruptible: bool,
+    pub interrupt: Option<Interrupt>,
     /// Fixed ticks of visual fade in and out. Gameplay ownership changes immediately.
     pub fade_ticks: u32,
 }
@@ -40,9 +54,17 @@ impl ActionSet {
                 "actions require unique IDs and one-shot clips",
             ));
         }
+        if actions
+            .iter()
+            .any(|a| a.interrupt.as_ref().is_some_and(|r| r.window.is_empty()))
+        {
+            return Err(AnimationError::Invalid("empty interrupt window"));
+        }
         let mut skeleton = None;
         for action in &actions {
-            if let ActionClip::Posed { clip, mask } = &action.clip {
+            if let ActionClip::Posed { clip, mask } | ActionClip::Additive { clip, mask } =
+                &action.clip
+            {
                 if !Arc::ptr_eq(clip.skeleton(), mask.skeleton())
                     || skeleton.is_some_and(|rig| !Arc::ptr_eq(rig, clip.skeleton()))
                 {
@@ -75,7 +97,7 @@ pub enum Notification {
 }
 #[derive(Debug, PartialEq)]
 pub struct TickResult {
-    pub translation: [f64; 3],
+    pub motion: sashiko_animation::RootMotion,
     pub notifications: usize,
 }
 
@@ -161,12 +183,12 @@ impl Slots {
         }
         for play in [self.upper.active, self.full.active].into_iter().flatten() {
             let old = &actions.0[play.action];
-            let reason = if !old.interruptible {
-                Some(Rejection::Protected)
-            } else if incoming.priority <= old.priority {
-                Some(Rejection::Priority)
-            } else {
-                None
+            let reason = match &old.interrupt {
+                Some(rule) if rule.window.contains(&play.elapsed) => {
+                    let restart = rule.restart && play.action == index && play.elapsed > 0;
+                    (!restart && incoming.priority <= old.priority).then_some(Rejection::Priority)
+                }
+                _ => Some(Rejection::Protected),
             };
             if let Some(reason) = reason {
                 emit(Notification::Rejected(id, reason));
@@ -220,6 +242,15 @@ impl Character {
         &self.locomotion
     }
 
+    /// Clear transient poses and stride after a teleport. Retain the handle generation.
+    pub fn reset(&mut self) {
+        self.locomotion = self.locomotion.restarted();
+        self.slots = Slots {
+            serial: self.slots.serial,
+            ..Default::default()
+        };
+    }
+
     /// Commit one successive tick. Requests are arbitrated in input order before markers.
     /// On error, both the caller's output slice and the entire character remain unchanged.
     pub fn advance(
@@ -266,16 +297,16 @@ impl Character {
                 replay.request(id, &self.actions, &mut emit)?;
             }
         }
-        let translation = if let Some(play) = full {
+        let motion = if let Some(play) = full {
             self.actions.0[play.action]
                 .clip
                 .timeline()
-                .translation_at_tick(play.elapsed + 1, rate)
+                .motion_at_tick(play.elapsed + 1, rate)
         } else {
             for id in movement.events() {
                 emit(Notification::MovementMarker(id));
             }
-            movement.translation
+            movement.motion
         };
         next.upper.update(&self.actions, rate, &mut emit);
         next.full.update(&self.actions, rate, &mut emit);
@@ -283,7 +314,7 @@ impl Character {
         self.slots = next;
         self.locomotion = locomotion;
         Ok(TickResult {
-            translation,
+            motion,
             notifications: count,
         })
     }
@@ -300,15 +331,28 @@ impl Character {
             (walk.sample_phase(w)?, 1. - weight),
             (jog.unwrap_or(walk).sample_phase(j)?, weight),
         ])?;
+        self.apply_layers(out)
+    }
+
+    /// Apply the settled slots on a caller-composed base such as a blend space.
+    /// Sampling does not advance the clock or emit notifications.
+    pub fn apply_layers(&self, out: &mut LocalBuffer) -> Result<(), AnimationError> {
         let mut overlay = |play: Playing, strength: f32| {
-            let ActionClip::Posed { clip, mask } = &self.actions.0[play.action].clip else {
-                return Err(AnimationError::Invalid("action has no display clip"));
-            };
-            out.overlay(
-                clip.interpolated_at(play.elapsed, self.locomotion.tick_rate()),
-                mask,
-                strength,
-            )
+            let rate = self.locomotion.tick_rate();
+            match &self.actions.0[play.action].clip {
+                ActionClip::Timeline(_) => {
+                    Err(AnimationError::Invalid("action has no display clip"))
+                }
+                ActionClip::Posed { clip, mask } => {
+                    out.overlay(clip.interpolated_at(play.elapsed, rate), mask, strength)
+                }
+                ActionClip::Additive { clip, mask } => out.additive(
+                    clip.interpolated_at(play.elapsed, rate),
+                    clip.sample_at(0, rate),
+                    mask,
+                    strength,
+                ),
+            }
         };
         for layer in [self.slots.upper, self.slots.full] {
             if let Some((play, remaining)) = layer.outgoing {
@@ -336,6 +380,135 @@ mod tests {
     use crate::Gaits;
     use sashiko_animation::{LocalPose, PoseWorkspace, Skeleton};
     #[test]
+    fn interruption_uses_elapsed_ticks_and_is_atomic_on_notification_failure() {
+        let rate = NonZeroU32::MIN;
+        let gaits = Gaits::from_timelines(
+            ClipTimeline::new(1, rate, true, vec![], vec![]).unwrap(),
+            None,
+            1.,
+            2.,
+            rate,
+        )
+        .unwrap();
+        let action = |id, slot| Action {
+            id,
+            priority: id,
+            slot,
+            interrupt: Some(Interrupt {
+                window: 2..4,
+                restart: false,
+            }),
+            fade_ticks: 2,
+            clip: ActionClip::Timeline(
+                ClipTimeline::new(
+                    5,
+                    rate,
+                    false,
+                    vec![sashiko_animation::Marker { frame: 3, id: 9 }],
+                    vec![],
+                )
+                .unwrap(),
+            ),
+        };
+        let actions = ActionSet::new(vec![action(1, Slot::Upper), action(2, Slot::Full)]).unwrap();
+        let mut actor = Character::new(Locomotion::new(gaits), actions);
+        let mut out = [Notification::MovementMarker(0); 2];
+        actor.advance(1, 0., &[1], &mut out).unwrap();
+        let Notification::Started(_, first) = out[0] else {
+            panic!()
+        };
+        actor.advance(2, 0., &[2], &mut out).unwrap();
+        assert_eq!(out[0], Notification::Rejected(2, Rejection::Protected));
+        let saved = out;
+        assert_eq!(
+            actor.advance(3, 0., &[2], &mut out[..1]),
+            Err(AnimationError::EventCapacity { required: 2 })
+        );
+        assert_eq!(actor.tick(), 2);
+        assert_eq!(out, saved);
+        assert_eq!(
+            actor.advance(3, 0., &[2], &mut out).unwrap().notifications,
+            2
+        );
+        assert_eq!(out[0], Notification::Interrupted(first));
+        let Notification::Started(2, second) = out[1] else {
+            panic!()
+        };
+        let mut events = vec![];
+        for tick in 4..=8 {
+            let r = actor.advance(tick, 0., &[], &mut out).unwrap();
+            events.extend_from_slice(&out[..r.notifications]);
+        }
+        assert_eq!(
+            events,
+            [
+                Notification::ActionMarker(second, 9),
+                Notification::Finished(second)
+            ]
+        );
+    }
+    #[test]
+    fn additive_restart_preserves_base_and_cancels_old_events() {
+        let rig = Skeleton::new(vec![None, Some(0)]).unwrap();
+        let x = |dx| LocalPose::new([dx, 0., 0.], [0., 0., 0., 1.], [1.; 3]);
+        let rate = NonZeroU32::MIN;
+        let walk = Clip::new(rig.clone(), vec![x(5.), x(2.)], rate, true, vec![], vec![]).unwrap();
+        let reach = Clip::new(
+            rig.clone(),
+            vec![x(0.), x(10.), x(3.), x(14.), x(6.), x(18.)],
+            rate,
+            false,
+            vec![sashiko_animation::Marker { frame: 2, id: 9 }],
+            vec![],
+        )
+        .unwrap();
+        let action = Action {
+            id: 1,
+            slot: Slot::Upper,
+            priority: 1,
+            interrupt: Some(Interrupt {
+                window: 0..3,
+                restart: true,
+            }),
+            fade_ticks: 0,
+            clip: ActionClip::Additive {
+                clip: Arc::new(reach),
+                mask: JointMask::new(&rig, vec![0., 0.5]).unwrap(),
+            },
+        };
+        let gaits = Gaits::from_clips(Arc::new(walk), None, 1., 2., rate).unwrap();
+        let mut actor = Character::new(
+            Locomotion::new(gaits),
+            ActionSet::new(vec![action]).unwrap(),
+        );
+        let mut out = [Notification::MovementMarker(0); 4];
+        let mut local = LocalBuffer::new(&rig);
+        let mut pose = PoseWorkspace::all(&rig);
+        let mut events = vec![];
+        for (tick, requests, expected) in [
+            (1, &[1, 1][..], 9.),
+            (2, &[1][..], 9.),
+            (3, &[][..], 11.),
+            (4, &[][..], 11.),
+            (5, &[][..], 7.),
+        ] {
+            let result = actor.advance(tick, 0., requests, &mut out).unwrap();
+            events.extend_from_slice(&out[..result.notifications]);
+            for _ in 0..2 {
+                actor.compose(&mut local).unwrap();
+                local.sample().evaluate(&mut pose).unwrap();
+                assert_eq!(pose.joint(0).unwrap()[3][0], 5.);
+                assert_eq!(pose.joint(1).unwrap()[3][0], expected);
+            }
+        }
+        assert!(matches!(events.as_slice(), [
+            Notification::Started(1, a), Notification::Rejected(1, Rejection::Priority),
+            Notification::Interrupted(b), Notification::Started(1, c),
+            Notification::ActionMarker(d, 9), Notification::Finished(e),
+        ] if a == b && a != c && c == d && c == e));
+    }
+
+    #[test]
     fn one_tick_action_without_a_fade_displays_its_terminal_sample_once() {
         let rig = Skeleton::new(vec![None]).unwrap();
         let clip = |x, looping| {
@@ -354,7 +527,7 @@ mod tests {
             id: 1,
             slot: Slot::Full,
             priority: 0,
-            interruptible: false,
+            interrupt: None,
             fade_ticks: 0,
             clip: ActionClip::Posed {
                 clip: Arc::new(clip(1., false)),

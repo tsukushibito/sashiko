@@ -34,12 +34,11 @@ fn shader_read_state(stages: ShaderStages) -> D3D12_RESOURCE_STATES {
 
 /// Logical binding kinds/ranges are immutable Graph guarantees. Native root
 /// address alignment and limits depend on this backend and remain required.
-pub(super) fn binding_requirements(
+pub(super) fn check_buffer_bindings(
     graph: &CompiledGraph,
     program: &ManagedRasterProgram,
     bindings: &Range<usize>,
-) -> Result<usize, D3D12RuntimeError> {
-    let mut descriptors = 0;
+) -> Result<(), D3D12RuntimeError> {
     for (layout, operand) in program
         .bindings()
         .iter()
@@ -58,11 +57,10 @@ pub(super) fn binding_requirements(
                     ));
                 }
             }
-            BindingOperands::ImageView(_) => descriptors += 1,
-            BindingOperands::Sampler(_) => {}
+            BindingOperands::ImageView(_) | BindingOperands::Sampler(_) => {}
         }
     }
-    Ok(descriptors)
+    Ok(())
 }
 
 pub(super) fn align_transfer(value: u64) -> Result<u64, D3D12RuntimeError> {
@@ -1389,6 +1387,7 @@ mod tests {
             },
             capacity: D3D12FrameCapacity {
                 executions: 1,
+                draws: 7,
                 buffers: 3,
                 buffer_bytes: 84,
                 upload_bytes: 4096,
@@ -1434,12 +1433,36 @@ mod tests {
                 .is_some()
         );
         drop((upload_submission, upload_pool));
+        let (pool, graph, readbacks) = sampled_views_fixture(false, &snapshot);
+        // SRV reuse must not bypass the independent draw budget.
+        let error = runtime.prepare(&graph).err().unwrap().capacity().unwrap();
+        assert_eq!(
+            error.resource,
+            crate::capacity::RuntimeCapacityKind::GraphMetadata
+        );
+        assert_eq!((error.limit, error.required), (Some(7), Some(8)));
+        // Reprepare without listing the registered mip chain. Its views must
+        // still fit alongside the two local images on the exact draw boundary.
+        runtime
+            .prepare_graph_with_capacity(
+                D3D12FrameCapacity {
+                    draws: 8,
+                    ..runtime.pool.capacity()
+                },
+                None,
+                &[D3D12ImageClass {
+                    desc: ImageDesc::rgba8(1, 1),
+                    count: 2,
+                }],
+                &[ManagedRasterProgram::textured_mesh().into()],
+                &[],
+            )
+            .unwrap();
         let (bad_pool, bad_graph, _) = sampled_views_fixture(true, &snapshot);
         assert!(
             runtime.prepare(&bad_graph).is_err(),
             "late index rejection must return the slot"
         );
-        let (pool, graph, readbacks) = sampled_views_fixture(false, &snapshot);
         let cancelled = runtime.prepare(&graph).unwrap();
         // Eight binding occurrences across four passes create only three views.
         assert_eq!(srv_creations(&cancelled), 3);

@@ -115,6 +115,7 @@ impl Backend for D3d12 {
                 results: 1,
                 resources: options.resources,
                 resource_capacity: options.resources,
+                draws: 0,
                 operations: options
                     .resources
                     .checked_add(1)

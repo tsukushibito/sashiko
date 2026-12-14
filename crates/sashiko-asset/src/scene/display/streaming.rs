@@ -813,7 +813,7 @@ impl Stream {
                     &mut c,
                     &mut scene.meshes,
                     &mut scene.materials,
-                    UploadBudget {
+                    &mut UploadBudget {
                         bytes: self.transfer,
                         submissions: 1,
                     },

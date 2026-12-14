@@ -1,21 +1,25 @@
 use super::Result;
 use echoes_of_the_valley::{
     Game, Sound,
+    streaming::{
+        AMBIENT, AMBIENT_FILE, AMBIENT_PCM, AUDIO_IO, FLOOR, Kind, Lease, Loaded, Stage, Streams,
+        TAILS,
+    },
     valley::{BELLS, at},
 };
 use sashiko::{
     audio::{
-        AudioClip, AudioController, AudioEmitter, AudioError, AudioListener, AudioOutput, BusId,
-        ClipId, Play, Space, VoiceId,
+        AudioClip, AudioController, AudioEmitter, AudioError, AudioListener, AudioOutput,
+        AudioRenderer, BusId, ClipId, Play, Space, VoiceId,
     },
     math::{Pose3, Rotation3, Vec3},
-    regions::{RegionId, RegionLoader, Regions},
+    regions::{RegionId, RegionLoader, Regions, StreamMemory},
 };
 use std::f32::consts::TAU;
 
 pub struct Music {
     mixer: AudioController,
-    _out: AudioOutput,
+    _out: Option<AudioOutput>,
     sounds: Vec<ClipId>,
     ambient: Ambient,
 }
@@ -24,7 +28,8 @@ const FADE: u32 = 12000;
 
 fn load_ambient(root: &std::path::Path, r: RegionId) -> Result<AudioClip> {
     let i = (r.z * 5 + r.x) as usize;
-    let bytes = super::geometry::tile_bytes(root, "ambient", i, *b"VAM1", 96000)?;
+    let bytes =
+        super::geometry::tile_bytes(root, "ambient", i, *b"VAM1", (AMBIENT_FILE - 8) as usize)?;
     let samples = bytes
         .as_chunks::<2>()
         .0
@@ -34,65 +39,98 @@ fn load_ambient(root: &std::path::Path, r: RegionId) -> Result<AudioClip> {
     Ok(AudioClip::pcm(samples, 12000)?)
 }
 
+struct Playing {
+    clip: ClipId,
+    voice: VoiceId,
+    lease: Lease,
+}
+
 /// One audible region, one bounded I/O queue and up to four tails in flight.
 /// Slow or missing sound assets never hold the simulation.
 struct Ambient {
-    io: RegionLoader<Option<AudioClip>>,
-    region: Regions<Option<(ClipId, VoiceId)>>,
-    tails: Vec<ClipId>,
+    io: RegionLoader<Loaded<Option<AudioClip>>, Lease>,
+    region: Regions<Option<Playing>>,
+    tails: Vec<(ClipId, Lease)>,
     #[cfg(feature = "capture")]
     played: usize,
 }
 impl Ambient {
     fn new(root: &std::path::Path) -> Result<Self> {
         let root = root.to_owned();
+        Self::with_loader(move |r| {
+            load_ambient(&root, r)
+                .inspect_err(|e| eprintln!("ambient {r:?}: {e}"))
+                .ok()
+        })
+    }
+    fn with_loader(load: impl Fn(RegionId) -> Option<AudioClip> + Send + 'static) -> Result<Self> {
         Ok(Self {
-            io: RegionLoader::new(2.try_into()?, move |r| {
-                load_ambient(&root, r)
-                    .inspect_err(|e| eprintln!("ambient {r:?}: {e}"))
-                    .ok()
+            io: RegionLoader::with_payload(AUDIO_IO.try_into()?, move |r, lease: Lease| {
+                lease.load(|| load(r))
             })?,
             region: Regions::new(1),
-            tails: Vec::with_capacity(4),
+            tails: Vec::with_capacity(TAILS),
             #[cfg(feature = "capture")]
             played: 0,
         })
     }
-    fn update(&mut self, m: &mut AudioController, here: RegionId) -> Result<()> {
+
+    fn collect(&mut self, m: &mut AudioController) -> Result<()> {
         while m.poll().is_some() {}
-        self.tails
-            .retain(|&clip| matches!(m.unload(clip), Err(AudioError::InUse)));
+        for i in (0..self.tails.len()).rev() {
+            match m.unload(self.tails[i].0) {
+                Ok(()) => {
+                    self.tails.swap_remove(i);
+                }
+                Err(AudioError::InUse) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, m: &mut AudioController, here: RegionId, streams: &Streams) -> Result<()> {
+        self.collect(m)?;
         let request = self.region.requests().next();
         if let Some(old) = request.filter(|r| r.region() != here) {
-            if let Some((Some(&(clip, voice)), _)) = self
-                .region
-                .active(old.region())
-                .map(|(v, t)| (v.as_ref(), t))
-            {
-                if self.tails.len() == 4 {
+            if let Some((Some(active), _)) = self.region.active(old.region()) {
+                if self.tails.len() == TAILS {
                     return Ok(());
                 }
-                match m.stop(voice, FADE) {
-                    Ok(()) | Err(AudioError::StaleVoice) => self.tails.push(clip),
+                match m.stop(active.voice, FADE) {
+                    Ok(()) | Err(AudioError::StaleVoice) => {}
                     Err(AudioError::QueueFull) => return Ok(()),
                     Err(e) => return Err(e.into()),
                 }
             }
-            if !self.region.cancel(old) {
-                self.region.retire(old);
+            if !self.region.cancel(old)
+                && let Some(active) = self.region.retire(old).unwrap()
+            {
+                active.lease.stage(Stage::Retiring);
+                self.tails.push((active.clip, active.lease));
+                #[cfg(feature = "capture")]
+                streams.diagnostics.tails(self.tails.len());
             }
         }
-        if self.region.requests().next().is_none() && echoes_of_the_valley::valley::in_bounds(here)
+        if self.region.requests().next().is_none()
+            && echoes_of_the_valley::valley::in_bounds(here)
+            && self.io.available() != 0
+            && let Some(lease) = streams.request(Kind::Ambient, AMBIENT, AMBIENT_FILE, FLOOR)?
         {
             let r = self.region.request(here).unwrap();
-            if !self.io.try_start(r)? {
+            if !self.io.try_start_with(r, lease)? {
                 self.region.cancel(r);
             }
         }
-        if let Some((r, data)) = self.io.try_finish()?
-            && self.region.loading(r)
+        if let Some((r, loaded)) = self.io.try_finish()?
+            && let Some((data, mut lease)) = loaded.accept(&mut self.region, r)
         {
             let voice = if let Some(data) = data {
+                let bytes = data.bytes() as u64;
+                if bytes > AMBIENT_PCM {
+                    return Err("ambient clip exceeds PCM budget".into());
+                }
+                lease.retain(StreamMemory::new(bytes, 0));
                 let id = m.register(data)?;
                 match m.play(
                     id,
@@ -108,7 +146,12 @@ impl Ambient {
                         {
                             self.played += 1;
                         }
-                        Some((id, v))
+                        lease.stage(Stage::Resident);
+                        Some(Playing {
+                            clip: id,
+                            voice: v,
+                            lease,
+                        })
                     }
                     Err(e) => {
                         m.unload(id)?;
@@ -186,6 +229,13 @@ fn synth(index: usize) -> Result<AudioClip> {
 }
 impl Music {
     pub fn open(volume: u8, root: &std::path::Path) -> Result<Self> {
+        let (mut music, renderer) = Self::prepare(volume, root)?;
+        let mut output = AudioOutput::new(renderer);
+        output.connect(None)?;
+        music._out = Some(output);
+        Ok(music)
+    }
+    pub(super) fn prepare(volume: u8, root: &std::path::Path) -> Result<(Self, AudioRenderer)> {
         let (mut mixer, r) = AudioController::new(Default::default())?;
         let mut sounds = vec![];
         for n in 0..12 {
@@ -199,20 +249,43 @@ impl Music {
                 ..Default::default()
             },
         )?;
-        let mut output = AudioOutput::new(r);
-        output.connect(None)?;
         let mut s = Self {
             mixer,
             sounds,
-            _out: output,
+            _out: None,
             ambient: Ambient::new(root)?,
         };
         s.volume(volume);
-        Ok(s)
+        Ok((s, r))
     }
-    pub fn stream(&mut self, p: Vec3) -> Result<()> {
-        self.ambient
-            .update(&mut self.mixer, echoes_of_the_valley::valley::id(p))
+    // In offline mode a pending tile is settled before its first sample.
+    // A full tail queue still needs the renderer to advance, so only wait on I/O.
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    pub(super) fn offline_stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
+        let here = echoes_of_the_valley::valley::id(p);
+        let start = std::time::Instant::now();
+        loop {
+            self.stream(p, streams)?;
+            match self.ambient.region.active(here) {
+                Some((Some(_), _)) => return Ok(()),
+                Some((None, _)) => return Err("missing ambient audio".into()),
+                None if !self.ambient.region.requests().any(|r| r.region() == here) => {
+                    return Ok(());
+                }
+                None => {}
+            }
+            if start.elapsed() > std::time::Duration::from_secs(5) {
+                return Err("ambient read timed out".into());
+            }
+            std::thread::yield_now();
+        }
+    }
+    pub fn stream(&mut self, p: Vec3, streams: &Streams) -> Result<()> {
+        self.ambient.update(
+            &mut self.mixer,
+            echoes_of_the_valley::valley::id(p),
+            streams,
+        )
     }
     #[cfg(feature = "capture")]
     pub fn report(&self) {
@@ -271,27 +344,64 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn a_full_tail_queue_holds_the_current_clip_until_playback_catches_up() -> Result<()> {
+        let (mut control, mut render) = AudioController::new(Default::default())?;
+        let streams = Streams::new();
+        let mut ambient =
+            Ambient::with_loader(|_| Some(AudioClip::mono(&[0.1; 1024], 12000).unwrap()))?;
+        let mut block = [[0.; 2]; 512];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for i in 0..=TAILS {
+            let here = echoes_of_the_valley::valley::cell(i);
+            while ambient.region.active(here).is_none() {
+                ambient.update(&mut control, here, &streams)?;
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            render.render(&mut block);
+        }
+        assert_eq!(ambient.tails.len(), TAILS);
+        let next = echoes_of_the_valley::valley::cell(TAILS + 1);
+        let held = streams.usage().reserved;
+        ambient.update(&mut control, next, &streams)?;
+        assert!(ambient.region.active(next).is_none());
+        assert_eq!(streams.usage().reserved, held);
+        assert_eq!(held.cpu_bytes, control.stats().bytes as u64);
+        while ambient.region.active(next).is_none() {
+            render.render(&mut block);
+            ambient.update(&mut control, next, &streams)?;
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(ambient.tails.len() < TAILS);
+        assert_eq!(
+            streams.usage().reserved.cpu_bytes,
+            control.stats().bytes as u64
+        );
+        Ok(())
+    }
+
+    #[test]
     fn crossing_keeps_fading_samples_until_the_mixer_returns_them() -> Result<()> {
         let (mut control, mut render) = AudioController::new(Default::default())?;
-        let mut ambient = Ambient {
-            io: RegionLoader::new(2.try_into()?, |r| {
-                Some(AudioClip::mono(&[0.05 * (r.x + 1) as f32; 1024], 12000).unwrap())
-            })?,
-            region: Regions::new(1),
-            tails: Vec::with_capacity(4),
-            #[cfg(feature = "capture")]
-            played: 0,
-        };
+        let streams = Streams::new();
+        let mut ambient = Ambient::with_loader(|r| {
+            Some(AudioClip::mono(&[0.05 * (r.x + 1) as f32; 1024], 12000).unwrap())
+        })?;
         let mut block = [[0.; 2]; 512];
         let mut bytes = 0;
         for x in [0, 1, 0] {
             let here = RegionId { x, z: 0 };
             let deadline = Instant::now() + Duration::from_secs(5);
             while ambient.region.active(here).is_none() {
-                ambient.update(&mut control, here)?;
+                ambient.update(&mut control, here, &streams)?;
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             }
+            assert_eq!(
+                streams.usage().reserved.cpu_bytes,
+                control.stats().bytes as u64
+            );
             if bytes == 0 {
                 bytes = control.stats().bytes;
                 assert!(bytes > 0);
@@ -302,12 +412,22 @@ mod tests {
             for _ in 0..30 {
                 render.render(&mut block);
             }
-            ambient.update(&mut control, here)?;
+            ambient.update(&mut control, here, &streams)?;
             assert!(ambient.tails.is_empty());
+            assert_eq!(streams.usage().reserved, StreamMemory::new(bytes as u64, 0));
             assert_eq!(control.stats().bytes, bytes);
             assert_eq!(control.voices().count(), 1);
             assert!(block.iter().any(|sample| sample[0] > 0.));
         }
+        let outside = RegionId { x: -1, z: 0 };
+        ambient.update(&mut control, outside, &streams)?;
+        assert_eq!(streams.usage().reserved.cpu_bytes, bytes as u64);
+        for _ in 0..30 {
+            render.render(&mut block);
+        }
+        ambient.update(&mut control, outside, &streams)?;
+        assert_eq!(streams.usage().reserved, StreamMemory::ZERO);
+        assert_eq!(control.stats().bytes, 0);
         Ok(())
     }
 }

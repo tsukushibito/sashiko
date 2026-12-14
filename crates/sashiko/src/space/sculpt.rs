@@ -2,6 +2,11 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "world-cook",
+    derive(Deserialize),
+    serde(rename_all = "snake_case")
+)]
 pub enum Brush {
     Raise,
     Lower,
@@ -11,6 +16,11 @@ pub enum Brush {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    feature = "world-cook",
+    derive(Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct Stroke {
     pub center: [f32; 2],
     pub radius: f32,
@@ -26,6 +36,15 @@ pub struct Stroke {
 pub struct TerrainEdits(Vec<([i16; 2], i16)>);
 
 impl TerrainEdits {
+    /// Import a canonical lattice. Preserve strict ordering for binary search.
+    pub fn from_samples(samples: Vec<([i16; 2], i16)>) -> Result<Self, &'static str> {
+        let edits = Self(samples);
+        if !edits.valid(usize::MAX, |_| true) {
+            return Err("expected unique nonzero samples sorted by lattice address");
+        }
+        Ok(edits)
+    }
+
     pub fn samples(&self) -> impl Iterator<Item = ([i16; 2], i16)> + '_ {
         self.0.iter().copied()
     }

@@ -1,8 +1,12 @@
 use crate::tour::Tour;
+use crate::{
+    controls,
+    menu::{Effect, Menu, Page, Settings},
+};
 use echoes_of_the_valley::{Game, Progress};
 use sashiko::{
     App,
-    save::{SaveData, SaveSlot, user_directory},
+    save::{SaveSlot, user_directory},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
 use sashiko_renderer::{
@@ -10,7 +14,6 @@ use sashiko_renderer::{
     core::{PresentOutcome, runtime::RuntimeConfig},
     pipeline::{PipelineResult as Result, ViewId},
 };
-use serde::{Deserialize, Serialize};
 use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -18,102 +21,26 @@ use std::{
     time::{Duration, Instant},
 };
 mod audio;
-mod controls;
 #[cfg(feature = "editor")]
-mod editor;
+pub(crate) mod editor;
 mod geometry;
 mod hud;
+#[cfg(all(feature = "qa", feature = "capture"))]
+mod inspection;
+#[cfg(feature = "review")]
+mod review;
 mod scene;
+#[cfg(feature = "capture")]
+mod stream_check;
 const VERTICAL_FOV: f32 = 58.;
 use controls::{Command, Controls};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Title,
-    Confirm,
-    Play,
-    Pause,
-    Help,
-    Options,
-    Defeat,
-    End,
-}
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct Settings {
-    volume: u8,
-    sensitivity: u8,
-    high: bool,
-}
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            volume: 6,
-            sensitivity: 5,
-            high: false,
-        }
-    }
-}
-impl SaveData for Settings {
-    const VERSION: u32 = 1;
-    fn validate(&self) -> std::io::Result<()> {
-        if self.volume > 10 || !(1..=10).contains(&self.sensitivity) {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        Ok(())
-    }
-}
 #[cfg(feature = "memory-profiling")]
 use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Item {
-    Continue,
-    New,
-    Erase,
-    Help,
-    Options,
-    Exit,
-    Back,
-    Volume,
-    Sensitivity,
-    Quality,
-    Resume,
-    Retry,
-    Title,
-}
-impl Item {
-    fn label(self) -> &'static str {
-        use Item::*;
-        match self {
-            Continue => "つづきから",
-            New => "はじめから",
-            Erase => "記録を消して始める",
-            Help => "操作方法",
-            Options => "設定",
-            Exit => "終了",
-            Back => "戻る",
-            Volume => "音量",
-            Sensitivity => "視点感度",
-            Quality => "描画品質",
-            Resume => "探索に戻る",
-            Retry => "記録地点から",
-            Title => "タイトルへ",
-        }
-    }
-}
-struct Menu {
-    #[cfg(feature = "editor")]
-    editor: Option<editor::Editor>,
-    page: Page,
-    from: Page,
-    row: usize,
-    pad: bool,
-    settings: Settings,
-    has_save: bool,
-}
 impl Menu {
     fn editing(&self) -> bool {
         #[cfg(feature = "editor")]
@@ -131,24 +58,44 @@ impl Menu {
         }
         g.player
     }
-    fn show(&mut self, page: Page) {
-        self.page = page;
-        self.row = 0;
-    }
-    fn items(&self) -> &'static [Item] {
-        use Item::*;
-        match self.page {
-            Page::Title if self.has_save => &[Continue, New, Help, Options, Exit],
-            Page::Title => &[New, Help, Options, Exit],
-            Page::Confirm => &[Back, Erase],
-            Page::Options => &[Volume, Sensitivity, Quality, Back],
-            Page::Pause => &[Resume, Help, Options, Retry, Title],
-            Page::Defeat => &[Retry, Title],
-            Page::Help | Page::End => &[Back],
-            Page::Play => &[],
+}
+enum Profile {
+    Disk {
+        save: SaveSlot,
+        settings: SaveSlot,
+    },
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    Memory(Progress),
+}
+
+impl Profile {
+    fn progress(&mut self, new: Option<Progress>) -> Result<Progress> {
+        match self {
+            Self::Disk { save, .. } => Ok(match new {
+                Some(value) => save.update(|p| *p = value)?,
+                None => save.read()?,
+            }),
+            #[cfg(all(feature = "qa", feature = "capture"))]
+            Self::Memory(saved) => {
+                if let Some(new) = new {
+                    *saved = new;
+                }
+                Ok(*saved)
+            }
         }
     }
+    fn settings(&self, value: Settings) -> Result<()> {
+        match self {
+            Self::Disk { settings, .. } => {
+                settings.update(|p: &mut Settings| *p = value)?;
+            }
+            #[cfg(all(feature = "qa", feature = "capture"))]
+            Self::Memory(_) => {}
+        }
+        Ok(())
+    }
 }
+
 struct Session {
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
@@ -158,8 +105,9 @@ struct Session {
     app: App<Game>,
     size: [u32; 2],
     grabbed: bool,
-    save: SaveSlot,
-    settings: SaveSlot,
+    profile_data: Profile,
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    media: Option<inspection::Stream>,
     sound: Option<audio::Music>,
     pilot: Option<Tour>,
     deferred: Option<echoes_of_the_valley::Input>,
@@ -184,6 +132,8 @@ struct Session {
     profile: Option<sashiko::profiling::WindowTimings>,
     #[cfg(feature = "capture")]
     resize_check: Option<u8>,
+    #[cfg(feature = "capture")]
+    stress: Option<stream_check::Reversals>,
     frames: u64,
 }
 fn hz() -> NonZeroU32 {
@@ -191,18 +141,19 @@ fn hz() -> NonZeroU32 {
 }
 impl Session {
     fn start(&mut self, new: bool) -> Result<()> {
-        let progress = if new {
-            self.save
-                .update(|p: &mut Progress| *p = Progress::default())?
-        } else {
-            self.save.read()?
-        };
-        let mut game = Game::new(progress);
-        game.world.set_layout(self.app.game.world.layout().clone());
+        let progress = self.profile_data.progress(new.then(Progress::default))?;
+        self.restart(progress)
+    }
+
+    fn restart(&mut self, progress: Progress) -> Result<()> {
+        let mut game = Game::with_streams(progress, self.app.game.world.streams().clone());
+        game.world
+            .set_layout(self.app.game.world.layout().clone())?;
         #[cfg(feature = "editor")]
         if let Some(editor) = &mut self.menu.editor {
             editor.active = false;
         }
+        self.deferred = None;
         self.view.reset_effects(&game)?;
         self.app = App::new(game, hz());
         self.renderer.cut_camera(
@@ -217,107 +168,100 @@ impl Session {
             .show(if progress.won { Page::End } else { Page::Play });
         Ok(())
     }
-    fn command(&mut self, c: Command) -> Result<()> {
-        let m = &mut self.menu;
-        if m.page == Page::Play {
-            if c.pause {
+    fn command(
+        &mut self,
+        c: Command,
+        advance: impl FnOnce(&mut Game, echoes_of_the_valley::Input) -> Result<bool>,
+    ) -> Result<()> {
+        match self.menu.route(&c) {
+            Effect::Stay => {
                 self.deferred = None;
-                m.show(Page::Pause);
                 return Ok(());
             }
-            let g = &mut self.app.game;
-            #[cfg(feature = "editor")]
-            if let Some(e) = &mut m.editor {
-                let prior = e.active;
-                if e.tick(g, &c) {
-                    self.deferred = None;
-                    if e.active != prior {
-                        self.renderer.cut_camera(
-                            g.view
-                                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
-                                .camera,
-                        )?;
-                    }
-                    return Ok(());
-                }
-            }
-            let before = g.progress;
-            let mut input = c.input;
-            if let Some(previous) = self.deferred.take() {
-                // Held axes follow the latest sample. Keep edges and relative
-                // mouse travel until the terrain publication tick can advance.
-                input.look[0] += previous.look[0];
-                input.look[1] += previous.look[1];
-                input.jump |= previous.jump;
-                input.dodge |= previous.dodge;
-                input.echo |= previous.echo;
-                input.use_item |= previous.use_item;
-                input.lock |= previous.lock;
-            }
-            if !g.tick(input) {
-                if self.pilot.is_none() {
-                    self.deferred = Some(input);
+            Effect::Start(new) => return self.start(new),
+            Effect::Settings => {
+                let settings = self.menu.settings;
+                self.profile_data.settings(settings)?;
+                if let Some(sound) = &mut self.sound {
+                    sound.volume(settings.volume);
                 }
                 return Ok(());
             }
-            self.view.tick_effects(g, before)?;
-            if g.progress != before && self.pilot.is_none() {
-                self.save.update(|p: &mut Progress| *p = g.progress)?;
+            Effect::Exit => {
+                self.quit = true;
+                return Ok(());
             }
-            if g.dead > 0 {
-                m.show(Page::Defeat);
+            Effect::Play => {}
+        }
+        let m = &mut self.menu;
+        let g = &mut self.app.game;
+        #[cfg(feature = "editor")]
+        if let Some(e) = &mut m.editor {
+            let prior = e.active;
+            if e.tick(g, &c) {
+                self.deferred = None;
+                if e.active != prior {
+                    self.renderer.cut_camera(
+                        g.view
+                            .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
+                            .camera,
+                    )?;
+                }
+                return Ok(());
             }
-            if g.progress.won {
-                m.show(Page::End);
-            }
-            if let Some(s) = &mut self.sound {
-                s.play(g);
+        }
+        let before = g.progress;
+        let mut input = c.input;
+        if let Some(previous) = self.deferred.take() {
+            // Held axes follow the latest sample. Keep edges and relative
+            // mouse travel until the terrain publication tick can advance.
+            input.look[0] += previous.look[0];
+            input.look[1] += previous.look[1];
+            input.jump |= previous.jump;
+            input.dodge |= previous.dodge;
+            input.echo |= previous.echo;
+            input.use_item |= previous.use_item;
+            input.lock |= previous.lock;
+        }
+        if !advance(g, input)? {
+            if self.pilot.is_none() {
+                self.deferred = Some(input);
             }
             return Ok(());
         }
-        if c.back || c.pause {
-            match m.page {
-                Page::Pause => m.show(Page::Play),
-                Page::Help | Page::Options => m.show(m.from),
-                Page::End | Page::Defeat | Page::Confirm => m.show(Page::Title),
-                _ => (),
-            }
+        self.view.tick_effects(g, before)?;
+        if g.progress != before && self.pilot.is_none() {
+            self.profile_data.progress(Some(g.progress))?;
+        }
+        if g.dead > 0 {
+            m.show(Page::Defeat);
+        }
+        if g.progress.won {
+            m.show(Page::End);
+        }
+        if let Some(s) = &mut self.sound {
+            s.play(g);
+        }
+        Ok(())
+    }
+    fn sync_view(&mut self) -> Result<()> {
+        let g = &self.app.game;
+        self.renderer.set_camera(
+            g.view
+                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
+                .camera,
+        );
+        self.view
+            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        if self.media.is_some() {
             return Ok(());
         }
-        let n = m.items().len() as i32;
-        m.row = (m.row as i32 + c.row).rem_euclid(n) as usize;
-        if m.page == Page::Options && m.row < 3 && (c.adjust != 0 || c.select) {
-            let delta = if c.adjust == 0 { 1 } else { c.adjust };
-            let s = &mut m.settings;
-            match m.row {
-                0 => s.volume = (s.volume as i32 + delta).clamp(0, 10) as u8,
-                1 => s.sensitivity = (s.sensitivity as i32 + delta).clamp(1, 10) as u8,
-                _ => s.high = !s.high,
-            }
-            self.settings.update(|p: &mut Settings| *p = *s)?;
-            if let Some(sound) = &mut self.sound {
-                sound.volume(s.volume);
-            }
-        } else if c.select {
-            use Item::*;
-            match m.items()[m.row] {
-                Continue | Retry => self.start(false)?,
-                New if m.has_save => m.show(Page::Confirm),
-                New | Erase => self.start(true)?,
-                Help => {
-                    m.from = m.page;
-                    m.show(Page::Help);
-                }
-                Options => {
-                    m.from = m.page;
-                    m.show(Page::Options);
-                }
-                Back if matches!(m.page, Page::Options | Page::Help) => m.show(m.from),
-                Back | Title => m.show(Page::Title),
-                Resume => m.show(Page::Play),
-                Exit => self.quit = true,
-                Volume | Sensitivity | Quality => (),
-            }
+        if let Some(sound) = &mut self.sound
+            && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
+        {
+            eprintln!("audio: {e}");
+            self.sound = None;
         }
         Ok(())
     }
@@ -334,9 +278,27 @@ impl Session {
         Ok(())
     }
     #[cfg(feature = "capture")]
+    fn finish_capture(&mut self) -> Result<()> {
+        if self.shot.is_some() {
+            self.renderer.wait_idle(Duration::from_secs(15))?;
+            self.collect()?;
+            if self.shot.is_some() {
+                return Err("missed screen capture".into());
+            }
+        }
+        if let Some(job) = self.encode.take() {
+            job.join().map_err(|_| "capture writer panicked")??;
+        }
+        Ok(())
+    }
+    #[cfg(feature = "capture")]
     fn collect(&mut self) -> Result<()> {
         if let Some(image) = self.renderer.take_capture()? {
-            let (path, _) = self.shot.take().unwrap();
+            #[cfg(feature = "qa")]
+            if let Some(stream) = &mut self.media {
+                return stream.receive(image.tag, image.extent, image.bytes);
+            }
+            let (path, _) = self.shot.take().ok_or("unexpected capture")?;
             // One bounded diagnostic snapshot. Never encode PNG on the
             // presentation thread. Join the writer and propagate errors at exit.
             let extent = image.extent;
@@ -344,31 +306,33 @@ impl Session {
             self.encode = Some(
                 std::thread::Builder::new()
                     .name("capture PNG".into())
-                    .spawn(move || -> std::io::Result<()> {
-                        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-                        let mut png = png::Encoder::new(file, extent[0], extent[1]);
-                        png.set_color(png::ColorType::Rgba);
-                        png.set_depth(png::BitDepth::Eight);
-                        for pixel in rgba.as_chunks_mut::<4>().0 {
-                            for v in &mut pixel[..3] {
-                                let f = *v as f32 / 255.;
-                                *v = (255.
-                                    * if f <= 0.0031308 {
-                                        12.92 * f
-                                    } else {
-                                        1.055 * f.powf(1. / 2.4) - 0.055
-                                    })
-                                .round() as u8;
-                            }
-                            pixel[3] = 255;
-                        }
-                        png.write_header()?.write_image_data(&rgba)?;
-                        Ok(())
-                    })?,
+                    .spawn(move || write_png(&path, extent, &mut rgba))?,
             );
         }
         Ok(())
     }
+}
+#[cfg(feature = "capture")]
+fn write_png(path: &Path, extent: [u32; 2], rgba: &mut [u8]) -> std::io::Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut png = png::Encoder::new(file, extent[0], extent[1]);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        for v in &mut pixel[..3] {
+            let f = *v as f32 / 255.;
+            *v = (255.
+                * if f <= 0.0031308 {
+                    12.92 * f
+                } else {
+                    1.055 * f.powf(1. / 2.4) - 0.055
+                })
+            .round() as u8;
+        }
+        pixel[3] = 255;
+    }
+    png.write_header()?.write_image_data(rgba)?;
+    Ok(())
 }
 impl WindowGame<Controls> for Session {
     type Error = Box<dyn std::error::Error>;
@@ -407,6 +371,13 @@ impl WindowGame<Controls> for Session {
             self.app
                 .elapsed_ticks(elapsed.min(Duration::from_millis(100)))
         };
+        #[cfg(feature = "capture")]
+        let count = if self.stress.is_some() {
+            self.reverse()?;
+            0
+        } else {
+            count
+        };
         for _ in 0..count {
             let mut cmd = controls::sample(inputs, self.menu.settings.sensitivity);
             if cmd.reload_post || cmd.toggle_post {
@@ -426,24 +397,11 @@ impl WindowGame<Controls> for Session {
             if self.menu.page == Page::Title {
                 self.view.title_effects();
             }
-            self.command(cmd)?;
+            self.command(cmd, |g, i| Ok(g.tick(i)))?;
         }
         #[cfg(feature = "capture")]
         let simulated = Instant::now();
-        let g = &self.app.game;
-        self.renderer.set_camera(
-            g.view
-                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
-                .camera,
-        );
-        self.view
-            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
-        if let Some(sound) = &mut self.sound
-            && let Err(e) = sound.stream(self.menu.focus(g))
-        {
-            eprintln!("audio: {e}");
-            self.sound = None;
-        }
+        self.sync_view()?;
         #[cfg(feature = "capture")]
         {
             self.cpu[0] += simulated - start;
@@ -458,12 +416,18 @@ impl WindowGame<Controls> for Session {
         self.collect()?;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
             self.view
-                .draw(frame, &mut self.hud, &self.app.game, &self.menu)
+                .draw(frame, Some(&mut self.hud), &self.app.game, &self.menu)
         };
         #[cfg(feature = "capture")]
-        let outcome = if self.renderer.capture_available()
-            && self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames)
-        {
+        let wants_capture = self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames);
+        #[cfg(all(feature = "capture", feature = "qa"))]
+        let wants_capture = wants_capture
+            || self
+                .media
+                .as_ref()
+                .is_some_and(|m| m.requested(self.frames));
+        #[cfg(feature = "capture")]
+        let outcome = if self.renderer.capture_available() && wants_capture {
             self.renderer.draw_with_capture(
                 self.frames,
                 sashiko_renderer::CapturePlane::DisplayColor,
@@ -579,6 +543,18 @@ pub fn run() -> Result<()> {
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
+    #[cfg(feature = "review")]
+    if has("--review-session") {
+        return review::run(
+            &root,
+            Path::new(&arg("--review-session").ok_or("expected review session JSON")?),
+            has("--vulkan"),
+        );
+    }
+    #[cfg(not(feature = "review"))]
+    if has("--review-session") {
+        return Err("build with --features review for a world review session".into());
+    }
     let auto = has("--tour") || has("--replay") || has("--record");
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
@@ -586,14 +562,88 @@ pub fn run() -> Result<()> {
     if editing && !cfg!(feature = "editor") {
         return Err("build with --features editor to use --editor".into());
     }
-    let data = arg("--user")
-        .map(PathBuf::from)
-        .unwrap_or(user_directory("echoes-of-the-valley")?);
-    let layout = SaveSlot::new(data.join("layout"));
+    #[cfg(all(feature = "qa", not(feature = "capture")))]
+    if has("--inspect-stdio") {
+        return Err("use --features qa,capture for desktop inspection or --headless".into());
+    }
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let inspection = has("--inspect-stdio");
+    #[cfg(all(feature = "capture", not(feature = "qa")))]
+    let inspection = false;
+    let user_path = || -> Result<PathBuf> {
+        if let Some(path) = arg("--user") {
+            Ok(path.into())
+        } else {
+            Ok(user_directory("echoes-of-the-valley")?)
+        }
+    };
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let data = if inspection {
+        if auto
+            || editing
+            || [
+                "--layout",
+                "--user",
+                "--shot",
+                "--frames",
+                "--stream-stress",
+                "--stream-report",
+                "--gpu-profile",
+                "--check-resize",
+            ]
+            .into_iter()
+            .any(has)
+        {
+            return Err(
+                "use an isolated QA session without tour, editor, user saves or benchmark flags"
+                    .into(),
+            );
+        }
+        if has("--qa-media") {
+            if has("--qa-dir") {
+                return Err("in-memory media does not use --qa-dir".into());
+            }
+            None
+        } else {
+            let dir =
+                PathBuf::from(arg("--qa-dir").ok_or("use --qa-media or supply a new --qa-dir")?);
+            std::fs::create_dir(&dir)?;
+            Some(dir.canonicalize()?)
+        }
+    } else {
+        if has("--qa-media") {
+            return Err("--qa-media requires --inspect-stdio".into());
+        }
+        Some(user_path()?)
+    };
+    #[cfg(not(all(feature = "qa", feature = "capture")))]
+    let data = Some(user_path()?);
+    let layout = data.as_ref().map(|d| SaveSlot::new(d.join("layout")));
     let custom = editing || has("--layout");
-    let save = SaveSlot::new(data.join(if custom { "playtest" } else { "journey" }));
-    let settings = SaveSlot::new(data.join("options"));
-    let val: Settings = settings.read()?;
+    let (profile_data, val, has_save) = match &data {
+        Some(data) => {
+            let path = data.join(if custom { "playtest" } else { "journey" });
+            let has_save = path.join("data.json").exists();
+            let settings = SaveSlot::new(data.join("options"));
+            let val: Settings = settings.read()?;
+            (
+                Profile::Disk {
+                    save: SaveSlot::new(path),
+                    settings,
+                },
+                val,
+                has_save,
+            )
+        }
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        None => (
+            Profile::Memory(Progress::default()),
+            Settings::default(),
+            false,
+        ),
+        #[cfg(not(all(feature = "qa", feature = "capture")))]
+        None => unreachable!(),
+    };
     if editing && auto {
         return Err("use --layout for noninteractive playback".into());
     }
@@ -623,10 +673,21 @@ pub fn run() -> Result<()> {
             };
     }
     #[cfg(feature = "capture")]
-    println!(
-        "XInput slot 0 connected: {}",
-        sashiko::window::poll_gamepad(0).is_some()
-    );
+    if !inspection {
+        println!(
+            "XInput slot 0 connected: {}",
+            sashiko::window::poll_gamepad(0).is_some()
+        );
+    }
+    let controls = controls::controls();
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let controls = if inspection {
+        let mut c = controls;
+        c.suspend_devices();
+        c
+    } else {
+        controls
+    };
     let host = WindowHost::open(
         "残響の谷    /    ECHOES OF THE VALLEY",
         if has("--small") {
@@ -634,14 +695,54 @@ pub fn run() -> Result<()> {
         } else {
             [1920, 1080]
         },
-        controls::controls(),
+        controls,
         Duration::from_secs(20),
     )?;
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
-    let mut game = Game::new(Progress::default());
+    use echoes_of_the_valley::streaming::Streams;
+    #[cfg(not(feature = "capture"))]
+    let streams = Streams::new();
+    #[cfg(feature = "capture")]
+    let streams = if has("--stream-tight") {
+        Streams::constrained()
+    } else {
+        Streams::new()
+    };
+    #[cfg(feature = "capture")]
+    let report_path = arg("--stream-report").map(PathBuf::from);
+    #[cfg(feature = "capture")]
+    let stress = has("--stream-stress");
+    #[cfg(feature = "capture")]
+    {
+        let delay = arg("--stream-delay-ms")
+            .map(|s| s.to_string_lossy().parse::<u64>())
+            .transpose()?
+            .unwrap_or(0);
+        if delay > 1000 || has("--stream-delay-ms") && arg("--stream-delay-ms").is_none() {
+            return Err("--stream-delay-ms expects 0..1000".into());
+        }
+        if has("--stream-tight") && !stress {
+            return Err("--stream-tight requires --stream-stress".into());
+        }
+        if stress && (auto || custom || limit.is_none()) {
+            return Err("--stream-stress needs --frames and the default title scene".into());
+        }
+        if report_path.is_none()
+            && (stress || delay != 0 || has("--stream-fail-once") || has("--stream-report"))
+        {
+            return Err("stream checks require --stream-report FILE".into());
+        }
+        streams
+            .diagnostics
+            .configure(delay, has("--stream-fail-once"));
+    }
+    let mut game = Game::with_streams(Progress::default(), streams.clone());
     if custom {
-        game.world.set_layout(layout.read()?);
+        game.world
+            .set_layout(layout.as_ref().ok_or("layout needs a directory")?.read()?)?;
+    } else if !has("--replay") {
+        crate::install_world(&mut game, &root)?;
     }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
@@ -661,10 +762,11 @@ pub fn run() -> Result<()> {
                 std::thread::yield_now();
             }
         }
-        game.view = game.camera_at_title();
+        game.frame_title();
     }
     #[cfg(feature = "editor")]
-    let editor = editing.then(|| editor::Editor::new(layout, &mut game));
+    let editor =
+        editing.then(|| editor::Editor::new(layout.expect("editor uses disk saves"), &mut game));
     #[cfg(all(feature = "editor", feature = "capture"))]
     let editor = editor.map(|mut editor| {
         if has("--sculpt-preview") {
@@ -690,6 +792,9 @@ pub fn run() -> Result<()> {
         .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
     let (view, renderer) = scene::View::open(
         &root,
+        game.world.layout(),
+        #[cfg(feature = "review")]
+        None,
         native.clone(),
         backend,
         window_config,
@@ -715,29 +820,40 @@ pub fn run() -> Result<()> {
         row: 0,
         pad: false,
         settings: val,
-        has_save: data
-            .join(if custom {
-                "playtest/data.json"
-            } else {
-                "journey/data.json"
-            })
-            .exists(),
+        has_save,
     };
-    let sound = if has("--mute") {
-        None
+    let live_audio = || {
+        if has("--mute") {
+            None
+        } else {
+            audio::Music::open(val.volume, &root)
+                .map_err(|e| eprintln!("audio: {e}"))
+                .ok()
+        }
+    };
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let (sound, media) = if data.is_none() {
+        let (sound, renderer) = if has("--mute") {
+            (None, None)
+        } else {
+            let (music, renderer) = audio::Music::prepare(val.volume, &root)?;
+            (Some(music), Some(renderer))
+        };
+        (sound, Some(inspection::Stream::new(renderer)))
     } else {
-        audio::Music::open(val.volume, &root)
-            .map_err(|e| eprintln!("audio: {e}"))
-            .ok()
+        (live_audio(), None)
     };
+    #[cfg(not(all(feature = "qa", feature = "capture")))]
+    let sound = live_audio();
     let mut session = Session {
         native,
         renderer,
         view,
         hud: hud::Hud::new(Path::new(&root))?,
         menu,
-        save,
-        settings,
+        profile_data,
+        #[cfg(all(feature = "qa", feature = "capture"))]
+        media,
         sound,
         size,
         grabbed: false,
@@ -765,6 +881,8 @@ pub fn run() -> Result<()> {
         #[cfg(feature = "capture")]
         resize_check: has("--check-resize").then_some(0),
         #[cfg(feature = "capture")]
+        stress: stress.then(stream_check::Reversals::default),
+        #[cfg(feature = "capture")]
         profile: None,
         #[cfg(feature = "capture")]
         encode: None,
@@ -779,14 +897,26 @@ pub fn run() -> Result<()> {
         }),
     };
     #[cfg(feature = "capture")]
-    if session.shot.is_some() {
-        session.renderer.prepare_capture(session.view.assets())?;
+    if inspection || session.shot.is_some() {
+        session
+            .renderer
+            .prepare_capture(session.view.assets(), false)?;
     }
     #[cfg(feature = "capture")]
     if has("--gpu-profile") {
         let count = limit.ok_or("--gpu-profile requires --frames")?;
         session.renderer.set_profiling(true)?;
         session.profile = Some(sashiko::profiling::WindowTimings::new(count));
+    }
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    if inspection {
+        let result = inspection::run(host, &mut session, data.as_deref());
+        session.finish_capture()?;
+        session.view.drain(&mut session.renderer)?;
+        let mut rt = session.renderer.into_runtime()?;
+        session.view.close(&mut rt)?;
+        validation(rt)?;
+        return result;
     }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
     #[cfg(feature = "capture")]
@@ -831,20 +961,12 @@ pub fn run() -> Result<()> {
         }
     }
     #[cfg(feature = "capture")]
-    if session.shot.is_some() {
-        session.renderer.wait_idle(Duration::from_secs(15))?;
-        session.collect()?;
-        if session.shot.is_some() {
-            return Err("missed screen capture".into());
-        }
-    }
-    #[cfg(feature = "capture")]
-    if let Some(job) = session.encode.take() {
-        job.join().map_err(|_| "capture writer panicked")??;
-    }
+    session.finish_capture()?;
     #[cfg(feature = "capture")]
     let complete = session.view.complete(&session.app.game, &session.menu);
     session.view.drain(&mut session.renderer)?;
+    #[cfg(feature = "capture")]
+    session.view.report();
     let mut rt = session.renderer.into_runtime()?;
     session.view.close(&mut rt)?;
     validation(rt)?;
@@ -878,5 +1000,31 @@ pub fn run() -> Result<()> {
         }
     }
     report(samples);
+    #[cfg(feature = "capture")]
+    if let Some(path) = report_path {
+        let at_exit = streams.usage().reserved;
+        let audio = session.sound.is_some();
+        let mut summary = serde_json::json!({
+            "backend": if has("--vulkan") { "vulkan" } else { "d3d12" },
+            "size": session.size,
+            "frames": session.frames,
+            "ticks": session.app.game.clock,
+            "progress": session.app.game.progress,
+            "audio": audio,
+            "restarts": session.stress.map_or(0, |r| r.count()),
+            "ready": complete,
+            "before_simulation_drop": at_exit,
+            "presentation": stream_check::timings(samples),
+        });
+        drop(session.sound);
+        drop(session.app);
+        stream_check::finish(&path, streams, &mut summary)?;
+        if has("--stream-tight") && summary["pool"]["deferred"] == 0 {
+            return Err("tight streaming test did not exercise backpressure".into());
+        }
+        if !audio && !has("--mute") {
+            return Err("stream check requested sound but the audio device was unavailable".into());
+        }
+    }
     Ok(())
 }

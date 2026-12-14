@@ -19,7 +19,6 @@ DUAL = "vulkan,d3d12"
 DIAGNOSTICS = "development-validation,graph-diagnostics"
 SUITES = [
     (DUAL + ",presentation", "diagnostics", ""),
-    ("vulkan", "release", ""), ("d3d12", "release", ""), (DUAL, "release", ""),
     ("vulkan", "tracy", f"vulkan,tracy vulkan,tracy,{DIAGNOSTICS}"),
     (DUAL, "tracy-shipping", DUAL + ",tracy"),
     (DUAL, "tracy-development", f"{DUAL},tracy,{DIAGNOSTICS}"),
@@ -32,11 +31,16 @@ CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
                          rb"\bfeature\s*=|#\s*\[\s*path\b|\binclude(?:_str|_bytes)?!")
 
 
+def is_prose(p):
+    """These paths are documentation only, never Cargo inputs or fixtures."""
+    return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md", "docs/verification/current.md"}
+            or (len(p.parts) == 4 and p.parts[:2] == (".agents", "skills") and p.name == "SKILL.md")
+            or (p.suffix == ".md" and p.parts[:2] in {("docs", "design"), ("docs", "guides")}))
+
+
 def impact(path):
     p = PurePosixPath(path)
-    if (path in {"README.md", "docs/README.md", "docs/verification/current.md"}
-            or (p.suffix == ".md" and p.parts[:2] in {("docs", "design"), ("docs", "guides")})
-            or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "tmp"))):
+    if is_prose(p) or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "tmp")):
         return {"docs"}
     if path.startswith(("tools/docs/", "docs/theme/")) or path in {"docs/book.toml", "docs/SUMMARY.md"}:
         return {"docs"}
@@ -84,9 +88,22 @@ def select(areas):
                for os_name, backends in CONFIGS.items() for backend in backends
                if areas.intersection(backend.split(","))
                or (os_name == LINUX and backend == "vulkan" and "presentation" in areas)]
-    suites = [{"backend": backend, "suite": suite, "configs": configs}
-              for backend, suite, configs in SUITES if areas.intersection(backend.split(","))]
+    # Share the checkout, compiler and release dependencies between modes.
+    # Dual presentation already runs both in windows-workspace-tests.
+    for lane in configs:
+        if lane["os"] == WINDOWS and lane["backend"] not in {"cpu", "presentation", DUAL + ",presentation"}:
+            lane["native_modes"] = "shipping development"
+            # Read the existing dual-API or windowed dependency cache. A
+            # partial run without its producer can build missing crates locally.
+            if lane["backend"] in {"vulkan", "d3d12"}:
+                lane["cache_backend"] = DUAL
+            elif lane["backend"] == "d3d12,presentation":
+                lane["cache_backend"] = "vulkan,presentation"
+    suites = [{"backend": backend, "suite": suite, "configs": tracy}
+              for backend, suite, tracy in SUITES if areas.intersection(backend.split(","))]
     for lane in suites:
+        if lane["suite"] in {"tracy", "tracy-shipping"}:
+            lane.update(cache_backend=DUAL, cache_suite="tracy-development")
         if lane["suite"] == "tracy-shipping":
             lane["diagnostics"] = "vulkan-diagnostics d3d12-diagnostics"
         elif lane["suite"] == "tracy-development":

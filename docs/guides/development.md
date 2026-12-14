@@ -555,31 +555,37 @@ push・PRでは `changes` のログが変更パスごとの選択理由を示し
 
 | 変更の例 | 実行する検証 |
 |---|---|
-| ガイド・設計のMarkdown、文書索引、設計PDF | HTML生成、リンク・画像検査、MermaidとChromiumの描画検証。テストfixture・検証用アセットは別途判定します。 |
+| ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、ガイド・設計のMarkdown、文書索引、設計PDF | HTML生成、リンク・画像検査、MermaidとChromiumの描画検証。テストfixture・検証用アセットは別途判定します。 |
 | 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
 | 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows・Wasm と macOS での再生比較を選びます。 |
 | ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
 
 全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
 
-ウォーム時の目安は文書2分、通常Rust変更3分、全構成5分です。計測は実行開始から最後の対象ジョブの完了までとし、ランナー待ちを含めます。
+キャッシュが温まった状態で、文書は2分、通常のRust変更は3分を目安にします。`main` の全構成検証は **90% 以上を7分以内** に完了することが目標です。ワークフロー開始から最後の必須ジョブの完了までを計測し、ランナー待ちを含めます。目標内でも遅くなった場合は、先行ジョブの完了まで、ジョブ作成から実行開始まで、実行自体の時間に分けて比較します。
+
+同じ PR に追加の変更を送ると、PR 全体の差分を調べる新しい実行を残して以前の実行を取り消します。push は直前の差分だけを検査するため、それぞれの検証を残します。手動実行も独立です。再計測の際は、先に同じ構成の実行が進んでいないかを確認します。
+
+全構成では変更判定の直後から macOS 26（Arm64）の音声・物理再生と Windows の長いビルドを開始できるようにしています。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
 
 Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組にし、残りのワークスペースと並行して実行します。各組で `cargo test --release --tests` を1回実行し、単体・統合テストとテスト対象のサンプルやベンチを Cargo に選ばせます。新しいクレートは原則として後者に入ります。分割時にはクレートごとの有効な feature を `cargo tree` で元の一括ビルドと照合します。特に、クッカー経由で有効だった `shader-planning` はレンダラー側で明示します。
 
-それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
+それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。[変更判定](../../tools/ci/select_checks.py)の `is_prose` で明示した文書はビルド入力に使わず、キーと時刻の正規化から除外します。文書をコンパイルや試験の入力に変えるときは、先にこの対象から外してください。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
 再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
 
-Windows の表示対応ビルドは、単一 API の場合は各バックエンドのジョブで最適化テストを実行します。両 API を併用する場合は Windows Release のレンダラー側で開発検証ありと shipping の両方を実行し、リンク済みの成果物を再利用します。Linux の CPU・Vulkan では `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、test プロファイルのアサーションを有効にしたままワークスペース試験を実行します。
+Windows では、Vulkan、D3D12、両 API 併用の表示なし3構成と、単一 API の表示あり2構成で、各構成の Clippy と同じランナー上で shipping と開発検証ありの最適化テストを順に実行します。これによりチェックアウトと Release の依存物を共有します。両 API 併用の表示あり構成では Windows Release のレンダラー側で両モードを実行し、リンク済みの成果物を再利用します。Linux の CPU・Vulkan では `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、test プロファイルのアサーションを有効にしたままワークスペース試験を実行します。
 
-[独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。両API併用時の独立診断4構成は既存のTracyジョブに2構成ずつ配分します。
+[独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
 
 通常の各バックエンド構成ではワークスペース全体の全ターゲットをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
 [物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。macOS の音声ジョブでは同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
-共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。Rust検証ジョブはバックエンドと試験の組み合わせごとにCargo依存のキャッシュを再利用します。
+共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。
+
+Windows の Cargo 依存キャッシュは容量を抑えるため、表示なしの単一 API は両 API 併用、D3D12 の表示ありは Vulkan の表示あり、Tracy は両 API 併用の開発構成から復元します。各グループで保存するのは復元元のジョブだけです。共有するのは依存キャッシュで、各ジョブの機能選択とテストは独立しています。差分検証で保存元が選ばれない場合も、不足する依存は Cargo がその場でビルドします。
 サンプルのCPU契約は代表構成で実行します。`windowed` の引数・再描画・終了処理、読戻しの容量と画素の判定は、Windowsの二API表示でDebugを1回実行します。実際の表示と最小化からの復帰は実機の `--smoke`・`--verify` で確認します。`frame_loop` の引数・容量・集計はLinux VulkanのReleaseで検証します。CPUのGraph構成例2本はLinuxでDebugのエントリーポイントを実行し、Releaseのテストで生成したパスを照合します。
 各backendは製品／開発検証＋dumpの両構成を確認し、Vulkanはrelease両構成と独立診断featureも確認します。
 これは表示の実GPU受入をCIで実行するという意味ではありません。
@@ -1461,6 +1467,18 @@ python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。
 
+D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を直接実行する。影を落とす物体は既定で10件に1件。
+`--all-casters` は `shadow-static` と `shadow-dynamic` で全件を対象にする。各条件を別ファイルに保存する。
+
+```powershell
+cargo build --locked --release -p sashiko-renderer --features d3d12,memory-profiling --example standard_scene_scaling
+target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report <出力先>/full.json
+```
+
+`memory.d3d12_slots` は回収後、画像照合前の各実行枠の予約数・直近の使用数とSRVキャッシュ配列の容量を示す。
+`handle_increment` はハンドルの間隔で、物理VRAM量は示さない。別走で `--profile` を加えると `samples[].cascade_casters` で各段の件数を確認できる。
+`memory-profiling` を `development-validation` に替えたReleaseでも同条件で実行し、`validation` と `capture` の全画像面を確認する。
+
 同一シーンを備えた旧バイナリと比較するには、標準ランナーに `--serial-exe PATH --stages serial auto` を渡す。反復ごとに両実装の実行順を入れ替え、双方の実行物のSHA-256を記録する。
 
 低レベルの `raster_job_benchmark.py` は `--graph-workers 0 1 4` で従来の登録、最終領域への1人の一括登録、4人の一括登録を比べられる。GPUカリングの比較では同じジオメトリと材質順を使い、個別のCPU直接描画に加え、可視の連続範囲をまとめる直接描画、グループ全体を一括描画できる場合の直接描画も含める。[実機の採用結果](../verification/current.md#standard-renderer-jobs)
@@ -1688,9 +1706,44 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 | `read` / `snapshot` | 一括採取は `{"id":"s","op":"snapshot","objects":{"OBJECT":["field"]},"ttl_ms":60000}`。投影は合計 64 項目まで、同時保持は 16 件、寿命は採取から 1〜60,000 ms。未収録は `NOT_CAPTURED`、期限切れは `SNAPSHOT_EXPIRED`、消滅した個体への現在値要求は `OBJECT_GONE`。 |
 | `wait` | `event` はスキーマのイベント ID。`object` は任意の発生元フィルタ。`capture` の役割は `self` と任意の `actor`。`pause` は既定 false。期限は 1〜86,400,000 ms（既定 60,000）。`TIMEOUT` は実時間で判定する。 |
 | `watch` / `cancel` | `watch` は指定した種類のイベントを継続購読する。過去分は `since` に最後に読んだ sequence の文字列を渡す。過去 64 イベントを越えたら `gap` と欠落区間、その後に保持中の記録を返す。待機と購読は合計 16 件。`cancel` に `subscription` を渡すと取消応答と元の購読 ID の終了通知が返る。 |
-| `pause` / `step` / `resume` | 停止中も要求処理は続く。`step` は停止中のみ使用できる。v1 は単一ワールドの読み取り専用で、確定版は完了した tick に一致する。 |
+| `pause` / `step` / `resume` | 停止中も要求処理は続く。停止中に `step` で 1〜600 回（`ticks` 省略時 1）進める。`wait` の `pause:true` が成立したらその tick で止まる。確定版は完了した tick に一致する。 |
 
-要求 ID はセッション中の未完了操作間で一意にする。tick・revision・sequence は十進文字列。1 行は改行を除き 16 KiB まで、入出力のキューは各 32 件とする。遅い読者がいる間はゲームを進め、カーソルの欠落を通知する。スナップショット枠の不足は `CAPACITY` を返し、期限内の既存の投影は保持する。イベント発生後に当事者が消滅しても判定時の事実を保存し、終了時に取得できなかった当事者を `missing` に示す。
+要求 ID はセッション中の未完了操作間で一意にする。応答の tick・revision・sequence は十進文字列。要求 1 行は改行を除き 16 KiB まで、入出力のキューは各 32 件とする。遅い読者がいる間はゲームを進め、カーソルの欠落を通知する。スナップショット枠の不足は `CAPACITY` を返し、期限内の既存の投影は保持する。イベント発生後に当事者が消滅しても判定時の事実を保存し、終了時に取得できなかった当事者を `missing` に示す。
+
+<a id="input-inspector"></a>
+
+### 仮想入力を送る
+
+`hello.operations` に `input.devices` があるホストで利用できます。次の列は W を 120 tick 保持し、121 回目に解放します。
+
+```jsonl
+{"id":"1","op":"input.devices"}
+{"id":"2","op":"input.bindings"}
+{"id":"3","op":"input.record"}
+{"id":"4","op":"input.key","key":"W","down":true}
+{"id":"5","op":"input.key","key":"W","down":false,"tick":121}
+{"id":"6","op":"step","ticks":121}
+{"id":"7","op":"input.stop"}
+```
+
+イベントの `tick` はセッション開始からの整数です。省略時は受付の次の tick。順序を固定するには停止中に予約します。`scheduled_tick` は受理した時刻で、適用結果は `step` 後に `read` で確認します。過去の指定は `PAST_TICK`、上限超過は `CAPACITY` です。
+
+| 操作 | 引数と意味 |
+|---|---|
+| `input.key` | `key` は USB HID usage の整数、英数字 1 文字、または Enter、Escape、Backspace、Tab、Space、矢印名、Ctrl、Shift。`down` は押下で true、解放で false。 |
+| `input.mouse` / `input.cursor` | ボタンは `button`（左 0、中 1、右 2）と `down`。位置は `position:[x,y]`。 |
+| `input.motion` / `input.wheel` | 相対移動は `delta:[x,y]`。スクロールは `lines:[x,y]` と `pixels:[x,y]`（各省略時はゼロ）。 |
+| `input.gamepad` | `state` は `{"buttons":1,"left":[0,-1],"right":[0,0],"triggers":[0,0]}` のような全状態。ボタンは標準配置のビットマスク。切断は null。 |
+| `input.action` | `input.bindings` に列挙したデジタル操作の `action` と `down`。キーを共有する別の操作には届かない。 |
+| `input.reset` | 保持中の操作、予約と再生を解除。ゲームの状態は維持する。 |
+| `input.record` / `input.stop` / `input.replay` | 予約のない状態で記録を開始。`stop` の `result` を保存し、同じ初期状態で `replay` の `tape` に渡す。再生の予約後は `ticks` 回進める。記録は操作の相対時刻と順序を保存する。 |
+| `capture` / `job` | 対応ホストで停止中に `{"id":"c","op":"capture","request":{"action":"screenshot"}}` を送り、`job` に応答のジョブ ID を指定する。終了まで `step` と `resume` は `CAPTURE_PENDING` になる。 |
+
+記録の `version` は 1。`hz` と `ticks` は記録全体の更新周波数と長さ、`events` の各 `tick` は記録開始から数えて 1 以上です。`input.stop` は確定済みの範囲だけを返し、未来の予約は残ります。記録中の `input.reset` は次の tick にリセットを記録します。再生中は追加入力を `INPUT_BUSY` で拒否し、最終 tick の消費後にデバイスを中立に戻します。
+
+『残響の谷』の `qa,capture` と `--inspect-stdio --qa-media` では、`capture` の `sequence` と `media.history`・`media.clip`・`media.read`・`media.clear` も使えます。[メモリ内の履歴と時刻](../design/live-inspector.md#valley-media)・[対話プレイと QA レポート](examples.md#valley-media-qa)
+
+再生要求が 16 KiB を超える場合は `tape.events` を分割し、各要求に同じ `version`、`hz`、`ticks` を含めます。`input.replay` の `tape` と同じ階層に送信済みのイベント数 `offset`（初回 0）と後続の有無 `more` を指定します。途中の応答は次の `offset` を返します。`more:false` で全件の検査に成功した時点で予約が確定し、`end_tick` を返します。中断した受信は `input.reset` で破棄できます。[「残響の谷」の送信例とゲーム状態の照合](examples.md#valley-input-qa)
 
 ### ビルドと受け入れ
 

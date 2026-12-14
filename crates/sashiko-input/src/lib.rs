@@ -1,12 +1,28 @@
 //! Map device buttons to gameplay actions, retaining edges until a simulation tick.
+#[cfg(feature = "automation")]
+pub mod automation;
 mod devices;
+mod pointer;
 pub use devices::{Axis, Button, DeviceInput, PadState, key, pad};
+pub use pointer::{PointerCapture, PointerId, PointerPhase, Wheel};
 
 #[derive(Clone, Copy)]
 struct Binding<K, A> {
     key: K,
     action: A,
     held: bool,
+    #[cfg(feature = "automation")]
+    direct: bool,
+}
+
+impl<K, A> Binding<K, A> {
+    fn active(&self) -> bool {
+        #[cfg(feature = "automation")]
+        if self.direct {
+            return true;
+        }
+        self.held
+    }
 }
 
 /// Several keys can drive one action and one key can drive several actions.
@@ -34,10 +50,16 @@ impl<K: Eq + Copy, A: Eq + Copy> ActionMap<K, A> {
                     key,
                     action,
                     held: false,
+                    #[cfg(feature = "automation")]
+                    direct: false,
                 });
             }
         }
         map
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = (K, A)> + '_ {
+        self.bindings.iter().map(|b| (b.key, b.action))
     }
 
     pub fn button(&mut self, key: K, down: bool) {
@@ -47,27 +69,46 @@ impl<K: Eq + Copy, A: Eq + Copy> ActionMap<K, A> {
                 continue;
             }
             self.bindings[i].held = down;
-            if self
-                .bindings
-                .iter()
-                .enumerate()
-                .any(|(j, b)| j != i && b.action == binding.action && b.held)
-            {
-                continue;
-            }
-            let edges = if down {
-                &mut self.pressed
-            } else {
-                &mut self.released
-            };
-            // Repeated presses of an action in one tick update its priority.
-            edges.retain(|&a| a != binding.action);
-            edges.push(binding.action);
+            self.transition(i, binding);
         }
     }
 
+    // A direct action is independent of every physical source. Store its
+    // state on the first matching binding without inventing a device key.
+    #[cfg(feature = "automation")]
+    fn direct(&mut self, action: A, down: bool) {
+        if let Some(i) = self.bindings.iter().position(|b| b.action == action) {
+            let previous = self.bindings[i];
+            self.bindings[i].direct = down;
+            self.transition(i, previous);
+        }
+    }
+
+    fn transition(&mut self, i: usize, binding: Binding<K, A>) {
+        let down = self.bindings[i].active();
+        if binding.active() == down
+            || self
+                .bindings
+                .iter()
+                .enumerate()
+                .any(|(j, b)| j != i && b.action == binding.action && b.active())
+        {
+            return;
+        }
+        let edges = if down {
+            &mut self.pressed
+        } else {
+            &mut self.released
+        };
+        // Repeated presses of an action in one tick update its priority.
+        edges.retain(|&a| a != binding.action);
+        edges.push(binding.action);
+    }
+
     pub fn held(&self, action: A) -> bool {
-        self.bindings.iter().any(|b| b.action == action && b.held)
+        self.bindings
+            .iter()
+            .any(|b| b.action == action && b.active())
     }
 
     pub fn axis(&self, negative: A, positive: A) -> f32 {
@@ -106,6 +147,10 @@ impl<K: Eq + Copy, A: Eq + Copy> ActionMap<K, A> {
         self.released.clear();
         for b in &mut self.bindings {
             b.held = false;
+            #[cfg(feature = "automation")]
+            {
+                b.direct = false;
+            }
         }
     }
 }

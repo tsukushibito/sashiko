@@ -120,14 +120,7 @@ pub struct LocalBuffer {
 }
 impl LocalBuffer {
     pub fn new(rig: &Arc<Skeleton>) -> Self {
-        let poses = vec![
-            LocalPose {
-                scale: Vec3::ONE,
-                rotation: Quat::IDENTITY,
-                translation: Vec3::ZERO
-            };
-            rig.joint_count()
-        ];
+        let poses = vec![LocalPose::IDENTITY; rig.joint_count()];
         Self {
             rig: rig.clone(),
             scratch: poses.clone(),
@@ -143,27 +136,28 @@ impl LocalBuffer {
     }
     /// Normalize nonnegative weights. Combine rotations by shortest arcs in input order.
     pub fn mix(&mut self, inputs: &[(PoseSample<'_>, f32)]) -> Result<(), AnimationError> {
-        let mut total = 0f64;
         for &(s, w) in inputs {
             if !Arc::ptr_eq(&self.rig, s.skeleton) || !w.is_finite() || w < 0. {
                 return Err(Invalid("invalid blend input"));
             }
-            total += f64::from(w);
         }
-        if total == 0. {
-            return Err(Invalid("blend needs a positive weight"));
+        let mut active = inputs.iter().filter(|(_, w)| *w > 0.);
+        let &(first, weight) = active
+            .next()
+            .ok_or(Invalid("blend needs a positive weight"))?;
+        if let Some((to, t)) = first.blend {
+            for ((out, &a), &b) in self.poses.iter_mut().zip(first.local).zip(to) {
+                *out = a.blend(b, t);
+            }
+        } else {
+            self.poses.copy_from_slice(first.local);
         }
-        let mut accumulated = 0f64;
-        for &(s, w) in inputs.iter().filter(|(_, w)| *w > 0.) {
+        let mut accumulated = f64::from(weight);
+        for &(s, w) in active {
             accumulated += f64::from(w);
             let t = (f64::from(w) / accumulated) as f32;
             for (j, p) in self.poses.iter_mut().enumerate() {
-                let next = s.joint_local(j);
-                *p = if accumulated == f64::from(w) {
-                    next
-                } else {
-                    p.blend(next, t)
-                };
+                *p = p.blend(s.joint_local(j), t);
             }
         }
         Ok(())
@@ -192,7 +186,9 @@ impl LocalBuffer {
         self.check_layer(pose, mask, strength)?;
         for (j, p) in self.poses.iter_mut().enumerate() {
             let w = mask.weights[j] * strength;
-            if w > 0. {
+            if w == 1. {
+                *p = pose.joint_local(j);
+            } else if w > 0. {
                 *p = p.blend(pose.joint_local(j), w);
             }
         }
@@ -216,6 +212,10 @@ impl LocalBuffer {
             }
             let a = pose.joint_local(j);
             let r = reference.joint_local(j);
+            if a == r {
+                self.scratch[j] = base;
+                continue;
+            }
             let t = f64::from(w);
             let scale = (base.scale.as_dvec3()
                 * DVec3::ONE.lerp(a.scale.as_dvec3() / r.scale.as_dvec3(), t))
@@ -226,9 +226,12 @@ impl LocalBuffer {
             if !scale.is_finite() || scale.min_element() <= 0. || !translation.is_finite() {
                 return Err(Invalid("additive pose outside representable range"));
             }
-            let rotation = (base.rotation
-                * Quat::IDENTITY.slerp((r.rotation.conjugate() * a.rotation).normalize(), w))
-            .normalize();
+            let delta = r.rotation.conjugate() * a.rotation;
+            let rotation = if w == 1. {
+                (base.rotation * delta).normalize()
+            } else {
+                (base.rotation * Quat::IDENTITY.slerp(delta.normalize(), w)).normalize()
+            };
             self.scratch[j] = LocalPose {
                 scale,
                 translation,

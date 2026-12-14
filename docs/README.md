@@ -22,10 +22,13 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
 | 効果音、会話、空間音響、動的 BGM を組み込みたい | [音声の機能と契約](design/game-engine.md#game-audio)・[取り込み、編集と再生](guides/tooling.md#game-audio)・[信号と負荷の測定](verification/current.md#game-audio) |
 | 粒子・光の軌跡・足跡を 3D や UI に加えたい | [VFX の再生と素材](design/game-engine.md#game-vfx)・[実行と調整](guides/examples.md#game-vfx)・[画質と負荷](verification/current.md#game-vfx) |
-| 骨格アニメーションを再生・合成し、キャラクター制御や描画に組み込みたい | [アニメーションのクレート構成、固定 tick、GPU スキニングと受け入れ条件](design/animation.md) |
+| 人型・四足型の動きを変換し、キャラクターの制御や描画に組み込む | [比較サンプルと素材の再生成](guides/examples.md#animation-lab)・[アニメーション設計と保存形式](design/animation.md)・[接地、位置・向きの補正、性能](verification/current.md#character-motion) |
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/current.md#standard-renderer-jobs) |
 | 最初のゲームの完成像と直近の実装順を知りたい | [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md) |
+| Codex から入力を送り、同じ tick の状態や画面を確認する | [固定更新と割り当て](design/game-engine.md#fixed-input)・[操作プロトコル](guides/development.md#input-inspector)・[「残響の谷」の実行例](guides/examples.md#valley-input-qa)・[照合結果](verification/current.md#valley-input-qa) |
+| ゲームの映像・音声で操作を選び、直前の区間を確認する | [対話プレイと自動 QA](guides/examples.md#valley-media-qa)・[固定 tick の履歴と消去](design/live-inspector.md#valley-media)・[実機での照合](verification/current.md#valley-input-qa) |
 | 「残響の谷」を遊ぶ、配置を編集する、Windows 版を作る | [起動と操作](guides/examples.md#echoes-of-the-valley)・[ゲームの構成](design/open-world-action.md#echoes)・[実機での検証](verification/current.md#echoes) |
+| 地形と手置きの配置を確認し、Codex に画像で修正を依頼する | [ワールドレビューの使い方](guides/examples.md#world-review)・[区画原本と一括確定](design/open-world-action.md#world-review)・[採用分と次回起動の検証](verification/current.md#world-review) |
 | 広域描画の計画と仮想ジオメトリの設計を確認し、植生の表示を比較する | [Phase 6 の統合計画](design/open-world-action.md#world-drawing)・[仮想ジオメトリ](design/open-world-action.md#virtual-geometry)・[比較手順](guides/examples.md#world-drawing)・[実機での比較](verification/current.md#world-drawing) |
 | オープンワールドの開発計画を確認し、3 区画の往復を試したい | [Phase 1〜7 と実行手順](design/open-world-action.md)・[区画の再訪、メモリと時間的 AA の検証](verification/current.md#open-world) |
 | ゲーム用の素材を取り込み、配布・差し替えたい | [Rust での装備の取込と配布](guides/tooling.md#equipment-cook)、[既存エンジンの比較、オフラインと実行時の責務、規模別の受け入れ条件](design/asset-pipeline.md) |

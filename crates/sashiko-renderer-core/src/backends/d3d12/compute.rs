@@ -558,6 +558,35 @@ mod texture_tests {
                 std::slice::from_ref(&program),
             )
             .unwrap();
+        // An oversized replacement must leave the original working set usable.
+        let error = runtime
+            .prepare_graph_with_capacity(
+                D3D12FrameCapacity {
+                    operations: 1_000_001,
+                    results: 1,
+                    ..runtime.pool.capacity()
+                },
+                None,
+                &[D3D12ImageClass { desc, count: 1 }],
+                &[],
+                std::slice::from_ref(&program),
+            )
+            .unwrap_err()
+            .capacity()
+            .unwrap();
+        assert_eq!(
+            error.resource,
+            crate::capacity::RuntimeCapacityKind::Descriptors
+        );
+        assert_eq!(
+            error.recovery,
+            crate::capacity::CapacityRecovery::Reconfigure
+        );
+        assert_eq!(
+            (error.limit, error.required),
+            (Some(1_000_000), Some(1_000_001))
+        );
+
         let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
         let mut graph = pool.begin().unwrap();
         let image = graph.image("sRGB mip chain", desc).unwrap();

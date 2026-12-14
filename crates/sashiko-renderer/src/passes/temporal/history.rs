@@ -6,8 +6,7 @@ use crate::{
     pipeline::PipelineResult,
 };
 use sashiko_renderer_core::{
-    capacity::GraphRequirements,
-    graph::{BufferDesc, ImportImage},
+    graph::ImportImage,
     runtime::{FrameSubmission, Runtime},
 };
 
@@ -194,9 +193,7 @@ impl History {
         programs: &TemporalPrograms,
     ) -> (Option<ViewInput>, [f32; 2], u64) {
         let delta = if programs.resolve.is_some() && self.view.is_some() {
-            let current = jitter(self.index);
-            let previous = jitter(self.index.wrapping_sub(1));
-            [previous[0] - current[0], previous[1] - current[1]]
+            projection_offsets(self.index).1
         } else {
             [0.; 2]
         };
@@ -356,7 +353,7 @@ impl History {
         } else {
             g.image(NEXT, desc)?
         };
-        resolve.record(g, scene, velocity, previous, next)?;
+        resolve.record(g, scene, velocity, previous, next, Some(self.index))?;
         g.export_image(next)?;
         self.pending = Some((Some(next), view));
         Ok((next, velocity))
