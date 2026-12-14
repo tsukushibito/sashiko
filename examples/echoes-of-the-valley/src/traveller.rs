@@ -309,6 +309,9 @@ impl Traveller {
     }
 }
 
+#[cfg(all(test, feature = "memory-profiling"))]
+mod measure;
+
 #[cfg(test)]
 mod tests {
     use super::*;
