@@ -111,6 +111,47 @@ impl Encoder {
 
 pub(crate) const POLICY_FILE: &str = "texture-policy.json";
 
+/// Reuse the same color transfer, normal normalization, mip generation and BC
+/// encoder as scene import. Keep the index hash outside the replaceable pack.
+pub(crate) fn cook_virtual(args: &[std::ffi::OsString]) -> Result<(), Error> {
+    use sashiko_asset::{
+        ImageBlob,
+        vt::{ImageTiles, TilePack},
+    };
+    let [input, output, role, codec, address] = args else {
+        return Err(
+            "vt INPUT OUTPUT (color|normal|orm) (auto|rgba8|bc1|bc3|bc5) (repeat|clamp)".into(),
+        );
+    };
+    let role = match role.to_str() {
+        Some("color") => ImageRole::Color,
+        Some("normal") => ImageRole::Normal,
+        Some("orm") => ImageRole::Orm,
+        _ => return Err("invalid virtual image role".into()),
+    };
+    let codec: Codec = serde_json::from_value(serde_json::Value::String(
+        codec.to_string_lossy().into_owned(),
+    ))?;
+    let codec = match (role, codec) {
+        (ImageRole::Normal, Codec::Auto) => Codec::Bc5,
+        (ImageRole::Normal, Codec::Bc1 | Codec::Bc3)
+        | (ImageRole::Color | ImageRole::Orm, Codec::Bc5) => {
+            return Err("invalid role for VT codec".into());
+        }
+        _ => codec,
+    };
+    let wrap = match address.to_str() {
+        Some("repeat") => true,
+        Some("clamp") => false,
+        _ => return Err("invalid VT address mode".into()),
+    };
+    let blob = ImageBlob::decode(&ImageRecipe { role, codec }.cook(&fs::read(input)?)?)?;
+    let source = ImageTiles::new(&blob, [wrap; 2])?;
+    let digest = TilePack::cook(Path::new(output), &source)?;
+    println!("{digest}");
+    Ok(())
+}
+
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]

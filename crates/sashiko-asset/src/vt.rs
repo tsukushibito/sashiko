@@ -1,6 +1,8 @@
 //! Software virtual textures. A virtual page address never contains an
 //! allocation slot. A storage reader (SVT) and runtime rasterizer (RVT) can
 //! be chained and share the caller's generation, upload and retirement gate.
+mod pack;
+pub use pack::{ImageTiles, TilePack};
 mod policy;
 mod table;
 use crate::{Digest, ImageBlobFormat, invalid};

@@ -232,6 +232,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             workspace::project(args)?;
         }
         [cmd, rest @ ..] if cmd == "shader" => shader::run(rest)?,
+        [cmd, rest @ ..] if cmd == "vt" => texture::cook_virtual(rest)?,
         #[cfg(feature = "bake-vulkan")]
         [cmd, package, atlas] if cmd == "attach-budget" => {
             lighting::budget_attach::attach(Path::new(package),Path::new(atlas))?;
