@@ -18,7 +18,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 静的ライトマップをベイクしたい | [レシピと公開手順](guides/examples.md#lighting-bake-volumes)・[容量指定の実装と画質・費用](verification/current.md#budget-lightmap)・[ベイカーの設計](design/lightmap-baker.md)・[Lucy 検証室と Cycles・Glim の比較](verification/current.md#lucy-lightmap)・[箱を使った M1 実測](verification/current.md#m1-lightmap)・[Glim と Godot の実測](verification/current.md#external-lightmap-bakers) |
 | ライトマップベイクの実装候補と参考資料を調べたい | [技術調査（2026年12月時点）](design/lightmap-baking-research.md)・[現行設計](design/lightmap-baker.md) |
 | 人と LLM がゲームとエンジンを一緒に改修し、複数作品で使うには | [Sashiko ゲームエンジン設計](design/game-engine.md)（作品ごとの組み込み、プレイ評価、編集データ、受け入れ条件） |
-| 物理の実行先を選び、同じ入力を異なる CPU で再現したい | [現行の物理 API](design/game-engine.md#衝突問い合わせと剛体)・[CPU と GPU の分担](design/physics.md#execution)・[決定性の保証範囲](design/physics.md#determinism)・[定常時のメモリ](design/physics.md#memory) |
+| 物理の実行先を選び、同じ入力を異なる CPU で再現したい | [現行の物理 API](design/game-engine.md#衝突問い合わせと剛体)・[CPU と GPU の分担](design/physics.md#execution)・[決定性の保証範囲](design/physics.md#determinism)・[定常時のメモリ](design/physics.md#memory)・[再生・実機計測](verification/current.md#physics) |
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
 | 効果音、会話、空間音響、動的 BGM を組み込みたい | [音声の機能と契約](design/game-engine.md#game-audio)・[取り込み、編集と再生](guides/tooling.md#game-audio)・[信号と負荷の測定](verification/current.md#game-audio) |
 | 粒子・光の軌跡・足跡を 3D や UI に加えたい | [VFX の再生と素材](design/game-engine.md#game-vfx)・[実行と調整](guides/examples.md#game-vfx)・[画質と負荷](verification/current.md#game-vfx) |
@@ -70,7 +70,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 利用手順 | [開発手順](guides/development.md) | 環境構築、Bistro素材と再現条件の準備、ビルド、試験、性能測定 |
 | 利用手順 | [開発ツール](guides/tooling.md) | 依存監査、D3D12 bindings生成、SPIR-V／DXIL検証、[外部シェーダー取込](guides/tooling.md#runtime-shader-import)、[Rustのパイプライン構築](guides/tooling.md#rust-pipeline)、[Bistro cook・shader・比較](guides/tooling.md#bistro-tools)、[Tracy zone](guides/tooling.md#tracy-profiling)・[WPR CPUプロファイル](guides/tooling.md#cpu-profiling)、RenderDoc |
 | 利用手順 | [HTML文書](guides/html-docs.md) | フレームワーク比較とmdBook選定、ビルド、閲覧、配布・更新 |
-| 設計 | [Sashiko 独自の 3D 物理エンジン](design/physics.md) | カプセル移動と剛体、実行先の切り替え、決定性と復元、容量管理、Rapier からの移行条件 |
+| 設計 | [Sashiko 独自の 3D 物理エンジン](design/physics.md) | CPU の移動と剛体、GPU 一括処理との切り替え、決定性、保存形式、容量不足からの再試行 |
 | 設計 | [ライブインスペクタ](design/live-inspector.md) | ECS に依存しない個体の識別、CLI と JSON、観測時点・履歴・編集の契約 |
 | 設計 | [ゲーム本編の GUI フレームワーク](design/gui-framework.md) | HUD・メニューの状態と入力、描画資源の寿命、SDR 合成、実装順と受入条件 |
 | 実装規約 | [製品版と開発用の検証方針](guides/validation-policy.md) | 保証を置く境界、製品から外す検証、実行状態・失敗処理、ビルド構成と受入 |

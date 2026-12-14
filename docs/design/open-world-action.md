@@ -97,9 +97,11 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 [往復の実行例](../../crates/sashiko/examples/open_world.rs)は 8 m 区画のうち幅 2 m の通路を使う。拠点の坂から橋を渡り、遺跡で壁に向かって回避してから引き返す。最初の往復で `new keys 1`、同じ保存先からの再起動で `new keys 0`、どちらも `dodge markers 1` が期待値。空の保存先を使うと最初から試せる。
 
+計測には `--features physics,memory-profiling` を使う。通常は目的地への到達を判定しながら移動する。以前と同じ入力で比較するときは、別の保存先を指定し、その後ろに `--recorded-walk` を付ける。区画公開後の歩数を順に 116、110、129、110 に固定する。経路探索、接地、カメラ、回避と再開の検査はどちらでも行う。
+
 ### 移動、経路、足の接地
 
-この往復例は[独自の物理エンジンへ移行する際の最初の比較場面](physics.md#acceptance)にも使う。区画公開後の経路と歩行をそろえ、接地結果と[現在のヒープ操作の件数](../verification/current.md#open-world)を比較する。
+この往復例では[カプセルの接触処理](physics.md#acceptance)を、区画の読み込みと区別して測る。通常の到達判定と旧入力列での[歩数、足元の位置とヒープ操作の比較](../verification/current.md#open-world)を参照する。
 
 - [CapsuleMotor](../../crates/sashiko-physics/src/backend/character.rs) はカプセル底の座標と、重力を含む 1 tick 分の要求変位を受け取る。`Character::advance` の並進を一度渡し、返された実移動量だけをゲームへ適用する。接地は解決後の支持面を使う。衝突メッシュは登録時に頂点・三角形を検査し、剛体の撤去後は古い ID を拒否する。登録や撤去の後、時間を進めずに問い合わせる前に `synchronize` を呼ぶ。
 - [ThirdPerson](../../crates/sashiko/src/space/third_person.rs) は、固定更新でカメラ相対入力、注視、重力、跳躍、回避、支持面の移動を一度のカプセル移動にまとめる。`MotionSettings` の更新周波数を物理に合わせる。移動先の床が未準備なら水平移動を止め、重力を継続する。解決後の変位から支持面の変位を除き、`Gait` の歩幅、足音と足の接地目標を得る。転送や落下復帰時は `reset` で支持面・速度・入力の猶予を破棄する。

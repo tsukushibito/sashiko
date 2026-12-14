@@ -57,13 +57,13 @@ CI の WebGPU ジョブは SwiftShader が実際に表示した 320×180 の fix
 
 ## CPU ジョブを検証する
 
-Survivor のネイティブ版は、起動時に検出した並列度でゲームジョブを実行する。人数を固定するには実行ファイルと同じディレクトリに `sashiko.json` を置くか、`survivor --config PATH` でファイルを指定する。引数を指定したときはそのファイルだけを読む。並列度はホストを含むため、次の例では補助ワーカーを 7 人起動する。
+`sashiko::EngineConfig` の `jobs.parallelism` ではホストを含む参加人数を指定する。ホスト側で `JobSystem` を一度作成し、共有チームをアニメーションや[物理ワールド](../design/physics.md#execution)に渡す。例えば 8 なら補助ワーカーは 7 人、1 なら呼び出し元だけで動く。物理側が追加の専用プールを起動することはない。
 
 ```json
 { "jobs": { "parallelism": 8 } }
 ```
 
-既定のファイルや設定項目を省略するか `"auto"` を指定すると、利用可能な並列度を使う。検出できなければ 1 を使う。ネイティブ版では同じ人数を Rapier の専用プールにも指定する。例えば 1 ならゲームジョブは呼び出し元で実行し、物理ステップ中は専用ワーカー 1 人が計算して呼び出し元は完了を待つ。ヘッドレス実行でも物理側の指定は有効。変更は次回起動時に反映される。明示ファイルの欠落や設定値の誤りは起動エラーになる。Windows 埋め込み版はセッション開始時にホスト実行ファイル横の設定を読む。
+[共通ジョブの契約](../design/game-engine.md#共通-cpu-ジョブ)と[物理の再生・ヒープ検査](../design/physics.md#acceptance)も参照する。
 
 ネイティブのスコープ契約と定常時ヒープ、軽い加算の起床コスト、PoseBatch の連続実行・16 ms 休止後の p50 / p95 を確認する。PoseBatch は 16 / 64 関節、8 / 256 姿勢で最大並列度 1・2・4・8 を比較する。先頭 1/4 のみブレンドする条件も測る。カウンタ計測は別に実行する。
 
@@ -87,7 +87,7 @@ cargo run --locked --release -p sashiko-animation --features experimental-rayon 
 
 型消去した借用クロージャの受け渡しと panic 時の合流は `cargo +nightly-2026-11-15 miri test --locked --target x86_64-unknown-linux-gnu -p sashiko-jobs` で検証できる（同 nightly の miri と rust-src が必要）。
 
-Rapier とゲームの CPU ジョブで Rayon プールを共有する試作は、下の二つのコマンドを一つずつ実行して比較する。ブラウザ側には Google Chrome、Playwright、下記の Wasm ツールチェーンを使う。`--wasm-bindgen` で CLI のパスを指定できる。各行の先頭は実行方式、並列度、負荷名。時間の単位は µs。計測窓と結果の読み方は[共有プールの評価](../verification/current.md#shared-worker-budget)を参照する。
+比較ツールに残した旧 Rapier とゲームの CPU ジョブで Rayon プールを共有する試作は、下の二つのコマンドを一つずつ実行して比較する。ブラウザ側には Google Chrome、Playwright、下記の Wasm ツールチェーンを使う。`--wasm-bindgen` で CLI のパスを指定できる。各行の先頭は実行方式、並列度、負荷名。時間の単位は µs。計測窓と結果の読み方は[共有プールの評価](../verification/current.md#shared-worker-budget)を参照する。
 
 ```sh
 python -B tools/worker-budget/compare.py native
@@ -550,13 +550,14 @@ cargo test --locked --workspace --no-default-features --features vulkan
 
 [CI](../../.github/workflows/ci.yml)はWindows／LinuxとCPU／Vulkan featureを確認し、
 別jobで[cargo-deny](tooling.md#cargo-deny)の依存検査を実行します。
-ワークスペースのdoctestはLinuxのCPU構成（Debug、既定feature無効）で1回実行します。現在の3件は、公開APIから `FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることを確認します。
+ワークスペースの doctest は Linux の CPU 構成（Debug、既定 feature 無効）で 1 回実行します。`FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることや、[物理の利用例](../../crates/sashiko-physics/src/lib.rs)が実行できることを確認します。
 push・PRでは `changes` のログが変更パスごとの選択理由を示します。[変更判定](../../tools/ci/select_checks.py)は追加・削除を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI・共通描画基盤・Cargo設定の変更は全構成で検証します。
 
 | 変更の例 | 実行する検証 |
 |---|---|
 | ガイド・設計のMarkdown、文書索引、設計PDF | HTML生成、リンク・画像検査、MermaidとChromiumの描画検証。テストfixture・検証用アセットは別途判定します。 |
-| 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成のClippy、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
+| 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
+| 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows・Wasm と macOS での再生比較を選びます。 |
 | ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
 
 全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
@@ -577,6 +578,7 @@ Windows の表示対応ビルドは、単一 API の場合は各バックエン�
 LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
+[物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。macOS の音声ジョブでは同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
 共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。Rust検証ジョブはバックエンドと試験の組み合わせごとにCargo依存のキャッシュを再利用します。
 サンプルのCPU契約は代表構成で実行します。`windowed` の引数・再描画・終了処理、読戻しの容量と画素の判定は、Windowsの二API表示でDebugを1回実行します。実際の表示と最小化からの復帰は実機の `--smoke`・`--verify` で確認します。`frame_loop` の引数・容量・集計はLinux VulkanのReleaseで検証します。CPUのGraph構成例2本はLinuxでDebugのエントリーポイントを実行し、Releaseのテストで生成したパスを照合します。
 各backendは製品／開発検証＋dumpの両構成を確認し、Vulkanはrelease両構成と独立診断featureも確認します。

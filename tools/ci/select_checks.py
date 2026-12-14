@@ -59,6 +59,11 @@ def impact(path):
         return {"asset"}
     if path.startswith("crates/sashiko-physics/compat/"):
         return ALL  # Local Cargo replacement for third-party geometry dependencies.
+    if path.startswith(("crates/sashiko-physics/shaders/",
+                        "crates/sashiko-physics/src/backend/batch/gpu/")):
+        return {"rust", "vulkan", "d3d12"}
+    if path.startswith(("crates/sashiko-physics/examples/", "crates/sashiko-physics/fixtures/")):
+        return {"rust", "webgpu", "workers"}
     if path.startswith(("tools/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
     if path.startswith(("tools/inspect/", "tools/editor/", "tools/inspector-door/",

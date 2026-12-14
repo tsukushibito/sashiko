@@ -26,7 +26,7 @@ Sashiko は、少人数のチームと AI が同じシーンを編集し、同�
 | エンジン内部の改修が日常的 | エンジンを Git submodule として定位置に置き、ゲームからその crate を Cargo の `path` 依存で使う。 | エンジンのコミットを取得可能にしてからゲームの参照先を更新する。新規チェックアウトで同じ場面を起動する。 |
 | 普段は検証済みの版を利用 | Cargo の Git 依存でエンジン専用リポジトリのコミットを固定する。改修時はローカルのチェックアウトへ差し替える。 | 実際に解決したソースを確認して計測する。採用時に参照とロックファイルを更新し、ローカル上書きを外した環境でも再現する。 |
 
-外部ゲームで必要な feature や依存の上書きは消費側のビルド条件に含める。たとえば現行の物理機能ではゲームの workspace ルートにも rstar の設定が要る。作品固有の素材や別作品へのアクセス権をビルドの前提にしない。[外部ゲームで物理を有効にする](#外部ゲームで物理を有効にする)
+外部ゲームで必要な feature や依存の上書きは消費側のビルド条件に含める。作品固有の素材や別作品へのアクセス権をビルドの前提にしない。[外部ゲームで物理を有効にする](#外部ゲームで物理を有効にする)
 
 ゲーム固有の方針はゲームが所有する。作品 B で大量の敵を処理するために画面外の敵を休止させても、作品 A の巡回者は画面外で目的地まで歩ける。休止対象を選ぶのは B であり、共有層に更新制御を加える場合は A の素材なしで巡回完了を検証できる小さな利用例を用意する。描画結果を保つコピー削減は、敵の多い場面と少ない場面の両方で計測して共有する。互換性のない作品専用版を維持する場合は、他作品からの修正を取り込む費用もその作品が負う。
 
@@ -54,43 +54,34 @@ Sashiko は、少人数のチームと AI が同じシーンを編集し、同�
 
 ## 衝突問い合わせと剛体
 
-現行の実装は Rapier 3D を使う。地形とカプセルから段階的に置き換える方針、CPU・GPU の選択、入力再生で保証する範囲は[独自の 3D 物理エンジンの設計方針](physics.md)にまとめる。
-
-ゲームは `sashiko` の `physics` feature を有効にし、位置・変位・力積・命中点・法線に `sashiko::math::Vec3`、剛体の回転に `sashiko::math::Rotation3` を使う。これらは `sashiko-math` が定義する型で、ゲームが持っている値をそのまま物理 API に渡せる。`BodyId` と `ColliderId` の内部表現、および Rapier 型への変換は `sashiko-physics` に閉じる。
+Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、回転する箱と距離ジョイントを扱う。ゲームは `sashiko` の `physics` feature を有効にし、位置・変位・力積・命中点・法線に `sashiko::math::Vec3`、剛体の回転に `sashiko::math::Rotation3` を使う。`BodyId` と `ColliderId` はワールドが発行する。
 
 `Pose3` は平行移動と回転を持つ。点には回転と平行移動、方向には回転を適用する。`add_box` はワールド座標の `Pose3` と剛体のローカル軸に沿った半サイズを取り、`pose` は現在のワールド姿勢を返す。箱の掃引・候補判定・重なり問い合わせは、ワールド軸に沿った `Aabb3` を受け取る。`Aabb3::from_center_half_extents` は中心と各軸の半サイズを受け取り、各成分は有限、半サイズはゼロ以上とする。数学層の `contains` と `overlaps` は境界を含む。
 
 ゲームから Rapier、Parry、glam、nalgebra への直接依存を禁止する。CI は workspace の `examples/` 配下のクレートと、`sashiko` に直接依存するクレートの Cargo マニフェストを検査する。別名・任意 feature・ターゲット別・開発用・ビルド用の依存も対象とする。外部のゲーム workspace でも、そのルートから [依存チェッカー](../../tools/check_game_dependencies.py) を実行できる。
 
-`sashiko` の `physics` feature は `sashiko-physics` の固定時間更新ワールドを公開する。箱形状の静的・動的剛体を登録でき、位置・回転の取得、インパルス、線分・箱の掃引・重なり判定に対応する。配置を更新した後、時間を進めずに問い合わせるには `synchronize` を呼ぶ。掃引・レイの命中距離は指定した移動量に対する割合で、点と法線はワールド座標で返す。
+`PhysicsWorld::prepare` に固定刻み、重力、決定性、容量を渡す。`add_box` と `step` は `Result` を返す。`Capacity` のときは [準備容量を増やし、失敗した操作だけを再試行する](physics.md#memory)。`set_pose` と `set_translation` は即時配置、`move_platform` は次の tick に床の速度を接触へ反映する。編集後は `synchronize` で、時間を進めずに索引を更新できる。掃引・レイの命中距離は指定した変位に対する割合で、点と法線はワールド座標で返す。
 
 静的三角形の登録には `add_static_mesh`、衝突するカメラの距離制限には `sweep_ball` を使う。`CapsuleMotor::resolve` は直立カプセルの移動結果を返し、ゲームがその変位を一度適用する。プレイヤーの位置はカプセルの下端で表す。物理ワールドにキャラクター自身の剛体を登録する必要はない。
 
-静的メッシュを配信するときは読み込み側で `PreparedStaticMesh::new`、高さ格子には `HeightGrid::prepare_collision` を使う。姿勢の位置、頂点、三角形の添字と縮退を確認し、Rapier の空間検索用の木を含む形状を用意する。準備済みの値は元の配列から独立しており、物理ワールドのハンドルを持たない。シミュレーション側で有効な区画の返信だけを `install` で消費し、剛体の追加と削除を終えてから `synchronize` する。同期的に登録する `add_static_mesh` も同じ準備処理を使う。
+静的メッシュを配信するときは読み込み側で `PreparedStaticMesh::new`、高さ格子には `HeightGrid::prepare_collision` を使う。姿勢の位置、頂点、三角形の添字と縮退を確認し、三角形の境界ボリューム階層（BVH）を含む形状を用意する。準備済みの値は元の配列から独立しており、物理ワールドのハンドルを持たない。シミュレーション側で有効な区画の返信だけを `install` で登録し、剛体の追加と削除を終えてから `synchronize` する。元の準備済み形状を持っていれば、撤去後も索引を再利用できる。同期的に登録する `add_static_mesh` も同じ準備処理を使う。
 
-剛体・コライダーの ID には生成元のワールド識別子を含める。同じプロセスでワールドを作り直すと、その最初の剛体にも以前とは異なる ID が付く。`remove_body` は対応するコライダーも撤去する。`pose`、`set_translation`、`impulse`、`remove_body` は別ワールドまたは撤去済みの剛体 ID に `WrongWorld` を返す。リプレイにはシーンと入力を記録する。
+剛体・コライダーの ID には生成元のワールド識別子を含める。同じプロセスでワールドを作り直すと、その最初の剛体にも以前とは異なる ID が付く。`remove_body` は対応するコライダーも撤去する。`pose`、`set_translation`、`impulse`、`remove_body` は別ワールドまたは撤去済みの剛体 ID に `WrongWorld` を返す。復元するとハンドルが失効する。物理側の安定キーを保存し、[復元後に対応するハンドルを取り直す](physics.md#snapshot)。
 
 現行の[屋外の往復例](open-world-action.md#小規模な往復例の試し方)は、区画を公開した後でカプセルを移動させる。旧 Survivor で動的な箱を押したときの挙動と計測値は[剛体の検証記録](../verification/current.md#physics-box)に残す。
 
 ### 外部ゲームで物理を有効にする
 
-Rapier 0.36.1 が使う Parry 0.31.1 は rstar 0.13 を要求する。Sashiko は同梱の rstar 0.13.1 アダプターを通して rstar 0.14 と heapless 0.9 を使用する。Cargo はアプリの workspace ルートに置かれた patch を解決に使うため、外部ゲームにも下記の設定を入れる。[Cargo の patch 規則](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html#the-patch-section)
-
-ゲームと Sashiko のチェックアウトが隣接する場合、ゲームパッケージの `Cargo.toml` に依存を追加する。
+ゲームと Sashiko のチェックアウトが隣接する場合、ゲームパッケージの `Cargo.toml` に依存を追加する。CPU の物理と共通ジョブが有効になる。
 
 ```toml
 [dependencies]
 sashiko = { path = "../sashiko/crates/sashiko", default-features = false, features = ["physics"] }
 ```
 
-ゲームの **workspace ルート**の `Cargo.toml` に次の表を追加する。各パスはそのマニフェストから同じ Sashiko チェックアウトを指すように調整する。
+ゲーム側で `cargo build` を実行して `Cargo.lock` を保存する。従来の物理用に追加した `rstar` の `[patch.crates-io]` は、他の依存が使っていなければ削除できる。Sashiko 本体のアダプターは比較ツール `tools/worker-budget` 向けに残している。
 
-```toml
-[patch.crates-io]
-rstar = { path = "../sashiko/crates/sashiko-physics/compat/rstar" }
-```
-
-ゲーム側で `cargo build` を実行してロックファイルを更新し、`cargo tree --locked -p sashiko-physics` で Parry からローカルの rstar 0.13.1、上流の rstar 0.14、heapless 0.9 への経路を確認する。ゲームの `Cargo.lock` を保存して以後は `cargo build --locked` で同じ依存を再現する。
+[一括処理を GPU に送る](physics.md#execution)場合は `vulkan` または Windows の `d3d12` も有効にする。両方をビルドして起動後に選ぶこともできる。シェーダーは検証済みのバイナリを組み込む。ゲームのビルドや実行に DXC は不要。
 
 ## 設計判断
 
@@ -129,7 +120,7 @@ system.scope(|s| {
 
 それより小さいチーム・バッチでは、参加者数以下の連続範囲にまとめ、分割したスレッドが 1 範囲を直接処理する。盗まれた範囲は元のキューが空で待機中の参加者がいれば追加分割する。どちらの方式も同じワーカーのローカルキューを利用する。[負荷別の実測](../verification/current.md#job-range-profile)
 
-物理ワールドは Rapier の `parallel` feature を有効にしている。ネイティブ版 Survivor の `step()` と衝突状態の同期は、専用の Rayon プールで処理を完了するまで呼び出し元が待つ。設定値 N は物理用ワーカー N 人、ゲーム側はホスト込みの N 人を意味する。リスタート時には新しいワールドに同じ物理用プールを渡す。両チームを同時に稼働させる場合、合計の参加者は N を超え得る。Web Canvas 版は従来の単一スレッド構成を使う。
+`physics` からも `sashiko::jobs` を利用できる。ホストが用意した `SharedJobs` を `PhysicsWorld::set_workers` に渡すと、接触候補ごとの詳細判定とレイの一括処理に同じチームを使う。`PhysicsBatch::set_workers` は CPU で処理する独立箱のチームを選ぶ。既定値 `None` では呼び出し元だけで処理する。制約の反復は一定順で実行する。
 
 ホスト所有の Rayon プールを Rapier 0.36.1 の `set_thread_pool` に渡す方式を Windows と Web Worker で評価した。ゲームの固定更新とワールドのステップをホストが順序付け、独立な姿勢評価と可視判定はその予算の中で並行できた。製品では現行のジョブ実装を使う。採否を決めたのは、物理を除いた定常フレームでも共有プールへの投入で Rust ヒープの確保と解放が発生した点である。試作の `Jobs::run` と具体的な Rayon 型は計測ツール内に置く。[計測結果と適用範囲](../verification/current.md#shared-worker-budget)
 

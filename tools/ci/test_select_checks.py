@@ -48,6 +48,8 @@ class SelectionTests(unittest.TestCase):
             ("crates/sashiko-renderer-core/src/backends/vulkan.rs", ("linux_release", "backend")),
             ("crates/sashiko-renderer-core/src/presentation/window.rs", ("backend", "check")),
             ("crates/sashiko-renderer/shaders/material/map.hlsli", ("asset", "webgpu", "backend")),
+            ("crates/sashiko-physics/examples/check_replay.mjs", ("rust", "webgpu", "workers")),
+            ("crates/sashiko-physics/fixtures/replay.rs", ("rust", "webgpu", "workers")),
             ("crates/sashiko-animation/src/lib.rs", ("rust", "workers")),
             ("tools/sashiko-asset-cook/src/main.rs", ("rust", "asset")),
             ("crates/sashiko-lighting/src/probes.rs", ("cpu_release", "backend", "asset", "webgpu")),
@@ -60,6 +62,17 @@ class SelectionTests(unittest.TestCase):
         for path in ("Cargo.lock", ".cargo/config.toml", ".github/workflows/ci.yml",
                      "crates/sashiko-renderer-core/src/graph.rs", "tools/thing/build.rs", "new/file"):
             self.assertEqual(impact(path), ALL)
+
+    def test_physics_compute_inputs_cover_both_native_backends(self):
+        for path in ("crates/sashiko-physics/shaders/rays.comp.hlsl",
+                     "crates/sashiko-physics/shaders/independent.comp.dxil",
+                     "crates/sashiko-physics/shaders/rays.comp.spv",
+                     "crates/sashiko-physics/src/backend/batch/gpu/transfer.rs"):
+            with self.subTest(path=path):
+                result = select(impact(path))
+                self.assertTrue(result["rust"] and result["linux_release"])
+                self.assertTrue({"vulkan", "d3d12", DUAL} <=
+                                {r["backend"] for r in result["backend_matrix"]["include"]})
 
     def test_git_diff_includes_deletions_renames_and_platform_code(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
