@@ -35,7 +35,14 @@ fn independent_reservations_and_reload() -> Result<()> {
     assert!(a.supports(&PostProcessProfile::new(base, vec![])?));
     for (program, dispatches) in [(&off, 0), (&a, 2), (&b, 5)] {
         let mut p = Preparation::new(std::num::NonZeroUsize::MIN);
-        program.reserve(&mut p, [129, 65], [257, 129])?;
+        program.reserve(
+            &mut p,
+            PostProcessExtents {
+                raster: [129, 65],
+                resolved: [257, 129],
+                output: [257, 129],
+            },
+        )?;
         assert_eq!(p.graph_requirements().compute_dispatches, dispatches);
     }
     Ok(())

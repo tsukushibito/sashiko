@@ -469,7 +469,10 @@ impl Viewer {
             backend,
             config,
             output,
-            true,
+            &super::resolution::Settings {
+                fxaa: true,
+                ..Default::default()
+            },
             scene::Post::open(assets, None, true)?,
             false,
             false,

@@ -1,0 +1,174 @@
+//! Immutable program selection and per-view resource planning.
+use super::{history::SIZE, *};
+use sashiko_renderer_core::capacity::{ResourceClass, WorkingSet};
+
+pub const DOWNSAMPLE_MODULE: &str = crate::passes::bloom::Downsample.module();
+pub const MOTION_MODULE: &str = "temporal_motion.comp";
+
+/// Optional perspective, single-sample reconstruction before camera display.
+/// The default atmosphere is transparent.
+#[derive(Clone)]
+pub struct TemporalPrograms {
+    pub(super) geometry: Option<geometry::GeometryProgram>,
+    pub(super) motion: ManagedProgram,
+    pub(super) reduce: Option<ManagedProgram>,
+    pub(super) resolve: Option<TemporalResolve>,
+}
+impl TemporalPrograms {
+    pub fn import(
+        format: ShaderFormat,
+        motion: &[u8],
+        resolve: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        Ok(Self {
+            geometry: None,
+            reduce: None,
+            motion: kernels::motion(format, motion)?,
+            resolve: Some(TemporalResolve::import(format, resolve)?),
+        })
+    }
+    /// Run the depth-based atmospheric pass without jitter, history images or
+    /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
+    pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
+        Ok(Self {
+            geometry: None,
+            reduce: None,
+            motion: kernels::motion(format, motion)?,
+            resolve: None,
+        })
+    }
+    /// Choose the quality before preparing the view. Atmosphere-only
+    /// programs retain no images at any quality level.
+    pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
+        self.resolve = self.resolve.map(|r| r.with_quality(quality));
+        self
+    }
+
+    /// Keep color and statistics at twice the output dimensions, then
+    /// integrate each 2x2 footprint in linear HDR. This increases history
+    /// storage and reconstruction work by a factor of four. Supply the
+    /// ordinary unthresholded [DOWNSAMPLE_MODULE] kernel.
+    pub fn with_supersampled_history(
+        mut self,
+        format: ShaderFormat,
+        bytes: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        if self.resolve.is_none() {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "supersampled history requires temporal resolve",
+            ));
+        }
+        self.reduce = Some(crate::passes::bloom::Downsample.import(format, bytes)?);
+        Ok(self)
+    }
+
+    pub(super) fn history_extent(&self, output: [u32; 2]) -> Result<[u32; 2], GraphError> {
+        if self.reduce.is_none() {
+            return Ok(output);
+        }
+        let [Some(w), Some(h)] = output.map(|x| x.checked_mul(2)) else {
+            return Err(GraphError::invalid_input("temporal history size overflow"));
+        };
+        Ok([w, h])
+    }
+
+    pub(super) fn retains_frame(&self) -> bool {
+        self.resolve
+            .as_ref()
+            .is_some_and(|r| r.quality == TemporalQuality::High)
+    }
+
+    /// Enable per-triangle reprojection. Reserve one vertex count per distinct
+    /// simultaneous skinned stream. Rigid objects need no stream copies.
+    pub fn with_object_motion(
+        mut self,
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+        max_objects: usize,
+        posed_vertex_counts: &[u32],
+    ) -> Result<Self, ShaderImportError> {
+        self.geometry = Some(geometry::GeometryProgram::import(
+            format,
+            vertex,
+            fragment,
+            max_objects,
+            posed_vertex_counts,
+        )?);
+        Ok(self)
+    }
+    pub(crate) fn reconstructs(&self) -> bool {
+        self.resolve.is_some()
+    }
+
+    #[cfg(feature = "vfx")]
+    pub(crate) fn outputs_history(&self) -> bool {
+        self.reconstructs() && self.reduce.is_none()
+    }
+
+    /// Preserve the spatial downsampling path for supersampled scenes.
+    pub(crate) fn resolved_extent(&self, render: [u32; 2], display: [u32; 2]) -> [u32; 2] {
+        if self.resolve.is_some() && render[0] <= display[0] && render[1] <= display[1] {
+            display
+        } else {
+            render
+        }
+    }
+
+    pub(crate) fn reserve(
+        &self,
+        p: &mut Preparation,
+        [w, h]: [u32; 2],
+        [ow, oh]: [u32; 2],
+    ) -> Result<(), GraphError> {
+        if let Some(geometry) = &self.geometry {
+            geometry.reserve(p)?;
+        }
+        let desc = ImageDesc::rgba16_float(w, h);
+        p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
+        p.add_graph_requirements(GraphRequirements {
+            resources: 1,
+            passes: 1,
+            accesses: 1,
+            upload_bytes: SIZE as usize,
+            name_bytes: 2 * CAMERA.len(),
+            ..Default::default()
+        })?;
+        for name in [MOTION, HAZE] {
+            p.reserve_transient_image(name, desc)?;
+        }
+        p.reserve_dispatch(MOTION, &self.motion)?;
+        let Some(resolve) = &self.resolve else {
+            return Ok(());
+        };
+        if let Some(reduce) = &self.reduce {
+            p.reserve_transient_image(REDUCE, ImageDesc::rgba16_float(ow, oh))?;
+            p.reserve_dispatch(REDUCE, reduce)?;
+        }
+        let [ow, oh] = self.history_extent([ow, oh])?;
+        // The persistent ring is shared by consecutive submissions.
+        // Creating a slot and re-importing it are mutually exclusive. Each
+        // reused image is ordered by the runtime's imported resource state.
+        let retain = self.retains_frame();
+        p.add_working_set(WorkingSet {
+            resources: &[
+                ResourceClass::Image {
+                    desc: ImageDesc::rgba16_float(ow, oh),
+                    count: 2 + usize::from(retain),
+                },
+                ResourceClass::Image {
+                    desc: ImageDesc::rgba8(ow, oh),
+                    count: 2,
+                },
+            ],
+            ..Default::default()
+        })?;
+        for name in [HISTORY, NEXT, STATISTICS, NEXT_STATISTICS] {
+            p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
+        }
+        if retain {
+            p.add_graph_requirements(GraphRequirements::imports(archive::NAME, 1, 1)?)?;
+        }
+        resolve.reserve(p)
+    }
+}

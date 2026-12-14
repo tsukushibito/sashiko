@@ -121,8 +121,7 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
-    /// Enable atmospheric composition with optional temporal reconstruction
-    /// for perspective views with single-sample depth.
+    /// Prepare camera effects selected by the application.
     pub fn with_post_programs(
         mut self,
         programs: crate::passes::post::PostProcessPrograms,
@@ -130,6 +129,23 @@ impl<'a> SceneAssets<'a> {
         self.frame_programs.post = Some(programs);
         self
     }
+    /// Set the 3D raster scale for Frame rendering and future output resizes.
+    /// Temporal resolve reconstructs at display size when present. Spatial
+    /// scaling uses the Canvas image program.
+    pub fn with_render_scale(mut self, scale: crate::RenderScale) -> Self {
+        self.frame_programs.render_scale = scale;
+        self
+    }
+    /// Also prepare these internal resolutions. Select any of them, or
+    /// the initial scale, between frames with [crate::Renderer::set_render_scale].
+    /// Each distinct raster size requires its own transient image classes.
+    pub fn with_render_scale_options(mut self, options: &[crate::RenderScale]) -> Self {
+        self.frame_programs.scale_options = options.to_vec();
+        self
+    }
+
+    /// Enable atmospheric composition with optional temporal reconstruction
+    /// for perspective views with single-sample depth.
     pub fn with_temporal_programs(
         mut self,
         programs: crate::passes::temporal::TemporalPrograms,
@@ -215,13 +231,22 @@ impl CameraGroup {
         programs: GeometryPrograms,
         config: StandardConfig,
     ) -> Self {
+        Self::standard_with_extents(camera, programs, config, Vec::new())
+    }
+    pub(crate) fn standard_with_extents(
+        camera: CameraView,
+        programs: GeometryPrograms,
+        config: StandardConfig,
+        extra: Vec<[u32; 2]>,
+    ) -> Self {
         let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
         let mut group = Self::custom(camera, move |_, limits, definitions| {
-            Ok(StandardPipeline::new(
+            Ok(StandardPipeline::with_extents(
                 programs,
                 config,
                 limits,
                 definitions,
+                &extra,
             )?)
         });
         group.virtual_sun = virtual_sun;

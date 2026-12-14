@@ -25,6 +25,8 @@ pub(crate) struct State {
     pending: Option<Pending>,
     recorded: bool,
     batch: std::cell::RefCell<IndexedInstanceBatch>,
+    commands: std::cell::Cell<Option<[IndexedIndirectArgs; BINS]>>,
+    wind: Option<f32>,
     history: History,
     reference: Reference,
 }
@@ -36,6 +38,8 @@ impl State {
             pending: None,
             recorded: false,
             batch: IndexedInstanceBatch::new(BINS)?.into(),
+            commands: std::cell::Cell::new(None),
+            wind: None,
             history: History::default(),
             reference: Reference::new(),
         }))
@@ -43,10 +47,12 @@ impl State {
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.pending = None;
         self.recorded = false;
+        self.commands.set(None);
         self
     }
     pub(crate) fn cut(&mut self) {
         self.history.cut();
+        self.wind = None;
     }
     pub(crate) fn accept(&mut self, s: &FrameSubmission) -> PipelineResult<()> {
         if let Some(p) = self.pending.take().filter(|_| self.recorded) {
@@ -55,6 +61,7 @@ impl State {
                 .accept(s, p.options.visibility, p.gpu_history)?;
             self.resident = Some(resident);
             self.versions = p.versions;
+            self.wind = Some(p.options.wind_phase);
         } else {
             self.cut();
         }
@@ -138,6 +145,7 @@ impl State {
         camera: ViewInput,
         sun: Sun,
         extent: [u32; 2],
+        coverage_phase: f32,
     ) -> Result<Option<Draw<'a>>, GraphError> {
         let Some(pending) = self.pending.as_mut() else {
             return Ok(None);
@@ -148,7 +156,8 @@ impl State {
             reset,
             ..
         } = *pending;
-        let params = visibility::parameters(camera, sun, extent, options, reset);
+        let mut params = visibility::parameters(camera, sun, extent, options, reset);
+        params[7][3] = coverage_phase;
         let view = upload(
             g,
             params
@@ -177,6 +186,8 @@ impl State {
             list,
             gpu,
             batch: &self.batch,
+            commands: &self.commands,
+            previous_wind: self.wind.unwrap_or(options.wind_phase),
         }))
     }
 }

@@ -16,7 +16,10 @@ float4 main(Pixel i) : SV_Target0 {
     depth_map.GetDimensions(w,h);
     float2 extent=float2(w,h);
     bool decal=i.axis.w>1.5;
-    float2 sample_at=i.position.xy+(decal ? 0.:0.5*options.xy*extent);
+    // Decals rasterize before reconstruction. Sprites are at the stable
+    // display resolution and test against jittered scene depth.
+    float2 sample_at=decal ? i.position.xy
+        : (i.position.xy/max(dimensions.xy,1.)+0.5*options.xy)*extent;
     int2 xy=int2(clamp(sample_at,0.,extent-1.));
     float d=depth_map.Load(int3(xy,0));
     float2 ndc=sample_at/extent*2.-1.;

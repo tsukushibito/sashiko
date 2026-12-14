@@ -208,19 +208,27 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 window_config.frames_in_flight = 2.try_into()?;
                 window_config.presentation.max_frames = 1;
             }
+            let full = sashiko_renderer::RenderScale::default();
+            let initial = if plane == CapturePlane::DisplayAndDepth {
+                sashiko_renderer::RenderScale::percent(50)?
+            } else {
+                full
+            };
             let mut r = WindowRenderer::new_configured(
                 window.clone(),
                 backend,
                 camera,
                 config,
                 SceneAssets::new(&mut meshes, &mut materials, &[])
+                    .with_render_scale(initial)
+                    .with_render_scale_options(&[full])
                     .with_display_programs(display::neutral(backend)?)
                     .with_pbr_shaders(output_assets::pbr(backend))
                     .with_output_programs(output_assets::load(
                         backend,
                         sashiko_renderer::passes::output::SdrOutput::display(false),
                     )?)
-                    .with_frame_canvas(frame_canvas::load(backend, false, true)?),
+                    .with_frame_canvas(frame_canvas::load(backend, true, true)?),
                 window_config,
                 |_| Ok(()),
             )?;
@@ -228,6 +236,9 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 SceneAssets::new(&mut meshes, &mut materials, &[]),
                 plane == CapturePlane::DisplayAndDepth,
             )?;
+            assert_eq!(r.render_extent(), initial.extent(extent));
+            r.set_render_scale(full)?;
+            assert_eq!(r.render_extent(), extent);
             assert_eq!(
                 r.runtime_info().limits().frames,
                 window_config.frames_in_flight.get()

@@ -229,6 +229,23 @@ impl ViewRenderer {
         self.views.remove(&id);
         Ok(())
     }
+    // Only used for the single standard camera owned by Frame. Its
+    // output stage follows the display size independently of this group.
+    pub(crate) fn select_frame_extent(
+        &mut self,
+        id: ViewId,
+        extent: [u32; 2],
+    ) -> PipelineResult<()> {
+        self.check_idle()?;
+        let pipeline = self.pipeline_for_view(id)?;
+        let group = self.pipeline_mut(pipeline)?.group.as_mut() as &mut dyn Any;
+        group
+            .downcast_mut::<PreparedGroup<StandardPipeline>>()
+            .ok_or("expected standard camera")?
+            .select_extent(extent)?;
+        Ok(())
+    }
+
     /// Invalidate this view's temporal inputs before recording its next frame.
     pub fn camera_cut(&mut self, id: ViewId) -> PipelineResult<()> {
         self.check_idle()?;

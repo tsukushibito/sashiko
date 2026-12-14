@@ -68,7 +68,7 @@ def check(reader, expected):
     for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
         for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
                        "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
-                       "object_motion.vert", "object_motion.frag",
+                       "object_motion.vert", "object_motion.frag", "bloom_downsample.comp",
                        "post_blur.comp", "post_defocus.comp", "post_focus.comp", "post_flare.comp",
                        "post_trace.comp", "post_zpair.comp", "post_zreduce.comp", "post_reflect.comp",
                        "post_horizon.comp", "post_occlude.comp", "post_sharpen.comp", "post_lens.comp",
@@ -76,6 +76,7 @@ def check(reader, expected):
                        "exposure_meter.comp", "exposure_adapt.frag", "display_agx.frag",
                        "world_init.comp", "world_patch.comp", "world_reset.comp", "world_cull.comp",
                        "world_occlusion.comp", "world_z.comp", "world_reduce.comp", "world.vert", "world.frag",
+                       "world_motion.vert", "world_motion.frag",
                        "vfx_reset.comp", "vfx_sim.comp", "vfx.vert", "vfx.frag", "vfx_overlay.frag"):
             name = f"valley/shaders/{api}/{shader}.{suffix}"
             if name not in expected:

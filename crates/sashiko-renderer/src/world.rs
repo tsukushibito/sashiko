@@ -58,6 +58,7 @@ pub struct WorldPrograms {
     z: ManagedProgram,
     reduce: ManagedProgram,
     draw: ManagedRasterProgram,
+    motion: Option<ManagedRasterProgram>,
 }
 
 #[cfg(test)]

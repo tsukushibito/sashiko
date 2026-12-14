@@ -21,6 +21,43 @@ pub(crate) use surface::Surface;
 const SIZE: u64 = 25 * 16;
 const PARAMS: &str = "camera post settings";
 
+/// The three pixel grids used by one camera's post-processing passes.
+/// Each size is [width, height] in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PostProcessExtents {
+    /// Scene depth, velocity, occlusion and reflections.
+    pub raster: [u32; 2],
+    /// HDR for optics and bloom, after any temporal resolve and history reduction.
+    pub resolved: [u32; 2],
+    /// Display effects and UI.
+    pub output: [u32; 2],
+}
+
+impl PostProcessExtents {
+    /// All stages render directly at the display size.
+    pub fn native(extent: [u32; 2]) -> Self {
+        Self {
+            raster: extent,
+            resolved: extent,
+            output: extent,
+        }
+    }
+}
+
+/// Reprojection inputs for a camera's post-processing passes.
+/// Both offsets use the current raster's pixel units, before reconstruction.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CameraMotion {
+    /// Last accepted raster camera. None after a cut.
+    pub previous: Option<crate::pbr::ViewInput>,
+    /// Previous sample location minus the current one.
+    pub jitter_delta: [f32; 2],
+    /// Accepted frame count used to vary stochastic effects.
+    pub frame_index: u64,
+    /// Current sample location relative to the pixel centre.
+    pub raster_shift: [f32; 2],
+}
+
 #[derive(Clone)]
 pub struct PostProcessPrograms {
     kernels: Vec<(Pass, ManagedProgram)>,
@@ -150,9 +187,13 @@ impl PostProcessPrograms {
     pub fn reserve(
         &self,
         p: &mut Preparation,
-        extent: [u32; 2],
-        output: [u32; 2],
+        sizes: PostProcessExtents,
     ) -> Result<(), GraphError> {
+        let PostProcessExtents {
+            raster: extent,
+            resolved,
+            output,
+        } = sizes;
         if self.kernels.is_empty() {
             return Ok(());
         }
@@ -195,7 +236,7 @@ impl PostProcessPrograms {
             self.reserve_pass(p, Pass::Occlude, extent)?;
         }
         for i in 0..self.levels {
-            let level = extent.map(|x| x.div_ceil(2 << i));
+            let level = resolved.map(|x| x.div_ceil(2 << i));
             self.reserve_pass(p, if i == 0 { Pass::Extract } else { Pass::Down }, level)?;
             if i + 1 < self.levels {
                 self.reserve_pass(p, Pass::Up, level)?;
@@ -205,7 +246,7 @@ impl PostProcessPrograms {
             self.reserve_pass(p, Pass::Lens, output)?;
         }
         if self.has(Pass::Defocus) {
-            self.reserve_pass(p, Pass::Defocus, half)?;
+            self.reserve_pass(p, Pass::Defocus, resolved.map(|x| x.div_ceil(2)))?;
         }
         for k in [
             Pass::Finish,
@@ -215,7 +256,7 @@ impl PostProcessPrograms {
             Pass::Flare,
         ] {
             if self.has(k) {
-                self.reserve_pass(p, k, extent)?;
+                self.reserve_pass(p, k, resolved)?;
             }
         }
         Ok(())
@@ -261,7 +302,7 @@ impl PostProcessPrograms {
         camera: CameraEffects,
         view: crate::pbr::ViewInput,
         sun: crate::pbr::Sun,
-        motion: (Option<crate::pbr::ViewInput>, [f32; 2], u64),
+        motion: CameraMotion,
     ) -> Result<PostProcessFrame<'_>, GraphError> {
         let s = camera.0;
         if !self.supports_settings(s) {
@@ -271,7 +312,12 @@ impl PostProcessPrograms {
         }
         let grade = s.grade;
         let mut rows = [[0.; 4]; 25];
-        let (previous, jitter, index) = motion;
+        let CameraMotion {
+            previous,
+            jitter_delta: jitter,
+            frame_index: index,
+            raster_shift: shift,
+        } = motion;
         rows[16] = [
             s.object_blur,
             s.camera_blur,
@@ -298,7 +344,7 @@ impl PostProcessPrograms {
             }
         }
         rows[0] = [s.bloom, s.threshold, s.knee, s.spread];
-        rows[1] = [grade.saturation, grade.contrast, 0., 0.];
+        rows[1] = [grade.saturation, grade.contrast, shift[0], shift[1]];
         let warmth = (6500. / grade.kelvin).sqrt();
         rows[2] = [warmth, 1. - 0.25 * grade.tint, 1. / warmth, 0.];
         rows[3][..3].copy_from_slice(&grade.lift);

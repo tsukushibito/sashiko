@@ -148,7 +148,7 @@ fn scratch_images(input: ImageDesc) -> [ImageDesc; 4] {
     [half, quarter, quarter, input]
 }
 
-fn filter(
+pub(in crate::passes) fn filter(
     graph: &mut Graph,
     name: &'static str,
     program: &ManagedProgram,

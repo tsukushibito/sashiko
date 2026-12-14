@@ -67,6 +67,50 @@ impl ViewInput {
     pub fn forward(self) -> [f64; 3] {
         self.forward
     }
+    /// Motion and post effects store linear eye depth as clip W. A
+    /// perspective matrix may legally have any positive homogeneous
+    /// scale. Remove it once for this view, preserving its frustum.
+    pub(crate) fn unit_clip_depth(mut self) -> Result<Self, GraphError> {
+        if self.projection == Projection::Orthographic {
+            return Err(GraphError::invalid_input(
+                "temporal reconstruction requires perspective",
+            ));
+        }
+        let normal = std::array::from_fn(|i| f64::from(self.matrix[i][3]));
+        let scale = dot(normal, self.forward);
+        if (scale - 1.).abs() > f64::from(f32::EPSILON) {
+            for value in self.matrix.as_flattened_mut() {
+                *value = (f64::from(*value) / scale) as f32;
+                if !value.is_finite() {
+                    return Err(invalid_view());
+                }
+            }
+        }
+        Ok(self)
+    }
+
+    /// Offset only the raster transform. All subpixel sample centres lie
+    /// inside the original frustum, so keep its shape for shadow fitting.
+    /// Perspective W, depth and the camera axes are unchanged.
+    pub(crate) fn jittered(
+        mut self,
+        offset: [f32; 2],
+        extent: [u32; 2],
+    ) -> Result<Self, GraphError> {
+        for column in &mut self.matrix {
+            for i in 0..2 {
+                column[i] += column[3] * 2. * offset[i] / extent[i] as f32;
+                if !column[i].is_finite() {
+                    return Err(invalid_view());
+                }
+            }
+        }
+        if let Projection::SymmetricPerspective { .. } = self.projection {
+            self.projection = Projection::Perspective;
+        }
+        Ok(self)
+    }
+
     /// Validate the projection and retain the exact FP32 raster matrix.
     ///
     /// Off-axis and oblique *orientations* of the whole view are allowed. The
@@ -317,6 +361,27 @@ mod tests {
             ),
         ] {
             assert!(ViewInput::new(matrix, [0.0; 3], [0.0, 0.0, -1.0], planes, kind).is_err());
+        }
+    }
+
+    #[test]
+    fn temporal_depth_is_independent_of_positive_homogeneous_scale() {
+        let matrix = [
+            [1.5, 0., 0., 0.],
+            [0., -2., 0., 0.],
+            [0.25, -0.125, -1.125, -1.],
+            [0., 0., -1.125, 0.],
+        ];
+        for factor in [0.25, 8.] {
+            let input = ViewInput::new(
+                matrix.map(|column| column.map(|v| v * factor)),
+                [0.; 3],
+                [0., 0., -1.],
+                [1., 9.],
+                Projection::Perspective,
+            )
+            .unwrap();
+            assert_eq!(input.unit_clip_depth().unwrap().clip_from_world(), matrix);
         }
     }
 

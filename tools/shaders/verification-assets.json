@@ -203,5 +203,7 @@
   "world_z.comp": "crates/sashiko-renderer/standard-shaders",
   "world_reduce.comp": "crates/sashiko-renderer/standard-shaders",
   "world.vert": "crates/sashiko-renderer/standard-shaders",
-  "world.frag": "crates/sashiko-renderer/standard-shaders"
+  "world.frag": "crates/sashiko-renderer/standard-shaders",
+  "world_motion.vert": "crates/sashiko-renderer/standard-shaders",
+  "world_motion.frag": "crates/sashiko-renderer/standard-shaders"
 }

@@ -20,6 +20,16 @@ pub struct FilmOutput<'a> {
     pub sensor: [[f32; 3]; 3],
 }
 
+impl FilmOutput<'_> {
+    /// A positive raster shift moves the surface right/down. A fixed
+    /// sample then sees the original ray that far to the left/up.
+    pub(crate) fn shift_rays(&mut self, [dx, dy]: [f32; 2]) {
+        for i in 0..3 {
+            self.ray_corner[i] -= dx * self.ray_step_x[i] + dy * self.ray_step_y[i];
+        }
+    }
+}
+
 pub(crate) const BACKDROP_SAMPLER: SamplerDescriptor = SamplerDescriptor::LinearClamp;
 
 pub(crate) fn film_composite(

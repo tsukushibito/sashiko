@@ -1,7 +1,7 @@
 // One writer per pixel. Every gather clamps to the extent of its own level.
 cbuffer CameraPost : register(b0,space0) {
     float4 bloom; // intensity, threshold, knee, spread
-    float4 tone;  // saturation, contrast
+    float4 tone;  // saturation, contrast, render-pixel jitter
     float4 balance;
     float4 lift;
     float4 power_rgb;
@@ -71,6 +71,12 @@ float3 grade(float3 rgb){
     return max(0.,lerp(dot(c,float3(0.2126,0.7152,0.0722)).xxx,c,tone.x));
 }
 #if defined(POST_HORIZON) || defined(POST_OCCLUDE) || defined(POST_DEFOCUS) || defined(POST_FOCUS) || defined(POST_BLUR) || defined(POST_TRACE) || defined(POST_REFLECT) || defined(POST_ZPAIR) || defined(POST_FLARE)
+// Optics reads the resolved color, but depth and velocity still live on
+// the jittered geometry grid. Use the actual dimensions, including odd sizes.
+int2 raster_at(int2 p, int2 display, int2 raster) {
+    float2 sample_at = (float2(p)+0.5)*float2(raster)/float2(display) + tone.zw;
+    return clamp(int2(floor(sample_at)), 0, raster-1);
+}
 int2 depth_size(){uint w,h,m;depth.GetDimensions(0,w,h,m);return int2(w,h);}
 float4 world_at(int2 pixel,int2 size){
     pixel=clamp(pixel,0,size-1);
@@ -133,8 +139,9 @@ float coc(float z,float width){
 #endif
 #ifdef POST_DEFOCUS
 float4 defocus(int2 p){
-    int2 size=depth_size(), q=min(p*2+1,size-1);
-    float z=world_at(q,size).w;
+    int2 size=extent_of(source), q=min(p*2+1,size-1);
+    int2 raster=depth_size();
+    float z=world_at(raster_at(q,size,raster),raster).w;
     float radius=coc(z,size.x);
     float3 sum=tap(source,q,extent_of(source)-1).rgb;
     float weights=1.;
@@ -144,7 +151,7 @@ float4 defocus(int2 p){
             float a=2.399963*float(i);
             float r=abs(radius)*sqrt((i+0.5)/samples);
             int2 xy=clamp(q+int2(round(float2(cos(a),sin(a))*r)),0,size-1);
-            float other=world_at(xy,size).w;
+            float other=world_at(raster_at(xy,size,raster),raster).w;
             // Do not gather across the focus plane or through an occluder.
             float weight=saturate(1.5+abs(coc(other,size.x))-r);
             weight*=radius>0.?smoothstep(0.8,1.,other/z):smoothstep(0.8,1.,z/other);
@@ -290,6 +297,7 @@ void main(uint3 id:SV_DispatchThreadID){
             int2 q=clamp(int2(sun*size)+int2(x,y)*max(1,size.y/240),0,size-1);
             visible+=depth.Load(int3(q,0))>=1.?1.:0.;
         }
+        sun-=tone.zw/float2(size);
         float2 aspect=float2(float(w)/h,1.);
         float2 d=(uv-sun)*aspect;
         float2 ghost=(uv-0.5+0.6*(sun-0.5))*aspect;
@@ -311,14 +319,19 @@ void main(uint3 id:SV_DispatchThreadID){
     float noise=frac(52.982*frac(dot(float2(p)+effect[16].z,float2(0.06711,0.00584))));
     c=saturate(c+effect[18].x*(noise-0.5)*sqrt(saturate(c*(1.-c))));
 #elif defined(POST_BLUR)
-    float4 mv=tap(aux,p,extent_of(aux)-1);
+    int2 raster=depth_size();
+    int2 display=int2(w,h);
+    int2 pixel=raster_at(p,display,raster);
+    float4 mv=tap(aux,pixel,extent_of(aux)-1);
     if(mv.z>0.){
-        float4 pos=world_at(p,depth_size());
+        float4 pos=world_at(pixel,raster);
         float4 worldPos=pos.w>=65504.?float4(pos.xyz-effect[9].xyz,0.):float4(pos.xyz,1.);
         float4 prev=effect[12]*worldPos.x+effect[13]*worldPos.y+effect[14]*worldPos.z+effect[15]*worldPos.w;
         if(prev.w>0.){
-            float2 camera=(prev.xy/prev.w-(2.*uv-1.))*float2(w,h)*0.5;
+            float2 raster_uv=(float2(pixel)+0.5)/float2(raster);
+            float2 camera=(prev.xy/prev.w-(2.*raster_uv-1.))*float2(raster)*0.5;
             float2 v=((mv.xy-camera)*effect[10].x+(camera-effect[16].xy)*effect[10].y)*effect[10].z;
+            v*=float2(display)/float2(raster);
             float speed=length(v);
             if(speed>0.75){
                 v*=min(1.,effect[10].w/speed);
@@ -327,7 +340,7 @@ void main(uint3 id:SV_DispatchThreadID){
                 for(int i=0;i<samples;i++){
                     float t=(i+0.5)/samples-0.5;
                     int2 q=clamp(p+int2(round(v*t)),0,end);
-                    float4 neighbor=tap(aux,q,extent_of(aux)-1);
+                    float4 neighbor=tap(aux,raster_at(q,display,raster),extent_of(aux)-1);
                     float wt=saturate(1.-abs(neighbor.w-mv.w)/max(0.02,mv.w*0.05));
                     wt*=saturate(1.-length(neighbor.xy-mv.xy)/max(4.,length(mv.xy)));
                     c+=tap(source,q,end).rgb*wt;
@@ -341,7 +354,8 @@ void main(uint3 id:SV_DispatchThreadID){
     result[p]=defocus(p);
     return;
 #elif defined(POST_FOCUS)
-    float radius=coc(world_at(p,depth_size()).w,w);
+    int2 raster=depth_size();
+    float radius=coc(world_at(raster_at(p,int2(w,h),raster),raster).w,w);
     float3 sum=0.;float weight=0.;
     int2 start=(p+1)/2-1;
     [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){

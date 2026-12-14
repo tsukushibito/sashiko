@@ -1,6 +1,8 @@
 #![cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 #[path = "support/display.rs"]
 mod display;
+#[path = "camera_exposure/film.rs"]
+mod film;
 #[path = "support/frame_canvas.rs"]
 mod frame_canvas;
 #[path = "../examples/support/output_assets.rs"]
@@ -231,7 +233,7 @@ fn check_camera(
 // Move two coplanar emissive quads together across a stationary camera.
 // The black side can only sample white through the object velocity. A cut
 // or an identity change must remove that streak on the very next draw.
-fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
+fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
     use sashiko_renderer::{
         passes::{post::*, temporal},
         pbr::Transform,
@@ -292,15 +294,32 @@ fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
         };
         let programs =
             sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, read)?;
-        let temporal =
-            temporal::TemporalPrograms::atmosphere_only(format, &read(temporal::MOTION_MODULE)?)?
-                .with_object_motion(
-                format,
-                &read("object_motion.vert")?,
-                &read("object_motion.frag")?,
-                2,
-                &[],
-            )?;
+        let motion = read(temporal::MOTION_MODULE)?;
+        let temporal = if upscale {
+            use temporal::TemporalQuality;
+            let quality = match technique {
+                Technique::Forward => TemporalQuality::High,
+                Technique::ForwardPlus => TemporalQuality::Balanced,
+                Technique::Deferred => TemporalQuality::Performance,
+            };
+            let programs =
+                temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
+                    .with_quality(quality);
+            if technique == Technique::Forward {
+                programs.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
+            } else {
+                programs
+            }
+        } else {
+            temporal::TemporalPrograms::atmosphere_only(format, &motion)?
+        }
+        .with_object_motion(
+            format,
+            &read("object_motion.vert")?,
+            &read("object_motion.frag")?,
+            2,
+            &[],
+        )?;
         let profile = PostProcessProfile::new(
             PostProcessSettings {
                 auto_exposure: false,
@@ -314,6 +333,10 @@ fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
             vec![],
         )?;
         let post = PostProcessPrograms::import(&profile, format, read)?;
+        let choices = [
+            sashiko_renderer::RenderScale::percent(67)?,
+            sashiko_renderer::RenderScale::default(),
+        ];
         let mut renderer = Renderer::headless_with_programs(
             backend,
             camera,
@@ -326,54 +349,79 @@ fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
                     sashiko_renderer::passes::output::SdrOutput::capture(false),
                 )?)
                 .with_display_programs(display::neutral(backend)?)
+                .with_render_scale(sashiko_renderer::RenderScale::percent(if upscale {
+                    50
+                } else {
+                    100
+                })?)
+                .with_render_scale_options(if upscale { &choices } else { &[] })
                 .with_temporal_programs(temporal)
                 .with_post_programs(post)
                 .with_frame_canvas(frame_canvas::load(backend, false, true)?),
-            1.try_into()?,
-            |_| Ok(()),
+            2.try_into()?,
+            |plan| {
+                if upscale {
+                    use sashiko_renderer::core::graph::{ImageDesc, SampleCount};
+                    plan.reserve_raster_pass("reactivity", SampleCount::X1, |pass| {
+                        pass.transient_attachment("mask", ImageDesc::rgba8(32, 32))
+                    })?;
+                }
+                Ok(())
+            },
         )?;
-        for (dx, cut, generation, blurred) in [
-            (-0.5625, false, 0, false),
-            (0., false, 0, true),
-            (-0.5625, false, 0, true),
-            (0., true, 0, false),
-            (-0.5625, false, 0, true),
-            (0., false, 1, false),
-        ] {
-            if cut {
-                renderer.cut_camera(camera.camera)?;
+        if upscale {
+            check_scales(
+                &mut renderer,
+                camera,
+                &mut meshes,
+                &mut mats,
+                &objects,
+                &profile,
+            )?;
+        } else {
+            for (dx, cut, generation, blurred) in [
+                (-0.5625, false, 0, false),
+                (0., false, 0, true),
+                (-0.5625, false, 0, true),
+                (0., true, 0, false),
+                (-0.5625, false, 0, true),
+                (0., false, 1, false),
+            ] {
+                if cut {
+                    renderer.cut_camera(camera.camera)?;
+                }
+                for o in &mut objects {
+                    o.transform =
+                        Transform::new([[1., 0., 0., dx], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
+                    o.motion.as_mut().unwrap().generation = generation;
+                }
+                let mut frame = renderer.begin_frame()?;
+                frame.set_post_process(profile.camera([0.; 3]))?;
+                frame.draw_scene(SceneInput::new(&meshes, &mats, &objects), 1.)?;
+                frame.draw_overlay(&[Layer {
+                    rect: RasterRect::new(0, 0, 1, 1),
+                    clip: None,
+                    paint: Paint::Color([0.25, 0., 0., 1.]),
+                }])?;
+                let ticket = frame.capture_with_exposure()?;
+                let mut rgba = [0; 64 * 64 * 4];
+                assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+                assert_eq!(&rgba[..4], &[137, 0, 0, 255]);
+                let edge = if dx == 0. { 32 } else { 20 };
+                let red = |x: usize| rgba[4 * (32 * 64 + x)];
+                assert!(
+                    red(edge + 8) > 150 && red(edge - 8) < 5,
+                    "flat regions {:?} {:?}",
+                    red(edge + 8),
+                    red(edge - 8)
+                );
+                assert_eq!(
+                    red(edge - 1) > 25,
+                    blurred,
+                    "motion={dx}, cut={cut}, generation={generation}, pixel={}",
+                    red(edge - 1)
+                );
             }
-            for o in &mut objects {
-                o.transform =
-                    Transform::new([[1., 0., 0., dx], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
-                o.motion.as_mut().unwrap().generation = generation;
-            }
-            let mut frame = renderer.begin_frame()?;
-            frame.set_post_process(profile.camera([0.; 3]))?;
-            frame.draw_scene(SceneInput::new(&meshes, &mats, &objects), 1.)?;
-            frame.draw_overlay(&[Layer {
-                rect: RasterRect::new(0, 0, 1, 1),
-                clip: None,
-                paint: Paint::Color([0.25, 0., 0., 1.]),
-            }])?;
-            let ticket = frame.capture_with_exposure()?;
-            let mut rgba = [0; 64 * 64 * 4];
-            assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
-            assert_eq!(&rgba[..4], &[137, 0, 0, 255]);
-            let edge = if dx == 0. { 32 } else { 20 };
-            let red = |x: usize| rgba[4 * (32 * 64 + x)];
-            assert!(
-                red(edge + 8) > 150 && red(edge - 8) < 5,
-                "flat regions {:?} {:?}",
-                red(edge + 8),
-                red(edge - 8)
-            );
-            assert_eq!(
-                red(edge - 1) > 25,
-                blurred,
-                "motion={dx}, cut={cut}, generation={generation}, pixel={}",
-                red(edge - 1)
-            );
         }
         let mut rt = renderer.into_runtime()?;
         meshes.release_gpu(&mut rt)?;
@@ -383,18 +431,144 @@ fn check_motion(backend: RuntimeConfig) -> PipelineResult<()> {
     Ok(())
 }
 
+// Switch the raster grid while accepted frames and captures are in
+// flight. The stable edge should not acquire a trail, and a HUD patch
+// at the lower right must remain a single unfiltered display pixel.
+fn check_scales(
+    renderer: &mut Renderer,
+    camera: CameraView,
+    meshes: &mut Meshes,
+    mats: &mut Materials,
+    objects: &[RenderObject],
+    profile: &sashiko_renderer::passes::post::PostProcessProfile,
+) -> PipelineResult<()> {
+    use sashiko_renderer::RenderScale;
+    let half = RenderScale::percent(50)?;
+    let medium = RenderScale::percent(67)?;
+    let full = RenderScale::default();
+    assert_eq!(renderer.render_extent(), [32, 32]);
+    assert!(
+        renderer
+            .set_render_scale(RenderScale::percent(55)?)
+            .is_err()
+    );
+    assert_eq!(renderer.render_extent(), [32, 32]);
+    let mut display = camera.extent;
+    for i in 0..13 {
+        if i == 4 {
+            renderer.cut_camera(camera.camera)?;
+        } else if i == 7 {
+            renderer.set_scene_extent(Some([39, 35]), SceneAssets::new(meshes, mats, objects))?;
+            assert!(renderer.set_render_scale(medium).is_err());
+        } else if i == 8 {
+            renderer.set_scene_extent(None, SceneAssets::new(meshes, mats, objects))?;
+        } else if i == 10 {
+            display = [69, 59];
+            renderer.reconfigure(
+                CameraView {
+                    extent: display,
+                    ..camera
+                },
+                SceneAssets::new(meshes, mats, objects),
+            )?;
+        }
+        let [w, h] = display;
+        let mut pending = Vec::new();
+        for j in 0..2 {
+            let expected = if i == 7 {
+                [39, 35]
+            } else {
+                let choice = [half, medium, full][(2 * i + j) % 3];
+                renderer.set_render_scale(choice)?;
+                choice.extent(display)
+            };
+            assert_eq!(renderer.render_extent(), expected);
+            if i == 3 && j == 1 {
+                let mut cancelled = renderer.begin_frame()?;
+                cancelled.draw_scene(SceneInput::new(meshes, mats, objects), 1.)?;
+            }
+            let mut frame = renderer.begin_frame()?;
+            assert_eq!(frame.scene_view().extent, expected);
+            assert_eq!(frame.output_extent(), display);
+            let mask = if i == 1 && j == 1 {
+                use sashiko_renderer::core::graph::{
+                    Attachment, ImageDesc, LoadOp, RasterAttachments, StoreOp,
+                };
+                let g = frame.graph();
+                let mask = g.image("mask", ImageDesc::rgba8(32, 32))?;
+                g.attachment_pass(
+                    "reactivity",
+                    RasterAttachments {
+                        colors: &[Attachment {
+                            view: g.image_view(mask, 0, 0)?,
+                            load: LoadOp::Clear([1., 0., 0., 0.]),
+                            store: StoreOp::Store,
+                        }],
+                        depth: None,
+                        color_resolves: &[],
+                    },
+                )?;
+                frame.set_temporal_reactivity(mask)?;
+                Some(mask)
+            } else {
+                None
+            };
+            frame.set_post_process(profile.camera([0.; 3]))?;
+            frame.draw_scene(SceneInput::new(meshes, mats, objects), 1.)?;
+            if let Some(mask) = mask {
+                assert!(frame.set_temporal_reactivity(mask).is_err());
+            }
+            frame.draw_overlay(&[Layer {
+                rect: RasterRect::new(w - 1, h - 1, 1, 1),
+                clip: None,
+                paint: Paint::Color([0.25, 0., 0., 1.]),
+            }])?;
+            let ticket = frame.capture_with_exposure()?;
+            assert_eq!(ticket.extent(), display);
+            pending.push(ticket);
+        }
+        let mut rgba = vec![0; (w * h * 4) as usize];
+        for ticket in pending {
+            assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+            assert_eq!(&rgba[rgba.len() - 4..], &[137, 0, 0, 255]);
+            let red = |x: u32| rgba[(4 * ((h / 2) * w + x)) as usize];
+            assert!(
+                red(w / 2 - 4) < 5 && red(w / 2 + 4) > 150,
+                "frame {i} left {} right {}",
+                red(w / 2 - 4),
+                red(w / 2 + 4)
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_object_motion() -> PipelineResult<()> {
-    check_motion(RuntimeConfig::Vulkan(Default::default()))
+    check_motion(RuntimeConfig::Vulkan(Default::default()), false)
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires Vulkan"]
+fn vulkan_dynamic_temporal_resolution() -> PipelineResult<()> {
+    check_motion(RuntimeConfig::Vulkan(Default::default()), true)
 }
 
 #[cfg(all(windows, feature = "d3d12"))]
 #[test]
 #[ignore = "requires D3D12"]
 fn d3d12_object_motion() -> PipelineResult<()> {
-    check_motion(RuntimeConfig::D3D12(Default::default()))
+    check_motion(RuntimeConfig::D3D12(Default::default()), false)
+}
+
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires D3D12"]
+fn d3d12_dynamic_temporal_resolution() -> PipelineResult<()> {
+    check_motion(RuntimeConfig::D3D12(Default::default()), true)
 }
 
 #[cfg(feature = "vulkan")]

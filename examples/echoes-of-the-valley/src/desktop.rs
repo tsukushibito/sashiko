@@ -27,6 +27,7 @@ mod geometry;
 mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
+mod resolution;
 #[cfg(feature = "review")]
 pub(crate) mod review;
 mod scene;
@@ -99,6 +100,7 @@ impl Profile {
 struct Session {
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
+    budget: Option<resolution::Budget>,
     view: scene::View,
     hud: hud::Hud,
     menu: Menu,
@@ -447,7 +449,18 @@ impl WindowGame<Controls> for Session {
             {
                 return Err("GPU profile drain timed out".into());
             }
-            profile.poll(&mut self.renderer);
+            if let (Some(timing), Some(control)) =
+                (profile.poll(&mut self.renderer), &mut self.budget)
+            {
+                control.observe(&mut self.renderer, timing)?;
+            }
+        }
+        if let Some(control) = &mut self.budget {
+            // Without the explicit benchmark, consume only retired GPU
+            // timestamps. Streaming, present and the next draw may overlap.
+            while let Some(metrics) = self.renderer.take_graph_profile() {
+                control.observe(&mut self.renderer, metrics.gpu)?;
+            }
         }
         #[cfg(feature = "capture")]
         {
@@ -557,6 +570,7 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return Err("build with --features review for a world review session".into());
     }
+    let reconstruction = resolution::Settings::parse(&args)?;
     let auto = has("--tour") || has("--replay") || has("--record");
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
@@ -692,10 +706,11 @@ pub fn run() -> Result<()> {
     };
     let host = WindowHost::open(
         "残響の谷    /    ECHOES OF THE VALLEY",
-        if has("--small") {
-            [1280, 720]
-        } else {
-            [1920, 1080]
+        match (has("--small"), has("--4k")) {
+            (false, false) => [1920, 1080],
+            (true, false) => [1280, 720],
+            (false, true) => [3840, 2160],
+            (true, true) => return Err("--small conflicts with --4k".into()),
         },
         controls,
         Duration::from_secs(20),
@@ -803,7 +818,7 @@ pub fn run() -> Result<()> {
         backend,
         window_config,
         camera,
-        has("--fxaa"),
+        &reconstruction,
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),
         !has("--no-vfx"),
@@ -850,6 +865,7 @@ pub fn run() -> Result<()> {
     #[cfg(not(all(feature = "qa", feature = "capture")))]
     let sound = live_audio();
     let mut session = Session {
+        budget: reconstruction.budget,
         native,
         renderer,
         view,
@@ -906,6 +922,9 @@ pub fn run() -> Result<()> {
             .renderer
             .prepare_capture(session.view.assets(), false)?;
     }
+    if session.budget.is_some() {
+        session.renderer.set_graph_profiling(true)?;
+    }
     #[cfg(feature = "capture")]
     if has("--gpu-profile") {
         let count = limit.ok_or("--gpu-profile requires --frames")?;
@@ -951,6 +970,11 @@ pub fn run() -> Result<()> {
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {
         use sashiko_renderer::core::profiling::GpuTiming;
+        println!(
+            "final render resolution {:?} to {:?}",
+            session.renderer.render_extent(),
+            session.size
+        );
         for (graph, _) in profile.finish(session.frames as usize)? {
             let GpuTiming::Available { elapsed, .. } = graph.gpu else {
                 return Err("missing GPU graph time".into());
@@ -971,6 +995,9 @@ pub fn run() -> Result<()> {
     session.view.drain(&mut session.renderer)?;
     #[cfg(feature = "capture")]
     session.view.report();
+    if let Some(budget) = &session.budget {
+        budget.report();
+    }
     let mut rt = session.renderer.into_runtime()?;
     session.view.close(&mut rt)?;
     validation(rt)?;

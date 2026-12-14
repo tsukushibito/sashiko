@@ -97,13 +97,18 @@ impl WindowTimings {
         }
     }
 
-    pub fn poll(&mut self, renderer: &mut WindowRenderer) {
-        if let Some(graph) = renderer.take_graph_profile() {
+    /// Drain completions and return the newest graph interval for
+    /// consumers such as dynamic resolution, without reading a query twice.
+    pub fn poll(&mut self, renderer: &mut WindowRenderer) -> Option<GpuTiming> {
+        let mut latest = None;
+        while let Some(graph) = renderer.take_graph_profile() {
+            latest = Some(graph.gpu);
             self.graph.push(graph);
         }
         while let Some(present) = renderer.take_presentation_profile() {
             self.presentation.push(present.gpu);
         }
+        latest
     }
 
     /// Call after draining both the renderer and presenter.
