@@ -1,14 +1,35 @@
 """Validation of the player interface without a desktop or a sound device."""
 import base64
 import io
+import queue
 import unittest
 import wave
+from unittest.mock import patch
 
 from media import Clip, MediaSession, SIZE, Sample, present
 from play import BadChoice, Play, plan
+from valley import Valley
 
 
 class PlayTest(unittest.TestCase):
+    def test_only_window_startup_allows_a_slow_reply(self):
+        def delayed(timeout):
+            if timeout < 75:
+                raise queue.Empty
+            return '{"id":"1","ok":true,"result":{"ready":true}}'
+
+        with patch("valley.subprocess.Popen") as launch:
+            launch.return_value.stdout = io.StringIO()
+            launch.return_value.wait.return_value = 0
+            with Valley("game", ["--small"]) as game, patch.object(game.responses, "get", delayed):
+                self.assertTrue(game.call("hello")["ready"])
+                with self.assertRaisesRegex(TimeoutError, "step"):
+                    game.call("step", ticks=1)
+            launch.return_value.stdout = io.StringIO()
+            with Valley("game") as game, patch.object(game.responses, "get", delayed):
+                with self.assertRaisesRegex(TimeoutError, "hello"):
+                    game.call("hello")
+
     def test_hold_transitions_do_not_retrigger_keys(self):
         command = dict(hold=["up", "run"], tap=["jump"], look=[-30, 4], ticks=8)
         ticks, fps, held, events, look, _ = plan(command, {"up", "left"})

@@ -60,7 +60,8 @@ class Valley:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-            raise
+            if not exc[0]:
+                raise
         finally:
             self.reader.join(timeout=2)
             self.process.stdout.close()
@@ -76,7 +77,13 @@ class Valley:
     def receive(self, ident, op):
         if self.overflow.is_set():
             raise RuntimeError("inspector exceeded the response limit")
-        line = self.responses.get(timeout=60)
+        # The window prepares the renderer and scene before reading stdin.
+        startup = self.expect_window and op == "hello" and self.counter == 1
+        timeout = 180 if startup else 60
+        try:
+            line = self.responses.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError(f"no inspector reply to {op} within {timeout}s") from None
         if line is None:
             raise RuntimeError(f"unexpected EOF waiting for {op}")
         message = json.loads(line)

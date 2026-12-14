@@ -178,6 +178,7 @@ python -B -u tools/inspect/play.py $game --assets "$run/game" --view frames --go
 python -B tools/inspect/play.py $game --assets "$run/game" --qa --auto
 ```
 
+起動時は描画とシーンの準備を待ちます。画面付きの初回 `hello` は最大 180 秒、以後は 1 応答あたり最大 60 秒です。
 最初の `ready` で使える操作名を確認します。標準入力から JSON を 1 行送り、次の応答を待ちます。
 Astra などから使うときは親プロセスが標準入出力をパイプでつなぎ、応答のデータ URL を
 画像・動画・音声の入力に渡します。Base64 を会話本文やログに出しません。
