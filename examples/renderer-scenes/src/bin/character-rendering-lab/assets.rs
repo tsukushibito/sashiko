@@ -1,10 +1,13 @@
-use super::{PipelineResult, Shot, WAIT};
+use super::{Model, PipelineResult, Shot, Variant, WAIT};
+use glam::{Mat4, Quat, Vec3};
 use sashiko_asset::AssetPackage;
 use sashiko_renderer::{
     core::{graph::ImageDesc, runtime::ManagedImage},
-    material::{AlphaMode, MaterialTexture, Materials, PbrParams},
+    material::{
+        AlphaMode, CharacterControls, EyeParams, MaterialTexture, Materials, PbrParams, SkinParams,
+    },
     mesh::{MeshCapacity, MeshData, Meshes},
-    pbr::PbrVertex,
+    pbr::{PbrVertex, Transform},
     pipeline::{AssetPreparation, EnvironmentMaps, RenderObject, SceneAssets, SceneRenderer},
 };
 use serde::Deserialize;
@@ -62,7 +65,7 @@ impl Geometry {
             (size + 4 * self.indices) as u64,
         )?;
         let mut vertices = Vec::with_capacity(self.vertices);
-        for chunk in data[..size].chunks_exact(48) {
+        for chunk in data[..size].as_chunks::<48>().0 {
             let mut floats = chunk
                 .as_chunks::<4>()
                 .0
@@ -112,6 +115,20 @@ impl Studio {
             let mat = materials.create_pbr(paint(name))?;
             parts.push(RenderObject::new(handle, mat));
         }
+        for (index, name) in PARTS.into_iter().enumerate() {
+            let mut object = parts[index];
+            object.material = match name {
+                "ira" | "lee" => materials.create_skin(SkinParams::default())?,
+                "eyeL" | "eyeR" => materials.create_eye(EyeParams::default())?,
+                _ => {
+                    let mut hair = paint(name);
+                    hair.factors.alpha_mode = AlphaMode::Blend;
+                    object.casts_shadow = false;
+                    materials.create_pbr(hair)?
+                }
+            };
+            parts.push(object);
+        }
         Ok(Self {
             meshes,
             materials,
@@ -122,7 +139,9 @@ impl Studio {
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {
-        SceneAssets::new(&mut self.meshes, &mut self.materials, &self.parts)
+        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.parts);
+        assets.reserve_pbr_instances(10);
+        assets
     }
 
     pub fn images(&self) -> PipelineResult<Vec<(String, ImageDesc)>> {
@@ -169,7 +188,9 @@ impl Studio {
                 .ok_or("texture upload timeout")?;
             self.textures.insert(name, owner);
         }
-        for (part, name) in self.parts.iter().zip(PARTS) {
+        for (index, name) in PARTS.into_iter().enumerate() {
+            let part = self.parts[index];
+            let specialized = self.parts[index + PARTS.len()].material;
             let mut params = paint(name);
             let surface = match name {
                 "eyeL" | "eyeR" => "eye",
@@ -190,6 +211,42 @@ impl Studio {
                 params.textures.normal = map(&format!("{surface}-normal"))?;
             }
             self.materials.update_pbr(part.material, params)?;
+            let geometry = &self.manifest.meshes[name];
+            match name {
+                "ira" | "lee" => self.materials.update_skin(
+                    specialized,
+                    SkinParams {
+                        albedo: map(name)?,
+                        normal_curvature: map(&format!("{name}-normal"))?,
+                        diffusion_lut: map("diffusion")?,
+                        transmission_specular: map(&format!("{name}-deep"))?,
+                        metres_per_uv: geometry.metres_per_uv,
+                        ..SkinParams::default()
+                    },
+                )?,
+                "eyeL" | "eyeR" => self.materials.update_eye(
+                    specialized,
+                    EyeParams {
+                        sclera: map("sclera")?,
+                        normal: map("eye-normal")?,
+                        iris: map("iris")?,
+                        contact: map(if name == "eyeL" {
+                            "contactL"
+                        } else {
+                            "contactR"
+                        })?,
+                        center: geometry.pivot,
+                        metres_per_uv: geometry.metres_per_uv,
+                        ..EyeParams::default()
+                    },
+                )?,
+                _ => {
+                    let mut hair = paint(name);
+                    hair.factors.alpha_mode = AlphaMode::Blend;
+                    hair.textures.base_color = map(name)?;
+                    self.materials.update_pbr(specialized, hair)?;
+                }
+            }
         }
         self.materials.collect_gpu(renderer.runtime())?;
         renderer.prepare_assets(self.assets())?;
@@ -207,6 +264,71 @@ impl Studio {
             yaw_radians: 0.,
         }
     }
+
+    pub fn pose<'a>(
+        &self,
+        shot: &Shot,
+        out: &'a mut [RenderObject; 15],
+    ) -> PipelineResult<&'a [RenderObject]> {
+        if !(1..=3).contains(&shot.heads) {
+            return Err("expected one to three heads".into());
+        }
+        let parts = match shot.model {
+            Model::Ira => 0..5,
+            Model::Lee => 5..6,
+        };
+        let offset = if shot.variant == Variant::Pbr {
+            0
+        } else {
+            PARTS.len()
+        };
+        let mut settings = CharacterControls::default();
+        settings.diffusion = shot.diffusion;
+        settings.transmission = shot.transmission;
+        settings.dual_lobe = shot.dual_lobe;
+        settings.refraction = shot.variant == Variant::Extended && shot.refraction;
+        settings.eyelid_contact = shot.variant == Variant::Extended && shot.contact;
+        let mut count = 0;
+        for i in 0..shot.heads {
+            let translation = Vec3::X * (i as f32 - (shot.heads - 1) as f32 * 0.5) * 0.27;
+            for index in parts.clone() {
+                let selected = if matches!(index, 3 | 4) {
+                    if shot.masked { 0 } else { PARTS.len() }
+                } else {
+                    offset
+                };
+                let mut part = self.parts[selected + index];
+                let mut transform = Mat4::from_translation(translation);
+                part.character = settings;
+                if matches!(index, 1 | 2) {
+                    let pivot = Vec3::from(self.manifest.meshes[PARTS[index]].pivot);
+                    let angle = if let Some(point) = shot.fixation {
+                        let relative = Vec3::from(point) - pivot - translation;
+                        if relative.z <= 0. {
+                            return Err("fixation must be in front of the face".into());
+                        }
+                        [
+                            relative.x.atan2(relative.z),
+                            relative.y.atan2(relative.x.hypot(relative.z)),
+                        ]
+                    } else {
+                        shot.gaze.map(f32::to_radians)
+                    };
+                    let rotation = Quat::from_rotation_y(angle[0].clamp(-0.55, 0.55))
+                        * Quat::from_rotation_x(-angle[1].clamp(-0.35, 0.35));
+                    transform *= Mat4::from_translation(pivot)
+                        * Mat4::from_quat(rotation)
+                        * Mat4::from_translation(-pivot);
+                    part.character = settings.with_eye(shot.pupil, rotation.to_array())?;
+                }
+                part.transform =
+                    Transform::new(std::array::from_fn(|i| transform.row(i).to_array()))?;
+                out[count] = part;
+                count += 1;
+            }
+        }
+        Ok(&out[..count])
+    }
 }
 
 fn pixel(rgb: [f32; 3]) -> Vec<u8> {
@@ -219,10 +341,13 @@ fn pixel(rgb: [f32; 3]) -> Vec<u8> {
 fn paint(name: &str) -> PbrParams {
     let mut p = PbrParams::default();
     p.factors.roughness = match name {
-        "eyeL" | "eyeR" => 0.16,
+        "eyeL" | "eyeR" => {
+            p.factors.normal_scale = 0.05;
+            0.16
+        }
         "brows" | "lashes" => {
             p.factors.alpha_mode = AlphaMode::Mask;
-            p.factors.alpha_cutoff = 0.32;
+            p.factors.alpha_cutoff = if name == "brows" { 0.38 } else { 0.415 };
             p.factors.double_sided = true;
             0.75
         }

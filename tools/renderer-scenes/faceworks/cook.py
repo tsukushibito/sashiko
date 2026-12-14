@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 from shots import conditions
+from optics import diffusion_table, lid_contact
 
 
 def unit(v):
@@ -186,15 +187,19 @@ class Package:
         else:
             transmission[:, :, 3] = round(255 * .05)
         self.texture(name + "-deep", transmission)
+        return vertices, tri
 
     def build(self):
         ira, lee = Path("DigitalIra"), Path("LPSHead")
-        self.head("ira", ira, "HumanHead.obj", "00_diffuse_albedo.bmp",
+        head = self.head("ira", ira, "HumanHead.obj", "00_diffuse_albedo.bmp",
                   "00_specular_normal_tangent.bmp", "HumanHead_deepscatter.bmp",
                   "00_specular_albedo.bmp")
         self.head("lee", lee, "head.obj", "lambertian.jpg", "normal.bmp", "deepscatter.bmp")
         for side in ("L", "R"):
             self.mesh("eye" + side, ira / f"Eye{side}.obj")
+            center = self.meshes["eye" + side]["pivot"]
+            self.texture("contact" + side, lid_contact(head, center), "linear")
+        self.texture("diffusion", diffusion_table(), "linear")
         for detail in ("brows", "lashes"):
             self.mesh(detail, ira / f"{detail.title()}.obj")
             self.texture(detail, image(ira / f"{detail}.dds"))

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import lru_cache
 import json
-from math import asin, atan2, cos, exp, sin
+from math import asin, atan2, cos, exp, radians, sin, tan
 from pathlib import Path
 import subprocess
 import tkinter as tk
@@ -33,6 +33,13 @@ def orbit(shot, dx, dy, pan=False, zoom=0):
     direction = np.array([sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)])
     eye = center + direction * np.clip(distance * exp(-zoom * .11), .025, 3.6)
     return dict(shot, target=center.tolist(), eye=eye.tolist())
+
+
+def fixation(pivots, gaze, distance):
+    """Converge both eyes on a point in front of the midpoint of their sockets."""
+    x, y = map(radians, gaze)
+    direction = np.array([tan(x), tan(y) / cos(x), 1.0])
+    return (np.mean(pivots, axis=0) + direction * distance).tolist()
 
 
 @lru_cache(maxsize=1)
@@ -97,7 +104,9 @@ class Renderer:
 
     def render(self, shot, baseline, ref):
         a = self.frame(shot)
-        if baseline == "NVIDIA":
+        if baseline is None:
+            b = a
+        elif baseline == "NVIDIA":
             b = self.reference(ref)
         elif baseline == "PBR":
             b = self.frame(dict(shot, name="", variant="pbr"))
@@ -114,13 +123,14 @@ class Studio:
         self.closing = False
         manifest = json.loads((args.work / "assets/heads.json").read_bytes())
         self.shots = {s["name"]: s for s in manifest["shots"]}
+        self.pivots = [manifest["meshes"][eye]["pivot"] for eye in ("eyeL", "eyeR")]
         root.title(f"Sashiko   /   Character rendering lab     {args.api}  ·  {args.technique}")
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(side="top", fill="x")
         self.preset = self.select(toolbar, "Camera + key", list(self.shots), 19, self.reset)
         self.variant = self.select(toolbar, "A", ["extended", "skin", "pbr"], 10, self.request)
         self.baseline = self.select(toolbar, "B", ["PBR", "NVIDIA", "Skin"], 9, self.request)
-        self.mode = self.select(toolbar, "Show", ["A", "B", "Split", "Difference"], 11, self.blend)
+        self.mode = self.select(toolbar, "Show", ["A", "B", "Split", "Difference"], 11, self.request)
         ttk.Button(toolbar, text="Reset", command=self.reset).pack(side="left", padx=5)
         self.save = ttk.Button(toolbar, text="Save A", command=self.snapshot)
         self.save.pack(side="left")
@@ -133,6 +143,7 @@ class Studio:
                 ("Key azimuth", -3.14, 3.14, .7), ("Key elevation", -1.56, 1.56, .4),
                 ("Key power", 0, 4, 1), ("Ambient", 0, 4, 1),
                 ("Gaze X°", -25, 25, 0), ("Gaze Y°", -15, 15, 0), ("Pupil", 0, .85, .5),
+                ("Focus distance (m)", .18, 3, .75),
                 ("Split", 0, 1, .5)]:
             row = ttk.Frame(controls)
             row.pack(fill="x")
@@ -147,10 +158,13 @@ class Studio:
             variable.trace_add("write", refresh)
             ttk.Scale(controls, variable=variable, from_=low, to=high, length=186).pack(fill="x")
             self.sliders[label] = variable
+        self.converge = tk.BooleanVar(value=False)
+        ttk.Checkbutton(controls, text="Converge on target", variable=self.converge,
+                        command=self.request).pack(anchor="w")
         self.effects = {}
         for label, key in [("Skin diffusion", "diffusion"), ("Transmission", "transmission"),
                            ("Second lobe", "dual_lobe"), ("Refraction", "refraction"),
-                           ("Eyelid contact", "contact")]:
+                           ("Eyelid contact", "contact"), ("Mask brows / lashes", "masked")]:
             var = tk.BooleanVar(value=True)
             ttk.Checkbutton(controls, text=label, variable=var, command=self.request).pack(anchor="w")
             self.effects[key] = var
@@ -181,10 +195,11 @@ class Studio:
 
     def reset(self, *_):
         self.shot = dict(self.shots[self.preset.get()], name="")
-        for var, x in zip(self.sliders.values(), [*self.shot["light"], 1, 0, 0, .5, .5]):
+        self.converge.set(False)
+        for var, x in zip(self.sliders.values(), [*self.shot["light"], 1, 0, 0, .5, .75, .5], strict=True):
             var.set(x)
-        for var in self.effects.values():
-            var.set(True)
+        for key, var in self.effects.items():
+            var.set(key != "masked")
         self.request()
 
     def request(self, *_):
@@ -204,9 +219,10 @@ class Studio:
         self.request()
 
     def settings(self):
-        yaw, pitch, energy, sky, x, y, pupil, _ = [v.get() for v in self.sliders.values()]
+        yaw, pitch, energy, sky, x, y, pupil, distance, _ = [v.get() for v in self.sliders.values()]
+        point = fixation(self.pivots, [x, y], distance) if self.converge.get() else None
         return dict(self.shot, name=self.capture, variant=self.variant.get(),
-                    light=[yaw, pitch, energy], ambient=sky, gaze=[x, y], pupil=pupil,
+                    light=[yaw, pitch, energy], ambient=sky, gaze=[x, y], pupil=pupil, fixation=point,
                     **{key: v.get() for key, v in self.effects.items()})
 
     def snapshot(self, *_):
@@ -248,10 +264,11 @@ class Studio:
             self.message = ("Saved captures/" + self.capture if self.saving else
                             "Left drag: orbit   ·   Right drag: pan   ·   Wheel: zoom   ·   "
                             "Split: B on left   ·   Difference: 4× display RGB")
-            if self.baseline.get() == "NVIDIA":
+            baseline = None if self.mode.get() == "A" else self.baseline.get()
+            if baseline == "NVIDIA":
                 self.message += "   ·   NVIDIA stays at preset " + self.preset.get()
             self.capture = ""
-            self.active = self.executor.submit(self.renderer.render, shot, self.baseline.get(), self.preset.get())
+            self.active = self.executor.submit(self.renderer.render, shot, baseline, self.preset.get())
         if self.closing and self.active is None:
             self.root.destroy()
         else:

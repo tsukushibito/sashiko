@@ -393,6 +393,7 @@ impl StandardPipeline {
                         _ => None,
                     };
                     self.connected.push(Draw {
+                        character: obj.character,
                         lightmap,
                         transform: (obj.transform != Transform::IDENTITY).then_some(obj.transform),
                         sort_center: obj.sort_center.unwrap_or_else(|| mesh.bounds.center()),

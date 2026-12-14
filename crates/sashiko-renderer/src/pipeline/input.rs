@@ -14,6 +14,7 @@ pub struct Mesh {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
+    pub character: crate::material::CharacterControls,
     pub lightmap: Option<crate::pbr::DrawLightmap>,
     pub mesh: Mesh,
     pub material: MaterialHandle,
@@ -63,6 +64,7 @@ impl Draw {
 
     pub fn new(mesh: Mesh, material: MaterialHandle) -> Self {
         Self {
+            character: Default::default(),
             mesh,
             lightmap: None,
             material,

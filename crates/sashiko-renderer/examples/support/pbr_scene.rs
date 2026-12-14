@@ -391,6 +391,7 @@ pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Con
     let limits = SceneLimits {
         max_indirect_shadow_capsules: 0,
         max_lightmapped_draws: 0,
+        max_character_draws: 0,
         frames_in_flight,
         max_draws: count,
         max_materials: {

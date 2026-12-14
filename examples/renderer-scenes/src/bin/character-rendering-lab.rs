@@ -1,6 +1,8 @@
 //! Headless render, capture and interactive preview host for the character studio.
 #[path = "character-rendering-lab/assets.rs"]
 mod assets;
+#[path = "character-rendering-lab/benchmark.rs"]
+mod benchmark;
 #[path = "character-rendering-lab/capture.rs"]
 mod capture;
 
@@ -9,11 +11,11 @@ use glam::{Mat4, Vec3};
 use sashiko_asset::AssetPackage;
 use sashiko_renderer::{
     core::{
-        graph::ImageDesc,
-        runtime::{Runtime, RuntimeConfig},
+        graph::{ImageDesc, PassHandle},
+        runtime::{FrameId, Runtime, RuntimeConfig},
     },
     passes::pbr::PbrShaderAssets,
-    pbr::{Bounds, Projection, ShadowSettings, Sun, ViewInput},
+    pbr::{Bounds, LocalLight, PointLight, Projection, ShadowSettings, Sun, ViewInput},
     pipeline::{
         CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneInput,
         SceneRenderer, StandardConfig, Technique, ViewId,
@@ -31,6 +33,15 @@ enum Model {
     Lee,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Variant {
+    Pbr,
+    Skin,
+    #[default]
+    Extended,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct Shot {
     name: String,
@@ -41,6 +52,37 @@ struct Shot {
     light: [f32; 3],
     #[serde(default = "one")]
     ambient: f32,
+    #[serde(default)]
+    variant: Variant,
+    #[serde(default)]
+    gaze: [f32; 2],
+    #[serde(default)]
+    fixation: Option<[f32; 3]>,
+    #[serde(default = "neutral")]
+    pupil: f32,
+    #[serde(default = "enabled")]
+    diffusion: bool,
+    #[serde(default = "enabled")]
+    transmission: bool,
+    #[serde(default = "enabled")]
+    dual_lobe: bool,
+    #[serde(default = "enabled")]
+    refraction: bool,
+    #[serde(default = "enabled")]
+    contact: bool,
+    #[serde(default)]
+    masked: bool,
+    #[serde(default = "single")]
+    heads: usize,
+}
+fn neutral() -> f32 {
+    0.5
+}
+fn single() -> usize {
+    1
+}
+fn enabled() -> bool {
+    true
 }
 fn one() -> f32 {
     1.
@@ -96,11 +138,53 @@ struct Options {
     technique: Technique,
     api: String,
     filter: String,
+    variant: Variant,
     extent: [u32; 2],
     preview: bool,
+    replay: Option<Shot>,
+    bench: bool,
+    frames: usize,
+    warmup: usize,
+    repeats: usize,
+    lights: Vec<LocalLight>,
+    shadows: bool,
+    blended: bool,
 }
 
 impl Options {
+    fn light() -> PipelineResult<LocalLight> {
+        Ok(LocalLight::Point(PointLight::from_candela(
+            [-0.16, 0.14, 0.22],
+            0.62,
+            [0.76, 0.88, 1.0],
+            0.08,
+        )?))
+    }
+
+    fn technique_name(&self) -> &'static str {
+        match self.technique {
+            Technique::Forward => "forward",
+            Technique::ForwardPlus => "forward-plus",
+            Technique::Deferred => "deferred",
+        }
+    }
+
+    fn technique_from(name: &str) -> PipelineResult<Technique> {
+        Ok(match name {
+            "forward" => Technique::Forward,
+            "forward-plus" => Technique::ForwardPlus,
+            "deferred" => Technique::Deferred,
+            _ => return Err("expected forward, forward-plus or deferred".into()),
+        })
+    }
+
+    fn size(width: u32) -> PipelineResult<[u32; 2]> {
+        if !(160..=3840).contains(&width) || !width.is_multiple_of(16) {
+            return Err("expected width 160..3840 divisible by 16".into());
+        }
+        Ok([width, width * 9 / 16])
+    }
+
     fn parse() -> PipelineResult<Self> {
         let mut values = std::env::args().skip(1);
         let mut assets = None;
@@ -110,41 +194,108 @@ impl Options {
         let mut filter = String::new();
         let mut extent = [1920, 1080];
         let mut preview = false;
+        let mut replay = None;
+        let mut custom = false;
+        let mut bench = false;
+        let mut frames = 600;
+        let mut warmup = 120;
+        let mut repeats = 3;
+        let mut shadows = true;
+        let mut blended = true;
+        let mut lights = Vec::new();
+        let mut variant = Variant::Extended;
         while let Some(key) = values.next() {
-            if key == "--preview" {
-                preview = true;
-                continue;
+            custom |= !matches!(key.as_str(), "--assets" | "--output" | "--replay");
+            match key.as_str() {
+                "--preview" => {
+                    preview = true;
+                    continue;
+                }
+                "--bench" => {
+                    bench = true;
+                    continue;
+                }
+                "--no-shadows" => {
+                    shadows = false;
+                    continue;
+                }
+                "--mask" => {
+                    blended = false;
+                    continue;
+                }
+                "--lamp" => {
+                    if !lights.is_empty() {
+                        return Err("only one studio lamp is available".into());
+                    }
+                    lights.push(Self::light()?);
+                    continue;
+                }
+                _ => {}
             }
             let value = values.next().ok_or("expected flag value")?;
             match key.as_str() {
                 "--assets" => assets = Some(PathBuf::from(value)),
+                "--replay" => replay = Some(PathBuf::from(value)),
+                "--frames" => frames = value.parse()?,
+                "--warmup" => warmup = value.parse()?,
+                "--repeats" => repeats = value.parse()?,
                 "--output" => output = Some(PathBuf::from(value)),
-                "--technique" => {
-                    technique = match value.as_str() {
-                        "forward" => Technique::Forward,
-                        "forward-plus" => Technique::ForwardPlus,
-                        "deferred" => Technique::Deferred,
-                        _ => return Err("expected forward, forward-plus or deferred".into()),
-                    }
-                }
+                "--technique" => technique = Self::technique_from(&value)?,
                 "--api" => api = value,
-                "--shot" => filter = value,
-                "--width" => {
-                    let w: u32 = value.parse()?;
-                    if !(160..=3840).contains(&w) || !w.is_multiple_of(16) {
-                        return Err("expected width 160..3840 divisible by 16".into());
+                "--variant" => {
+                    variant = match value.as_str() {
+                        "pbr" => Variant::Pbr,
+                        "skin" => Variant::Skin,
+                        "extended" => Variant::Extended,
+                        _ => return Err("expected pbr, skin or extended".into()),
                     }
-                    extent = [w, w * 9 / 16];
                 }
+                "--shot" => filter = value,
+                "--width" => extent = Self::size(value.parse()?)?,
                 _ => return Err(format!("unknown option: {key}").into()),
             }
         }
+        if (preview && bench)
+            || !(1..=100000).contains(&frames)
+            || !(1..=100).contains(&repeats)
+            || warmup > 100000
+        {
+            return Err("invalid measurement parameters or conflicting modes".into());
+        }
+        let replay = if let Some(path) = replay {
+            if custom {
+                return Err("use --replay with --assets and --output only".into());
+            }
+            let capture: capture::Recipe = serde_json::from_reader(std::fs::File::open(path)?)?;
+            api = capture.api;
+            technique = Self::technique_from(&capture.technique)?;
+            extent = Self::size(capture.extent[0])?;
+            if extent != capture.extent {
+                return Err("unsupported aspect ratio".into());
+            }
+            shadows = capture.shadows;
+            if capture.lamp {
+                lights.push(Self::light()?);
+            }
+            Some(capture.shot)
+        } else {
+            None
+        };
         Ok(Self {
             package: assets.ok_or("--assets required")?,
+            replay,
+            frames,
+            warmup,
+            repeats,
+            bench,
+            lights,
+            shadows,
+            blended,
             output: output.ok_or("--output required")?,
             technique,
             api,
             filter,
+            variant,
             extent,
             preview,
         })
@@ -194,58 +345,102 @@ fn build(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../crates/sashiko-renderer/standard-shaders")
         });
-    let programs = GeometryPrograms::import(options.technique, format, false, |name| {
-        Ok(std::fs::read(
-            root.join(format.asset_directory())
-                .join(format!("{name}.{}", format.extension())),
-        )?)
-    })?;
+    let programs = GeometryPrograms::import(
+        options.technique,
+        format,
+        !options.lights.is_empty(),
+        |name| {
+            Ok(std::fs::read(
+                root.join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        },
+    )?;
     let shaders = PbrShaderAssets::from_directory(format, root);
     let mut config = StandardConfig::new(options.extent).with_shader_assets(shaders);
     config.clear_color = [assets::CHARCOAL, assets::CHARCOAL, assets::CHARCOAL, 1.];
-    config.shadows = Some(ShadowSettings {
+    config.shadows = options.shadows.then_some(ShadowSettings {
         resolution: 2048,
         distance: 1.8,
         depth_padding: 0.02,
         ..Default::default()
     });
     let initial = scene.manifest.shots[0].camera(options.extent)?;
-    let setup = RendererSetup::new(CameraGroup::standard(initial, programs, config));
+    let mut setup = RendererSetup::new(CameraGroup::standard(initial, programs, config));
+    setup.additional_lights = options.lights.len();
+    if options.bench {
+        setup.frames_in_flight = std::num::NonZeroUsize::new(2).unwrap();
+    }
     let images = scene.images()?;
     let mut plan = setup.prepare(scene.assets())?;
     for &(_, desc) in &images {
         plan.reserve_texture("character", desc)?;
     }
-    plan.reserve_readback(
-        "portrait",
-        ImageDesc::rgba16_float(options.extent[0], options.extent[1]),
-    )?;
+    if !options.bench {
+        plan.reserve_readback(
+            "portrait",
+            ImageDesc::rgba16_float(options.extent[0], options.extent[1]),
+        )?;
+    }
     let mut renderer = plan.build(backend)?;
     scene.upload(&mut renderer, package, images)?;
     Ok(renderer)
+}
+
+struct Submission {
+    id: FrameId,
+    read: Option<PassHandle>,
+    passes: usize,
+    uploads: Option<usize>,
+}
+
+fn submit(
+    renderer: &mut SceneRenderer,
+    scene: &Studio,
+    shot: &Shot,
+    options: &Options,
+) -> PipelineResult<Submission> {
+    let camera = shot.camera(options.extent)?;
+    let env = scene.environment(shot.ambient);
+    let mut scratch = [scene.parts[0]; 15];
+    let parts = scene.pose(shot, &mut scratch)?;
+    let mut input = SceneInput::new(&scene.meshes, &scene.materials, parts)
+        .with_lights(&options.lights)
+        .with_bounds(Bounds::new([-0.54, -0.31, -0.23], [0.54, 0.2, 0.12])?)
+        .with_sun(shot.sun()?);
+    input.environment = Some(&env);
+    let mut frame = renderer.begin_frame()?;
+    let bound = frame.bind_for_view(camera.id, input)?;
+    let view = frame.draw_view(bound, &camera)?;
+    let read = if options.bench {
+        frame.graph().export_frame_image(view.color)?;
+        None
+    } else {
+        Some(frame.graph().readback_image("portrait", view.color)?)
+    };
+    #[cfg(feature = "memory-profiling")]
+    let uploads = Some(frame.graph().inline_upload_bytes());
+    #[cfg(not(feature = "memory-profiling"))]
+    let uploads = None;
+    let frame = frame.compile()?;
+    let passes = frame.pass_count();
+    let id = frame.submit()?.id();
+    Ok(Submission {
+        id,
+        read,
+        passes,
+        uploads,
+    })
 }
 
 fn draw(
     renderer: &mut SceneRenderer,
     scene: &Studio,
     shot: &Shot,
-    extent: [u32; 2],
+    opts: &Options,
 ) -> PipelineResult<Vec<u8>> {
-    let camera = shot.camera(extent)?;
-    let env = scene.environment(shot.ambient);
-    let parts = match shot.model {
-        Model::Ira => &scene.parts[..5],
-        Model::Lee => &scene.parts[5..],
-    };
-    let mut input = SceneInput::new(&scene.meshes, &scene.materials, parts)
-        .with_bounds(Bounds::new([-0.24, -0.31, -0.23], [0.24, 0.2, 0.12])?)
-        .with_sun(shot.sun()?);
-    input.environment = Some(&env);
-    let mut frame = renderer.begin_frame()?;
-    let bound = frame.bind_for_view(camera.id, input)?;
-    let view = frame.draw_view(bound, &camera)?;
-    let read = frame.graph().readback_image("portrait", view.color)?;
-    let id = frame.compile()?.submit()?.id();
+    let Submission { id, read, .. } = submit(renderer, scene, shot, opts)?;
+    let read = read.ok_or("missing capture")?;
     let mut done = renderer
         .runtime()
         .wait_for_frame(id, WAIT)?
@@ -293,7 +488,11 @@ fn main() -> PipelineResult<()> {
     let package = AssetPackage::open(&options.package)?;
     let mut scene = Studio::load(&package)?;
     let mut renderer = build(&mut scene, &options, &package)?;
-    capture::run(&options, &mut renderer, &scene)?;
+    if options.bench {
+        benchmark::run(&options, &mut renderer, &scene)?;
+    } else {
+        capture::run(&options, &mut renderer, &scene)?;
+    }
     let mut runtime = renderer.into_runtime()?;
     scene.meshes.release_gpu(&mut runtime)?;
     scene.materials.clear(&mut runtime)?;

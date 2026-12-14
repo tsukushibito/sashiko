@@ -70,7 +70,14 @@ impl ForwardCommand {
 }
 
 /// Prepared graph operands, borrowed only during recipe declaration.
+pub(crate) struct CharacterDraw {
+    pub(crate) geometry: pbr::IndexedDraw,
+    pub(crate) transform: u32,
+    pub(crate) controls: crate::material::CharacterControls,
+}
+
 pub(crate) struct ForwardDraws {
+    pub(crate) characters: Vec<CharacterDraw>,
     opaque: Vec<ForwardCommand>,
     blend: Vec<(usize, ForwardCommand)>,
     pbr_blends: usize,
@@ -82,7 +89,7 @@ impl ForwardDraws {
         !self.blend.is_empty()
     }
     pub(crate) fn has_opaque(&self) -> bool {
-        !self.opaque.is_empty()
+        !self.opaque.is_empty() || !self.characters.is_empty()
     }
     pub(crate) fn draw_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
         ForwardCommand::record_runs(&self.opaque, pass)
@@ -223,6 +230,11 @@ impl StandardPipeline {
             ));
         }
         let shadow_programs = config.virtual_shadows.filter(|_| config.shadows.is_some());
+        if limits.max_character_draws != 0 && shadow_programs.is_some() {
+            return Err(GraphError::invalid_input(
+                "character surfaces require cascaded or disabled sun shadows",
+            ));
+        }
         let config = pbr::Config {
             shader_assets: config.shader_assets,
             extent: config.extent,
@@ -376,6 +388,7 @@ impl StandardPipeline {
             timings: None,
             order: Vec::with_capacity(max),
             forward: ForwardDraws {
+                characters: Vec::with_capacity(limits.max_character_draws),
                 opaque: Vec::with_capacity(max),
                 blend: Vec::with_capacity(max),
                 pbr_blends: 0,
@@ -523,6 +536,7 @@ impl StandardPipeline {
         self.transform_indices.clear();
         self.order.clear();
         self.forward.opaque.clear();
+        self.forward.characters.clear();
         self.forward.blend.clear();
         for s in &mut self.forward.shadow {
             s.clear()
@@ -697,7 +711,11 @@ impl StandardPipeline {
                 index_count: mesh.index_count,
                 material,
             };
-            let command = if let Some(transform) = draw.transform {
+            let character = matches!(instance, MaterialInstance::Pbr(surface) if surface.character);
+            let transform = draw
+                .transform
+                .or_else(|| character.then_some(Transform::IDENTITY));
+            let command = if let Some(transform) = transform {
                 let key = transform.instance_key();
                 let index = if let Some(&index) = self.transform_indices.get(&key) {
                     index
@@ -714,7 +732,31 @@ impl StandardPipeline {
                     self.transforms.push(transform);
                     index
                 };
-                if let Some(mut surface) = draw.lightmap {
+                if character {
+                    if draw.lightmap.is_some() {
+                        return Err(GraphError::invalid_input(
+                            "character surfaces do not use baked lightmaps",
+                        ));
+                    }
+                    if visible {
+                        let queue = &mut self.forward.characters;
+                        if queue.len() >= self.limits.max_character_draws {
+                            return Err(GraphError::capacity_error(
+                                sashiko_renderer_core::graph::GraphCapacityKind::InputRecords(
+                                    "character surfaces",
+                                ),
+                                self.limits.max_character_draws,
+                                Some(queue.len() + 1),
+                            ));
+                        }
+                        queue.push(CharacterDraw {
+                            geometry,
+                            transform: index,
+                            controls: draw.character,
+                        });
+                    }
+                    pbr::Draw::model(geometry, index)
+                } else if let Some(mut surface) = draw.lightmap {
                     surface.transform = Some(index);
                     pbr::Draw::Lightmapped { geometry, surface }
                 } else {
@@ -730,7 +772,7 @@ impl StandardPipeline {
                     self.transparent.push(command);
                 }
             } else {
-                if visible {
+                if visible && !character {
                     self.opaque.push(command);
                 }
                 if !rect_lights.is_empty() {

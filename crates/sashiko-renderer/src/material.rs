@@ -1,9 +1,11 @@
 //! Persistent surface materials shared by mesh draws. Create and edit them
 //! outside graph construction. Cloning a snapshot retains that exact revision.
+mod character;
 mod definition;
 mod residency;
 use crate::pbr::{self, DefaultViews, MaterialUniform};
 pub use crate::pbr::{MaterialFactors, MaterialSamplers, MaterialTextures};
+pub use character::{CharacterControls, EyeParams, SkinParams};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::MaterialCheckpoint;
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageView, ImportImage};
@@ -104,6 +106,7 @@ pub struct MaterialHandle(u64);
 
 #[derive(Clone, Debug)]
 pub struct PbrMaterial {
+    pub(crate) character: bool,
     source: PbrSource,
     textures: MaterialTextures<Option<MaterialTexture>>,
     samplers: MaterialSamplers,
@@ -162,6 +165,7 @@ impl PbrMaterial {
             texture.validate()?
         }
         Ok(Self {
+            character: false,
             source,
             alpha,
             textures,

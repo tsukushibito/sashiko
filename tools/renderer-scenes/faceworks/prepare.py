@@ -27,7 +27,7 @@ def prepare(work, cook, output):
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"Wrong FaceWorks input: {name}")
         files[name] = path
-    files.update({name: SCRIPTS / name for name in ("cook.py", "shots.py")})
+    files.update({name: SCRIPTS / name for name in ("cook.py", "shots.py", "optics.py")})
     # The project store verifies the exact working-tree bytes (including local
     # line endings) when copying the source snapshot into its scratch space.
     project = work / "faces.toml"

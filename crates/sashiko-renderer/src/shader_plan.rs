@@ -54,6 +54,7 @@ impl GeometrySettings {
                 max_local_lights: usize::from(self.local_lights),
                 max_indirect_shadow_capsules: usize::from(self.indirect_shadows),
                 max_lightmapped_draws: usize::from(self.lightmaps),
+                max_character_draws: 0,
             };
             let pipeline = GeometryPipeline::new(
                 GeometryPrograms::metadata(technique, self.local_lights),

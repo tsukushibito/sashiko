@@ -142,7 +142,7 @@ def main():
     native_paths = {}
     packaged_paths = {}
     for name, record in catalog["modules"].items():
-        if record["group"] == "virtual_shadow":
+        if record["group"] == "virtual_shadow" or record.get("native_only", False):
             continue
         module = STANDARD / (name + ".spv")
         modules.append(module)

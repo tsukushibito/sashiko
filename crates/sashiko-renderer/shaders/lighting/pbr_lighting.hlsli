@@ -252,10 +252,15 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         post_response=saturate(dot(split_sum,float3(0.2126,0.7152,0.0722)));
 #endif
     }
+#ifdef SASHIKO_CHARACTER_LIGHTING
+    // The character pass integrates direct light over the skin or cornea.
+    return indirect;
+#else
     // At exactly zero N dot L, finite shadow visibility can only multiply
     // zero. Shadow sampling uses explicit LOD, so this branch needs no gradients.
     float shadow_visibility = 1.0;
     if (nl != 0.0) { shadow_visibility = sun_visibility(position, surface.geometric_normal, l); }
     float3 emitted = surface.lightmapped_reflection ? surface.emissive * diffuse_color : surface.emissive;
     return direct_brdf * camera.light_color.rgb * nl * shadow_visibility + indirect + emitted;
+#endif
 }

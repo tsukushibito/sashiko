@@ -189,6 +189,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
     let limits = pbr::SceneLimits {
         max_indirect_shadow_capsules: 0,
         max_lightmapped_draws: 0,
+        max_character_draws: 0,
         frames_in_flight: std::num::NonZeroUsize::MIN,
         max_draws: 1,
         max_materials: 1,
@@ -198,6 +199,77 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         max_shadow_casters: 0,
     };
     assert!(StandardPipeline::new(GeometryPrograms::Forward, config, limits, &[tinted()]).is_err());
+}
+
+#[test]
+fn native_character_programs_follow_scene_capacity_and_lighting() {
+    use sashiko_renderer::{
+        passes::{
+            pbr::{PbrShaderAssets, raster_modules},
+            virtual_shadow::VirtualShadowPrograms,
+        },
+        pipeline::Technique,
+        shader_assets::ShaderFormat,
+    };
+    let limits = pbr::SceneLimits {
+        max_indirect_shadow_capsules: 0,
+        max_lightmapped_draws: 0,
+        max_character_draws: 2,
+        frames_in_flight: std::num::NonZeroUsize::MIN,
+        max_draws: 2,
+        max_materials: 2,
+        max_transforms: 2,
+        max_shadowed_rect_lights: 0,
+        max_local_lights: 0,
+        max_shadow_casters: 2,
+    };
+    let config = StandardConfig::new([64; 2]);
+    for (technique, local) in [
+        (Technique::Forward, "character_all_lights.frag"),
+        (Technique::ForwardPlus, "character_forward_plus.frag"),
+        (Technique::Deferred, "character_all_lights.frag"),
+    ] {
+        for lights in [false, true] {
+            let programs = GeometryPrograms::metadata(technique, lights);
+            let limits = pbr::SceneLimits {
+                max_local_lights: usize::from(lights),
+                ..limits
+            };
+            let standard = StandardPipeline::new(
+                programs.clone(),
+                config.clone(),
+                pbr::SceneLimits {
+                    max_character_draws: 0,
+                    ..limits
+                },
+                &[],
+            )
+            .unwrap();
+            assert!(
+                !raster_modules(standard.preparation())
+                    .iter()
+                    .any(|s| s.starts_with("character"))
+            );
+            let actors = StandardPipeline::new(programs, config.clone(), limits, &[]).unwrap();
+            let modules = raster_modules(actors.preparation());
+            assert!(modules.contains("character_small.vert"));
+            assert!(modules.contains(if lights { local } else { "character.frag" }));
+        }
+    }
+    let mut msaa = config.clone();
+    msaa.samples = SampleCount::X4;
+    let mut virtual_sun = config.clone();
+    virtual_sun.virtual_shadows = Some(VirtualShadowPrograms::metadata());
+    virtual_sun.shadows = Some(Default::default());
+    let unsupported = config.with_shader_assets(PbrShaderAssets::new(ShaderFormat::Wgsl, |_| {
+        panic!("must reject before loading any character stage")
+    }));
+    for unsupported in [msaa, virtual_sun, unsupported] {
+        let error = StandardPipeline::new(GeometryPrograms::Forward, unsupported, limits, &[])
+            .err()
+            .expect("unsupported configuration accepted");
+        assert!(error.to_string().contains("character"), "{error}");
+    }
 }
 
 #[test]
