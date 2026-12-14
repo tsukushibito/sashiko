@@ -1,0 +1,93 @@
+//! Shared projection and the optional current-frame depth pyramid.
+use super::{Visibility, WorldPrograms, WorldView, layout::*};
+use crate::{
+    core::graph::*,
+    pbr::{Sun, ViewInput},
+};
+pub(super) fn levels([w, h]: [u32; 2]) -> [ImageDesc; 2] {
+    [4, 16].map(|s| ImageDesc::rgba16_float(w.div_ceil(s), h.div_ceil(s)))
+}
+
+fn image(binding: u32, view: ImageView) -> Binding {
+    Binding {
+        group: 0,
+        binding,
+        resource: BindingResource::ImageView(view),
+    }
+}
+
+pub(super) fn parameters(
+    camera: ViewInput,
+    sun: Sun,
+    extent: [u32; 2],
+    options: WorldView,
+    reset: bool,
+) -> Camera {
+    let mut params = [[0.; 4]; 8];
+    let m = camera.clip_from_world();
+    params[..4].copy_from_slice(&m);
+    params[4][..3].copy_from_slice(&camera.eye());
+    let focal =
+        (m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]).sqrt() * extent[1] as f32 * 0.5;
+    params[5] = [
+        extent[0] as f32,
+        extent[1] as f32,
+        focal,
+        options.detail_pixels,
+    ];
+    let scale =
+        camera.pre_exposure * (0.18 + 0.42 * sun.direction()[1].max(0.)) / std::f32::consts::PI;
+    params[6][..3].copy_from_slice(&sun.rgb_lux().map(|x| (x * scale).min(65504.)));
+    params[7] = [
+        options.density,
+        if reset { 1. } else { 0. },
+        options.wind_phase,
+        0.,
+    ];
+    params
+}
+pub(super) fn classify(
+    g: &mut Graph,
+    p: &WorldPrograms,
+    mode: Visibility,
+    bindings: [Binding; 3],
+    list: BufferHandle,
+    depth: ImageHandle,
+) -> Result<(), GraphError> {
+    if mode != Visibility::Cpu {
+        g.dispatch(PASS, &p.reset, &[buffer(0, list, LIST)])?;
+        if mode == Visibility::HiZ {
+            let desc = g.image_desc(depth)?;
+            let extent = [desc.width, desc.height];
+            let mut src = depth;
+            for (desc, k) in levels(extent).into_iter().zip([&p.z, &p.reduce]) {
+                let out = g.image(PASS, desc)?;
+                g.dispatch(
+                    PASS,
+                    k,
+                    &[
+                        image(0, g.image_view(src, 0, 0)?),
+                        Binding {
+                            group: 1,
+                            ..image(0, g.image_view(out, 0, 0)?)
+                        },
+                    ],
+                )?;
+                src = out;
+            }
+            g.dispatch(
+                PASS,
+                &p.occlude,
+                &[
+                    bindings[0],
+                    bindings[1],
+                    bindings[2],
+                    image(3, g.image_view(src, 0, 0)?),
+                ],
+            )?;
+        } else {
+            g.dispatch(PASS, &p.cull, &bindings)?;
+        }
+    }
+    Ok(())
+}

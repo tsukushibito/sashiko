@@ -1,5 +1,9 @@
-use super::*;
+use super::{WorldPrograms, layout::*, visibility::levels};
 use crate::core::{ImageFormat, program::*};
+use crate::core::{
+    capacity::{GraphRequirements, Preparation},
+    graph::*,
+};
 use crate::shader_assets::{self, ShaderFormat};
 
 const fn slot(binding: u32, kind: BindingType, size: u64, stages: ShaderStages) -> BindingLayout {
@@ -139,6 +143,77 @@ impl WorldPrograms {
             z,
             reduce,
             draw,
+        })
+    }
+}
+
+impl WorldPrograms {
+    pub(crate) fn reserve(
+        &self,
+        p: &mut Preparation,
+        extent: [u32; 2],
+        samples: SampleCount,
+    ) -> Result<(), GraphError> {
+        if samples != SampleCount::X1 {
+            return Err(GraphError::invalid_input(
+                "world cover requires single-sample depth",
+            ));
+        }
+        for desc in levels(extent) {
+            p.reserve_transient_image(PASS, desc)?;
+        }
+        let [templates, commands] = IndexedInstanceBatch::required_buffers(BINS)?;
+        for size in [
+            VERTICES,
+            INDICES,
+            CAMERA,
+            DATA,
+            DATA,
+            LIST,
+            BLOCK,
+            16,
+            templates.size,
+            commands.size,
+        ] {
+            p.reserve_buffer(BufferDesc { size }, 1)?;
+        }
+        for _ in 1..PATCH_LIMIT {
+            p.reserve_buffer(BufferDesc { size: BLOCK }, 1)?;
+            p.reserve_buffer(BufferDesc { size: 16 }, 1)?;
+            p.reserve_dispatch(PASS, &self.patch)?;
+            p.add_graph_requirements(GraphRequirements {
+                resources: 2,
+                passes: 2,
+                accesses: 2,
+                name_bytes: 4 * PASS.len(),
+                ..Default::default()
+            })?;
+        }
+        p.add_graph_requirements(GraphRequirements::imports(PASS, 1, 1)?)?;
+        p.add_graph_requirements(GraphRequirements {
+            resources: 10,
+            passes: 7,
+            accesses: 8,
+            upload_bytes: (CAMERA + VERTICES + INDICES + DATA + LIST + templates.size) as usize,
+            name_bytes: 512,
+            ..Default::default()
+        })?;
+        for program in [
+            &self.init,
+            &self.patch,
+            &self.z,
+            &self.reduce,
+            &self.reset,
+            &self.cull,
+            &self.occlude,
+            &ManagedProgram::indexed_indirect_encoder(),
+        ] {
+            p.reserve_dispatch(PASS, program)?;
+        }
+        p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
+            pass.attachment()?;
+            pass.attachment()?;
+            pass.indirect_batches(&self.draw, BINS)
         })
     }
 }

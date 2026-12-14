@@ -1,3 +1,4 @@
+use super::layout::*;
 use super::*;
 
 fn specimen() -> Plant {
@@ -17,7 +18,7 @@ fn bad_and_identical_edits_leave_the_last_block_intact() {
     let mut page = WorldPage::default();
     let i = CAPACITY - 1;
     page.set(i, Some(specimen())).unwrap();
-    let before = page.versions;
+    let before = *page.versions();
     assert!(
         page.set(
             i,
@@ -30,16 +31,23 @@ fn bad_and_identical_edits_leave_the_last_block_intact() {
     );
     assert!(page.set(CAPACITY, None).is_err());
     page.set(i, Some(specimen())).unwrap();
-    assert_eq!(before, page.versions);
-    assert_eq!(page.slots[i], specimen().pack().unwrap());
+    assert_eq!(before, *page.versions());
+    assert_eq!(page.slots()[i], specimen().pack().unwrap());
     page.set(i, None).unwrap();
-    assert_ne!(before[BLOCKS - 1], page.versions[BLOCKS - 1]);
-    assert_eq!(page.slots[i], [0; RECORD]);
+    assert_ne!(before[BLOCKS - 1], page.versions()[BLOCKS - 1]);
+    assert_eq!(page.slots()[i], [0; RECORD]);
 }
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 mod gpu {
     use super::*;
-    use crate::core::runtime::{RuntimeConfig, RuntimeLimits};
+    use crate::{
+        core::{
+            capacity::Preparation,
+            graph::*,
+            runtime::{Runtime, RuntimeConfig, RuntimeLimits},
+        },
+        pbr::{Sun, ViewInput},
+    };
     use std::{error::Error, num::NonZeroUsize, time::Duration};
     const MEMORY: u64 = 4 * 1024 * 1024;
     fn compare(mut api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
