@@ -10,13 +10,21 @@ pub enum Slot {
 /// A recording only needs timing. Display assets pair the same timeline with its masked pose.
 pub enum ActionClip {
     Timeline(ClipTimeline),
-    Posed { clip: Arc<Clip>, mask: JointMask },
+    Posed {
+        clip: Arc<Clip>,
+        mask: JointMask,
+    },
+    /// Additive action, with frame zero as the neutral pose.
+    Additive {
+        clip: Arc<Clip>,
+        mask: JointMask,
+    },
 }
 impl ActionClip {
     fn timeline(&self) -> &ClipTimeline {
         match self {
             Self::Timeline(t) => t,
-            Self::Posed { clip, .. } => clip.timeline(),
+            Self::Posed { clip, .. } | Self::Additive { clip, .. } => clip.timeline(),
         }
     }
 }
@@ -49,7 +57,9 @@ impl ActionSet {
         }
         let mut skeleton = None;
         for action in &actions {
-            if let ActionClip::Posed { clip, mask } = &action.clip {
+            if let ActionClip::Posed { clip, mask } | ActionClip::Additive { clip, mask } =
+                &action.clip
+            {
                 if !Arc::ptr_eq(clip.skeleton(), mask.skeleton())
                     || skeleton.is_some_and(|rig| !Arc::ptr_eq(rig, clip.skeleton()))
                 {
@@ -231,6 +241,15 @@ impl Character {
         &self.locomotion
     }
 
+    /// Clear transient poses and stride after a teleport. Retain the handle generation.
+    pub fn reset(&mut self) {
+        self.locomotion = self.locomotion.restarted();
+        self.slots = Slots {
+            serial: self.slots.serial,
+            ..Default::default()
+        };
+    }
+
     /// Commit one successive tick. Requests are arbitrated in input order before markers.
     /// On error, both the caller's output slice and the entire character remain unchanged.
     pub fn advance(
@@ -311,15 +330,28 @@ impl Character {
             (walk.sample_phase(w)?, 1. - weight),
             (jog.unwrap_or(walk).sample_phase(j)?, weight),
         ])?;
+        self.apply_layers(out)
+    }
+
+    /// Apply the settled slots on a caller-composed base such as a blend space.
+    /// Sampling does not advance the clock or emit notifications.
+    pub fn apply_layers(&self, out: &mut LocalBuffer) -> Result<(), AnimationError> {
         let mut overlay = |play: Playing, strength: f32| {
-            let ActionClip::Posed { clip, mask } = &self.actions.0[play.action].clip else {
-                return Err(AnimationError::Invalid("action has no display clip"));
-            };
-            out.overlay(
-                clip.interpolated_at(play.elapsed, self.locomotion.tick_rate()),
-                mask,
-                strength,
-            )
+            let rate = self.locomotion.tick_rate();
+            match &self.actions.0[play.action].clip {
+                ActionClip::Timeline(_) => {
+                    Err(AnimationError::Invalid("action has no display clip"))
+                }
+                ActionClip::Posed { clip, mask } => {
+                    out.overlay(clip.interpolated_at(play.elapsed, rate), mask, strength)
+                }
+                ActionClip::Additive { clip, mask } => out.additive(
+                    clip.interpolated_at(play.elapsed, rate),
+                    clip.sample_at(0, rate),
+                    mask,
+                    strength,
+                ),
+            }
         };
         for layer in [self.slots.upper, self.slots.full] {
             if let Some((play, remaining)) = layer.outgoing {

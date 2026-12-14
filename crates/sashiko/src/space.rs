@@ -12,7 +12,7 @@ mod third_person;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 #[cfg(feature = "physics")]
-pub use third_person::{Gait, MotionEvent, MotionInput, MotionSettings, ThirdPerson};
+pub use third_person::{MotionInput, MotionSettings, MotionStep, RollStep, ThirdPerson};
 
 /// Axis-aligned obstacle in world metres.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

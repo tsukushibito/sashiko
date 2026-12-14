@@ -3,7 +3,7 @@ use crate::{
     math::Vec3,
     physics::{Bodies, CapsuleMotor, ColliderId, PhysicsWorld},
 };
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
 /// Speeds in metres/second, gravity in metres/second². Timers use fixed ticks.
 /// Set tick_hz to the physics world's fixed rate.
@@ -16,11 +16,8 @@ pub struct MotionSettings {
     pub gravity: f32,
     pub terminal_speed: f32,
     pub turn_fraction: f32,
-    pub roll_ticks: u8,
     pub roll_recovery: u8,
-    pub roll_speed: [f32; 2],
     pub grace: u8,
-    pub stride_radians_per_metre: f32,
 }
 impl Default for MotionSettings {
     fn default() -> Self {
@@ -32,11 +29,8 @@ impl Default for MotionSettings {
             gravity: 19.,
             terminal_speed: 24.,
             turn_fraction: 0.28,
-            roll_ticks: 24,
             roll_recovery: 42,
-            roll_speed: [4.5, 11.7],
             grace: 4,
-            stride_radians_per_metre: 2.7,
         }
     }
 }
@@ -51,52 +45,20 @@ pub struct MotionInput {
     pub dodge: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MotionEvent {
-    None,
-    Dodge,
-    Footstep,
+/// A clip's local displacement for a single controller tick. Gravity remains
+/// with the capsule. Positive heading turns +Z towards the actor's left.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct RollStep {
+    pub left: f32,
+    pub forward: f32,
+    pub yaw: f32,
 }
 
-/// Skeleton-independent animation inputs. Advance by resolved travel relative to the
-/// supporting body, so a stationary passenger does not walk in place.
-#[derive(Default, Clone, Copy, Debug)]
-pub struct Gait {
-    phase: f32,
-    pub weight: f32,
-    pub roll: f32,
-    pub grounded: bool,
-}
-impl Gait {
-    pub fn bob(self) -> f32 {
-        (2. * self.phase).sin() * self.weight
-    }
-    /// Sign -1 for the left foot, +1 for the right. Both weights are dimensionless.
-    pub fn leg(self, side: f32) -> (f32, f32) {
-        let (sin, cos) = self.phase.sin_cos();
-        (
-            sin * self.weight * side,
-            (-cos * side).max(0.) * self.weight,
-        )
-    }
-
-    /// Project a desired foot position along Y onto the nearest walk surface.
-    pub fn plant(
-        self,
-        world: &PhysicsWorld,
-        foot: Vec3,
-        clearance: f32,
-        lift: f32,
-        airborne: f32,
-    ) -> Vec3 {
-        let offset = if self.grounded {
-            let ground = world.ray(foot + Vec3::Y * 0.5, -Vec3::Y * 0.9, Bodies::Fixed);
-            ground.map_or(0., |h| h.point.y() - foot.y()) + lift
-        } else {
-            airborne
-        };
-        foot + Vec3::Y * (offset + clearance)
-    }
+#[derive(Clone, Copy, Default, Debug)]
+pub struct MotionStep {
+    /// Actual displacement after collision, excluding transport by a platform.
+    pub travel: Vec3,
+    pub started_dodge: bool,
 }
 
 pub struct ThirdPerson {
@@ -108,8 +70,8 @@ pub struct ThirdPerson {
     jump: ActionWindow,
     dodge: ActionWindow,
     rolling: u8,
-    roll_dir: Vec3,
-    gait: Gait,
+    roll_face: f32,
+    roll: Arc<[RollStep]>,
 }
 
 impl ThirdPerson {
@@ -117,25 +79,22 @@ impl ThirdPerson {
         motor: CapsuleMotor,
         face: f32,
         settings: MotionSettings,
+        roll: Arc<[RollStep]>,
     ) -> Result<Self, &'static str> {
         let s = settings;
         if s.tick_hz == 0
             || !face.is_finite()
-            || s.roll_ticks == 0
-            || s.roll_recovery < s.roll_ticks
+            || roll.is_empty()
+            || usize::from(s.roll_recovery) < roll.len()
+            || roll.iter().any(|step| {
+                ![step.forward, step.left, step.yaw]
+                    .iter()
+                    .all(|v| v.is_finite())
+            })
             || !(0.0..=1.).contains(&s.turn_fraction)
-            || ![
-                s.walk,
-                s.run,
-                s.jump,
-                s.gravity,
-                s.terminal_speed,
-                s.roll_speed[0],
-                s.roll_speed[1],
-                s.stride_radians_per_metre,
-            ]
-            .into_iter()
-            .all(|v| v.is_finite() && v > 0.)
+            || ![s.walk, s.run, s.jump, s.gravity, s.terminal_speed]
+                .into_iter()
+                .all(|v| v.is_finite() && v > 0.)
         {
             return Err("invalid character motion settings");
         }
@@ -148,8 +107,8 @@ impl ThirdPerson {
             jump: ActionWindow::default(),
             dodge: ActionWindow::default(),
             rolling: 0,
-            roll_dir: Vec3::ZERO,
-            gait: Gait::default(),
+            roll_face: face,
+            roll,
         })
     }
     pub fn facing(&self) -> f32 {
@@ -161,8 +120,13 @@ impl ThirdPerson {
     pub fn rolling(&self) -> u8 {
         self.rolling
     }
-    pub fn gait(&self) -> Gait {
-        self.gait
+    /// A locked target may differ from the committed dodge direction.
+    pub fn movement_facing(&self) -> f32 {
+        if self.rolling > 0 {
+            self.roll_face
+        } else {
+            self.face
+        }
     }
 
     /// A teleport breaks support, buffered actions and the old stride.
@@ -172,7 +136,7 @@ impl ThirdPerson {
         self.jump = ActionWindow::default();
         self.dodge = ActionWindow::default();
         self.rolling = 0;
-        self.gait = Gait::default();
+        self.roll_face = self.face;
     }
 
     /// Update after moving platforms and synchronizing broad phase. Supply the
@@ -185,7 +149,7 @@ impl ThirdPerson {
         input: MotionInput,
         platform: Option<(ColliderId, Vec3)>,
         allowed: impl FnOnce(Vec3) -> bool,
-    ) -> MotionEvent {
+    ) -> MotionStep {
         let s = self.settings;
         let hz = f32::from(s.tick_hz);
         let forward = |yaw: f32| Vec3::new(yaw.sin(), 0., -yaw.cos());
@@ -195,29 +159,27 @@ impl ThirdPerson {
         let direction = motion.normalize_or_zero();
         let mut delta =
             direction * (motion.length().min(1.) * if input.sprint { s.run } else { s.walk } / hz);
-        let mut event = MotionEvent::None;
         self.rolling = self.rolling.saturating_sub(1);
         let supported = self.support.is_some();
-        if self.dodge.tick(
+        let started_dodge = self.dodge.tick(
             input.dodge,
             supported && self.rolling == 0,
             s.grace,
             s.roll_recovery,
-        ) {
-            self.rolling = s.roll_ticks;
-            self.roll_dir = if direction == Vec3::ZERO {
-                forward(self.face + FRAC_PI_2)
+        );
+        if started_dodge {
+            self.rolling = self.roll.len() as u8;
+            self.roll_face = if direction == Vec3::ZERO {
+                self.face + FRAC_PI_2
             } else {
-                direction
+                angle(direction)
             };
-            event = MotionEvent::Dodge;
         }
-        self.gait.roll = (f32::from(self.rolling) / f32::from(s.roll_ticks) * PI)
-            .sin()
-            .max(0.);
         if self.rolling > 0 {
-            let [base, peak] = s.roll_speed;
-            delta = self.roll_dir * ((base + (peak - base) * self.gait.roll) / hz);
+            let step = self.roll[self.roll.len() - usize::from(self.rolling)];
+            let f = forward(self.roll_face);
+            delta = f * step.forward + Vec3::Y.cross(f) * step.left;
+            self.roll_face -= step.yaw;
         }
         if let Some(target) = input.look_at {
             self.face = angle(target - *feet);
@@ -247,23 +209,13 @@ impl ThirdPerson {
         );
         *feet += step.translation;
         self.support = step.ground.map(|h| h.collider);
-        self.gait.grounded = self.support.is_some();
-        if self.gait.grounded || step.hit_ceiling {
+        if self.support.is_some() || step.hit_ceiling {
             self.fall = 0.;
         }
-        let travel = step.translation - carry;
-        let distance = travel.x().hypot(travel.z());
-        let speed = distance * hz;
-        self.gait.weight = 0.;
-        if self.gait.grounded && self.rolling == 0 && speed > 0.1 {
-            self.gait.weight = (speed / s.walk).min(1.);
-            let phase = self.gait.phase + distance * s.stride_radians_per_metre;
-            if (self.gait.phase / PI) as u32 != (phase / PI) as u32 {
-                event = MotionEvent::Footstep;
-            }
-            self.gait.phase = phase % TAU;
+        MotionStep {
+            travel: step.translation - carry,
+            started_dodge,
         }
-        event
     }
 }
 
@@ -271,6 +223,60 @@ impl ThirdPerson {
 mod tests {
     use super::*;
     use crate::{math::Pose3, physics::BodyKind};
+    #[test]
+    fn authored_turn_changes_next_step_and_clipped_motion_is_never_replayed() {
+        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        world
+            .add_box(
+                Pose3::from_translation(-Vec3::Y),
+                Vec3::new(4., 1., 4.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        world
+            .add_box(
+                Pose3::from_translation(Vec3::new(-0.68, 1., 0.)),
+                Vec3::new(0.1, 1., 2.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        let mut driver = ThirdPerson::new(
+            CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
+            0.,
+            MotionSettings::default(),
+            Arc::from([
+                RollStep {
+                    forward: 0.2,
+                    yaw: FRAC_PI_2,
+                    left: 0.,
+                },
+                RollStep {
+                    forward: 0.7,
+                    ..Default::default()
+                },
+            ]),
+        )
+        .unwrap();
+        let mut feet = Vec3::ZERO;
+        driver.step(&world, &mut feet, MotionInput::default(), None, |_| true);
+        let first = driver.step(
+            &world,
+            &mut feet,
+            MotionInput {
+                axes: [0., 1.],
+                dodge: true,
+                ..Default::default()
+            },
+            None,
+            |_| true,
+        );
+        assert!(first.started_dodge && (feet.z() + 0.2).abs() < 0.001);
+        let second = driver.step(&world, &mut feet, MotionInput::default(), None, |_| true);
+        assert!((-0.28..-0.2).contains(&second.travel.x()));
+        let x = feet.x();
+        driver.step(&world, &mut feet, MotionInput::default(), None, |_| true);
+        assert!((feet.x() - x).abs() < 0.001);
+    }
     #[test]
     fn passenger_stays_planted_until_jump_and_resets_on_teleport() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
@@ -286,6 +292,10 @@ mod tests {
             CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
             0.,
             MotionSettings::default(),
+            Arc::from([RollStep {
+                forward: 0.1,
+                ..Default::default()
+            }]),
         )
         .unwrap();
         let mut feet = Vec3::Y * 0.02;
@@ -296,7 +306,7 @@ mod tests {
         let drift = Vec3::X * 0.2;
         world.set_translation(body, drift - Vec3::Y).unwrap();
         world.synchronize();
-        driver.step(
+        let passenger = driver.step(
             &world,
             &mut feet,
             MotionInput::default(),
@@ -304,7 +314,7 @@ mod tests {
             |_| true,
         );
         assert!((feet.x() - 0.2).abs() < 0.005);
-        assert_eq!(driver.gait().weight, 0.);
+        assert!(passenger.travel.x().abs() < 0.005);
         let input = MotionInput {
             jump: true,
             ..Default::default()
@@ -313,6 +323,5 @@ mod tests {
         assert!(feet.y() > 0.1 && (feet.x() - 0.2).abs() < 0.005);
         driver.reset();
         assert_eq!(driver.support(), None);
-        assert!(!driver.gait().grounded);
     }
 }

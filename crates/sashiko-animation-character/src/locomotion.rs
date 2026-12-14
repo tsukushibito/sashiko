@@ -84,6 +84,7 @@ impl Gaits {
 #[derive(Clone)]
 pub struct Locomotion {
     gaits: Arc<Gaits>,
+    stride: Option<[f32; 2]>,
     position: f64,
     compensation: f64,
     weight: f32,
@@ -112,17 +113,31 @@ impl Locomotion {
     pub fn new(gaits: Arc<Gaits>) -> Self {
         Self {
             gaits,
+            stride: None,
             position: 0.,
             compensation: 0.,
             weight: 0.,
         }
     }
+    /// Drive phase by collision-resolved metres per cycle at each gait.
+    /// Omit this setting for authored-time locomotion.
+    pub fn with_stride(mut self, metres: [f32; 2]) -> Result<Self, AnimationError> {
+        if !metres.into_iter().all(|m| m.is_finite() && m > 0.) {
+            return Err(AnimationError::Invalid("invalid gait stride"));
+        }
+        self.stride = Some(metres);
+        Ok(self)
+    }
     pub fn restarted(&self) -> Self {
-        Self::new(self.gaits.clone())
+        Self {
+            stride: self.stride,
+            ..Self::new(self.gaits.clone())
+        }
     }
     pub fn replace_tracks(&mut self, other: Self) {
         let phase = self.position / self.gaits.tracks.timelines().0.frames() as f64;
         self.gaits = other.gaits;
+        self.stride = other.stride;
         self.position = phase * self.gaits.tracks.timelines().0.frames() as f64;
         self.compensation = 0.;
         if self.gaits.tracks.timelines().1.is_none() {
@@ -185,8 +200,13 @@ impl Locomotion {
         let frames = walk.frames() as f64;
         let walk_rate = f64::from(walk.sample_rate().get());
         let jog_rate = f64::from(jog.sample_rate().get()) * frames / jog.frames() as f64;
-        let delta = (walk_rate + (jog_rate - walk_rate) * f64::from(weight))
-            / f64::from(self.gaits.rate.get());
+        let frame_rate = if let Some([a, b]) = self.stride {
+            let metres = f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(weight);
+            frames * f64::from(speed) / metres
+        } else {
+            walk_rate + (jog_rate - walk_rate) * f64::from(weight)
+        };
+        let delta = frame_rate / f64::from(self.gaits.rate.get());
         let before = self.position / frames;
         let increment = delta - self.compensation;
         let next = self.position + increment;
