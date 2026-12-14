@@ -69,6 +69,10 @@ impl Skeleton {
     pub fn joint_count(&self) -> usize {
         self.parents.len()
     }
+
+    pub fn parents(&self) -> &[Option<usize>] {
+        &self.parents
+    }
 }
 
 /// Frame-major local translation, rotation and positive scale.
@@ -300,6 +304,10 @@ pub struct PoseWorkspace {
     matrices: Vec<Mat4>,
 }
 impl PoseWorkspace {
+    pub fn skeleton(&self) -> &Arc<Skeleton> {
+        &self.skeleton
+    }
+
     pub fn all(skeleton: &Arc<Skeleton>) -> Self {
         Self::prepare(skeleton, skeleton.order.iter().copied())
     }

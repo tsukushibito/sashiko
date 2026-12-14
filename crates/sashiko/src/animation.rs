@@ -1,6 +1,8 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
 mod ik;
+mod library;
 pub use ik::{LegIk, LegPose};
+pub use library::{AnimationLibrary, MeshBinding, MotionRig, MotionSet};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};
@@ -14,8 +16,9 @@ use rig::Rig;
 #[cfg(feature = "rendering")]
 pub use rig::{PaletteBatch, PaletteRequest, PaletteWorkspace, PhaseAnimation, PreparedAnimation};
 pub use sashiko_animation::{
-    Advance, AnimationError, Clip as PoseClip, ClipTimeline, JointMask, LocalBuffer, LocalPose,
-    Marker, PhaseMap, Playback, PoseSample, PoseWorkspace, Skeleton,
+    Advance, AnimationError, BlendLine, BlendSpace, Clip as PoseClip, ClipTimeline, JointMask,
+    LocalBuffer, LocalPose, Marker, PhaseMap, Playback, PoseBatch, PoseSample, PoseWorkspace,
+    Skeleton,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -363,6 +366,29 @@ pub struct SkinnedModel {
 }
 
 #[cfg(feature = "rendering")]
+fn render_vertices(
+    data: &[sashiko_asset::skin::SkinVertex],
+) -> PipelineResult<(Vec<PbrVertex>, Vec<JointWeights>)> {
+    let mut vertices = Vec::with_capacity(data.len());
+    let mut weights = Vec::with_capacity(data.len());
+    for vertex in data {
+        let surface = &vertex.surface;
+        vertices.push(PbrVertex::new(
+            surface.position,
+            surface.normal,
+            surface.tangent,
+            surface.uv,
+        )?);
+        weights.push(JointWeights {
+            joints: vertex.joints,
+            weights: vertex.weights,
+        });
+    }
+
+    Ok((vertices, weights))
+}
+
+#[cfg(feature = "rendering")]
 impl SkinnedModel {
     /// Prepare renderer vertices, bind transforms and sampled palettes from a cooked skin.
     pub fn decode(input: &[u8]) -> PipelineResult<Self> {
@@ -372,21 +398,7 @@ impl SkinnedModel {
             .map(Transform::new)
             .collect::<Result<Vec<_>, _>>()?;
         let skeleton = skin.bind_joints.map(Rig::from_bind_joints).transpose()?;
-        let mut vertices = Vec::with_capacity(skin.vertices.len());
-        let mut weights = Vec::with_capacity(skin.vertices.len());
-        for vertex in skin.vertices {
-            let surface = vertex.surface;
-            vertices.push(PbrVertex::new(
-                surface.position,
-                surface.normal,
-                surface.tangent,
-                surface.uv,
-            )?);
-            weights.push(JointWeights {
-                joints: vertex.joints,
-                weights: vertex.weights,
-            });
-        }
+        let (vertices, weights) = render_vertices(&skin.vertices)?;
         Ok(Self {
             skeleton,
             vertices,

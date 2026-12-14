@@ -82,39 +82,7 @@ impl<'a> Skin<'a> {
         if !data.is_empty() {
             return Err(invalid("trailing skin data"));
         }
-        let mut vertices = Vec::with_capacity(points);
-        for record in vertex_records {
-            let vertex = SkinVertex {
-                surface: MeshVertex {
-                    position: floats(record, 0),
-                    normal: floats(record, 12),
-                    tangent: floats(record, 24),
-                    uv: floats(record, 40),
-                },
-                joints: std::array::from_fn(|i| {
-                    u16::from_le_bytes([record[48 + 2 * i], record[49 + 2 * i]])
-                }),
-                weights: floats(record, 56),
-            };
-            if vertex.joints.iter().any(|&j| usize::from(j) >= joints)
-                || vertex.weights.iter().any(|&w| !w.is_finite() || w < 0.)
-                || vertex.weights.iter().all(|&w| w == 0.)
-            {
-                return Err(invalid("invalid cooked joint indices or weights"));
-            }
-            vertices.push(vertex);
-        }
-        let indices: Vec<_> = index_records
-            .iter()
-            .copied()
-            .map(u32::from_le_bytes)
-            .collect();
-        if indices.is_empty()
-            || !indices.len().is_multiple_of(3)
-            || indices.iter().any(|&i| i as usize >= points)
-        {
-            return Err(invalid("invalid cooked triangle indices"));
-        }
+        let (vertices, indices) = geometry(vertex_records, index_records, joints)?;
         let bind_joints = bind_records
             .map(|records| {
                 records
@@ -145,6 +113,97 @@ impl<'a> Skin<'a> {
 
     pub fn poses(&self) -> impl ExactSizeIterator<Item = [[f32; 4]; 3]> + '_ {
         self.poses.iter().map(|record| rows(record))
+    }
+}
+
+fn geometry(
+    vertex_records: &[[u8; 72]],
+    index_records: &[[u8; 4]],
+    joints: usize,
+) -> io::Result<(Vec<SkinVertex>, Vec<u32>)> {
+    let points = vertex_records.len();
+    let mut vertices = Vec::with_capacity(points);
+    for record in vertex_records {
+        let vertex = SkinVertex {
+            surface: MeshVertex {
+                position: floats(record, 0),
+                normal: floats(record, 12),
+                tangent: floats(record, 24),
+                uv: floats(record, 40),
+            },
+            joints: std::array::from_fn(|i| {
+                u16::from_le_bytes([record[48 + 2 * i], record[49 + 2 * i]])
+            }),
+            weights: floats(record, 56),
+        };
+        if vertex.joints.iter().any(|&j| usize::from(j) >= joints)
+            || vertex.weights.iter().any(|&w| !w.is_finite() || w < 0.)
+            || vertex.weights.iter().all(|&w| w == 0.)
+        {
+            return Err(invalid("invalid cooked joint indices or weights"));
+        }
+        vertices.push(vertex);
+    }
+    let indices: Vec<_> = index_records
+        .iter()
+        .copied()
+        .map(u32::from_le_bytes)
+        .collect();
+    if indices.is_empty()
+        || !indices.len().is_multiple_of(3)
+        || indices.iter().any(|&i| i as usize >= points)
+    {
+        return Err(invalid("invalid cooked triangle indices"));
+    }
+
+    Ok((vertices, indices))
+}
+
+/// Mesh-local palette entries are independent of any animation frames. The
+/// skeleton digest binds palette indices to a specific rest hierarchy.
+pub struct SkinBinding {
+    pub skeleton: crate::Digest,
+    pub vertices: Vec<SkinVertex>,
+    pub indices: Vec<u32>,
+    pub joints: Vec<u32>,
+    pub inverse_bind: Vec<[[f32; 4]; 3]>,
+}
+
+impl SkinBinding {
+    pub fn decode(mut input: &[u8]) -> io::Result<Self> {
+        if records::<8>(&mut input, 1)?[0] != *b"SKMESH01" {
+            return Err(invalid("unsupported skinned mesh"));
+        }
+        let skeleton = crate::Digest::from_sha256(records::<32>(&mut input, 1)?[0]);
+        let sizes = records::<4>(&mut input, 3)?;
+        let [points, elements, joints] =
+            std::array::from_fn(|i| u32::from_le_bytes(sizes[i]) as usize);
+        if joints == 0 || joints > (u16::MAX as usize) + 1 {
+            return Err(invalid("invalid mesh palette size"));
+        }
+        let v = records::<72>(&mut input, points)?;
+        let ix = records::<4>(&mut input, elements)?;
+        let palette = records::<52>(&mut input, joints)?;
+        if !input.is_empty() {
+            return Err(invalid("trailing mesh data"));
+        }
+        let (vertices, indices) = geometry(v, ix, joints)?;
+        let (joints, inverse_bind) = palette
+            .iter()
+            .map(|record| {
+                (
+                    u32::from_le_bytes(record[..4].try_into().unwrap()),
+                    rows(&record[4..]),
+                )
+            })
+            .unzip();
+        Ok(Self {
+            skeleton,
+            vertices,
+            indices,
+            joints,
+            inverse_bind,
+        })
     }
 }
 
