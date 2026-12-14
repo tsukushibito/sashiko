@@ -117,6 +117,13 @@ impl<F: serde::Serialize + Send + 'static> StdioPort<F> {
         }
     }
 
+    /// Flush replies already submitted to the writer before the host exits.
+    /// Never wait indefinitely for a reader that stopped consuming stdout.
+    pub fn finish(self) -> io::Result<()> {
+        drop(self.out);
+        drain(self.finished)
+    }
+
     /// Process a bounded batch. A slow client retains its next reply and the
     /// game continues. False indicates the peer has disconnected.
     pub fn poll<W: World<Facts = F>>(&mut self, session: &mut Session<W>) -> bool {
@@ -182,7 +189,7 @@ where
     loop {
         let now = Instant::now();
         if !session.paused && now >= next {
-            session.step();
+            session.step().map_err(io::Error::other)?;
             next = now + period;
         }
         if let Some(value) = pending.take() {
@@ -241,6 +248,10 @@ where
         }
     }
     drop(out);
+    drain(finished)
+}
+
+fn drain(finished: mpsc::Receiver<io::Result<()>>) -> io::Result<()> {
     match finished.recv_timeout(Duration::from_secs(1)) {
         Ok(Err(error)) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         Ok(result) => result,

@@ -1,9 +1,14 @@
 //! Device-independent controls. Keyboard numbers are USB HID keyboard usages.
 //! Pad button indices and axis orientation follow the browser standard mapping.
-use super::ActionMap;
-use crate::math::Vec2;
+use super::{ActionMap, PointerPhase, Wheel};
+use sashiko_math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum Button {
     Key(u16),
     Mouse(u16),
@@ -83,6 +88,11 @@ pub mod pad {
 
 /// Standard analog sources. Stick components use right/down as positive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum Axis {
     LeftX,
     LeftY,
@@ -93,11 +103,29 @@ pub enum Axis {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "automation",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub struct PadState {
     pub buttons: u32,
     pub left: Vec2,
     pub right: Vec2,
     pub triggers: [f32; 2],
+}
+
+pub(super) fn finite(v: Vec2) -> bool {
+    v.x().is_finite() && v.y().is_finite()
+}
+
+fn accumulate(total: &mut Vec2, delta: Vec2) -> bool {
+    let next = *total + delta;
+    if delta == Vec2::ZERO || !finite(next) {
+        return false;
+    }
+    *total = next;
+    true
 }
 
 fn stick(value: Vec2, dead_zone: f32) -> Vec2 {
@@ -110,6 +138,8 @@ fn stick(value: Vec2, dead_zone: f32) -> Vec2 {
 
 /// One independently focusable input destination, sampled by the game once per tick.
 pub struct DeviceInput<A> {
+    cursor: Option<Vec2>,
+    wheel: Wheel,
     motion: Vec2,
     pad_active: bool,
     actions: ActionMap<Button, A>,
@@ -124,6 +154,8 @@ pub struct DeviceInput<A> {
 impl<A: Eq + Copy> DeviceInput<A> {
     pub fn new(bindings: &[(Button, A)]) -> Self {
         Self {
+            cursor: None,
+            wheel: Wheel::default(),
             motion: Vec2::ZERO,
             pad_active: false,
             actions: ActionMap::new(bindings),
@@ -140,6 +172,24 @@ impl<A: Eq + Copy> DeviceInput<A> {
     pub fn with_axes(mut self, bindings: &[(Axis, A)]) -> Self {
         self.axes = bindings.to_vec();
         self
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = (Button, A)> + '_ {
+        self.actions.bindings()
+    }
+
+    pub fn axes(&self) -> &[(Axis, A)] {
+        &self.axes
+    }
+
+    /// Explicit settings boundary. Discard old edges and require held pad
+    /// buttons to be released before they can activate their new bindings.
+    pub fn rebind(&mut self, buttons: &[(Button, A)], axes: &[(Axis, A)]) {
+        let focused = self.focused;
+        self.focus(false);
+        self.actions = ActionMap::new(buttons);
+        self.axes = axes.to_vec();
+        self.focus(focused);
     }
 
     pub fn analog(&self, action: A) -> f32 {
@@ -169,9 +219,24 @@ impl<A: Eq + Copy> DeviceInput<A> {
             self.baseline_buttons = true;
             self.suppressed = 0;
             self.actions.clear();
+            self.cursor = None;
+            self.wheel = Wheel::default();
             self.motion = Vec2::ZERO;
             self.pad = PadState::default();
         }
+    }
+
+    #[cfg(feature = "automation")]
+    pub(super) fn reset_virtual(&mut self) {
+        self.focus(false);
+        self.focus(true);
+        self.baseline_buttons = false;
+        self.pad_active = false;
+    }
+
+    #[cfg(feature = "automation")]
+    pub(super) fn direct(&mut self, action: A, down: bool) {
+        self.actions.direct(action, down);
     }
 
     pub fn focused(&self) -> bool {
@@ -187,16 +252,58 @@ impl<A: Eq + Copy> DeviceInput<A> {
         }
     }
 
+    /// The host can route the same phases through PointerCapture before
+    /// delivering them here. Cancellation discards the pointer's held buttons.
+    pub fn mouse(&mut self, phase: PointerPhase) {
+        if !self.focused {
+            return;
+        }
+        match phase {
+            PointerPhase::Move(p) if finite(p) => self.cursor = Some(p),
+            PointerPhase::Move(_) => {}
+            PointerPhase::Down(b) => self.button(Button::Mouse(b), true),
+            PointerPhase::Up(b) => self.button(Button::Mouse(b), false),
+            PointerPhase::Cancel => {
+                self.cursor = None;
+                self.wheel = Wheel::default();
+                self.motion = Vec2::ZERO;
+                for i in 0..self.actions.bindings.len() {
+                    let binding = self.actions.bindings[i];
+                    if binding.held && matches!(binding.key, Button::Mouse(_)) {
+                        self.actions.button(binding.key, false);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn cursor(&self) -> Option<Vec2> {
+        self.cursor
+    }
+
+    pub fn scroll(&mut self, delta: Wheel) {
+        if self.focused {
+            let lines = accumulate(&mut self.wheel.lines, delta.lines);
+            let pixels = accumulate(&mut self.wheel.pixels, delta.pixels);
+            if lines || pixels {
+                self.pad_active = false;
+            }
+        }
+    }
+
+    pub fn wheel(&self) -> Wheel {
+        self.wheel
+    }
+
     /// Accumulate raw mouse motion across redraws until a fixed update consumes it.
     pub fn mouse_motion(&mut self, delta: Vec2) {
-        if self.focused && delta != Vec2::ZERO && delta.to_array().into_iter().all(f32::is_finite) {
-            self.motion += delta;
+        if self.focused && accumulate(&mut self.motion, delta) {
             self.pad_active = false;
         }
     }
 
-    pub fn take_motion(&mut self) -> Vec2 {
-        std::mem::replace(&mut self.motion, Vec2::ZERO)
+    pub fn motion(&self) -> Vec2 {
+        self.motion
     }
 
     pub fn using_gamepad(&self) -> bool {
@@ -243,8 +350,18 @@ impl<A: Eq + Copy> DeviceInput<A> {
         self.pad = next;
     }
 
-    pub fn sample<T>(&mut self, read: impl FnOnce(&ActionMap<Button, A>) -> T) -> T {
-        self.actions.sample(read)
+    pub fn actions(&self) -> &ActionMap<Button, A> {
+        &self.actions
+    }
+
+    /// Expose one immutable tick. Consume edges and all relative deltas
+    /// together, even if a menu ignores some of them.
+    pub fn sample<T>(&mut self, read: impl FnOnce(&Self) -> T) -> T {
+        let value = read(self);
+        self.actions.sample(|_| ());
+        self.motion = Vec2::ZERO;
+        self.wheel = Wheel::default();
+        value
     }
 
     pub fn left_stick(&self) -> Vec2 {
@@ -264,12 +381,71 @@ impl<A: Eq + Copy> DeviceInput<A> {
 mod tests {
     use super::*;
     #[test]
+    fn scroll_units_and_pointer_lifetime_are_independent_of_keys() {
+        let mut dev = DeviceInput::new(&[(Button::Mouse(0), 1), (key::A, 2)]);
+        dev.button(key::A, true);
+        dev.mouse(PointerPhase::Down(0));
+        let p = Vec2::new(14., -3.);
+        dev.mouse(PointerPhase::Move(p));
+        dev.mouse(PointerPhase::Move(Vec2::new(f32::NAN, 3.)));
+        assert_eq!(dev.cursor(), Some(p));
+        dev.scroll(Wheel {
+            lines: p,
+            pixels: p,
+        });
+        dev.scroll(Wheel {
+            lines: p,
+            ..Default::default()
+        });
+        assert_eq!(
+            dev.sample(DeviceInput::wheel),
+            Wheel {
+                lines: p + p,
+                pixels: p
+            }
+        );
+        assert_eq!(dev.sample(DeviceInput::wheel), Wheel::default());
+        dev.mouse(PointerPhase::Cancel);
+        assert!(dev.cursor().is_none());
+        dev.sample(|m| assert!(m.actions().released(1) && m.actions().held(2)));
+        dev.focus(false);
+        dev.mouse(PointerPhase::Move(p));
+        dev.scroll(Wheel {
+            lines: p,
+            pixels: p,
+        });
+        assert_eq!(dev.sample(DeviceInput::wheel), Wheel::default());
+        assert_eq!(dev.cursor(), None);
+    }
+
+    #[test]
+    fn changing_bindings_discards_old_edges_and_suppresses_held_pad_buttons() {
+        let mut dev = DeviceInput::new(&[(key::W, 1)]);
+        dev.button(key::W, true);
+        let pad = PadState {
+            buttons: 1,
+            left: Vec2::new(1., 0.),
+            ..Default::default()
+        };
+        dev.gamepad(Some(pad));
+        dev.rebind(&[(key::D, 2), (super::pad::SOUTH, 3)], &[(Axis::LeftX, 4)]);
+        dev.button(key::W, true);
+        dev.button(key::D, true);
+        dev.gamepad(Some(pad));
+        assert_eq!(dev.analog(4), 1.);
+        dev.sample(|m| assert_eq!(m.actions().presses(), &[2]));
+        dev.gamepad(None);
+        dev.gamepad(Some(pad));
+        dev.sample(|m| assert!(m.actions().pressed(3)));
+    }
+
+    #[test]
     fn motion_is_consumed_once_and_focus_loss_discards_it() {
         let mut input = DeviceInput::<u8>::new(&[]);
         input.mouse_motion(Vec2::new(1., -2.));
         input.mouse_motion(Vec2::new(2., 4.));
-        assert_eq!(input.take_motion(), Vec2::new(3., 2.));
-        assert_eq!(input.take_motion(), Vec2::ZERO);
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::new(3., 2.));
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::ZERO);
         input.gamepad(Some(PadState {
             buttons: 1,
             ..PadState::default()
@@ -278,7 +454,7 @@ mod tests {
         input.mouse_motion(Vec2::new(2., 1.));
         assert!(!input.using_gamepad());
         input.focus(false);
-        assert_eq!(input.take_motion(), Vec2::ZERO);
+        assert_eq!(input.sample(DeviceInput::motion), Vec2::ZERO);
     }
     #[test]
     fn disconnect_focus_and_multiple_bindings() {

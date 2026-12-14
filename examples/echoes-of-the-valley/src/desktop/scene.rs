@@ -568,9 +568,11 @@ impl View {
         }
         Ok(())
     }
-    pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
-        #[cfg(feature = "capture")]
+    #[cfg(feature = "capture")]
+    pub fn report(&self) {
         self.cover.report();
+    }
+    pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
         self.lib.meshes.release_gpu(rt)?;
         self.lib.materials.clear(rt)?;
         drop(self);

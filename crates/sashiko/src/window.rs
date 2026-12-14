@@ -25,7 +25,7 @@ pub use gamepad::poll_gamepad;
 
 pub trait WindowControls {
     fn mouse_motion(&mut self, _delta: [f64; 2]) {}
-    #[cfg(feature = "live-inspector")]
+    fn mouse_wheel(&mut self, _wheel: crate::input::Wheel) {}
     fn cursor_moved(&mut self, _point: [f64; 2]) {}
     fn focus_gained(&mut self) {}
     fn mouse_button(&mut self, _button: u16, _pressed: bool) {}
@@ -81,7 +81,20 @@ impl<A: WindowControls> ApplicationHandler for State<A> {
             WindowEvent::CloseRequested => self.closed = true,
             WindowEvent::Resized(size) => self.resized = Some([size.width, size.height]),
             WindowEvent::Focused(true) => self.controls.focus_gained(),
-            #[cfg(feature = "live-inspector")]
+            WindowEvent::MouseWheel { delta, .. } => {
+                use crate::{input::Wheel, math::Vec2};
+                use winit::event::MouseScrollDelta;
+                self.controls.mouse_wheel(match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Wheel {
+                        lines: Vec2::new(x, y),
+                        ..Wheel::default()
+                    },
+                    MouseScrollDelta::PixelDelta(p) => Wheel {
+                        pixels: Vec2::new(p.x as f32, p.y as f32),
+                        ..Wheel::default()
+                    },
+                });
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.controls.cursor_moved([position.x, position.y])
             }

@@ -1,8 +1,12 @@
 use crate::tour::Tour;
+use crate::{
+    controls,
+    menu::{Effect, Menu, Page, Settings},
+};
 use echoes_of_the_valley::{Game, Progress};
 use sashiko::{
     App,
-    save::{SaveData, SaveSlot, user_directory},
+    save::{SaveSlot, user_directory},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
 use sashiko_renderer::{
@@ -10,7 +14,6 @@ use sashiko_renderer::{
     core::{PresentOutcome, runtime::RuntimeConfig},
     pipeline::{PipelineResult as Result, ViewId},
 };
-use serde::{Deserialize, Serialize};
 use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -18,104 +21,24 @@ use std::{
     time::{Duration, Instant},
 };
 mod audio;
-mod controls;
 #[cfg(feature = "editor")]
-mod editor;
+pub(crate) mod editor;
 mod geometry;
 mod hud;
+#[cfg(all(feature = "qa", feature = "capture"))]
+mod inspection;
 mod scene;
 #[cfg(feature = "capture")]
 mod stream_check;
 const VERTICAL_FOV: f32 = 58.;
 use controls::{Command, Controls};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Title,
-    Confirm,
-    Play,
-    Pause,
-    Help,
-    Options,
-    Defeat,
-    End,
-}
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct Settings {
-    volume: u8,
-    sensitivity: u8,
-    high: bool,
-}
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            volume: 6,
-            sensitivity: 5,
-            high: false,
-        }
-    }
-}
-impl SaveData for Settings {
-    const VERSION: u32 = 1;
-    fn validate(&self) -> std::io::Result<()> {
-        if self.volume > 10 || !(1..=10).contains(&self.sensitivity) {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        Ok(())
-    }
-}
 #[cfg(feature = "memory-profiling")]
 use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Item {
-    Continue,
-    New,
-    Erase,
-    Help,
-    Options,
-    Exit,
-    Back,
-    Volume,
-    Sensitivity,
-    Quality,
-    Resume,
-    Retry,
-    Title,
-}
-impl Item {
-    fn label(self) -> &'static str {
-        use Item::*;
-        match self {
-            Continue => "つづきから",
-            New => "はじめから",
-            Erase => "記録を消して始める",
-            Help => "操作方法",
-            Options => "設定",
-            Exit => "終了",
-            Back => "戻る",
-            Volume => "音量",
-            Sensitivity => "視点感度",
-            Quality => "描画品質",
-            Resume => "探索に戻る",
-            Retry => "記録地点から",
-            Title => "タイトルへ",
-        }
-    }
-}
-struct Menu {
-    #[cfg(feature = "editor")]
-    editor: Option<editor::Editor>,
-    page: Page,
-    from: Page,
-    row: usize,
-    pad: bool,
-    settings: Settings,
-    has_save: bool,
-}
 impl Menu {
     fn editing(&self) -> bool {
         #[cfg(feature = "editor")]
@@ -132,23 +55,6 @@ impl Menu {
             return g.world.layout().position(e.cursor);
         }
         g.player
-    }
-    fn show(&mut self, page: Page) {
-        self.page = page;
-        self.row = 0;
-    }
-    fn items(&self) -> &'static [Item] {
-        use Item::*;
-        match self.page {
-            Page::Title if self.has_save => &[Continue, New, Help, Options, Exit],
-            Page::Title => &[New, Help, Options, Exit],
-            Page::Confirm => &[Back, Erase],
-            Page::Options => &[Volume, Sensitivity, Quality, Back],
-            Page::Pause => &[Resume, Help, Options, Retry, Title],
-            Page::Defeat => &[Retry, Title],
-            Page::Help | Page::End => &[Back],
-            Page::Play => &[],
-        }
     }
 }
 struct Session {
@@ -227,107 +133,96 @@ impl Session {
             .show(if progress.won { Page::End } else { Page::Play });
         Ok(())
     }
-    fn command(&mut self, c: Command) -> Result<()> {
-        let m = &mut self.menu;
-        if m.page == Page::Play {
-            if c.pause {
+    fn command(
+        &mut self,
+        c: Command,
+        advance: impl FnOnce(&mut Game, echoes_of_the_valley::Input) -> Result<bool>,
+    ) -> Result<()> {
+        match self.menu.route(&c) {
+            Effect::Stay => {
                 self.deferred = None;
-                m.show(Page::Pause);
                 return Ok(());
             }
-            let g = &mut self.app.game;
-            #[cfg(feature = "editor")]
-            if let Some(e) = &mut m.editor {
-                let prior = e.active;
-                if e.tick(g, &c) {
-                    self.deferred = None;
-                    if e.active != prior {
-                        self.renderer.cut_camera(
-                            g.view
-                                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
-                                .camera,
-                        )?;
-                    }
-                    return Ok(());
-                }
-            }
-            let before = g.progress;
-            let mut input = c.input;
-            if let Some(previous) = self.deferred.take() {
-                // Held axes follow the latest sample. Keep edges and relative
-                // mouse travel until the terrain publication tick can advance.
-                input.look[0] += previous.look[0];
-                input.look[1] += previous.look[1];
-                input.jump |= previous.jump;
-                input.dodge |= previous.dodge;
-                input.echo |= previous.echo;
-                input.use_item |= previous.use_item;
-                input.lock |= previous.lock;
-            }
-            if !g.tick(input) {
-                if self.pilot.is_none() {
-                    self.deferred = Some(input);
+            Effect::Start(new) => return self.start(new),
+            Effect::Settings => {
+                let settings = self.menu.settings;
+                self.settings.update(|p: &mut Settings| *p = settings)?;
+                if let Some(sound) = &mut self.sound {
+                    sound.volume(settings.volume);
                 }
                 return Ok(());
             }
-            self.view.tick_effects(g, before)?;
-            if g.progress != before && self.pilot.is_none() {
-                self.save.update(|p: &mut Progress| *p = g.progress)?;
+            Effect::Exit => {
+                self.quit = true;
+                return Ok(());
             }
-            if g.dead > 0 {
-                m.show(Page::Defeat);
+            Effect::Play => {}
+        }
+        let m = &mut self.menu;
+        let g = &mut self.app.game;
+        #[cfg(feature = "editor")]
+        if let Some(e) = &mut m.editor {
+            let prior = e.active;
+            if e.tick(g, &c) {
+                self.deferred = None;
+                if e.active != prior {
+                    self.renderer.cut_camera(
+                        g.view
+                            .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
+                            .camera,
+                    )?;
+                }
+                return Ok(());
             }
-            if g.progress.won {
-                m.show(Page::End);
-            }
-            if let Some(s) = &mut self.sound {
-                s.play(g);
+        }
+        let before = g.progress;
+        let mut input = c.input;
+        if let Some(previous) = self.deferred.take() {
+            // Held axes follow the latest sample. Keep edges and relative
+            // mouse travel until the terrain publication tick can advance.
+            input.look[0] += previous.look[0];
+            input.look[1] += previous.look[1];
+            input.jump |= previous.jump;
+            input.dodge |= previous.dodge;
+            input.echo |= previous.echo;
+            input.use_item |= previous.use_item;
+            input.lock |= previous.lock;
+        }
+        if !advance(g, input)? {
+            if self.pilot.is_none() {
+                self.deferred = Some(input);
             }
             return Ok(());
         }
-        if c.back || c.pause {
-            match m.page {
-                Page::Pause => m.show(Page::Play),
-                Page::Help | Page::Options => m.show(m.from),
-                Page::End | Page::Defeat | Page::Confirm => m.show(Page::Title),
-                _ => (),
-            }
-            return Ok(());
+        self.view.tick_effects(g, before)?;
+        if g.progress != before && self.pilot.is_none() {
+            self.save.update(|p: &mut Progress| *p = g.progress)?;
         }
-        let n = m.items().len() as i32;
-        m.row = (m.row as i32 + c.row).rem_euclid(n) as usize;
-        if m.page == Page::Options && m.row < 3 && (c.adjust != 0 || c.select) {
-            let delta = if c.adjust == 0 { 1 } else { c.adjust };
-            let s = &mut m.settings;
-            match m.row {
-                0 => s.volume = (s.volume as i32 + delta).clamp(0, 10) as u8,
-                1 => s.sensitivity = (s.sensitivity as i32 + delta).clamp(1, 10) as u8,
-                _ => s.high = !s.high,
-            }
-            self.settings.update(|p: &mut Settings| *p = *s)?;
-            if let Some(sound) = &mut self.sound {
-                sound.volume(s.volume);
-            }
-        } else if c.select {
-            use Item::*;
-            match m.items()[m.row] {
-                Continue | Retry => self.start(false)?,
-                New if m.has_save => m.show(Page::Confirm),
-                New | Erase => self.start(true)?,
-                Help => {
-                    m.from = m.page;
-                    m.show(Page::Help);
-                }
-                Options => {
-                    m.from = m.page;
-                    m.show(Page::Options);
-                }
-                Back if matches!(m.page, Page::Options | Page::Help) => m.show(m.from),
-                Back | Title => m.show(Page::Title),
-                Resume => m.show(Page::Play),
-                Exit => self.quit = true,
-                Volume | Sensitivity | Quality => (),
-            }
+        if g.dead > 0 {
+            m.show(Page::Defeat);
+        }
+        if g.progress.won {
+            m.show(Page::End);
+        }
+        if let Some(s) = &mut self.sound {
+            s.play(g);
+        }
+        Ok(())
+    }
+    fn sync_view(&mut self) -> Result<()> {
+        let g = &self.app.game;
+        self.renderer.set_camera(
+            g.view
+                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
+                .camera,
+        );
+        self.view
+            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
+        if let Some(sound) = &mut self.sound
+            && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
+        {
+            eprintln!("audio: {e}");
+            self.sound = None;
         }
         Ok(())
     }
@@ -340,6 +235,20 @@ impl Session {
             })?;
             self.native.set_cursor_visible(!wanted);
             self.grabbed = wanted;
+        }
+        Ok(())
+    }
+    #[cfg(feature = "capture")]
+    fn finish_capture(&mut self) -> Result<()> {
+        if self.shot.is_some() {
+            self.renderer.wait_idle(Duration::from_secs(15))?;
+            self.collect()?;
+            if self.shot.is_some() {
+                return Err("missed screen capture".into());
+            }
+        }
+        if let Some(job) = self.encode.take() {
+            job.join().map_err(|_| "capture writer panicked")??;
         }
         Ok(())
     }
@@ -443,24 +352,11 @@ impl WindowGame<Controls> for Session {
             if self.menu.page == Page::Title {
                 self.view.title_effects();
             }
-            self.command(cmd)?;
+            self.command(cmd, |g, i| Ok(g.tick(i)))?;
         }
         #[cfg(feature = "capture")]
         let simulated = Instant::now();
-        let g = &self.app.game;
-        self.renderer.set_camera(
-            g.view
-                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
-                .camera,
-        );
-        self.view
-            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
-        if let Some(sound) = &mut self.sound
-            && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
-        {
-            eprintln!("audio: {e}");
-            self.sound = None;
-        }
+        self.sync_view()?;
         #[cfg(feature = "capture")]
         {
             self.cpu[0] += simulated - start;
@@ -603,9 +499,53 @@ pub fn run() -> Result<()> {
     if editing && !cfg!(feature = "editor") {
         return Err("build with --features editor to use --editor".into());
     }
-    let data = arg("--user")
-        .map(PathBuf::from)
-        .unwrap_or(user_directory("echoes-of-the-valley")?);
+    #[cfg(all(feature = "qa", not(feature = "capture")))]
+    if has("--inspect-stdio") {
+        return Err("use --features qa,capture for desktop inspection or --headless".into());
+    }
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let inspection = has("--inspect-stdio");
+    #[cfg(all(feature = "capture", not(feature = "qa")))]
+    let inspection = false;
+    let user_path = || -> Result<PathBuf> {
+        if let Some(path) = arg("--user") {
+            Ok(path.into())
+        } else {
+            Ok(user_directory("echoes-of-the-valley")?)
+        }
+    };
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let data = if inspection {
+        if auto
+            || editing
+            || [
+                "--layout",
+                "--user",
+                "--shot",
+                "--frames",
+                "--stream-stress",
+                "--stream-report",
+                "--gpu-profile",
+                "--check-resize",
+            ]
+            .into_iter()
+            .any(has)
+        {
+            return Err(
+                "use an isolated QA session without tour, editor, user saves or benchmark flags"
+                    .into(),
+            );
+        }
+        let dir = PathBuf::from(
+            arg("--qa-dir").ok_or("supply a new --qa-dir for saves and screenshots")?,
+        );
+        std::fs::create_dir(&dir)?;
+        dir.canonicalize()?
+    } else {
+        user_path()?
+    };
+    #[cfg(not(all(feature = "qa", feature = "capture")))]
+    let data = user_path()?;
     let layout = SaveSlot::new(data.join("layout"));
     let custom = editing || has("--layout");
     let save = SaveSlot::new(data.join(if custom { "playtest" } else { "journey" }));
@@ -640,10 +580,21 @@ pub fn run() -> Result<()> {
             };
     }
     #[cfg(feature = "capture")]
-    println!(
-        "XInput slot 0 connected: {}",
-        sashiko::window::poll_gamepad(0).is_some()
-    );
+    if !inspection {
+        println!(
+            "XInput slot 0 connected: {}",
+            sashiko::window::poll_gamepad(0).is_some()
+        );
+    }
+    let controls = controls::controls();
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    let controls = if inspection {
+        let mut c = controls;
+        c.suspend_devices();
+        c
+    } else {
+        controls
+    };
     let host = WindowHost::open(
         "残響の谷    /    ECHOES OF THE VALLEY",
         if has("--small") {
@@ -651,7 +602,7 @@ pub fn run() -> Result<()> {
         } else {
             [1920, 1080]
         },
-        controls::controls(),
+        controls,
         Duration::from_secs(20),
     )?;
     let native = host.window();
@@ -835,7 +786,7 @@ pub fn run() -> Result<()> {
         }),
     };
     #[cfg(feature = "capture")]
-    if session.shot.is_some() {
+    if inspection || session.shot.is_some() {
         session.renderer.prepare_capture(session.view.assets())?;
     }
     #[cfg(feature = "capture")]
@@ -843,6 +794,16 @@ pub fn run() -> Result<()> {
         let count = limit.ok_or("--gpu-profile requires --frames")?;
         session.renderer.set_profiling(true)?;
         session.profile = Some(sashiko::profiling::WindowTimings::new(count));
+    }
+    #[cfg(all(feature = "qa", feature = "capture"))]
+    if inspection {
+        let result = inspection::run(host, &mut session, &data);
+        session.finish_capture()?;
+        session.view.drain(&mut session.renderer)?;
+        let mut rt = session.renderer.into_runtime()?;
+        session.view.close(&mut rt)?;
+        validation(rt)?;
+        return result;
     }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
     #[cfg(feature = "capture")]
@@ -887,20 +848,12 @@ pub fn run() -> Result<()> {
         }
     }
     #[cfg(feature = "capture")]
-    if session.shot.is_some() {
-        session.renderer.wait_idle(Duration::from_secs(15))?;
-        session.collect()?;
-        if session.shot.is_some() {
-            return Err("missed screen capture".into());
-        }
-    }
-    #[cfg(feature = "capture")]
-    if let Some(job) = session.encode.take() {
-        job.join().map_err(|_| "capture writer panicked")??;
-    }
+    session.finish_capture()?;
     #[cfg(feature = "capture")]
     let complete = session.view.complete(&session.app.game, &session.menu);
     session.view.drain(&mut session.renderer)?;
+    #[cfg(feature = "capture")]
+    session.view.report();
     let mut rt = session.renderer.into_runtime()?;
     session.view.close(&mut rt)?;
     validation(rt)?;

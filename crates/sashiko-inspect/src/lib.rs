@@ -1,4 +1,5 @@
 //! Optional, storage-independent inspection at completed simulation ticks.
+pub mod input;
 pub mod jobs;
 pub mod picking;
 mod protocol;
@@ -75,6 +76,10 @@ impl Value<'_> {
 pub trait World {
     /// Payload copied at the decision point. Its serialized fields follow EventSchema.
     type Facts: Copy + Serialize;
+    /// Opt in to virtual input only in an exclusive QA session.
+    fn input(&mut self) -> Option<&mut dyn input::InputPort> {
+        None
+    }
     /// Optional audio diagnostic snapshot at the same committed host boundary.
     fn audio(&self) -> Option<serde_json::Value> {
         None
@@ -95,7 +100,8 @@ pub trait World {
     fn object_type(&self, id: ObjectId) -> Option<&'static str>;
     fn read(&self, id: ObjectId, field: &str) -> Option<Value<'_>>;
     /// Apply exactly one complete update. The host drives presentation separately.
-    fn step(&mut self, events: &mut Journal<Self::Facts>);
+    /// A failed update terminates the session. Never expose partial state.
+    fn step(&mut self, events: &mut Journal<Self::Facts>) -> Result<(), &'static str>;
 }
 
 #[derive(Clone, Copy, Serialize)]

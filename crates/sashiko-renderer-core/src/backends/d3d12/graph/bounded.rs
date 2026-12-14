@@ -173,7 +173,6 @@ fn requirements_inner(
     let mut readback_bytes = 0;
     let mut draws_total = 0usize;
     let mut compute_descriptors = 0usize;
-    let mut raster_descriptors = 0usize;
     // Establish support and all variable capacity requirements before recording.
     // This scans changing work; it does not revalidate Graph byte-range contents.
     for &pass in &graph.data().order {
@@ -377,17 +376,17 @@ fn requirements_inner(
             } => {
                 super::raster::validate_targets(colors)?;
                 let sample_count = super::raster::target_samples(graph, colors, *depth);
-                draws_total = draws_total
-                    .checked_add(draws.len())
-                    .filter(|count| *count <= capacity.operations)
+                let required = draws_total.checked_add(draws.len());
+                draws_total = required
+                    .filter(|count| *count <= capacity.draws)
                     .ok_or_else(|| {
                         D3D12RuntimeError::capacity_with(
-                            "prepared Raster draw descriptor capacity exhausted",
+                            "prepared Raster draw capacity exhausted",
                             RuntimeCapacityError::new(
-                                RuntimeCapacityKind::Descriptors,
+                                RuntimeCapacityKind::GraphMetadata,
                                 CapacityRecovery::Reconfigure,
-                                None,
-                                None,
+                                Some(capacity.draws as u64),
+                                required.map(|count| count as u64),
                             ),
                         )
                     })?;
@@ -451,24 +450,11 @@ fn requirements_inner(
                         })?;
                     last_pipeline = Some(pipeline);
                     for draw in graph.data().raster_draws(&batch.draws) {
-                        raster_descriptors = raster_descriptors
-                            .checked_add(super::raster::binding_requirements(
-                                graph,
-                                &pipeline.managed,
-                                &draw.bindings,
-                            )?)
-                            .filter(|count| *count <= storage.raster_descriptor_capacity)
-                            .ok_or_else(|| {
-                                D3D12RuntimeError::capacity_with(
-                                    "prepared Raster image descriptor capacity exhausted",
-                                    RuntimeCapacityError::new(
-                                        RuntimeCapacityKind::Descriptors,
-                                        CapacityRecovery::Reconfigure,
-                                        None,
-                                        None,
-                                    ),
-                                )
-                            })?;
+                        super::raster::check_buffer_bindings(
+                            graph,
+                            &pipeline.managed,
+                            &draw.bindings,
+                        )?;
                     }
                 }
             }

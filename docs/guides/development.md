@@ -1461,6 +1461,18 @@ python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。
 
+D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を直接実行する。影を落とす物体は既定で10件に1件。
+`--all-casters` は `shadow-static` と `shadow-dynamic` で全件を対象にする。各条件を別ファイルに保存する。
+
+```powershell
+cargo build --locked --release -p sashiko-renderer --features d3d12,memory-profiling --example standard_scene_scaling
+target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report <出力先>/full.json
+```
+
+`memory.d3d12_slots` は回収後、画像照合前の各実行枠の予約数・直近の使用数とSRVキャッシュ配列の容量を示す。
+`handle_increment` はハンドルの間隔で、物理VRAM量は示さない。別走で `--profile` を加えると `samples[].cascade_casters` で各段の件数を確認できる。
+`memory-profiling` を `development-validation` に替えたReleaseでも同条件で実行し、`validation` と `capture` の全画像面を確認する。
+
 同一シーンを備えた旧バイナリと比較するには、標準ランナーに `--serial-exe PATH --stages serial auto` を渡す。反復ごとに両実装の実行順を入れ替え、双方の実行物のSHA-256を記録する。
 
 低レベルの `raster_job_benchmark.py` は `--graph-workers 0 1 4` で従来の登録、最終領域への1人の一括登録、4人の一括登録を比べられる。GPUカリングの比較では同じジオメトリと材質順を使い、個別のCPU直接描画に加え、可視の連続範囲をまとめる直接描画、グループ全体を一括描画できる場合の直接描画も含める。[実機の採用結果](../verification/current.md#standard-renderer-jobs)
@@ -1688,9 +1700,42 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 | `read` / `snapshot` | 一括採取は `{"id":"s","op":"snapshot","objects":{"OBJECT":["field"]},"ttl_ms":60000}`。投影は合計 64 項目まで、同時保持は 16 件、寿命は採取から 1〜60,000 ms。未収録は `NOT_CAPTURED`、期限切れは `SNAPSHOT_EXPIRED`、消滅した個体への現在値要求は `OBJECT_GONE`。 |
 | `wait` | `event` はスキーマのイベント ID。`object` は任意の発生元フィルタ。`capture` の役割は `self` と任意の `actor`。`pause` は既定 false。期限は 1〜86,400,000 ms（既定 60,000）。`TIMEOUT` は実時間で判定する。 |
 | `watch` / `cancel` | `watch` は指定した種類のイベントを継続購読する。過去分は `since` に最後に読んだ sequence の文字列を渡す。過去 64 イベントを越えたら `gap` と欠落区間、その後に保持中の記録を返す。待機と購読は合計 16 件。`cancel` に `subscription` を渡すと取消応答と元の購読 ID の終了通知が返る。 |
-| `pause` / `step` / `resume` | 停止中も要求処理は続く。`step` は停止中のみ使用できる。v1 は単一ワールドの読み取り専用で、確定版は完了した tick に一致する。 |
+| `pause` / `step` / `resume` | 停止中も要求処理は続く。停止中に `step` で 1〜600 回（`ticks` 省略時 1）進める。`wait` の `pause:true` が成立したらその tick で止まる。確定版は完了した tick に一致する。 |
 
-要求 ID はセッション中の未完了操作間で一意にする。tick・revision・sequence は十進文字列。1 行は改行を除き 16 KiB まで、入出力のキューは各 32 件とする。遅い読者がいる間はゲームを進め、カーソルの欠落を通知する。スナップショット枠の不足は `CAPACITY` を返し、期限内の既存の投影は保持する。イベント発生後に当事者が消滅しても判定時の事実を保存し、終了時に取得できなかった当事者を `missing` に示す。
+要求 ID はセッション中の未完了操作間で一意にする。応答の tick・revision・sequence は十進文字列。要求 1 行は改行を除き 16 KiB まで、入出力のキューは各 32 件とする。遅い読者がいる間はゲームを進め、カーソルの欠落を通知する。スナップショット枠の不足は `CAPACITY` を返し、期限内の既存の投影は保持する。イベント発生後に当事者が消滅しても判定時の事実を保存し、終了時に取得できなかった当事者を `missing` に示す。
+
+<a id="input-inspector"></a>
+
+### 仮想入力を送る
+
+`hello.operations` に `input.devices` があるホストで利用できます。次の列は W を 120 tick 保持し、121 回目に解放します。
+
+```jsonl
+{"id":"1","op":"input.devices"}
+{"id":"2","op":"input.bindings"}
+{"id":"3","op":"input.record"}
+{"id":"4","op":"input.key","key":"W","down":true}
+{"id":"5","op":"input.key","key":"W","down":false,"tick":121}
+{"id":"6","op":"step","ticks":121}
+{"id":"7","op":"input.stop"}
+```
+
+イベントの `tick` はセッション開始からの整数です。省略時は受付の次の tick。順序を固定するには停止中に予約します。`scheduled_tick` は受理した時刻で、適用結果は `step` 後に `read` で確認します。過去の指定は `PAST_TICK`、上限超過は `CAPACITY` です。
+
+| 操作 | 引数と意味 |
+|---|---|
+| `input.key` | `key` は USB HID usage の整数、英数字 1 文字、または Enter、Escape、Backspace、Tab、Space、矢印名、Ctrl、Shift。`down` は押下で true、解放で false。 |
+| `input.mouse` / `input.cursor` | ボタンは `button`（左 0、中 1、右 2）と `down`。位置は `position:[x,y]`。 |
+| `input.motion` / `input.wheel` | 相対移動は `delta:[x,y]`。スクロールは `lines:[x,y]` と `pixels:[x,y]`（各省略時はゼロ）。 |
+| `input.gamepad` | `state` は `{"buttons":1,"left":[0,-1],"right":[0,0],"triggers":[0,0]}` のような全状態。ボタンは標準配置のビットマスク。切断は null。 |
+| `input.action` | `input.bindings` に列挙したデジタル操作の `action` と `down`。キーを共有する別の操作には届かない。 |
+| `input.reset` | 保持中の操作、予約と再生を解除。ゲームの状態は維持する。 |
+| `input.record` / `input.stop` / `input.replay` | 予約のない状態で記録を開始。`stop` の `result` を保存し、同じ初期状態で `replay` の `tape` に渡す。再生の予約後は `ticks` 回進める。記録は操作の相対時刻と順序を保存する。 |
+| `capture` / `job` | 対応ホストで停止中に `{"id":"c","op":"capture","request":{"action":"screenshot"}}` を送り、`job` に応答のジョブ ID を指定する。終了まで `step` と `resume` は `CAPTURE_PENDING` になる。 |
+
+記録の `version` は 1。`hz` と `ticks` は記録全体の更新周波数と長さ、`events` の各 `tick` は記録開始から数えて 1 以上です。`input.stop` は確定済みの範囲だけを返し、未来の予約は残ります。記録中の `input.reset` は次の tick にリセットを記録します。再生中は追加入力を `INPUT_BUSY` で拒否し、最終 tick の消費後にデバイスを中立に戻します。
+
+再生要求が 16 KiB を超える場合は `tape.events` を分割し、各要求に同じ `version`、`hz`、`ticks` を含めます。`input.replay` の `tape` と同じ階層に送信済みのイベント数 `offset`（初回 0）と後続の有無 `more` を指定します。途中の応答は次の `offset` を返します。`more:false` で全件の検査に成功した時点で予約が確定し、`end_tick` を返します。中断した受信は `input.reset` で破棄できます。[「残響の谷」の送信例とゲーム状態の照合](examples.md#valley-input-qa)
 
 ### ビルドと受け入れ
 

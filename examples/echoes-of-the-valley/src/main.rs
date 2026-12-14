@@ -2,13 +2,33 @@
     all(windows, feature = "desktop", not(feature = "capture")),
     windows_subsystem = "windows"
 )]
+#[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
+mod controls;
 #[cfg(all(windows, feature = "desktop"))]
 mod desktop;
+#[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
+mod menu;
+#[cfg(feature = "qa")]
+mod qa;
 mod tour;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(not(feature = "qa"))]
+    if std::env::args_os().any(|a| a == "--inspect-stdio") {
+        return Err("virtual input requires a QA build".into());
+    }
     #[cfg(all(windows, feature = "desktop"))]
     if !std::env::args_os().any(|a| a == "--headless") {
         return desktop::run();
+    }
+    #[cfg(feature = "qa")]
+    if std::env::args_os().any(|a| a == "--inspect-stdio") {
+        if std::env::args_os()
+            .skip(1)
+            .any(|a| a != "--inspect-stdio" && a != "--headless")
+        {
+            return Err("headless inspection accepts only --headless and --inspect-stdio".into());
+        }
+        return qa::headless();
     }
     use echoes_of_the_valley::Game;
     let mut g = Game::new(Default::default());

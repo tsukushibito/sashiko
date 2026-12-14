@@ -2,6 +2,7 @@
 use super::*;
 use echoes_of_the_valley::streaming::Streams;
 use sashiko::regions::StreamMemory;
+use sashiko::save::SaveData;
 use serde_json::{Value, json};
 
 #[derive(Default)]
