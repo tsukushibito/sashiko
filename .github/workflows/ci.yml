@@ -186,6 +186,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the shipping browser target
         run: cargo check --locked --release --lib -p sashiko-renderer --target wasm32-unknown-unknown --features webgpu
+      - name: Compare native and WebAssembly physics at every tick
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --locked --release -p sashiko-physics --example physics_replay
+          cargo build --locked --release -p sashiko-physics --example physics_replay --target wasm32-unknown-unknown
+          node crates/sashiko-physics/examples/check_replay.mjs target/release/examples/physics_replay.exe target/wasm32-unknown-unknown/release/examples/physics_replay.wasm
       - name: Install browser verification dependencies
         run: |
           python -m pip install playwright==1.65.0
@@ -252,6 +258,10 @@ jobs:
         run: &audio-tests |
           cargo test --locked -p sashiko-audio -p sashiko-audio-demo -p sashiko-audio-studio --all-features
           cargo test --locked -p sashiko --no-default-features --features audio-output,audio-metrics,live-inspector --lib audio::
+      - name: Verify physics replay on the macOS host
+        run: |
+          rustc -vV
+          cargo test --locked -p sashiko-physics --test replay
 
   dependencies:
     needs: changes
@@ -293,8 +303,13 @@ jobs:
       - name: Lint the representative CPU configuration
         if: needs.changes.outputs.lint == 'true'
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - name: Exercise physics in portable Rust changes without a platform matrix
+        if: needs.changes.outputs.lint == 'true'
+        run: cargo test --locked -p sashiko-physics --no-default-features --tests
       - name: Check game physics and math dependencies
         run: python3 tools/check_game_dependencies.py
+      - name: Check built-in physics shader sources and binaries
+        run: python3 -B tools/shaders/build_physics.py --check-package
       - run: cargo fmt --manifest-path tools/d3d12-bindings/Cargo.toml -- --check
       - name: Cache Linux CPU release dependencies
         if: needs.changes.outputs.cpu_release == 'true'

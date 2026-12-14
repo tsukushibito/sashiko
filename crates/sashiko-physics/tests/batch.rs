@@ -99,6 +99,10 @@ fn a_missing_device_is_never_an_implicit_downgrade() {
         batch.reconfigure(Backend::Auto, 64).unwrap();
         assert_eq!(batch.config().backend, Backend::Cpu);
         assert!(matches!(
+            batch.fallback_reason(),
+            Some(BatchError::Unavailable(_))
+        ));
+        assert!(matches!(
             batch.reconfigure(Backend::Hybrid(GpuApi::D3D12), 64),
             Err(BatchError::Unavailable(GpuApi::D3D12))
         ));

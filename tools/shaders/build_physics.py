@@ -45,11 +45,30 @@ def verify(name, spv, dxil):
         raise ValueError(f"{name}: unexpected DXIL record sizes {strides}")
 
 
+def check_package(write=False):
+    digest = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for kernel in LAYOUT
+        for ext in ("hlsl", "spv", "dxil")
+        for path in [SHADERS / f"{kernel}.comp.{ext}"]
+    }
+    manifest = SHADERS / "checksums.json"
+    if write:
+        manifest.write_text(json.dumps(digest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    if json.loads(manifest.read_text(encoding="utf-8")) != digest:
+        raise ValueError("Physics shader source/binary mismatch. Rebuild with the pinned SDK and review the result.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("--write", action="store_true", help="replace artifacts after review")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--write", action="store_true", help="replace artifacts after review")
+    action.add_argument("--check-package", action="store_true", help="check committed hashes without an SDK")
     args = parser.parse_args()
+    if args.check_package:
+        check_package()
+        return
     if not args.sdk:
         parser.error("set VULKAN_SDK or use --sdk")
     lock = json.loads((HERE / "dxil-toolchain.json").read_text(encoding="utf-8"))
@@ -79,6 +98,7 @@ def main():
         elif data != path.read_bytes():
             raise ValueError(f"{path.name} differs from reviewed binary")
         print(path.name, hashlib.sha256(data).hexdigest())
+    check_package(write=args.write)
 
 
 if __name__ == "__main__":

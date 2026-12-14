@@ -21,6 +21,83 @@ fn floor(w: &mut PhysicsWorld) -> BodyId {
 }
 
 #[test]
+fn platform_motion_transfers_velocity_and_survives_rebase_and_restore() {
+    let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
+    let platform = floor(&mut w);
+    let box_id = insert(&mut w, Vec3::Y * 0.5, true);
+    for _ in 0..120 {
+        w.step().unwrap();
+    }
+    assert!(w.sleeping(box_id).unwrap());
+    for tick in 1..=120 {
+        let end = Vec3::new(tick as f32 / 60., -1., 0.);
+        w.move_platform(platform, end).unwrap();
+        assert!(w.pose(platform).unwrap().translation.x() < end.x());
+        w.step().unwrap();
+        assert_eq!(w.pose(platform).unwrap().translation, end);
+    }
+    let pos = w.pose(box_id).unwrap().translation;
+    assert!(
+        pos.x() > 1.85 && pos.x() < 1.95 && (pos.y() - 0.5).abs() < 0.002,
+        "{pos:?}"
+    );
+    w.move_platform(platform, Vec3::new(2., -0.95, 0.)).unwrap();
+    w.shift_origin(Vec3::X * 2.).unwrap();
+    let checkpoint = w.snapshot().unwrap();
+    w.step().unwrap();
+    let expected = w.state_hash();
+    let p = w.pose(box_id).unwrap().translation;
+    assert!((p.y() - 0.55).abs() < 0.002, "{p:?}");
+    w.restore(&checkpoint).unwrap();
+    w.step().unwrap();
+    assert_eq!(w.state_hash(), expected);
+}
+
+#[test]
+fn moving_mesh_sweeps_through_the_static_tree_in_relative_space() {
+    let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (mesh, _) = w
+        .add_static_mesh(
+            Pose3::from_translation(-Vec3::Y * 2.),
+            &[
+                Vec3::new(-4., 0., -4.),
+                Vec3::new(4., 0., -4.),
+                Vec3::new(0., 0., 4.),
+            ],
+            &[[0, 2, 1]],
+        )
+        .unwrap();
+    let box_id = insert(&mut w, Vec3::ZERO, true);
+    w.move_platform(mesh, Vec3::Y * 2.).unwrap();
+    w.step().unwrap();
+    let p = w.pose(box_id).unwrap().translation;
+    assert!((p.y() - 2.5).abs() < 0.002, "{p:?}");
+    assert!(w.velocity(box_id).unwrap().y() > 239.);
+}
+
+#[test]
+fn swept_restitution_uses_incident_speed_instead_of_braking_distance() {
+    for start in [0.75, 1., 2.] {
+        let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        floor(&mut w);
+        let b = insert(&mut w, Vec3::Y * start, true);
+        w.set_material(
+            b,
+            Material {
+                friction: 0.,
+                restitution: 0.75,
+            },
+        )
+        .unwrap();
+        w.set_velocity(b, -Vec3::Y * 240., Vec3::ZERO).unwrap();
+        w.step().unwrap();
+        let v = w.velocity(b).unwrap();
+        assert!((v.y() - 180.).abs() < 0.01, "start={start} v={v:?}");
+        assert!(w.pose(b).unwrap().translation.y() >= 0.5);
+    }
+}
+
+#[test]
 fn stack_sleeps_as_a_group_and_wakes_when_support_disappears() {
     let mut w = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
     let support = floor(&mut w);

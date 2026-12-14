@@ -27,6 +27,7 @@ struct Pair {
 pub(super) struct Point {
     pub arms: [Vec3; 2],
     pub normal_impulse: f32,
+    pub rebound: f32,
     pub friction_impulse: Vec3,
     pub target: f32,
 }
@@ -99,7 +100,14 @@ impl Workspace {
                 if b.dynamic() && a.key >= b.key {
                     continue;
                 }
-                let done = query::visit_shape(b, meshes[i].as_deref(), swept, |index, _| {
+                // A mesh's tree is anchored at its start pose, so sweep in
+                // the moving mesh's frame as well as in the top-level tree.
+                let query_bounds = if b.target.is_some() {
+                    swept.swept(-b.velocity * dt)
+                } else {
+                    swept
+                };
+                let done = query::visit_shape(b, meshes[i].as_deref(), query_bounds, |index, _| {
                     if self.pairs.len() == limit {
                         return false;
                     }
@@ -409,8 +417,14 @@ fn collide(
         } else {
             ((-gap - SKIN * 0.5) * 0.15 / dt).clamp(0., 3.)
         };
-        if speed < -0.7 && gap <= SKIN {
-            target = target.max(-speed * restitution);
+        if speed < -0.7 && restitution > 0. {
+            if gap <= SKIN {
+                target = target.max(-speed * restitution);
+            } else if speed < target {
+                // A speculative constraint brakes to the impact point first.
+                // Preserve the incident speed for the following contact.
+                p.rebound = -speed * restitution;
+            }
         }
         p.arms = arms;
         p.target = target;
@@ -432,6 +446,9 @@ fn collide(
             }
             if let Some(i) = index {
                 matched |= 1 << i;
+                if gap <= SKIN && speed <= 0. && cache.points[i].rebound > 0. {
+                    p.target = p.target.max(cache.points[i].rebound);
+                }
                 p.normal_impulse = cache.points[i].normal_impulse;
                 let f = cache.points[i].friction_impulse;
                 p.friction_impulse = f - n * f.dot(n);
@@ -468,7 +485,12 @@ impl PhysicsWorld {
         w.next.copy_from(&self.state);
         w.next.events.clear();
         w.next.tick = w.next.tick.checked_add(1).ok_or(PhysicsError::Exhausted)?;
-        for _ in 0..SUBSTEPS {
+        for b in w.next.slots.iter_mut().flatten() {
+            if let Some(target) = b.target {
+                b.velocity = (target - b.pose.translation) / self.config.timestep;
+            }
+        }
+        for substep in 0..SUBSTEPS {
             for b in w
                 .next
                 .slots
@@ -487,6 +509,17 @@ impl PhysicsWorld {
             w.connect();
             w.solve(dt);
             w.integrate(dt)?;
+            for b in w.next.slots.iter_mut().flatten() {
+                if let Some(target) = b.target {
+                    if substep + 1 == SUBSTEPS {
+                        b.pose.translation = target;
+                        b.target = None;
+                        b.velocity = Vec3::ZERO;
+                    } else {
+                        b.pose.translation += b.velocity * dt;
+                    }
+                }
+            }
         }
         std::mem::swap(&mut w.next, &mut self.state);
         if self.dirty || self.state.tick.is_multiple_of(64) {

@@ -1,0 +1,8 @@
+{
+  "independent.comp.dxil": "0d9978c88e8f208596bd9b1079b3aa732e1327b19b3a6fd6c0be01ea2b194086",
+  "independent.comp.hlsl": "b495bcdafcf0884573a5dde637ccdec2a52c8ab67f39cc7b0c3603b5570db65f",
+  "independent.comp.spv": "959587783465ca28846935fc43b0e428546b3efaa93342b27ee20efac4fad3b3",
+  "rays.comp.dxil": "d2601a44afd29ce69aab60a97909ef4dc0521628c9f2d2f179300a9b35887104",
+  "rays.comp.hlsl": "5d55473cd19969d266679693cac99e4a998fb901748890393a097855831585f9",
+  "rays.comp.spv": "dfe70e2cfbd705b2b8aa3031e4f9c308b4eb849220b95f6bc6c811373f7b9b85"
+}

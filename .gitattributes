@@ -23,6 +23,7 @@
 /crates/sashiko-renderer/shaders/**/*.hlsl text eol=lf
 /crates/sashiko-renderer/shaders/**/*.hlsli text eol=lf
 /crates/sashiko-physics/shaders/*.hlsl text eol=lf
+/crates/sashiko-physics/shaders/*.json text eol=lf
 /crates/sashiko-physics/shaders/*.spv binary
 /crates/sashiko-physics/shaders/*.dxil binary
 

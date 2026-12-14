@@ -37,7 +37,7 @@ impl IndependentBox {
     /// Supply velocity in metres per tick and Y acceleration in metres per
     /// tick squared. The centre may travel within ±8192 m and at most 64 m
     /// per axis per tick. The new velocity is clamped after gravity.
-    /// Bounce and loss of tangential speed on landing are in [0,1].
+    /// Bounce and loss of tangential speed on landing are in `0..=1`.
     pub fn new(
         body: Aabb3,
         enclosure: Aabb3,

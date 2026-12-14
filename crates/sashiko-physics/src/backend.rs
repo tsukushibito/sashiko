@@ -10,6 +10,7 @@ use std::{
     },
 };
 
+mod archive;
 mod batch;
 mod bvh;
 mod character;
@@ -98,6 +99,13 @@ pub struct Material {
     pub friction: f32,
     pub restitution: f32,
 }
+impl Material {
+    fn valid(self) -> bool {
+        (self.friction * self.friction).is_finite()
+            && self.friction >= 0.
+            && (0. ..=1.).contains(&self.restitution)
+    }
+}
 impl Default for Material {
     fn default() -> Self {
         Self {
@@ -184,10 +192,25 @@ fn next_world() -> Result<u64, PhysicsError> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Determinism {
+    /// No bitwise equality requirement.
     None,
+    /// Same host, build and execution backend. CPU job count may vary.
     Local,
+    /// Matching CPU replay on the tested build/target combinations.
     CrossPlatform,
+    /// Integer independent motion only, including during backend changes.
     CrossBackend,
+}
+
+impl Determinism {
+    fn supports_host(self) -> bool {
+        self != Self::CrossPlatform
+            || cfg!(any(
+                target_arch = "x86_64",
+                target_arch = "wasm32",
+                target_arch = "aarch64"
+            ))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -223,6 +246,11 @@ pub struct ContactEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct JointKey(u64);
+impl JointKey {
+    pub fn serial(self) -> u64 {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct JointId {
@@ -254,12 +282,38 @@ struct Body {
     key: BodyKey,
     shape: Shape,
     pose: Pose3,
+    target: Option<Vec3>,
     velocity: Vec3,
     spin: Vec3,
     inv_mass: f32,
     inv_inertia: Vec3,
     material: Material,
     quiet: u16,
+}
+
+fn box_properties(half: Vec3, kind: BodyKind) -> Result<(f32, Vec3), PhysicsError> {
+    if !finite(half) || half.to_array().into_iter().any(|x| x <= 0.) {
+        return Err(PhysicsError::InvalidGeometry);
+    }
+    let mut mass = 0.;
+    let mut inertia = Vec3::ZERO;
+    if let BodyKind::Dynamic { lock_rotation } = kind {
+        // Uniform density of one mass unit per cubic metre.
+        mass = 1. / (8. * half.x() * half.y() * half.z());
+        if !lock_rotation {
+            inertia = [0, 1, 2]
+                .map(|i| {
+                    let u = half[(i + 1) % 3];
+                    let v = half[(i + 2) % 3];
+                    3. * mass / (u * u + v * v)
+                })
+                .into();
+        }
+        if mass <= 0. || !mass.is_finite() || !finite(inertia) {
+            return Err(PhysicsError::InvalidGeometry);
+        }
+    }
+    Ok((mass, inertia))
 }
 
 impl Body {
@@ -365,14 +419,7 @@ impl PhysicsWorld {
         {
             return Err(PhysicsError::InvalidParameter);
         }
-        if config.determinism == Determinism::CrossBackend
-            || (config.determinism == Determinism::CrossPlatform
-                && !cfg!(any(
-                    target_arch = "x86_64",
-                    target_arch = "wasm32",
-                    target_arch = "aarch64"
-                )))
-        {
+        if config.determinism == Determinism::CrossBackend || !config.determinism.supports_host() {
             return Err(PhysicsError::UnsupportedExecution);
         }
         let cap = config.capacity;
@@ -438,27 +485,7 @@ impl PhysicsWorld {
         half: Vec3,
         kind: BodyKind,
     ) -> Result<(BodyId, ColliderId), PhysicsError> {
-        if !finite(half) || half.to_array().into_iter().any(|x| x <= 0.) {
-            return Err(PhysicsError::InvalidGeometry);
-        }
-        let mut mass = 0.;
-        let mut inertia = Vec3::ZERO;
-        if let BodyKind::Dynamic { lock_rotation } = kind {
-            // Uniform density of one mass unit per cubic metre.
-            mass = 1. / (8. * half.x() * half.y() * half.z());
-            if !lock_rotation {
-                inertia = [0, 1, 2]
-                    .map(|i| {
-                        let u = half[(i + 1) % 3];
-                        let v = half[(i + 2) % 3];
-                        3. * mass / (u * u + v * v)
-                    })
-                    .into();
-            }
-            if mass <= 0. || !mass.is_finite() || !finite(inertia) {
-                return Err(PhysicsError::InvalidGeometry);
-            }
-        }
+        let (mass, inertia) = box_properties(half, kind)?;
         self.insert(pose, Shape::Box(half), mass, inertia, None)
     }
 
@@ -501,6 +528,7 @@ impl PhysicsWorld {
             key,
             shape,
             pose,
+            target: None,
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,
             inv_mass,
@@ -529,6 +557,21 @@ impl PhysicsWorld {
         } else {
             Err(WrongWorld)
         }
+    }
+
+    /// Rebind a saved serial when loading a game on a different host.
+    pub fn body_by_serial(&self, serial: u64) -> Option<BodyId> {
+        let key = self
+            .state
+            .slots
+            .iter()
+            .flatten()
+            .find(|b| b.key.serial == serial)?
+            .key;
+        self.body_id(key)
+    }
+    pub fn joint_by_serial(&self, serial: u64) -> Option<JointId> {
+        self.joint_id(JointKey(serial))
     }
 
     pub fn body_id(&self, key: BodyKey) -> Option<BodyId> {
@@ -573,25 +616,69 @@ impl PhysicsWorld {
         }
     }
 
-    pub fn set_translation(&mut self, id: BodyId, value: Vec3) -> Result<(), PhysicsError> {
+    /// Teleport at the current boundary and cancel any pending platform motion.
+    pub fn set_pose(&mut self, id: BodyId, pose: Pose3) -> Result<(), PhysicsError> {
         let i = self.index(id)?;
-        if !finite(value) {
+        if !finite(pose.translation) {
             return Err(PhysicsError::InvalidParameter);
         }
         self.invalidate(id.key);
         let b = self.state.slots[i].as_mut().unwrap();
-        b.pose.translation = value;
+        b.pose = pose;
+        b.target = None;
         b.awake();
         self.dirty = true;
         Ok(())
     }
 
+    pub fn set_translation(&mut self, id: BodyId, value: Vec3) -> Result<(), PhysicsError> {
+        self.set_pose(id, Pose3::new(value, self.pose(id)?.rotation))
+    }
+
+    /// Prescribe the next tick's end position of an infinite-mass box or
+    /// mesh. In contrast to teleporting, the surface velocity contributes
+    /// to normal and friction impulses. Queries see the last published pose
+    /// until step succeeds. The target survives a failed step and a rollback.
+    pub fn move_platform(&mut self, id: BodyId, target: Vec3) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        let body = self.state.slots[i].as_ref().unwrap();
+        if body.dynamic() || !finite((target - body.pose.translation) / self.config.timestep) {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        self.invalidate(id.key);
+        self.state.slots[i].as_mut().unwrap().target = Some(target);
+        Ok(())
+    }
+
+    /// Set linear (m/s) and angular (rad/s, world axes) velocity for a dynamic box.
+    pub fn set_velocity(
+        &mut self,
+        id: BodyId,
+        linear: Vec3,
+        angular: Vec3,
+    ) -> Result<(), PhysicsError> {
+        let i = self.index(id)?;
+        let body = self.state.slots[i].as_ref().unwrap();
+        if !body.dynamic()
+            || !finite(linear)
+            || !finite(angular)
+            || (body.inv_inertia == Vec3::ZERO && angular != Vec3::ZERO)
+        {
+            return Err(PhysicsError::InvalidParameter);
+        }
+        // An explicit velocity override supersedes the predicted impact and
+        // warm-start impulses for the previous motion.
+        self.invalidate(id.key);
+        let body = self.state.slots[i].as_mut().unwrap();
+        body.velocity = linear;
+        body.spin = angular;
+        body.awake();
+        Ok(())
+    }
+
     pub fn set_material(&mut self, id: BodyId, material: Material) -> Result<(), PhysicsError> {
         let i = self.index(id)?;
-        if !(material.friction * material.friction).is_finite()
-            || material.friction < 0.
-            || !(0. ..=1.).contains(&material.restitution)
-        {
+        if !material.valid() {
             return Err(PhysicsError::InvalidParameter);
         }
         self.invalidate(id.key);
@@ -705,17 +792,15 @@ impl PhysicsWorld {
     /// Move the local origin by delta without advancing time or waking a resting island.
     pub fn shift_origin(&mut self, delta: Vec3) -> Result<(), PhysicsError> {
         if !finite(delta)
-            || self
-                .state
-                .slots
-                .iter()
-                .flatten()
-                .any(|b| !finite(b.pose.translation - delta))
+            || self.state.slots.iter().flatten().any(|b| {
+                !finite(b.pose.translation - delta) || b.target.is_some_and(|p| !finite(p - delta))
+            })
         {
             return Err(PhysicsError::InvalidParameter);
         }
         for b in self.state.slots.iter_mut().flatten() {
             b.pose.translation = b.pose.translation - delta;
+            b.target = b.target.map(|p| p - delta);
         }
         for i in 0..3 {
             self.state.origin[i] += f64::from(delta[i]);

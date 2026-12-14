@@ -2,16 +2,24 @@
 //! world identities, pointers, padding and target-dependent usize widths vary.
 use super::{BodyKey, ContactChange, PhysicsWorld, Shape, Vec3, geometry::Triangle};
 
-struct Digest(u64);
+pub(super) const RULES: &[u8] = b"sashiko-physics/1";
+
+pub(super) struct Digest(pub u64);
 
 impl Digest {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self(0xcbf29ce484222325)
     }
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
         }
+    }
+}
+struct Encoder<F>(F);
+impl<F: FnMut(&[u8])> Encoder<F> {
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.0(bytes);
     }
     fn u64(&mut self, v: u64) {
         self.bytes(&v.to_le_bytes());
@@ -34,14 +42,15 @@ impl Digest {
 }
 
 pub(super) fn mesh(triangles: &[Triangle]) -> u64 {
-    let mut h = Digest::new();
+    let mut digest = Digest::new();
+    let mut h = Encoder(|b: &[u8]| digest.bytes(b));
     h.size(triangles.len());
     for t in triangles {
         for p in t.0 {
             h.vec(p);
         }
     }
-    h.0
+    digest.0
 }
 
 impl PhysicsWorld {
@@ -49,8 +58,14 @@ impl PhysicsWorld {
     /// that can influence the next tick. Compare on identical simulation rules.
     /// Excludes workers, provisioned capacity and the handle epoch.
     pub fn state_hash(&self) -> u64 {
-        let mut h = Digest::new();
-        h.bytes(b"sashiko-physics/1");
+        let mut digest = Digest::new();
+        self.encode(|b| digest.bytes(b));
+        digest.0
+    }
+
+    pub(super) fn encode(&self, emit: impl FnMut(&[u8])) {
+        let mut h = Encoder(emit);
+        h.bytes(RULES);
         h.vec(self.config.gravity);
         h.scalar(self.config.timestep);
         let s = &self.state;
@@ -77,6 +92,10 @@ impl PhysicsWorld {
             }
             h.key(b.key);
             h.vec(b.pose.translation);
+            h.bytes(&[u8::from(b.target.is_some())]);
+            if let Some(target) = b.target {
+                h.vec(target);
+            }
             for x in <[f32; 4]>::from(b.pose.rotation) {
                 h.scalar(x);
             }
@@ -105,6 +124,7 @@ impl PhysicsWorld {
                     h.vec(arm);
                 }
                 h.scalar(p.normal_impulse);
+                h.scalar(p.rebound);
                 h.vec(p.friction_impulse);
             }
         }
@@ -133,6 +153,5 @@ impl PhysicsWorld {
                 ContactChange::Ended => 0,
             }]);
         }
-        h.0
     }
 }

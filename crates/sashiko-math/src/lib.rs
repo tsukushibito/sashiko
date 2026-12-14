@@ -131,6 +131,17 @@ pub struct Rotation3(glam::Quat);
 impl Rotation3 {
     pub const IDENTITY: Self = Self(glam::Quat::IDENTITY);
 
+    /// Read an already normalized XYZW quaternion without rounding its
+    /// components a second time. Intended for bit-exact simulation checkpoints.
+    pub fn from_unit_components([x, y, z, w]: [f32; 4]) -> Result<Self, &'static str> {
+        let square = ((x * x + y * y) + z * z) + w * w;
+        if (square - 1.).abs() <= 2.0e-6 {
+            Ok(Self(glam::Quat::from_array([x, y, z, w])))
+        } else {
+            Err("expected unit quaternion components")
+        }
+    }
+
     /// Normalize XYZW components with the same scalar reduction on SIMD and
     /// scalar targets. Integrators can supply an unnormalized quaternion.
     pub fn from_unnormalized([x, y, z, w]: [f32; 4]) -> Result<Self, &'static str> {

@@ -6,7 +6,7 @@ use sashiko_math::{Pose3, Vec3};
 #[derive(Clone)]
 pub struct PreparedStaticMesh {
     pose: Pose3,
-    mesh: Arc<Mesh>,
+    pub(super) mesh: Arc<Mesh>,
 }
 
 impl PreparedStaticMesh {

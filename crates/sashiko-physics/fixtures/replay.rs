@@ -6,7 +6,10 @@ use sashiko_physics::{
 
 pub const TICKS: usize = 240;
 
-pub fn replay(workers: Option<sashiko_jobs::SharedJobs>) -> [u64; TICKS] {
+pub fn replay(
+    workers: Option<sashiko_jobs::SharedJobs>,
+    mut at_checkpoint: impl FnMut(&mut PhysicsWorld),
+) -> [u64; TICKS] {
     let mut world = PhysicsWorld::prepare(PhysicsConfig {
         determinism: Determinism::CrossPlatform,
         ..Default::default()
@@ -65,6 +68,9 @@ pub fn replay(workers: Option<sashiko_jobs::SharedJobs>) -> [u64; TICKS] {
                 .unwrap();
         }
         world.step().unwrap();
+        if tick == TICKS / 2 - 1 {
+            at_checkpoint(&mut world);
+        }
         let step = motor.resolve(&world, feet, Vec3::new(0.05, -0.02, 0.), Bodies::Fixed);
         assert!(step.ground.is_some());
         feet += step.translation;

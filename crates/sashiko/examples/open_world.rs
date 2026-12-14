@@ -1,5 +1,6 @@
 //! A deterministic, headless trip through three regions using two residency slots.
 //! Pass a scratch save directory. Running twice should award the bridge pickup only once.
+//! Append --recorded-walk to replay the original four walking intervals exactly.
 use sashiko::{
     animation::{
         ClipTimeline, LegIk, Marker,
@@ -172,8 +173,8 @@ impl Trip {
             progress,
             world: PhysicsWorld::prepare(PhysicsConfig {
                 gravity: Vec3::ZERO,
-                // Two resident floors and one wall.
-                capacity: PhysicsCapacity::queries(3),
+                // Two resident floors, each with an optional wall.
+                capacity: PhysicsCapacity::queries(4),
                 ..Default::default()
             })?,
             motor: CapsuleMotor::new(0.3, 1.8, 0.25, 0.8, 0.2)?,
@@ -282,6 +283,7 @@ impl Trip {
         loader: &Loader,
         current: Request,
         destination: RegionId,
+        recorded: Option<usize>,
     ) -> Result<Request> {
         let direction = (destination.x - current.region().x) as f32;
         let request = self
@@ -308,22 +310,36 @@ impl Trip {
         self.publish(ticket, data)?;
         let target = (points[0] + points[3]) * 0.5;
         #[cfg(feature = "memory-profiling")]
+        let mut elapsed = [std::time::Duration::ZERO; 160];
+        #[cfg(feature = "memory-profiling")]
         let before = (Snapshot::now(), self.player.tick(), self.motor_cost);
         nav.route(self.feet, target, 0.15, |id| {
             self.regions.active(id).is_some()
         })
         .map_err(|e| format!("route failed: {e:?}"))?;
-        for _ in 0..160 {
-            if (self.feet.x() - target.x()) * direction >= -0.04 {
+        for _ in 0..recorded.unwrap_or(160) {
+            if recorded.is_none() && (self.feet.x() - target.x()) * direction >= -0.04 {
                 break;
             }
+            #[cfg(feature = "memory-profiling")]
+            let begin = std::time::Instant::now();
             self.tick(direction, &[])?;
+            #[cfg(feature = "memory-profiling")]
+            {
+                elapsed[(self.player.tick() - before.1 - 1) as usize] = begin.elapsed();
+            }
         }
-        assert!((self.feet - target).length() < 0.12);
+        // The original return leg had three blocked strides on a flat
+        // bridge. Replaying those inputs carries the capsule 0.19 m farther.
+        let tolerance = if recorded.is_some() { 0.20 } else { 0.12 };
+        assert!((self.feet - target).length() < tolerance);
         #[cfg(feature = "memory-profiling")]
         {
             let cost = Snapshot::now().since(before.0);
             let motor = self.motor_cost.since(before.2);
+            let n = (self.player.tick() - before.1) as usize;
+            let times = &mut elapsed[..n];
+            times.sort_unstable();
             println!(
                 "route plus {} ticks: Rust {:?}, motor {:?}, native {:?}, overflow {}",
                 self.player.tick() - before.1,
@@ -332,6 +348,15 @@ impl Trip {
                 cost.native,
                 cost.overflowed || motor.overflowed
             );
+            if !times.is_empty() {
+                println!(
+                    "walk median {:?}, p95 {:?}, feet {:?}",
+                    times[n / 2],
+                    times[(95 * n).div_ceil(100) - 1],
+                    self.feet
+                );
+            }
+            assert!(cost.is_allocation_free() && motor.is_allocation_free());
         }
         let old = self.regions.retire(current).ok_or("retired twice")?;
         self.world.remove_body(old.floor)?;
@@ -344,17 +369,21 @@ impl Trip {
 }
 
 fn main() -> Result<()> {
-    let directory = std::env::args_os()
-        .nth(1)
-        .ok_or("pass a scratch save directory")?;
+    let mut args = std::env::args_os().skip(1);
+    let directory = args.next().ok_or("pass a scratch save directory")?;
+    let recorded = match args.next() {
+        None => false,
+        Some(arg) if arg == "--recorded-walk" && args.next().is_none() => true,
+        _ => return Err("expected a save directory and optional --recorded-walk".into()),
+    };
     let save = SaveSlot::new(directory);
     let mut trip = Trip::new(save.read()?)?;
     let (loader, worker) = Loader::start();
     let mut current = trip.regions.request(HOME).unwrap();
     trip.publish(current, Terrain::read(HOME)?)?;
     let mut awarded = 0;
-    for destination in [BRIDGE, RUINS, BRIDGE, HOME] {
-        current = trip.crossing(&loader, current, destination)?;
+    for (destination, ticks) in [(BRIDGE, 116), (RUINS, 110), (BRIDGE, 129), (HOME, 110)] {
+        current = trip.crossing(&loader, current, destination, recorded.then_some(ticks))?;
         if let Some(name) = trip.regions.active_mut(current).unwrap().pickup.take() {
             assert!(trip.progress.taken.insert((destination, name)));
             awarded += 1;

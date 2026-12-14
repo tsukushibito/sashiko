@@ -3,7 +3,16 @@
 mod fixture;
 
 fn main() {
-    let states = fixture::replay(None);
+    let states = fixture::replay(None, |world| {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--resume")) {
+            use std::io::Read;
+            let mut snapshot = vec![0; world.snapshot_size()];
+            std::io::stdin().read_exact(&mut snapshot).unwrap();
+            let expected = world.state_hash();
+            world.restore_bytes(&snapshot, &[]).unwrap();
+            assert_eq!(world.state_hash(), expected, "checkpoint mismatch");
+        }
+    });
     println!(
         "ticks={} digest={:016x}",
         states.len(),
@@ -15,10 +24,41 @@ fn main() {
 }
 
 #[cfg(target_arch = "wasm32")]
-// SAFETY: The standalone example owns this unique export. Its result points
-// to a fixed, read-only array that lives for the duration of the instance.
-#[unsafe(no_mangle)]
-pub extern "C" fn sashiko_replay_ticks() -> *const u64 {
-    static TICKS: std::sync::OnceLock<[u64; fixture::TICKS]> = std::sync::OnceLock::new();
-    TICKS.get_or_init(|| fixture::replay(None)).as_ptr()
+mod transfer {
+    use super::fixture;
+    use std::sync::OnceLock;
+    struct Replay {
+        ticks: [u64; fixture::TICKS],
+        checkpoint: Vec<u8>,
+    }
+    fn run() -> &'static Replay {
+        static RESULT: OnceLock<Replay> = OnceLock::new();
+        RESULT.get_or_init(|| {
+            let mut checkpoint = Vec::new();
+            let ticks = fixture::replay(None, |world| {
+                checkpoint.resize(world.snapshot_size(), 0);
+                world.write_snapshot(&mut checkpoint).unwrap();
+            });
+            Replay { ticks, checkpoint }
+        })
+    }
+
+    // SAFETY: The standalone example owns these unique export names. Both
+    // regions are read-only and live for the duration of the Wasm instance.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sashiko_replay_ticks() -> *const u64 {
+        run().ticks.as_ptr()
+    }
+
+    // SAFETY: See sashiko_replay_ticks.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sashiko_replay_checkpoint() -> *const u8 {
+        run().checkpoint.as_ptr()
+    }
+
+    // SAFETY: See sashiko_replay_ticks.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn sashiko_replay_checkpoint_size() -> usize {
+        run().checkpoint.len()
+    }
 }

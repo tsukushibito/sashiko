@@ -26,9 +26,9 @@ impl State {
 /// Capture into the same storage on ordinary ticks; prepare a new checkpoint
 /// when replacing the set of mesh assets.
 pub struct WorldSnapshot {
-    config: super::PhysicsConfig,
-    state: State,
-    meshes: Vec<Option<Arc<Mesh>>>,
+    pub(super) config: super::PhysicsConfig,
+    pub(super) state: State,
+    pub(super) meshes: Vec<Option<Arc<Mesh>>>,
 }
 
 impl WorldSnapshot {
@@ -37,8 +37,9 @@ impl WorldSnapshot {
     }
 
     fn compatible(&self, world: &PhysicsWorld) -> bool {
-        self.config.gravity == world.config.gravity
-            && self.config.timestep == world.config.timestep
+        self.config.gravity.to_array().map(f32::to_bits)
+            == world.config.gravity.to_array().map(f32::to_bits)
+            && self.config.timestep.to_bits() == world.config.timestep.to_bits()
             && self.config.determinism == world.config.determinism
     }
 

@@ -82,6 +82,9 @@ impl PhysicsBatch {
         if config.capacity == 0 {
             return Err(PhysicsError::InvalidParameter.into());
         }
+        if !config.determinism.supports_host() {
+            return Err(BatchError::UnsupportedDeterminism);
+        }
         let mut result = Self {
             config: BatchConfig {
                 backend: Backend::Cpu,
@@ -99,7 +102,9 @@ impl PhysicsBatch {
                 for api in [GpuApi::Vulkan, GpuApi::D3D12] {
                     match result.start_device(Backend::Hybrid(api), api) {
                         Ok(()) => break,
-                        Err(BatchError::Unavailable(_)) => {}
+                        Err(error @ BatchError::Unavailable(_)) => {
+                            result.fallback.get_or_insert(error);
+                        }
                         Err(error) => result.fallback = Some(error),
                     }
                 }
@@ -182,7 +187,8 @@ impl PhysicsBatch {
             })
             .transpose()
     }
-    /// Most recent device preparation failure, if Auto had to bypass one.
+    /// A device failure bypassed by Auto. Prefer actual creation errors
+    /// over an API that was not compiled for this target.
     pub fn fallback_reason(&self) -> Option<&BatchError> {
         self.fallback.as_ref()
     }

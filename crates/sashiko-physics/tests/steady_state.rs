@@ -19,6 +19,7 @@ fn report(label: &str, times: &mut [std::time::Duration]) {
 #[test]
 fn steady_state() {
     fixed_walk();
+    prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]
     parallel_and_rollback();
 
@@ -64,6 +65,44 @@ fn steady_state() {
         assert!((p.y() - 0.5).abs() < 0.02);
         assert_eq!(p.x() > 1., push);
     }
+}
+
+fn prepared_tiles_and_slot_reuse() {
+    use sashiko_physics::{Bodies, HeightGrid, PhysicsCapacity, PhysicsConfig};
+    let mesh = HeightGrid::sample(-Vec3::X - Vec3::Z, 16, 0.125, |x, z| x * z)
+        .unwrap()
+        .prepare_collision()
+        .unwrap();
+    let mut w = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: PhysicsCapacity::queries(2),
+        ..Default::default()
+    })
+    .unwrap();
+    let start = HeapSnapshot::now();
+    for _ in 0..120 {
+        let (floor, col) = mesh.install(&mut w).unwrap();
+        let temp = w
+            .add_box(
+                Pose3::from_translation(Vec3::X * 5.),
+                Vec3::ONE,
+                BodyKind::Fixed,
+            )
+            .unwrap()
+            .0;
+        w.synchronize();
+        assert_eq!(
+            w.ray(Vec3::Y, -Vec3::Y * 2., Bodies::Fixed)
+                .unwrap()
+                .collider,
+            col
+        );
+        w.remove_body(floor).unwrap();
+        w.remove_body(temp).unwrap();
+        w.synchronize();
+        assert!(w.ray(Vec3::Y, -Vec3::Y * 2., Bodies::Fixed).is_none());
+    }
+    let cost = HeapSnapshot::now().since(start);
+    assert!(cost.is_allocation_free(), "{cost:?}");
 }
 
 // Use the original, fixed sequence even if a controller would reach the
@@ -177,6 +216,7 @@ fn parallel_and_rollback() {
         })
         .collect();
     let mut checkpoint = w.snapshot().unwrap();
+    let mut storage = vec![0; 128 * 1024];
     let batch = [RayQuery {
         origin: Vec3::Y * 2.,
         delta: Vec3::Y * (-4.),
@@ -192,6 +232,8 @@ fn parallel_and_rollback() {
     for (tick, time) in times.iter_mut().enumerate() {
         let clock = std::time::Instant::now();
         checkpoint.capture(&w).unwrap();
+        let size = w.write_snapshot(&mut storage).unwrap();
+        std::hint::black_box(&storage[..size]);
         for &key in &keys {
             let id = w.body_id(key).unwrap();
             w.impulse(id, Vec3::Z * (if tick % 2 == 0 { 0.10 } else { -0.10 }))
@@ -206,6 +248,9 @@ fn parallel_and_rollback() {
         *time = clock.elapsed();
     }
     let cost = HeapSnapshot::now().since(start);
-    report("80 bodies, 256 queries + history", &mut times);
+    report(
+        "80 bodies, 256 queries + history + serialization",
+        &mut times,
+    );
     assert!(cost.is_allocation_free(), "{cost:?}");
 }

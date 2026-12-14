@@ -222,6 +222,25 @@ fn verify(api: GpuApi) -> Result<(), BatchError> {
     let mut got = vec![None; COUNT];
     let check = monitor(&gpu);
     let original = w.state_hash();
+    let cross = PhysicsWorld::prepare(sashiko_physics::PhysicsConfig {
+        determinism: Determinism::CrossPlatform,
+        ..Default::default()
+    })?;
+    assert!(matches!(
+        gpu.rays(&cross, &queries, &mut got),
+        Err(BatchError::UnsupportedDeterminism)
+    ));
+    let mut local = PhysicsBatch::prepare(BatchConfig {
+        capacity: COUNT,
+        ..Default::default()
+    })?;
+    assert!(local.rays(&w, &queries, &mut got)?.finish(Duration::ZERO)?);
+    assert!(matches!(
+        local.reconfigure(Backend::Gpu(api), COUNT),
+        Err(BatchError::UnsupportedDeterminism)
+    ));
+    assert_eq!(local.config().backend, Backend::Cpu);
+    got.fill(None);
     // Dropping even a completed-on-device submission must not publish it.
     {
         let _ticket = gpu.advance(&mut effects)?;
@@ -333,6 +352,37 @@ fn verify(api: GpuApi) -> Result<(), BatchError> {
         assert!(cpu.advance(&mut serial)?.finish(WAIT)?);
         assert_eq!(switched, serial);
     }
+    check();
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a native compute device"]
+fn auto_places_only_effects_on_the_device() -> Result<(), BatchError> {
+    let mut batch = PhysicsBatch::prepare(BatchConfig {
+        backend: Backend::Auto,
+        capacity: COUNT,
+        determinism: Determinism::CrossPlatform,
+    })?;
+    assert!(
+        matches!(batch.config().backend, Backend::Hybrid(_)),
+        "{:?}",
+        batch.fallback_reason()
+    );
+    let check = monitor(&batch);
+    let (world, queries) = scene();
+    let mut hits = vec![None; COUNT];
+    assert!(
+        batch
+            .rays(&world, &queries, &mut hits)?
+            .finish(Duration::ZERO)?
+    );
+    for (q, hit) in queries.iter().zip(&hits) {
+        assert_eq!(*hit, world.ray(q.origin, q.delta, q.bodies));
+    }
+    let mut effects = boxes();
+    assert!(batch.advance(&mut effects)?.finish(WAIT)?);
+    batch.reconfigure(Backend::Cpu, COUNT)?;
     check();
     Ok(())
 }
