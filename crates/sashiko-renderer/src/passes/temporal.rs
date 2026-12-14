@@ -4,8 +4,8 @@
 //! requires a zero previous depth. All inputs must be initialized, even on reset.
 use crate::{pbr::ViewInput, shader_assets::ShaderFormat};
 use sashiko_renderer_core::{
-    capacity::Preparation,
-    graph::{Binding, BindingResource, Graph, GraphError, ImageDesc, ImageHandle},
+    capacity::{GraphRequirements, Preparation},
+    graph::{Binding, BindingResource, BufferDesc, Graph, GraphError, ImageDesc, ImageHandle},
     program::{ManagedProgram, ShaderImportError},
 };
 
@@ -22,6 +22,8 @@ pub use atmosphere::{Atmosphere, CloudLayer};
 pub(crate) use history::History;
 pub use history::{MAX_MOTION_VOLUMES, MOTION_MODULE, TemporalPrograms};
 
+const OFFSETS: &str = "Temporal projection offsets";
+const OFFSET_BYTES: u64 = 16;
 const PASS: &str = "Temporal resolve";
 pub const MODULE: &str = "temporal_resolve.comp";
 
@@ -32,6 +34,15 @@ fn jitter(frame: u64) -> [f32; 2] {
         [-0.375, 0.125],
         [0.125, 0.375],
     ][(frame % 4) as usize]
+}
+
+fn projection_offsets(frame: u64) -> ([f32; 2], [f32; 2]) {
+    let current = jitter(frame);
+    let previous = jitter(frame.wrapping_sub(1));
+    (
+        current,
+        [previous[0] - current[0], previous[1] - current[1]],
+    )
 }
 
 /// Apply a centred four-sample pattern to the original (unjittered) camera.
@@ -128,11 +139,23 @@ impl TemporalResolve {
         program::import(format, bytes).map(Self)
     }
 
-    /// Reserve one dispatch. Image storage and imports belong to the caller.
+    /// Reserve projection constants and one dispatch. Image storage and imports belong to the caller.
     pub fn reserve(&self, plan: &mut Preparation) -> Result<(), GraphError> {
+        plan.reserve_buffer(BufferDesc { size: OFFSET_BYTES }, 1)?;
+        plan.add_graph_requirements(GraphRequirements {
+            resources: 1,
+            passes: 1,
+            accesses: 1,
+            upload_bytes: OFFSET_BYTES as usize,
+            name_bytes: 2 * OFFSETS.len(),
+            ..Default::default()
+        })?;
         plan.reserve_dispatch(PASS, &self.0)
     }
 
+    /// Pass the same index used for [`jittered_view`], advancing it only on
+    /// submission. Motion includes both projection offsets. Use `None` for
+    /// unjittered inputs. History and output always use fixed pixel centres.
     /// Scene alpha is current / previous pre-exposure (1 for unscaled color).
     /// Previous and destination alpha store linear depth, not opacity. The
     /// destination can feed another pass and/or be exported as the next history.
@@ -143,6 +166,7 @@ impl TemporalResolve {
         motion: ImageHandle,
         previous: ImageHandle,
         destination: ImageHandle,
+        jitter_frame: Option<u64>,
     ) -> Result<(), GraphError> {
         let desc = graph.image_desc(destination)?;
         if desc != ImageDesc::rgba16_float(desc.width, desc.height) {
@@ -157,6 +181,10 @@ impl TemporalResolve {
                 ));
             }
         }
+        let (shift, delta) = jitter_frame.map(projection_offsets).unwrap_or_default();
+        let offsets = [shift, delta].map(|pair| pair.map(f32::to_le_bytes));
+        let buffer = graph.buffer(OFFSETS, BufferDesc { size: OFFSET_BYTES })?;
+        graph.upload_buffer(OFFSETS, buffer, 0, offsets.as_flattened().as_flattened())?;
         let image = |group, binding, handle| -> Result<Binding, GraphError> {
             Ok(Binding {
                 group,
@@ -171,6 +199,15 @@ impl TemporalResolve {
                 image(0, 0, scene)?,
                 image(0, 1, motion)?,
                 image(0, 2, previous)?,
+                Binding {
+                    group: 0,
+                    binding: 3,
+                    resource: BindingResource::Buffer {
+                        buffer,
+                        offset: 0,
+                        size: OFFSET_BYTES,
+                    },
+                },
                 image(1, 0, destination)?,
             ],
         )?;
