@@ -10,6 +10,12 @@ on:
         required: false
         type: string
 
+# A newer PR revision covers the entire PR diff. Pushes check only the
+# current delta, so each push and manual verification must run independently.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -266,8 +272,10 @@ jobs:
           cargo test --locked -p sashiko-physics --test replay
 
   dependencies:
-    needs: changes
-    if: needs.changes.outputs.dependencies == 'true'
+    # Leave space in the first wave for macOS and long builds. A failed
+    # format check must not suppress dependency advisories.
+    needs: [changes, format]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.dependencies == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -438,11 +446,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.backend == 'vulkan'
         run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features --features vulkan,development-validation,graph-diagnostics
       - name: Test optimized native backend execution
-        if: runner.os == 'Windows' && (contains(matrix.backend, 'vulkan') || contains(matrix.backend, 'd3d12')) && matrix.backend != 'vulkan,d3d12,presentation'
+        if: matrix.native_modes
         shell: pwsh
         env:
-          # Both dual-backend presentation modes run in the release workspace.
-          TEST_MODES: ${{ (matrix.backend == 'vulkan,presentation' || matrix.backend == 'd3d12,presentation') && 'shipping development' || 'shipping' }}
+          TEST_MODES: ${{ matrix.native_modes }}
         run: &native-release-tests |
           foreach ($mode in $env:TEST_MODES.Split(' ')) {
             $features = $env:BACKEND
@@ -494,7 +501,7 @@ jobs:
         if: matrix.backend == 'vulkan,d3d12,presentation'
         run: python -B "$env:CI_SCRIPTS/feature_checks.py" clippy "$env:BACKEND,memory-profiling"
       - name: Check independent diagnostic features
-        if: runner.os == 'Windows' && (matrix.backend == 'vulkan' || matrix.backend == 'd3d12' || matrix.backend == 'd3d12,presentation')
+        if: runner.os == 'Windows' && (matrix.backend == 'd3d12' || matrix.backend == 'd3d12,presentation')
         shell: pwsh
         run: &diagnostic-checks python -B "$env:CI_SCRIPTS/feature_checks.py" diagnostics $env:BACKEND $env:DIAGNOSTICS
 
@@ -643,14 +650,9 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - *cargo-cache
-      - name: Test optimized backend execution with development validation
-        if: matrix.suite == 'release'
-        shell: pwsh
-        env:
-          TEST_MODES: development
-        run: *native-release-tests
+      # The Vulkan-only Tracy job also checks the independent diagnostics,
+      # balancing the extra development build in the main Vulkan job.
       - name: Check independent diagnostic features
-        if: matrix.suite == 'diagnostics' || matrix.diagnostics
         env:
           DIAGNOSTICS: ${{ matrix.diagnostics }}
         shell: pwsh

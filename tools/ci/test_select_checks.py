@@ -10,13 +10,25 @@ from select_checks import ALL, DUAL, LINUX, WINDOWS, changed, impact, select
 
 class SelectionTests(unittest.TestCase):
     def test_documents_do_not_hide_fixtures(self):
-        for path in ("docs/tmp/design.pdf", "docs/design/vulkan.md", "docs/guides/ci.md",
+        for path in ("AGENTS.md", ".agents/skills/sashiko-job-wakeup/SKILL.md",
+                     "docs/tmp/design.pdf", "docs/design/vulkan.md", "docs/guides/ci.md",
                      "docs/verification/current.md", "docs/README.md"):
             self.assertEqual(impact(path), {"docs"})
-        for path in ("docs/verification/data.json", "docs/verification/bistro-preview.png"):
+        for path in ("docs/verification/data.json", "docs/verification/bistro-preview.png",
+                     "crates/example/README.md", ".agents/skills/example/tool.py"):
             self.assertEqual(impact(path), ALL)
 
-    def test_full_matrix_preserves_every_existing_lane(self):
+    def test_policy_and_code_use_the_union_of_checks(self):
+        policy = impact("AGENTS.md")
+        result = select(policy)
+        self.assertTrue(result["docs"])
+        self.assertFalse(any(result[key] for key in ("rust", "workers", "webgpu", "asset",
+                                                     "dependencies", "check", "backend")))
+        self.assertEqual(select(policy | impact(".github/workflows/ci.yml")), select(ALL))
+        result = select(policy | impact("tools/inspect/play.py"))
+        self.assertTrue(result["docs"] and result["cpu_release"] and result["check"])
+
+    def test_full_matrix_preserves_backend_coverage(self):
         result = select(ALL)
         self.assertEqual({(v["os"], v["backend"]) for v in result["check_matrix"]["include"]},
                          {(LINUX, "cpu"), (LINUX, "vulkan")} |
@@ -28,11 +40,26 @@ class SelectionTests(unittest.TestCase):
         self.assertCountEqual(diagnostics, ["vulkan-diagnostics", "d3d12-diagnostics",
                                             "graph-diagnostics", "development-validation"])
         self.assertEqual({(s["backend"], s["suite"]) for s in suites}, {
-            (DUAL+",presentation", "diagnostics"), ("vulkan", "release"), ("d3d12", "release"),
-            (DUAL, "release"), ("vulkan", "tracy"), (DUAL, "tracy-shipping"),
+            (DUAL+",presentation", "diagnostics"), ("vulkan", "tracy"), (DUAL, "tracy-shipping"),
             (DUAL, "tracy-development")})
         self.assertTrue(all(result[k] for k in ("rust", "asset", "workers", "docs", "dependencies",
                                                 "linux_release", "cpu_release", "webgpu", "backend", "check")))
+
+    def test_windows_release_modes_share_their_backend_checkout(self):
+        # Dual presentation runs both modes in the release workspace instead.
+        for areas, expected in [
+            (ALL, {"vulkan", "d3d12", DUAL, "vulkan,presentation", "d3d12,presentation"}),
+            ({"rust", "vulkan"}, {"vulkan", "vulkan,presentation", DUAL}),
+            ({"rust", "d3d12"}, {"d3d12", "d3d12,presentation", DUAL}),
+            ({"rust", "presentation"}, {"vulkan,presentation", "d3d12,presentation"}),
+            ({"rust", "cpu"}, set()),
+        ]:
+            with self.subTest(areas=areas):
+                lanes = select(areas)["check_matrix"]["include"]
+                pairs = [(lane["os"], lane["backend"], mode) for lane in lanes
+                         for mode in lane.get("native_modes", "").split()]
+                self.assertCountEqual(pairs, [(WINDOWS, backend, mode) for backend in expected
+                                              for mode in ("shipping", "development")])
 
     def test_representative_and_specialized_changes(self):
         ordinary = select(impact("crates/sashiko-physics/src/lib.rs"))
@@ -72,7 +99,7 @@ class SelectionTests(unittest.TestCase):
                 result = select(impact(path))
                 self.assertTrue(result["rust"] and result["linux_release"])
                 self.assertTrue({"vulkan", "d3d12", DUAL} <=
-                                {r["backend"] for r in result["backend_matrix"]["include"]})
+                                {r["backend"] for r in result["check_matrix"]["include"] if r.get("native_modes")})
 
     def test_git_diff_includes_deletions_renames_and_platform_code(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
