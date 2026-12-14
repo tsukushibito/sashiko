@@ -4,6 +4,7 @@ use super::{
     Vec3,
     geometry::{Cuboid, Primitive, unit},
 };
+use glam::Vec4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Feature {
@@ -180,6 +181,48 @@ pub(super) fn cast(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> Option<Imp
     axes::<false>(a, delta, b, pad)
 }
 
+// Pack one axis per SIMD lane. Duplicating the first lane leaves both
+// any() tests and the scalar X, Y, Z tie order unchanged.
+#[inline(always)]
+fn columns(axes: [Vec3; 3]) -> [Vec4; 3] {
+    std::array::from_fn(|i| Vec4::new(axes[0][i], axes[1][i], axes[2][i], axes[0][i]))
+}
+
+#[inline(always)]
+fn project([x, y, z]: [Vec4; 3], a: Cuboid, b: Cuboid) -> (Vec4, Vec4, Vec4) {
+    let dot = |v: Vec3| x * v.x() + y * v.y() + z * v.z();
+    let radius = |c: Cuboid| {
+        let [i, j, k] = c.frame.axes.map(dot);
+        i.abs() * c.half.x() + j.abs() * c.half.y() + k.abs() * c.half.z()
+    };
+    (dot(b.frame.center - a.frame.center), radius(b), radius(a))
+}
+
+// For an overlap test the winning face is the one with the largest
+// initial gap. Sweeps must clip the time interval on every face.
+#[inline(always)]
+fn face_overlap(
+    a: Cuboid,
+    b: Cuboid,
+    axes: [Vec3; 3],
+    feature: impl FnOnce(usize) -> Feature,
+    intervals: &mut Intervals,
+) -> bool {
+    let (d, rb, ra) = project(columns(axes), a, b);
+    let gap = (d.abs() - rb) - ra;
+    if gap.cmpgt(Vec4::splat(intervals.pad)).any() {
+        return false;
+    }
+    let i = usize::from(gap[1] > gap[0]);
+    let i = if gap[2] > gap[i] { 2 } else { i };
+    intervals.consider(
+        if d[i] > 0. { -axes[i] } else { axes[i] },
+        gap[i],
+        feature(i),
+    );
+    true
+}
+
 fn axes<const OVERLAP: bool>(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> Option<Impact> {
     let mut intervals = Intervals::new(delta, pad);
     let edges = match b {
@@ -189,9 +232,15 @@ fn axes<const OVERLAP: bool>(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> 
             if aligned && OVERLAP {
                 return aligned_axis(a, other, pad).map(|axis| Impact { time: 0., axis });
             }
-            for (i, n) in other.frame.axes.into_iter().enumerate() {
-                if !intervals.test::<OVERLAP>(a, b, n, Feature::FaceB(i)) {
+            if OVERLAP && other.frame.axes != super::geometry::AXES {
+                if !face_overlap(a, other, other.frame.axes, Feature::FaceB, &mut intervals) {
                     return None;
+                }
+            } else {
+                for (i, n) in other.frame.axes.into_iter().enumerate() {
+                    if !intervals.test::<OVERLAP>(a, b, n, Feature::FaceB(i)) {
+                        return None;
+                    }
                 }
             }
             // Axis-aligned cuboids share all three face axes. Their nonzero
@@ -215,9 +264,15 @@ fn axes<const OVERLAP: bool>(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> 
             triangle.edges()
         }
     };
-    for (i, n) in a.frame.axes.into_iter().enumerate() {
-        if !intervals.test::<OVERLAP>(a, b, n, Feature::FaceA(i)) {
+    if OVERLAP && let Primitive::Box(other) = b {
+        if !face_overlap(a, other, a.frame.axes, Feature::FaceA, &mut intervals) {
             return None;
+        }
+    } else {
+        for (i, n) in a.frame.axes.into_iter().enumerate() {
+            if !intervals.test::<OVERLAP>(a, b, n, Feature::FaceA(i)) {
+                return None;
+            }
         }
     }
     // Prisms with a common coordinate axis have no additional edge
@@ -231,9 +286,9 @@ fn axes<const OVERLAP: bool>(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> 
             axis: intervals.best,
         });
     }
-    if OVERLAP && let Primitive::Box(b) = b {
-        return edge_overlap(a, b, &mut intervals).then_some(Impact {
-            time: 0.,
+    if let Primitive::Box(b) = b {
+        return box_edges::<OVERLAP>(a, b, &mut intervals).then_some(Impact {
+            time: intervals.enter,
             axis: intervals.best,
         });
     }
@@ -257,20 +312,10 @@ fn axes<const OVERLAP: bool>(a: Cuboid, delta: Vec3, b: Primitive, pad: f32) -> 
 }
 
 // Three independent separating axes for each edge of the first box.
-// Keep normalization and dot-product order identical to the swept test.
-fn edge_overlap(a: Cuboid, b: Cuboid, intervals: &mut Intervals) -> bool {
-    use glam::Vec4;
-    let columns: [Vec4; 3] = std::array::from_fn(|k| {
-        Vec4::new(
-            b.frame.axes[0][k],
-            b.frame.axes[1][k],
-            b.frame.axes[2][k],
-            b.frame.axes[0][k],
-        )
-    });
-    let [x, y, z] = columns;
+// Both overlap and sweep use the same normalized edge projections.
+fn box_edges<const OVERLAP: bool>(a: Cuboid, b: Cuboid, intervals: &mut Intervals) -> bool {
+    let [x, y, z] = columns(b.frame.axes);
     let tiny = (x * x + y * y + z * z) * 1e-12;
-    let distance = b.frame.center - a.frame.center;
     for (i, v) in a.frame.axes.into_iter().enumerate() {
         let u = z * v.y() - y * v.z();
         let t = x * v.z() - z * v.x();
@@ -279,15 +324,27 @@ fn edge_overlap(a: Cuboid, b: Cuboid, intervals: &mut Intervals) -> bool {
         let valid = len.cmpgt(tiny);
         let d = Vec4::select(valid, len, Vec4::ONE).map(f32::sqrt);
         let [u, t, w] = [u, t, w].map(|a| a / d);
-        let dot = |v: Vec3| u * v.x() + t * v.y() + w * v.z();
-        let radius = |b: Cuboid| {
-            let [h, k, l] = b.frame.axes.map(dot);
-            h.abs() * b.half.x() + k.abs() * b.half.y() + l.abs() * b.half.z()
-        };
-        let dist = dot(distance);
+        let (dist, rb, ra) = project([u, t, w], a, b);
+        if !OVERLAP {
+            // Clip along both normals in the original order. A parallel
+            // pair of edges contributes no separating axis.
+            for j in 0..3 {
+                if valid.bitmask() & (1 << j) == 0 {
+                    continue;
+                }
+                let n = Vec3::new(u[j], t[j], w[j]);
+                let f = Feature::Edge(i, j);
+                if !intervals.plane(n, -(dist[j] + rb[j]) - ra[j], f)
+                    || !intervals.plane(-n, (dist[j] - rb[j]) - ra[j], f)
+                {
+                    return false;
+                }
+            }
+            continue;
+        }
         let gap = Vec4::select(
             valid,
-            (dist.abs() - radius(b)) - radius(a),
+            (dist.abs() - rb) - ra,
             Vec4::splat(f32::NEG_INFINITY),
         );
         if gap.cmpgt(Vec4::splat(intervals.pad)).any() {
@@ -311,8 +368,37 @@ fn edge_overlap(a: Cuboid, b: Cuboid, intervals: &mut Intervals) -> bool {
 mod tests {
     use super::*;
     use crate::backend::{Pose3, geometry::Triangle};
+
+    // Exercise the scalar interval clipper on every axis, including
+    // separating edges whose intervals only meet at a future impact.
+    fn scalar_sweep(a: Cuboid, delta: Vec3, b: Cuboid, pad: f32) -> Option<Impact> {
+        let mut clip = Intervals::new(delta, pad);
+        let mut test = |n, feature| {
+            clip.test::<false>(a, Primitive::Box(b), n, feature)
+                .then_some(())
+        };
+        for (i, n) in b.frame.axes.into_iter().enumerate() {
+            test(n, Feature::FaceB(i))?;
+        }
+        for (i, n) in a.frame.axes.into_iter().enumerate() {
+            test(n, Feature::FaceA(i))?;
+        }
+        for (i, v) in a.frame.axes.into_iter().enumerate() {
+            for (j, w) in b.frame.axes.into_iter().enumerate() {
+                let cross = v.cross(w);
+                if cross.dot(cross) > 1e-12 * w.dot(w) {
+                    test(unit(cross).unwrap(), Feature::Edge(i, j))?;
+                }
+            }
+        }
+        Some(Impact {
+            time: clip.enter,
+            axis: clip.best,
+        })
+    }
+
     #[test]
-    fn existing_contacts_choose_the_same_axis_as_a_full_sweep() {
+    fn box_contacts_and_sweeps_match_scalar_clipping() {
         use sashiko_math::Rotation3;
         let mut seed = 57u32;
         let mut sample = || {
@@ -320,6 +406,7 @@ mod tests {
             (seed >> 8) as f32 / 8388608. - 1.
         };
         let mut contacts = 0;
+        let mut future_edges = 0;
         for i in 0..2048 {
             let mut box_at = |center, rotated| {
                 let q = if rotated {
@@ -333,18 +420,20 @@ mod tests {
             let mut b = box_at(Vec3::ZERO, i % 4 < 2);
             b.frame.center = Vec3::new(sample(), sample(), sample()) * 1.2;
             let delta = Vec3::new(sample(), sample(), sample()) * 3.;
-            let target = Primitive::Box(b);
-            let Some(hit) = axes::<true>(a, delta, target, 0.001) else {
-                continue;
-            };
-            let full = axes::<false>(a, delta, target, 0.001).unwrap();
-            assert_eq!(full.time, 0.);
-            assert_eq!(hit.axis.normal, full.axis.normal);
-            assert_eq!(hit.axis.feature, full.axis.feature);
-            assert_eq!(hit.axis.gap.to_bits(), full.axis.gap.to_bits());
-            contacts += 1;
+            let packed = cast(a, delta, Primitive::Box(b), 0.001);
+            let reference = scalar_sweep(a, delta, b, 0.001);
+            assert_eq!(packed.is_some(), reference.is_some(), "{i}");
+            if let (Some(hit), Some(full)) = (packed, reference) {
+                assert_eq!(hit.time.to_bits(), full.time.to_bits(), "{i}");
+                assert_eq!(hit.axis.normal, full.axis.normal, "{i}");
+                assert_eq!(hit.axis.feature, full.axis.feature, "{i}");
+                assert_eq!(hit.axis.gap.to_bits(), full.axis.gap.to_bits(), "{i}");
+                contacts += usize::from(hit.time == 0.);
+                future_edges +=
+                    usize::from(hit.time > 0. && matches!(hit.axis.feature, Feature::Edge(..)));
+            }
         }
-        assert!(contacts > 500);
+        assert!(contacts > 500 && future_edges > 0);
     }
 
     #[test]

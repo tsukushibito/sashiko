@@ -299,15 +299,26 @@ impl BroadPhase {
         }
         replacements.sort_unstable();
         out.resize(a + b, [0; 2]);
+        // A few changed bodies can leave long runs of unaffected
+        // neighbours between replacements. Move each such run together.
+        // For dense updates a linear merge avoids repeated searches.
+        let sparse = b <= a / 12;
+        let keys = |pair: [usize; 2]| pair.map(|i| slots[i].as_ref().unwrap().key);
         while b > 0 {
             let insert = replacements[b - 1].ids;
-            if a > 0 && out[a - 1].map(|i| slots[i].as_ref().unwrap().key) > insert {
+            if sparse {
+                let first = out[..a].partition_point(|&pair| keys(pair) < insert);
+                if first < a {
+                    out.copy_within(first..a, first + b);
+                    a = first;
+                }
+            } else if a > 0 && keys(out[a - 1]) > insert {
                 out[a + b - 1] = out[a - 1];
                 a -= 1;
-            } else {
-                out[a + b - 1] = insert.map(|k| k.slot);
-                b -= 1;
+                continue;
             }
+            b -= 1;
+            out[a + b] = insert.map(|k| k.slot);
         }
         true
     }

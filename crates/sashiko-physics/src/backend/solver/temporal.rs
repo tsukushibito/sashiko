@@ -283,15 +283,32 @@ impl Workspace {
             config.capacity.pairs,
             workers,
         )?;
-        self.index_links::<true>();
+        // A nonzero counter can already be accumulating quiet time
+        // before a body sleeps. Only a counter of zero is safe to ignore.
+        let all_reset = self
+            .next
+            .slots
+            .iter()
+            .flatten()
+            .all(|b| !b.dynamic() || b.quiet == 0);
         self.temporal_contacts(
+            all_reset,
             &initial.manifolds,
             meshes,
             config.timestep,
             config.capacity.contacts,
             workers,
         )?;
-        self.connect::<true>();
+        // With all counters reset every constraint participates. The
+        // final rest update will start at zero for every island, so no
+        // union or propagation of the minimum counter is necessary.
+        if all_reset {
+            self.coupled.clear();
+            self.coupled.extend(0..self.next.manifolds.len());
+        } else {
+            self.index_links::<true>();
+            self.connect::<true>();
+        }
         let Some(end) = self
             .graph
             .schedule(&self.next.slots, &self.next.manifolds, &self.coupled)
@@ -353,14 +370,16 @@ impl Workspace {
                 solve(None)?;
             }
         }
-        // Reset each moving island once both substeps have finished.
-        for b in slots
-            .iter()
-            .flatten()
-            .filter(|b| b.dynamic() && b.quiet == 0)
-        {
-            let parent = self.islands[b.key.slot].parent;
-            self.islands[parent].quiet = 0;
+        if !all_reset {
+            // Reset each moving island once both substeps have finished.
+            for b in slots
+                .iter()
+                .flatten()
+                .filter(|b| b.dynamic() && b.quiet == 0)
+            {
+                let parent = self.islands[b.key.slot].parent;
+                self.islands[parent].quiet = 0;
+            }
         }
         let publish = |start: usize, chunk: &mut [Manifold]| {
             for (m, &lane) in chunk.iter_mut().zip(&lanes[start..]) {
@@ -381,9 +400,13 @@ impl Workspace {
             .flatten()
             .filter(|b| b.dynamic() && b.quiet < SLEEP)
         {
-            let parent = self.islands[b.key.slot].parent;
             // Any motion in this tick starts a new quiet interval.
-            let quiet = self.islands[parent].quiet;
+            let quiet = if all_reset {
+                0
+            } else {
+                let parent = self.islands[b.key.slot].parent;
+                self.islands[parent].quiet
+            };
             rest(b, if quiet == 0 { 0 } else { quiet + SUBSTEPS - 1 });
         }
         Ok(true)
@@ -394,6 +417,7 @@ impl Workspace {
     // count against the actual contact limit.
     fn temporal_contacts(
         &mut self,
+        all_reset: bool,
         previous: &[Manifold],
         meshes: &[Option<Arc<Mesh>>],
         dt: f32,
@@ -428,15 +452,19 @@ impl Workspace {
         let fill = |start: usize, chunk: &mut [Manifold], history: &mut [usize]| {
             let matches = super::match_history(&pairs[start..], previous);
             for ((m, index), (pair, source)) in chunk.iter_mut().zip(history).zip(matches) {
-                *index = source;
                 let old = previous.get(source);
-                if let Some(same) = old.filter(|p| p.reusable && super::at_rest(slots, p.pair)) {
-                    *m = *same;
-                    continue;
+                if !all_reset {
+                    *index = source;
+                    if let Some(same) = old.filter(|p| p.reusable && super::at_rest(slots, p.pair))
+                    {
+                        *m = *same;
+                        continue;
+                    }
                 }
                 let [a, b] = pair.ids.map(|k| slots[k.slot].as_ref().unwrap());
                 if let Some(mut new) = super::create::<true>(pair, a, b, meshes, dt, old) {
-                    new.reusable = super::at_rest(slots, pair.ids)
+                    new.reusable = !all_reset
+                        && super::at_rest(slots, pair.ids)
                         && old.is_some_and(|p| new.history_matches(p));
                     *m = new;
                 } else {
@@ -461,6 +489,10 @@ impl Workspace {
             });
         } else {
             fill(0, contacts, pending);
+        }
+        if all_reset {
+            contacts.retain(|m| m.len != 0);
+            return Ok(());
         }
         let mut cursor = 0;
         let slots = &mut self.next.slots;
