@@ -220,19 +220,15 @@ def main():
     parser.add_argument("--compare", type=Path, help="compare means with saved reference JSON")
     parser.add_argument("--room", choices=["lucy", "box"], default="lucy")
     parser.add_argument("--pages", action="store_true", help="write full reference maps alongside patch values")
-    parser.add_argument("--m0", action="store_true", help="also bake full floors and compare the existing CPU baker")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
-    if args.m0 and not args.compare:
-        args.compare = fixture_dir(args.room) / "reference.json"
     if bpy.app.version != (4, 2, 0):
         raise ValueError("reference requires bpy 4.2.0")
     args.output.mkdir(parents=True, exist_ok=True)
     path = fixture_dir(args.room) / "scenes.json"
     data = json.loads(path.read_bytes())
     scenes = {}
-    legacy_scenes = {}
     surface_uv_hash = None
     for name, spec in data["scenes"].items():
         floor = setup(data, spec, args.samples)
@@ -243,11 +239,9 @@ def main():
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str((args.output / (name + ".blend")).resolve()))
         scenes[name] = measure(floor, spec)
-        if args.pages or args.m0:
+        if args.pages:
             import m0_baseline
 
-            if args.m0:
-                legacy_scenes[name] = m0_baseline.export_scene(spec, SIZE, PATCH_METRES)
             set_floor_uv(floor, (0, 0), 2)
             m0_baseline.bake_floor(floor, args.output / f"{name}-indirect.exr", spec,
                                    scenes[name], SEEDS, bake_pixels)
@@ -288,8 +282,6 @@ def main():
                         if abs(actual - baseline) > ABS_TOL + REL_TOL * abs(baseline):
                             raise ValueError(f"reference mismatch: {case} {name} {mode}")
     (args.output / "reference.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if args.m0:
-        m0_baseline.compare_legacy(legacy_scenes, result, args.output)
     print("Validated all patches and saved reference.json", flush=True)
 
 

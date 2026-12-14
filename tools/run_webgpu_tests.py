@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 
 def build(development_validation, ddgi):
-    package, test = ("sashiko-lighting-bake", "ddgi_portable") if ddgi else ("sashiko-renderer-core", "webgpu_runtime")
+    package, test = ("sashiko-lighting", "ddgi_portable") if ddgi else ("sashiko-renderer-core", "webgpu_runtime")
     features = "webgpu,development-validation" if development_validation else "webgpu"
     result = subprocess.run(
         [

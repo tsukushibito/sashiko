@@ -7,7 +7,7 @@ from pathlib import Path
 from build_material_programs import object_pairs
 
 STANDARD = Path("crates/sashiko-renderer/shaders")
-BAKE = Path("crates/sashiko-lighting-bake/shaders")
+BAKE = Path("crates/sashiko-lighting/shaders")
 TOOLS = Path("tools/shaders")
 
 

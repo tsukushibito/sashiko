@@ -42,7 +42,7 @@ def build(validation):
         "--release",
         "--locked",
         "-p",
-        "sashiko-lighting-bake",
+        "sashiko-lighting",
         "--features",
         features,
         "--example",

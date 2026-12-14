@@ -15,7 +15,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | Namaqualand の屋外区画を歩いて植生 LOD を比較する | [準備・操作](guides/examples.md#namaqualand)・[UE5との影と性能の比較](verification/current.md#vsm-walk)・[太陽光の測光](verification/current.md#namaqualand-photometry)・[空の照明と明暗差](verification/current.md#namaqualand-sky-light)・[岩と地面の接地比較](verification/current.md#namaqualand-contact)・[ストリーミング](verification/current.md#namaqualand-residency) |
 | Bistro と Sponza を標準ビューアーで歩く、撮影する | [昼光シーンの再クックと起動](guides/examples.md#standard-daylight)・[4 視点の実機画像](verification/current.md#standard-daylight) |
 | ライトマップの保存形式と適応密度の提案を検討する | [Phase 1–3 設計案（PDF）](tmp/Sashiko_Lightmap_Phase1-3_Design.pdf)・[標準昼光の実測](verification/current.md#standard-daylight) |
-| 新しい静的ライトマップベイカーの機能と比較条件を知りたい | [容量指定の実装と画質・費用](verification/current.md#budget-lightmap)・[ベイカーの目標設計](design/lightmap-baker.md)・[Lucy 検証室と Cycles・Glim の比較](verification/current.md#lucy-lightmap)・[箱を使った M1 実測](verification/current.md#m1-lightmap)・[Glim と Godot の実測](verification/current.md#external-lightmap-bakers) |
+| 静的ライトマップをベイクしたい | [レシピと公開手順](guides/examples.md#lighting-bake-volumes)・[容量指定の実装と画質・費用](verification/current.md#budget-lightmap)・[ベイカーの設計](design/lightmap-baker.md)・[Lucy 検証室と Cycles・Glim の比較](verification/current.md#lucy-lightmap)・[箱を使った M1 実測](verification/current.md#m1-lightmap)・[Glim と Godot の実測](verification/current.md#external-lightmap-bakers) |
 | ライトマップベイクの実装候補と参考資料を調べたい | [技術調査（2026年12月時点）](design/lightmap-baking-research.md)・[現行設計](design/lightmap-baker.md) |
 | 人と LLM がゲームとエンジンを一緒に改修し、複数作品で使うには | [Sashiko ゲームエンジン設計](design/game-engine.md)（作品ごとの組み込み、プレイ評価、編集データ、受け入れ条件） |
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
@@ -33,6 +33,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 二つのクレートの使い分けと判断根拠を知りたい | [renderer と sashiko-renderer-core の責務と利用コード](design/implementation-policy.md#renderer-core-plan)、[訓練場と Bistro の実機結果](verification/current.md#engine-integration) |
 | 数学ライブラリの配置や差し替え方を決めたい | [座標変換の責務、公開型と trait の選び方、共通の挙動テスト](design/implementation-policy.md#math-library-policy) |
 | ライトマップと照度プローブを使いたい | [ベイクと描画](guides/examples.md#bistro-baked-lighting)、[Bistro の比較画像と精度](verification/current.md#bistro-baked-lighting) |
+| 実行時に BLAS・TLAS を更新したい | [AS 管理と Graph の契約](design/rendergraph.md#実行時のレイトレーシング用加速構造)・[実機テスト](guides/development.md#as-test)・[検証結果](verification/current.md#as-manager) |
 | 動的GIを設計・評価したい | [DDGI の実装設計と HWRT・SDF 配布方針](design/ddgi.md)、[Lucy の実行手順](design/ddgi.md#lucy-evaluation)、[実機の誤差・減光応答・GPU時間](verification/current.md#lucy-ddgi) |
 | Examplesを動かしたい | [Examplesの実行と選び方](guides/examples.md) |
 | Rustで標準パスやレシピを使いたい | [`sashiko-renderer`の標準部品](design/rendergraph.md#公開標準パスと標準グラフ) |

@@ -1,6 +1,6 @@
 use crate::Error;
 use sashiko_asset::{BlobRef, ImageBlobFormat, ObjectStore, scene::ScenePackage};
-use sashiko_lighting_bake::{Material, Texture};
+use sashiko_lighting::{Material, Texture};
 use sashiko_renderer::material::AlphaMode;
 use std::collections::HashMap;
 
@@ -91,9 +91,9 @@ pub(super) fn materials(
 pub(super) fn sky(
     scene: &ScenePackage,
     store: &ObjectStore,
-    world: &mut sashiko_lighting_bake::BakeScene,
-) -> Result<sashiko_lighting_bake::Lighting, Error> {
-    use sashiko_lighting_bake::{Lighting, Sun};
+    world: &mut sashiko_lighting::BakeScene,
+) -> Result<sashiko_lighting::Lighting, Error> {
+    use sashiko_lighting::{Lighting, Sun};
     let settings = &scene.settings;
     let light = if let Some(env) = &scene.environment {
         let map = &env.maps[1];

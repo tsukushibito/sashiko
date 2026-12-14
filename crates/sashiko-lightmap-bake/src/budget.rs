@@ -209,15 +209,15 @@ pub fn bake(meshes: &[Mesh], sky: [f32; 3], options: BakeOptions) -> Result<Budg
 
 /// Allocate receiver charts and trace textured scene transport independently of their layout.
 pub struct SceneBaker<'a>(
-    sashiko_lighting_bake::OpaqueSurfaceKernel,
-    Option<&'a sashiko_lighting_bake::BakeScene>,
+    sashiko_lighting::OpaqueSurfaceKernel,
+    Option<&'a sashiko_lighting::BakeScene>,
 );
 
 #[derive(Clone, Copy, Default)]
 struct ReceiverInputs<'a> {
     normals: &'a [Vec<[[f32; 3]; 3]>],
     uvs: Option<&'a [Vec<[[f32; 2]; 3]>]>,
-    world: Option<&'a sashiko_lighting_bake::BakeScene>,
+    world: Option<&'a sashiko_lighting::BakeScene>,
 }
 
 impl<'a> SceneBaker<'a> {
@@ -225,7 +225,7 @@ impl<'a> SceneBaker<'a> {
         self.0.enable_timing()
     }
 
-    pub fn take_timing(&mut self) -> Option<sashiko_lighting_bake::DispatchTiming> {
+    pub fn take_timing(&mut self) -> Option<sashiko_lighting::DispatchTiming> {
         self.0.take_timing()
     }
 
@@ -234,15 +234,15 @@ impl<'a> SceneBaker<'a> {
         Ok(Self(kernel(meshes, sky, samples)?, None))
     }
     pub fn new(
-        scene: &'a sashiko_lighting_bake::BakeScene,
-        light: sashiko_lighting_bake::Lighting,
+        scene: &'a sashiko_lighting::BakeScene,
+        light: sashiko_lighting::Lighting,
         samples: u32,
     ) -> Result<Self> {
         // SAFETY: scene.comp.hlsl shares the packer's guarded table addressing,
         // one workgroup per receiver and two vec4 output records per group.
         Ok(Self(
             unsafe {
-                sashiko_lighting_bake::OpaqueSurfaceKernel::from_scene(
+                sashiko_lighting::OpaqueSurfaceKernel::from_scene(
                     scene,
                     light,
                     samples,
@@ -329,7 +329,7 @@ const RECEIVER_BATCH: usize = 8192;
 fn bake_with_kernel(
     meshes: &[Mesh],
     options: BakeOptions,
-    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    kernel: &mut sashiko_lighting::OpaqueSurfaceKernel,
     keep_direct: bool,
     inputs: ReceiverInputs<'_>,
 ) -> Result<BudgetLightmap> {
@@ -344,7 +344,7 @@ fn bake_with_kernel(
 fn bake_layout(
     meshes: &[Mesh],
     options: BakeOptions,
-    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    kernel: &mut sashiko_lighting::OpaqueSurfaceKernel,
     isolate_slivers: bool,
     keep_direct: bool,
     inputs: ReceiverInputs<'_>,
@@ -409,10 +409,10 @@ fn trace_page(
     sizes: &[packing::Size],
     origins: &[packing::Size],
     rotations: Option<&[bool]>,
-    kernel: &mut sashiko_lighting_bake::OpaqueSurfaceKernel,
+    kernel: &mut sashiko_lighting::OpaqueSurfaceKernel,
     samples: u32,
     keep_direct: bool,
-    world: Option<&sashiko_lighting_bake::BakeScene>,
+    world: Option<&sashiko_lighting::BakeScene>,
 ) -> Result<BudgetLightmap> {
     let gpu_workspace_bytes = kernel.allocation_bytes()?;
     let device = kernel.execution().device.clone();
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan ray-query device"]
     fn sunlight_bounces_from_textured_lambertian_surface() {
-        use sashiko_lighting_bake::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
+        use sashiko_lighting::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
         let material = Material {
             diffuse: [0.8, 0.6, 0.4],
             metallic: 0.5,
@@ -772,7 +772,7 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan ray-query device"]
     fn masked_blocker_preserves_hdr_sky_and_excludes_receiver_sun() {
-        use sashiko_lighting_bake::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
+        use sashiko_lighting::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
         for alpha in [0., 1.] {
             // The blocker is above the receiver and covers its solar ray.
             let mat = Material {

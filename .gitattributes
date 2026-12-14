@@ -16,10 +16,10 @@
 /crates/sashiko-renderer-core/tests/support/shaders/dxil/*.reflection.txt text eol=lf
 /crates/sashiko-renderer-core/tests/support/shaders/dxil/*.json text eol=lf
 /crates/sashiko-renderer-core/tests/support/shaders/*-manifest.json text eol=lf
-/crates/sashiko-lighting-bake/shaders/**/*.hlsl text eol=lf
-/crates/sashiko-lighting-bake/shaders/**/*.hlsli text eol=lf
-/crates/sashiko-lighting-bake/shaders/**/*.json text eol=lf
-/crates/sashiko-lighting-bake/shaders/**/*.reflection.txt text eol=lf
+/crates/sashiko-lighting/shaders/**/*.hlsl text eol=lf
+/crates/sashiko-lighting/shaders/**/*.hlsli text eol=lf
+/crates/sashiko-lighting/shaders/**/*.json text eol=lf
+/crates/sashiko-lighting/shaders/**/*.reflection.txt text eol=lf
 /crates/sashiko-renderer/shaders/**/*.hlsl text eol=lf
 /crates/sashiko-renderer/shaders/**/*.hlsli text eol=lf
 

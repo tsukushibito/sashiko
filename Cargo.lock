@@ -2356,7 +2356,7 @@ dependencies = [
  "half",
  "png",
  "sashiko-asset",
- "sashiko-lighting-bake",
+ "sashiko-lighting",
  "sashiko-renderer",
  "sashiko-vfx",
  "serde",
@@ -2534,7 +2534,7 @@ dependencies = [
  "pollster",
  "rayon",
  "sashiko-asset",
- "sashiko-lighting-bake",
+ "sashiko-lighting",
  "sashiko-lightmap-bake",
  "sashiko-renderer",
  "serde",
@@ -2624,7 +2624,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sashiko-lighting-bake"
+name = "sashiko-lighting"
 version = "0.1.0"
 dependencies = [
  "ash",
@@ -2648,7 +2648,7 @@ dependencies = [
  "glam 0.30.10",
  "half",
  "rayon",
- "sashiko-lighting-bake",
+ "sashiko-lighting",
  "serde",
  "serde_json",
 ]

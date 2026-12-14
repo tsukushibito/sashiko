@@ -2,7 +2,7 @@
 // Build with DXC -spirv -fspv-target-env=vulkan1.3 -T cs_6_6 -E main.
 #define BAKE_RAY_QUERY
 #define BAKE_GEOMETRIC_POSITION
-#include "../../sashiko-lighting-bake/shaders/transport/scene_access.hlsli"
+#include "../../sashiko-lighting/shaders/transport/scene_access.hlsli"
 
 uint hash_word(uint v) {
     v ^= v >> 16; v *= 0x7feb352du; v ^= v >> 15; v *= 0x846ca68bu;

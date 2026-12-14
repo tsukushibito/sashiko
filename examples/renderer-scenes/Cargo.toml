@@ -11,12 +11,12 @@ description = "Reference scene applications for Lucy, Sponza, Bistro and Namaqua
 post-scene = ["vulkan", "dep:png", "dep:half"]
 vfx-scene = ["vulkan", "dep:sashiko-vfx", "sashiko-renderer/vfx", "dep:png", "dep:half"]
 scene-viewer = ["vulkan", "presentation", "sashiko-asset/vulkan-presentation", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
-scene-film = ["scene-viewer", "sashiko-lighting-bake/film"]
+scene-film = ["scene-viewer", "sashiko-lighting/film"]
 scene-stream-metrics = ["scene-viewer", "sashiko-asset/metrics"]
 default = ["scene-viewer"]
-vulkan = ["sashiko-renderer/vulkan", "sashiko-lighting-bake?/vulkan"]
-d3d12 = ["sashiko-renderer/d3d12", "sashiko-lighting-bake?/d3d12"]
-development-validation = ["sashiko-renderer/development-validation", "sashiko-lighting-bake?/development-validation"]
+vulkan = ["sashiko-renderer/vulkan", "sashiko-lighting?/vulkan"]
+d3d12 = ["sashiko-renderer/d3d12", "sashiko-lighting?/d3d12"]
+development-validation = ["sashiko-renderer/development-validation", "sashiko-lighting?/development-validation"]
 vulkan-diagnostics = ["sashiko-renderer/vulkan-diagnostics"]
 d3d12-diagnostics = ["sashiko-renderer/d3d12-diagnostics"]
 graph-diagnostics = ["sashiko-renderer/graph-diagnostics"]
@@ -45,7 +45,7 @@ half = { version = "2.7.1", optional = true }
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", optional = true }
 png = { version = "0.18", optional = true }
 exr = { version = "1.7", optional = true, default-features = false }
-sashiko-lighting-bake = { version = "0.1.0", path = "../../crates/sashiko-lighting-bake", optional = true }
+sashiko-lighting = { version = "0.1.0", path = "../../crates/sashiko-lighting", optional = true }
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1.0"

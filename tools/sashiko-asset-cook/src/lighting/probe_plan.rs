@@ -2,7 +2,7 @@
 use super::*;
 
 use sashiko_asset::scene::{ReflectionCatalog, SceneReflections};
-use sashiko_lighting_bake::ProbeBudget;
+use sashiko_lighting::ProbeBudget;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -222,7 +222,7 @@ fn auto(
             max: (hi + Vec3::ONE).to_array(),
             blend_distance: 0.5,
         };
-        ranked.push(sashiko_lighting_bake::RankedCapture {
+        ranked.push(sashiko_lighting::RankedCapture {
             probe: seed.first().copied().unwrap_or(fallback),
             gain: 0.,
             receivers: Vec::new(),
@@ -291,7 +291,7 @@ pub(super) fn on_source(
 ) -> Result<(BlobRef, SceneReflections), Error> {
     settings.validate(scene.primitives.len())?;
     let transport = transport_geometry(scene, store, cache, None)?;
-    let input = BakeInputs::new(scene, settings, store, None, transport)?;
+    let input = BakeInputs::new(scene, settings, store, transport)?;
     let (d, r) = products(dir, scene, settings, store, &input)?;
     Ok((d, SceneReflections::Catalog(r)))
 }
@@ -299,8 +299,8 @@ pub(super) fn on_source(
 /// Replace just the probe products. The surface index pins the diffuse object
 /// hash, so republish it together with the catalog in the same manifest switch.
 pub(crate) fn refresh(dir: &Path, recipe: &Path) -> Result<(), Error> {
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Recipe {
         lighting_bake: Settings,
     }
@@ -366,7 +366,7 @@ pub(crate) fn references(
     src.validate()?;
     let store = ObjectStore::new(dir);
     let transport = transport_geometry(&src, &store, &mut MeshCache::new(), None)?;
-    let input = BakeInputs::new(&src, &Settings::default(), &store, None, transport)?;
+    let input = BakeInputs::new(&src, &Settings::default(), &store, transport)?;
     let mut sites = Vec::new();
     let mut diagnostic = None;
     let reference = if let Some(name) = view {
@@ -418,7 +418,7 @@ pub(crate) fn references(
         if let Some((pixels, catalog)) = &diagnostic {
             record["traced_sky"] = serde_json::json!(sp.from_sky);
             record["sky_mask"] = serde_json::json!(input.world.surface_sky_mask(
-                sashiko_lighting_bake::SurfaceSample {
+                sashiko_lighting::SurfaceSample {
                     position: r.position,
                     normal: r.geometric_normal,
                 }

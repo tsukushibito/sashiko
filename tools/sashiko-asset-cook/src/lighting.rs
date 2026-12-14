@@ -1,30 +1,17 @@
-mod adaptive;
-mod audit;
 #[cfg(feature = "bake-vulkan")]
 pub(crate) mod budget;
 #[cfg(feature = "bake-vulkan")]
 pub(crate) mod budget_attach;
-mod charts;
-mod gutters;
 mod materials;
-mod page_storage;
-mod placement_metrics;
 mod probe_cache;
 pub(crate) mod probe_plan;
 mod reflections;
-mod seams;
-mod sides;
-mod tiles;
-mod topology;
 use crate::{Error, scene::object};
-use glam::{Vec2, Vec3};
-use sashiko_asset::{
-    BlobRef, Digest, MeshBlob, ObjectStore,
-    scene::{SceneBake, ScenePackage},
-};
-use sashiko_lighting_bake::{
-    BakeBackend, BakeScene, LightmapVertex, ProbeSettings, ProbeShOrder, ReflectionPlacementMethod,
-    ReflectionPlacementSettings, StaticReceiver, SurfaceLayout, Triangle,
+use glam::Vec3;
+use sashiko_asset::{BlobRef, Digest, MeshBlob, ObjectStore, scene::ScenePackage};
+use sashiko_lighting::{
+    BakeBackend, BakeScene, ProbeSettings, ProbeShOrder, ReflectionPlacementMethod,
+    ReflectionPlacementSettings, Triangle,
 };
 use sashiko_renderer::{
     material::AlphaMode,
@@ -33,49 +20,21 @@ use sashiko_renderer::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::time::Instant;
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    path::Path,
-    sync::Arc,
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
+#[cfg(feature = "bake-vulkan")]
+use {
+    glam::Vec2,
+    sashiko_asset::scene::SceneBake,
+    std::collections::{BTreeMap, HashSet},
 };
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
+struct Settings {
     probe_budget: probe_plan::Budget,
     irradiance_probes: Option<IrradianceProbes>,
     reflection_probes: Option<ReflectionPlacement>,
-    rough_reflection_lightmaps: bool,
-    adaptive_surface_density: bool,
-    metric_charts: bool,
-    volumes: Vec<Volume>,
-    texels_per_metre: Option<f32>,
-    rays_per_texel: Option<std::num::NonZeroU32>,
-    tile_metres: Option<f32>,
-    surface_budget_bytes: Option<u64>,
-    terrain_primitives: Vec<usize>,
     probe_primitives: Vec<usize>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            probe_budget: Default::default(),
-            irradiance_probes: None,
-            reflection_probes: None,
-            rough_reflection_lightmaps: true,
-            adaptive_surface_density: true,
-            metric_charts: false,
-            volumes: Vec::new(),
-            texels_per_metre: None,
-            rays_per_texel: None,
-            tile_metres: None,
-            surface_budget_bytes: None,
-            terrain_primitives: Vec::new(),
-            probe_primitives: Vec::new(),
-        }
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -156,56 +115,7 @@ impl Default for IrradianceProbes {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Volume {
-    name: String,
-    min: [f32; 3],
-    max: [f32; 3],
-    multiplier: f32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    metric_charts: bool,
-}
-impl Volume {
-    fn touches(&self, min: Vec3, max: Vec3) -> bool {
-        (0..3).all(|i| {
-            if min[i] == max[i] {
-                self.min[i] <= min[i] && min[i] <= self.max[i]
-            } else {
-                self.min[i] < max[i] && min[i] < self.max[i]
-            }
-        })
-    }
-}
-#[derive(Serialize)]
-struct Entry {
-    placement: usize,
-    source_placement: usize,
-    back_lightmap: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    terrain_tile: Option<[i32; 2]>,
-    min: [f32; 3],
-    max: [f32; 3],
-    method: &'static str,
-    multiplier: f32,
-    extent: [u32; 2],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    issue: Option<String>,
-}
 impl Settings {
-    fn surface_density(&self) -> f32 {
-        let default = if self.adaptive_surface_density {
-            32.
-        } else {
-            16.
-        };
-        self.texels_per_metre.unwrap_or(default)
-    }
-
-    fn surface_rays(&self) -> u32 {
-        self.rays_per_texel.map_or(1024, |rays| rays.get())
-    }
-
     fn validate(&self, primitives: usize) -> Result<(), Error> {
         if let Some(placement) = &self.reflection_probes {
             placement.settings(&[]).validate()?;
@@ -226,92 +136,73 @@ impl Settings {
             )
             .into());
         }
-        let mut names = HashSet::new();
-        if !self.surface_density().is_finite()
-            || self.surface_density() <= 0.
-            || !self.tile_metres.unwrap_or(16.).is_finite()
-            || self.tile_metres.unwrap_or(16.) <= 0.
-        {
-            return Err("lightmap density and tile size must be finite and positive".into());
-        }
-        for v in &self.volumes {
-            if v.name.trim().is_empty()
-                || !names.insert(&v.name)
-                || !(v.multiplier.is_finite() && v.multiplier >= 1.)
-                || !(0..3)
-                    .all(|i| v.min[i].is_finite() && v.max[i].is_finite() && v.min[i] < v.max[i])
-            {
-                return Err(format!("invalid quality volume {:?}", v.name).into());
-            }
-        }
-        if self
-            .terrain_primitives
-            .iter()
-            .chain(&self.probe_primitives)
-            .any(|&i| i >= primitives)
-        {
+        if self.probe_primitives.iter().any(|&id| id >= primitives) {
             return Err("lighting policy references unknown primitive".into());
         }
         Ok(())
     }
 }
-pub(crate) fn package(dir: &Path, recipe: &Path, preview: bool) -> Result<(), Error> {
+
+#[cfg(feature = "bake-vulkan")]
+pub(crate) use budget::Recipe as SurfaceRecipe;
+#[cfg(not(feature = "bake-vulkan"))]
+pub(crate) type SurfaceRecipe = serde_json::Value;
+
+#[cfg(feature = "bake-vulkan")]
+fn source(dir: &Path) -> Result<Vec<u8>, Error> {
+    let manifest = fs::read(dir.join("scene.json"))?;
+    if let Some(original) = crate::store::read_if_present(&source_record(dir, &manifest))? {
+        return Ok(original);
+    }
+    let scene: ScenePackage = serde_json::from_slice(&manifest)?;
+    if scene.baked.is_some() {
+        return Err("missing original lighting inputs, recook the source scene".into());
+    }
+    Ok(manifest)
+}
+
+/// The caller owns the scene-cook lock. Never publish the unlit intermediate
+/// manifest, even if the scene has never been cooked before.
+#[cfg(feature = "bake-vulkan")]
+pub(crate) fn bake(
+    dir: &Path,
+    original: &[u8],
+    recipe: SurfaceRecipe,
+) -> Result<ScenePackage, Error> {
+    let scratch = crate::store::Scratch::new(dir)?;
+    let atlas = scratch.0.join("atlas");
+    budget::generate(dir, original, recipe, &atlas)?;
+    budget_attach::from_source(dir, original, &atlas)
+}
+
+#[cfg(not(feature = "bake-vulkan"))]
+pub(crate) fn bake(_: &Path, _: &[u8], _: SurfaceRecipe) -> Result<ScenePackage, Error> {
+    Err(SURFACE_REQUIREMENTS.into())
+}
+
+#[cfg(not(feature = "bake-vulkan"))]
+pub(crate) const SURFACE_REQUIREMENTS: &str = "lightmaps require sashiko-asset-cook --features bake-vulkan and Vulkan Ray Query. CPU surface baking is unsupported";
+
+#[cfg(feature = "bake-vulkan")]
+pub(crate) fn package(dir: &Path, recipe: &Path) -> Result<(), Error> {
     #[derive(Deserialize)]
-    struct Recipe {
-        #[serde(flatten)]
-        skies: crate::scene::SkyInputs,
-        sun_direction: Option<[f32; 3]>,
-        sun_color: Option<[f32; 3]>,
-        sun_lux: Option<f32>,
-        #[serde(default)]
-        lighting_bake: Settings,
+    #[serde(deny_unknown_fields)]
+    struct Wrapped {
+        lighting_bake: SurfaceRecipe,
     }
-    let settings: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
-    let manifest = dir.join("scene.json");
-    let _lock = (!preview)
-        .then(|| crate::store::lock(&dir.join("scene-cook.lock")))
-        .transpose()?;
-    let published = fs::read(&manifest)?;
-    let mut original =
-        crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
-    let mut scene: ScenePackage = serde_json::from_slice(&original)?;
-    scene.validate()?;
-    let scratch;
-    let mut preview_sky = None;
-    if !preview || settings.lighting_bake.adaptive_surface_density {
-        match (settings.sun_direction, settings.sun_color, settings.sun_lux) {
-            (Some(direction), Some(color), Some(lux)) => {
-                sashiko_renderer::pbr::Sun::from_lux(direction, color, lux)?;
-                scene.settings.sun_direction = direction;
-                scene.settings.sun_color = color;
-                scene.settings.sun_lux = lux;
-            }
-            (None, None, None) => (),
-            _ => return Err("supply sun_direction, sun_color and sun_lux together".into()),
-        }
-        if preview {
-            if let Some(sky) = settings.skies.for_lighting_preview(&scene) {
-                scratch = crate::store::Scratch::new(&std::env::temp_dir())?;
-                sky.apply(&scratch.0, recipe, &mut scene)?;
-                preview_sky = Some(ObjectStore::new(&scratch.0));
-            }
-        } else {
-            settings.skies.apply(dir, recipe, &mut scene)?;
-            original = serde_json::to_vec(&scene)?;
-        }
-    }
-    run_with_sky(
-        dir,
-        &mut scene,
-        &settings.lighting_bake,
-        preview,
-        preview_sky.as_ref(),
-    )?;
-    if !preview {
-        scene.validate()?;
-        publish(dir, &scene, &original)?;
-    }
-    Ok(())
+    let bytes = fs::read(recipe)?;
+    let policy = if serde_json::from_slice::<serde_json::Value>(&bytes)?
+        .get("lighting_bake")
+        .is_some()
+    {
+        serde_json::from_slice::<Wrapped>(&bytes)?.lighting_bake
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    let _lock = crate::store::lock(&dir.join("scene-cook.lock"))?;
+    let original = source(dir)?;
+    let scene = bake(dir, &original, policy)?;
+    publish(dir, &scene, &original)
 }
 
 fn source_record(dir: &Path, output: &[u8]) -> std::path::PathBuf {
@@ -349,21 +240,6 @@ fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
         |(lo, hi), p| (lo.min(p), hi.max(p)),
     )
-}
-
-fn lod_bounds(
-    placement: &sashiko_asset::scene::Placement,
-    source: &MeshBlob,
-) -> Result<[[f32; 3]; 2], Error> {
-    if let Some(saved) = placement.lod_world_bounds {
-        return Ok(saved);
-    }
-    let (lo, hi) = bounds(source.vertices.iter().map(|v| v.position.into()));
-    let local = sashiko_renderer::pbr::Bounds::new(lo.into(), hi.into())?;
-    let world = transform(placement.transform)?
-        .bounds(local)
-        .ok_or("unrepresentable source LOD bounds")?;
-    Ok([world.min(), world.max()])
 }
 
 struct TransportGeometry {
@@ -453,7 +329,7 @@ fn bake_backend() -> Result<BakeBackend, Error> {
 
 struct BakeInputs {
     world: BakeScene,
-    light: sashiko_lighting_bake::Lighting,
+    light: sashiko_lighting::Lighting,
     backend: BakeBackend,
     geometry: Digest,
     fallback: (Vec3, Vec3),
@@ -466,7 +342,6 @@ impl BakeInputs {
         scene: &ScenePackage,
         settings: &Settings,
         store: &ObjectStore,
-        sky_store: Option<&ObjectStore>,
         transport: TransportGeometry,
     ) -> Result<Self, Error> {
         let TransportGeometry {
@@ -482,7 +357,7 @@ impl BakeInputs {
             .map(|(i, m)| m.alpha_cutoff.is_some() || settings.probe_primitives.contains(&i))
             .collect();
         let mut world = BakeScene::new(triangles, materials, textures)?;
-        let light = materials::sky(scene, sky_store.unwrap_or(store), &mut world)?;
+        let light = materials::sky(scene, store, &mut world)?;
         Ok(Self {
             world,
             light,
@@ -493,427 +368,4 @@ impl BakeInputs {
             probe_receivers,
         })
     }
-}
-
-pub(crate) fn run(
-    dir: &Path,
-    scene: &mut ScenePackage,
-    settings: &Settings,
-    preview: bool,
-) -> Result<(), Error> {
-    run_with_sky(dir, scene, settings, preview, None)
-}
-
-fn run_with_sky(
-    dir: &Path,
-    scene: &mut ScenePackage,
-    settings: &Settings,
-    preview: bool,
-    sky_store: Option<&ObjectStore>,
-) -> Result<(), Error> {
-    settings.validate(scene.primitives.len())?;
-    if scene.streaming.is_some() {
-        return Err("bake the source package before generating streaming LODs".into());
-    }
-    let store = ObjectStore::new(dir);
-    let mut meshes = MeshCache::new();
-    let original_primitives: Vec<_> = scene.placements.iter().map(|p| p.primitive).collect();
-    let mut transport = (!preview || settings.adaptive_surface_density)
-        .then(|| transport_geometry(scene, &store, &mut meshes, None))
-        .transpose()?;
-    // Fixed-density previews only need geometry. For a fixed bake retain the
-    // existing primitive IDs used for page batching and raster materials.
-    let pilot = if settings.adaptive_surface_density {
-        Some(BakeInputs::new(
-            scene,
-            settings,
-            &store,
-            sky_store,
-            transport.take().unwrap(),
-        )?)
-    } else {
-        None
-    };
-    let mut surface_sources = sides::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
-    let (mut terrain, mut tile_groups) =
-        tiles::prepare(scene, settings, dir, &store, &mut meshes, preview)?;
-    surface_sources.resize(
-        scene.placements.len(),
-        sides::Source {
-            placement: 0,
-            back: false,
-        },
-    );
-    for (&(parent, _, _), &tile) in &tile_groups {
-        surface_sources[tile] = surface_sources[parent];
-    }
-    let mut metrics = placement_metrics::prepare(
-        scene,
-        &mut terrain,
-        settings,
-        dir,
-        &store,
-        &mut meshes,
-        preview,
-    )?;
-    let mut roots: Vec<_> = (0..scene.placements.len()).collect();
-    let adaptive = if settings.adaptive_surface_density {
-        Some(adaptive::prepare(
-            scene,
-            pilot.as_ref().unwrap(),
-            &mut metrics,
-            &mut roots,
-            &surface_sources,
-            dir,
-            &mut meshes,
-            preview,
-        )?)
-    } else {
-        None
-    };
-    let uv_start = Instant::now();
-    let (generated, chart_sources) = charts::prepare(
-        scene,
-        &terrain,
-        &settings.probe_primitives,
-        &metrics,
-        dir,
-        &mut meshes,
-        preview,
-    )?;
-    // Cross-tile gutter lookup requires one continuous XZ projection. Folded
-    // tiles use the ordinary padded lightmap charts on both sides of that seam.
-    tile_groups.retain(|_, placement| {
-        let primitive = &scene.primitives[scene.placements[*placement].primitive];
-        !generated.contains_key(&primitive.mesh.hash)
-            && terrain.contains(&scene.placements[*placement].primitive)
-    });
-    let tile_cells: HashMap<_, _> = tile_groups
-        .iter()
-        .map(|(&(_, x, z), &id)| (id, [x, z]))
-        .collect();
-    let lods: HashMap<_, _> = scene
-        .mesh_lods
-        .iter()
-        .map(|l| (l.source.hash, l.reduced))
-        .collect();
-    let mut seams = seams::Seams::default();
-    let no_cuts = HashSet::new();
-    let divided: HashSet<_> = chart_sources
-        .iter()
-        .enumerate()
-        .filter_map(|(id, &source)| (id != roots[source]).then_some(roots[source]))
-        .collect();
-    let mut entries = Vec::new();
-    let mut receivers = Vec::new();
-    let mut uv_objects = BTreeMap::new();
-    let mut uv_cache = HashMap::new();
-    let mut factors = Vec::new();
-    for p in &scene.primitives {
-        factors.push(store.load(&p.material)?.material()?.factors)
-    }
-    for (id, p) in scene.placements.iter_mut().enumerate() {
-        let prim = &scene.primitives[p.primitive];
-        let source = mesh(&store, &mut meshes, prim.mesh)?;
-        let reduced = lods.get(&prim.mesh.hash).copied().unwrap_or(prim.mesh);
-        let low = mesh(&store, &mut meshes, reduced)?;
-        let t = transform(p.transform)?;
-        let winding = if t.mirrored() { [0, 2, 1] } else { [0, 1, 2] };
-        let (min, max) = bounds(
-            source
-                .vertices
-                .iter()
-                .map(|v| Vec3::from(t.transform_point(v.position))),
-        );
-        let scale = settings
-            .volumes
-            .iter()
-            .filter(|v| v.touches(min, max))
-            .map(|v| v.multiplier)
-            .fold(1., f32::max);
-        let f = factors[p.primitive];
-        let surface =
-            f.alpha_mode == AlphaMode::Opaque && !settings.probe_primitives.contains(&p.primitive);
-        let mut extent = [0, 0];
-        let mut issue = None;
-        p.lightmap = None;
-        if surface {
-            let ground = terrain.contains(&p.primitive);
-            let span = max - min;
-            let mut size = [span.x, span.y, span.z];
-            size.sort_by(|a, b| b.total_cmp(a));
-            let density = settings.surface_density() * scale;
-            extent = if ground {
-                [span.x, span.z]
-            } else {
-                [size[0], size[1]]
-            }
-            .map(|m| (m * density).ceil().max(4.) as u32);
-            if let Some(chart) = generated.get(&prim.mesh.hash) {
-                extent = if let Some(reference) = chart.density {
-                    let ratio = metrics.placements[chart_sources[id]]
-                        .ok_or("missing metric placement density")?
-                        / reference;
-                    chart.minimum.map(|n| (f64::from(n) * ratio).ceil() as u32)
-                } else {
-                    std::array::from_fn(|axis| extent[axis].max(chart.minimum[axis]))
-                };
-            } else if ground && let Some(local_density) = metrics.placements[chart_sources[id]] {
-                extent = charts::terrain_extent(
-                    &source,
-                    (reduced != prim.mesh).then_some(&*low),
-                    local_density,
-                )
-                .ok_or("metric terrain projection exceeds a surface page")?;
-            }
-            if extent.iter().any(|&n| n > 2046) {
-                return Err(format!(
-                    "placement {id} needs {extent:?} texels; reduce density or tile the receiver"
-                )
-                .into());
-            }
-            let key = (prim.mesh.hash, reduced.hash);
-            if let std::collections::hash_map::Entry::Vacant(v) = uv_cache.entry(key) {
-                let projection = charts::Projection::new(
-                    &source,
-                    (reduced != prim.mesh).then_some(&*low),
-                    ground,
-                );
-                let mut coordinates = HashMap::new();
-                for (reference, m) in [(reduced, &low), (prim.mesh, &source)] {
-                    if coordinates.contains_key(&reference.hash) {
-                        continue;
-                    }
-                    let uv: Vec<_> = if let Some(chart) = generated.get(&reference.hash) {
-                        chart.uv.clone()
-                    } else {
-                        m.vertices.iter().map(|v| projection.uv(v)).collect()
-                    };
-                    if !preview {
-                        let bytes: Vec<_> =
-                            uv.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
-                        let record = object(dir, &bytes)?;
-                        if uv_objects
-                            .insert(reference.hash, record)
-                            .is_some_and(|old| old != record)
-                        {
-                            return Err(format!(
-                                "inconsistent shared lightmap chart at placement {id}"
-                            )
-                            .into());
-                        }
-                    }
-                    coordinates.insert(reference.hash, uv);
-                }
-                v.insert(coordinates);
-            }
-            let mut vertices = Vec::new();
-            let mut indices = Vec::new();
-            for (level, (reference, m)) in [(prim.mesh, &source), (reduced, &low)]
-                .into_iter()
-                .enumerate()
-            {
-                if level == 1 && reduced == prim.mesh {
-                    break;
-                }
-                let uv = &uv_cache[&key][&reference.hash];
-                let offset = u32::try_from(vertices.len())?;
-                if !preview && divided.contains(&roots[chart_sources[id]]) {
-                    seams.collect(
-                        roots[chart_sources[id]],
-                        level,
-                        receivers.len(),
-                        m,
-                        offset,
-                        winding,
-                        adaptive
-                            .as_ref()
-                            .map(|a| a.planes(roots[chart_sources[id]]).unwrap_or(&no_cuts)),
-                    );
-                }
-                for face in m.indices.as_chunks::<3>().0 {
-                    for i in winding {
-                        indices.push(
-                            face[i]
-                                .checked_add(offset)
-                                .ok_or("LOD vertex count exceeds u32")?,
-                        );
-                    }
-                }
-                vertices.extend(m.vertices.iter().zip(uv).map(|(v, &lightmap_uv)| {
-                    LightmapVertex {
-                        position: t.transform_point(v.position),
-                        normal: Vec3::from(t.transform_normal(v.normal))
-                            .normalize_or_zero()
-                            .to_array(),
-                        material_uv: v.uv,
-                        lightmap_uv,
-                    }
-                }));
-                if let Some(face) = m.indices.as_chunks::<3>().0.iter().position(|face| {
-                    let v = face.map(|i| &vertices[offset as usize + i as usize]);
-                    let [a, b, c] = v.map(|v| Vec2::from(v.lightmap_uv).as_dvec2());
-                    if (b - a).perp_dot(c - a) != 0. {
-                        return false;
-                    }
-                    let [a, b, c] = v.map(|v| Vec3::from(v.position));
-                    (b - a).cross(c - a).length_squared().is_normal()
-                }) {
-                    issue = Some(format!(
-                        "placement {id}, LOD {level}, face {face} has no lightmap coverage"
-                    ));
-                    if !preview {
-                        return Err(issue.take().unwrap().into());
-                    }
-                }
-            }
-            if let Some(target) = metrics.world_density[chart_sources[id]] {
-                let area = charts::required_area(
-                    &indices,
-                    |i| vertices[i as usize].position,
-                    |i| vertices[i as usize].lightmap_uv,
-                    target,
-                );
-                extent = charts::fit_extent(extent, area).ok_or_else(|| {
-                    format!("metric placement {id} exceeds the page after world-space rounding")
-                })?;
-            }
-            receivers.push(StaticReceiver {
-                placement: u32::try_from(id)?,
-                vertices,
-                indices,
-                extent,
-                material: if pilot.is_some() {
-                    original_primitives[surface_sources[roots[chart_sources[id]]].placement]
-                } else {
-                    p.primitive
-                },
-                double_sided: surface_sources[roots[chart_sources[id]]].back,
-            });
-            p.lightmap = Some(u32::try_from(id)?);
-        }
-        entries.push(Entry {
-            placement: id,
-            source_placement: surface_sources[roots[chart_sources[id]]].placement,
-            back_lightmap: surface && surface_sources[roots[chart_sources[id]]].back,
-            terrain_tile: tile_cells.get(&id).copied(),
-            min: min.to_array(),
-            max: max.to_array(),
-            extent,
-            multiplier: if adaptive.is_some() {
-                metrics.world_density[chart_sources[id]].map_or(scale, |v| {
-                    (v / f64::from(settings.surface_density())) as f32
-                })
-            } else {
-                scale
-            },
-            method: if issue.is_some() {
-                "missing"
-            } else if surface {
-                "lightmap"
-            } else {
-                "probe"
-            },
-            issue,
-        });
-    }
-    seams.fill(&mut receivers)?;
-    let layout = SurfaceLayout::new(&receivers, 2048, 1, None)?
-        .with_rough_reflection_lightmaps(settings.rough_reflection_lightmaps);
-    let [minimum, compact_maximum] = layout.directional_payload_bounds();
-    let raw_bytes = layout.resident_bytes();
-    if adaptive.is_some() {
-        eprintln!(
-            "Adaptive UV layout: {:.3}s, {} pages",
-            uv_start.elapsed().as_secs_f64(),
-            layout.gpu_page_count()
-        );
-    }
-    if preview {
-        let report = serde_json::json!({
-            "surface_bytes": compact_maximum, "surface_min_bytes": minimum,
-            "surface_rgba32f_bytes": raw_bytes, "surface_pages": layout.gpu_page_count(),
-            "adaptive_surface_density": adaptive,
-            "surface_audit": audit::report(&receivers, &layout, scene, &meshes, &generated, &entries, settings.surface_density()),
-            "entries": entries, "volumes": settings.volumes, "budget_bytes": settings.surface_budget_bytes,
-            "probe_budget": settings.probe_budget,
-            "irradiance_probes": settings.irradiance_probes.unwrap_or_default(),
-            "reflection_probes": settings.reflection_probes,
-            "rough_reflection_lightmaps": settings.rough_reflection_lightmaps,
-            "metric_charts": settings.metric_charts,
-            "rays_per_texel": settings.surface_rays(),
-        });
-        println!("{}", serde_json::to_string(&report)?);
-        return Ok(());
-    }
-    drop((meshes, generated, uv_cache));
-    if settings.surface_budget_bytes.is_some_and(|b| minimum > b) {
-        return Err(format!(
-            "lighting needs at least {minimum} bytes; configured surface budget {}",
-            settings.surface_budget_bytes.unwrap()
-        )
-        .into());
-    }
-    let input = match pilot {
-        Some(inputs) => inputs,
-        None => BakeInputs::new(
-            scene,
-            settings,
-            &store,
-            sky_store,
-            transport.expect("fixed bake retains source triangles"),
-        )?,
-    };
-    let (diffuse, reflections) = probe_plan::products(dir, scene, settings, &store, &input)?;
-    let BakeInputs {
-        world,
-        light,
-        backend,
-        ..
-    } = input;
-    let surface_start = Instant::now();
-    let bake = world.prepare_surface_bake([light], backend, settings.surface_rays())?;
-    eprintln!("Surface bake backend: {:?}", bake.execution().method);
-    let (records, pages): (Vec<_>, Vec<_>) = gutters::bake_pages(
-        dir,
-        &layout,
-        bake,
-        &tile_groups,
-        &entries,
-        |record, bytes| {
-            page_storage::encode(record, bytes)?
-                .into_iter()
-                .map(|(record, bytes)| Ok((record, object(dir, &bytes)?)))
-                .collect::<Result<Vec<_>, Error>>()
-        },
-    )?
-    .into_iter()
-    .flatten()
-    .unzip();
-    let stored_bytes: u64 = pages.iter().map(|p| p.size).sum();
-    eprintln!("Surface page objects: {stored_bytes} bytes");
-    eprintln!("Stored surface pages: {}", pages.len());
-    if let Some(budget) = settings.surface_budget_bytes
-        && stored_bytes > budget
-    {
-        return Err(
-            format!("encoded surface pages need {stored_bytes} bytes; budget {budget}").into(),
-        );
-    }
-    let index = object(
-        dir,
-        &SurfaceLightmapIndex::new(1, records, diffuse.hash.to_bytes())?.to_bytes(),
-    )?;
-    eprintln!(
-        "Surface lightmaps: {:.3}s",
-        surface_start.elapsed().as_secs_f64()
-    );
-    scene.baked = Some(SceneBake {
-        index,
-        pages,
-        diffuse,
-        reflections: sashiko_asset::scene::SceneReflections::Catalog(reflections),
-        mesh_uvs: uv_objects,
-    });
-    Ok(())
 }

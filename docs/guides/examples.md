@@ -302,8 +302,7 @@ $viewer = "target/release/scene-viewer.exe"
 & $viewer --api vulkan "$out/sponza/scene" renderer --display-capture "$out/sponza/courtyard.png"
 ```
 
-レシピは元の三角形と配置を使い、静的受光面を基準密度 32 texels/m でベイクする。
-`lighting_bake.rays_per_texel` はライトマップの各テクセルで積分するレイ数（正の整数、既定 1024）。Sponza と Bistro はこの既定値を使う。試作では明示的に小さい値を指定できる。[1024 レイの画像とベイク時間](../verification/current.md#standard-probe-reuse)
+表面積分の `samples` は既定で 1024。`texels_per_metre` は基準密度で、標準ベイクでは補間誤差を使って実際の密度を選ぶ。
 
 ライトマップの密度、照度プローブ、反射プローブは個別に設定する。マスク材質は照度プローブで受光する。Bistro は昼光用に元のローカルライトを外す。変換元の ORM の R が全域で黒いため、Bistro の照明プロファイルに従いマテリアル AO の強度を 0 にして G の粗さと B の金属度を使用する。Sponza は接線が退化した 4 プリミティブの接線を MikkTSpace で再生成する。プレビューの配置別検査は `coverage.json` に保存する。
 
@@ -383,7 +382,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 target/release/scene-viewer.exe "$task/package" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
-旧方式の全域1024レイ版を再現する場合は生成した `recipe.json` を使い、`sashiko-asset-cook bake-lighting PACKAGE RECIPE`、`python tools/shaders/pack_agx.py --package PACKAGE` の順に実行する。Vulkan 対応クッカーを使い、ベイク済み形状・FXAA・VSM・AgX に対応したシェーダーをパッケージに配置して `scene-viewer --api vulkan PACKAGE rock --display-capture rock.png` で撮影する。
+生成した `recipe.json` を `scene` に渡すと、形状の cook から表面ページとプローブの公開までを一括実行できる。分割実行には `scene-only.json` と `budget.json` を使う。
 
 Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は表面ライトマップを使う。植生の受光指定をベイカーに渡し、照度の分割と反射の配置には共通の容量上限を使う。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
 
@@ -402,59 +401,31 @@ NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モー�
 
 <a id="lighting-bake-volumes"></a>
 
-### ライトマップを全面ベイクし、必要な場所の密度を上げる
+### ライトマップを作成、更新する
 
-シーンのクックレシピに `"lighting_bake": {}` を指定すると、全配置が対象になる。Namaqualand の `prepare.py` は既定でこれを設定し、地形・岩をライトマップ、植生を照度プローブに割り当てる。独自の元設定は `--settings <設定.json>` で渡せる。汎用の設定では不透明面がライトマップ、アルファマスク・ブレンド面がプローブ受光になる。動かす不透明物は `probe_primitives`、地形は `terrain_primitives` に元プリミティブ番号を指定できる。ベイクには静的に配置した形状を用いる。
-
-反射プローブは設定を省略すると、シーン全体の受光面で予測した反射誤差に応じて影響範囲と配置数が決まる。歩行できる建築シーンで登録カメラを優先する場合は、次のように `lighting_bake.reflection_probes` を明示する。
-
-```json
-{"lighting_bake":{"reflection_probes":{"method":"supported","spacing_metres":4,"max_probes":96,"resident_probes":32,"blended_probes":4,"repair":true}}}
-```
-
-`supported` は上向きの面と頭上の空間を確認し、床・壁・天井への見通しとボックスの混合重みから候補を選ぶ。シーンに登録したカメラ位置から見える面を優先し、カメラが空なら全方向の受光面を対象とする。床と天井の間に薄いスラブを検出した場所では両側のボックスを厚みの中央までに抑える。`spacing_metres` は候補探索のボクセル幅、`capture_height_metres` は床からの高さ（既定 1.5 m）、`blend_distance_metres` はフェード幅の上限（既定 0.5 m）。`max_probes` はシーン全体の配置予算（正の整数、既定 32）。`resident_probes` は描画に使う GPU 常駐枠（1～32、既定 32）、`blended_probes` は各地点の混合数（1～4、既定 4）。キャプチャごとに独立したオブジェクトを保存する。細い通路には小さい間隔を使う。ボックスは軸平行なので、すべての受光点で見通しを保証するものではない。
-
-`floor` は床上の列ごとに配置し、`remedy` は床の有無によらず可視面積で候補を選ぶ。`repair` は独立した受光点で反射の色誤差を調べ、改善した候補を採用する。設定ブロックを省略すると入力に保存された配置を使い、それもなければ `remedy`（8 m、上限 32 個）を使う。ブロックを明示すると、その設定で自動配置する。`preview-lighting` で設定を確認し、`bake-lighting` で適用する。
-
-照度プローブは形状の近傍に粗い八分木を作る。細分化の候補では、実際の面で試算した間接照度と、周囲のプローブから補間した照度を比べる。平面で照度が滑らかなら粗いセルを使い、入り組んだ面や、分割により照度誤差を減らせる受光面に密度を割く。アルファマスク面と `probe_primitives` に指定した面は最細分化の優先対象になる。
-
-照度プローブは `lighting_bake.irradiance_probes` でシーン単位に設定する。`spacing_metres` はジオメトリ近傍の目標間隔（既定 0.75 m）、`sh_order` は方向表現の次数（`"l1"` は RGB 4 係数、既定の `"l2"` は 9 係数）。両方を独立して選べる。大きなシーンで目標間隔に届かない場合は、八分木の `max_depth`（既定 5、範囲 0～10）も調整する。変更後は再ベイクする。`preview-lighting` は省略時の値を補って表示する。
-
-旧方式の `bake-lighting` 用の Bistro・Sponza・Namaqualand レシピは、静的な受光面の光の変化に応じて 8・16・32 texels/m を割り当てる。3シーンとも表面ベイクは 1024 rays/texel を使う。配置後の実表面積を使い、非均一スケールとせん断も反映する。滑らかにつながる面は UV 島を共有する。L 字のように空きが大きい島は、分割後の外接矩形が余白込みで元の半分未満になる場合に面の辺で分ける。細長い島の向きと配置幅を調整し、別の島との間にはフィルター用の3テクセルを確保する。1ページに入らない形状は分割し、元の面に沿って境界を補間する。高さ場には傾斜を考慮した XZ 投影を使い、投影で面が重なる箇所は島に展開する。植生などのプローブ受光指定と材質テクスチャの UV はそのまま使う。
-
-この旧方式では適応密度が既定。`lighting_bake.adaptive_surface_density` を `false` にすると固定密度を使う。実寸密度 `texels_per_metre` を上限に、その 1/4・1/2・等倍を使う。上限32なら8・16・32 texels/m。品質範囲の倍率は上限に掛かる。本ベイクの `rays_per_texel` はどの密度でも共通。適応モードでは `preview-lighting` も予備ベイクを実行し、`adaptive_surface_density.front_area_m2_by_tier` に粗い順の表面積、`pilot_points` と `additional_points` に初回・追加の受光点評価数を出力する。`surface_audit.placements` の目標密度と実測値で局所の割り当てを確認できる。
-
-不透明な面が材質境界をまたいで閉じ、外向きで内部に視点を含まないと判定できる部分は表面だけをベイクする。布・ひさしなど開いた両面材質や判定の曖昧な部分は両面を持つ。反射プローブとレイの遮蔽には分割前の形状を使う。
-
-保存時に間接照度の RGB を BC6H へ圧縮し、24 ビットの方向別遮蔽値を 8×8 テクセル単位で可逆圧縮する。一定値・パレット・生の24ビット値をタイル単位で選ぶ。BC6H の上限を超える受光矩形は、表裏の外周も含めて RGBA32F で保存する。通常の矩形と同居するページは、分けたほうが小さくなるときだけ2ページに分ける。圧縮に利点のないページは RGBA32F を使う。`preview-lighting` は圧縮可能な場合の下限・上限を `surface_min_bytes`・`surface_bytes` に、全ページを非圧縮にした場合の容量を `surface_rgba32f_bytes` に出力する。`surface_audit` で各配置の LOD ごとの面積密度、UV 重なり、表裏の矩形数を確認できる。保存時に分けた分だけページ数はプレビューより増える。ベイクログには、実際のページ数を `Stored surface pages`、保存バイト数を `Surface page objects` として表示する。[3シーンの計測](../verification/current.md#metric-sky-visibility)
-
-新しく生成する表面ページでは、通常クッカーと面積予算ベイカーの両方で `rough_reflection_lightmaps` が既定で有効になる。旧動作と比較する場合は、通常のレシピの `lighting_bake` または面積予算レシピの直下で `false` を指定する。静的面でベイクした間接照度を使い、粗い鏡面反射の明るさを抑える。標準材質の AO 強度と発光係数がともにゼロの面が対象。鋭い反射を保つため、粗さ 0.25 から徐々に補正する。[Bistro 店先での効果と容量](../verification/current.md#bistro-storefront-lighting)
-
-次の例では照度プローブを 1.5 m・L1 にし、歩行エリアの表面ライトマップだけを高精細にする。座標とタイル幅はワールド空間のメートル、Y が上。重複する範囲では最大倍率を使う。密度を省略した場合、適応モードの上限は 32 texels/m、固定モードは 16 texels/m。地形の既定タイル幅は 16 m。地形では交差するタイル、岩などでは交差する配置全体の解像度が上がる。
-
-```json
-{
-  "lighting_bake": {
-    "irradiance_probes": {"spacing_metres": 1.5, "sh_order": "l1"},
-    "texels_per_metre": 16,
-    "tile_metres": 16,
-    "volumes": [{"name": "Walk", "min": [-4, 2, -6], "max": [6, 10, 9], "multiplier": 2}]
-  }
-}
-```
+`sashiko-lightmap-bake` の `SceneBaker` を使う。ビルドに `bake-vulkan`、実行に Vulkan Ray Query が必要。標準のデノイズには OIDN を使う。環境に用意していない場合はレシピに `"denoise": false` を指定できる。
 
 ```powershell
+cargo build --release --locked -p sashiko-asset-cook --features bake-vulkan
 $cook = "target/release/sashiko-asset-cook.exe"
-$viewer = "target/release/scene-viewer.exe"
-& $cook preview-lighting "$task/package" "$task/recipe.json"
-& $viewer "$task/package" vista --edit-lighting "$task/recipe.json"
-& $viewer "$task/package" vista --preview-lighting "$task/recipe.json" "$task/lighting-preview.png"
-& $cook bake-lighting "$task/package" "$task/recipe.json"
+& $cook bake-lighting "$task/package" examples/renderer-scenes/assets/sponza/bake.json
 ```
 
-エディターには Python・Tk と Pillow が必要。左に名前付き視点、右に XZ 平面上の配置境界、下部に表面ページ数と容量を表示する。New で追加し、数値入力または平面図でドラッグして移動、Shift＋ドラッグでサイズ変更できる。Apply で見積もりを更新し、Save で CLI と共通の JSON に保存する。Reload でディスクの設定を読み直す。`surface_budget_bytes` を指定すると、超過時は必要容量を確認して設定を調整できる。単位は表面ライトマップのバイト数で、プローブやメッシュなどは別途常駐する。同じ作業パッケージで再ベイクするときは `lighting-inputs/` と `objects/` を保持する。初回に照度・反射プローブを保存し、以後は入力が一致した種類だけを再利用する。表面のレイ数や密度だけを変えた場合、自動配置ではログに `joint probes: reused` と表示される。Vulkan Ray Query 対応のクッカーは `cargo build --release -p sashiko-asset-cook --features bake-vulkan` で作成できる。
+上の例は既存の Sponza パッケージを再ベイクする。入力は照明設定だけを記した JSON か、それを `lighting_bake` に入れた JSON とする。カメラ・空・太陽も変更する場合は、シーン設定内の `lighting_bake` に同じ設定を入れ、`scene` で元のデータから cook する。
 
-GPU がないビルドマシンや再現試験では環境変数 `SASHIKO_BAKE_BACKEND=cpu` を指定できる。通常ビルドは CPU、`bake-vulkan` 付きのビルドは自動選択を既定とする。GPU の Ray Query を必須とする実機検証では `SASHIKO_BAKE_BACKEND=vulkan-rt` を指定する。
+```json
+{"lighting_bake":{"samples":1024,"texels_per_metre":4,"surface_error_target":0.1,"rough_reflection_lightmaps":true}}
+```
+
+`max_surface_bytes` で表面の出力容量に上限を設けられる。`probe_primitives` はプローブで受光する不透明なプリミティブの番号。`rough_reflection_lightmaps` は既定で有効で、粗い鏡面反射の補正に表面の間接照度を使う。旧レシピの `rays_per_texel` は `samples` に置き換える。`metric_charts`、`adaptive_surface_density`、`terrain_primitives`、`volumes` などの専用設定はエラーになる。密度と容量は新しい設定で指定し直す。
+
+アトラスを公開前に確認する場合は、設定を直下に置いた `budget.json` を使って `bake-budget PACKAGE budget.json NEW_ATLAS` を実行する。`atlas.json` と生成ページを確認した後、`attach-budget PACKAGE NEW_ATLAS` で公開する。旧品質範囲の編集と `preview-lighting` は廃止した。
+
+表面ベイクに `SASHIKO_BAKE_BACKEND=cpu` は指定できない。照度・反射だけを再計算する `bake-probes` は CPU も利用できる。次はプローブ専用レシピの例で、表面設定とは分けて保存する。
+
+```json
+{"lighting_bake":{"irradiance_probes":{"spacing_metres":0.75,"max_depth":5,"sh_order":"l2"},"reflection_probes":{"method":"supported","spacing_metres":4,"max_probes":16}}}
+```
 
 ### 近距離の影を比較する
 
@@ -574,32 +545,7 @@ target/release/sashiko-asset-cook.exe scene tools/sashiko-asset-cook/tests/fixtu
 
 実行時とベイクには同じ光源記述を使います。太陽は lx、点光源は cd または lm、矩形光源は lm、環境と発光材質は cd/m² で指定できます。[ライトの測光単位](tooling.md#photometric-units)
 
-アセットビルドで、遮蔽・反射に参加する三角形、材質、テクスチャを `BakeScene` に登録します。`StaticReceiver::from_mesh` にインデックス付きメッシュ、元のテクセル寸法、配置の変換を渡すと、ワールド座標と配置の縮尺に対応した寸法を準備します。ワールド座標でクック済みのデータは `StaticReceiver` に直接渡せます。
-
-```rust
-let scene = BakeScene::new(occluders, materials, textures)?;
-let layout = SurfaceLayout::pack(&receivers, 3)?;
-let lights = [day, afternoon, dusk];
-let settings = ProbeSettings::default();
-let transport = scene.prepare_surface_bake(lights, settings.backend, 128)?;
-let selected: Vec<_> = (0..layout.gpu_page_count()).collect();
-let mut records = Vec::new();
-layout.bake_gpu_pages(transport, &selected, |_, record, bytes| {
-    write_blob(record.sha256(), &bytes)?;
-    records.push(record);
-    Ok(())
-})?;
-let mut probes = Vec::new();
-scene.bake_probes(lights, settings)?.write(&mut probes)?;
-let probe_hash = <[u8; 32]>::from(sha2::Sha256::digest(&probes));
-write_blob(&probe_hash, &probes)?;
-let index = SurfaceLightmapIndex::new(lights.len(), records, probe_hash)?;
-publish_index(&index.to_bytes())?;
-```
-
-この例の `write_blob` と `publish_index` は配布先に応じてアプリ側が用意します。前者は SHA-256 に対応する不変のバイト列を書き出し、後者は必要なページとプローブの確定後に索引を公開します。ハッシュ計算には `sha2::Digest` を使います。レイアウトを固定してページを再ベイクする場合は `selected` に対象ページの番号だけを渡し、対応する索引レコードを差し替えます。プローブは独立して生成できます。光源や遮蔽物の変更が影響する範囲はビルド側で判定します。
-
-固定照明には `day` を直接渡します。表裏を描く受光面には `double_sided: true` を指定すると、それぞれの向きで焼きます。透過マスクの判定には材質 UV とアルファカットオフを使います。ページの予算を検査する場合は `SurfaceLayout::new(&receivers, 2048, 3, Some(texel_budget))?` を使います。全配置の収録に足りなければ必要なサイズとページ数を返します。単一の配置の UV 矩形は境界を含めて１ページに収めます。巨大なメッシュはクック時にプリミティブを分割してください。
+表面ライトマップとプローブを同じパッケージに保存するには、[クッカーのベイクコマンド](#lighting-bake-volumes)を使います。独自のアセットビルドでは `sashiko_lightmap_bake::SceneBaker` で表面を計算し、`sashiko_lighting::BakeScene` でプローブと反射を生成します。標準 cook は固定照明の 1 条件を保存します。以下は読み込みと描画の例です。
 
 ```rust
 // メッシュのロード時。uvs は頂点と同じ順序の正規化 UV。

@@ -304,41 +304,10 @@ fn main() -> PipelineResult<()> {
             rest,
         );
     }
-    if let [package, view, flag, recipe, rest @ ..] = args
-        && (flag == "--edit-lighting" || flag == "--preview-lighting")
-    {
-        let export = flag == "--preview-lighting";
-        if rest.len() != usize::from(export) {
-            return Err(
-                "expected --edit-lighting recipe.json or --preview-lighting recipe.json output.png"
-                    .into(),
-            );
-        }
-        let viewer = std::env::current_exe()?;
-        let cook = viewer.with_file_name(format!(
-            "sashiko-asset-cook{}",
-            std::env::consts::EXE_SUFFIX
-        ));
-        let mut process = std::process::Command::new("python");
-        process
-            .arg("-c")
-            .arg(include_str!("../../../../tools/editor/lighting.py"))
-            .arg(&viewer)
-            .arg(cook)
-            .arg(package)
-            .arg(recipe)
-            .arg(view)
-            .arg("--api")
-            .arg(api);
-        if export {
-            process.arg("--output").arg(&rest[0]);
-        }
-        if !process.status()?.success() {
-            return Err("lighting authoring tool failed".into());
-        }
-        return Ok(());
-    }
     match args {
+        [_, _, flag, ..] if flag == "--edit-lighting" || flag == "--preview-lighting" => {
+            Err("legacy lighting volumes and previews are unsupported. Use sashiko-asset-cook bake-lighting with a SceneBaker recipe".into())
+        }
         #[cfg(feature = "scene-film")]
         [package, view, flag, samples, rect, png] if flag == "--coverage" => {
             tracing::capture(Path::new(package),view.to_str().ok_or("invalid view name")?,
@@ -347,7 +316,7 @@ fn main() -> PipelineResult<()> {
         },
         #[cfg(feature = "scene-film")]
         [package, view, flag, samples, rect, exr, png] if matches!(flag.to_str(), Some("--radiance" | "--direct" | "--indirect" | "--unshadowed")) => {
-            use sashiko_lighting_bake::FilmLighting;
+            use sashiko_lighting::FilmLighting;
             let lighting = match flag.to_str() {
                 Some("--direct") => FilmLighting::Direct,
                 Some("--indirect") => FilmLighting::Indirect,
@@ -426,7 +395,7 @@ fn main() -> PipelineResult<()> {
             None,
         ),
         _ => Err(
-            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--display-capture [recipe.json] output.png | --display-route-rgba route.json fps | --display-route/--timing-route route.json fps forward|deferred recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --edit-lighting recipe.json | --preview-lighting recipe.json preview.png | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
+            "usage: scene-viewer [--api vulkan|d3d12] <package> <view> [--display-capture [recipe.json] output.png | --display-route-rgba route.json fps | --display-route/--timing-route route.json fps forward|deferred recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
                 .into(),
         ),
     }

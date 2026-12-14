@@ -1,5 +1,5 @@
 use sashiko_asset::scene::{FilmProjection, ScenePackage};
-use sashiko_lighting_bake::{FilmLighting, FilmSampler, FilmTracer};
+use sashiko_lighting::{FilmLighting, FilmSampler, FilmTracer};
 use sashiko_renderer::{core::vulkan::ValidationMode, pipeline::PipelineResult};
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path};
 

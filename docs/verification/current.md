@@ -1,5 +1,22 @@
 # 現行実装の検証状況
 
+<a id="as-manager"></a>
+
+## 実行時の AS 管理と静的ライトマップの生成
+
+2026-12-14、Windows、GeForce RTX 3060、ドライバー 610.88。`sashiko-y9in` の [再現コマンド](../guides/development.md#as-test) を使用した。Vulkan と DXR の両方で開発検証を有効にしたリリースビルドを実行し、検証モニターの警告・エラーは 0。未投入ビューを別 Graph で使う操作と構築 Graph の再投入を拒否した。
+
+- 同じレイで剛体移動、区画追加・撤去、LOD 変更を照合した。1 回に BLAS 1 件の予算で 2 件を入れ替え、途中では直前の完全なシーンを参照した。2 つの配置が共有する BLAS を、連続する 2 投入の完了待ち前に登録解除しても各結果が保たれた。全配置の撤去後は未命中だった。
+- 4,096 三角形の静的 BLAS は両 API で 145,152 バイト小さい枠に移り、レイの結果を維持した。枠は再利用用に確保したままなので、この差はドライバーに返却した VRAM 量を表さない。GPU スキニング後の Refit と同じポーズの再構築で距離 8、記録オフセット 4,097 が一致した。DDGI のアトラス出力と材質変更時のワールド表も確認した。
+- 開発検証を外して 12 回の準備後に 64 回計測した。毎回の Refit、TLAS 更新、レイ 1 本、読み戻しと CPU 完了待ちを含む実時間を下表に示す。各回の Rust ヒープ確保・ゼロ初期化確保・再確保・解放はそれぞれ 0、計測対象のネイティブ生成・破棄、メモリと記述子の確保・解放はそれぞれ 0。ドライバー内部の動作、シーン全体の提示、長時間のストリーミング負荷は測定範囲外。
+
+| API | p50 (µs) | p95 (µs) | p99 (µs) |
+|---|---:|---:|---:|
+| Vulkan | 166.50 | 192.20 | 226.20 |
+| D3D12 | 1,743.00 | 2,358.20 | 3,335.60 |
+
+静的ライトマップは床の glTF を `scene` 内のレシピ、`bake-lighting`、`bake-budget` と `attach-budget` で処理し、元入力から得た公開マニフェストが一致した。試験ではデノイズと BC6H を無効にした。未対応設定、CPU による表面積分、機能を含まないビルドおよびプローブ容量不足で既存の公開内容を維持した。新ベイカーの実機回帰 5 件、プローブの CPU と GPU の照合および反射キャプチャ計 3 件、Vulkan・D3D12 のシーン照明描画 2 件が通過した。大規模なサンプルシーンの全面再生成と旧ベイカーとの画質比較は行っていない。
+
 <a id="world-drawing"></a>
 
 ## 広域描画、連続 LOD と区画の先読み
@@ -563,7 +580,7 @@ SDF は既定の分散更新を使い、HWRT とはレイ数と更新周期が�
 
 [距離場経路の実装と起動手順](../design/ddgi.md#ddgi-sdf)。Windows、RTX 3060、ドライバ610.88、Vulkan Forward、576×444。SDF は Ray Query と加速構造の機能を有効にしない通常のデバイスを使用。18本の専用 SPIR-V を逆アセンブルし、capability は全て Shader のみ。SDF を含むパッケージの生成、選択した資産だけのロード、破損の検出、強制指定での欠損エラーを確認した。自動切替は下記の実機テストで確認した。物理的に RT 非対応の GPU での速度や容量は未確認。
 
-**交差と影。** `cargo test --locked --release -p sashiko-lighting-bake --features vulkan,development-validation --test ddgi_sdf -- --ignored --test-threads=1` で、1 mm間隔で12面ずつ重ねた左右の壁、その間の6 cmの隙間と赤い板の移動・撤去・回転再挿入を検証。12.5 cm格子、4状態×8点×256本。独立した倍精度 CPU 交差計算と距離・表裏が一致した。HWRT と全レイの方向、距離、輝度、重み、積分後のタイルを照合し、絶対誤差は 0.0001 × max(1, 参照値の絶対値) 以内。新旧位置の直射の遮蔽も一致した。さらに広域履歴を保持したまま、背景と板の静止、移動、撤去、復帰を10更新し、8点の固定32方向を更新ごとに倍精度 CPU と照合した。速度優先の168フレームでは分類し直した方向の照合に加え、更新間隔が16フレームを超えないこと、環境光を消したフレームでの履歴の重みの変更、安定した点での照明だけの再観測を検証した。実機4テストを通過。小室と Sponza の検証走で Core / SyncVal の警告・エラーは0。
+**交差と影。** `cargo test --locked --release -p sashiko-lighting --features vulkan,development-validation --test ddgi_sdf -- --ignored --test-threads=1` で、1 mm間隔で12面ずつ重ねた左右の壁、その間の6 cmの隙間と赤い板の移動・撤去・回転再挿入を検証。12.5 cm格子、4状態×8点×256本。独立した倍精度 CPU 交差計算と距離・表裏が一致した。HWRT と全レイの方向、距離、輝度、重み、積分後のタイルを照合し、絶対誤差は 0.0001 × max(1, 参照値の絶対値) 以内。新旧位置の直射の遮蔽も一致した。さらに広域履歴を保持したまま、背景と板の静止、移動、撤去、復帰を10更新し、8点の固定32方向を更新ごとに倍精度 CPU と照合した。速度優先の168フレームでは分類し直した方向の照合に加え、更新間隔が16フレームを超えないこと、環境光を消したフレームでの履歴の重みの変更、安定した点での照明だけの再観測を検証した。実機4テストを通過。小室と Sponza の検証走で Core / SyncVal の警告・エラーは0。
 
 **比較条件。** 以下の HWRT との比較には、現在も `--sdf-reference` で選べる従来の SDF 更新方式を使用。現在の既定の SDF 更新方式は[速度優先の比較](#ddgi-sdf-budget)に示す。Sponza の回廊と中庭を、1 m・2 mの2段、各34×16×22点、最大距離35 m、広域履歴で描画。更新対象1点あたり全方位32本と輝度配分24本、増量時112本。必要時の分類32本は別。両経路で同じ予算、配分則、カメラ、照明、初期シードを使い、実際の方向はそれぞれの観測で適応させた。シード73と131で実行順を反転。300フレーム暖機後、60フレームの静止を挟み、360フレーム目で変化を開始。時間は60 Hzのシミュレーション。動画は間接光だけを表示し、計時は通常の合成を別走で実施した。
 
@@ -2474,11 +2491,11 @@ RTX 3060、Windows、NVIDIA 610.88。近段5³点、間隔0.48 m。遠段を使�
 - **固定格子。** Lucy の床 MAE は0.00266、彫刻は0.01400。既存の5シーン×6個の出力は最適化付き Core/SyncVal、診断無効 release、拡張前の保存結果でバイト一致した。Core/SyncVal の警告・エラーは0。定常フレームの CPU ヒープ割当数、ゲーム全体のフレーム時間、SDF の性能は未測定。
 
 ```sh
-cargo test --release -p sashiko-lighting-bake --features vulkan,development-validation --test ddgi_tracking --test ddgi_camera -- --ignored --nocapture
-cargo test --release -p sashiko-lighting-bake --features vulkan --test ddgi_tracking -- --ignored --nocapture
+cargo test --release -p sashiko-lighting --features vulkan,development-validation --test ddgi_tracking --test ddgi_camera -- --ignored --nocapture
+cargo test --release -p sashiko-lighting --features vulkan --test ddgi_tracking -- --ignored --nocapture
 ```
 
-[追従時の設定と履歴の契約](../design/ddgi.md#scrolling-volumes)・[実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_tracking.rs)
+[追従時の設定と履歴の契約](../design/ddgi.md#scrolling-volumes)・[実機試験](../../crates/sashiko-lighting/tests/ddgi_tracking.rs)
 
 ### ワールド位置、照明編集、標準カメラ
 
@@ -2486,7 +2503,7 @@ RTX 3060（Windows、610.88）で Lucy の形状・光源・受光点・格子�
 
 小室を5×6×7点、追跡距離3.5 mに設定し、青灯を固定してもう一方を赤から緑へ変更し、消灯、移動、撤去した。消灯中の板を青灯と床の間に動かすと、その床受光点の直接青成分は 0.070087 → 0、撤去フレームで 0.070087 に戻った。最後の8フレームの間接光と青灯だけで開始した対照との差は最大 6.05×10⁻⁶。Lucy、一様天空、平行移動版、2灯小室と対照で、最適化付き Core/SyncVal と診断無効の出力バッファがバイト一致した。[評価結果](lighting/ddgi/ddgi-scene-inputs.json)・[再現手順](../design/ddgi.md#lucy-evaluation)
 
-標準カメラの実機試験は白い壁で反射する矩形光を使い、同じ Graph に追跡・積分・画像への書込み・標準描画を記録した。Forward、Forward+、Deferred の中央画素は3経路とも次の値になった。丸めは各出力の RGBA16F 書込みで生じる。Core/SyncVal の警告・エラーは0。[実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_camera.rs)
+標準カメラの実機試験は白い壁で反射する矩形光を使い、同じ Graph に追跡・積分・画像への書込み・標準描画を記録した。Forward、Forward+、Deferred の中央画素は3経路とも次の値になった。丸めは各出力の RGBA16F 書込みで生じる。Core/SyncVal の警告・エラーは0。[実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
 
 | 表示 | 線形 HDR の中央画素 (R, G, B) |
 |---|---|
@@ -2495,7 +2512,7 @@ RTX 3060（Windows、610.88）で Lucy の形状・光源・受光点・格子�
 | 合成 | (1.7939, 6.2773, 8.9688) |
 
 ```sh
-cargo test --release -p sashiko-lighting-bake --features vulkan,development-validation --test ddgi_camera -- --ignored --nocapture
+cargo test --release -p sashiko-lighting --features vulkan,development-validation --test ddgi_camera -- --ignored --nocapture
 ```
 
 ### Lucy の参照画像と明点修正時の測定
@@ -4327,7 +4344,9 @@ RenderDoc 1.47 の GPU アクションカウンターを Graph のラベルで�
 描画準備後・最終提示後・完了待ち後の VMA はいずれも 171 確保の合計 90.7 MiB、10 ブロックの合計 169.5 MiB。最終提示時に GPU 完了を待っていた論理資源は 48.0 MiB、完了待ち後は 0。実機の VRAM 常駐量は未計測。ゲーム側の確保は敵 500、弾 128、ドロップ 1,024。早期に確保したドロップ配列を実際の終盤で使い切り、弾配列には余裕があった。[各走・GPU 各パス・メモリの集計](gameplay/survivor-overlap.json)・[全入力とフレーム・GPU イベント CSV](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/survivor-overlap-evidence.zip)・[再現手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#終盤の負荷を再生する)
 ## 静的ライトマップのページ配置
 
-現行の独立ページ形式では、密度と余白を固定し、2048 テクセルまでの候補を比較する。最小容量から 1% 以内かつ従来配置の容量以下の候補から、材質とページの組数を考慮して選ぶ。1 シナリオ・1 ray の実ベイクで、索引の各ページのハッシュとペイロード容量を確認した。
+以下は廃止した旧表面ベイカーでの測定記録。現在の生成手順は[ベイク設定](../guides/examples.md#lighting-bake-volumes)を参照。
+
+当時の独立ページ形式では、密度と余白を固定し、2048 テクセルまでの候補を比較する。最小容量から 1% 以内かつ従来配置の容量以下の候補から、材質とページの組数を考慮して選ぶ。1 シナリオ・1 ray の実ベイクで、索引の各ページのハッシュとペイロード容量を確認した。
 
 | シーン | 選択した一辺の上限 | ページ数 | RGBA32F バイト | 材質とページの組数 |
 |---|---:|---:|---:|---:|
@@ -4420,6 +4439,8 @@ Forward・Forward+・Deferred で同じ 2×1 画像をベースカラーと発�
 照明ページの部分読込では、両 API の開発時検証あり・最適化構成でテクスチャ 1,792 バイトのうち指定した 896 バイトだけを転送し、プローブなしで描画した。Bistro の小規模 fixture は CPU・Vulkan・D3D12 で cook し、両 GPU の公開世代を再読込して 64×64 の Forward 描画まで確認した。Vulkan では表面が Ray Query、プローブが Compute、D3D12 では双方が Compute と記録された。両 GPU で検証の警告・エラーは 0 件。CPU で同条件の再ベイク、世代の差し替え、公開前の中断、ハッシュ不一致を検査した。別の GPU・ドライバーでのバイト一致と、大規模カタログでのピーク常駐量・フレーム時間の分布は未測定。
 
 ## Bistro の静的ライトマップのベイク時間
+
+以下は廃止した旧表面ベイカーでの測定記録。現在の生成手順は[ベイク設定](../guides/examples.md#lighting-bake-volumes)を参照。
 
 Windows、RTX 3060、Vulkan の最適化ビルド。Bistro Exterior の圧縮材質 cook、昼の `lumberyard-day`、4 texels/m、17 ページ、8,667,168 受光点。256 レイ/受光点、全配置の GI を **起動から 26.30 秒**（ベイカー内 25.08 秒、出力 691,668,908 バイト）で書き出した。全体測定は 1 回。通常の Vulkan Forward で読み戻した 1920×1061 の画像は既存 64 レイ版と深度が全画素一致し、native validation の警告・エラーは 0 件だった。
 
@@ -4643,6 +4664,8 @@ Vulkan と D3D12 の標準 Forward で、4 cd の点光源から 1 m・2 m に�
 Sponza の昼を 128 rays/sample で再ベイクし、103 配置・117 面のライトマップと 11 個の局所反射プローブを使って gallery を 960×540 で撮影した。Vulkan と D3D12 の検証警告・エラーはいずれも 0。Bistro Exterior は既存の昼の GI を使い、Vulkan で bistro-corner を描画した。各デモの露出と太陽の既存プリセットを使用した。実在する中庭の照度は測定していない。
 
 ## メッシュ共有 UV と静的配置のライトマップ
+
+以下は廃止した旧表面ベイカーでの測定記録。現在の生成手順は[ベイク設定](../guides/examples.md#lighting-bake-volumes)を参照。
 
 2026-11-23、RTX 3060、Windows。Khronos Sponza を glTF から、Bistro Exterior を glTF と元の DDS から再クックした。いずれも 4 texels/m。全 OPAQUE と可視の MASK 配置を対象とした。以下は RSURF002 の結果で、後段の旧アトラスの測定値とは形式が異なる。[利用方法](../guides/examples.md#bistro-baked-lighting)
 

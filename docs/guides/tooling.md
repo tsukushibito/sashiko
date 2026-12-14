@@ -615,7 +615,7 @@ let input = input.with_sun(sun).with_lights(&lights);
 
 // オフラインで静的な電球からの反射光を焼く場合
 bake_scene.set_point_lights(vec![bulb]);
-let lighting = sashiko_lighting_bake::Lighting::environment_map(sky_map, nits_per_unit).with_sun(sun);
+let lighting = sashiko_lighting::Lighting::environment_map(sky_map, nits_per_unit).with_sun(sun);
 ```
 
 点光源は正対面に I/r² lx を与える。ゲーム描画では 0.1 m 未満の発散を抑え、指定した到達距離まで滑らかに減衰させる。ベイカーにも同じ距離則が適用され、静的な遮蔽物は反射光に影を落とす。絶対値の入ったライトマップや局所プローブには HDRI の校正倍率を重ねない。露出とトーンマッピングはこれらの光を加算した後に適用する。Sponza と Bistro の標準昼光は直射法線照度 100,000 lx で校正し、空の方向分布と色は各シーンの太陽高度から求める。[標準昼光の設定](examples.md#standard-daylight)
@@ -800,7 +800,7 @@ python -B tools/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --ve
 
 <a id="bake-shaders"></a>
 
-オフライン照明ベイクの HLSL と生成物は `crates/sashiko-lighting-bake/shaders/` の `transport/` と `film/` に分ける。ベイカーは各機能の `generated/vulkan/` と `generated/d3d12/` から固定シェーダを埋め込む。
+プローブ・反射・フィルム用の HLSL と生成物は `crates/sashiko-lighting/shaders/` の `transport/` と `film/` に分ける。表面積分のシェーダーは [sashiko-lightmap-bake](../../crates/sashiko-lightmap-bake/README.md) が管理する。
 ベイクを変更したときは次のコマンドで再生成して照合する。描画用とベイク用の生成スクリプトは固定版 DXC と SPIR-V 検証器を共有する。
 
 ```powershell

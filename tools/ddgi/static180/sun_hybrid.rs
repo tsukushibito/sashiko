@@ -125,7 +125,7 @@ fn main() -> Result<()> {
         .ok_or("no ray query")?;
     let vk = rt.as_vulkan().unwrap();
     let monitor = vk.validation_monitor();
-    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &triangles)?;
+    let (scene, _) = sashiko_lighting::build_opaque_ray_query_scene(vk, &triangles)?;
 
     let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
     for (name, program) in ddgi.update_programs().chain([ddgi.publication_program()]) {

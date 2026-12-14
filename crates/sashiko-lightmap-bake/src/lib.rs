@@ -5,7 +5,7 @@ mod atlas;
 pub use atlas::{Chart, Layout};
 #[cfg(feature = "vulkan")]
 mod transport;
-pub use sashiko_lighting_bake::SurfaceSample;
+pub use sashiko_lighting::SurfaceSample;
 #[cfg(feature = "vulkan")]
 pub use transport::{Lightmap as UniformLightmap, bake_uniform, sample_points};
 #[cfg(feature = "vulkan")]

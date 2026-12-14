@@ -58,29 +58,13 @@ impl RawSky {
 }
 
 #[derive(serde::Deserialize)]
-pub(crate) struct SkyInputs {
+struct SkyInputs {
     backdrop: Option<RawSky>,
     lighting_sky: Option<RawSky>,
 }
 
 impl SkyInputs {
-    /// The backdrop supplies illumination only when the package has no environment.
-    pub(crate) fn for_lighting_preview(self, scene: &ScenePackage) -> Option<Self> {
-        let map = self
-            .lighting_sky
-            .or_else(|| self.backdrop.filter(|_| scene.environment.is_none()))?;
-        Some(Self {
-            lighting_sky: Some(map),
-            backdrop: None,
-        })
-    }
-
-    pub(crate) fn apply(
-        self,
-        directory: &Path,
-        recipe: &Path,
-        scene: &mut ScenePackage,
-    ) -> Result<(), Error> {
+    fn apply(self, directory: &Path, recipe: &Path, scene: &mut ScenePackage) -> Result<(), Error> {
         if let Some(map) = self.lighting_sky {
             scene.environment = Some(crate::pbrt::lighting::cook(
                 directory,
@@ -180,7 +164,7 @@ pub(super) fn run(
         texture_policy: crate::texture::TexturePolicy,
         #[serde(default)]
         diffuse_policy: crate::diffuse::Policy,
-        lighting_bake: Option<crate::lighting::Settings>,
+        lighting_bake: Option<crate::lighting::SurfaceRecipe>,
         ddgi_sdf: Option<ddgi::Settings>,
         #[serde(default)]
         pbrt: crate::pbrt::Options,
@@ -308,7 +292,7 @@ pub(super) fn run(
     let bake_input = if let Some(policy) = recipe.lighting_bake {
         let bake_start = Instant::now();
         let original = serde_json::to_vec(&scene)?;
-        crate::lighting::run(directory, &mut scene, &policy, false)?;
+        scene = crate::lighting::bake(directory, &original, policy)?;
         timings.add("lighting_bake", bake_start.elapsed().as_secs_f64());
         Some(original)
     } else {

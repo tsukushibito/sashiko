@@ -6,7 +6,7 @@ use crate::{Result, SurfaceSample};
 use glam::{Vec2, Vec3};
 pub(super) use refinement::refine_layout;
 pub(super) use refinement::seam_loss;
-use sashiko_lighting_bake::OpaqueSurfaceKernel;
+use sashiko_lighting::OpaqueSurfaceKernel;
 
 pub(super) fn trace(
     kernel: &mut OpaqueSurfaceKernel,

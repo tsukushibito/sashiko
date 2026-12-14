@@ -171,6 +171,18 @@ Python の Playwright があれば、`python tools/run_webgpu_tests.py --channel
 でビルドから実機テストの判定まで自動化できる。Edge は `--channel msedge` を指定する。
 Windows の CI は Playwright に固定した Chromium を使い、`--channel chromium --software --development-validation` で同じテストを実行する。GPU を持たないランナーでは ANGLE の画面合成に WARP、WebGPU の描画に SwiftShader を使う。
 
+<a id="as-test"></a>
+
+### AS 管理とベイクの実機検証
+
+ハードウェアの Ray Query と DXR に対応する Windows 環境で実行する。AS は開発検証ありと、定常区間のメモリ計測用に検証を外した構成の両方を確認する。単一 API の場合は対応する feature を選ぶ。
+
+```powershell
+cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory-profiling,development-validation --test acceleration -- --ignored --test-threads=1
+cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture
+cargo test --release --locked -p sashiko-asset-cook --features bake-vulkan,sashiko-lighting/development-validation --test scene_lighting -- --include-ignored --test-threads=1
+```
+
 <a id="ddgi-portable"></a>
 
 ### DDGI を Vulkan・D3D12・WebGPU で比較する
@@ -180,7 +192,7 @@ Windows の CI は Playwright に固定した Chromium を使い、`--channel ch
 次の実機テストは2枚の三角形で作った面、2段の追従格子、広域履歴、粗い鏡面反射を使う。Windows では Vulkan と D3D12 の双方で同じ GPU を使える構成を選ぶ。DXR 非対応機で SDF だけを試す場合はテスト名に `native_sdf` を指定する。ブラウザは上の WebGPU と同じ準備が必要。実行時にはハードウェアアダプターを確認する。
 
 ```powershell
-cargo test --locked --release -p sashiko-lighting-bake --features vulkan,d3d12,development-validation --test ddgi_portable -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sashiko-lighting --features vulkan,d3d12,development-validation --test ddgi_portable -- --ignored --nocapture --test-threads=1
 python -B tools/run_webgpu_tests.py --ddgi
 ```
 
@@ -190,7 +202,7 @@ python -B tools/run_webgpu_tests.py --ddgi
 $env:SASHIKO_DDGI_FIXTURE = (Resolve-Path -LiteralPath $fixture).Path
 $env:SASHIKO_DDGI_REFERENCE = Join-Path $env:SASHIKO_DDGI_FIXTURE "published.bin"
 $env:SASHIKO_DDGI_TIMING = "1"
-cargo test --locked --release -p sashiko-lighting-bake --features vulkan,d3d12 --test ddgi_portable -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p sashiko-lighting --features vulkan,d3d12 --test ddgi_portable -- --ignored --nocapture --test-threads=1
 python -B tools/run_webgpu_tests.py --ddgi-fixture $fixture --ddgi-timing
 Remove-Item Env:SASHIKO_DDGI_TIMING, Env:SASHIKO_DDGI_FIXTURE, Env:SASHIKO_DDGI_REFERENCE
 ```

@@ -78,7 +78,7 @@ def main():
     elif mode not in ([], ["--sleep"]):
         raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--ea-spatial-mild|--ea-spatial-strong|--ea-spatial-screen|--ea-spatial-feedback|--local-curves|--decay]")
     src = out / "src"
-    packages = ("sashiko-renderer", "sashiko-lighting-bake")
+    packages = ("sashiko-renderer", "sashiko-lighting")
     workspace = (
         (ROOT / "Cargo.toml")
         .read_text()

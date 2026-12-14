@@ -1,4 +1,4 @@
-# Regenerate the offline probe and surface bake shaders, or compare their bytes with -Verify.
+# Regenerate the offline probe, reflection and film shaders, or compare their bytes with -Verify.
 [CmdletBinding()]
 param([string]$SdkRoot = $env:VULKAN_SDK, [switch]$Verify)
 $ErrorActionPreference = 'Stop'
@@ -8,16 +8,6 @@ $source = 'bake_transport.comp.hlsl'
 $variants = @(
     @{ Name = 'bake_transport.comp'; Source = $source; Defines = @() }
     @{ Name = 'bake_transport_l2.comp'; Source = $source; Defines = @('BAKE_L2=1') }
-    @{ Name = 'bake_surface.comp'; Source = $source; Defines = @('BAKE_SURFACE=1') }
-    @{
-        Name = 'bake_surface_rt.comp'
-        Source = $source
-        Defines = @('BAKE_SURFACE=1', 'BAKE_RAY_QUERY=1')
-        Profile = 'cs_6_5'
-        SpirvTarget = 'vulkan1.2'
-        SpirvOptions = @('-fspv-extension=SPV_KHR_ray_query', '-fvk-use-dx-layout')
-        SpirvVersion = 0x00010500
-    }
     @{
         Name = 'bake_reflection_rt.comp'
         Source = $source
@@ -57,6 +47,6 @@ $variants = @(
 )
 foreach ($group in 'transport', 'film') {
     $selected = @($variants | Where-Object { $_.Source.StartsWith('film_') -eq ($group -eq 'film') })
-    & "$PSScriptRoot/compile_hlsl.ps1" -ShaderRoot "$PSScriptRoot/../../crates/sashiko-lighting-bake/shaders/$group" -Variants $selected `
+    & "$PSScriptRoot/compile_hlsl.ps1" -ShaderRoot "$PSScriptRoot/../../crates/sashiko-lighting/shaders/$group" -Variants $selected `
         -SdkRoot $SdkRoot -Verify:$Verify -Embedded
 }

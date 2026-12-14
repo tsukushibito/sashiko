@@ -1,6 +1,6 @@
 use super::{Layout, Mesh, Result};
 use glam::Vec3;
-use sashiko_lighting_bake::OpaqueSurfaceKernel;
+use sashiko_lighting::OpaqueSurfaceKernel;
 
 const SHADER: &[u8] = include_bytes!("../shaders/diffuse.comp.spv");
 

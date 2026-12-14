@@ -1,6 +1,6 @@
 use super::{BakeScene, Drawing};
 use glam::{Vec2, Vec3};
-use sashiko_lighting_bake::SurfaceSample;
+use sashiko_lighting::SurfaceSample;
 
 /// The two sides of a budget chart share UVs. Trace each ray from the side
 /// of the geometric plane it leaves. The shader selects the visible hemisphere.
@@ -127,7 +127,7 @@ impl Receivers {
 mod tests {
     use super::*;
     use sashiko_asset::MeshVertex;
-    use sashiko_lighting_bake::{Material, Triangle};
+    use sashiko_lighting::{Material, Triangle};
 
     #[test]
     fn a_thin_roof_occludes_the_receiver_and_preserves_the_open_underside() {

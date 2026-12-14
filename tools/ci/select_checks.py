@@ -50,10 +50,10 @@ def impact(path):
     if path.startswith(("examples/renderer-scenes/", "tools/renderer-scenes/")):
         return {"rust", "asset", "vulkan", "d3d12", "presentation"}
     if path.startswith(("tools/shaders/", "crates/sashiko-renderer/shaders/",
-                        "crates/sashiko-lighting-bake/shaders/")):
+                        "crates/sashiko-lighting/shaders/")):
         return {"rust", "asset", "vulkan", "d3d12", "presentation", "webgpu"}
     if path.startswith(("crates/sashiko-asset/", "tools/sashiko-asset-cook/",
-                        "crates/sashiko-lighting-bake/")):
+                        "crates/sashiko-lighting/")):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
     if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
         return {"asset"}

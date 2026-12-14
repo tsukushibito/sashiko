@@ -4,10 +4,10 @@
 
 既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/current.md#lucy-lightmap)
 
-リポジトリ直下で Blender 4.2.0 の Python を使う。1行目は Cycles の4シード各2,048 samples/texelで参照値を再生成・照合し、床と彫刻の EXR、カメラ付き `.blend`、プレビュー、旧CPU測定を出力する。2行目は Sashiko と Glim を同じ入力で比較する。箱を使った過去の計測は下記の `--room box` で再現できる。
+リポジトリ直下で Blender 4.2.0 の Python を使う。1行目で Cycles の参照値と全面画像を再生成し、2行目で Sashiko と Glim を比較する。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-1xgv/reference --m0
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-1xgv/reference --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/compare_bakers.py build/tasks/sashiko-1xgv --backend m1 --samples 4096 --density 32
 ```
 
@@ -149,17 +149,17 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 
 2,048 samples/texel、最大・拡散バウンスともに8。適応サンプリング、輝度クランプ、デノイズは無効。各色成分のシード平均からの偏差、平面の解析値との差、再生成した平均と保存値の差に `0.002 + 0.04 × |基準値|` を許容する。これはこの参照データの再現判定幅である。実シーンの画質や Sashiko の実装精度には別の受け入れ条件を設ける。
 
-## M0 の現行ベイカー比較と床全面のライトマップ
+## M0 の旧ベイカーとの比較記録と床全面のライトマップ
 
-リポジトリ直下で次のコマンドを実行する。上記の Blender 用 Python とワークスペースの Rust ツールチェーンを使う。Cycles の5パッチを再ベイクして固定参照値と照合し、両シーンの床全面の拡散間接光と現行 CPU ベイカーとの比較表を生成する。
+Cycles の5パッチを再ベイクして固定参照値と照合し、両シーンの床全面の拡散間接光を出力する。保存済みの旧 CPU 実測値は過去の比較記録として保持する。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-bg1e/m0 --room box --m0
+.tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/cycles_reference.py build/tasks/sashiko-bg1e/m0 --room box --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json
 ```
 
-比較には Blender が読み込んだメッシュのワールド座標、三角形、拡散反射率、発光色を使う。現行の `prepare_surface_bake` と `sample_points` に、各 2 mm 四方のパッチを 4×4 に分けたセルの中心を与える。取得した照度を π で割る。今回の一様な空と発光メッシュでは、全拡散反射率をゼロにしても遮蔽と直接届く光は同じなので、そのベイク値を直接光、元のベイク値との差を間接光として記録できる。これはこの2シーンの測定方法である。
+保存済みの旧 CPU 測定は、Blender が読み込んだワールド座標と材質から各 2 mm 四方のパッチを 4×4 に分割したセルの中心で照度を求め、π で割った結果である。
 
-現行 CPU は固定サンプル列を持ち、外部シードを受け取らない。16,384 と 65,536 rays/受光点を別々に測定する。標準出力に高サンプル時の比較表、出力先の `legacy-comparison.json` に両サンプル数の値と差、Cycles の平均とシード間の最大偏差を色成分ごとに保存する。Cycles の8バウンスと現行実装の探索深度の差も含んだ比較である。[保存済みの測定値](legacy-comparison.json)
+旧 CPU 方式では固定サンプル列を使い、16,384 と 65,536 rays/受光点を測定した。[保存済みの測定値](legacy-comparison.json)には、両サンプル数の値と差、Cycles の平均とシード間の最大偏差が含まれる。
 
 床全面の参照画像は 64×64 の RGBA 32-bit float OpenEXR。RGB は受光側アルベドを除いた線形の拡散間接光 `E/π`、A は被覆（全床で1）。2 m 四方の床を UV [0,1]² に対応させ、U は Blender の +X、V は +Y に増加する。4シード各 2,048 samples/texel の平均を ZIP 可逆圧縮で保存する。再生成時には全画素の読み戻し一致と被覆を検査し、5か所で床テクセルと小パッチの値を照合する。床1テクセルは 31.25 mm 幅なので、小パッチと比較する検査には絶対 0.006 ＋相対 5% を使う。[一様環境の床 EXR](uniform-plane-indirect.exr)・[室内の床 EXR](diffuse-room-indirect.exr)
 

@@ -18,7 +18,7 @@ members = [
     "tools/jobs-web",
     "crates/sashiko-asset",
     "crates/sashiko-renderer-core",
-    "crates/sashiko-lighting-bake",
+    "crates/sashiko-lighting",
     "crates/sashiko-lightmap-bake",
     "tools/sashiko-asset-cook",
     "tools/worker-budget",

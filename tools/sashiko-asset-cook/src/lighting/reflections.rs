@@ -1,7 +1,7 @@
 use super::*;
 use rayon::prelude::*;
 use sashiko_asset::scene::{ReflectionCapture, ReflectionCatalog};
-use sashiko_lighting_bake::RankedCapture;
+use sashiko_lighting::RankedCapture;
 
 pub(super) fn bake(
     dir: &Path,
@@ -148,7 +148,7 @@ pub(super) fn bake_ranked(
         input.backend,
         BakeBackend::Auto | BakeBackend::Vulkan | BakeBackend::VulkanRayQuery
     ) {
-        match sashiko_lighting_bake::ReflectionTracer::prepare(&input.world, input.light) {
+        match sashiko_lighting::ReflectionTracer::prepare(&input.world, input.light) {
             Ok(None) if input.backend == BakeBackend::VulkanRayQuery => {
                 return Err("reflection ray queries unavailable".into());
             }

@@ -50,6 +50,9 @@ class SelectionTests(unittest.TestCase):
             ("crates/sashiko-renderer/shaders/material/map.hlsli", ("asset", "webgpu", "backend")),
             ("crates/sashiko-animation/src/lib.rs", ("rust", "workers")),
             ("tools/sashiko-asset-cook/src/main.rs", ("rust", "asset")),
+            ("crates/sashiko-lighting/src/probes.rs", ("cpu_release", "backend", "asset", "webgpu")),
+            ("crates/sashiko-lighting/shaders/transport/bake_transport.comp.hlsl", ("asset", "backend")),
+            ("crates/sashiko-lightmap-bake/src/budget.rs", ("rust", "backend", "asset")),
             ("examples/renderer-scenes/src/main.rs", ("rust", "backend", "asset")),
         ]:
             with self.subTest(path=path):

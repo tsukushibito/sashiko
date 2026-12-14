@@ -12,7 +12,7 @@ def main():
     parser.add_argument("directory", type=Path, help="task directory containing gltf/section.gltf")
     parser.add_argument("panorama", type=Path)
     parser.add_argument("meshoptimizer", type=Path, help="installed meshoptimizer 0.23.0 directory")
-    parser.add_argument("--settings", type=Path, help="source scene settings, including optional lighting_bake.volumes")
+    parser.add_argument("--settings", type=Path, help="source scene settings, including optional SceneBaker lighting_bake settings")
     parser.add_argument("--ue-comparison", action="store_true",
                         help="use UE5.8-style EON direct diffuse for the comparison package")
     args = parser.parse_args()
@@ -34,7 +34,6 @@ def main():
     ground = {"landscape_main", "landscape_background", "damp_sand"}
     static = ("namaqualand_boulder", "namaqualand_rock", "namaqualand_cliff", "namaqualand_stone")
     recipe["lighting_bake"] = {
-        "terrain_primitives": [i for i, name in enumerate(slots.values()) if name in ground],
         "probe_primitives": [i for i, name in enumerate(slots.values())
                              if name not in ground and name != "cliff_side" and not name.startswith(static)],
         **recipe.get("lighting_bake", {}),

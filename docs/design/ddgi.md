@@ -82,7 +82,7 @@ python tools/ddgi/evaluate_lucy.py --output task-runs/sashiko-xc2n/lucy-validati
 1. ワールド空間の最小・最大座標（m）と各軸のプローブ数を `DdgiVolume::new` に渡す。各軸2～256点、合計65,535点までで、実際の容量は準備時に確保する。既定の追跡距離は最長辺の2倍。`with_max_ray_distance` で変更できる。外層の内寄せと受光バイアスには、各軸の「辺長÷点数」の最小値の10%を使う。範囲外の点への DDGI 寄与はゼロ。固定ボリュームの移動・リサイズや静的形状の差し替えは再準備境界で行い、履歴を初期化する。
 2. 固定の不透明三角形から TLAS を作り、同じ順序の法線と[ヒット材質](#ddgi-material-response)を確保する。標準カメラと同じ `SceneInput` を `DdgiLighting::from_scene` に渡す。平行光の方向と照度、点光源の位置・光度・範囲、スポットの軸・内外角、矩形の発光面・輝度・範囲を各ヒットで評価する。ヒット点から光源への遮蔽は静的TLASと矩形で調べる。局所光と明示的な両面パネルを合わせて8個まで受け付け、超過時は記録前にエラーを返す。太陽1灯と一様な天空光は別枠。プローブ配置は矩形の幾何変化を追跡し、照明の変更は収束判定を解除する。
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。太陽の点灯状態をシーン入力で切り替え、同じフレームで直射とプローブ更新に反映する。点光源とスポットには距離減衰、スポットには円錐の減衰、矩形には片面の発光と最近点からの範囲減衰を適用する。レイ評価専用の実験では実在する両面発光板を `DdgiPanel` で指定できる。受光点の `sample` も同じ照明を使う。
-4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_camera.rs)
+4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
 
 ### 照度と距離の履歴
 
@@ -474,8 +474,8 @@ $fixture = "$run/fixture"
 foreach ($mode in "full","adgi") {
     $options = @()
     if ($mode -eq "adgi") { $options += "--adgi" }
-    cargo run --release --locked -p sashiko-lighting-bake --features film --example sponza_ddgi -- $fixture "$run/$mode" @options
-    cargo run --release --locked -p sashiko-lighting-bake --features film --example sponza_ddgi -- $fixture "$run/$mode" @options --raster
+    cargo run --release --locked -p sashiko-lighting --features film --example sponza_ddgi -- $fixture "$run/$mode" @options
+    cargo run --release --locked -p sashiko-lighting --features film --example sponza_ddgi -- $fixture "$run/$mode" @options --raster
 }
 python -B tools/ddgi/sponza_report.py $run "$run/report"
 ```
@@ -555,7 +555,7 @@ HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/dd
 
 - **休止判定** は各照度ビンについて、現在のサンプル・直前の値・ブレンド後の値から変動係数を計算する。GPUで点ごとの平均を段ごとに集約し、未観測点が残るあいだは休止しない。配置できなかった点を除き各点で少なくとも16回観測し、その時点で有効な点の平均が閾値以下なら追跡と積分を休止する。試験の閾値は0.05、暗部の除算下限は1/1024。光源・空・シーン世代、格子原点、視野の変更で観測数をリセットし、最後に公開した照度を起点に更新を再開する。ADGIでは公開する照度ビンの前回値からの相対変化を段ごとに平均する。休止中も判定と画像公開は実行する。視野が連続して変わる間は休止しにくい。[RTXGIの変動係数](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)・[Sponzaの採否と計測範囲](../verification/current.md#adaptive-ddgi)
 
-標準描画の実装例は固定・追従の両方を扱う。[カメラと RenderGraph の接続](../../crates/sashiko-lighting-bake/tests/ddgi_camera.rs)・[移動、薄壁、柱の実機試験](../../crates/sashiko-lighting-bake/tests/ddgi_tracking.rs)
+標準描画の実装例は固定・追従の両方を扱う。[カメラと RenderGraph の接続](../../crates/sashiko-lighting/tests/ddgi_camera.rs)・[移動、薄壁、柱の実機試験](../../crates/sashiko-lighting/tests/ddgi_tracking.rs)
 
 上の Lucy 検証では Vulkan HWRT を使用した。天空は一様入力で、開口部からの天空の遮蔽評価は扱っていない。Lucy の比較画像は数値評価用受光点から作り、標準カメラの描画は別の実機試験で検証する。
 
@@ -636,14 +636,14 @@ SDF の再配置では、判定が1本でも未完了なら移動を確定せず
 既存の Sponza route fixture では以下の順で試せる。同じ出力先の `scene.sdf` を使用する。最後の指定を `--trace=auto` や `--trace=hardware` に置き換えられる。粗い鏡面は `--rough-reflections --rough-metal` を追加する。`--features film,memory-profiling` で、起動4フレームとファイル入出力を除く資源・メモリの確保と解放も記録する。
 
 ```text
-cargo run --release -p sashiko-lighting-bake --features film --example sponza_ddgi -- <fixture> <out> --cook-sdf
-cargo run --release -p sashiko-lighting-bake --features film --example sponza_ddgi -- <fixture> <out> --raster --regional-history --trace=sdf
+cargo run --release -p sashiko-lighting --features film --example sponza_ddgi -- <fixture> <out> --cook-sdf
+cargo run --release -p sashiko-lighting --features film --example sponza_ddgi -- <fixture> <out> --raster --regional-history --trace=sdf
 ```
 
 **自動選択の再検証。** Vulkan SDK の `vulkaninfo` と同じ環境で次を実行する。実際に Ray Query 非対応の端末では `--simulate` を外す。Windows で `--simulate` を指定すると、SDK の Profiles レイヤーが子プロセス内で Ray Query、加速構造、RT パイプラインの拡張を非公開にする。物理的な GPU の速度やメモリ構成は変わらない。テストは機能の列挙、HWRT 強制の拒否、SDF 資産なしでのシーン照明、資産ありの自動・明示選択、300フレームの完了、2視点の画素一致、検証レイヤーの動作とメモリ統計を確認する。既存のデータを使う場合は `--asset <out>/scene.sdf` も指定できる。計時では `development-validation` と `--validation` を外し、別の出力先を使う。
 
 ```text
-cargo build --release --locked -p sashiko-lighting-bake --features film,memory-profiling,development-validation --example sponza_ddgi
+cargo build --release --locked -p sashiko-lighting --features film,memory-profiling,development-validation --example sponza_ddgi
 python -B tools/ddgi/verify_sdf_fallback.py target/release/examples/sponza_ddgi.exe <fixture> <out> --simulate --validation
 ```
 
@@ -671,7 +671,9 @@ python -B tools/ddgi/verify_sdf_fallback.py target/release/examples/sponza_ddgi.
 
 ## 経路別の実装
 
-**HWRT。** 不透明な静的メッシュは同じ形状・LODの配置で BLAS を共有する。剛体移動は TLAS の配置を更新する。変形メッシュはスキニング結果と同期し、ビルド時の契約を満たす場合に refit、頂点数・トポロジー変更等では再構築する。マスク材質は候補交点で UV とカットオフを評価する。画面外のヒットにも材質と直接光の可視性を供給し、画面内の G-buffer を必須入力にしない。片面の裏面は幾何判定に使い、両面材質の表裏とは区別する。対象LODの変更時には影響領域を失効させる。初期実装は Vulkan の不透明剛体から始める。[既存 Vulkan ベイク実装](../../crates/sashiko-lighting-bake/src/ray_query.rs)・[Vulkan のビルド要件](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBuildAccelerationStructuresKHR.html)
+**HWRT。** 不透明三角形を対象に [AS 管理システム](rendergraph.md#実行時のレイトレーシング用加速構造) のビューを `PreparedDdgi::new_managed` に渡す。プローブの初期配置用形状と、配置別のヒット記録の最大数は独立している。静的 TLAS と SDF 用の従来の初期化では形状数の一致を検査する。
+
+`DdgiSurfaces` のプログラムとワールド表を準備し、同一 Graph と同じメッシュ入力を使って `record` の直後に `bind` する。各配置の `record_offset` から三角形ごとに 32 バイトを割り当てる。向きや材質が異なる配置の範囲は分ける。材質だけの変更では記録前に `scene.invalidate()` を呼ぶ。新しい内容を公開する Graph が材質を転送し、配置変換とスキニング結果から法線を計算する。この Graph で固定・追従格子の履歴をリセットする。更新延期中は以前のワールド表と TLAS を対で使い、圧縮だけのときも表と履歴を維持する。登録した表は呼び出し側が保持して解放する。マスク材質の候補ヒット判定は対象外。
 
 **広域化の候補となる Global SDF。** cook したローカル距離場を、配置変換に従ってワールド空間のカスケードに合成する。移動・削除は旧位置と新位置の両域で、重なる全寄与から該当ブロックを再構築する。符号付き距離の最小値を累積しただけでは、移動した扉の跡を消せない。非一様スケールでは距離を保守的にワールド換算し、非可逆変換は準備時に拒否する。量子化・補間誤差を差し引いた安全な歩幅、ボクセル幅に応じた命中判定、カスケード境界での距離の引き継ぎを持つ。最低歩幅で薄壁を飛び越えないよう、表面近傍は細かい段で確認する。未構築ブロックと有効な空領域には別の状態を持たせる。[Flax のモデルSDFと Global SDF](https://docs.flaxengine.com/manual/graphics/models/sdf.html)
 

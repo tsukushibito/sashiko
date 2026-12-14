@@ -7,14 +7,14 @@ publish = false
 description = "Offline static diffuse lightmap baking for Sashiko"
 
 [features]
-vulkan = ["sashiko-lighting-bake/vulkan", "dep:rayon"]
-development-validation = ["sashiko-lighting-bake/development-validation"]
+vulkan = ["sashiko-lighting/vulkan", "dep:rayon"]
+development-validation = ["sashiko-lighting/development-validation"]
 
 [dependencies]
 glam = "0.30"
 half = "2.7"
 rayon = { version = "1.12", optional = true }
-sashiko-lighting-bake = { version = "0.1.0", path = "../sashiko-lighting-bake" }
+sashiko-lighting = { version = "0.1.0", path = "../sashiko-lighting" }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -7,7 +7,7 @@ use std::io::{BufWriter, Write};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Recipe {
+pub(crate) struct Recipe {
     #[serde(default = "default_samples")]
     samples: u32,
     /// Nominal linear texels per metre, before chart guards and mip storage.
@@ -269,7 +269,7 @@ fn budgeted_page(
     }
 }
 
-fn transport_profile(t: sashiko_lighting_bake::DispatchTiming) -> serde_json::Value {
+fn transport_profile(t: sashiko_lighting::DispatchTiming) -> serde_json::Value {
     let r = t.ray_query;
     serde_json::json!({
         "dispatches": r.dispatches, "receivers": r.receivers,
@@ -287,6 +287,21 @@ fn profile_row(mut file: &fs::File, row: serde_json::Value) -> Result<(), Error>
 }
 
 pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), Error> {
+    let recipe = serde_json::from_slice(&fs::read(recipe)?)?;
+    generate(dir, &source(dir)?, recipe, destination)
+}
+
+pub(super) fn generate(
+    dir: &Path,
+    original: &[u8],
+    recipe: Recipe,
+    destination: &Path,
+) -> Result<(), Error> {
+    if bake_backend()? == BakeBackend::Cpu {
+        return Err(
+            "CPU surface baking is unsupported. SceneBaker requires Vulkan Ray Query".into(),
+        );
+    }
     let profiling = std::env::var_os("SASHIKO_PROFILE_SURFACE_BAKE").is_some();
     let start = profiling.then(std::time::Instant::now);
     // Publish all pages, drawing records and measurements as one generation.
@@ -300,7 +315,6 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     let profile = profiling
         .then(|| fs::File::create(out.join("profile.jsonl")))
         .transpose()?;
-    let recipe: Recipe = serde_json::from_slice(&fs::read(recipe)?)?;
     if !recipe.texels_per_metre.is_normal() || recipe.texels_per_metre <= 0. {
         return Err("invalid texel density".into());
     }
@@ -315,10 +329,7 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     if recipe.experimental_surface_criteria.is_some() && target.is_none() {
         return Err("experimental_surface_criteria requires surface_error_target".into());
     }
-    let published = fs::read(dir.join("scene.json"))?;
-    let original =
-        crate::store::read_if_present(&source_record(dir, &published))?.unwrap_or(published);
-    let scene: ScenePackage = serde_json::from_slice(&original)?;
+    let scene: ScenePackage = serde_json::from_slice(original)?;
     scene.validate()?;
     let store = ObjectStore::new(dir);
     let mut cache = MeshCache::new();
@@ -660,9 +671,9 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
     fs::write(
         out.join("atlas.json"),
         serde_json::to_vec_pretty(
-            &serde_json::json!({"source":Digest::of(&original).to_string(),"transport_triangles":triangle_count,
+            &serde_json::json!({"source":Digest::of(original).to_string(),"transport_triangles":triangle_count,
         "zero_area":zero_area,"samples":recipe.samples,"adaptive":recipe.adaptive.unwrap_or(false),"surface_error_target":target_report,"bc6h":recipe.bc6h,"denoise":recipe.denoise,
-        "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or_else(|| Settings::default().rough_reflection_lightmaps),
+        "rough_reflection_lightmaps":recipe.rough_reflection_lightmaps.unwrap_or(true),
         "probe_budget":recipe.probe_budget,"probe_primitives":recipe.probe_primitives,"max_surface_bytes":recipe.max_surface_bytes,"surface_page_bytes":surface_bytes,"pages":pages}),
         )?,
     )?;
@@ -680,6 +691,27 @@ pub(crate) fn run(dir: &Path, recipe: &Path, destination: &Path) -> Result<(), E
 mod tests {
     use super::Recipe;
     use serde_json::json;
+
+    #[test]
+    fn shipped_scene_recipes_use_scene_baker_settings() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/renderer-scenes/assets");
+        for file in [
+            "sponza/bake.json",
+            "bistro/bake.json",
+            "namaqualand/section-settings.json",
+        ] {
+            let data = std::fs::read(assets.join(file)).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            let recipe: Recipe = serde_json::from_value(value["lighting_bake"].clone()).unwrap();
+            assert_eq!(recipe.samples, 1024);
+            assert_eq!(recipe.target(), Some(0.1));
+        }
+        for name in ["sponza", "bistro", "lucy", "namaqualand"] {
+            let bytes = std::fs::read(assets.join(name).join("budget.json")).unwrap();
+            let _: Recipe = serde_json::from_slice(&bytes).unwrap();
+        }
+    }
 
     #[test]
     fn omitted_surface_settings_use_standard_bake() {

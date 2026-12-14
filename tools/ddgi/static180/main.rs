@@ -235,7 +235,7 @@ fn main() -> Result<()> {
         .ok_or("no ray query")?;
     let vk = rt.as_vulkan().unwrap();
     let monitor = vk.validation_monitor();
-    let (scene, _) = sashiko_lighting_bake::build_opaque_ray_query_scene(vk, &triangles)?;
+    let (scene, _) = sashiko_lighting::build_opaque_ray_query_scene(vk, &triangles)?;
     let mut reference = PreparedDdgi::new(scene.clone(), &placement, 1)?;
     let mut candidate = PreparedDdgi::new(scene, &alternate, 1)?;
     for (name, program) in reference

@@ -83,7 +83,7 @@ impl Chart {
 
     /// Nearest point on the chart for a texel outside its triangles. This also
     /// extends sloping triangle edges into the unused part of their rectangle.
-    pub(crate) fn receiver(&self, x: usize, y: usize) -> sashiko_lighting_bake::SurfaceSample {
+    pub(crate) fn receiver(&self, x: usize, y: usize) -> sashiko_lighting::SurfaceSample {
         let uv = Vec2::new(
             (x as f32 + 0.5) / self.size[0] as f32,
             (y as f32 + 0.5) / self.size[1] as f32,
@@ -106,7 +106,7 @@ impl Chart {
                 }
             }
         }
-        sashiko_lighting_bake::SurfaceSample {
+        sashiko_lighting::SurfaceSample {
             position: (self.anchor + self.tangent * closest.x + self.bitangent * closest.y)
                 .to_array(),
             normal: self.normal.to_array(),

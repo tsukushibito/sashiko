@@ -246,7 +246,7 @@ layout(std430,binding=2) readonly buffer History {Texel atlas[];};
     for lib in (
         "glam",
         "sashiko_renderer",
-        "sashiko_lighting_bake",
+        "sashiko_lighting",
         "sashiko_asset",
         "half",
     ):

@@ -61,7 +61,7 @@ pub(super) fn cook(
         }
     }
     let grid =
-        sashiko_lighting_bake::sdf::cook_ddgi_sdf(&shapes, settings.voxel_metres, settings.closed)?;
+        sashiko_lighting::sdf::cook_ddgi_sdf(&shapes, settings.voxel_metres, settings.closed)?;
     Ok(SceneDdgi {
         triangles: object(dir, &vertices)?,
         materials: object(dir, &materials)?,

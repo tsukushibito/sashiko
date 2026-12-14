@@ -2,7 +2,7 @@
 [profile.test.package.sashiko-asset-cook]
 opt-level = 1
 
-[profile.test.package.sashiko-lighting-bake]
+[profile.test.package.sashiko-lighting]
 opt-level = 1
 
 [profile.test.package.glam]

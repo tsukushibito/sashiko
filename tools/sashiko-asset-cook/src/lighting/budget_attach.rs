@@ -240,13 +240,20 @@ fn page_payload(
 
 pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
     let _lock = crate::store::lock(&dir.join("scene-cook.lock"))?;
-    let manifest = fs::read(dir.join("scene.json"))?;
-    let original =
-        crate::store::read_if_present(&source_record(dir, &manifest))?.unwrap_or(manifest);
-    let mut scene: ScenePackage = serde_json::from_slice(&original)?;
+    let original = source(dir)?;
+    let scene = from_source(dir, &original, atlas)?;
+    publish(dir, &scene, &original)
+}
+
+pub(super) fn from_source(
+    dir: &Path,
+    original: &[u8],
+    atlas: &Path,
+) -> Result<ScenePackage, Error> {
+    let mut scene: ScenePackage = serde_json::from_slice(original)?;
     scene.validate()?;
     let metadata: Atlas = serde_json::from_slice(&fs::read(atlas.join("atlas.json"))?)?;
-    if metadata.source != Digest::of(&original).to_string() {
+    if metadata.source != Digest::of(original).to_string() {
         return Err("atlas source manifest mismatch".into());
     }
     let filtered = if metadata.denoise {
@@ -368,9 +375,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
             info.size,
             ids,
             metadata.bc6h,
-            metadata
-                .rough_reflection_lightmaps
-                .unwrap_or(settings.rough_reflection_lightmaps),
+            metadata.rough_reflection_lightmaps.unwrap_or(true),
             &seams,
         )?;
         encoded_bytes += bytes.len() as u64;
@@ -412,7 +417,7 @@ pub(crate) fn attach(dir: &Path, atlas: &Path) -> Result<(), Error> {
         reflections,
         mesh_uvs: uv_objects,
     });
-    publish(dir, &scene, &original)
+    Ok(scene)
 }
 
 #[cfg(test)]
