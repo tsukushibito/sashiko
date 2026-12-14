@@ -8,7 +8,7 @@ use super::{
 };
 use crate::backend::{PhysicsConfig, Shape};
 use sashiko_jobs::JobScope;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 mod packet;
 mod stabilize;
@@ -54,38 +54,40 @@ pub(super) fn eligible(state: &State, config: &PhysicsConfig) -> bool {
     spinning >= MIN_SPINNING
 }
 
-// Each active dynamic endpoint has exactly one writer in a color.
-// Scoped joins separate colors. The atomics allow scattered mutable
-// endpoints through a shared slice in safe Rust. There are no concurrent
-// reductions, and the per-component accesses need no extra ordering.
+// Each dynamic endpoint has one writer per color. The join orders
+// successive colors. Relaxed atomics allow safe scatter through a shared
+// slice. Store two f32 bit patterns per word to halve the accesses
+// for the six components of linear and angular velocity.
+#[repr(align(32))]
 #[derive(Default)]
 struct Slot {
-    velocity: [AtomicU32; 3],
-    spin: [AtomicU32; 3],
+    motion: [AtomicU64; 3],
     used: u32,
     dynamic: bool,
 }
 
 impl Slot {
-    fn velocity(&self) -> Vec3 {
-        [0, 1, 2]
-            .map(|i| f32::from_bits(self.velocity[i].load(Relaxed)))
-            .into()
+    #[inline(always)]
+    fn get(&self) -> [Vec3; 2] {
+        let [[x, y], [z, rx], [ry, rz]] = self.motion.each_ref().map(|word| {
+            let bits = word.load(Relaxed);
+            [
+                f32::from_bits(bits as u32),
+                f32::from_bits((bits >> 32) as u32),
+            ]
+        });
+        [Vec3::new(x, y, z), Vec3::new(rx, ry, rz)]
     }
-    fn spin(&self) -> Vec3 {
-        [0, 1, 2]
-            .map(|i| f32::from_bits(self.spin[i].load(Relaxed)))
-            .into()
-    }
-    fn set_velocity(&self, v: Vec3) {
-        for (p, f) in self.velocity.iter().zip(v.to_array()) {
-            p.store(f.to_bits(), Relaxed);
-        }
-    }
+
+    #[inline(always)]
     fn set(&self, v: Vec3, w: Vec3) {
-        self.set_velocity(v);
-        for (p, f) in self.spin.iter().zip(w.to_array()) {
-            p.store(f.to_bits(), Relaxed);
+        let [x, y, z] = v.to_array();
+        let [rx, ry, rz] = w.to_array();
+        for (word, [a, b]) in self.motion.iter().zip([[x, y], [z, rx], [ry, rz]]) {
+            word.store(
+                u64::from(a.to_bits()) | (u64::from(b.to_bits()) << 32),
+                Relaxed,
+            );
         }
     }
 }
@@ -223,8 +225,7 @@ fn integrate(
             .filter(|b| b.dynamic() && b.quiet < SLEEP)
         {
             let lane = &state[b.key.slot];
-            b.velocity = lane.velocity();
-            b.spin = lane.spin();
+            [b.velocity, b.spin] = lane.get();
             match advance_body(b, dt) {
                 Ok(true) => b.quiet = 0,
                 Ok(false) => (),
@@ -239,7 +240,7 @@ fn integrate(
                     error.store(true, Relaxed);
                     return;
                 }
-                lane.set_velocity(next);
+                lane.set(next, b.spin);
             } else if !supports.correct(b) {
                 error.store(true, Relaxed);
                 return;

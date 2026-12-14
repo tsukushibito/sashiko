@@ -20,9 +20,10 @@ struct Motion {
 impl Motion {
     #[inline(always)]
     fn gather(slots: [&Slot; 4]) -> Self {
+        let motion = slots.map(Slot::get);
         Self {
-            velocity: Vectors::gather(slots.map(Slot::velocity)),
-            spin: Vectors::gather(slots.map(Slot::spin)),
+            velocity: Vectors::gather(motion.map(|[v, _]| v)),
+            spin: Vectors::gather(motion.map(|[_, w]| w)),
         }
     }
 
