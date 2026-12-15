@@ -1,5 +1,6 @@
 {
-  "version": 4,
+  "version": 5,
+  "stands": ["sugi-clearing", "sugi-margin", "sugi-closed", "sugi-dense"],
   "species": ["sugi", "keyaki", "akamatsu"],
   "habitats": ["open", "edge", "forest"],
   "seeds": [42, 43, 44, 45],

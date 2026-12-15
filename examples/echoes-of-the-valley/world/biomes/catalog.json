@@ -54,6 +54,58 @@
         }
       }
     },
+    "sugi": {
+      "asset": "sugi",
+      "scale": [
+        2.55,
+        3.45
+      ],
+      "spacing_m": 1.54,
+      "candidates_per_m2": 0.38,
+      "cluster_m": 24,
+      "conditions": {
+        "slope": {
+          "min": 0,
+          "max": 31,
+          "falloff": 9
+        }
+      }
+    },
+    "sapling": {
+      "asset": "sapling",
+      "scale": [
+        0.52,
+        1.38
+      ],
+      "spacing_m": 1.2,
+      "candidates_per_m2": 0.05,
+      "cluster_m": 10,
+      "conditions": {
+        "slope": {
+          "min": 0,
+          "max": 30,
+          "falloff": 10
+        }
+      }
+    },
+    "fern": {
+      "asset": "fern",
+      "ground_cover": true,
+      "scale": [
+        0.55,
+        1.44
+      ],
+      "spacing_m": 0.37,
+      "candidates_per_m2": 0.38,
+      "cluster_m": 8,
+      "conditions": {
+        "slope": {
+          "min": 0,
+          "max": 33,
+          "falloff": 9
+        }
+      }
+    },
     "tree": {
       "asset": "tree",
       "scale": [

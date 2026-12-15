@@ -4,7 +4,7 @@ use crate::{
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, Simulation, Vec3};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, Simulation, SugiStand, Vec3};
 use std::{path::PathBuf, sync::Arc};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -57,6 +57,7 @@ impl Lighting {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Species(Preset),
+    Stand(SugiStand),
     Site(Habitat),
     Transfer(LeafNormals),
     Tab(Tab),
@@ -248,6 +249,13 @@ impl Editor {
                 preset.environment = d.environment;
                 self.change(preset, false, true)?;
             }
+            Stand(stand) => {
+                let mut preset = stand.design()?;
+                preset.growth.seed = d.growth.seed;
+                preset.environment.sun = d.environment.sun;
+                preset.environment.obstacles = d.environment.obstacles;
+                self.change(preset, false, true)?;
+            }
             Transfer(normals) => {
                 d.species.leaf_normals = normals;
                 self.change(d, false, false)?;
@@ -359,6 +367,21 @@ mod tests {
 
     fn press(e: &mut Editor, a: Action) -> Result<()> {
         e.activate(a, Rect::UNIT, MouseButton::Left)
+    }
+
+    #[test]
+    fn changing_stand_preserves_seed_and_is_undoable() -> Result<()> {
+        let mut e = Editor::new(fixture()?, PathBuf::new());
+        let before = e.studio.document().clone();
+        press(&mut e, Action::Stand(SugiStand::Dense))?;
+        let applied = e.studio.document();
+        assert_eq!(applied.growth.seed, before.growth.seed);
+        assert_eq!(applied.environment.sun, before.environment.sun);
+        assert_eq!(applied.environment.habitat, Habitat::Forest);
+        assert_eq!(applied.species, SugiStand::Dense.design()?.species);
+        press(&mut e, Action::Undo)?;
+        assert_eq!(e.studio.document(), &before);
+        Ok(())
     }
 
     #[test]

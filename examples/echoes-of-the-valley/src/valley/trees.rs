@@ -3,8 +3,8 @@
 use super::{Prop, world::MAX_SCALE};
 use sashiko::asset::world::{BiomeMap, Generated};
 use sashiko_vegetation::{
-    Habitat, Preset,
-    cooked::{Catalog, PrototypeId, VARIANTS},
+    Habitat, Preset, SugiStand,
+    cooked::{Catalog, PrototypeId, STAND_SCALE, VARIANTS},
 };
 use std::{collections::HashMap, fs, io, path::Path};
 
@@ -33,6 +33,30 @@ fn species(prop: Prop, biome: &str) -> Option<Preset> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Planting {
+    Standard(Preset),
+    Cedar,
+}
+
+const PLOT_RADIUS: f32 = 10.;
+const BIN: f32 = 4. * MAX_SCALE;
+const _: () = assert!(PLOT_RADIUS <= BIN);
+
+/// Normalize the local density to the average size of a reference stand.
+/// Equal relative spacing corresponds to equal density times height squared.
+/// Scatter scale represents height variation before selecting a prototype.
+fn stand(stems: usize, sum_scale: f32) -> SugiStand {
+    let per_ha = stems as f32 * 10_000. / (std::f32::consts::PI * PLOT_RADIUS.powi(2));
+    let relative_height = sum_scale / (STAND_SCALE * stems as f32);
+    match per_ha * relative_height.powi(2) {
+        n if n < 220. => SugiStand::Clearing,
+        n if n < 740. => SugiStand::Margin,
+        n if n < 1350. => SugiStand::Closed,
+        _ => SugiStand::Dense,
+    }
+}
+
 fn crown_range(a: f32, b: f32) -> f32 {
     2. * (a + b)
 }
@@ -46,7 +70,7 @@ struct Neighbours<'a> {
 
 impl<'a> Neighbours<'a> {
     fn bin(xz: [f32; 2]) -> [i32; 2] {
-        xz.map(|p| (p / crown_range(MAX_SCALE, MAX_SCALE)).floor() as i32)
+        xz.map(|p| (p / BIN).floor() as i32)
     }
 
     fn add(&mut self, tree: &'a Generated) {
@@ -64,10 +88,11 @@ impl<'a> Neighbours<'a> {
 
 fn choose<'a>(
     item: &Generated,
-    species: Preset,
+    planting: Planting,
     nearby: impl IntoIterator<Item = &'a Generated>,
 ) -> (PrototypeId, f32) {
     let mut neighbours = 0;
+    let mut sum_scale = item.scale;
     let [mut dx, mut dz] = [0f32; 2];
     for other in nearby {
         if item.id == other.id {
@@ -75,33 +100,44 @@ fn choose<'a>(
         }
         let x = item.xz[0] - other.xz[0];
         let z = item.xz[1] - other.xz[1];
-        let distance = x.hypot(z);
-        let range = crown_range(item.scale, other.scale);
-        if distance < range {
+        let range = match planting {
+            Planting::Standard(_) => crown_range(item.scale, other.scale),
+            Planting::Cedar => PLOT_RADIUS,
+        };
+        let distance2 = x * x + z * z;
+        if distance2 < range * range {
             neighbours += 1;
-            // Only edges orient their shoots. A third neighbour already
-            // establishes the forest preset, even in a very dense cluster.
-            if neighbours == 3 {
+            // A third neighbour decides the standard habitat. A cedar
+            // stand needs all stems in the plot, including across seams.
+            if neighbours == 3 && matches!(planting, Planting::Standard(_)) {
                 break;
             }
+            sum_scale += other.scale;
+            let distance = distance2.sqrt();
             let weight = (1. - distance / range) / distance.max(0.1);
             dx += x * weight;
             dz += z * weight;
         }
     }
-    let habitat = match neighbours {
-        0 => Habitat::Open,
-        1..=2 => Habitat::Edge,
-        _ => Habitat::Forest,
+    let variant = ((item.id ^ (item.id >> 32)) as usize) % VARIANTS;
+    let prototype = match planting {
+        Planting::Cedar => PrototypeId::cedar(stand(neighbours + 1, sum_scale), variant),
+        Planting::Standard(species) => {
+            let habitat = match neighbours {
+                0 => Habitat::Open,
+                1..=2 => Habitat::Edge,
+                _ => Habitat::Forest,
+            };
+            PrototypeId::new(species, habitat, variant)
+        }
     };
     // +X is the open side of a forest-edge prototype. Never rotate a pin.
-    let yaw = if !item.pinned && habitat == Habitat::Edge && dx.hypot(dz) > 0.001 {
+    let yaw = if !item.pinned && prototype.habitat() == Habitat::Edge && dx.hypot(dz) > 0.001 {
         dz.atan2(dx)
     } else {
         item.yaw
     };
-    let variant = ((item.id ^ (item.id >> 32)) as usize) % VARIANTS;
-    (PrototypeId::new(species, habitat, variant), yaw)
+    (prototype, yaw)
 }
 
 impl Forest {
@@ -122,11 +158,24 @@ impl Forest {
         }
         let mut planted = HashMap::with_capacity(neighbours.bins.values().map(Vec::len).sum());
         for &g in neighbours.bins.values().flatten() {
-            let sample = map
-                .sample(g.xz)
-                .ok_or_else(|| io::Error::other("tree outside biome map"))?;
-            if let Some(species) = species(kind(g).unwrap(), &sample.dominant().id) {
-                let (prototype, yaw) = choose(g, species, neighbours.around(g.xz));
+            let rule = &map.rules()[g.rule as usize];
+            // Named plantings keep their species through biome blends.
+            let planting = match rule.asset.as_str() {
+                "sugi" => Some(Planting::Cedar),
+                "sapling" => Some(Planting::Standard(Preset::Sugi)),
+                _ => {
+                    let sample = map
+                        .sample(g.xz)
+                        .ok_or_else(|| io::Error::other("tree outside biome map"))?;
+                    species(kind(g).unwrap(), &sample.dominant().id).map(Planting::Standard)
+                }
+            };
+            if let Some(planting) = planting {
+                // The inventory plot is for canopy trees, not regeneration.
+                let nearby = neighbours
+                    .around(g.xz)
+                    .filter(|other| map.rules()[other.rule as usize].asset != "sapling");
+                let (prototype, yaw) = choose(g, planting, nearby);
                 planted.insert(
                     g.id,
                     Tree {
@@ -170,6 +219,7 @@ pub(super) fn sample_catalog() -> Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Planting::Standard;
     #[test]
     fn adjacent_cell_crowns_select_the_edge_but_do_not_turn_pins() {
         let g = Generated {
@@ -188,19 +238,19 @@ mod tests {
         let mut trees = Neighbours::default();
         trees.add(&g);
         trees.add(&neighbour);
-        let (edge, yaw) = choose(&g, Preset::Keyaki, trees.around(g.xz));
+        let (edge, yaw) = choose(&g, Standard(Preset::Keyaki), trees.around(g.xz));
         assert!(edge.key().starts_with("keyaki-edge-"));
         assert!(yaw.cos() < -0.99);
         assert_eq!(
             choose(
                 &Generated { pinned: true, ..g },
-                Preset::Keyaki,
+                Standard(Preset::Keyaki),
                 trees.around(g.xz)
             ),
             (edge, g.yaw)
         );
         assert!(
-            choose(&g, Preset::Keyaki, [&g])
+            choose(&g, Standard(Preset::Keyaki), [&g])
                 .0
                 .key()
                 .starts_with("keyaki-open-")
@@ -236,12 +286,67 @@ mod tests {
             index.add(tree);
         }
         for tree in &trees {
-            let selection = choose(tree, Preset::Sugi, index.around(tree.xz));
-            assert_eq!(selection, choose(tree, Preset::Sugi, &trees));
+            let selection = choose(tree, Standard(Preset::Sugi), index.around(tree.xz));
+            assert_eq!(selection, choose(tree, Standard(Preset::Sugi), &trees));
         }
-        let (i, yaw) = choose(&trees[0], Preset::Sugi, index.around(trees[0].xz));
+        let (i, yaw) = choose(&trees[0], Standard(Preset::Sugi), index.around(trees[0].xz));
         assert!(i.key().starts_with("sugi-forest-"));
         assert_eq!(yaw, trees[0].yaw);
+    }
+
+    #[test]
+    fn inventory_crosses_regions_and_counts_the_subject_only_once() {
+        let tree = Generated {
+            id: 0,
+            rule: 0,
+            pinned: false,
+            xz: [-50.01, 0.],
+            yaw: 0.27,
+            scale: STAND_SCALE,
+        };
+        let plot: Vec<_> = (1..=44)
+            .map(|id| Generated {
+                id,
+                xz: [-49. + (id % 6) as f32, (id / 6) as f32 - 4.],
+                ..tree
+            })
+            .collect();
+        let mut bins = Neighbours::default();
+        // This one lies just outside the inventory circle in an adjacent bin.
+        let outside = Generated {
+            id: 70,
+            xz: [-60.02, 0.],
+            ..tree
+        };
+        bins.add(&tree);
+        bins.add(&outside);
+        for (i, neighbour) in plot.iter().enumerate() {
+            let (proto, yaw) = choose(&tree, Planting::Cedar, bins.around(tree.xz));
+            assert_eq!(
+                proto.stand(),
+                Some(match i + 1 {
+                    1..=6 => SugiStand::Clearing,
+                    7..=23 => SugiStand::Margin,
+                    24..=42 => SugiStand::Closed,
+                    _ => SugiStand::Dense,
+                })
+            );
+            if proto.stand() == Some(SugiStand::Margin) {
+                assert!(yaw.cos() < 0.);
+                let pin = Generated {
+                    pinned: true,
+                    ..tree
+                };
+                assert_eq!(
+                    choose(&pin, Planting::Cedar, bins.around(tree.xz)),
+                    (proto, tree.yaw)
+                );
+            }
+            bins.add(neighbour);
+        }
+        // The same spacing means more competition for a taller stand.
+        assert_eq!(stand(34, 34. * 3.), SugiStand::Closed);
+        assert_eq!(stand(34, 34. * 3.45), SugiStand::Dense);
     }
 
     #[test]

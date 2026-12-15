@@ -1,10 +1,13 @@
 //! Stable, dense prototype order used by the cooker and game.
-use super::super::{GENERATOR_VERSION, Habitat, Preset, TRIANGLE_BUDGETS};
+use crate::{Design, Error, GENERATOR_VERSION, Habitat, Preset, SugiStand, TRIANGLE_BUDGETS};
 use serde::{Deserialize, Serialize};
 use std::io;
 
 pub const VARIANTS: usize = 4;
-pub const COUNT: usize = Preset::ALL.len() * Habitat::ALL.len() * VARIANTS;
+const STANDARD: usize = Preset::ALL.len() * Habitat::ALL.len() * VARIANTS;
+pub const COUNT: usize = STANDARD + SugiStand::ALL.len() * VARIANTS;
+/// Scale in the valley scatter rules at which the stand has its growth dimensions.
+pub const STAND_SCALE: f32 = 3.;
 pub const PARTS: [&str; 2] = ["wood", "leaves"];
 const FIRST_SEED: u64 = 42;
 
@@ -22,16 +25,41 @@ impl PrototypeId {
         Self((species as usize * Habitat::ALL.len() + habitat as usize) * VARIANTS + variant)
     }
 
+    pub const fn cedar(stand: SugiStand, variant: usize) -> Self {
+        assert!(variant < VARIANTS);
+        Self(STANDARD + stand as usize * VARIANTS + variant)
+    }
+
+    pub fn stand(self) -> Option<SugiStand> {
+        Some(SugiStand::ALL[self.0.checked_sub(STANDARD)? / VARIANTS])
+    }
+
     pub fn index(self) -> usize {
         self.0
     }
 
     pub fn species(self) -> Preset {
+        if self.stand().is_some() {
+            return Preset::Sugi;
+        }
         Preset::ALL[self.0 / (Habitat::ALL.len() * VARIANTS)]
     }
 
     pub fn habitat(self) -> Habitat {
-        Habitat::ALL[(self.0 / VARIANTS) % Habitat::ALL.len()]
+        self.stand().map_or_else(
+            || Habitat::ALL[(self.0 / VARIANTS) % Habitat::ALL.len()],
+            SugiStand::habitat,
+        )
+    }
+
+    pub fn design(self) -> Result<Design, Error> {
+        let mut d = match self.stand() {
+            Some(stand) => stand.design()?,
+            None => self.species().design()?,
+        };
+        d.environment.habitat = self.habitat();
+        d.growth.seed = self.seed();
+        Ok(d)
     }
 
     pub fn seed(self) -> u64 {
@@ -39,6 +67,9 @@ impl PrototypeId {
     }
 
     pub fn key(self) -> String {
+        if let Some(stand) = self.stand() {
+            return format!("{}-{}", stand.name(), self.0 % VARIANTS);
+        }
         format!(
             "{}-{}-{}",
             self.species().name(),
@@ -109,6 +140,17 @@ mod tests {
                 }
             }
         }
+        for stand in SugiStand::ALL {
+            for variant in 0..VARIANTS {
+                let id = PrototypeId::cedar(stand, variant);
+                assert_eq!(id.stand(), Some(stand));
+                assert_eq!(id.species(), Preset::Sugi);
+                assert_eq!(id.habitat(), stand.habitat());
+                let mut d = Design::preset(stand.name()).unwrap();
+                d.growth.seed = FIRST_SEED + variant as u64;
+                assert_eq!(id.design().unwrap(), d);
+            }
+        }
         // Python packaging must decide which files are safe to include before
         // reading any generated data, even without a Rust executable installed.
         let schema: serde_json::Value =
@@ -118,6 +160,7 @@ mod tests {
             serde_json::json!({
                 "version": GENERATOR_VERSION,
                 "species": Preset::ALL.map(Preset::name),
+                "stands": SugiStand::ALL.map(SugiStand::name),
                 "habitats": Habitat::ALL.map(Habitat::name),
                 "seeds": (0..VARIANTS).map(|i| FIRST_SEED + i as u64).collect::<Vec<_>>(),
                 "parts": PARTS,

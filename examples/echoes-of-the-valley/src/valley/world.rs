@@ -92,10 +92,19 @@ fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
         {
             return Err(io::Error::other("incorrect valley VT page layout"));
         }
-        // Project roads transfer the grass weight to compacted sand.
-        let roads = RuntimeLayer::new([0.; 2], [5.; 2], |[u, v], p| {
+        // Blend mossy patches into the litter, then compact grass along
+        // the roads. Compose in world metres to match both sides of a tile.
+        let ground = RuntimeLayer::new([0.; 2], [5.; 2], |[u, v], p| {
             let x = u * 100. - 250.;
             let z = v * 100. - 250.;
+            if p[2] != 0 {
+                let bank = (0.39 * x + (0.78 * z).sin()).sin() * (0.56 * z + 0.29 * x).cos();
+                let detail = (1.31 * x - 0.92 * z).sin() * (0.76 * x + 1.57 * z).cos();
+                let moss = (0.56 + 0.58 * bank + 0.32 * detail).clamp(0., 0.98);
+                let transfer = (f32::from(p[2]) * moss).round() as u8;
+                p[2] -= transfer;
+                p[3] = p[3].saturating_add(transfer);
+            }
             let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
             let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
             let trail = (f32::from(p[3]) * compacted).round() as u8;
@@ -110,7 +119,7 @@ fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
             census,
             map: map.clone(),
             trees: super::trees::Forest::load(map, assets)?,
-            pages: LayerStack::new(archive, vec![roads])?,
+            pages: LayerStack::new(archive, vec![ground])?,
         }));
     }
     Ok(layout)

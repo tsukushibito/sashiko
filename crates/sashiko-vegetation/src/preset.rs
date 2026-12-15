@@ -39,6 +39,16 @@ impl LeafNormals {
     }
 }
 
+/// Preserve the pipe model, or fit a measured bole above breast height
+/// while keeping branch growth independent of the taper.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StemForm {
+    #[default]
+    Pipe,
+    Sugi,
+}
+
 /// Biological controls are artistic approximations, not forestry estimates.
 /// Curves run from germination to maturity and hold their final value after it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -65,6 +75,8 @@ pub struct SpeciesPreset {
     pub leaf_density: f32,
     #[serde(default)]
     pub leaf_normals: LeafNormals,
+    #[serde(default)]
+    pub stem_form: StemForm,
     pub bark_tile_m: f32,
 }
 

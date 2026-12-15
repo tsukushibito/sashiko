@@ -22,10 +22,10 @@ GAME = ROOT / "examples/echoes-of-the-valley"
 # The repository owns this allowlist. The Rust contract test checks it against
 # the cooker. Never derive filenames to publish from a prepared directory.
 TREES = json.loads((ROOT / "crates/sashiko-vegetation/catalog.json").read_bytes())
-TREE_KEYS = [
-    f"{s}-{h}-{i}" for s in TREES["species"] for h in TREES["habitats"]
-    for i in range(len(TREES["seeds"]))
-]
+TREE_GROUPS = [
+    f"{s}-{h}" for s in TREES["species"] for h in TREES["habitats"]
+] + TREES["stands"]
+TREE_KEYS = [f"{name}-{i}" for name in TREE_GROUPS for i in range(len(TREES["seeds"]))]
 TREE_TEXTURES = [f"{s}-{m}" for s in TREES["species"] for m in TREES["maps"]]
 TREE_MESHES = [
     f"{key}-{level}-{part}" for key in TREE_KEYS

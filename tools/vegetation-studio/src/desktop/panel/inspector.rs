@@ -4,7 +4,7 @@ use super::{
     rect,
 };
 use crate::desktop::fields::{self, Field};
-use sashiko_vegetation::{Habitat, Preset, Simulation};
+use sashiko_vegetation::{Habitat, Preset, Simulation, SugiStand};
 
 impl Panel {
     fn number(&mut self, e: &Editor, r: Rect, f: Option<Field>) -> Result<()> {
@@ -142,7 +142,8 @@ impl Panel {
             }
             self.label(r, name, 15., if on { GREEN } else { MUTED }, true)?;
         }
-        let row = ((h - 365.) / 8.).min(65.);
+        let rows = if e.tab == fields::Tab::Site { 9. } else { 8. };
+        let row = ((h - 365.) / rows).min(65.);
         for (i, &f) in e.tab.fields().iter().enumerate() {
             let y = 332. + row * i as f32;
             let range = f.range();
@@ -198,8 +199,21 @@ impl Panel {
                     d.growth.simulation == key,
                 )?;
             }
+            self.label(rect(20., y + 106., 60., 30.), "スギ林", 14., MUTED, false)?;
+            for (i, (stand, name)) in SugiStand::ALL
+                .into_iter()
+                .zip(["空き地", "林縁", "林内", "過密"])
+                .enumerate()
+            {
+                self.button(
+                    rect(78. + i as f32 * 58., y + 106., 54., 30.),
+                    name,
+                    Stand(stand),
+                    false,
+                )?;
+            }
             self.label(
-                rect(20., y + 111., 285., 24.),
+                rect(20., y + 139., 285., 24.),
                 &format!(
                     "障害物  {} 個   /   JSON で指定",
                     d.environment.obstacles.len()

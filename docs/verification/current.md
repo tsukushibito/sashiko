@@ -346,6 +346,40 @@ Vulkan では両方に `--vulkan` を付ける。表の提示間隔は通常走�
 - 高密度の森で D3D12 Debug Layer + GBV と Vulkan Core + SyncVal を有効にしてそれぞれ 200 フレームを描いた。どちらも警告・エラーは 0 件。Renderer の実機試験は通常版 63 件、開発用検証版 61 件。計時専用の 2 件は通常版だけで実行した。対象は材質、ライトマップ、カメラ、ローカル照明、影、仮想テクスチャ、パイプライン、モーション、ワールド描画。[材質の混在試験](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)では、アルファと LOD のディザーで抜ける画素は奥の色と深度、残る画素は手前の色と深度になることを読み戻して確認した。
 - 配布用ワールドを使う編集画面の統合試験 `integrated_review` が両 API で成功した。樹形スタジオの [`--study`](../guides/tooling.md#vegetation) は開放地、24 年、seed 42、`hybrid`。D3D12 で 3 樹種、Vulkan でケヤキを撮影した。21 枚ずつの全景、枝先、樹冠内部、法線画像で側光と逆光、LOD の変化を確認した。静止とカメラ回転を各 64 フレーム測る `steady_preview` は両 API の通常版、開発用検証版とも、Rust の確保・再確保・解放、VMA のホスト操作、ネイティブ資源の生成・破棄が各 0 回。
 
+<a id="sugi-stand"></a>
+
+#### 第 5 版のスギ林
+
+`sashiko-gsbz`。基準は `55c79c73`。日本のスギ人工林を参考に、[散布密度から選ぶ 4 樹形](../design/open-world-action.md#sugi-stand)を谷の西に配置した。調査値と、ゲームで採用した境界・樹形を区別した。ゲーム内の観測は Windows x64 の Release ビルドで行った。
+
+| 樹形 | 配置本数 | 周囲の本数/ha | 樹高 m | 胸高直径 cm | 生枝下高 m | 生きた枝葉カードの下端 m | 樹冠長率 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 空き地 | 48 | 127 | 24.66 | 43.36 | 3.44 | 2.05 | 86.0% |
+| 林縁 | 420 | 541 | 26.86 | 43.17 | 11.35 | 9.96 | 57.6% |
+| 林内 | 871 | 1,019 | 22.96 | 28.45 | 12.72 | 11.68 | 44.8% |
+| 過密林 | 340 | 1,496 | 22.13 | 25.35 | 15.42 | 14.63 | 29.9% |
+
+- [通常のワールド生成](../guides/examples.md#echoes-of-the-valley)で得た `9b6b71df460d` の全 25 区画を集計。成木 1,679 本に加え、若木 310 本、シダ 7,735 群。最も配置の多い区画は草・花を除き 2,395 件。周囲の本数は半径 10 m 内の上層木から求めた尺度補正前の値。配置本数以外は各群の中央値。
+- [成長試験](../../crates/sashiko-vegetation/tests/growth.rs)と同じく樹高は骨格の頂端、生枝下高は生きた一次枝の最も低い付け根を使い、配置尺度を掛けた。胸高直径は配置後の LOD 0 の幹と地上 1.2 m の水平面との交線から、木のローカル X/Z の幅を平均した。枝葉下端は枯れ枝の区画を除くカード頂点の最小高。透明な余白を含み、実際の最下葉とは差がある。
+- シード 43 の林内用を基準尺度 3 で測ると、直径は地上 0.1 m で 40.5 cm、1.2 m で 29.5 cm、10 m で 20.8 cm。先細りを入れる前は 1.2 m で 29.1 cm、10 m で 29.2 cm だった。第 5 版の新しい 16 原型は 1 本の幹・枝・葉を合わせて近景 9,321～9,767、中景 4,469～4,683、遠景 1,496～1,554 三角形。[書き出し試験](../../tools/vegetation-studio/tests/commands.rs)は通常木を含む全 52 原型の高さ、各 LOD の実ファイルと上限を照合する。
+- [樹形スタジオ](../guides/tooling.md#vegetation)でシード 43 を指定し、4 樹形を枝葉ありと骨格で比較した。谷では同じ視点で樹皮色を比較し、日なたで灰褐色と赤褐色が混じること、暗い林内で枝の折れ跡と林床の起伏が見えることを確認した。下草は既存のスギの葉を細く曲げた近似。実行速度の再計測は行っていない。以下にある別の森の計測値を、この配置のフレーム時間として扱わない。
+- Windows x64 の `development-validation` 有効な Release で谷の静止画を D3D12 で 12 視点、Vulkan でそのうち 3 視点を撮影。両 API でワールドレビューの統合試験（編集・比較・公開）と樹形スタジオの `--exercise` が成功し、検証の警告・エラーは 0 件。配置済みの木は 52 原型のうち 37 原型と 15 枚のマップを使用した。
+- オフラインで第 4 版のデータの複製を更新し、樹木の全 328 ファイルが新規生成時とバイト単位で一致した。配布用の実行ファイルで 4 樹形を書き出し、谷の通常版と手元の旅人入りの両方で `--headless --tour` が 41 地域を経て帰還した。
+
+[ワールドレビュー](../guides/examples.md#world-review)の新規案件で、次の視点を `capture` に渡すと再撮影できる。`$run` は通常の生成手順で `game` を置いた作業フォルダーを指す。最初は日向と日陰の境、次は樹冠の下からの視点。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features review --bin valley-review
+$tool = "target/release/valley-review.exe"
+$r = & $tool create --assets "$run/game" --inbox "$run/reviews" --title "スギ林" | ConvertFrom-Json
+'{"eye":[-164.2,1.4158,124],"yaw":-2.55,"pitch":0.16,"fov_y":58,"extent":[1920,1080],"tick":240,"terrain_only":false}' |
+    Set-Content "$run/stand.json" -Encoding utf8
+$r = & $tool capture $r.path --revision $r.revision --backend d3d12 --viewpoint "$run/stand.json" | ConvertFrom-Json
+'{"eye":[-169.8,0.5871,138],"yaw":-2.28,"pitch":1.07,"fov_y":78,"extent":[1440,1080],"tick":240,"terrain_only":false}' |
+    Set-Content "$run/crown.json" -Encoding utf8
+& $tool capture $r.path --revision $r.revision --backend d3d12 --viewpoint "$run/crown.json"
+```
+
 #### 第 4 版の生成、編集、描画準備
 
 `sashiko-ga59`。変更前は `997e1579`、変更後は `d90437bf`、歩行処理 `6a76577d` を取り込んだ版は `564697ba`。前節の Windows x64 実機と[同じ入力](gameplay/forest-route.zip)を使用した。

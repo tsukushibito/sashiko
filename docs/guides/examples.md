@@ -73,7 +73,9 @@ python -m pip install -r tools/echoes/requirements.txt -r tools/sashiko-asset-co
 python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 ```
 
-素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 4 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 5 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
+
+[温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/current.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](#world-review)の変更を反映するには `--ui-only` を指定します。
 
@@ -127,7 +129,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
 
-以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 4 版の樹木原型、深度用を含む標準シェーダー、追加の草のシェーダーを揃えます。素材の原本があれば `--offline` を使えます。
+以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 5 版の樹木原型、深度用を含む標準シェーダー、追加の草のシェーダーを揃えます。素材の原本があれば `--offline` を使えます。
 
 谷で `--world` が切り替える対象は[追加の草のカード](../../examples/echoes-of-the-valley/src/desktop/scene/grove.rs)です。[生成した木](../design/open-world-action.md#vegetation)の幹と葉は標準の PBR 描画を使い、どのモードでも表示されます。`hiz` を指定しても木の遮蔽判定は切り替わりません。
 
@@ -208,7 +210,7 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 | 地形造形と配置を切り替える | T |
 | 地面を盛る、掘る、平らにする、なだらかにする | 地形造形で C。Q で強さ 0.5〜2 m、R で半径 4〜16 m |
 | 水色の円の内側にブラシをかける、元の地形に近づける | Space または Enter、X で復元。1 回ずつ重ねられます |
-| 木・岩・低木を選び向きと大きさを調整する | C で種類、Q で 45 度回転、R で倍率 1〜4 |
+| 木・岩・低木・シダを選び向きと大きさを調整する | C で種類、Q で 45 度回転、R で倍率 1〜4 |
 | 配置する、近くの追加物を消す | Space または Enter、X で 3 m 以内の追加物を一つ削除 |
 | 取り消す、やり直す | Z、Y |
 | 地形と配置を保存する、再読込する | P、L。終了前に P で保存してください |

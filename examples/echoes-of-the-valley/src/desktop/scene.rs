@@ -443,6 +443,7 @@ impl View {
             // One water mesh per version. Tree meshes (3 LODs, trunk and
             // foliage) are shared, terrain tiles belong to each version.
             meshes: 130
+                + 1 // shared fern clump
                 + 1
                 + plan.trees.mesh_count()
                 + if cfg!(feature = "review") { 25 + 1 } else { 0 },
