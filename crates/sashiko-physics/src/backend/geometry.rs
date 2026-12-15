@@ -163,6 +163,7 @@ pub(super) struct Cuboid {
 }
 
 impl Cuboid {
+    #[inline]
     pub fn new(pose: Pose3, half: Vec3) -> Self {
         Self {
             frame: Frame::new(pose),

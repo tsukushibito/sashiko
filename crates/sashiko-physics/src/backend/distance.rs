@@ -224,6 +224,7 @@ fn segment_box(segment: [Vec3; 2], b: Cuboid) -> Contact {
     best
 }
 
+#[inline]
 pub(super) fn ray(origin: Vec3, delta: Vec3, target: Primitive) -> Option<(f32, Vec3)> {
     match target {
         Primitive::Triangle(t) => {

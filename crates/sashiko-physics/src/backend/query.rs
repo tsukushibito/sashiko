@@ -6,6 +6,7 @@ use super::{
     sat,
 };
 
+#[inline]
 pub(super) fn visit_shape(
     body: &Body,
     mesh: Option<&Mesh>,
@@ -14,29 +15,37 @@ pub(super) fn visit_shape(
 ) -> bool {
     match body.shape {
         Shape::Box(_) => visit(0, Primitive::Box(body.cuboid())),
-        Shape::Mesh(_) => {
-            let mesh = mesh.expect("registered mesh");
-            let frame = Frame::new(body.pose);
-            let local = frame.local_bounds(bounds);
-            // Account for rounding in the forward and inverse transforms.
-            let pad = 8.
-                * f32::EPSILON
-                * (1.
-                    + local
-                        .lo
-                        .to_array()
-                        .into_iter()
-                        .chain(local.hi.to_array())
-                        .map(f32::abs)
-                        .fold(0., f32::max));
-            mesh.tree.query(local.expanded(pad)).all(|index| {
-                visit(
-                    index,
-                    Primitive::Triangle(mesh.triangles[index].transformed(frame)),
-                )
-            })
-        }
+        Shape::Mesh(_) => visit_mesh(body.pose, mesh.expect("registered mesh"), bounds, visit),
     }
+}
+
+// Keep the local-space BVH traversal separate so callers handling a
+// box can test it directly, including during repeated segment casts.
+fn visit_mesh(
+    pose: Pose3,
+    mesh: &Mesh,
+    bounds: Bounds,
+    mut visit: impl FnMut(usize, Primitive) -> bool,
+) -> bool {
+    let frame = Frame::new(pose);
+    let local = frame.local_bounds(bounds);
+    // Account for rounding in the forward and inverse transforms.
+    let pad = 8.
+        * f32::EPSILON
+        * (1.
+            + local
+                .lo
+                .to_array()
+                .into_iter()
+                .chain(local.hi.to_array())
+                .map(f32::abs)
+                .fold(0., f32::max));
+    mesh.tree.query(local.expanded(pad)).all(|index| {
+        visit(
+            index,
+            Primitive::Triangle(mesh.triangles[index].transformed(frame)),
+        )
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
