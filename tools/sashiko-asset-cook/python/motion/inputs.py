@@ -13,13 +13,12 @@ import numpy as np
 from PIL import Image
 
 from formats import Glb, bvh
-from makehuman import traveller
 from scene import Motion, Part, Rig
 
 HERE = Path(__file__).resolve().parent
 SOURCES = json.loads((HERE / "sources.json").read_text("utf8"))
 HUMAN = {k for k in SOURCES if k.endswith(".zip")}
-PRIMARY = HERE.parents[3] / "crates/sashiko/tests/fixtures/characters/primary"
+PRIMARY = (HERE / "../../../..").resolve() / "crates/sashiko/tests/fixtures/characters/primary"
 
 
 def digest(path):
@@ -99,6 +98,8 @@ def primary():
 
 def model(directory, item):
     if item["model"] == "makehuman":
+        from makehuman import traveller
+
         return traveller(directory)
     if item["model"] == "primary":
         return primary()

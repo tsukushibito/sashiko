@@ -6,14 +6,10 @@ use sashiko::animation::MeshBinding;
 pub(super) struct Cast {
     bones: Vec<Transform>,
     skin: MeshBinding,
-    chest: usize,
-    neck: usize,
     hand: usize,
+    fingertip: usize,
     suit: Piece,
     joints: SkinPoseId,
-    cloth: Piece,
-    leather: Piece,
-    bag: Piece,
     stone: Piece,
     slab: Piece,
     gold: Piece,
@@ -61,24 +57,17 @@ impl Cast {
         let gold = lib.solid(ball, [1., 0.49, 0.065], 23500.)?;
         let cyan = lib.solid(ball, [0.07, 0.89, 1.], 27500.)?;
         let red = lib.solid(ball, [1., 0.05, 0.01], 39500.)?;
-        let cloth = lib.solid(ball, [0.75, 0.155, 0.032], 0.)?;
-        let leather = lib.solid(ball, [0.18, 0.063, 0.017], 0.)?;
-        let bag = lib.solid(slab.mesh, [0.24, 0.083, 0.022], 0.)?;
         let ring = lib.shape(ring()?, cyan.mat)?;
-        for part in [cloth, leather, bag, red, gold, cyan, stone, slab, ring] {
+        for part in [red, gold, cyan, stone, slab, ring] {
             prepared.extend(std::iter::repeat_n(part.object(Transform::IDENTITY), 32));
         }
         Ok(Self {
             bones: vec![Transform::IDENTITY; binding.palette_len()],
             skin: binding,
-            chest: motion.endpoint("chest")?,
-            neck: motion.endpoint("neck")?,
             hand: motion.endpoint("arm_l")?,
+            fingertip: motion.endpoint("touch_l")?,
             suit,
             joints,
-            cloth,
-            leather,
-            bag,
             stone,
             slab,
             gold,
@@ -101,66 +90,23 @@ impl Cast {
         let pose_data = g.traveller.pose();
         self.skin.write_palette(pose_data, &mut self.bones)?;
         meshes.set_joint_transforms(self.joints, &self.bones)?;
-        // Rigid accessories use the same settled pose and world transform as skinning.
+        // The resonance light follows the settled left hand in every pass.
         let socket = |joint| {
-            let cols = pose_data.joint(joint).expect("prepared traveller socket");
-            let xyz = |[x, y, z, _]: [f32; 4]| [x, y, z];
-            let dir = |v| Vec3::from_array(world.transform_normal(xyz(v)));
-            let origin = Vec3::from_array(world.transform_point(xyz(cols[3])));
-            let (x, y, z) = (dir(cols[0]), dir(cols[1]), dir(cols[2]));
-            move |[a, b, c]: [f32; 3], [w, h, d]: [f32; 3]| {
-                basis(origin + x * a + y * b + z * c, x * w, y * h, z * d)
-            }
+            let [x, height, z, _] = pose_data.joint(joint).expect("prepared hand")[3];
+            Vec3::from_array(world.transform_point([x, height, z]))
         };
-        let back = socket(self.chest);
-        let neck = socket(self.neck);
-        let hand = socket(self.hand);
-        let scarf_turn = 0.025 * (t * 6.).sin();
-        let gear = [
-            (self.cloth, neck([0., -0.018, 0.], [0.149, 0.064, 0.14])),
-            (self.cloth, neck([0., 0.014, -0.008], [0.113, 0.041, 0.115])),
-            (self.bag, back([0., 0.065, -0.182], [0.146, 0.163, 0.069])),
-            (
-                self.leather,
-                back([0., 0.19, -0.191], [0.175, 0.074, 0.087]),
-            ),
-            (
-                self.leather,
-                back([-0.098, 0.063, -0.254], [0.015, 0.162, 0.012]),
-            ),
-            (
-                self.leather,
-                back([0.098, 0.063, -0.254], [0.015, 0.162, 0.012]),
-            ),
-            (self.gold, back([0., 0.098, -0.26], [0.025, 0.025, 0.009])),
-            (
-                self.cloth,
-                back([0.16 + scarf_turn, 0.035, -0.244], [0.032, 0.20, 0.021]),
-            ),
-            (self.cyan, hand([0., 0., 0.], [0.036; 3])),
-            (
-                self.leather,
-                back([-0.117, 0.132, 0.064], [0.023, 0.154, 0.054]),
-            ),
-            (
-                self.leather,
-                back([0.117, 0.132, 0.064], [0.023, 0.154, 0.054]),
-            ),
-            (
-                self.gold,
-                back([-0.117, 0.127, 0.119], [0.017, 0.012, 0.007]),
-            ),
-            (
-                self.gold,
-                back([0.117, 0.127, 0.119], [0.017, 0.012, 0.007]),
-            ),
-        ];
-        for (i, (piece, transform)) in gear.into_iter().enumerate() {
-            v.push(piece.object(transform).with_motion(temporal::MotionId {
-                instance: ((i + 1) as u64) << 32,
-                generation: 0,
-            }));
-        }
+        let flash = g.traveller.resonance;
+        let wrist = socket(self.hand);
+        let light = wrist + (socket(self.fingertip) - wrist) * (0.28 + 0.72 * flash);
+        let size = Vec3::ONE * (0.036 + 0.042 * flash);
+        v.push(
+            self.cyan
+                .object(pose(light, size, 0.))
+                .with_motion(temporal::MotionId {
+                    instance: 1 << 32,
+                    generation: 0,
+                }),
+        );
         // Each group owns a separate counter so conditional parts cannot
         // renumber the following groups during animation.
         let mut counts = [0u32; 64];

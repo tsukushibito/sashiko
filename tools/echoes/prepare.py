@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -14,7 +15,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
+TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 GAME = ROOT / "examples/echoes-of-the-valley"
+MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
 from shaders import pack_agx
@@ -137,7 +140,7 @@ def cook(cache, out):
 def trees(out, offline):
     """Reuse one baked catalog in the game and both review versions."""
     command = ["cargo", "run", "--quiet", "--locked", "--release", "--target-dir",
-               str(ROOT / "target"), "-p", "sashiko-vegetation-studio", "--bin", "vegetation"]
+               str(TARGET), "-p", "sashiko-vegetation-studio", "--bin", "vegetation"]
     if offline:
         command.append("--offline")
     subprocess.run([*command, "--", "valley", "--out", str(out.resolve())],
@@ -256,15 +259,7 @@ def letters(out):
     shutil.copy(fontdir / "LICENSE_OFL.txt", out)
 
 
-def traveller_mesh():
-    characters = ROOT / "examples/characters"
-    mesh_id = json.loads((characters / "traveller.json").read_bytes())["mesh"]
-    if len(mesh_id) != 64 or any(c not in "0123456789abcdef" for c in mesh_id):
-        raise ValueError("invalid traveller mesh digest")
-    return characters / (mesh_id + ".smesh")
-
-
-def prepare(folder, offline, ui_only):
+def prepare(folder, offline, ui_only, mixamo_fbx=None):
     cache = folder / "source"
     out = folder / "game"
     out.mkdir(parents=True, exist_ok=True)
@@ -276,15 +271,16 @@ def prepare(folder, offline, ui_only):
         trees(out, offline)
     letters(out)
     effects(out)
-    mesh = traveller_mesh()
-    if hashlib.sha256(mesh.read_bytes()).hexdigest() != mesh.stem:
-        raise ValueError("traveller mesh digest changed")
-    shutil.copy(mesh, out)
-    texture(out, "traveller", Image.open(mesh.parent / "traveller.png").convert("RGBA"))
+    if mixamo_fbx is not None:
+        subprocess.run([
+            sys.executable, str(MOTION / "prepare_traveller.py"), "--assets", str(out),
+            "--mixamo-fbx", str(mixamo_fbx), "--inputs", str(cache),
+            *(["--offline"] if offline else []),
+        ], check=True)
     desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
-    command = ["cargo", "run", "--locked", "--quiet", "--target-dir", str(ROOT / "target"),
+    command = ["cargo", "run", "--locked", "--quiet", "--target-dir", str(TARGET),
                "-p", GAME.name, "--features", "review-cli", "--bin", "valley-review"]
     if offline:
         command.append("--offline")
@@ -298,8 +294,13 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--ui-only", action="store_true", help="reuse existing cooked models and lighting")
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--mixamo-fbx", type=Path, help="local Erika Archer FBX for desktop play")
     args = parser.parse_args()
-    out = prepare(args.folder.resolve(), args.offline, args.ui_only)
+    if args.run and args.mixamo_fbx is None and not (
+        args.folder / "game/traveller/traveller.json"
+    ).is_file():
+        parser.error("pass --mixamo-fbx for the first desktop run")
+    out = prepare(args.folder.resolve(), args.offline, args.ui_only, args.mixamo_fbx)
     if args.run:
         subprocess.run(["cargo", "run", "--locked", "--release", "-p", "echoes-of-the-valley",
                         "--features", "desktop", "--", "--assets", str(out)], cwd=ROOT, check=True)

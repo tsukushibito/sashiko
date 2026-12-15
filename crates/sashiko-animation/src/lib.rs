@@ -124,7 +124,7 @@ impl LocalPose {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Marker {
     pub frame: usize,
     pub id: u32,

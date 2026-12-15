@@ -15,9 +15,10 @@ fn stats(ns: &mut [u128]) -> (u128, u128) {
 }
 
 fn loading() -> Result<()> {
-    for selection in [&["walk"][..], &[]] {
+    let local = std::env::var_os("SASHIKO_TEST_TRAVELLER").map(std::path::PathBuf::from);
+    for selection in [&["stroll"][..], &[]] {
         let mut samples = [0; 31];
-        let budget = 50000;
+        let budget = SAMPLE_LIMIT;
         let mut poses = 0;
         let mut bytes = 0;
         let mut requested = 0;
@@ -26,18 +27,27 @@ fn loading() -> Result<()> {
             let before = HeapSnapshot::now();
             let start = Instant::now();
             let mut library = AnimationLibrary::new(budget);
-            let set = library.prepare(
-                &MotionManifest::parse(include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/traveller.json"
-                )))?,
-                selection,
-                |key| {
-                    let b = embedded(key)?;
+            let set = if let Some(path) = &local {
+                let data = std::fs::read(path.join("traveller.json"))?;
+                library.prepare(&MotionManifest::parse(&data)?, selection, |key| {
+                    let b = std::fs::read(path.join(key))?;
                     n += b.len();
                     Ok(b)
-                },
-            )?;
+                })?
+            } else {
+                library.prepare(
+                    &MotionManifest::parse(include_bytes!(concat!(
+                        env!("OUT_DIR"),
+                        "/traveller.json"
+                    )))?,
+                    selection,
+                    |key| {
+                        let b = embedded(key)?;
+                        n += b.len();
+                        Ok(b)
+                    },
+                )?
+            };
             *elapsed = start.elapsed().as_nanos();
             requested = HeapSnapshot::now().since(before).events[..3]
                 .iter()
@@ -82,7 +92,7 @@ fn traveller_cost() -> Result<()> {
     let mut start = Vec3::ZERO;
     driver.step(&world, &mut start, MotionInput::default(), None, |_| true);
     assert!(driver.support().is_some());
-    let walk = Traveller::motions().clip("walk")?;
+    let walk = Traveller::motions().clip("stroll")?;
     for work in [Work::Single, Work::Layers, Work::Planted] {
         for count in [1, 16, 64, 256] {
             let mut actors: Vec<_> = (0..count).map(|_| (Traveller::new(0.), start)).collect();
@@ -111,7 +121,7 @@ fn traveller_cost() -> Result<()> {
                             let base = a.base.advance(
                                 [-velocity.x(), -velocity.z()],
                                 true,
-                                false,
+                                0.,
                                 a.actor.locomotion().sample().0,
                             )?;
                             a.local.mix(&[(base.sample(), 1.)])?;

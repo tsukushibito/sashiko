@@ -505,7 +505,7 @@ impl Game {
             }
             let hit = self
                 .sentinel
-                .tick(self.player, self.motion.rolling(), &mut self.world);
+                .tick(self.player, self.motion.roll_tick(), &mut self.world);
             if hit {
                 self.hp -= 1;
                 self.tell("衝撃を受けた", Sound::Hurt);
@@ -624,21 +624,21 @@ mod tests {
         assert!(game.traveller.pose().joint(hand).unwrap()[3][2] > start + 0.12);
         assert!((game.player - idle).length() < 0.001);
         let begin = game.player;
-        for i in 0..43 {
+        for i in 0..55 {
             advance(
                 &mut game,
                 Input {
                     dodge: true,
-                    echo: i == 15,
+                    echo: i == 37,
                     ..Default::default()
                 },
             );
-            let expected = if i == 42 { 24 } else { 24u8.saturating_sub(i) };
+            let expected = if i == 54 { 46 } else { 46u8.saturating_sub(i) };
             assert_eq!(game.motion.rolling(), expected);
-            if i == 15 {
+            if i == 37 {
                 assert_eq!(game.pulse, 60);
             }
-            if i == 23 {
+            if i == 45 {
                 let distance = Traveller::roll().iter().map(|d| d.forward).sum::<f32>();
                 // The ground at camp slopes up. Collision may shorten the
                 // step, but display root motion must never be added again.

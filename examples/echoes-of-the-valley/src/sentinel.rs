@@ -80,7 +80,7 @@ impl Sentinel {
     pub fn recover(&mut self) {
         self.set(Phase::Recover);
     }
-    pub fn tick(&mut self, player: Vec3, dodge: u8, world: &mut Valley) -> bool {
+    pub fn tick(&mut self, player: Vec3, dodge: Option<u8>, world: &mut Valley) -> bool {
         self.ticks = self.ticks.saturating_add(1);
         let d = player - self.pos;
         match self.phase {
@@ -112,7 +112,8 @@ impl Sentinel {
                 }
             }
             Phase::Windup if self.ticks >= 64 => {
-                let evaded = (5..=23).contains(&dodge);
+                // The dive and shoulder turn protect the player. Getting up does not.
+                let evaded = matches!(dodge, Some(5..=25));
                 let in_zone = (self.target - player).length() < 3.5;
                 self.set(if evaded {
                     Phase::Exposed

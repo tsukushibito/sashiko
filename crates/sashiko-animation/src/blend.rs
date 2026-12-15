@@ -134,6 +134,21 @@ impl LocalBuffer {
             blend: None,
         }
     }
+    /// Postmultiply one local rotation by a rotation vector (axis times
+    /// radians). The rest of the pose and its immutable source stay unchanged.
+    pub fn rotate_local(&mut self, joint: usize, radians: [f32; 3]) -> Result<(), AnimationError> {
+        let delta = Vec3::from_array(radians);
+        let pose = self
+            .poses
+            .get_mut(joint)
+            .ok_or(Invalid("unknown local joint"))?;
+        if !delta.length().is_finite() {
+            return Err(Invalid("invalid rotation vector"));
+        }
+        pose.rotation = (pose.rotation * Quat::from_scaled_axis(delta)).normalize();
+        Ok(())
+    }
+
     /// Normalize nonnegative weights. Combine rotations by shortest arcs in input order.
     pub fn mix(&mut self, inputs: &[(PoseSample<'_>, f32)]) -> Result<(), AnimationError> {
         for &(s, w) in inputs {
@@ -240,5 +255,26 @@ impl LocalBuffer {
         }
         std::mem::swap(&mut self.poses, &mut self.scratch);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_turn_moves_descendants_and_rejects_bad_offsets_atomically() {
+        let rig = Skeleton::new(vec![None, Some(0)]).unwrap();
+        let mut local = LocalBuffer::new(&rig);
+        local.poses[1].translation = Vec3::Z;
+        local
+            .rotate_local(0, [0., std::f32::consts::FRAC_PI_2, 0.])
+            .unwrap();
+        assert!(local.rotate_local(2, [0.; 3]).is_err());
+        assert!(local.rotate_local(0, [f32::NAN; 3]).is_err());
+        let mut pose = PoseWorkspace::all(&rig);
+        local.sample().evaluate(&mut pose).unwrap();
+        let [x, y, z, _] = pose.joint(1).unwrap()[3];
+        assert!((Vec3::new(x, y, z) - Vec3::X).length() < 1e-5);
     }
 }

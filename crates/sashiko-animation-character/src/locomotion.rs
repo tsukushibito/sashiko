@@ -84,7 +84,7 @@ impl Gaits {
 #[derive(Clone)]
 pub struct Locomotion {
     gaits: Arc<Gaits>,
-    stride: Option<[f32; 3]>,
+    stride: Option<Arc<[(f32, f32)]>>,
     position: f64,
     compensation: f64,
     weight: f32,
@@ -119,20 +119,25 @@ impl Locomotion {
             weight: 0.,
         }
     }
-    /// Drive phase by collision-resolved distance. Supply metres per cycle
-    /// at very low, walking and jogging speeds. The first value allows short
-    /// steps when a directional pose is blending towards idle.
+    /// Drive phase by collision-resolved distance. Each control point gives
+    /// (metres per second, metres per full cycle). Between points the stride
+    /// is linear. The first and last strides also apply outside the curve.
     /// Omit this setting for authored-time locomotion.
-    pub fn with_stride(mut self, metres: [f32; 3]) -> Result<Self, AnimationError> {
-        if !metres.into_iter().all(|m| m.is_finite() && m > 0.) {
+    pub fn with_stride(mut self, points: &[(f32, f32)]) -> Result<Self, AnimationError> {
+        if points.is_empty()
+            || points
+                .iter()
+                .any(|&(v, m)| !v.is_finite() || v < 0. || !m.is_finite() || m <= 0.)
+            || points.windows(2).any(|p| p[0].0 >= p[1].0)
+        {
             return Err(AnimationError::Invalid("invalid gait stride"));
         }
-        self.stride = Some(metres);
+        self.stride = Some(Arc::from(points));
         Ok(self)
     }
     pub fn restarted(&self) -> Self {
         Self {
-            stride: self.stride,
+            stride: self.stride.clone(),
             ..Self::new(self.gaits.clone())
         }
     }
@@ -202,13 +207,16 @@ impl Locomotion {
         let frames = walk.frames() as f64;
         let walk_rate = f64::from(walk.sample_rate().get());
         let jog_rate = f64::from(jog.sample_rate().get()) * frames / jog.frames() as f64;
-        let frame_rate = if let Some([slow, walk, jog]) = self.stride {
-            let (a, b, t) = if speed < self.gaits.walk_speed {
-                (slow, walk, speed / self.gaits.walk_speed)
+        let frame_rate = if let Some(curve) = &self.stride {
+            let hi = curve.partition_point(|&(v, _)| v < speed);
+            let metres = if hi == 0 || hi == curve.len() {
+                f64::from(curve[hi.min(curve.len() - 1)].1)
             } else {
-                (walk, jog, weight)
+                let (low, a) = curve[hi - 1];
+                let (high, b) = curve[hi];
+                let t = f64::from(speed - low) / f64::from(high - low);
+                f64::from(a) * (1. - t) + f64::from(b) * t
             };
-            let metres = f64::from(a) * (1. - f64::from(t)) + f64::from(b) * f64::from(t);
             frames * f64::from(speed) / metres
         } else {
             walk_rate + (jog_rate - walk_rate) * f64::from(weight)
@@ -336,8 +344,17 @@ mod tests {
             4.try_into().unwrap(),
         )
         .unwrap();
-        let mut player = Locomotion::new(gaits).with_stride([1., 2., 4.]).unwrap();
-        assert!(player.clone().with_stride([0., 2., 4.]).is_err());
+        let mut player = Locomotion::new(gaits)
+            .with_stride(&[(0., 1.), (2., 2.), (4., 4.)])
+            .unwrap();
+        for invalid in [
+            &[][..],
+            &[(0., 0.)],
+            &[(1., 1.), (1., 2.)],
+            &[(f32::NAN, 1.)],
+        ] {
+            assert!(player.clone().with_stride(invalid).is_err());
+        }
         // 1 m/s interpolates to a 1.5 m cycle. The next contact is at 1/4.
         assert_eq!(player.advance(1.).unwrap().event_count(), 0);
         assert_eq!(player.sample().0, 1. / 6.);

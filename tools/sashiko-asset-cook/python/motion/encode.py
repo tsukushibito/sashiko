@@ -121,7 +121,8 @@ def normals_and_tangents(part):
 def geometry(folder, key, rig, parts, texture):
     if not parts or len(rig.names) > 65536:
         raise ValueError("missing mesh or excessive palette")
-    texcoords = atlas(parts, folder / texture)
+    # A prepacked material set (matching color and normal atlases) already has final UVs.
+    texcoords = atlas(parts, folder / texture) if texture else [part.uv for part in parts]
     dtype = np.dtype(
         [
             ("p", "<f4", 3),

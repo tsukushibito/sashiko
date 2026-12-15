@@ -570,6 +570,7 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return Err("build with --features review for a world review session".into());
     }
+    crate::Traveller::prepare(&root)?;
     play(root, resolution::Settings::parse(&args)?, has, arg)
 }
 
