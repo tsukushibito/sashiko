@@ -313,9 +313,97 @@ impl PageTable {
     }
 }
 
+/// Page residency for a host that streams entire regions atomically. The
+/// host owns I/O, transfer scheduling, and final GPU retirement. Entries
+/// stay pinned until that host withdraws the corresponding region. There is
+/// no second upload or independent eviction behind a live material.
+pub struct PinnedPages<T> {
+    table: PageTable,
+    images: Box<[Option<T>]>,
+}
+
+impl<T> PinnedPages<T> {
+    pub fn new(layout: PageLayout, capacity: u16, root: T) -> io::Result<Self> {
+        let table = PageTable::new(layout, capacity)?;
+        let mut images = std::iter::repeat_with(|| None)
+            .take(table.capacity())
+            .collect::<Box<[_]>>();
+        images[0] = Some(root);
+        Ok(Self { table, images })
+    }
+
+    pub fn layout(&self) -> PageLayout {
+        self.table.layout
+    }
+    pub fn root(&self) -> &T {
+        self.images[0].as_ref().expect("pinned root")
+    }
+
+    /// Accept only an already completed transfer, before publishing its draw.
+    /// On exhaustion keep every current binding valid.
+    pub fn attach(&mut self, key: PageKey, image: T) -> io::Result<()> {
+        if self.table.status(key)? != PageUse::Missing {
+            return Err(invalid("page already pinned"));
+        }
+        self.table.begin_requests();
+        self.table.request(key, 1)?;
+        let t = self
+            .table
+            .reserve()
+            .ok_or_else(|| invalid("all pages pinned"))?;
+        if self.table.victim(t).is_some() {
+            self.table.cancel(t, 0);
+            return Err(invalid("all pages pinned"));
+        }
+        self.images[usize::from(t.slot())] = Some(image);
+        assert!(self.table.submitted(t));
+        assert!(self.table.completed(t));
+        Ok(())
+    }
+
+    pub fn resolve(&self, key: PageKey) -> Option<(PageKey, &T)> {
+        let (selected, slot) = self.table.lookup(key)?;
+        Some((selected, self.images[usize::from(slot)].as_ref()?))
+    }
+
+    /// The host has withdrawn this material. Its owner can now follow the
+    /// host's usual frame retirement path, independent of the slot number.
+    pub fn detach(&mut self, key: PageKey) -> Option<T> {
+        let index = self.table.layout.index(key).ok()?;
+        let slot = self.table.entries[index].slot?;
+        if slot == 0 {
+            return None;
+        }
+        self.table.entries[index] = Entry::default();
+        self.table.slots[usize::from(slot)] = Slot::default();
+        self.images[usize::from(slot)].take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regional_pages_cannot_evict_a_published_draw_or_lose_their_root() -> io::Result<()> {
+        let layout = PageLayout::new([5, 5], 128, 2, 2)?;
+        let key = PageKey::leaf([1, 0]);
+        let parent = key.parent().unwrap();
+        let mut set = PinnedPages::new(layout, 3, "root")?;
+        set.attach(parent, "middle")?;
+        set.attach(key, "detail")?;
+        assert!(set.attach(PageKey::leaf([3, 2]), "overflow").is_err());
+        assert!(set.attach(key, "duplicate").is_err());
+        assert_eq!(set.resolve(key), Some((key, &"detail")));
+        assert_eq!(set.detach(key), Some("detail"));
+        assert_eq!(set.resolve(key), Some((parent, &"middle")));
+        set.attach(key, "reloaded")?;
+        assert_eq!(set.detach(parent), Some("middle"));
+        assert_eq!(set.detach(key), Some("reloaded"));
+        assert_eq!(set.detach(layout.root()), None);
+        assert_eq!(set.resolve(key), Some((layout.root(), &"root")));
+        Ok(())
+    }
+
     fn reserve(table: &mut PageTable, key: PageKey) -> PageTicket {
         table.begin_requests();
         table.request(key, 1).unwrap();

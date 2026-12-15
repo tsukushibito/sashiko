@@ -5,7 +5,7 @@ use sashiko::asset::{
     world::{Grid, Layers, Limits},
 };
 use sashiko::asset::{
-    vt::{PageArchive, PageKey, PageProducer, RuntimePages},
+    vt::{LayerStack, PageKey, PageProducer, RuntimeLayer},
     world::{BiomeMap, Snapshot},
 };
 use std::{io, path::Path, sync::Arc};
@@ -14,10 +14,10 @@ use std::{io, path::Path, sync::Arc};
 #[derive(Clone, Debug)]
 pub struct Landscape {
     #[cfg(feature = "review")]
-    pub colors: Option<Arc<sashiko_world_review::landscape::Colors>>,
+    diagnostic: bool,
     pub revision: Digest,
     pub map: Arc<BiomeMap>,
-    pub archive: Arc<PageArchive>,
+    pub pages: LayerStack,
     pub peak: Population,
 }
 impl PartialEq for Landscape {
@@ -56,7 +56,7 @@ impl Landscape {
     pub fn is_diagnostic(&self) -> bool {
         #[cfg(feature = "review")]
         {
-            self.colors.is_some()
+            self.diagnostic
         }
         #[cfg(not(feature = "review"))]
         {
@@ -109,30 +109,25 @@ impl Landscape {
         }
         Ok(peak)
     }
-    /// Orthographic runtime mask pass. The same project roads that reserve
-    /// space for the player expose compacted sand in the dry lowlands.
+    /// The game and both review worlds share the same immutable archive.
+    /// Only the selected overlays differ, and the I/O worker owns its pixels.
     pub fn surface_page(&self, key: PageKey) -> io::Result<Vec<u8>> {
-        let source = self.archive.as_ref();
-        let mut bytes = vec![0; source.layout().bytes()];
-        let overlay = |[u, v]: [f32; 2], p: &mut [u8]| {
-            let x = u * 100. - 250.;
-            let z = v * 100. - 250.;
-            #[cfg(feature = "review")]
-            if let Some(colors) = &self.colors {
-                let rgb = colors
-                    .color([x, z])
-                    .map(|n| (255. * (f32::from(n) / 255.).powf(2.2)).round() as u8);
-                p[..3].copy_from_slice(&rgb);
-                return;
-            }
-            let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
-            let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
-            let trail = (f32::from(p[3]) * compacted).round() as u8;
-            p[3] -= trail;
-            p[0] = p[0].saturating_add(trail);
-        };
-        RuntimePages { source, overlay }.produce(key, &mut bytes)?;
+        let mut bytes = vec![0; self.pages.layout().bytes()];
+        self.pages.produce(key, &mut bytes)?;
         Ok(bytes)
+    }
+
+    #[cfg(feature = "review")]
+    pub fn visualize(&mut self, colors: sashiko_world_review::landscape::Colors) -> io::Result<()> {
+        let overlay = RuntimeLayer::new([0.; 2], [5.; 2], move |[u, v], p| {
+            let rgb = colors
+                .color([u * 100. - 250., v * 100. - 250.])
+                .map(|n| (255. * (f32::from(n) / 255.).powf(2.2)).round() as u8);
+            p[..3].copy_from_slice(&rgb);
+        })?;
+        self.pages = self.pages.with_layers(vec![overlay]);
+        self.diagnostic = true;
+        Ok(())
     }
 }
 
@@ -145,16 +140,30 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
             .clone()
             .ok_or_else(|| io::Error::other("valley surface pages missing"))?;
         let pages = archive.layout();
-        if pages.side() != SURFACE_SIDE || pages.gutter() != SURFACE_GUTTER {
+        if pages.side() != SURFACE_SIDE
+            || pages.gutter() != SURFACE_GUTTER
+            || pages.tiles() != [5, 5]
+            || pages.plane_count() != 2
+        {
             return Err(io::Error::other("incorrect valley VT page layout"));
         }
+        // Project roads transfer the grass weight to compacted sand.
+        let roads = RuntimeLayer::new([0.; 2], [5.; 2], |[u, v], p| {
+            let x = u * 100. - 250.;
+            let z = v * 100. - 250.;
+            let d = (x.abs() + z - 194.).abs() * std::f32::consts::FRAC_1_SQRT_2;
+            let compacted = ((3.5 - d) * 0.5).clamp(0., 1.) * 0.65;
+            let trail = (f32::from(p[3]) * compacted).round() as u8;
+            p[3] -= trail;
+            p[0] = p[0].saturating_add(trail);
+        })?;
         layout.landscape = Some(Arc::new(Landscape {
             #[cfg(feature = "review")]
-            colors: None,
+            diagnostic: false,
             revision: snapshot.revision,
             peak,
             map: map.clone(),
-            archive,
+            pages: LayerStack::new(archive, vec![roads])?,
         }));
     }
     Ok(layout)

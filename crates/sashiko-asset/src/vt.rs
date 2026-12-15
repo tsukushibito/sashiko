@@ -25,7 +25,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-pub use table::{PageTable, PageTicket, PageUse};
+pub use table::{PageTable, PageTicket, PageUse, PinnedPages};
 
 /// Mip zero is the finest level. A parent covers four children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -315,24 +315,6 @@ pub type Source = std::sync::Arc<dyn PageProducer + Send + Sync>;
 pub trait PageProducer {
     fn layout(&self) -> PageLayout;
     fn produce(&self, page: PageKey, output: &mut [u8]) -> io::Result<()>;
-}
-
-/// Read a baked tile and rasterize the runtime layer directly into it.
-/// The input and the overlay must belong to the same immutable generation.
-/// The owner's cache holds the result until invalidated or evicted.
-pub struct RuntimePages<'a, S, F> {
-    pub source: &'a S,
-    pub overlay: F,
-}
-
-impl<S: PageProducer, F: Fn([f32; 2], &mut [u8])> PageProducer for RuntimePages<'_, S, F> {
-    fn layout(&self) -> PageLayout {
-        self.source.layout()
-    }
-    fn produce(&self, page: PageKey, output: &mut [u8]) -> io::Result<()> {
-        self.source.produce(page, output)?;
-        self.layout().compose(page, output, &self.overlay)
-    }
 }
 
 #[derive(Serialize, Deserialize)]

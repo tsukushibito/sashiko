@@ -92,6 +92,14 @@ impl LayerStack {
         Ok(Self { base, layers })
     }
 
+    /// Start a different view of the same immutable source.
+    pub fn with_layers(&self, layers: Vec<RuntimeLayer>) -> Self {
+        Self {
+            base: self.base.clone(),
+            layers,
+        }
+    }
+
     /// Compute only at an edit boundary. A move invalidates both footprints.
     /// Equal prefix and suffix layers keep their contribution even on insert
     /// and removal. A new base requires a complete refresh.
