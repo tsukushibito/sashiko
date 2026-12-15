@@ -41,6 +41,9 @@ impl Default for MotionSettings {
 #[derive(Clone, Copy, Default)]
 pub struct MotionInput {
     pub axes: [f32; 2],
+    /// World XZ speed (m/s) for completing a step on release. Only used
+    /// while supported with no directional input. Does not turn the actor.
+    pub stop_velocity: [f32; 2],
     pub camera_yaw: f32,
     pub look_at: Option<Vec3>,
     pub sprint: bool,
@@ -218,7 +221,13 @@ impl ThirdPerson {
             } else {
                 s.walk
             };
-            let desired = direction * (motion.length().min(1.) * limit);
+            let desired = if supported && direction == Vec3::ZERO && !input.jump {
+                let [x, z] = input.stop_velocity;
+                let settling = Vec3::new(x, 0., z);
+                settling.normalize_or_zero() * settling.length().min(s.walk)
+            } else {
+                direction * (motion.length().min(1.) * limit)
+            };
             let change = desired - self.velocity;
             let rate = if change.dot(self.velocity) < 0. {
                 s.braking

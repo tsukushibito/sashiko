@@ -1,5 +1,6 @@
 //! The same settled actor pose is used by replay, direct play and every rendering pass.
 mod feet;
+mod stop;
 mod turn;
 
 use feet::{Stance, Stride, Track};
@@ -253,6 +254,7 @@ pub struct Traveller {
     feet: FootPlacement<ColliderId>,
     stance: &'static [Stance; 2],
     tracks: [Track; 2],
+    stop: stop::Stop,
     heading: f32,
     turn: Turn,
     pose_speed: f32,
@@ -330,6 +332,7 @@ impl Traveller {
             pose,
             stance: &a.stance,
             tracks: [Track::default(); 2],
+            stop: stop::Stop::default(),
             feet: a.feet().expect("validated traveller legs"),
             heading,
             turn: Turn::default(),
@@ -348,6 +351,7 @@ impl Traveller {
         self.base.reset();
         self.feet.reset();
         self.tracks = [Track::default(); 2];
+        self.stop = stop::Stop::default();
         self.heading = heading;
         self.turn = Turn::default();
         self.pose_speed = 0.;
@@ -392,6 +396,7 @@ impl Traveller {
         let in_flight = self.settled && !walking_surface && (rising || self.unsupported > 2);
         let rolling = motion.rolling() > 0;
         let planar = Vec3::new(resolved.travel.x(), 0., resolved.travel.z()) * RATE.get() as f32;
+        self.stop.observe(planar);
         let speed = if walking_surface && !rolling && planar.length() > 0.1 {
             planar.length()
         } else {
@@ -484,9 +489,12 @@ impl Traveller {
             .each_ref()
             .map(|s| s.footbase(&self.pose, frame, &gait));
         self.feet.advance(&mut self.pose, frame, |leg, p| {
-            footbases[leg]
-                .as_ref()?
-                .target(p, world, &mut self.tracks[leg])
+            footbases[leg].as_ref()?.target(
+                p,
+                world,
+                &mut self.tracks[leg],
+                self.stop.placement(leg, position),
+            )
         })?;
         self.footprint = None;
         if speed == 0. {
@@ -840,26 +848,75 @@ mod tests {
 
     #[test]
     fn stopping_near_a_riser_clears_the_lip_and_returns_both_boots_to_rest() -> Result<()> {
-        for brake in [165, 173, 181, 187, 191, 193, 201, 389] {
+        for (brake, height) in [
+            (165, 0.2),
+            (173, 0.2),
+            (181, 0.2),
+            (187, 0.2),
+            (191, 0.2),
+            (193, 0.1),
+            (193, 0.2),
+            (193, 0.3),
+            (201, 0.2),
+            (350, 0.2),
+            (389, 0.2),
+        ] {
             let (mut world, mut driver) = level_ground()?;
             world.add_box(
-                Pose3::from_translation(Vec3::new(0., 0.09, -5.6)),
-                Vec3::new(1.4, 0.11, 1.6),
+                Pose3::from_translation(Vec3::new(0., height * 0.5 - 0.01, -5.6)),
+                Vec3::new(1.4, height * 0.5 + 0.01, 1.6),
                 BodyKind::Fixed,
             )?;
             let mut actor = Traveller::new(0.);
             let mut position = Vec3::ZERO;
+            let mut released = position;
             for tick in 0..brake + 75 {
                 let input = MotionInput {
                     axes: [0., if tick < brake { WALK / 3.3 } else { 0. }],
                     ..Default::default()
                 };
+                if tick == brake {
+                    released = position;
+                }
+                let input = actor.balance(&world, position, &driver, input);
                 let step = driver.step(&world, &mut position, input, None, |_| true);
                 actor.advance(&world, position, &driver, step, false)?;
                 if tick < brake {
                     continue;
                 }
+                assert!((released.z() - position.z()).abs() < 0.36);
                 let gaps = boot_gaps(&actor, &world, position)?;
+                if tick >= brake + 55 {
+                    // A stationary capsule on the rounded corner can have
+                    // two locked feet entirely ahead of its centre of mass.
+                    let distance = -position.z();
+                    let correct_tread = match brake {
+                        165 | 173 => distance < 3.79,
+                        350 | 389 => distance > 7.38,
+                        _ => (4.045..4.25).contains(&distance),
+                    };
+                    assert!(
+                        correct_tread,
+                        "brake {brake} height {height} stopped at {distance}"
+                    );
+                    let pelvis = actor.pose().joint(0).unwrap()[3];
+                    let center = distance + pelvis[2];
+                    let mut front = f32::NEG_INFINITY;
+                    let mut rear = f32::INFINITY;
+                    for (foot, stance) in actor.feet().feet().zip(actor.stance) {
+                        let toe = actor.pose().joint(stance.toe).unwrap()[3];
+                        let ball = distance + toe[2];
+                        let heel = -foot.sole.z() + (-foot.sole.z() - ball) * 0.4;
+                        // Only credit the part of the sole above this tread.
+                        let top = (4.0..7.2).contains(&distance);
+                        front = front.max(if top { ball.min(7.2) } else { ball });
+                        rear = rear.min(if top { heel.max(4.) } else { heel });
+                    }
+                    assert!(
+                        rear + 0.015 < center && center < front - 0.015,
+                        "brake {brake} height {height} support {rear}..{front} center {center}"
+                    );
+                }
                 for (foot, gap) in actor.feet().feet().zip(gaps) {
                     assert!(gap > -0.012, "brake {brake} tick {tick} gap {gap}");
                     if tick >= brake + 55 {

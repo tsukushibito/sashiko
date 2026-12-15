@@ -342,7 +342,11 @@ impl Game {
             sprint: i.run,
             jump: i.jump,
             dodge: i.dodge,
+            ..Default::default()
         };
+        let intent = self
+            .traveller
+            .balance(&self.world.physics, self.player, &self.motion, intent);
         let resolved = self.motion.step(
             &self.world.physics,
             &mut self.player,

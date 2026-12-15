@@ -185,6 +185,7 @@ fn traveller_action_heap() -> Result<()> {
             dodge: t == 148,
             ..Default::default()
         };
+        let input = actor.balance(&world, position, &driver, input);
         let delta = driver.step(&world, &mut position, input, None, |_| true);
         actor.advance(&world, position, &driver, delta, t == 188)?;
         jump |= actor.state() == TravelState::Airborne;

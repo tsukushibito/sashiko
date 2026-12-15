@@ -1,5 +1,5 @@
 //! Place both boots on the current terrain, independently of gait locks.
-use super::{EASY_RUN, MotionSettings, Result, WALK};
+use super::{EASY_RUN, MotionSettings, Result, WALK, stop::Placement};
 use sashiko::{
     animation::{ContactWindow, FootContact, FootSupport, FootTarget, MotionSet, PoseWorkspace},
     math::{Pose3, Rotation3, Vec3},
@@ -270,6 +270,7 @@ pub(super) struct Track {
     previous: Option<Vec3>,
     advance: Vec3,
     crossing: bool,
+    transfer: f32,
     floor: Option<f32>,
 }
 
@@ -524,12 +525,28 @@ impl Track {
     }
 }
 
+impl Placement {
+    fn support(&self, world: &PhysicsWorld, ground: Surface, transfer: f32) -> Option<Surface> {
+        if ground.id == self.surface && (ground.point.y() - self.point.y() - 0.0045).abs() < 0.009 {
+            return Some(ground);
+        }
+        // A planted boot can stay behind as the sampled toe reaches
+        // the next riser. Recheck the actual pinned tread in that case.
+        if transfer == 1. && self.weight >= 1. {
+            return cast(world, self.point)
+                .filter(|h| h.id == self.surface && (h.point.y() - self.point.y()).abs() < 0.009);
+        }
+        None
+    }
+}
+
 impl Footbase {
     pub(super) fn target(
         &self,
         sole: Vec3,
         world: &PhysicsWorld,
         track: &mut Track,
+        placement: Option<Placement>,
     ) -> Option<FootTarget<ColliderId>> {
         if !self.supported {
             // A jump or dodge may change direction away from the last step.
@@ -584,7 +601,7 @@ impl Footbase {
         // including the latter half of a sideways or backwards stance.
         let drop = smooth((-height(ground, self.body) - 0.015) / 0.05);
         let approach = drop.max(smooth((grade - 0.12) / 0.15)) * self.approach;
-        let dy = lift.max(0.) + lift.clamp(-0.25, 0.) * self.lower.max(approach);
+        let mut dy = lift.max(0.) + lift.clamp(-0.25, 0.) * self.lower.max(approach);
         let planted = sole + stride;
         ground.point = planted + Vec3::Y * (height(ground, planted) + 0.0045);
         // Reserve the last six centimetres of the pelvis range for ledges.
@@ -600,14 +617,41 @@ impl Footbase {
         } else {
             ((depth - 0.025).max(0.) * self.approach, self.weight)
         };
+        let mut compression = self.flex + slope.max(step);
+        let mut weight = if track.crossing { 0. } else { weight };
+        // A step can reach the upper tread late. Start the blend when
+        // each shoe actually clears the lip, even if the body is already
+        // over it. Preserve toe clearance until the swing foot comes down.
+        if let Some(goal) = placement
+            && self.supported
+            // Wait inside the IK solver's 43 cm reach gate. Advancing
+            // the fade outside it would acquire a full lock in one tick.
+            && (sole - goal.point).length() < 0.40
+            && let Some(surface) = goal.support(world, ground, track.transfer)
+        {
+            ground = surface;
+            track.transfer = (track.transfer + 0.125).min(1.);
+            let w = smooth(goal.weight.min(track.transfer));
+            if w > 0. {
+                ground.point = goal.point + Vec3::Y * 0.0045;
+                weight = w;
+                if goal.swing {
+                    dy += 0.055 * 4. * w * (1. - w);
+                }
+                // Keep some knee flexion through the final weight transfer.
+                compression = compression.max(0.025);
+            }
+        } else {
+            track.transfer = 0.;
+        }
         Some(FootTarget::Roll {
             pivot,
             rotation,
             translation: stride + Vec3::Y * dy,
             contact: self.supported.then_some(FootContact {
                 support: ground,
-                weight: if track.crossing { 0. } else { weight },
-                compression: self.flex + slope.max(step),
+                weight,
+                compression,
             }),
         })
     }
