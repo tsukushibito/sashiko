@@ -47,23 +47,40 @@ fn neighbours([x, z]: Point) -> [Point; 4] {
 }
 
 impl TerrainRules {
+    // Interpolation and smoothing also read adjacent samples. A project may
+    // back the base function with a finite array covering only this grid.
+    fn bounded_base(self, bounds: [Point; 2], p: Point) -> f32 {
+        (self.base)(std::array::from_fn(|i| {
+            p[i].clamp(bounds[0][i], bounds[1][i])
+        }))
+    }
+
     pub(super) fn brush(
         self,
         grid: &Grid,
         samples: &mut Vec<Sample>,
         stroke: Stroke,
     ) -> Result<(), String> {
-        let mut terrain = TerrainEdits::from_samples(std::mem::take(samples))?;
+        let bounds = grid.lattice_bounds().map_err(|e| e.to_string())?;
         let step = f32::from(grid.step_m);
+        let center = stroke.center.map(|v| v / step);
+        if center
+            .iter()
+            .enumerate()
+            .any(|(i, c)| !(f32::from(bounds[0][i])..=f32::from(bounds[1][i])).contains(c))
+        {
+            return Err("brush center outside terrain".into());
+        }
+        let mut terrain = TerrainEdits::from_samples(std::mem::take(samples))?;
         let changed = terrain.apply(
             Stroke {
-                center: stroke.center.map(|v| v / step),
+                center,
                 radius: stroke.radius / step,
                 ..stroke
             },
             self.capacity,
             self.max_cm,
-            self.base,
+            |p| self.bounded_base(bounds, p),
             |p| grid.owner(p, true).is_ok() && (self.editable)(p),
         )?;
         if !changed {

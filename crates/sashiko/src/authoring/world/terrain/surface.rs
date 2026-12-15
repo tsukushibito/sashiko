@@ -53,9 +53,7 @@ impl Surface {
         // The positive neighbour has zero weight at the far edge. Even
         // in that case the project callback may only see valid addresses.
         let y = self.terrain.height(xz.map(|c| c / self.step), |p| {
-            (self.rules.base)(std::array::from_fn(|i| {
-                p[i].clamp(self.bounds[0][i], self.bounds[1][i])
-            }))
+            self.rules.bounded_base(self.bounds, p)
         });
         if !y.is_finite() {
             return Err(io::Error::other("invalid survey height"));
@@ -101,7 +99,7 @@ impl Surface {
 mod tests {
     use super::*;
     #[test]
-    fn survey_never_asks_the_project_for_an_out_of_bounds_sample() {
+    fn the_survey_and_brush_never_read_outside_the_project_grid() {
         let rules = TerrainRules {
             base: |[x, z]| {
                 assert!((-1..=1).contains(&x) && (-1..=1).contains(&z));
@@ -128,5 +126,21 @@ mod tests {
         for at in [[0., f32::INFINITY], [f32::NAN, 0.], [1., 8.]] {
             assert!(surface.measure(at).is_err());
         }
+        use crate::space::sculpt::{Brush, Stroke};
+        let smooth = Stroke {
+            center: [2., 2.],
+            radius: 1.,
+            strength: 1.,
+            brush: Brush::Smooth,
+        };
+        let mut points = Vec::new();
+        rules.brush(&grid, &mut points, smooth).unwrap();
+        assert_eq!(points, [([1, 1], -50)]);
+        let outside = Stroke {
+            center: [2.1, 2.],
+            ..smooth
+        };
+        assert!(rules.brush(&grid, &mut points, outside).is_err());
+        assert_eq!(points, [([1, 1], -50)]);
     }
 }

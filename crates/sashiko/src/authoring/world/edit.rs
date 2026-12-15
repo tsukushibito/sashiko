@@ -1,4 +1,4 @@
-//! The project supplies the terrain brush. Each operation has access to an
+//! The project supplies the terrain rules. Each operation has access to an
 //! owned draft and, only for individual edits, an immutable original index.
 use super::{Operation, OverrideTarget, Point, TerrainRules};
 use crate::asset::world::{
