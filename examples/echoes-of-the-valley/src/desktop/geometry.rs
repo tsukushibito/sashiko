@@ -391,68 +391,6 @@ fn meadow<'a>(
     cover_mesh(v, indices, size)
 }
 
-// Tapered trunk and staggered whorls. The two intersecting cards on each
-// branch use the dense central spray of the fir twig atlas.
-pub fn fir() -> Result<[MeshData; 2]> {
-    let mut v = Vec::new();
-    let mut idx = Vec::new();
-    let mut quad = |p: [Vec3; 4], n: Vec3, uv: [f32; 4]| {
-        let first = v.len() as u32;
-        let [l, t, r, b] = uv;
-        for (point, texcoord) in p.into_iter().zip([[l, b], [r, b], [r, t], [l, t]]) {
-            v.push(vert(point, n, texcoord));
-        }
-        idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-    };
-    let axis = |a: f32| Vec3::new(a.sin(), 0., a.cos());
-    for i in 0..10 {
-        let a = i as f32 * TAU / 10.;
-        let (u, w) = (axis(a), axis(a + TAU / 10.));
-        let base = Vec3::Y * -0.14;
-        let top = Vec3::Y * 2.72;
-        quad(
-            [
-                base + u * 0.097,
-                base + w * 0.097,
-                top + w * 0.012,
-                top + u * 0.012,
-            ],
-            u + w,
-            [a / TAU, 0., a / TAU + 0.1, 3.],
-        );
-    }
-    let trunk = MeshData::pbr(&v, &idx)?;
-    v.clear();
-    idx.clear();
-    let mut rng = variation(2183);
-    for level in 0..16 {
-        let t = level as f32 / 16.;
-        for spoke in 0..9 {
-            let a = spoke as f32 * TAU / 9. + level as f32 * 2.4 + rng() * 0.2;
-            let radial = axis(a);
-            let side = axis(a + PI * 0.5);
-            let base = Vec3::Y * (0.49 + 2.17 * t + 0.12 * rng());
-            let length = (0.99 - 0.83 * t) * (0.83 + 0.24 * rng());
-            let tip = base + radial * length + Vec3::Y * (0.3 * t - 0.23 * length);
-            let normal = (Vec3::Y * 0.72 + radial * 0.65).normalize_or_zero();
-            for cross in [side, (side * 0.48 + Vec3::Y * 0.72)] {
-                let span = cross * (length * 0.49);
-                let first = v.len() as u32;
-                for (p, uv) in [
-                    (base - span, [0.295, 0.78]),
-                    (base + span, [0.65, 0.78]),
-                    (tip + span, [0.65, 0.398]),
-                    (tip - span, [0.295, 0.398]),
-                ] {
-                    v.push(vert(p, normal, uv));
-                }
-                idx.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-            }
-        }
-    }
-    Ok([trunk, MeshData::pbr(&v, &idx)?])
-}
-
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];
     let mut idx = vec![];

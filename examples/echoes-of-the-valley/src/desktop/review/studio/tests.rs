@@ -498,7 +498,7 @@ impl Driver {
             .ok_or("route publication missing")?;
         assert_eq!(published.earthworks.as_ref().unwrap().routes.len(), 2);
         self.screen("published")?;
-        let (_, world) = crate::valley::world::open(&self.path.join("game/world"))?;
+        let (_, world) = crate::valley::world::open(&self.path.join("game"))?;
         walk(world, 190.)?;
         Ok(())
     }

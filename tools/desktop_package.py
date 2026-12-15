@@ -31,7 +31,9 @@ def notices(destination, game, features):
     flags = ["--locked", "--offline", "--features", features,
              "--manifest-path", str(game / "Cargo.toml")]
     tree = subprocess.check_output(
-        ["cargo", "tree", *flags, "--target", target, "-p", game.name, "--edges", "normal",
+        # --manifest-path already selects the package. Its Cargo name can
+        # differ from the directory containing the manifest.
+        ["cargo", "tree", *flags, "--target", target, "--edges", "normal",
          "--prefix", "none", "--format", "{p}"], cwd=ROOT, encoding="utf-8")
     included = {tuple(line.split()[:2]) for line in tree.splitlines()}
     info = json.loads(subprocess.check_output(

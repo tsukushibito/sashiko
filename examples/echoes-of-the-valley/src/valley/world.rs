@@ -20,6 +20,7 @@ pub struct Landscape {
     pub map: Arc<BiomeMap>,
     pub pages: LayerStack,
     pub peak: Population,
+    pub(crate) trees: super::trees::Forest,
 }
 impl PartialEq for Landscape {
     fn eq(&self, other: &Self) -> bool {
@@ -39,14 +40,16 @@ pub const MATERIALS: [&str; 5] = ["sand", "rock", "forest", "grass", "snow"];
 /// streamed into the same view (including both sides of a comparison).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Population {
-    pub props: usize,
+    /// Maximum simultaneous draws of generated props in any one cell,
+    /// including both sides of a screen-space LOD transition.
+    pub prop_draws: usize,
     pub grass: usize,
     pub flowers: usize,
 }
 impl Population {
     pub fn union(self, other: Self) -> Self {
         Self {
-            props: self.props.max(other.props),
+            prop_draws: self.prop_draws.max(other.prop_draws),
             grass: self.grass.max(other.grass),
             flowers: self.flowers.max(other.flowers),
         }
@@ -86,27 +89,34 @@ impl Landscape {
         let mut peak = Population::default();
         for i in 0..25 {
             let cell = [i % 5, i / 5];
-            let (mut props, mut grass, mut flowers) = (0, 0, 0);
+            let mut props = 0;
+            let mut population = Population::default();
             for g in map.generated(cell) {
                 if !(0.1..=4.).contains(&g.scale) {
                     return Err(io::Error::other("valley scatter scale outside 0.1..4"));
                 }
                 match map.rules()[g.rule as usize].asset.as_str() {
-                    "grass" => grass += 1,
-                    "flowers" => flowers += 1,
-                    _ => props += 1,
+                    "grass" => population.grass += 1,
+                    "flowers" => population.flowers += 1,
+                    asset => {
+                        // All rule assets were resolved above. Trees have two
+                        // parts at up to two LODs, rocks one at two, bushes three.
+                        props += 1;
+                        population.prop_draws += match super::Prop::from_asset(asset).unwrap() {
+                            super::Prop::Tree | super::Prop::Fir => 4,
+                            super::Prop::Boulder => 2,
+                            super::Prop::Bush => 3,
+                        };
+                    }
                 }
             }
+            let Population { grass, flowers, .. } = population;
             if props > PROP_LIMIT || grass > TUFTS || flowers > CLUSTERS {
                 return Err(io::Error::other(format!(
                     "scatter capacity exceeded in {cell:?}: props {props}/{PROP_LIMIT}, grass {grass}/{TUFTS}, flowers {flowers}/{CLUSTERS}"
                 )));
             }
-            peak = peak.union(Population {
-                props,
-                grass,
-                flowers,
-            });
+            peak = peak.union(population);
         }
         Ok(peak)
     }
@@ -132,7 +142,7 @@ impl Landscape {
     }
 }
 
-fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
+fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
     let mut layout = Layout::from_layers(&snapshot.layers)?;
     if let Some(map) = &snapshot.layers.biomes {
         let peak = Landscape::check(map)?;
@@ -165,6 +175,7 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
             routes: snapshot.layers.routes.clone(),
             peak,
             map: map.clone(),
+            trees: super::trees::Forest::load(map, assets)?,
             pages: LayerStack::new(archive, vec![roads])?,
         }));
     }
@@ -190,9 +201,9 @@ pub const LIMITS: Limits = Limits {
     placements: MAX_PLACEMENTS,
 };
 
-pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
-    let snapshot = Layers::open(root, &grid(), LIMITS)?;
-    Ok((snapshot.revision, from_snapshot(&snapshot)?))
+pub fn open(assets: &Path) -> io::Result<(Digest, Layout)> {
+    let snapshot = Layers::open(&assets.join("world"), &grid(), LIMITS)?;
+    Ok((snapshot.revision, from_snapshot(&snapshot, assets)?))
 }
 
 #[cfg(feature = "review-cli")]
@@ -284,11 +295,11 @@ pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
 }
 
 #[cfg(feature = "review")]
-pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
+pub fn snapshot(root: &Path, assets: &Path) -> io::Result<(Digest, Layout, Layers)> {
     let snapshot = Layers::open(root, &grid(), LIMITS)?;
     Ok((
         snapshot.revision,
-        from_snapshot(&snapshot)?,
+        from_snapshot(&snapshot, assets)?,
         snapshot.layers,
     ))
 }

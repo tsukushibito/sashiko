@@ -86,8 +86,16 @@ fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     };
     let base = compile("base", &project.source(), &[])?;
     let both = compile("both", &project.source(), &[road(190.), river(158.)])?;
-    let source = root.join("both/source");
-    let (revision, layout) = world::open(&root.join("both/world"))?;
+    let assets = root.join("both");
+    let source = assets.join("source");
+    // The headless project only needs the catalog of trunk radii. The GPU
+    // review runs this walk with the actual cooked prototypes.
+    let prototypes = crate::valley::trees::sample_prototypes();
+    std::fs::write(
+        assets.join("trees.json"),
+        serde_json::to_vec(&serde_json::json!({"version":1, "prototypes":prototypes}))?,
+    )?;
+    let (revision, layout) = world::open(&assets)?;
     assert_eq!(revision, both);
     let land = layout.landscape.as_ref().unwrap();
     let routes = land.routes.as_ref().unwrap();

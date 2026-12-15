@@ -971,6 +971,12 @@ fn play(
             "event loop exit {:?}",
             Snapshot::now().since(session.last_presented)
         );
+        // Native heap counters may allocate. Sample once, after the last
+        // frame observation and before streaming or scene teardown.
+        println!(
+            "renderer memory {}",
+            sashiko::profiling::renderer_memory(session.renderer.runtime_info())?
+        );
     }
     #[cfg(feature = "capture")]
     if let Some(sound) = &session.sound {

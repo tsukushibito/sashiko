@@ -25,7 +25,7 @@ Windows 11 x64 の短編三人称アクションです。すでに `echoes-of-th
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11〜3.12 を用意し、Git LFS のフォントと標準シェーダーを取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+Windows の Rust MSVC と Python 3.11〜3.12 を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.9"
@@ -33,7 +33,9 @@ python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
 
-[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形・植物には [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のゲーム用データに UI、シェーダー、旅人のメッシュとテクスチャ、[制作原本](#world-review)からクックしたワールドを反映するには `--ui-only` を指定します。旅人の骨格と使用する 11 動作は実行ファイルに含まれるので、動作を更新したときは再ビルドします。
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。以前の素材に `trees.json` がない場合や樹種の設定を編集した場合は、`prepare.py` を再実行してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
+
+[素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のゲーム用データに UI、シェーダー、旅人のメッシュとテクスチャ、[制作原本](#world-review)からクックしたワールドを反映するには `--ui-only` を指定します。旅人の骨格と使用する 11 動作は実行ファイルに含まれるので、動作を更新したときは再ビルドします。
 
 ```powershell
 python -B tools/echoes/package.py $run --with-editor
@@ -457,6 +459,8 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
 
 #### 区画の読み込みと解放を測る
+
+Windows の `memory-profiling` ビルドでは `--memory-start 370 --frames 450` のように指定すると、370 枚目の提示後から最終提示までの CPU 確保とネイティブ操作を数えます。終了時の `renderer memory` は、計測区間が終わってからリソース解放前に取得する 1 回の集計です。Vulkan の `vma_allocation_bytes` は割り当て分、`vma_block_bytes` は未使用領域も含む VMA のブロック合計です。
 
 Windows の `capture` ビルドでは `--stream-report ファイル名` で、予約のピークと終了時残量、資産別の要求・公開・取消・退役、推定ファイル量、受理済みの転送量、待ち時間、提示間隔を JSON に保存できます。検証時は専用の `--user` を指定してください。環境音の検証には使用可能な出力デバイスが必要です。`--mute` はミキサーと環境音の読み込みを省きます。
 

@@ -1,0 +1,421 @@
+//! Windows authoring host. Rebuilding the display list and GPU assets are
+//! explicit edit boundaries. An idle frame reuses both.
+mod editor;
+mod fields;
+mod geometry;
+mod input;
+mod panel;
+mod scene;
+
+use crate::studio::Studio;
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use editor::{Action, Editor, Mode};
+use input::Input;
+use panel::Panel;
+use sashiko::window::{NativeWindow, Presentation, WindowGame, WindowHost};
+use sashiko_renderer::{
+    WindowRenderer,
+    core::{
+        PresentOutcome,
+        runtime::{Runtime, RuntimeConfig},
+    },
+};
+use sashiko_vegetation::Design;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::{dpi::LogicalSize, event::MouseButton};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Resources {
+    shaders: PathBuf,
+    canvas: PathBuf,
+    font: PathBuf,
+}
+
+impl Resources {
+    fn locate() -> Self {
+        if let Some(bundle) = crate::packaged_assets() {
+            Self {
+                shaders: bundle.join("shaders"),
+                canvas: bundle.join("shaders"),
+                font: bundle.join("NotoSansJP-Regular.otf"),
+            }
+        } else {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .unwrap();
+            let source = repo.join("crates/sashiko-renderer");
+            Self {
+                shaders: source.join("standard-shaders"),
+                canvas: source.join("tests/fixtures/shaders"),
+                font: repo.join("examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf"),
+            }
+        }
+    }
+}
+
+pub fn command(base: Command) -> Command {
+    let cmd = base
+        .arg(Arg::new("vulkan").long("vulkan").action(ArgAction::SetTrue))
+        .arg(
+            Arg::new("exercise")
+                .long("exercise")
+                .action(ArgAction::SetTrue)
+                .help("Exercise preview replacement and all render modes"),
+        )
+        .arg(
+            Arg::new("view")
+                .long("view")
+                .value_parser(["tree", "bare", "skeleton", "light"])
+                .default_value("tree"),
+        )
+        .arg(
+            Arg::new("lod")
+                .long("lod")
+                .value_parser(clap::value_parser!(u8).range(0..=2))
+                .default_value("0"),
+        );
+    #[cfg(feature = "capture")]
+    let cmd = cmd.arg(
+        Arg::new("shot")
+            .long("shot")
+            .value_parser(clap::value_parser!(PathBuf)),
+    );
+    cmd
+}
+
+struct Session {
+    window: Arc<NativeWindow>,
+    size: [u32; 2],
+    renderer: WindowRenderer,
+    scene: scene::Scene,
+    editor: Editor,
+    panel: Panel,
+    frames: u64,
+    exercise: bool,
+    #[cfg(feature = "capture")]
+    shot: Option<(PathBuf, u64)>,
+}
+
+impl Session {
+    fn exercise(&mut self) -> Result<()> {
+        let action = match self.frames {
+            0 => Action::Pin,
+            2 => Action::Species(1),
+            5 => Action::Tab(fields::Tab::Curves),
+            8 => Action::Mode(Mode::Exposure),
+            11 => Action::Compare,
+            14 => Action::Mode(Mode::Skeleton),
+            17 => Action::Compare,
+            20 => Action::Tab(fields::Tab::Site),
+            23 => Action::Mode(Mode::Bare),
+            26 => Action::Lod(2),
+            29 => Action::Species(2),
+            32 => Action::Mode(Mode::Tree),
+            35 => Action::Undo,
+            38 => Action::Redo,
+            41 => Action::Lod(1),
+            44 => Action::Lod(0),
+            47 => Action::Reset,
+            _ => return Ok(()),
+        };
+        let e = &mut self.editor;
+        e.activate(action, sashiko_ui::Rect::UNIT, MouseButton::Left)
+            .map_err(|e| e.to_string())?;
+        let start = Instant::now();
+        while e.studio.busy {
+            e.poll().map_err(|e| e.to_string())?;
+            if start.elapsed() > Duration::from_secs(20) {
+                return Err("worker timeout".into());
+            }
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
+}
+
+impl WindowGame<Input> for Session {
+    type Error = Box<dyn std::error::Error>;
+    fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
+        self.size = size;
+        self.editor.dirty = true;
+        self.renderer.resize(size, self.scene.assets())?;
+        Ok(())
+    }
+    fn update(&mut self, input: &mut Input, _: Duration) -> Result<()> {
+        if self.exercise {
+            self.exercise()?;
+        } else {
+            input.apply(&self.window, &mut self.panel, &mut self.editor)?;
+        }
+        let e = &mut self.editor;
+        if let Err(err) = e.poll() {
+            e.report(err);
+        }
+        let logical = input::logical(&self.window);
+        self.renderer
+            .set_camera(scene::camera(e, self.size, logical)?.camera);
+        if e.dirty {
+            self.panel.prepare(e, logical)?;
+            self.scene.prepare(&mut self.renderer, &self.panel, e)?;
+            e.dirty = false;
+        }
+        Ok(())
+    }
+    fn draw(&mut self) -> Result<Presentation> {
+        let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.scene.draw(frame, &self.panel);
+        #[cfg(feature = "capture")]
+        let result = if self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames)
+            && self.renderer.capture_available()
+        {
+            self.renderer.draw_with_capture(
+                self.frames,
+                sashiko_renderer::CapturePlane::DisplayColor,
+                draw,
+            )?
+        } else {
+            self.renderer.draw(draw)?
+        };
+        #[cfg(not(feature = "capture"))]
+        let result = self.renderer.draw(draw)?;
+        Ok(match result {
+            PresentOutcome::Presented { .. } => {
+                #[cfg(feature = "capture")]
+                if let Some((path, n)) = &self.shot
+                    && *n == self.frames
+                {
+                    capture(&mut self.renderer, path, *n)?;
+                }
+                Presentation::Presented(Instant::now())
+            }
+            PresentOutcome::RecreateRequired => Presentation::Resize,
+            _ => Presentation::Retry,
+        })
+    }
+    fn presented(&mut self, _: Duration) {
+        self.frames += 1;
+    }
+}
+
+#[cfg(feature = "capture")]
+fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
+    if !renderer.wait_idle(Duration::from_secs(15))? {
+        return Err("capture timeout".into());
+    }
+    let c = renderer.take_capture()?.ok_or("missing capture")?;
+    if c.tag != tag {
+        return Err("stale capture".into());
+    }
+    let srgb: [u8; 256] = std::array::from_fn(|i| {
+        let x = i as f32 / 255.;
+        let s = if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        };
+        (s * 255.).round() as u8
+    });
+    let rgba = c
+        .bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, _]| [srgb[r as usize], srgb[g as usize], srgb[b as usize], 255])
+        .collect::<Vec<_>>();
+    crate::texture::save_png(
+        path,
+        c.extent[0] as usize,
+        c.extent[1] as usize,
+        rgba.as_flattened(),
+    )
+    .map_err(|e| e.to_string().into())
+}
+
+fn open(
+    d: Design,
+    materials: PathBuf,
+    out: &Path,
+    args: &ArgMatches,
+) -> Result<(WindowHost<Input>, Session, Option<usize>)> {
+    let studio = Studio::new(d, materials).map_err(|e| e.to_string())?;
+    let mut editor = Editor::new(studio, out.to_owned());
+    editor.lod = *args.get_one::<u8>("lod").unwrap() as usize;
+    editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
+        "bare" => Mode::Bare,
+        "skeleton" => Mode::Skeleton,
+        "light" => Mode::Exposure,
+        _ => Mode::Tree,
+    };
+    let exercise = args.get_flag("exercise");
+    let limit = exercise.then_some(52);
+    #[cfg(feature = "capture")]
+    let shot = args.get_one::<PathBuf>("shot").cloned();
+    #[cfg(feature = "capture")]
+    let limit = limit.or_else(|| shot.is_some().then_some(1));
+    let host = WindowHost::open(
+        "Sashiko   /   樹形スタジオ",
+        [1500, 920],
+        Input::default(),
+        Duration::from_secs(15),
+    )?;
+    let window = host.window();
+    window.set_min_inner_size(Some(LogicalSize::new(panel::MIN[0], panel::MIN[1])));
+    let size = window.inner_size().into();
+    let logical = input::logical(&window);
+    let backend = if args.get_flag("vulkan") {
+        RuntimeConfig::Vulkan(Default::default())
+    } else {
+        RuntimeConfig::D3D12(Default::default())
+    };
+    let resources = Resources::locate();
+    let (mut scene, mut renderer) = scene::Scene::new(
+        &resources,
+        window.clone(),
+        backend,
+        scene::camera(&editor, size, logical)?,
+        &editor.shown().maps,
+    )?;
+    let mut panel = Panel::new(&resources.font)?;
+    panel.prepare(&editor, logical)?;
+    scene.prepare(&mut renderer, &panel, &editor)?;
+    editor.dirty = false;
+    #[cfg(feature = "capture")]
+    if shot.is_some() {
+        renderer.prepare_capture(scene.assets(), false)?;
+    }
+    let session = Session {
+        window,
+        size,
+        renderer,
+        scene,
+        editor,
+        panel,
+        frames: 0,
+        exercise,
+        #[cfg(feature = "capture")]
+        shot: shot.map(|p| (p, limit.unwrap() as u64 - 1)),
+    };
+    Ok((host, session, limit))
+}
+
+impl Session {
+    fn close(self) -> Result<()> {
+        let mut runtime = self.renderer.into_runtime()?;
+        self.scene.close(&mut runtime)?;
+        validation(runtime)
+    }
+}
+
+pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
+    let (host, mut session, limit) = open(d, materials, out, args)?;
+    let result = host.run(&mut session, limit, Duration::from_secs(60));
+    let frames = session.frames;
+    session.close()?;
+    result?;
+    println!("{frames} frames presented");
+    Ok(())
+}
+
+fn validation(runtime: Runtime) -> Result<()> {
+    let strict = cfg!(feature = "development-validation");
+    if let Some(vk) = runtime.as_vulkan() {
+        let monitor = vk.validation_monitor();
+        drop(runtime);
+        let r = monitor.report();
+        if !r.is_clean()
+            || strict
+                && (r.core_validation != Some(true) || r.synchronization_validation != Some(true))
+        {
+            return Err(format!("{r:#?}").into());
+        }
+    } else if let Some(dx) = runtime.as_d3d12() {
+        let monitor = dx.validation_monitor();
+        drop(runtime);
+        let r = monitor.snapshot();
+        if !r.is_clean()
+            || strict
+                && !(r.debug_layer_enabled && r.gpu_based_validation_enabled && r.teardown_checked)
+        {
+            return Err(format!("{r:#?}").into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "memory-profiling"))]
+mod tests {
+    use super::*;
+    use sashiko_renderer::core::measurement::{CountingAllocator, NativeEvent, Snapshot};
+    use std::alloc::System;
+
+    #[global_allocator]
+    static HEAP: CountingAllocator<System> = CountingAllocator::new(System);
+
+    #[test]
+    #[ignore = "requires a real GPU, the source assets and a dedicated test process"]
+    fn steady_preview() -> Result<()> {
+        let mut args = vec!["vegetation", "edit", "--out", "."];
+        match std::env::var("SASHIKO_VEGETATION_API")?.as_str() {
+            "vulkan" => args.push("--vulkan"),
+            "d3d12" => {}
+            _ => return Err("expected d3d12 or vulkan".into()),
+        }
+        let parsed = crate::command().try_get_matches_from(args)?;
+        let (mut host, mut session, _) = open(
+            Design::preset("keyaki")?,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("materials"),
+            Path::new("."),
+            parsed.subcommand_matches("edit").unwrap(),
+        )?;
+        // Pump native events separately. Use fixed inputs so moving the OS
+        // pointer can't change a control or rebuild the UI during the sample.
+        let mut input = Input::default();
+        let dt = Duration::from_secs_f32(1. / 60.);
+        let mut totals = [Snapshot::default(); 2];
+        for (moving, total) in [false, true].into_iter().zip(&mut totals) {
+            for frame in 0..72 {
+                host.pump(Duration::ZERO);
+                if host.closed() {
+                    return Err("preview closed early".into());
+                }
+                if let Some(size) = host.take_resize() {
+                    session.resize(size, false)?;
+                }
+                let before = Snapshot::now();
+                if moving {
+                    session.editor.orbit.yaw += 0.025;
+                }
+                session.update(&mut input, dt)?;
+                let start = Instant::now();
+                loop {
+                    match session.draw()? {
+                        Presentation::Presented(_) => break,
+                        Presentation::Resize => return Err("unexpected resize".into()),
+                        Presentation::Retry => std::thread::yield_now(),
+                    }
+                    if start.elapsed() > Duration::from_secs(30) {
+                        return Err("preview timed out".into());
+                    }
+                }
+                session.presented(dt);
+                if frame >= 8 {
+                    total.accumulate(Snapshot::now().since(before));
+                }
+            }
+        }
+        session.close()?;
+        for (mode, mut total) in ["idle", "orbit"].into_iter().zip(totals) {
+            eprintln!("{mode} (64 frames): {total:?}");
+            // Resetting an existing pool is allowed. All other counters,
+            // including deallocations and overflow, must remain clear.
+            total.native[NativeEvent::Reset as usize] = 0;
+            assert_eq!(total, Snapshot::default(), "{mode}");
+        }
+        Ok(())
+    }
+}

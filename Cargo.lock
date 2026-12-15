@@ -2773,6 +2773,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-vegetation"
+version = "0.1.0"
+dependencies = [
+ "sashiko-math",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sashiko-vegetation-studio"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "png",
+ "sashiko",
+ "sashiko-renderer",
+ "sashiko-ui",
+ "sashiko-ui-renderer",
+ "sashiko-vegetation",
+ "serde",
+ "serde_json",
+ "sha2",
+ "winit",
+]
+
+[[package]]
 name = "sashiko-vfx"
 version = "0.1.0"
 dependencies = [

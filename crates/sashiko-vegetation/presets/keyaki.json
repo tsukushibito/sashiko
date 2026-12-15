@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "species": {
+    "name": "ケヤキ",
+    "material": "keyaki",
+    "maturity": 30,
+    "extension_m": [
+      0.66,
+      0.79,
+      0.59,
+      0.41,
+      0.29
+    ],
+    "apical_control": [
+      0.92,
+      0.51,
+      0.27,
+      0.16,
+      0.12
+    ],
+    "lateral_buds": 3,
+    "first_branch": 5,
+    "divergence_deg": 137.5,
+    "angle_deg": 51,
+    "ramification": 0.78,
+    "lateral_scale": 0.96,
+    "crookedness": 0.17,
+    "phototropism": 0.48,
+    "gravitropism": 0.046,
+    "flexibility": 0.46,
+    "shade_tolerance": 0.55,
+    "twig_radius_m": 0.009,
+    "leaf_span_m": 0.91,
+    "leaf_density": 2.22,
+    "bark_tile_m": 0.9
+  },
+  "environment": {
+    "habitat": "open",
+    "sun": [
+      0.35,
+      1,
+      -0.22
+    ],
+    "neighbour_distance_m": 4.8,
+    "obstacles": []
+  },
+  "growth": {
+    "seed": 42,
+    "age": 24,
+    "voxel_m": 0.42,
+    "max_segments": 16384,
+    "simulation": "full"
+  }
+}

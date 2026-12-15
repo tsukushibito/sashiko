@@ -224,7 +224,16 @@ impl Layout {
         for item in &self.items {
             let p = self.position(*item);
             if id(p) == cell
-                && let Some((center, half)) = prop_bounds(item.prop, p, item.size(), item.yaw())
+                && let Some((center, half)) = prop_bounds(
+                    item.prop,
+                    p,
+                    item.size(),
+                    item.yaw(),
+                    self.landscape
+                        .as_ref()
+                        .filter(|_| item.prop == Prop::Fir)
+                        .map(|l| l.trees.authored_radius),
+                )
             {
                 bodies.push(
                     physics
