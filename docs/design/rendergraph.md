@@ -726,6 +726,8 @@ CPU で描画コマンドを作れる時点は、その入力が揃った時点�
 
 `SharedJobs` はホストが用意した一つの `JobSystem` を共有する。標準パイプラインはワールド AABB、カメラ可視性、各カスケードの候補、透明物のソートキーをオブジェクトごとの領域に記録する。影履歴の判定と描画宣言はこの結果を共有する。カメラ外の物体も影を落とす可能性があるため、影候補はカメラと独立に判定する。資源インポート、影履歴の更新、最終的な描画順はホストが管理する。並行する別の Graph が同じチームを使っていれば、その呼出元で処理を進める。
 
+標準パイプラインの不透明面は、可視性の判定後に[カメラ手前から順に並べる](#standard-depth)。元のオブジェクト配列、選択、前フレームの変換、影の更新判定には元の添字を使う。
+
 Unreal Engineも、パスごとの描画準備と、可視描画数・コア数に応じたパス内の記録を別のジョブにしている。Khronosのサンプルは、独立した記録先をワーカーに渡し、バッチが小さくなると呼び出し費用が増えることを示す。標準Rendererでもシーン分類、Graph登録、ネイティブ記録を個別に切り替え、完了FPSとフレーム間隔のp95で判断する。[Unreal Engine Mesh Drawing Parallelism](https://dev.epicgames.com/documentation/en-us/unreal-engine/mesh-drawing-pipeline-in-unreal-engine)・[Khronos Command Buffer Usage](https://docs.vulkan.org/samples/latest/samples/performance/command_buffer_usage/README.html)
 
 標準ビューに `prepare_jobs` を設定すると、長い同一プログラムの描画列を最大3,125件の均等な連続バッチに分ける。ネイティブ記録には4人以上のチームを使う。Vulkanは対象8バッチかつ計25,000描画、D3D12は16バッチかつ計50,000描画から分担する。短いバッチ（1,563描画未満）はこの判定から除く。D3D12ではbundleで扱えるバインディングを持つ描画が対象となる。記録先は同時実行枠ごとに64バッチ分を準備する。低レベルのAPIではホストが別の予算や粒度を設定できる。[専用シーンの結果と計測環境](../verification/current.md#standard-renderer-jobs)
@@ -1113,6 +1115,22 @@ Unlit Forwardは1×を扱う。PBR Forward／Forward+は1×でシーンのD32深
 Graphのdepthアクセスは保守的なattachment read/writeのままであり、read-only同期の最適化を主張しない。
 Loadは初期化済み内容を保持し、Clearは0 drawでも初期化する。Discardや不十分な描画被覆を初期化済みにはしない。
 未初期化LoadとStore Discard後のreadは通常のGraph構築／compile契約で拒否する。
+
+<a id="standard-depth"></a>
+
+#### 標準カメラの深度と描画順
+
+[標準パイプライン](../../crates/sashiko-renderer/src/pipeline.rs)の `GeometryPrograms::Standard` は Forward+ を選ぶ。ウィンドウ、ヘッドレスの標準カメラ、`RendererSetup::standard` に適用する。局所光源の容量があるときだけ標準のシェーダーライブラリからタイル判定用のプログラムを準備する。入力光源が空のフレームではタイル生成を省く。明示的な Forward、Forward+、Deferred も選べる。
+
+`StandardConfig::new` は次の 3 項目を有効にする。設定の変更は準備時に行う。
+
+1. `front_to_back` は不透明面とアルファマスク面のワールド AABB のうち、視線方向に最も手前の点をカメラから測る。[24 m ごとの帯](../../crates/sashiko-renderer/src/pipeline/batching.rs)に分け、同じ帯では材質、メッシュ、先頭インデックス、入力順で並べる。カメラをまたぐものは最初の帯へ、境界不明のものは末尾へ入力順に置く。描画系ごとに列が分かれ、各三角形やメッシュレットの厳密な深度順は保証しない。半透明面は奥から手前へ並べる。
+2. `batch_instances` は可視判定後に隣り合う単一のモデル描画で、頂点・インデックスバッファ、範囲、PBR 材質が同じものをまとめる。カメラと太陽の各カスケードは別々に処理する。変換列が連続なら元の範囲を使い、飛びがあれば予約済み変換表の空きに順番どおり写す。空きが足りなければ個別の命令を残す。ページ境界で分割し、統合前の命令数を超えない。世界座標の頂点、個別のライトマップ、半透明、専用の光学パラメーターを使う肌と眼の色描画はまとめない。
+3. `depth_prepass` は Forward と Forward+ の不透明面とマスク面を対象にする。通常の PBR、ライトマップ付き PBR、肌、眼、組み込みの頂点カラー材質を含む。カメラから見える対象があるときだけ `scene_depth` で D32 を 1 にクリアし、LESS で書いて保存する。`scene_opaque` は同じ D32 をロードし、対象面は LESS_OR_EQUAL でテストして書き込みを省く。無効時は色のパスでクリア、テスト、書き込みを行う。1×、4× とも深度画像は 1 枚で、サンプル数は色と一致させる。間接影用の半解像度受影面は独立の深度を持つ。
+
+独自の頂点変形や切り抜きを持ち得るカスタム材質、追加の草のレイヤー、半透明面には自動で深度プリパスを付けない。Deferred は G-buffer の書き込みを使う。低水準の `pbr::Config::display` では `depth_prepass` を明示的に選ぶ。直接構築するカスタムプログラムと Deferred では指定を拒否する。シェーダープロファイルの `geometry[].depth_prepass` は標準パイプラインと同じ既定値で、低水準の利用側が省くときは `false` を指定できる。
+
+画面上の重なりが大きいワールドでは、隠れた部分で重い材質や照明を評価する量を減らせる。頂点処理、マスクのサンプル、深度の保存とロードが増えるため、見通しのよい場面も比較する。[深度の一致条件](vulkan.md#camera-depth)・[密度別の計測](../verification/current.md#forest-density)
 
 `passes::opaque`は渡されたdraw順を維持し、alphaは出力へ格納する。
 PBR Forwardは不透明・マスク描画の後にalpha blendを行い、透明な描画の順序は入力に従う。

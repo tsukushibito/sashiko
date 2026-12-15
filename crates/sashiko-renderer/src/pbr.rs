@@ -92,6 +92,9 @@ pub struct Config {
     /// Standard SDR output. Omit it for HDR-only or application-defined output.
     pub output: Option<OutputPrograms>,
     pub samples: SampleCount,
+    /// Prime camera depth with opaque and alpha-tested standard PBR draws.
+    /// Applies to Forward and Forward+, including static lightmapped surfaces.
+    pub depth_prepass: bool,
     pub camera_storage: CameraStorage,
 }
 
@@ -105,6 +108,7 @@ impl Config {
             shadows: None,
             output: Some(output),
             samples: SampleCount::X1,
+            depth_prepass: false,
             camera_storage: CameraStorage::Transient,
         }
     }
@@ -187,6 +191,7 @@ pub struct PreparedView {
     pub(crate) shadow_mode: IndirectShadowMode,
     data: view::ViewData,
     pub(crate) sort_direction: [f64; 3],
+    pub(crate) sort_origin: [f32; 3],
     culling: Option<ViewCulling>,
     uniform: [u8; CAMERA_BYTES],
     pub(crate) pre_exposure: f32,
@@ -233,6 +238,7 @@ impl PreparedView {
         uniform[460..464].copy_from_slice(&environment.diffuse_lighting.uniform()?.to_le_bytes());
         Ok(Self {
             sort_direction: view.forward(),
+            sort_origin: view.eye(),
             virtual_input: None,
             uniform,
             pre_exposure: view.pre_exposure,

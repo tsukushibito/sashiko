@@ -67,7 +67,7 @@ macro_rules! descriptor {
 }
 
 macro_rules! tier_programs {
-    ($name:ident, $tier:expr, $vertex:literal, $gbuffer:literal, $shadow:literal) => {
+    ($name:ident, $tier:expr, $vertex:literal, $gbuffer:literal, $shadow:literal, $depth:literal) => {
         pub(super) mod $name {
             use super::*;
 
@@ -117,6 +117,8 @@ macro_rules! tier_programs {
             );
             pub(in crate::passes::pbr) static CASCADE: RasterProgramDescriptor =
                 descriptor!(SHADOW, 5, $tier, $shadow, "shadow_transformed", 8);
+            pub(in crate::passes::pbr) static CAMERA_DEPTH: RasterProgramDescriptor =
+                descriptor!(SHADOW, 5, $tier, $depth, "depth_transformed", 4);
         }
     };
 }
@@ -126,23 +128,25 @@ tier_programs!(
     InstanceTier::Small,
     "pbr_transformed_small",
     "gbuffer_transformed_small",
-    "shadow_transformed_small"
+    "shadow_transformed_small",
+    "depth_transformed_small"
 );
 tier_programs!(
     full,
     InstanceTier::Full,
     "pbr_transformed",
     "gbuffer_transformed",
-    "shadow_transformed"
+    "shadow_transformed",
+    "depth_transformed"
 );
 
 macro_rules! character_programs {
     ($scope:ident, $tier:expr, $vertex:literal) => {
-        mod $scope {
+        pub(super) mod $scope {
             use super::*;
-            pub(super) static SUN: RasterProgramDescriptor =
+            pub(in crate::passes::pbr) static SUN: RasterProgramDescriptor =
                 descriptor!(OPAQUE, 22, $tier, $vertex, "character", 32);
-            pub(super) static ALL: RasterProgramDescriptor = descriptor!(
+            pub(in crate::passes::pbr) static ALL: RasterProgramDescriptor = descriptor!(
                 REFERENCE_OPAQUE,
                 24,
                 $tier,
@@ -150,7 +154,7 @@ macro_rules! character_programs {
                 "character_all_lights",
                 32
             );
-            pub(super) static TILED: RasterProgramDescriptor = descriptor!(
+            pub(in crate::passes::pbr) static TILED: RasterProgramDescriptor = descriptor!(
                 TILED_OPAQUE,
                 25,
                 $tier,
@@ -233,6 +237,13 @@ pub(crate) fn transformed_programs(tier: InstanceTier, technique: TransformTechn
     }
 }
 
+pub(crate) fn model_depth_program(tier: InstanceTier) -> ManagedRasterProgram {
+    import(match tier {
+        InstanceTier::Small => &small::CAMERA_DEPTH,
+        InstanceTier::Full => &full::CAMERA_DEPTH,
+    })
+}
+
 /// Forward PBR Program with one 1,024-record transform page at the bound offset.
 pub const fn transformed_opaque_program() -> ManagedRasterProgram {
     import(&full::FORWARD)
@@ -246,7 +257,7 @@ pub const fn transformed_shadow_program() -> ManagedRasterProgram {
 const fn import(descriptor: &'static RasterProgramDescriptor<'static>) -> ManagedRasterProgram {
     // SAFETY: Only the fixed variants above use this helper. Each VS clamps
     // both index terms before adding, and its 96-byte record and fixed row
-    // or parity loads fit the matching initialized prefix. Shadow also clamps
+    // or parity/LOD loads fit the matching initialized prefix. Shadow also clamps
     // the camera cascade index. Character controls are inline vertex inputs,
     // never offsets into another resource. The character fragment uses the
     // same camera, four texture slots, and lighting bindings as opaque PBR.
@@ -403,6 +414,17 @@ mod tests {
                 ),
                 include_str!(
                     "../../../tests/fixtures/reflection/pbr_transformed.vert.reflection.txt"
+                ),
+                &[0][..],
+                InstanceTier::Full,
+            ),
+            (
+                model_depth_program(InstanceTier::Full),
+                include_str!(
+                    "../../../tests/fixtures/reflection/depth_transformed.vert.spirv-reflection.json"
+                ),
+                include_str!(
+                    "../../../tests/fixtures/reflection/depth_transformed.vert.reflection.txt"
                 ),
                 &[0][..],
                 InstanceTier::Full,

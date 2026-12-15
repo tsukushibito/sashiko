@@ -1,6 +1,6 @@
 {
-  "input_sha256": "92b5f5b78c17ba6e536cfec04c2f1b20a52255292d5a1907ef69f842b74f0874",
-  "wgsl_sha256": "f8636d41bae3713675075cc376b48498864a2b6a5bf3ad6a87ec87a2645c11ee",
+  "input_sha256": "1f6d7cddea192130683e4edb710e72ca9c88771e4be13201bde016e91d55861c",
+  "wgsl_sha256": "df8f6d0d14b5f278aa5fb96d91ef7a09f8e3816223fccf37e4de90b7770a2daa",
   "standard_modules": {
     "ao_compact_half_pbr_indirect_shadow.frag": "e3c9b63d6da935f9e0af6912d24bb6221ef93645067aaf37e350b98ff25db978",
     "ao_compact_half_pbr_transformed_indirect_shadow.frag": "16e90a92e10fa856c9ee3e3978843baf146c197be39e07fd85fab6f60710c160",
@@ -61,6 +61,10 @@
     "compact_pbr_transformed_indirect_shadow.frag": "ba4bbeb0b7bfe384feea63b85bcd3f34a68c78edee6e9e4ecd5f9d084ab174b0",
     "deferred_lighting.frag": "9c5f3004022993b24dc59d517846d5d0e9dffb0289401b2122fa6b22c7af5847",
     "deferred_local_lights.frag": "a5798885c19e9e2118ecd1c6cc55108123e510614a73993bd85e5980d646696b",
+    "depth.vert": "fcb2fbe596cdb24d278188b38db3001942b5b86e560d8ebab1371c9f727e864d",
+    "depth_transformed.frag": "d802e63423c41b4eece61167c7253016040585212ee464ba5000acd96fced110",
+    "depth_transformed.vert": "ccb402c6dd1fb6857ad78b1c50a2b457b2e8c4cf5d29fcbf99e3a8d3516a6ace",
+    "depth_transformed_small.vert": "ac2ff7296539adda186bcb8e9e2c408fcb6c39f49e07f5a359cce83bebfb06d9",
     "display_agx.frag": "b252b8cef82c70bb7c1d0d46f8f8b5b40364db927a7eded53858ea2561d65c99",
     "display_curve.frag": "cd1decdb9989c2fd50294b3719db214c524416beea01547585d41fb783b1603e",
     "exposure_adapt.frag": "70b5f38ba79e368f01e2214d9856e506a7d14bb68d06109814495e7fece15994",

@@ -28,11 +28,18 @@ pub struct GeometrySettings {
     pub indirect_shadows: bool,
     #[serde(default)]
     pub shadows: bool,
+    /// Match standard Forward preparation unless the application explicitly opts out.
+    #[serde(default = "default_depth_prepass")]
+    pub depth_prepass: bool,
     #[serde(default)]
     pub lightmaps: bool,
     /// Prepare native skin and eye surfaces for this transform tier.
     #[serde(default)]
     pub characters: bool,
+}
+
+fn default_depth_prepass() -> bool {
+    true
 }
 
 impl GeometrySettings {
@@ -68,6 +75,7 @@ impl GeometrySettings {
                     output: None,
                     shadows: self.shadows.then(ShadowSettings::default),
                     samples: SampleCount::X1,
+                    depth_prepass: self.depth_prepass && technique != Technique::Deferred,
                     camera_storage: CameraStorage::Transient,
                 },
                 limits,
@@ -168,6 +176,7 @@ mod tests {
             local_lights,
             max_transforms,
             shadows: true,
+            depth_prepass: false,
             indirect_shadows: false,
             lightmaps: false,
             characters: false,
@@ -188,6 +197,35 @@ mod tests {
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
         assert!(combined.contains_key("deferred_local_lights.frag"));
+    }
+
+    #[test]
+    fn profiles_include_camera_depth_only_when_the_recipe_uses_it() {
+        let mut settings: ShaderSettings = serde_json::from_str(
+            r#"{"geometry":[{"techniques":["forward_plus"],"max_transforms":32}]}"#,
+        )
+        .unwrap();
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil, ShaderFormat::Wgsl] {
+            let plan = resolve(format, [&settings]).unwrap();
+            for module in [
+                "depth.vert",
+                "shadow.frag",
+                "depth_transformed_small.vert",
+                "depth_transformed.frag",
+            ] {
+                assert!(plan.contains_key(module), "{module}");
+            }
+            assert!(!plan.contains_key("shadow.vert"));
+            assert!(!plan.contains_key("depth_transformed.vert"));
+        }
+        settings.geometry[0].depth_prepass = false;
+        let direct = resolve(ShaderFormat::SpirV, [&settings]).unwrap();
+        assert!(!direct.contains_key("depth.vert"));
+        assert!(!direct.contains_key("shadow.frag"));
+        settings.geometry[0].techniques = vec![Technique::Deferred];
+        settings.geometry[0].depth_prepass = true;
+        let deferred = resolve(ShaderFormat::Dxil, [&settings]).unwrap();
+        assert!(!deferred.contains_key("depth.vert"));
     }
 
     #[test]

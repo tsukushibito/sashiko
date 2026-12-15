@@ -381,6 +381,7 @@ pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Con
         }),
         output: None,
         samples: settings.samples,
+        depth_prepass: false,
         camera_storage: CameraStorage::Transient,
     };
     let count = if settings.placement == Placement::Single {

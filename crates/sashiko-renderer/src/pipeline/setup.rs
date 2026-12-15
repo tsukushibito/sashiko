@@ -300,11 +300,11 @@ pub struct RendererSetup {
     pub mesh_upload_bytes: u64,
 }
 impl RendererSetup {
-    /// One standard Forward camera with scene-linear HDR and optional display output.
+    /// One standard Forward+ camera with scene-linear HDR and optional display output.
     pub fn standard(camera: CameraView, shaders: crate::passes::pbr::PbrShaderAssets) -> Self {
         Self::new(CameraGroup::standard(
             camera,
-            GeometryPrograms::Forward,
+            GeometryPrograms::Standard,
             StandardConfig::new(camera.extent).with_shader_assets(shaders),
         ))
     }

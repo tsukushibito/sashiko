@@ -180,6 +180,13 @@ impl Transform {
         self
     }
 
+    // Character vertices have ordinary UVs and no terrain morph. The shared
+    // depth and shadow shaders must project them exactly like character.vert.
+    pub(crate) fn for_character(mut self) -> Self {
+        self.normal[2][3] = 0.;
+        self
+    }
+
     pub(crate) fn instance_key(self) -> ([[u32; 4]; 3], [u32; 2]) {
         (
             self.model_key(),

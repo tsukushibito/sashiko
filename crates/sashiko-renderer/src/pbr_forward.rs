@@ -167,6 +167,11 @@ impl Prepared {
                 clear_color,
                 samples,
                 scene.has_transparency,
+                scene.prepass.as_ref().map(|batch| {
+                    move |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
+                        batch.draw(pass)
+                    }
+                }),
                 |pass| {
                     if count == 0 {
                         scene.draw_opaque(pass)

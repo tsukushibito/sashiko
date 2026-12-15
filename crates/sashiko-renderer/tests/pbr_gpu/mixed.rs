@@ -134,6 +134,9 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         programs,
         StandardConfig {
             shader_assets: shaders.clone(),
+            depth_prepass: technique != pbr::Technique::Forward,
+            batch_instances: true,
+            front_to_back: true,
             virtual_shadows: None,
             display: None,
             fxaa: false,
@@ -542,6 +545,68 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             "transmission {backlit:?}"
         );
     }
+    if technique == pbr::Technique::ForwardPlus {
+        // A missing discard in the prepass punches black holes in the rear
+        // surface. Verify both the visible color and the stored camera depth.
+        let at = |z| pbr::Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., z]]);
+        let rear = RenderObject::new(mesh, unlit).with_transform(at(0.75)?);
+        let front = RenderObject::new(pbr_mesh, floor)
+            .with_transform(at(0.25)?.with_lod_coverage(128, false));
+        let pair = [rear, front].map(|mut o| {
+            o.casts_shadow = false;
+            o
+        });
+        for alpha in [1., 0.] {
+            let mut mask = brick(AlphaMode::Mask, alpha);
+            mask.factors.alpha_cutoff = 0.33;
+            mask.textures.base_color = Some(yellow.clone().into());
+            materials.update_pbr(floor, mask)?;
+            if let Some(id) =
+                materials.prepare_gpu(&mut runtime, &mut GraphPool::new(capacity, 1)?)?
+            {
+                drop(
+                    runtime
+                        .wait_for_frame(id, Duration::from_secs(10))?
+                        .ok_or("coverage upload timed out")?,
+                );
+            }
+            let input = SceneInput::new(&meshes, &materials, &pair)
+                .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1.; 3])?)
+                .with_sun(pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 0.)?);
+            scene.prepare_scene(group, input)?;
+            let mut frame = scene.begin_frame(&mut pool)?;
+            frame.draw_scene(&view, input)?;
+            let scene = frame.standard_output(view.id).unwrap().scene;
+            let color = frame.graph().readback_image("covered color", scene.hdr)?;
+            let depth = frame
+                .graph()
+                .readback_image("covered depth", scene.depth.unwrap())?;
+            let pending = frame.submit(&mut runtime)?;
+            let mut done = runtime
+                .wait_for_frame(pending.id(), Duration::from_secs(10))?
+                .ok_or("coverage frame timed out")?;
+            done.readback_into(color, &mut bytes)?;
+            let mut raw = [0; 32 * 16 * 4];
+            done.readback_into(depth, &mut raw)?;
+            let mut leaves = 0;
+            for x in 0..32 {
+                let z = f32::from_le_bytes(raw.as_chunks::<4>().0[32 * 8 + x]);
+                let [red, _, blue] = linear_rgb(&bytes, x);
+                if z == 0.25 {
+                    assert!(red > 0.99 && blue < 0.01);
+                    leaves += 1;
+                } else {
+                    assert_eq!(z, 0.75);
+                    assert!(red < 0.01 && blue > 0.99);
+                }
+            }
+            if alpha > 0. {
+                assert!((1..32).contains(&leaves), "LOD coverage: {leaves}");
+            } else {
+                assert_eq!(leaves, 0);
+            }
+        }
+    }
     if technique == pbr::Technique::Forward {
         let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(pbr::Transform::new([
             [0.5, 0., 0., 0.],
@@ -637,7 +702,11 @@ fn draw_after_resize(
 #[test]
 #[ignore = "requires real Vulkan GPU"]
 fn vulkan_mixed_materials() -> Result<()> {
-    for t in [pbr::Technique::Forward, pbr::Technique::Deferred] {
+    for t in [
+        pbr::Technique::Forward,
+        pbr::Technique::ForwardPlus,
+        pbr::Technique::Deferred,
+    ] {
         check(RuntimeConfig::Vulkan(Default::default()), t)?
     }
     Ok(())
@@ -646,7 +715,11 @@ fn vulkan_mixed_materials() -> Result<()> {
 #[test]
 #[ignore = "requires real D3D12 GPU"]
 fn d3d12_mixed_materials() -> Result<()> {
-    for t in [pbr::Technique::Forward, pbr::Technique::Deferred] {
+    for t in [
+        pbr::Technique::Forward,
+        pbr::Technique::ForwardPlus,
+        pbr::Technique::Deferred,
+    ] {
         check(RuntimeConfig::D3D12(Default::default()), t)?
     }
     Ok(())

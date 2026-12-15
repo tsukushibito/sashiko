@@ -80,7 +80,7 @@ impl GraphMaterial {
 
 /// An indexed triangle list in the standard 48-byte vertex format.
 /// Indices are u32 and `material` indexes the current frame's material slice.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndexedDraw {
     pub vertices: BufferHandle,
     pub indices: BufferHandle,
@@ -289,13 +289,17 @@ impl Batch {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
     pub(super) fn record(
         &mut self,
         graph: &mut Graph,
         program: &ManagedRasterProgram,
         stage: Bindings<'_>,
         materials: &[GraphMaterial],
-        draws: &[Draw],
+        draws: impl IntoIterator<Item = Draw>,
         instances: Option<(&ManagedRasterProgram, InstanceBuffer)>,
     ) -> Result<(), GraphError> {
         self.commands.clear();
@@ -310,14 +314,17 @@ impl Batch {
             {
                 continue;
             }
-            let command = match *draw {
+            let command = match draw {
                 Draw::Lightmapped { geometry, surface } => {
                     let model = surface.transform.map(|index| {
                         let (program, table) =
                             instances.expect("preflight validated the model table");
                         (program, (table, index / PAGE_RECORDS), index % PAGE_RECORDS)
                     });
-                    if matches!(stage, Bindings::Shadow { .. }) {
+                    if matches!(
+                        stage,
+                        Bindings::Shadow { .. } | Bindings::CameraDepth { .. }
+                    ) {
                         if let Some((program, table, first)) = model {
                             let bindings = self.model_binding(
                                 graph,
@@ -383,7 +390,10 @@ impl Batch {
                     material,
                     surface,
                 } => {
-                    if matches!(stage, Bindings::Shadow { .. }) {
+                    if matches!(
+                        stage,
+                        Bindings::Shadow { .. } | Bindings::CameraDepth { .. }
+                    ) {
                         let bindings = Self::material_binding(
                             &mut self.bindings,
                             graph,
@@ -671,6 +681,9 @@ pub(crate) enum Bindings<'a> {
         camera: BufferHandle,
         lighting: &'a [Binding],
     },
+    CameraDepth {
+        camera: BufferHandle,
+    },
     Shadow {
         camera: BufferHandle,
         cascade: usize,
@@ -724,19 +737,21 @@ impl<'a> Bindings<'a> {
     fn stage(self) -> ShadowStage {
         match self {
             Self::Scene { stage, .. } => stage,
-            Self::Shadow { .. } => ShadowStage::Off,
+            Self::Shadow { .. } | Self::CameraDepth { .. } => ShadowStage::Off,
         }
     }
     fn shadow_view(self) -> Option<ImageView> {
         match self {
             Self::Scene { shadow_view, .. } => shadow_view,
-            Self::Shadow { .. } => None,
+            Self::Shadow { .. } | Self::CameraDepth { .. } => None,
         }
     }
     fn parameters(self, first_transform: Option<u32>) -> Result<RasterConstants, GraphError> {
         match (self, first_transform) {
-            (Self::Scene { .. }, None) => Ok(RasterConstants::default()),
-            (Self::Scene { .. }, Some(first)) => RasterConstants::new(&[first]),
+            (Self::Scene { .. } | Self::CameraDepth { .. }, None) => Ok(RasterConstants::default()),
+            (Self::Scene { .. } | Self::CameraDepth { .. }, Some(first)) => {
+                RasterConstants::new(&[first])
+            }
             (Self::Shadow { cascade, .. }, None) => RasterConstants::new(&[cascade as u32]),
             (Self::Shadow { cascade, .. }, Some(first)) => {
                 RasterConstants::new(&[cascade as u32, first])
@@ -762,7 +777,9 @@ impl<'a> Bindings<'a> {
         transforms: Option<(InstanceBuffer, u32)>,
     ) -> Result<RasterBindings, GraphError> {
         let camera = match self {
-            Self::Scene { camera, .. } | Self::Shadow { camera, .. } => camera,
+            Self::Scene { camera, .. }
+            | Self::Shadow { camera, .. }
+            | Self::CameraDepth { camera } => camera,
         };
         let camera = buffer_binding(0, camera, 0, CAMERA_BYTES as u64);
         material.factors.check_graph(graph)?;
@@ -792,7 +809,7 @@ impl<'a> Bindings<'a> {
                 }
                 count
             }
-            Self::Shadow { .. } => {
+            Self::Shadow { .. } | Self::CameraDepth { .. } => {
                 bindings[..4].copy_from_slice(&[camera, factors, base, sampler]);
                 4
             }

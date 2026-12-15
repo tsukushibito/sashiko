@@ -148,7 +148,7 @@ impl FrameDestination {
                 feature = "presentation",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            _ => GeometryPrograms::Forward,
+            _ => GeometryPrograms::Standard,
         }
     }
 
@@ -455,7 +455,7 @@ impl Renderer {
             backend,
             camera,
             config,
-            GeometryPrograms::Forward,
+            GeometryPrograms::Standard,
             assets,
             frames_in_flight,
             configure,

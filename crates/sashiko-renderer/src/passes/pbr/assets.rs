@@ -84,6 +84,16 @@ pub fn raster_modules(plan: &Preparation) -> BTreeSet<&'static str> {
 }
 
 impl PbrShaderAssets {
+    pub(crate) fn tile_culling(&self) -> Result<super::forward_plus::TileCulling, GraphError> {
+        use super::forward_plus::TileCulling;
+        if self.0.is_none() {
+            return Ok(TileCulling::metadata());
+        }
+        let (format, bytes) = self.lighting_stage(TileCulling::MODULE)?;
+        TileCulling::import(format, &bytes)
+            .map_err(|e| GraphError::invalid_input(format!("{}: {e}", TileCulling::MODULE)))
+    }
+
     pub(crate) fn lighting_stage(&self, name: &str) -> Result<(ShaderFormat, Vec<u8>), GraphError> {
         let library = self
             .0
@@ -109,7 +119,9 @@ impl PbrShaderAssets {
         let Some(assets) = template.shaders.raster_assets() else {
             return Ok(program);
         };
-        let extra = if template.depth.write_enabled()
+        // The prepassed opaque program still emits the same auxiliary
+        // surfaces even though its color pass no longer writes depth.
+        let extra = if template.blend == sashiko_renderer_core::program::BlendState::Replace
             && assets.fragment.contains("pbr")
             && !assets.fragment.starts_with("receiver_")
             && template.color_outputs.len() == 1

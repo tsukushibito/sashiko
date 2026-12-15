@@ -357,7 +357,67 @@ static INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     },
     ..OPAQUE_LAYOUT
 };
-type SurfaceVariants = [[[Option<&'static RasterProgramDescriptor<'static>>; 2]; 4]; 2];
+/// A prepass shares the ordinary shaders and their full binding contract.
+/// The receiver for half-resolution indirect shadows has its own cleared D32.
+macro_rules! opaque_variants {
+    ($plain:path) => {{
+        static LOADED: RasterProgramDescriptor = RasterProgramDescriptor {
+            depth: DepthState::Required {
+                compare: CompareOp::LessEqual,
+                write: false,
+                require_load: true,
+            },
+            ..$plain
+        };
+        [&$plain, &LOADED]
+    }};
+}
+
+pub(crate) fn after_depth(plain: &ManagedRasterProgram) -> ManagedRasterProgram {
+    use super::transform_programs::{character_full, character_small, full, small};
+    static VARIANTS: &[OpaqueVariants] = &[
+        opaque_variants!(OPAQUE),
+        opaque_variants!(forward_plus::REFERENCE_OPAQUE),
+        opaque_variants!(forward_plus::TILED_OPAQUE),
+        opaque_variants!(small::FORWARD),
+        opaque_variants!(small::ALL_LIGHTS),
+        opaque_variants!(small::FORWARD_PLUS),
+        opaque_variants!(full::FORWARD),
+        opaque_variants!(full::ALL_LIGHTS),
+        opaque_variants!(full::FORWARD_PLUS),
+        opaque_variants!(character_small::SUN),
+        opaque_variants!(character_small::ALL),
+        opaque_variants!(character_small::TILED),
+        opaque_variants!(character_full::SUN),
+        opaque_variants!(character_full::ALL),
+        opaque_variants!(character_full::TILED),
+    ];
+    let loaded = VARIANTS
+        .iter()
+        .find(|p| plain.uses_template(p[0]))
+        .expect("standard Forward opaque program")[1];
+    // SAFETY: Same reviewed shader and ABI as the base program. The opaque
+    // pass always loads the D32 produced with identical coverage.
+    unsafe { ManagedRasterProgram::from_trusted_descriptor(loaded) }
+}
+
+pub(crate) fn world_depth_program() -> ManagedRasterProgram {
+    static CAMERA_DEPTH: RasterProgramDescriptor = RasterProgramDescriptor {
+        parameters: NO_PARAMETERS,
+        shaders: raster_assets!(
+            raster: ("depth.vert", "shadow.frag"),
+            inline_constants: None,
+            nonfiltering: &[],
+        ),
+        ..SHADOW_LAYOUT
+    };
+    // SAFETY: The vertex shader only projects the supplied world position.
+    // Its material and coverage inputs are the reviewed shadow ABI.
+    unsafe { ManagedRasterProgram::from_trusted_descriptor(&CAMERA_DEPTH) }
+}
+
+type OpaqueVariants = [&'static RasterProgramDescriptor<'static>; 2];
+type SurfaceVariants = [[[Option<OpaqueVariants>; 2]; 4]; 2];
 
 fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, SurfaceVariants)] {
     const fn attributes(packed: bool) -> [VertexAttribute; 5] {
@@ -434,7 +494,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
                 ..COMPACT
             };
             if fits_auxiliary_image(&$layout) {
-                [Some(&COMPACT), Some(&COMPACT_PACKED)]
+                [Some(opaque_variants!(COMPACT)), Some(opaque_variants!(COMPACT_PACKED))]
             } else {
                 [None, None]
             }
@@ -509,12 +569,12 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
                 ..RESOLVE
             };
             (&$base, [[
-                [Some(&UV), Some(&PACKED)], [Some(&SHADOW), Some(&SHADOW_PACKED)],
-                [Some(&RECEIVER), Some(&RECEIVER_PACKED)], [Some(&RESOLVE), Some(&RESOLVE_PACKED)],
+                [Some(opaque_variants!(UV)), Some(opaque_variants!(PACKED))], [Some(opaque_variants!(SHADOW)), Some(opaque_variants!(SHADOW_PACKED))],
+                [Some([&RECEIVER;2]), Some([&RECEIVER_PACKED;2])], [Some(opaque_variants!(RESOLVE)), Some(opaque_variants!(RESOLVE_PACKED))],
             ], [
                 compact_variants!(UV, $vs, $fs),
                 compact_variants!(SHADOW, $shadow_vs, $shadow_fs),
-                [Some(&RECEIVER), Some(&RECEIVER_PACKED)],
+                [Some([&RECEIVER;2]), Some([&RECEIVER_PACKED;2])],
                 compact_variants!(RESOLVE, $shadow_vs, concat!("half_", $shadow_fs)),
             ]])
         }};
@@ -644,12 +704,10 @@ pub fn supports_compact_surface_pages(
             .zip(compact.iter().flatten())
             .any(|(regular, compact)| {
                 compact.is_none()
-                    && regular.is_some_and(|template| {
-                        preparation
-                            .working_set()
-                            .raster
-                            .iter()
-                            .any(|request| request.program.uses_template(template))
+                    && regular.is_some_and(|templates| {
+                        preparation.working_set().raster.iter().any(|request| {
+                            templates.iter().any(|t| request.program.uses_template(t))
+                        })
                     })
             })
     })
@@ -661,10 +719,12 @@ pub(crate) fn lightmapped_program(
     packed: bool,
     shadowed: crate::pbr::indirect_shadow::ShadowStage,
     compact: bool,
+    prepass: bool,
 ) -> Option<ManagedRasterProgram> {
     surface_variants().iter().find_map(|(plain, variants)| {
         if base.uses_template(plain) {
-            let template = variants[usize::from(compact)][shadowed as usize][usize::from(packed)]?;
+            let template = variants[usize::from(compact)][shadowed as usize][usize::from(packed)]?
+                [usize::from(prepass)];
             // SAFETY: Each immutable template pairs the reviewed shader with its UV
             // stream, constant ranges and sampled views. Compact loads clamp to the view.
             Some(unsafe { ManagedRasterProgram::from_trusted_descriptor(template) })
@@ -702,9 +762,11 @@ mod tests {
             ] {
                 for compact in [false, true] {
                     let planned =
-                        lightmapped_program(metadata.geometry(), packed, stage, compact).unwrap();
+                        lightmapped_program(metadata.geometry(), packed, stage, compact, false)
+                            .unwrap();
                     let executable =
-                        lightmapped_program(imported.geometry(), packed, stage, compact).unwrap();
+                        lightmapped_program(imported.geometry(), packed, stage, compact, false)
+                            .unwrap();
                     assert!(planned.same(&executable));
                     assert_eq!(
                         planned.bindings().contains(&image(2, 6)),
@@ -722,6 +784,7 @@ mod tests {
             &base,
             false,
             crate::pbr::indirect_shadow::ShadowStage::Resolve,
+            false,
             false,
         )
         .unwrap();
@@ -753,7 +816,8 @@ mod tests {
                 &base,
                 false,
                 crate::pbr::indirect_shadow::ShadowStage::Resolve,
-                true
+                true,
+                false
             )
             .is_none()
         );

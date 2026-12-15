@@ -1,0 +1,204 @@
+//! Sort opaque objects in coarse view-depth bands. Within the resulting
+//! camera and shadow lists only adjacent matching model draws are merged.
+use super::{Transform, pbr};
+use pbr::Draw::{self, Instanced};
+
+// In meters. Group geometry within each band to avoid trading most of the
+// instancing benefit for exact depth order. Ties follow the authored order.
+const BAND_WIDTH: f64 = 24.;
+
+// Use the nearest corner, even for a large object straddling the camera.
+// Project in f64 so the intermediate offsets cover the full f32 world range.
+fn depth_band(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> u32 {
+    let front = (0..3)
+        .map(|i| {
+            let coord = if direction[i] >= 0. {
+                bounds.min()[i]
+            } else {
+                bounds.max()[i]
+            };
+            (f64::from(coord) - f64::from(origin[i])) * direction[i]
+        })
+        .sum::<f64>();
+    (front / BAND_WIDTH) as u32
+}
+
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct OpaqueKey {
+    band: u32,
+    geometry: Option<(super::MaterialHandle, Option<crate::mesh::MeshHandle>, u32)>,
+    pub index: usize,
+}
+
+impl OpaqueKey {
+    pub fn new(
+        view: &super::PreparedView,
+        bounds: Option<pbr::Bounds>,
+        material: super::MaterialHandle,
+        mesh: Option<crate::mesh::MeshHandle>,
+        first_index: u32,
+        index: usize,
+    ) -> Self {
+        let band = bounds.map_or(u32::MAX, |b| {
+            depth_band(view.sort_origin, view.sort_direction, b)
+        });
+        Self {
+            band,
+            geometry: bounds.map(|_| (material, mesh, first_index)),
+            index,
+        }
+    }
+}
+
+fn single(draw: &Draw) -> Option<(pbr::IndexedDraw, u32)> {
+    match *draw {
+        Instanced {
+            geometry,
+            first_transform,
+            instance_count: 1,
+        } => Some((geometry, first_transform)),
+        _ => None,
+    }
+}
+
+pub(super) fn merge(draws: &mut Vec<Draw>, transforms: &mut Vec<Transform>, limit: usize) {
+    let mut read = 0;
+    let mut write = 0;
+    while read < draws.len() {
+        let first = read;
+        read += 1;
+        let Some((geometry, start)) = single(&draws[first]) else {
+            if write != first {
+                draws[write] = draws[first];
+            }
+            write += 1;
+            continue;
+        };
+        let mut contiguous = true;
+        while let Some((next, index)) = draws.get(read).and_then(single) {
+            if next != geometry {
+                break;
+            }
+            contiguous &= index as usize == start as usize + (read - first);
+            read += 1;
+        }
+        let len = read - first;
+        // Reuse the original range whenever possible. Visibility gaps and
+        // transforms shared by several materials can leave a disjoint run.
+        let first_transform = if contiguous {
+            start
+        } else if len <= limit - transforms.len() {
+            let offset = transforms.len() as u32;
+            for draw in &draws[first..read] {
+                let (_, index) = single(draw).expect("grouped model draw");
+                transforms.push(transforms[index as usize]);
+            }
+            offset
+        } else {
+            // Never resize the prepared table or drop output to create a batch.
+            if first != write {
+                draws.copy_within(first..read, write);
+            }
+            write += len;
+            continue;
+        };
+        // SceneLimits bounds the table by u32. Batch::record splits the range
+        // at descriptor page boundaries, using at most one command per input.
+        draws[write] = Instanced {
+            geometry,
+            first_transform,
+            instance_count: len as u32,
+        };
+        write += 1;
+    }
+    draws.truncate(write);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sashiko_renderer_core::graph::{BufferDesc, GraphPool};
+
+    #[test]
+    fn depth_uses_the_nearest_projected_corner_relative_to_the_eye() {
+        let bounds = pbr::Bounds::new([50., -500., -2.], [110., 100., 5.]).unwrap();
+        // The far side and a large lateral offset must not push the draw back.
+        assert_eq!(depth_band([4., 0., 0.], [1., 0., 0.], bounds), 1);
+        assert_eq!(depth_band([162., 0., 0.], [-1., 0., 0.], bounds), 2);
+        assert_eq!(depth_band([100., 0., 0.], [1., 0., 0.], bounds), 0);
+        // (50 - 0) * 0.6 + (5 - 0) * -0.8 = 26 metres.
+        assert_eq!(depth_band([0.; 3], [0.6, 0., -0.8], bounds), 1);
+    }
+
+    fn mesh() -> pbr::IndexedDraw {
+        let mut pool = GraphPool::new(Default::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        pbr::IndexedDraw {
+            vertices: graph.buffer("vertices", BufferDesc { size: 144 }).unwrap(),
+            indices: graph.buffer("indices", BufferDesc { size: 24 }).unwrap(),
+            material: 0,
+            first_index: 0,
+            index_count: 3,
+        }
+    }
+
+    fn instances(draw: Draw, transforms: &[Transform]) -> &[Transform] {
+        let Instanced {
+            first_transform,
+            instance_count,
+            ..
+        } = draw
+        else {
+            panic!("model draw")
+        };
+        &transforms[first_transform as usize..(first_transform + instance_count) as usize]
+    }
+
+    #[test]
+    fn contiguous_runs_do_not_require_spare_capacity_or_cross_batch_boundaries() {
+        let g = mesh();
+        let mut draws = vec![
+            Draw::model(g, 1023),
+            Draw::model(g, 1024),
+            Draw::model(pbr::IndexedDraw { material: 1, ..g }, 0),
+            Draw::model(
+                pbr::IndexedDraw {
+                    first_index: 3,
+                    ..g
+                },
+                1,
+            ),
+            Draw::WorldSpaceIndexed(g),
+            Draw::model(g, 2),
+        ];
+        let mut table = vec![Transform::IDENTITY; 1025];
+        merge(&mut draws, &mut table, 1025);
+        assert_eq!(draws.len(), 5);
+        assert_eq!(instances(draws[0], &table).len(), 2);
+        assert_eq!(draws[0].command_count(), 2);
+        assert!(matches!(draws[3], Draw::WorldSpaceIndexed(_)));
+        assert_eq!(table.len(), 1025);
+    }
+
+    #[test]
+    fn visibility_gaps_repack_in_order_or_leave_the_original_draws_intact() {
+        let g = mesh();
+        let moved = Transform::new([[1., 0., 0., 2.], [0., 1., 0., 0.], [0., 0., 1., 0.]]).unwrap();
+        for limit in [3, 5] {
+            let mut table = Vec::with_capacity(limit);
+            table.extend([Transform::IDENTITY, moved]);
+            let base = table.as_ptr();
+            let mut draws = vec![Draw::model(g, 1), Draw::model(g, 0), Draw::model(g, 1)];
+            merge(&mut draws, &mut table, limit);
+            assert_eq!(draws.len(), if limit == 5 { 1 } else { 3 });
+            assert_eq!(base, table.as_ptr());
+            let ordered: Vec<_> = draws
+                .iter()
+                .flat_map(|&d| instances(d, &table))
+                .copied()
+                .collect();
+            assert_eq!(ordered, [moved, Transform::IDENTITY, moved]);
+            assert_eq!(&table[..2], &[Transform::IDENTITY, moved]);
+        }
+    }
+}

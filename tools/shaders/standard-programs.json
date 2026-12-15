@@ -145,6 +145,13 @@
       "defines": [],
       "group": "standard"
     },
+    "depth.vert": {
+      "source": "shadow/shadow.vert.hlsl",
+      "defines": [
+        "RENDERER_CAMERA_DEPTH=1"
+      ],
+      "group": "standard"
+    },
     "shadow.vert": {
       "source": "shadow/shadow.vert.hlsl",
       "defines": [],
@@ -333,9 +340,26 @@
       "group": "standard",
       "inline_cb7": true
     },
+    "depth_transformed.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_CAMERA_DEPTH=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
     "shadow_transformed_small.vert": {
       "source": "shadow/shadow_transformed.vert.hlsl",
       "defines": [
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
+    "depth_transformed_small.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_CAMERA_DEPTH=1",
         "RENDERER_TRANSFORM_RECORDS=64"
       ],
       "group": "standard",
@@ -381,6 +405,14 @@
     "shadow_transformed.frag": {
       "source": "shadow/shadow.frag.hlsl",
       "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "depth_transformed.frag": {
+      "source": "shadow/shadow.frag.hlsl",
+      "defines": [
+        "RENDERER_CAMERA_DEPTH=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1"
       ],
       "group": "standard"

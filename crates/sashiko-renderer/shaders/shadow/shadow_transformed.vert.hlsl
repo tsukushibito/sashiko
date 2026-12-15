@@ -4,7 +4,9 @@
 ConstantBuffer<CameraData> camera : register(b0, space0);
 
 struct Parameters {
+#ifndef RENDERER_CAMERA_DEPTH
     uint cascade_index;
+#endif
     uint first_transform;
 };
 
@@ -24,7 +26,9 @@ ShadowVertex main(
     BISTRO_LOCATION(3) float2 uv : TEXCOORD3,
     uint instance_id : SV_InstanceID
 ) {
+#ifndef RENDERER_CAMERA_DEPTH
     uint cascade = min(parameters.cascade_index, 3u);
+#endif
     uint address = transform_address(parameters.first_transform, instance_id);
     float morph = asfloat(transform_table.Load(address + 92u));
     if (morph >= 1.) {
@@ -33,9 +37,17 @@ ShadowVertex main(
     }
     float3 world = transform_position(load_transform_rows(address), position);
     ShadowVertex output;
+#ifdef RENDERER_CAMERA_DEPTH
+    output.clip_position = project_vertex(camera.view_projection, world);
+#else
     output.clip_position = project_vertex(camera.shadow_view_projection[cascade], world);
+#endif
     output.texcoord = uv;
     // Parity occupies the fourth float of the first normal row.
     output.mirrored = transform_is_mirrored(asfloat(transform_table.Load(address + 60u)));
+#ifdef RENDERER_CAMERA_DEPTH
+    // normal.y.w is the same complementary LOD mask as the Forward pass.
+    output.mirrored |= uint(asfloat(transform_table.Load(address + 76u))) << 1;
+#endif
     return output;
 }

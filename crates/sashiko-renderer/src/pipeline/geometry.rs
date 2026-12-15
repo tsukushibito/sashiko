@@ -20,8 +20,8 @@ use crate::pbr::{
     serde(rename_all = "snake_case")
 )]
 pub enum Technique {
-    #[default]
     Forward,
+    #[default]
     ForwardPlus,
     Deferred,
 }
@@ -55,7 +55,10 @@ pub enum GeometryPipeline {
 /// Programs selected by the application for one standard geometry technique.
 #[derive(Clone, Debug, Default)]
 pub enum GeometryPrograms {
+    /// Select Forward+ from the scene's PBR library. Only a nonzero local
+    /// light capacity needs the tile kernel. Explicit variants stay exact.
     #[default]
+    Standard,
     Forward,
     ForwardPlus(Option<pbr_forward_plus::TileCulling>),
     Deferred(pbr_deferred::passes::DeferredPrograms),
@@ -104,6 +107,12 @@ impl GeometryPipeline {
         limits: SceneLimits,
     ) -> Result<Self, GraphError> {
         match programs {
+            GeometryPrograms::Standard => {
+                let culling = (limits.max_local_lights > 0)
+                    .then(|| config.shader_assets.tile_culling())
+                    .transpose()?;
+                pbr_forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)
+            }
             GeometryPrograms::Forward => pbr_forward::prepare(config, limits).map(Self::Forward),
             GeometryPrograms::ForwardPlus(culling) => {
                 pbr_forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)

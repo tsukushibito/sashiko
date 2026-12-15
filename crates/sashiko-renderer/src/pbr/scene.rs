@@ -61,14 +61,18 @@ impl ScenePrograms {
 
     fn raster_requests(
         &mut self,
-        samples: SampleCount,
+        config: &Config,
         include_shadows: bool,
         limits: SceneLimits,
-        imports: &crate::passes::pbr::PbrShaderAssets,
         standard: bool,
     ) -> Result<Vec<RasterPipelineRequest>, GraphError> {
+        let samples = config.samples;
+        let imports = &config.shader_assets;
         let mut raster = Vec::new();
         if let Some(character) = self.character.as_mut() {
+            if config.depth_prepass {
+                *character = crate::passes::pbr::after_depth(character);
+            }
             *character = imports.resolve(character.clone())?;
             raster.push(pipeline(character.clone(), SampleCount::X1));
         }
@@ -77,6 +81,9 @@ impl ScenePrograms {
             .enumerate()
         {
             let base = programs.opaque.clone();
+            if config.depth_prepass {
+                programs.opaque = crate::passes::pbr::after_depth(&base);
+            }
             for (program, count) in [
                 (&mut programs.opaque, samples),
                 (&mut programs.blend, samples),
@@ -114,9 +121,13 @@ impl ScenePrograms {
                         if compact && stage == ShadowStage::Receiver {
                             continue;
                         }
-                        if let Some(template) =
-                            crate::passes::pbr::lightmapped_program(&base, packed, stage, compact)
-                        {
+                        if let Some(template) = crate::passes::pbr::lightmapped_program(
+                            &base,
+                            packed,
+                            stage,
+                            compact,
+                            config.depth_prepass,
+                        ) {
                             let program = imports.resolve(template)?;
                             raster.push(pipeline(program.clone(), samples));
                             self.surfaces[model][usize::from(packed)][stage as usize]
@@ -203,8 +214,7 @@ impl LocalLights {
         } else {
             None
         };
-        let raster =
-            programs.raster_requests(config.samples, false, limits, &config.shader_assets, true)?;
+        let raster = programs.raster_requests(config, false, limits, true)?;
         let compute = mask.as_ref().map(|(_, program)| program.program().clone());
         prep.reserve_image(layout.image_desc(), 1)?;
         if let Some((desc, _)) = &mask {
@@ -259,6 +269,64 @@ pub(crate) struct PreparedScene {
     opaque: Batch,
     transparent: Batch,
     shadow: Batch,
+    prepass: Option<DepthPrograms>,
+}
+
+struct DepthPrograms {
+    world: ManagedRasterProgram,
+    model: Option<ManagedRasterProgram>,
+}
+
+fn prepare_depth(
+    preparation: &mut Preparation,
+    config: &Config,
+    limits: SceneLimits,
+    tier: Option<InstanceTier>,
+    technique: Option<TransformTechnique>,
+) -> Result<Option<DepthPrograms>, GraphError> {
+    if !config.depth_prepass {
+        return Ok(None);
+    }
+    if !matches!(
+        technique,
+        Some(TransformTechnique::Forward | TransformTechnique::ForwardPlus)
+    ) {
+        return Err(GraphError::invalid_input(
+            "camera depth prepass requires standard Forward or Forward+",
+        ));
+    }
+    let assets = &config.shader_assets;
+    let world = assets.resolve(crate::passes::pbr::world_depth_program())?;
+    let model = tier
+        .map(|t| assets.resolve(crate::passes::pbr::model_depth_program(t)))
+        .transpose()?;
+    // The camera, transform upload and D32 attachment are shared with color.
+    // Count bindings for each world material and each model material/page pair.
+    let slots = model.as_ref().unwrap_or(&world).bindings().len();
+    let draws = limits.max_draws;
+    let pages = tier.map_or(0, |t| limits.max_transforms.div_ceil(t.records()));
+    let pairs = limits.max_materials.saturating_mul(1 + pages).min(draws);
+    let raster = std::iter::once(&world)
+        .chain(&model)
+        .map(|p| pipeline(p.clone(), config.samples))
+        .collect::<Vec<_>>();
+    preparation.add_requirements(
+        GraphRequirements {
+            passes: 1,
+            attachments: 1,
+            draws,
+            accesses: checked(draws.checked_mul(slots + 3).and_then(|n| n.checked_add(1)))?,
+            bindings: checked(pairs.checked_mul(slots))?,
+            raster_constant_words: if model.is_some() { draws } else { 0 },
+            name_bytes: "scene_depth".len(),
+            ..Default::default()
+        },
+        WorkingSet {
+            raster: &raster,
+            ..Default::default()
+        },
+    )?;
+    Ok(Some(DepthPrograms { world, model }))
 }
 
 impl PreparedScene {
@@ -302,6 +370,12 @@ impl PreparedScene {
             return Err(GraphError::invalid_input("PBR clear color must be finite"));
         }
         let mut preparation = Preparation::new(limits.frames_in_flight);
+        let prepass = prepare_depth(&mut preparation, &config, limits, tier, model_technique)?;
+        let depth_draws = if prepass.is_some() {
+            limits.max_draws
+        } else {
+            0
+        };
         let local_lights = if limits.max_local_lights > 0 {
             let technique = model_technique.ok_or_else(|| {
                 GraphError::invalid_input("custom Forward shader ABI does not bind local lights")
@@ -400,10 +474,9 @@ impl PreparedScene {
             preparation.reserve_buffer(camera_desc(), rect_faces)?;
         }
         let raster = programs.raster_requests(
-            config.samples,
+            &config,
             render_shadows || rect_count > 0,
             limits,
-            &config.shader_assets,
             model_technique.is_some(),
         )?;
         let cascades: usize = if render_shadows { CASCADE_COUNT } else { 0 };
@@ -585,17 +658,20 @@ impl PreparedScene {
                 limits.max_draws,
                 0,
             )?,
+            // Shadow commands have been consumed by the Graph before camera
+            // depth is recorded, so the two stages can share their scratch.
             shadow: Batch::prepare(
-                if render_shadows || rect_count > 0 {
+                if render_shadows || rect_count > 0 || prepass.is_some() {
                     limits.max_materials
                 } else {
                     0
                 },
-                casters,
+                casters.max(depth_draws),
                 pages,
-                shadow_draws,
+                shadow_draws.max(depth_draws),
                 0,
             )?,
+            prepass,
         })
     }
 
@@ -698,6 +774,36 @@ impl PreparedScene {
             _ => unreachable!("shadow inputs were checked before graph mutation"),
         };
         let atlas = self.add_rect_shadows(graph, &frame, transforms)?;
+        // The camera list was already culled. Preserve its opaque and MASK
+        // order and split the very same transform ranges in both passes.
+        let unlit = frame.forward_draws.filter(|draws| draws.has_unlit);
+        let actors = frame.character_draws();
+        let prepass = if let Some(depth) = &self.prepass
+            && (!frame.opaque.is_empty() || !actors.is_empty() || unlit.is_some())
+        {
+            self.shadow.reset_bindings(frame.materials.len());
+            self.shadow.record(
+                graph,
+                &depth.world,
+                Bindings::CameraDepth { camera },
+                frame.materials,
+                // Skin and eyes use the ordinary model projection, face parity
+                // and LOD coverage. Their optical controls only affect color.
+                frame
+                    .opaque
+                    .iter()
+                    .copied()
+                    .chain(actors.iter().map(|d| Draw::model(d.geometry, d.transform))),
+                depth.model.as_ref().zip(transforms),
+            )?;
+            Some(DepthBatch {
+                commands: &self.shadow,
+                programs: depth,
+                unlit,
+            })
+        } else {
+            None
+        };
         let lighting = lighting_bindings(frame.view.environment(), shadow_views);
         let mut extended = [lighting[0]; sashiko_renderer_core::program::MAX_RASTER_BINDINGS - 7];
         extended[..lighting.len()].copy_from_slice(&lighting);
@@ -776,7 +882,7 @@ impl PreparedScene {
                 &programs.world.opaque,
                 opaque_bindings,
                 frame.materials,
-                frame.opaque,
+                frame.opaque.iter().copied(),
                 opaque_model.zip(transforms),
             )?;
             use sashiko_renderer_core::graph::{Attachment, LoadOp, RasterAttachments, StoreOp};
@@ -834,7 +940,7 @@ impl PreparedScene {
             &programs.world.opaque,
             opaque_bindings,
             frame.materials,
-            frame.opaque,
+            frame.opaque.iter().copied(),
             opaque_model.zip(transforms),
         )?;
         self.transparent.record(
@@ -842,7 +948,7 @@ impl PreparedScene {
             &programs.world.blend,
             forward_bindings,
             frame.materials,
-            frame.transparent,
+            frame.transparent.iter().copied(),
             blend_model.zip(transforms),
         )?;
         let characters = CharacterBatch::record(
@@ -856,6 +962,7 @@ impl PreparedScene {
         let (hdr, depth) = append_scene(
             graph,
             RasterScene {
+                prepass,
                 characters,
                 camera,
                 lighting,
@@ -1079,7 +1186,7 @@ impl PreparedScene {
                     program,
                     Bindings::Shadow { camera, cascade: 0 },
                     frame.materials,
-                    frame.casters,
+                    frame.casters.iter().copied(),
                     model.zip(transforms),
                 )?;
                 graph.raster(
@@ -1146,7 +1253,7 @@ impl PreparedScene {
                     program,
                     Bindings::Shadow { camera, cascade },
                     materials,
-                    casters,
+                    casters.iter().copied(),
                     instanced.zip(transforms),
                 )?;
                 add_shadow_pass(graph, cascade, view, |pass| {
@@ -1215,7 +1322,27 @@ impl<'a> CharacterBatch<'a> {
     }
 }
 
+pub(crate) struct DepthBatch<'a> {
+    commands: &'a Batch,
+    programs: &'a DepthPrograms,
+    unlit: Option<&'a crate::pipeline::ForwardDraws>,
+}
+
+impl DepthBatch<'_> {
+    pub(crate) fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if !self.commands.is_empty() {
+            self.commands
+                .draw(pass, &self.programs.world, self.programs.model.as_ref())?;
+        }
+        if let Some(draws) = self.unlit {
+            draws.draw_unlit_depth(pass)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct RasterScene<'a> {
+    pub(crate) prepass: Option<DepthBatch<'a>>,
     characters: Option<CharacterBatch<'a>>,
     pub(crate) camera: BufferHandle,
     pub(crate) lighting: [Binding; 11],
@@ -1248,6 +1375,9 @@ impl RasterScene<'_> {
         self.draw_forward_opaque(pass)
     }
     pub(crate) fn draw_pbr_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if self.opaque.is_empty() {
+            return Ok(());
+        }
         self.opaque.draw(
             pass,
             &self.programs.world.opaque,

@@ -19,6 +19,15 @@ pub fn add_shadow_pass(
     let name = SHADOW_PASSES
         .get(cascade)
         .ok_or_else(|| GraphError::invalid_input("PBR shadow cascade index must be below four"))?;
+    add_depth_pass(graph, name, depth, draws)
+}
+
+fn add_depth_pass(
+    graph: &mut Graph,
+    name: &'static str,
+    depth: ImageView,
+    draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
+) -> Result<(), GraphError> {
     graph.raster(
         name,
         RasterAttachments {
@@ -55,6 +64,7 @@ pub fn add_scene_passes(
         clear_color,
         samples,
         has_transparency,
+        None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         opaque_draws,
         transparent_draws,
         0,
@@ -73,6 +83,7 @@ pub(crate) fn add_forward_passes(
     clear_color: [f32; 4],
     samples: SampleCount,
     has_transparency: bool,
+    prepass: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     surfaces: usize,
@@ -100,9 +111,14 @@ pub(crate) fn add_forward_passes(
         load: LoadOp::Clear(clear_color),
         store: StoreOp::Store,
     };
-    let clear_depth = Attachment {
+    let opaque_depth = Attachment {
         view: depth_view,
-        load: LoadOp::Clear(1.0),
+        load: if let Some(draw) = prepass {
+            add_depth_pass(graph, "scene_depth", depth_view, draw)?;
+            LoadOp::Load
+        } else {
+            LoadOp::Clear(1.)
+        },
         store: StoreOp::Store,
     };
     let mut load_color = Attachment {
@@ -111,7 +127,7 @@ pub(crate) fn add_forward_passes(
     };
     let load_depth = Attachment {
         load: LoadOp::Load,
-        ..clear_depth
+        ..opaque_depth
     };
 
     let opaque_resolve = resolve.filter(|_| !has_transparency).map(Some);
@@ -139,7 +155,7 @@ pub(crate) fn add_forward_passes(
             colors: planes.colors(),
             depth: Some(Attachment {
                 store,
-                ..clear_depth
+                ..opaque_depth
             }),
         },
         opaque_draws,

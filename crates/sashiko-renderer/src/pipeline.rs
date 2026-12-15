@@ -21,6 +21,7 @@ use std::{
 
 type InstanceKey = ([[u32; 4]; 3], [u32; 2]);
 
+mod batching;
 mod classification;
 pub(crate) use classification::material_casts_shadow;
 mod geometry;
@@ -79,6 +80,7 @@ pub(crate) struct CharacterDraw {
 }
 
 pub(crate) struct ForwardDraws {
+    pub(crate) has_unlit: bool,
     pub(crate) characters: Vec<CharacterDraw>,
     opaque: Vec<ForwardCommand>,
     blend: Vec<(usize, ForwardCommand)>,
@@ -87,6 +89,18 @@ pub(crate) struct ForwardDraws {
     rect_shadow: Vec<Vec<ForwardCommand>>,
 }
 impl ForwardDraws {
+    pub(crate) fn draw_unlit_depth(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        let depth = ManagedRasterProgram::depth_only();
+        let shaded = ManagedRasterProgram::mesh_hdr_prepassed();
+        // Same index ranges and clip matrices. Custom vertex shaders can
+        // displace geometry, so only reuse draws with the built-in program.
+        for run in self.opaque.chunk_by(|a, b| a.program.same(&b.program)) {
+            if run[0].program.same(&shaded) {
+                pass.draw_generated(&depth, run.len(), |i| &run[i].draw)?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn has_blend(&self) -> bool {
         !self.blend.is_empty()
     }
@@ -153,6 +167,14 @@ pub struct StandardConfig {
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
     pub shadows: Option<ShadowSettings>,
+    /// Prime camera depth for standard opaque and alpha-tested surfaces,
+    /// including unlit, lightmapped, skin and eye materials in Forward/Forward+.
+    pub depth_prepass: bool,
+    /// Merge adjacent visible meshes with matching indexed geometry and material.
+    /// Uses at most the prepared transform table, with separate runs per cascade.
+    pub batch_instances: bool,
+    /// Order visible opaque and masked meshes in front-to-back distance bands.
+    pub front_to_back: bool,
     pub samples: SampleCount,
 }
 
@@ -173,6 +195,9 @@ impl StandardConfig {
             extent,
             clear_color: [0., 0., 0., 1.],
             shadows: None,
+            depth_prepass: true,
+            batch_instances: true,
+            front_to_back: true,
             samples: SampleCount::X1,
         }
     }
@@ -180,6 +205,7 @@ impl StandardConfig {
 
 /// Prepared drawing techniques and bounded per-view scratch.
 pub struct StandardPipeline {
+    batch_instances: bool,
     virtual_shadows: Option<crate::passes::virtual_shadow::SceneShadows>,
     resources: Option<pbr::DefaultResources>,
     recipe: GeometryPipeline,
@@ -203,6 +229,8 @@ pub struct StandardPipeline {
     classification: classification::Classification,
     auto_jobs: Option<StandardJobPolicy>,
     timings: Option<StandardViewTimings>,
+    front_to_back: bool,
+    opaque_order: Vec<batching::OpaqueKey>,
     order: Vec<(f64, usize, [bool; pbr::CASCADE_COUNT])>,
     forward: ForwardDraws,
 }
@@ -237,11 +265,15 @@ impl StandardPipeline {
                 "character surfaces require cascaded or disabled sun shadows",
             ));
         }
+        let batch_instances = config.batch_instances;
+        let front_to_back = config.front_to_back;
         let config = pbr::Config {
             shader_assets: config.shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
             shadows: config.shadows,
+            depth_prepass: config.depth_prepass
+                && !matches!(programs, GeometryPrograms::Deferred(_)),
             samples: config.samples,
             camera_storage: CameraStorage::Transient,
             output: None,
@@ -277,12 +309,33 @@ impl StandardPipeline {
             })
             .transpose()?;
         let defaults = pbr::Defaults::for_recipe(&config).prepare(&mut preparation)?;
-        let unlit = ManagedRasterProgram::mesh_hdr();
+        let unlit = if config.depth_prepass {
+            ManagedRasterProgram::mesh_hdr_prepassed()
+        } else {
+            ManagedRasterProgram::mesh_hdr()
+        };
         let mut raster = vec![sashiko_renderer_core::program::RasterPipelineRequest {
             program: unlit.clone(),
             sample_count: config.samples,
         }];
-        if config.shadows.is_some() || limits.max_shadowed_rect_lights > 0 {
+        if config.depth_prepass {
+            let depth = ManagedRasterProgram::depth_only();
+            let words = limits
+                .max_draws
+                .checked_mul(depth.parameter_size() as usize / 4)
+                .ok_or_else(|| GraphError::invalid_input("unlit depth capacity overflow"))?;
+            preparation.add_graph_requirements(GraphRequirements {
+                raster_constant_words: words,
+                ..Default::default()
+            })?;
+            raster.push(sashiko_renderer_core::program::RasterPipelineRequest {
+                program: depth,
+                sample_count: config.samples,
+            });
+        }
+        if (config.shadows.is_some() || limits.max_shadowed_rect_lights > 0)
+            && !(config.depth_prepass && config.samples == SampleCount::X1)
+        {
             raster.push(ManagedRasterProgram::depth_only().into());
         }
         for def in definitions {
@@ -361,6 +414,7 @@ impl StandardPipeline {
             },
         )?;
         Ok(Self {
+            batch_instances,
             virtual_shadows,
             resources: None,
             recipe,
@@ -388,8 +442,11 @@ impl StandardPipeline {
             classification: classification::Classification::new(max),
             auto_jobs: None,
             timings: None,
+            front_to_back,
+            opaque_order: Vec::with_capacity(if front_to_back { max } else { 0 }),
             order: Vec::with_capacity(max),
             forward: ForwardDraws {
+                has_unlit: false,
                 characters: Vec::with_capacity(limits.max_character_draws),
                 opaque: Vec::with_capacity(max),
                 blend: Vec::with_capacity(max),
@@ -538,6 +595,7 @@ impl StandardPipeline {
         self.transform_indices.clear();
         self.order.clear();
         self.forward.opaque.clear();
+        self.forward.has_unlit = false;
         self.forward.characters.clear();
         self.forward.blend.clear();
         for s in &mut self.forward.shadow {
@@ -556,6 +614,28 @@ impl StandardPipeline {
             }
             Ok(mesh)
         };
+        // Visibility remains per object and per cascade. Sorting does not
+        // change object indices, motion records, selection or shadow history.
+        let record =
+            |this: &mut Self, graph: &mut Graph, i: usize, cascades: [bool; pbr::CASCADE_COUNT]| {
+                let result = this.classification.results[i];
+                let draw = &draws[i];
+                let mesh = resolve_mesh(graph, i)?;
+                this.record(
+                    graph,
+                    view,
+                    defaults,
+                    draw,
+                    mesh,
+                    materials.get(draw.material)?,
+                    result.camera,
+                    result.bounds,
+                    cascades,
+                    if result.rectangle { rect_lights } else { &[] },
+                    rect_target,
+                )
+            };
+        self.opaque_order.clear();
         for (i, draw) in draws.iter().enumerate() {
             let result = self.classification.results[i];
             let cascades = std::array::from_fn(|i| result.cascades[i] && render_shadow[i]);
@@ -569,22 +649,39 @@ impl StandardPipeline {
             }
             if let Some(depth) = result.sort_depth {
                 self.order.push((depth, i, cascades));
-            } else {
-                let instance = materials.get(draw.material)?;
-                let mesh = resolve_mesh(graph, i)?;
-                self.record(
-                    graph,
+            } else if self.front_to_back {
+                self.opaque_order.push(batching::OpaqueKey::new(
                     view,
-                    defaults,
-                    draw,
-                    mesh,
-                    instance,
-                    result.camera,
                     result.bounds,
-                    cascades,
-                    if rect { rect_lights } else { &[] },
-                    rect_target,
-                )?;
+                    draw.material,
+                    scene.map(|s| s.objects[i].mesh),
+                    draw.mesh.first_index,
+                    i,
+                ));
+            } else {
+                record(self, graph, i, cascades)?;
+            }
+        }
+        if self.front_to_back {
+            let start = self.timings.map(|_| std::time::Instant::now());
+            {
+                #[cfg(feature = "tracy")]
+                let _span = tracy_client::Client::running().map(|client| {
+                    client.span(
+                        tracy_client::span_location!("renderer.scene.opaque_sort"),
+                        0,
+                    )
+                });
+                self.opaque_order.sort_unstable();
+            }
+            if let (Some(timings), Some(start)) = (&mut self.timings, start) {
+                timings.opaque_sort = start.elapsed();
+            }
+            for pos in 0..self.opaque_order.len() {
+                let i = self.opaque_order[pos].index;
+                let result = self.classification.results[i];
+                let cascades = std::array::from_fn(|i| result.cascades[i] && render_shadow[i]);
+                record(self, graph, i, cascades)?;
             }
         }
         {
@@ -604,22 +701,14 @@ impl StandardPipeline {
         }
         for index in 0..self.order.len() {
             let (_, source, cascades) = self.order[index];
-            let result = self.classification.results[source];
-            let draw = &draws[source];
-            let mesh = resolve_mesh(graph, source)?;
-            self.record(
-                graph,
-                view,
-                defaults,
-                draw,
-                mesh,
-                materials.get(draw.material)?,
-                true,
-                result.bounds,
-                cascades,
-                if result.rectangle { rect_lights } else { &[] },
-                rect_target,
-            )?;
+            record(self, graph, source, cascades)?;
+        }
+        if self.batch_instances {
+            let limit = self.limits.max_transforms;
+            batching::merge(&mut self.opaque, &mut self.transforms, limit);
+            for casters in &mut self.casters {
+                batching::merge(casters, &mut self.transforms, limit);
+            }
         }
         self.forward.pbr_blends = self.transparent.len();
         let mut frame = pbr::PbrDrawInput::new(
@@ -754,7 +843,7 @@ impl StandardPipeline {
             let transform = draw
                 .transform
                 .or_else(|| character.then_some(Transform::IDENTITY))
-                .map(|transform| self.transform_index(transform))
+                .map(|t| self.transform_index(if character { t.for_character() } else { t }))
                 .transpose()?;
             // Skin and eyes retain the ordinary model command for shadow maps.
             // Only the camera-facing command needs per-instance optical inputs.
@@ -879,6 +968,7 @@ impl StandardPipeline {
         if blend {
             self.forward.blend.push((self.transparent.len(), cmd))
         } else {
+            self.forward.has_unlit |= matches!(instance, MaterialInstance::Unlit(_));
             self.forward.opaque.push(cmd)
         }
 

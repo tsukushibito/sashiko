@@ -34,6 +34,7 @@ fn config() -> Config {
         }),
         output: Some(OutputPrograms::metadata(SdrOutput::capture(false))),
         samples: SampleCount::X1,
+        depth_prepass: false,
         camera_storage: CameraStorage::Transient,
     }
 }
@@ -285,6 +286,11 @@ fn forward_plus_without_local_lights_does_not_read_or_reserve_the_tile_kernel() 
         ..limits()
     };
     assert!(pipeline::GeometryPipeline::new(programs, config(), lit).is_err());
+    let automatic =
+        pipeline::GeometryPipeline::new(pipeline::GeometryPrograms::default(), config(), lit)
+            .unwrap();
+    assert_eq!(automatic.technique(), pbr::Technique::ForwardPlus);
+    assert!(!automatic.preparation().working_set().compute.is_empty());
 }
 
 #[test]
@@ -783,6 +789,106 @@ fn custom_programs_validate_their_role_during_preparation() {
         GraphErrorKind::InvalidInput
     );
     assert!(prepare_with_programs(config(), limits(), Programs::default()).is_ok());
+}
+
+#[test]
+fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
+    for samples in [SampleCount::X1, SampleCount::X4] {
+        let mut recipe = prepare(
+            Config {
+                depth_prepass: true,
+                samples,
+                ..config()
+            },
+            SceneLimits {
+                max_draws: 3,
+                max_shadow_casters: 0,
+                max_transforms: 1025,
+                ..limits()
+            },
+        )
+        .unwrap();
+        let mut pool = graph_pool(&recipe);
+        let mut graph = pool.begin().unwrap();
+        let (view, opaque, g) = inputs(&recipe, &mut graph);
+        let mask = MaterialUniform::upload(
+            &mut graph,
+            "mask factors",
+            MaterialFactors {
+                alpha_mode: AlphaMode::Mask,
+                ..MaterialFactors::default()
+            },
+        )
+        .unwrap();
+        let materials = [opaque, GraphMaterial::new(mask, opaque.textures())];
+        let draws = [
+            Draw::model(g, 0),
+            Draw::Instanced {
+                geometry: IndexedDraw { material: 1, ..g },
+                first_transform: 1023,
+                instance_count: 2,
+            },
+        ];
+        let transforms = vec![Transform::IDENTITY; 1025];
+        let mut frame = PbrDrawInput::with_cascades(&view, &materials, &draws, &[], &[]);
+        frame.transforms = &transforms;
+        let scene = recipe.add_scene(&mut graph, frame).unwrap();
+        graph
+            .readback_image("capture model color", scene.hdr)
+            .unwrap();
+        let graph = graph.compile().unwrap();
+        let names = graph.ordered_pass_names().collect::<Vec<_>>();
+        let position = |name: &str| names.iter().position(|n| *n == name).unwrap();
+        let color = if samples == SampleCount::X1 {
+            "scene_opaque"
+        } else {
+            "scene_opaque_resolve"
+        };
+        assert!(position("pbr transforms upload") < position("scene_depth"));
+        assert!(position("scene_depth") < position(color));
+        assert_eq!(
+            names
+                .iter()
+                .filter(|&&s| s == "pbr transforms upload")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn no_camera_prepass_for_only_blended_models() {
+    let mut recipe = prepare(
+        Config {
+            depth_prepass: true,
+            ..config()
+        },
+        SceneLimits {
+            max_transforms: 1,
+            ..limits()
+        },
+    )
+    .unwrap();
+    let mut pool = graph_pool(&recipe);
+    let mut graph = pool.begin().unwrap();
+    let (view, opaque, g) = inputs(&recipe, &mut graph);
+    let blend = MaterialUniform::upload(
+        &mut graph,
+        "blended",
+        MaterialFactors {
+            alpha_mode: AlphaMode::Blend,
+            ..MaterialFactors::default()
+        },
+    )
+    .unwrap();
+    let materials = [GraphMaterial::new(blend, opaque.textures())];
+    let draws = [Draw::model(g, 0)];
+    let mut frame = PbrDrawInput::with_cascades(&view, &materials, &[], &draws, &[]);
+    frame.transforms = &[Transform::IDENTITY];
+    let scene = recipe.add_scene(&mut graph, frame).unwrap();
+    graph.readback_image("capture blend", scene.hdr).unwrap();
+    let graph = graph.compile().unwrap();
+    assert!(!graph.ordered_pass_names().any(|n| n == "scene_depth"));
 }
 
 #[test]

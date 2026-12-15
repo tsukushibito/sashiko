@@ -178,6 +178,9 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
     );
     let config = StandardConfig {
         shader_assets: Default::default(),
+        depth_prepass: false,
+        batch_instances: false,
+        front_to_back: false,
         virtual_shadows: None,
         fxaa: false,
         display: None,

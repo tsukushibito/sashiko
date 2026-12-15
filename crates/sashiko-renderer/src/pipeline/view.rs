@@ -59,6 +59,8 @@ pub struct StandardViewTimings {
     pub shadow_history: Duration,
     /// Sorting the visible transparent draw keys.
     pub transparent_sort: Duration,
+    /// Front-to-back ordering within the opaque camera and shadow candidates.
+    pub opaque_sort: Duration,
     /// Camera-visible objects handed to the opaque and transparent lists.
     pub visible_objects: usize,
     /// Objects queued to render each directional shadow cascade in this frame.
