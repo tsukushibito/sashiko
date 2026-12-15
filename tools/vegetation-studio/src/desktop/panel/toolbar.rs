@@ -147,9 +147,7 @@ impl Panel {
         let shown = e.shown();
         let stats = &shown.asset.lods[e.lod];
         let n = match e.mode {
-            Mode::Tree | Mode::Normals => {
-                (stats.wood.indices.len() + stats.foliage.indices.len()) / 3
-            }
+            Mode::Tree | Mode::Normals => stats.triangles(),
             Mode::Bare => stats.wood.indices.len() / 3,
             _ => shown.tree.segments().len() * 8,
         };

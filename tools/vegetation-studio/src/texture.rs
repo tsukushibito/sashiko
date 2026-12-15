@@ -1,7 +1,9 @@
 //! Derive runtime maps from pinned photographs or generated artwork at cook time.
 //! The four foliage quadrants are filtered in isolation, with a transparent gutter.
 mod atlas;
+mod bark;
 mod leaf;
+mod relief;
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -163,20 +165,7 @@ impl Maps {
     pub fn load(dir: &Path, key: &str) -> Result<Self> {
         let bark = Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(512);
         let twigs = Image::source(dir, &format!("{key}_twigs.png"), true)?.atlas(1024);
-        let n = bark.side;
-        let height = |x: usize, y: usize| {
-            let [r, g, b, _] = bark.at(x % n, y % n);
-            (f32::from(r) + 2. * f32::from(g) + f32::from(b)) / 1020.
-                + 0.021 * (std::f32::consts::TAU * (x % n) as f32 * 49. / n as f32).sin()
-        };
-        let normal = Image::build(n, |x, y| {
-            let dx = height(x + n - 1, y) - height(x + 1, y);
-            let dy = height(x, y + n - 1) - height(x, y + 1);
-            let unit = (dx * dx + dy * dy + 0.16).sqrt();
-            let encode = |t: f32| ((t / unit + 1.) * 127.5).round() as u8;
-            [encode(dx), encode(dy), encode(0.4), 255]
-        });
-        let orm = Image::build(n, |x, y| [255, (232. - height(x, y) * 44.) as u8, 0, 255]);
+        let (normal, orm) = bark::bake(&bark);
         Ok(Self {
             detail: leaf::bake(&twigs),
             bark,
@@ -189,7 +178,7 @@ impl Maps {
     pub fn layers(&self) -> [Layer<'_>; 5] {
         [
             Layer::new("bark", &self.bark, Filter::Color),
-            Layer::new("bark-normal", &self.normal, Filter::Linear),
+            Layer::new("bark-normal", &self.normal, Filter::Normal),
             Layer::new("bark-orm", &self.orm, Filter::Linear),
             Layer::new("twigs", &self.twigs, Filter::Mask),
             Layer::new("twigs-detail", &self.detail, Filter::Detail(&self.twigs)),
@@ -214,6 +203,7 @@ impl Maps {
 
 enum Filter<'a> {
     Linear,
+    Normal,
     Color,
     Mask,
     Detail(&'a Image),
@@ -241,6 +231,7 @@ impl<'a> Layer<'a> {
 
     pub fn mips(&self) -> Vec<u8> {
         match self.filter {
+            Filter::Normal => bark::mips(self.image),
             Filter::Detail(atlas) => leaf::mips(self.image, atlas),
             Filter::Mask => self.image.mips(true),
             _ => self.image.mips(false),

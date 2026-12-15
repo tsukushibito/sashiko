@@ -6,6 +6,8 @@ use crate::{Error, Vec3, Vertex};
 
 pub const STRIDE: usize = 28;
 pub const ALPHA_CUTOFF: f64 = 0.33;
+/// Tangent-space relief strength shared by glTF, preview and runtime.
+pub const BARK_NORMAL_SCALE: f64 = 0.65;
 /// The stem crosses the centre of a spray at this V coordinate inside its cell.
 pub const STEM_V: f32 = 0.95;
 

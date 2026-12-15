@@ -78,7 +78,7 @@ pub fn run(mut d: Design, count: u32, maps: &Maps, out: &Path) -> Result<()> {
                 "mean_segment_m":length/n as f32,"trunk_radius_m":tree.segments()[0].radius,
                 "contacts":crossings::count(&axes),"segments":n,"mesh_bytes":bytes,
                 "growth_us":growth,"total_us":total,
-                "triangles":asset.lods.each_ref().map(|l|(l.wood.indices.len()+l.foliage.indices.len())/3)
+                "triangles":asset.lods.each_ref().map(|l|l.triangles())
             }));
             if i == 0 {
                 views.push(asset);

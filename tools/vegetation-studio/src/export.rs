@@ -97,7 +97,7 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
             "buffers":[{"uri":data,"byteLength":buffer.len()}],
             "bufferViews":views,"accessors":accessors,
             "materials":[
-              {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":0.65}},
+              {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":cooked::BARK_NORMAL_SCALE}},
               {"name":"Twigs","doubleSided":true,"normalTexture":{"index":4},"occlusionTexture":{"index":5},"alphaMode":"MASK","alphaCutoff":crate::texture::TWIG_CUTOFF,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicRoughnessTexture":{"index":5},"metallicFactor":0.0,"roughnessFactor":0.84}}
             ],
             "textures":(0..textures.len()).map(|i|json!({"source":i})).collect::<Vec<_>>(),
@@ -153,10 +153,7 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
                         valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
                     }
                 }
-                let triangles = a
-                    .lods
-                    .each_ref()
-                    .map(|l| (l.wood.indices.len() + l.foliage.indices.len()) / 3);
+                let triangles = a.lods.each_ref().map(|l| l.triangles());
                 entries.push(json!({"key":key,"seed":d.growth.seed,"radius":a.collider.radius*scale,"triangles":triangles}));
                 println!("{key} {triangles:?}");
             }

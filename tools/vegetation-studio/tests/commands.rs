@@ -150,7 +150,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let catalog: serde_json::Value =
         serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
-    assert_eq!(catalog["version"], 2);
+    assert_eq!(catalog["version"], sashiko_vegetation::GENERATOR_VERSION);
     let prototypes = catalog["prototypes"].as_array().unwrap();
     assert_eq!(prototypes.len(), 36);
     // The valley stores an index in each instance, so changing the order
@@ -181,6 +181,10 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                 triangles += indices / 3;
             }
             assert!(triangles < previous);
+            assert!(
+                triangles <= sashiko_vegetation::TRIANGLE_BUDGETS[lod] as u64,
+                "{key}, level {lod}"
+            );
             assert_eq!(prototype["triangles"][lod], triangles);
             previous = triangles;
         }

@@ -88,6 +88,7 @@ pub fn parts(
         wood.textures.normal = Some(maps[1].snapshot().clone().into());
         wood.textures.orm = Some(maps[2].snapshot().clone().into());
         wood.factors.roughness = 1.;
+        wood.factors.normal_scale = sashiko_vegetation::cooked::BARK_NORMAL_SCALE as f32;
         wood.textures.emissive = wood.textures.base_color.clone();
         wood.factors.emissive_nits = [0.18, 0.20, 0.24];
         out.push((model(&level.wood)?, wood));

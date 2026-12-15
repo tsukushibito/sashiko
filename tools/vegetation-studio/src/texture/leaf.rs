@@ -1,31 +1,11 @@
 //! Bake at half the albedo resolution. The sources are cut-out photographs or
 //! artwork without depth, so this is a relief estimate, not measured normals.
-use super::Image;
+use super::{
+    Image,
+    relief::{Grid, light},
+};
 
 const NEUTRAL: [u8; 4] = [128, 128, 255, 0];
-
-fn neighbours(i: usize, step: usize, side: usize) -> [usize; 2] {
-    let start = (i / (side / 2)) * (side / 2);
-    [
-        i.saturating_sub(step).max(start),
-        (i + step).min(start + side / 2 - 1),
-    ]
-}
-
-// Separable binomial filtering, clamped within each of the four sprays.
-fn smooth(input: &[f32], side: usize, step: usize) -> Vec<f32> {
-    let pass = |src: &[f32], stride: usize| {
-        (0..src.len())
-            .map(|i| {
-                let coord = (i / stride) % side;
-                let [lo, hi] = neighbours(coord, step, side);
-                let base = i - coord * stride;
-                (src[base + stride * lo] + 2. * src[i] + src[base + stride * hi]) * 0.25
-            })
-            .collect::<Vec<_>>()
-    };
-    pass(&pass(input, 1), side)
-}
 
 pub(super) fn bake(atlas: &Image) -> Image {
     let image = atlas.downsample(false);
@@ -39,29 +19,19 @@ pub(super) fn bake(atlas: &Image) -> Image {
         .pixels
         .iter()
         .zip(&coverage)
-        .map(|(&[r, g, b, _], &a)| {
-            let light = (f32::from(r) + 2. * f32::from(g) + f32::from(b)) / 1020.;
-            a * (0.6 + light)
-        })
+        .map(|(&pixel, &a)| a * (0.6 + light(pixel)))
         .collect::<Vec<_>>();
-    let fine = smooth(&relief, n, 1);
-    let broad = smooth(&fine, n, 2);
-    let density = smooth(&smooth(&smooth(&coverage, n, 1), n, 2), n, 4);
+    let grid = Grid::Atlas(n);
+    let fine = grid.smooth(&relief, 1);
+    let broad = grid.smooth(&fine, 2);
+    let density = grid.smooth(&grid.smooth(&grid.smooth(&coverage, 1), 2), 4);
     Image::build(n, |x, y| {
         let [r, g, b, a] = image.at(x, y);
         if a < 4 {
             return NEUTRAL;
         }
-        let gradient = |field: &[f32], step| {
-            let [l, r] = neighbours(x, step, n);
-            let [t, b] = neighbours(y, step, n);
-            [
-                field[y * n + l] - field[y * n + r],
-                field[t * n + x] - field[b * n + x],
-            ]
-        };
-        let [fx, fy] = gradient(&fine, 1);
-        let [bx, by] = gradient(&broad, 3);
+        let [fx, fy] = grid.slope(&fine, x, y, 1);
+        let [bx, by] = grid.slope(&broad, x, y, 3);
         let dx = 0.66 * fx + 0.48 * bx;
         let dy = 0.66 * fy + 0.48 * by;
         let inv = (1. + dx * dx + dy * dy).sqrt().recip();

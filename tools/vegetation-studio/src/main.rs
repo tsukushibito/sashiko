@@ -221,10 +221,7 @@ fn run() -> Result<()> {
             path.display(),
             tree.segments().len(),
             asset.height,
-            asset
-                .lods
-                .each_ref()
-                .map(|l| (l.wood.indices.len() + l.foliage.indices.len()) / 3)
+            asset.lods.each_ref().map(|l| l.triangles())
         );
     }
     Ok(())

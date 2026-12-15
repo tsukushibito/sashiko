@@ -1,35 +1,38 @@
 //! A shoot is a spray of leaves and its stem, not an individual blade.
 //! Keep the masked footprint in UV space when trimming transparent corners.
-use super::{Cluster, Sweep, tangent_frame};
-use crate::{Bud, Error, Level, Mesh, Segment, SpeciesPreset, Vec3, Vertex, growth::radial, unit};
+use super::{Sweep, tangent_frame};
+use crate::{
+    Bud, Error, Level, Mesh, Segment, SpeciesPreset, TreeSkeleton, Vec3, Vertex, growth::radial,
+    unit,
+};
 use std::f32::consts::TAU;
 
 fn span(p: &SpeciesPreset, id: u64) -> f32 {
     p.leaf_span_m * (0.76 + 0.44 * unit(id, 201))
 }
 
-fn card_count(p: &SpeciesPreset, shoot: &Segment, tips: u32) -> usize {
+fn card_count(p: &SpeciesPreset, shoot: &Segment, tips: usize) -> usize {
     if shoot.bud == Bud::Dead {
         return 1;
     }
     ((p.leaf_density * (1. + 0.18 * tips.min(8) as f32) + unit(shoot.id, 203)) as usize).clamp(1, 5)
 }
 
-pub(super) fn shoot_area(p: &SpeciesPreset, shoot: &Segment) -> f32 {
+fn shoot_area(p: &SpeciesPreset, shoot: &Segment) -> f32 {
     let cards = card_count(p, shoot, 1) as f32;
     // The sparse third cell covers about two thirds of a full spray.
     let coverage = cards.min(2.) + 0.66 * (cards - 2.).max(0.);
     span(p, shoot.id).powi(2) * coverage
 }
 
-struct Group {
-    source: usize,
+pub(super) struct Cluster {
+    pub source: usize,
     cards: usize,
     length: f32,
     center: Vec3,
     branch: Vec3,
     stem_length: f32,
-    single: bool,
+    pub single: bool,
 }
 
 struct Spray {
@@ -42,69 +45,86 @@ struct Spray {
     twist: f32,
 }
 
+impl Cluster {
+    /// Each card is a quad, with at most one extra section on the first.
+    /// Allow four wood triangles for the support to the selected branch.
+    pub fn budget(&self, lod: usize) -> usize {
+        self.cards * 2 + usize::from(lod == 0) * 2 + Self::SUPPORT
+    }
+    pub const SUPPORT: usize = 4;
+
+    pub fn from_tips(tree: &TreeSkeleton, tips: &[usize]) -> Self {
+        let point = |i: usize| tree.segments[i].tip;
+        let axis = |i: usize| point(i) - tree.start(&tree.segments[i]);
+        let p = &tree.species;
+        let count = tips.len();
+        let single = count == 1;
+        let mean = tips.iter().fold(Vec3::ZERO, |v, &i| v + point(i)) / count as f32;
+        let dist = |i: usize| point(i).distance_squared(mean);
+        // Transfer normals and stable spray variation from a real shoot.
+        // Prefer a living tip closest to the mean of this group.
+        let source = *tips
+            .iter()
+            .min_by(|&&a, &&b| {
+                let dead = |i: usize| tree.segments[i].bud == Bud::Dead;
+                dead(a)
+                    .cmp(&dead(b))
+                    .then_with(|| dist(a).total_cmp(&dist(b)))
+                    .then(a.cmp(&b))
+            })
+            .unwrap();
+        let shoot = &tree.segments[source];
+        let cards = card_count(p, shoot, count);
+        let length = if single {
+            span(p, shoot.id)
+        } else {
+            // Conserve projected area. Spread out sparse clusters a little
+            // but limit a dense whorl to its actual extent plus one spray.
+            let area = tips
+                .iter()
+                .map(|&i| shoot_area(p, &tree.segments[i]))
+                .sum::<f32>();
+            let spread = (tips.iter().map(|&i| dist(i)).sum::<f32>() / count as f32).sqrt();
+            let width = (area / cards as f32).sqrt();
+            let extension = (spread - 0.32 * width).max(0.);
+            let overlap = (count - 1).min(8) as f32 / 8.;
+            (width * 0.96 + extension * (0.50 * overlap)).min(1.45 * p.leaf_span_m + spread)
+        };
+        let direction = tips
+            .iter()
+            .fold(Vec3::ZERO, |dir, &i| dir + axis(i).normalize_or_zero());
+        Self {
+            source,
+            cards,
+            length,
+            single,
+            center: if single {
+                shoot.tip
+            } else {
+                mean * 0.7 + shoot.tip * 0.3
+            },
+            branch: if direction.length() < 0.05 {
+                axis(source).normalize_or_zero()
+            } else {
+                direction.normalize_or_zero()
+            },
+            stem_length: if single {
+                axis(source).length()
+            } else {
+                length * 0.64
+            },
+        }
+    }
+}
+
 impl Sweep<'_> {
     pub(super) fn leaves(
         &self,
         level: &mut Level,
         s: &Segment,
-        cluster: Cluster,
+        group: Cluster,
     ) -> Result<(), Error> {
-        let p = &self.tree.species;
-        let shoot = &self.source.segments[cluster.source];
-        let count = card_count(p, shoot, cluster.count);
-        let single = cluster.count == 1;
-        // Match the original shoots' aggregate area, allowing for less
-        // overlap when many small sprays give way to a few large ones.
-        let length = if single {
-            span(p, shoot.id)
-        } else {
-            (cluster.area / count as f32).sqrt() * 0.95
-        };
-        let wide = count > 1 && cluster.spread_sq > (p.leaf_span_m * 1.55).powi(2);
-        let mean = cluster.sum / cluster.count as f32;
-        let mut emit = |source: usize, cards| {
-            let shoot = &self.source.segments[source];
-            let shoot_axis = shoot.tip - self.source.start(shoot);
-            let center = if wide {
-                mean * 0.4 + shoot.tip * 0.6
-            } else if single {
-                shoot.tip
-            } else {
-                mean * 0.82 + shoot.tip * 0.18
-            };
-            let branch = if wide || cluster.direction.length() < 0.05 {
-                shoot_axis.normalize_or_zero()
-            } else {
-                cluster.direction.normalize_or_zero()
-            };
-            self.sprays(
-                level,
-                s,
-                Group {
-                    source,
-                    cards,
-                    length,
-                    center,
-                    branch,
-                    stem_length: if single {
-                        shoot_axis.length()
-                    } else {
-                        length * 0.64
-                    },
-                    single,
-                },
-            )
-        };
-        if wide {
-            emit(cluster.source, count.div_ceil(2))?;
-            emit(cluster.opposite, count / 2)
-        } else {
-            emit(cluster.source, count)
-        }
-    }
-
-    fn sprays(&self, level: &mut Level, s: &Segment, group: Group) -> Result<(), Error> {
-        let Group {
+        let Cluster {
             source,
             cards: count,
             length,

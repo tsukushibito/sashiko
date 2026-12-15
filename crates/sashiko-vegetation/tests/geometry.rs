@@ -10,8 +10,9 @@ fn mesh_integrity_and_lod_reduction() {
             let asset = build_asset(&tree).unwrap();
             let mut triangles = usize::MAX;
             assert!(asset.collider.top.y() > 0.);
-            for lod in &asset.lods {
-                let n = (lod.wood.indices.len() + lod.foliage.indices.len()) / 3;
+            for (lod, budget) in asset.lods.iter().zip(TRIANGLE_BUDGETS) {
+                let n = lod.triangles();
+                assert!(n <= budget, "{species} {habitat:?} {n} > {budget}");
                 assert!(n < triangles, "{species} {habitat:?} {n} >= {triangles}");
                 triangles = n;
                 for mesh in [&lod.wood, &lod.foliage] {
@@ -40,6 +41,33 @@ fn mesh_integrity_and_lod_reduction() {
                         assert!((p(1) - p(0)).cross(p(2) - p(0)).length() > 0.);
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn mature_trees_stay_within_the_combined_budget_as_leaf_density_changes() {
+    for (name, _) in PRESETS {
+        for density in [0.1, 4.] {
+            let mut design = Design::preset(name).unwrap();
+            design.growth.age = 80;
+            design.growth.seed = 55773;
+            design.species.leaf_density = density;
+            design.species.lateral_buds = 2;
+            design.species.ramification = 0.2;
+            let tree = grow(&design).unwrap();
+            let asset = build_asset(&tree).unwrap();
+            let mut previous = usize::MAX;
+            for (level, budget) in asset.lods.iter().zip(TRIANGLE_BUDGETS) {
+                assert!(!level.wood.indices.is_empty());
+                assert!(!level.foliage.indices.is_empty());
+                let count = level.triangles();
+                assert!(
+                    count <= budget && count < previous,
+                    "{name} {density} {count}"
+                );
+                previous = count;
             }
         }
     }

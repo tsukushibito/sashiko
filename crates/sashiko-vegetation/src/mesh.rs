@@ -2,8 +2,10 @@
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
 mod canopy;
 mod cards;
+mod reduction;
 use crate::{growth::radial, *};
 use canopy::Canopy;
+use reduction::{Plan, Topology};
 use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,6 +56,15 @@ pub struct VegetationAsset {
     pub height: f32,
 }
 
+/// Combined wood and foliage triangle limits for near, middle and far meshes.
+pub const TRIANGLE_BUDGETS: [usize; 3] = [10_000, 4_800, 1_600];
+
+impl Level {
+    pub fn triangles(&self) -> usize {
+        (self.wood.indices.len() + self.foliage.indices.len()) / 3
+    }
+}
+
 pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
     let height = tree.segments.iter().map(|s| s.tip.y()).fold(0., f32::max);
     let root = tree.segments[0];
@@ -81,98 +92,6 @@ pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
     })
 }
 
-/// Preserve every branch junction. Along the last retained order, connect
-/// longer runs with a single sweep and transfer the omitted sprays to the
-/// nearest surviving axis. The original skeleton and its IDs stay untouched.
-struct Topology {
-    terminal: Vec<bool>,
-    continues: Vec<bool>,
-    canopy: Canopy,
-}
-
-impl Topology {
-    fn new(tree: &TreeSkeleton) -> Self {
-        let mut terminal = vec![true; tree.segments.len()];
-        let mut continues = vec![false; terminal.len()];
-        for s in &tree.segments {
-            if let Some(p) = s.parent {
-                terminal[p] = false;
-                continues[p] |= s.order == tree.segments[p].order;
-            }
-        }
-        let canopy = Canopy::fit(tree, &terminal);
-        Self {
-            terminal,
-            continues,
-            canopy,
-        }
-    }
-}
-
-fn simplify(
-    source: &TreeSkeleton,
-    topology: &Topology,
-    lod: usize,
-) -> (TreeSkeleton, Vec<Cluster>) {
-    let segments = &source.segments;
-    let last_order = 3 - lod as u8;
-    let mut reduced = TreeSkeleton {
-        segments: Vec::with_capacity(segments.len()),
-        config: source.config,
-        species: source.species.clone(),
-    };
-    let mut clusters = Vec::<Cluster>::new();
-    let mut retained = Vec::with_capacity(segments.len());
-    let stride = [1, 3, 4][lod];
-    for (i, &s) in segments.iter().enumerate() {
-        let parent = s.parent.map(|p| retained[p]);
-        let fork = s.parent.is_some_and(|p| s.order != segments[p].order);
-        let keep = s.order < last_order
-            || (s.order == last_order && (fork || !topology.continues[i] || s.year % stride == 0));
-        let attachment = if keep {
-            let index = reduced.segments.len();
-            reduced.segments.push(Segment { parent, ..s });
-            clusters.push(Cluster::default());
-            index
-        } else {
-            parent.expect("trunk is always retained")
-        };
-        retained.push(attachment);
-        if topology.terminal[i] && (s.bud != Bud::Dead || lod == 0) {
-            let group = &mut clusters[attachment];
-            // Retain a real shoot ID so a collapsed tip does not reroll
-            // its atlas cell, span and azimuth when changing LOD.
-            let origin = reduced.segments[attachment].tip;
-            if group.count == 0
-                || s.tip.distance_squared(origin)
-                    > segments[group.source].tip.distance_squared(origin)
-            {
-                group.source = i;
-            }
-            group.area += cards::shoot_area(&source.species, &s);
-            group.sum += s.tip;
-            group.direction += (s.tip - source.start(&s)).normalize_or_zero();
-            group.count += 1;
-        }
-    }
-    // A broad group needs two distinct attachment points to retain its
-    // silhouette. Find the opposite live tip within the same branch only.
-    if lod > 0 {
-        for (i, &attachment) in retained.iter().enumerate() {
-            if !topology.terminal[i] || segments[i].bud == Bud::Dead {
-                continue;
-            }
-            let group = &mut clusters[attachment];
-            let d = segments[group.source].tip.distance_squared(segments[i].tip);
-            if d > group.spread_sq {
-                group.spread_sq = d;
-                group.opposite = i;
-            }
-        }
-    }
-    (reduced, clusters)
-}
-
 fn build_level(
     source: &TreeSkeleton,
     topology: &Topology,
@@ -180,16 +99,13 @@ fn build_level(
     height: f32,
 ) -> Result<Level, Error> {
     let mut level = Level::default();
-    let (tree, crown) = simplify(source, topology, lod);
+    let Plan {
+        tree,
+        retained,
+        child,
+        clusters,
+    } = topology.fit(source, lod)?;
     let segments = &tree.segments;
-    let mut child = vec![None; segments.len()];
-    for (i, s) in segments.iter().enumerate() {
-        if let Some(p) = s.parent
-            && s.order == segments[p].order
-        {
-            child[p] = Some(i);
-        }
-    }
     let mut rings = vec![None; segments.len()];
     let path = Sweep {
         tree: &tree,
@@ -201,22 +117,14 @@ fn build_level(
     for (i, s) in segments.iter().enumerate() {
         let previous = s.parent.and_then(|p| rings[p]);
         rings[i] = Some(path.append(&mut level.wood, s, previous, child[i])?);
-        if crown[i].count > 0 {
-            path.leaves(&mut level, s, crown[i])?;
-        }
+    }
+    for c in clusters {
+        path.leaves(&mut level, &segments[retained[c.source]], c)?;
+    }
+    if level.triangles() > TRIANGLE_BUDGETS[lod] {
+        return Err(Error::Capacity("tree triangles"));
     }
     Ok(level)
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct Cluster {
-    source: usize,
-    opposite: usize,
-    spread_sq: f32,
-    area: f32,
-    sum: Vec3,
-    direction: Vec3,
-    count: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -242,11 +150,14 @@ struct Sweep<'a> {
     lod: usize,
 }
 
-impl Sweep<'_> {
-    fn sides(&self, order: u8) -> u32 {
-        [[16, 7, 4, 3], [9, 4, 3, 3], [5, 3, 3, 3]][self.lod][order as usize]
-    }
+fn sides(lod: usize, order: u8) -> u32 {
+    [[14, 5, 3, 3], [9, 4, 3, 3], [5, 3, 3, 3]][lod][order as usize]
+}
+fn collar(lod: usize, order: u8) -> bool {
+    lod == 0 && order <= 1
+}
 
+impl Sweep<'_> {
     // A polygonal twig projects to less than its diameter, especially
     // when the sweep is triangular. Preserve a connected silhouette at
     // authoring scale without changing the biological radius or collider.
@@ -278,7 +189,7 @@ impl Sweep<'_> {
             let forward = (self.tree.segments[i].tip - s.tip).normalize_or_zero();
             (axis + forward).normalize_or_zero()
         });
-        let sides = self.sides(s.order);
+        let sides = sides(self.lod, s.order);
         let radius = self.radius(s);
         let parent = s.parent.map(|i| &self.tree.segments[i]);
         let fork = parent.is_some_and(|p| p.order != s.order);
@@ -315,7 +226,7 @@ impl Sweep<'_> {
                     step: 0.,
                 },
             )?;
-            if self.lod == 0 && (root || s.order == 1) {
+            if collar(self.lod, s.order) {
                 let step = if root { 0.38 } else { 0.26 };
                 remaining -= step;
                 let collar = self.ring(
@@ -388,7 +299,7 @@ impl Sweep<'_> {
             radius: r,
             step,
         } = section;
-        let count = self.sides(s.order);
+        let count = sides(self.lod, s.order);
         mesh.check_space(count as usize + 2)?;
         let mut right = prev.right - axis * prev.right.dot(axis);
         if right.dot(right) < 0.001 {
