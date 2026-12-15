@@ -14,6 +14,9 @@ use sashiko_renderer::{
 };
 use std::path::Path;
 
+#[path = "pbr/normals.rs"]
+mod normals;
+
 const SIDE: u32 = 240;
 const VIEW: [u32; 2] = [SIDE; 2];
 
@@ -95,6 +98,39 @@ fn lighting(dark: bool) -> PipelineResult<LightmapTiles> {
     Ok(LightmapTiles::new(page, 1)?)
 }
 
+fn quad() -> PipelineResult<(Meshes, sashiko_renderer::mesh::MeshHandle, CameraView)> {
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 1,
+    })?;
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let vertices: Vec<_> = uv
+        .iter()
+        .map(|&[u, v]| {
+            PbrVertex::new(
+                [2. * u - 1., 2. * v - 1., 0.5],
+                [0., 0., -1.],
+                [1., 0., 0., 1.],
+                [u, v],
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    let mesh =
+        meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
+    let camera = CameraView {
+        id: ViewId(0),
+        extent: VIEW,
+        camera: ViewInput::new(
+            IDENTITY,
+            [0., 0., -1.],
+            [0., 0., 1.],
+            [1., 2.],
+            Projection::Orthographic,
+        )?,
+    };
+    Ok((meshes, mesh, camera))
+}
+
 fn compare(
     mut config: RuntimeConfig,
     technique: Technique,
@@ -155,24 +191,7 @@ fn compare(
     );
     assert_eq!(surfaces.surface_images().count(), 1);
 
-    let mut meshes = Meshes::new(MeshCapacity {
-        meshes: 1,
-        retired_mesh_versions: 1,
-    })?;
-    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-    let vertices: Vec<_> = uv
-        .iter()
-        .map(|&[u, v]| {
-            PbrVertex::new(
-                [2. * u - 1., 2. * v - 1., 0.5],
-                [0., 0., -1.],
-                [1., 0., 0., 1.],
-                [u, v],
-            )
-        })
-        .collect::<Result<_, _>>()?;
-    let mesh =
-        meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
+    let (mut meshes, mesh, camera) = quad()?;
     let mut materials = Materials::default();
     let mut params = PbrParams::color([1.; 4]);
     params.factors.double_sided = true;
@@ -210,17 +229,6 @@ fn compare(
     params.textures.orm = Some(conventional(orm, MaterialSlot::Orm, fixed, &[255; 4], 0)?);
     let material = materials.create_pbr(params)?;
     let objects = [RenderObject::new(mesh, material).with_lightmap(11)];
-    let camera = CameraView {
-        id: ViewId(0),
-        extent: VIEW,
-        camera: ViewInput::new(
-            IDENTITY,
-            [0., 0., -1.],
-            [0., 0., 1.],
-            [1., 2.],
-            Projection::Orthographic,
-        )?,
-    };
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer/standard-shaders");
     let programs = GeometryPrograms::import(technique, format, false, |module| {

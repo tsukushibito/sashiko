@@ -156,7 +156,18 @@ impl PbrMaterial {
             .map(MaterialTexture::snapshot)
     }
 
-    fn new(params: PbrParams) -> Result<Self, GraphError> {
+    fn new(mut params: PbrParams) -> Result<Self, GraphError> {
+        // A BC5 atlas carries just XY. Match the glTF cooker's default
+        // reconstruction while preserving explicit DirectX orientation.
+        if params.factors.normal_encoding == pbr::NormalEncoding::Xyz
+            && params
+                .textures
+                .normal
+                .as_ref()
+                .is_some_and(MaterialTexture::is_virtual_bc5)
+        {
+            params.factors.normal_encoding = pbr::NormalEncoding::Xy;
+        }
         let encoded = params.factors.encode()?;
         Self::from_source(
             PbrSource::Inline(encoded),
