@@ -64,6 +64,14 @@ impl BiomeSource {
             self.edits.density.iter().collect::<Vec<_>>(),
             &self.edits.instances,
         ))?);
+        let source = if self.edits.materials.is_empty() {
+            source
+        } else {
+            Digest::of(&serde_json::to_vec(&(
+                source,
+                self.edits.materials.iter().collect::<Vec<_>>(),
+            ))?)
+        };
         let profile = Profile {
             rules: catalog
                 .rules
@@ -111,7 +119,8 @@ impl BiomeSource {
             let edits = self.edits.environment.get(&p);
             map.flags[i] = u8::from(edits.is_some())
                 | u8::from(self.edits.biomes.contains_key(&p)) << 1
-                | u8::from(self.edits.density.contains_key(&p)) << 2;
+                | u8::from(self.edits.density.contains_key(&p)) << 2
+                | u8::from(self.edits.materials.contains_key(&p)) << 3;
             for ((id, f, seed), dst) in fields.iter().zip(&mut row[2..]) {
                 let mut v =
                     f.base + f.gradient[0] * xz[0] + f.gradient[1] * xz[1] + f.per_height * y;
@@ -150,15 +159,24 @@ impl BiomeSource {
                     .collect::<Vec<_>>()
             })
             .collect();
-        for (weights, row) in map
+        for (i, (weights, row)) in map
             .weights
             .chunks_exact(defs.len())
             .zip(map.materials.chunks_exact_mut(catalog.materials.len()))
+            .enumerate()
         {
             let mut contributions = [0.; MAX_MATERIALS];
             for (&weight, base) in weights.iter().zip(&materials) {
                 for (out, fraction) in contributions.iter_mut().zip(base) {
                     *out += f32::from(weight) * fraction;
+                }
+            }
+            if let Some(paint) = self.edits.materials.get(&blend::point(grid, w, i)) {
+                for (v, name) in contributions.iter_mut().zip(&catalog.materials) {
+                    *v *= 1. - paint.strength;
+                    if name == &paint.material {
+                        *v += 255. * paint.strength;
+                    }
                 }
             }
             blend::quantize(&contributions[..row.len()], row);

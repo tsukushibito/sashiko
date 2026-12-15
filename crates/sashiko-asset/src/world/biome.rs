@@ -11,7 +11,7 @@ mod environment;
 mod scatter;
 pub use environment::EnvironmentProvider;
 mod source;
-pub use source::{BiomeSource, CellEdits, InstanceEdit, Paint, parse_id};
+pub use source::{BiomeSource, CellEdits, InstanceEdit, MaterialPaint, Paint, parse_id};
 
 /// A range is fully active between the limits. Outside them, fade to zero
 /// over 'falloff' in the units of the field.

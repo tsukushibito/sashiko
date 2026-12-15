@@ -169,6 +169,9 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
     Ok(layout)
 }
 
+#[cfg(feature = "review-cli")]
+pub use layout::TERRAIN_RULES;
+
 pub fn grid() -> Grid {
     Grid {
         world: "echoes-of-the-valley".into(),
@@ -231,7 +234,7 @@ pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
             }
         }
     }
-    let mut layers = source.layers.clone();
+    let mut layers = layout::TERRAIN_RULES.bake(&grid(), source)?;
     if let Some(biomes) = &source.biomes {
         let fields = ValleyFields(Layout::from_layers(&layers)?);
         let paging = biomes
@@ -283,7 +286,7 @@ pub fn edit(
         &grid(),
         original,
         operations,
-        Layout::edit_terrain,
+        layout::TERRAIN_RULES,
     )
     .map_err(io::Error::other)?;
     Layout::from_layers(&result.layers)?;
@@ -304,6 +307,7 @@ mod tests {
 
     fn edit(base: &Layers, operations: &[Operation]) -> io::Result<Layers> {
         let source = sashiko::asset::world::WorldSource {
+            routes: Vec::new(),
             layers: base.clone(),
             biomes: None,
         };

@@ -273,7 +273,7 @@ impl BiomeMap {
             let (weights, row) = row.split_at(b);
             let (surface, row) = row.split_at(m);
             let total = |slice: &[u8]| slice.iter().map(|v| u32::from(*v)).sum::<u32>();
-            if total(weights) != 255 || total(surface) != 255 || row[0] & !7 != 0 {
+            if total(weights) != 255 || total(surface) != 255 || row[0] & !15 != 0 {
                 return Err(invalid("invalid biome sample"));
             }
             self.weights[i * b..(i + 1) * b].copy_from_slice(weights);

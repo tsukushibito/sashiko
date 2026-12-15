@@ -27,6 +27,15 @@ pub(super) fn editable([i, j]: [i16; 2]) -> bool {
         || ((x - 160.).abs() < 31. && (-27. ..49.).contains(&z))
         || BLOOMS.iter().any(|&q| dist(p, q) < 13.))
 }
+#[cfg(feature = "review-cli")]
+pub const TERRAIN_RULES: sashiko::authoring::world::TerrainRules =
+    sashiko::authoring::world::TerrainRules {
+        base: original,
+        editable,
+        max_cm: HEIGHT,
+        capacity: BUDGET,
+    };
+
 fn original([x, z]: [i16; 2]) -> f32 {
     ground(f32::from(x) * 2., f32::from(z) * 2.)
 }
@@ -105,21 +114,6 @@ impl Layout {
         }
         layout.validate()?;
         Ok(layout)
-    }
-
-    #[cfg(feature = "review-cli")]
-    pub(super) fn edit_terrain(
-        samples: &mut Vec<sashiko::asset::world::Sample>,
-        stroke: Stroke,
-    ) -> Result<(), &'static str> {
-        let mut layout = Self {
-            landscape: None,
-            items: Vec::new(),
-            terrain: TerrainEdits::from_samples(std::mem::take(samples))?,
-        };
-        layout.sculpt(stroke.center, stroke.radius, stroke.strength, stroke.brush)?;
-        *samples = layout.terrain.samples().collect();
-        Ok(())
     }
 
     pub fn sculpt(

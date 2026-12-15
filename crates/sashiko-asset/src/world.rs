@@ -18,6 +18,7 @@ pub use cook::WorldSource;
 #[cfg(feature = "world-cook")]
 pub mod biome;
 mod habitat;
+pub mod route;
 mod scatter;
 pub use scatter::{Generated, RuleInfo};
 mod surface;
@@ -84,6 +85,7 @@ pub type Sample = ([i16; 2], i16);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layers {
     pub terrain: Vec<Sample>,
+    pub routes: Option<std::sync::Arc<route::Routes>>,
     pub placements: Vec<Placement>,
     pub biomes: Option<std::sync::Arc<BiomeMap>>,
 }
@@ -162,6 +164,13 @@ impl Layers {
         }
         let mut seen = BTreeSet::new();
         let mut layers = Self::default();
+        if let Some(hash) = index.routes {
+            let data = bounded(&path.join("routes.json"), route::BYTE_LIMIT)?;
+            if Digest::of(&data) != hash {
+                return Err(invalid("damaged route data"));
+            }
+            layers.routes = Some(route::Routes::decode(&data, expected)?.into());
+        }
         let mut map = index
             .biomes
             .map(|profile| BiomeMap::allocate(expected, profile))
@@ -300,6 +309,8 @@ struct Index {
     grid: Grid,
     biomes: Option<habitat::Profile>,
     pages: Option<Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    routes: Option<Digest>,
     chunks: Vec<Chunk>,
 }
 

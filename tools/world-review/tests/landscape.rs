@@ -34,7 +34,15 @@ impl EnvironmentProvider for Moon {
 fn setup() -> (Stage, Review) {
     let tmp = Stage::new(&std::env::temp_dir()).unwrap();
     let root = tmp.path().canonicalize().unwrap();
+    const RULES: sashiko::authoring::world::TerrainRules =
+        sashiko::authoring::world::TerrainRules {
+            base: |[x, _]| f32::from(x) * 0.2,
+            editable: |_| true,
+            max_cm: 1200,
+            capacity: 81,
+        };
     let p = Project {
+        terrain: RULES,
         game: root.join("moon"),
         root,
         title: "月",
@@ -56,9 +64,7 @@ fn setup() -> (Stage, Review) {
             layer: ReviewLayer::Biomes,
             overhead: true,
         },
-        edit: |source, map, ops| {
-            apply(source, &grid(), map, ops, |_, _| Err("no sculpt")).map_err(io::Error::other)
-        },
+        edit: |source, map, ops| apply(source, &grid(), map, ops, RULES).map_err(io::Error::other),
         bake: |source| {
             let mut layers = source.layers.clone();
             layers.biomes = Some(Arc::new(
@@ -68,7 +74,7 @@ fn setup() -> (Stage, Review) {
         },
         positions: |_| Ok(Vec::new()),
     };
-    let source=WorldSource{layers:Layers::default(),biomes:Some(BiomeSource{
+    let source=WorldSource{routes:Vec::new(),layers:Layers::default(),biomes:Some(BiomeSource{
         catalog:serde_json::from_value(json!({
             "seed":42,"paging":{"side":16,"gutter":1},"materials":["dust","ice"],
             "fallback":"plain","fields":{"flux":{}},

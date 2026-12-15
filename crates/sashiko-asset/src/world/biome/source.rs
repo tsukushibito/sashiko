@@ -11,6 +11,13 @@ pub struct Paint {
     pub strength: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialPaint {
+    pub material: String,
+    pub strength: f32,
+}
+
 /// Keep IDs exact in text tools that represent JSON numbers as doubles.
 pub fn parse_id(id: &str) -> io::Result<u64> {
     if id.len() != 16
@@ -65,6 +72,7 @@ impl InstanceEdit {
 pub struct CellEdits {
     pub environment: BTreeMap<Point, Values>,
     pub biomes: BTreeMap<Point, Paint>,
+    pub materials: BTreeMap<Point, MaterialPaint>,
     pub density: BTreeMap<Point, Values>,
     pub instances: BTreeMap<u64, InstanceEdit>,
 }
@@ -111,6 +119,7 @@ impl CellEdits {
         match name {
             "environment.json" => read_layer(path, grid, cell, &mut self.environment),
             "biomes.json" => read_layer(path, grid, cell, &mut self.biomes),
+            "materials.json" => read_layer(path, grid, cell, &mut self.materials),
             "overrides.json" => read_layer(path, grid, cell, &mut self.density),
             "generated.json" => {
                 for (key, edit) in load::<Vec<(String, InstanceEdit)>>(path)? {
@@ -167,6 +176,14 @@ impl CellEdits {
                 || !(0.0..=1.0).contains(&paint.strength)
             {
                 return Err(invalid(format!("invalid biome paint at {p:?}")));
+            }
+        }
+        for (&p, paint) in &self.materials {
+            grid.owner(p, true)?;
+            if !source.catalog.materials.contains(&paint.material)
+                || !(0.0..=1.0).contains(&paint.strength)
+            {
+                return Err(invalid(format!("invalid surface paint at {p:?}")));
             }
         }
         for (&p, values) in &self.density {
@@ -259,6 +276,7 @@ impl BiomeSource {
             json(&dir.join(format!("{name}.json")), def)?;
         }
         write_layer(grid, root, "environment.json", &self.edits.environment)?;
+        write_layer(grid, root, "materials.json", &self.edits.materials)?;
         write_layer(grid, root, "biomes.json", &self.edits.biomes)?;
         write_layer(grid, root, "overrides.json", &self.edits.density)?;
         let mut groups = BTreeMap::<_, Vec<_>>::new();

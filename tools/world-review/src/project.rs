@@ -18,6 +18,7 @@ pub struct Project {
     pub viewpoint: Viewpoint,
     pub grid: Grid,
     pub limits: Limits,
+    pub terrain: sashiko::authoring::world::TerrainRules,
     pub edit: fn(WorldSource, Option<&BiomeMap>, &[Operation]) -> Result<WorldSource>,
     pub bake: fn(&WorldSource) -> Result<Layers>,
     pub positions: fn(&Layers) -> Result<Vec<[f32; 3]>>,
