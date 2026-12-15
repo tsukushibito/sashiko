@@ -51,7 +51,7 @@ impl Point {
 
 /// Mean over shoe contacts in the first half second of a cut. Taking the
 /// least moving point per shoe permits a heel-to-toe roll on a planted foot.
-fn turn(points: &mut [Point], speed: f32, cut: usize, angle: f32) -> Result<(f32, usize)> {
+fn turn(points: &mut [Point], speed: f32, cut: usize, angle: f32) -> Result<(f32, usize, f32)> {
     let (world, mut driver) = level_ground()?;
     let mut actor = Traveller::new(0.);
     let mut position = Vec3::Y * 0.005;
@@ -60,6 +60,8 @@ fn turn(points: &mut [Point], speed: f32, cut: usize, angle: f32) -> Result<(f32
     let (x, z) = angle.to_radians().sin_cos();
     let future = [x, z].map(|v| if v.abs() < 1e-5 { 0. } else { v * stick });
     let (mut total, mut contacts, mut grounded) = (0., 0usize, 0);
+    let mut previous = [0.; 2];
+    let mut peak = 0_f32;
     for tick in 0..cut + 30 {
         let axes = if tick < 16 {
             [0.; 2]
@@ -97,13 +99,21 @@ fn turn(points: &mut [Point], speed: f32, cut: usize, angle: f32) -> Result<(f32
             "boot below floor at {speed} m/s, {angle}°, tick {tick}"
         );
         grounded += usize::from(tick >= cut && low < 0.008);
-        for distance in least.into_iter().filter(|v| v.is_finite()) {
-            total += distance;
-            contacts += 1;
+        for ((last, foot), distance) in previous.iter_mut().zip(actor.feet().feet()).zip(least) {
+            if distance.is_finite() {
+                // A high IK weight can precede the actual pin by one tick.
+                // Catch that last skid even if the rest of the stance is still.
+                if *last > 0.9 && foot.weight > 0.9 {
+                    peak = peak.max(distance);
+                }
+                total += distance;
+                contacts += 1;
+            }
+            *last = foot.weight;
         }
     }
     assert!(contacts > 0);
-    Ok((total * 1000. / contacts as f32, grounded))
+    Ok((total * 1000. / contacts as f32, grounded, peak * 1000.))
 }
 
 #[test]
@@ -118,11 +128,13 @@ fn turns_keep_boot_travel_below_the_two_pivot_baseline() -> Result<()> {
         (6.2, 39., 16., 0.57),
     ] {
         let (mut sum, mut grounded, mut cases) = (0., 0, 0);
+        let mut peak = 0_f32;
         for phase in 0..8 {
             let cut = 96 + (period * phase as f32 / 8.).round_ties_even() as usize;
             for angle in [-60., 60., -90., 90., -135., 135., -179., 179., 180.] {
-                let (mm, ticks) = turn(&mut points, speed, cut, angle)?;
+                let (mm, ticks, loaded) = turn(&mut points, speed, cut, angle)?;
                 sum += mm;
+                peak = peak.max(loaded);
                 grounded += ticks;
                 cases += 1;
             }
@@ -130,12 +142,16 @@ fn turns_keep_boot_travel_below_the_two_pivot_baseline() -> Result<()> {
         let mean = sum / cases as f32;
         let fraction = grounded as f32 / (30 * cases) as f32;
         println!(
-            "{speed} m/s, {cases} cuts, {mean:.2} mm/tick, grounded {:.1}%",
+            "{speed} m/s, {cases} cuts, {mean:.2} mm/tick, loaded peak {peak:.1}, grounded {:.1}%",
             fraction * 100.
         );
         assert!(
             mean < limit && fraction > contact,
             "{speed} m/s: {mean}, {fraction}"
+        );
+        assert!(
+            peak < 35.,
+            "{speed} m/s, loaded boot slid {peak} mm in a tick"
         );
     }
     Ok(())

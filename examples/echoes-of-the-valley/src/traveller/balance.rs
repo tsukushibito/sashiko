@@ -1,6 +1,6 @@
 //! Character-specific anthropometry and foot loading. Evaluate the final
 //! skeleton once and feed the result back on the next tick, without redoing IK.
-use super::{MotionSet, RATE, Result, Travel, smooth};
+use super::{MotionSet, RATE, Result, Travel, smooth, transitions::Kind};
 use sashiko::{
     animation::{
         FootPlacement, FootTarget, PoseWorkspace,
@@ -109,6 +109,7 @@ pub(super) struct Balance {
     drift: Vec3,
     height: Option<(f32, f32)>,
     transition: u8,
+    turning: bool,
     speed: f32,
     soles: [Option<Shoe>; 2],
     pub(super) rear: usize,
@@ -123,7 +124,7 @@ impl Balance {
         travel: &Travel,
         residual: Vec3,
         height: f32,
-        transfer: Option<f32>,
+        transfer: Option<(Kind, f32)>,
     ) -> Vec3 {
         if !travel.surface || travel.rolling {
             *self = Self::default();
@@ -140,8 +141,9 @@ impl Balance {
         // The initial step leaves the loaded boot behind. On release the
         // same term lets the pelvis travel through the braking foot.
         let inertia = bound(impulse * 0.017 + residual * 0.18, 0.016);
-        if let Some(speed) = transfer {
+        if let Some((kind, speed)) = transfer {
             self.transition = 8;
+            self.turning = kind == Kind::Turn;
             self.speed = speed;
         } else {
             self.transition = self.transition.saturating_sub(1);
@@ -173,19 +175,31 @@ impl Balance {
         let step = bound(velocity + change, 0.070 + self.speed * 0.025);
         let amount = smooth(f32::from(self.transition) / 8.);
         foot.stride += bound(step - wish, if turn.is_some() { 0.46 } else { 0.32 }) * amount;
+        // The new clip can be moving the shoe quickly on the last tick
+        // before pinning. Brake against the actual post-IK sole, and only
+        // while the same shoe is carrying weight in both samples.
+        let last_sole = last - self.velocity / RATE.get() as f32;
+        let load = smooth(foot.weight) * smooth(previous.weight);
         if let Some(left) = turn {
             let outward = if leg == 0 { left } else { -left };
             let lateral = (sole + foot.stride - self.root.metres()).dot(outward);
             // The hips are turning underneath a pinned shoe. Leave room
             // for the knee and the next landing before the feet cross.
             foot.stride += outward * (0.125 - lateral).max(0.);
-            let planted = last - self.velocity / RATE.get() as f32 - self.root.metres();
+            let planted = last_sole - self.root.metres();
             let space = planted.dot(outward);
             let stable = smooth((space + 0.01) / 0.075);
             foot.grip *= stable;
+            let drift = last_sole - flat(sole + foot.stride);
+            foot.stride += bound(drift, 0.08) * (stable * load * 0.8);
             // The knee can clear the other leg in just one sprint tick.
             // Give the ankle time to align even on this late landing.
             foot.weight = (foot.weight * stable).min(previous.weight + 0.4);
+        } else if self.turning {
+            // Follow the same contact into the loop until toe-off.
+            // Straight stops have a separate landing plan on steps.
+            let drift = last_sole - flat(sole + foot.stride);
+            foot.stride += bound(drift, 0.10) * load;
         }
         let swing = smooth((step.length() - 0.035) / 0.10);
         foot.clearance += 0.016 * swing * (1. - foot.weight) * (1. - foot.lower) * amount;
@@ -305,10 +319,10 @@ mod tests {
             vertical: 0.,
         };
         for roll in [false, true] {
-            let start = balance.advance(&travel, Vec3::ZERO, 0.9, Some(1.));
+            let start = balance.advance(&travel, Vec3::ZERO, 0.9, Some((Kind::Start, 1.)));
             assert!(start.z() < 0.);
             for _ in 0..50 {
-                let shift = balance.advance(&travel, -Vec3::Z, 0.9, Some(1.));
+                let shift = balance.advance(&travel, -Vec3::Z, 0.9, Some((Kind::Start, 1.)));
                 assert!(shift.length() <= 0.14001);
             }
             travel.surface = roll;

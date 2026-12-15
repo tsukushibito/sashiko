@@ -368,12 +368,9 @@ impl Traveller {
         self.turn.pose(&assets().steering, base, &mut self.local)?;
         self.actor.apply_layers(&mut self.local)?;
         let height = self.local.translation(0).unwrap()[1];
-        let offset = self.balance.advance(
-            travel,
-            self.turn.residual,
-            height,
-            self.turn.transfer_speed(),
-        );
+        let offset = self
+            .balance
+            .advance(travel, self.turn.residual, height, self.turn.transfer());
         self.local
             .translate_local(0, local_vector(offset, self.heading).to_array())?;
         self.local.sample().evaluate(&mut self.pose)?;

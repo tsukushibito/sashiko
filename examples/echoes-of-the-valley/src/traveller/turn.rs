@@ -78,8 +78,11 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    pub(super) fn transfer_speed(&self) -> Option<f32> {
-        self.play.map(|p| p.selection.take.speed)
+    pub(super) fn transfer(&self) -> Option<(Kind, f32)> {
+        self.play.map(|p| {
+            let take = p.selection.take;
+            (take.kind, take.speed)
+        })
     }
 
     pub(super) fn active(&self) -> bool {

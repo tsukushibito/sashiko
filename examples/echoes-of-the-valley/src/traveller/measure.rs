@@ -252,7 +252,7 @@ fn traveller_action_heap() -> Result<()> {
             actor.advance(&world, position, &driver, step, false)?;
             let elapsed = start.elapsed().as_nanos();
             if let Some(k) = [8, cut, stop].iter().position(|&t| t == tick) {
-                assert!(actor.turn.transfer_speed().is_some());
+                assert!(actor.turn.transfer().is_some());
                 assert_eq!(actor.turn.active(), k == 1);
                 times[k][i] = elapsed;
             }
