@@ -41,7 +41,7 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 ゲームに返すルート並進は XYZ 順の `[f64; 3]` で、関節姿勢の単精度変換を経由しない。`PoseWorkspace::joint` はモデル空間の変換を列優先の `[[f32; 4]; 4]` で返す。平行移動は第 4 列の先頭 3 要素に入る。
 
-[DirectionalSet](../../crates/sashiko-animation-character/src/directional.rs) は待機、方向別移動と速度を 2D の三角形に登録し、基準クリップと同期させる。個体の `DirectionalPose` が解決後のローカル速度を平滑化し、位相を合わせて混合する。歩幅から周期を決める場合は `Locomotion::with_stride` に微速・歩行・走行の一周期の距離を与える。離陸、空中、着地を使うときは `AirClips` を渡す。遷移の途中で着地した場合も直前の合成結果からフェードを始める。
+[DirectionalSet](../../crates/sashiko-animation-character/src/directional.rs) は待機、方向別移動と速度を 2D の三角形に登録し、基準クリップと同期させる。個体の `DirectionalPose` が解決後のローカル速度を平滑化し、位相を合わせて混合する。歩幅から周期を決める場合は `Locomotion::with_stride` に速度（m/s）と一周期の距離（m）の組を速度の昇順に渡す。隣り合う距離を線形補間し、範囲外は端点の距離を使う。`AirClips` は離陸、下降、着地の非ループ動作と基準の着地速度を持つ。下降時は下向きの速度を基準値で割った割合で姿勢を選び、長い落下では接地直前の姿勢を保つ。段差から落ちたときは脚を抱え込む区間を省く。着地動作の重みは直前の下降速度と水平移動速度で変える。遷移の途中で着地した場合も直前の合成結果からフェードを始める。
 
 アクションを使う個体は `Character` と共有の `ActionSet` を使う。ゲームが許可した要求 ID を入力順に渡すと、上半身・全身各 1 枠の優先度と中断可否から、開始ハンドルまたは拒否理由が返る。`Interrupt` は開始からの経過 tick を半開区間で制限する。設定のない動作は中断できない。同順位は先着を維持し、同じ動作の再要求に限り `restart` で再開を許可できる。全身動作中の上半身要求は拒否する。上半身リロードを全身回避で中断した tick では、旧ハンドルの最後の表示姿勢をフェードし、装填通知を停止する。再開には新しい要求を使う。各枠は実行中の動作と直近のフェードアウト姿勢を一つずつ保持する。
 
@@ -50,6 +50,8 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 表示は同じ tick で何度でも `Character::compose` を呼べる。歩行・走行、上半身、全身の順で準備済みの `LocalBuffer` に合成し、用途に合わせて全身・一部の関節を階層評価するか、メッシュ用の `PaletteBatch` に渡す。ヘッドレス再生ではアクション設定にタイムラインだけを持たせる。Survivor 本編は移動制御を利用する。リロードと回避を組み合わせた実行例は[専用シナリオ](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/tests/character_actions.rs)で、[実機描画と検証結果](../verification/current.md#character-actions)を記録している。
 
 ゲームが `DirectionalPose` などから作ったベース姿勢には `Character::apply_layers` を一度適用する。`ActionClip::Additive` はマスク内で先頭姿勢との差分を加え、`Posed` は指定の姿勢へ補間する。姿勢と足の接地結果は描画の再試行でも再利用する。転送時はキャラクター、方向遷移、足の支持情報をまとめてリセットする。
+
+[残響の谷](open-world-action.md)の `valley` レシピは検証用の `primary` と姿勢定義を共用する。[ローカル FBX 変換](../../tools/sashiko-asset-cook/python/motion/mixamo.py)ではスキンのバインド姿勢、UV 境界ごとの頂点、埋め込みの色と法線を取り出す。付属アニメーションは取り込まない。部品名順にメッシュを結合し、色は線形空間で透明度を考慮して縮小する。法線は UV の上下反転を反映し、縮小後に正規化する。衣装の暗部だけを変換時に持ち上げる。回避の腰高と前進距離は[レシピの制御点](../../tools/sashiko-asset-cook/python/motion/recipes.json)を形状保持三次補間で 60 Hz に展開し、両骨格で同じ前進距離を使う。素材の差し替えは再変換と再起動で反映する。
 
 ### 起伏のある地面に足を合わせる
 

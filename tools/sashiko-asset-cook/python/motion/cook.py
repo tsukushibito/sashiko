@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation, Slerp
 
 import encode
@@ -90,6 +91,22 @@ def annotate(tracks, item, frames, endpoints=None):
             tracks[key] = item[key]
 
 
+def curve(keys, end):
+    """Shape-preserving cubic through authored [tick, value] keys."""
+    data = np.asarray(keys, dtype=float)
+    if (
+        data.ndim != 2
+        or data.shape[1] != 2
+        or len(data) < 2
+        or not np.isfinite(data).all()
+        or data[0, 0] != 0
+        or data[-1, 0] != end
+        or np.any(np.diff(data[:, 0]) <= 0)
+    ):
+        raise ValueError("expected increasing keys spanning the whole take")
+    return PchipInterpolator(*data.T)(np.arange(end + 1))
+
+
 def convert(motion, target, src, dst, item, posture=None):
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
@@ -139,6 +156,21 @@ def convert(motion, target, src, dst, item, posture=None):
     if item.get("mirror"):
         world, offsets = mirror(target, world, offsets)
     mapping.pose_unmapped(world, posture)
+    if "height" in item:
+        # The body rolls over its shoulder. Set vertical clearance relative
+        # to rest hip height without adding horizontal travel to the skin.
+        height = curve(item["height"], frames - 1)
+        offsets[:, mapping.hip, 1] += (
+            height * target.bind[mapping.hip, 1] - target.fk(world, offsets)[:, mapping.hip, 1]
+        )
+    if "distance" in item:
+        if loop or "speed" in item or "root_translation" in item or "root_translation" in tracks:
+            raise ValueError("ambiguous one-shot motion")
+        path = np.zeros((frames + 1, 3))
+        path[:, 2] = curve(item["distance"], frames)
+        if path[0, 2] != 0 or np.any(np.diff(path[:, 2]) < -1e-7):
+            raise ValueError("expected monotone forward travel from zero")
+        tracks["root_translation"] = path.round(7).tolist()
     if "speed" in item:
         base, peak = item["speed"]
         path = np.zeros((frames + 1, 3))
@@ -179,7 +211,11 @@ def read_index(path):
 def geometry(inputs, folder, cache, hashes, name, item):
     # Clip choices and mapping edits don't invalidate a mesh. Include the
     # checked-in Primary geometry as well as all external model sources.
-    spec = {k: v for k, v in item.items() if k not in ("clips", "profile", "postures", "sockets")}
+    spec = {
+        k: v
+        for k, v in item.items()
+        if k not in ("clips", "profile", "postures", "sockets", "base")
+    }
     if spec["model"] == "primary":
         sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
     elif spec["model"] == "makehuman":
@@ -219,6 +255,17 @@ def geometry(inputs, folder, cache, hashes, name, item):
     return rig, key, mesh
 
 
+def target_spec(recipe, name):
+    """A different selection may reuse a target's model, profile and postures."""
+    item = recipe["targets"][name]
+    if "base" not in item:
+        return item
+    base = item["base"]
+    if not base.isidentifier() or "base" in recipe["targets"][base]:
+        raise ValueError("expected a simple base target")
+    return {**recipe["targets"][base], **item}
+
+
 def cook(args):
     recipe = json.loads(args.recipe.read_text("utf8"))
     profiles = recipe["profiles"]
@@ -226,7 +273,7 @@ def cook(args):
     for name in args.targets or recipe["targets"]:
         if not name.isidentifier():
             raise ValueError(f"invalid target name {name}")
-        item = recipe["targets"][name]
+        item = target_spec(recipe, name)
         clips = [n for n in item["clips"] if not args.clips or n in args.clips]
         if not clips:
             continue
@@ -249,7 +296,7 @@ def cook(args):
     cache.mkdir(parents=True, exist_ok=True)
     selected = [recipe["clips"][k] for _, clips in targets.values() for k in clips]
     for name, (item, clips) in targets.items():
-        rig, key, mesh = geometry(args.inputs, folder, cache, hashes, name, item)
+        rig, key, mesh = geometry(args.inputs, folder, cache, hashes, item.get("base", name), item)
         dst = profiles[item["profile"]]
         selection = {}
         for clip in clips:

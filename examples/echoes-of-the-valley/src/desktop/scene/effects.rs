@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Progress, Sound, dir};
+use crate::{Progress, Sound};
 use sashiko::vfx::{PlayError, VfxCapacity, VfxHandle, VfxLayer, VfxLibrary, VfxWorld};
 
 pub(super) struct Effects {
@@ -7,7 +7,6 @@ pub(super) struct Effects {
     pub hud: VfxLayer,
     air: VfxHandle,
     roll: Option<(VfxHandle, u64)>,
-    foot: f32,
 }
 
 fn xyz(p: Vec3) -> [f32; 3] {
@@ -48,7 +47,6 @@ impl Effects {
                 hz,
             ))?,
             roll: None,
-            foot: 1.,
         })
     }
 }
@@ -60,7 +58,6 @@ impl View {
             fx.layer.world.clear();
             fx.air = motes(&mut fx.layer.world, g.player)?;
             fx.roll = None;
-            fx.foot = 1.;
         }
         Ok(())
     }
@@ -112,9 +109,8 @@ impl View {
                     .and_then(|scene| scene.map.sample([p.x(), p.z()]))
                     .is_none_or(|s| s.property("dust") > 0.25) =>
             {
-                fx.foot = -fx.foot;
-                let yaw = g.motion.facing();
-                let foot = p + dir(yaw).cross(Vec3::Y) * (0.115 * fx.foot);
+                let yaw = g.traveller.heading();
+                let foot = g.traveller.footprint.expect("settled step");
                 if let Some(handle) = play(w, "step", 1, xyz(foot))? {
                     w.set_angle(handle, -yaw);
                 }
@@ -123,7 +119,7 @@ impl View {
                 if let Some((handle, _)) = fx.roll.take() {
                     w.stop(handle);
                 }
-                fx.roll = play(w, "roll", 1, waist)?.map(|h| (h, g.clock + 23));
+                fx.roll = play(w, "roll", 1, waist)?.map(|h| (h, g.clock + 34));
             }
             _ => (),
         }

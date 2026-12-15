@@ -1,14 +1,17 @@
 """Small offline contract tests, independent of the downloadable assets."""
 
 import json
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
+from PIL import Image
 
-from cook import annotate, convert, cook
+from cook import annotate, convert, cook, curve, target_spec
+from mixamo import canonical, write_texture
 from encode import channel
 from formats import bvh
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
@@ -45,6 +48,44 @@ Frame Time: 0.016667
 
 
 class MotionTests(unittest.TestCase):
+    def test_valley_selection_reuses_only_the_primary_rest_model_and_hands(self):
+        recipe = json.loads(Path(__file__).with_name("recipes.json").read_bytes())
+        valley = target_spec(recipe, "valley")
+        primary = recipe["targets"]["primary"]
+        self.assertEqual(valley["model"], primary["model"])
+        self.assertEqual(valley["postures"], primary["postures"])
+        self.assertNotIn("evade", primary["clips"])
+        self.assertIn("evade", valley["clips"])
+        self.assertIn("touch_l", valley["sockets"])
+        self.assertEqual(canonical("mixamorig:Hips"), "mixamorig:Hips")
+        self.assertEqual(canonical("mixamorig:LeftHandMiddle3"), valley["sockets"]["touch_l"])
+        self.assertIn(canonical("RightHandPinky1"), valley["postures"]["relaxed"])
+
+    def test_roll_curve_uses_tick_boundaries_and_holds_recovery(self):
+        distance = curve([[0, 0], [4, 1], [7, 2], [10, 2]], 10)
+        self.assertEqual(len(distance), 11)
+        self.assertTrue(np.all(np.diff(distance) >= 0))
+        np.testing.assert_allclose(distance[7:], 2)
+        for bad in ([[0, 1], [9, 2]], [[0, 0], [0, 2], [10, 3]], [[0, 0], [10, np.nan]]):
+            with self.assertRaises(ValueError):
+                curve(bad, 10)
+
+    def test_traveller_mips_preserve_linear_light_coverage_and_unit_normals(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "map.rgba"
+            image = Image.new("RGBA", (2, 2))
+            image.putdata([(0, 0, 0, 255), (255, 255, 255, 255)] + [(255, 0, 0, 0)] * 2)
+            write_texture(path, image)
+            data = path.read_bytes()
+            self.assertEqual(struct.unpack_from("<III", data), (2, 2, 2))
+            self.assertEqual(data[12:28], image.tobytes())
+            self.assertEqual(data[28:], bytes([188, 188, 188, 128]))
+            image.putdata([(255, 128, 128, 255), (128, 128, 255, 255)] * 2)
+            write_texture(path, image, normal=True)
+            n = np.array(list(path.read_bytes()[-4:-1])) / 127.5 - 1
+            self.assertAlmostEqual(np.linalg.norm(n), 1, delta=0.01)
+            self.assertAlmostEqual(n[0], n[2], delta=0.01)
+
     def test_trimming_preserves_source_bind_height_and_world_transforms(self):
         full = bvh(TAKE).section(0, 2)
         part = bvh(TAKE, section=(0, 1))

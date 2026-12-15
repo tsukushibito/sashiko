@@ -1,4 +1,4 @@
-"""Build and verify the self-contained Windows x64 sample. Never uploads it."""
+"""Build and verify the Windows x64 sample and local traveller cooker. Never uploads it."""
 import argparse
 from hashlib import sha256
 import re
@@ -9,9 +9,33 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import GAME, ROOT, prepare, traveller_mesh
+from prepare import GAME, MOTION, ROOT, TARGET, prepare
 import desktop_package
 import package_game
+
+# Only ship the import code and source recipes. Never copy a local cook,
+# motion cache, model, or embedded FBX image into the distributable.
+TRAVELLER_TOOLS = (
+    "prepare_traveller.py", "mixamo.py", "cook.py", "encode.py", "fbx.py", "formats.py",
+    "inputs.py", "retarget.py", "scene.py", "sources.json", "recipes.json", "requirements.txt",
+)
+
+SPECIES = ("sugi", "keyaki", "akamatsu")
+TREE_KEYS = [
+    f"{s}-{h}-{i}" for s in SPECIES for h in ("open", "edge", "forest") for i in range(4)
+]
+# Reusing a prepared game directory must not pick up private or obsolete files.
+WORLD_TEXTURES = [
+    "daisy", "blue", "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
+    "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx",
+    *[f"{s}-{m}" for s in SPECIES for m in
+      ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")],
+]
+WORLD_MESHES = [
+    "daisy", "blue", "bush", "leaves", "tips", "trunk", "crown", "boulder", "ridge",
+    *[f"{key}-{level}-{part}" for key in TREE_KEYS for level in range(3)
+      for part in ("wood", "leaves")],
+]
 
 REGION_TILES = {
     "material": (b"VMT1", 349536),
@@ -82,24 +106,20 @@ def check(reader, expected):
     effects = json.loads(reader.read("valley/vfx.json"))
     if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
         raise ValueError("missing VFX atlas")
-    mesh = traveller_mesh()
-    if (expected.get(f"valley/{mesh.name}") != mesh.stem or
-            "valley/traveller.rgba" not in expected or "valley/CREDITS.txt" not in expected):
-        raise ValueError("missing traveller skin, albedo or credits")
+    if (any(p.startswith("valley/traveller") or p.lower().endswith(
+            (".fbx", ".sclip", ".srig", ".smesh")) for p in expected)
+            or "valley/CREDITS.txt" not in expected):
+        raise ValueError("local traveller data in package or missing credits")
+    if {p for p in expected if p.startswith("traveller-tools/")} != {
+            "traveller-tools/" + p for p in TRAVELLER_TOOLS}:
+        raise ValueError("unexpected traveller tool set")
     trees = json.loads(reader.read("valley/trees.json"))
-    species = ["sugi", "keyaki", "akamatsu"]
-    keys = [f"{s}-{h}-{i}" for s in species for h in ("open", "edge", "forest") for i in range(4)]
-    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != keys:
+    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != TREE_KEYS:
         raise ValueError("unexpected tree catalog")
-    for key in keys:
-        for level in range(3):
-            for part in ("wood", "leaves"):
-                if f"valley/{key}-{level}-{part}.mesh" not in expected:
-                    raise ValueError(f"missing tree mesh {key} {level} {part}")
-    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")]
-    for name in ["ground", "ground-normal", *textures]:
-        if f"valley/{name}.rgba" not in expected:
-            raise ValueError(f"missing world texture {name}")
+    for suffix, names in (("mesh", WORLD_MESHES), ("rgba", WORLD_TEXTURES)):
+        if {p for p in expected if p.endswith("." + suffix)} != {
+                f"valley/{name}.{suffix}" for name in names}:
+            raise ValueError(f"unexpected set of world {suffix} files")
     for i in range(25):
         for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
@@ -133,7 +153,7 @@ def build(folder, offline, with_editor=False):
         raise FileExistsError("Specify a new output folder to keep existing builds intact")
     assets = prepare(folder, offline, False)
     cmd = ["cargo", "build", "--locked", "--release", "-p", GAME.name, "--features", "desktop",
-           "--target-dir", str(ROOT / "target")]
+           "--target-dir", str(TARGET)]
     if offline:
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
@@ -141,15 +161,21 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", "trees.json", traveller_mesh().name, "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["trees.json", *[f"{name}.mesh" for name in WORLD_MESHES],
+                  *[f"{name}.rgba" for name in WORLD_TEXTURES],
+                  "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   *desktop_package.SHADERS, *["world/" + name for name in world_files]]
     }), encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         stage = Path(temporary) / "windows"
-        exe = ROOT / "target/release/echoes-of-the-valley.exe"
+        exe = TARGET / "release/echoes-of-the-valley.exe"
         package_game.package(recipe, exe, stage)
+        tools = stage / "traveller-tools"
+        tools.mkdir()
+        for name in TRAVELLER_TOOLS:
+            shutil.copyfile(MOTION / name, tools / name)
         if with_editor:
             # Editor enables only the desktop dependency set. Stage the ordinary
             # executable first because Cargo writes both variants to the same path.

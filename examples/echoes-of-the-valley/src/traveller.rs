@@ -1,4 +1,6 @@
 //! The same settled actor pose is used by replay, direct play and every rendering pass.
+mod turn;
+
 use crate::{dir, wrap};
 use sashiko::{
     animation::{
@@ -17,10 +19,15 @@ use std::{
     num::NonZeroU32,
     sync::{Arc, OnceLock},
 };
+use turn::{Steering, Turn};
 
 include!(concat!(env!("OUT_DIR"), "/traveller.rs"));
 const DODGE: u32 = 1;
 const RESONATE: u32 = 2;
+// Fully deflected normal input jogs. A lighter stick reaches a walking
+// cycle, then a measured easy run before the sprint pose takes over.
+const WALK: f32 = 1.3;
+const EASY_RUN: f32 = 2.05;
 const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -30,9 +37,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Stance {
     walk: ContactWindow,
     back: ContactWindow,
-    left: ContactWindow,
-    right: ContactWindow,
+    side: [ContactWindow; 2],
     run: ContactWindow,
+    retreat: ContactWindow,
+    strafe: [ContactWindow; 2],
+    sprint: ContactWindow,
 }
 
 impl Stance {
@@ -44,23 +53,32 @@ impl Stance {
                 .ok_or_else(|| format!("missing foot contact for {name}").into())
         };
         Ok(Self {
-            walk: contact("walk")?,
+            walk: contact("stroll")?,
             back: contact("back")?,
-            left: contact("left")?,
-            right: contact("right")?,
+            side: [contact("left")?, contact("right")?],
             run: contact("run")?,
+            retreat: contact("retreat")?,
+            strafe: [contact("strafe_l")?, contact("strafe_r")?],
+            sprint: contact("sprint")?,
         })
     }
 
-    fn blended(&self, [x, z]: [f32; 2], lateral: f32, run: f32) -> ContactWindow {
-        let forward = if z < 0. { self.back } else { self.walk };
-        let side = if x < 0. { self.right } else { self.left };
-        forward.lerp(side, lateral).lerp(self.run, run)
+    fn blended(&self, [x, z]: [f32; 2], speed: f32, sprint: f32) -> ContactWindow {
+        let run = ((speed - WALK) / (EASY_RUN - WALK)).clamp(0., 1.);
+        let side = usize::from(x < 0.);
+        let lateral = (x.abs() / speed.max(0.1)).min(1.);
+        let forward = if z < 0. {
+            self.back.lerp(self.retreat, run)
+        } else {
+            self.walk.lerp(self.run, run).lerp(self.sprint, sprint)
+        };
+        forward.lerp(self.side[side].lerp(self.strafe[side], run), lateral)
     }
 }
 
 struct Assets {
     motion: MotionSet,
+    steering: Steering,
     gaits: Arc<Gaits>,
     field: Arc<DirectionalSet>,
     layers: Arc<ActionSet>,
@@ -69,18 +87,62 @@ struct Assets {
     roll: Arc<[RollStep]>,
 }
 
+static SET: OnceLock<Assets> = OnceLock::new();
+const SAMPLE_LIMIT: usize = 100_000;
+
 fn assets() -> &'static Assets {
-    static SET: OnceLock<Assets> = OnceLock::new();
-    SET.get_or_init(|| Assets::load().expect("validated traveller clips"))
+    SET.get_or_init(|| {
+        // Opt into the same local model in isolated test and profiling processes.
+        #[cfg(test)]
+        if let Some(folder) = std::env::var_os("SASHIKO_TEST_TRAVELLER") {
+            return Assets::playable(std::path::Path::new(&folder)).expect("prepared Mixamo model");
+        }
+        Assets::simulation()
+            .and_then(Assets::load)
+            .expect("validated simulation clips")
+    })
 }
 
 impl Assets {
-    fn load() -> Result<Self> {
-        let motion = AnimationLibrary::new(50000).prepare(
+    fn simulation() -> Result<MotionSet> {
+        AnimationLibrary::new(SAMPLE_LIMIT).prepare(
             &MotionManifest::parse(include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")))?,
             &[],
             embedded,
-        )?;
+        )
+    }
+
+    #[cfg(any(test, all(windows, feature = "desktop")))]
+    fn playable(folder: &std::path::Path) -> Result<Self> {
+        let reference = Self::simulation()?;
+        let names = reference.names().collect::<Vec<_>>();
+        let motion =
+            AnimationLibrary::new(SAMPLE_LIMIT).open(&folder.join("traveller.json"), &names)?;
+        if motion.rig().joint("mixamorig:Hips") != Some(0) {
+            return Err("expected a locally prepared Mixamo traveller".into());
+        }
+        // Validate the gameplay clock once, before publishing the set. Retargeting
+        // can change limb lengths and root travel, never dodge distance or events.
+        for name in names {
+            let expected = reference.clip(name)?.timeline();
+            let actual = motion.clip(name)?.timeline();
+            if actual.sample_rate() != RATE
+                || actual.frames() != expected.frames()
+                || actual.is_looping() != expected.is_looping()
+                || actual.markers() != expected.markers()
+                || actual.sync_markers() != expected.sync_markers()
+                || (name == "evade"
+                    && (1..=expected.frames() as u64).any(|t| {
+                        actual.motion_at_tick(t, RATE) != expected.motion_at_tick(t, RATE)
+                    }))
+            {
+                return Err(format!("incompatible traveller timeline: {name}").into());
+            }
+        }
+        Self::load(motion)
+    }
+
+    fn load(motion: MotionSet) -> Result<Self> {
         let settings = MotionSettings::default();
         let rig = motion.rig();
         let skeleton = rig.skeleton();
@@ -92,25 +154,29 @@ impl Assets {
             }
         }
         upper[spine] = 0.5;
-        let walk = motion.clip("walk")?;
-        let run = motion.clip("run")?;
+        let walk = motion.clip("stroll")?;
+        let sprint = motion.clip("sprint")?;
         let gaits = Gaits::from_clips(
             walk.clone(),
-            Some(run.clone()),
-            settings.walk,
+            Some(sprint.clone()),
+            EASY_RUN,
             settings.run,
             RATE,
         )?;
-        let w = settings.walk;
+        let fast = settings.run;
         let field = DirectionalSet::new(
             walk.timeline(),
             vec![
                 ([0., 0.], motion.clip("idle")?.clone()),
-                ([0., w], walk.clone()),
-                ([w, 0.], motion.clip("left")?.clone()),
-                ([0., -w], motion.clip("back")?.clone()),
-                ([-w, 0.], motion.clip("right")?.clone()),
-                ([0., settings.run], run.clone()),
+                ([0., WALK], walk.clone()),
+                ([WALK, 0.], motion.clip("left")?.clone()),
+                ([0., -WALK], motion.clip("back")?.clone()),
+                ([-WALK, 0.], motion.clip("right")?.clone()),
+                ([0., EASY_RUN], motion.clip("run")?.clone()),
+                ([fast, 0.], motion.clip("strafe_l")?.clone()),
+                ([0., -fast], motion.clip("retreat")?.clone()),
+                ([-fast, 0.], motion.clip("strafe_r")?.clone()),
+                ([0., fast], sprint.clone()),
             ],
             vec![
                 [0, 1, 2],
@@ -119,14 +185,23 @@ impl Assets {
                 [0, 4, 1],
                 [1, 5, 2],
                 [1, 4, 5],
+                [2, 5, 6],
+                [4, 8, 5],
+                [5, 9, 6],
+                [5, 8, 9],
+                [2, 6, 3],
+                [3, 6, 7],
+                [3, 7, 8],
+                [3, 8, 4],
             ],
             Some(AirClips {
-                takeoff: motion.clip("takeoff")?.clone(),
-                airborne: motion.clip("air")?.clone(),
-                landing: motion.clip("land")?.clone(),
+                takeoff: motion.clip("rise")?.clone(),
+                descent: motion.clip("descend")?.clone(),
+                landing_speed: 6.4,
+                landing: motion.clip("impact")?.clone(),
             }),
         )?;
-        let roll = motion.clip("roll")?;
+        let roll = motion.clip("evade")?;
         let layers = ActionSet::new(vec![
             Action {
                 id: DODGE,
@@ -137,7 +212,7 @@ impl Assets {
                 priority: 2,
                 slot: Slot::Full,
                 interrupt: None,
-                fade_ticks: 3,
+                fade_ticks: 4,
             },
             Action {
                 id: RESONATE,
@@ -156,7 +231,7 @@ impl Assets {
         ])?;
         // Only the capsule consumes this motion. The posed model stays in place.
         let timeline = roll.timeline();
-        assert_eq!(timeline.sample_rate(), RATE);
+        debug_assert_eq!(timeline.sample_rate(), RATE);
         let roll = (1..=timeline.frames())
             .map(|t| {
                 let m = timeline.motion_at_tick(t as u64, RATE);
@@ -171,8 +246,12 @@ impl Assets {
             LegChain::from_chain(rig, motion.chain("leg_l")?, Vec3::Z)?,
             LegChain::from_chain(rig, motion.chain("leg_r")?, Vec3::Z)?,
         ];
+        if motion.chain("body")?.first() != Some(&0) || legs[0].tip == legs[1].tip {
+            return Err("invalid pelvis or foot bindings".into());
+        }
         let [left, right] = legs.map(|leg| Stance::load(&motion, leg.tip));
-        Ok(Self {
+        let prepared = Self {
+            steering: Steering::load(&motion)?,
             motion,
             gaits,
             field,
@@ -180,7 +259,25 @@ impl Assets {
             legs,
             stance: [left?, right?],
             roll,
-        })
+        };
+        // Check the leg hierarchy and bind transforms while the imported set
+        // can still fail to load. Every actor gets independent foot anchors.
+        prepared.feet()?;
+        Ok(prepared)
+    }
+
+    fn feet(&self) -> Result<FootPlacement<ColliderId>> {
+        Ok(FootPlacement::new(
+            self.motion.rig(),
+            PlantSettings {
+                pelvis: 0,
+                max_shift: 0.14,
+                max_tilt: 0.07,
+                max_lock_distance: 0.43,
+                release_ticks: 4,
+            },
+            &self.legs,
+        )?)
     }
 }
 
@@ -192,12 +289,27 @@ pub struct Traveller {
     feet: FootPlacement<ColliderId>,
     stance: &'static [Stance; 2],
     heading: f32,
+    turn: Turn,
+    stopped: u8,
+    next_foot: Option<usize>,
+    pub(crate) footprint: Option<Vec3>,
+    pub(crate) resonance: f32,
     queued: bool,
     settled: bool,
     unsupported: u8,
 }
 
 impl Traveller {
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn prepare(root: &std::path::Path) -> Result<()> {
+        let folder = root.join("traveller");
+        let assets = Assets::playable(&folder).map_err(|error| {
+            format!("Erika Archer is required. Run prepare_traveller.py --mixamo-fbx <FBX> --assets \"{}\".\n{error}", root.display())
+        })?;
+        SET.set(assets)
+            .map_err(|_| "traveller already initialized".into())
+    }
+
     pub fn motions() -> &'static MotionSet {
         &assets().motion
     }
@@ -237,7 +349,13 @@ impl Traveller {
         Self {
             actor: Character::new(
                 Locomotion::new(a.gaits.clone())
-                    .with_stride([0.76, 1.7, 2.65])
+                    .with_stride(&[
+                        (0., 0.32),
+                        (WALK, 1.58),
+                        (EASY_RUN, 1.65),
+                        (MotionSettings::default().walk, 2.38),
+                        (MotionSettings::default().run, 4.0),
+                    ])
                     .unwrap(),
                 a.layers.clone(),
             ),
@@ -245,19 +363,13 @@ impl Traveller {
             local: LocalBuffer::new(skeleton),
             pose,
             stance: &a.stance,
-            feet: FootPlacement::new(
-                rig,
-                PlantSettings {
-                    pelvis: a.motion.chain("body").unwrap()[0],
-                    max_shift: 0.14,
-                    max_tilt: 0.07,
-                    max_lock_distance: 0.43,
-                    release_ticks: 4,
-                },
-                &a.legs,
-            )
-            .unwrap(),
+            feet: a.feet().expect("validated traveller legs"),
             heading,
+            turn: Turn::default(),
+            stopped: u8::MAX,
+            next_foot: None,
+            footprint: None,
+            resonance: 0.,
             queued: false,
             settled: false,
             unsupported: 0,
@@ -268,12 +380,18 @@ impl Traveller {
         self.base.reset();
         self.feet.reset();
         self.heading = heading;
+        self.turn = Turn::default();
+        self.stopped = u8::MAX;
+        self.footprint = None;
+        self.next_foot = None;
+        self.resonance = 0.;
         self.queued = false;
         self.settled = false;
         self.unsupported = 0;
     }
 
-    /// Return a step event once, at the marker crossed by this fixed tick.
+    /// Arm one step per gait marker and emit it at the first supported sole.
+    /// The initial stance at phase zero precedes the first marker crossing.
     pub(crate) fn advance(
         &mut self,
         world: &PhysicsWorld,
@@ -294,18 +412,27 @@ impl Traveller {
         };
         let in_flight = self.settled && !grounded && (rising || self.unsupported > 2);
         let rolling = motion.rolling() > 0;
-        let turn = wrap(motion.movement_facing() - self.heading);
-        self.heading = if rolling {
-            motion.movement_facing()
-        } else {
-            wrap(self.heading + turn.clamp(-0.42, 0.42))
-        };
-        let forward = dir(self.heading);
         let planar = Vec3::new(resolved.travel.x(), 0., resolved.travel.z()) * RATE.get() as f32;
         let speed = if grounded && !rolling && planar.length() > 0.1 {
             planar.length()
         } else {
             0.
+        };
+        let steering = &assets().steering;
+        let starting = self.stopped > 0 && speed > 0.;
+        self.turn.advance(
+            steering,
+            &mut self.heading,
+            motion.movement_facing(),
+            grounded,
+            rolling,
+            speed,
+        )?;
+        let forward = dir(self.heading);
+        self.stopped = if speed == 0. && grounded && !rolling && !self.turn.active() {
+            self.stopped.saturating_add(1)
+        } else {
+            0
         };
         let velocity = if speed > 0. {
             [planar.dot(Vec3::Y.cross(forward)), planar.dot(forward)]
@@ -327,30 +454,59 @@ impl Traveller {
         let result = self
             .actor
             .advance(self.actor.tick() + 1, speed, requests, &mut events)?;
-        let step = events[..result.notifications]
-            .iter()
-            .any(|e| matches!(e, Notification::MovementMarker(_)));
         let (phase, _, run) = self.actor.locomotion().sample();
-        let base = self.base.advance(velocity, !in_flight, rising, phase)?;
-        self.local.mix(&[(base.sample(), 1.)])?;
+        self.resonance = (self.resonance - 1. / 12.).max(0.);
+        if starting {
+            self.next_foot = Some(usize::from(phase >= 0.5));
+        }
+        for event in &events[..result.notifications] {
+            match event {
+                Notification::MovementMarker(id @ (1 | 2)) => {
+                    self.next_foot = Some((*id - 1) as usize)
+                }
+                Notification::ActionMarker(_, 3) => self.resonance = 1.,
+                _ => {}
+            }
+        }
+        let vertical = resolved.travel.y() * RATE.get() as f32;
+        let base = self.base.advance(velocity, !in_flight, vertical, phase)?;
+        self.turn.pose(steering, base, &mut self.local)?;
         self.actor.apply_layers(&mut self.local)?;
         self.local.sample().evaluate(&mut self.pose)?;
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
         let walking = self.base.state() == TravelState::Ground;
-        let lateral = (velocity[0].abs() / speed.max(0.1)).min(1.);
         self.feet.advance(&mut self.pose, frame, |leg, p| {
-            let planted = speed == 0.
-                || self.stance[leg]
-                    .blended(velocity, lateral, run)
-                    .contains(phase);
-            if grounded && !rolling && (planted || !walking) {
+            // A stop needs time to bring the trailing foot under the body.
+            // Anchoring both feet at zero velocity would freeze a split stride.
+            let planted = if speed == 0. {
+                self.stopped >= 9 || !walking
+            } else {
+                let mut contact = self.stance[leg].blended(velocity, speed, run);
+                // When the turn passes across a short stride, keep only the
+                // interval reachable by the support leg at this travel speed.
+                if velocity[1] < speed * 0.8 {
+                    contact.duration = contact.duration.min(0.18 - f64::from(run) * 0.07);
+                }
+                contact.contains(phase)
+            };
+            if grounded && !rolling && planted {
                 FootSupport::cast(world, p, 0.36, 0.4)
             } else {
                 None
             }
         })?;
-        Ok(step)
+        self.footprint = None;
+        if speed == 0. {
+            self.next_foot = None;
+        } else if let Some(index) = self.next_foot
+            && let Some(foot) = self.feet.feet().nth(index)
+            && foot.target.is_some()
+        {
+            self.footprint = Some(foot.sole);
+            self.next_foot = None;
+        }
+        Ok(self.footprint.is_some())
     }
 }
 
@@ -365,7 +521,7 @@ mod tests {
         space::MotionInput,
     };
 
-    fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
+    pub(super) fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         world.add_box(
             Pose3::from_translation(-Vec3::Y),
@@ -379,6 +535,85 @@ mod tests {
             Traveller::roll(),
         )?;
         Ok((world, driver))
+    }
+
+    #[test]
+    fn desktop_rejects_a_missing_local_model() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(Assets::playable(&root.join("no-traveller-here")).is_err());
+    }
+
+    #[test]
+    fn stride_rates_turn_and_stop_use_resolved_travel() -> Result<()> {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::ZERO;
+        let mut tick = |actor: &mut Traveller, forward, sprint| -> Result<()> {
+            let input = MotionInput {
+                axes: [0., forward],
+                sprint,
+                ..Default::default()
+            };
+            let delta = driver.step(&world, &mut position, input, None, |_| true);
+            actor.advance(&world, position, &driver, delta, false)?;
+            Ok(())
+        };
+        for (axis, sprint, clip) in [
+            (WALK / 3.3, false, "stroll"),
+            (1., false, "run"),
+            (1., true, "sprint"),
+        ] {
+            for _ in 0..45 {
+                tick(&mut actor, axis, sprint)?;
+            }
+            let phase = actor.actor.locomotion().sample().0;
+            tick(&mut actor, axis, sprint)?;
+            let delta = (actor.actor.locomotion().sample().0 - phase).rem_euclid(1.);
+            let speed = delta * Traveller::motions().clip(clip)?.timeline().frames() as f64;
+            assert!((0.8..=1.25).contains(&speed), "{clip} {speed}x");
+        }
+        let mut yaw = actor.heading();
+        for i in 0..26 {
+            tick(&mut actor, -1., false)?;
+            let next = actor.heading();
+            assert!(wrap(next - yaw).abs() < 0.25);
+            if i == 9 {
+                assert!((0.75..2.).contains(&next.abs()));
+            }
+            yaw = next;
+        }
+        assert!(yaw.abs() > 3.1);
+        for _ in 0..25 {
+            tick(&mut actor, 0., false)?;
+        }
+        let feet = actor.feet().feet().collect::<Vec<_>>();
+        assert!(feet.iter().all(|f| f.target.is_some() && !f.limited));
+        assert!((feet[0].sole.z() - feet[1].sole.z()).abs() < 0.15);
+        assert!(actor.footprint.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn resonance_marker_follows_the_deferred_reach_once() -> Result<()> {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::ZERO;
+        let mut peaks = vec![];
+        for t in 0..100 {
+            let input = MotionInput {
+                dodge: t == 2,
+                ..Default::default()
+            };
+            let delta = driver.step(&world, &mut position, input, None, |_| true);
+            actor.advance(&world, position, &driver, delta, t == 39)?;
+            if actor.resonance == 1. {
+                peaks.push(actor.tick());
+            }
+        }
+        assert_eq!(peaks, [2 + 46 + 16]);
+        actor.reset(0.);
+        assert_eq!(actor.resonance, 0.);
+        Ok(())
     }
 
     #[test]
@@ -417,7 +652,16 @@ mod tests {
                     ..Default::default()
                 };
                 let delta = driver.step(&world, &mut position, input, None, |_| true);
-                steps += usize::from(actor.advance(&world, position, &driver, delta, false)?);
+                let emitted = actor.advance(&world, position, &driver, delta, false)?;
+                if let Some(step) = actor.footprint {
+                    assert!(
+                        actor
+                            .feet()
+                            .feet()
+                            .any(|f| f.target.is_some() && step == f.sole)
+                    );
+                }
+                steps += usize::from(emitted);
                 for (leg, foot) in actor.feet().feet().enumerate() {
                     if let Some(target) = foot.target {
                         if first[leg].is_none() {
@@ -448,9 +692,9 @@ mod tests {
         let mut actor = Traveller::new(0.);
         let mut feet = Vec3::ZERO;
         driver.step(&world, &mut feet, MotionInput::default(), None, |_| true);
-        let timeline = Traveller::motions().clip("roll")?.timeline();
-        assert_eq!(timeline.frames(), 24);
-        for i in 1..=24 {
+        let timeline = Traveller::motions().clip("evade")?.timeline();
+        assert_eq!(timeline.frames(), 46);
+        for i in 1..=46 {
             let resolved = driver.step(
                 &world,
                 &mut feet,
@@ -463,7 +707,7 @@ mod tests {
                 |_| true,
             );
             assert!(!actor.advance(&world, feet, &driver, resolved, false)?);
-            let expected = timeline.phase_motion(0., f64::from(i) / 24.)?.translation[2];
+            let expected = timeline.phase_motion(0., f64::from(i) / 46.)?.translation[2];
             assert!((f64::from(feet.z()) + expected).abs() < 1e-5);
         }
         Ok(())

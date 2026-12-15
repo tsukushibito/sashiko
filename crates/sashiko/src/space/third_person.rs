@@ -15,7 +15,9 @@ pub struct MotionSettings {
     pub jump: f32,
     pub gravity: f32,
     pub terminal_speed: f32,
-    pub turn_fraction: f32,
+    /// Planar acceleration and braking, in metres/second squared.
+    pub acceleration: f32,
+    pub braking: f32,
     pub roll_recovery: u8,
     pub grace: u8,
 }
@@ -28,8 +30,9 @@ impl Default for MotionSettings {
             jump: 7.,
             gravity: 19.,
             terminal_speed: 24.,
-            turn_fraction: 0.28,
-            roll_recovery: 42,
+            acceleration: 24.,
+            braking: 36.,
+            roll_recovery: 54,
             grace: 4,
         }
     }
@@ -65,6 +68,7 @@ pub struct ThirdPerson {
     motor: CapsuleMotor,
     settings: MotionSettings,
     face: f32,
+    velocity: Vec3,
     support: Option<ColliderId>,
     fall: f32,
     jump: ActionWindow,
@@ -91,10 +95,17 @@ impl ThirdPerson {
                     .iter()
                     .all(|v| v.is_finite())
             })
-            || !(0.0..=1.).contains(&s.turn_fraction)
-            || ![s.walk, s.run, s.jump, s.gravity, s.terminal_speed]
-                .into_iter()
-                .all(|v| v.is_finite() && v > 0.)
+            || ![
+                s.walk,
+                s.run,
+                s.jump,
+                s.gravity,
+                s.terminal_speed,
+                s.acceleration,
+                s.braking,
+            ]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.)
         {
             return Err("invalid character motion settings");
         }
@@ -102,6 +113,7 @@ impl ThirdPerson {
             motor,
             settings,
             face,
+            velocity: Vec3::ZERO,
             support: None,
             fall: 0.,
             jump: ActionWindow::default(),
@@ -111,6 +123,7 @@ impl ThirdPerson {
             roll,
         })
     }
+    /// Requested heading. A visual pivot must not steer a committed roll.
     pub fn facing(&self) -> f32 {
         self.face
     }
@@ -119,6 +132,10 @@ impl ThirdPerson {
     }
     pub fn rolling(&self) -> u8 {
         self.rolling
+    }
+    /// Zero-based tick of the committed dodge, independent of its recovery.
+    pub fn roll_tick(&self) -> Option<u8> {
+        (self.rolling > 0).then(|| self.roll.len() as u8 - self.rolling)
     }
     /// A locked target may differ from the committed dodge direction.
     pub fn movement_facing(&self) -> f32 {
@@ -131,6 +148,7 @@ impl ThirdPerson {
 
     /// A teleport breaks support, buffered actions and the old stride.
     pub fn reset(&mut self) {
+        self.velocity = Vec3::ZERO;
         self.fall = 0.;
         self.support = None;
         self.jump = ActionWindow::default();
@@ -157,8 +175,6 @@ impl ThirdPerson {
         let f = forward(input.camera_yaw);
         let motion = f * input.axes[1] + Vec3::new(-f.z(), 0., f.x()) * input.axes[0];
         let direction = motion.normalize_or_zero();
-        let mut delta =
-            direction * (motion.length().min(1.) * if input.sprint { s.run } else { s.walk } / hz);
         self.rolling = self.rolling.saturating_sub(1);
         let supported = self.support.is_some();
         let started_dodge = self.dodge.tick(
@@ -175,17 +191,48 @@ impl ThirdPerson {
                 angle(direction)
             };
         }
+        let mut delta;
         if self.rolling > 0 {
+            self.velocity = Vec3::ZERO;
             let step = self.roll[self.roll.len() - usize::from(self.rolling)];
             let f = forward(self.roll_face);
             delta = f * step.forward + Vec3::Y.cross(f) * step.left;
             self.roll_face -= step.yaw;
-        }
-        if let Some(target) = input.look_at {
-            self.face = angle(target - *feet);
-        } else if delta != Vec3::ZERO {
-            let turn = angle(delta) - self.face;
-            self.face += turn.sin().atan2(turn.cos()) * s.turn_fraction;
+            self.face = self.roll_face;
+        } else {
+            if direction != Vec3::ZERO {
+                self.face = angle(direction);
+            }
+            if let Some(target) = input.look_at {
+                self.face = angle(target - *feet);
+            }
+            // A target lock permits full sprint towards the target. A sideways
+            // or backwards step retains normal speed and its shorter stride.
+            let forward_share = if input.look_at.is_some() {
+                direction.dot(forward(self.face)).clamp(0., 1.)
+            } else {
+                1.
+            };
+            let limit = if input.sprint {
+                s.walk + (s.run - s.walk) * forward_share * forward_share
+            } else {
+                s.walk
+            };
+            let desired = direction * (motion.length().min(1.) * limit);
+            let change = desired - self.velocity;
+            let rate = if change.dot(self.velocity) < 0. {
+                s.braking
+            } else {
+                s.acceleration
+            };
+            let maximum = rate / hz;
+            let distance = change.length();
+            self.velocity = if distance <= maximum {
+                desired
+            } else {
+                self.velocity + change * (maximum / distance)
+            };
+            delta = self.velocity / hz;
         }
         if self
             .jump
@@ -198,6 +245,7 @@ impl ThirdPerson {
             .filter(|(id, _)| Some(*id) == self.support && self.fall <= 0.)
             .map_or(Vec3::ZERO, |(_, v)| v);
         if !allowed(*feet + delta + carry) {
+            self.velocity = Vec3::ZERO;
             delta = Vec3::ZERO;
             carry = Vec3::ZERO;
         }
@@ -208,12 +256,17 @@ impl ThirdPerson {
             Bodies::Fixed,
         );
         *feet += step.translation;
+        // Discard blocked velocity so leaving a wall cannot launch the actor.
+        let travel = step.translation - carry;
+        if self.rolling == 0 && travel.dot(delta) < delta.dot(delta) * 0.95 {
+            self.velocity = Vec3::new(travel.x(), 0., travel.z()) * hz;
+        }
         self.support = step.ground.map(|h| h.collider);
         if self.support.is_some() || step.hit_ceiling {
             self.fall = 0.;
         }
         MotionStep {
-            travel: step.translation - carry,
+            travel,
             started_dodge,
         }
     }
@@ -323,5 +376,40 @@ mod tests {
         assert!(feet.y() > 0.1 && (feet.x() - 0.2).abs() < 0.005);
         driver.reset();
         assert_eq!(driver.support(), None);
+    }
+
+    #[test]
+    fn accelerates_brakes_and_clears_velocity_at_stream_boundaries_and_teleports() {
+        let world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let mut driver = ThirdPerson::new(
+            CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
+            0.,
+            MotionSettings::default(),
+            Arc::from([RollStep::default()]),
+        )
+        .unwrap();
+        let mut feet = Vec3::ZERO;
+        let input = MotionInput {
+            axes: [0., 1.],
+            sprint: true,
+            ..Default::default()
+        };
+        let mut speed = |d: &mut ThirdPerson, input, allowed| {
+            -d.step(&world, &mut feet, input, None, |_| allowed)
+                .travel
+                .z()
+                * 60.
+        };
+        let first = speed(&mut driver, input, true);
+        assert!(first > 0. && first < 1.);
+        for _ in 0..30 {
+            speed(&mut driver, input, true);
+        }
+        assert!((speed(&mut driver, input, true) - 6.2).abs() < 1e-4);
+        assert!((0.1..6.2).contains(&speed(&mut driver, MotionInput::default(), true)));
+        assert_eq!(speed(&mut driver, input, false), 0.);
+        assert!((speed(&mut driver, input, true) - first).abs() < 1e-4);
+        driver.reset();
+        assert_eq!(speed(&mut driver, MotionInput::default(), true), 0.);
     }
 }

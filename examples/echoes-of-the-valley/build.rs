@@ -3,21 +3,9 @@
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    let path = "../characters/traveller.json";
+    let path = "../characters/valley.json";
     println!("cargo:rerun-if-changed={path}");
-    let mut set: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    // Keep lab-only takes out of the simulation binary and sample budget.
-    let used = [
-        "idle", "walk", "run", "left", "right", "back", "takeoff", "air", "land", "roll",
-        "resonate",
-    ];
-    let clips = set["clips"].as_object_mut().expect("traveller clip table");
-    clips.retain(|name, _| used.contains(&name.as_str()));
-    assert_eq!(
-        clips.len(),
-        used.len(),
-        "incomplete traveller clip selection"
-    );
+    let set: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
         out.join("traveller.json"),

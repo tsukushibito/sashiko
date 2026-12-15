@@ -1,6 +1,6 @@
 Sashiko character samples
 
-The traveller uses the MakeHuman Community / MPFB 2.0.18 CC0 base, GameEngine
+The Motion Lab traveller uses the MakeHuman Community / MPFB 2.0.18 CC0 base, GameEngine
 rig, morphs, Bronze skin, eyes, eyebrows and ponytail. Sweater and boots
 by MRT (toigo), cargo pants by cortu. We fitted and tinted the garments,
 removed hidden surfaces and packed the colors into a single atlas.
@@ -8,7 +8,8 @@ https://github.com/makehumancommunity/mpfb2/tree/v2.0.18
 https://static.makehumancommunity.org/assets/assetpacks.html
 
 Primary uses the reduced Quaternius Universal Base Characters Standard
-fixture. The traveller's jump, roll and reach are retimed and retargeted
+fixture. Valley uses this rig for simulation only. The human motion sets
+include sprint, jump, roll and reach actions retimed and retargeted
 from Universal Animation Library Standard by Quaternius, with contributions
 by Gonzalo Furnier. Both packs are CC0 1.0 Universal.
 https://quaternius.com/packs/universalbasecharacters.html
@@ -17,8 +18,8 @@ https://quaternius.com/packs/universalanimationlibrary.html
 The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
-Neutral ID, FW, FR, BW and SW recordings trimmed, centered, mirrored where
-applicable, retargeted to the two human rigs, looped where appropriate
+Neutral ID, FW, FR, BW, SW, BR, SR, TR1 and Proud FW recordings were
+trimmed, centered, mirrored where applicable, retargeted to the two human rigs, looped where appropriate
 and annotated. We added relaxed finger poses and extracted root motion.
 
 Fox from Khronos glTF Sample Assets

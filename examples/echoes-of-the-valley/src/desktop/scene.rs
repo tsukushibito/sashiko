@@ -89,6 +89,7 @@ impl Maps {
         worlds: [Option<&world::Landscape>; 2],
         peak: world::Population,
         fx: Option<&effects::Effects>,
+        playable: bool,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
         let mut raw = vec![];
@@ -135,7 +136,16 @@ impl Maps {
             "crown",
             "boulder",
             "traveller",
+            "traveller-normal",
         ] {
+            let dir = if name.starts_with("traveller") {
+                if !playable {
+                    continue;
+                }
+                folder.join("traveller")
+            } else {
+                folder.to_owned()
+            };
             if name == "valley-fx" && fx.is_none() {
                 continue;
             }
@@ -144,7 +154,7 @@ impl Maps {
             {
                 continue;
             }
-            let data = std::fs::read(folder.join(format!("{name}.rgba")))?;
+            let data = std::fs::read(dir.join(format!("{name}.rgba")))?;
             let get = |at| -> Result<u32> {
                 Ok(u32::from_le_bytes(
                     data.get(at..at + 4).ok_or("texture header")?.try_into()?,
@@ -382,7 +392,7 @@ pub struct View {
     air: [temporal::Atmosphere; 3],
     clouds: Option<temporal::CloudLayer>,
     opened: Instant,
-    actors: actors::Cast,
+    actors: Option<actors::Cast>,
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
@@ -512,8 +522,16 @@ impl View {
             assets = assets.with_post_programs(p);
         }
         let motion = read(temporal::MOTION_MODULE)?;
-        let traveller =
-            crate::Traveller::motions().load_mesh(|key| std::fs::read(folder.join(key)))?;
+        #[cfg(feature = "review")]
+        let playable = comparison.is_none();
+        #[cfg(not(feature = "review"))]
+        let playable = true;
+        let traveller = playable
+            .then(|| {
+                crate::Traveller::motions()
+                    .load_mesh(|key| std::fs::read(folder.join("traveller").join(key)))
+            })
+            .transpose()?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
@@ -526,7 +544,11 @@ impl View {
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
                 instances + 256,
-                &[traveller.skin().vertices.len().try_into()?],
+                traveller
+                    .as_ref()
+                    .map(|skin| u32::try_from(skin.skin().vertices.len()))
+                    .transpose()?
+                    .as_slice(),
             )?
         } else {
             temporal
@@ -580,6 +602,7 @@ impl View {
             worlds,
             peak,
             fx.as_ref(),
+            playable,
             #[cfg(feature = "review")]
             studio,
         )?;
@@ -623,7 +646,9 @@ impl View {
         };
         let cover = stream::Cover::open(&mut lib, folder, palette.clone(), peak)?;
         palette.prepare(&mut prepared);
-        let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
+        let actors = traveller
+            .map(|mesh| actors::Cast::new(&mut lib, &mut prepared, mesh))
+            .transpose()?;
         prepared.extend(landscape.iter().map(|v| v.o));
         let visible = Vec::with_capacity(
             prepared.len() + instances + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
@@ -773,10 +798,10 @@ impl View {
         #[cfg(feature = "editor")]
         if let Some(e) = &menu.editor
             && e.active
+            && let Some(actors) = &self.actors
         {
             if e.sculpting {
-                self.actors
-                    .brush(focus, e.radius.into(), g.world.layout(), v);
+                actors.brush(focus, e.radius.into(), g.world.layout(), v);
             } else if !g
                 .world
                 .layout()
@@ -786,7 +811,7 @@ impl View {
             {
                 self.palette.draw(g.world.layout(), e.cursor, v);
             }
-            let mut marker = self.actors.ring.object(pose(
+            let mut marker = actors.ring.object(pose(
                 focus + Vec3::Y * 0.35,
                 Vec3::ONE * if e.sculpting { 0.6 } else { 2.4 },
                 0.,
@@ -803,11 +828,9 @@ impl View {
             #[cfg(feature = "review")]
             self.review.as_mut(),
         );
-        #[cfg(feature = "review")]
-        if self.review.is_some() {
-            return Ok(());
+        if let Some(actors) = &mut self.actors {
+            actors.animate(g, &mut self.lib.meshes, v)?;
         }
-        self.actors.animate(g, &mut self.lib.meshes, v)?;
         Ok(())
     }
     pub fn draw(

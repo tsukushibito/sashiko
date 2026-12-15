@@ -13,7 +13,7 @@ review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
 review-studio = ["review-cli", "sashiko-world-review/studio"]
 review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review/desktop"]
 qa = ["sashiko/live-inspector"]
-desktop = ["sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
+desktop = ["dep:windows-sys", "sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
 editor = ["desktop"]
 memory-profiling = ["sashiko/memory-profiling"]
@@ -34,6 +34,7 @@ sashiko-heap.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_WindowsAndMessaging"] }
 png = { version = "0.18", optional = true }
 
 [lints]

@@ -1,11 +1,7 @@
 //! Run alone with --ignored --test-threads=1 --nocapture. The allocator
 //! counts all threads, so a concurrent test would invalidate the interval.
 use super::*;
-use sashiko::{
-    animation::LocalPose,
-    physics::{BodyKind, CapsuleMotor},
-    space::MotionInput,
-};
+use sashiko::{animation::LocalPose, space::MotionInput};
 use sashiko_heap::HeapSnapshot;
 use std::{hint::black_box, mem::size_of, time::Instant};
 
@@ -15,9 +11,10 @@ fn stats(ns: &mut [u128]) -> (u128, u128) {
 }
 
 fn loading() -> Result<()> {
-    for selection in [&["walk"][..], &[]] {
+    let local = std::env::var_os("SASHIKO_TEST_TRAVELLER").map(std::path::PathBuf::from);
+    for selection in [&["stroll"][..], &[]] {
         let mut samples = [0; 31];
-        let budget = 50000;
+        let budget = SAMPLE_LIMIT;
         let mut poses = 0;
         let mut bytes = 0;
         let mut requested = 0;
@@ -26,18 +23,27 @@ fn loading() -> Result<()> {
             let before = HeapSnapshot::now();
             let start = Instant::now();
             let mut library = AnimationLibrary::new(budget);
-            let set = library.prepare(
-                &MotionManifest::parse(include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/traveller.json"
-                )))?,
-                selection,
-                |key| {
-                    let b = embedded(key)?;
+            let set = if let Some(path) = &local {
+                let data = std::fs::read(path.join("traveller.json"))?;
+                library.prepare(&MotionManifest::parse(&data)?, selection, |key| {
+                    let b = std::fs::read(path.join(key))?;
                     n += b.len();
                     Ok(b)
-                },
-            )?;
+                })?
+            } else {
+                library.prepare(
+                    &MotionManifest::parse(include_bytes!(concat!(
+                        env!("OUT_DIR"),
+                        "/traveller.json"
+                    )))?,
+                    selection,
+                    |key| {
+                        let b = embedded(key)?;
+                        n += b.len();
+                        Ok(b)
+                    },
+                )?
+            };
             *elapsed = start.elapsed().as_nanos();
             requested = HeapSnapshot::now().since(before).events[..3]
                 .iter()
@@ -67,22 +73,11 @@ enum Work {
 #[ignore = "isolated allocation check and fixed-tick timing"]
 fn traveller_cost() -> Result<()> {
     loading()?;
-    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-    world.add_box(
-        Pose3::from_translation(-Vec3::Y),
-        Vec3::new(100., 1., 100.),
-        BodyKind::Fixed,
-    )?;
-    let mut driver = ThirdPerson::new(
-        CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36)?,
-        0.,
-        MotionSettings::default(),
-        Traveller::roll(),
-    )?;
+    let (world, mut driver) = super::tests::level_ground()?;
     let mut start = Vec3::ZERO;
     driver.step(&world, &mut start, MotionInput::default(), None, |_| true);
     assert!(driver.support().is_some());
-    let walk = Traveller::motions().clip("walk")?;
+    let walk = Traveller::motions().clip("stroll")?;
     for work in [Work::Single, Work::Layers, Work::Planted] {
         for count in [1, 16, 64, 256] {
             let mut actors: Vec<_> = (0..count).map(|_| (Traveller::new(0.), start)).collect();
@@ -111,7 +106,7 @@ fn traveller_cost() -> Result<()> {
                             let base = a.base.advance(
                                 [-velocity.x(), -velocity.z()],
                                 true,
-                                false,
+                                0.,
                                 a.actor.locomotion().sample().0,
                             )?;
                             a.local.mix(&[(base.sample(), 1.)])?;
@@ -154,5 +149,53 @@ fn traveller_cost() -> Result<()> {
             assert!(delta.is_allocation_free(), "{delta:?}");
         }
     }
+    Ok(())
+}
+
+/// Check the transient action paths as well as the steady gait benchmark.
+/// No asset I/O, terrain streaming, or render work occurs in the interval.
+#[test]
+#[ignore = "isolated allocation check for changing controller input"]
+fn traveller_action_heap() -> Result<()> {
+    let (world, mut driver) = super::tests::level_ground()?;
+    let mut position = Vec3::ZERO;
+    let mut actor = Traveller::new(0.);
+    let mut jump = false;
+    let mut roll = false;
+    let mut turn = false;
+    let mut echo = false;
+    for _ in 0..8 {
+        let delta = driver.step(&world, &mut position, MotionInput::default(), None, |_| {
+            true
+        });
+        actor.advance(&world, position, &driver, delta, false)?;
+    }
+    let before = HeapSnapshot::now();
+    for tick in 0..512 {
+        let t = tick % 256;
+        let input = MotionInput {
+            axes: match t {
+                0..40 => [0., 0.4],
+                40..96 => [0., 1.],
+                96..199 => [0., -1.],
+                _ => [0., 0.],
+            },
+            sprint: (56..132).contains(&t),
+            jump: t == 44,
+            dodge: t == 148,
+            ..Default::default()
+        };
+        let delta = driver.step(&world, &mut position, input, None, |_| true);
+        actor.advance(&world, position, &driver, delta, t == 188)?;
+        jump |= actor.state() == TravelState::Airborne;
+        roll |= driver.roll_tick().is_some();
+        turn |= actor.turn.active();
+        echo |= actor.resonance == 1.;
+        black_box(actor.pose());
+    }
+    let delta = HeapSnapshot::now().since(before);
+    assert!(jump && roll && turn && echo);
+    assert!(delta.is_allocation_free(), "{delta:?}");
+    println!("actions 512 ticks heap={:?}", delta.events.map(|e| e.calls));
     Ok(())
 }
