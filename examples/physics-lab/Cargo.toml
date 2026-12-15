@@ -1,0 +1,26 @@
+[package]
+name = "physics-lab"
+description = "Interactive rigid-body experiments with Sashiko"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+desktop = ["sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12", "dep:sashiko-renderer", "dep:swash"]
+development-validation = ["sashiko/development-validation"]
+capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
+memory-profiling = ["dep:sashiko-heap", "sashiko/memory-profiling"]
+
+[dependencies]
+sashiko-heap = { workspace = true, optional = true }
+sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["physics"] }
+
+[target.'cfg(windows)'.dependencies]
+sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+swash = { version = "0.2", optional = true }
+png = { version = "0.18", optional = true }
+
+[lints]
+workspace = true

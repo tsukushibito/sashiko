@@ -28,6 +28,7 @@ members = [
     "tools/worker-budget",
     "examples/renderer-scenes",
     "examples/animation-lab",
+    "examples/physics-lab",
     "examples/echoes-of-the-valley",
     "tools/example-support",
     "crates/sashiko-renderer",

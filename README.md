@@ -12,6 +12,7 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 |---|---|---|
 | crates/ | ゲーム制作 API、描画、アセット、照明ベイク | sashiko、sashiko-renderer、sashiko-renderer-core、sashiko-asset、sashiko-lighting、sashiko-lightmap-bake |
 | tools/ | アセット制作 CLI | sashiko-asset-cook |
+| examples/ | [積み箱、ドミノ、一斉落下を操作する物理デモ](docs/guides/examples.md#physics-lab) | physics-lab |
 | examples/ | Bistro・Sponza・Namaqualand のシーンビューワー | renderer-scenes |
 | examples/ | 残響の谷のゲーム本体、素材取得表と操作説明 | echoes-of-the-valley |
 
