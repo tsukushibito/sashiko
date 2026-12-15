@@ -15,6 +15,44 @@ pub enum Mode {
     Bare,
     Skeleton,
     Exposure,
+    Normals,
+}
+
+/// The growth sun in the document is independent of studio illumination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lighting {
+    #[default]
+    Day,
+    Front,
+    Side,
+    Back,
+}
+
+impl Lighting {
+    pub const ALL: [Self; 4] = [Self::Day, Self::Front, Self::Side, Self::Back];
+
+    pub fn direction(self, orbit: &Orbit) -> [f32; 3] {
+        if self == Self::Day {
+            return [-0.47, 0.83, 0.55];
+        }
+        let (sin, cos) = orbit.yaw.sin_cos();
+        let horizontal = match self {
+            Self::Front => Vec3::new(sin, 0., cos),
+            Self::Back => Vec3::new(-sin, 0., -cos),
+            Self::Side => Vec3::new(-cos, 0., sin),
+            Self::Day => unreachable!(),
+        };
+        (horizontal + Vec3::Y * 0.38).normalize_or_zero().to_array()
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Day => Self::Front,
+            Self::Front => Self::Side,
+            Self::Side => Self::Back,
+            Self::Back => Self::Day,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -22,6 +60,7 @@ pub enum Action {
     Site(Habitat),
     Tab(Tab),
     Mode(Mode),
+    Light(Lighting),
     Lod(usize),
     Model(Simulation),
     Undo,
@@ -76,6 +115,7 @@ impl Orbit {
 pub struct Editor {
     pub studio: Studio,
     pub mode: Mode,
+    pub lighting: Lighting,
     pub lod: usize,
     pub tab: Tab,
     pub comparing: bool,
@@ -99,6 +139,7 @@ impl Editor {
             orbit,
             output,
             mode: Mode::Tree,
+            lighting: Lighting::Day,
             lod: 0,
             tab: Tab::Form,
             comparing: false,
@@ -179,6 +220,7 @@ impl Editor {
             }
             Tab(t) => self.tab = t,
             Mode(m) => self.mode = m,
+            Light(light) => self.lighting = light,
             Lod(n) => self.lod = n,
             Reset => {
                 let shown = self.shown().clone();
@@ -294,6 +336,7 @@ impl Editor {
             (false, KeyA) => Pin,
             (false, Space) => Compare,
             (false, KeyN) => Next,
+            (false, KeyL) => Light(self.lighting.next()),
             (false, Digit1) => Lod(0),
             (false, Digit2) => Lod(1),
             (false, Digit3) => Lod(2),
@@ -311,6 +354,24 @@ mod tests {
 
     fn press(e: &mut Editor, a: Action) -> Result<()> {
         e.activate(a, Rect::UNIT, MouseButton::Left)
+    }
+
+    #[test]
+    fn raking_lights_track_the_observer_without_editing_growth() {
+        for yaw in [-1.2, 0., 2.] {
+            let orbit = Orbit {
+                yaw,
+                ..Orbit::default()
+            };
+            let eye = -orbit.axes().0;
+            let cosine = |l: Lighting| {
+                let [x, y, z] = l.direction(&orbit);
+                Vec3::new(x, y, z).dot(eye)
+            };
+            assert!(cosine(Lighting::Front) > 0.9);
+            assert!(cosine(Lighting::Side).abs() < 1e-5_f32);
+            assert!(cosine(Lighting::Back) < -0.9);
+        }
     }
 
     #[test]

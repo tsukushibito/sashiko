@@ -77,7 +77,7 @@ pub fn parts(
     maps: &[ManagedImage],
 ) -> Result<Vec<(MeshData, PbrParams)>> {
     let mut out = Vec::new();
-    if matches!(mode, Mode::Tree | Mode::Bare) {
+    if matches!(mode, Mode::Tree | Mode::Bare | Mode::Normals) {
         let level = &p.asset.lods[lod];
         let mut wood = PbrParams::color([1.; 4]);
         wood.textures.base_color = Some(maps[0].snapshot().clone().into());
@@ -85,7 +85,7 @@ pub fn parts(
         wood.textures.orm = Some(maps[2].snapshot().clone().into());
         wood.factors.roughness = 1.;
         out.push((model(&level.wood)?, wood));
-        if mode == Mode::Tree && !level.foliage.indices.is_empty() {
+        if mode != Mode::Bare && !level.foliage.indices.is_empty() {
             let mut leaves = PbrParams::color([1.; 4]);
             leaves.factors.double_sided = true;
             leaves.factors.alpha_mode = AlphaMode::Mask;
@@ -95,6 +95,20 @@ pub fn parts(
             leaves.textures.emissive = Some(maps[3].snapshot().clone().into());
             leaves.factors.emissive_nits = [0.55, 0.6, 0.45];
             out.push((model(&level.foliage)?, leaves));
+            if mode == Mode::Normals {
+                // Bound the overlay independently of production mesh resolution.
+                let vertices = &level.foliage.vertices;
+                let step = vertices.len().div_ceil(1200);
+                let mut lines = Lines::default();
+                let l = p.asset.height * 0.022;
+                for v in vertices.iter().step_by(step) {
+                    lines.add(v.position, v.position + v.normal * l, l * 0.035)?;
+                }
+                let mut ink = PbrParams::color([0.03, 0.8, 0.98, 1.]);
+                ink.factors.double_sided = true;
+                ink.factors.emissive_nits = [0.05, 1.4, 2.0];
+                out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
+            }
         }
     } else {
         let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());

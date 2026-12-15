@@ -9,7 +9,7 @@ mod scene;
 
 use crate::studio::Studio;
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use editor::{Action, Editor, Mode};
+use editor::{Action, Editor, Lighting, Mode};
 use input::Input;
 use panel::Panel;
 use sashiko::window::{NativeWindow, Presentation, WindowGame, WindowHost};
@@ -71,8 +71,21 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("view")
                 .long("view")
-                .value_parser(["tree", "bare", "skeleton", "light"])
+                .value_parser(["tree", "bare", "skeleton", "light", "normals"])
                 .default_value("tree"),
+        )
+        .arg(
+            Arg::new("lighting")
+                .long("lighting")
+                .value_parser(["day", "front", "side", "back"])
+                .default_value("day")
+                .help("Preview lighting. The growth sun is unchanged."),
+        )
+        .arg(
+            Arg::new("framing")
+                .long("framing")
+                .value_parser(["whole", "crown", "detail"])
+                .default_value("whole"),
         )
         .arg(
             Arg::new("lod")
@@ -81,11 +94,19 @@ pub fn command(base: Command) -> Command {
                 .default_value("0"),
         );
     #[cfg(feature = "capture")]
-    let cmd = cmd.arg(
-        Arg::new("shot")
-            .long("shot")
-            .value_parser(clap::value_parser!(PathBuf)),
-    );
+    let cmd = cmd
+        .arg(
+            Arg::new("study")
+                .long("study")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["shot", "exercise"])
+                .help("Save fixed-light, close-up and LOD comparisons in --out"),
+        )
+        .arg(
+            Arg::new("shot")
+                .long("shot")
+                .value_parser(clap::value_parser!(PathBuf)),
+        );
     cmd
 }
 
@@ -100,9 +121,22 @@ struct Session {
     exercise: bool,
     #[cfg(feature = "capture")]
     shot: Option<(PathBuf, u64)>,
+    #[cfg(feature = "capture")]
+    study: Vec<Shot>,
 }
 
 impl Session {
+    fn recording(&self) -> bool {
+        #[cfg(feature = "capture")]
+        {
+            self.shot.is_some()
+        }
+        #[cfg(not(feature = "capture"))]
+        {
+            false
+        }
+    }
+
     fn exercise(&mut self) -> Result<()> {
         let action = match self.frames {
             0 => Action::Pin,
@@ -121,7 +155,11 @@ impl Session {
             38 => Action::Redo,
             41 => Action::Lod(1),
             44 => Action::Lod(0),
+            46 => Action::Mode(Mode::Normals),
             47 => Action::Reset,
+            48 => Action::Light(Lighting::Back),
+            49 => Action::Mode(Mode::Tree),
+            50 => Action::Light(Lighting::Day),
             _ => return Ok(()),
         };
         let e = &mut self.editor;
@@ -148,15 +186,21 @@ impl WindowGame<Input> for Session {
         Ok(())
     }
     fn update(&mut self, input: &mut Input, _: Duration) -> Result<()> {
+        #[cfg(feature = "capture")]
+        if let Some(shot) = self.study.get(self.frames as usize) {
+            shot.apply(&mut self.editor);
+            self.shot = Some((shot.path.clone(), self.frames));
+        }
         if self.exercise {
             self.exercise()?;
-        } else {
+        } else if !self.recording() {
             input.apply(&self.window, &mut self.panel, &mut self.editor)?;
         }
         let e = &mut self.editor;
         if let Err(err) = e.poll() {
             e.report(err);
         }
+        self.scene.set_lighting(e)?;
         let logical = input::logical(&self.window);
         self.renderer
             .set_camera(scene::camera(e, self.size, logical)?.camera);
@@ -170,9 +214,10 @@ impl WindowGame<Input> for Session {
     fn draw(&mut self) -> Result<Presentation> {
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.scene.draw(frame, &self.panel);
         #[cfg(feature = "capture")]
-        let result = if self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames)
-            && self.renderer.capture_available()
-        {
+        let result = if self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames) {
+            if !self.renderer.capture_available() {
+                return Err("display capture unavailable".into());
+            }
             self.renderer.draw_with_capture(
                 self.frames,
                 sashiko_renderer::CapturePlane::DisplayColor,
@@ -236,6 +281,67 @@ fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
     .map_err(|e| e.to_string().into())
 }
 
+fn frame_tree(e: &mut Editor, frame: &str) {
+    let p = e.shown().clone();
+    e.orbit.fit(&p);
+    if frame != "whole" {
+        e.orbit.zoom = if frame == "detail" { 3.75 } else { 1.56 };
+        e.orbit.pan[1] = p.asset.height * 0.69 / e.orbit.meters;
+    }
+}
+
+#[cfg(feature = "capture")]
+struct Shot {
+    path: PathBuf,
+    light: Lighting,
+    frame: &'static str,
+    mode: Mode,
+    lod: usize,
+}
+
+#[cfg(feature = "capture")]
+impl Shot {
+    fn series(out: &Path) -> Vec<Self> {
+        let mut shots = Vec::new();
+        for (light, name) in Lighting::ALL
+            .into_iter()
+            .zip(["day", "front", "side", "back"])
+        {
+            for lod in 0..3 {
+                shots.push(Self {
+                    path: out.join(format!("{name}-{lod}.png")),
+                    light,
+                    frame: "whole",
+                    mode: Mode::Tree,
+                    lod,
+                });
+            }
+            shots.push(Self {
+                path: out.join(format!("{name}-detail.png")),
+                light,
+                frame: "detail",
+                mode: Mode::Tree,
+                lod: 0,
+            });
+        }
+        shots.push(Self {
+            path: out.join("normals.png"),
+            light: Lighting::Day,
+            frame: "crown",
+            mode: Mode::Normals,
+            lod: 0,
+        });
+        shots
+    }
+    fn apply(&self, e: &mut Editor) {
+        e.lighting = self.light;
+        e.mode = self.mode;
+        e.lod = self.lod;
+        e.dirty = true;
+        frame_tree(e, self.frame);
+    }
+}
+
 fn open(
     d: Design,
     materials: PathBuf,
@@ -246,17 +352,34 @@ fn open(
     let mut editor = Editor::new(studio, out.to_owned());
     editor.lod = *args.get_one::<u8>("lod").unwrap() as usize;
     editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
+        "normals" => Mode::Normals,
         "bare" => Mode::Bare,
         "skeleton" => Mode::Skeleton,
         "light" => Mode::Exposure,
         _ => Mode::Tree,
     };
+    editor.lighting = match args.get_one::<String>("lighting").unwrap().as_str() {
+        "front" => Lighting::Front,
+        "side" => Lighting::Side,
+        "back" => Lighting::Back,
+        _ => Lighting::Day,
+    };
+    frame_tree(&mut editor, args.get_one::<String>("framing").unwrap());
     let exercise = args.get_flag("exercise");
     let limit = exercise.then_some(52);
     #[cfg(feature = "capture")]
     let shot = args.get_one::<PathBuf>("shot").cloned();
     #[cfg(feature = "capture")]
-    let limit = limit.or_else(|| shot.is_some().then_some(1));
+    let study = if args.get_flag("study") {
+        std::fs::create_dir_all(out)?;
+        Shot::series(out)
+    } else {
+        Vec::new()
+    };
+    #[cfg(feature = "capture")]
+    let limit = limit
+        .or_else(|| shot.is_some().then_some(1))
+        .or_else(|| (!study.is_empty()).then_some(study.len()));
     let host = WindowHost::open(
         "Sashiko   /   樹形スタジオ",
         [1500, 920],
@@ -285,7 +408,7 @@ fn open(
     scene.prepare(&mut renderer, &panel, &editor)?;
     editor.dirty = false;
     #[cfg(feature = "capture")]
-    if shot.is_some() {
+    if shot.is_some() || !study.is_empty() {
         renderer.prepare_capture(scene.assets(), false)?;
     }
     let session = Session {
@@ -299,6 +422,8 @@ fn open(
         exercise,
         #[cfg(feature = "capture")]
         shot: shot.map(|p| (p, limit.unwrap() as u64 - 1)),
+        #[cfg(feature = "capture")]
+        study,
     };
     Ok((host, session, limit))
 }

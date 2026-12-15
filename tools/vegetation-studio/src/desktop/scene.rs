@@ -269,6 +269,11 @@ impl Scene {
         Ok(())
     }
 
+    pub fn set_lighting(&mut self, e: &Editor) -> Result<()> {
+        self.sun = Sun::from_lux(e.lighting.direction(&e.orbit), [1., 0.96, 0.9], 4.4)?;
+        Ok(())
+    }
+
     pub fn draw(&mut self, frame: &mut Frame<'_>, panel: &Panel) -> Result<()> {
         let input = SceneInput::new(&self.meshes, &self.materials, &self.objects)
             .with_sun(self.sun)
