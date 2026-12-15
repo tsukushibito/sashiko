@@ -8,6 +8,11 @@
 //! published tick intact. [`PhysicsWorld::reserve`] is an explicit change
 //! boundary and can be used before retrying that step.
 //!
+//! A world runs on its caller by default. For large groups of interacting
+//! bodies, pass the host's [shared team](sashiko_jobs::SharedJobs) to
+//! [`PhysicsWorld::set_workers`] at startup. The team size includes the
+//! caller. Changing it preserves contact order and replay results.
+//!
 //! ```
 //! use sashiko_math::{Pose3, Vec3};
 //! use sashiko_physics::{Bodies, BodyKind, PhysicsCapacity, PhysicsConfig, PhysicsWorld};
