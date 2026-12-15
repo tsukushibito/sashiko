@@ -219,7 +219,7 @@ impl VirtualPlan {
             .iter()
             .map(|e| {
                 let l = e.atlas.pages;
-                (l.bytes() + l.format().block().1) as u64
+                (l.bytes() + 2 * l.format().block().1) as u64
             })
             .max()
             .unwrap_or(0);
@@ -243,7 +243,7 @@ impl VirtualPlan {
         else {
             return 0;
         };
-        self.batch_bytes() * padding as u64 + 1024 * self.jobs as u64
+        self.batch_bytes() * padding as u64 + 1536 * self.jobs as u64
     }
 
     /// Reserve one bounded batch, including during initial atlas upload.
@@ -259,12 +259,14 @@ impl VirtualPlan {
         }
         let jobs = self.jobs;
         prep.add_graph_requirements(GraphRequirements {
-            resources: jobs,
-            passes: 2 * jobs,
-            accesses: 2 * jobs,
-            initial_ranges: jobs,
+            // Publish one finished batch while evicting and uploading
+            // another, potentially across disjoint sets of physical pools.
+            resources: 2 * jobs,
+            passes: 3 * jobs,
+            accesses: 3 * jobs,
+            initial_ranges: 2 * jobs,
             upload_bytes: usize::try_from(self.batch_bytes())?,
-            name_bytes: jobs * 128,
+            name_bytes: jobs * 192,
             ..Default::default()
         })?;
         Ok(())
@@ -320,7 +322,7 @@ impl VirtualPlan {
             plan: self.id,
             images: self.entries,
             pools,
-            touched: Vec::with_capacity(self.jobs),
+            touched: Vec::with_capacity(2 * self.jobs),
             worker: Worker::start(self.jobs)?,
             capacity: self.jobs,
             free: (0..self.jobs)
@@ -328,7 +330,7 @@ impl VirtualPlan {
                 .collect(),
             ready: Vec::with_capacity(self.jobs),
             copying: Vec::with_capacity(self.jobs),
-            phase: Phase::Idle,
+            pending: None,
             cursor: 0,
             budget: self.policy.transfer_bytes,
             #[cfg(feature = "metrics")]
@@ -360,13 +362,6 @@ pub struct StreamStats {
     pub deferred: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Idle,
-    Copy(FrameId),
-    Publish,
-    Directory(FrameId),
-}
 pub struct VirtualTextures {
     plan: u64,
     images: Vec<Image>,
@@ -377,7 +372,7 @@ pub struct VirtualTextures {
     free: Vec<Box<[u8]>>,
     ready: Vec<Job>,
     copying: Vec<(TextureId, PageTicket)>,
-    phase: Phase,
+    pending: Option<FrameId>,
     cursor: usize,
     budget: u64,
     #[cfg(feature = "metrics")]
@@ -566,13 +561,10 @@ impl VirtualTextures {
         Ok(())
     }
     pub fn pending_frame(&self) -> Option<FrameId> {
-        match self.phase {
-            Phase::Copy(id) | Phase::Directory(id) => Some(id),
-            _ => None,
-        }
+        self.pending
     }
     pub fn has_work(&self) -> bool {
-        self.phase != Phase::Idle || self.free.len() < self.capacity
+        self.pending.is_some() || !self.copying.is_empty() || self.free.len() < self.capacity
     }
 }
 

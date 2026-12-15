@@ -128,6 +128,99 @@ fn cycle(mut config: RuntimeConfig) -> PipelineResult<()> {
     drop(stream);
     validation::check_validation(runtime)
 }
+
+fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
+    use std::sync::mpsc;
+    struct Notifier(PageLayout, mpsc::Sender<()>);
+    impl PageProducer for Notifier {
+        fn layout(&self) -> PageLayout {
+            self.0
+        }
+        fn produce(&self, key: PageKey, out: &mut [u8]) -> io::Result<()> {
+            if key == PageKey::leaf([2, 0]) {
+                // The first two jobs have reached the response queue.
+                self.1.send(()).unwrap();
+            }
+            TestSurface(self.0).produce(key, out)
+        }
+    }
+    let layout = PageLayout::new([3, 1], 128, 4, 1)?;
+    let budget = layout.bytes() as u64 + 4;
+    let (sent, ready) = mpsc::channel();
+    let mut plan = VirtualPlan::new(
+        TexturePolicy {
+            resident_bytes: 1 << 20,
+            transfer_bytes: budget,
+            ..Default::default()
+        },
+        3,
+    );
+    let id = plan.register(Arc::new(Notifier(layout, sent)), 4)?;
+    let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
+    plan.prepare(&mut prep)?;
+    config.fit_preparation(&prep, plan.staging_bytes(), 1 << 20)?;
+    let mut rt = Runtime::new(
+        config,
+        prep.runtime_limits(Default::default())?,
+        prep.working_set(),
+    )?;
+    let mut pool = GraphPool::new(prep.graph_capacity(GraphCapacity::default())?, 2)?;
+    let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
+    stream.begin_requests();
+    for x in 0..3 {
+        stream.prefetch(id, PageKey::leaf([x, 0]), u32::from(3 - x))?;
+    }
+    assert_eq!(stream.dispatch()?, 3);
+    ready.recv_timeout(TIMEOUT)?;
+    stream.update(&mut rt, &mut pool)?;
+    assert_eq!(stream.stats().uploaded, 1);
+    assert_eq!(stream.stats().published, 0);
+    let first = stream.pending_frame().unwrap();
+    let done = rt.wait_for_frame(first, TIMEOUT)?.ok_or("copy timeout")?;
+    assert!(stream.observe(&done));
+    assert!(!stream.observe(&done));
+    drop(done);
+    assert!(stream.has_work());
+
+    // Exhaust the graph pool. No publication or copy may be lost on retry.
+    let held = [pool.begin()?, pool.begin()?];
+    stream.update(&mut rt, &mut pool)?;
+    assert_eq!(stream.stats().deferred, 1);
+    assert_eq!(stream.table(id)?.resident().count(), 1);
+    drop(held);
+    let before = stream.stats().transfer_bytes;
+    stream.update(&mut rt, &mut pool)?;
+    assert_eq!(stream.stats().transfer_bytes - before, budget);
+    assert_eq!(stream.stats().uploaded, 2);
+    assert_eq!(stream.stats().published, 1);
+    let table = stream.table(id)?;
+    assert_eq!(
+        table.lookup(PageKey::leaf([0, 0])).unwrap().0,
+        PageKey::leaf([0, 0])
+    );
+    assert_eq!(
+        table.lookup(PageKey::leaf([1, 0])),
+        Some((layout.root(), 0))
+    );
+    settle(&mut stream, &mut rt, &mut pool, budget)?;
+    assert_eq!(stream.stats().transfer_bytes, 3 * budget);
+    assert_eq!(stream.table(id)?.resident().count(), 4);
+    drop(stream);
+    validation::check_validation(rt)
+}
+
+#[test]
+#[ignore = "requires Vulkan"]
+fn vulkan_pipelined() -> PipelineResult<()> {
+    pipelined(RuntimeConfig::Vulkan(Default::default()))
+}
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires D3D12"]
+fn d3d12_pipelined() -> PipelineResult<()> {
+    pipelined(RuntimeConfig::D3D12(Default::default()))
+}
+
 fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     use sashiko_asset::vt::{LayerStack, PageUse, RuntimeLayer, Source};
     let layout = PageLayout::new([4, 2], 128, 4, 1)?;

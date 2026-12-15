@@ -53,11 +53,10 @@ impl VirtualTextures {
     /// Hand back a completion consumed by a host-wide event loop. Other
     /// completions are left untouched. No frame counters stand in for a fence.
     pub fn observe(&mut self, completed: &FrameCompletion) -> bool {
-        self.phase = match self.phase {
-            Phase::Copy(id) if id == completed.id() => Phase::Publish,
-            Phase::Directory(id) if id == completed.id() => Phase::Idle,
-            _ => return false,
-        };
+        if self.pending != Some(completed.id()) {
+            return false;
+        }
+        self.pending = None;
         true
     }
     /// Poll only this stream's submission. Call once per update before
@@ -70,10 +69,10 @@ impl VirtualTextures {
             };
             self.observe(&done);
         }
-        if self.phase == Phase::Idle && self.ready.is_empty() {
+        if self.copying.is_empty() && self.ready.is_empty() {
             return Ok(());
         }
-        let graph = match pool.begin() {
+        let mut graph = match pool.begin() {
             Ok(graph) => graph,
             Err(e)
                 if e.capacity()
@@ -89,15 +88,52 @@ impl VirtualTextures {
         for i in self.touched.drain(..) {
             self.pools[i].destination = None;
         }
-        if self.phase == Phase::Publish {
-            self.publish(rt, graph)
-        } else {
-            self.copy(rt, graph)
+        // Previously copied slots remain reserved until the graph has been
+        // accepted. Their mappings and the next batch never alias. A full
+        // queue can retry both without retiring or exposing a single slot.
+        let mut bytes = self.publish(&mut graph)?;
+        let count = self.copy(&mut graph, &mut bytes)?;
+        if bytes > 0 {
+            let Some(receipt) = try_submit(rt, graph)? else {
+                self.stats.deferred += 1;
+                return Ok(());
+            };
+            self.pending = Some(receipt.id());
+            self.stats.transfer_bytes += bytes;
         }
+        for (id, ticket) in self.copying.drain(..) {
+            self.stats.published += u64::from(
+                self.pools[self.images[id.index].pool]
+                    .table
+                    .completed(ticket),
+            );
+        }
+        self.stats.uploaded += count as u64;
+        for job in self.ready.drain(..count) {
+            let table = &mut self.pools[self.images[job.texture.index].pool].table;
+            self.stats.evicted += u64::from(table.victim(job.ticket).is_some());
+            assert!(table.submitted(job.ticket));
+            self.copying.push((job.texture, job.ticket));
+            self.free.push(job.bytes);
+        }
+        self.refresh(rt)
     }
 
-    fn copy(&mut self, rt: &mut Runtime, mut g: Graph) -> PipelineResult<()> {
+    fn publish(&mut self, graph: &mut Graph) -> PipelineResult<u64> {
         let mut bytes = 0;
+        for &(id, ticket) in &self.copying {
+            let asset = &self.images[id.index];
+            let pool = &mut self.pools[asset.pool];
+            if !pool.table.can_publish(ticket) {
+                continue;
+            }
+            let dst = pool.destination(graph, asset.pool, &mut self.touched)?;
+            bytes += patch(graph, dst, asset.atlas, ticket.key(), ticket.slot() + 1)? as u64;
+        }
+        Ok(bytes)
+    }
+
+    fn copy(&mut self, graph: &mut Graph, bytes: &mut u64) -> PipelineResult<usize> {
         let mut count = 0;
         while count < self.ready.len() {
             let job = &self.ready[count];
@@ -112,14 +148,14 @@ impl VirtualTextures {
             let l = asset.atlas.pages;
             let victim = pool.table.replacement(ticket);
             let size = l.bytes() + usize::from(victim.is_some()) * l.format().block().1;
-            if bytes + size as u64 > self.budget {
+            if *bytes + size as u64 > self.budget {
                 break;
             }
-            let dst = pool.destination(&mut g, asset.pool, &mut self.touched)?;
+            let dst = pool.destination(graph, asset.pool, &mut self.touched)?;
             if let Some((member, old)) = victim {
-                patch(&mut g, dst, self.images[pool.first + member].atlas, old, 0)?;
+                patch(graph, dst, self.images[pool.first + member].atlas, old, 0)?;
             }
-            g.upload_image_region(
+            graph.upload_image_region(
                 "VT page",
                 dst,
                 ImageRegion {
@@ -129,65 +165,10 @@ impl VirtualTextures {
                 },
                 &job.bytes[..l.bytes()],
             )?;
-            bytes += size as u64;
+            *bytes += size as u64;
             count += 1;
         }
-        if count == 0 {
-            return Ok(());
-        }
-        let Some(receipt) = try_submit(rt, g)? else {
-            self.stats.deferred += 1;
-            return Ok(());
-        };
-        self.phase = Phase::Copy(receipt.id());
-        self.stats.transfer_bytes += bytes;
-        self.stats.uploaded += count as u64;
-        for job in self.ready.drain(..count) {
-            let table = &mut self.pools[self.images[job.texture.index].pool].table;
-            self.stats.evicted += u64::from(table.victim(job.ticket).is_some());
-            assert!(table.submitted(job.ticket));
-            self.copying.push((job.texture, job.ticket));
-            self.free.push(job.bytes);
-        }
-        self.refresh(rt)
-    }
-
-    fn publish(&mut self, rt: &mut Runtime, mut graph: Graph) -> PipelineResult<()> {
-        let mut bytes = 0;
-        for &(id, ticket) in &self.copying {
-            let asset = &self.images[id.index];
-            let pool = &mut self.pools[asset.pool];
-            if !pool.table.can_publish(ticket) {
-                continue;
-            }
-            let dst = pool.destination(&mut graph, asset.pool, &mut self.touched)?;
-            bytes += patch(
-                &mut graph,
-                dst,
-                asset.atlas,
-                ticket.key(),
-                ticket.slot() + 1,
-            )?;
-        }
-        if bytes > 0 {
-            let Some(receipt) = try_submit(rt, graph)? else {
-                self.stats.deferred += 1;
-                return Ok(());
-            };
-            self.phase = Phase::Directory(receipt.id());
-            self.stats.transfer_bytes += bytes as u64;
-            self.refresh(rt)?;
-        } else {
-            self.phase = Phase::Idle;
-        }
-        for (id, ticket) in self.copying.drain(..) {
-            self.stats.published += u64::from(
-                self.pools[self.images[id.index].pool]
-                    .table
-                    .completed(ticket),
-            );
-        }
-        Ok(())
+        Ok(count)
     }
 
     fn refresh(&mut self, rt: &Runtime) -> PipelineResult<()> {
