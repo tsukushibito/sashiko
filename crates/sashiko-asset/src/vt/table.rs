@@ -11,14 +11,17 @@ use std::{
 pub struct PageTicket {
     table: u64,
     serial: u64,
-    index: usize,
-    key: PageKey,
+    address: Address,
     slot: u16,
 }
 
 impl PageTicket {
     pub fn key(self) -> PageKey {
-        self.key
+        self.address.key
+    }
+    #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+    pub(super) fn member(self) -> usize {
+        usize::from(self.address.member)
     }
     pub fn slot(self) -> u16 {
         self.slot
@@ -40,81 +43,113 @@ struct Entry {
     slot: Option<u16>,
     pending: Option<u16>,
     dirty: bool,
+    queued: bool,
     touched: u64,
     votes: u32,
     retry: u64,
 }
 #[derive(Default)]
 struct Slot {
-    published: Option<PageKey>,
+    published: Option<Address>,
     reservation: Option<PageTicket>,
     submitted: bool,
     obsolete: bool,
 }
 
-pub struct PageTable {
-    id: u64,
-    serial: u64,
-    layout: PageLayout,
-    epoch: u64,
-    entries: Box<[Entry]>,
-    slots: Box<[Slot]>,
-    requests: Vec<(usize, PageKey)>,
-    candidates: Vec<u16>,
-    cursor: usize,
-    sorted: bool,
+/// Dense addresses retain both the owner and its local key. Different charts
+/// can request the same XY and mip without aliasing a slot or an invalidation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Address {
+    index: usize,
+    member: u16,
+    key: PageKey,
 }
 
-impl PageTable {
-    /// Slot zero contains the uploaded root before the first draw.
-    pub fn new(layout: PageLayout, capacity: u16) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        if capacity == 0 || usize::from(capacity) > layout.page_count() {
-            return Err(invalid("invalid VT page capacity"));
+struct Directory {
+    layout: PageLayout,
+    // The largest legal axis is u16::MAX. Store the start of each mip once
+    // instead of summing all preceding areas for every feedback sample.
+    start: [usize; 17],
+    root: Address,
+}
+
+impl Directory {
+    fn new(layout: PageLayout, member: u16, cursor: &mut usize) -> Self {
+        let key = layout.root();
+        let mut start = [0; 17];
+        for mip in 0..=key.mip {
+            start[usize::from(mip)] = *cursor;
+            let [w, h] = layout.dims(mip);
+            *cursor += w * h;
         }
-        let id = NEXT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| invalid("VT table id exhausted"))?;
-        let mut entries = layout
-            .pages()
-            .map(|_| Entry::default())
-            .collect::<Box<[_]>>();
-        let mut slots = (0..capacity).map(|_| Slot::default()).collect::<Box<[_]>>();
-        slots[0].published = Some(layout.root());
-        entries[layout.index(layout.root())?].slot = Some(0);
-        Ok(Self {
-            id,
+        Self {
             layout,
-            serial: 0,
-            epoch: 1,
-            entries,
-            slots,
-            requests: Vec::with_capacity(layout.page_count()),
-            candidates: Vec::with_capacity(capacity as usize),
-            cursor: 0,
-            sorted: false,
+            start,
+            root: Address {
+                key,
+                member,
+                index: *cursor - 1,
+            },
+        }
+    }
+    fn address(&self, key: PageKey) -> io::Result<Address> {
+        if key.mip > self.root.key.mip {
+            return Err(invalid("invalid VT mip"));
+        }
+        let [x, y] = key.xy.map(usize::from);
+        let [w, h] = self.layout.dims(key.mip);
+        if x >= w || y >= h {
+            return Err(invalid("invalid VT page"));
+        }
+        Ok(Address {
+            key,
+            index: self.start[usize::from(key.mip)] + y * w + x,
+            member: self.root.member,
         })
     }
-    pub fn layout(&self) -> PageLayout {
-        self.layout
+}
+
+/// Read-only view of one texture in a physical pool. Slot numbers and the
+/// capacity are pool-wide, while keys and the resident iterator are local.
+#[derive(Clone, Copy)]
+pub struct PageView<'a> {
+    table: &'a PageTable,
+    dir: &'a Directory,
+}
+
+impl<'a> PageView<'a> {
+    pub fn layout(self) -> PageLayout {
+        self.dir.layout
     }
-    pub fn capacity(&self) -> usize {
-        self.slots.len()
+    pub fn capacity(self) -> usize {
+        self.table.slots.len()
     }
-    pub fn resident(&self) -> impl Iterator<Item = (PageKey, u16)> + '_ {
-        self.slots
+    pub fn resident(self) -> impl Iterator<Item = (PageKey, u16)> + 'a {
+        self.table
+            .slots
             .iter()
             .enumerate()
-            .filter_map(|(i, s)| Some((s.published?, i as u16)))
+            .filter_map(move |(i, s)| {
+                let address = s.published?;
+                (address.member == self.dir.root.member).then_some((address.key, i as u16))
+            })
     }
-    pub fn lookup(&self, key: PageKey) -> Option<(PageKey, u16)> {
-        self.layout
-            .resolve(key, |k| self.entries[self.layout.index(k).ok()?].slot)
+    pub fn lookup(self, mut key: PageKey) -> Option<(PageKey, u16)> {
+        loop {
+            let i = self.dir.address(key).ok()?.index;
+            if let Some(slot) = self.table.entries[i].slot {
+                return Some((key, slot));
+            }
+            if key.mip == self.dir.root.key.mip {
+                return None;
+            }
+            key = key.parent()?;
+        }
     }
-    pub fn status(&self, key: PageKey) -> io::Result<PageUse> {
-        let entry = &self.entries[self.layout.index(key)?];
+    pub fn status(self, key: PageKey) -> io::Result<PageUse> {
+        let entry = &self.table.entries[self.dir.address(key)?.index];
         Ok(if let Some(s) = entry.pending {
-            if self.slots[s as usize].submitted {
+            if self.table.slots[s as usize].submitted {
                 PageUse::Transferring
             } else {
                 PageUse::Reading
@@ -129,37 +164,138 @@ impl PageTable {
             PageUse::Missing
         })
     }
-    /// Start a new demand set. The previous frame's visibility is retained for LRU.
+}
+
+pub struct PageTable {
+    id: u64,
+    serial: u64,
+    directories: Box<[Directory]>,
+    epoch: u64,
+    entries: Box<[Entry]>,
+    slots: Box<[Slot]>,
+    requests: Vec<Address>,
+    candidates: Vec<u16>,
+    cursor: usize,
+    sorted: bool,
+}
+
+impl PageTable {
+    /// Slot zero contains the uploaded root before the first draw.
+    pub fn new(layout: PageLayout, capacity: u16) -> io::Result<Self> {
+        Self::shared(&[layout], capacity)
+    }
+    pub(super) fn shared(layouts: &[PageLayout], capacity: u16) -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if layouts.is_empty() || layouts.len() > usize::from(capacity) || layouts.len() > 4095 {
+            return Err(invalid("invalid VT pool or pinned root count"));
+        }
+        let mut count = 0;
+        let directories = layouts
+            .iter()
+            .enumerate()
+            .map(|(i, &layout)| Directory::new(layout, i as u16, &mut count))
+            .collect::<Box<[_]>>();
+        if usize::from(capacity) > count {
+            return Err(invalid("invalid VT page capacity"));
+        }
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .map_err(|_| invalid("VT table id exhausted"))?;
+        let mut entries = std::iter::repeat_with(Entry::default)
+            .take(count)
+            .collect::<Box<[_]>>();
+        let mut slots = (0..capacity).map(|_| Slot::default()).collect::<Box<[_]>>();
+        for dir in &directories {
+            slots[usize::from(dir.root.member)].published = Some(dir.root);
+            entries[dir.root.index].slot = Some(dir.root.member);
+        }
+        Ok(Self {
+            id,
+            serial: 0,
+            directories,
+            epoch: 1,
+            entries,
+            slots,
+            requests: Vec::with_capacity(count),
+            candidates: Vec::with_capacity(capacity as usize),
+            cursor: 0,
+            sorted: false,
+        })
+    }
+    pub(super) fn view(&self, member: u16) -> PageView<'_> {
+        PageView {
+            table: self,
+            dir: &self.directories[usize::from(member)],
+        }
+    }
+    pub fn layout(&self) -> PageLayout {
+        self.view(0).layout()
+    }
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+    #[cfg(all(feature = "renderer", feature = "metrics", not(target_arch = "wasm32")))]
+    pub(super) fn occupancy(&self) -> usize {
+        self.slots.iter().filter(|s| s.published.is_some()).count()
+    }
+    pub fn resident(&self) -> impl Iterator<Item = (PageKey, u16)> + '_ {
+        self.view(0).resident()
+    }
+    pub fn lookup(&self, key: PageKey) -> Option<(PageKey, u16)> {
+        self.view(0).lookup(key)
+    }
+    pub fn status(&self, key: PageKey) -> io::Result<PageUse> {
+        self.view(0).status(key)
+    }
+
+    /// Start a new demand set. Previous visibility is retained for LRU.
     pub fn begin_requests(&mut self) {
         self.epoch = self.epoch.checked_add(1).expect("VT epoch exhausted");
         self.requests.clear();
         self.cursor = 0;
         self.sorted = false;
-        // A stale fallback needs a fresh ticket even when feedback contains
-        // only leaf pages. The pinned root is always last in the directory.
-        if self.entries.last().is_some_and(|entry| entry.dirty) {
-            self.request(self.layout.root(), u32::MAX)
-                .expect("valid root");
+        for i in 0..self.directories.len() {
+            let root = self.directories[i].root;
+            if self.entries[root.index].dirty {
+                self.vote(root, u32::MAX);
+            }
         }
     }
     pub fn request(&mut self, key: PageKey, weight: u32) -> io::Result<()> {
-        let index = self.layout.index(key)?;
-        let entry = &mut self.entries[index];
+        self.request_in(0, key, weight)
+    }
+    pub(super) fn request_in(&mut self, member: u16, key: PageKey, weight: u32) -> io::Result<()> {
+        let page = self.directories[usize::from(member)].address(key)?;
+        self.vote(page, weight);
+        Ok(())
+    }
+    fn vote(&mut self, page: Address, weight: u32) {
+        let entry = &mut self.entries[page.index];
         if entry.touched != self.epoch {
             entry.touched = self.epoch;
             entry.votes = 0;
-            self.requests.push((index, key));
+            entry.queued = false;
         }
         entry.votes = entry.votes.saturating_add(weight);
+        // Hits still protect a page from eviction, but a fully resident frame
+        // need not sort the visible pages or enumerate the physical pool.
+        if !entry.queued
+            && entry.pending.is_none()
+            && (entry.slot.is_none() || entry.dirty)
+            && entry.retry <= self.epoch
+        {
+            self.requests.push(page);
+            entry.queued = true;
+        }
         self.sorted = false;
-        Ok(())
     }
     fn prioritize(&mut self) {
         use std::cmp::Reverse;
         let entries = &self.entries;
-        self.requests.sort_unstable_by_key(|&(i, key)| {
+        self.requests.sort_unstable_by_key(|page| {
+            let i = page.index;
             (
-                Reverse(key == self.layout.root()),
+                Reverse(*page == self.directories[usize::from(page.member)].root),
                 Reverse(entries[i].dirty),
                 Reverse(entries[i].votes),
                 i,
@@ -167,14 +303,14 @@ impl PageTable {
         });
         self.candidates.clear();
         self.candidates.extend(
-            (1..self.slots.len())
+            (self.directories.len()..self.slots.len())
                 .filter(|&i| self.slots[i].reservation.is_none())
                 .map(|i| i as u16),
         );
         // Least recently requested first, then the least screen coverage.
         self.candidates.sort_unstable_by_key(|&i| {
             let priority = self.slots[i as usize].published.map(|k| {
-                let e = &entries[self.layout.index(k).unwrap()];
+                let e = &entries[k.index];
                 (e.touched, e.votes)
             });
             (Reverse(priority), Reverse(i))
@@ -191,7 +327,8 @@ impl PageTable {
         if !self.sorted {
             self.prioritize();
         }
-        while let Some(&(index, key)) = self.requests.get(self.cursor) {
+        while let Some(&address) = self.requests.get(self.cursor) {
+            let index = address.index;
             self.cursor += 1;
             let e = &self.entries[index];
             if e.pending.is_some() || e.retry > self.epoch || (e.slot.is_some() && !e.dirty) {
@@ -214,7 +351,7 @@ impl PageTable {
                     continue;
                 };
                 if let Some(old) = self.slots[candidate as usize].published {
-                    let prev = &self.entries[self.layout.index(old).unwrap()];
+                    let prev = &self.entries[old.index];
                     if prev.touched == self.epoch && prev.votes >= e.votes {
                         continue;
                     }
@@ -228,8 +365,7 @@ impl PageTable {
             let ticket = PageTicket {
                 table: self.id,
                 serial: self.serial,
-                index,
-                key,
+                address,
                 slot,
             };
             self.entries[index].pending = Some(slot);
@@ -248,7 +384,14 @@ impl PageTable {
     }
     /// The mapping to remove in the same graph as the replacement copy.
     pub fn victim(&self, t: PageTicket) -> Option<PageKey> {
-        self.slot(t)?.published.filter(|&key| key != t.key)
+        self.replaced(t).map(|a| a.key)
+    }
+    fn replaced(&self, t: PageTicket) -> Option<Address> {
+        self.slot(t)?.published.filter(|&page| page != t.address)
+    }
+    #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+    pub(super) fn replacement(&self, t: PageTicket) -> Option<(usize, PageKey)> {
+        self.replaced(t).map(|a| (usize::from(a.member), a.key))
     }
     pub fn ready_to_upload(&self, t: PageTicket) -> bool {
         self.slot(t).is_some_and(|s| !s.submitted && !s.obsolete)
@@ -259,7 +402,7 @@ impl PageTable {
             return false;
         }
         self.slots[t.slot as usize].reservation = None;
-        let entry = &mut self.entries[t.index];
+        let entry = &mut self.entries[t.address.index];
         entry.pending = None;
         entry.retry = self.epoch.saturating_add(u64::from(backoff));
         true
@@ -270,8 +413,8 @@ impl PageTable {
         if !self.ready_to_upload(t) {
             return false;
         }
-        if let Some(old) = self.victim(t) {
-            self.entries[self.layout.index(old).unwrap()].slot = None;
+        if let Some(old) = self.replaced(t) {
+            self.entries[old.index].slot = None;
             self.slots[t.slot as usize].published = None;
         }
         self.slots[t.slot as usize].submitted = true;
@@ -287,20 +430,21 @@ impl PageTable {
             return false;
         }
         let s = &mut self.slots[t.slot as usize];
-        let entry = &mut self.entries[t.index];
+        let entry = &mut self.entries[t.address.index];
         s.reservation = None;
         entry.pending = None;
         if s.obsolete {
             return false;
         }
-        s.published = Some(t.key);
+        s.published = Some(t.address);
         entry.slot = Some(t.slot);
         entry.dirty = false;
         true
     }
     /// Mark the content as out of date. A late worker cannot clear this mark.
     pub fn invalidate(&mut self, key: PageKey) -> io::Result<()> {
-        let entry = &mut self.entries[self.layout.index(key)?];
+        let index = self.directories[0].address(key)?.index;
+        let entry = &mut self.entries[index];
         entry.dirty = true;
         entry.retry = 0;
         if let Some(s) = entry.pending {
@@ -333,7 +477,7 @@ impl<T> PinnedPages<T> {
     }
 
     pub fn layout(&self) -> PageLayout {
-        self.table.layout
+        self.table.layout()
     }
     pub fn root(&self) -> &T {
         self.images[0].as_ref().expect("pinned root")
@@ -369,7 +513,7 @@ impl<T> PinnedPages<T> {
     /// The host has withdrawn this material. Its owner can now follow the
     /// host's usual frame retirement path, independent of the slot number.
     pub fn detach(&mut self, key: PageKey) -> Option<T> {
-        let index = self.table.layout.index(key).ok()?;
+        let index = self.table.layout().index(key).ok()?;
         let slot = self.table.entries[index].slot?;
         if slot == 0 {
             return None;
@@ -438,6 +582,33 @@ mod tests {
         assert!(!t.completed(next));
         assert_eq!(t.lookup(b), Some((b, 1)));
     }
+    #[test]
+    fn shared_pool_keeps_each_root_and_evicts_across_matching_keys() -> io::Result<()> {
+        let a = PageLayout::new([4, 2], 128, 4, 1)?;
+        let b = PageLayout::new([3, 1], 128, 4, 1)?;
+        let key = PageKey::leaf([0, 0]);
+        assert!(PageTable::shared(&[a, b], 1).is_err());
+        let mut t = PageTable::shared(&[a, b], 3)?;
+        t.request_in(0, key, 6)?;
+        t.request_in(1, key, 2)?;
+        let first = t.reserve().unwrap();
+        assert!(t.submitted(first) && t.completed(first));
+        assert_eq!(t.view(0).lookup(key), Some((key, 2)));
+        assert_eq!(t.view(1).lookup(key), Some((b.root(), 1)));
+        t.begin_requests();
+        t.request_in(1, key, 7)?;
+        let next = t.reserve().unwrap();
+        assert_eq!(t.replaced(next).unwrap().member, 0);
+        assert!(t.submitted(next));
+        assert_eq!(t.view(0).lookup(key), Some((a.root(), 0)));
+        assert_eq!(t.view(1).lookup(key), Some((b.root(), 1)));
+        assert!(t.completed(next));
+        assert_eq!(t.view(1).lookup(key), Some((key, 2)));
+        assert_eq!(t.view(0).resident().count(), 1);
+        assert_eq!(t.view(1).resident().count(), 2);
+        Ok(())
+    }
+
     #[test]
     fn collapsed_votes_and_preserved_root_choose_the_more_visible_page() {
         let l = PageLayout::new([4, 3], 128, 2, 1).unwrap();

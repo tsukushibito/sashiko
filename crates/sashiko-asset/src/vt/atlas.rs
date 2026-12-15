@@ -12,6 +12,8 @@ const LIMIT: usize = 16384;
 pub struct AtlasLayout {
     pub(crate) pages: PageLayout,
     pub(crate) slots: u16,
+    pub(super) member: u16,
+    pub(super) directory: u32,
     columns: usize,
     extent: [usize; 2],
 }
@@ -24,12 +26,52 @@ impl AtlasLayout {
         if n == 0 || n > pages.page_count() || pages.pixels().iter().any(|&p| p > 65535) {
             return Err(invalid("invalid VT atlas capacity"));
         }
+        Self::fit(pages, slots, HEADER + pages.page_count())
+    }
+
+    /// Independent directories in the same physical texture. Root pages
+    /// occupy the first N slots, which are never eviction candidates.
+    #[cfg(any(test, all(feature = "renderer", not(target_arch = "wasm32"))))]
+    pub(super) fn lightmaps(layouts: &[PageLayout], slots: u16) -> io::Result<Vec<Self>> {
+        if layouts.is_empty()
+            || layouts.len() > usize::from(slots)
+            || layouts.len() > 4095
+            || layouts
+                .iter()
+                .any(|l| l.format() != PageFormat::Lightmap || l.repeat() != [false; 2])
+        {
+            return Err(invalid("invalid lightmap group or root capacity"));
+        }
+        let count = layouts.iter().map(|l| l.page_count()).sum::<usize>();
+        if usize::from(slots) > count {
+            return Err(invalid("more slots than lightmap pages"));
+        }
+        let common = Self::fit(layouts[0], slots, count + HEADER * layouts.len())?;
+        let mut directory = 0;
+        Ok(layouts
+            .iter()
+            .enumerate()
+            .map(|(member, &pages)| {
+                let part = Self {
+                    pages,
+                    member: member as u16,
+                    directory,
+                    ..common
+                };
+                directory += (HEADER + pages.page_count()) as u32;
+                part
+            })
+            .collect())
+    }
+
+    fn fit(pages: PageLayout, slots: u16, words: usize) -> io::Result<Self> {
+        let n = usize::from(slots);
         let [w, h] = pages.extent().map(|n| n as usize);
         let edge = pages.format().block().0;
         let (columns, extent) = (1..=n.min(LIMIT / w))
             .filter_map(|cols| {
                 let width = cols * w;
-                let directory = (HEADER + pages.page_count()).div_ceil(width / edge) * edge;
+                let directory = words.div_ceil(width / edge) * edge;
                 let height = n.div_ceil(cols) * h + directory;
                 (height <= LIMIT).then_some((cols, [width, height]))
             })
@@ -38,6 +80,8 @@ impl AtlasLayout {
         Ok(Self {
             pages,
             slots,
+            member: 0,
+            directory: 0,
             columns,
             extent,
         })
@@ -70,6 +114,7 @@ impl AtlasLayout {
         Ok(self.word_origin(HEADER + self.pages.index(page)?))
     }
     fn word_origin(self, word: usize) -> [u32; 2] {
+        let word = word + self.directory as usize;
         let edge = self.pages.format().block().0;
         let [w, h] = self.extent;
         [
@@ -101,28 +146,40 @@ impl AtlasLayout {
         block
     }
     pub fn initialize(self, source: &dyn PageProducer) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; self.bytes()];
+        self.initialize_member(source, &mut bytes)?;
+        Ok(bytes)
+    }
+    pub(super) fn initialize_member(
+        self,
+        source: &dyn PageProducer,
+        bytes: &mut [u8],
+    ) -> io::Result<()> {
         let l = self.pages;
-        if source.layout() != l {
+        if source.layout() != l || self.bytes() != bytes.len() {
             return Err(invalid("VT source changed layout"));
         }
-        let mut bytes = vec![0; self.bytes()];
         let mut root = vec![0; l.bytes()];
         source.produce(l.root(), &mut root)?;
         let (edge, stride) = l.format().block();
         let row = usize::from(l.side()) / edge * stride;
         let pitch = self.extent[0] / edge * stride;
-        for (dest, source) in bytes.chunks_exact_mut(pitch).zip(root.chunks_exact(row)) {
+        let offset = self.offset(self.origin(self.member).unwrap());
+        for (dest, source) in bytes[offset..]
+            .chunks_mut(pitch)
+            .zip(root.chunks_exact(row))
+        {
             dest[..row].copy_from_slice(source);
         }
         for (pos, value) in [
             (self.word_origin(0), l.pixels()[0] as u16),
             (self.word_origin(1), l.pixels()[1] as u16),
-            (self.entry(l.root())?, 1),
+            (self.entry(l.root())?, self.member + 1),
         ] {
             let index = self.offset(pos);
             bytes[index..index + stride].copy_from_slice(&self.encode(value)[..stride]);
         }
-        Ok(bytes)
+        Ok(())
     }
 }
 
@@ -131,6 +188,46 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    #[test]
+    fn chart_directories_and_pinned_pixels_do_not_overlap() -> io::Result<()> {
+        struct Chart(PageLayout, u8);
+        impl PageProducer for Chart {
+            fn layout(&self) -> PageLayout {
+                self.0
+            }
+            fn produce(&self, key: PageKey, output: &mut [u8]) -> io::Result<()> {
+                assert_eq!(key, self.0.root());
+                output.fill(self.1);
+                Ok(())
+            }
+        }
+        let layouts = [[480, 240], [300, 300], [1024, 2048]]
+            .map(|size| PageLayout::image(size, PageFormat::Lightmap, [false; 2]).unwrap());
+        assert!(AtlasLayout::lightmaps(&layouts, 2).is_err());
+        let parts = AtlasLayout::lightmaps(&layouts, 12)?;
+        let mut data = vec![0; parts[0].bytes()];
+        let mut occupied = BTreeSet::new();
+        for (i, &part) in parts.iter().enumerate() {
+            part.initialize_member(&Chart(layouts[i], i as u8 + 1), &mut data)?;
+            for w in 0..HEADER + layouts[i].page_count() {
+                assert!(occupied.insert(part.word_origin(w)));
+            }
+        }
+        for (i, &part) in parts.iter().enumerate() {
+            let base = part.offset(part.origin(i as u16).unwrap());
+            for y in 0..128 {
+                let start = base + y * part.extent[0] * 16;
+                assert!(
+                    data[start..start + 128 * 16]
+                        .iter()
+                        .all(|&v| v == i as u8 + 1)
+                );
+            }
+            let at = part.offset(part.entry(layouts[i].root())?);
+            assert_eq!(data[at..at + 16], part.encode(i as u16 + 1));
+        }
+        Ok(())
+    }
     #[test]
     fn all_directory_blocks_are_disjoint_from_physical_slots() -> io::Result<()> {
         for format in [

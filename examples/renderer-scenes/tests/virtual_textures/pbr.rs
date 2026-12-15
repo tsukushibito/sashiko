@@ -61,7 +61,7 @@ impl PageProducer for Swatch {
 
 // The green channel changes at every texel. Its 2x2 average is 0.5.
 // Red and blue come from virtual sRGB albedo, green from virtual UV2.
-fn lighting() -> PipelineResult<LightmapTiles> {
+fn lighting(dark: bool) -> PipelineResult<LightmapTiles> {
     let stride = SIDE + 2;
     let origin = (stride + 1) as f32;
     let mut floats = vec![
@@ -73,7 +73,11 @@ fn lighting() -> PipelineResult<LightmapTiles> {
     for y in 0..stride + 1 {
         for x in 0..stride {
             let g = f32::from(((x ^ y) & 1) as u8);
-            floats.push([1., g, 1., if g == 1. { 16777215. } else { 0. }]);
+            floats.push(if dark {
+                [0.; 4]
+            } else {
+                [1., g, 1., if g == 1. { 16777215. } else { 0. }]
+            });
         }
     }
     floats.resize((stride * (stride + 2)) as usize, [0.; 4]);
@@ -118,9 +122,13 @@ fn compare(
     };
     let normal = plan.select("normal", 0, || unreachable!())?;
     let orm = plan.select("orm", 0, || unreachable!())?;
-    let light = lighting()?;
+    let light = lighting(false)?;
     let flags = light.flags();
-    let baked = plan.register(Arc::new(light), 5)?;
+    // The second directory is non-zero. An incorrectly selected root or
+    // an eviction through the wrong chart yields black pixels.
+    let charts = plan.register_lightmaps(&[Arc::new(lighting(true)?), Arc::new(light)], 6)?;
+    let (dark, baked) = (charts[0], charts[1]);
+    assert_eq!(plan.images().count(), 2);
     let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
     plan.prepare(&mut prep)?;
     let mut detail = ImageDesc::rgba8(2, 2);
@@ -138,6 +146,8 @@ fn compare(
     let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
     let mut surfaces = ResidentBakedLighting::virtual_surfaces();
     stream.bind_lightmap(&mut surfaces, baked, &[10, 11], flags)?;
+    stream.bind_lightmap(&mut surfaces, dark, &[12], flags)?;
+    assert_eq!(stream.snapshot(baked)?.key(), stream.snapshot(dark)?.key());
     assert!(
         stream
             .bind_lightmap(&mut surfaces, baked, &[10], flags)
@@ -259,12 +269,26 @@ fn compare(
     }
     setup.prepare_runtime(&mut rt)?;
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
-    for stage in 0..=2 {
+    for stage in 0..=4u16 {
+        let lit_rows = match stage {
+            3 => 0,
+            4 => 2,
+            n => n,
+        };
         if stage > 0 {
             stream.begin_requests();
-            for id in [wall, baked] {
-                for x in 0..2 {
-                    stream.prefetch(id, PageKey::leaf([x, stage - 1]), 1)?;
+            if stage <= 2 {
+                for id in [wall, baked] {
+                    for x in 0..2 {
+                        stream.prefetch(id, PageKey::leaf([x, stage - 1]), 1)?;
+                    }
+                }
+            } else {
+                let id = if stage == 3 { dark } else { baked };
+                for y in 0..2 {
+                    for x in 0..2 {
+                        stream.prefetch(id, PageKey::leaf([x, y]), 1)?;
+                    }
                 }
             }
             assert_eq!(stream.dispatch()?, 4);
@@ -304,13 +328,13 @@ fn compare(
             for mode in [RequestedMip, SuppliedMip, Fallback, Residency] {
                 let result = stream.inspect(feedback.pixels(), Some((mode, &mut rgba)))?;
                 assert_eq!(result.requested, 900);
-                assert_eq!(result.exact_ratio(), Some(f64::from(stage) * 0.5));
+                assert_eq!(result.exact_ratio(), Some(f64::from(lit_rows) * 0.5));
                 assert_eq!(result.root_fallback, 900 - result.exact);
                 assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
             }
             let usage = stream.usage();
-            assert_eq!(usage.resident, 2 + 4 * usize::from(stage));
-            assert_eq!(usage.slots, 10);
+            assert_eq!(usage.resident, 3 + 4 * usize::from(stage.min(2)));
+            assert_eq!(usage.slots, 11);
             assert!(usage.resident_bytes <= usage.resident_limit);
             assert_eq!(usage.transfer_limit, budget);
             assert!(stream.inspect(&[0; 3], None).is_err());
@@ -330,7 +354,11 @@ fn compare(
                     } else {
                         0.
                     },
-                    ((x ^ y) & 1) as f32,
+                    if y / 120 < u32::from(lit_rows) {
+                        ((x ^ y) & 1) as f32
+                    } else {
+                        0.5
+                    },
                     if y < 120 { 0. } else { 1. },
                 ]
             } else {

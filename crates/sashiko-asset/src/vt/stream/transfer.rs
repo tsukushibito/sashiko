@@ -84,6 +84,11 @@ impl VirtualTextures {
             }
             Err(e) => return Err(e.into()),
         };
+        // A rejected graph leaves scratch handles behind. Clear only pools
+        // touched by that graph before building another one.
+        for i in self.touched.drain(..) {
+            self.pools[i].destination = None;
+        }
         if self.phase == Phase::Publish {
             self.publish(rt, graph)
         } else {
@@ -98,20 +103,21 @@ impl VirtualTextures {
             let job = &self.ready[count];
             let asset = &self.images[job.texture.index];
             let ticket = job.ticket;
-            if !asset.table.ready_to_upload(ticket) {
-                self.images[job.texture.index].table.cancel(ticket, 0);
+            let pool = &mut self.pools[asset.pool];
+            if !pool.table.ready_to_upload(ticket) {
+                pool.table.cancel(ticket, 0);
                 self.free.push(self.ready.swap_remove(count).bytes);
                 continue;
             }
             let l = asset.atlas.pages;
-            let victim = asset.table.victim(ticket);
+            let victim = pool.table.replacement(ticket);
             let size = l.bytes() + usize::from(victim.is_some()) * l.format().block().1;
             if bytes + size as u64 > self.budget {
                 break;
             }
-            let dst = g.import_image("VT atlas", asset.image.snapshot())?;
-            if let Some(old) = victim {
-                patch(&mut g, dst, asset.atlas, old, 0)?;
+            let dst = pool.destination(&mut g, asset.pool, &mut self.touched)?;
+            if let Some((member, old)) = victim {
+                patch(&mut g, dst, self.images[pool.first + member].atlas, old, 0)?;
             }
             g.upload_image_region(
                 "VT page",
@@ -123,7 +129,6 @@ impl VirtualTextures {
                 },
                 &job.bytes[..l.bytes()],
             )?;
-            g.export_image(dst)?;
             bytes += size as u64;
             count += 1;
         }
@@ -138,9 +143,9 @@ impl VirtualTextures {
         self.stats.transfer_bytes += bytes;
         self.stats.uploaded += count as u64;
         for job in self.ready.drain(..count) {
-            let asset = &mut self.images[job.texture.index];
-            self.stats.evicted += u64::from(asset.table.victim(job.ticket).is_some());
-            assert!(asset.table.submitted(job.ticket));
+            let table = &mut self.pools[self.images[job.texture.index].pool].table;
+            self.stats.evicted += u64::from(table.victim(job.ticket).is_some());
+            assert!(table.submitted(job.ticket));
             self.copying.push((job.texture, job.ticket));
             self.free.push(job.bytes);
         }
@@ -151,10 +156,11 @@ impl VirtualTextures {
         let mut bytes = 0;
         for &(id, ticket) in &self.copying {
             let asset = &self.images[id.index];
-            if !asset.table.can_publish(ticket) {
+            let pool = &mut self.pools[asset.pool];
+            if !pool.table.can_publish(ticket) {
                 continue;
             }
-            let dst = graph.import_image("VT atlas", asset.image.snapshot())?;
+            let dst = pool.destination(&mut graph, asset.pool, &mut self.touched)?;
             bytes += patch(
                 &mut graph,
                 dst,
@@ -162,7 +168,6 @@ impl VirtualTextures {
                 ticket.key(),
                 ticket.slot() + 1,
             )?;
-            graph.export_image(dst)?;
         }
         if bytes > 0 {
             let Some(receipt) = try_submit(rt, graph)? else {
@@ -176,17 +181,40 @@ impl VirtualTextures {
             self.phase = Phase::Idle;
         }
         for (id, ticket) in self.copying.drain(..) {
-            self.stats.published += u64::from(self.images[id.index].table.completed(ticket));
+            self.stats.published += u64::from(
+                self.pools[self.images[id.index].pool]
+                    .table
+                    .completed(ticket),
+            );
         }
         Ok(())
     }
 
     fn refresh(&mut self, rt: &Runtime) -> PipelineResult<()> {
-        for &(id, _) in &self.copying {
-            let asset = &mut self.images[id.index];
+        for &i in &self.touched {
+            let asset = &mut self.pools[i];
             asset.image.refresh(rt)?;
             asset.live.publish(asset.image.snapshot())?;
         }
         Ok(())
+    }
+}
+
+impl Pool {
+    /// Import, export and refresh a shared atlas just once per submission.
+    fn destination(
+        &mut self,
+        graph: &mut Graph,
+        index: usize,
+        touched: &mut Vec<usize>,
+    ) -> PipelineResult<ImageHandle> {
+        if let Some(handle) = self.destination {
+            return Ok(handle);
+        }
+        let handle = graph.import_image("VT atlas", self.image.snapshot())?;
+        graph.export_image(handle)?;
+        self.destination = Some(handle);
+        touched.push(index);
+        Ok(handle)
     }
 }

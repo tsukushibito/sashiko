@@ -114,10 +114,7 @@ pub(crate) const POLICY_FILE: &str = "texture-policy.json";
 /// Reuse the same color transfer, normal normalization, mip generation and BC
 /// encoder as scene import. Keep the index hash outside the replaceable pack.
 pub(crate) fn cook_virtual(args: &[std::ffi::OsString]) -> Result<(), Error> {
-    use sashiko_asset::{
-        ImageBlob,
-        vt::{ImageTiles, TilePack},
-    };
+    use sashiko_asset::vt::{ImageTiles, TilePack};
     let [input, output, role, codec, address] = args else {
         return Err(
             "vt INPUT OUTPUT (color|normal|orm) (auto|rgba8|bc1|bc3|bc5) (repeat|clamp)".into(),
@@ -132,20 +129,13 @@ pub(crate) fn cook_virtual(args: &[std::ffi::OsString]) -> Result<(), Error> {
     let codec: Codec = serde_json::from_value(serde_json::Value::String(
         codec.to_string_lossy().into_owned(),
     ))?;
-    let codec = match (role, codec) {
-        (ImageRole::Normal, Codec::Auto) => Codec::Bc5,
-        (ImageRole::Normal, Codec::Bc1 | Codec::Bc3)
-        | (ImageRole::Color | ImageRole::Orm, Codec::Bc5) => {
-            return Err("invalid role for VT codec".into());
-        }
-        _ => codec,
-    };
+    let recipe = ImageRecipe::for_role(role, codec).ok_or("invalid role for VT codec")?;
     let wrap = match address.to_str() {
         Some("repeat") => true,
         Some("clamp") => false,
         _ => return Err("invalid VT address mode".into()),
     };
-    let blob = ImageBlob::decode(&ImageRecipe { role, codec }.cook(&fs::read(input)?)?)?;
+    let blob = recipe.pixels(&fs::read(input)?, &Encoder::cpu(), |_, _| {})?;
     let source = ImageTiles::new(&blob, [wrap; 2])?;
     let digest = TilePack::cook(Path::new(output), &source)?;
     println!("{digest}");
@@ -209,19 +199,13 @@ impl TexturePolicy {
             };
             self.images.get(&key).copied().unwrap_or(by_role)
         };
-        let codec = match (role, codec) {
-            (ImageRole::Normal, Codec::Auto) => Codec::Bc5,
-            (ImageRole::Normal, Codec::Bc1 | Codec::Bc3)
-            | (ImageRole::Color | ImageRole::Orm, Codec::Bc5) => {
-                return Err(format!(
-                    "incompatible {codec:?} encoding for {slot:?} in {}",
-                    model.display()
-                )
-                .into());
-            }
-            _ => codec,
-        };
-        Ok(ImageRecipe { role, codec })
+        ImageRecipe::for_role(role, codec).ok_or_else(|| {
+            format!(
+                "incompatible {codec:?} encoding for {slot:?} in {}",
+                model.display()
+            )
+            .into()
+        })
     }
 }
 
@@ -232,6 +216,16 @@ pub(crate) struct ImageRecipe {
 }
 
 impl ImageRecipe {
+    fn for_role(role: ImageRole, codec: Codec) -> Option<Self> {
+        let codec = match (role, codec) {
+            (ImageRole::Normal, Codec::Auto) => Codec::Bc5,
+            (ImageRole::Normal, Codec::Bc1 | Codec::Bc3)
+            | (ImageRole::Color | ImageRole::Orm, Codec::Bc5) => return None,
+            _ => codec,
+        };
+        Some(Self { role, codec })
+    }
+
     pub fn key(self) -> String {
         format!("{}-{:?}", self.role.name(), self.codec)
     }
@@ -244,8 +238,19 @@ impl ImageRecipe {
         self,
         bytes: &[u8],
         backend: &Encoder,
-        mut record: impl FnMut(&'static str, f64),
+        record: impl FnMut(&'static str, f64),
     ) -> Result<Vec<u8>, Error> {
+        Ok(self.pixels(bytes, backend, record)?.encode()?)
+    }
+
+    // Keep virtual cooks in native mip form, without a temporary encoded
+    // RIMAG file, a second payload allocation, and a decoder pass.
+    fn pixels(
+        self,
+        bytes: &[u8],
+        backend: &Encoder,
+        mut record: impl FnMut(&'static str, f64),
+    ) -> Result<sashiko_asset::ImageBlob, Error> {
         use std::time::Instant;
         let start = Instant::now();
         let image = image::decode(bytes)?;
@@ -254,7 +259,7 @@ impl ImageRecipe {
         let mut blob = image::pyramid(image.width, image.height, image.rgba, self.role, false);
         record("mips", start.elapsed().as_secs_f64());
         if self.codec == Codec::Rgba8 {
-            return Ok(blob.encode()?);
+            return Ok(blob);
         }
         let start = Instant::now();
         let has_alpha = || blob.pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
@@ -334,13 +339,26 @@ impl ImageRecipe {
         record("bc_compress", start.elapsed().as_secs_f64());
         blob.pixels = encoded;
         blob.format = format;
-        Ok(blob.encode()?)
+        Ok(blob)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_selection_rejects_incompatible_virtual_and_conventional_encodings() {
+        assert_eq!(
+            ImageRecipe::for_role(ImageRole::Normal, Codec::Auto)
+                .unwrap()
+                .codec,
+            Codec::Bc5
+        );
+        assert!(ImageRecipe::for_role(ImageRole::Normal, Codec::Bc1).is_none());
+        assert!(ImageRecipe::for_role(ImageRole::Color, Codec::Bc5).is_none());
+        assert!(ImageRecipe::for_role(ImageRole::Orm, Codec::Bc5).is_none());
+    }
 
     #[test]
     fn partial_blocks_preserve_alpha_and_normal_channels_through_the_mip_tail() -> Result<(), Error>

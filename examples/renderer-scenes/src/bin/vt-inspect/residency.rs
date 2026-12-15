@@ -6,7 +6,7 @@ use super::{
     workload::{Asset, Level, Workload},
 };
 use sashiko_asset::vt::{
-    AtlasLayout, Residency, TextureChoice, TexturePolicy, VirtualPlan, VirtualTextures,
+    Residency, Source, TextureChoice, TexturePolicy, VirtualPlan, VirtualTextures,
 };
 use sashiko_renderer::{
     core::{
@@ -128,22 +128,32 @@ impl Bindings {
         );
         let mut choices = Vec::new();
         let mut images = Vec::new();
-        for asset in &scene.assets {
-            let choice = plan.select("asset", asset.slots, || Ok(asset.pack.clone()))?;
-            match choice {
-                TextureChoice::Virtual(_) => {
-                    images.push(AtlasLayout::new(asset.layout(), asset.slots)?.image_desc())
-                }
-                TextureChoice::Resident => images.push(asset.fine.desc()),
-                TextureChoice::Mip => {
-                    images.push(asset.root.desc());
-                    if asset.first != asset.layout().root().mip {
-                        images.push(asset.fine.desc());
+        if mode == Residency::Virtual && scene.assets[0].flags.is_some() && !opts.separate {
+            let sources: Vec<Source> = scene
+                .assets
+                .iter()
+                .map(|a| a.pack.clone() as Source)
+                .collect();
+            let slots = scene.assets.iter().map(|a| u32::from(a.slots)).sum::<u32>();
+            let ids = plan.register_lightmaps(&sources, slots.try_into()?)?;
+            choices.extend(ids.into_iter().map(TextureChoice::Virtual));
+        } else {
+            for asset in &scene.assets {
+                let choice = plan.select("asset", asset.slots, || Ok(asset.pack.clone()))?;
+                match choice {
+                    TextureChoice::Virtual(_) => {}
+                    TextureChoice::Resident => images.push(asset.fine.desc()),
+                    TextureChoice::Mip => {
+                        images.push(asset.root.desc());
+                        if asset.first != asset.layout().root().mip {
+                            images.push(asset.fine.desc());
+                        }
                     }
                 }
+                choices.push(choice);
             }
-            choices.push(choice);
         }
+        images.extend(plan.images());
         if plan.is_empty() {
             reserve(&mut prep, &images)?;
         } else {
@@ -154,16 +164,20 @@ impl Bindings {
             return Err("texture ceiling exceeded".into());
         }
         let mut config = opts.config()?;
-        let staging = images
-            .iter()
-            .map(|d| d.byte_len().unwrap() + u64::from(d.height) * 512)
-            .max()
-            .unwrap_or(0);
-        config.fit_preparation(
-            &prep,
-            staging.max(opts.transfer + QUEUE as u64 * 1024),
-            1 << 20,
-        )?;
+        let staging = if plan.is_empty() {
+            images
+                .iter()
+                .map(|d| {
+                    d.byte_len().unwrap()
+                        + u64::from(d.height) * 512
+                        + u64::from(d.mip_levels) * 512
+                })
+                .max()
+                .unwrap_or(0)
+        } else {
+            plan.staging_bytes()
+        };
+        config.fit_preparation(&prep, staging, 1 << 20)?;
         let mut rt = Runtime::new(
             config,
             prep.runtime_limits(Default::default())?,

@@ -22,7 +22,9 @@ const DIVISOR: u32 = 8;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const FEEDBACK: [u32; 2] = [SCREEN[0] / DIVISOR, SCREEN[1] / DIVISOR];
 const FEEDBACK_BYTES: usize = (FEEDBACK[0] * FEEDBACK[1] * 4) as usize;
-const HELP: &str = "vt-inspect --scene terrain|shared|bistro [--package DIR] --output NEW_DIR [--backend vulkan|d3d12] [--frames 240] [--budget-mib N] [--transfer-kib 2048] [--capture]";
+// reserve_transient_image prepares RGBA8 and D32 for each frame slot.
+const FEEDBACK_RESERVE: u64 = 2 * residency::FRAMES.get() as u64 * FEEDBACK_BYTES as u64;
+const HELP: &str = "vt-inspect --scene terrain|shared|bistro [--package DIR] --output NEW_DIR [--backend vulkan|d3d12] [--frames 300] [--repeats 1] [--budget-mib N] [--transfer-kib 2048] [--capture] [--separate-charts]";
 
 struct Args {
     scene: String,
@@ -30,9 +32,11 @@ struct Args {
     package: Option<PathBuf>,
     backend: String,
     frames: usize,
+    repeats: usize,
     budget: u64,
     transfer: u64,
     capture: bool,
+    separate: bool,
 }
 impl Args {
     fn parse() -> PipelineResult<Self> {
@@ -42,10 +46,12 @@ impl Args {
             output: PathBuf::new(),
             package: None,
             backend: "vulkan".into(),
-            frames: 240,
+            frames: 300,
+            repeats: 1,
             budget: 0,
             transfer: 2 << 20,
             capture: false,
+            separate: false,
         };
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(HELP);
@@ -55,6 +61,7 @@ impl Args {
                 "--output" => opts.output = value()?.into(),
                 "--backend" => opts.backend = value()?,
                 "--frames" => opts.frames = value()?.parse()?,
+                "--repeats" => opts.repeats = value()?.parse()?,
                 "--budget-mib" => {
                     opts.budget = value()?.parse::<u64>()?.checked_mul(1 << 20).ok_or(HELP)?
                 }
@@ -62,6 +69,7 @@ impl Args {
                     opts.transfer = value()?.parse::<u64>()?.checked_mul(1024).ok_or(HELP)?
                 }
                 "--capture" => opts.capture = true,
+                "--separate-charts" => opts.separate = true,
                 _ => return Err(HELP.into()),
             }
         }
@@ -75,6 +83,7 @@ impl Args {
             opts.budget = default << 20;
         }
         if !(12..=3000).contains(&opts.frames)
+            || !(1..=16).contains(&opts.repeats)
             || opts.output.as_os_str().is_empty()
             || opts.transfer == 0
         {
@@ -94,7 +103,7 @@ impl Args {
     fn texture_budget(&self) -> PipelineResult<u64> {
         // Include feedback color and depth in the VT texture ceiling.
         self.budget
-            .checked_sub(2 * FEEDBACK_BYTES as u64)
+            .checked_sub(FEEDBACK_RESERVE)
             .ok_or_else(|| "insufficient feedback budget".into())
     }
 }
@@ -104,7 +113,7 @@ fn main() -> PipelineResult<()> {
         println!("{HELP}");
         return Ok(());
     }
-    let opts = Args::parse()?;
+    let mut opts = Args::parse()?;
     if opts.output.exists() {
         return Err("select a new output directory".into());
     }
@@ -116,12 +125,17 @@ fn main() -> PipelineResult<()> {
         scene.pieces.len(),
         scene.assets.len()
     );
-    let mut trace = report::Trace::new(&opts, scene.assets.len());
     let mut results = Vec::new();
-    for mode in [Residency::Virtual, Residency::Resident, Residency::Mip] {
-        let result = trial::run(&opts, &scene, mode, &mut trace)?;
-        eprintln!("{mode:?} {}", result["summary"]);
-        results.push(result);
+    let capture = opts.capture;
+    for repeat in 0..opts.repeats {
+        opts.capture = capture && repeat + 1 == opts.repeats;
+        let mut trace = report::Trace::new(&opts, scene.assets.len());
+        for mode in [Residency::Virtual, Residency::Resident, Residency::Mip] {
+            let mut result = trial::run(&opts, &scene, mode, &mut trace)?;
+            result["repeat"] = repeat.into();
+            eprintln!("run {repeat} {mode:?} {}", result["summary"]);
+            results.push(result);
+        }
     }
     report::save(&opts, &scene, results)
 }

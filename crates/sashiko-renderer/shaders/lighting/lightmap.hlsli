@@ -182,7 +182,8 @@ void apply_lightmap(inout Surface s, uint slot, bool front, float2 uv, float4 gr
     // Filter the four masks individually, including on the two sides of a tile.
     if ((slot & 0x80000000u) != 0u) {
         header = float4(0.0, 0.0, 0.0, float((slot >> 28u) & 3u));
-        float2 xy = vt_position(irradiance_image, dims, 6u, uv, grad.xy, grad.zw) - 0.5;
+        uint directory = slot & 0x0fffffffu;
+        float2 xy = vt_position(irradiance_image, dims, 6u, directory, uv, grad.xy, grad.zw) - 0.5;
         uint2 at = min(uint2(max(xy, 0.0)), dims - 1u);
         uint2 next = min(at + 1u, dims - 1u);
         p00 = irradiance_image.Load(int3(at, 0));

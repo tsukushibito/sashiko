@@ -56,6 +56,27 @@ mod tests {
     }
 
     #[test]
+    fn odd_mips_keep_the_same_parents_in_the_table_and_sampling_path() {
+        let layout = PageLayout::image(
+            [481, 241],
+            PageFormat::Image(ImageBlobFormat::Rgba8),
+            [false; 2],
+        )
+        .unwrap();
+        for y in 0..=241 {
+            for x in [0, 119, 120, 239, 240, 479, 480, 481] {
+                let uv = [x as f32 / 481., y as f32 / 241.];
+                let mut page = layout.at_uv(uv, 0).unwrap();
+                for mip in 1..=layout.root().mip {
+                    page = page.parent().unwrap();
+                    assert_eq!(layout.at_uv(uv, mip), Some(page));
+                    assert!(layout.index(page).is_ok());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn arbitrary_uv_and_partial_pages_share_the_archive_address_space() {
         let layout = PageLayout::image(
             [361, 181],

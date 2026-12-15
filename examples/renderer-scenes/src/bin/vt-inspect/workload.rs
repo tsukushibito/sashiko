@@ -38,6 +38,7 @@ impl Level {
 
 pub struct Asset {
     pub pack: Arc<TilePack>,
+    pub digest: Digest,
     pub slots: u16,
     pub flags: Option<LightmapFlags>,
     pub root: Level,
@@ -49,18 +50,23 @@ impl Asset {
     fn cook(
         opts: &Args,
         id: usize,
-        share: u64,
+        assets: usize,
         source: &impl PageProducer,
         flags: Option<LightmapFlags>,
         mut level: impl FnMut(u8) -> PipelineResult<Level>,
         size: impl Fn(u8) -> u64,
     ) -> PipelineResult<Self> {
+        let share = opts
+            .texture_budget()?
+            .checked_div(assets as u64)
+            .ok_or("empty bake")?;
+        let ordinary = opts.budget / assets as u64;
         let layout = source.layout();
         let last = layout.root().mip;
         // Keep a fallback through a whole-image version change. The fixed run
         // can use the same quality upfront, without needing the extra image.
         let first = (0..=last)
-            .find(|&m| size(m) + if m == last { 0 } else { size(last) } <= share)
+            .find(|&m| size(m) + if m == last { 0 } else { size(last) } <= ordinary)
             .ok_or("budget cannot fit an ordinary fallback")?;
         let count = (share / layout.bytes() as u64)
             .min(layout.page_count() as u64)
@@ -73,6 +79,7 @@ impl Asset {
         let digest = TilePack::cook(&path, source)?;
         Ok(Self {
             pack: Arc::new(TilePack::open(&path, digest)?),
+            digest,
             slots,
             flags,
             root: level(last)?,
@@ -132,7 +139,7 @@ impl Workload {
         let asset = Asset::cook(
             opts,
             0,
-            opts.texture_budget()?,
+            1,
             &producer,
             None,
             |m| {
@@ -168,10 +175,9 @@ impl Workload {
         let store = ObjectStore::new(root);
         let baked = scene.baked.as_ref().ok_or("missing baked lighting")?;
         let index = SurfaceLightmapIndex::from_bytes(&store.load(&baked.index)?[..])?;
-        let share = opts
-            .texture_budget()?
-            .checked_div(index.page_count() as u64)
-            .ok_or("empty bake")?;
+        if index.page_count() == 0 {
+            return Err("empty bake".into());
+        }
         let mut assets = Vec::new();
         let mut pieces = Vec::new();
         let mut placements = 0;
@@ -196,7 +202,7 @@ impl Workload {
             let asset = Asset::cook(
                 opts,
                 i,
-                share,
+                index.page_count(),
                 &surface,
                 Some(surface.flags()),
                 |m| Ok(Level::Surface(Arc::new(surface.surface_level(m)?))),

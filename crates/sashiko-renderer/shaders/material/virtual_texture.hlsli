@@ -23,27 +23,30 @@ uint vt_word(Texture2D<float4> atlas, uint2 dims, uint word, uint kind) {
 }
 
 // Return a physical coordinate in texels, with centers at i + 0.5.
-// Page zero is pinned. Walk towards it only for missing or pending children.
-// Recompute the pixel position at each mip for partial, non-power-of-two edges.
-float2 vt_position(Texture2D<float4> atlas, uint2 dims, uint tag,
+// Each directory has its own pinned root. Select parents from the leaf
+// coordinates, even when flooring an odd mip dimension shifts the last
+// texel. The gutter covers this sub-texel difference in the sampled level.
+float2 vt_position(Texture2D<float4> atlas, uint2 dims, uint tag, uint directory,
                    float2 uv, float2 dx, float2 dy) {
     uint kind = tag & 7u;
-    uint2 pixels = max(uint2(vt_word(atlas, dims, 0u, kind),
-                             vt_word(atlas, dims, 1u, kind)), 1u);
+    uint2 pixels = max(uint2(vt_word(atlas, dims, directory, kind),
+                             vt_word(atlas, dims, directory + 1u, kind)), 1u);
     dx *= float2(pixels);
     dy *= float2(pixels);
     uint wanted = uint(clamp(0.5 * log2(max(1.0, max(dot(dx,dx), dot(dy,dy)))), 0.0, 10.0));
     float2 unit = float2((tag & 8u) != 0u ? frac(uv.x) : saturate(uv.x),
                          (tag & 16u) != 0u ? frac(uv.y) : saturate(uv.y));
     uint2 tiles = (pixels + 119u) / 120u;
-    uint start = 2u;
+    uint2 leaf = min(uint2(unit * float2(pixels)), pixels - 1u) / 120u;
+    uint start = directory + 2u;
     [loop] for (uint mip = 0u; mip <= 10u; ++mip) {
         bool root = all(tiles == 1u);
         if (mip >= wanted || root) {
             uint2 size = max(pixels >> mip, 1u);
             float2 pos = unit * float2(size);
-            uint2 tile = min(uint2(pos), size - 1u) / 120u;
-            uint entry = root ? 1u : vt_word(atlas, dims, start + tile.y * tiles.x + tile.x, kind);
+            uint2 tile = leaf >> mip;
+            uint entry = root && kind != 6u ? 1u :
+                vt_word(atlas, dims, start + tile.y * tiles.x + tile.x, kind);
             if (entry != 0u) {
                 uint cols = max(dims.x / 128u, 1u);
                 uint2 origin = uint2((entry-1u) % cols, (entry-1u) / cols) * 128u;
@@ -68,6 +71,6 @@ float4 material_texel(Texture2D<float4> tex, SamplerState state, uint flags,
     if (tag == 0u) return tex.SampleGrad(state, uv, dx, dy);
     uint2 dims;
     tex.GetDimensions(dims.x, dims.y);
-    return tex.SampleLevel(state, vt_position(tex, dims, tag, uv, dx, dy) / float2(dims), 0.0);
+    return tex.SampleLevel(state, vt_position(tex, dims, tag, 0u, uv, dx, dy) / float2(dims), 0.0);
 }
 #endif

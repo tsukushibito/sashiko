@@ -97,31 +97,17 @@ impl LightmapTiles {
         &self,
         mip: u8,
     ) -> sashiko_renderer::pipeline::PipelineResult<LightmapPage> {
-        use sashiko_renderer::pbr::{SurfaceLightmapIndex, SurfacePageRecord};
         let data = self
             .levels
             .get(usize::from(mip))
             .ok_or("unknown lightmap mip")?;
         let [w, h] = self.layout.pixels().map(|v| (v >> mip).max(1));
-        let stride = (w + 2) as f32;
-        let flags =
-            u32::from(self.flags.rough_reflections) | (u32::from(self.flags.directional_sky) << 1);
-        let header = [
-            [1., 1., 3., flags as f32],
-            [stride + 1., stride, stride + 1., stride],
-            [w as f32, h as f32, 0., 0.],
-        ];
-        let extent = [w + 2, h + 3];
-        let len = (extent[0] * extent[1]) as usize * 16;
-        let mut bytes = Vec::with_capacity(len);
-        for v in header.iter().chain(data).flatten() {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        bytes.resize(len, 0);
-        let page = SurfacePageRecord::from_texels(1, extent, vec![0], &bytes)?;
-        let index = SurfaceLightmapIndex::new(1, vec![page], [0; 32])?;
-        let maps = index.load([0], None, |_| Ok(std::mem::take(&mut bytes)))?;
-        Ok(maps.into_parts().0.pop().unwrap())
+        Ok(LightmapPage::single_chart(
+            [w, h],
+            data,
+            self.flags.rough_reflections,
+            self.flags.directional_sky,
+        )?)
     }
 
     pub fn flags(&self) -> LightmapFlags {

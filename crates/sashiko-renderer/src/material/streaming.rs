@@ -19,6 +19,10 @@ impl StreamingImage {
         Ok(Self(Arc::new(RwLock::new(image.clone()))))
     }
 
+    pub(crate) fn shares_registration(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn snapshot(&self) -> ImportImage {
         self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }

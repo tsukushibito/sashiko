@@ -171,7 +171,7 @@ impl Results {
             .collect::<Vec<_>>();
         times.sort_unstable_by(f64::total_cmp);
         let feedback = if mode == Residency::Virtual {
-            FEEDBACK_BYTES * 2
+            super::FEEDBACK_RESERVE
         } else {
             0
         };
@@ -182,7 +182,7 @@ impl Results {
             }
             prior = row.bytes;
         }
-        if bytes + feedback as u64 > opts.budget {
+        if bytes + feedback > opts.budget {
             return Err("texture budget exceeded".into());
         }
         let summary = json!({
@@ -241,7 +241,7 @@ fn tonemap(hdr: &[u8], lightmap: bool) -> Vec<u8> {
     for px in hdr.as_chunks::<8>().0 {
         for c in px[..6].as_chunks::<2>().0 {
             let x = exr::prelude::f16::from_le_bytes(*c).to_f32().max(0.)
-                * if lightmap { 0.002 } else { 1.6 };
+                * if lightmap { 0.00055 } else { 1.6 };
             pixels.push((255. * (x / (1. + x)).powf(1. / 2.2)).round() as u8);
         }
         pixels.push(255);
@@ -258,13 +258,13 @@ fn write_png(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()>
 }
 pub fn save(opts: &Args, scene: &Workload, results: Vec<Value>) -> PipelineResult<()> {
     let assets=scene.assets.iter().map(|a|json!({
-        "size":a.layout().pixels(),"slots":a.slots,"first_mip":a.first,"pinned_mip":a.layout().root().mip
+        "sha256":a.digest,"size":a.layout().pixels(),"slots":a.slots,"first_mip":a.first,"pinned_mip":a.layout().root().mip
     })).collect::<Vec<_>>();
     let data = json!({
         "scene":opts.scene,"backend":opts.backend,"screen":SCREEN,"feedback":FEEDBACK,"turn":opts.frames/2,
-        "placements":scene.placements,"draws":scene.pieces.len(),"assets":assets,
+        "separate_charts":opts.separate,"placements":scene.placements,"draws":scene.pieces.len(),"assets":assets,
         "budget":opts.budget,"transfer_limit":opts.transfer,"results":results,
-        "validation":cfg!(feature="development-validation"),
+        "repeats":opts.repeats,"capture":opts.capture,"validation":cfg!(feature="development-validation"),
     });
     std::fs::write(opts.output.join("results.json"), serde_json::to_vec(&data)?)?;
     Ok(())

@@ -110,12 +110,8 @@ impl Sample {
 impl VirtualTextures {
     pub fn usage(&self) -> CacheUsage {
         CacheUsage {
-            resident: self
-                .images
-                .iter()
-                .map(|image| image.table.resident().count())
-                .sum(),
-            slots: self.images.iter().map(|image| image.table.capacity()).sum(),
+            resident: self.pools.iter().map(|pool| pool.table.occupancy()).sum(),
+            slots: self.pools.iter().map(|pool| pool.table.capacity()).sum(),
             resident_bytes: self.stats.resident_bytes,
             resident_limit: self.resident_limit,
             transfer_limit: self.budget,
@@ -144,7 +140,7 @@ impl VirtualTextures {
                 let (id, requested) = self
                     .address(sample)
                     .ok_or_else(|| invalid("invalid VT feedback address"))?;
-                let table = &self.images[id.index].table;
+                let table = self.table(id)?;
                 let (supplied, _) = table
                     .lookup(requested)
                     .ok_or_else(|| invalid("VT root not resident"))?;

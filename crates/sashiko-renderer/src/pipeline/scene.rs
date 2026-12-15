@@ -260,6 +260,7 @@ impl ResidentBakedLighting {
         &mut self,
         image: crate::material::StreamingImage,
         placements: &[u32],
+        directory: u32,
         rough_reflections: bool,
         directional_sky: bool,
     ) -> Result<(), sashiko_renderer_core::graph::GraphError> {
@@ -268,6 +269,8 @@ impl ResidentBakedLighting {
         if d.format != sashiko_renderer_core::ImageFormat::Rgba32Float
             || !d.width.is_multiple_of(128)
             || d.height <= 128
+            || directory >= 1 << 28
+            || u64::from(directory) + 3 > u64::from(d.width) * u64::from(d.height - 128)
             || ids.is_empty()
             || ids.len() != placements.len()
             || ids.iter().any(|id| self.placements.contains_key(id))
@@ -276,12 +279,18 @@ impl ResidentBakedLighting {
                 "invalid streamed lightmap or duplicate placement",
             ));
         }
-        let slot =
-            (1 << 31) | (u32::from(rough_reflections) << 28) | (u32::from(directional_sky) << 29);
-        let page = self.pages.len();
-        self.pages.push(ResidentSurfacePage {
-            irradiance: SurfaceImage::Virtual(image),
-            auxiliary: None,
+        let slot = (1 << 31)
+            | (u32::from(rough_reflections) << 28)
+            | (u32::from(directional_sky) << 29)
+            | directory;
+        let page=self.pages.iter().position(|p| {
+            matches!(&p.irradiance,SurfaceImage::Virtual(existing) if existing.shares_registration(&image))
+        }).unwrap_or_else(||{
+            self.pages.push(ResidentSurfacePage {
+                irradiance: SurfaceImage::Virtual(image),
+                auxiliary: None,
+            });
+            self.pages.len()-1
         });
         for id in ids {
             self.placements

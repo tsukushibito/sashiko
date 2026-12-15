@@ -8,15 +8,15 @@ mod transfer;
 mod worker;
 
 use super::{
-    AtlasLayout, LayerStack, PageFormat, PageKey, PageTable, PageTicket, Residency, Source,
-    TexturePolicy,
+    AtlasLayout, LayerStack, PageFormat, PageKey, PageTable, PageTicket, PageView, Residency,
+    Source, TexturePolicy,
 };
 use crate::invalid;
 use sashiko_renderer::{
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
         graph::{GraphPool, ImageDesc, ImportImage},
-        runtime::{FrameId, ManagedImage, Runtime},
+        runtime::{FrameId, ManagedImage, Runtime, TextureUpload},
     },
     material::{MaterialTexture, StreamingImage},
     passes::vt::{FeedbackSample, FeedbackTarget},
@@ -80,11 +80,13 @@ impl TextureChoice {
 pub struct VirtualPlan {
     id: u64,
     policy: TexturePolicy,
-    entries: Vec<PlanEntry>,
+    entries: Vec<Image>,
+    pools: Vec<std::ops::Range<usize>>,
     resident: u64,
     jobs: usize,
 }
-struct PlanEntry {
+struct Image {
+    pool: usize,
     source: Source,
     atlas: AtlasLayout,
 }
@@ -109,6 +111,7 @@ impl VirtualPlan {
             id,
             policy,
             entries: Vec::new(),
+            pools: Vec::new(),
             resident: 0,
             jobs: max_pending,
         }
@@ -131,26 +134,77 @@ impl VirtualPlan {
 
     /// For an explicit virtual resource, such as a runtime-composited surface.
     pub fn register(&mut self, source: Source, slots: u16) -> io::Result<TextureId> {
-        let layout = source.layout();
-        if self.entries.len() >= 4095 || self.jobs == 0 || self.jobs > 4095 {
+        let atlas = AtlasLayout::new(source.layout(), slots)?;
+        let pool = self.reserve_pool(atlas, 1)?;
+        let index = self.entries.len();
+        self.entries.push(Image {
+            source,
+            atlas,
+            pool,
+        });
+        Ok(TextureId {
+            plan: self.id,
+            index,
+        })
+    }
+
+    /// Give a group of UV2 charts independent feedback addresses and one
+    /// physical allocation. The first slots pin each root, and the remaining
+    /// slots follow actual screen coverage across the entire group.
+    pub fn register_lightmaps(
+        &mut self,
+        sources: &[Source],
+        slots: u16,
+    ) -> io::Result<Vec<TextureId>> {
+        if sources.len() > 4095 {
+            return Err(invalid("too many streamed charts"));
+        }
+        let layouts = sources.iter().map(|s| s.layout()).collect::<Vec<_>>();
+        let parts = AtlasLayout::lightmaps(&layouts, slots)?;
+        let pool = self.reserve_pool(parts[0], sources.len())?;
+        let first = self.entries.len();
+        self.entries.extend(
+            sources
+                .iter()
+                .cloned()
+                .zip(parts)
+                .map(|(source, atlas)| Image {
+                    source,
+                    atlas,
+                    pool,
+                }),
+        );
+        Ok((first..self.entries.len())
+            .map(|index| TextureId {
+                plan: self.id,
+                index,
+            })
+            .collect())
+    }
+
+    fn reserve_pool(&mut self, atlas: AtlasLayout, count: usize) -> io::Result<usize> {
+        let first = self.entries.len();
+        if first + count > 4095 || self.jobs == 0 || self.jobs > 4095 {
             return Err(invalid("invalid VT stream or queue capacity"));
         }
-        let atlas = AtlasLayout::new(layout, slots)?;
         let next = self
             .resident
             .checked_add(atlas.bytes() as u64)
             .ok_or_else(|| invalid("VT budget overflow"))?;
-        let transfer = layout.bytes() + layout.format().block().1;
+        let transfer = atlas.pages.bytes() + atlas.pages.format().block().1;
         if next > self.policy.resident_bytes || transfer as u64 > self.policy.transfer_bytes {
             return Err(invalid("insufficient VT atlas or transfer budget"));
         }
-        let id = TextureId {
-            plan: self.id,
-            index: self.entries.len(),
-        };
-        self.entries.push(PlanEntry { source, atlas });
+        let pool = self.pools.len();
+        self.pools.push(first..first + count);
         self.resident = next;
-        Ok(id)
+        Ok(pool)
+    }
+    /// Each physical image exactly once, even if it holds several charts.
+    pub fn images(&self) -> impl Iterator<Item = ImageDesc> + '_ {
+        self.pools
+            .iter()
+            .map(|r| self.entries[r.start].atlas.image_desc())
     }
     pub fn resident_bytes(&self) -> u64 {
         self.resident
@@ -159,36 +213,57 @@ impl VirtualPlan {
         self.entries.is_empty()
     }
 
-    /// Add persistent images once and reserve room for a full upload at setup,
-    /// or one bounded rectangle batch during streaming.
+    fn batch_bytes(&self) -> u64 {
+        let largest = self
+            .entries
+            .iter()
+            .map(|e| {
+                let l = e.atlas.pages;
+                (l.bytes() + l.format().block().1) as u64
+            })
+            .max()
+            .unwrap_or(0);
+        self.policy.transfer_bytes.min(largest * self.jobs as u64)
+    }
+
+    /// Conservative native transfer staging per submission. Standard 128²
+    /// tiles have pitches divisible by 256 even for BC1. A small custom tile
+    /// may require padding on every row. Include placement/patch alignment.
+    pub fn staging_bytes(&self) -> u64 {
+        let Some(padding) = self
+            .entries
+            .iter()
+            .map(|e| {
+                let l = e.atlas.pages;
+                let (edge, bytes) = l.format().block();
+                let pitch = usize::from(l.side()) / edge * bytes;
+                256usize.div_ceil(pitch)
+            })
+            .max()
+        else {
+            return 0;
+        };
+        self.batch_bytes() * padding as u64 + 1024 * self.jobs as u64
+    }
+
+    /// Reserve one bounded batch, including during initial atlas upload.
     pub fn prepare(&self, prep: &mut Preparation) -> PipelineResult<()> {
         if self.is_empty() {
             return Ok(());
         }
-        let mut largest = 0;
-        for entry in &self.entries {
-            let desc = entry.atlas.image_desc();
-            largest = largest.max(entry.atlas.bytes());
+        for desc in self.images() {
             prep.add_working_set(WorkingSet {
                 resources: &[ResourceClass::Image { desc, count: 1 }],
                 ..Default::default()
             })?;
         }
         let jobs = self.jobs;
-        let batch = self
-            .entries
-            .iter()
-            .map(|e| e.atlas.pages.bytes() + 16)
-            .max()
-            .unwrap()
-            * jobs;
         prep.add_graph_requirements(GraphRequirements {
             resources: jobs,
             passes: 2 * jobs,
             accesses: 2 * jobs,
             initial_ranges: jobs,
-            upload_bytes: largest
-                .max(batch.min(usize::try_from(self.policy.transfer_bytes).unwrap_or(usize::MAX))),
+            upload_bytes: usize::try_from(self.batch_bytes())?,
             name_bytes: jobs * 128,
             ..Default::default()
         })?;
@@ -206,28 +281,46 @@ impl VirtualPlan {
         if self.is_empty() {
             return Ok(None);
         }
-        let mut images = Vec::with_capacity(self.entries.len());
+        let batch = self.batch_bytes();
+        let mut pools = Vec::with_capacity(self.pools.len());
         let mut max_page = 0;
-        for entry in self.entries {
-            let atlas = entry.atlas;
-            let layout = atlas.pages;
-            let table = PageTable::new(layout, atlas.slots)?;
-            let bytes = atlas.initialize(entry.source.as_ref())?;
-            let (frame, image) = rt.upload_texture(pool, "VT atlas", atlas.image_desc(), &bytes)?;
-            rt.wait_for_frame(frame, timeout)?
-                .ok_or("VT root upload timed out")?;
-            max_page = max_page.max(layout.bytes());
-            images.push(Image {
-                source: entry.source,
-                atlas,
+        for range in self.pools {
+            let first = range.start;
+            let images = &self.entries[range];
+            let atlas = images[0].atlas;
+            let layouts = images.iter().map(|e| e.atlas.pages).collect::<Vec<_>>();
+            let table = PageTable::shared(&layouts, atlas.slots)?;
+            let mut bytes = vec![0; atlas.bytes()];
+            for entry in images {
+                entry
+                    .atlas
+                    .initialize_member(entry.source.as_ref(), &mut bytes)?;
+            }
+            // A full-size scratch arena per frame would erase the savings
+            // of a shared pool. Fill it in bounded strips before publication.
+            let mut upload = TextureUpload::new(atlas.image_desc());
+            let image = loop {
+                let (frame, owner) = upload.submit_next(rt, pool, "VT atlas", &bytes, batch)?;
+                rt.wait_for_frame(frame, timeout)?
+                    .ok_or("VT root upload timed out")?;
+                if let Some(image) = owner {
+                    break image;
+                }
+            };
+            max_page = max_page.max(atlas.pages.bytes());
+            pools.push(Pool {
+                first,
                 table,
                 live: StreamingImage::new(image.snapshot())?,
                 image,
+                destination: None,
             });
         }
         Ok(Some(VirtualTextures {
             plan: self.id,
-            images,
+            images: self.entries,
+            pools,
+            touched: Vec::with_capacity(self.jobs),
             worker: Worker::start(self.jobs)?,
             capacity: self.jobs,
             free: (0..self.jobs)
@@ -248,9 +341,9 @@ impl VirtualPlan {
     }
 }
 
-struct Image {
-    source: Source,
-    atlas: AtlasLayout,
+struct Pool {
+    first: usize,
+    destination: Option<sashiko_renderer::core::graph::ImageHandle>,
     table: PageTable,
     image: ManagedImage,
     live: StreamingImage,
@@ -277,6 +370,8 @@ enum Phase {
 pub struct VirtualTextures {
     plan: u64,
     images: Vec<Image>,
+    pools: Vec<Pool>,
+    touched: Vec<usize>,
     worker: Worker,
     capacity: usize,
     free: Vec<Box<[u8]>>,
@@ -297,11 +392,14 @@ impl VirtualTextures {
         }
         Ok(id.index)
     }
-    pub fn table(&self, id: TextureId) -> io::Result<&PageTable> {
-        Ok(&self.images[self.index(id)?].table)
+    pub fn table(&self, id: TextureId) -> io::Result<PageView<'_>> {
+        let entry = &self.images[self.index(id)?];
+        Ok(self.pools[entry.pool].table.view(entry.atlas.member))
     }
     pub fn snapshot(&self, id: TextureId) -> io::Result<&ImportImage> {
-        Ok(self.images[self.index(id)?].image.snapshot())
+        Ok(self.pools[self.images[self.index(id)?].pool]
+            .image
+            .snapshot())
     }
     pub fn material_texture(&self, id: TextureId) -> PipelineResult<MaterialTexture> {
         let image = &self.images[self.index(id)?];
@@ -310,7 +408,7 @@ impl VirtualTextures {
             return Err("incompatible virtual material layout".into());
         }
         Ok(MaterialTexture::virtual_image(
-            image.live.clone(),
+            self.pools[image.pool].live.clone(),
             l.repeat(),
         )?)
     }
@@ -326,8 +424,9 @@ impl VirtualTextures {
             return Err("expected a streamed surface lightmap".into());
         }
         Ok(lighting.add_virtual_surface(
-            image.live.clone(),
+            self.pools[image.pool].live.clone(),
             placements,
+            image.atlas.directory,
             flags.rough_reflections,
             flags.directional_sky,
         )?)
@@ -362,19 +461,22 @@ impl VirtualTextures {
         }
         let dirty = next.changes_from(previous)?;
         for &key in &dirty {
-            image.table.invalidate(key)?;
+            self.pools[image.pool].table.invalidate(key)?;
         }
         image.source = next;
         Ok(dirty.len())
     }
     pub fn begin_requests(&mut self) {
-        for image in &mut self.images {
-            image.table.begin_requests();
+        for pool in &mut self.pools {
+            pool.table.begin_requests();
         }
     }
     pub fn prefetch(&mut self, id: TextureId, page: PageKey, priority: u32) -> io::Result<()> {
         let i = self.index(id)?;
-        self.images[i].table.request(page, priority)
+        let entry = &self.images[i];
+        self.pools[entry.pool]
+            .table
+            .request_in(entry.atlas.member, page, priority)
     }
     /// Reject a mismatched or out-of-range feedback address before it can
     /// index CPU state. Caller associates the completion with this plan.
@@ -404,23 +506,32 @@ impl VirtualTextures {
         &mut self,
         samples: impl IntoIterator<Item = FeedbackSample>,
     ) -> io::Result<()> {
-        for sample in samples {
+        // Raster order frequently produces long runs of the same tile.
+        // Validate and address each run once, preserving its screen weight.
+        let mut samples = samples.into_iter().peekable();
+        while let Some(sample) = samples.next() {
             let (id, key) = self
                 .address(sample)
                 .ok_or_else(|| invalid("out-of-range VT feedback"))?;
-            self.prefetch(id, key, 1)?;
+            let mut weight = 1u32;
+            while samples.next_if_eq(&sample).is_some() {
+                weight = weight.saturating_add(1);
+            }
+            self.prefetch(id, key, weight)?;
         }
         Ok(())
     }
-    /// Fair round-robin across textures, weighted by coverage inside each.
+    /// Fair round-robin across physical pools, weighted by screen coverage within a pool.
     pub fn dispatch(&mut self) -> io::Result<usize> {
         let mut count = 0;
         let mut misses = 0;
-        while !self.free.is_empty() && misses < self.images.len() {
-            let index = self.cursor;
-            self.cursor = (index + 1) % self.images.len();
-            let image = &mut self.images[index];
-            if let Some(ticket) = image.table.reserve() {
+        while !self.free.is_empty() && misses < self.pools.len() {
+            let at = self.cursor;
+            self.cursor = (at + 1) % self.pools.len();
+            let pool = &mut self.pools[at];
+            if let Some(ticket) = pool.table.reserve() {
+                let index = pool.first + ticket.member();
+                let image = &self.images[index];
                 let job = Job {
                     texture: TextureId {
                         plan: self.plan,
@@ -442,7 +553,7 @@ impl VirtualTextures {
     }
     fn collect_reads(&mut self) -> io::Result<()> {
         while let Some(job) = self.worker.poll()? {
-            let table = &mut self.images[job.texture.index].table;
+            let table = &mut self.pools[self.images[job.texture.index].pool].table;
             if !table.ready_to_upload(job.ticket) || job.error.is_some() {
                 let failed = job.error.is_some();
                 self.stats.failed += u64::from(failed);
@@ -468,6 +579,50 @@ impl VirtualTextures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_charts_reserve_one_image_and_only_one_transfer_batch() -> PipelineResult<()> {
+        use crate::vt::{PageLayout, PageProducer};
+        struct Chart(PageLayout);
+        impl PageProducer for Chart {
+            fn layout(&self) -> PageLayout {
+                self.0
+            }
+            fn produce(&self, _: PageKey, _: &mut [u8]) -> io::Result<()> {
+                panic!("preparation must not read pixels")
+            }
+        }
+        let mut plan = VirtualPlan::new(
+            TexturePolicy {
+                resident_bytes: 32 << 20,
+                transfer_bytes: 1 << 20,
+                ..Default::default()
+            },
+            8,
+        );
+        let source: Source = Arc::new(Chart(PageLayout::image(
+            [1024, 2048],
+            PageFormat::Lightmap,
+            [false; 2],
+        )?));
+        let group = vec![source; 4];
+        assert!(plan.register_lightmaps(&group, 3).is_err());
+        assert!(plan.register_lightmaps(&group, 160).is_err());
+        assert!(plan.is_empty());
+        assert_eq!(plan.staging_bytes(), 0);
+        assert_eq!(plan.register_lightmaps(&group, 96)?.len(), 4);
+        let mut prep = Preparation::new(std::num::NonZeroUsize::MIN);
+        plan.prepare(&mut prep)?;
+        assert_eq!(prep.resource_count()?, 1);
+        assert_eq!(plan.images().count(), 1);
+        assert_eq!(
+            plan.resident_bytes(),
+            plan.images().next().unwrap().byte_len().unwrap()
+        );
+        assert_eq!(prep.graph_requirements().upload_bytes, 1 << 20);
+        assert!(plan.staging_bytes() < 2 << 20);
+        Ok(())
+    }
+
     #[test]
     fn ordinary_maps_keep_their_loader_and_empty_plan_has_no_preparation_cost() {
         let mut plan = VirtualPlan::new(

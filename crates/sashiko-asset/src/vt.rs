@@ -27,7 +27,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-pub use table::{PageTable, PageTicket, PageUse, PinnedPages};
+pub use table::{PageTable, PageTicket, PageUse, PageView, PinnedPages};
 
 /// Mip zero is the finest level. A parent covers four children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -164,8 +164,11 @@ impl PageLayout {
             } else {
                 uv[i].clamp(0., 1.)
             };
-            let n = (self.pixels[i] >> mip).max(1);
-            ((coord * n as f32) as u32).min(n - 1) as u16 / self.inner()
+            // The GPU and table both follow the exact ancestry of this
+            // finest page, even when a mip floors an odd pixel extent.
+            let n = self.pixels[i];
+            let leaf = ((coord * n as f32) as u32).min(n - 1) / u32::from(self.inner());
+            (leaf >> mip) as u16
         });
         Some(PageKey { xy, mip })
     }

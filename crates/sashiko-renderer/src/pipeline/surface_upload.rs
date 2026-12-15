@@ -21,7 +21,7 @@ impl SurfaceUpload {
     /// Each streamed texture is a single UV chart with its own registration.
     /// Prepare both the old and the new image class before promotion.
     pub fn new(data: std::sync::Arc<LightmapPage>) -> PipelineResult<Self> {
-        if f32::from_le_bytes(data.rgba32f()[..4].try_into().unwrap()) != 1.0 {
+        if !data.single_placement() {
             return Err("whole-chart streaming requires a single placement".into());
         }
         Ok(Self {
