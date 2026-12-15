@@ -81,6 +81,12 @@ python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 
 `--mixamo-fbx` は[変換ツール](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)を呼び、必要な [100STYLE と Quaternius の動作原本](../../tools/sashiko-asset-cook/python/motion/sources.json)を `$run/source` で照合します。生成した骨格、スキン、色・法線テクスチャ、51 動作は `$run/game/traveller` に置きます。モデルと動作を変えたときは `--ui-only --mixamo-fbx $fbx` で再生成できます。起動時に準備不足や古いタイムラインを検出した場合も同じ手順です。直接起動するには `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` を使います。
 
+旧版で生成した Erika の待機はタイムラインが同じため、ゲームの起動時には更新を検出できません。[待機時の後傾の修正](../verification/current.md#valley-idle)を反映するには、原本の揃った環境で次を実行し、ゲームを再起動してください。
+
+```powershell
+python -B tools/sashiko-asset-cook/python/motion/prepare_traveller.py --mixamo-fbx $fbx --assets "$run/game" --inputs "$run/source" --offline
+```
+
 地形だけを準備する場合は `--mixamo-fbx` と `--run` を省けます。ワールドレビュー、ヘッドレス検証と配布用 ZIP の作成には Mixamo も bpy も不要です。ヘッドレス検証では[検証用骨格と動作](../../examples/characters/valley.json)を使います。動作のフレーム数、イベントや回避距離を変更したときは、次の例で検証用データを新しい出力先へ生成し、対応する `valley.json` とその参照先を `examples/characters` に反映して再ビルドします。
 
 ```powershell

@@ -9,13 +9,14 @@ import unittest
 
 import numpy as np
 from PIL import Image
+from scipy.spatial.transform import Rotation
 
 from cook import annotate, convert, cook, curve, footbase_contacts, load_recipe, target_spec
 from mixamo import canonical, write_texture
 from encode import channel
 from formats import bvh
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
-from scene import Motion, Rig, yaw
+from scene import Motion, Rig, normalize, relative, yaw
 
 
 def ribbon(n):
@@ -273,6 +274,61 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(tracks, {})
         np.testing.assert_allclose(r[1, 2], yaw(0.75), atol=1e-6)
         np.testing.assert_allclose(t, np.tile(dst.offsets, (3, 1, 1)))
+
+    def test_torso_follows_recorded_lean_without_rotating_the_hips_or_head(self):
+        src = ribbon(7)
+        dst = Rig(
+            ["hips", "lower", "upper", "neck", "Head", "thigh", "pack"],
+            [None, 0, 1, 2, 3, 0, 2],
+            np.array(
+                [
+                    [0, 0.9, 0],
+                    [0, 1.0, 0.01],
+                    [0, 1.15, -0.03],
+                    [0, 1.36, -0.05],
+                    [0, 1.45, -0.03],
+                    [0.1, 0.86, 0],
+                    [0, 1.19, -0.15],
+                ]
+            ),
+        )
+        # Forward and backward lean at different headings, with a twisted spine.
+        facing = yaw(np.array([0.0, 1.4, -2.5]))
+        world = np.repeat(facing[:, None], len(src.names), axis=1)
+        bend = Rotation.from_euler("xz", [[0, 0], [12, 6], [-6, -4]], degrees=True).as_matrix()
+        world[:, 1:] = (facing @ bend)[:, None] @ yaw(np.linspace(0, 0.3, 6))
+        points = src.fk(world) + np.array([2, 0, -3])
+        motion = Motion(src, points, world, 60)
+        before, base, _, _ = convert(motion, dst, PROFILE, PROFILE, {})
+        after, local, _, _ = convert(motion, dst, PROFILE, PROFILE, {}, match_torso=True)
+        want = normalize(points[:, -2] - points[:, 0])
+        original = dst.fk(before, base)
+        actual = dst.fk(after, local)
+        self.assertLess(original[0, 3, 2] - original[0, 0, 2], -0.04)
+        np.testing.assert_allclose(normalize(actual[:, 3] - actual[:, 0]), want, atol=1e-7)
+        np.testing.assert_array_equal(base, local)
+        np.testing.assert_array_equal(after[:, [0, 3, 4]], before[:, [0, 3, 4]])
+        np.testing.assert_array_equal(actual[:, 5], original[:, 5])
+        np.testing.assert_allclose(
+            relative(after, dst.parents)[:, 2], relative(before, dst.parents)[:, 2], atol=1e-7
+        )
+        np.testing.assert_array_equal(after[:, 6], after[:, 2])
+
+    def test_torso_rejects_missing_or_unreachable_landmarks(self):
+        src = ribbon(4)
+        world = np.tile(np.eye(3), (2, 4, 1, 1))
+        motion = Motion(src, src.fk(world), world, 60)
+        with self.assertRaisesRegex(ValueError, "movable target spine"):
+            RetargetMap(src, ribbon(3), PROFILE, PROFILE).convert(motion, match_torso=True)
+        # The fixed offset from the hips already exceeds the remaining reach.
+        bent = Rig(
+            src.names, src.parents, np.array([[0, 1, 0], [0, 1, 1], [0, 1.2, 1], [0, 1.3, 1]])
+        )
+        with self.assertRaisesRegex(ValueError, "cannot reach"):
+            RetargetMap(src, bent, PROFILE, PROFILE).convert(motion, match_torso=True)
+        motion.positions[0, 2] = motion.positions[0, 0]
+        with self.assertRaisesRegex(ValueError, "coincident"):
+            RetargetMap(src, src, PROFILE, PROFILE).convert(motion, match_torso=True)
 
     def test_contact_reaches_after_proportion_change_with_parent_rest_preserved(self):
         src = Rig(

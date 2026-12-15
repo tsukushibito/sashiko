@@ -147,18 +147,49 @@ class RetargetMap:
         height = source.bind[self.pivot, 1]
         self.scale = target.bind[self.hip, 1] / height if height > 1e-6 else 1.0
 
-    def convert(self, motion):
+    def _match_torso(self, motion, world):
+        """Match the capture's hip-to-neck direction without tipping the hips.
+
+        Opt-in body paths run from hips through the spine and neck to the head.
+        Rotate the spine as a unit about its first joint. The neck, head and
+        limbs keep their mapped model-space orientations.
+        """
+        src = self.src.chains["body"]
+        dst = self.dst.chains["body"]
+        if len(src) < 3 or len(dst) < 4:
+            raise ValueError("torso alignment requires a neck and a movable target spine")
+        axis = motion.positions[:, src[-2]] - motion.positions[:, src[0]]
+        if np.any(np.linalg.norm(axis, axis=1) < 1e-6):
+            raise ValueError("coincident source hips and neck")
+        axis = normalize(axis)
+        # The hip-to-first-joint offset is fixed by the pelvis. Intersect the
+        # ray from the hips with the sphere traced by the neck about that joint.
+        spine = dst[1:-2]
+        base = apply(world[:, dst[0]], self.target.offsets[dst[1]])
+        reach = apply(world[:, spine], self.target.offsets[dst[2:-1]]).sum(axis=1)
+        along = (base * axis).sum(axis=1, keepdims=True)
+        side = base - along * axis
+        squared = (reach * reach - side * side).sum(axis=1, keepdims=True)
+        forward = np.sqrt(np.maximum(squared, 0.0))
+        if np.any(forward <= 0) or np.any(along + forward <= 0):
+            raise ValueError("target spine cannot reach the source torso direction")
+        correction = rotation_between(reach, forward * axis - side)
+        world[:, spine] = correction[:, None] @ world[:, spine]
+
+    def convert(self, motion, *, match_torso=False):
         if motion.rig is not self.source:
             raise ValueError("source hierarchy changed")
         n = len(motion.positions)
         r = np.empty((n, len(self.target.names), 3, 3))
+        for i, (a, b, weight, align) in self.mapping.items():
+            r[:, i] = mix(motion.rotations[:, a], motion.rotations[:, b], weight) @ align
+            if i in self.swing:
+                r[:, i] = self.swing[i] @ r[:, i]
+        if match_torso:
+            self._match_torso(motion, r)
+        # Attach untracked children to the corrected parent orientation.
         for i, parent in enumerate(self.target.parents):
-            if i in self.mapping:
-                a, b, weight, align = self.mapping[i]
-                r[:, i] = mix(motion.rotations[:, a], motion.rotations[:, b], weight) @ align
-                if i in self.swing:
-                    r[:, i] = self.swing[i] @ r[:, i]
-            else:
+            if i not in self.mapping:
                 r[:, i] = np.eye(3) if parent is None else r[:, parent]
         local = np.tile(self.target.offsets, (n, 1, 1))
         local[:, self.hip] += (

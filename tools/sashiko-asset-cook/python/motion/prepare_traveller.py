@@ -45,7 +45,11 @@ def prepare(fbx, assets, inputs, fetch):
                 inputs / file, spec, bridge / hashes[file], sys.executable, clips.values()
             )
             pose = postures.get(spec.get("posture"))
-            data = convert(motion, rig, profiles[spec["profile"]], dst, spec, pose)
+            # Erika's neck is behind her hips in the bind pose. Preserve the
+            # source lean for the idle slot, regardless of the recording rig.
+            data = convert(
+                motion, rig, profiles[spec["profile"]], dst, spec, pose, match_torso=name == "idle"
+            )
             selection[name] = encode.animation(stage, key, rig, *data)
             print(f"{name}: {len(data[0])} frames")
 

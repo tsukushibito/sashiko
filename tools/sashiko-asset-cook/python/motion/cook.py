@@ -143,7 +143,7 @@ def footbase_contacts(positions, world, bind, profile, feet, markers):
     return [result[j] for j in sorted(result)]
 
 
-def convert(motion, target, src, dst, item, posture=None):
+def convert(motion, target, src, dst, item, posture=None, *, match_torso=False):
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
     loop = item.get("loop", False)
@@ -174,7 +174,7 @@ def convert(motion, target, src, dst, item, posture=None):
             tracks["root_translation"] = (
                 np.linspace([0.0] * 3, travel, frames + 1).round(7).tolist()
             )
-    world, offsets = mapping.convert(motion)
+    world, offsets = mapping.convert(motion, match_torso=match_torso)
     if item.get("pin", True):
         mapping.pin(motion, world, offsets)
     if item.get("ground"):
