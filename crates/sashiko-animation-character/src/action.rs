@@ -242,6 +242,17 @@ impl Character {
         &self.locomotion
     }
 
+    /// Scale the distance per cycle of a distance-driven gait, e.g. for
+    /// shorter sideways steps. This keeps actual speed, blend and action
+    /// clocks intact. Reset restores unit scale.
+    pub fn set_stride_scale(&mut self, scale: f32) -> Result<(), AnimationError> {
+        if !scale.is_finite() || scale <= 0. {
+            return Err(AnimationError::Invalid("invalid stride scale"));
+        }
+        self.locomotion.stride_scale = scale;
+        Ok(())
+    }
+
     /// Clear transient poses and stride after a teleport. Retain the handle generation.
     pub fn reset(&mut self) {
         self.locomotion = self.locomotion.restarted();
@@ -379,6 +390,48 @@ mod tests {
     use super::*;
     use crate::Gaits;
     use sashiko_animation::{LocalPose, PoseWorkspace, Skeleton};
+
+    #[test]
+    fn shorter_stride_advances_contacts_without_changing_speed_blend() {
+        let rate = NonZeroU32::new(4).unwrap();
+        let take = || {
+            ClipTimeline::new(
+                4,
+                rate,
+                true,
+                vec![sashiko_animation::Marker { frame: 2, id: 7 }],
+                vec![],
+            )
+            .unwrap()
+        };
+        let gaits = Gaits::from_timelines(take(), Some(take()), 1., 3., rate).unwrap();
+        let gait = Locomotion::new(gaits).with_stride(&[(2., 2.)]).unwrap();
+        let mut actor = Character::new(gait, ActionSet::new(vec![]).unwrap());
+        let mut events = [Notification::MovementMarker(0); 2];
+        actor.set_stride_scale(0.5).unwrap();
+        for bad in [0., -1., f32::NAN, f32::INFINITY] {
+            assert!(actor.set_stride_scale(bad).is_err());
+        }
+        assert_eq!(
+            actor
+                .advance(1, 2., &[], &mut events)
+                .unwrap()
+                .notifications,
+            1
+        );
+        assert!(matches!(events[0], Notification::MovementMarker(7)));
+        assert_eq!(actor.locomotion().sample(), (0.5, 0.5, 0.5));
+        actor.reset();
+        assert_eq!(
+            actor
+                .advance(2, 2., &[], &mut events)
+                .unwrap()
+                .notifications,
+            0
+        );
+        assert_eq!(actor.locomotion().sample(), (0.25, 0.25, 0.5));
+    }
+
     #[test]
     fn interruption_uses_elapsed_ticks_and_is_atomic_on_notification_failure() {
         let rate = NonZeroU32::MIN;

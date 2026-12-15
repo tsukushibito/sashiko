@@ -4,7 +4,9 @@ mod library;
 mod plant;
 pub use ik::{LegIk, LegPose};
 pub use library::{AnimationLibrary, MeshBinding, MotionManifest, MotionRig, MotionSet};
-pub use plant::{FootPlacement, FootSupport, FootTarget, LegChain, PlantSettings, PlantedFoot};
+pub use plant::{
+    FootContact, FootPlacement, FootSupport, FootTarget, LegChain, PlantSettings, PlantedFoot,
+};
 pub use sashiko_animation_character as character;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};

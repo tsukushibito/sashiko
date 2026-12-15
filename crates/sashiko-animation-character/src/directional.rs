@@ -10,8 +10,10 @@ pub struct AirClips {
     /// One-shot from the apex to a reaching foot. A fast fall blends
     /// towards frame zero of the landing before support is regained.
     pub descent: Arc<Clip>,
-    /// Downward speed in metres/second at which a landing has full weight.
+    /// Downward speed in metres/second at which the legs finish reaching.
     pub landing_speed: f32,
+    /// Peak compression blend after contact, independent of the pre-landing reach.
+    pub landing_weight: f32,
     pub landing: Arc<Clip>,
 }
 
@@ -58,6 +60,7 @@ impl DirectionalSet {
                     || f.descent.timeline().is_looping()
                     || !f.landing_speed.is_finite()
                     || f.landing_speed <= 0.
+                    || !(0.0..=1.0).contains(&f.landing_weight)
             })
         {
             return Err(Invalid("incompatible directional clips"));
@@ -245,7 +248,7 @@ impl DirectionalPose {
                 let recovery = ((time - 0.25) / 0.75).clamp(0., 1.);
                 let ease = 1. - recovery * recovery * (3. - 2. * recovery);
                 let speed = self.velocity[0].hypot(self.velocity[1]);
-                let weight = self.impact * ease / (1. + 0.15 * speed);
+                let weight = self.impact * f.landing_weight * ease / (1. + 0.15 * speed);
                 self.pose.overlay(
                     f.landing.interpolated_at(self.elapsed, self.rate),
                     &self.set.full,
@@ -304,6 +307,7 @@ mod tests {
                 takeoff: clip(6., false),
                 descent: clip(8., false),
                 landing_speed: 4.,
+                landing_weight: 1.,
                 landing: clip(10., false),
             }),
         )
