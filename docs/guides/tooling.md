@@ -555,7 +555,7 @@ cargo run --locked --release -p sashiko-asset-cook -- gc $source
 
 共有ストアの読み込み時に内容ハッシュの不一致を検出したら、その世代を選択した worktree で同じ入力と同じバージョンの cooker を使い、`sashiko-asset-cook repair <source>` を実行する。修復は各レシピの成果物をハッシュで検査し、破損・欠落分だけを再変換して原子的に公開する。選択と読み手のリースを維持する。出力 JSON の `generation` と `published_bytes` で修復世代と書き込み量を確認できる。入力が変わっていた場合は元の入力を復元して再実行する。
 
-個別のパスを準備して標準 Forward を使う場合はカメラと初期シーンから構成する。カメラには安定した `ViewId`、寸法、`ViewInput` を渡す。
+`RendererSetup::standard` はカメラと初期シーンから [Forward+ の標準経路](../design/rendergraph.md#standard-depth)を準備する。不透明面とアルファマスク面は距離帯ごとに並べ、まとめられるモデルをインスタンス描画し、色の前に深度を描く。カメラには安定した `ViewId`、寸法、`ViewInput` を渡す。
 `build` は参照されたメッシュと材質を転送し、初期化に使った投入の完了を回収して返る。
 
 ```rust
