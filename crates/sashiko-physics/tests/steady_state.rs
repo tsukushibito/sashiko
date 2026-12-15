@@ -24,6 +24,7 @@ fn steady_state() {
     {
         parallel_and_rollback();
         piles();
+        changing_stacks_and_single_contacts_match_serial();
         dense_sweeps_preserve_contact_order_and_capacity_across_ranges();
     }
 
@@ -349,6 +350,102 @@ fn piles() {
         prepared.events.map(|e| e.bytes),
         cost.events.map(|e| e.calls)
     );
+    assert!(cost.is_allocation_free(), "{cost:?}");
+}
+
+// Most boxes can be solved against the floor in isolation. One in
+// sixteen also supports a second box. Moving a sample of both kinds
+// changes the contact order while leaving most of the history intact.
+#[cfg(not(target_arch = "wasm32"))]
+fn changing_stacks_and_single_contacts_match_serial() {
+    use sashiko_physics::{Limit, PhysicsCapacity, PhysicsConfig, PhysicsError};
+    const BASE: usize = 64 * 32;
+    const COUNT: usize = BASE + BASE / 16;
+    let capacity = |contacts| PhysicsCapacity {
+        bodies: COUNT + 1,
+        pairs: 2 * COUNT,
+        contacts,
+        joints: 0,
+    };
+    let make = |limit| {
+        let mut world = PhysicsWorld::prepare(PhysicsConfig {
+            capacity: capacity(limit),
+            ..Default::default()
+        })
+        .unwrap();
+        world
+            .add_box(
+                Pose3::from_translation(-Vec3::Y),
+                Vec3::new(80., 1., 40.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        let mut moved = Vec::new();
+        for i in 0..COUNT {
+            let (cell, y) = if i < BASE {
+                (i, 0.5)
+            } else {
+                ((i - BASE) * 16, 1.5)
+            };
+            let p = Vec3::new(
+                (cell % 64) as f32 * 2. - 63.,
+                y,
+                (cell / 64) as f32 * 2. - 31.,
+            );
+            let (id, _) = world
+                .add_box(
+                    Pose3::from_translation(p),
+                    Vec3::ONE * 0.5,
+                    BodyKind::Dynamic {
+                        lock_rotation: true,
+                    },
+                )
+                .unwrap();
+            if cell % 64 == 3 || (i >= BASE && cell % 64 == 0) {
+                moved.push((id, p));
+            }
+        }
+        (world, moved)
+    };
+    let (mut serial, a) = make(COUNT);
+    let (mut parallel, b) = make(COUNT - 1);
+    parallel.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+
+    let original = parallel.state_hash();
+    let start = HeapSnapshot::now();
+    assert_eq!(
+        parallel.step(),
+        Err(PhysicsError::Capacity(Limit::Contacts))
+    );
+    assert_eq!(parallel.state_hash(), original);
+    let mut cost = HeapSnapshot::now().since(start);
+    parallel.reserve(capacity(COUNT)).unwrap();
+
+    let start = HeapSnapshot::now();
+    for tick in 0..4 {
+        for (world, moved) in [(&mut serial, &a), (&mut parallel, &b)] {
+            if tick == 1 || tick == 2 {
+                for &(id, p) in moved {
+                    world
+                        .set_translation(id, if tick == 1 { p + Vec3::Y } else { p })
+                        .unwrap();
+                }
+            }
+            world.step().unwrap();
+        }
+        let changes = match tick {
+            0 => COUNT,
+            1 | 2 => a.len(),
+            _ => 0,
+        };
+        assert_eq!(parallel.events().len(), changes);
+        assert_eq!(parallel.state_hash(), serial.state_hash(), "tick {tick}");
+    }
+    cost.accumulate(HeapSnapshot::now().since(start));
     assert!(cost.is_allocation_free(), "{cost:?}");
 }
 

@@ -10,6 +10,7 @@ use super::{
 use sashiko_math::Rotation3;
 
 mod broad;
+mod compact;
 mod groups;
 mod impulse;
 mod overrides;
@@ -101,6 +102,17 @@ struct Hit {
     contact: Manifold,
     body: Option<Body>,
     began: bool,
+}
+
+impl Hit {
+    fn apply_to(&self, slots: &mut [Option<Body>]) {
+        let body = slots[self.contact.pair[0].slot].as_mut().unwrap();
+        if let Some(update) = self.body {
+            *body = update;
+        } else if self.began {
+            body.awake();
+        }
+    }
 }
 
 pub(super) struct Workspace {
@@ -201,21 +213,7 @@ impl Workspace {
         // awake work, leaving stable sleeping patches in their own slots.
         let aligned =
             previous.len() == pairs.len() && previous.iter().zip(pairs).all(|(m, p)| m.key() == *p);
-        let pending = &mut self.pending;
-        pending.clear();
-        if aligned {
-            for (i, m) in previous.iter().enumerate() {
-                if !(m.reusable && at_rest(slots, m.pair)) {
-                    pending.push(i);
-                }
-            }
-        } else {
-            pending.extend(match_history(pairs, previous).map(|(_, index)| index));
-        }
-        let find = |k: usize| {
-            let i = if aligned { pending[k] } else { k };
-            let old = previous.get(pending[k]);
-            let pair = pairs[i];
+        let generate = |slots: &[Option<Body>], pair: Pair, old: Option<&Manifold>| {
             let [a, b] = pair.ids.map(|key| slots[key.slot].as_ref().unwrap());
 
             let mut contact = create::<TEMP>(pair, a, b, meshes, dt, old)?;
@@ -239,17 +237,46 @@ impl Workspace {
                 began: old.is_none(),
             })
         };
+        // An aligned list can retain sleeping patches in place. For a
+        // large changed list, avoid scanning and copying every hit on
+        // the host, including when only a subset fits the contact limit.
+        if !aligned
+            && pairs.len() >= 2_048
+            && let Some(team) = workers.filter(|w| w.parallelism().get() > 1)
+        {
+            return team.with(|jobs| {
+                jobs.batch(|batch| {
+                    let runs = compact::Runs::collect(
+                        batch,
+                        &mut self.hits,
+                        &mut self.pending,
+                        pairs,
+                        &self.next.manifolds,
+                        |pair, old| generate(&self.next.slots, pair, old),
+                    );
+                    runs.publish(batch, &mut self.next, limit)
+                })
+            });
+        }
+        let pending = &mut self.pending;
+        pending.clear();
+        if aligned {
+            for (i, m) in previous.iter().enumerate() {
+                if !(m.reusable && at_rest(slots, m.pair)) {
+                    pending.push(i);
+                }
+            }
+        } else {
+            pending.extend(match_history(pairs, previous).map(|(_, index)| index));
+        }
+        let find = |k: usize| {
+            let i = if aligned { pending[k] } else { k };
+            generate(slots, pairs[i], previous.get(pending[k]))
+        };
         self.hits.resize(pending.len(), None);
         dispatch(&mut self.hits, workers, find);
         let hits = &self.hits;
-        let mut publish = |hit: &Hit| {
-            let body = self.next.slots[hit.contact.pair[0].slot].as_mut().unwrap();
-            if let Some(update) = hit.body {
-                *body = update;
-            } else if hit.began {
-                body.awake();
-            }
-        };
+        let mut publish = |hit: &Hit| hit.apply_to(&mut self.next.slots);
         let contacts = &mut self.next.manifolds;
         if aligned && hits.iter().all(Option::is_some) {
             for (&index, hit) in pending.iter().zip(hits.iter().flatten()) {
