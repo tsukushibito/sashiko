@@ -58,8 +58,6 @@ impl BlendSpace {
         if !p.is_finite() {
             return Err(Invalid("invalid blend coordinate"));
         }
-        let mut distance = f64::INFINITY;
-        let mut closest = [(0, 0.); 3];
         for &tri in &self.triangles {
             let [a, b, c] = tri.map(|i| self.points[i]);
             let area = (b - a).perp_dot(c - a);
@@ -69,6 +67,12 @@ impl BlendSpace {
             if u.min(v).min(w) >= 0. {
                 return Ok([(tri[0], u as f32), (tri[1], v as f32), (tri[2], w as f32)]);
             }
+        }
+        // Projection is only needed outside the mesh. Preserve triangle
+        // and edge order so equidistant edges retain their tie break.
+        let mut distance = f64::INFINITY;
+        let mut closest = [(0, 0.); 3];
+        for &tri in &self.triangles {
             for [i, j, k] in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
                 let start = self.points[tri[i]];
                 let edge = self.points[tri[j]] - start;
@@ -90,6 +94,32 @@ pub struct JointMask {
     weights: Vec<f32>,
 }
 impl JointMask {
+    pub fn full(rig: &Arc<Skeleton>) -> Self {
+        Self {
+            rig: rig.clone(),
+            weights: vec![1.; rig.joint_count()],
+        }
+    }
+
+    /// Full strength below `root`, with an independently weighted seam
+    /// at that joint. Skeleton storage need not be in evaluation order.
+    pub fn subtree(rig: &Arc<Skeleton>, root: usize, seam: f32) -> Result<Self, AnimationError> {
+        if root >= rig.joint_count() || !(0.0..=1.0).contains(&seam) {
+            return Err(Invalid("invalid mask root or strength"));
+        }
+        let mut weights = vec![0.; rig.joint_count()];
+        for &i in &rig.order {
+            if i == root || rig.parents[i].is_some_and(|p| weights[p] > 0.) {
+                weights[i] = 1.;
+            }
+        }
+        weights[root] = seam;
+        Ok(Self {
+            rig: rig.clone(),
+            weights,
+        })
+    }
+
     pub fn skeleton(&self) -> &Arc<Skeleton> {
         &self.rig
     }
@@ -199,6 +229,9 @@ impl LocalBuffer {
         strength: f32,
     ) -> Result<(), AnimationError> {
         self.check_layer(pose, mask, strength)?;
+        if strength == 0. {
+            return Ok(());
+        }
         for (j, p) in self.poses.iter_mut().enumerate() {
             let w = mask.weights[j] * strength;
             if w == 1. {
@@ -219,6 +252,9 @@ impl LocalBuffer {
     ) -> Result<(), AnimationError> {
         self.check_layer(pose, mask, strength)?;
         self.check_layer(reference, mask, strength)?;
+        if strength == 0. {
+            return Ok(());
+        }
         for (j, &base) in self.poses.iter().enumerate() {
             let w = mask.weights[j] * strength;
             if w == 0. {
@@ -261,6 +297,37 @@ impl LocalBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtree_mask_follows_ancestry_even_with_zero_seam_and_scrambled_indices() {
+        let rig = Skeleton::new(vec![Some(2), Some(3), Some(3), None, Some(0)]).unwrap();
+        let clip = LocalBuffer::new(&rig);
+        let mut target = LocalBuffer::new(&rig);
+        target
+            .poses
+            .fill(LocalPose::new([1., 0., 0.], [0., 0., 0., 1.], [1.; 3]));
+        let mut result = LocalBuffer::new(&rig);
+        for seam in [0., 0.5, 1.] {
+            result.mix(&[(clip.sample(), 1.)]).unwrap();
+            result
+                .overlay(
+                    target.sample(),
+                    &JointMask::subtree(&rig, 2, seam).unwrap(),
+                    1.,
+                )
+                .unwrap();
+            assert_eq!(
+                result
+                    .poses
+                    .iter()
+                    .map(|p| p.translation.x)
+                    .collect::<Vec<_>>(),
+                [1., 0., seam, 0., 1.]
+            );
+        }
+        assert!(JointMask::subtree(&rig, 5, 1.).is_err());
+        assert!(JointMask::subtree(&rig, 0, f32::NAN).is_err());
+    }
 
     #[test]
     fn local_turn_moves_descendants_and_rejects_bad_offsets_atomically() {

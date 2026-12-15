@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
-/// Speeds in metres/second, gravity in metres/second². Timers use fixed ticks.
+/// Speeds in metres/second, gravity in metres/secondﾂｲ. Timers use fixed ticks.
 /// Set tick_hz to the physics world's fixed rate.
 #[derive(Clone, Copy, Debug)]
 pub struct MotionSettings {
@@ -67,6 +67,26 @@ pub struct MotionStep {
     pub started_dodge: bool,
 }
 
+impl MotionSettings {
+    /// Approach a velocity demand by one fixed tick, including braking on reversal.
+    fn approach(&self, velocity: Vec3, desired: Vec3) -> Vec3 {
+        let hz = f32::from(self.tick_hz);
+        let change = desired - velocity;
+        let rate = if change.dot(velocity) < 0. {
+            self.braking
+        } else {
+            self.acceleration
+        };
+        let maximum = rate / hz;
+        let distance = change.length();
+        if distance <= maximum {
+            desired
+        } else {
+            velocity + change * (maximum / distance)
+        }
+    }
+}
+
 pub struct ThirdPerson {
     motor: CapsuleMotor,
     settings: MotionSettings,
@@ -77,7 +97,6 @@ pub struct ThirdPerson {
     jump: ActionWindow,
     dodge: ActionWindow,
     rolling: u8,
-    roll_face: f32,
     roll: Arc<[RollStep]>,
 }
 
@@ -122,7 +141,6 @@ impl ThirdPerson {
             jump: ActionWindow::default(),
             dodge: ActionWindow::default(),
             rolling: 0,
-            roll_face: face,
             roll,
         })
     }
@@ -140,15 +158,6 @@ impl ThirdPerson {
     pub fn roll_tick(&self) -> Option<u8> {
         (self.rolling > 0).then(|| self.roll.len() as u8 - self.rolling)
     }
-    /// A locked target may differ from the committed dodge direction.
-    pub fn movement_facing(&self) -> f32 {
-        if self.rolling > 0 {
-            self.roll_face
-        } else {
-            self.face
-        }
-    }
-
     /// A teleport breaks support, buffered actions and the old stride.
     pub fn reset(&mut self) {
         self.velocity = Vec3::ZERO;
@@ -157,7 +166,6 @@ impl ThirdPerson {
         self.jump = ActionWindow::default();
         self.dodge = ActionWindow::default();
         self.rolling = 0;
-        self.roll_face = self.face;
     }
 
     /// Update after moving platforms and synchronizing broad phase. Supply the
@@ -188,7 +196,7 @@ impl ThirdPerson {
         );
         if started_dodge {
             self.rolling = self.roll.len() as u8;
-            self.roll_face = if direction == Vec3::ZERO {
+            self.face = if direction == Vec3::ZERO {
                 self.face + FRAC_PI_2
             } else {
                 angle(direction)
@@ -198,10 +206,9 @@ impl ThirdPerson {
         if self.rolling > 0 {
             self.velocity = Vec3::ZERO;
             let step = self.roll[self.roll.len() - usize::from(self.rolling)];
-            let f = forward(self.roll_face);
+            let f = forward(self.face);
             delta = f * step.forward + Vec3::Y.cross(f) * step.left;
-            self.roll_face -= step.yaw;
-            self.face = self.roll_face;
+            self.face -= step.yaw;
         } else {
             if direction != Vec3::ZERO {
                 self.face = angle(direction);
@@ -228,19 +235,7 @@ impl ThirdPerson {
             } else {
                 direction * (motion.length().min(1.) * limit)
             };
-            let change = desired - self.velocity;
-            let rate = if change.dot(self.velocity) < 0. {
-                s.braking
-            } else {
-                s.acceleration
-            };
-            let maximum = rate / hz;
-            let distance = change.length();
-            self.velocity = if distance <= maximum {
-                desired
-            } else {
-                self.velocity + change * (maximum / distance)
-            };
+            self.velocity = s.approach(self.velocity, desired);
             delta = self.velocity / hz;
         }
         if self

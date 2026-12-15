@@ -74,7 +74,7 @@ impl DirectionalSet {
             })
             .collect();
         Ok(Arc::new(Self {
-            full: JointMask::new(&rig, vec![1.; rig.joint_count()])?,
+            full: JointMask::full(&rig),
             rig,
             field,
             points,

@@ -37,6 +37,8 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 ### 標準キャラクター制御
 
+同じ骨格・歩容で複数体を動かす場合は、準備済みの `Locomotion` から `restarted()` で個体ごとの時計を作る。全身用の重みは `JointMask::full`、上半身などの部分動作は `JointMask::subtree` で対象の関節とその子孫をまとめて指定できる。後者では付け根だけ重みを変えられる。どちらも準備時に作り、実行時に親を探し直さない。
+
 ゲームは歩行・走行の組、速度範囲、固定 tick 周波数を準備時に確定する。表示する個体は `Gaits::from_clips` に同じスケルトンのクリップを渡し、そのクリップ自身のタイムラインでイベント・ルート移動・表示位相を求める。ヘッドレス再生は `Gaits::from_timelines` でタイムラインだけを保持できる。移動だけの個体は `Locomotion::advance` で 1 tick を進め、代表クリップのマーカーを発生順に読む。停止すると位相と重みを保持する。モデル変更時は正規化位相を引き継ぐ。
 
 ゲームに返すルート並進は XYZ 順の `[f64; 3]` で、関節姿勢の単精度変換を経由しない。`PoseWorkspace::joint` はモデル空間の変換を列優先の `[[f32; 4]; 4]` で返す。平行移動は第 4 列の先頭 3 要素に入る。
@@ -62,6 +64,12 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 [ContactWindow](../../crates/sashiko-animation/src/contact.rs) は目的の骨格で接地する末端の関節番号と、一歩行周期に占める接地開始位相・長さを対応させる。各末端に一区間を持ち、終端は含まない。ループの境界をまたぐ区間も照会できる。開始位置の補間は円周上の短い側を通す。ゲームは準備時に `ClipTimeline::contact` から区間を取り出し、移動速度や横移動の比率に合わせて混ぜる。足音など一度だけ発行するイベントとは独立している。
 
 [FootPlacement](../../crates/sashiko/src/animation/plant.rs) は準備した脚ごとに、接地中の足裏を支持体のローカル空間に固定する。ゲームは毎 tick の新しいモデル姿勢と確定後のワールド変換を渡し、足裏全体を固定する区間で `FootTarget::Plant` に `FootSupport` を渡す。物理を使う場合は `FootSupport::cast` が表面位置、法線、支持体の世代を含む ID と姿勢を取得する。支持体が移動・回転すると固定点も追従する。支持体の交換や消失、許容距離を超えたときは固定を解く。
+
+物理とアニメーションを併用する場合は [footing](../../crates/sashiko/src/animation/footing.rs) で靴底から目標を作れる。成人大の人型、60 Hz、バインド時に上が +Y、つま先が +Z のモデルを想定する。
+
+1. 準備時に `FootShape::new` へ足指の付け根の関節、そこから靴先までの長さ、靴の半幅（m）を渡す。左右別々に `FootTrack` を持つ。
+2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](../../examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。
+3. `FootPlacement::advance` のコールバックで `Footbase::target` に足裏位置、物理世界、足ごとの履歴、任意の着地予定点 `FootGoal` を渡す。転送時は固定と履歴を一緒に破棄する。
 
 かかとから前足部へ支点を移す間や遊脚には `FootTarget::Roll` を使う。ワールド座標の `pivot` のまわりに差分回転 `rotation` を加え、続いてワールド座標の `translation`（m）だけ移す。`contact: None` ならその tick の足だけを補正し、前の固定位置は使わない。地表を見失ったときなど、目標自体が `None` なら直前の固定補正を `release_ticks` で減衰させる。
 

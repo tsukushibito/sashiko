@@ -275,28 +275,27 @@ impl Character {
             return Err(AnimationError::Invalid("expected next character tick"));
         }
         let rate = self.locomotion.tick_rate();
-        let mut locomotion = self.locomotion.clone();
-        let movement = locomotion.advance(speed)?;
         let mut next = self.slots;
         let mut request_count = 0usize;
         for &id in requests {
             next.request(id, &self.actions, &mut |_| request_count += 1)?;
         }
         let full = next.full.active;
-        let movement_count = if full.is_none() {
-            movement.event_count()
-        } else {
-            0
-        };
-        let mut needed = request_count as u128 + movement_count as u128;
+        let mut needed = request_count as u128;
         for play in [next.upper.active, full].into_iter().flatten() {
             let t = self.actions.0[play.action].clip.timeline();
             let elapsed = play.elapsed + 1;
             needed += t.event_count_at(elapsed, rate) + u128::from(t.finished_at(elapsed, rate));
         }
-        if needed > out.len() as u128 {
-            return Err(AnimationError::EventCapacity { required: needed });
-        }
+        let movement = self.locomotion.advance_if(speed, |events| {
+            if full.is_none() {
+                needed += events as u128;
+            }
+            if needed > out.len() as u128 {
+                return Err(AnimationError::EventCapacity { required: needed });
+            }
+            Ok(())
+        })?;
         let mut count = 0;
         let mut emit = |event| {
             out[count] = event;
@@ -305,7 +304,9 @@ impl Character {
         if !requests.is_empty() {
             let mut replay = self.slots;
             for &id in requests {
-                replay.request(id, &self.actions, &mut emit)?;
+                replay
+                    .request(id, &self.actions, &mut emit)
+                    .expect("identical slots and requests passed preflight");
             }
         }
         let motion = if let Some(play) = full {
@@ -323,7 +324,6 @@ impl Character {
         next.full.update(&self.actions, rate, &mut emit);
         self.tick = tick;
         self.slots = next;
-        self.locomotion = locomotion;
         Ok(TickResult {
             motion,
             notifications: count,
@@ -409,6 +409,13 @@ mod tests {
         let mut actor = Character::new(gait, ActionSet::new(vec![]).unwrap());
         let mut events = [Notification::MovementMarker(0); 2];
         actor.set_stride_scale(0.5).unwrap();
+        let initial = actor.locomotion().sample();
+        assert_eq!(
+            actor.advance(1, 2., &[], &mut []),
+            Err(AnimationError::EventCapacity { required: 1 })
+        );
+        assert_eq!(actor.locomotion().sample(), initial);
+        assert_eq!(actor.tick(), 0);
         for bad in [0., -1., f32::NAN, f32::INFINITY] {
             assert!(actor.set_stride_scale(bad).is_err());
         }

@@ -3,6 +3,7 @@ use sashiko::{
     animation::{
         AnimationLibrary, FootContact, FootPlacement, FootSupport, FootTarget, LegChain, MotionSet,
         PlantSettings, PoseWorkspace,
+        footing::{FootShape, FootTrack},
     },
     math::{Pose3, Rotation3, Vec3},
     physics::{BodyKind, ColliderId, PhysicsWorld},
@@ -10,6 +11,41 @@ use sashiko::{
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[test]
+fn a_single_curve_plants_the_shoe_only_on_its_own_rig() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let toe = set.endpoint("toe_l")?;
+    assert!(FootShape::new(set.rig(), toe, f32::NAN, 0.04).is_err());
+    assert!(FootShape::new(set.rig(), usize::MAX, 0.08, 0.04).is_err());
+    let shoe = FootShape::new(set.rig(), toe, 0.08, 0.04)?;
+    let (other, _) = actor("traveller", &["leg_l"])?;
+    let frame = Pose3::from_translation(Vec3::ZERO);
+    assert!(
+        shoe.sample(&PoseWorkspace::all(other.rig().skeleton()), frame)
+            .is_none()
+    );
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    world.add_box(
+        Pose3::from_translation(-Vec3::Y),
+        Vec3::new(1., 1., 1.),
+        BodyKind::Fixed,
+    )?;
+    let mut track = FootTrack::default();
+    for i in 0..8 {
+        set.clip("idle")?
+            .sample_phase(f64::from(i) / 60.)?
+            .evaluate(&mut pose)?;
+        let stance = shoe.sample(&pose, frame).unwrap().plant(1.);
+        placement.advance(&mut pose, frame, |_, p| {
+            stance.target(p, &world, &mut track, None)
+        })?;
+    }
+    let foot = placement.feet().next().unwrap();
+    assert!(foot.target.is_some() && foot.weight > 0.99);
+    Ok(())
+}
 
 #[test]
 fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -> Result<()> {

@@ -2,6 +2,7 @@
 //! The controller must make the same decision on the simulation and display rigs.
 use super::{Traveller, WALK};
 use sashiko::{
+    animation::footing::FootGoal,
     math::Vec3,
     physics::{Bodies, ColliderId, Hit, PhysicsWorld},
     space::{MotionInput, ThirdPerson},
@@ -30,13 +31,6 @@ struct Stance {
     leading: bool,
 }
 
-pub(super) struct Placement {
-    pub point: Vec3,
-    pub surface: ColliderId,
-    pub weight: f32,
-    pub swing: bool,
-}
-
 impl Stop {
     pub(super) fn observe(&mut self, v: Vec3) {
         self.velocity = [v.x(), v.z()];
@@ -44,7 +38,7 @@ impl Stop {
 
     // Keep the loaded boot near its contact, and land the swinging boot
     // alongside it. Retain a short stagger in the final stance.
-    pub(super) fn placement(&self, leg: usize, position: Vec3) -> Option<Placement> {
+    pub(super) fn placement(&self, leg: usize, position: Vec3) -> Option<FootGoal> {
         let goal = self.target.as_ref()?;
         let stance = goal.stance.as_ref()?;
         let remaining = (goal.center - position).dot(goal.direction);
@@ -61,7 +55,7 @@ impl Stop {
         } else {
             (0.30 - remaining) / 0.16
         };
-        Some(Placement {
+        Some(FootGoal {
             point: goal.center + side + goal.direction * offset,
             surface: goal.surface,
             weight,

@@ -1,6 +1,7 @@
 //! Run alone with --ignored --test-threads=1 --nocapture. The allocator
 //! counts all threads, so a concurrent test would invalidate the interval.
-use super::*;
+use super::{assets::SAMPLE_LIMIT, *};
+use sashiko::animation::{AnimationLibrary, MotionManifest};
 use sashiko::{animation::LocalPose, space::MotionInput};
 use sashiko_heap::HeapSnapshot;
 use std::{hint::black_box, mem::size_of, time::Instant};

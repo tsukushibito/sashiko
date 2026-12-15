@@ -187,10 +187,21 @@ impl Locomotion {
 
     /// Advance one fixed tick. Zero speed holds phase and blend weight.
     pub fn advance(&mut self, speed: f32) -> Result<Movement<'_>, AnimationError> {
+        self.advance_if(speed, |_| Ok(()))
+    }
+
+    /// Check the combined action and movement event budget before
+    /// committing the clock, without cloning either shared asset handle.
+    pub(super) fn advance_if(
+        &mut self,
+        speed: f32,
+        accept: impl FnOnce(usize) -> Result<(), AnimationError>,
+    ) -> Result<Movement<'_>, AnimationError> {
         if !speed.is_finite() || speed < 0. {
             return Err(AnimationError::Invalid("invalid movement speed"));
         }
         if speed == 0. {
+            accept(0)?;
             return Ok(Movement {
                 markers: &[],
                 start: 0,
@@ -277,6 +288,7 @@ impl Locomotion {
         } else {
             walk_delta()?.lerp(jog_delta()?, f64::from(weight))
         };
+        accept(count)?;
         self.compensation = compensation;
         self.position = next;
         self.weight = weight;
