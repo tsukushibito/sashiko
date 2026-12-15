@@ -13,6 +13,7 @@ asset = ["dep:sashiko-asset"]
 world-cook = ["asset", "sashiko-asset/world-cook"]
 world-review = ["rendering"]
 animation = ["asset", "dep:sashiko-animation", "dep:sashiko-animation-character", "dep:sashiko-jobs"]
+motion-matching = ["animation", "dep:sashiko-animation-motion-matching"]
 audio = ["dep:sashiko-audio"]
 audio-metrics = ["audio", "sashiko-audio/metrics"]
 rendering = ["dep:sashiko-renderer", "sashiko-renderer/shader-planning"]
@@ -40,6 +41,7 @@ sashiko-math = { version = "0.1.0", path = "../sashiko-math" }
 sashiko-physics = { version = "0.1.0", path = "../sashiko-physics", optional = true }
 sashiko-inspect = { version = "0.1.0", path = "../sashiko-inspect", optional = true }
 sashiko-animation-character = { version = "0.1.0", path = "../sashiko-animation-character", optional = true, default-features = false }
+sashiko-animation-motion-matching = { version = "0.1.0", path = "../sashiko-animation-motion-matching", optional = true, default-features = false }
 sashiko-animation = { version = "0.1.0", path = "../sashiko-animation", optional = true, default-features = false }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"], optional = true }
 sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", optional = true, default-features = false }

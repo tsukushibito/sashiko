@@ -45,7 +45,7 @@ cargo run --locked --release -p physics-lab --features desktop -- --scene rain -
 
 Windows 11 x64 の短編三人称アクションです。プレイ用の主人公には、手元の [Mixamo](https://www.mixamo.com/) の **Erika Archer** を使います。Characters からスキンとテクスチャを含む FBX Binary を取得してください。T ポーズでも動作付きでも、変換にはバインド姿勢を使います。ファイル名は任意です。
 
-ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echoes-of-the-valley/README.txt)に従って初回に `traveller-tools/prepare_traveller.py` を実行します。生成先は実行ファイルの隣の `valley/traveller` です。通常版と配置エディターで共用します。準備後は `echoes-of-the-valley.exe` を開くだけで遊べます。プレイ中に Python やネット接続は不要です。Footbase 対応版の `Walk_Loop` には、かかとと前足部の接地区間が必要です。旧版の `traveller` を使っていた場合は、同じ FBX と新しい変換ツールで再生成してください。
+ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echoes-of-the-valley/README.txt)に従って初回に `traveller-tools/prepare_traveller.py` を実行します。生成先は実行ファイルの隣の `valley/traveller` です。通常版と配置エディターで共用します。準備後は `echoes-of-the-valley.exe` を開くだけで遊べます。プレイ中に Python やネット接続は不要です。歩行の接地区間に加え、発進・停止・急旋回用の左右の動作が必要です。旧版の `traveller` を使っていた場合は、同じ FBX と新しい変換ツールで再生成してください。
 
 標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 
@@ -77,7 +77,7 @@ python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](#world-review)の変更を反映するには `--ui-only` を指定します。
 
-`--mixamo-fbx` は[変換ツール](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)を呼び、必要な [100STYLE と Quaternius の動作原本](../../tools/sashiko-asset-cook/python/motion/sources.json)を `$run/source` で照合します。生成した骨格、スキン、色・法線テクスチャ、17 動作は `$run/game/traveller` に置きます。モデルと動作を変えたときは `--ui-only --mixamo-fbx $fbx` で再生成できます。起動時に準備不足や古いタイムラインを検出した場合も同じ手順です。直接起動するには `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` を使います。
+`--mixamo-fbx` は[変換ツール](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)を呼び、必要な [100STYLE と Quaternius の動作原本](../../tools/sashiko-asset-cook/python/motion/sources.json)を `$run/source` で照合します。生成した骨格、スキン、色・法線テクスチャ、51 動作は `$run/game/traveller` に置きます。モデルと動作を変えたときは `--ui-only --mixamo-fbx $fbx` で再生成できます。起動時に準備不足や古いタイムラインを検出した場合も同じ手順です。直接起動するには `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` を使います。
 
 地形だけを準備する場合は `--mixamo-fbx` と `--run` を省けます。ワールドレビュー、ヘッドレス検証と配布用 ZIP の作成には Mixamo も bpy も不要です。ヘッドレス検証では[検証用骨格と動作](../../examples/characters/valley.json)を使います。動作のフレーム数、イベントや回避距離を変更したときは、次の例で検証用データを新しい出力先へ生成し、対応する `valley.json` とその参照先を `examples/characters` に反映して再ビルドします。
 

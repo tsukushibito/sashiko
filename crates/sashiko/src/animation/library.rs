@@ -1,6 +1,6 @@
 //! A library is a preparation-time cache shared by all appearances of a rig.
 //! Mesh selection, inverse binds and materials never enter the animation cache key.
-use super::{CatalogResult, Digest, LocalPose, PoseClip, Skeleton, TimelineAsset};
+use super::{CatalogResult, ClipTimeline, Digest, LocalPose, PoseClip, Skeleton, TimelineAsset};
 use glam::{Mat4, Quat, Vec3};
 use sashiko_asset::{
     motion::{LocalTracks, RestSkeleton},
@@ -46,6 +46,29 @@ impl MotionManifest {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.clips.keys().map(String::as_str)
     }
+
+    /// Load just the clock, root trajectory and event tracks. This checks
+    /// the file digest, skeleton identity and timeline contract. Only
+    /// [AnimationLibrary::prepare] also decodes and validates joint samples.
+    pub fn timeline<B: AsRef<[u8]>>(
+        &self,
+        name: &str,
+        mut read: impl FnMut(&str) -> std::io::Result<B>,
+    ) -> CatalogResult<ClipTimeline> {
+        let id = *self.clips.get(name).ok_or("unknown motion selection")?;
+        let bytes = checked_read(id, "sclip", &mut read)?;
+        let (_, timeline) = decode_timeline(self.rig, bytes.as_ref())?;
+        Ok(timeline)
+    }
+}
+
+fn decode_timeline(rig: Digest, bytes: &[u8]) -> CatalogResult<(LocalTracks<'_>, ClipTimeline)> {
+    let tracks = LocalTracks::decode(bytes)?;
+    if tracks.skeleton != rig {
+        return Err("clip refers to a different rest skeleton".into());
+    }
+    let timeline = serde_json::from_slice::<TimelineAsset>(tracks.timeline)?.prepare()?;
+    Ok((tracks, timeline))
 }
 
 /// Names are authoring identities, independent of a mesh's palette ordering.
@@ -104,11 +127,7 @@ impl MotionRig {
     }
 
     fn decode_clip(&self, bytes: &[u8], budget: usize) -> CatalogResult<PoseClip> {
-        let tracks = LocalTracks::decode(bytes)?;
-        if tracks.skeleton != self.id {
-            return Err("clip refers to a different rest skeleton".into());
-        }
-        let timeline = serde_json::from_slice::<TimelineAsset>(tracks.timeline)?.prepare()?;
+        let (tracks, timeline) = decode_timeline(self.id, bytes)?;
         let count = self
             .skeleton
             .joint_count()

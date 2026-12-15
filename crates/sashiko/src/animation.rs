@@ -1,4 +1,5 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
+pub mod balance;
 #[cfg(feature = "physics")]
 pub mod footing;
 mod ik;
@@ -8,8 +9,11 @@ pub use ik::{LegIk, LegPose};
 pub use library::{AnimationLibrary, MeshBinding, MotionManifest, MotionRig, MotionSet};
 pub use plant::{
     FootContact, FootPlacement, FootSupport, FootTarget, LegChain, PlantSettings, PlantedFoot,
+    SoleBounds,
 };
 pub use sashiko_animation_character as character;
+#[cfg(feature = "motion-matching")]
+pub use sashiko_animation_motion_matching as matching;
 use sashiko_asset::{AssetId, Digest};
 use serde::{Deserialize, Serialize};
 

@@ -42,6 +42,7 @@ The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 https://creativecommons.org/licenses/by/4.0/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
-Neutral (ID, FR, BW, SW, BR, SR, TR1) BVH clips trimmed,
-centered, mirrored where applicable, retargeted, looped and annotated with foot contacts.
+Neutral (ID, FW, FR, BW, SW, BR, SR, TR1) BVH clips trimmed,
+centered, mirrored where applicable, retargeted and annotated with foot contacts.
+We prepared loops and separate starting, braking and turning actions.
 We added relaxed finger poses and extracted locomotion trajectories.

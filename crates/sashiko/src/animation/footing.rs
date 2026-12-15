@@ -119,8 +119,17 @@ pub struct FootGoal {
     pub swing: bool,
 }
 
+/// At the end of a stride the two feet can settle on different treads.
+#[derive(Clone, Copy)]
+pub struct Rest {
+    /// Ticks since travel stopped.
+    pub elapsed: u8,
+    /// True for the rear foot at the beginning of this stance.
+    pub trailing: bool,
+}
+
 /// Current shoe in world space plus contact parameters. Weights are in
-/// [0,1]. Build with [FootShape::sample] and set only the active channels.
+/// `[0, 1]`. Build with [FootShape::sample] and set only the active channels.
 pub struct Footbase {
     ball: Vec3,
     body: Vec3,
@@ -136,8 +145,8 @@ pub struct Footbase {
     pub supported: bool,
     /// True during the load-bearing phase of the stride.
     pub bearing: bool,
-    /// Number of settled ticks, if stopping.
-    pub rest: Option<u8>,
+    /// Stance when stopping, or none during travel.
+    pub rest: Option<Rest>,
     /// Strength of the positional lock.
     pub weight: f32,
     /// Resist sliding before or after full contact.
@@ -180,6 +189,7 @@ fn height(surface: Surface, point: Vec3) -> f32 {
 #[derive(Default, Clone, Copy)]
 pub struct FootTrack {
     previous: Option<Vec3>,
+    placed: Option<Vec3>,
     advance: Vec3,
     crossing: bool,
     transfer: f32,
@@ -211,7 +221,7 @@ impl Terrain {
         world: &PhysicsWorld,
         sole: Vec3,
         probes: [Vec3; 8],
-        direction: Vec3,
+        foot: &Footbase,
     ) -> Option<Self> {
         let [heel, toe, ..] = probes;
         let rear = cast(world, heel).or_else(|| cast(world, sole))?;
@@ -270,8 +280,18 @@ impl Terrain {
         ground.point += Vec3::Y * (crown * smooth((crown - 0.008) / 0.005));
         // A short tread can have another riser on either side. Once
         // the footprint straddles one, never combine it with the next.
-        if high.point == low.point && direction != Vec3::ZERO {
-            for sample in [sole + direction * 0.53, sole - direction * 0.25] {
+        if high.point == low.point && (foot.travel != Vec3::ZERO || foot.rest.is_some()) {
+            let [_, _, back, front, ..] = probes;
+            let lookahead = if foot.rest.is_some() {
+                // The capsule has stopped but the shoe is still gathering.
+                // Start making room for the two margins in tread() before
+                // the toe reaches the riser. Keep the same guard behind.
+                let guard = (front - back).normalize_or_zero() * 0.065;
+                [front + guard, back - guard]
+            } else {
+                [sole + foot.travel * 0.53, sole - foot.travel * 0.25]
+            };
+            for sample in lookahead {
                 if let Some(hit) = cast(world, sample)
                     && height(ground, hit.point) < -0.025
                     && !continuous(rear, hit)
@@ -286,6 +306,12 @@ impl Terrain {
 }
 
 impl FootTrack {
+    /// Feed back the actual sole after IK when using releasable pins on
+    /// steps. The sampled shoe can be a full stride ahead of this point.
+    pub fn placed(&mut self, sole: Vec3) {
+        self.placed = Some(sole);
+    }
+
     fn tread(
         &mut self,
         world: &PhysicsWorld,
@@ -330,10 +356,16 @@ impl FootTrack {
         // boot that comes to rest short of the edge must settle.
         let margin = along + reach + 0.025;
         let standing = foot.rest.is_some();
-        let ascending = if standing {
+        let forward = (foot.tip - foot.ball).normalize_or_zero().dot(inward);
+        let ascending = if let Some(rest) = foot.rest {
             // Use the settled capsule to choose the tread. The idle clip
             // can still swing the toe back and forth across the lip.
-            foot.body.y() >= low.point.y() + rise * 0.5
+            // A capsule can balance on the lip with its centre still well
+            // behind the wall. Keep a trailing support below in that case;
+            // putting both feet on top would leave the mass behind the heels.
+            let behind = (edge.point - foot.body).dot(inward);
+            let split = rest.trailing && forward > 0.45 && behind > 0.07;
+            !split && foot.body.y() >= low.point.y() + rise * 0.5
         } else {
             foot.travel.dot(inward) > 0.
         };
@@ -351,7 +383,13 @@ impl FootTrack {
             desired = -(margin + 0.045).max(0.);
             0.
         } else if ascending && crossing {
-            desired = (0.025 - along).clamp(0., 0.21);
+            // Facing downhill, leave room for the ball of the foot too.
+            let room = if standing && forward < -0.45 {
+                0.12
+            } else {
+                0.025
+            };
+            desired = (room - along).clamp(0., 0.21);
             1.
         } else if ascending {
             let lead = (approach * 4.).clamp(0.001, 0.08);
@@ -401,7 +439,7 @@ impl FootTrack {
         probes: [Vec3; 8],
         foot: &Footbase,
     ) -> Option<(Surface, Vec3)> {
-        let terrain = Terrain::sample(world, sole, probes, foot.travel)?;
+        let terrain = Terrain::sample(world, sole, probes, foot)?;
         let velocity = self.previous.map_or(Vec3::ZERO, |last| sole - last);
         self.previous = Some(sole);
         self.crossing = false;
@@ -409,17 +447,28 @@ impl FootTrack {
         // When braking or reversing on the lip, the previous horizontal
         // correction may still put the toe over the upper tread even when
         // the authored footprint has cleared it.
-        if offset != Vec3::ZERO
-            && self
-                .floor
-                .is_some_and(|floor| floor > sole.y() + height(ground, sole) + 0.025)
+        let previous = self.placed.take();
+        if self
+            .floor
+            .is_some_and(|floor| floor > sole.y() + height(ground, sole) + 0.025)
         {
-            for p in probes {
-                if let Some(hit) = cast(world, p + offset)
-                    && !continuous(ground, hit)
-                    && height(ground, hit.point) < -0.025
-                {
-                    ground = hit;
+            // While releasing a pin, the corrected shoe can lag the stride
+            // even after the edge correction itself has faded to zero.
+            for shift in [Some(offset), previous.map(|v| v - sole)]
+                .into_iter()
+                .flatten()
+            {
+                if shift != Vec3::ZERO {
+                    for p in probes {
+                        if let Some(hit) = cast(world, p + shift)
+                            && !continuous(ground, hit)
+                            && height(ground, hit.point) < -0.025
+                        {
+                            ground = hit;
+                            self.crossing = true;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -521,13 +570,15 @@ impl Footbase {
         // Reserve the last six centimetres of the pelvis range for ledges.
         let slope = ((grade - 0.14).max(0.) * 0.52).min((0.14 - self.flex).max(0.));
         let depth = -height(ground, self.body);
-        let (step, weight) = if let Some(ticks) = self.rest
+        let (step, weight) = if let Some(rest) = self.rest
             && depth > 0.025
         {
             // Allow the pelvis to settle onto the low foot before locking.
             // At rest the body can descend by 5 mm per tick.
-            let settled = smooth((f32::from(ticks) - 5.) / (4. + depth / 0.005));
-            (depth, self.weight.min(settled))
+            let settled = smooth((f32::from(rest.elapsed) - 5.) / (4. + depth / 0.005));
+            // Retain a little knee flexion on a lower tread as the hips
+            // travel forward through the final weight transfer.
+            (depth + 0.020, self.weight.min(settled))
         } else {
             ((depth - 0.025).max(0.) * self.approach, self.weight)
         };
@@ -564,6 +615,11 @@ impl Footbase {
             translation: stride + Vec3::Y * dy,
             contact: self.supported.then_some(FootContact {
                 support: ground,
+                bounds: Some(super::SoleBounds {
+                    heel,
+                    toe: self.tip,
+                    half_width: self.width,
+                }),
                 weight,
                 compression,
             }),

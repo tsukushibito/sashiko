@@ -60,6 +60,25 @@ fn loading() -> Result<()> {
             poses * size_of::<LocalPose>()
         );
     }
+    if let Some(folder) = &local {
+        // Include reference clock compatibility and preparing the search
+        // features. No warmed cache or process singleton is reused here.
+        let mut samples = [0; 15];
+        let mut requested = 0;
+        for elapsed in &mut samples {
+            let before = HeapSnapshot::now();
+            let start = Instant::now();
+            let data = assets::Assets::playable(folder)?;
+            *elapsed = start.elapsed().as_nanos();
+            requested = HeapSnapshot::now().since(before).events[..3]
+                .iter()
+                .map(|event| event.bytes)
+                .sum::<u64>();
+            black_box(&data);
+        }
+        let (p50, p95) = stats(&mut samples);
+        println!("playable requested={requested} p50={p50} p95={p95} ns");
+    }
     Ok(())
 }
 
@@ -199,5 +218,53 @@ fn traveller_action_heap() -> Result<()> {
     assert!(jump && roll && turn && echo);
     assert!(delta.is_allocation_free(), "{delta:?}");
     println!("actions 512 ticks heap={:?}", delta.events.map(|e| e.calls));
+
+    // Time only the animation tick that makes each decision, including
+    // the search, blend, balance and IK. Count heap activity for the
+    // entire run, including movement, interruptions and repeated resets.
+    let mut times = [[0; 128]; 3];
+    let before = HeapSnapshot::now();
+    for i in 0..times[0].len() {
+        let camera_yaw = driver.facing();
+        driver.reset();
+        actor.reset(camera_yaw);
+        position = Vec3::ZERO;
+        let amount = if i % 3 == 0 { 0.4 } else { 1. };
+        let cut = 54 + i % 17;
+        let stop = cut + 47;
+        for tick in 0..stop + 32 {
+            let axes = if tick < 8 || tick >= stop {
+                [0.; 2]
+            } else if tick < cut {
+                [0., amount]
+            } else {
+                [0., -amount]
+            };
+            let input = MotionInput {
+                axes,
+                camera_yaw,
+                sprint: i % 3 == 2,
+                ..Default::default()
+            };
+            let input = actor.balance(&world, position, &driver, input);
+            let step = driver.step(&world, &mut position, input, None, |_| true);
+            let start = Instant::now();
+            actor.advance(&world, position, &driver, step, false)?;
+            let elapsed = start.elapsed().as_nanos();
+            if let Some(k) = [8, cut, stop].iter().position(|&t| t == tick) {
+                assert!(actor.turn.transfer_speed().is_some());
+                assert_eq!(actor.turn.active(), k == 1);
+                times[k][i] = elapsed;
+            }
+            black_box(actor.pose());
+        }
+    }
+    let delta = HeapSnapshot::now().since(before);
+    assert!(delta.is_allocation_free(), "{delta:?}");
+    println!(
+        "transitions (start, reverse, stop) p50/p95 ns {:?} heap={:?}",
+        times.each_mut().map(|t| stats(t)),
+        delta.events.map(|e| e.calls)
+    );
     Ok(())
 }

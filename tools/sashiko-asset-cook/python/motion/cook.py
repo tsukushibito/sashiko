@@ -299,6 +299,63 @@ def geometry(inputs, folder, cache, hashes, name, item):
     return rig, key, mesh
 
 
+def plant_interval(window, frames):
+    return (
+        isinstance(window, list)
+        and len(window) == 2
+        and all(type(v) is int for v in window)
+        and 0 <= window[0] < window[1] <= frames
+    )
+
+
+def load_recipe(path):
+    """Expand paired takes before selecting, caching or loading any source.
+
+    The suffix identifies the load-bearing leg, independent of turn sign.
+    Contact ranges use [first, end) on the resampled, unmirrored take.
+    """
+    recipe = json.loads(path.read_text("utf8"))
+    pairs = recipe.get("paired_clips", {})
+    for name, pair in pairs.items():
+        spec = dict(pair)
+        leg = spec.pop("support", None)
+        intervals = spec.pop("plants", None)
+        frames = spec.get("frames")
+        if (
+            leg not in ("l", "r")
+            or type(frames) is not int
+            or frames < 2
+            or not isinstance(intervals, list)
+            or len(intervals) != 2
+            or "mirror" in spec
+            or "stance" in spec
+            or spec.get("loop")
+            or not all(plant_interval(window, frames) for window in intervals)
+        ):
+            raise ValueError(f"invalid paired take {name}")
+        for side in ("l", "r"):
+            key = f"{name}_{side}"
+            if key in recipe["clips"]:
+                raise ValueError(f"duplicate clip {key}")
+            reflected = side != leg
+            stance = {
+                role: [a / frames, (b - a) / frames]
+                for role, (a, b) in zip(
+                    ("leg_l", "leg_r"), reversed(intervals) if reflected else intervals
+                )
+            }
+            recipe["clips"][key] = dict(spec, mirror=reflected, stance=stance)
+    for target in recipe["targets"].values():
+        for name in target.pop("pairs", []):
+            if name not in pairs:
+                raise ValueError(f"unknown paired take {name}")
+            for key in (f"{name}_l", f"{name}_r"):
+                if key in target["clips"]:
+                    raise ValueError(f"duplicate clip {key} in target")
+                target["clips"].append(key)
+    return recipe
+
+
 def target_spec(recipe, name):
     """A different selection may reuse a target's model, profile and postures."""
     item = recipe["targets"][name]
@@ -311,7 +368,7 @@ def target_spec(recipe, name):
 
 
 def cook(args):
-    recipe = json.loads(args.recipe.read_text("utf8"))
+    recipe = load_recipe(args.recipe)
     profiles = recipe["profiles"]
     targets, files = {}, set()
     for name in args.targets or recipe["targets"]:

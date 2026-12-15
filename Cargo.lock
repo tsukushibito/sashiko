@@ -2508,6 +2508,7 @@ dependencies = [
  "raw-window-handle",
  "sashiko-animation",
  "sashiko-animation-character",
+ "sashiko-animation-motion-matching",
  "sashiko-asset",
  "sashiko-audio",
  "sashiko-input",
@@ -2537,6 +2538,14 @@ name = "sashiko-animation-character"
 version = "0.1.0"
 dependencies = [
  "sashiko-animation",
+]
+
+[[package]]
+name = "sashiko-animation-motion-matching"
+version = "0.1.0"
+dependencies = [
+ "sashiko-animation",
+ "sashiko-math",
 ]
 
 [[package]]

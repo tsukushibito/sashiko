@@ -59,6 +59,26 @@
       "contacts": {"front_l":"Front_Paw_L","front_r":"Front_Paw_R","hind_l":"Hind_Paw_L","hind_r":"Hind_Paw_R"}
     }
   },
+  "paired_clips": {
+    "start_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[264,305],"frames":34,"support":"l","plants":[[0,22],[21,34]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "start_jog": {"file":"Neutral_TR1.bvh","profile":"100style","posture":"relaxed","range":[881,933],"frames":29,"support":"l","plants":[[0,18],[22,29]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "start_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[300,350],"frames":26,"support":"l","plants":[[0,14],[14,21]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "stop_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[5855,5903],"frames":30,"support":"r","plants":[[23,30],[7,30]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "stop_jog": {"file":"Neutral_TR1.bvh","profile":"100style","posture":"relaxed","range":[646,698],"frames":28,"support":"r","plants":[[16,28],[0,15]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "stop_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[3623,3671],"frames":25,"support":"l","plants":[[4,11],[16,25]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "step_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[6817,6883],"frames":24,"support":"l","plants":[[0,13],[14,24]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "spin_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[5661,5716],"frames":25,"support":"l","plants":[[0,12],[13,25]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "step_jog": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[2093,2139],"frames":23,"support":"r","plants":[[12,20],[0,7]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "spin_jog": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[3700,3737],"frames":22,"support":"r","plants":[[15,20],[1,9]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "step_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[1583,1635],"frames":21,"support":"l","plants":[[1,5],[10,15]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "spin_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[2291,2335],"frames":21,"support":"r","plants":[[11,16],[0,5]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_step_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[408,472],"frames":30,"support":"l","plants":[[0,23],[17,30]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_spin_walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[3223,3287],"frames":29,"support":"r","plants":[[14,29],[0,17]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_step_jog": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[3505,3565],"frames":27,"support":"l","plants":[[5,20],[21,27]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_spin_jog": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[396,460],"frames":27,"support":"l","plants":[[4,11],[14,18]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_step_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[1832,1894],"frames":25,"support":"r","plants":[[17,24],[7,12]],"extract_turn":true,"ground":true,"ground_offset":-0.008},
+    "reverse_spin_sprint": {"file":"Neutral_FR.bvh","profile":"100style","posture":"relaxed","range":[977,1038],"frames":25,"support":"l","plants":[[6,11],[16,20]],"extract_turn":true,"ground":true,"ground_offset":-0.008}
+  },
   "clips": {
     "evade": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Roll","range":[0,72],"frames":46,
       "height":[[0,0.58],[2,0.754],[3,0.886],[4,0.915],[6,0.935],[11,0.89],[15,0.8],[18,0.666],[19,0.665],[20,0.61],[21,0.565],[22,0.516],[23,0.414],[24,0.355],[25,0.263],[26,0.174],[27,0.155],[28,0.153],[29,0.173],[30,0.292],[32,0.428],[35,0.60],[40,0.81],[45,0.925]],
@@ -71,8 +91,6 @@
     "strafe_r": {"file":"Neutral_SR.bvh","profile":"100style","posture":"relaxed","range":[2737,2776],"loop":true,"frames":40,"phase":19,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.05,0.18],"leg_r":[0.55,0.18]}},
     "strafe_l": {"file":"Neutral_SR.bvh","profile":"100style","posture":"relaxed","range":[2737,2776],"loop":true,"frames":40,"phase":39,"mirror":true,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.05,0.18],"leg_r":[0.55,0.18]}},
     "retreat": {"file":"Neutral_BR.bvh","profile":"100style","posture":"relaxed","range":[1339,1380],"loop":true,"frames":42,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.06,0.18],"leg_r":[0.56,0.18]}},
-    "pivot_r": {"file":"Neutral_TR1.bvh","profile":"100style","posture":"relaxed","range":[4123,4164],"extract_turn":true,"ground":true},
-    "pivot_l": {"file":"Neutral_TR1.bvh","profile":"100style","posture":"relaxed","range":[4123,4164],"extract_turn":true,"mirror":true,"ground":true},
     "idle": {"file":"Neutral_ID.bvh","profile":"100style","posture":"relaxed","range":[1256,1496],"loop":true,"center":true,"ground":true,"stance":{"leg_l":[0,1],"leg_r":[0,1]}},
     "walk": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[575,656],"loop":true,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.06,0.33],"leg_r":[0.56,0.33]}},
     "turn": {"file":"Neutral_FW.bvh","profile":"100style","posture":"relaxed","range":[1523,1608],"extract_turn":true,"ground":true},
@@ -90,7 +108,8 @@
     "bound": {"file":"fox.glb","scale":0.01,"profile":"fox","action":"Run","loop":true,"stance":{"front_l":[0.54,0.18],"front_r":[0.4,0.14],"hind_l":[0.97,0.17],"hind_r":[0.09,0.18]}}
   },
   "targets": {
-    "valley": {"base":"primary","clips":["idle","stroll","run","sprint","back","left","right","retreat","strafe_l","strafe_r","evade","rise","descend","impact","resonate","pivot_l","pivot_r"],
+    "valley": {"base":"primary","clips":["idle","stroll","run","sprint","back","left","right","retreat","strafe_l","strafe_r","evade","rise","descend","impact","resonate"],
+      "pairs":["start_walk","start_jog","start_sprint","stop_walk","stop_jog","stop_sprint","step_walk","spin_walk","step_jog","spin_jog","step_sprint","spin_sprint","reverse_step_walk","reverse_spin_walk","reverse_step_jog","reverse_spin_jog","reverse_step_sprint","reverse_spin_sprint"],
       "sockets":{"upper":"spine_01","chest":"spine_03","neck":"neck_01","touch_l":"middle_03_l"}},
     "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"],
       "sockets":{"upper":"spine_01","chest":"spine_03","neck":"neck_01","touch_l":"middle_03_l"},

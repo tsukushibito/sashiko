@@ -1,0 +1,14 @@
+[package]
+name = "sashiko-animation-motion-matching"
+description = "Pose and trajectory search for fixed-tick character animation"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+sashiko-animation = { path = "../sashiko-animation", version = "0.1.0" }
+sashiko-math = { path = "../sashiko-math", version = "0.1.0" }
+
+[lints]
+workspace = true

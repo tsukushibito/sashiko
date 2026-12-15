@@ -1,17 +1,12 @@
 //! Translate the valley gait and authored contact windows to per-shoe weights.
-use super::{EASY_RUN, MotionSettings, Result, WALK};
+use super::{EASY_RUN, MotionSettings, Result, WALK, smooth};
 use sashiko::{
     animation::{
         ContactWindow, MotionSet, PoseWorkspace,
-        footing::{FootShape, Footbase},
+        footing::{FootShape, Footbase, Rest},
     },
     math::{Pose3, Vec3},
 };
-
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
 
 pub(super) struct Stride {
     pub phase: f64,
@@ -138,7 +133,10 @@ impl Stance {
             foot.align = foot.weight;
             foot.lower = foot.weight;
             foot.approach = 1.;
-            foot.rest = Some(gait.stopped);
+            foot.rest = Some(Rest {
+                elapsed: gait.stopped,
+                trailing: false,
+            });
             return Some(foot);
         }
 

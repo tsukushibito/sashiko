@@ -164,6 +164,30 @@ impl LocalBuffer {
             blend: None,
         }
     }
+    /// Translation in parent space, in metres, before forward kinematics.
+    pub fn translation(&self, joint: usize) -> Option<[f32; 3]> {
+        self.poses.get(joint).map(|p| p.translation.to_array())
+    }
+
+    /// Offset a joint in parent space, in metres. Translating the root moves
+    /// the entire evaluated rig without changing the clip or its root track.
+    pub fn translate_local(
+        &mut self,
+        joint: usize,
+        metres: [f32; 3],
+    ) -> Result<(), AnimationError> {
+        let pose = self
+            .poses
+            .get_mut(joint)
+            .ok_or(Invalid("unknown local joint"))?;
+        let position = pose.translation + Vec3::from_array(metres);
+        if !position.is_finite() {
+            return Err(Invalid("invalid local translation"));
+        }
+        pose.translation = position;
+        Ok(())
+    }
+
     /// Postmultiply one local rotation by a rotation vector (axis times
     /// radians). The rest of the pose and its immutable source stay unchanged.
     pub fn rotate_local(&mut self, joint: usize, radians: [f32; 3]) -> Result<(), AnimationError> {

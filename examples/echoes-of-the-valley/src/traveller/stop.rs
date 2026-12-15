@@ -32,6 +32,10 @@ struct Stance {
 }
 
 impl Stop {
+    pub(super) fn planned(&self) -> bool {
+        self.target.is_some()
+    }
+
     pub(super) fn observe(&mut self, v: Vec3) {
         self.velocity = [v.x(), v.z()];
     }

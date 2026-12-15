@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from cook import annotate, convert, cook, curve, footbase_contacts, target_spec
+from cook import annotate, convert, cook, curve, footbase_contacts, load_recipe, target_spec
 from mixamo import canonical, write_texture
 from encode import channel
 from formats import bvh
@@ -68,8 +68,45 @@ class MotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "heel-to-toe"):
             footbase_contacts(positions, world, bind, profile, feet, markers)
 
+    def test_mirroring_swaps_support_and_rolls_the_same_time_windows(self):
+        recipe = load_recipe(Path(__file__).with_name("recipes.json"))
+        names = target_spec(recipe, "valley")["clips"]
+        for name in recipe["paired_clips"]:
+            left, right = (recipe["clips"][f"{name}_{side}"] for side in "lr")
+            self.assertIn(name + "_l", names)
+            self.assertIn(name + "_r", names)
+            self.assertNotEqual(left["mirror"], right["mirror"])
+            self.assertEqual(left["stance"]["leg_l"], right["stance"]["leg_r"])
+            self.assertEqual(left["stance"]["leg_r"], right["stance"]["leg_l"])
+            for spec in (left, right):
+                annotate({}, spec, spec["frames"], {"leg_l": 5, "leg_r": 7})
+
+    def test_paired_take_requires_unambiguous_support_and_final_frame_ranges(self):
+        pair = dict(support="r", frames=10, plants=[[4, 10], [0, 5]])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "recipe.json"
+            for change in (
+                {"support": "both"},
+                {"frames": 10.5},
+                {"plants": [[4, 11], [0, 5]]},
+                {"plants": [[4, 10], [1.5, 5]]},
+                {"plants": [[4, 10]]},
+                {"mirror": True},
+                {"loop": True},
+            ):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "paired take"):
+                    path.write_text(json.dumps({"paired_clips": {"cut": pair | change}}))
+                    load_recipe(path)
+            for names, error in [(["other"], "unknown paired"), (["cut", "cut"], "duplicate")]:
+                recipe = dict(
+                    clips={}, paired_clips={"cut": pair}, targets={"actor": dict(clips=[], pairs=names)}
+                )
+                path.write_text(json.dumps(recipe))
+                with self.assertRaisesRegex(ValueError, error):
+                    load_recipe(path)
+
     def test_valley_selection_reuses_only_the_primary_rest_model_and_hands(self):
-        recipe = json.loads(Path(__file__).with_name("recipes.json").read_bytes())
+        recipe = load_recipe(Path(__file__).with_name("recipes.json"))
         valley = target_spec(recipe, "valley")
         primary = recipe["targets"]["primary"]
         self.assertEqual(valley["model"], primary["model"])

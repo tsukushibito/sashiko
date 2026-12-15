@@ -134,6 +134,7 @@ fn actor(name: &str, legs: &[&str]) -> Result<(MotionSet, FootPlacement<Collider
             max_shift: 0.16,
             max_tilt: 0.22,
             max_lock_distance: 0.5,
+            max_lock_angle: 0.55,
             release_ticks: 4,
         },
         &chains,
@@ -187,6 +188,7 @@ fn an_unreachable_rolling_lock_releases_until_the_next_stance() -> Result<()> {
                 rotation: Rotation3::IDENTITY,
                 translation: Vec3::Y * 0.02,
                 contact: Some(FootContact {
+                    bounds: None,
                     support: FootSupport {
                         id,
                         pose: Pose3::from_translation(Vec3::Y * travel),
@@ -237,6 +239,7 @@ fn a_releasing_boot_follows_the_new_height_and_keeps_the_authored_roll() -> Resu
                 rotation: Rotation3::from_axis_angle(Vec3::X, 0.2).unwrap(),
                 translation: Vec3::Y * rise,
                 contact: Some(FootContact {
+                    bounds: None,
                     support: FootSupport {
                         id,
                         pose: Pose3::IDENTITY,
@@ -261,6 +264,98 @@ fn a_releasing_boot_follows_the_new_height_and_keeps_the_authored_roll() -> Resu
             assert!(foot.target.is_none());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn turning_pivots_a_loaded_shoe_in_place_only_after_the_angle_limit() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let ankle = set.endpoint("leg_l")?;
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (_, id) = world.add_box(Pose3::IDENTITY, Vec3::new(1., 0.1, 1.), BodyKind::Fixed)?;
+    let mut centre = None;
+    let mut initial = None;
+    // Unwinding a small angle should keep the new pin, with no spring back.
+    for (yaw, expected) in [(0., 0.), (0.3, 0.), (0.85, 0.3), (1.25, 0.7), (1., 0.7)] {
+        set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+        let rotation = Rotation3::from_axis_angle(Vec3::Y, yaw)?;
+        let pivot = centre.unwrap_or(Vec3::ZERO);
+        let frame = Pose3::new(pivot - rotation.rotate_vector(pivot), rotation);
+        placement.advance(&mut pose, frame, |_, sole| {
+            centre.get_or_insert(sole);
+            Some(FootTarget::Roll {
+                pivot: sole,
+                rotation: Rotation3::IDENTITY,
+                translation: Vec3::ZERO,
+                contact: Some(FootContact {
+                    bounds: None,
+                    support: FootSupport {
+                        id,
+                        pose: Pose3::IDENTITY,
+                        point: sole,
+                        normal: Vec3::Y,
+                    },
+                    weight: 1.,
+                    compression: 0.,
+                }),
+            })
+        })?;
+        let shoe = placement.feet().next().unwrap();
+        assert!(shoe.target.is_some());
+        assert!((shoe.sole - centre.unwrap()).length() < 1e-5);
+        let [x, y, z, _] = pose.joint(ankle).unwrap()[0];
+        let axis = frame.transform_vector(Vec3::new(x, y, z));
+        let start = *initial.get_or_insert(axis);
+        let turned = Rotation3::from_axis_angle(Vec3::Y, expected)?.rotate_vector(start);
+        assert!((axis - turned).length() < 1e-4);
+    }
+    Ok(())
+}
+
+#[test]
+fn toe_off_releases_the_pinned_world_heading_over_time() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let ankle = set.endpoint("leg_l")?;
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (_, id) = world.add_box(Pose3::IDENTITY, Vec3::new(1., 0.1, 1.), BodyKind::Fixed)?;
+    let mut directions = Vec::new();
+    let mut pivot = Vec3::ZERO;
+    for (tick, weight) in [1., 0.98, 0.72, 0.3, 0.].into_iter().enumerate() {
+        set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+        let rotation = Rotation3::from_axis_angle(Vec3::Y, if tick == 0 { 0. } else { 1.2 })?;
+        let actor = Pose3::new(pivot - rotation.rotate_vector(pivot), rotation);
+        placement.advance(&mut pose, actor, |_, sole| {
+            pivot = sole;
+            Some(FootTarget::Roll {
+                pivot,
+                rotation: Rotation3::IDENTITY,
+                translation: Vec3::ZERO,
+                contact: Some(FootContact {
+                    bounds: None,
+                    support: FootSupport {
+                        id,
+                        pose: Pose3::IDENTITY,
+                        point: sole,
+                        normal: Vec3::Y,
+                    },
+                    weight,
+                    compression: 0.,
+                }),
+            })
+        })?;
+        let [x, y, z, _] = pose.joint(ankle).unwrap()[0];
+        directions.push(actor.transform_vector(Vec3::new(x, y, z)));
+    }
+    let pinned = directions[0];
+    assert!((directions[1] - pinned).length() < 0.35);
+    assert!((directions[4] - pinned).length() > 0.8);
+    assert!(
+        directions
+            .windows(2)
+            .all(|pair| (pair[1] - pair[0]).length() < 0.75)
+    );
     Ok(())
 }
 

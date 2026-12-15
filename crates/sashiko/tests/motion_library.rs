@@ -139,6 +139,38 @@ fn sharing_is_by_rest_skeleton_and_clip_not_mesh_or_name() {
 }
 
 #[test]
+fn reading_a_clock_checks_the_asset_and_rig_without_loading_poses() {
+    let mut files = Files::new();
+    let id = rig(&mut files, 1.);
+    let other = rig(&mut files, 2.);
+    let good = clip(&mut files, id, 0.25);
+    let wrong = clip(&mut files, other, 0.25);
+    let manifest = MotionManifest::parse(
+        &serde_json::to_vec(&serde_json::json!({
+            "version":1, "rig":id, "clips":{"walk":good,"other":wrong}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut reads = Vec::new();
+    let walk = manifest
+        .timeline("walk", |key| {
+            reads.push(key.to_owned());
+            Ok(files[key].as_slice())
+        })
+        .unwrap();
+    assert_eq!(reads, [format!("{good}.sclip")]);
+    assert_eq!(walk.frames(), 2);
+    assert!(walk.is_looping());
+    assert!(
+        manifest
+            .timeline("other", |key| Ok(files[key].as_slice()))
+            .is_err()
+    );
+    assert!(manifest.timeline("walk", |_| Ok(&[0u8; 4])).is_err());
+}
+
+#[test]
 fn selecting_from_one_manifest_is_incremental_and_atomic() {
     let mut files = Files::new();
     let id = rig(&mut files, 1.);

@@ -92,6 +92,7 @@ pub struct ThirdPerson {
     settings: MotionSettings,
     face: f32,
     velocity: Vec3,
+    desired: Vec3,
     support: Option<ColliderId>,
     fall: f32,
     jump: ActionWindow,
@@ -136,6 +137,7 @@ impl ThirdPerson {
             settings,
             face,
             velocity: Vec3::ZERO,
+            desired: Vec3::ZERO,
             support: None,
             fall: 0.,
             jump: ActionWindow::default(),
@@ -147,6 +149,34 @@ impl ThirdPerson {
     /// Requested heading. A visual pivot must not steer a committed roll.
     pub fn facing(&self) -> f32 {
         self.face
+    }
+    /// World-space velocity requested by the stick after lock and speed limits.
+    /// A settling step, platform motion and committed dodge travel are excluded.
+    pub fn desired_velocity(&self) -> Vec3 {
+        self.desired
+    }
+    /// Future world-space displacements, measured from the end of this tick.
+    /// Hold the last stick demand, starting with the resolved horizontal velocity.
+    /// This is an unobstructed ground prediction for animation, with no queries
+    /// or side effects on collision, jump, dodge, platform or input state.
+    pub fn predict<const N: usize>(&self, ticks: [u16; N]) -> [Vec3; N] {
+        let mut t = 0;
+        let mut v = self.velocity;
+        let mut path = Vec3::ZERO;
+        let hz = f32::from(self.settings.tick_hz);
+        ticks.map(|end| {
+            if end < t {
+                t = 0;
+                v = self.velocity;
+                path = Vec3::ZERO;
+            }
+            while t < end {
+                v = self.settings.approach(v, self.desired);
+                path += v / hz;
+                t += 1;
+            }
+            path
+        })
     }
     pub fn support(&self) -> Option<ColliderId> {
         self.support
@@ -161,6 +191,7 @@ impl ThirdPerson {
     /// A teleport breaks support, buffered actions and the old stride.
     pub fn reset(&mut self) {
         self.velocity = Vec3::ZERO;
+        self.desired = Vec3::ZERO;
         self.fall = 0.;
         self.support = None;
         self.jump = ActionWindow::default();
@@ -205,6 +236,7 @@ impl ThirdPerson {
         let mut delta;
         if self.rolling > 0 {
             self.velocity = Vec3::ZERO;
+            self.desired = Vec3::ZERO;
             let step = self.roll[self.roll.len() - usize::from(self.rolling)];
             let f = forward(self.face);
             delta = f * step.forward + Vec3::Y.cross(f) * step.left;
@@ -228,12 +260,13 @@ impl ThirdPerson {
             } else {
                 s.walk
             };
+            self.desired = direction * (motion.length().min(1.) * limit);
             let desired = if supported && direction == Vec3::ZERO && !input.jump {
                 let [x, z] = input.stop_velocity;
                 let settling = Vec3::new(x, 0., z);
                 settling.normalize_or_zero() * settling.length().min(s.walk)
             } else {
-                direction * (motion.length().min(1.) * limit)
+                self.desired
             };
             self.velocity = s.approach(self.velocity, desired);
             delta = self.velocity / hz;
@@ -250,6 +283,7 @@ impl ThirdPerson {
             .map_or(Vec3::ZERO, |(_, v)| v);
         if !allowed(*feet + delta + carry) {
             self.velocity = Vec3::ZERO;
+            self.desired = Vec3::ZERO;
             delta = Vec3::ZERO;
             carry = Vec3::ZERO;
         }
@@ -280,6 +314,41 @@ impl ThirdPerson {
 mod tests {
     use super::*;
     use crate::{math::Pose3, physics::BodyKind};
+
+    #[test]
+    fn forecast_matches_held_input_across_braking_reversal_and_release() {
+        let world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let mut driver = ThirdPerson::new(
+            CapsuleMotor::new(0.32, 1.78, 0.38, 0.85, 0.36).unwrap(),
+            0.,
+            MotionSettings::default(),
+            Arc::from([RollStep::default()]),
+        )
+        .unwrap();
+        let mut feet = Vec3::ZERO;
+        for axis in [1., -1., 0.] {
+            let input = MotionInput {
+                axes: [0., axis],
+                sprint: true,
+                ..Default::default()
+            };
+            driver.step(&world, &mut feet, input, None, |_| true);
+            let origin = feet;
+            let horizons = [18, 1, 6, 6, 0];
+            let path = driver.predict(horizons);
+            for tick in 0..=18 {
+                for (i, t) in horizons.iter().enumerate() {
+                    if *t == tick {
+                        assert!(((feet.z() - origin.z()) - path[i].z()).abs() < 1e-5);
+                        assert_eq!(path[i].y(), 0.);
+                    }
+                }
+                driver.step(&world, &mut feet, input, None, |_| true);
+            }
+        }
+        driver.reset();
+        assert_eq!(driver.predict([12]), [Vec3::ZERO]);
+    }
     #[test]
     fn authored_turn_changes_next_step_and_clipped_motion_is_never_replayed() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);

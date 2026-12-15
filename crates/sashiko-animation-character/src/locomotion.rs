@@ -143,6 +143,17 @@ impl Locomotion {
             ..Self::new(self.gaits.clone())
         }
     }
+    /// Align a repeating stride to a planted leg at a transition. This is
+    /// a seek, so the skipped interval emits no events or root motion.
+    pub fn align_phase(&mut self, phase: f64) -> Result<(), AnimationError> {
+        let (walk, _) = self.gaits.tracks.timelines();
+        if !walk.is_looping() || !(0.0..1.0).contains(&phase) {
+            return Err(AnimationError::Invalid("invalid cyclic stride phase"));
+        }
+        self.position = phase * walk.frames() as f64;
+        self.compensation = 0.;
+        Ok(())
+    }
     pub fn replace_tracks(&mut self, other: Self) {
         let phase = self.position / self.gaits.tracks.timelines().0.frames() as f64;
         self.gaits = other.gaits;
@@ -341,6 +352,24 @@ mod tests {
         );
         assert_eq!(movement.motion.translation, [8., 0., 0.]);
         assert_eq!(player.advance(2.).unwrap().events().next(), Some(2));
+    }
+
+    #[test]
+    fn aligning_a_stride_does_not_replay_skipped_events_or_displacement() {
+        let gaits =
+            Gaits::from_timelines(track(8, 60, 3), None, 1., 2., 60.try_into().unwrap()).unwrap();
+        let mut player = Locomotion::new(gaits);
+        player.align_phase(0.75).unwrap();
+        for bad in [-0.1, 1., f64::NAN] {
+            assert!(player.align_phase(bad).is_err());
+        }
+        assert_eq!(player.sample().0, 0.75);
+        let step = player.advance(1.).unwrap();
+        assert_eq!(step.motion.translation, [1., 0., 0.]);
+        assert_eq!(step.event_count(), 0);
+        let wrap = player.advance(1.).unwrap();
+        assert_eq!(wrap.events().collect::<Vec<_>>(), [3]);
+        assert_eq!(wrap.motion.translation, [1., 0., 0.]);
     }
 
     #[test]

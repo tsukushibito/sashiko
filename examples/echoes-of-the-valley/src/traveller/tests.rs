@@ -32,6 +32,76 @@ fn desktop_rejects_a_missing_local_model() {
 }
 
 #[test]
+fn transitions_exclude_outstretched_capture_poses() -> Result<()> {
+    let set = Traveller::motions();
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let wrists = [set.endpoint("arm_l")?, set.endpoint("arm_r")?];
+    for name in set
+        .names()
+        .filter(|s| s.starts_with("start_") || s.starts_with("stop_"))
+    {
+        let clip = set.clip(name)?;
+        for tick in 0..clip.timeline().frames() {
+            clip.sample_at(tick as u64, RATE).evaluate(&mut pose)?;
+            let [left, right] = wrists.map(|i| {
+                let [x, y, z, _] = pose.joint(i).unwrap()[3];
+                Vec3::new(x, y, z)
+            });
+            // Calibration with both arms out was previously cut into the
+            // entire jog stop and part of the sprint stop and launches.
+            assert!((left - right).length() < 1., "{name} at {tick}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn braking_on_the_lip_balances_the_mass_between_the_two_treads() -> Result<()> {
+    for (sprint, ticks) in [(false, 72), (true, 40), (true, 44)] {
+        let (mut world, mut driver) = level_ground()?;
+        world.add_box(
+            Pose3::from_translation(Vec3::new(0., 0.09, -5.6)),
+            Vec3::new(2., 0.11, 1.6),
+            BodyKind::Fixed,
+        )?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::Y * 0.005;
+        let release = 14 + ticks;
+        for tick in 0..release + 90 {
+            let axes = if (14..release).contains(&tick) {
+                [0., 1.]
+            } else {
+                [0.; 2]
+            };
+            let input = MotionInput {
+                axes,
+                sprint,
+                ..Default::default()
+            };
+            let input = actor.balance(&world, position, &driver, input);
+            let delta = driver.step(&world, &mut position, input, None, |_| true);
+            actor.advance(&world, position, &driver, delta, false)?;
+            if tick >= release + 70 {
+                let mut feet = actor.feet.feet();
+                let a = feet.next().unwrap().sole;
+                let b = feet.next().unwrap().sole;
+                let (rear, front) = if a.z() > b.z() { (a, b) } else { (b, a) };
+                let center = position.z() - assets().mass.centre(&actor.pose).unwrap().z();
+                assert!(
+                    rear.y().abs() < 0.015 && (front.y() - 0.2).abs() < 0.015,
+                    "missing split stance {ticks}, {rear:?} {front:?}"
+                );
+                assert!(
+                    front.z() + 0.02 < center && center < rear.z() - 0.02,
+                    "brake {ticks} at {tick}, projected mass {center} vs {front:?} {rear:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn stride_rates_turn_and_stop_use_resolved_travel() -> Result<()> {
     let (world, mut driver) = level_ground()?;
     let mut actor = Traveller::new(0.);

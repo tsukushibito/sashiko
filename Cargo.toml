@@ -17,6 +17,7 @@ members = [
     "tools/inspector-door",
     "crates/sashiko-animation",
     "crates/sashiko-animation-character",
+    "crates/sashiko-animation-motion-matching",
     "crates/sashiko-jobs",
     "crates/sashiko-heap",
     "tools/jobs-web",

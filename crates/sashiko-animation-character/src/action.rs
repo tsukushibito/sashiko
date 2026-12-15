@@ -241,6 +241,11 @@ impl Character {
     pub fn locomotion(&self) -> &Locomotion {
         &self.locomotion
     }
+    /// Synchronize the gait with a footfall in another clip. Action clocks,
+    /// the simulation tick and already delivered events are unchanged.
+    pub fn align_stride(&mut self, phase: f64) -> Result<(), AnimationError> {
+        self.locomotion.align_phase(phase)
+    }
 
     /// Scale the distance per cycle of a distance-driven gait, e.g. for
     /// shorter sideways steps. This keeps actual speed, blend and action

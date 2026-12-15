@@ -1,12 +1,11 @@
 """Prepare the playable traveller locally. Only use a trusted Mixamo download."""
 
 import argparse
-import json
 from pathlib import Path
 import sys
 import tempfile
 
-from cook import convert, target_spec
+from cook import convert, load_recipe, target_spec
 import encode
 from inputs import HERE, digest, source, verify
 import mixamo
@@ -16,7 +15,7 @@ from retarget import SkeletonProfile
 def prepare(fbx, assets, inputs, fetch):
     if not fbx.is_file() or fbx.suffix.lower() != ".fbx":
         raise ValueError("--mixamo-fbx must point to your skinned Erika Archer FBX")
-    recipe = json.loads((HERE / "recipes.json").read_text("utf8"))
+    recipe = load_recipe(HERE / "recipes.json")
     profiles = recipe["profiles"]
     target = target_spec(recipe, "valley")
     clips = {name: recipe["clips"][name] for name in target["clips"]}

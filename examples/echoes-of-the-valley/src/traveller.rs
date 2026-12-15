@@ -1,11 +1,14 @@
 //! The same settled actor pose is used by replay, direct play and every rendering pass.
 mod assets;
+mod balance;
 mod feet;
 mod stop;
+mod transitions;
 mod turn;
 
 use crate::{dir, wrap};
 use assets::assets;
+use balance::{Balance, Floor};
 use feet::{Stance, Stride};
 use sashiko::space::MotionSettings;
 use sashiko::{
@@ -43,6 +46,20 @@ struct Travel {
     vertical: f32,
 }
 
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn local_vector(vector: Vec3, heading: f32) -> Vec3 {
+    let forward = dir(heading);
+    Vec3::new(
+        vector.dot(Vec3::Y.cross(forward)),
+        vector.y(),
+        vector.dot(forward),
+    )
+}
+
 pub struct Traveller {
     actor: Character,
     base: DirectionalPose,
@@ -54,9 +71,11 @@ pub struct Traveller {
     stop: stop::Stop,
     heading: f32,
     turn: Turn,
+    balance: Balance,
     pose_speed: f32,
     stopped: u8,
     next_foot: Option<usize>,
+    sounded: [bool; 2],
     pub(crate) footprint: Option<Vec3>,
     pub(crate) resonance: f32,
     queued: bool,
@@ -90,17 +109,20 @@ impl Traveller {
         self.heading = -2.31;
     }
 
-    pub(crate) fn new(heading: f32) -> Self {
-        let a = assets();
-        let rig = a.motion.rig();
-        let skeleton = rig.skeleton();
-        let mut pose = PoseWorkspace::all(skeleton);
-        a.motion
+    fn idle(pose: &mut PoseWorkspace) {
+        Self::motions()
             .clip("idle")
             .unwrap()
             .sample_at(0, RATE)
-            .evaluate(&mut pose)
-            .unwrap();
+            .evaluate(pose)
+            .expect("prepared idle on the traveller rig");
+    }
+
+    pub(crate) fn new(heading: f32) -> Self {
+        let a = assets();
+        let skeleton = a.motion.rig().skeleton();
+        let mut pose = PoseWorkspace::all(skeleton);
+        Self::idle(&mut pose);
         Self {
             actor: Character::new(a.gait.restarted(), a.layers.clone()),
             base: DirectionalPose::new(a.field.clone(), RATE, 5),
@@ -112,9 +134,11 @@ impl Traveller {
             feet: a.feet().expect("validated traveller legs"),
             heading,
             turn: Turn::default(),
+            balance: Balance::default(),
             pose_speed: 0.,
             stopped: u8::MAX,
             next_foot: None,
+            sounded: [false; 2],
             footprint: None,
             resonance: 0.,
             queued: false,
@@ -123,6 +147,8 @@ impl Traveller {
         }
     }
     pub fn reset(&mut self, heading: f32) {
+        // The first search after respawning must not see the pre-reset pose.
+        Self::idle(&mut self.pose);
         self.actor.reset();
         self.base.reset();
         self.feet.reset();
@@ -130,10 +156,12 @@ impl Traveller {
         self.stop = stop::Stop::default();
         self.heading = heading;
         self.turn = Turn::default();
+        self.balance = Balance::default();
         self.pose_speed = 0.;
         self.stopped = u8::MAX;
         self.footprint = None;
         self.next_foot = None;
+        self.sounded = [false; 2];
         self.resonance = 0.;
         self.queued = false;
         self.settled = false;
@@ -152,7 +180,7 @@ impl Traveller {
     ) -> Result<bool> {
         let travel = self.travel(world, position, motion, resolved);
         let starting = self.stopped > 0 && travel.speed > 0.;
-        let velocity = self.steer(&travel, motion.facing())?;
+        let velocity = self.steer(&travel, motion)?;
         let (phase, run) = self.advance_clock(
             &travel,
             starting,
@@ -206,7 +234,14 @@ impl Traveller {
         let planar = Vec3::new(resolved.travel.x(), 0., resolved.travel.z()) * RATE.get() as f32;
         self.stop.observe(planar);
         let length = planar.length();
-        let speed = if walking_surface && !rolling && length > 0.1 {
+        // A released capsule can still roll slowly down the edge it stopped
+        // against. Don't switch back to a backwards gait on that residual
+        // motion or restart a climb when the toe next brushes the riser.
+        let settling = motion.desired_velocity() == Vec3::ZERO
+            && !self.stop.planned()
+            && !rising
+            && length < 0.40;
+        let speed = if walking_surface && !rolling && length > 0.1 && !settling {
             length
         } else {
             0.
@@ -222,7 +257,7 @@ impl Traveller {
         }
     }
 
-    fn steer(&mut self, travel: &Travel, facing: f32) -> Result<[f32; 2]> {
+    fn steer(&mut self, travel: &Travel, motion: &ThirdPerson) -> Result<[f32; 2]> {
         let Travel {
             speed,
             grounded,
@@ -230,14 +265,12 @@ impl Traveller {
             planar,
             ..
         } = *travel;
-        let steering = &assets().steering;
         self.turn.advance(
-            steering,
             &mut self.heading,
-            facing,
-            grounded,
-            rolling,
-            speed,
+            &self.pose,
+            motion,
+            travel,
+            self.balance.support,
         )?;
         let forward = dir(self.heading);
         self.stopped = if speed == 0. && grounded && !rolling && !self.turn.active() {
@@ -279,6 +312,11 @@ impl Traveller {
             &[]
         };
         let mut events = [Notification::MovementMarker(0); 8];
+        let alignment = self.turn.alignment();
+        if let Some((phase, landing)) = alignment {
+            self.actor.align_stride(phase)?;
+            self.next_foot = Some(landing);
+        }
         self.actor
             .set_stride_scale(Stride::scale(planar, dir(facing)))?;
         let result = self
@@ -286,7 +324,9 @@ impl Traveller {
             .advance(self.actor.tick() + 1, speed, requests, &mut events)?;
         let (phase, _, run) = self.actor.locomotion().sample();
         self.resonance = (self.resonance - 1. / 12.).max(0.);
-        if starting {
+        // At spawn the first supporting leg has not landed yet. From an
+        // established idle stance only the moving leg makes a new sound.
+        if starting && (alignment.is_none() || self.feet.feet().all(|f| f.target.is_none())) {
             self.next_foot = Some(usize::from(phase >= 0.5));
         }
         for event in &events[..result.notifications] {
@@ -297,6 +337,9 @@ impl Traveller {
                 Notification::ActionMarker(_, 3) => self.resonance = 1.,
                 _ => {}
             }
+        }
+        if self.turn.leaving_stride() {
+            self.next_foot = None;
         }
         Ok((phase, run))
     }
@@ -324,6 +367,15 @@ impl Traveller {
             .advance(pose_velocity, !in_flight, vertical, phase)?;
         self.turn.pose(&assets().steering, base, &mut self.local)?;
         self.actor.apply_layers(&mut self.local)?;
+        let height = self.local.translation(0).unwrap()[1];
+        let offset = self.balance.advance(
+            travel,
+            self.turn.residual,
+            height,
+            self.turn.transfer_speed(),
+        );
+        self.local
+            .translate_local(0, local_vector(offset, self.heading).to_array())?;
         self.local.sample().evaluate(&mut self.pose)?;
         Ok(())
     }
@@ -331,18 +383,41 @@ impl Traveller {
     fn place_feet(&mut self, world: &PhysicsWorld, position: Vec3, gait: &Stride) -> Result<()> {
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
-        let footbases = self
+        let mut footbases = self
             .stance
             .each_ref()
             .map(|s| s.footbase(&self.pose, frame, gait));
+        let mut floors = [Floor::default(); 2];
         self.feet.advance(&mut self.pose, frame, |leg, p| {
-            footbases[leg].as_ref()?.target(
+            let foot = footbases[leg].as_mut()?;
+            if gait.supported && !self.stop.planned() {
+                self.turn.foot(leg, foot, p - position);
+                self.balance.swing(
+                    leg,
+                    p - position,
+                    foot,
+                    self.turn.active().then(|| frame.transform_vector(Vec3::X)),
+                );
+                if let Some(rest) = &mut foot.rest {
+                    rest.trailing = leg == self.balance.rear;
+                }
+            }
+            let target = foot.target(
                 p,
                 world,
                 &mut self.tracks[leg],
                 self.stop.placement(leg, position),
-            )
+            )?;
+            floors[leg].observe(target);
+            Some(target)
         })?;
+        if gait.supported {
+            for (track, foot) in self.tracks.iter_mut().zip(self.feet.feet()) {
+                track.placed(foot.sole);
+            }
+            self.balance
+                .observe(&self.pose, frame, &self.feet, floors, self.stopped);
+        }
         Ok(())
     }
 
@@ -350,12 +425,19 @@ impl Traveller {
         self.footprint = None;
         if speed == 0. {
             self.next_foot = None;
-        } else if let Some(index) = self.next_foot
-            && let Some(foot) = self.feet.feet().nth(index)
-            && foot.target.is_some()
-        {
-            self.footprint = Some(foot.sole);
-            self.next_foot = None;
+        }
+        for (index, foot) in self.feet.feet().enumerate() {
+            if foot.target.is_none() {
+                self.sounded[index] = false;
+            } else if self.next_foot == Some(index) {
+                // A one-shot landing and the next loop marker may describe
+                // the same pin. Only lift-off can arm this foot again.
+                if !self.sounded[index] {
+                    self.footprint = Some(foot.sole);
+                    self.sounded[index] = true;
+                }
+                self.next_foot = None;
+            }
         }
         self.footprint.is_some()
     }

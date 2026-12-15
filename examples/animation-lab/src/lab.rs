@@ -158,6 +158,7 @@ impl<'a> Actor<'a> {
                     max_shift: 0.16,
                     max_tilt: 0.22,
                     max_lock_distance: 0.46,
+                    max_lock_angle: std::f32::consts::PI,
                     release_ticks: 4,
                 },
                 &legs,

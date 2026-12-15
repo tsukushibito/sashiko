@@ -18,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct Assets {
     pub(super) motion: MotionSet,
     pub(super) steering: Steering,
+    pub(super) mass: sashiko::animation::balance::MassDistribution,
     pub(super) gait: Locomotion,
     pub(super) field: Arc<DirectionalSet>,
     pub(super) layers: Arc<ActionSet>,
@@ -27,7 +28,8 @@ pub(super) struct Assets {
 }
 
 static SET: OnceLock<Assets> = OnceLock::new();
-pub(super) const SAMPLE_LIMIT: usize = 100_000;
+// 1,827 frames on the 67-joint local rig. Bound decoded samples at import.
+pub(super) const SAMPLE_LIMIT: usize = 140_000;
 
 pub(super) fn assets() -> &'static Assets {
     SET.get_or_init(|| {
@@ -43,17 +45,17 @@ pub(super) fn assets() -> &'static Assets {
 }
 
 impl Assets {
+    fn reference() -> Result<MotionManifest> {
+        MotionManifest::parse(include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")))
+    }
+
     fn simulation() -> Result<MotionSet> {
-        AnimationLibrary::new(SAMPLE_LIMIT).prepare(
-            &MotionManifest::parse(include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")))?,
-            &[],
-            embedded,
-        )
+        AnimationLibrary::new(SAMPLE_LIMIT).prepare(&Self::reference()?, &[], embedded)
     }
 
     #[cfg(any(test, all(windows, feature = "desktop")))]
     pub(super) fn playable(folder: &std::path::Path) -> Result<Self> {
-        let reference = Self::simulation()?;
+        let reference = Self::reference()?;
         let names = reference.names().collect::<Vec<_>>();
         let motion =
             AnimationLibrary::new(SAMPLE_LIMIT).open(&folder.join("traveller.json"), &names)?;
@@ -63,7 +65,7 @@ impl Assets {
         // Validate the gameplay clock once, before publishing the set. Retargeting
         // can change limb lengths and root travel, never dodge distance or events.
         for name in names {
-            let expected = reference.clip(name)?.timeline();
+            let expected = reference.timeline(name, embedded)?;
             let actual = motion.clip(name)?.timeline();
             if actual.sample_rate() != RATE
                 || actual.frames() != expected.frames()
@@ -187,16 +189,18 @@ impl Assets {
         }
         let left = Stance::load(&motion, legs[0].tip, "toe_l")?;
         let right = Stance::load(&motion, legs[1].tip, "toe_r")?;
+        let gait = Locomotion::new(gaits).with_stride(&[
+            (0., 0.32),
+            (WALK, 1.40),
+            (EASY_RUN, 1.65),
+            (settings.walk, 2.38),
+            (settings.run, 4.0),
+        ])?;
         let prepared = Self {
-            steering: Steering::load(&motion)?,
+            steering: Steering::load(&motion, &gait)?,
+            mass: super::balance::distribution(&motion)?,
             motion,
-            gait: Locomotion::new(gaits).with_stride(&[
-                (0., 0.32),
-                (WALK, 1.40),
-                (EASY_RUN, 1.65),
-                (settings.walk, 2.38),
-                (settings.run, 4.0),
-            ])?,
+            gait,
             field,
             layers,
             legs,
@@ -214,10 +218,12 @@ impl Assets {
             self.motion.rig(),
             PlantSettings {
                 pelvis: 0,
-                max_shift: 0.20,
+                // One 20 cm riser plus flexion for the lower knee.
+                max_shift: 0.235,
                 // Keep the authored spine angle when the support foot changes.
                 max_tilt: 0.,
                 max_lock_distance: 0.43,
+                max_lock_angle: 0.55,
                 release_ticks: 4,
             },
             &self.legs,

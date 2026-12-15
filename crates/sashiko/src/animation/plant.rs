@@ -41,6 +41,10 @@ pub struct PlantSettings {
     pub max_shift: f32,
     pub max_tilt: f32,
     pub max_lock_distance: f32,
+    /// Max rotation away from the ground-aligned rest pose in radians.
+    /// During a rolling stance the sole can pivot in place beyond this
+    /// angle. Use PI for a rigid orientation. [FootTarget::Plant] is rigid.
+    pub max_lock_angle: f32,
     pub release_ticks: u16,
 }
 
@@ -54,12 +58,23 @@ pub struct FootSupport<K> {
     pub normal: Vec3,
 }
 
+/// Animated world-space footprint before IK. The two endpoints and the
+/// lateral half-width span the bottom of the shoe.
+#[derive(Clone, Copy)]
+pub struct SoleBounds {
+    pub heel: Vec3,
+    pub toe: Vec3,
+    pub half_width: Vec3,
+}
+
 /// Blend a rolling foot into a flat stance on the current surface.
 /// The support point is the sole position for full contact. A weight of
 /// one pins it to the body. Smaller weights still follow the terrain.
 #[derive(Clone, Copy)]
 pub struct FootContact<K> {
     pub support: FootSupport<K>,
+    /// Keep the interpolated sole above the support plane during release.
+    pub bounds: Option<SoleBounds>,
     pub weight: f32,
     /// Preferred downward pelvis offset in metres, before reach correction.
     pub compression: f32,
@@ -159,22 +174,83 @@ struct Anchor<K> {
     rotation: Quat,
 }
 
+struct Clearance {
+    heel: V,
+    toe: V,
+    width: V,
+    point: V,
+    normal: V,
+}
+
+impl Clearance {
+    fn new<K>(
+        actor: Frame,
+        ankle: V,
+        bounds: SoleBounds,
+        support: &FootSupport<K>,
+    ) -> Option<Self> {
+        let n = v(support.normal);
+        if !n.is_finite() || n.y <= 0.5 {
+            return None;
+        }
+        let guard = Self {
+            heel: actor.local(v(bounds.heel)) - ankle,
+            toe: actor.local(v(bounds.toe)) - ankle,
+            width: actor.r.conjugate() * v(bounds.half_width),
+            point: actor.local(v(support.point)),
+            normal: actor.r.conjugate() * (n / n.y),
+        };
+        (guard.heel.is_finite()
+            && guard.toe.is_finite()
+            && guard.width.is_finite()
+            && guard.point.is_finite())
+        .then_some(guard)
+    }
+
+    // A spherical interpolation of orientations and a linear interpolation
+    // of ankles can send the toe through the plane between two clear poses.
+    fn lift(&self, goal: V, rotation: Quat) -> f32 {
+        let n = rotation.conjugate() * self.normal;
+        let low = self.heel.dot(n).min(self.toe.dot(n)) - self.width.dot(n).abs();
+        ((self.point - goal).dot(self.normal) - low).max(0.)
+    }
+}
+
+#[derive(Default)]
+struct SampledLeg {
+    hip: V,
+    knee: V,
+    ankle: Mat4,
+    sole: V,
+}
+
+struct Contact<K> {
+    surface: FootSupport<K>,
+    // None for a rigid plant. A rolling plant can blend in and flex the knee.
+    blend: Option<(f32, f32)>,
+}
+
 struct Leg<K> {
     chain: LegChain,
     sole: V,
     rest_rotation: Quat,
+    min_lock_dot: f32,
     anchor: Option<Anchor<K>>,
     lift: u16,
     roll: Option<Frame>,
+    clearance: Option<Clearance>,
     compression: Option<f32>,
     exhausted: bool,
+    retained: bool,
     // Slip since pinning, projected onto the current plane during release.
     drift: V,
+    // The foot can still be facing the previous direction at toe-off.
+    planted_rotation: Quat,
     // Cached correction fades after lift-off. Never chase a stale body.
     offset: V,
     turn: Quat,
     result: PlantedFoot,
-    sampled: [V; 4],
+    sampled: SampledLeg,
 }
 
 pub struct FootPlacement<K> {
@@ -200,6 +276,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
             || !(0.0..=std::f32::consts::FRAC_PI_2).contains(&settings.max_tilt)
             || !settings.max_lock_distance.is_finite()
             || settings.max_lock_distance <= 0.
+            || !(0.0..=std::f32::consts::PI).contains(&settings.max_lock_angle)
         {
             return Err(Invalid("invalid foot placement settings"));
         }
@@ -248,16 +325,20 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 chain,
                 sole,
                 rest_rotation,
+                min_lock_dot: (0.5 * settings.max_lock_angle).cos(),
                 anchor: None,
                 lift: 0,
                 roll: None,
+                clearance: None,
                 compression: None,
                 exhausted: false,
+                retained: false,
                 drift: V::ZERO,
+                planted_rotation: Quat::IDENTITY,
                 offset: V::ZERO,
                 turn: Quat::IDENTITY,
                 result: PlantedFoot::default(),
-                sampled: [V::ZERO; 4],
+                sampled: SampledLeg::default(),
             });
         }
         Ok(Self {
@@ -292,9 +373,11 @@ impl<K: Copy + Eq> FootPlacement<K> {
             leg.anchor = None;
             leg.lift = 0;
             leg.roll = None;
+            leg.clearance = None;
             leg.compression = None;
             leg.exhausted = false;
             leg.drift = V::ZERO;
+            leg.planted_rotation = Quat::IDENTITY;
             leg.offset = V::ZERO;
             leg.turn = Quat::IDENTITY;
             leg.result = PlantedFoot::default();
@@ -327,51 +410,26 @@ impl<K: Copy + Eq> FootPlacement<K> {
         for leg in &mut self.legs {
             let [a, b, c] = leg.chain.joints;
             let end = joint(c)?;
-            leg.sampled = [
-                pos(joint(a)?),
-                pos(joint(b)?),
-                pos(end),
-                end.transform_point3(leg.sole),
-            ];
+            leg.sampled = SampledLeg {
+                hip: pos(joint(a)?),
+                knee: pos(joint(b)?),
+                ankle: end,
+                sole: end.transform_point3(leg.sole),
+            };
         }
         let mut normals = V::ZERO;
+        let mut terrain = V::ZERO;
         let mut support = SupportPitch::default();
         for (i, leg) in self.legs.iter_mut().enumerate() {
-            let end = joint(leg.chain.joints[2])?;
-            let sole = leg.sampled[3];
-            let world = actor.point(sole);
-            leg.roll = None;
-            leg.compression = None;
-            let mut blend = None;
-            let hit = match probe(i, vec3(world)) {
-                Some(FootTarget::Plant(hit)) => Some(hit),
-                Some(FootTarget::Roll {
-                    pivot,
-                    rotation,
-                    translation,
-                    contact,
-                }) if v(translation).is_finite()
-                    && v(pivot).distance(world) <= settings.max_lock_distance =>
-                {
-                    let from = actor.local(v(pivot));
-                    let delta = v(translation).clamp_length_max(settings.max_lock_distance);
-                    let r = actor.r.conjugate() * Quat::from_array(rotation.into()) * actor.r;
-                    leg.roll = Some(Frame::pivot(
-                        from,
-                        from + actor.r.conjugate() * delta,
-                        r.normalize(),
-                    ));
-                    contact.and_then(|contact| {
-                        if !contact.weight.is_finite() || !contact.compression.is_finite() {
-                            return None;
-                        }
-                        blend = Some((contact.weight.clamp(0., 1.), contact.compression.max(0.)));
-                        Some(contact.support)
-                    })
+            let world = actor.point(leg.sampled.sole);
+            let contact = leg.contact(actor, world, settings, probe(i, vec3(world)));
+            if let Some(hit) = &contact {
+                let n = v(hit.surface.normal);
+                if n.is_finite() && n.y > 0. {
+                    terrain += n;
                 }
-                _ => None,
-            };
-            let normal = leg.update_anchor(actor, end, hit, settings, blend, self.shift);
+            }
+            let normal = leg.update_anchor(actor, contact, settings, self.shift);
             if let Some(n) = normal {
                 normals += n;
                 if self.settings.max_tilt > 0.
@@ -381,10 +439,16 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 }
             }
         }
-        let body = self.body(actor, pelvis, support, normals);
+        let body = self.body(actor, pelvis, support, normals, terrain);
         body.write(&mut self.layer, 0)?;
         for (i, leg) in self.legs.iter_mut().enumerate() {
-            let [hip, knee, ankle, sole] = leg.sampled;
+            let SampledLeg {
+                hip,
+                knee,
+                ankle,
+                sole,
+            } = leg.sampled;
+            let ankle = pos(ankle);
             let slot = 1 + i * 3;
             let mut result = [body; 3];
             if leg.result.weight > 0. || leg.roll.is_some() {
@@ -402,7 +466,14 @@ impl<K: Copy + Eq> FootPlacement<K> {
         self.layer.apply(pose)
     }
 
-    fn body(&mut self, actor: Frame, pelvis: V, support: SupportPitch, normals: V) -> Frame {
+    fn body(
+        &mut self,
+        actor: Frame,
+        pelvis: V,
+        support: SupportPitch,
+        normals: V,
+        terrain: V,
+    ) -> Frame {
         let settings = self.settings;
         let mut tilt = Quat::IDENTITY;
         if settings.max_tilt > 0.
@@ -427,7 +498,10 @@ impl<K: Copy + Eq> FootPlacement<K> {
             if leg.anchor.is_none() && leg.compression.is_none() {
                 continue;
             }
-            let [hip, knee, ankle, _] = leg.sampled;
+            let SampledLeg {
+                hip, knee, ankle, ..
+            } = leg.sampled;
+            let ankle = pos(ankle);
             let reach = hip.distance(knee) + knee.distance(ankle);
             let d = leg.goal(ankle, base) - base.point(hip);
             let extent = (reach * reach - d.x * d.x - d.z * d.z).max(0.).sqrt();
@@ -439,11 +513,11 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 sink = sink.min(limit);
             }
         }
-        self.adjust_height(actor.p, sink, rigid);
+        self.adjust_height(actor.p, sink, rigid, terrain);
         Frame::pivot(pelvis, pelvis + V::Y * self.shift, self.tilt)
     }
 
-    fn adjust_height(&mut self, position: V, sink: f32, rigid: bool) {
+    fn adjust_height(&mut self, position: V, sink: f32, rigid: bool, terrain: V) {
         let settings = self.settings;
         let previous = self.previous_base.take();
         if rigid {
@@ -461,7 +535,15 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 // clip keeps its own vertical arc.
                 if let Some(last) = previous {
                     let travel = position - last;
-                    let limit = 0.005 + 0.40 * travel.x.hypot(travel.z);
+                    // A steep continuous ramp can exceed the default rise
+                    // budget on every tick. Include the measured plane travel
+                    // so a long downhill run cannot accumulate upward drift.
+                    let along = if terrain.y > 0. {
+                        -(travel.x * terrain.x + travel.z * terrain.z) / terrain.y
+                    } else {
+                        0.
+                    };
+                    let limit = 0.005 + (0.40 * travel.x.hypot(travel.z)).max(along.abs());
                     let still = self.shift - travel.y;
                     next = next.clamp(still - limit, still + limit);
                 }
@@ -499,16 +581,71 @@ impl SupportPitch {
 }
 
 impl<K: Copy + Eq> Leg<K> {
+    fn contact(
+        &mut self,
+        actor: Frame,
+        sole: V,
+        settings: PlantSettings,
+        target: Option<FootTarget<K>>,
+    ) -> Option<Contact<K>> {
+        self.roll = None;
+        self.clearance = None;
+        self.compression = None;
+        let (pivot, rotation, translation, contact) = match target? {
+            FootTarget::Plant(surface) => {
+                return Some(Contact {
+                    surface,
+                    blend: None,
+                });
+            }
+            FootTarget::Roll {
+                pivot,
+                rotation,
+                translation,
+                contact,
+            } => (pivot, rotation, translation, contact),
+        };
+        let limit = settings.max_lock_distance;
+        if !v(translation).is_finite() || !v(pivot).is_finite() || v(pivot).distance(sole) > limit {
+            return None;
+        }
+        let from = actor.local(v(pivot));
+        let delta = v(translation).clamp_length_max(limit);
+        let r = actor.r.conjugate() * Quat::from_array(rotation.into()) * actor.r;
+        self.roll = Some(Frame::pivot(
+            from,
+            from + actor.r.conjugate() * delta,
+            r.normalize(),
+        ));
+        // Even in flight the free roll above can lift a swinging shoe. A
+        // separate surface is only needed for attaching a weighted contact.
+        let c = contact?;
+        if !c.weight.is_finite() || !c.compression.is_finite() {
+            return None;
+        }
+        if let Some(bounds) = c.bounds
+            && c.weight > 0.
+        {
+            self.clearance = Clearance::new(actor, pos(self.sampled.ankle), bounds, &c.support);
+        }
+        Some(Contact {
+            surface: c.support,
+            blend: Some((c.weight.clamp(0., 1.), c.compression.max(0.))),
+        })
+    }
+
     fn update_anchor(
         &mut self,
         actor: Frame,
-        end: Mat4,
-        support: Option<FootSupport<K>>,
+        contact: Option<Contact<K>>,
         settings: PlantSettings,
-        blend: Option<(f32, f32)>,
         shift: f32,
     ) -> Option<V> {
-        let sole = actor.point(self.sampled[3]);
+        self.retained = self.anchor.is_some();
+        let end = self.sampled.ankle;
+        let sole = actor.point(self.sampled.sole);
+        let blend = contact.as_ref().and_then(|h| h.blend);
+        let support = contact.map(|h| h.surface);
         self.result.target = None;
         self.result.limited = false;
         if blend.is_none_or(|(weight, _)| weight == 0.) {
@@ -560,7 +697,20 @@ impl<K: Copy + Eq> Leg<K> {
                     && (blend.is_none() || (pinned - point).dot(n).abs() < 0.006)
                 {
                     point = pinned;
-                    flat = (actor.r.conjugate() * surface.r * lock.rotation).normalize();
+                    self.planted_rotation = (surface.r * lock.rotation).normalize();
+                    flat = (actor.r.conjugate() * self.planted_rotation).normalize();
+                    // Pivot on the planted point before a turning hip can
+                    // wind up the ankle and snap it straight at toe-off.
+                    if blend.is_some() && flat.dot(rest).abs() < self.min_lock_dot {
+                        let angle = flat.angle_between(rest);
+                        if angle > settings.max_lock_angle {
+                            flat = rest
+                                .slerp(flat, settings.max_lock_angle / angle)
+                                .normalize();
+                            self.planted_rotation = actor.r * flat;
+                            lock.rotation = surface.r.conjugate() * self.planted_rotation;
+                        }
+                    }
                     self.drift = actor.r.conjugate() * (point - v(hit.point));
                     self.lift = settings.release_ticks;
                     self.result.target = Some(vec3(point));
@@ -573,12 +723,19 @@ impl<K: Copy + Eq> Leg<K> {
             if self.result.target.is_some() || (blend.is_some() && nearby) {
                 if blend.is_some() && self.result.target.is_none() {
                     self.lift = self.lift.saturating_sub(1);
-                    let w = self.release(settings);
-                    let lateral = self.drift - local_normal * self.drift.dot(local_normal);
-                    if let Some(roll) = &mut self.roll {
-                        roll.p += lateral * w;
+                    if self.lift > 0 {
+                        let w = self.release(settings);
+                        let lateral = self.drift - local_normal * self.drift.dot(local_normal);
+                        if let Some(roll) = &mut self.roll {
+                            roll.p += lateral * w;
+                        }
+                        point += actor.r * lateral * w;
+                        // Fade the released orientation as well as the point.
+                        // Otherwise one tick can rotate the toes by a quarter
+                        // turn while nearly all the weight is still on them.
+                        let last = (actor.r.conjugate() * self.planted_rotation).normalize();
+                        flat = flat.slerp(last, w).normalize();
                     }
-                    point += actor.r * lateral * w;
                 }
                 self.turn = (flat * current.conjugate()).normalize();
                 self.offset =
@@ -607,7 +764,13 @@ impl<K: Copy + Eq> Leg<K> {
         // Shorten the step along its own support plane before
         // pinning. Radial clamping alone lifts a downhill toe.
         let ankle = point - rotation * end.transform_vector3(self.sole);
-        let [hip, knee, foot, _] = self.sampled;
+        let SampledLeg {
+            hip,
+            knee,
+            ankle: foot,
+            ..
+        } = self.sampled;
+        let foot = pos(foot);
         let reach = hip.distance(knee) + knee.distance(foot) - 0.002;
         let d = ankle - hip - V::Y * shift;
         let tangent = d - normal * d.dot(normal);
@@ -639,9 +802,10 @@ impl<K: Copy + Eq> Leg<K> {
         if self.compression.is_some() && self.result.target.is_some() {
             let reach = hip.distance(knee) + knee.distance(ankle);
             if (ankle + self.offset).distance(a) > reach {
-                // A receding support or rising body can exhaust an existing
-                // lock. Wait for the next stance before acquiring another.
-                self.exhausted = true;
+                // A receding support can exhaust an existing lock. A first
+                // landing can still be waiting for the pelvis to descend and
+                // has no previous fixed point to abandon.
+                self.exhausted = self.retained;
                 self.anchor = None;
                 self.result.target = None;
                 self.lift = self.lift.saturating_sub(1);
@@ -650,7 +814,14 @@ impl<K: Copy + Eq> Leg<K> {
         }
         let w = self.result.weight;
         let free = self.roll.unwrap_or(body);
-        let goal = self.goal(ankle, body);
+        let rotation = free.r.slerp(self.turn, w).normalize();
+        let mut goal = self.goal(ankle, body);
+        if w > 0.
+            && w < 1.
+            && let Some(bounds) = &self.clearance
+        {
+            goal.y += bounds.lift(goal, rotation).min(settings.max_lock_distance);
+        }
         let leg = LegIk::new(hip.distance(knee), knee.distance(ankle)).ok()?;
         let axis = (goal - a).try_normalize()?;
         // Transport the sampled bend plane to the new axis. Projecting
@@ -674,7 +845,7 @@ impl<K: Copy + Eq> Leg<K> {
         Some([
             Frame::pivot(hip, a, arc(knee - hip, b - a)?),
             Frame::pivot(knee, b, arc(ankle - knee, c - b)?),
-            Frame::pivot(ankle, c, free.r.slerp(self.turn, w).normalize()),
+            Frame::pivot(ankle, c, rotation),
         ])
     }
 }
