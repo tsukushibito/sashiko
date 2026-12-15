@@ -224,13 +224,14 @@ pub(super) struct ResidentSurfacePage {
 
 pub(super) enum SurfaceImage {
     Fixed(sashiko_renderer_core::runtime::ManagedImage),
+    Mip(sashiko_renderer_core::runtime::ManagedImage),
     Virtual(crate::material::StreamingImage),
 }
 
 impl SurfaceImage {
     pub fn snapshot(&self) -> sashiko_renderer_core::graph::ImportImage {
         match self {
-            Self::Fixed(image) => image.snapshot().clone(),
+            Self::Fixed(image) | Self::Mip(image) => image.snapshot().clone(),
             Self::Virtual(image) => image.snapshot(),
         }
     }

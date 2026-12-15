@@ -352,6 +352,49 @@ impl Materials {
     pub fn create_pbr(&mut self, params: PbrParams) -> Result<MaterialHandle, GraphError> {
         Ok(self.insert(Arc::new(MaterialInstance::Pbr(PbrMaterial::new(params)?))))
     }
+    /// Rebind conventional mip chains without invalidating a prepared uniform.
+    /// A live snapshot pins this revision. Retry after its last consumer or
+    /// create a separate material at an asset change boundary.
+    pub fn rebind_mips(
+        &mut self,
+        handle: MaterialHandle,
+        replacements: MaterialTextures<Option<MaterialTexture>>,
+    ) -> Result<(), GraphError> {
+        let entry = self.entries.get_mut(&handle).ok_or_else(invalid_handle)?;
+        let MaterialInstance::Pbr(material) = Arc::get_mut(entry)
+            .ok_or_else(|| GraphError::invalid_input("material revision is still shared"))?
+        else {
+            return Err(GraphError::invalid_input("expected PBR material"));
+        };
+        let maps = &mut material.textures;
+        let updates = [
+            (&mut maps.base_color, replacements.base_color),
+            (&mut maps.normal, replacements.normal),
+            (&mut maps.orm, replacements.orm),
+            (&mut maps.emissive, replacements.emissive),
+        ];
+        for (old, new) in &updates {
+            let Some(new) = new else { continue };
+            let Some(old) = old.as_ref() else {
+                return Err(GraphError::invalid_input("missing mip chain"));
+            };
+            let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&old.image, &new.image) else {
+                return Err(GraphError::invalid_input("expected ordinary mip chains"));
+            };
+            if a.desc().format != b.desc().format {
+                return Err(GraphError::invalid_input("mip chain format changed"));
+            }
+            new.validate()?;
+        }
+        for (old, new) in updates {
+            if new.is_some() {
+                *old = new;
+            }
+        }
+        self.bump_revision(handle);
+        Ok(())
+    }
+
     pub fn create_resident_pbr(&mut self, pbr: PbrMaterial) -> MaterialHandle {
         self.insert(Arc::new(MaterialInstance::Pbr(pbr)))
     }
