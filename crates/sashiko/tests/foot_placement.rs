@@ -1,7 +1,7 @@
 #![cfg(all(feature = "animation", feature = "physics"))]
 use sashiko::{
     animation::{
-        AnimationLibrary, FootPlacement, FootSupport, FootTarget, LegChain, MotionSet,
+        AnimationLibrary, FootContact, FootPlacement, FootSupport, FootTarget, LegChain, MotionSet,
         PlantSettings, PoseWorkspace,
     },
     math::{Pose3, Rotation3, Vec3},
@@ -119,7 +119,8 @@ fn rolling_foot_follows_height_for_one_tick_without_locking_or_flattening() -> R
             height.map(|height| FootTarget::Roll {
                 pivot: point,
                 rotation: Rotation3::IDENTITY,
-                height,
+                translation: Vec3::Y * height,
+                contact: None,
             })
         })?;
         let foot = placement.feet().next().unwrap();
@@ -129,6 +130,100 @@ fn rolling_foot_follows_height_for_one_tick_without_locking_or_flattening() -> R
         assert_eq!(placement.pelvis_shift(), 0.);
         assert_eq!(placement.body_tilt(), 0.);
         assert_eq!(&pose.joint(ankle).unwrap()[..3], &before[..3]);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unreachable_rolling_lock_releases_until_the_next_stance() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (_, id) = world.add_box(Pose3::IDENTITY, Vec3::new(1., 0.1, 1.), BodyKind::Fixed)?;
+    let mut previous = 1.;
+    for tick in 0..8 {
+        set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+        // The platform drops out of reach, then immediately comes back.
+        let travel = if tick == 1 { -0.36 } else { 0. };
+        placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
+            Some(FootTarget::Roll {
+                pivot: sole,
+                rotation: Rotation3::IDENTITY,
+                translation: Vec3::Y * 0.02,
+                contact: Some(FootContact {
+                    support: FootSupport {
+                        id,
+                        pose: Pose3::from_translation(Vec3::Y * travel),
+                        point: sole + Vec3::Y * (0.02 + travel),
+                        normal: Vec3::Y,
+                    },
+                    weight: if tick == 6 { 0. } else { 1. },
+                    compression: 0.,
+                }),
+            })
+        })?;
+        let foot = placement.feet().next().unwrap();
+        assert_eq!(
+            foot.target.is_some(),
+            matches!(tick, 0 | 7),
+            "{tick} {foot:?}"
+        );
+        if (1..=3).contains(&tick) {
+            assert!(foot.weight > 0. && foot.weight < previous);
+        } else if (4..=6).contains(&tick) {
+            assert_eq!(foot.weight, 0.);
+        }
+        previous = foot.weight;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_releasing_boot_follows_the_new_height_and_keeps_the_authored_roll() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let (_, id) = world.add_box(
+        Pose3::from_translation(-Vec3::Y * 0.1),
+        Vec3::new(1., 0.1, 1.),
+        BodyKind::Fixed,
+    )?;
+    let mut pinned = None;
+    for (tick, weight) in [0., 0.5, 1., 1., 0.5, 0.].into_iter().enumerate() {
+        set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+        let actor = Pose3::from_translation(Vec3::Z * (tick as f32 * 0.01));
+        let mut expected = Vec3::ZERO;
+        let rise = if tick >= 4 { 0.12 } else { 0.02 };
+        placement.advance(&mut pose, actor, |_, sole| {
+            expected = sole + Vec3::Y * rise;
+            Some(FootTarget::Roll {
+                pivot: sole,
+                rotation: Rotation3::from_axis_angle(Vec3::X, 0.2).unwrap(),
+                translation: Vec3::Y * rise,
+                contact: Some(FootContact {
+                    support: FootSupport {
+                        id,
+                        pose: Pose3::IDENTITY,
+                        point: expected,
+                        normal: Vec3::Y,
+                    },
+                    weight,
+                    compression: 0.,
+                }),
+            })
+        })?;
+        let foot = placement.feet().next().unwrap();
+        assert_eq!(foot.weight, weight);
+        assert!(
+            (foot.sole.y() - expected.y()).abs() < 0.002,
+            "{tick} {foot:?}"
+        );
+        if weight == 1. {
+            let anchor = *pinned.get_or_insert(foot.target.unwrap());
+            assert!((foot.sole - anchor).length() < 1e-5);
+        } else {
+            assert!(foot.target.is_none());
+        }
     }
     Ok(())
 }
@@ -150,7 +245,8 @@ fn heel_roll_uses_the_world_pivot_even_when_the_actor_turns() -> Result<()> {
         Some(FootTarget::Roll {
             pivot,
             rotation,
-            height: 0.03,
+            translation: Vec3::Y * 0.03,
+            contact: None,
         })
     })?;
     let foot = placement.feet().next().unwrap();

@@ -1,11 +1,14 @@
 //! The same settled actor pose is used by replay, direct play and every rendering pass.
+mod feet;
 mod turn;
+
+use feet::{Stance, Stride, Track};
 
 use crate::{dir, wrap};
 use sashiko::{
     animation::{
-        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, FootTarget, JointMask,
-        LegChain, LocalBuffer, MotionManifest, MotionSet, PlantSettings, PoseWorkspace,
+        AnimationLibrary, FootPlacement, JointMask, LegChain, LocalBuffer, MotionManifest,
+        MotionSet, PlantSettings, PoseWorkspace,
         character::{
             Action, ActionClip, ActionSet, AirClips, Character, DirectionalPose, DirectionalSet,
             Gaits, Interrupt, Locomotion, Notification, Slot, TravelState,
@@ -31,183 +34,6 @@ const EASY_RUN: f32 = 2.05;
 const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-/// A shorter side step releases its trailing foot sooner. Resolve the
-/// authored intervals once per endpoint and blend during diagonal travel.
-struct Stance {
-    toe: usize,
-    toe_height: f32,
-    heel: ContactWindow,
-    forefoot: ContactWindow,
-    walk: ContactWindow,
-    back: ContactWindow,
-    side: [ContactWindow; 2],
-    run: ContactWindow,
-    retreat: ContactWindow,
-    strafe: [ContactWindow; 2],
-    sprint: ContactWindow,
-}
-
-impl Stance {
-    fn load(set: &MotionSet, tip: usize, toe: &str) -> Result<Self> {
-        let toe = set.endpoint(toe)?;
-        let contact = |name| -> Result<ContactWindow> {
-            set.clip(name)?
-                .timeline()
-                .contact(tip)
-                .ok_or_else(|| format!("missing foot contact for {name}").into())
-        };
-        let heel = contact("stroll")?;
-        let forefoot = set
-            .clip("stroll")?
-            .timeline()
-            .contact(toe)
-            .ok_or("missing walking footbase, regenerate the traveller")?;
-        let land = (forefoot.start - heel.start).rem_euclid(1.);
-        let flat = heel.duration - land;
-        if !(land > 0. && flat > 0. && flat < forefoot.duration && land + forefoot.duration < 1.) {
-            return Err("invalid heel and toe contact order".into());
-        }
-        Ok(Self {
-            toe,
-            toe_height: set.rig().bind_matrix(toe).ok_or("missing toe joint")?[3][1],
-            heel,
-            forefoot,
-            walk: ContactWindow {
-                start: forefoot.start,
-                duration: flat,
-            },
-            back: contact("back")?,
-            side: [contact("left")?, contact("right")?],
-            run: contact("run")?,
-            retreat: contact("retreat")?,
-            strafe: [contact("strafe_l")?, contact("strafe_r")?],
-            sprint: contact("sprint")?,
-        })
-    }
-
-    fn blended(&self, [x, z]: [f32; 2], speed: f32, sprint: f32) -> ContactWindow {
-        let run = ((speed - WALK) / (EASY_RUN - WALK)).clamp(0., 1.);
-        let side = usize::from(x < 0.);
-        let lateral = (x.abs() / speed.max(0.1)).min(1.);
-        let forward = if z < 0. {
-            self.back.lerp(self.retreat, run)
-        } else {
-            self.walk.lerp(self.run, run).lerp(self.sprint, sprint)
-        };
-        forward.lerp(self.side[side].lerp(self.strafe[side], run), lateral)
-    }
-
-    // Only the overlap locks a flat foot. During the roll, preserve the
-    // animation relative to the support plane instead of forcing a flat sole.
-    fn footbase(
-        &self,
-        pose: &PoseWorkspace,
-        frame: Pose3,
-        phase: f64,
-        weight: f32,
-    ) -> Option<Footbase> {
-        if weight <= 0. {
-            return None;
-        }
-        let t = (phase - self.heel.start).rem_euclid(1.) as f32;
-        let land = (self.forefoot.start - self.heel.start).rem_euclid(1.) as f32;
-        let release = land + self.forefoot.duration as f32;
-        let swing = ((t - release) / (1. - release) - 0.20).clamp(0., 0.68) / 0.68;
-        let smooth = |s: f32| {
-            let s = s.clamp(0., 1.);
-            s * s * (3. - 2. * s)
-        };
-        // Wrap during swing, when the terrain tilt has already faded out.
-        let time = if t > (1. + release) * 0.5 { t - 1. } else { t };
-        let transfer = self.walk.duration as f32 * 0.5;
-        let toe = pose.joint(self.toe)?;
-        let column = |i: usize| {
-            let [x, y, z, _] = toe[i];
-            Vec3::new(x, y, z)
-        };
-        let ball = column(3) - column(1) * self.toe_height;
-        Some(Footbase {
-            ball: frame.transform_point(ball),
-            tip: frame.transform_point(ball + column(2) * 0.112),
-            weight,
-            balance: smooth((time - transfer) / land),
-            align: smooth((time + 0.12) / (land + 0.12)) * smooth((land + 0.20 - time) / 0.20),
-            lower: smooth(time.min(release - time) / 0.08),
-            clearance: 0.03 * (4. * swing * (1. - swing)).powi(2),
-        })
-    }
-}
-
-struct Footbase {
-    ball: Vec3,
-    tip: Vec3,
-    weight: f32,
-    balance: f32,
-    align: f32,
-    lower: f32,
-    clearance: f32,
-}
-
-impl Footbase {
-    fn target(
-        &self,
-        sole: Vec3,
-        world: &PhysicsWorld,
-        planted: bool,
-    ) -> Option<FootTarget<ColliderId>> {
-        let heel = sole + (sole - self.ball) * 0.4;
-        let mut ground = FootSupport::cast(world, heel, 0.36, 0.4)?;
-        // Fit the slope across the length of the sole. The ankle can cross
-        // a triangle edge while the heel and toe still straddle it.
-        let mut n = ground.normal;
-        if let Some(front) = FootSupport::cast(world, self.tip, 0.36, 0.4)
-            && ground.id == front.id
-        {
-            let span = front.point - ground.point;
-            let axis = Vec3::new(span.x(), 0., span.z());
-            let length_sq = axis.dot(axis);
-            if length_sq > 0.001 {
-                let slope = (n - axis * (span.dot(n) / length_sq)).normalize_or_zero();
-                if slope.y() >= 0.6 {
-                    n = slope;
-                }
-            }
-        }
-        // Use the same plane for the transition and the lock. Project the
-        // anchor under the ankle, allowing for the thickness of the boot.
-        if planted {
-            let height = (ground.point - sole).dot(n) / n.y() + 0.005 * self.weight;
-            ground.point = sole + Vec3::Y * height;
-            ground.normal = n;
-            return Some(FootTarget::Plant(ground));
-        }
-        let pivot = heel + (self.ball - heel) * self.balance;
-        let axis = Vec3::Y.cross(n);
-        let tilt = Rotation3::from_unnormalized([axis.x(), axis.y(), axis.z(), 1. + n.y()]).ok()?;
-        let rotation = Rotation3::IDENTITY
-            .slerp(tilt, self.align * self.weight)
-            .ok()?;
-        let gap = |p: Vec3| {
-            let rotated = pivot + rotation.rotate_vector(p - pivot);
-            (ground.point - rotated).dot(n) / n.y()
-        };
-        let height = (gap(heel) + 0.002)
-            .max(gap(self.ball) + 0.006)
-            .max(gap(self.tip) + 0.006)
-            + self.clearance;
-        let weight = if height < 0. {
-            self.weight * self.lower
-        } else {
-            self.weight
-        };
-        Some(FootTarget::Roll {
-            pivot,
-            rotation,
-            height: height.clamp(-0.05, 0.08) * weight,
-        })
-    }
-}
 
 struct Assets {
     motion: MotionSet,
@@ -331,6 +157,9 @@ impl Assets {
                 takeoff: motion.clip("rise")?.clone(),
                 descent: motion.clip("descend")?.clone(),
                 landing_speed: 6.4,
+                // Keep the reach before touchdown. The full impact take
+                // crouches nearly half a metre in five ticks on this rig.
+                landing_weight: 0.45,
                 landing: motion.clip("impact")?.clone(),
             }),
         )?;
@@ -405,7 +234,7 @@ impl Assets {
             self.motion.rig(),
             PlantSettings {
                 pelvis: 0,
-                max_shift: 0.14,
+                max_shift: 0.20,
                 // Keep the authored spine angle when the support foot changes.
                 max_tilt: 0.,
                 max_lock_distance: 0.43,
@@ -423,8 +252,10 @@ pub struct Traveller {
     pose: PoseWorkspace,
     feet: FootPlacement<ColliderId>,
     stance: &'static [Stance; 2],
+    tracks: [Track; 2],
     heading: f32,
     turn: Turn,
+    pose_speed: f32,
     stopped: u8,
     next_foot: Option<usize>,
     pub(crate) footprint: Option<Vec3>,
@@ -498,9 +329,11 @@ impl Traveller {
             local: LocalBuffer::new(skeleton),
             pose,
             stance: &a.stance,
+            tracks: [Track::default(); 2],
             feet: a.feet().expect("validated traveller legs"),
             heading,
             turn: Turn::default(),
+            pose_speed: 0.,
             stopped: u8::MAX,
             next_foot: None,
             footprint: None,
@@ -514,8 +347,10 @@ impl Traveller {
         self.actor.reset();
         self.base.reset();
         self.feet.reset();
+        self.tracks = [Track::default(); 2];
         self.heading = heading;
         self.turn = Turn::default();
+        self.pose_speed = 0.;
         self.stopped = u8::MAX;
         self.footprint = None;
         self.next_foot = None;
@@ -545,10 +380,19 @@ impl Traveller {
         } else {
             self.unsupported.saturating_add(1)
         };
-        let in_flight = self.settled && !grounded && (rising || self.unsupported > 2);
+        // A capsule may lose support briefly as it rolls off a tread.
+        // Keep the stride clock running over a walkable drop. Rising or
+        // sustained flight must always keep the jump and landing takes.
+        let stepping = !grounded
+            && self.settled
+            && !rising
+            && self.unsupported <= 9
+            && sashiko::animation::FootSupport::cast(world, position, 0.04, 0.36).is_some();
+        let walking_surface = grounded || stepping;
+        let in_flight = self.settled && !walking_surface && (rising || self.unsupported > 2);
         let rolling = motion.rolling() > 0;
         let planar = Vec3::new(resolved.travel.x(), 0., resolved.travel.z()) * RATE.get() as f32;
-        let speed = if grounded && !rolling && planar.length() > 0.1 {
+        let speed = if walking_surface && !rolling && planar.length() > 0.1 {
             planar.length()
         } else {
             0.
@@ -586,6 +430,8 @@ impl Traveller {
             &[]
         };
         let mut events = [Notification::MovementMarker(0); 8];
+        self.actor
+            .set_stride_scale(Stride::scale(planar, dir(motion.movement_facing())))?;
         let result = self
             .actor
             .advance(self.actor.tick() + 1, speed, requests, &mut events)?;
@@ -604,48 +450,43 @@ impl Traveller {
             }
         }
         let vertical = resolved.travel.y() * RATE.get() as f32;
-        let base = self.base.advance(velocity, !in_flight, vertical, phase)?;
+        // The capsule slows abruptly while rolling up a riser. Ease the
+        // return toward idle so a raised foot cannot collapse mid-swing.
+        // Distance, marker timing and the move direction stay unchanged.
+        let mut pose_velocity = velocity;
+        self.pose_speed = if speed > 0. && vertical > 0.04 {
+            let eased = speed.max(self.pose_speed.min(WALK) - 0.12);
+            pose_velocity = velocity.map(|v| v * (eased / speed));
+            eased
+        } else {
+            speed
+        };
+        let base = self
+            .base
+            .advance(pose_velocity, !in_flight, vertical, phase)?;
         self.turn.pose(steering, base, &mut self.local)?;
         self.actor.apply_layers(&mut self.local)?;
         self.local.sample().evaluate(&mut self.pose)?;
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
-        let walking = self.base.state() == TravelState::Ground;
-        let walk_weight = if grounded && walking && !rolling {
-            (speed / (0.5 * WALK)).min(1.)
-                * ((EASY_RUN - speed) / (EASY_RUN - WALK)).clamp(0., 1.)
-                * ((velocity[1] / speed.max(0.1) - 0.7) / 0.3).clamp(0., 1.)
-        } else {
-            0.
+        let gait = Stride {
+            phase,
+            velocity,
+            speed,
+            sprint: run,
+            stopped: self.stopped,
+            walking: self.base.state() == TravelState::Ground,
+            supported: walking_surface && !rolling,
+            drop: feet::drop_ahead(world, position, planar, speed),
         };
-        let footbases = [
-            self.stance[0].footbase(&self.pose, frame, phase, walk_weight),
-            self.stance[1].footbase(&self.pose, frame, phase, walk_weight),
-        ];
+        let footbases = self
+            .stance
+            .each_ref()
+            .map(|s| s.footbase(&self.pose, frame, &gait));
         self.feet.advance(&mut self.pose, frame, |leg, p| {
-            if !grounded || rolling {
-                return None;
-            }
-            // A stop needs time to bring the trailing foot under the body.
-            // Anchoring both feet at zero velocity would freeze a split stride.
-            let planted = if speed == 0. {
-                self.stopped >= 9 || !walking
-            } else {
-                let mut contact = self.stance[leg].blended(velocity, speed, run);
-                // When the turn passes across a short stride, keep only the
-                // interval reachable by the support leg at this travel speed.
-                if velocity[1] < speed * 0.8 {
-                    contact.duration = contact.duration.min(0.18 - f64::from(run) * 0.07);
-                }
-                contact.contains(phase)
-            };
-            if let Some(footbase) = &footbases[leg] {
-                footbase.target(p, world, planted)
-            } else if planted {
-                FootSupport::cast(world, p, 0.36, 0.4).map(FootTarget::Plant)
-            } else {
-                None
-            }
+            footbases[leg]
+                .as_ref()?
+                .target(p, world, &mut self.tracks[leg])
         })?;
         self.footprint = None;
         if speed == 0. {
@@ -712,6 +553,10 @@ mod tests {
             };
             let delta = driver.step(&world, &mut position, input, None, |_| true);
             actor.advance(&world, position, &driver, delta, false)?;
+            if forward == 0. {
+                let gap = boot_gap(actor, &world, position)?;
+                assert!(gap > -0.008, "braking with boot gap {gap}");
+            }
             Ok(())
         };
         for (axis, sprint, clip) in [
@@ -746,6 +591,7 @@ mod tests {
         assert!(feet.iter().all(|f| f.target.is_some() && !f.limited));
         assert!((feet[0].sole.z() - feet[1].sole.z()).abs() < 0.15);
         assert!(actor.footprint.is_none());
+        assert!(feet.iter().all(|f| f.sole.y().abs() < 0.01));
         Ok(())
     }
 
@@ -859,6 +705,173 @@ mod tests {
             }
         }
         assert!(checked.iter().all(|n| *n > 0));
+        Ok(())
+    }
+
+    // Measure the evaluated ankle and toe, independently of the probe
+    // targets. A lost lock or a lifted pelvis must not hide an intersection.
+    fn boot_gap(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<f32> {
+        let frame = Pose3::new(
+            position,
+            Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - actor.heading())?,
+        );
+        let mut gap = f32::INFINITY;
+        for (leg, foot) in actor.feet().feet().enumerate() {
+            let stance = &actor.stance[leg];
+            let toe = actor.pose().joint(stance.toe).unwrap();
+            let point = |i: usize| Vec3::new(toe[i][0], toe[i][1], toe[i][2]);
+            let ball = frame.transform_point(point(3) - point(1) * stance.toe_height);
+            let tip = ball + frame.transform_vector(point(2)) * 0.105;
+            let heel = foot.sole + (foot.sole - ball) * 0.4;
+            for p in [heel, foot.sole, ball, tip] {
+                let hit = sashiko::animation::FootSupport::cast(world, p, 0.45, 0.8)
+                    .ok_or("shoe outside test floor")?;
+                gap = gap.min(p.y() - hit.point.y());
+            }
+        }
+        Ok(gap)
+    }
+
+    #[test]
+    fn both_legs_clear_the_slope_through_stance_and_swing() -> Result<()> {
+        for (slope, lateral) in [(25., false), (-25., false), (18., true), (-18., true)] {
+            let (world, mut driver) = ground(f32::to_radians(slope))?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            let mut last = 0.;
+            let mut locks = [0; 2];
+            let mut free = [0; 2];
+            let mut low = f32::INFINITY;
+            let mut high = f32::NEG_INFINITY;
+            for tick in 0..260 {
+                let input = MotionInput {
+                    axes: [0., WALK / 3.3],
+                    look_at: lateral.then_some(position + Vec3::X * 10.),
+                    ..Default::default()
+                };
+                let step = driver.step(&world, &mut position, input, None, |_| true);
+                actor.advance(&world, position, &driver, step, false)?;
+                let hip = position.y() + actor.pose().joint(0).unwrap()[3][1];
+                if tick > 60 {
+                    let gap = boot_gap(&actor, &world, position)?;
+                    low = low.min(gap);
+                    high = high.max(gap);
+                    assert!(
+                        (hip - last).abs() < 0.024,
+                        "{slope} deg tick {tick} hip {last} -> {hip}"
+                    );
+                    assert!(actor.feet().body_tilt() < 0.001);
+                    for (leg, foot) in actor.feet().feet().enumerate() {
+                        if let Some(pin) = foot.target {
+                            assert!((pin - foot.sole).length() < 0.001);
+                            locks[leg] += 1;
+                        } else if foot.weight == 0. {
+                            free[leg] += 1;
+                        }
+                    }
+                }
+                last = hip;
+            }
+            println!("{slope} deg min={low} max={high} locked={locks:?}, free={free:?}");
+            assert!(low > -0.012 && high < 0.05, "{slope} deg gap {low}..{high}");
+            assert!(locks.iter().chain(&free).all(|&n| n > 0));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stepping_over_a_curb_does_not_drop_the_body_or_retrigger_a_jump() -> Result<()> {
+        for (start, height) in [(4., 0.2), (4.4, 0.2), (5., 0.2), (4., 0.3)] {
+            let (mut world, mut driver) = level_ground()?;
+            world.add_box(
+                Pose3::from_translation(Vec3::new(0., height * 0.5 - 0.01, -start - 1.6)),
+                Vec3::new(1.4, height * 0.5 + 0.01, 1.6),
+                BodyKind::Fixed,
+            )?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            let mut soles = [Vec3::ZERO; 2];
+            let mut top = 0_f32;
+            let mut last = 0.;
+            let mut low = f32::INFINITY;
+            for tick in 0..460 {
+                let input = MotionInput {
+                    axes: [0., WALK / 3.3],
+                    ..Default::default()
+                };
+                let step = driver.step(&world, &mut position, input, None, |_| true);
+                actor.advance(&world, position, &driver, step, false)?;
+                for (previous, foot) in soles.iter_mut().zip(actor.feet().feet()) {
+                    if tick > 60 {
+                        let delta = (foot.sole - *previous).length();
+                        assert!(
+                            delta < 0.15,
+                            "curb {start} height {height} tick {tick} sole moved {delta}"
+                        );
+                    }
+                    *previous = foot.sole;
+                }
+                top = top.max(position.y());
+                let hip = position.y() + actor.pose().joint(0).unwrap()[3][1];
+                if tick > 60 {
+                    low = low.min(boot_gap(&actor, &world, position)?);
+                    assert_eq!(
+                        actor.state(),
+                        TravelState::Ground,
+                        "curb {start} tick {tick}"
+                    );
+                    assert!(
+                        (hip - last).abs() < 0.05,
+                        "curb {start} tick {tick} hip {last} -> {hip}"
+                    );
+                }
+                last = hip;
+            }
+            assert!(top > height - 0.01 && position.y() < 0.02 && position.z() < -start - 3.2);
+            assert!(low > -0.015, "curb {start} gap {low}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jump_releases_the_feet_and_recovers_ground_contact_without_a_second_drop() -> Result<()> {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::ZERO;
+        let mut last = 0.;
+        let mut airborne = false;
+        let mut landed = false;
+        let mut resumed = false;
+
+        for tick in 0..200 {
+            let input = MotionInput {
+                axes: [0., WALK / 3.3],
+                jump: tick == 60,
+                ..Default::default()
+            };
+            let step = driver.step(&world, &mut position, input, None, |_| true);
+            let emitted = actor.advance(&world, position, &driver, step, false)?;
+            let hip = position.y() + actor.pose().joint(0).unwrap()[3][1];
+            match actor.state() {
+                TravelState::Takeoff | TravelState::Airborne => {
+                    assert!(!emitted && actor.feet().feet().all(|f| f.target.is_none()));
+                    airborne |= actor.state() == TravelState::Airborne;
+                }
+                TravelState::Landing => {
+                    assert!(airborne);
+                    let gap = boot_gap(&actor, &world, position)?;
+                    assert!(gap > -0.01, "landing tick {tick} gap {gap}");
+                    assert!(
+                        (hip - last).abs() < 0.10,
+                        "landing tick {tick} hip {last} -> {hip}"
+                    );
+                    landed = true;
+                }
+                TravelState::Ground => resumed |= landed && emitted,
+            }
+            last = hip;
+        }
+        assert!(airborne && landed && resumed);
         Ok(())
     }
 

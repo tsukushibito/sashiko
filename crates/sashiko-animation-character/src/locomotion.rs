@@ -85,6 +85,7 @@ impl Gaits {
 pub struct Locomotion {
     gaits: Arc<Gaits>,
     stride: Option<Arc<[(f32, f32)]>>,
+    pub(super) stride_scale: f32,
     position: f64,
     compensation: f64,
     weight: f32,
@@ -114,6 +115,7 @@ impl Locomotion {
         Self {
             gaits,
             stride: None,
+            stride_scale: 1.,
             position: 0.,
             compensation: 0.,
             weight: 0.,
@@ -217,7 +219,7 @@ impl Locomotion {
                 let t = f64::from(speed - low) / f64::from(high - low);
                 f64::from(a) * (1. - t) + f64::from(b) * t
             };
-            frames * f64::from(speed) / metres
+            frames * f64::from(speed) / (metres * f64::from(self.stride_scale))
         } else {
             walk_rate + (jog_rate - walk_rate) * f64::from(weight)
         };

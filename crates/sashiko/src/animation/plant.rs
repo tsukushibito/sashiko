@@ -54,17 +54,30 @@ pub struct FootSupport<K> {
     pub normal: Vec3,
 }
 
+/// Blend a rolling foot into a flat stance on the current surface.
+/// The support point is the sole position for full contact. A weight of
+/// one pins it to the body. Smaller weights still follow the terrain.
+#[derive(Clone, Copy)]
+pub struct FootContact<K> {
+    pub support: FootSupport<K>,
+    pub weight: f32,
+    /// Preferred downward pelvis offset in metres, before reach correction.
+    pub compression: f32,
+}
+
 /// A flat sole can lock to a surface. During heel strike and toe-off the
 /// animated foot must still roll and travel relative to that surface.
 #[derive(Clone, Copy)]
 pub enum FootTarget<K> {
     Plant(FootSupport<K>),
     /// Rotate the animated foot about a world-space support point, then
-    /// move it along world Y in metres. This does not request a pelvis shift.
+    /// translate it in world metres. Without contact this drives just
+    /// the foot. A contact permits the body to settle toward the support.
     Roll {
         pivot: Vec3,
         rotation: Rotation3,
-        height: f32,
+        translation: Vec3,
+        contact: Option<FootContact<K>>,
     },
 }
 
@@ -153,6 +166,10 @@ struct Leg<K> {
     anchor: Option<Anchor<K>>,
     lift: u16,
     roll: Option<Frame>,
+    compression: Option<f32>,
+    exhausted: bool,
+    // Slip since pinning, projected onto the current plane during release.
+    drift: V,
     // Cached correction fades after lift-off. Never chase a stale body.
     offset: V,
     turn: Quat,
@@ -166,6 +183,8 @@ pub struct FootPlacement<K> {
     legs: Box<[Leg<K>]>,
     settings: PlantSettings,
     shift: f32,
+    descent: f32,
+    previous_base: Option<V>,
     tilt: Quat,
 }
 
@@ -232,6 +251,9 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 anchor: None,
                 lift: 0,
                 roll: None,
+                compression: None,
+                exhausted: false,
+                drift: V::ZERO,
                 offset: V::ZERO,
                 turn: Quat::IDENTITY,
                 result: PlantedFoot::default(),
@@ -244,6 +266,8 @@ impl<K: Copy + Eq> FootPlacement<K> {
             legs: legs.into_boxed_slice(),
             settings,
             shift: 0.,
+            descent: 0.,
+            previous_base: None,
             tilt: Quat::IDENTITY,
         })
     }
@@ -261,11 +285,16 @@ impl<K: Copy + Eq> FootPlacement<K> {
 
     pub fn reset(&mut self) {
         self.shift = 0.;
+        self.descent = 0.;
+        self.previous_base = None;
         self.tilt = Quat::IDENTITY;
         for leg in &mut self.legs {
             leg.anchor = None;
             leg.lift = 0;
             leg.roll = None;
+            leg.compression = None;
+            leg.exhausted = false;
+            leg.drift = V::ZERO;
             leg.offset = V::ZERO;
             leg.turn = Quat::IDENTITY;
             leg.result = PlantedFoot::default();
@@ -273,8 +302,9 @@ impl<K: Copy + Eq> FootPlacement<K> {
     }
 
     /// `probe` receives the animated world sole and leg index. Return None
-    /// during swing, flight or lost support. Re-evaluate the base pose before
-    /// the next tick. Rendering may reuse the result any number of times.
+    /// to fade an old anchor, or a Roll without contact for a collision
+    /// floor during swing or flight. Re-evaluate the base pose before the
+    /// next tick. Rendering may reuse the result any number of times.
     pub fn advance(
         &mut self,
         pose: &mut PoseWorkspace,
@@ -311,28 +341,37 @@ impl<K: Copy + Eq> FootPlacement<K> {
             let sole = leg.sampled[3];
             let world = actor.point(sole);
             leg.roll = None;
+            leg.compression = None;
+            let mut blend = None;
             let hit = match probe(i, vec3(world)) {
                 Some(FootTarget::Plant(hit)) => Some(hit),
                 Some(FootTarget::Roll {
                     pivot,
                     rotation,
-                    height,
-                }) if height.is_finite()
+                    translation,
+                    contact,
+                }) if v(translation).is_finite()
                     && v(pivot).distance(world) <= settings.max_lock_distance =>
                 {
                     let from = actor.local(v(pivot));
-                    let dy = height.clamp(-settings.max_lock_distance, settings.max_lock_distance);
+                    let delta = v(translation).clamp_length_max(settings.max_lock_distance);
                     let r = actor.r.conjugate() * Quat::from_array(rotation.into()) * actor.r;
                     leg.roll = Some(Frame::pivot(
                         from,
-                        from + actor.r.conjugate() * V::Y * dy,
+                        from + actor.r.conjugate() * delta,
                         r.normalize(),
                     ));
-                    None
+                    contact.and_then(|contact| {
+                        if !contact.weight.is_finite() || !contact.compression.is_finite() {
+                            return None;
+                        }
+                        blend = Some((contact.weight.clamp(0., 1.), contact.compression.max(0.)));
+                        Some(contact.support)
+                    })
                 }
                 _ => None,
             };
-            let normal = leg.update_anchor(actor, world, end, hit, settings);
+            let normal = leg.update_anchor(actor, end, hit, settings, blend, self.shift);
             if let Some(n) = normal {
                 normals += n;
                 if self.settings.max_tilt > 0.
@@ -342,6 +381,29 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 }
             }
         }
+        let body = self.body(actor, pelvis, support, normals);
+        body.write(&mut self.layer, 0)?;
+        for (i, leg) in self.legs.iter_mut().enumerate() {
+            let [hip, knee, ankle, sole] = leg.sampled;
+            let slot = 1 + i * 3;
+            let mut result = [body; 3];
+            if leg.result.weight > 0. || leg.roll.is_some() {
+                if let Some(solved) = leg.solve(body, hip, knee, ankle, settings) {
+                    result = solved;
+                } else {
+                    leg.result.limited = true;
+                }
+            }
+            leg.result.sole = vec3(actor.point(result[2].point(sole)));
+            for (j, delta) in result.into_iter().enumerate() {
+                delta.write(&mut self.layer, slot + j)?;
+            }
+        }
+        self.layer.apply(pose)
+    }
+
+    fn body(&mut self, actor: Frame, pelvis: V, support: SupportPitch, normals: V) -> Frame {
+        let settings = self.settings;
         let mut tilt = Quat::IDENTITY;
         if settings.max_tilt > 0.
             && let Some(up) = support.up(normals)
@@ -355,35 +417,58 @@ impl<K: Copy + Eq> FootPlacement<K> {
             };
         }
         self.tilt = self.tilt.slerp(tilt, 0.35).normalize();
-        // Limit extension after tilt. Recover height gradually on a rising surface.
+        // A rigid plant needs immediate reach. For a rolling gait, share
+        // the reach budget across both legs and anticipate downhill contacts
+        // from the slope instead of waiting for a lock to pull the hips down.
         let mut sink = 0_f32;
-        for leg in self.legs.iter().filter(|l| l.anchor.is_some()) {
+        let mut rigid = false;
+        let base = Frame::pivot(pelvis, pelvis, self.tilt);
+        for leg in &self.legs {
+            if leg.anchor.is_none() && leg.compression.is_none() {
+                continue;
+            }
             let [hip, knee, ankle, _] = leg.sampled;
             let reach = hip.distance(knee) + knee.distance(ankle);
-            let d = ankle + leg.offset - (pelvis + self.tilt * (hip - pelvis));
+            let d = leg.goal(ankle, base) - base.point(hip);
             let extent = (reach * reach - d.x * d.x - d.z * d.z).max(0.).sqrt();
-            sink = sink.min(d.y + extent - 0.0005);
+            let limit = d.y + extent - 0.0005;
+            if let Some(compression) = leg.compression {
+                sink = sink.min(-compression).min(limit * leg.result.weight);
+            } else {
+                rigid = true;
+                sink = sink.min(limit);
+            }
         }
-        self.shift = (self.shift + 0.015).min(sink).max(-settings.max_shift);
-        let body = Frame::pivot(pelvis, pelvis + V::Y * self.shift, self.tilt);
-        body.write(&mut self.layer, 0)?;
-        for (i, leg) in self.legs.iter_mut().enumerate() {
-            let [hip, knee, ankle, sole] = leg.sampled;
-            let slot = 1 + i * 3;
-            let mut result = [body; 3];
-            if leg.result.weight > 0. || leg.roll.is_some() {
-                if let Some(solved) = leg.solve(body, hip, knee, ankle) {
-                    result = solved;
-                } else {
-                    leg.result.limited = true;
+        self.adjust_height(actor.p, sink, rigid);
+        Frame::pivot(pelvis, pelvis + V::Y * self.shift, self.tilt)
+    }
+
+    fn adjust_height(&mut self, position: V, sink: f32, rigid: bool) {
+        let settings = self.settings;
+        let previous = self.previous_base.take();
+        if rigid {
+            self.shift = (self.shift + 0.015).min(sink).max(-settings.max_shift);
+            self.descent = 0.;
+        } else {
+            // Damped response in fixed ticks. Limit the rate of change
+            // and total displacement when an edge enters or leaves a probe.
+            let error = sink.max(-settings.max_shift) - self.shift;
+            self.descent = (self.descent * 0.52 + error * 0.075).clamp(-0.006, 0.006);
+            let mut next = self.shift + self.descent;
+            if self.legs.iter().any(|leg| leg.compression.is_some()) {
+                // Absorb abrupt motor steps in world space. A ramp still
+                // carries the actor at its normal velocity and the source
+                // clip keeps its own vertical arc.
+                if let Some(last) = previous {
+                    let travel = position - last;
+                    let limit = 0.005 + 0.40 * travel.x.hypot(travel.z);
+                    let still = self.shift - travel.y;
+                    next = next.clamp(still - limit, still + limit);
                 }
+                self.previous_base = Some(position);
             }
-            leg.result.sole = vec3(actor.point(result[2].point(sole)));
-            for (j, delta) in result.into_iter().enumerate() {
-                delta.write(&mut self.layer, slot + j)?;
-            }
+            self.shift = next.clamp(-settings.max_shift, settings.max_shift);
         }
-        self.layer.apply(pose)
     }
 }
 
@@ -417,13 +502,18 @@ impl<K: Copy + Eq> Leg<K> {
     fn update_anchor(
         &mut self,
         actor: Frame,
-        sole: V,
         end: Mat4,
         support: Option<FootSupport<K>>,
         settings: PlantSettings,
+        blend: Option<(f32, f32)>,
+        shift: f32,
     ) -> Option<V> {
+        let sole = actor.point(self.sampled[3]);
         self.result.target = None;
         self.result.limited = false;
+        if blend.is_none_or(|(weight, _)| weight == 0.) {
+            self.exhausted = false;
+        }
         if let Some(hit) = support
             && let Some(n) = v(hit.normal).try_normalize()
             && n.y > 0.
@@ -432,50 +522,147 @@ impl<K: Copy + Eq> Leg<K> {
         {
             let surface = Frame::new(hit.pose);
             let local_normal = actor.r.conjugate() * n;
-            let lock = self.anchor.get_or_insert_with(|| Anchor {
-                id: hit.id,
-                point: surface.local(v(hit.point)),
-                rotation: (surface.r.conjugate()
-                    * actor.r
-                    * Quat::from_rotation_arc(V::Y, local_normal)
-                    * self.rest_rotation)
-                    .normalize(),
-            });
-            let point = surface.point(lock.point);
-            if lock.id == hit.id
-                && point.distance_squared(sole) <= settings.max_lock_distance.powi(2)
+            let weight = blend.map_or(1., |(weight, _)| weight);
+            self.compression = blend.map(|(_, compression)| compression);
+            let rest =
+                (Quat::from_rotation_arc(V::Y, local_normal) * self.rest_rotation).normalize();
+            let mut point = v(hit.point);
+            let mut flat = rest;
+            let current = end.to_scale_rotation_translation().1.normalize();
+            if blend.is_some()
+                && weight > 0.
+                && self.anchor.is_none()
+                && self.lift == 0
+                && !self.exhausted
+                && n.y < 0.99
             {
-                let current = end.to_scale_rotation_translation().1.normalize();
-                self.turn = (actor.r.conjugate() * surface.r * lock.rotation * current.conjugate())
-                    .normalize();
+                let adjust = self.shorten_step(
+                    actor.local(point),
+                    end,
+                    rest * current.conjugate(),
+                    local_normal,
+                    shift,
+                );
+                point += actor.r * adjust;
+            }
+            let nearby = point.distance_squared(sole) <= settings.max_lock_distance.powi(2);
+            if weight == 1. && !self.exhausted && nearby {
+                let lock = self.anchor.get_or_insert_with(|| Anchor {
+                    id: hit.id,
+                    point: surface.local(point),
+                    rotation: (surface.r.conjugate() * actor.r * rest).normalize(),
+                });
+                let pinned = surface.point(lock.point);
+                // A single collider can contain several treads. Reject an
+                // anchor below the new plane even if its ID still matches.
+                if lock.id == hit.id
+                    && pinned.distance_squared(sole) <= settings.max_lock_distance.powi(2)
+                    && (blend.is_none() || (pinned - point).dot(n).abs() < 0.006)
+                {
+                    point = pinned;
+                    flat = (actor.r.conjugate() * surface.r * lock.rotation).normalize();
+                    self.drift = actor.r.conjugate() * (point - v(hit.point));
+                    self.lift = settings.release_ticks;
+                    self.result.target = Some(vec3(point));
+                } else {
+                    self.anchor = None;
+                }
+            } else {
+                self.anchor = None;
+            }
+            if self.result.target.is_some() || (blend.is_some() && nearby) {
+                if blend.is_some() && self.result.target.is_none() {
+                    self.lift = self.lift.saturating_sub(1);
+                    let w = self.release(settings);
+                    let lateral = self.drift - local_normal * self.drift.dot(local_normal);
+                    if let Some(roll) = &mut self.roll {
+                        roll.p += lateral * w;
+                    }
+                    point += actor.r * lateral * w;
+                }
+                self.turn = (flat * current.conjugate()).normalize();
                 self.offset =
                     actor.local(point) - pos(end) - self.turn * end.transform_vector3(self.sole);
-                self.lift = settings.release_ticks;
-                self.result.target = Some(vec3(point));
-                self.result.weight = 1.;
-                return Some(local_normal);
+                self.result.weight = if self.exhausted {
+                    weight.min(self.release(settings))
+                } else {
+                    weight
+                };
+                return self.result.target.map(|_| local_normal);
             }
         }
         self.anchor = None;
-        self.lift = self.lift.saturating_sub(1);
-        self.result.weight = f32::from(self.lift) / f32::from(settings.release_ticks.max(1));
+        // An explicit free-foot transform already accounts for clearance.
+        // Replaying the last pinned height here could push it underground.
+        self.lift = if self.roll.is_some() {
+            0
+        } else {
+            self.lift.saturating_sub(1)
+        };
+        self.result.weight = self.release(settings);
         None
     }
 
-    fn solve(&mut self, body: Frame, hip: V, knee: V, ankle: V) -> Option<[Frame; 3]> {
-        let w = self.result.weight;
-        let a = body.point(hip);
+    fn shorten_step(&self, point: V, end: Mat4, rotation: Quat, normal: V, shift: f32) -> V {
+        // Shorten the step along its own support plane before
+        // pinning. Radial clamping alone lifts a downhill toe.
+        let ankle = point - rotation * end.transform_vector3(self.sole);
+        let [hip, knee, foot, _] = self.sampled;
+        let reach = hip.distance(knee) + knee.distance(foot) - 0.002;
+        let d = ankle - hip - V::Y * shift;
+        let tangent = d - normal * d.dot(normal);
+        let radius = (reach * reach - d.dot(normal).powi(2)).max(0.).sqrt();
+        let correction = tangent.clamp_length_max(radius) - tangent;
+        correction.clamp_length_max(0.06)
+    }
+
+    fn release(&self, settings: PlantSettings) -> f32 {
+        let t = f32::from(self.lift) / f32::from(settings.release_ticks.max(1));
+        t * t * (3. - 2. * t)
+    }
+
+    fn goal(&self, ankle: V, body: Frame) -> V {
         let free = self.roll.unwrap_or(body);
-        let goal = free.point(ankle).lerp(ankle + self.offset, w);
+        free.point(ankle)
+            .lerp(ankle + self.offset, self.result.weight)
+    }
+
+    fn solve(
+        &mut self,
+        body: Frame,
+        hip: V,
+        knee: V,
+        ankle: V,
+        settings: PlantSettings,
+    ) -> Option<[Frame; 3]> {
+        let a = body.point(hip);
+        if self.compression.is_some() && self.result.target.is_some() {
+            let reach = hip.distance(knee) + knee.distance(ankle);
+            if (ankle + self.offset).distance(a) > reach {
+                // A receding support or rising body can exhaust an existing
+                // lock. Wait for the next stance before acquiring another.
+                self.exhausted = true;
+                self.anchor = None;
+                self.result.target = None;
+                self.lift = self.lift.saturating_sub(1);
+                self.result.weight = self.release(settings);
+            }
+        }
+        let w = self.result.weight;
+        let free = self.roll.unwrap_or(body);
+        let goal = self.goal(ankle, body);
         let leg = LegIk::new(hip.distance(knee), knee.distance(ankle)).ok()?;
         let axis = (goal - a).try_normalize()?;
-        let pole = v(self.chain.bend);
-        let sample = body.r * (knee - hip);
-        let side = sample - axis * sample.dot(axis);
-        let bend = if side.length_squared() > 1e-5 && side.dot(pole) > 0. {
-            side
+        // Transport the sampled bend plane to the new axis. Projecting
+        // the old knee onto the target axis directly can flip it sideways
+        // when an almost straight leg steps up.
+        let sampled = (ankle - hip).try_normalize()?;
+        let upper = knee - hip;
+        let side = upper - sampled * upper.dot(sampled);
+        let bend = if side.length_squared() > 1e-5 {
+            Quat::from_rotation_arc(sampled, axis) * side
         } else {
-            pole
+            body.r * v(self.chain.bend)
         };
         let result = leg.solve(vec3(a), vec3(goal), vec3(bend))?;
         self.result.limited = result.limited;
