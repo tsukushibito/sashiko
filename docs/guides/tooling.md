@@ -12,12 +12,83 @@
 | 用途 | 入口（`tools/` からの相対パス） |
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
+| 樹木の生成、比較、編集と glTF 出力 | [樹形スタジオ](#vegetation)の `vegetation-studio/` |
 | 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/`、`audio-studio/`、`editor/audio/` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
 | 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
 | 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
+
+<a id="vegetation"></a>
+
+## 樹木を生成して編集する
+
+[樹形スタジオ](../../tools/vegetation-studio/)は 1 本の木を設計し、同じ条件で複数の個体を作るツールです。[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名と JSON のパスのどちらも `--preset` に渡せます。
+
+![樹形スタジオで開放地のケヤキを表示](../verification/gameplay/vegetation-studio-preview.png)
+
+### Windows で編集する
+
+配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC と Git LFS を準備し、次の例をリポジトリ直下で実行します。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-9meb"
+git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/tests/fixtures/shaders/**"
+cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
+```
+
+標準は D3D12 です。Vulkan で開く場合は `--vulkan` を追加します。最初の表示は `--view tree|bare|skeleton|light` と `--lod 0|1|2` で指定できます。
+
+| 試すこと | 操作 |
+|---|---|
+| 樹冠の偏りを比較 | A キーで今の樹形を記録し、シードを保って「林縁」を選ぶ。Space で同じカメラのまま A と編集側 B を切り替える |
+| 別の個体を作る | N でシードを進める。数値欄はクリック後に直接入力し、Enter で確定、Esc で取り消す |
+| 成長の時期を変える | 「曲線」で年伸長量と頂芽優勢の制御点を上下に動かす。左端が発芽時、右端が成熟時で、その後は末尾の値を保つ |
+| 枝の構成と光を確認 | 「枝幹」「骨格」「受光量」を切り替える。「環境」で太陽の方位・仰角や隣木との距離を変える。1～3 で表示用メッシュの LOD を選ぶ |
+| 視点を変える | 左ドラッグで回転、右ドラッグで移動、ホイールでズーム、F で全景 |
+| 編集を戻す | Ctrl+Z と Ctrl+Y。連続ドラッグは 1 操作として最大 64 件保持する |
+| 保存して再編集 | Ctrl+S で出力先の `design.json` に保存、Ctrl+O で再読込。別の JSON はドロップで開く。Ctrl+E で `gltf/` に書き出す |
+
+保存と書き出しは B の生成が成功した後に行います。新しい設定で生成できない場合は前の木を表示し、エラーを知らせます。設定を戻すか、上限を見直してください。自動保存はありません。別の案を残すには出力先を分けます。
+
+### CLI で再生成する
+
+CLI は既定の機能でビルドできます。GPU は不要です。`validate` は設定の範囲を検査し、材質を読み込まず、成長も実行しません。
+
+```powershell
+cargo build --release --locked -p sashiko-vegetation-studio
+$veg = "target/release/vegetation.exe"
+& $veg validate --preset "$run/design/design.json"
+& $veg generate --preset "$run/design/design.json" --out "$run/rebuilt"
+& $veg batch --preset akamatsu --seed 100 --count 8 --age 24 --habitat edge --out "$run/pines"
+& $veg compare --preset sugi --habitat edge --seed 42 --count 20 --out "$run/study"
+```
+
+- `generate` は各段階の `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。一般の glTF ビューアーは静止した木を表示します。
+- `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
+- `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/current.md#vegetation)
+- `valley --out <ディレクトリ>` は[「残響の谷」](examples.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `tools/echoes/prepare.py` が呼び出します。
+
+JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
+
+### Rust で組み込む
+
+[ライブラリ](../../crates/sashiko-vegetation/src/lib.rs)は描画とファイル入出力に依存しません。以下は `Result` を返す関数内の例です。
+
+```rust
+use sashiko_vegetation::{Design, Habitat, build_asset, grow};
+
+let mut d = Design::preset("keyaki")?;
+d.growth.seed = 103;
+d.environment.habitat = Habitat::Edge;
+let tree = grow(&d)?;
+let model = build_asset(&tree)?;
+```
+
+骨格だけが必要なら `tree.axes()` で始点と節を親から順に列挙します。対話操作では `grow_with_cancel` にキャンセル判定を渡せます。[成長モデル、制限とゲームへの取り込み](../design/open-world-action.md#vegetation)
+
+配布用 ZIP は Windows x64 の Python 3.11 以降で、空の出力先を指定して `python -B tools/vegetation-studio/package.py "$run/studio-dist"` で作ります。依存クレートを取得済みなら `--offline` を追加できます。スクリプトは展開用フォルダーでケヤキを生成し、原画、両 API のシェーダー、フォント、ライセンスを含む ZIP の全ファイルを照合します。
 
 <a id="game-audio"></a>
 

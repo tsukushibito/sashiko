@@ -61,6 +61,8 @@
 /tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
 /docs/verification/**/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
+/docs/verification/gameplay/vegetation-preview.png filter=lfs diff=lfs merge=lfs -text
+/docs/verification/gameplay/vegetation-studio-preview.png filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-wake-burst-*.mp4 filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/engine-gi-*.mp4 filter=lfs diff=lfs merge=lfs -text
