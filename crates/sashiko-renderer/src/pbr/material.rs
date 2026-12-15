@@ -16,7 +16,7 @@ use crate::passes::pbr::MATERIAL_BYTES;
 
 const SIZE: u64 = MATERIAL_BYTES as u64;
 
-use crate::material::AlphaMode;
+use crate::material::{AlphaMode, MaterialMode};
 
 /// Tangent-space normal channels delivered by the sampled view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,6 +87,14 @@ impl Default for MaterialFactors {
 }
 
 impl MaterialFactors {
+    pub(crate) fn mode(self) -> MaterialMode {
+        if self.leaf_cluster {
+            MaterialMode::LeafCluster
+        } else {
+            MaterialMode::Standard(self.alpha_mode)
+        }
+    }
+
     /// Set the emitted luminance of a white emissive texel (linear Rec.709 tint).
     pub fn with_emission_nits(mut self, tint: [f32; 3], nits: f32) -> Result<Self, GraphError> {
         self.emissive_nits = super::photometric_rgb(tint, nits)?;
@@ -208,7 +216,7 @@ impl MaterialFactors {
 pub struct MaterialUniform {
     buffer: BufferHandle,
     graph: u64,
-    alpha_mode: AlphaMode,
+    mode: MaterialMode,
 }
 
 impl MaterialUniform {
@@ -228,7 +236,7 @@ impl MaterialUniform {
         name: &str,
         factors: MaterialFactors,
     ) -> Result<Self, GraphError> {
-        Self::append(graph, name, &factors.encode()?, factors.alpha_mode)
+        Self::append(graph, name, &factors.encode()?, factors.mode())
     }
 
     /// Import a cooked standard material block without changing its bytes.
@@ -239,21 +247,21 @@ impl MaterialUniform {
         bytes: &[u8; MATERIAL_BYTES],
     ) -> Result<Self, GraphError> {
         let factors = MaterialFactors::decode(bytes)?;
-        Self::append(graph, name, bytes, factors.alpha_mode)
+        Self::append(graph, name, bytes, factors.mode())
     }
 
     pub(crate) fn append(
         graph: &mut Graph,
         name: &str,
         bytes: &[u8; MATERIAL_BYTES],
-        alpha_mode: AlphaMode,
+        mode: MaterialMode,
     ) -> Result<Self, GraphError> {
         let buffer = graph.buffer(name, Self::DESC)?;
         graph.upload_buffer(name, buffer, 0, bytes)?;
         Ok(Self {
             buffer,
             graph: graph.graph_id(),
-            alpha_mode,
+            mode,
         })
     }
 
@@ -261,16 +269,16 @@ impl MaterialUniform {
         graph: &mut Graph,
         name: &str,
         snapshot: &ImportBuffer,
-        alpha_mode: AlphaMode,
+        mode: MaterialMode,
     ) -> Result<Self, GraphError> {
         Ok(Self {
             buffer: graph.import_buffer(name, snapshot)?,
             graph: graph.graph_id(),
-            alpha_mode,
+            mode,
         })
     }
     pub const fn alpha_mode(self) -> AlphaMode {
-        self.alpha_mode
+        self.mode.alpha()
     }
 
     /// Keep the uploaded data available to later Graphs.
@@ -288,7 +296,7 @@ impl MaterialUniform {
         Ok(ResidentMaterialUniform {
             key: snapshot.key(),
             snapshot: Some(snapshot),
-            alpha_mode: self.alpha_mode,
+            mode: self.mode,
         })
     }
 
@@ -356,18 +364,18 @@ impl MaterialUniform {
 pub struct ResidentMaterialUniform {
     key: ResourceKey,
     snapshot: Option<ImportBuffer>,
-    alpha_mode: AlphaMode,
+    pub(crate) mode: MaterialMode,
 }
 
 impl ResidentMaterialUniform {
     pub const fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
+        self.mode.alpha()
     }
 
     /// Import the scheduled contents of this material without waiting for GPU
     /// completion. The Runtime retains them through every accepted consumer.
     pub fn import(&self, graph: &mut Graph, name: &str) -> Result<MaterialUniform, GraphError> {
-        MaterialUniform::import_snapshot(graph, name, self.snapshot()?, self.alpha_mode)
+        MaterialUniform::import_snapshot(graph, name, self.snapshot()?, self.mode)
     }
     pub(crate) fn snapshot(&self) -> Result<&ImportBuffer, GraphError> {
         self.snapshot

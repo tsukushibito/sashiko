@@ -170,7 +170,7 @@ impl Materials {
                 pending.entry(Arc::as_ptr(entry))
             {
                 let uniform =
-                    MaterialUniform::append(&mut graph, "material factors", bytes, material.alpha)?;
+                    MaterialUniform::append(&mut graph, "material factors", bytes, material.mode)?;
                 uniform.export(&mut graph)?;
                 slot.insert((entry.clone(), uniform));
             }
