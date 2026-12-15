@@ -24,9 +24,10 @@ impl Cell {
             Prop::Tree | Prop::Fir => (2, 2),
             Prop::Boulder => (1, 2),
             Prop::Bush => (3, 1),
+            Prop::Fern => (1, 1),
         };
         self.draws += parts * levels;
-        self.colliders += usize::from(prop != Prop::Bush);
+        self.colliders += usize::from(prop.collides());
     }
 
     fn storage(self) -> usize {
@@ -72,7 +73,7 @@ impl Census {
         }
         for rule in map.rules() {
             let supported = if rule.ground_cover {
-                matches!(rule.asset.as_str(), "grass" | "flowers")
+                matches!(rule.asset.as_str(), "grass" | "flowers" | "fern")
             } else {
                 Prop::from_asset(&rule.asset).is_some()
             };

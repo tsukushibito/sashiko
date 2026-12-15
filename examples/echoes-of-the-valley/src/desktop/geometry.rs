@@ -223,6 +223,57 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
+/// Three asymmetric rosettes share a single instanced mesh and the first
+/// two cedar atlas cells. The opaque base of each spray starts at STEM_V.
+/// Spread the outer fronds while the centre stays upright.
+pub fn fern_clump() -> Result<MeshData> {
+    use sashiko_vegetation::cooked::STEM_V;
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for (origin, scale, fronds, steps) in [
+        (Vec3::ZERO, 1., 14, 3),
+        (Vec3::new(0.56, 0., 0.28), 0.57, 8, 2),
+        (Vec3::new(-0.41, 0., -0.54), 0.46, 7, 2),
+    ] {
+        for i in 0..fronds {
+            let angle = 2.4 * i as f32 + scale;
+            let (s, c) = angle.sin_cos();
+            let out = Vec3::new(c, 0., s);
+            let side = out.cross(Vec3::Y);
+            let inner = (i as f32 / fronds as f32).powi(2);
+            let spread = 1.05 + 0.18 * (angle * 0.7).sin() - 0.74 * inner;
+            let rise = 1.34 + 0.37 * (angle * 1.6).cos();
+            let drop = rise - 0.21 - 0.61 * inner;
+            let base = vertices.len() as u32;
+            for j in 0..=steps {
+                let t = j as f32 / steps as f32;
+                let center =
+                    out * (spread * (0.51 + 0.49 * t) * t) + Vec3::Y * ((rise - drop * t) * t);
+                let width = (0.088 + 0.122 * t) * (1. - 0.24 * inner);
+                let slope = rise - 2. * drop * t;
+                let normal =
+                    (Vec3::Y * (0.6 + spread * t) - out * (slope * 0.52)).normalize_or_zero();
+                for x in [0., 1.] {
+                    let pos =
+                        origin - Vec3::Y * 0.09 + (center + side * (width * (2. * x - 1.))) * scale;
+                    let uv = [0.5 * ((i % 2) as f32 + x), (1. - t) * STEM_V * 0.5];
+                    vertices.push(PbrVertex::new(
+                        pos.to_array(),
+                        normal.to_array(),
+                        [side.x(), 0., side.z(), -1.],
+                        uv,
+                    )?);
+                }
+                if j < steps {
+                    let b = base + j * 2;
+                    indices.extend([b, b + 1, b + 2, b + 2, b + 1, b + 3]);
+                }
+            }
+        }
+    }
+    Ok(MeshData::pbr(&vertices, &indices)?)
+}
+
 use crate::valley::world::Population;
 /// Product of the area's peak population and the procedural mesh topology.
 /// Stream reservations and the decoder must use exactly the same byte classes.
@@ -238,28 +289,6 @@ pub struct PlantMesh {
     pub indices: u32,
 }
 pub type Vegetation = [Option<PlantMesh>; 3];
-
-pub fn tile_bytes(
-    folder: &Path,
-    kind: &str,
-    i: usize,
-    magic: [u8; 4],
-    size: usize,
-) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(folder.join(format!("{kind}-{i:02}.tile")))?;
-    if file.metadata()?.len() != size as u64 + 8 {
-        return Err("invalid region asset length".into());
-    }
-    let mut header = [0; 8];
-    file.read_exact(&mut header)?;
-    if header[..4] != magic || header[4..] != (i as u32).to_le_bytes() {
-        return Err("region asset header or address mismatch".into());
-    }
-    let mut bytes = vec![0; size];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
 
 pub fn vegetation(i: usize, layout: &Layout, peak: Population) -> Result<Vegetation> {
     let tile = valley::cell(i);

@@ -131,36 +131,39 @@ fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
     Ok(())
 }
 
-/// The existing valley scatter scale multiplies a roughly three-metre model.
+/// Preserve catalog order even when multiple growth forms share a material.
 pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
     let mut prototypes = Vec::with_capacity(cooked::COUNT);
     for preset in Preset::ALL {
-        let mut d = preset.design()?;
-        Maps::load(materials, &d.species.material)?.valley(out, preset.name())?;
-        for id in cooked::PrototypeId::all().filter(|id| id.species() == preset) {
-            d.environment.habitat = id.habitat();
-            d.growth.seed = id.seed();
-            let a = build_asset(&grow(&d)?)?;
-            let key = id.key();
-            let scale = 2.85 / a.height;
-            for (lod, l) in a.lods.iter().enumerate() {
-                for (kind, mesh) in cooked::PARTS.into_iter().zip([&l.wood, &l.foliage]) {
-                    if mesh.indices.is_empty() {
-                        return Err(format!("empty {kind} in {key}").into());
-                    }
-                    valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
+        Maps::load(materials, &preset.design()?.species.material)?.valley(out, preset.name())?;
+    }
+    for id in cooked::PrototypeId::all() {
+        let a = build_asset(&grow(&id.design()?)?)?;
+        let key = id.key();
+        // Isolated ornamental trees retain their authored dimensions.
+        // Stand trees retain both between-seed and between-site variation.
+        let scale = if id.stand().is_some() {
+            cooked::STAND_SCALE.recip()
+        } else {
+            2.85 / a.height
+        };
+        for (lod, l) in a.lods.iter().enumerate() {
+            for (kind, mesh) in cooked::PARTS.into_iter().zip([&l.wood, &l.foliage]) {
+                if mesh.indices.is_empty() {
+                    return Err(format!("empty {kind} in {key}").into());
                 }
+                valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
             }
-            let triangles = a.lods.each_ref().map(|l| l.triangles());
-            println!("{key} {triangles:?}");
-            prototypes.push(cooked::CatalogEntry {
-                key,
-                seed: id.seed(),
-                radius: a.collider.radius * scale,
-                triangles,
-            });
         }
+        let triangles = a.lods.each_ref().map(|l| l.triangles());
+        println!("{key} {triangles:?}");
+        prototypes.push(cooked::CatalogEntry {
+            key,
+            seed: id.seed(),
+            radius: a.collider.radius * scale,
+            triangles,
+        });
     }
     let catalog = cooked::Catalog {
         version: GENERATOR_VERSION,

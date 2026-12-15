@@ -22,6 +22,30 @@ AgX Base sRGB from Blender 4.5 color management, converted to half precision.
 Noto Sans JP Regular, SIL Open Font License 1.1 (LICENSE_OFL.txt).
 The level layouts, ruins, melodies and gameplay are original.
 
+Music and sound design
+
+花の方角 (exploration), 石脈 (guardian), 灯を持ち帰る (return).
+Original scores, arrangements, synthesised resonators, wind and Foley layers
+for Echoes of the Valley. Additional recordings under CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Versilian Studio Chamber Orchestra 2 Community Edition and Versilian
+Community Sample Library, Versilian Studios and contributors.
+Instrument recordings, edited, tuned, layered, performed and mixed.
+https://versilian-studios.com/vsco-community/
+https://github.com/sgossner/VSCO-2-CE
+https://github.com/sgossner/VCSL
+
+Fantozzi's footsteps, edited by qubodup. Foot contacts, stone and sand
+textures cut, repitched and layered with synthesised cloth and debris.
+https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+
+Park ambiences by Thimras. Selected distant bird calls filtered and panned.
+https://opengameart.org/content/park-ambiences
+
+The source repository pins the recordings and edits in
+examples/echoes-of-the-valley/sound/recordings.json and the adjacent scores.
+
 Traveller and movement
 
 The playable model is prepared locally from an Adobe Mixamo Erika Archer FBX

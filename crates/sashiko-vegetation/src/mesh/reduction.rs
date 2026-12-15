@@ -1,6 +1,7 @@
 //! Build a connected drawing skeleton without changing growth, collision or shoot IDs.
 use super::{
-    Bud, Canopy, Error, Segment, TRIANGLE_BUDGETS, TreeSkeleton, cards::Cluster, collar, sides,
+    Bud, Canopy, Error, Segment, TRIANGLE_BUDGETS, TreeSkeleton, bole, cards::Cluster, collar,
+    sides,
 };
 
 pub(super) struct Topology {
@@ -71,7 +72,9 @@ impl Topology {
         for (i, s) in source.segments.iter().enumerate() {
             if s.order == 0 && self.keep_ring(source, i, lod) {
                 remaining = remaining
-                    .checked_sub(cost(source, s, lod))
+                    .checked_sub(
+                        cost(source, s, lod) + bole::stubs(source, s, lod) * branch_cost(lod, 1),
+                    )
                     .ok_or(Error::Capacity("trunk triangles"))?;
                 keep[i] = true;
             }
@@ -109,12 +112,16 @@ impl Topology {
 // A continuation adds exactly one ring. Pay for the end cap once, when
 // starting the branch, even if more rings are added later.
 fn cost(tree: &TreeSkeleton, s: &Segment, lod: usize) -> usize {
-    let n = sides(lod, s.order) as usize;
     if s.parent.is_some_and(|p| tree.segments[p].order == s.order) {
-        return 2 * n;
+        return 2 * sides(lod, s.order) as usize;
     }
-    let base = if collar(lod, s.order) { 2 * n } else { 0 };
-    let cap = if s.order == 0 { n } else { n - 2 };
+    branch_cost(lod, s.order)
+}
+
+fn branch_cost(lod: usize, order: u8) -> usize {
+    let n = sides(lod, order) as usize;
+    let base = if collar(lod, order) { 2 * n } else { 0 };
+    let cap = if order == 0 { n } else { n - 2 };
     base + 2 * n + cap
 }
 

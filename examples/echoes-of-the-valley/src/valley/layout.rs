@@ -190,7 +190,7 @@ impl Layout {
             return Err("座標または大きさが範囲外です");
         }
         let p = item.position();
-        if !matches!(item.prop, Prop::Bush) && on_road(p, f32::from(item.scale)) {
+        if item.prop.collides() && on_road(p, f32::from(item.scale)) {
             return Err("街道や遺跡には岩や木を置けません");
         }
         if previous

@@ -1,0 +1,255 @@
+{
+  "sources": {
+    "VSCO-2-CE": {
+      "credit": "Versilian Studios / VSCO-2-CE",
+      "license": "CC0-1.0",
+      "url": "https://github.com/sgossner/VSCO-2-CE",
+      "base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/"
+    },
+    "VCSL": {
+      "credit": "Versilian Studios / VCSL",
+      "license": "CC0-1.0",
+      "url": "https://github.com/sgossner/VCSL",
+      "base": "https://raw.githubusercontent.com/sgossner/VCSL/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/"
+    },
+    "steps": {
+      "credit": "Fantozzi, edited by qubodup",
+      "license": "CC0-1.0",
+      "url": "https://opengameart.org/content/fantozzis-footsteps-grasssand-stone",
+      "archive": "https://opengameart.org/sites/default/files/Fantozzi-footsteps.7z",
+      "sha256": "415d360e0911c1c1c5355ee94023b772e6f4044f59b9b580610e7dbffd1840fd"
+    },
+    "park": {
+      "credit": "Thimras / Park ambiences",
+      "license": "CC0-1.0",
+      "url": "https://opengameart.org/content/park-ambiences",
+      "base": "https://opengameart.org/sites/default/files/"
+    }
+  },
+  "patches": {
+    "bdrum": [
+      [60.0, "VSCO-2-CE", "Percussion/BDrumNewhit_v3_rr1_Sum.wav", "a2d8829e8b2b59e8afb12fa396b01758827059339c2a84ad066d17b36c82d1ff"],
+      [60.0, "VSCO-2-CE", "Percussion/BDrumNewhit_v3_rr2_Sum.wav", "036c6c5fcfbcca845d92dbcdcef075ee6e0ae01636374a2f7dd1a696a7ba33f8"]
+    ],
+    "birds": [
+      [60, "park", "park_ambience_birds.wav", "dc1a5ac34b89cab7f8f261b53a23da7c1c5e3cc895aae4cb6fb4a1a04001b2af"]
+    ],
+    "bow": [
+      [60.0, "VSCO-2-CE", "Percussion/susCymb1-bow-1.wav", "181f906018e2cc53a82eb73f209894fa07a4b1fb8718aa5b38ad0e15610489d3"]
+    ],
+    "brush": [
+      [60.0, "VSCO-2-CE", "Percussion/Tamb1-Shake_v1_rr1_Sum.wav", "b1d75eb17eef1ee45b5d31a8b185da34bfc682b83d2d283bd5ba94a0e1f0a670"]
+    ],
+    "cello": [
+      [35.98, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_C1_v1_1.wav", "abdcea431f384e135c469b0f3e4ac2a437f282f521dc5bcbe22abc221536e8de"],
+      [39.92, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_E1_v1_1.wav", "de31a61b02d4e1d5a79b8bc432b0f35fe2e434290ad34402cc0f2dd7dc278cde"],
+      [42.99, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_G1_v1_1.wav", "9e5d24e8e28d6c7f650f9bb2b33d43c13e341a8bd33124c64e23881378b181ba"],
+      [47.01, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_B1_v1_1.wav", "4f95c087c4b8d87ee591e9d39c3c9caf085c6f1b9125eac3ca9e4e637da628ee"],
+      [50.04, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_D2_v1_1.wav", "e8640dec9febc6e39fcf06b19d2c95a85d5ff8c38f13c9879e69f551eaf38ab8"],
+      [53.0, "VSCO-2-CE", "Strings/Cello Section/susvib/susvib_F2_v1_1.wav", "162054eab4ba118924f8f8986cf1b17ccfd65211d1945743ffbae30b4953f901"]
+    ],
+    "chime": [
+      [60.0, "VSCO-2-CE", "Percussion/BellTree_Stroke1_v1_Sum.wav", "2597516c86677708c0696ab303e81158ab1d69baa109635ceef204aa68d753e3"]
+    ],
+    "clarinet": [
+      [58.05, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_A#2_v1_rr1_sum.wav", "f4e51e4addda4e87e84b0a57b1de21cb447adff0a2c1aa5c71b5d3ef5618a93e"],
+      [62.05, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_D3_v1_rr1_sum.wav", "74ba0ec6cb0698f314b07cee2f63cd309d5fd30db262d10d1f69e6aec9cd5896"],
+      [65.01, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_F3_v1_rr1_sum.wav", "0677787afa8d1fdc99e267a1518a49dacf3f1899dc27239c1fbe93568fda2222"],
+      [70.04, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_A#3_v1_rr1_sum.wav", "c314aa26ec148ffa30afe988d7f4f178941a38ca401f487ea2633ce635e78d3f"],
+      [74.03, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_D4_v1_rr1_sum.wav", "61ff877d4b500c2e1b6b51f693cd1ea8df05c7473c2ea458a207b1450495e430"],
+      [77.02, "VSCO-2-CE", "Woodwinds/Clarinet/susLong/DCClar_susLong_F4_v1_rr1_sum.wav", "e7b54b1ac626a6c54db3fa320a38acd3f099c33c936fca0d82259f9f9641e4f3"]
+    ],
+    "crash": [
+      [60.0, "VSCO-2-CE", "Percussion/cymbal-crash1_mp_rr1.wav", "36d5beaaaa28cd4865a71647f89743ba4e7f5f76a3a3bc011548ead7303050fc"]
+    ],
+    "flute": [
+      [59.98, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_C3_v1_1.wav", "4f221909317e257e4d0bc49f10479643c80cb213a0486455c1bdc1d6ed13a450"],
+      [63.98, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_E3_v1_1.wav", "87c667c2af888ed86dff87f2452248de3e3d958fc93848a4426b7c16f85f09da"],
+      [69.0, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_A3_v1_1.wav", "6fc8d707afddfaaf3003551b95a83b52f514adbe488bfea1c8c5250080a07278"],
+      [72.0, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_C4_v1_1.wav", "105a6dbced98de7ae04a317bdd3ba1a5c6b90dc94034439b68cce6635e2781df"],
+      [76.0, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_E4_v1_1.wav", "b609d37fb577e2a0f64f20800fba4bed067151375349bf713c0d4e803f862580"],
+      [81.0, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_A4_v1_1.wav", "c8fd15bb561dbdac6d35ffd9c5e49413131d96f8948d5bdf03d4a03fa344c5c0"],
+      [84.0, "VSCO-2-CE", "Woodwinds/Flute/susNV/LDFlute_susNV_C5_v1_1.wav", "46a335b804c9b2f081efa8e6c695f155d05b3700c69bf73950cc9cb40ed53d41"]
+    ],
+    "flute_vib": [
+      [75.98, "VSCO-2-CE", "Woodwinds/Flute/susvib/LDFlute_susvib_E4_v1_1.wav", "83d4eed0c54ebfe25fe9dfb0475fb90a88a43d11777bc2afac879b8b695e494c"],
+      [81.0, "VSCO-2-CE", "Woodwinds/Flute/susvib/LDFlute_susvib_A4_v1_1.wav", "cf3c1c30943b8b8ef8b5b9ced89430c014987a037204098d002f86e424391ba9"],
+      [84.03, "VSCO-2-CE", "Woodwinds/Flute/susvib/LDFlute_susvib_C5_v1_1.wav", "ecb78c59069866ea7c3327594851827cd2f50c5d411aad422269a88e53614fbe"]
+    ],
+    "gong": [
+      [60.0, "VSCO-2-CE", "Percussion/gongHit_mf.wav", "7e520ad14acda55db7906984f7efc2430961419435d951f55c8cdd9cd7a71108"]
+    ],
+    "harp": [
+      [42.03, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#1_v2_RR1.wav", "4d1274e275ea90a367e446da44c73eee7df517430c03121f318d4a3e309d18d1"],
+      [44.01, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#1_v2_RR1.wav", "a4695f91324e87e41929503f76f1d70aedaf2fd200dba7a66ad3b0bb7c74ea42"],
+      [46.02, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#1_v2_RR1.wav", "0d5ccbfc71b85e5724106f711be54e24315298f79a104bef4d494f1737edc287"],
+      [49.98, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D2_v2_RR1.wav", "e1c5d39e0b41430df0d277249be01f2a5d4ffc58ac70508a7a14097b8a39808d"],
+      [52.0, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E2_v2_RR1.wav", "b5ec62efd11ef2d3c1dab1bc54f24ad57dc0c61e0113a7d5cff639c6a90728b5"],
+      [54.01, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#2_v2_RR1.wav", "c872acf29a7863663a8bcdb6e4511fdfb53117e2793a5effcae2f5a264c33615"],
+      [56.03, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#2_v2_RR1.wav", "46efdad2a05dcfa4226ad8d8b5438979f6778d20d14647e732faf369eb6d17e3"],
+      [58.0, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#2_v2_RR1.wav", "cd8f81c7991dd71dae19d701f9dc69bd52e33f497114ce95b61dbfbb63a8db29"],
+      [59.96, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C3_v2_RR1.wav", "bfc5a2cae93793ac46bfe50c1b71d1e64e29eba34e71164c47c29e67488abd96"],
+      [62.0, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D3_v2_RR1.wav", "362b3e4c876a6723501f7176ebce88e6eadcfad7471bd1cf2fdd0039bc789416"],
+      [64.01, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E3_v2_RR1.wav", "ed514f90376b971b75d7ff605e6b97a1767599d312ef60bf18e91f2d6c9b43c3"],
+      [65.96, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#3_v2_RR1.wav", "4a6ed3a36a0dcefb0ddd1b8b9543a7034d0bb9b6cc01fdebcda0f010cdd4733e"],
+      [68.02, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#3_v2_RR1.wav", "48b5d5e32c5504ed0c47d0645c01e6722773d0af6360bcdfd94f3d9250d690ef"],
+      [70.0, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#3_v2_RR1.wav", "2f10237e6926a8b4726046020abe14c80969d705fb0db66e83c6d0ac22d978f8"],
+      [73.96, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D4_v2_RR1.wav", "9ee0b906221272c8a51389742048158306da5f69573e57962eb62ee3c1a6ae5a"],
+      [75.94, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E4_v2_RR1.wav", "42cddd3ab551907e72893de8493b9a5aab1617dc43c3210bfed9335a5b1992e5"],
+      [78.0, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#4_v2_RR1.wav", "fe09d1ff1d6da6a77904e84b2edc9e17c80bdbb46e3648ed19eb63b745adf14d"],
+      [79.98, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#4_v2_RR1.wav", "bd48c4e67fc45ca92f3a29b7ac8727f8e2f53bf079dac553c6fce0768e19ce11"],
+      [81.99, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#4_v2_RR1.wav", "1a1e41eed114648f4950ff2638475aedc85dea31ea0c924f4d392658dee78ee4"],
+      [86.02, "VCSL", "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D5_v2_RR1.wav", "42ecde4166669c643fb6939572e18ec3898af139c9966de3833bbd5e839454f1"]
+    ],
+    "horn": [
+      [46.01, "VSCO-2-CE", "Brass/F Horn/sus/MOHorn_sus_A#1_v2_1.wav", "1a65415731a0be8a1a51ce31f7989180fde674173821acceaceef0f3511d5f35"],
+      [52.94, "VSCO-2-CE", "Brass/F Horn/sus/MOHorn_sus_F2_v2_1.wav", "2e487a49c834ff2d76aff1c9755875fc03013bf202b949a5c5fe354d0c2123c2"],
+      [57.0, "VSCO-2-CE", "Brass/F Horn/sus/MOHorn_sus_A2_v2_1.wav", "8fab29daee8570e8a272b373e7ad906bbe6b4845c1994897e45112e71233c708"],
+      [59.98, "VSCO-2-CE", "Brass/F Horn/sus/MOHorn_sus_C3_v2_1.wav", "c0c0b157dcde094c4417b7c165d645897cde9ea6d74247bbab0c0e75355e78c3"],
+      [74.05, "VSCO-2-CE", "Brass/F Horn/sus/MOHorn_sus_D4_v1_1.wav", "2866520e737f3826ee9f53693f148109a9cc2d2e54235db0b92f78b2c100b8f7"]
+    ],
+    "loghi": [
+      [60.0, "VSCO-2-CE", "Percussion/LogDrumHi_MedM_v1_rr1_Sum.wav", "6ca70964e7d1dd80daf6c67cff226db6e0cadbff3234944de9055c3ef1d7f4eb"],
+      [60.0, "VSCO-2-CE", "Percussion/LogDrumHi_MedM_v2_rr1_Sum.wav", "8c4f61b36a13a8559f1777845ee9795bec52e07d2e86f05d50097bee6abd08b0"]
+    ],
+    "loglo": [
+      [60.0, "VSCO-2-CE", "Percussion/LogDrumLo_MedM_v1_rr1_Sum.wav", "cb77b9a6e7fc560d03b45102632ee0be5d08158cb03f59d63dd6fd2c4443ba4f"],
+      [60.0, "VSCO-2-CE", "Percussion/LogDrumLo_MedM_v1_rr2_Sum.wav", "46e148ce5bf33d2d7c7eb55b85d0273735d54a181cdb1f521584a31f1d871968"]
+    ],
+    "ocarina": [
+      [69.0, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A3.wav", "983184cc710f3b82deb225664994031c107c0e841cf404f7085e4a0b72374b4b"],
+      [71.0, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_B3.wav", "31df38c57f589134716542bc798c37a4df9dc2a2022d533079e01504334c70c1"],
+      [74.04, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_D4.wav", "9608944992f21c90c3f3c153dc6d3148d505d87ae296dfc17e9616c8460ba32b"],
+      [76.01, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_E4.wav", "c9b797eb447b6f02a60cd3fcdda79e25a5e80e3a2efc1a751937d194f1dbf4e3"],
+      [78.08, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_F#4.wav", "78cbf65095ce7d990aff76d31949faa960e6e4fb359f1c7266ba5554eca7511b"],
+      [80.06, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_G#4.wav", "ab954bfe8cdfab1addf6606263f3c4e81d7d4dd4c5bf515fdb246dcfe78286c5"],
+      [81.06, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A4.wav", "6954dda79103d5d901a91f18b9e7e6215c9384ef05943619500d902edd9d6cd8"],
+      [82.08, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A#4.wav", "6a8ce3117f55d5fe2755f9e0e72622a141218818e97b9f66e3c603fb135f7684"],
+      [85.1, "VCSL", "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_C#5.wav", "7e33a67f7c36ad5f1bbba454b242142fcb1aeac5bb7d7b1be45c15fed16249d6"]
+    ],
+    "piano": [
+      [37.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D2_vl2_rr1.wav", "fff1d04b046a6c21b3c0dbc6fe2696b205eb0b1fe2a51be334e26b0980278aea"],
+      [39.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E2_vl2_rr1.wav", "12553b088d5322638bec391c3a118add253faadc32f24cf88c5689f5b90bc687"],
+      [41.99, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#2_vl2_rr1.wav", "70d2fc9948a95686c5e31b93844eda9fb4aa833a6b74bea2793161b3ffa8d1af"],
+      [44.0, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#2_vl2_rr1.wav", "0358484d55a9ce5c1b60345f6a1f26686f047635954b2e038486cbf1036c3aec"],
+      [45.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#2_vl2_rr1.wav", "557dfde33238e4c545f18b49aede282cd8f99459391d0084be8c1c3ec4e8e505"],
+      [47.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C3_vl2_rr1.wav", "8659d6dfde71a5644ba52b648fa4df12cb6aad62905df1d057ed74075e2cf3fc"],
+      [49.99, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D3_vl2_rr1.wav", "75182e2390f558d0e5150237c741e17d1bdffff3f0c596e948d9b3a360c13231"],
+      [51.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E3_vl2_rr1.wav", "52e28ebe55cdcf9202c3f753a60862cc59a4d417c03a55500f36812b1fd90d7c"],
+      [53.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#3_vl2_rr1.wav", "95a7f90813206645c7fa4a2b39703f1a74d7fd4d4db2992b8fd222da0fbb360d"],
+      [55.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#3_vl2_rr1.wav", "e9f010da4ce3333e6f9ce05ee1d7b8498a5b321fcef684c196b3ec97f9b81415"],
+      [57.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#3_vl2_rr1.wav", "fd825809d7b14e39ecd9c52804947ac79b2ecc7f6098048f8320a417d128bd1b"],
+      [59.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C4_vl2_rr1.wav", "63a1eabb40bc288d310e68b399ffcd3558c41e628fe45733c120248efdff1e9d"],
+      [61.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D4_vl2_rr1.wav", "645cd3f6f657659b8fb6fa78aff8bbb3e5003d82cdb02687078a861dd48fb913"],
+      [63.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E4_vl2_rr1.wav", "5f67a30325b3dc46123abc024616f4bc7f3e9b78e2a12112b2ca19f7c7dfa7e3"],
+      [65.96, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#4_vl2_rr1.wav", "0e55a62e4f21c9cf765785d598e6df4dd696f7703721bf916e7d23bb59b058c1"],
+      [68.0, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#4_vl2_rr1.wav", "67789ba22e2831a15ec967773b87ff3f659425effd8edd8862c4795ac6cf4fa1"],
+      [69.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#4_vl2_rr1.wav", "90cd801d71632c66de69da4b7483e292264c734e0af24be9c48bcfb2b97b7ad8"],
+      [73.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D5_vl2_rr1.wav", "814072dc61808e5bab55c5973a9050df49fc11c770a7ac8cfdc801c674ae44aa"],
+      [77.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#5_vl2_rr1.wav", "6efc03e12629ce9175276bb1c4bfa55f45fd143ee5b291c147c6c066d3fe84bd"]
+    ],
+    "piano_mf": [
+      [59.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C4_vl3_rr1.wav", "1e7ec3baf2c9bb784d5c5bc1e3ff2a2dff70ceb2a9c887281a89b6a5df5a2e88"],
+      [61.98, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D4_vl3_rr1.wav", "62f07ca9027742ac07e7caa4c08f325585b5de6c9c485780281bd39d14a08b10"],
+      [64.02, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E4_vl3_rr1.wav", "27cdbe9e92b07d0412f3378c1206f467f7ec4cda64580615d9797914affad2c4"],
+      [65.97, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#4_vl3_rr1.wav", "f1e94953958c04dd9768977581e94e1c55a4898cf68d5af09f9bc6f3b8dd9432"],
+      [68.0, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#4_vl3_rr1.wav", "654604eb87a5907fcb81c1a188de34c9bc1d07ad2b519c316d2028230ab2f37a"],
+      [69.97, "VCSL", "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#4_vl3_rr1.wav", "da064ffab82a822ba6743f08af9277aafc999d71e29b87adda7e8fe56dd93f3a"]
+    ],
+    "pizz": [
+      [36.0, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_C1_v1_RR1.wav", "9032689650e38cb7a967616d15f3434bd52865637200e785bf89c3a1a88b29ce"],
+      [39.96, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_E1_v1_RR1.wav", "9fed783345f57619ccc7ac1eff282c4e5ec6ff30b7b935ee96da204efb6b6c59"],
+      [42.98, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_G1_v1_RR1.wav", "4bfeddd80e7dd07d71f627d16b7458231c6b14118b8b8b3fe039ba8b73d88236"],
+      [46.86, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_B1_v1_RR1.wav", "33bbfc9664e8536e8931fba5c53ab4e06abeb6f75fc3b6186bcdb159d6000604"],
+      [49.99, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_D2_v1_RR1.wav", "434925e6b7d154cfa7c17e89ccc8e4a126e01a970cabee22fe09a9fb0e462bb6"],
+      [53.04, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_F2_v1_RR1.wav", "ff44e135372083b7c7989fc741c2ebc97bf91f11c5ba7d3c99bcf2c967f6c4e8"],
+      [56.98, "VSCO-2-CE", "Strings/Cello Section/pizzT/pizzT_A2_v1_RR1.wav", "3ef328e9c07e58797bb65831edef89b1fc946013a736826b6e380776c91b1f83"]
+    ],
+    "sand": [
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandL1.flac", "93a2630579a82507e3c6ceab9b012f71a50cf8922f4beadb14057dcc0636b099"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandL2.flac", "9bb57478cc96e1410cae27d926aa8d77d5f2d368d9776822f63cf0b37c6d2faf"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandL3.flac", "042820e65cc947d8bb8adf18524ffff7cdf5fc310f9412cbf8bdf7a139984c21"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandR1.flac", "3514d12f3369297233e915814364ed02902003d4103b010371c2ac15c2aa48fe"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandR2.flac", "0356f659313887f01a9f21fd5bedf57a77073d0d74d57b5621279ee453a80f3c"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-SandR3.flac", "7535306b6ff3b9e071256f12789eb53fb90769a913ff7e00b271298727e0f521"]
+    ],
+    "scrape": [
+      [60.0, "VSCO-2-CE", "Percussion/bassdrum_rub2_v1.wav", "5dad744e5a88783194e4c410a3e37e797ff3ef1922bf2ecd5f9ec16e84eebb96"]
+    ],
+    "spicc": [
+      [35.93, "VSCO-2-CE", "Strings/Cello Section/spic/spic_C1_v2_RR1.wav", "92de035cdbfab6e41f94115b2c23716a9e93554a4c23c1cc4b946f7492d9c927"],
+      [35.92, "VSCO-2-CE", "Strings/Cello Section/spic/spic_C1_v2_RR2.wav", "3ddc16dc8f2a95c80388e20ebaa2e5a418bc66255927dd8b2b92cc0e4976f045"],
+      [40.04, "VSCO-2-CE", "Strings/Cello Section/spic/spic_E1_v2_RR1.wav", "c7fec3551d21e326c2478ce9073cf8239485de835042c01e34c85fd692bf1ff4"],
+      [40.08, "VSCO-2-CE", "Strings/Cello Section/spic/spic_E1_v2_RR2.wav", "3ef89c9e64a719046cc77dd06af6cda941d0dace8556e24d6bf3ae12fc00a735"],
+      [43.01, "VSCO-2-CE", "Strings/Cello Section/spic/spic_G1_v2_RR1.wav", "7f536c013e9e24c0cde3577416bf27111b741fd331a0d041ff75e53eaa6102fa"],
+      [43.0, "VSCO-2-CE", "Strings/Cello Section/spic/spic_G1_v2_RR2.wav", "cfdd4fae88dd559359ef65836663cf8d324f2f1f4bd81e2bc6f4e751251244c5"],
+      [47.0, "VSCO-2-CE", "Strings/Cello Section/spic/spic_B1_v2_RR1.wav", "3883a65c6d301bf6f61b21d5ec6e27f9740ba219b5b022a9e5f3a67c62aeaa2a"],
+      [46.98, "VSCO-2-CE", "Strings/Cello Section/spic/spic_B1_v2_RR2.wav", "d59af5e67b221405d69294434f72b2e3523cbf88f378bc888136839a5f4eff7a"],
+      [52.89, "VSCO-2-CE", "Strings/Cello Section/spic/spic_F2_v2_RR1.wav", "840ea94753ece4334d62da823cd74a83c3fc8ff28166ff8a71f589d75fc6e591"],
+      [52.96, "VSCO-2-CE", "Strings/Cello Section/spic/spic_F2_v2_RR2.wav", "f00536e596eadd7b61f944f812e7d08683ee0d7ddfedac6573516657585dfbbe"],
+      [57.04, "VSCO-2-CE", "Strings/Cello Section/spic/spic_A2_v2_RR2.wav", "ddec2ced000c1e948a32c9d4d1dc8625ff52c60fd37df89948aace604c736df2"],
+      [59.99, "VSCO-2-CE", "Strings/Cello Section/spic/spic_C3_v2_RR2.wav", "8ac75e28eaeaf48e92c536bf16b01eaa6b21172a0072cf96650a0e80cb443438"]
+    ],
+    "spicv": [
+      [62.01, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_D3_v2_rr2.wav", "d456becd26000dce6e7b9551f4d2b0ce6160f823d49a21d1580a26ad260d5a71"],
+      [66.05, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_F#3_v2_rr1.wav", "b24b5f833660b73c9ea8beade5faa73989a7016916cf5f1bece93bdb4938b221"],
+      [66.06, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_F#3_v2_rr2.wav", "c310364866ff7e0c15a442bf23ba2d4b2bc874682d35a44817d1b00d19e215a7"],
+      [69.01, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_A3_v2_rr1.wav", "ce5d025e7c2ac71e220a3f6487c5a2ce431a150e808c93276570f19536568a5e"],
+      [69.04, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_A3_v2_rr2.wav", "f64465f4248514f785abab573a3b1440ee016b525f6550612c0fcb189e67ba47"],
+      [71.92, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_C4_v2_rr1.wav", "a14e9795677e0c418f1e18f7b640bc27b8cb3aef4cfef766e18caf38549ffe56"],
+      [72.06, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_C4_v2_rr2.wav", "a6dbe1a0118aceb93665afb4d8bf1fab249d0842c75801745bf9d3526bddcf73"],
+      [75.97, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_E4_v2_rr1.wav", "db063e7e21abb2d3271d0e96068601fbb48a91f2f0bfde8dea773ce1a6bacfb0"],
+      [75.96, "VSCO-2-CE", "Strings/Violin Section/Spic/VlnEns_Spic_E4_v2_rr2.wav", "4acf30d89e77aedaa2c69d0ae8a475abe98539134c8b72985f860658daa8630d"]
+    ],
+    "stone": [
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneL1.flac", "7cfa4a2f500ae2bd19a961022296611d837c34ca2e556fe68deb692388f49971"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneL2.flac", "dcbd6be44af4b3206daa36c5398035ca527bb057c51ce00482b9ca6356be2468"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneL3.flac", "37a25f4254cf8f2e56d271912b0569f3bb15c57bf3fde9de492466eb23853b0d"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneR1.flac", "7073bddd2e3ba432e15a83844180c0ebc52835c2c6bab0fa902ee5952499c729"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneR2.flac", "d66330b4a32e93b0dfdcb8c53667654de8702a0fa48b2d06c48d94dc66b3e1cc"],
+      [60, "steps", "Fantozzi-footsteps/flac/Fantozzi-StoneR3.flac", "b98f2c4b932242739ce8687206f7eb3313ce30afd4af7b7e148507c5cbd26787"]
+    ],
+    "tap": [
+      [60.0, "VSCO-2-CE", "Percussion/Claves1_Hit_v1_rr1_Sum.wav", "569812aca160bf35d71ac16e678f5528b2093ece086300cd97a0064e17d23f20"]
+    ],
+    "thunder": [
+      [60.0, "VSCO-2-CE", "Percussion/BDrumNewhit_v6_rr1_Sum.wav", "bb8966b0478cf77e3ed7e484fcfb212c1b9df356cc9a56017e1d3b4c5f6341bc"],
+      [60.0, "VSCO-2-CE", "Percussion/BDrumNewhit_v6_rr2_Sum.wav", "7d82f466e07e586da3f13c569abb6c4074afd3d1bafb786fe31fc566f0026207"]
+    ],
+    "trem": [
+      [72.03, "VSCO-2-CE", "Strings/Violin Section/Trem/VlnEns_Trem_C4_v1.wav", "5131207ccce04e0e0869efdac89bf2caa33a19aa75c40f51e4a91a67849afaa5"],
+      [75.96, "VSCO-2-CE", "Strings/Violin Section/Trem/VlnEns_Trem_E4_v1.wav", "9cccda56045581dce0f325cb62379d088b210eebe6ae252f72634caada264062"],
+      [79.0, "VSCO-2-CE", "Strings/Violin Section/Trem/VlnEns_Trem_G4_v1.wav", "a3196a9c61fcb5d1460641d7410a977cafb679a6b07b600b0d5779f05683d216"]
+    ],
+    "tumba": [
+      [60.0, "VSCO-2-CE", "Percussion/Tumba-HitN_v1_rr1_Sum.wav", "f02d803de1a48ecc3714bcd8b929683b2608f5756a451c9ae2f83a0f86c9b6a9"],
+      [60.0, "VSCO-2-CE", "Percussion/Tumba-HitN_v1_rr2_Sum.wav", "324e0f92de8766d584a56355d2b679718927e195a059199883fec8756bc81e9a"]
+    ],
+    "viola": [
+      [51.99, "VSCO-2-CE", "Strings/Viola Section/susvib/ViolaEns_susvib_E2_v1_1.wav", "5c4c636583ce43b694583e8cbf7a14d1f3efcb0e871fe7dedff8a6b354c432bf"],
+      [55.0, "VSCO-2-CE", "Strings/Viola Section/susvib/ViolaEns_susvib_G2_v1_1.wav", "557c2e033951015c30765bf18266bce0dd0412e3ca646dd1a225c32422c60662"],
+      [58.98, "VSCO-2-CE", "Strings/Viola Section/susvib/ViolaEns_susvib_B2_v1_1.wav", "ad96d747c5125adec8f069c49091ee3ba937efd4a5b909d3c4938f17e3c8513d"],
+      [61.97, "VSCO-2-CE", "Strings/Viola Section/susvib/ViolaEns_susvib_D3_v1_1.wav", "61ab4cfc0ea90c683433a7c50b3bb4fa86a81c9d4854589562707d54ed028349"],
+      [64.99, "VSCO-2-CE", "Strings/Viola Section/susvib/ViolaEns_susvib_F3_v1_1.wav", "7a37f00ecb58fcaa5c32427a5ffb30950787b40c247409a8e18cfe0880955fd8"]
+    ],
+    "violin": [
+      [62.01, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_D3_v1.wav", "583e660bc5daa4e094aef5fc014fbb92751040be8741ed7a16847306a1fe0a99"],
+      [65.99, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_F#3_v1.wav", "8dc13d197373f0d1fe1b0744de57796800bde372906d3667398c55d473a383ea"],
+      [68.96, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_A3_v1.wav", "72817a53dfd2eb61eca94658c14e1cab6017629ca2f27bab8e394c6675bfaad7"],
+      [72.03, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_C4_v1.wav", "c07edd5b2119fa1da2207aba996961b50dd616f69bbcf2300ab271bc6c16239f"],
+      [76.03, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_E4_v1.wav", "787fb4bcfb47d5c88ee1573c8db15f32d345386301be4a8eea6a825847413ae2"],
+      [79.0, "VSCO-2-CE", "Strings/Violin Section/susVib/VlnEns_susVib_G4_v1.wav", "ed2a89cf254432d2af073699fa43ebfa16cfbc5552c7fc964a184fc434eaaa39"]
+    ],
+    "zither": [
+      [63.04, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/D#3_mf_1.wav", "9995e1e0c4279780ad4ec1cdc0b9ffede9cfd9239639f60de5906e002830c100"],
+      [65.88, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/F#3_mf_1.wav", "bf57662192fdf0cdaccffdaf40dc0c0b1008e7d02ee5452a2584fcc91248bfa5"],
+      [67.98, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/G#3_mf_1.wav", "e5606a3d944a54e5f4f0b8e69885262d893d67658f43ac9f03b2fcaf9ff9dd6f"],
+      [71.0, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/B3_mf_1.wav", "df91841b4552f2367334ceafaf5a4d839bd5aa57721f0e360ccebd94d7b70c53"],
+      [72.95, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/C#4_mf_1.wav", "1a42d60aa511a50a5593bf9cc9c9754ba02a327091940eaeed9fc0ea19b1a0bc"],
+      [75.05, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/D#4_mf_1.wav", "aa65c890fc7ecbaba2a02cdd51a5a32ce695eff901280fdabbd9e6829996c68a"],
+      [78.02, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/F#4_mf_1.wav", "16fa2a1e4702c7045efa3db2db1cf3fe8cf0dbf76608befbbec12a7496949646"],
+      [80.03, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/G#4_mf_1.wav", "e45ed24defd9851a56f4752c684cb13812a77686f7b9baf5bf20f51fe106f243"],
+      [82.96, "VCSL", "Chordophones/Zithers/Dan Tranh/Normal/B4_mf_1.wav", "782da5b4bd0951d4f8d75fb13c3f86db0f733ed95dca0676e859b010a24ea42a"]
+    ]
+  }
+}

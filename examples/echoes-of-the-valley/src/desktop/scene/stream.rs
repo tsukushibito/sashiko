@@ -2,7 +2,9 @@
 //! single publication. Shared models, the distant proxy and sky remain visible
 //! independently of the I/O and device queues.
 use super::*;
-use crate::streaming::{CELLS, DRAW_IO as IO_SLOTS, FLOOR, Kind, Lease, Loaded, Stage, Streams};
+use crate::streaming::{
+    CELLS, DRAW_IO as IO_SLOTS, FLOOR, Kind, Lease, Loaded, Stage, Streams, tile_bytes,
+};
 use sashiko::regions::{
     RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
 };

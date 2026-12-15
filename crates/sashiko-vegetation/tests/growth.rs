@@ -97,3 +97,49 @@ fn loaded_branches_avoid_ground_and_obstacles_without_stretching() {
     }
     assert!(lowered);
 }
+
+#[test]
+fn stand_density_shortens_live_crowns_and_thins_the_bole() {
+    for variant in 0..cooked::VARIANTS {
+        let mut last_base = 0.;
+        for stand in SugiStand::ALL {
+            let id = cooked::PrototypeId::cedar(stand, variant);
+            let tree = grow(&id.design().unwrap()).unwrap();
+            let parent = |s: &Segment| &tree.segments()[s.parent.unwrap()];
+            let base = tree
+                .axes()
+                .filter(|(_, s)| s.order == 1 && s.bud != Bud::Dead && parent(s).order == 0)
+                .map(|(start, _)| start.y())
+                .fold(f32::INFINITY, f32::min);
+            let height = tree
+                .segments()
+                .iter()
+                .filter(|s| s.order == 0)
+                .map(|s| s.tip.y())
+                .fold(0., f32::max);
+            let diameter = |h: f32| {
+                let (p, s) = tree
+                    .axes()
+                    .find(|(_, s)| s.order == 0 && s.tip.y() >= h)
+                    .unwrap();
+                let radius = parent(s).radius;
+                200. * (radius + (s.radius - radius) * (h - p.y()) / (s.tip.y() - p.y()))
+            };
+            let dbh = diameter(1.2);
+            let (heights, diameters, crowns) = match stand {
+                SugiStand::Clearing => (21.0..28.0, 42.0..47.0, 0.8..0.9),
+                SugiStand::Margin => (23.0..31.0, 42.0..47.0, 0.53..0.62),
+                SugiStand::Closed => (20.0..26.0, 26.0..31.0, 0.40..0.48),
+                SugiStand::Dense => (19.0..25.0, 23.0..28.0, 0.26..0.33),
+            };
+            assert!(
+                heights.contains(&height) && diameters.contains(&dbh),
+                "{id:?} {height} {dbh}"
+            );
+            assert!(crowns.contains(&(1. - base / height)), "{id:?} {base}");
+            assert!(base > last_base, "{id:?} {base} <= {last_base}");
+            assert!((0.55..0.85).contains(&(diameter(10.) / dbh)));
+            last_base = base;
+        }
+    }
+}

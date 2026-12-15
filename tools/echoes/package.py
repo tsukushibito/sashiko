@@ -17,6 +17,7 @@ from prepare import (
 import desktop_package
 import package_game
 import quiver
+import sound
 
 # Only ship the import code and source recipes. Never copy a local cook,
 # motion cache, model, or embedded FBX image into the distributable.
@@ -121,6 +122,9 @@ def check_tree_meshes(reader, prototypes):
 
 
 def check(reader, expected):
+    audio = sound.files(lambda key: reader.read("valley/" + key))
+    if {"valley/"+name for name in audio} != {p for p in expected if p.startswith("valley/audio/")}:
+        raise ValueError("unexpected audio clips")
     prefix = "valley/world/"
     _, files = generation(lambda path: reader.read(prefix + path))
     if {prefix + f for f in files} != {f for f in expected if f.startswith(prefix)}:
@@ -187,7 +191,8 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["trees.json", *[f"{name}.mesh" for name in WORLD_MESHES],
+        "files": ["trees.json", *sound.files(lambda name: (assets / name).read_bytes()),
+                  *[f"{name}.mesh" for name in WORLD_MESHES],
                   *[f"{name}.rgba" for name in WORLD_TEXTURES],
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],

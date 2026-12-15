@@ -6,6 +6,20 @@ use super::{
 };
 use sashiko_vegetation::Vec3;
 
+/// The pinned sugi source is very red. Weather exposed fibres towards a
+/// grey brown, retaining more of the warm colour in recessed streaks.
+/// Bake only the albedo, keeping normal/roughness and all mip filters intact.
+pub(super) fn weather_cedar(tile: &mut Image) {
+    for pixel in &mut tile.pixels {
+        let value = 255. * light(*pixel);
+        let chroma = (0.52 - value * 0.003).clamp(0.12, 0.4);
+        let grey = (value - 95.) * 1.23 + 102.;
+        for channel in &mut pixel[..3] {
+            *channel = (grey + (f32::from(*channel) - value) * chroma).round() as u8;
+        }
+    }
+}
+
 fn encode(v: Vec3) -> [u8; 4] {
     let [x, y, z] = v
         .normalize_or_zero()

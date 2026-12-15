@@ -17,6 +17,30 @@ pub const TAILS: usize = 4;
 pub const DRAW: StreamMemory = StreamMemory::new(120 * MIB, 96 * MIB);
 pub const AMBIENT_PCM: u64 = 48_000 * 8;
 pub const AMBIENT_FILE: u64 = 96_000 + 8;
+
+#[cfg(any(all(windows, feature = "desktop"), feature = "audio-review"))]
+pub(crate) fn tile_bytes(
+    folder: &std::path::Path,
+    kind: &str,
+    i: usize,
+    magic: [u8; 4],
+    size: usize,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(folder.join(format!("{kind}-{i:02}.tile")))?;
+    if file.metadata()?.len() != size as u64 + 8 {
+        return Err("invalid region asset length".into());
+    }
+    let mut header = [0; 8];
+    file.read_exact(&mut header)?;
+    if header[..4] != magic || header[4..] != (i as u32).to_le_bytes() {
+        return Err("region asset header or address mismatch".into());
+    }
+    let mut bytes = vec![0; size];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 pub const AMBIENT: StreamMemory = StreamMemory::new(AMBIENT_PCM + AMBIENT_FILE, 0);
 // Height grid, collision tree, navigation, static placements and build scratch.
 // See profile_collision_loads. A drawing job can outlive its physics tile;

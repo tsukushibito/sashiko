@@ -90,14 +90,20 @@ pub enum Prop {
     Fir,
     Boulder,
     Bush,
+    Fern,
 }
 impl Prop {
+    pub(crate) fn collides(self) -> bool {
+        !matches!(self, Self::Bush | Self::Fern)
+    }
+
     pub fn from_asset(name: &str) -> Option<Self> {
         match name {
             "tree" => Some(Self::Tree),
-            "fir" => Some(Self::Fir),
+            "fir" | "sugi" | "sapling" => Some(Self::Fir),
             "boulder" => Some(Self::Boulder),
             "bush" => Some(Self::Bush),
+            "fern" => Some(Self::Fern),
             _ => None,
         }
     }
@@ -159,7 +165,7 @@ fn prop_bounds(
                 Vec3::new(radius(b, a), 0.32 * s.y(), radius(a, b)),
             ))
         }
-        Prop::Bush => None,
+        Prop::Bush | Prop::Fern => None,
     }
 }
 

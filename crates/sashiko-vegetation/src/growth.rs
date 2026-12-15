@@ -403,5 +403,8 @@ fn finish(tree: &mut Growing<'_>, canopy: &Canopy) {
         remap[i] = Some(kept.len());
         kept.push(segment);
     }
+    if tree.species.stem_form == StemForm::Sugi {
+        stand::taper(&mut kept, tree.species.twig_radius_m);
+    }
     tree.segments = kept;
 }

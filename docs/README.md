@@ -23,6 +23,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 物理の実行先を選び、同じ入力を異なる CPU で再現したい | [物理デモ](guides/examples.md#physics-lab)・[現行の物理 API](design/game-engine.md#衝突問い合わせと剛体)・[CPU と GPU の分担](design/physics.md#execution)・[決定性の保証範囲](design/physics.md#determinism)・[定常時のメモリ](design/physics.md#memory)・[再生・実機計測](verification/current.md#physics) |
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
 | 効果音、会話、空間音響、動的 BGM を組み込みたい | [音声の機能と契約](design/game-engine.md#game-audio)・[取り込み、編集と再生](guides/tooling.md#game-audio)・[信号と負荷の測定](verification/current.md#game-audio) |
+| 曲と効果音を作り、ゲームと同じ音で聴き比べたい | [音楽制作室と書き出し](guides/tooling.md#audio-production)・[「残響の谷」の曲と発音条件](design/open-world-action.md#valley-audio)・[通し録音の結果](verification/current.md#valley-audio) |
 | 粒子・光の軌跡・足跡を 3D や UI に加えたい | [VFX の再生と素材](design/game-engine.md#game-vfx)・[実行と調整](guides/examples.md#game-vfx)・[画質と負荷](verification/current.md#game-vfx) |
 | 人型・四足型の動きを変換し、キャラクターの制御や描画に組み込む | [比較サンプルと素材の再生成](guides/examples.md#animation-lab)・[アニメーション設計と保存形式](design/animation.md)・[接地、位置・向きの補正、性能](verification/current.md#character-motion) |
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/current.md#standard-renderer-jobs) |

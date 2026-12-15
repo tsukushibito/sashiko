@@ -87,9 +87,14 @@ impl Instance {
                 true,
                 visible,
             ),
-            Prop::Bush => {
-                let coverage = fade(distance, 59. * view.scale);
-                view.sway(pos, self.transform, coverage, &palette.bushes, visible);
+            Prop::Bush | Prop::Fern => {
+                let (limit, parts): (_, &[Piece]) = match prop.kind {
+                    Prop::Fern => (43., std::slice::from_ref(&palette.fern)),
+                    _ => (59., &palette.bushes),
+                };
+                let coverage = fade(distance, limit * view.scale);
+                let shadow = prop.kind == Prop::Fern && distance < 24. * view.scale;
+                view.sway(pos, self.transform, coverage, parts, shadow, visible);
             }
         }
     }
@@ -175,6 +180,7 @@ impl<'a> LodView<'a> {
         transform: Transform,
         coverage: u8,
         parts: &[Piece],
+        casts_shadow: bool,
         visible: &mut Vec<RenderObject>,
     ) {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -193,7 +199,7 @@ impl<'a> LodView<'a> {
         .with_lod_coverage(coverage, false);
         for part in parts {
             let mut object = part.object(transform);
-            object.casts_shadow = false;
+            object.casts_shadow = casts_shadow;
             let mut key = DefaultHasher::new();
             (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
             object.motion = Some(temporal::MotionId {

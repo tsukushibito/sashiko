@@ -164,9 +164,12 @@ pub fn save_png(path: &Path, width: usize, height: usize, rgba: &[u8]) -> Result
 
 impl Maps {
     pub fn load(dir: &Path, key: &str) -> Result<Self> {
-        let bark = Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(512);
+        let mut bark = Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(512);
         let twigs = Image::source(dir, &format!("{key}_twigs.png"), true)?.atlas(1024);
         let (normal, orm) = bark::bake(&bark);
+        if key == "sugi" {
+            bark::weather_cedar(&mut bark);
+        }
         Ok(Self {
             detail: leaf::bake(&twigs),
             bark,

@@ -21,17 +21,20 @@ mod light;
 mod mesh;
 pub use mesh::*;
 mod preset;
+mod stand;
 pub use growth::{grow, grow_with_cancel};
+pub use stand::SugiStand;
 
 pub use preset::*;
 pub use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Bump when the same document produces a different asset.
-pub const GENERATOR_VERSION: u32 = 4;
+pub const GENERATOR_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    UnknownPreset,
     Invalid(&'static str),
     Capacity(&'static str),
     Cancelled,
@@ -40,6 +43,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::UnknownPreset => f.write_str("unknown vegetation preset"),
             Self::Invalid(field) => write!(f, "invalid vegetation input: {field}"),
             Self::Capacity(resource) => write!(f, "vegetation limit reached: {resource}"),
             Self::Cancelled => f.write_str("growth cancelled"),
@@ -129,7 +133,10 @@ pub struct Design {
 impl Design {
     /// Load an editable embedded [preset](Preset) by its configuration key.
     pub fn preset(name: &str) -> Result<Self, Error> {
-        Preset::find(name).ok_or(Error::Invalid("preset"))?.design()
+        if let Some(stand) = SugiStand::ALL.into_iter().find(|s| s.name() == name) {
+            return stand.design();
+        }
+        Preset::find(name).ok_or(Error::UnknownPreset)?.design()
     }
 
     pub fn validate(&self) -> Result<(), Error> {

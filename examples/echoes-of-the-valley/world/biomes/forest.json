@@ -1,5 +1,5 @@
 {
-  "name": "針葉樹林",
+  "name": "温帯針葉樹林",
   "color": [
     47,
     120,
@@ -25,14 +25,15 @@
   },
   "properties": {
     "dust": 0,
-    "mist": 0.74
+    "mist": 0.36
   },
   "scatter": {
-    "fir": 0.0065,
-    "tree": 0.00022,
+    "sugi": 0.235,
+    "sapling": 0.025,
+    "fern": 0.275,
+    "tree": 0.0016,
     "boulder": 0.00046,
-    "bush": 0.002,
-    "grass": 0.156,
-    "flowers": 0.009
+    "bush": 0.0035,
+    "grass": 0.028
   }
 }

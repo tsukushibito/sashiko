@@ -7,7 +7,7 @@ mod export;
 mod studio;
 mod texture;
 use clap::{Arg, Command, value_parser};
-use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, build_asset, grow};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, build_asset, grow};
 use std::{
     fs,
     io::Read,
@@ -24,6 +24,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
+                .help("sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -62,7 +63,7 @@ fn command() -> Command {
         common("edit", "Open the 3D tree editor").arg(output()),
     ));
     command
-        .about("Offline tree studio • built-in presets: sugi, keyaki, akamatsu")
+        .about("Offline tree studio • built-in presets: sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
         .arg(
             Arg::new("materials")
@@ -103,10 +104,10 @@ fn command() -> Command {
 }
 
 fn read_design(preset: &str) -> Result<Design> {
-    if let Some(preset) = Preset::find(preset) {
-        return Ok(preset.design()?);
+    match Design::preset(preset) {
+        Err(sashiko_vegetation::Error::UnknownPreset) => read_file(Path::new(preset)),
+        result => Ok(result?),
     }
-    read_file(Path::new(preset))
 }
 
 fn read_file(path: &Path) -> Result<Design> {

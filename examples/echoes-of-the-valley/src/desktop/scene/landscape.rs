@@ -35,6 +35,7 @@ impl Flower {
             self.transform,
             coverage,
             std::slice::from_ref(&models[self.index]),
+            false,
             visible,
         );
     }
@@ -48,6 +49,7 @@ pub(super) struct Palette {
     forest: [Option<Prototype>; cooked::COUNT],
     pub(super) rock: Piece,
     pub(super) bushes: [Piece; 3],
+    pub(super) fern: Piece,
 }
 impl Palette {
     pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
@@ -63,7 +65,7 @@ impl Palette {
                     .flatten()
                     .flat_map(|p| p.levels.into_iter().flatten()),
             )
-            .chain([self.rock, self.ridge])
+            .chain([self.rock, self.ridge, self.fern])
         {
             v.push(piece.object(Transform::IDENTITY))
         }
@@ -86,6 +88,7 @@ impl Palette {
             Prop::Fir => &self.prototype(trees::AUTHORED_FIR).levels[0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
+            Prop::Fern => std::slice::from_ref(&self.fern),
         };
         v.extend(parts.iter().map(|piece| piece.object(t)));
     }
@@ -206,11 +209,26 @@ impl TreeSet {
                     .clone()
                     .into()
             });
-            let parts = [
-                (cooked::PARTS[0], lib.materials.create_pbr(wood)?),
-                (cooked::PARTS[1], lib.materials.create_pbr(leaves)?),
-            ];
+            let foliage = lib.materials.create_pbr(leaves)?;
+            // Linear reflectance multipliers for neutral, weathered and
+            // reddish bark. Every variant shares the same texture handles.
+            const BARK: [[f32; 4]; 3] = [[1.; 4], [0.61, 0.76, 0.84, 1.], [0.77, 0.57, 0.51, 1.]];
+            let mut bark = [None; BARK.len()];
             for id in self.ids().filter(|id| id.species() == species) {
+                let shade = match (id.stand(), id.seed() % 4) {
+                    (Some(_), 0 | 2) => 1,
+                    (Some(_), 1) => 2,
+                    _ => 0,
+                };
+                let trunk = match bark[shade] {
+                    Some(handle) => handle,
+                    None => {
+                        let mut params = wood.clone();
+                        params.factors.base_color = BARK[shade];
+                        *bark[shade].insert(lib.materials.create_pbr(params)?)
+                    }
+                };
+                let parts = [(cooked::PARTS[0], trunk), (cooked::PARTS[1], foliage)];
                 models[id.index()] =
                     Some(Prototype::load(lib, folder, &id.key(), parts, tree_model)?);
             }
@@ -260,6 +278,10 @@ pub(super) fn generate(
     ];
     let quiver = Prototype::load(lib, folder, "quiver", parts, quiver_model)?;
     let forest = trees.load(lib, folder)?;
+    // The editor always keeps the cedar atlas resident. The ground layer
+    // can share its cutout, lighting and mip coverage at no texture cost.
+    let cedar = forest[trees::AUTHORED_FIR.index()].as_ref().unwrap();
+    let fern = lib.shape(fern_clump()?, cedar.levels[0][1].mat)?;
     let mut world = Vec::new();
     let mut place = |piece: Piece, pos: Vec3, transform: Transform, far: f32| {
         world.push(Placement {
@@ -403,6 +425,7 @@ pub(super) fn generate(
             forest,
             rock: near_rock,
             bushes,
+            fern,
         },
     ))
 }

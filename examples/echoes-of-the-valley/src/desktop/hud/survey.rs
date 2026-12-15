@@ -31,6 +31,7 @@ impl Hud {
                     Prop::Fir => "針葉樹",
                     Prop::Boulder => "岩石",
                     Prop::Bush => "低木",
+                    Prop::Fern => "シダ",
                 }
             };
             self.text(v, 48., 72., 31., title);

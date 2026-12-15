@@ -146,7 +146,7 @@ impl Editor {
             }
             Confirm => {
                 let mut next = self.history.current().clone();
-                if !matches!(self.cursor.prop, Prop::Bush)
+                if self.cursor.prop.collides()
                     && (player - next.position(self.cursor)).length() < 5.
                 {
                     return Err("旅人から離して配置してください");
@@ -266,7 +266,8 @@ impl Editor {
                     Prop::Tree => Prop::Fir,
                     Prop::Fir => Prop::Boulder,
                     Prop::Boulder => Prop::Bush,
-                    Prop::Bush => Prop::Tree,
+                    Prop::Bush => Prop::Fern,
+                    Prop::Fern => Prop::Tree,
                 }
             }
             Some(Rotate) => self.cursor.turn = (self.cursor.turn + 1) % 8,

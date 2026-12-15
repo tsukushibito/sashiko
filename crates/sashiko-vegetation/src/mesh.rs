@@ -1,5 +1,6 @@
 //! Continuous sweeps within a branch, flared overlapping collars at forks.
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
+mod bole;
 mod builder;
 pub use builder::TreeBuilder;
 mod canopy;
@@ -173,6 +174,9 @@ fn build_level(
     for (i, s) in segments.iter().enumerate() {
         let previous = s.parent.and_then(|p| rings[p]);
         rings[i] = Some(path.append(&mut wood, s, previous, child[i])?);
+        if s.order == 0 {
+            path.remnants(&mut wood, i)?;
+        }
     }
     let mut sprays = Vec::with_capacity(clusters.iter().map(|c| c.cards).sum());
     for c in clusters {
@@ -372,6 +376,7 @@ impl Sweep<'_> {
             let ripple = if s.order == 0 {
                 (5. * angle).sin() * (if origin.y() <= 0. { 0.22 } else { 0.042 })
                     + (3. * angle + distance * 0.4).sin() * 0.035
+                    + bole::flare(self.tree.species.stem_form, origin.y(), angle)
             } else {
                 0.
             };

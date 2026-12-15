@@ -81,6 +81,12 @@ pub(crate) fn dense_forest(assets: &std::path::Path) -> io::Result<crate::valley
     let project = checkout();
     let mut source = WorldSource::read(&project.source(), &project.grid, project.limits)?;
     let biomes = source.biomes.as_mut().unwrap();
+    // The stress fixture replaces the authored forest with a uniform mix.
+    for biome in biomes.definitions.values_mut() {
+        for rule in ["sugi", "sapling", "fern"] {
+            biome.scatter.remove(rule);
+        }
+    }
     for (name, density) in [("tree", 0.056), ("fir", 0.104)] {
         let rule = biomes.catalog.rules.get_mut(name).unwrap();
         rule.candidates_per_m2 = 0.25;
@@ -124,7 +130,7 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
         let props = &valley.surface(r).unwrap().props;
         let expected = layout
             .generated(r)
-            .filter(|(_, rule)| !rule.ground_cover)
+            .filter(|(_, rule)| Prop::from_asset(&rule.asset).is_some())
             .count();
         assert_eq!(props.len(), expected);
         trunks += props
@@ -160,6 +166,33 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
     Ok(())
 }
 
+fn check_forest(land: &world::Landscape) {
+    use sashiko_vegetation::{Preset, SugiStand};
+
+    let mut bands = [0; SugiStand::ALL.len()];
+    let (mut young, mut ferns) = (0, 0);
+    for item in (0..25).flat_map(|i| land.map.generated([i % 5, i / 5])) {
+        let rule = &land.map.rules()[item.rule as usize];
+        let tree = land.trees.tree(item.id);
+        match rule.asset.as_str() {
+            "sugi" => bands[tree.unwrap().prototype.stand().unwrap() as usize] += 1,
+            "sapling" => {
+                let p = tree.unwrap().prototype;
+                assert_eq!(p.species(), Preset::Sugi);
+                assert_eq!(p.stand(), None);
+                young += 1;
+            }
+            "fern" => {
+                assert!(rule.ground_cover && tree.is_none());
+                ferns += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(bands.iter().all(|n| *n > 0), "{bands:?}");
+    assert!(young > 0 && ferns > young);
+}
+
 #[test]
 fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     let project = checkout();
@@ -184,6 +217,7 @@ fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     let (revision, layout) = world::open(&assets)?;
     assert_eq!(revision, both);
     let land = layout.landscape.as_ref().unwrap();
+    check_forest(land);
     let routes = land.routes.as_ref().unwrap();
     let water = routes.water([49., 152.], layout.height(49., 152.)).unwrap();
     assert!(water.depth > 0.9 && water.velocity[0] > 0.);

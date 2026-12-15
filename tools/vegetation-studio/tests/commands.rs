@@ -148,20 +148,13 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         .output()
         .unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    let catalog: serde_json::Value =
+    use sashiko_vegetation::cooked::{self, Catalog, PrototypeId};
+    let catalog: Catalog =
         serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
-    assert_eq!(catalog["version"], sashiko_vegetation::GENERATOR_VERSION);
-    let prototypes = catalog["prototypes"].as_array().unwrap();
-    assert_eq!(prototypes.len(), 36);
-    // The valley stores an index in each instance, so changing the order
-    // without changing the consumer would silently swap the selected tree.
-    for (i, prototype) in prototypes.iter().enumerate() {
-        let name = species[i / 12];
-        let site = ["open", "edge", "forest"][i / 4 % 3];
-        let key = format!("{name}-{site}-{}", i % 4);
-        assert_eq!(prototype["key"], key);
-        assert_eq!(prototype["seed"], 42 + i % 4);
-        assert!((0.001..=0.35).contains(&prototype["radius"].as_f64().unwrap()));
+    // Exercise the actual consumer: it must accept every entry and its order.
+    catalog.radii().unwrap();
+    for (id, prototype) in PrototypeId::all().zip(&catalog.prototypes) {
+        let key = id.key();
         let mut previous = u64::MAX;
         for lod in 0..3 {
             let mut triangles = 0;
@@ -178,6 +171,26 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                     file.metadata().unwrap().len(),
                     8 + vertices * sashiko_vegetation::cooked::STRIDE as u64 + indices * 4
                 );
+                if lod == 0 && part == "wood" {
+                    // Check the cooked vertex positions, not the design. A
+                    // height-normalized forest would shrink to ornamental size.
+                    let mut bytes = vec![0; vertices as usize * cooked::STRIDE];
+                    file.read_exact(&mut bytes).unwrap();
+                    let top = bytes
+                        .as_chunks::<{ cooked::STRIDE }>()
+                        .0
+                        .iter()
+                        .map(|v| cooked::decode(v).unwrap().position.y())
+                        .fold(0., f32::max);
+                    if id.stand().is_some() {
+                        assert!(
+                            (19.0..31.0).contains(&(top * cooked::STAND_SCALE)),
+                            "{key} {top}"
+                        );
+                    } else {
+                        assert!((2.8..3.0).contains(&top), "{key} {top}");
+                    }
+                }
                 triangles += indices / 3;
             }
             assert!(triangles < previous);
@@ -185,7 +198,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                 triangles <= sashiko_vegetation::TRIANGLE_BUDGETS[lod] as u64,
                 "{key}, level {lod}"
             );
-            assert_eq!(prototype["triangles"][lod], triangles);
+            assert_eq!(prototype.triangles[lod] as u64, triangles);
             previous = triangles;
         }
     }
@@ -199,6 +212,8 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
             assert_eq!(data.len(), 12 + size as usize);
         }
     }
-    assert_eq!(fs::read_dir(&pack).unwrap().count(), 232);
+    let meshes = cooked::COUNT * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len();
+    let images = species.len() * cooked::TreeMap::ALL.len();
+    assert_eq!(fs::read_dir(&pack).unwrap().count(), 1 + meshes + images);
     fs::remove_dir_all(out).unwrap();
 }

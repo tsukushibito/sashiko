@@ -55,6 +55,9 @@ impl Asset {
             frames.resize(n + p.count as usize, [0.; 2]);
             self.packet(i, &bytes, &mut scratch, &mut frames[n..])?;
         }
+        // Retain only the decoded PCM for the lifetime of resident stems. Avoid
+        // allocating the entire declared length before authenticating any packet.
+        frames.shrink_to_fit();
         let mut clip = AudioClip::pcm(frames, RATE).map_err(io::Error::other)?;
         clip.region = self.region;
         Ok(clip)
