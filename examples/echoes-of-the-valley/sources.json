@@ -131,18 +131,6 @@
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_rough_1k.jpg",
     "b9f3f76aba74007f708333c0dbe73c52eb83ea0c4187a13e2e994f888a25114a"
   ],
-  "fir_tree_01-bark.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_bark_diff_1k.jpg",
-    "a5d25150ba1bee10008c039f98aa3c73b4477a404d6715c511ca9b5b0f4a9077"
-  ],
-  "fir_tree_01-twig.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_twig_diff_1k.jpg",
-    "8c0833a10e4fd44498d848cf9e659fe250a3813984cbd679f42430eb98c61fb8"
-  ],
-  "fir_tree_01-alpha.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fir_tree_01/fir_tree_01_twig_alpha_1k.jpg",
-    "1f0607dd457c32406717daffe5049b1d2248c497589c83795c623c5e8b03e542"
-  ],
   "agx.cube": [
     "https://raw.githubusercontent.com/blender/blender/v4.5.0/release/datafiles/colormanagement/luts/AgX_Base_sRGB.cube",
     "e707a36f3e90ee79bc342332febf91334c02ce3974cac700ece00ca9d4507491"

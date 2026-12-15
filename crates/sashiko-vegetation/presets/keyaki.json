@@ -29,8 +29,8 @@
     "gravitropism": 0.046,
     "flexibility": 0.46,
     "shade_tolerance": 0.55,
-    "twig_radius_m": 0.008,
-    "leaf_span_m": 0.83,
+    "twig_radius_m": 0.009,
+    "leaf_span_m": 0.91,
     "leaf_density": 2.22,
     "bark_tile_m": 0.9
   },

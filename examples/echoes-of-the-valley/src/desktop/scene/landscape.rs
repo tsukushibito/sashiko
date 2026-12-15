@@ -1,8 +1,8 @@
 use super::*;
 
-// At most three simultaneous parts per prop, plus authored trail flowers.
+// A transitioning tree has two parts at two adjacent levels.
 pub(super) fn instances(peak: world::Population) -> usize {
-    3 * peak.props * crate::streaming::CELLS + 930
+    4 * peak.props * crate::streaming::CELLS + 930
 }
 pub(super) struct Flower {
     pub pos: Vec3,
@@ -17,7 +17,7 @@ impl Flower {
         Placement {
             #[cfg(feature = "review")]
             generated: 0,
-            rock: None,
+            lod: None,
             o,
             pos: self.pos,
             near: 0.,
@@ -27,13 +27,13 @@ impl Flower {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Palette {
     ridge: Piece,
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
     tree: [Piece; 2],
-    fir: [Piece; 2],
+    forest: Arc<BTreeMap<usize, Prototype>>,
     rock: Piece,
     bushes: [Piece; 3],
 }
@@ -43,7 +43,7 @@ impl Palette {
             .tree
             .into_iter()
             .chain(self.bushes)
-            .chain(self.fir)
+            .chain(self.forest.values().flatten().flatten().copied())
             .chain([self.rock, self.ridge])
         {
             v.push(piece.object(Transform::IDENTITY))
@@ -51,7 +51,7 @@ impl Palette {
     }
 
     pub(super) fn placements(
-        self,
+        &self,
         r: sashiko::regions::RegionId,
         surface: &Surface,
     ) -> (Vec<Placement>, Vec<Flower>) {
@@ -61,13 +61,13 @@ impl Palette {
             ridge,
             bushes,
             ..
-        } = self;
+        } = *self;
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
         let mut world = Vec::with_capacity(surface.props.len() * 3);
         let mut place = |piece: Piece,
                          prop: &Scenery,
                          transform: Transform,
-                         rock: Option<RockLod>,
+                         lod: Option<ModelLod>,
                          far: f32,
                          sway: bool| {
             let pos = prop.position;
@@ -78,7 +78,7 @@ impl Palette {
             world.push(Placement {
                 #[cfg(feature = "review")]
                 generated: prop.id,
-                rock,
+                lod,
                 o,
                 pos,
                 near: 0.,
@@ -103,8 +103,16 @@ impl Palette {
             let t = pose(p, size, yaw);
             match kind {
                 Prop::Tree | Prop::Fir => {
-                    for piece in if kind == Prop::Tree { tree } else { self.fir } {
-                        place(piece, prop, t, None, 145., false);
+                    if let Some(instance) = prop.tree {
+                        let [near, mid, far] = self.forest[&instance.index];
+                        for i in 0..2 {
+                            let lod = ModelLod::tree(mid[i], far[i], size.y());
+                            place(near[i], prop, t, Some(lod), 145., false);
+                        }
+                    } else {
+                        for piece in tree {
+                            place(piece, prop, t, None, 145., false);
+                        }
                     }
                 }
                 Prop::Boulder => {
@@ -115,7 +123,7 @@ impl Palette {
                             near_rock,
                             prop,
                             t,
-                            Some(RockLod::new(ridge, error)),
+                            Some(ModelLod::rock(ridge, error)),
                             174.,
                             false,
                         );
@@ -172,17 +180,59 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.tree,
-            Prop::Fir => &self.fir,
+            Prop::Fir => &self.forest[&trees::AUTHORED_FIR][0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
         };
         v.extend(parts.iter().map(|piece| piece.object(t)));
     }
 }
+
+type Prototype = [[Piece; 2]; 3];
+
+/// The region worker can only see surfaces from these two prepared worlds.
+/// Load the union at scene creation. Editing may place the default fir at
+/// any time, even where no biome currently scatters it.
+fn prototypes(
+    lib: &mut Library,
+    folder: &Path,
+    worlds: [Option<&world::Landscape>; 2],
+) -> Result<Arc<BTreeMap<usize, Prototype>>> {
+    let mut used = [false; trees::COUNT];
+    used[trees::AUTHORED_FIR] = true;
+    for scene in worlds.into_iter().flatten() {
+        for i in scene.trees.required() {
+            used[i] = true;
+        }
+    }
+    let mut models = BTreeMap::new();
+    let mut materials = BTreeMap::new();
+    for (i, _) in used.into_iter().enumerate().filter(|(_, v)| *v) {
+        let (species, key) = trees::key(i);
+        let [wood, leaves] = match materials.entry(species) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => *entry.insert([
+                lib.paint(&format!("{species}-bark"), [1.; 3], 0.)?,
+                lib.paint(&format!("{species}-twigs"), [1.; 3], 0.)?,
+            ]),
+        };
+        let mut level = |n: usize| -> Result<[Piece; 2]> {
+            Ok([
+                lib.shape(model(folder, &format!("{key}-{n}-wood"))?, wood)?,
+                lib.shape(model(folder, &format!("{key}-{n}-leaves"))?, leaves)?,
+            ])
+        };
+        models.insert(i, [level(0)?, level(1)?, level(2)?]);
+    }
+    #[cfg(feature = "capture")]
+    eprintln!("tree prototypes {}/{} prepared", models.len(), trees::COUNT);
+    Ok(Arc::new(models))
+}
 pub(super) fn generate(
     lib: &mut Library,
     folder: &Path,
     layout: &Layout,
+    worlds: [Option<&world::Landscape>; 2],
 ) -> Result<(Vec<Placement>, Palette)> {
     let sand = if let Some(scene) = &layout.landscape {
         lib.terrain(scene, None)?
@@ -207,10 +257,7 @@ pub(super) fn generate(
     let tree = [load("trunk", "trunk")?, load("crown", "crown")?];
     let ridge = load("ridge", "boulder")?;
     let near_rock = load("boulder", "boulder")?;
-    let [trunk, needles] = fir()?;
-    let bark = lib.paint("bark", [1.; 3], 0.)?;
-    let foliage = lib.paint("needles", [1.; 3], 0.)?;
-    let fir = [lib.shape(trunk, bark)?, lib.shape(needles, foliage)?];
+    let forest = prototypes(lib, folder, worlds)?;
     let mut world = Vec::new();
     let mut place =
         |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
@@ -221,7 +268,7 @@ pub(super) fn generate(
             world.push(Placement {
                 #[cfg(feature = "review")]
                 generated: 0,
-                rock: None,
+                lod: None,
                 o,
                 pos,
                 near,
@@ -392,7 +439,7 @@ pub(super) fn generate(
             soil: sand,
             cliff: stone,
             tree,
-            fir,
+            forest,
             rock: near_rock,
             bushes,
         },

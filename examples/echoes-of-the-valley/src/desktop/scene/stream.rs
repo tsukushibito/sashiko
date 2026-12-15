@@ -99,7 +99,7 @@ impl Decoded {
         folder: &Path,
         r: RegionId,
         surface: Arc<Surface>,
-        palette: landscape::Palette,
+        palette: &landscape::Palette,
         peak: world::Population,
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;
@@ -384,18 +384,19 @@ impl Cover {
         let root = folder.to_owned();
         let grass = lib.paint("", [0.26, 0.32, 0.074], 0.)?;
         let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
+        let paints = [palette.soil, palette.cliff, grass, petals];
         Ok(Self {
             models: flowers::Flowers::open(folder)?,
             io: RegionLoader::with_payload(
                 IO_SLOTS.try_into()?,
                 move |r, (s, lease): (Arc<Surface>, Lease)| {
                     lease.load(|| {
-                        Decoded::read(&root, r, s, palette, peak).map_err(|e| e.to_string())
+                        Decoded::read(&root, r, s, &palette, peak).map_err(|e| e.to_string())
                     })
                 },
             )?,
             cells: Regions::new(CELLS),
-            paints: [palette.soil, palette.cliff, grass, petals],
+            paints,
             retiring: Retirements::new(),
             retry: None,
             pressure: 0,

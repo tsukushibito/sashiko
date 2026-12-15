@@ -7,16 +7,16 @@ use sashiko_vegetation::*;
 use std::path::Path;
 
 const SIDE: usize = 512;
-const WIDTH: usize = 4 * SIDE;
 
-pub(super) fn save(path: &Path, assets: &[VegetationAsset], maps: &Maps, yaw: f32) -> Result<()> {
+pub(super) fn save(path: &Path, levels: &[&Level], maps: &Maps, yaw: f32) -> Result<Vec<usize>> {
+    let width = levels.len() * SIDE;
+    let mut coverage = Vec::with_capacity(levels.len());
     let right = Vec3::new(yaw.cos(), 0., yaw.sin());
     let front = right.cross(Vec3::Y);
     let mut span = 0.0_f32;
     let mut top = 0.0_f32;
     let mut bottom = 0.0_f32;
-    for asset in assets {
-        let l = &asset.lods[0];
+    for l in levels {
         for v in l.wood.vertices.iter().chain(&l.foliage.vertices) {
             span = span.max(v.position.dot(right).abs());
             top = top.max(v.position.y());
@@ -24,14 +24,14 @@ pub(super) fn save(path: &Path, assets: &[VegetationAsset], maps: &Maps, yaw: f3
         }
     }
     let scale = SIDE as f32 * 0.91 / (top - bottom).max(span * 2.);
-    let mut pixels = vec![[241, 240, 235, 255]; WIDTH * SIDE * 2];
-    for (i, asset) in assets.iter().enumerate() {
+    let mut pixels = vec![[241, 240, 235, 255]; width * SIDE * 2];
+    for (i, l) in levels.iter().enumerate() {
         let mut frame = Panel {
             pixels: &mut pixels,
+            width,
             depth: vec![f32::NEG_INFINITY; SIDE * SIDE],
             offset: i * SIDE,
         };
-        let l = &asset.lods[0];
         for (mesh, image, masked) in [
             (&l.wood, &maps.bark, false),
             (&l.foliage, &maps.twigs, true),
@@ -49,20 +49,23 @@ pub(super) fn save(path: &Path, assets: &[VegetationAsset], maps: &Maps, yaw: f3
             }
             if !masked {
                 for y in 0..SIDE {
-                    let j = y * WIDTH + i * SIDE;
-                    frame.pixels.copy_within(j..j + SIDE, j + SIDE * WIDTH);
+                    let j = y * width + i * SIDE;
+                    frame.pixels.copy_within(j..j + SIDE, j + SIDE * width);
                 }
-                frame.offset += SIDE * WIDTH;
+                frame.offset += SIDE * width;
             }
         }
+        coverage.push(frame.depth.iter().filter(|v| v.is_finite()).count());
     }
-    save_png(path, WIDTH, 2 * SIDE, pixels.as_flattened())
+    save_png(path, width, 2 * SIDE, pixels.as_flattened())?;
+    Ok(coverage)
 }
 
 struct Panel<'a> {
     pixels: &'a mut [[u8; 4]],
     depth: Vec<f32>,
     offset: usize,
+    width: usize,
 }
 impl Panel<'_> {
     fn draw(&mut self, v: [Vertex; 3], p: [Vec3; 3], image: &Image) {
@@ -101,7 +104,7 @@ impl Panel<'_> {
                 }
                 let shade = interp(light);
                 let [r, g, b] = [r, g, b].map(|n| (n as f32 * shade) as u8);
-                self.pixels[self.offset + y * WIDTH + x] = [r, g, b, 255];
+                self.pixels[self.offset + y * self.width + x] = [r, g, b, 255];
                 *depth = z;
             }
         }

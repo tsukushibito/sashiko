@@ -7,18 +7,70 @@ pub(super) fn fade(distance: f32, limit: f32) -> u8 {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct RockLod {
-    coarse: Piece,
+struct Step {
+    proxy: Piece,
     error: f32,
     state: ScreenLod,
 }
-impl RockLod {
-    pub(super) fn new(coarse: Piece, error: f32) -> Self {
+impl Step {
+    fn new(proxy: Piece, error: f32) -> Self {
         Self {
-            coarse,
+            proxy,
             error,
             state: ScreenLod::default(),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ModelLod {
+    first: Step,
+    last: Option<Step>,
+}
+
+impl ModelLod {
+    pub(super) fn rock(coarse: Piece, error: f32) -> Self {
+        Self {
+            first: Step::new(coarse, error),
+            last: None,
+        }
+    }
+    pub(super) fn tree(mid: Piece, far: Piece, scale: f32) -> Self {
+        // Artistic screen-error estimates in metres. The bands are disjoint,
+        // so at most two levels contribute to either part of a tree.
+        Self {
+            first: Step::new(mid, scale * 0.012),
+            last: Some(Step::new(far, scale * 0.038)),
+        }
+    }
+
+    fn select(
+        &mut self,
+        view: &LodView<'_>,
+        pos: Vec3,
+        object: &mut RenderObject,
+    ) -> Option<(Piece, LodBlend)> {
+        let delta = pos - view.game.view.eye;
+        let mut depth = delta.dot(view.game.view.forward);
+        if self.last.is_some() {
+            // A tree beside/behind the camera can still cast a distant shadow.
+            depth = depth.max(delta.length() * 0.75);
+        }
+        for step in std::iter::once(&mut self.first).chain(self.last.iter_mut()) {
+            #[cfg(feature = "review")]
+            if view.review {
+                step.state = ScreenLod::default();
+            }
+            let blend = step
+                .state
+                .select(step.error, view.focal, depth, view.tolerance);
+            if blend.fine != 0 {
+                return Some((step.proxy, blend));
+            }
+            object.mesh = step.proxy.mesh;
+            object.material = step.proxy.mat;
+        }
+        None
     }
 }
 
@@ -76,47 +128,33 @@ impl<'a> LodView<'a> {
     }
 
     pub(super) fn append(&self, item: &mut Placement, visible: &mut Vec<RenderObject>) {
-        // Keep a single hysteresis decision for both meshes, including while
-        // the placement is temporarily outside the distance limit.
-        let rock = item.rock.as_mut().map(|rock| {
-            // A saved viewpoint must not depend on the approach direction.
-            #[cfg(feature = "review")]
-            if self.review {
-                rock.state = ScreenLod::default();
-            }
-            let depth = (item.pos - self.game.view.eye).dot(self.game.view.forward);
-            let blend = rock
-                .state
-                .select(rock.error, self.focal, depth, self.tolerance);
-            (rock.coarse, blend)
-        });
+        let mut object = item.o;
+        let transition = item
+            .lod
+            .as_mut()
+            .and_then(|lod| lod.select(self, item.pos, &mut object));
         let distance = (item.pos - self.focus).length();
         let far = item.far * self.scale;
         if distance < item.near * self.scale || distance > far {
             return;
         }
-        let mut object = item.o;
         if item.sway {
             if !self.game.world.active(id(item.pos)) {
                 return;
             }
             sway(&mut object, item.pos, self.game.clock);
         }
-        if let Some((coarse, LodBlend { fine, fine_shadow })) = rock {
-            if fine != 0 {
-                let mut detail = object;
-                detail.transform = detail.transform.with_lod_coverage(fine, false);
-                detail.casts_shadow &= fine_shadow;
-                visible.push(detail);
-                if fine != 255 {
-                    let mut proxy = coarse.object(object.transform.with_lod_coverage(fine, true));
-                    proxy.casts_shadow = object.casts_shadow && !fine_shadow;
-                    visible.push(proxy);
-                }
-                return;
-            }
-            object = coarse.object(object.transform);
-            object.casts_shadow &= !fine_shadow;
+        if let Some((coarse, LodBlend { fine, fine_shadow })) = transition
+            && fine < 255
+        {
+            let mut detail = object;
+            detail.transform = detail.transform.with_lod_coverage(fine, false);
+            detail.casts_shadow &= fine_shadow;
+            visible.push(detail);
+            let mut proxy = coarse.object(object.transform.with_lod_coverage(fine, true));
+            proxy.casts_shadow = object.casts_shadow && !fine_shadow;
+            visible.push(proxy);
+            return;
         }
         let coverage = fade(distance, far);
         if coverage > 0 {

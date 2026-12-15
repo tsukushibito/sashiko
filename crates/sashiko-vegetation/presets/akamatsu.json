@@ -30,8 +30,8 @@
     "flexibility": 0.56,
     "shade_tolerance": 0.23,
     "twig_radius_m": 0.009,
-    "leaf_span_m": 0.73,
-    "leaf_density": 1.15,
+    "leaf_span_m": 0.87,
+    "leaf_density": 1.5,
     "bark_tile_m": 0.9
   },
   "environment": {

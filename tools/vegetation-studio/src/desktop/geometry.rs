@@ -89,7 +89,7 @@ pub fn parts(
             let mut leaves = PbrParams::color([1.; 4]);
             leaves.factors.double_sided = true;
             leaves.factors.alpha_mode = AlphaMode::Mask;
-            leaves.factors.alpha_cutoff = 0.42;
+            leaves.factors.alpha_cutoff = 0.33;
             leaves.factors.roughness = 0.74;
             leaves.textures.base_color = Some(maps[3].snapshot().clone().into());
             leaves.textures.emissive = Some(maps[3].snapshot().clone().into());

@@ -84,9 +84,22 @@ pub fn run(mut d: Design, count: u32, maps: &Maps, out: &Path) -> Result<()> {
             }
         }
         if i == 0 {
+            let stages = views.iter().map(|a| &a.lods[0]).collect::<Vec<_>>();
+            let levels = views.last().unwrap().lods.each_ref();
+            let mut coverage = Vec::new();
             for (angle, file) in [(0., "front.png"), (1.2, "side.png")] {
-                sheet::save(&out.join(file), &views, maps, angle)?;
+                sheet::save(&out.join(file), &stages, maps, angle)?;
+                coverage.push(sheet::save(
+                    &out.join(format!("lod-{file}")),
+                    &levels,
+                    maps,
+                    angle,
+                )?);
             }
+            fs::write(
+                out.join("coverage.json"),
+                serde_json::to_vec_pretty(&coverage)?,
+            )?;
         }
     }
     fs::write(

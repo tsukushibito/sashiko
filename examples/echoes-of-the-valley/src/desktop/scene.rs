@@ -36,7 +36,7 @@ use std::{
 };
 
 mod lod;
-use lod::{LodView, RockLod, fade};
+use lod::{LodView, ModelLod, fade};
 mod actors;
 mod effects;
 mod grove;
@@ -60,7 +60,7 @@ impl Piece {
 struct Placement {
     #[cfg(feature = "review")]
     generated: u64,
-    rock: Option<RockLod>,
+    lod: Option<ModelLod>,
     o: RenderObject,
     pos: Vec3,
     near: f32,
@@ -107,8 +107,18 @@ impl Maps {
             "glyphs",
             "valley-fx",
             "bush",
-            "bark",
-            "needles",
+            "sugi-bark",
+            "sugi-bark-normal",
+            "sugi-bark-orm",
+            "sugi-twigs",
+            "keyaki-bark",
+            "keyaki-bark-normal",
+            "keyaki-bark-orm",
+            "keyaki-twigs",
+            "akamatsu-bark",
+            "akamatsu-bark-normal",
+            "akamatsu-bark-orm",
+            "akamatsu-twigs",
             "trunk",
             "crown",
             "boulder",
@@ -141,7 +151,10 @@ impl Maps {
             {
                 fx.layer.world.library().validate_atlas(name, [w, h])?;
             }
-            let mut desc = if name.ends_with("-normal") || matches!(name, "glyphs" | "valley-fx") {
+            let mut desc = if name.ends_with("-normal")
+                || name.ends_with("-orm")
+                || matches!(name, "glyphs" | "valley-fx")
+            {
                 ImageDesc::rgba8(w, h)
             } else {
                 ImageDesc::rgba8_srgb(w, h)
@@ -285,8 +298,12 @@ impl Library {
                 p.textures.normal = Some(n.snapshot().clone().into());
                 p.factors.normal_scale = 0.65;
             }
+            if let Some(m) = self.maps.images.get(format!("{name}-orm").as_str()) {
+                p.textures.orm = Some(m.snapshot().clone().into());
+                p.factors.roughness = 1.;
+            }
         }
-        if matches!(name, "bush" | "traveller" | "needles") {
+        if name.ends_with("-twigs") || matches!(name, "bush" | "traveller") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -382,7 +399,7 @@ impl View {
             )
         };
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 132 + if cfg!(feature = "review") { 25 } else { 0 },
+            meshes: 132 + trees::COUNT * 3 * 2 + if cfg!(feature = "review") { 25 } else { 0 },
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
@@ -527,7 +544,7 @@ impl View {
             maps,
         };
         let mut prepared = Vec::new();
-        let (landscape, palette) = landscape::generate(&mut lib, folder, layout)?;
+        let (landscape, palette) = landscape::generate(&mut lib, folder, layout, worlds)?;
         #[cfg(feature = "review")]
         let review = if let Some(other) = comparison {
             let mut alternate = [None; 25];
@@ -555,7 +572,7 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, palette, peak)?;
+        let cover = stream::Cover::open(&mut lib, folder, palette.clone(), peak)?;
         palette.prepare(&mut prepared);
         let actors = actors::Cast::new(&mut lib, &mut prepared, traveller)?;
         prepared.extend(landscape.iter().map(|v| v.o));
@@ -868,7 +885,7 @@ impl View {
                 }
             }
             // Project exactly the drawn instances, including sway and both
-            // rock LODs during a transition. The captured D32 resolves occlusion.
+            // adjacent LODs during a transition. The captured D32 resolves occlusion.
             for (id, index) in &state.picks {
                 if let Some(&ordinal) = ordinals.get(id) {
                     map.placement(

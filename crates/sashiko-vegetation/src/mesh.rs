@@ -65,43 +65,75 @@ pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
     })
 }
 
-fn build_level(tree: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, Error> {
-    let mut level = Level::default();
-    let segments = &tree.segments;
-    let mut child = vec![None; segments.len()];
+/// Preserve every branch junction. Along the last retained order, connect
+/// longer runs with a single sweep and transfer the omitted sprays to the
+/// nearest surviving axis. The original skeleton and its IDs stay untouched.
+fn simplify(source: &TreeSkeleton, lod: usize) -> (TreeSkeleton, Vec<Cluster>) {
+    let segments = &source.segments;
+    let last_order = 3 - lod as u8;
     let mut terminal = vec![true; segments.len()];
-    for (i, s) in segments.iter().enumerate() {
+    let mut continues = vec![false; segments.len()];
+    for s in segments {
         if let Some(p) = s.parent {
             terminal[p] = false;
-            if s.order == segments[p].order {
-                child[p] = Some(i);
-            }
+            continues[p] |= s.order == segments[p].order;
+        }
+    }
+    let mut reduced = TreeSkeleton {
+        segments: Vec::with_capacity(segments.len()),
+        config: source.config,
+        species: source.species.clone(),
+    };
+    let mut clusters = Vec::<Cluster>::new();
+    let mut retained = Vec::with_capacity(segments.len());
+    let stride = [1, 3, 4][lod];
+    for (i, &s) in segments.iter().enumerate() {
+        let parent = s.parent.map(|p| retained[p]);
+        let fork = s.parent.is_some_and(|p| s.order != segments[p].order);
+        let keep = s.order < last_order
+            || (s.order == last_order && (fork || !continues[i] || s.year % stride == 0));
+        let attachment = if keep {
+            let index = reduced.segments.len();
+            reduced.segments.push(Segment { parent, ..s });
+            clusters.push(Cluster::default());
+            index
+        } else {
+            parent.expect("trunk is always retained")
+        };
+        retained.push(attachment);
+        if terminal[i] && (s.bud != Bud::Dead || lod == 0) {
+            let group = &mut clusters[attachment];
+            group.sum += s.tip;
+            group.direction += (s.tip - source.start(&s)).normalize_or_zero();
+            group.count += 1;
+        }
+    }
+    (reduced, clusters)
+}
+
+fn build_level(source: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, Error> {
+    let mut level = Level::default();
+    let (tree, crown) = simplify(source, lod);
+    let segments = &tree.segments;
+    let mut child = vec![None; segments.len()];
+    for (i, s) in segments.iter().enumerate() {
+        if let Some(p) = s.parent
+            && s.order == segments[p].order
+        {
+            child[p] = Some(i);
         }
     }
     let mut rings = vec![None; segments.len()];
-    let mut crown = vec![Cluster::default(); segments.len()];
-    for (i, s) in segments.iter().enumerate().rev() {
-        let end = terminal[i];
-        if end && (s.bud != Bud::Dead || lod == 0) {
-            crown[i].count = 1;
-            crown[i].sum = s.tip;
-        }
-        if s.order > 3 - lod as u8 {
-            let p = s.parent.unwrap();
-            let group = crown[i];
-            crown[p].count += group.count;
-            crown[p].sum += group.sum;
-        }
-    }
+    let path = Sweep {
+        tree: &tree,
+        height,
+        lod,
+    };
     for (i, s) in segments.iter().enumerate() {
-        if s.order > 3 - lod as u8 {
-            continue;
-        }
-        let path = Sweep { tree, height, lod };
         let previous = s.parent.and_then(|p| rings[p]);
         rings[i] = Some(path.append(&mut level.wood, s, previous, child[i])?);
         if crown[i].count > 0 {
-            path.leaves(&mut level.foliage, s, crown[i])?;
+            path.leaves(&mut level, s, crown[i])?;
         }
     }
     Ok(level)
@@ -110,6 +142,7 @@ fn build_level(tree: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, Er
 #[derive(Debug, Clone, Copy, Default)]
 struct Cluster {
     sum: Vec3,
+    direction: Vec3,
     count: u32,
 }
 
@@ -286,14 +319,46 @@ impl Sweep<'_> {
         })
     }
 
-    fn leaves(&self, mesh: &mut Mesh, s: &Segment, cluster: Cluster) -> Result<(), Error> {
+    // A tapered, triangular twig bridges the gap left by removing an axis.
+    // The spray can stay at its original centre instead of stretching from
+    // the trunk to the outer canopy.
+    fn twig(&self, wood: &mut Mesh, s: &Segment, tip: Vec3) -> Result<(), Error> {
+        let axis = (tip - s.tip).normalize_or_zero();
+        let r = (self.tree.species.twig_radius_m * 1.45).min(s.radius);
+        let base = wood.vertices.len() as u32;
+        wood.check_space(6)?;
+        for i in 0..3 {
+            let normal = radial(axis, i as f32 * TAU / 3.);
+            for (center, scale) in [(s.tip, 1.), (tip, 0.55)] {
+                let position = center + normal * (scale * r);
+                wood.vertices.push(Vertex {
+                    position,
+                    normal,
+                    uv: [i as f32 * 0.33, scale],
+                    wind: self.wind(position, s),
+                });
+            }
+        }
+        for i in 0..3 {
+            let j = base + 2 * i;
+            let k = base + 2 * ((i + 1) % 3);
+            wood.triangle(j, k, k + 1)?;
+            wood.triangle(j, k + 1, j + 1)?;
+        }
+        Ok(())
+    }
+
+    fn leaves(&self, level: &mut Level, s: &Segment, cluster: Cluster) -> Result<(), Error> {
         let p = &self.tree.species;
         let start = self.tree.start(s);
         let center = cluster.sum / cluster.count as f32;
         let reach = (center - s.tip).length();
-        let branch = (s.tip - start).normalize_or_zero();
+        let branch = if cluster.direction.length() > 0.05 {
+            cluster.direction.normalize_or_zero()
+        } else {
+            (s.tip - start).normalize_or_zero()
+        };
         let span = p.leaf_span_m * (0.76 + 0.44 * unit(s.id, 201));
-        let length = (span * (cluster.count.min(9) as f32).sqrt()).max(reach + span * 0.66);
         let count = if s.bud == Bud::Dead {
             1
         } else {
@@ -301,16 +366,33 @@ impl Sweep<'_> {
                 as usize)
                 .clamp(1, 5)
         };
+        // Approximate the total leaf area of the tips represented by this
+        // cluster. A long shoot must not also inflate the card's width.
+        let area = if cluster.count == 1 {
+            span * span
+        } else {
+            span * span * (cluster.count as f32 * p.leaf_density * 1.18 / count as f32).max(1.)
+        };
+        let length = area.sqrt();
+        let half_width = length * 0.52;
+        let origin = if reach > length * 0.44 {
+            self.twig(&mut level.wood, s, center)?;
+            center
+        } else {
+            s.tip
+        };
+        let mesh = &mut level.foliage;
         mesh.check_space(count * 4)?;
         for k in 0..count {
             let turn = unit(s.id, 202) * TAU + k as f32 * p.divergence_deg.to_radians();
             let outward = radial(branch, turn);
             let axis =
-                (branch * 0.64 + outward * 0.56 + (center - s.tip) / length + Vec3::Y * 0.18)
+                (branch * 0.64 + outward * 0.56 + (center - origin) / length + Vec3::Y * 0.18)
                     .normalize_or_zero();
             let tangent = radial(axis, turn + FRAC_PI_2 * k as f32);
-            let side = tangent * (length * 0.52);
-            let bottom = s.tip - (s.tip - start) * (0.14 * k as f32);
+            let side = tangent * half_width;
+            let bottom =
+                origin - branch * ((s.tip - start).length().min(length * 0.64) * (0.14 * k as f32));
             let top = bottom + axis * length;
             let normal = (tangent.cross(axis) + Vec3::Y * 0.45).normalize_or_zero();
             let cell = if s.bud == Bud::Dead {

@@ -19,6 +19,7 @@ pub struct Landscape {
     pub map: Arc<BiomeMap>,
     pub pages: LayerStack,
     pub peak: Population,
+    pub(crate) trees: super::trees::Forest,
 }
 impl PartialEq for Landscape {
     fn eq(&self, other: &Self) -> bool {
@@ -131,7 +132,7 @@ impl Landscape {
     }
 }
 
-fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
+fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
     let mut layout = Layout::from_layers(&snapshot.layers)?;
     if let Some(map) = &snapshot.layers.biomes {
         let peak = Landscape::check(map)?;
@@ -163,6 +164,7 @@ fn from_snapshot(snapshot: &Snapshot) -> io::Result<Layout> {
             revision: snapshot.revision,
             peak,
             map: map.clone(),
+            trees: super::trees::Forest::load(map, assets)?,
             pages: LayerStack::new(archive, vec![roads])?,
         }));
     }
@@ -185,9 +187,9 @@ pub const LIMITS: Limits = Limits {
     placements: MAX_PLACEMENTS,
 };
 
-pub fn open(root: &Path) -> io::Result<(Digest, Layout)> {
-    let snapshot = Layers::open(root, &grid(), LIMITS)?;
-    Ok((snapshot.revision, from_snapshot(&snapshot)?))
+pub fn open(assets: &Path) -> io::Result<(Digest, Layout)> {
+    let snapshot = Layers::open(&assets.join("world"), &grid(), LIMITS)?;
+    Ok((snapshot.revision, from_snapshot(&snapshot, assets)?))
 }
 
 #[cfg(feature = "review-cli")]
@@ -262,11 +264,11 @@ pub(crate) fn positions(layers: &Layers) -> io::Result<Vec<[f32; 3]>> {
 }
 
 #[cfg(feature = "review")]
-pub fn snapshot(root: &Path) -> io::Result<(Digest, Layout, Layers)> {
+pub fn snapshot(root: &Path, assets: &Path) -> io::Result<(Digest, Layout, Layers)> {
     let snapshot = Layers::open(root, &grid(), LIMITS)?;
     Ok((
         snapshot.revision,
-        from_snapshot(&snapshot)?,
+        from_snapshot(&snapshot, assets)?,
         snapshot.layers,
     ))
 }
