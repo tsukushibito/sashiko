@@ -2,7 +2,10 @@
 //!
 //! The generator owns no GPU resources. A skeleton is immutable after growth and
 //! can be meshed repeatedly without replaying the simulation.
+mod growth;
+mod light;
 mod preset;
+pub use growth::{grow, grow_with_cancel};
 
 pub use preset::*;
 pub use sashiko_math::Vec3;
