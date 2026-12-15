@@ -149,6 +149,13 @@ impl Graph {
         self.data().raster_metrics
     }
 
+    /// Payload copied into this frame's upload arena during construction.
+    /// Includes culled operations, excludes external sources and native padding.
+    #[cfg(feature = "memory-profiling")]
+    pub fn inline_upload_bytes(&self) -> usize {
+        self.data().uploads.len()
+    }
+
     /// Identity retained by this Graph's compiled plan and submission.
     pub fn graph_id(&self) -> u64 {
         self.data().id

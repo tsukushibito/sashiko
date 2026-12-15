@@ -20,5 +20,5 @@ pub use pbr_programs::{
     deferred, opaque_program, shadow_program, supports_compact_surface_pages,
 };
 pub(crate) use pbr_programs::{forward_plus, lightmapped_program};
-pub(crate) use transform_programs::{TransformTechnique, transformed_programs};
+pub(crate) use transform_programs::{TransformTechnique, character_program, transformed_programs};
 pub use transform_programs::{transformed_opaque_program, transformed_shadow_program};

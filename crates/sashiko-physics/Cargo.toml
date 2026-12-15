@@ -17,6 +17,7 @@ sashiko-renderer-core = { path = "../sashiko-renderer-core", version = "0.1.0", 
 sashiko-math = { version = "0.1.0", path = "../sashiko-math" }
 sashiko-jobs = { path = "../sashiko-jobs", version = "0.1.0" }
 libm = "0.2"
+glam = "0.30"
 
 [dev-dependencies]
 sashiko-heap.workspace = true

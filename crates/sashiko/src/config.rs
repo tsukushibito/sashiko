@@ -61,13 +61,17 @@ impl EngineConfig {
             .unwrap_or(NonZeroUsize::MIN)
     }
 
-    /// Resolve once at startup and pass the same budget to the game and physics teams.
+    /// Resolve the participant budget once at host startup.
     pub fn host_parallelism(&self) -> NonZeroUsize {
         self.parallelism(|| std::thread::available_parallelism().ok())
     }
 
-    /// Start a native game job team when it is the only consumer of the budget.
-    #[cfg(all(feature = "animation", not(target_arch = "wasm32")))]
+    /// Start one native team. Convert it to `crate::jobs::SharedJobs` to share
+    /// the budget across physics, animation and rendering.
+    #[cfg(all(
+        any(feature = "animation", feature = "physics"),
+        not(target_arch = "wasm32")
+    ))]
     pub fn create_jobs(&self) -> io::Result<crate::jobs::JobSystem> {
         crate::jobs::JobSystem::new(self.host_parallelism())
     }
@@ -102,7 +106,10 @@ mod tests {
                 n
             );
             assert_eq!(config.host_parallelism().get(), n);
-            #[cfg(all(feature = "animation", not(target_arch = "wasm32")))]
+            #[cfg(all(
+                any(feature = "animation", feature = "physics"),
+                not(target_arch = "wasm32")
+            ))]
             assert_eq!(config.create_jobs().unwrap().parallelism().get(), n);
         }
     }

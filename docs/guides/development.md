@@ -574,7 +574,9 @@ Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組に�
 
 再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
 
-Windows では、Vulkan、D3D12、両 API 併用の表示なし3構成と、単一 API の表示あり2構成で、各構成の Clippy と同じランナー上で shipping と開発検証ありの最適化テストを順に実行します。これによりチェックアウトと Release の依存物を共有します。両 API 併用の表示あり構成では Windows Release のレンダラー側で両モードを実行し、リンク済みの成果物を再利用します。Linux の CPU・Vulkan では `ci/linux-test.toml` でクッカー・ベイクと一部の依存を最適化し、test プロファイルのアサーションを有効にしたままワークスペース試験を実行します。
+Windows では、Vulkan、D3D12、両 API 併用の表示なし3構成と、単一 API の表示あり2構成で、各構成の Clippy と同じランナー上で shipping と開発検証ありの最適化テストを順に実行します。これによりチェックアウトと Release の依存物を共有します。両 API 併用の表示あり構成では Windows Release のレンダラー側で両モードを実行し、リンク済みの成果物を再利用します。
+
+Linux の CPU・Vulkan では [`ci/linux-test.toml`](../../ci/linux-test.toml) でクッカー、ベイク、物理と一部の依存を最適化します。物理の再生試験は同じ入力を複数の並列度で繰り返すため、macOS の再生試験と移植可能な Rust の変更時に行う物理単体の検査でも `--config profile.test.package.sashiko-physics.opt-level=1` を指定します。いずれも test プロファイルのアサーションと整数のオーバーフロー検査は有効です。
 
 [独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
 

@@ -21,7 +21,11 @@ fn steady_state() {
     fixed_walk();
     prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]
-    parallel_and_rollback();
+    {
+        parallel_and_rollback();
+        piles();
+        dense_sweeps_preserve_contact_order_and_capacity_across_ranges();
+    }
 
     let mut world = PhysicsWorld::new(-Vec3::Y * 9.81, 1. / 60.);
     world
@@ -251,6 +255,179 @@ fn parallel_and_rollback() {
     report(
         "80 bodies, 256 queries + history + serialization",
         &mut times,
+    );
+    assert!(cost.is_allocation_free(), "{cost:?}");
+}
+
+// Exercise the parallel island path, including the change from an idle
+// scene to 1,024 active boxes, without a second test thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn piles() {
+    use sashiko_physics::{PhysicsCapacity, PhysicsConfig};
+    let start = HeapSnapshot::now();
+    let mut world = PhysicsWorld::prepare(PhysicsConfig {
+        capacity: PhysicsCapacity {
+            bodies: 1025,
+            pairs: 4096,
+            contacts: 2048,
+            joints: 1,
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let prepared = HeapSnapshot::now().since(start);
+    world.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let floor = world
+        .add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::new(64., 1., 64.),
+            BodyKind::Fixed,
+        )
+        .unwrap()
+        .0;
+    let ids: Vec<_> = (0..1024)
+        .map(|i| {
+            world
+                .add_box(
+                    Pose3::from_translation(Vec3::new(
+                        (i % 32) as f32 * 2. - 31.,
+                        0.5 + (i / 512) as f32,
+                        ((i / 32) % 16) as f32 * 2. - 15.,
+                    )),
+                    if i % 3 == 0 {
+                        Vec3::new(0.43, 0.5, 0.45)
+                    } else {
+                        Vec3::ONE * 0.5
+                    },
+                    BodyKind::Dynamic {
+                        lock_rotation: false,
+                    },
+                )
+                .unwrap()
+                .0
+        })
+        .collect();
+    let updates: Vec<_> = ids.iter().map(|&id| (id, Vec3::X, Vec3::ZERO)).collect();
+    let before = HeapSnapshot::now();
+    for _ in 0..80 {
+        world.step().unwrap();
+    }
+    assert!(ids.iter().all(|&id| world.sleeping(id).unwrap()));
+    for tick in 0..90 {
+        for (index, &id) in ids.iter().enumerate() {
+            let z = if index % 2 == 0 { 0.072 } else { -0.072 };
+            let kick = Vec3::new(0.096, 0., z);
+            if tick == 0 {
+                let point = world.pose(id).unwrap().translation + Vec3::Y * 0.2;
+                world.impulse_at(id, kick, point).unwrap();
+            } else {
+                world.impulse(id, kick).unwrap();
+            }
+        }
+        world.step().unwrap();
+    }
+    world.set_velocities(&updates).unwrap();
+    world.remove_body(floor).unwrap();
+    world.step().unwrap();
+    assert!(world.events().iter().any(|e| e.pair.contains(&floor.key())));
+    let cost = HeapSnapshot::now().since(before);
+    println!(
+        "1024 boxes, prepare bytes={:?} tick calls={:?}",
+        prepared.events.map(|e| e.bytes),
+        cost.events.map(|e| e.calls)
+    );
+    assert!(cost.is_allocation_free(), "{cost:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dense_sweeps_preserve_contact_order_and_capacity_across_ranges() {
+    use sashiko_physics::{Limit, PhysicsCapacity, PhysicsConfig, PhysicsError};
+    const DYNAMIC: BodyKind = BodyKind::Dynamic {
+        lock_rotation: false,
+    };
+    // Padded bounds include all 26 neighbours inside the grid. The
+    // larger central gap along Y excludes one plane of cross-layer pairs
+    // from the exact sweeps. Only neighbours along X actually touch.
+    const ALL: usize = (34 * 34 * 34 - 12 * 12 * 12) / 2;
+    const SWEPT: usize = ALL - 34 * 34;
+    let capacity = |pairs, contacts| PhysicsCapacity {
+        bodies: 12 * 12 * 12,
+        pairs,
+        contacts,
+        joints: 0,
+    };
+    let make = |pairs, contacts| {
+        let mut world = PhysicsWorld::prepare(PhysicsConfig {
+            capacity: capacity(pairs, contacts),
+            ..Default::default()
+        })
+        .unwrap();
+        let rotation =
+            sashiko_math::Rotation3::from_unnormalized([0.075, 0.075, 0.075, 1.]).unwrap();
+        let mut ids = Vec::new();
+        for i in 0..12 * 12 * 12 {
+            let row = (i / 12) % 12;
+            let p = Vec3::new(
+                (i % 12) as f32 * 0.985,
+                row as f32 * 1.1 + if row < 6 { 0. } else { 0.23 },
+                (i / 144) as f32 * 1.1,
+            );
+            let (id, _) = world
+                .add_box(Pose3::new(p, rotation), Vec3::ONE * 0.5, DYNAMIC)
+                .unwrap();
+            world
+                .set_velocity(id, Vec3::ZERO, Vec3::new(0.12, 0.2, 0.25))
+                .unwrap();
+            ids.push(id);
+        }
+        (world, ids)
+    };
+    let (mut serial, a) = make(20_000, 20_000);
+    let (mut parallel, b) = make(SWEPT - 1, 1);
+    parallel.set_workers(Some(
+        sashiko_jobs::JobSystem::new(4.try_into().unwrap())
+            .unwrap()
+            .into(),
+    ));
+    let before = parallel.state_hash();
+    let start = HeapSnapshot::now();
+    assert_eq!(parallel.step(), Err(PhysicsError::Capacity(Limit::Pairs)));
+    assert_eq!(parallel.state_hash(), before);
+    let mut cost = HeapSnapshot::now().since(start);
+    parallel.reserve(capacity(SWEPT, 1)).unwrap();
+    let start = HeapSnapshot::now();
+    assert_eq!(
+        parallel.step(),
+        Err(PhysicsError::Capacity(Limit::Contacts))
+    );
+    assert_eq!(parallel.state_hash(), before);
+    cost.accumulate(HeapSnapshot::now().since(start));
+    parallel.reserve(capacity(20_000, 4096)).unwrap();
+    let start = HeapSnapshot::now();
+    for tick in 0..6 {
+        if (1..4).contains(&tick) {
+            for (world, ids) in [(&mut serial, &a), (&mut parallel, &b)] {
+                for (i, &id) in ids.iter().enumerate() {
+                    let impulse = if i % 2 == 0 { 0.02 } else { -0.03 };
+                    world.impulse(id, Vec3::Z * impulse).unwrap();
+                }
+            }
+        }
+        serial.step().unwrap();
+        parallel.step().unwrap();
+        if tick == 0 {
+            assert_eq!(parallel.events().len(), 11 * 12 * 12);
+        }
+        assert_eq!(parallel.state_hash(), serial.state_hash(), "tick {tick}");
+    }
+    cost.accumulate(HeapSnapshot::now().since(start));
+    println!(
+        "1728 dense boxes, failure and retry calls={:?}",
+        cost.events.map(|e| e.calls)
     );
     assert!(cost.is_allocation_free(), "{cost:?}");
 }

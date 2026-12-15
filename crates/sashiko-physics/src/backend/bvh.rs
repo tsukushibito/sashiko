@@ -65,16 +65,31 @@ impl Tree {
         nodes[at].end = nodes.len();
     }
 
+    // The solver owns a separate set of swept bounds so failures cannot
+    // change the query tree. Only topology changes need to copy the nodes.
+    pub fn copy_topology(&mut self, source: &Tree) {
+        self.nodes.clone_from(&source.nodes);
+    }
+
     // For moving leaves with unchanged topology. Interior bounds are computed
     // after their children, so a moving body never leaves a stale ancestor.
-    pub fn refit(&mut self, bounds: impl Fn(usize) -> Bounds) {
+    pub fn refit(&mut self, bounds: impl Fn(usize) -> Option<Bounds>) {
+        // In reverse preorder the closest updated descendant is inside
+        // this subtree iff its index precedes the end of the subtree.
+        let mut changed = self.nodes.len();
         for i in (0..self.nodes.len()).rev() {
             self.nodes[i].bounds = if let Some(index) = self.nodes[i].leaf {
-                bounds(index)
+                let Some(bounds) = bounds(index) else {
+                    continue;
+                };
+                bounds
+            } else if changed >= self.nodes[i].end {
+                continue;
             } else {
                 let left = self.nodes[i + 1];
                 left.bounds.union(self.nodes[left.end].bounds)
             };
+            changed = i;
         }
     }
 
@@ -156,7 +171,7 @@ mod tests {
                 for b in bodies.iter_mut().step_by(3) {
                     *b = b.translated(Vec3::Y * -10.);
                 }
-                tree.refit(|i| bodies[i]);
+                tree.refit(|i| i.is_multiple_of(3).then_some(bodies[i]));
             }
             for query in bodies.iter().step_by(5) {
                 let mut found: Vec<_> = tree.query(*query).collect();

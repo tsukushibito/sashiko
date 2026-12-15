@@ -194,6 +194,31 @@
     "5bcb2836d621668a78467bebbde2ac6105ee75656b81bca1faca2e60b3a6cf83",
     "a42756273fd9d09d74130d29228c8e49725b6833f301dd17b1a5fc2d726e13b3"
   ],
+  "character.frag": [
+    "ca6178189efe457dbb3096019e311c40f148a3e270d672871acecc6c90e36c49",
+    "c4a7b763e3af3be33f52fdf41beab514c5e93ff044ec23b170a47d9743d73b46",
+    null
+  ],
+  "character.vert": [
+    "9c563d0bc847db241d5002ffadca73cb62920e8b8cafce0ed0d4a8f5217c3686",
+    "805b69d08a9760cb87ec513ead102b01f096ce9939b34ec5d65798c188315447",
+    null
+  ],
+  "character_all_lights.frag": [
+    "57e7c47c77ddeabdebf50a4bf9e646c84d0a41d4a817290652bc3893f937c9b5",
+    "b66d0d8c31d598b750fc0febbc24c0d45bfb4a5d3a4020ab9742fef65823de2b",
+    null
+  ],
+  "character_forward_plus.frag": [
+    "940456842899f1dd0eb88ece54f1c2165848885d0473f771135f950a9d812c2d",
+    "a77348cedf5caad2c024edd1babd452f337533adcf6c044e73457b8c971104f4",
+    null
+  ],
+  "character_small.vert": [
+    "98bc7aac3d6fdd62c7101e80300481c95a0ade44a1ab253e18df83c8a693d089",
+    "bdd24eae108196ce5e5c7508609c97e2f053820e28d47fe565196b5d8ea499ed",
+    null
+  ],
   "compact_gbuffer.frag": [
     "63782f3e77cce22a23c75b42888b219ca99a3ac4befd9553971d940446bfe2b1",
     "ce59d5206a1f534ca1192705124355bafec91ba87973963995a6d924eca4d93f",

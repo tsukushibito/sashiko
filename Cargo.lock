@@ -2374,6 +2374,7 @@ dependencies = [
  "exr",
  "half",
  "png",
+ "sashiko",
  "sashiko-asset",
  "sashiko-lighting",
  "sashiko-renderer",
@@ -2696,6 +2697,7 @@ dependencies = [
 name = "sashiko-physics"
 version = "0.1.0"
 dependencies = [
+ "glam 0.30.10",
  "libm",
  "sashiko-heap",
  "sashiko-jobs",
@@ -2787,6 +2789,8 @@ dependencies = [
  "sashiko-animation",
  "sashiko-heap",
  "sashiko-jobs",
+ "sashiko-math",
+ "sashiko-physics",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]

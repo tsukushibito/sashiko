@@ -223,7 +223,7 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 
 配布時に既存の生成物から取り込む場合は `shader package --profile shader-profile.json --backend vulkan --source cooked/shaders --output dist/shaders` を使う。`--source` はバックエンド別ディレクトリを含む親を指す。この操作はコンパイラ不要で、再配置時は同じバックエンドの旧マニフェストで管理していた不要ファイルを除去する。実行時はマニフェストのパスを `shader_assets::asset_path` で解決し、対象パスの `import` に内容を渡す。
 
-複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[3 ビューアーの設定例](../../examples/renderer-scenes/shader-profiles)
+複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影・人物材質の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[ビューアーと撮影ツールの設定例](../../examples/renderer-scenes/shader-profiles)
 
 <a id="runtime-shader-import"></a>
 
@@ -577,6 +577,47 @@ Unlit は頂点色、材質色、オブジェクトの tint を乗算する。
 独自の定数ブロックには `Value::Uniform`、読み取り専用の構造化データには `Value::StorageRead` を使う。
 GPU 常駐の PBR 係数とテクスチャを使う場合は `PbrMaterial::resident` で接続できる。
 [独自 Toon の登録、描画、GPU 読み戻しの実例](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)
+
+<a id="character-materials"></a>
+
+### 標準シーンに肌と目を加える
+
+頭部と左右の眼球をそれぞれインデックス付きの PBR メッシュとして登録する。`Materials` には `create_skin` と `create_eye` で材質を作成する。例えば、肌と左目の材質を作り、姿勢や瞳孔だけを描画ごとに変える場合は次のように書く。
+
+```rust,ignore
+use sashiko_renderer::{
+    material::{CharacterControls, EyeParams, SkinParams},
+    pipeline::RenderObject,
+};
+
+let skin = materials.create_skin(SkinParams {
+    albedo: Some(albedo),
+    normal_curvature: Some(normal_curvature),
+    diffusion_lut: Some(diffusion_lut),
+    transmission_specular: Some(transmission_specular),
+    metres_per_uv: head_uv_scale,
+    ..SkinParams::default()
+})?;
+let eye = materials.create_eye(EyeParams {
+    sclera: Some(sclera),
+    iris: Some(iris),
+    normal: Some(eye_normal),
+    contact: Some(left_contact),
+    center: left_socket,
+    metres_per_uv: eye_uv_scale,
+    ..EyeParams::default()
+})?;
+let head = RenderObject::new(head_mesh, skin);
+let mut left = RenderObject::new(eye_mesh, eye);
+left.transform = world_transform_about_left_socket;
+left.character = CharacterControls::default().with_eye(0.5, local_eye_rotation_xyzw)?;
+```
+
+`with_eye` の第1引数は 0 から 0.9 の瞳孔の拡大量。第2引数は頭部に対して眼球に加えた回転で、`transform` に適用するものと同じクォータニオンを渡す。両眼で一点を見る場合は眼球中心と目標点から左右別に計算する。[変換と注視の実例](../../examples/renderer-scenes/src/bin/character-rendering-lab/assets.rs)も参照。
+
+`RendererSetup::prepare` に各メッシュと材質の組を含める。追加分は `SceneAssets::reserve_pbr_instances` で確保する。`StandardPipeline` の上限を手動で指定するときは `max_character_draws` と `max_transforms` を確保し、人物の描画も `max_draws` に含める。テクスチャや光学定数を変更するときは `update_skin` または `update_eye` の後に既存のアセット準備手順を通す。視線、瞳孔と効果の切り替えには材質更新は不要。
+
+アプリケーションのシェーダープロファイルで `geometry` の対象構成に `"characters": true` と正の `max_transforms` を指定する。[人物サンプルの設定](../../examples/renderer-scenes/shader-profiles/character-rendering-lab.json)は Vulkan と D3D12 の 3 方式に対応する。人物を使わない構成ではこの指定を省略できる。[材質のデータと制約](../design/asset-pipeline.md#character-materials)・[比較サンプル](examples.md#character-rendering-lab)
 
 <a id="pbr-forward-recipe"></a>
 

@@ -136,6 +136,57 @@ tier_programs!(
     "shadow_transformed"
 );
 
+macro_rules! character_programs {
+    ($scope:ident, $tier:expr, $vertex:literal) => {
+        mod $scope {
+            use super::*;
+            pub(super) static SUN: RasterProgramDescriptor =
+                descriptor!(OPAQUE, 22, $tier, $vertex, "character", 32);
+            pub(super) static ALL: RasterProgramDescriptor = descriptor!(
+                REFERENCE_OPAQUE,
+                24,
+                $tier,
+                $vertex,
+                "character_all_lights",
+                32
+            );
+            pub(super) static TILED: RasterProgramDescriptor = descriptor!(
+                TILED_OPAQUE,
+                25,
+                $tier,
+                $vertex,
+                "character_forward_plus",
+                32
+            );
+        }
+    };
+}
+character_programs!(character_small, InstanceTier::Small, "character_small");
+character_programs!(character_full, InstanceTier::Full, "character");
+
+pub(crate) fn character_program(
+    tier: InstanceTier,
+    technique: TransformTechnique,
+) -> ManagedRasterProgram {
+    let [sun, all, tiled] = match tier {
+        InstanceTier::Small => [
+            &character_small::SUN,
+            &character_small::ALL,
+            &character_small::TILED,
+        ],
+        InstanceTier::Full => [
+            &character_full::SUN,
+            &character_full::ALL,
+            &character_full::TILED,
+        ],
+    };
+    import(match technique {
+        TransformTechnique::Forward | TransformTechnique::Deferred => sun,
+        TransformTechnique::AllLights | TransformTechnique::DeferredLights => all,
+        TransformTechnique::ForwardPlus => tiled,
+    })
+}
+
 pub(crate) fn transformed_programs(tier: InstanceTier, technique: TransformTechnique) -> Programs {
     let (opaque, blend, shadow) = match tier {
         InstanceTier::Small => match technique {
@@ -196,8 +247,9 @@ const fn import(descriptor: &'static RasterProgramDescriptor<'static>) -> Manage
     // SAFETY: Only the fixed variants above use this helper. Each VS clamps
     // both index terms before adding, and its 96-byte record and fixed row
     // or parity loads fit the matching initialized prefix. Shadow also clamps
-    // the camera cascade index. The fragments retain their paired audited
-    // sampling contracts and only correct the interpolated front-face input.
+    // the camera cascade index. Character controls are inline vertex inputs,
+    // never offsets into another resource. The character fragment uses the
+    // same camera, four texture slots, and lighting bindings as opaque PBR.
     unsafe { ManagedRasterProgram::from_trusted_descriptor(descriptor) }
 }
 
@@ -205,32 +257,32 @@ const fn import(descriptor: &'static RasterProgramDescriptor<'static>) -> Manage
 mod tests {
     use super::*;
 
+    fn signature_register(
+        reflection: &str,
+        heading: &str,
+        semantic: &str,
+        semantic_index: &str,
+    ) -> u32 {
+        reflection
+            .split_once(heading)
+            .unwrap()
+            .1
+            .lines()
+            .skip_while(|line| !line.starts_with("; --------------------"))
+            .skip(1)
+            .take_while(|line| line.trim() != ";")
+            .find_map(|line| {
+                let mut columns = line.trim_start_matches(';').split_whitespace();
+                let name = columns.next()?;
+                let index = columns.next()?;
+                (name == semantic && index == semantic_index)
+                    .then(|| columns.nth(1).unwrap().parse().unwrap())
+            })
+            .expect("reflected shader signature contains the semantic")
+    }
+
     #[test]
     fn transformed_forward_plus_dxil_links_position_and_mirror_at_matching_registers() {
-        fn signature_register(
-            reflection: &str,
-            heading: &str,
-            semantic: &str,
-            semantic_index: &str,
-        ) -> u32 {
-            reflection
-                .split_once(heading)
-                .unwrap()
-                .1
-                .lines()
-                .skip_while(|line| !line.starts_with("; --------------------"))
-                .skip(1)
-                .take_while(|line| line.trim() != ";")
-                .find_map(|line| {
-                    let mut columns = line.trim_start_matches(';').split_whitespace();
-                    let name = columns.next()?;
-                    let index = columns.next()?;
-                    (name == semantic && index == semantic_index)
-                        .then(|| columns.nth(1).unwrap().parse().unwrap())
-                })
-                .expect("reflected shader signature contains the semantic")
-        }
-
         let fragment = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/reflection/pbr_forward_plus_transformed.frag.reflection.txt"
@@ -250,6 +302,70 @@ mod tests {
                     signature_register(vertex, "; Output signature:", semantic, index),
                     signature_register(fragment, "; Input signature:", semantic, index),
                     "{semantic}{index} uses a different DXIL register",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn character_stage_interfaces_match_the_opaque_layout_and_draw_controls() {
+        macro_rules! reflection {
+            ($name:literal) => {
+                (
+                    include_str!(concat!(
+                        "../../../tests/fixtures/reflection/",
+                        $name,
+                        ".reflection.txt"
+                    )),
+                    serde_json::from_str::<serde_json::Value>(include_str!(concat!(
+                        "../../../tests/fixtures/reflection/",
+                        $name,
+                        ".spirv-reflection.json"
+                    )))
+                    .unwrap(),
+                )
+            };
+        }
+        let (fragment, fs) = reflection!("character_forward_plus.frag");
+        let uniform = fs["ubos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["set"] == 0 && u["binding"] == 1)
+            .unwrap();
+        assert_eq!(uniform["block_size"], crate::passes::pbr::MATERIAL_BYTES);
+        let fields = &fs["types"][uniform["type"].as_str().unwrap()]["members"];
+        assert_eq!(fields[3]["offset"], 48);
+        assert_eq!(fields[3]["type"], "uvec4");
+        for (tier, (vertex, vs)) in [
+            (InstanceTier::Small, reflection!("character_small.vert")),
+            (InstanceTier::Full, reflection!("character.vert")),
+        ] {
+            let program = character_program(tier, TransformTechnique::ForwardPlus);
+            assert_eq!(program.parameter_size(), 32);
+            assert_eq!(program.parameter_layout().stages, ShaderStages::VERTEX);
+            assert_eq!(program.bindings().last(), Some(&transform_binding(tier)));
+            assert_eq!(vs["ssbos"][0]["binding"], TRANSFORM_BINDING);
+            assert_eq!(vs["ssbos"][0]["readonly"], true);
+            let push = &vs["push_constants"][0];
+            let fields = &vs["types"][push["type"].as_str().unwrap()]["members"];
+            for (index, kind) in ["uint", "uint", "float", "uint", "vec4"].iter().enumerate() {
+                assert_eq!(fields[index]["type"], *kind);
+                assert_eq!(fields[index]["offset"], index * 4);
+            }
+            for output in vs["outputs"].as_array().unwrap() {
+                let input = fs["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|x| x["location"] == output["location"])
+                    .unwrap();
+                assert_eq!(input["type"], output["type"]);
+            }
+            for (name, index) in (0..9).map(|i| ("TEXCOORD", i)).chain([("SV_Position", 0)]) {
+                assert_eq!(
+                    signature_register(vertex, "; Output signature:", name, &index.to_string()),
+                    signature_register(fragment, "; Input signature:", name, &index.to_string())
                 );
             }
         }

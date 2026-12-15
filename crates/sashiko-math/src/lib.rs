@@ -28,9 +28,11 @@ macro_rules! vector {
             pub const fn to_array(self) -> [f32; $size] {
                 self.0.to_array()
             }
+            #[inline]
             pub fn dot(self, rhs: Self) -> f32 {
                 self.0.dot(rhs.0)
             }
+            #[inline]
             pub fn distance_squared(self, rhs: Self) -> f32 {
                 let delta = self - rhs;
                 delta.dot(delta)
@@ -57,11 +59,13 @@ macro_rules! vector {
         }
         impl Index<usize> for $name {
             type Output = f32;
+            #[inline]
             fn index(&self, index: usize) -> &f32 {
                 &self.0[index]
             }
         }
         impl IndexMut<usize> for $name {
+            #[inline]
             fn index_mut(&mut self, index: usize) -> &mut f32 {
                 &mut self.0[index]
             }
@@ -118,6 +122,7 @@ impl Vec3 {
     pub fn length(self) -> f32 {
         self.x().hypot(self.y()).hypot(self.z())
     }
+    #[inline]
     pub fn cross(self, rhs: Self) -> Self {
         Self(self.0.cross(rhs.0))
     }
@@ -144,6 +149,7 @@ impl Rotation3 {
 
     /// Normalize XYZW components with the same scalar reduction on SIMD and
     /// scalar targets. Integrators can supply an unnormalized quaternion.
+    #[inline]
     pub fn from_unnormalized([x, y, z, w]: [f32; 4]) -> Result<Self, &'static str> {
         let square = ((x * x + y * y) + z * z) + w * w;
         if !square.is_normal() {

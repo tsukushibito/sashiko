@@ -43,6 +43,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | Examplesを動かしたい | [Examplesの実行と選び方](guides/examples.md) |
 | Rustで標準パスやレシピを使いたい | [`sashiko-renderer`の標準部品](design/rendergraph.md#公開標準パスと標準グラフ) |
 | PBR・Unlit・独自シェーダーを同じシーンで描きたい | [マテリアルの作成・共有・更新](guides/tooling.md#scene-materials) |
+| 肌と眼球を描き、FaceWorks の画像と比較したい | [人物の撮影と比較](guides/examples.md#character-rendering-lab)・[材質 API](guides/tooling.md#character-materials)・[設計](design/asset-pipeline.md#character-materials)・[検証結果](verification/current.md#character-rendering-lab) |
 | PBR Forwardを小さなシーンで試したい | [サンプルの起動](guides/examples.md#pbr-forward-example)、[標準レシピとHDRへのパスの追加](guides/tooling.md#pbr-forward-recipe) |
 | Rustで独自パスを組み合わせたい | [パイプラインの準備と合成](guides/tooling.md#rust-pipeline) |
 | 全体像をつかみたい | [図で読むRenderGraph](design/rendergraph-overview.md)：短いコード例、依存関係の図、処理と資源の寿命 |

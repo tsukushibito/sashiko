@@ -2,11 +2,16 @@ use super::{Arc, Mesh, PhysicsCapacity, PhysicsError, PhysicsWorld, State, next_
 
 impl State {
     pub(super) fn copy_from(&mut self, other: &Self) {
+        self.manifolds.clone_from(&other.manifolds);
+        self.events.clone_from(&other.events);
+        self.copy_structure(other);
+    }
+    // Step input excludes the previous event output and the contact
+    // array, which can be read directly from the previous state.
+    pub(super) fn copy_structure(&mut self, other: &Self) {
         self.slots.clone_from(&other.slots);
         self.free.clone_from(&other.free);
-        self.manifolds.clone_from(&other.manifolds);
         self.joints.clone_from(&other.joints);
-        self.events.clone_from(&other.events);
         self.touching.clone_from(&other.touching);
         self.serial = other.serial;
         self.tick = other.tick;
@@ -85,6 +90,7 @@ impl PhysicsWorld {
             return Err(PhysicsError::IncompatibleSnapshot);
         }
         self.id = next_world()?;
+        self.settled = false;
         self.state.copy_from(&snapshot.state);
         self.meshes.clone_from(&snapshot.meshes);
         self.synchronize();

@@ -678,6 +678,29 @@ pub(crate) enum Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
+    pub(super) fn character(
+        self,
+        graph: &mut Graph,
+        program: &ManagedRasterProgram,
+        material: GraphMaterial,
+        table: InstanceBuffer,
+        draw: &crate::pipeline::CharacterDraw,
+    ) -> Result<RasterDraw, GraphError> {
+        let bindings = self.bind(
+            graph,
+            program,
+            material,
+            Some((table, draw.transform / PAGE_RECORDS)),
+        )?;
+        let words = draw.controls.words(draw.transform % PAGE_RECORDS);
+        Ok(indexed(
+            draw.geometry,
+            bindings,
+            1,
+            RasterConstants::new(&words)?,
+        ))
+    }
+
     fn surface(
         self,
         model: bool,

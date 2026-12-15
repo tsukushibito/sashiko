@@ -96,13 +96,27 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ホストが所有する `JobSystem` に、参加スレッドの総数を指定する。1 ならホストだけで実行する。`scope` から戻ると、投入したすべての仕事とその子孫が完了し、結果の領域を再び借用できる。
 
-`sashiko::EngineConfig` は `jobs.parallelism` を読み、ホストは `host_parallelism()` で起動時に一度だけ人数を決める。ネイティブ版 Survivor はその人数で物理用の `PhysicsWorkers` を作り、描画する場合は同じ人数を `JobSystem::new` に渡す。ウィンドウ描画と最終キャプチャはゲーム用チームを共有する。ホストは設定ファイルの場所を選ぶか、メモリ上の JSON をデシリアライズできる。[設定例と探索順](../guides/development.md#cpu-jobs)
+`sashiko::EngineConfig` が `jobs.parallelism` を読む。[設定例と探索順](../guides/development.md#cpu-jobs)を参照。ネイティブでは `physics` または `animation` が有効なら、起動時に `create_jobs()` でチームを作れる。`SharedJobs` に変換し、同じチームを[剛体とレイ](physics.md#execution)、アニメーション、描画へ渡す。物理ワールド単独の既定値は逐次実行。ワールドやフレームごとにワーカーを生成しない。
+
+```rust
+use sashiko::{EngineConfig, jobs::SharedJobs, physics::PhysicsWorld};
+
+fn attach_jobs(config: &EngineConfig, world: &mut PhysicsWorld) -> std::io::Result<SharedJobs> {
+    let team = SharedJobs::new(config.create_jobs()?);
+    world.set_workers(Some(team.clone()));
+    Ok(team)
+}
+```
+
+短い同期を繰り返すときは [`JobSystem::batch`](../../crates/sashiko-jobs/src/lib.rs) を使える。外側のスコープで連続する `scope` を呼び、各段階で子の完了を待つ。例えば[回転する剛体の解法](physics.md#temporal)では、同じ剛体を書き換えない接触をまとめ、次の組に移る前に全員の処理を完了する。
+
+ネイティブの[共通ワーカー](../../crates/sashiko-jobs/src/scheduler.rs)は `batch` 中に仕事を終えた直後や合流時、待機に入る前に最大 320 回、次の仕事や完了を再確認する。参加者が 9 人以上のとき、この再試行中だけ他の参加者が取得中のキューを待たずに次のキューを探す。待機を決める前にはロックを取って再検査する。短い待ちのための起床を減らす代わりに、この間 CPU を使う。打ち切り後は通常と同じ条件変数と再検査で待つ。ヒントの解除は巻き戻し時も行い、取得済みの残りの再試行だけが残り得る。通常の `scope`、逐次実行、Web、実験用 Rayon はこのヒントを必要としない。[処理時間とヒープ操作の比較](../verification/current.md#physics-rigid-bodies)を参照。
 
 `scope` 本体は呼び出し元で実行し、`Rc` などの `!Send` な値を使える。補助ワーカーに渡すジョブには `Send` を要求する。入れ子のスコープでも同じ参加者を使う。unwind 構成の panic は合流後に伝播し、本体と子の両方が panic した場合は本体の panic を返す。
 
-`inline`、ネイティブの `new`、Web の `start_web` が製品の入口である。比較用には `sashiko-jobs/experimental-rayon` を有効にし、`new_rayon` または共有メモリ Web の `start_web_rayon` を明示的に選べる。利用側の `JobScope`、チャンクの位置・長さ、合流の契約は共通。Rayon では `in_place_scope` がホストに本体を残し、N−1 人のプールが子ジョブを受け取る。`scheduler_counts` は独自スケジューラのイベントを数えるため、Rayon では全項目が 0 になる。物理ワールドへのプール指定は別の統合点である。[バックエンド別の実測](../verification/current.md#job-backends)
+`inline`、ネイティブの `new`、Web の `start_web` が製品の入口である。比較用には `sashiko-jobs/experimental-rayon` を有効にし、`new_rayon` または共有メモリ Web の `start_web_rayon` を明示的に選べる。利用側の `JobScope`、チャンクの位置・長さ、合流の契約は共通。Rayon では `in_place_scope` がホストに本体を残し、N−1 人のプールが子ジョブを受け取る。`scheduler_counts` は独自スケジューラのイベントを数えるため、Rayon では全項目が 0 になる。[バックエンド別の実測](../verification/current.md#job-backends)
 
-アニメーションのパレット評価と描画で同じワーカーを使う場合は、ホストが `sashiko_jobs::SharedJobs::new(system)` でチームを一度だけ包み、各処理にハンドルを渡す。ハンドルをクローンしてもワーカーは増えない。`with` の呼び出しが別の処理や入れ子の呼び出しと重なると、後から入った処理は呼び出し元のスレッドで完了する。ゲームからは `sashiko::jobs`、描画ホストからは `sashiko_renderer::core::jobs` を通じて同じ型を利用できる。
+ハンドルをクローンしてもワーカーは増えない。`with` の呼び出しが別の処理や入れ子の呼び出しと重なると、後から入った処理は呼び出し元のスレッドで完了する。ゲームからは `sashiko::jobs`、描画ホストからは `sashiko_renderer::core::jobs` を通じて同じ型を利用できる。
 
 ```rust,ignore
 system.scope(|s| {
@@ -120,7 +134,9 @@ system.scope(|s| {
 
 それより小さいチーム・バッチでは、参加者数以下の連続範囲にまとめ、分割したスレッドが 1 範囲を直接処理する。盗まれた範囲は元のキューが空で待機中の参加者がいれば追加分割する。どちらの方式も同じワーカーのローカルキューを利用する。[負荷別の実測](../verification/current.md#job-range-profile)
 
-`physics` からも `sashiko::jobs` を利用できる。ホストが用意した `SharedJobs` を `PhysicsWorld::set_workers` に渡すと、接触候補ごとの詳細判定とレイの一括処理に同じチームを使う。`PhysicsBatch::set_workers` は CPU で処理する独立箱のチームを選ぶ。既定値 `None` では呼び出し元だけで処理する。制約の反復は一定順で実行する。
+`PhysicsWorld::set_workers` で指定したチームは、剛体の組の探索、接触の生成、島または端点を共有しない接触ごとの制約反復とレイの一括処理に使う。`PhysicsBatch::set_workers` は CPU で処理する独立箱のチームを選ぶ。既定値 `None` では呼び出し元だけで処理する。[解法の選択と制約の順序](physics.md#solver)は並列度に依存しない。
+
+大量の剛体を扱う場合は、まず一つのチームで物理と姿勢評価を順に実行し、両方の終了までを測る。並行させる場合はホストも含めて枠数をそろえ、同じチームを共有する場合と物理用・姿勢用に枠を分ける場合を比較する。[4,096 体での比較](../verification/current.md#physics-jobs)では 4 枠で順次実行、8 枠で密集した箱と 2,048 姿勢を扱うときは物理 6 枠・姿勢 2 枠で分ける構成が最も短かった。
 
 ホスト所有の Rayon プールを Rapier 0.36.1 の `set_thread_pool` に渡す方式を Windows と Web Worker で評価した。ゲームの固定更新とワールドのステップをホストが順序付け、独立な姿勢評価と可視判定はその予算の中で並行できた。製品では現行のジョブ実装を使う。採否を決めたのは、物理を除いた定常フレームでも共有プールへの投入で Rust ヒープの確保と解放が発生した点である。試作の `Jobs::run` と具体的な Rayon 型は計測ツール内に置く。[計測結果と適用範囲](../verification/current.md#shared-worker-budget)
 

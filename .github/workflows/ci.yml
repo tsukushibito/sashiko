@@ -132,7 +132,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: python -m pip install -r tools/bistro/requirements.txt -r tools/sashiko-asset-cook/python/motion/requirements.txt
+      - run: python -m pip install -r tools/bistro/requirements.txt -r tools/sashiko-asset-cook/python/motion/requirements.txt -r tools/renderer-scenes/faceworks/requirements.txt
+      - name: Test character maps and comparison metrics with synthetic inputs
+        run: python -B tools/renderer-scenes/faceworks/test_cook.py
       - run: python -B -m unittest discover -s tools/bistro -p 'test_*.py'
       - name: Test Tracy planning, identity, and disk-backed zone analysis without GPU access
         run: python -B -m unittest discover -s tools/tracy -p 'test_*.py'
@@ -270,7 +272,7 @@ jobs:
       - name: Verify physics replay on the macOS host
         run: |
           rustc -vV
-          cargo test --locked -p sashiko-physics --test replay
+          cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --test replay
 
   dependencies:
     # Leave space in the first wave for macOS and long builds. A failed
@@ -316,7 +318,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - name: Exercise physics in portable Rust changes without a platform matrix
         if: needs.changes.outputs.lint == 'true'
-        run: cargo test --locked -p sashiko-physics --no-default-features --tests
+        run: cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --no-default-features --tests
       - name: Check game physics and math dependencies
         run: python3 tools/check_game_dependencies.py
       - name: Check built-in physics shader sources and binaries
@@ -498,12 +500,12 @@ jobs:
           cargo check --locked -p sashiko-renderer --example pbr_forward --no-default-features --features $env:BACKEND
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p sashiko-renderer --test pbr_gpu --no-default-features --features $env:BACKEND
-      - name: Test the native scene viewer
+      - name: Test the native scene viewer and character lab without GPU access
         if: matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
           $features = "$env:BACKEND,tracy,development-validation,graph-diagnostics"
-          cargo test --locked -p renderer-scenes --no-default-features --features "scene-viewer,$features" --bin scene-viewer
+          cargo test --locked -p renderer-scenes --no-default-features --features "scene-viewer,character-lab,$features" --bin scene-viewer --bin character-rendering-lab
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the CPU frame-memory workload
         if: runner.os == 'Windows' && matrix.backend == 'cpu'

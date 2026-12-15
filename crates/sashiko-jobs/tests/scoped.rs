@@ -160,3 +160,37 @@ fn host_body_and_nested_scopes_respect_the_team_budget() {
         }
     }
 }
+
+#[test]
+fn batches_join_each_pass_and_drain_before_rethrowing() {
+    for &create in BACKENDS {
+        for n in [1, 4, 9] {
+            let mut jobs = create(n.try_into().unwrap()).unwrap();
+            let mut state = [0; 192];
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                jobs.batch(|batch| {
+                    for pass in 0..12 {
+                        batch.scope(|s| {
+                            for chunk in state.chunks_mut(8) {
+                                s.spawn(move || {
+                                    for v in chunk {
+                                        assert_eq!(*v, pass);
+                                        *v += 1;
+                                    }
+                                });
+                            }
+                            if pass == 11 {
+                                s.spawn(|| panic!("last pass"));
+                            }
+                        });
+                    }
+                });
+            }))
+            .unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"last pass"));
+            assert_eq!(state, [12; 192]);
+            jobs.scope(|s| s.for_each_mut(&mut state, |v| *v += 1));
+            assert_eq!(state, [13; 192]);
+        }
+    }
+}

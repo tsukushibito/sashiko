@@ -1,8 +1,11 @@
-# Keep test-profile assertions while speeding up repeated offline cooks.
+# Keep test-profile assertions for repeated offline cooks and physics replays.
 [profile.test.package.sashiko-asset-cook]
 opt-level = 1
 
 [profile.test.package.sashiko-lighting]
+opt-level = 1
+
+[profile.test.package.sashiko-physics]
 opt-level = 1
 
 [profile.test.package.glam]

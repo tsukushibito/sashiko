@@ -35,6 +35,38 @@ pub fn replay(
             .0;
         keys.push(id.key());
     }
+    // The first half tips in one plane, the second has multi-axis
+    // rotations. Job boundaries can put neighboring columns in a single
+    // SIMD batch on one team and in separate scalar solves on another.
+    let mut columns = Vec::new();
+    for column in 0..16 {
+        for layer in 0..3 {
+            let pos = Vec3::new((column as f32 - 8.) * 5., 0.5 + layer as f32, -16.);
+            let (id, _) = world
+                .add_box(Pose3::from_translation(pos), Vec3::ONE * 0.5, dynamic)
+                .unwrap();
+            columns.push(id.key());
+        }
+    }
+    // A group of touching boxes with different inertias. Off-centre
+    // impulses wake it before the checkpoint and change the contact graph.
+    let mut pile = Vec::new();
+    for i in 0..96 {
+        let pos = Vec3::new(
+            (i % 8) as f32 - 3.5,
+            0.5 + (i / 48) as f32,
+            14. + ((i / 8) % 6) as f32,
+        );
+        let shape = if i % 3 == 1 {
+            Vec3::new(0.42, 0.5, 0.5)
+        } else {
+            Vec3::ONE * 0.5
+        };
+        let (id, _) = world
+            .add_box(Pose3::from_translation(pos), shape, dynamic)
+            .unwrap();
+        pile.push(id.key());
+    }
     let mut feet = Vec3::new(-5., 0.006, 3.);
     let motor = CapsuleMotor::new(0.3, 1.8, 0.25, 0.8, 0.2).unwrap();
     let rays: [RayQuery; 129] = std::array::from_fn(|i| RayQuery {
@@ -66,6 +98,25 @@ pub fn replay(
             world
                 .impulse_at(id, Vec3::new(0.1, 0.75, 0.2), point)
                 .unwrap();
+        }
+        if (80..170).contains(&tick) {
+            for (i, &key) in columns.iter().enumerate() {
+                let impulse = if i < columns.len() / 2 {
+                    Vec3::X * 0.12
+                } else {
+                    Vec3::new(0.096, 0., 0.072)
+                };
+                world.impulse(world.body_id(key).unwrap(), impulse).unwrap();
+            }
+        }
+        if (100..135).contains(&tick) {
+            for (i, &key) in pile.iter().enumerate() {
+                let id = world.body_id(key).unwrap();
+                let point = world.pose(id).unwrap().translation + Vec3::Y * 0.25;
+                let x = if i % 2 == 0 { 0.096 } else { -0.096 };
+                let z = if (i / 8) % 2 == 0 { 0.072 } else { -0.072 };
+                world.impulse_at(id, Vec3::new(x, 0., z), point).unwrap();
+            }
         }
         world.step().unwrap();
         if tick == TICKS / 2 - 1 {

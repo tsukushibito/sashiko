@@ -222,6 +222,7 @@ impl Reader<'_> {
             }
         }
         Ok(Manifold {
+            reusable: false,
             pair,
             index,
             normal,
@@ -372,6 +373,22 @@ impl Reader<'_> {
 mod tests {
     use super::*;
     use crate::PhysicsCapacity;
+
+    #[test]
+    fn incompatible_solver_history_is_not_loaded_with_a_valid_checksum() {
+        let mut world = PhysicsWorld::prepare(PhysicsConfig::default()).unwrap();
+        let mut buf = vec![0; world.snapshot_size()];
+        world.write_snapshot(&mut buf).unwrap();
+        let (bytes, trailer) = buf.split_last_chunk_mut::<8>().unwrap();
+        let start = FORMAT.len() + 1;
+        bytes[start..start + RULES.len()].copy_from_slice(b"sashiko-physics/1");
+        let mut digest = Digest::new();
+        digest.bytes(bytes);
+        *trailer = digest.0.to_le_bytes();
+        let prior = world.state_hash();
+        assert_eq!(world.restore_bytes(&buf, &[]), Err(Invalid));
+        assert_eq!(world.state_hash(), prior);
+    }
 
     #[test]
     fn verify_the_payload_even_with_a_valid_checksum() {
