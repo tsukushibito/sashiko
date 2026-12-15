@@ -92,8 +92,28 @@ impl Driver {
         let path = self.path.join(format!("{name}.png"));
         self.app.screenshot = Some(path.clone());
         self.app.since = Instant::now();
+        // A new comparison can prepare an entire renderer on the first
+        // frame. Distinguish that cost from waiting for the captured image.
+        let mut first_frame = None;
+        let mut submitted = None;
         while self.app.screenshot.is_some() {
-            self.frame()?;
+            self.frame().map_err(|error| {
+                format!("{name}: {error} (first frame {first_frame:?}, submitted {submitted:?})")
+            })?;
+            let elapsed = self.app.since.elapsed();
+            first_frame.get_or_insert(elapsed);
+            if self.app.capturing {
+                submitted.get_or_insert(elapsed);
+            }
+        }
+        let total = self.app.since.elapsed();
+        if total >= Duration::from_secs(1)
+            && let (Some(first), Some(sent)) = (first_frame, submitted)
+        {
+            eprintln!(
+                "{name}: first frame {first:?}, submitted at {sent:?}, readback and PNG {:?}",
+                total - sent
+            );
         }
         Ok(Image::open(&path)?)
     }
