@@ -72,6 +72,7 @@ fn steady_state() {
 }
 
 fn prepared_tiles_and_slot_reuse() {
+    use sashiko_math::Aabb3;
     use sashiko_physics::{Bodies, HeightGrid, PhysicsCapacity, PhysicsConfig};
     let mesh = HeightGrid::sample(-Vec3::X - Vec3::Z, 16, 0.125, |x, z| x * z)
         .unwrap()
@@ -94,12 +95,20 @@ fn prepared_tiles_and_slot_reuse() {
             .unwrap()
             .0;
         w.synchronize();
-        assert_eq!(
-            w.ray(Vec3::Y, -Vec3::Y * 2., Bodies::Fixed)
-                .unwrap()
-                .collider,
-            col
-        );
+        let down = -Vec3::Y * 2.;
+        let half = Vec3::ONE * 0.0625;
+        let bounds = Aabb3::from_center_half_extents(Vec3::Y, half);
+        for hit in [
+            w.ray(Vec3::Y, down, Bodies::Fixed),
+            w.sweep_ball(Vec3::Y, 0.0625, down, Bodies::Fixed),
+            w.sweep_box(bounds, down, Bodies::Fixed),
+        ] {
+            assert_eq!(hit.unwrap().collider, col);
+        }
+        assert!(w.overlaps_box(
+            Aabb3::from_center_half_extents(Vec3::ZERO, half),
+            Bodies::Fixed
+        ));
         w.remove_body(floor).unwrap();
         w.remove_body(temp).unwrap();
         w.synchronize();

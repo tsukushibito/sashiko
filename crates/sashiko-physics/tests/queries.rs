@@ -209,3 +209,62 @@ fn ray_at_a_shared_edge_keeps_hit_order_when_the_floor_moves() {
     assert_eq!(cast(&w, 2.), None);
     assert_eq!(cast(&w, 256.), Some(floor.collider()));
 }
+
+#[test]
+fn box_and_mesh_casts_agree_before_and_after_sync_when_a_slot_is_reused() {
+    let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let tile = |w: &mut PhysicsWorld| {
+        w.add_box(
+            Pose3::from_translation(-Vec3::Y),
+            Vec3::ONE,
+            BodyKind::Dynamic {
+                lock_rotation: false,
+            },
+        )
+        .unwrap()
+        .0
+    };
+    let first = tile(&mut w);
+    let corners = [
+        Vec3::new(-16., 0., -16.),
+        Vec3::new(-16., 0., 16.),
+        Vec3::new(16., 0., 16.),
+        Vec3::new(16., 0., -16.),
+    ];
+    let (_, floor) = w
+        .add_static_mesh(
+            Pose3::from_translation(Vec3::ZERO),
+            &corners,
+            &[[0, 1, 2], [2, 3, 0]],
+        )
+        .unwrap();
+    let casts = |w: &PhysicsWorld| {
+        let p = Vec3::new(0.5, 1., 0.);
+        let d = -Vec3::Y * 2.;
+        let a = Aabb3::from_center_half_extents(p, Vec3::ONE * 0.125);
+        [Bodies::All, Bodies::Dynamic, Bodies::Fixed].map(|b| {
+            [
+                w.ray(p, d, b).unwrap(),
+                w.sweep_ball(p, 0.125, d, b).unwrap(),
+                w.sweep_box(a, d, b).unwrap(),
+            ]
+        })
+    };
+    // The tile and mesh have the same top face. Visiting the larger
+    // mesh first must not change any witness or the tie breaker.
+    let before = casts(&w);
+    assert_eq!(before[0], before[1]);
+    assert!(before[0].iter().all(|h| h.collider == first.collider()));
+    w.synchronize();
+    assert_eq!(casts(&w), before);
+
+    // Reusing the tile's slot assigns it a later key than the mesh.
+    w.remove_body(first).unwrap();
+    let next = tile(&mut w);
+    let after = casts(&w);
+    assert_eq!(after[0], after[2]);
+    assert!(after[0].iter().all(|h| h.collider == floor));
+    assert!(after[1].iter().all(|h| h.collider == next.collider()));
+    w.synchronize();
+    assert_eq!(casts(&w), after);
+}
