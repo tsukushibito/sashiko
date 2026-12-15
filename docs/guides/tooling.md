@@ -134,6 +134,67 @@ cargo run --locked --release -p sashiko-audio-demo --features native -- "$work/a
 出力デバイスを指定する場合は `AudioOutput::devices()` で名前を取得し、`connect(Some(name))` を使う。
 既定デバイスに追従する場合は制御側から定期的に `follow_default()` を呼ぶ。出力がない場合も `AudioRenderer::render` でオフライン実行できる。
 
+<a id="audio-production"></a>
+
+### 作曲と効果音を同じ環境で制作する
+
+[「残響の谷」の制作原本](../../examples/echoes-of-the-valley/sound/)を [produce.py](../../tools/audio/produce.py) で演奏し、試聴・編集用のファイルとゲーム用の音源をまとめて作る。プレイするだけなら [Git LFS から音源を取得](examples.md#echoes-of-the-valley)すればよい。
+
+Python 3.11 の仮想環境をメインチェックアウトの `.tools` に作る。`fetch` にはネット接続と 7z のメンバーを読める `tar`（Windows 11 の標準版など）が必要。原本は [recordings.json](../../examples/echoes-of-the-valley/sound/recordings.json) の SHA-256 で照合し、`$work/source/instruments` に保存する。次回は `render` からオフラインで実行できる。出力は課題内の `audio` を専用に使う。
+
+```powershell
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$work = Join-Path $main 'task-runs/<Beads ID>'
+$envDir = Join-Path $main '.tools/audio-production'
+py -3.11 -m venv $envDir
+$py = Join-Path $envDir 'Scripts/python.exe'
+& $py -m pip install -r tools/audio/production/requirements.txt
+& $py -B tools/audio/produce.py --work $work fetch
+& $py -B tools/audio/produce.py --work $work render
+& $py -B tools/audio/produce.py --work $work verify
+& $py -B tools/audio/produce.py --work $work studio
+```
+
+`$work/audio/index.html` を Chromium 系のブラウザーで開く。サーバーは不要。`preview` は試聴時に必要な FLAC をローカルで読み込むためのデータなので、移動するときは `audio` を丸ごとコピーする。`studio` の実行後は再レンダー時にページも更新する。開いているページは再読み込みする。
+
+- **まず聴く**　「花の方角」の野原、キャンプ、響石の近くを同じ小節で切り替える。最初にフェーダーや場面を操作するとその曲のパートを展開する。M は消音、S はソロ。波形とピアノロールで移動し、反復の先頭・末尾を小節番号で指定する。「音の標本」では連続試聴と 42 本の個別試聴ができる。
+- **比較・指示**　同じ開始位置で曲全体を含む手元のファイルを B に選び、マスターの実効値に合わせて A/B 切り替え。ミキサーは試聴用。試聴メモは入力を始めた時刻に結び付く。ブラウザー内の保存はファイルの場所や設定に依存するので、共有・移動時は JSON で保存する。
+- **曲を直す**　[project.py](../../examples/echoes-of-the-valley/sound/project.py) に曲、目標音量、試聴の順序を置く。[楽譜](../../tools/audio/production/score.py)の `part.play(5, "B4:1.5@73 A4:.5 G4 E5 | D5:2 -:.5 A4:.5 F#4")` は第 5 小節から 2 小節を演奏する。長さは四分音符単位、`@` はベロシティ、`+` は和音、`-` は休符。移調、反行、逆行、拡大は `Phrase` を変換する。[奏法と伴奏](../../examples/echoes-of-the-valley/sound/ensemble.py)で発音の前後、速度、定位、残響を調整する。
+- **効果音を直す**　[移動と衝撃](../../examples/echoes-of-the-valley/sound/foley.py)、[響石、節目の音と谷風](../../examples/echoes-of-the-valley/sound/resonance.py)の `Layers` に、録音、減衰する倍音、雑音、周波数の変化を秒単位で重ねる。反復する素材では余韻を先頭に回す。新しい名前を足したら [梱包対象](../../tools/echoes/sound.py)と[発音条件](../design/open-world-action.md#valley-audio)も更新する。
+
+各マスター、`parts` のパート、`stems` のゲーム用レイヤー、`effects` の個別音はすべてステレオ 48 kHz / 24 bit FLAC。曲ごとに MIDI（打楽器を含む）と MusicXML（音高を持つパート）を出力する。演奏時のタイミングの揺れや残響は楽譜には含めない。ほかの作品では `--project` に信頼できる `project.py` と `recordings.json` のあるディレクトリを、`--work` には作品別の出力先を渡す。`project.py` は Python として実行される。
+
+```powershell
+# 既存のセッションで一曲または効果音を更新する
+& $py -B tools/audio/produce.py --work $work render --only meadow
+& $py -B tools/audio/produce.py --work $work render --only effects
+# 両端を含む第 13～20 小節。木管と総奏のラウドネスをそろえて audio/A.wav と B.wav を作る
+& $py -B tools/audio/produce.py --work $work cut meadow --bars 13:20 --solo Flute --solo Clarinet --reference "$work/audio/meadow.flac"
+& $py -B -m unittest discover -s tools/audio -p test_production.py
+```
+
+`verify` はループ境界、無音、クリップ、4 倍補間ピーク、モノラル化、直流成分、楽譜の長さ、各パートの和とステム、ゲーム用 FLAC の復号結果を確認する。ループ前後の音楽的なつながりは反復試聴でも確認する。Playwright と Chromium があれば `python -B tools/audio/production/preview_test.py $work` でブラウザーを検査できる。別の実行ファイルには `--chromium <パス>` を使う。
+
+### 「残響の谷」に反映して通しで聴く
+
+採用する音源だけを `sound/banks` にコピーして Git LFS で管理する。次の例では全曲を更新する。`prepare.py` の `--ui-only` は[ゲームの素材準備](examples.md#echoes-of-the-valley)を済ませた `$run` に対して使う。初回は `--offline --ui-only` を省く。音声だけの録音に主人公の FBX、描画、出力デバイスは不要。
+
+```powershell
+$banks = 'examples/echoes-of-the-valley/sound/banks'
+Copy-Item "$work/audio/banks/*.zip" -Destination $banks
+& $py -B tools/audio/produce.py --work $work verify --banks $banks
+$run = $work
+python -B tools/echoes/prepare.py $run --offline --ui-only
+cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/west.wav" --record "$work/route.json"
+cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/east.wav" --east-first
+cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/repeat.wav" --replay "$work/route.json"
+& $py -B tools/audio/produce.py --work $work analyze "$work/west.wav"
+$env:SASHIKO_VALLEY_ASSETS = "$run/game"
+cargo test --locked --release -p echoes-of-the-valley --features audio-review,memory-profiling --lib -- audio:: --include-ignored --test-threads=1 --nocapture
+```
+
+`--bounce` は未使用のファイル名に 32 bit float WAV を作る。最大音量のミキサーで 1 tick ごとに 800 フレームを取り出し、最後に 7 秒の余韻を残す。出力行の `mix` にはイベントの tick と秒が出る。ファイルの欠損、クリップ、発音拒否、開始通知欠落、音源フレーム不足は録音失敗とする。実際のタイトル・メニューは[画面付き QA](examples.md#valley-media-qa)で聴く。[両ルートの測定結果](../verification/current.md#valley-audio)
+
 ### 取り込みと配布
 
 ```powershell

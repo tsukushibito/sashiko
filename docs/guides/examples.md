@@ -64,7 +64,7 @@ ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echo
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11 x64（bpy 4.2.0 用）を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+Windows の Rust MSVC と Python 3.11 x64（bpy 4.2.0 用）を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.9"
@@ -86,6 +86,8 @@ python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 ```powershell
 python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/simulation" --targets valley --fetch --bpy (Get-Command python).Source
 ```
+
+作曲用の録音はゲームの実行に不要です。新しい worktree で音源がポインターのままなら、`git lfs pull --include="examples/echoes-of-the-valley/sound/banks/*.zip" --exclude=""` で取得します。ローカルに取得済みなら `git lfs checkout "examples/echoes-of-the-valley/sound/banks/*.zip"` も使えます。既存のゲームへ反映するには `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。[音楽制作室、楽譜、通し録音](tooling.md#audio-production)・[場面ごとの音の変化](../design/open-world-action.md#valley-audio)
 
 ### 配布用の ZIP を作る
 
