@@ -50,6 +50,33 @@ fn terrain_sample(p: Vec3, height: impl Fn(f32, f32) -> f32, uv: [f32; 2]) -> Pb
     vert(p, normal, uv)
 }
 
+/// All reaches of a fixed world share one immutable mesh. The same pair of
+/// vertices forms the seam between adjacent segments, including region edges.
+pub fn water(routes: &sashiko::asset::world::route::Routes) -> Result<Option<MeshData>> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for line in routes.lines().iter().filter(|r| r.section().is_river()) {
+        for (i, station) in line.stations().iter().enumerate() {
+            let k = vertices.len() as u32;
+            for side in [-0.5, 0.5] {
+                let [x, z] = station.offset(side * station.point.width);
+                vertices.push(vert(
+                    Vec3::new(x, station.point.y, z),
+                    Vec3::Y,
+                    [side + 0.5, station.distance],
+                ));
+            }
+            if i > 0 {
+                indices.extend([k - 2, k - 1, k, k, k - 1, k + 1]);
+            }
+        }
+    }
+    if indices.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(MeshData::pbr(&vertices, &indices)?))
+}
+
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
 /// neighbours change resolution independently.
 pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {

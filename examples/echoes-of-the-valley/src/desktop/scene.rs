@@ -293,6 +293,22 @@ impl Library {
         p.factors.double_sided = true;
         Ok(self.materials.create_pbr(p)?)
     }
+    fn river(&mut self, layout: &Layout) -> Result<Option<RenderObject>> {
+        let Some(routes) = layout.landscape.as_ref().and_then(|s| s.routes.as_deref()) else {
+            return Ok(None);
+        };
+        let Some(mesh) = water(routes)? else {
+            return Ok(None);
+        };
+        let mut p = PbrParams::color([0.035, 0.31, 0.39, 0.62]);
+        p.factors.alpha_mode = AlphaMode::Blend;
+        p.factors.roughness = 0.32;
+        p.factors.double_sided = true;
+        let mat = self.materials.create_pbr(p)?;
+        let mut object = self.shape(mesh, mat)?.object(Transform::IDENTITY);
+        object.casts_shadow = false;
+        Ok(Some(object))
+    }
     fn shape(&mut self, data: MeshData, material: MaterialHandle) -> Result<Piece> {
         Ok(Piece {
             mesh: self.meshes.create(data)?,
@@ -315,6 +331,7 @@ pub struct View {
     fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
+    water: Option<RenderObject>,
     instances: usize,
     cover: stream::Cover,
     palette: landscape::Palette,
@@ -335,6 +352,7 @@ pub struct Review {
     pub terrain_only: bool,
     pub after: bool,
     alternate: [Option<RenderObject>; 25],
+    water: Option<RenderObject>,
 }
 impl View {
     #[allow(clippy::too_many_arguments)]
@@ -382,7 +400,7 @@ impl View {
             )
         };
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 132 + if cfg!(feature = "review") { 25 } else { 0 },
+            meshes: 133 + if cfg!(feature = "review") { 26 } else { 0 },
             retired_mesh_versions: stream::SLOTS,
         })?;
         let mut materials = Materials::default();
@@ -528,6 +546,8 @@ impl View {
         };
         let mut prepared = Vec::new();
         let (landscape, palette) = landscape::generate(&mut lib, folder, layout)?;
+        let water = lib.river(layout)?;
+        prepared.extend(water);
         #[cfg(feature = "review")]
         let review = if let Some(other) = comparison {
             let mut alternate = [None; 25];
@@ -545,7 +565,10 @@ impl View {
                     *slot = Some(proxy);
                 }
             }
+            let water = lib.river(other)?;
+            prepared.extend(water);
             Some(Review {
+                water,
                 picks: Vec::with_capacity(instances),
                 fov_y: super::VERTICAL_FOV,
                 terrain_only: false,
@@ -571,6 +594,7 @@ impl View {
             fx,
             lib,
             landscape,
+            water,
             cover,
             palette,
             opened: Instant::now(),
@@ -667,6 +691,22 @@ impl View {
         }
         if terrain_only {
             return Ok(());
+        }
+        let water = self.water;
+        #[cfg(feature = "review")]
+        let water = if let Some(state) = self.review.as_ref().filter(|r| r.after) {
+            state.water
+        } else {
+            water
+        };
+        if !g
+            .world
+            .layout()
+            .landscape
+            .as_ref()
+            .is_some_and(|land| land.is_diagnostic())
+        {
+            v.extend(water);
         }
         for &item in g.world.layout().items() {
             if g.world.active(id(item.position())) {

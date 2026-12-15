@@ -7,6 +7,11 @@ use crate::Digest;
 pub trait EnvironmentProvider {
     fn elevation(&self, xz: [f32; 2]) -> f32;
 
+    /// Cooked centre lines modify material weights and scatter at the same coordinates.
+    fn routes(&self) -> Option<&super::super::route::Routes> {
+        None
+    }
+
     /// Project-owned clearances, gameplay paths and reserved landmarks.
     fn allows(&self, _rule: &ScatterRule, _xz: [f32; 2], _scale: f32) -> bool {
         true
@@ -55,6 +60,17 @@ impl BiomeSource {
         let defs = self.resolve()?;
         self.edits.validate(self, grid)?;
         let catalog = &self.catalog;
+        if let Some(network) = provider.routes() {
+            for r in network.lines() {
+                if !catalog.materials.iter().any(|s| s == r.material()) {
+                    return Err(invalid(format!(
+                        "unknown material {} for route {}",
+                        r.material(),
+                        r.id()
+                    )));
+                }
+            }
+        }
         // Include edits even when a change currently has no visible effect.
         let source = Digest::of(&serde_json::to_vec(&(
             catalog,
@@ -171,13 +187,23 @@ impl BiomeSource {
                     *out += f32::from(weight) * fraction;
                 }
             }
-            if let Some(paint) = self.edits.materials.get(&blend::point(grid, w, i)) {
+            let point = blend::point(grid, w, i);
+            let mut paint = |material: &str, strength: f32| {
                 for (v, name) in contributions.iter_mut().zip(&catalog.materials) {
-                    *v *= 1. - paint.strength;
-                    if name == &paint.material {
-                        *v += 255. * paint.strength;
+                    *v *= 1. - strength;
+                    if name == material {
+                        *v += 255. * strength;
                     }
                 }
+            };
+            if let Some(p) = self.edits.materials.get(&point) {
+                paint(&p.material, p.strength);
+            }
+            if let Some((r, hit)) = provider
+                .routes()
+                .and_then(|routes| routes.at(point.map(|x| f32::from(x) * step)))
+            {
+                paint(r.material(), hit.weight);
             }
             blend::quantize(&contributions[..row.len()], row);
         }
