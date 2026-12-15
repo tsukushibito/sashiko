@@ -213,7 +213,9 @@ def load(path):
     )
     groups = {}
     parts = []
-    for obj in objects:
+    # FBX import can link objects in different orders between runs. Make the
+    # vertex and triangle ordering independent of Blender's scene iteration.
+    for obj in sorted(objects, key=lambda item: item.name):
         if obj.type == "MESH" and obj.find_armature() == arm:
             part = mesh_part(obj, names, basis)
             groups.setdefault(material(obj.material_slots[0]), []).append(part)

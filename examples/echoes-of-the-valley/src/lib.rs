@@ -33,7 +33,7 @@ pub mod valley;
 use sashiko::{
     gameplay::{ActionWindow, Objectives, nearest},
     math::Vec3,
-    physics::CapsuleMotor,
+    physics::{Bodies, CapsuleMotor, PhysicsWorld},
     save::SaveData,
     space::{MotionInput, MotionSettings, MotionStep, OrbitCamera, OrbitView, ThirdPerson},
 };
@@ -180,6 +180,28 @@ pub fn angle(d: Vec3) -> f32 {
 }
 pub fn wrap(a: f32) -> f32 {
     a.sin().atan2(a.cos())
+}
+
+/// Keep the player in frame when the orbit arm retracts against a wall.
+/// Lift only through clear space. The virtual aiming point moves a little
+/// ahead so looking straight down never reverses the horizontal basis.
+fn frame_traveller(world: &PhysicsWorld, pivot: Vec3, mut view: OrbitView) -> OrbitView {
+    let distance = (view.eye - pivot).length();
+    if distance >= 3. {
+        return view;
+    }
+    let t = 1. - distance / 3.;
+    let rise = 2.45 * t * t * (3. - 2. * t);
+    let fraction = world
+        .sweep_ball(view.eye, 0.2, Vec3::Y * rise, Bodies::All)
+        .map_or(1., |hit| hit.fraction.clamp(0., 1.));
+    let lifted = fraction * rise;
+    if lifted > 0. {
+        let ahead = Vec3::new(view.forward.x(), 0., view.forward.z()).normalize_or_zero();
+        view.eye += Vec3::Y * lifted;
+        view.forward = (pivot - view.eye + ahead * (0.12 * lifted)).normalize_or_zero();
+    }
+    view
 }
 
 impl Game {
@@ -554,16 +576,18 @@ impl Game {
         } else {
             0.
         };
-        self.view = self
+        let pivot = self.player + Vec3::Y * (1.45 + 0.48 * framing);
+        let view = self
             .camera
             .follow(
                 &self.world.physics,
-                self.player + Vec3::Y * (1.45 + 0.48 * framing),
+                pivot,
                 self.yaw,
                 self.pitch - 0.17 * framing,
                 0.12,
             )
             .unwrap();
+        self.view = frame_traveller(&self.world.physics, pivot, view);
         true
     }
 }
@@ -576,6 +600,40 @@ mod tests {
     #[global_allocator]
     static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
         sashiko_heap::CountingAllocator::new(std::alloc::System);
+
+    #[test]
+    fn close_wall_lifts_view_without_crossing_a_low_ceiling_or_changing_yaw() {
+        use sashiko::{math::Pose3, physics::BodyKind};
+        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let pivot = Vec3::Y * 1.45;
+        let mut camera = OrbitCamera::new(4.8, 0.25).unwrap();
+        let free = camera.follow(&world, pivot, 0., 0., 1.).unwrap();
+        assert_eq!(frame_traveller(&world, pivot, free).eye, free.eye);
+        world
+            .add_box(
+                Pose3::from_translation(pivot + Vec3::Z * 0.4),
+                Vec3::new(2., 4., 0.05),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        world.synchronize();
+        let near = camera.follow(&world, pivot, 0., 0., 1.).unwrap();
+        assert!(near.eye.z() < 0.2);
+        let clear = frame_traveller(&world, pivot, near);
+        assert!(clear.eye.y() > 3.5 && clear.forward.z() < -0.1);
+        assert!(clear.forward.y() < -0.8);
+        world
+            .add_box(
+                Pose3::from_translation(Vec3::Y * 2.3),
+                Vec3::new(2., 0.1, 2.),
+                BodyKind::Fixed,
+            )
+            .unwrap();
+        world.synchronize();
+        let low = frame_traveller(&world, pivot, near);
+        assert!((1.95..2.01).contains(&low.eye.y()));
+        assert!(low.forward.z() < 0.);
+    }
 
     fn advance(g: &mut Game, input: Input) {
         while !g.tick(input) {

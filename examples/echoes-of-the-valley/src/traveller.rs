@@ -521,7 +521,7 @@ mod tests {
         space::MotionInput,
     };
 
-    fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
+    pub(super) fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         world.add_box(
             Pose3::from_translation(-Vec3::Y),

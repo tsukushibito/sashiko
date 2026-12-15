@@ -90,23 +90,36 @@ impl Cast {
         let pose_data = g.traveller.pose();
         self.skin.write_palette(pose_data, &mut self.bones)?;
         meshes.set_joint_transforms(self.joints, &self.bones)?;
-        // The resonance light follows the settled left hand in every pass.
-        let socket = |joint| {
-            let [x, height, z, _] = pose_data.joint(joint).expect("prepared hand")[3];
-            Vec3::from_array(world.transform_point([x, height, z]))
-        };
-        let flash = g.traveller.resonance;
-        let wrist = socket(self.hand);
-        let light = wrist + (socket(self.fingertip) - wrist) * (0.28 + 0.72 * flash);
-        let size = Vec3::ONE * (0.036 + 0.042 * flash);
-        v.push(
-            self.cyan
-                .object(pose(light, size, 0.))
-                .with_motion(temporal::MotionId {
-                    instance: 1 << 32,
-                    generation: 0,
-                }),
-        );
+        // In a confined space even the raised orbit may end inside the hood.
+        // Keep the animation and the other actors running in that close view.
+        let eye = g.view.eye - g.player;
+        let nearest = y * eye.y().clamp(0.4, 1.72);
+        if (eye - nearest).length() >= 0.85 {
+            // The resonance light follows the settled left hand in every pass.
+            let socket = |joint| {
+                let [x, height, z, _] = pose_data.joint(joint).expect("prepared hand")[3];
+                Vec3::from_array(world.transform_point([x, height, z]))
+            };
+            let flash = g.traveller.resonance;
+            let wrist = socket(self.hand);
+            let light = wrist + (socket(self.fingertip) - wrist) * (0.28 + 0.72 * flash);
+            let size = Vec3::ONE * (0.036 + 0.042 * flash);
+            v.push(
+                self.cyan
+                    .object(pose(light, size, 0.))
+                    .with_motion(temporal::MotionId {
+                        instance: 1 << 32,
+                        generation: 0,
+                    }),
+            );
+            let mut player = self.suit.object(world);
+            player.pose = Some(self.joints);
+            player.motion = Some(temporal::MotionId {
+                instance: 0,
+                generation: 0,
+            });
+            v.push(player);
+        }
         // Each group owns a separate counter so conditional parts cannot
         // renumber the following groups during animation.
         let mut counts = [0u32; 64];
@@ -291,13 +304,6 @@ impl Cast {
                 0.,
             );
         }
-        let mut player = self.suit.object(world);
-        player.pose = Some(self.joints);
-        player.motion = Some(temporal::MotionId {
-            instance: 0,
-            generation: 0,
-        });
-        v.push(player);
         Ok(())
     }
 }

@@ -20,6 +20,23 @@ TRAVELLER_TOOLS = (
     "inputs.py", "retarget.py", "scene.py", "sources.json", "recipes.json", "requirements.txt",
 )
 
+SPECIES = ("sugi", "keyaki", "akamatsu")
+TREE_KEYS = [
+    f"{s}-{h}-{i}" for s in SPECIES for h in ("open", "edge", "forest") for i in range(4)
+]
+# Reusing a prepared game directory must not pick up private or obsolete files.
+WORLD_TEXTURES = [
+    "daisy", "blue", "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
+    "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx",
+    *[f"{s}-{m}" for s in SPECIES for m in
+      ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")],
+]
+WORLD_MESHES = [
+    "daisy", "blue", "bush", "leaves", "tips", "trunk", "crown", "boulder", "ridge",
+    *[f"{key}-{level}-{part}" for key in TREE_KEYS for level in range(3)
+      for part in ("wood", "leaves")],
+]
+
 REGION_TILES = {
     "material": (b"VMT1", 349536),
     "light": (b"VLI1", 365576),
@@ -97,19 +114,12 @@ def check(reader, expected):
             "traveller-tools/" + p for p in TRAVELLER_TOOLS}:
         raise ValueError("unexpected traveller tool set")
     trees = json.loads(reader.read("valley/trees.json"))
-    species = ["sugi", "keyaki", "akamatsu"]
-    keys = [f"{s}-{h}-{i}" for s in species for h in ("open", "edge", "forest") for i in range(4)]
-    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != keys:
+    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != TREE_KEYS:
         raise ValueError("unexpected tree catalog")
-    for key in keys:
-        for level in range(3):
-            for part in ("wood", "leaves"):
-                if f"valley/{key}-{level}-{part}.mesh" not in expected:
-                    raise ValueError(f"missing tree mesh {key} {level} {part}")
-    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")]
-    for name in ["ground", "ground-normal", *textures]:
-        if f"valley/{name}.rgba" not in expected:
-            raise ValueError(f"missing world texture {name}")
+    for suffix, names in (("mesh", WORLD_MESHES), ("rgba", WORLD_TEXTURES)):
+        if {p for p in expected if p.endswith("." + suffix)} != {
+                f"valley/{name}.{suffix}" for name in names}:
+            raise ValueError(f"unexpected set of world {suffix} files")
     for i in range(25):
         for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
@@ -149,11 +159,11 @@ def build(folder, offline, with_editor=False):
     subprocess.run(cmd, check=True, cwd=ROOT)
     recipe = assets / "package.json"
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
-    # Explicitly exclude albedo left in the root by pre-Mixamo builds.
-    maps = sorted(p.name for p in assets.glob("*.rgba") if not p.name.startswith("traveller"))
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", "trees.json", *maps, "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["trees.json", *[f"{name}.mesh" for name in WORLD_MESHES],
+                  *[f"{name}.rgba" for name in WORLD_TEXTURES],
+                  "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   *desktop_package.SHADERS, *["world/" + name for name in world_files]]

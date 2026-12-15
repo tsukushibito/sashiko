@@ -24,23 +24,24 @@ The level layouts, ruins, melodies and gameplay are original.
 
 Traveller and movement
 
-MakeHuman Community / MPFB 2.0.18, CC0 1.0 Universal.
-https://github.com/makehumancommunity/mpfb2/tree/v2.0.18
-https://static.makehumancommunity.org/assets/assetpacks.html
-Base mesh, morphs, GameEngine rig and weights, Bronze skin, eyes,
-eyebrows and ponytail. Fisherman sweater and ankle boots by MRT (toigo),
-cargo pants by cortu. Fitted, recolored, skinned and packed into an atlas.
+The playable model is prepared locally from an Adobe Mixamo Erika Archer FBX
+supplied by the player. This package contains no Mixamo model or motion data.
+https://www.mixamo.com/
+
+The embedded simulation rig is derived from Quaternius Universal Base
+Characters, Standard (CC0 1.0 Universal).
+https://quaternius.com/packs/universalbasecharacters.html
 
 Universal Animation Library, Standard by Quaternius, with contributions
 by Gonzalo Furnier, CC0 1.0 Universal.
 https://quaternius.com/packs/universalanimationlibrary.html
-Jump, Roll and Interact actions retargeted, resampled and retimed.
+Sprint, Jump, Roll and Interact actions retargeted, resampled and retimed.
 https://creativecommons.org/publicdomain/zero/1.0/
 
 The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 https://creativecommons.org/licenses/by/4.0/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
-Neutral BVH captures (ID, FW, FR, BW and SW) trimmed, centered, mirrored
-where applicable, retargeted, looped and annotated with foot contacts.
+Neutral (ID, FR, BW, SW, BR, SR, TR1) and Proud (FW) BVH clips trimmed,
+centered, mirrored where applicable, retargeted, looped and annotated with foot contacts.
 We added relaxed finger poses and extracted locomotion trajectories.
