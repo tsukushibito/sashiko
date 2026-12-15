@@ -59,7 +59,16 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
         save_input(&out.join(name));
     }
     let result = veg()
-        .args(["generate", "--age", "5", "--seed", "9", "--materials"])
+        .args([
+            "generate",
+            "--age",
+            "5",
+            "--seed",
+            "9",
+            "--leaf-normals",
+            "branch",
+            "--materials",
+        ])
         .arg(&out)
         .arg("--out")
         .arg(&out)
@@ -74,7 +83,9 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
         serde_json::from_slice::<serde_json::Value>(&fs::read(out.join(name)).unwrap()).unwrap()
     };
     assert_eq!(read("preset.json")["growth"]["seed"], 9);
+    assert_eq!(read("preset.json")["species"]["leaf_normals"], "branch");
     let doc = read("tree.json");
+    assert_eq!(doc["generator"], sashiko_vegetation::GENERATOR_VERSION);
     let levels = doc["levels"].as_array().unwrap();
     assert_eq!(levels.len(), 3);
     for level in levels {
@@ -122,7 +133,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let catalog: serde_json::Value =
         serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
-    assert_eq!(catalog["version"], 1);
+    assert_eq!(catalog["version"], 2);
     let prototypes = catalog["prototypes"].as_array().unwrap();
     assert_eq!(prototypes.len(), 36);
     // The valley stores an index in each instance, so changing the order

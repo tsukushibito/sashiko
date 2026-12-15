@@ -1,6 +1,8 @@
 //! Continuous sweeps within a branch, flared overlapping collars at forks.
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
+mod canopy;
 use crate::{growth::radial, *};
+use canopy::Canopy;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,14 +55,15 @@ pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
         top: top.unwrap_or(&root).tip,
         radius: root.radius * 1.12,
     };
+    let topology = Topology::new(tree);
     Ok(VegetationAsset {
         material: tree.species.material.clone(),
         height,
         collider,
         lods: [
-            build_level(tree, 0, height)?,
-            build_level(tree, 1, height)?,
-            build_level(tree, 2, height)?,
+            build_level(tree, &topology, 0, height)?,
+            build_level(tree, &topology, 1, height)?,
+            build_level(tree, &topology, 2, height)?,
         ],
     })
 }
@@ -68,17 +71,38 @@ pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
 /// Preserve every branch junction. Along the last retained order, connect
 /// longer runs with a single sweep and transfer the omitted sprays to the
 /// nearest surviving axis. The original skeleton and its IDs stay untouched.
-fn simplify(source: &TreeSkeleton, lod: usize) -> (TreeSkeleton, Vec<Cluster>) {
-    let segments = &source.segments;
-    let last_order = 3 - lod as u8;
-    let mut terminal = vec![true; segments.len()];
-    let mut continues = vec![false; segments.len()];
-    for s in segments {
-        if let Some(p) = s.parent {
-            terminal[p] = false;
-            continues[p] |= s.order == segments[p].order;
+struct Topology {
+    terminal: Vec<bool>,
+    continues: Vec<bool>,
+    canopy: Canopy,
+}
+
+impl Topology {
+    fn new(tree: &TreeSkeleton) -> Self {
+        let mut terminal = vec![true; tree.segments.len()];
+        let mut continues = vec![false; terminal.len()];
+        for s in &tree.segments {
+            if let Some(p) = s.parent {
+                terminal[p] = false;
+                continues[p] |= s.order == tree.segments[p].order;
+            }
+        }
+        let canopy = Canopy::fit(tree, &terminal);
+        Self {
+            terminal,
+            continues,
+            canopy,
         }
     }
+}
+
+fn simplify(
+    source: &TreeSkeleton,
+    topology: &Topology,
+    lod: usize,
+) -> (TreeSkeleton, Vec<Cluster>) {
+    let segments = &source.segments;
+    let last_order = 3 - lod as u8;
     let mut reduced = TreeSkeleton {
         segments: Vec::with_capacity(segments.len()),
         config: source.config,
@@ -91,17 +115,20 @@ fn simplify(source: &TreeSkeleton, lod: usize) -> (TreeSkeleton, Vec<Cluster>) {
         let parent = s.parent.map(|p| retained[p]);
         let fork = s.parent.is_some_and(|p| s.order != segments[p].order);
         let keep = s.order < last_order
-            || (s.order == last_order && (fork || !continues[i] || s.year % stride == 0));
+            || (s.order == last_order && (fork || !topology.continues[i] || s.year % stride == 0));
         let attachment = if keep {
             let index = reduced.segments.len();
             reduced.segments.push(Segment { parent, ..s });
-            clusters.push(Cluster::default());
+            clusters.push(Cluster {
+                source: i,
+                ..Cluster::default()
+            });
             index
         } else {
             parent.expect("trunk is always retained")
         };
         retained.push(attachment);
-        if terminal[i] && (s.bud != Bud::Dead || lod == 0) {
+        if topology.terminal[i] && (s.bud != Bud::Dead || lod == 0) {
             let group = &mut clusters[attachment];
             group.sum += s.tip;
             group.direction += (s.tip - source.start(&s)).normalize_or_zero();
@@ -111,9 +138,14 @@ fn simplify(source: &TreeSkeleton, lod: usize) -> (TreeSkeleton, Vec<Cluster>) {
     (reduced, clusters)
 }
 
-fn build_level(source: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, Error> {
+fn build_level(
+    source: &TreeSkeleton,
+    topology: &Topology,
+    lod: usize,
+    height: f32,
+) -> Result<Level, Error> {
     let mut level = Level::default();
-    let (tree, crown) = simplify(source, lod);
+    let (tree, crown) = simplify(source, topology, lod);
     let segments = &tree.segments;
     let mut child = vec![None; segments.len()];
     for (i, s) in segments.iter().enumerate() {
@@ -126,6 +158,7 @@ fn build_level(source: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, 
     let mut rings = vec![None; segments.len()];
     let path = Sweep {
         tree: &tree,
+        canopy: &topology.canopy,
         height,
         lod,
     };
@@ -141,6 +174,7 @@ fn build_level(source: &TreeSkeleton, lod: usize, height: f32) -> Result<Level, 
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Cluster {
+    source: usize,
     sum: Vec3,
     direction: Vec3,
     count: u32,
@@ -163,6 +197,7 @@ struct Section {
 
 struct Sweep<'a> {
     tree: &'a TreeSkeleton,
+    canopy: &'a Canopy,
     height: f32,
     lod: usize,
 }
@@ -412,7 +447,8 @@ impl Sweep<'_> {
             let bottom =
                 origin - branch * ((s.tip - start).length().min(length * 0.64) * (0.14 * k as f32));
             let top = bottom + axis * length;
-            let normal = (tangent.cross(axis) + Vec3::Y * 0.45).normalize_or_zero();
+            let face = tangent.cross(axis).normalize_or_zero();
+            let card = self.canopy.card(cluster.source, (top + bottom) * 0.5, face);
             let cell = if s.bud == Bud::Dead {
                 3
             } else if k > 1 && self.lod == 0 {
@@ -433,13 +469,14 @@ impl Sweep<'_> {
                 wind[1] = if dv == 0. { 1. } else { wind[1] };
                 mesh.vertices.push(Vertex {
                     position,
-                    normal,
+                    normal: card.normal(position),
                     uv: [u + du, v + dv],
                     wind,
                 });
             }
-            mesh.triangle(first, first + 1, first + 2)?;
-            mesh.triangle(first, first + 2, first + 3)?;
+            let (a, b) = if card.reversed { (3, 1) } else { (1, 3) };
+            mesh.triangle(first, first + a, first + 2)?;
+            mesh.triangle(first, first + 2, first + b)?;
         }
         Ok(())
     }

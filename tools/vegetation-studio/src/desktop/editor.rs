@@ -4,7 +4,7 @@ use crate::{
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{Design, Habitat, PRESETS, Simulation, Vec3};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, PRESETS, Simulation, Vec3};
 use std::{path::PathBuf, sync::Arc};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -58,6 +58,7 @@ impl Lighting {
 pub enum Action {
     Species(usize),
     Site(Habitat),
+    Transfer(LeafNormals),
     Tab(Tab),
     Mode(Mode),
     Light(Lighting),
@@ -246,6 +247,10 @@ impl Editor {
                 preset.growth.seed = d.growth.seed;
                 preset.environment = d.environment;
                 self.change(preset, false, true)?;
+            }
+            Transfer(normals) => {
+                d.species.leaf_normals = normals;
+                self.change(d, false, false)?;
             }
             Site(h) => {
                 d.environment.habitat = h;

@@ -89,7 +89,7 @@ def check(reader, expected):
     trees = json.loads(reader.read("valley/trees.json"))
     species = ["sugi", "keyaki", "akamatsu"]
     keys = [f"{s}-{h}-{i}" for s in species for h in ("open", "edge", "forest") for i in range(4)]
-    if trees["version"] != 1 or [p["key"] for p in trees["prototypes"]] != keys:
+    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != keys:
         raise ValueError("unexpected tree catalog")
     for key in keys:
         for level in range(3):

@@ -32,3 +32,41 @@ fn mesh_integrity_and_lod_reduction() {
         }
     }
 }
+
+#[test]
+fn canopy_transfer_changes_lighting_without_moving_the_tree() {
+    let mut d = Design::preset("keyaki").unwrap();
+    let reference = build_asset(&grow(&d).unwrap()).unwrap();
+    assert_eq!(d.species.leaf_normals, LeafNormals::Hybrid);
+    for mode in [LeafNormals::Face, LeafNormals::Crown, LeafNormals::Branch] {
+        d.species.leaf_normals = mode;
+        let result = build_asset(&grow(&d).unwrap()).unwrap();
+        for (a, b) in result.lods.iter().zip(&reference.lods) {
+            assert_eq!(a.wood, b.wood);
+            assert_eq!(a.foliage.indices.len(), b.foliage.indices.len());
+            assert_eq!(a.foliage.vertices.len(), b.foliage.vertices.len());
+            let mut changed = 0;
+            for (x, y) in a.foliage.vertices.iter().zip(&b.foliage.vertices) {
+                assert_eq!((x.position, x.uv, x.wind), (y.position, y.uv, y.wind));
+                assert!((x.normal.length() - 1.).abs() < 1e-4);
+                changed += usize::from(x.normal.dot(y.normal) < 0.995);
+            }
+            assert!(changed > 0, "{mode:?} left all normals unchanged");
+        }
+    }
+}
+
+#[test]
+fn a_single_live_tip_has_valid_normals_without_a_fitted_branch() {
+    let mut d = Design::preset("sugi").unwrap();
+    d.growth.age = 1;
+    for mode in LeafNormals::ALL {
+        d.species.leaf_normals = mode;
+        for level in build_asset(&grow(&d).unwrap()).unwrap().lods {
+            assert!(!level.foliage.vertices.is_empty());
+            for v in level.foliage.vertices {
+                assert!((v.normal.length() - 1.).abs() < 1e-4);
+            }
+        }
+    }
+}

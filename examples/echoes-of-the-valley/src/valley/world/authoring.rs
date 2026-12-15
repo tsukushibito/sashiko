@@ -93,7 +93,9 @@ fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     let prototypes = crate::valley::trees::sample_prototypes();
     std::fs::write(
         assets.join("trees.json"),
-        serde_json::to_vec(&serde_json::json!({"version":1, "prototypes":prototypes}))?,
+        serde_json::to_vec(
+            &serde_json::json!({"version":crate::valley::trees::CATALOG_VERSION, "prototypes":prototypes}),
+        )?,
     )?;
     let (revision, layout) = world::open(&assets)?;
     assert_eq!(revision, both);

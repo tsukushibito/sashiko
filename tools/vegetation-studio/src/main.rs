@@ -7,7 +7,7 @@ mod export;
 mod studio;
 mod texture;
 use clap::{Arg, Command, value_parser};
-use sashiko_vegetation::{Design, Habitat, PRESETS, build_asset, grow};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, PRESETS, build_asset, grow};
 use std::{
     fs,
     io::Read,
@@ -32,6 +32,12 @@ fn command() -> Command {
                     .value_parser(value_parser!(u64)),
             )
             .arg(Arg::new("age").long("age").value_parser(value_parser!(u16)))
+            .arg(
+                Arg::new("leaf-normals")
+                    .long("leaf-normals")
+                    .value_parser(LeafNormals::ALL.map(LeafNormals::name))
+                    .help("Transfer leaf normals from branch and/or crown envelopes"),
+            )
             .arg(
                 Arg::new("habitat")
                     .long("habitat")
@@ -163,6 +169,12 @@ fn run() -> Result<()> {
     }
     if let Some(age) = args.get_one::<u16>("age") {
         d.growth.age = *age;
+    }
+    if let Some(n) = args.get_one::<String>("leaf-normals") {
+        d.species.leaf_normals = LeafNormals::ALL
+            .into_iter()
+            .find(|x| x.name() == n)
+            .unwrap();
     }
     if let Some(h) = args.get_one::<String>("habitat") {
         d.environment.habitat = Habitat::ALL.into_iter().find(|x| x.name() == h).unwrap();

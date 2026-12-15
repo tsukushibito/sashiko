@@ -109,6 +109,28 @@ impl Panel {
                 e.lighting == light,
             )?;
         }
+        if matches!(e.mode, Mode::Tree | Mode::Normals) {
+            self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
+            self.label(
+                rect(WIDTH + 25., 133., 67., 32.),
+                "葉の法線",
+                13.,
+                MUTED,
+                true,
+            )?;
+            for (i, (n, label)) in sashiko_vegetation::LeafNormals::ALL
+                .into_iter()
+                .zip(["面", "枝", "樹冠", "混合"])
+                .enumerate()
+            {
+                self.button(
+                    rect(WIDTH + 96. + 73. * i as f32, 133., 69., 32.),
+                    label,
+                    Action::Transfer(n),
+                    e.studio.document.species.leaf_normals == n,
+                )?;
+            }
+        }
         if e.mode == Mode::Exposure {
             self.fill(rect(WIDTH + 18., 131., 289., 31.), PANEL, 6.);
             for (i, (v, c)) in EXPOSURE.into_iter().enumerate() {
