@@ -16,6 +16,32 @@ use sashiko_world_review::RenderRequest as Request;
 use serde_json::json;
 use std::{fs, io::BufWriter};
 
+pub(crate) struct Options {
+    pub vulkan: bool,
+    pub virtual_lod_bias: Option<i8>,
+}
+
+impl Options {
+    pub(super) fn new(vulkan: bool, vsm: bool, bias: Option<&std::ffi::OsStr>) -> Result<Self> {
+        let virtual_lod_bias = match (vsm, bias) {
+            (false, None) => None,
+            (false, Some(_)) => return Err("--vsm-lod-bias requires --vsm".into()),
+            (true, None) => Some(0),
+            (true, Some(value)) => Some(
+                value
+                    .to_str()
+                    .and_then(|s| s.parse::<i8>().ok())
+                    .filter(|v| (-7..=7).contains(v))
+                    .ok_or("--vsm-lod-bias expects -7..7")?,
+            ),
+        };
+        Ok(Self {
+            vulkan,
+            virtual_lod_bias,
+        })
+    }
+}
+
 struct Version {
     revision: Digest,
     layout: Layout,
@@ -418,10 +444,14 @@ impl Viewer {
     fn open(
         assets: &Path,
         request: Request,
-        vulkan: bool,
+        options: Options,
         native: Arc<NativeWindow>,
         studio: bool,
     ) -> Result<Self> {
+        let Options {
+            vulkan,
+            virtual_lod_bias,
+        } = options;
         let mut base = Version::read(&request.base, assets)?;
         let mut candidate = request
             .candidate
@@ -492,6 +522,7 @@ impl Viewer {
             output,
             sashiko_renderer::pipeline::StandardConfig::new(output.extent),
             &super::resolution::Settings {
+                virtual_lod_bias,
                 fxaa: true,
                 ..Default::default()
             },
@@ -538,7 +569,7 @@ impl Viewer {
     }
 }
 
-pub(crate) fn run(assets: &Path, request: Request, vulkan: bool) -> Result<()> {
+pub(crate) fn run(assets: &Path, request: Request, options: Options) -> Result<()> {
     let count = request.shots.len();
     let mut host = WindowHost::open(
         "Sashiko   /   残響の谷   読込中",
@@ -546,7 +577,7 @@ pub(crate) fn run(assets: &Path, request: Request, vulkan: bool) -> Result<()> {
         Controls3d::default(),
         Duration::from_secs(20),
     )?;
-    let mut viewer = Viewer::open(assets, request, vulkan, host.window(), false)?;
+    let mut viewer = Viewer::open(assets, request, options, host.window(), false)?;
     viewer.next(host.input())?;
     let result = host.run(&mut viewer, None, Duration::from_secs(60));
     let written = viewer.written;
@@ -556,4 +587,22 @@ pub(crate) fn run(assets: &Path, request: Request, vulkan: bool) -> Result<()> {
         return Err("incomplete review capture".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Options;
+    #[test]
+    fn virtual_sun_is_opt_in_and_rejects_invalid_bias() {
+        let mode = |enabled, bias: Option<&str>| {
+            Options::new(false, enabled, bias.map(std::ffi::OsStr::new)).map(|o| o.virtual_lod_bias)
+        };
+        assert_eq!(mode(false, None).unwrap(), None);
+        assert_eq!(mode(true, None).unwrap(), Some(0));
+        assert_eq!(mode(true, Some("2")).unwrap(), Some(2));
+        assert!(mode(false, Some("1")).is_err());
+        for value in ["-8", "8", "1.5", "--vulkan"] {
+            assert!(mode(true, Some(value)).is_err());
+        }
+    }
 }

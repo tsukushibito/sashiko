@@ -49,8 +49,15 @@ impl cli::Display for Valley {
         backend: &str,
         request: sashiko_world_review::RenderRequest,
     ) -> std::io::Result<()> {
-        crate::desktop::review::run(assets, request, backend == "vulkan")
-            .map_err(|e| std::io::Error::other(e.to_string()))
+        crate::desktop::review::run(
+            assets,
+            request,
+            crate::desktop::review::Options {
+                vulkan: backend == "vulkan",
+                virtual_lod_bias: None,
+            },
+        )
+        .map_err(|e| std::io::Error::other(e.to_string()))
     }
 }
 

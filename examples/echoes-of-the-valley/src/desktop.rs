@@ -561,6 +561,9 @@ pub fn run() -> Result<()> {
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
     }
+    if (has("--vsm") || has("--vsm-lod-bias")) && !has("--review-session") {
+        return Err("--vsm requires --review-session".into());
+    }
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
@@ -569,10 +572,14 @@ pub fn run() -> Result<()> {
         let request = serde_json::from_slice(&std::fs::read(
             arg("--review-session").ok_or("expected review session JSON")?,
         )?)?;
+        let bias = has("--vsm-lod-bias")
+            .then(|| arg("--vsm-lod-bias").ok_or("missing --vsm-lod-bias value"))
+            .transpose()?;
+        let options = review::Options::new(has("--vulkan"), has("--vsm"), bias.as_deref())?;
         if has("--gpu-profile") || has("--gpu-passes") {
-            return review::benchmark::run(&root, request, has("--vulkan"), has("--gpu-passes"));
+            return review::benchmark::run(&root, request, options, has("--gpu-passes"));
         }
-        return review::run(&root, request, has("--vulkan"));
+        return review::run(&root, request, options);
     }
     #[cfg(not(feature = "review"))]
     if has("--review-session") {

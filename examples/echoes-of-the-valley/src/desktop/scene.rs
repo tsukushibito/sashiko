@@ -464,7 +464,18 @@ impl View {
             mode: ExposureMode::Fixed(-13.),
             compensation_ev: 0.,
         });
-        config.shadows = Some(shadows());
+        let mut shadow_settings = shadows();
+        if let Some(bias) = reconstruction.virtual_lod_bias {
+            shadow_settings.virtual_lod_bias = bias;
+            config.virtual_shadows = Some(
+                sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
+                    format,
+                    false,
+                    |name| -> Result<_> { Ok(read(name)?) },
+                )?,
+            );
+        }
+        config.shadows = Some(shadow_settings);
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let canvas = FrameCanvas::import(

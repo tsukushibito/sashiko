@@ -13,6 +13,7 @@ pub(super) struct Settings {
     pub quality: Option<TemporalQuality>,
     pub supersampled: bool,
     pub fxaa: bool,
+    pub virtual_lod_bias: Option<i8>,
 }
 
 impl Settings {
@@ -58,6 +59,7 @@ impl Settings {
             quality,
             supersampled,
             fxaa,
+            virtual_lod_bias: None,
         })
     }
 

@@ -70,7 +70,7 @@ impl WindowGame<Controls3d> for Route {
 pub(in crate::desktop) fn run(
     assets: &Path,
     request: Request,
-    vulkan: bool,
+    options: Options,
     detail: bool,
 ) -> Result<()> {
     let count = request.shots.len();
@@ -83,7 +83,7 @@ pub(in crate::desktop) fn run(
         Controls3d::default(),
         Duration::from_secs(20),
     )?;
-    let mut viewer = Viewer::open(assets, request, vulkan, host.window(), false)?;
+    let mut viewer = Viewer::open(assets, request, options, host.window(), false)?;
     viewer.pose = viewer.request.shots[0].viewpoint;
     let mut route = Route {
         viewer,

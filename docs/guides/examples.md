@@ -209,6 +209,23 @@ $shots = foreach ($p in $poses) {
 どちらも提示ごとに完了を待つため、通常の FPS 測定とは分けます。
 [両 API での測定値と読み方](../verification/current.md#sugi-gpu)
 
+#### 同じ経路で太陽の影を切り替える
+
+`--review-session` では、標準の 4 段カスケード（CSM）を `--vsm` で仮想シャドウマップ（VSM）に切り替えられます。
+上の手順で作った経路の出力先だけを変更し、同じ視点で比較します。
+
+```powershell
+$route = Get-Content -Raw "$run/route.json" | ConvertFrom-Json
+$route.output = "$run/replay-vsm"
+$route | ConvertTo-Json -Depth 8 -Compress | Set-Content "$run/vsm.json" -Encoding utf8NoBOM
+./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/vsm.json" --gpu-passes --vsm
+```
+
+- 影の細かさを調整する場合は `--vsm-lod-bias 1` などを追加します。範囲は整数 −7～7、既定は 0 です。正の値では近い位置から粗いページを選択します。
+- 画質を確認するときは `--gpu-passes` を外し、`shots` を必要な視点だけに絞ります。通常のレビュー撮影では視点ごとに表示の安定を待つので、動画の移動中とキャッシュの状態が異なります。
+- この切り替えはゲーム実行ファイルのレビュー用です。通常プレイとスタジオの標準設定は CSM です。
+  [スギ林での比較と計測区間](../verification/current.md#sugi-vsm)
+
 ### 同じ場面でカメラの効果を比較する
 
 [設定ファイル](../../examples/echoes-of-the-valley/postprocess.json)は起動時にゲームのデータフォルダーから読みます。ソースから起動した場合は `$run/game/postprocess.json`、配布版は `valley/postprocess.json` を編集します。F6 で数値を再読込し、F7 で効果を切り替えます。読み込みエラーや起動時に予約していない処理の追加では元の設定を維持します。新しい処理を使うときは再起動します。

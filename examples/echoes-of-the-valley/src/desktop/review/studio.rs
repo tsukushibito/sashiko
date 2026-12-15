@@ -40,7 +40,10 @@ impl Workbench {
         self.viewer = Some(Viewer::open(
             &self.desk.review().data.assets,
             request,
-            self.desk.backend() == "vulkan",
+            super::Options {
+                vulkan: self.desk.backend() == "vulkan",
+                virtual_lod_bias: None,
+            },
             self.native.clone(),
             true,
         )?);
