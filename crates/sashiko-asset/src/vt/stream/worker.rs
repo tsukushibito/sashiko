@@ -12,7 +12,8 @@ pub(super) struct Job {
     pub ticket: PageTicket,
     pub bytes: Box<[u8]>,
     pub source: Source,
-    pub error: Option<io::Error>,
+    pub payload: usize,
+    pub failed: bool,
 }
 
 pub(super) struct Worker {
@@ -29,11 +30,12 @@ impl Worker {
             .name("texture pages".into())
             .spawn(move || {
                 while let Ok(mut job) = rx.recv() {
-                    let len = job.source.layout().bytes();
-                    job.error = job
+                    // Use the payload reserved by the plan. Never ask a
+                    // provider for a new buffer size after preparation.
+                    job.failed = job
                         .source
-                        .produce(job.ticket.key(), &mut job.bytes[..len])
-                        .err();
+                        .produce(job.ticket.key(), &mut job.bytes[..job.payload])
+                        .is_err();
                     // The two bounded queues share exactly n buffers.
                     if tx.send(job).is_err() {
                         break;

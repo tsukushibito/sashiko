@@ -95,13 +95,13 @@ pub fn run(
     setup.prepare_runtime(&mut rt)?;
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
     let mut draws = Vec::with_capacity(if feedback.is_some() { objects.len() } else { 0 });
-    let mut results = Results::new(opts);
+    let mut results = Results::new(opts, mode);
     const WARMUP: usize = 12;
     for step in 0..WARMUP + opts.frames {
         let active = step >= WARMUP;
         let index = step.saturating_sub(WARMUP);
         let camera = scene.camera(index, opts.frames)?;
-        let (hdr, overlay) = results.buffers(index);
+        let mut still = results.capture(index);
         #[cfg(feature = "memory-profiling")]
         let memory = sashiko_renderer::core::measurement::Snapshot::now();
         let start = Instant::now();
@@ -144,10 +144,10 @@ pub fn run(
         let output = frame.draw_view(bound, &camera)?;
         // Always keep the shaded pass alive, including views without a PNG.
         frame.graph().export_frame_image(output.color)?;
-        let capture = if let Some(dst) = hdr {
+        let capture = if let Some(dst) = &mut still {
             Some((
                 frame.graph().readback_image("linear HDR", output.color)?,
-                dst,
+                &mut dst.hdr,
             ))
         } else {
             None
@@ -174,7 +174,7 @@ pub fn run(
         if active {
             #[cfg(feature = "memory-profiling")]
             let delta = sashiko_renderer::core::measurement::Snapshot::now().since(memory);
-            let coverage = trace.measure(index, &maps, feedback.as_ref(), overlay)?;
+            let coverage = trace.measure(index, &maps, feedback.as_ref(), still)?;
             results.record(&maps, elapsed, coverage)?;
             #[cfg(feature = "memory-profiling")]
             results.memory.accumulate(delta);

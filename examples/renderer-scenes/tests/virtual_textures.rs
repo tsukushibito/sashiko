@@ -22,7 +22,11 @@ use sashiko_renderer::{
 use std::{
     io,
     num::NonZeroUsize,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -129,22 +133,42 @@ fn cycle(mut config: RuntimeConfig) -> PipelineResult<()> {
     validation::check_validation(runtime)
 }
 
-fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
-    use std::sync::mpsc;
-    struct Notifier(PageLayout, mpsc::Sender<()>);
-    impl PageProducer for Notifier {
-        fn layout(&self) -> PageLayout {
-            self.0
-        }
-        fn produce(&self, key: PageKey, out: &mut [u8]) -> io::Result<()> {
-            if key == PageKey::leaf([2, 0]) {
-                // The first two jobs have reached the response queue.
-                self.1.send(()).unwrap();
-            }
-            TestSurface(self.0).produce(key, out)
+struct InterruptedRead {
+    layout: PageLayout,
+    key: PageKey,
+    interrupt: AtomicBool,
+    notify: Option<mpsc::Sender<()>>,
+}
+impl InterruptedRead {
+    fn once(layout: PageLayout, key: PageKey) -> Self {
+        Self {
+            layout,
+            key,
+            interrupt: AtomicBool::new(true),
+            notify: None,
         }
     }
-    let layout = PageLayout::new([3, 1], 128, 4, 1)?;
+}
+impl PageProducer for InterruptedRead {
+    fn layout(&self) -> PageLayout {
+        self.layout
+    }
+    fn produce(&self, key: PageKey, out: &mut [u8]) -> io::Result<()> {
+        if key == self.key && self.interrupt.swap(false, Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if let Some(tx) = &self.notify
+            && key == PageKey::leaf([2, 0])
+        {
+            // The first two jobs have reached the response queue.
+            tx.send(()).unwrap();
+        }
+        TestSurface(self.layout).produce(key, out)
+    }
+}
+
+fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
+    let layout = PageLayout::new([4, 1], 128, 4, 1)?;
     let budget = layout.bytes() as u64 + 4;
     let (sent, ready) = mpsc::channel();
     let mut plan = VirtualPlan::new(
@@ -155,7 +179,10 @@ fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
         },
         3,
     );
-    let id = plan.register(Arc::new(Notifier(layout, sent)), 4)?;
+    let missing = PageKey::leaf([3, 0]);
+    let mut source = InterruptedRead::once(layout, missing);
+    source.notify = Some(sent);
+    let id = plan.register(Arc::new(source), 4)?;
     let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
     plan.prepare(&mut prep)?;
     config.fit_preparation(&prep, plan.staging_bytes(), 1 << 20)?;
@@ -205,6 +232,24 @@ fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
     settle(&mut stream, &mut rt, &mut pool, budget)?;
     assert_eq!(stream.stats().transfer_bytes, 3 * budget);
     assert_eq!(stream.table(id)?.resident().count(), 4);
+
+    // A failed read preserves every victim. Re-demanding the same page
+    // eventually succeeds without a busy retry loop or a lost worker buffer.
+    stream.begin_requests();
+    stream.prefetch(id, missing, 1)?;
+    assert_eq!(stream.dispatch()?, 1);
+    settle(&mut stream, &mut rt, &mut pool, budget)?;
+    assert_eq!(stream.stats().failed, 1);
+    assert_eq!(stream.stats().evicted, 0);
+    assert_eq!(stream.table(id)?.lookup(missing), Some((layout.root(), 0)));
+    for delay in 1..=8 {
+        stream.begin_requests();
+        stream.prefetch(id, missing, 1)?;
+        assert_eq!(stream.dispatch()?, usize::from(delay == 8));
+    }
+    settle(&mut stream, &mut rt, &mut pool, budget)?;
+    assert_eq!(stream.stats().evicted, 1);
+    assert_eq!(stream.table(id)?.lookup(missing).unwrap().0, missing);
     drop(stream);
     validation::check_validation(rt)
 }
@@ -234,7 +279,8 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
         },
         3,
     );
-    let base: Source = Arc::new(TestSurface(layout));
+    let near = PageKey::leaf([0, 0]);
+    let base: Source = Arc::new(InterruptedRead::once(layout, near));
     let old = Arc::new(LayerStack::new(base.clone(), vec![])?);
     let id = plan.register(old.clone(), 3)?;
     let mut prep = Preparation::new(NonZeroUsize::new(2).unwrap());
@@ -248,7 +294,6 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     )?;
     let mut pool = GraphPool::new(prep.graph_capacity(Default::default())?, 2)?;
     let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
-    let near = PageKey::leaf([0, 0]);
     let far = PageKey::leaf([3, 1]);
     let update = |value| -> io::Result<_> {
         let tint = RuntimeLayer::new([0.2; 2], [0.8; 2], move |_, p| p[0] = value)?;
@@ -258,12 +303,13 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     stream.prefetch(id, near, 2)?;
     stream.prefetch(id, far, 1)?;
     assert_eq!(stream.dispatch()?, 2);
-    // A completed-but-not-consumed job from the old revision must not win.
+    // Failure from the obsolete revision must not throttle the new one.
     let first = update(181)?;
     assert_eq!(stream.revise(id, &old, first.clone())?, 3);
     assert!(stream.revise(id, &old, first.clone()).is_err());
     settle(&mut stream, &mut rt, &mut pool, budget)?;
     assert_eq!(stream.table(id)?.status(near)?, PageUse::Missing);
+    assert_eq!(stream.stats().failed, 0);
     assert_eq!(stream.stats().published, 1);
     let stable = stream.table(id)?.lookup(far);
     let mut previous = None;

@@ -535,7 +535,8 @@ impl VirtualTextures {
                     ticket,
                     source: image.source.clone(),
                     bytes: self.free.pop().unwrap(),
-                    error: None,
+                    payload: image.atlas.pages.bytes(),
+                    failed: false,
                 };
                 self.worker.submit(job)?;
                 count += 1;
@@ -549,13 +550,14 @@ impl VirtualTextures {
     fn collect_reads(&mut self) -> io::Result<()> {
         while let Some(job) = self.worker.poll()? {
             let table = &mut self.pools[self.images[job.texture.index].pool].table;
-            if !table.ready_to_upload(job.ticket) || job.error.is_some() {
-                let failed = job.error.is_some();
-                self.stats.failed += u64::from(failed);
-                table.cancel(job.ticket, if failed { 8 } else { 0 });
-                self.free.push(job.bytes);
-            } else {
+            let current = table.ready_to_upload(job.ticket);
+            if current && !job.failed {
                 self.ready.push(job);
+            } else {
+                // A failed obsolete read must not delay its replacement.
+                self.stats.failed += u64::from(job.failed && current);
+                table.cancel(job.ticket, if job.failed && current { 8 } else { 0 });
+                self.free.push(job.bytes);
             }
         }
         Ok(())

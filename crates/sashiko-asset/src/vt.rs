@@ -317,6 +317,8 @@ impl PageLayout {
 pub type Source = std::sync::Arc<dyn PageProducer + Send + Sync>;
 
 /// Called by the owner's I/O workers. Producers never own native resources.
+/// A revision has an immutable layout. A successful read must fill the
+/// entire page, including gutters. The caller reuses the output buffer.
 pub trait PageProducer {
     fn layout(&self) -> PageLayout;
     fn produce(&self, page: PageKey, output: &mut [u8]) -> io::Result<()>;

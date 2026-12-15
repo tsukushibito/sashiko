@@ -32,19 +32,31 @@ impl Trace {
         frame: usize,
         maps: &Bindings,
         feedback: Option<&FeedbackRaster>,
-        overlay: Option<&mut [u8]>,
+        mut capture: Option<&mut Capture>,
     ) -> PipelineResult<Coverage> {
         let pixels = &mut self.pixels[frame * FEEDBACK_BYTES..][..FEEDBACK_BYTES];
         if let Some(stream) = &maps.stream {
             let feedback = feedback.ok_or("missing feedback")?;
             pixels.copy_from_slice(feedback.pixels());
-            let result = stream.inspect(pixels, overlay.map(|buf| (DebugView::Fallback, buf)))?;
+            if let Some(still) = &mut capture {
+                for ((view, _), image) in DIAGNOSTICS.into_iter().zip(&mut still.diagnostics) {
+                    stream.inspect(pixels, Some((view, image)))?;
+                }
+            }
+            let result = stream.inspect(
+                pixels,
+                capture.map(|c| (DebugView::Fallback, c.overlay.as_mut_slice())),
+            )?;
             for sample in feedback.samples() {
                 self.counts[(frame + 1) * self.charts + usize::from(sample.owner) - 1] += 1;
             }
             Ok(result)
         } else {
-            Ok(ordinary(pixels, &maps.levels, overlay))
+            Ok(ordinary(
+                pixels,
+                &maps.levels,
+                capture.map(|c| c.overlay.as_mut_slice()),
+            ))
         }
     }
 }
@@ -82,16 +94,26 @@ struct Row {
     exact: u64,
     bytes: u64,
     resident_slots: usize,
+    pending_reads: usize,
+    waiting_for_copy: usize,
+    published: u64,
     uploads: u64,
     evictions: u64,
     demand: [u64; 16],
     supplied: [u64; 16],
 }
 
-struct Capture {
+const DIAGNOSTICS: [(DebugView, &str); 3] = [
+    (DebugView::RequestedMip, "requested"),
+    (DebugView::SuppliedMip, "supplied"),
+    (DebugView::Residency, "residency"),
+];
+
+pub struct Capture {
     frame: usize,
-    hdr: Vec<u8>,
+    pub hdr: Vec<u8>,
     overlay: Vec<u8>,
+    diagnostics: Vec<Vec<u8>>,
 }
 pub struct Results {
     frames: Vec<Row>,
@@ -100,13 +122,18 @@ pub struct Results {
     pub memory: sashiko_renderer::core::measurement::Snapshot,
 }
 impl Results {
-    pub fn new(opts: &Args) -> Self {
+    pub fn new(opts: &Args, mode: Residency) -> Self {
         let captures = if opts.capture {
             [opts.frames / 2 - 1, opts.frames / 2, opts.frames - 1]
                 .map(|frame| Capture {
                     frame,
                     hdr: vec![0; (SCREEN[0] * SCREEN[1] * 8) as usize],
                     overlay: vec![0; FEEDBACK_BYTES],
+                    diagnostics: if mode == Residency::Virtual {
+                        vec![vec![0; FEEDBACK_BYTES]; DIAGNOSTICS.len()]
+                    } else {
+                        Vec::new()
+                    },
                 })
                 .into()
         } else {
@@ -119,11 +146,8 @@ impl Results {
             memory: Default::default(),
         }
     }
-    pub fn buffers(&mut self, frame: usize) -> (Option<&mut [u8]>, Option<&mut [u8]>) {
-        match self.captures.iter_mut().find(|c| c.frame == frame) {
-            Some(c) => (Some(&mut c.hdr), Some(&mut c.overlay)),
-            None => (None, None),
-        }
+    pub fn capture(&mut self, frame: usize) -> Option<&mut Capture> {
+        self.captures.iter_mut().find(|c| c.frame == frame)
     }
     pub fn record(
         &mut self,
@@ -153,7 +177,11 @@ impl Results {
             }
             row.uploads = stats.uploaded;
             row.evictions = stats.evicted;
-            row.resident_slots = stream.usage().resident;
+            let usage = stream.usage();
+            row.resident_slots = usage.resident;
+            row.pending_reads = usage.pending_reads;
+            row.waiting_for_copy = usage.waiting_for_copy;
+            row.published = stats.published;
         }
         self.frames.push(row);
         Ok(())
@@ -212,6 +240,13 @@ impl Results {
                 FEEDBACK,
                 &capture.overlay,
             )?;
+            for ((_, name), image) in DIAGNOSTICS.into_iter().zip(capture.diagnostics) {
+                write_png(
+                    &stem.with_extension(format!("{name}.png")),
+                    FEEDBACK,
+                    &image,
+                )?;
+            }
         }
         Ok(json!({"mode":mode,"summary":summary,"allocations":allocations,"frames":frames}))
     }
