@@ -50,10 +50,27 @@ impl Tree {
         let bounds = leaves.iter().skip(1).fold(first, |b, &(_, x)| b.union(x));
         let size = bounds.hi - bounds.lo;
         let axis = (1..3).fold(0, |i, j| if size[j] > size[i] { j } else { i });
-        let mid = leaves.len() / 2;
-        leaves.select_nth_unstable_by(mid, |(i, a), (j, b)| {
-            a.center()[axis].total_cmp(&b.center()[axis]).then(i.cmp(j))
-        });
+        // Isolate scene-sized colliders only at the root. Otherwise a
+        // floor makes every ancestor along its path a candidate for
+        // every query that reaches the floor. Both subtrees stay balanced.
+        let mut mid = 0;
+        if at == 0 {
+            let limit = size[axis] * 0.5;
+            for i in 0..leaves.len() {
+                let b = leaves[i].1;
+                let span = b.hi - b.lo;
+                if span.x().max(span.y()).max(span.z()) >= limit {
+                    leaves.swap(mid, i);
+                    mid += 1;
+                }
+            }
+        }
+        if mid == 0 || mid == leaves.len() {
+            mid = leaves.len() / 2;
+            leaves.select_nth_unstable_by(mid, |(i, a), (j, b)| {
+                a.center()[axis].total_cmp(&b.center()[axis]).then(i.cmp(j))
+            });
+        }
         nodes.push(Node {
             bounds,
             end: 0,
@@ -94,10 +111,15 @@ impl Tree {
     }
 
     pub fn query(&self, bounds: Bounds) -> impl Iterator<Item = usize> + '_ {
+        // One inclusive overlap test for all axes. The unused lane
+        // compares equal so touching faces and point bounds still count.
+        let v = |p: Vec3| glam::Vec4::new(p.x(), p.y(), p.z(), 0.);
+        let lo = v(bounds.lo);
+        let hi = v(bounds.hi);
         let mut next = 0;
         std::iter::from_fn(move || {
             while let Some(node) = self.nodes.get(next) {
-                if !node.bounds.overlaps(bounds) {
+                if !(v(node.bounds.lo).cmple(hi) & v(node.bounds.hi).cmpge(lo)).all() {
                     next = node.end;
                     continue;
                 }

@@ -181,3 +181,31 @@ fn indexed_queries_match_exhaustive_boxes_with_moving_and_recycled_leaves() {
         }
     }
 }
+
+#[test]
+fn ray_at_a_shared_edge_keeps_hit_order_when_the_floor_moves() {
+    let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let tile = wall(&mut w, -Vec3::Y, Vec3::ONE);
+    for i in 1..32 {
+        wall(&mut w, Vec3::new(-2. * i as f32, -1., 0.), Vec3::ONE);
+    }
+    let floor = wall(&mut w, -Vec3::Y, Vec3::new(64., 1., 64.));
+    let cast = |w: &PhysicsWorld, x| {
+        w.ray(Vec3::new(x, 1., 0.), -Vec3::Y, Bodies::Fixed)
+            .map(|hit| hit.collider)
+    };
+    // End exactly on both top faces. The earlier key wins, even if the
+    // large floor is visited first by the spatial index.
+    assert_eq!(cast(&w, 1.), Some(tile.collider()));
+    w.synchronize();
+    assert_eq!(cast(&w, 1.), Some(tile.collider()));
+    assert_eq!(cast(&w, 1_f32.next_up()), Some(floor.collider()));
+
+    w.move_platform(floor, Vec3::new(256., -1., 0.)).unwrap();
+    assert_eq!(cast(&w, 2.), Some(floor.collider()));
+    assert_eq!(cast(&w, 256.), None);
+    w.step().unwrap();
+    assert_eq!(cast(&w, 1.), Some(tile.collider()));
+    assert_eq!(cast(&w, 2.), None);
+    assert_eq!(cast(&w, 256.), Some(floor.collider()));
+}
