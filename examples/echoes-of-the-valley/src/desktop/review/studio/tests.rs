@@ -363,7 +363,7 @@ fn run_review(exercise: fn(&mut Driver) -> Result<()>) -> Result<()> {
 
 impl Driver {
     fn terrain(&mut self) -> Result<()> {
-        use crate::review::tests::{river, road, walk};
+        use crate::valley::world::authoring::{river, road, walk};
         use sashiko_world_review::{Mark, Note};
         self.act(Action::Capture)?;
         self.screen("original")?;

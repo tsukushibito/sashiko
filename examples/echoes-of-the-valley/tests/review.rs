@@ -224,6 +224,9 @@ fn survey_and_profile_measure_the_chosen_cook_without_changing_the_review() {
         )
         .is_err()
     );
+    line.line[1] = [0., 300.];
+    line.spacing = Some(2000.);
+    assert!(r.profile(rev, &line).is_err());
     assert_eq!(r.data.revision, r.reload().unwrap().data.revision);
 }
 

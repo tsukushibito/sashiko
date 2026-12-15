@@ -58,16 +58,17 @@ pub fn water(routes: &sashiko::asset::world::route::Routes) -> Result<Option<Mes
     for line in routes.lines().iter().filter(|r| r.section().is_river()) {
         for (i, station) in line.stations().iter().enumerate() {
             let k = vertices.len() as u32;
-            for side in [-0.5, 0.5] {
-                let [x, z] = station.offset(side * station.point.width);
+            for (side, [x, z]) in station.banks().into_iter().enumerate() {
                 vertices.push(vert(
                     Vec3::new(x, station.point.y, z),
                     Vec3::Y,
-                    [side + 0.5, station.distance],
+                    [side as f32, station.distance],
                 ));
             }
             if i > 0 {
-                indices.extend([k - 2, k - 1, k, k, k - 1, k + 1]);
+                for triangle in sashiko::asset::world::route::Station::TRIANGLES {
+                    indices.extend(triangle.map(|i| k - 2 + i as u32));
+                }
             }
         }
     }

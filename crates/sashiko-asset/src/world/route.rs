@@ -5,6 +5,11 @@ use crate::Digest;
 use serde::{Deserialize, Serialize};
 use std::io;
 
+mod lookup;
+mod water;
+use lookup::{Entry, Lookup};
+pub use water::Water;
+
 #[cfg(feature = "world-cook")]
 mod spline;
 #[cfg(feature = "world-cook")]
@@ -49,14 +54,22 @@ impl Station {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Ribbon {
+struct Track {
     id: String,
     section: Section,
     material: String,
     shoulder: f32,
     stations: Vec<Station>,
+}
+
+/// An immutable, checked track. Only cook and decode can prepare the lookup.
+/// Its serialized form contains just the track, never the derived index.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Ribbon {
+    track: Track,
     #[serde(skip)]
-    bounds: [[f32; 2]; 2],
+    lookup: Lookup,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -66,26 +79,22 @@ pub struct Projection {
     /// Shortest horizontal distance to the centre line (includes end caps).
     pub radius: f32,
     pub weight: f32,
-    pub past_end: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Water {
-    pub level: f32,
-    pub depth: f32,
-    pub velocity: [f32; 2],
+fn cross(a: [f32; 2], b: [f32; 2]) -> f32 {
+    a[0] * b[1] - a[1] * b[0]
 }
 
-pub(super) fn difference(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+fn difference(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
-pub(super) fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
+fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }
-pub(super) fn length(a: [f32; 2]) -> f32 {
+fn length(a: [f32; 2]) -> f32 {
     dot(a, a).sqrt()
 }
-pub(super) fn mix(a: f32, b: f32, t: f32) -> f32 {
+fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
@@ -130,27 +139,8 @@ impl Section {
     }
 }
 
-impl Ribbon {
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-    pub fn section(&self) -> Section {
-        self.section
-    }
-    pub fn material(&self) -> &str {
-        &self.material
-    }
-    pub fn shoulder(&self) -> f32 {
-        self.shoulder
-    }
-    pub fn stations(&self) -> &[Station] {
-        &self.stations
-    }
-    pub fn bounds(&self) -> [[f32; 2]; 2] {
-        self.bounds
-    }
-
-    fn prepare(&mut self, grid: &Grid) -> io::Result<()> {
+impl Track {
+    fn prepare(self, grid: &Grid, remaining: &mut usize) -> io::Result<Ribbon> {
         if !identifier(&self.id)
             || !identifier(&self.material)
             || !self.section.valid()
@@ -164,7 +154,6 @@ impl Ribbon {
                 self.id
             )));
         }
-        self.bounds = [[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]];
         for s in &self.stations {
             if !s.point.check(grid, self.shoulder)
                 || !s.distance.is_finite()
@@ -176,29 +165,24 @@ impl Ribbon {
                     self.id, s.point.xz
                 )));
             }
-            let margin = s.point.width * 0.5 + self.shoulder;
-            for i in 0..2 {
-                self.bounds[0][i] = self.bounds[0][i].min(s.point.xz[i] - margin);
-                self.bounds[1][i] = self.bounds[1][i].max(s.point.xz[i] + margin);
-            }
         }
         for pair in self.stations.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let delta = difference(b.point.xz, a.point.xz);
             let run = length(delta);
             let rise = b.point.y - a.point.y;
-            if run < 0.001
+            let folded = self.section.is_river() && {
+                let quad = water::quad(a, b);
+                Station::TRIANGLES
+                    .iter()
+                    .any(|indices| water::area(indices.map(|i| quad[i])) >= 0.)
+            };
+            if !run.is_finite()
+                || run < 0.001
+                || !rise.is_finite()
                 || b.distance <= a.distance
                 || (a.distance + run - b.distance).abs() > 0.001
-                || [-0.5, 0.5].iter().any(|side| {
-                    dot(
-                        delta,
-                        difference(
-                            b.offset(side * b.point.width),
-                            a.offset(side * a.point.width),
-                        ),
-                    ) <= 0.
-                })
+                || folded
             {
                 return Err(invalid(format!(
                     "{}: coincident points or folded bend at {:?}",
@@ -224,23 +208,71 @@ impl Ribbon {
                 _ => {}
             }
         }
-        Ok(())
+        let lookup = Lookup::build(
+            &self.stations,
+            self.shoulder,
+            f32::from(grid.step_m),
+            remaining,
+        )?;
+        Ok(Ribbon {
+            track: self,
+            lookup,
+        })
+    }
+}
+
+impl Ribbon {
+    pub fn id(&self) -> &str {
+        &self.track.id
+    }
+    pub fn section(&self) -> Section {
+        self.track.section
+    }
+    pub fn material(&self) -> &str {
+        &self.track.material
+    }
+    pub fn shoulder(&self) -> f32 {
+        self.track.shoulder
+    }
+    pub fn stations(&self) -> &[Station] {
+        &self.track.stations
+    }
+    pub fn length(&self) -> f32 {
+        self.track
+            .stations
+            .last()
+            .expect("validated route")
+            .distance
     }
 
-    /// Nearest point along the baked polyline. The distance along the line and
-    /// the two margins are interpolated from the same segment as the water.
+    fn segments<'a>(
+        &'a self,
+        entries: &'a [Entry],
+    ) -> impl Iterator<Item = (Station, Station)> + 'a {
+        entries.iter().map(|&(_, i)| {
+            let index = usize::from(i);
+            (self.track.stations[index], self.track.stations[index + 1])
+        })
+    }
+
+    /// Nearest point along the centre line, including the rounded end caps
+    /// of the terrain footprint. Use water() for the actual wet surface.
     pub fn project(&self, xz: [f32; 2]) -> Option<Projection> {
-        if xz
-            .iter()
-            .enumerate()
-            .any(|(i, x)| !(self.bounds[0][i]..=self.bounds[1][i]).contains(x))
-        {
-            return None;
-        }
+        self.nearest(xz, self.lookup.near(xz))
+    }
+
+    /// Visit each touched lattice point exactly once, even at joins.
+    #[cfg(feature = "world-cook")]
+    pub fn footprint(&self) -> impl Iterator<Item = ([i16; 2], Projection)> {
+        self.lookup
+            .lattice()
+            .filter_map(|(p, xz, entries)| self.nearest(xz, entries).map(|hit| (p, hit)))
+    }
+
+    fn nearest(&self, xz: [f32; 2], entries: &[Entry]) -> Option<Projection> {
         let mut best = None;
         let mut min = f32::INFINITY;
-        for pair in self.stations.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
+        for (a, b) in self.segments(entries) {
             let v = difference(b.point.xz, a.point.xz);
             let t = dot(difference(xz, a.point.xz), v) / dot(v, v);
             let u = t.clamp(0., 1.);
@@ -254,13 +286,11 @@ impl Ribbon {
         }
         let (a, b, p, t, d, v) = best?;
         let radius = min.sqrt();
-        let blend = ((radius - p.width * 0.5) / self.shoulder).clamp(0., 1.);
+        let blend = ((radius - p.width * 0.5) / self.shoulder()).clamp(0., 1.);
         if blend >= 1. {
             return None;
         }
         let tangent = v.map(|k| k / length(v));
-        let past_end = (a.distance == 0. && t < 0.)
-            || (b.distance == self.stations.last()?.distance && t > 1.);
         Some(Projection {
             station: Station {
                 point: p,
@@ -268,43 +298,24 @@ impl Ribbon {
                 distance: mix(a.distance, b.distance, t.clamp(0., 1.)),
             },
             radius,
-            lateral: tangent[0] * d[1] - tangent[1] * d[0],
-            past_end,
+            lateral: cross(tangent, d),
             weight: 1. - blend * blend * (3. - 2. * blend),
-        })
-    }
-
-    pub fn water(&self, xz: [f32; 2], ground: f32) -> Option<Water> {
-        let Section::River { speed, .. } = self.section else {
-            return None;
-        };
-        let hit = self.project(xz)?;
-        let level = hit.station.point.y;
-        if hit.past_end
-            || hit.radius > hit.station.point.width * 0.5
-            || !ground.is_finite()
-            || ground >= level
-        {
-            return None;
-        }
-        Some(Water {
-            level,
-            depth: level - ground,
-            velocity: hit.station.tangent.map(|v| speed * v),
         })
     }
 }
 
 /// A compact, bounded record of the derived tracks. The source stamp also
 /// distinguishes edits hidden beneath a road whose final heights are identical.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Routes {
     source: Digest,
     lines: Vec<Ribbon>,
 }
 
 const MAX_STATIONS: usize = 16384;
+const MAX_ENTRIES: usize = 1 << 19;
+const _: () = assert!(MAX_STATIONS <= u16::MAX as usize);
+
 const MAX_ROUTES: usize = 128;
 pub(super) const BYTE_LIMIT: usize = 8 << 20;
 
@@ -312,6 +323,11 @@ impl Routes {
     pub fn lines(&self) -> &[Ribbon] {
         &self.lines
     }
+    pub fn find(&self, id: &str) -> Option<&Ribbon> {
+        let i = self.lines.binary_search_by_key(&id, |r| r.id()).ok()?;
+        Some(&self.lines[i])
+    }
+
     pub fn at(&self, xz: [f32; 2]) -> Option<(&Ribbon, Projection)> {
         self.lines
             .iter()
@@ -321,16 +337,29 @@ impl Routes {
         self.lines.iter().find_map(|r| r.water(xz, ground))
     }
     pub(super) fn decode(data: &[u8], grid: &Grid) -> io::Result<Self> {
-        let mut routes: Self = serde_json::from_slice(data)?;
-        if !(1..=MAX_ROUTES).contains(&routes.lines.len())
-            || routes.lines.iter().map(|r| r.stations.len()).sum::<usize>() > MAX_STATIONS
-            || routes.lines.windows(2).any(|w| w[0].id >= w[1].id)
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stored {
+            source: Digest,
+            lines: Vec<Track>,
+        }
+        let raw: Stored = serde_json::from_slice(data)?;
+        Self::prepare(raw.source, raw.lines, grid)
+    }
+
+    fn prepare(source: Digest, tracks: Vec<Track>, grid: &Grid) -> io::Result<Self> {
+        grid.lattice_bounds()?;
+        if !(1..=MAX_ROUTES).contains(&tracks.len())
+            || tracks.iter().map(|r| r.stations.len()).sum::<usize>() > MAX_STATIONS
+            || tracks.windows(2).any(|w| w[0].id >= w[1].id)
         {
             return Err(invalid("invalid route order or capacity"));
         }
-        for line in &mut routes.lines {
-            line.prepare(grid)?;
-        }
-        Ok(routes)
+        let mut remaining = MAX_ENTRIES;
+        let lines = tracks
+            .into_iter()
+            .map(|line| line.prepare(grid, &mut remaining))
+            .collect::<io::Result<_>>()?;
+        Ok(Self { source, lines })
     }
 }

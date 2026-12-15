@@ -313,6 +313,9 @@ pub fn edit(
 }
 
 #[cfg(all(test, feature = "review-cli"))]
+pub(crate) mod authoring;
+
+#[cfg(all(test, feature = "review-cli"))]
 mod tests {
     use super::*;
     use crate::valley::{Valley, at};

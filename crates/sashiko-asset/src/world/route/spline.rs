@@ -43,7 +43,7 @@ fn direction(points: &[Knot], i: usize) -> io::Result<[f32; 2]> {
 }
 
 impl Route {
-    fn bake(&self, grid: &Grid, budget: &mut usize) -> io::Result<Ribbon> {
+    fn bake(&self, grid: &Grid, budget: &mut usize) -> io::Result<Track> {
         if self.points.len() < 2
             || self.points.len() > *budget
             || !self.shoulder.is_finite()
@@ -65,8 +65,22 @@ impl Route {
             *budget = budget
                 .checked_sub(steps)
                 .ok_or_else(|| invalid("route station capacity exceeded"))?;
+            // At linear bends the bank of the join can extend beyond a
+            // neighbouring sample. Leave room on the straight for that join.
+            let pad = |dir: [f32; 2], width: f32| {
+                if self.curve == Curve::Linear && self.section.is_river() {
+                    cross(dir, difference(b.xz, a.xz)).abs() * width * 0.5 / d
+                } else {
+                    0.
+                }
+            };
+            let start = pad(enter, a.width);
+            let end = d - pad(leave, b.width);
             for j in 1..steps {
                 let t = j as f32 / steps as f32;
+                if t * d <= start || t * d >= end {
+                    continue;
+                }
                 let mut p = a.lerp(b, t);
                 if self.curve == Curve::Smooth {
                     p.xz = std::array::from_fn(|k| {
@@ -90,16 +104,13 @@ impl Route {
                 distance,
             });
         }
-        let mut line = Ribbon {
+        Ok(Track {
             id: self.id.clone(),
             material: self.material.clone(),
             shoulder: self.shoulder,
             section: self.section,
             stations,
-            bounds: [[0.; 2]; 2],
-        };
-        line.prepare(grid)?;
-        Ok(line)
+        })
     }
 }
 
@@ -122,16 +133,20 @@ fn crosses(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
 fn check_crossings(lines: &[Ribbon]) -> io::Result<()> {
     let mut spans = Vec::new();
     for line in lines {
-        for (i, p) in line.stations.windows(2).enumerate() {
-            spans.push((line.id.as_str(), i, p[0].point.xz, p[1].point.xz));
+        for (i, p) in line.stations().windows(2).enumerate() {
+            spans.push((line.id(), i, p[0].point.xz, p[1].point.xz));
         }
     }
     let range = |k: usize| {
         let min = lines
             .iter()
-            .map(|r| r.bounds[0][k])
+            .map(|r| r.lookup.bounds[0][k])
             .fold(f32::INFINITY, f32::min);
-        lines.iter().map(|r| r.bounds[1][k]).fold(min, f32::max) - min
+        lines
+            .iter()
+            .map(|r| r.lookup.bounds[1][k])
+            .fold(min, f32::max)
+            - min
     };
     let k = usize::from(range(1) > range(0));
     spans.sort_by(|a, b| a.2[k].min(a.3[k]).total_cmp(&b.2[k].min(b.3[k])));
@@ -172,11 +187,10 @@ impl Routes {
                     .map_err(|e| invalid(format!("route {}: {e}", route.id)))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        check_crossings(&lines)?;
-        Ok(Some(Self {
-            source: Digest::of(&serde_json::to_vec(&(routes, terrain))?),
-            lines,
-        }))
+        let source = Digest::of(&serde_json::to_vec(&(routes, terrain))?);
+        let network = Self::prepare(source, lines, grid)?;
+        check_crossings(network.lines())?;
+        Ok(Some(network))
     }
 }
 
@@ -268,6 +282,65 @@ mod tests {
         std::fs::write(out.join(hash.to_string()).join("routes.json"), "{}")?;
         assert!(Layers::open(&out, &grid, limits).is_err());
         std::fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn linear_elbow_has_a_wet_strip_with_the_same_diagonal_as_the_mesh() {
+        let mut r = route();
+        r.curve = Curve::Linear;
+        for (p, xz) in r.points.iter_mut().zip([[-20., 0.], [0., 0.], [0., 20.]]) {
+            p.xz = xz;
+        }
+        let tracks = Routes::bake(&[r], &[], &grid()).unwrap().unwrap();
+        let line = &tracks.lines()[0];
+        for pair in line.stations().windows(2) {
+            let vertices = water::quad(pair[0], pair[1]);
+            for triangle in Station::TRIANGLES {
+                let center = std::array::from_fn(|axis| {
+                    triangle.iter().map(|&i| vertices[i][axis]).sum::<f32>() / 3.
+                });
+                let level = triangle.iter().map(|&i| pair[i / 2].point.y).sum::<f32>() / 3.;
+                let water = tracks.water(center, -2.).unwrap();
+                assert!((water.level - level).abs() < 1e-5);
+                assert!((water.depth - level - 2.).abs() < 1e-5);
+                assert!((length(water.velocity) - 0.75).abs() < 1e-5);
+                assert!(tracks.water(center, level + 0.01).is_none());
+            }
+        }
+        // Round terrain caps do not extend the water at the mouth.
+        assert!(line.project([0., 21.]).is_some());
+        assert!(line.water([0., 21.], 0.).is_none());
+    }
+
+    #[test]
+    fn footprint_matches_point_queries_at_seams_and_across_width_changes() {
+        use std::collections::BTreeMap;
+        let grid = grid();
+        let tracks = Routes::bake(&[route()], &[], &grid).unwrap().unwrap();
+        let r = &tracks.lines()[0];
+        let mut samples = BTreeMap::new();
+        for (p, hit) in r.footprint() {
+            assert!(samples.insert(p, hit.weight).is_none());
+        }
+        for x in -16..=16 {
+            for z in -16..=16 {
+                let p = [x, z];
+                let pos = p.map(|i| f32::from(i) * 2.);
+                assert_eq!(samples.get(&p).copied(), r.project(pos).map(|h| h.weight));
+            }
+        }
+        assert_eq!(samples[&[-10, 0]], 1.);
+        assert_eq!(samples[&[0, 3]], 1.);
+        assert!(samples[&[0, 5]] > 0. && samples[&[0, 5]] < 1.);
+    }
+
+    #[test]
+    fn decoded_tracks_must_be_valid_before_exposing_a_ribbon() {
+        let grid = grid();
+        let tracks = Routes::bake(&[route()], &[], &grid).unwrap().unwrap();
+        let mut json = serde_json::to_value(&tracks).unwrap();
+        json["lines"][0]["stations"] = serde_json::json!([]);
+        assert!(Routes::decode(&serde_json::to_vec(&json).unwrap(), &grid).is_err());
     }
 
     #[test]

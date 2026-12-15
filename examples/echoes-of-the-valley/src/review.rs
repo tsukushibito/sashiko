@@ -57,6 +57,3 @@ impl cli::Display for Valley {
 pub fn main() -> std::process::ExitCode {
     cli::main("valley-review", &checkout(), &Valley)
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

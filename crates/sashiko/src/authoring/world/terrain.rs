@@ -34,77 +34,8 @@ pub enum Grade {
     },
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Measurement {
-    pub xz: [f32; 2],
-    pub y: f32,
-    pub slope_deg: f32,
-    pub normal: [f32; 3],
-    /// Discrete Laplacian in inverse metres.
-    pub curvature: f32,
-    pub protected: bool,
-}
-
-pub struct Surface<'a> {
-    grid: &'a Grid,
-    rules: TerrainRules,
-    terrain: TerrainEdits,
-}
-
-impl<'a> Surface<'a> {
-    pub fn new(grid: &'a Grid, rules: TerrainRules, layers: &Layers) -> io::Result<Self> {
-        let terrain =
-            TerrainEdits::from_samples(layers.terrain.clone()).map_err(io::Error::other)?;
-        if grid.step_m == 0 || grid.dimensions.contains(&0) || grid.region_m == 0 {
-            return Err(io::Error::other("invalid survey grid"));
-        }
-        Ok(Self {
-            grid,
-            rules,
-            terrain,
-        })
-    }
-    pub fn height(&self, xz: [f32; 2]) -> f32 {
-        self.terrain
-            .height(xz.map(|c| c / f32::from(self.grid.step_m)), self.rules.base)
-    }
-    pub fn measure(&self, xz: [f32; 2]) -> io::Result<Measurement> {
-        let step = f32::from(self.grid.step_m);
-        let y = self.height(xz);
-        let mut gradient = [0.; 2];
-        let mut curvature = 0.;
-        for i in 0..2 {
-            let lo = self.grid.origin[i] as f32;
-            let hi = lo + f32::from(self.grid.dimensions[i]) * f32::from(self.grid.region_m);
-            if !(lo..=hi).contains(&xz[i]) {
-                return Err(io::Error::other("survey outside world"));
-            }
-            let mut a = xz;
-            let mut b = xz;
-            a[i] = (a[i] - step).max(lo);
-            b[i] = (b[i] + step).min(hi);
-            let (before, after) = (self.height(a), self.height(b));
-            gradient[i] = (after - before) / (b[i] - a[i]);
-            if a[i] < xz[i] && b[i] > xz[i] {
-                curvature += 2. * ((after - y) / (b[i] - xz[i]) - (y - before) / (xz[i] - a[i]))
-                    / (b[i] - a[i]);
-            }
-        }
-        let [dx, dz] = gradient;
-        let norm = (1. + dx * dx + dz * dz).sqrt();
-        if !norm.is_finite() || !curvature.is_finite() || !y.is_finite() {
-            return Err(io::Error::other("invalid survey height"));
-        }
-        Ok(Measurement {
-            xz,
-            y,
-            slope_deg: dx.hypot(dz).atan().to_degrees(),
-            normal: [-dx / norm, 1. / norm, -dz / norm],
-            curvature,
-            protected: !(self.rules.editable)(xz.map(|c| (c / step).round() as i16)),
-        })
-    }
-}
+mod surface;
+pub use surface::{Measurement, Surface};
 
 fn neighbours([x, z]: Point) -> [Point; 4] {
     [
@@ -252,48 +183,39 @@ impl TerrainRules {
         };
         let mut next: BTreeMap<_, _> = layers.terrain.iter().copied().collect();
         let mut occupied = BTreeMap::new();
-        let step = f32::from(grid.step_m);
         for river in [true, false] {
             for r in routes
                 .lines()
                 .iter()
                 .filter(|r| r.section().is_river() == river)
             {
-                let [lo, hi] = r.bounds().map(|p| p.map(|c| c / step));
-                for x in lo[0].ceil() as i16..=hi[0].floor() as i16 {
-                    for z in lo[1].ceil() as i16..=hi[1].floor() as i16 {
-                        let p = [x, z];
-                        let Some(hit) = r.project(p.map(|c| f32::from(c) * step)) else {
-                            continue;
-                        };
-                        if let Some(prev) = occupied.insert(p, r.id()) {
-                            return Err(io::Error::other(format!(
-                                "overlapping routes {prev} and {} at lattice {p:?}",
-                                r.id()
-                            )));
-                        }
-                        grid.owner(p, true)?;
-                        let old =
-                            (self.base)(p) + f32::from(next.get(&p).copied().unwrap_or(0)) * 0.01;
-                        let point = hit.station.point;
-                        let y = match r.section() {
-                            Section::Road { .. } => old + (point.y - old) * hit.weight,
-                            Section::River { depth, .. } => {
-                                let fraction = (hit.radius * 2. / point.width).min(1.);
-                                let bed = point.y - depth * (1. - fraction * fraction);
-                                if fraction < 1. {
-                                    bed
-                                } else {
-                                    let t = 1. - hit.weight;
-                                    point.y
-                                        + (old - point.y) * t
-                                        + 4. * t * (1. - t) * ((point.y - old).max(0.) + 0.25)
-                                }
-                            }
-                        };
-                        self.store(&mut next, p, y)
-                            .map_err(|e| io::Error::other(format!("{}: {e}", r.id())))?;
+                for (p, hit) in r.footprint() {
+                    if let Some(prev) = occupied.insert(p, r.id()) {
+                        return Err(io::Error::other(format!(
+                            "overlapping routes {prev} and {} at lattice {p:?}",
+                            r.id()
+                        )));
                     }
+                    grid.owner(p, true)?;
+                    let old = (self.base)(p) + f32::from(next.get(&p).copied().unwrap_or(0)) * 0.01;
+                    let point = hit.station.point;
+                    let y = match r.section() {
+                        Section::Road { .. } => old + (point.y - old) * hit.weight,
+                        Section::River { depth, .. } => {
+                            let fraction = (hit.radius * 2. / point.width).min(1.);
+                            let bed = point.y - depth * (1. - fraction * fraction);
+                            if fraction < 1. {
+                                bed
+                            } else {
+                                let t = 1. - hit.weight;
+                                point.y
+                                    + (old - point.y) * t
+                                    + 4. * t * (1. - t) * ((point.y - old).max(0.) + 0.25)
+                            }
+                        }
+                    };
+                    self.store(&mut next, p, y)
+                        .map_err(|e| io::Error::other(format!("{}: {e}", r.id())))?;
                 }
             }
         }
@@ -348,6 +270,46 @@ mod tests {
     }
 
     #[test]
+    fn smoothing_reads_one_snapshot_and_respects_mask_holes() {
+        let mut base = WorldSource::default();
+        base.layers.terrain.push(([0, 0], 200));
+        let smooth = Operation::Grade {
+            area: Area::Samples {
+                grid_spans: vec![[0, 0, 1]],
+            },
+            target: Grade::Smooth { strength: 1. },
+            feather: 0.,
+        };
+        let source = apply(base, &grid(), None, &[smooth], RULES).unwrap();
+        // The second point sees the original two-metre peak to its west.
+        // The first point is restored and the other neighbours stay untouched.
+        assert_eq!(source.layers.terrain, [([1, 0], 50)]);
+    }
+
+    #[test]
+    fn overlapping_shoulders_and_hidden_edits_are_not_lost() {
+        let mut a = WorldSource {
+            routes: vec![line(0.)],
+            ..Default::default()
+        };
+        let first = RULES.bake(&grid(), &a).unwrap();
+        a.layers.terrain.push(([0, 0], 50));
+        let second = RULES.bake(&grid(), &a).unwrap();
+        assert_eq!(first.terrain, second.terrain);
+        assert_ne!(first.routes, second.routes);
+        let mut parallel = line(10.);
+        parallel.id = "trail".into();
+        a.routes.push(parallel);
+        assert!(
+            RULES
+                .bake(&grid(), &a)
+                .unwrap_err()
+                .to_string()
+                .contains("overlapping routes")
+        );
+    }
+
+    #[test]
     fn grade_uses_metres_and_preserves_a_protected_lattice() {
         let g = grid();
         let make = |x| Operation::Grade {
@@ -368,7 +330,7 @@ mod tests {
         assert_eq!(m.y, 1.);
         assert!((m.slope_deg - 0.25_f32.atan().to_degrees()).abs() < 0.001);
         assert!(m.normal[0] < 0. && m.curvature.abs() < 0.001);
-        assert_eq!(s.height([6., 0.]), 1.25);
+        assert_eq!(s.height([6., 0.]).unwrap(), 1.25);
         assert!(s.measure([20., 0.]).unwrap().protected);
         assert!(s.measure([32.1, 0.]).is_err());
         assert!(apply(source.clone(), &g, None, &[make(18.)], RULES).is_err());
@@ -385,7 +347,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(s.height([0., 0.]), 1.);
+        assert_eq!(s.height([0., 0.]).unwrap(), 1.);
     }
 
     #[test]
@@ -398,15 +360,18 @@ mod tests {
         let layers = RULES.bake(&g, &draft).unwrap();
         assert_eq!(RULES.bake(&g, &draft).unwrap(), layers);
         assert_eq!(
-            Surface::new(&g, RULES, &layers).unwrap().height([0., 0.]),
+            Surface::new(&g, RULES, &layers)
+                .unwrap()
+                .height([0., 0.])
+                .unwrap(),
             1.5
         );
         assert_eq!(draft.layers, base.layers);
         let moved = apply(draft, &g, None, &[put(12.)], RULES).unwrap();
         let layers = RULES.bake(&g, &moved).unwrap();
         let surface = Surface::new(&g, RULES, &layers).unwrap();
-        assert!((surface.height([0., 0.]) - 0.35).abs() < 0.001);
-        assert_eq!(surface.height([0., 12.]), 1.5);
+        assert!((surface.height([0., 0.]).unwrap() - 0.35).abs() < 0.001);
+        assert_eq!(surface.height([0., 12.]).unwrap(), 1.5);
         let cleared = apply(
             moved,
             &g,
@@ -434,7 +399,10 @@ mod tests {
         };
         let layers = RULES.bake(&g, &source).unwrap();
         let map = layers.routes.as_ref().unwrap();
-        let ground = Surface::new(&g, RULES, &layers).unwrap().height([0., 0.]);
+        let ground = Surface::new(&g, RULES, &layers)
+            .unwrap()
+            .height([0., 0.])
+            .unwrap();
         let water = map.water([0., 0.], ground).unwrap();
         assert_eq!(
             (water.depth, water.level, water.velocity),

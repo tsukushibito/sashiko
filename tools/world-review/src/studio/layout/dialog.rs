@@ -366,15 +366,17 @@ impl Desk {
                         proposal,
                         item.feedback
                     );
-                    if let Ok(v) = self.review.chosen(self.scope)
-                        && let Some(impact) = &v.impact
-                    {
+                    if let Ok(v) = self.review.chosen(self.scope) {
                         let scope = if self.scope == crate::Scope::Preview {
                             "採用分のみ"
                         } else {
                             "採用＋保留"
                         };
-                        message.push_str(&format!("\n\n{scope}の全体\n{}", impact.summary()));
+                        message.push_str(&format!("\n\n{scope}の全体"));
+                        if let Some(impact) = &v.impact {
+                            message.push('\n');
+                            message.push_str(&impact.summary());
+                        }
                         if let Some(earth) = &v.earthworks {
                             message.push_str(&earth.summary());
                         }

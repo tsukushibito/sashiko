@@ -2,11 +2,14 @@
 //! explicit change of route or section; repainting never reads a world.
 use super::{Desk, Modal, Scope};
 use crate::{
-    Result, invalid,
-    survey::{Profile, ProfileQuery},
+    Operation, Result, invalid,
+    survey::{Earthworks, Profile, ProfileQuery, Profiles},
 };
 
+use std::sync::Arc;
+
 pub(super) struct Sections {
+    source: Arc<Profiles>,
     pub index: usize,
     pub count: usize,
     pub across: Option<u8>,
@@ -30,7 +33,7 @@ impl Desk {
         let mut routes = std::collections::BTreeMap::new();
         if let Some(network) = self.survey.as_ref().and_then(|s| s.routes.as_ref()) {
             for r in network.lines() {
-                routes.insert(r.id(), r.stations().last().unwrap().distance);
+                routes.insert(r.id(), r.length());
             }
         }
         if let Some(work) = work {
@@ -38,32 +41,45 @@ impl Desk {
                 routes.insert(&r.id, r.length);
             }
         }
-        let marked = self
+        let mut marked = self
             .target
-            .as_ref()
-            .and_then(|t| t.paths.iter().find(|s| s.len() >= 2));
-        let count = routes.len() + usize::from(marked.is_some());
+            .iter()
+            .flat_map(|t| &t.paths)
+            .filter(|line| line.len() >= 2);
+        let count = routes.len() + marked.clone().count();
         if count == 0 {
             return Err(invalid("地形に経路を描くか、道・川の提案を開いてください"));
         }
-        let initial = self
-            .target
+        let preferred = self
+            .draft
+            .edit
             .as_ref()
-            .and_then(|t| t.route.as_deref())
+            .and_then(|key| self.review.data.instructions.get(key))
+            .and_then(|instruction| instruction.proposal.as_ref())
+            .and_then(|p| {
+                p.operations.iter().find_map(|op| match op {
+                    Operation::PutRoute { route } => Some(route.id.as_str()),
+                    Operation::RemoveRoute { id } => Some(id.as_str()),
+                    _ => None,
+                })
+            })
+            .or_else(|| self.target.as_ref()?.route.as_deref());
+        let initial = preferred
             .and_then(|id| routes.keys().position(|&k| k == id))
-            .unwrap_or(0);
-        let index = (self.sections.as_ref().map_or(initial, |s| s.index) as i32 + offset)
-            .rem_euclid(count as i32) as usize;
+            .unwrap_or(if count > routes.len() {
+                routes.len()
+            } else {
+                0
+            });
+        let (source, previous) = match &self.sections {
+            Some(old) if old.source.revision == revision => (old.source.clone(), old.index),
+            _ => (Arc::new(self.review.profiles(revision)?), initial),
+        };
+        let index = (previous as i64 + i64::from(offset)).rem_euclid(count as i64) as usize;
         let mut numbers = String::new();
         let mut warning = false;
         let mut status = String::new();
-        let mut query = ProfileQuery {
-            route: None,
-            line: vec![],
-            across_at: None,
-            half_width: None,
-            spacing: None,
-        };
+        let mut query = ProfileQuery::default();
         let name = if let Some((&id, &length)) = routes.iter().nth(index) {
             query.route = Some(id.to_string());
             query.across_at = across.map(|a| length * f32::from(a) * 0.01);
@@ -88,14 +104,15 @@ impl Desk {
         } else {
             across = None;
             query.line = marked
-                .unwrap()
+                .nth(index - routes.len())
+                .ok_or_else(|| invalid("指示線がありません"))?
                 .iter()
                 .map(|p| [p[0] as f32, p[2] as f32])
                 .collect();
             query.line.dedup();
             "指示の経路"
         };
-        let mut chart = self.review.profile(revision, &query)?;
+        let mut chart = source.measure(&query)?;
         // Keep the chart inside the fixed UI draw budget even on long tracks.
         let n = chart.samples.len();
         if n > 161 {
@@ -103,7 +120,7 @@ impl Desk {
             let step = (n - 1).div_ceil(160);
             chart.samples.retain(|_| {
                 i += 1;
-                i == n || (i - 1) % step == 0
+                i == n || (i - 1).is_multiple_of(step)
             });
         }
         if numbers.is_empty() {
@@ -122,6 +139,7 @@ impl Desk {
             }
         }
         self.sections = Some(Sections {
+            source,
             index,
             count,
             across,
@@ -134,5 +152,33 @@ impl Desk {
         });
         self.open_modal(Modal::Sections);
         Ok(())
+    }
+}
+
+impl Earthworks {
+    pub(crate) fn summary(&self) -> String {
+        use std::fmt::Write;
+        if self.cells.is_empty() && self.routes.is_empty() {
+            return String::new();
+        }
+        let mut msg = format!(
+            "\n\n地形  {} 区画    切土 {:.1} m³    盛土 {:.1} m³",
+            self.cells.len(),
+            self.cut_m3,
+            self.fill_m3
+        );
+        for r in &self.routes {
+            let _ = write!(
+                msg,
+                "\n{}    {:.1} m    最大勾配 {:.1} %",
+                r.id,
+                r.length,
+                r.max_grade * 100.
+            );
+            for note in &r.warnings {
+                let _ = write!(msg, "\n  {note}");
+            }
+        }
+        msg
     }
 }

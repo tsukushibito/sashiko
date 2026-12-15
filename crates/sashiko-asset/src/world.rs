@@ -40,6 +40,30 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Inclusive lattice coordinates including the world's last shared edge.
+    pub fn lattice_bounds(&self) -> io::Result<[[i16; 2]; 2]> {
+        let step = i64::from(self.step_m);
+        if step == 0
+            || self.region_m == 0
+            || !self.region_m.is_multiple_of(self.step_m)
+            || self.dimensions.contains(&0)
+        {
+            return Err(invalid("invalid terrain grid spacing"));
+        }
+        let mut bounds = [[0; 2]; 2];
+        for (i, origin) in self.origin.map(i64::from).into_iter().enumerate() {
+            let end = origin + i64::from(self.dimensions[i]) * i64::from(self.region_m);
+            if origin % step != 0 {
+                return Err(invalid("terrain grid is not aligned to its sample spacing"));
+            }
+            for (bound, value) in bounds.iter_mut().zip([origin, end]) {
+                bound[i] = i16::try_from(value / step)
+                    .map_err(|_| invalid("terrain outside sample coordinates"))?;
+            }
+        }
+        Ok(bounds)
+    }
+
     pub fn owner(&self, point: [i16; 2], terrain: bool) -> io::Result<[u16; 2]> {
         let mut cell = [0; 2];
         let scale = if terrain { self.step_m } else { 1 };

@@ -207,6 +207,34 @@ fn moving_one_instance_preserves_identity_across_cells_and_reversible_publicatio
 }
 
 #[test]
+fn painting_and_clearing_materials_preserves_the_underlying_biome() {
+    let (_tmp, mut r) = setup();
+    let key = annotate(&mut r, None);
+    let area = json!({"shape":"samples","grid_spans":[[0,-1,1]]});
+    let paint = proposal(json!([{"op":"set_material","material":"ice","area":area,"strength":1}]));
+    r.propose(r.data.revision, &key, paint).unwrap();
+    let version = r.chosen(Scope::Candidate).unwrap();
+    assert_eq!(version.impact.as_ref().unwrap().edited_points, 3);
+    let dir = r.version(version.revision);
+    let selected = snapshot(&r, &dir.join("world"));
+    let p = selected.biomes.as_ref().unwrap().sample([0., 0.]).unwrap();
+    assert_eq!(p.material(1), Some(1.));
+    assert_eq!(p.dominant().id, "plain");
+    assert_eq!(p.overrides() & 8, 8);
+    let clear =
+        proposal(json!([{"op":"clear_override","target":{"layer":"material","area":area}}]));
+    let restored = r
+        .project
+        .compile(
+            &dir.join("source"),
+            &r.folder.join("restored"),
+            &clear.operations,
+        )
+        .unwrap();
+    assert_eq!(restored.revision, r.data.base);
+}
+
+#[test]
 fn painted_samples_and_rule_edits_use_the_same_cook_and_ordered_write_set() {
     let (_tmp, mut r) = setup();
     let a = annotate(&mut r, None);

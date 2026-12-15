@@ -25,6 +25,25 @@ pub struct WorldSource {
 }
 
 impl WorldSource {
+    /// Read only the editable centre lines for the review handoff. A missing
+    /// file denotes an empty network, just as in the full source reader.
+    pub fn read_routes(root: &Path) -> io::Result<Vec<route::Route>> {
+        let path = root.join("routes.json");
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(invalid("expected regular routes.json")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && root.is_dir() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        }
+        let mut routes: Vec<route::Route> =
+            serde_json::from_slice(&bounded(&path, route::BYTE_LIMIT)?)?;
+        routes.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        if routes.windows(2).any(|p| p[0].id == p[1].id) {
+            return Err(invalid("duplicate route ID"));
+        }
+        Ok(routes)
+    }
+
     /// Read sparse source directories. A missing layer means an empty layer.
     /// Reject unknown files so a typo cannot silently erase a region.
     pub fn read(root: &Path, grid: &Grid, limits: Limits) -> io::Result<Self> {
@@ -39,7 +58,7 @@ impl WorldSource {
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             if entry.file_name() == "routes.json" && entry.file_type()?.is_file() {
-                routes = serde_json::from_slice(&bounded(&entry.path(), route::BYTE_LIMIT)?)?;
+                routes = Self::read_routes(root)?;
                 continue;
             }
             if entry.file_name() == "biomes" && entry.file_type()?.is_dir() {
