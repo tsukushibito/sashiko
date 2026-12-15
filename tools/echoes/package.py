@@ -5,13 +5,15 @@ import re
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 
-from prepare import GAME, MOTION, ROOT, TARGET, prepare
+from prepare import GAME, MOTION, ROOT, TARGET, TREE_CATALOG_VERSION, prepare
 import desktop_package
 import package_game
+import quiver
 
 # Only ship the import code and source recipes. Never copy a local cook,
 # motion cache, model, or embedded FBX image into the distributable.
@@ -32,7 +34,8 @@ WORLD_TEXTURES = [
       ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")],
 ]
 WORLD_MESHES = [
-    "daisy", "blue", "bush", "leaves", "tips", "trunk", "crown", "boulder", "ridge",
+    "daisy", "blue", "bush", "leaves", "tips", "boulder", "ridge",
+    *quiver.MESHES,
     *[f"{key}-{level}-{part}" for key in TREE_KEYS for level in range(3)
       for part in ("wood", "leaves")],
 ]
@@ -96,6 +99,25 @@ def generation(read):
     return revision, files
 
 
+def check_tree_meshes(reader):
+    # Cooked procedural vertices carry an encoded tangent frame. The scan
+    # keeps the same full float position / normal / UV streams as the rocks.
+    for key in [*TREE_KEYS, "quiver"]:
+        parts, stride = (quiver.TARGETS, 32) if key == "quiver" else (("wood", "leaves"), 28)
+        for level, limit in enumerate((10000, 4800, 1600)):
+            triangles = 0
+            for part in parts:
+                name = f"valley/{key}-{level}-{part}.mesh"
+                with reader.open(name) as mesh:
+                    vertices, indices = struct.unpack("<II", mesh.read(8))
+                size = 8 + vertices * stride + indices * 4
+                if not vertices or not indices or indices % 3 or reader.getinfo(name).file_size != size:
+                    raise ValueError(f"invalid tree mesh {name}")
+                triangles += indices // 3
+            if triangles > limit:
+                raise ValueError(f"{key} LOD{level} exceeds {limit} triangles")
+
+
 def check(reader, expected):
     prefix = "valley/world/"
     _, files = generation(lambda path: reader.read(prefix + path))
@@ -114,12 +136,13 @@ def check(reader, expected):
             "traveller-tools/" + p for p in TRAVELLER_TOOLS}:
         raise ValueError("unexpected traveller tool set")
     trees = json.loads(reader.read("valley/trees.json"))
-    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != TREE_KEYS:
+    if trees["version"] != TREE_CATALOG_VERSION or [p["key"] for p in trees["prototypes"]] != TREE_KEYS:
         raise ValueError("unexpected tree catalog")
     for suffix, names in (("mesh", WORLD_MESHES), ("rgba", WORLD_TEXTURES)):
         if {p for p in expected if p.endswith("." + suffix)} != {
                 f"valley/{name}.{suffix}" for name in names}:
             raise ValueError(f"unexpected set of world {suffix} files")
+    check_tree_meshes(reader)
     for i in range(25):
         for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
@@ -130,6 +153,8 @@ def check(reader, expected):
                     raise ValueError(f"invalid region address {name}")
     for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
         for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
+                       "depth.vert", "shadow.frag", "depth_transformed.vert",
+                       "depth_transformed_small.vert", "depth_transformed.frag",
                        "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
                        "object_motion.vert", "object_motion.frag", "bloom_downsample.comp",
                        "post_blur.comp", "post_defocus.comp", "post_focus.comp", "post_flare.comp",

@@ -818,6 +818,14 @@ fn play(
     let camera = game
         .view
         .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
+    let config = sashiko_renderer::pipeline::StandardConfig::new(camera.extent);
+    #[cfg(feature = "capture")]
+    let config = sashiko_renderer::pipeline::StandardConfig {
+        depth_prepass: config.depth_prepass && !has("--no-depth-prepass"),
+        front_to_back: config.front_to_back && !has("--no-z-sort"),
+        batch_instances: config.batch_instances && !has("--no-instance-batching"),
+        ..config
+    };
     let (view, renderer) = scene::View::open(
         &root,
         game.world.layout(),
@@ -829,6 +837,7 @@ fn play(
         backend,
         window_config,
         camera,
+        config,
         &reconstruction,
         scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
         has("--clear-sky"),

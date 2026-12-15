@@ -40,7 +40,7 @@ pub(super) struct Palette {
     ridge: Piece,
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
-    tree: [Piece; 2],
+    quiver: Prototype,
     forest: Arc<BTreeMap<usize, Prototype>>,
     rock: Piece,
     bushes: [Piece; 3],
@@ -48,8 +48,10 @@ pub(super) struct Palette {
 impl Palette {
     pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
         for piece in self
-            .tree
+            .quiver
+            .levels
             .into_iter()
+            .flatten()
             .chain(self.bushes)
             .chain(
                 self.forest
@@ -68,7 +70,6 @@ impl Palette {
         surface: &Surface,
     ) -> (Vec<Placement>, Vec<Flower>) {
         let Self {
-            tree,
             rock: near_rock,
             ridge,
             bushes,
@@ -115,17 +116,14 @@ impl Palette {
             let t = pose(p, size, yaw);
             match kind {
                 Prop::Tree | Prop::Fir => {
-                    if let Some(instance) = prop.tree {
-                        let prototype = &self.forest[&instance.index];
-                        let [near, mid, far] = prototype.levels;
-                        for i in 0..2 {
-                            let lod = ModelLod::tree(mid[i], far[i], size.y(), prototype.radius);
-                            place(near[i], prop, t, Some(lod), 145., false);
-                        }
-                    } else {
-                        for piece in tree {
-                            place(piece, prop, t, None, 145., false);
-                        }
+                    let prototype = prop
+                        .tree
+                        .map_or(&self.quiver, |tree| &self.forest[&tree.index]);
+                    let [near, mid, far] = prototype.levels;
+                    let scale = size.x().max(size.y()).max(size.z());
+                    for i in 0..2 {
+                        let lod = ModelLod::tree(mid[i], far[i], scale, prototype.radius);
+                        place(near[i], prop, t, Some(lod), 145., false);
                     }
                 }
                 Prop::Boulder => {
@@ -192,7 +190,7 @@ impl Palette {
     pub(super) fn draw(&self, layout: &Layout, item: Placed, v: &mut Vec<RenderObject>) {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
-            Prop::Tree => &self.tree,
+            Prop::Tree => &self.quiver.levels[0],
             Prop::Fir => &self.forest[&trees::AUTHORED_FIR].levels[0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
@@ -201,9 +199,31 @@ impl Palette {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Prototype {
     levels: [[Piece; 2]; 3],
     radius: f32,
+}
+
+impl Prototype {
+    fn load(
+        lib: &mut Library,
+        folder: &Path,
+        key: &str,
+        parts: [(&str, MaterialHandle); 2],
+        read: impl Fn(&Path, &str) -> Result<(MeshData, f32)>,
+    ) -> Result<Self> {
+        let mut radius = 0f32;
+        let mut piece = |n: usize, (part, mat): (&str, MaterialHandle)| {
+            let (mesh, reach) = read(folder, &format!("{key}-{n}-{part}"))?;
+            radius = radius.max(reach);
+            lib.shape(mesh, mat)
+        };
+        let mut level =
+            |n| -> Result<[Piece; 2]> { Ok([piece(n, parts[0])?, piece(n, parts[1])?]) };
+        let levels = [level(0)?, level(1)?, level(2)?];
+        Ok(Self { levels, radius })
+    }
 }
 
 /// The region worker can only see surfaces from these two prepared worlds.
@@ -232,17 +252,8 @@ fn prototypes(
                 lib.leaf_cluster(species)?,
             ]),
         };
-        let mut radius = 0f32;
-        let mut piece = |n: usize, part: &str, mat| {
-            let (mesh, reach) = tree_model(folder, &format!("{key}-{n}-{part}"))?;
-            radius = radius.max(reach);
-            lib.shape(mesh, mat)
-        };
-        let mut level = |n| -> Result<[Piece; 2]> {
-            Ok([piece(n, "wood", wood)?, piece(n, "leaves", leaves)?])
-        };
-        let levels = [level(0)?, level(1)?, level(2)?];
-        models.insert(i, Prototype { levels, radius });
+        let parts = [("wood", wood), ("leaves", leaves)];
+        models.insert(i, Prototype::load(lib, folder, &key, parts, tree_model)?);
     }
     #[cfg(feature = "capture")]
     eprintln!("tree prototypes {}/{} prepared", models.len(), trees::COUNT);
@@ -274,9 +285,13 @@ pub(super) fn generate(
         load("leaves", "bush")?,
         load("tips", "bush")?,
     ];
-    let tree = [load("trunk", "trunk")?, load("crown", "crown")?];
     let ridge = load("ridge", "boulder")?;
     let near_rock = load("boulder", "boulder")?;
+    let parts = [
+        ("trunk", lib.paint("trunk", [1.; 3], 0.)?),
+        ("crown", lib.paint("crown", [1.; 3], 0.)?),
+    ];
+    let quiver = Prototype::load(lib, folder, "quiver", parts, quiver_model)?;
     let forest = prototypes(lib, folder, worlds)?;
     let mut world = Vec::new();
     let mut place =
@@ -458,7 +473,7 @@ pub(super) fn generate(
             ridge,
             soil: sand,
             cliff: stone,
-            tree,
+            quiver,
             forest,
             rock: near_rock,
             bushes,

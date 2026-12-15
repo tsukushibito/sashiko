@@ -489,6 +489,7 @@ impl Viewer {
             backend,
             config,
             output,
+            sashiko_renderer::pipeline::StandardConfig::new(output.extent),
             &super::resolution::Settings {
                 fxaa: true,
                 ..Default::default()

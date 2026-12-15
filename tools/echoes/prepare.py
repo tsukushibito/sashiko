@@ -14,9 +14,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import quiver
+
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 GAME = ROOT / "examples/echoes-of-the-valley"
+# Must match sashiko_vegetation::GENERATOR_VERSION, also checked when loading.
+TREE_CATALOG_VERSION = 3
 MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
@@ -24,9 +28,11 @@ from shaders import pack_agx
 import desktop_package
 
 
-def fetch(cache, offline):
+def fetch(cache, offline, only=None):
     cache.mkdir(parents=True, exist_ok=True)
     for name, (url, digest) in json.loads((GAME / "sources.json").read_text()).items():
+        if only is not None and name not in only:
+            continue
         target = cache / name
         if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
             continue
@@ -39,6 +45,13 @@ def fetch(cache, offline):
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"Source has changed: {name}")
         target.write_bytes(data)
+
+
+def write_mesh(out, name, vertices, indices):
+    with (out / (name + ".mesh")).open("wb") as f:
+        f.write(struct.pack("<II", len(vertices), indices.size))
+        vertices.tofile(f)
+        indices.astype("<u4").tofile(f)
 
 
 def primitive(cache, out, model, index, part, name):
@@ -68,10 +81,13 @@ def primitive(cache, out, model, index, part, name):
     m = rotation @ np.diag(node.get("scale", [1, 1, 1]))
     p = p @ m.T
     n = n @ np.linalg.inv(m)
-    with (out / (name + ".mesh")).open("wb") as f:
-        f.write(struct.pack("<II", len(p), len(ids)))
-        np.column_stack((p, n, uv)).astype("<f4").tofile(f)
-        ids.astype("<u4").tofile(f)
+    vertices = np.column_stack((p, n, uv)).astype("<f4")
+    if model == "quiver_tree_01":
+        for key, reduced, faces in quiver.levels(vertices, ids, name):
+            write_mesh(out, key, reduced, faces)
+            print(key, faces.size // 3, "triangles")
+        return
+    write_mesh(out, name, vertices, ids)
     if name == "boulder":
         # The far silhouette uses a spatially clustered copy of the same scan.
         _, groups = np.unique(np.rint(p * 16), axis=0, return_inverse=True)
@@ -80,10 +96,7 @@ def primitive(cache, out, model, index, part, name):
         faces = groups[ids.reshape(-1, 3)]
         valid = (faces != np.roll(faces, 1, axis=1)).all(axis=1)
         coarse = faces[valid]
-        with (out / "ridge.mesh").open("wb") as f:
-            f.write(struct.pack("<II", len(first), coarse.size))
-            np.column_stack((p[first], n[first], uv[first])).astype("<f4").tofile(f)
-            coarse.astype("<u4").tofile(f)
+        write_mesh(out, "ridge", vertices[first], coarse)
     print(name, len(ids) // 3, np.round(np.ptp(p, axis=0), 2))
 
 
@@ -118,8 +131,6 @@ def cook(cache, out):
         ("wild_rooibos_bush", 3, 1, "leaves"),
         ("wild_rooibos_bush", 3, 2, "tips"),
         ("namaqualand_boulder_02", 0, 0, "boulder"),
-        ("quiver_tree_01", 0, 0, "trunk"),
-        ("quiver_tree_01", 0, 1, "crown"),
     ]:
         primitive(cache, out, model, index, part, name)
     for source, name in [
@@ -267,7 +278,15 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
         fetch(cache, offline)
         cook(cache, out)
         region_assets(out)
-    if not ui_only or not (out / "trees.json").is_file():
+    if not ui_only or any(not (out / f"{key}.mesh").is_file() for key in quiver.MESHES):
+        if ui_only:
+            # Migrate old single-level directories from the verified local scan.
+            fetch(cache, True, {"quiver_tree_01.gltf", "quiver_tree_01.bin"})
+        for index, part in enumerate(quiver.TARGETS):
+            primitive(cache, out, "quiver_tree_01", 0, index, part)
+    catalog = out / "trees.json"
+    if (not ui_only or not catalog.is_file()
+            or json.loads(catalog.read_bytes()).get("version") != TREE_CATALOG_VERSION):
         trees(out, offline)
     letters(out)
     effects(out)

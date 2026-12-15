@@ -333,7 +333,11 @@ impl Library {
             p.textures.base_color = Some(texture.into());
             if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
                 p.textures.normal = Some(n.snapshot().clone().into());
-                p.factors.normal_scale = 0.65;
+                p.factors.normal_scale = if name.ends_with("-bark") {
+                    sashiko_vegetation::cooked::BARK_NORMAL_SCALE as f32
+                } else {
+                    0.65
+                };
             }
             if let Some(m) = self.maps.images.get(format!("{name}-orm").as_str()) {
                 p.textures.orm = Some(m.snapshot().clone().into());
@@ -418,6 +422,7 @@ impl View {
         backend: RuntimeConfig,
         window_config: WindowRendererConfig,
         camera: CameraView,
+        mut config: StandardConfig,
         reconstruction: &super::resolution::Settings,
         mut post: Post,
         clear_sky: bool,
@@ -455,9 +460,9 @@ impl View {
         let mut meshes = Meshes::new(MeshCapacity {
             // One water mesh per version. Tree meshes (3 LODs, trunk and
             // foliage) are shared, terrain tiles belong to each version.
-            meshes: 132
+            meshes: 130
                 + 1
-                + trees::COUNT * 3 * 2
+                + (trees::COUNT + 1) * 3 * 2
                 + if cfg!(feature = "review") { 25 + 1 } else { 0 },
             retired_mesh_versions: stream::SLOTS,
         })?;
@@ -470,7 +475,6 @@ impl View {
         #[cfg(not(feature = "review"))]
         let output_fxaa = fxaa;
         let output = SdrOutput::display(output_fxaa);
-        let mut config = StandardConfig::new(camera.extent);
         config.fxaa = output_fxaa;
         config.display = Some(CameraDisplay {
             curve: ToneCurve::AgX,

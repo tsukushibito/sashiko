@@ -412,23 +412,39 @@ pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
 }
 
 pub fn tree_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
-    let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
-    // Bound each prototype about the root, including the full extent of
-    // the leaf cards. Rotation about the trunk does not change this radius.
-    let mut squared = 0f32;
-    let mesh = decode_mesh(&raw, None, |bytes| {
+    measured_model(folder, name, |bytes| {
         let v = sashiko_vegetation::cooked::decode(bytes)?;
-        let p = Vec3::from_array(v.position.into());
-        squared = squared.max(p.dot(p));
         Ok(PbrVertex::new(
             v.position.into(),
             v.normal.into(),
             v.tangent,
             v.uv,
         )?)
+    })
+}
+
+pub fn quiver_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
+    measured_model(folder, name, generic_vertex)
+}
+
+fn measured_model<const STRIDE: usize>(
+    folder: &Path,
+    name: &str,
+    decode: impl Fn(&[u8; STRIDE]) -> Result<PbrVertex>,
+) -> Result<(MeshData, f32)> {
+    let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
+    // Bound all levels about the root, including the full extent of the
+    // leaf cards. Rotation about the trunk does not change this radius.
+    let mut squared = 0f32;
+    let mesh = decode_mesh(&raw, None, |bytes| {
+        let vertex = decode(bytes)?;
+        let p = Vec3::from_array(vertex.position());
+        squared = squared.max(p.dot(p));
+        Ok(vertex)
     })?;
     Ok((mesh, squared.sqrt()))
 }
+
 pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<MeshData> {
     use std::io::Read;
     let mut file = std::fs::File::open(folder.join(format!("{name}.mesh")))?;
