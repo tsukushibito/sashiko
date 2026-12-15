@@ -16,6 +16,7 @@ use sashiko_renderer::{
 mod budget;
 mod flowers;
 mod retirement;
+pub(super) use budget::PLACEMENT_BYTES;
 #[cfg(feature = "capture")]
 use budget::TILE;
 use budget::{Admission, IO, Turn, Work};

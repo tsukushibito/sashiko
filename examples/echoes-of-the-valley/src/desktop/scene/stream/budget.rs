@@ -9,6 +9,7 @@ pub(super) const IO: u64 = (8 * 2 + ALBEDO + 4 + DIFFUSE + SPECULAR + WEIGHTS) a
 // Admission remains conservative for every valid world. The actual device
 // reservation is specialized once to the loaded pair of world revisions.
 const PLANTS: [[usize; 2]; 3] = plant_sizes(world::Population {
+    parts: 0,
     prop_draws: 0, // only grass and flower meshes use the tile pool
     grass: world::TUFTS,
     flowers: world::CLUSTERS,
@@ -20,8 +21,11 @@ const GPU: u64 = ((2601 * 2 + PLANTS[0][0] + PLANTS[1][0] + PLANTS[2][0]) * VERT
     + ALBEDO
     + DIFFUSE
     + SPECULAR) as u64;
+// The existing 2 MiB host allowance covers the persistent prop list
+// and another MiB of patch assembly scratch and landmark flowers.
+pub(in crate::desktop::scene) const PLACEMENT_BYTES: usize = MIB as usize;
 pub(super) const TILE: StreamCost = StreamCost {
-    cpu_bytes: GPU + 2 * 1024 * 1024,
+    cpu_bytes: GPU + MIB + PLACEMENT_BYTES as u64,
     gpu_bytes: GPU,
     io_bytes: 0,
     upload_bytes: 0,

@@ -68,6 +68,101 @@ pub(crate) fn walk(layout: crate::valley::Layout, z: f32) -> io::Result<()> {
     Ok(())
 }
 
+fn write_prototypes(assets: &std::path::Path) -> io::Result<()> {
+    // The headless project only needs the catalog of trunk radii. The GPU
+    // review runs with the actual cooked prototypes.
+    let prototypes = crate::valley::trees::sample_prototypes();
+    std::fs::write(
+        assets.join("trees.json"),
+        serde_json::to_vec(
+            &serde_json::json!({"version":crate::valley::trees::CATALOG_VERSION, "prototypes":prototypes}),
+        )?,
+    )
+}
+
+pub(crate) fn dense_forest(assets: &std::path::Path) -> io::Result<crate::valley::Layout> {
+    let project = checkout();
+    let mut source = WorldSource::read(&project.source(), &project.grid, project.limits)?;
+    let biomes = source.biomes.as_mut().unwrap();
+    for (name, density) in [("tree", 0.056), ("fir", 0.104)] {
+        let rule = biomes.catalog.rules.get_mut(name).unwrap();
+        rule.candidates_per_m2 = 0.25;
+        rule.spacing_m = 2.25;
+        rule.cluster_m = None;
+        for (id, biome) in &mut biomes.definitions {
+            if !matches!(id.as_str(), "desert" | "snowfield") {
+                biome.scatter.insert(name.into(), density);
+            }
+        }
+    }
+    let revision =
+        world::bake(&source)?.cook(&project.grid, project.limits, &assets.join("world"))?;
+    write_prototypes(assets)?;
+    let (current, layout) = world::open(assets)?;
+    assert_eq!(current, revision);
+    Ok(layout)
+}
+
+#[test]
+fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
+    use crate::valley::{Layout, Prop, Valley, at, cell};
+    use sashiko::physics::Bodies;
+
+    let stage = Stage::new(&std::env::temp_dir())?;
+    let layout = dense_forest(stage.path())?;
+    let mut valley = Valley::new();
+    let center = at([-100., 100.]);
+    // Original empty loads may still be in flight when the new layout arrives.
+    valley.prefetch(center);
+    valley.set_layout(layout.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while valley.published < 9 {
+        valley.update(center, 0);
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let mut trunks = 0;
+    for i in [10, 11, 12, 15, 16, 17, 20, 21, 22] {
+        let r = cell(i);
+        let props = &valley.surface(r).unwrap().props;
+        let expected = layout
+            .generated(r)
+            .filter(|(_, rule)| !rule.ground_cover)
+            .count();
+        assert_eq!(props.len(), expected);
+        trunks += props
+            .iter()
+            .filter(|p| matches!(p.kind, Prop::Tree | Prop::Fir))
+            .count();
+    }
+    assert!(trunks > 2048, "exercise the old physics limit: {trunks}");
+    let budget = layout.landscape.as_ref().unwrap().peak();
+    assert!(budget.prop_draws >= trunks * 4);
+    assert!(budget.parts >= valley.surface(cell(16)).unwrap().props.len());
+    let trunk = valley
+        .surface(cell(16))
+        .unwrap()
+        .props
+        .iter()
+        .skip(64)
+        .find(|p| p.tree.is_some())
+        .copied()
+        .unwrap();
+    let hits_trunk = |v: &Valley| {
+        let top = trunk.position + Vec3::Y * (2. * trunk.size.y());
+        v.physics
+            .ray(top + Vec3::Y, -Vec3::Y * 1.5, Bodies::Fixed)
+            .is_some()
+    };
+    assert!(hits_trunk(&valley));
+    // All old and new leases must fit. No stale collider may survive retirement.
+    valley.set_layout(Layout::default()).unwrap();
+    assert!(!hits_trunk(&valley));
+    valley.set_layout(layout).unwrap();
+    assert!(hits_trunk(&valley));
+    Ok(())
+}
+
 #[test]
 fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     let project = checkout();
@@ -88,15 +183,7 @@ fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
     let both = compile("both", &project.source(), &[road(190.), river(158.)])?;
     let assets = root.join("both");
     let source = assets.join("source");
-    // The headless project only needs the catalog of trunk radii. The GPU
-    // review runs this walk with the actual cooked prototypes.
-    let prototypes = crate::valley::trees::sample_prototypes();
-    std::fs::write(
-        assets.join("trees.json"),
-        serde_json::to_vec(
-            &serde_json::json!({"version":crate::valley::trees::CATALOG_VERSION, "prototypes":prototypes}),
-        )?,
-    )?;
+    write_prototypes(&assets)?;
     let (revision, layout) = world::open(&assets)?;
     assert_eq!(revision, both);
     let land = layout.landscape.as_ref().unwrap();

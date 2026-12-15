@@ -22,8 +22,9 @@ pub const AMBIENT: StreamMemory = StreamMemory::new(AMBIENT_PCM + AMBIENT_FILE, 
 // See profile_collision_loads. A drawing job can outlive its physics tile;
 // charge the whole generation conservatively until its last surface is dropped.
 // Round the measured preparation + installation to 1 MiB and leave
-// 256 KiB for authored data and variation across terrains.
-pub const COLLISION: StreamMemory = StreamMemory::new(MIB + 256 * KIB, 0);
+// a separate allowance for generated scenery and its collider handles.
+pub(crate) const SCENERY_BYTES: usize = 256 * KIB as usize;
+pub const COLLISION: StreamMemory = StreamMemory::new(MIB + SCENERY_BYTES as u64, 0);
 // A footprint can straddle four adjacent collision cells.
 pub const FLOOR: StreamMemory = StreamMemory::new(4 * COLLISION.cpu_bytes, 0);
 pub const FLOWER_LIMIT: StreamMemory = StreamMemory::new(14 * MIB, 12 * MIB);

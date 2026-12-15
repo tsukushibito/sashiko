@@ -1,9 +1,16 @@
 use super::*;
 
-// Each resident cell fits the peak draw count. The 450 trail and 480 landmark
-// flowers are split by region and can never exceed their combined total.
-pub(super) fn instances(peak: world::Population) -> usize {
-    peak.prop_draws * crate::streaming::CELLS + 930
+pub(super) fn instances(peak: world::Population) -> Result<usize> {
+    let bytes = peak.parts * size_of::<Placement>();
+    if bytes > stream::PLACEMENT_BYTES {
+        return Err(format!(
+            "scenery patch needs {bytes} bytes, available {}",
+            stream::PLACEMENT_BYTES
+        )
+        .into());
+    }
+    // The 450 trail and 480 landmark flowers are split across the world.
+    Ok(peak.prop_draws + 930)
 }
 pub(super) struct Flower {
     pub pos: Vec3,
@@ -44,7 +51,11 @@ impl Palette {
             .tree
             .into_iter()
             .chain(self.bushes)
-            .chain(self.forest.values().flatten().flatten().copied())
+            .chain(
+                self.forest
+                    .values()
+                    .flat_map(|p| p.levels.into_iter().flatten()),
+            )
             .chain([self.rock, self.ridge])
         {
             v.push(piece.object(Transform::IDENTITY))
@@ -64,7 +75,7 @@ impl Palette {
             ..
         } = *self;
         let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
-        let mut world = Vec::with_capacity(surface.props.len() * 3);
+        let mut world = Vec::with_capacity(surface.layout.population(r).parts);
         let mut place = |piece: Piece,
                          prop: &Scenery,
                          transform: Transform,
@@ -105,9 +116,10 @@ impl Palette {
             match kind {
                 Prop::Tree | Prop::Fir => {
                     if let Some(instance) = prop.tree {
-                        let [near, mid, far] = self.forest[&instance.index];
+                        let prototype = &self.forest[&instance.index];
+                        let [near, mid, far] = prototype.levels;
                         for i in 0..2 {
-                            let lod = ModelLod::tree(mid[i], far[i], size.y());
+                            let lod = ModelLod::tree(mid[i], far[i], size.y(), prototype.radius);
                             place(near[i], prop, t, Some(lod), 145., false);
                         }
                     } else {
@@ -181,7 +193,7 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.tree,
-            Prop::Fir => &self.forest[&trees::AUTHORED_FIR][0],
+            Prop::Fir => &self.forest[&trees::AUTHORED_FIR].levels[0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
         };
@@ -189,7 +201,10 @@ impl Palette {
     }
 }
 
-type Prototype = [[Piece; 2]; 3];
+struct Prototype {
+    levels: [[Piece; 2]; 3],
+    radius: f32,
+}
 
 /// The region worker can only see surfaces from these two prepared worlds.
 /// Load the union at scene creation. Editing may place the default fir at
@@ -217,13 +232,17 @@ fn prototypes(
                 lib.leaf_cluster(species)?,
             ]),
         };
-        let mut level = |n: usize| -> Result<[Piece; 2]> {
-            Ok([
-                lib.shape(tree_model(folder, &format!("{key}-{n}-wood"))?, wood)?,
-                lib.shape(tree_model(folder, &format!("{key}-{n}-leaves"))?, leaves)?,
-            ])
+        let mut radius = 0f32;
+        let mut piece = |n: usize, part: &str, mat| {
+            let (mesh, reach) = tree_model(folder, &format!("{key}-{n}-{part}"))?;
+            radius = radius.max(reach);
+            lib.shape(mesh, mat)
         };
-        models.insert(i, [level(0)?, level(1)?, level(2)?]);
+        let mut level = |n| -> Result<[Piece; 2]> {
+            Ok([piece(n, "wood", wood)?, piece(n, "leaves", leaves)?])
+        };
+        let levels = [level(0)?, level(1)?, level(2)?];
+        models.insert(i, Prototype { levels, radius });
     }
     #[cfg(feature = "capture")]
     eprintln!("tree prototypes {}/{} prepared", models.len(), trees::COUNT);

@@ -180,22 +180,20 @@ pub struct Surface {
 }
 impl Surface {
     fn build(r: RegionId, layout: Arc<Layout>, lease: Lease) -> Self {
-        let props = layout
-            .generated(r)
-            .filter_map(|(item, rule)| {
-                let kind = Prop::from_asset(&rule.asset)?;
-                let [x, z] = item.xz;
-                let tree = layout.landscape.as_ref()?.trees.tree(item.id);
-                Some(Scenery {
-                    tree,
-                    id: item.id,
-                    kind,
-                    position: Vec3::new(x, layout.height(x, z), z),
-                    size: Vec3::ONE * item.scale,
-                    yaw: tree.map_or(item.yaw, |t| t.yaw),
-                })
+        let mut props = Vec::with_capacity(layout.population(r).props);
+        props.extend(layout.generated(r).filter_map(|(item, rule)| {
+            let kind = Prop::from_asset(&rule.asset)?;
+            let [x, z] = item.xz;
+            let tree = layout.landscape.as_ref()?.trees.tree(item.id);
+            Some(Scenery {
+                tree,
+                id: item.id,
+                kind,
+                position: Vec3::new(x, layout.height(x, z), z),
+                size: Vec3::ONE * item.scale,
+                yaw: tree.map_or(item.yaw, |t| t.yaw),
             })
-            .collect();
+        }));
         Self {
             lease,
             grid: grid(r, &layout),
@@ -239,6 +237,45 @@ impl Terrain {
         }
     }
 }
+
+fn landmarks(mut add: impl FnMut(Vec3, Vec3)) {
+    monuments(&mut add);
+    add(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
+}
+
+fn landmark_count() -> usize {
+    static COUNT: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+        let mut count = 0;
+        landmarks(|_, _| count += 1);
+        count
+    });
+    *COUNT
+}
+
+// One lift and one gate. A replacement can coexist with the old terrain,
+// including its entire share of landmarks, authored props and generated boxes.
+// Twice the larger layout covers every mix during a multi-region switch.
+fn collision_capacity(generated: usize) -> PhysicsCapacity {
+    PhysicsCapacity::queries(2 + 2 * (CELLS + landmark_count() + MAX_PLACEMENTS + generated))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutError {
+    Busy,
+    Physics(PhysicsError),
+}
+
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => sashiko::regions::StreamReserveError::Busy.fmt(f),
+            Self::Physics(e) => write!(f, "failed to reserve valley collision storage: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
 struct Tile {
     paths: Option<sashiko::space::NavMesh>,
     bodies: Vec<BodyId>,
@@ -266,7 +303,8 @@ impl Tile {
             collision,
             paths,
         } = terrain.current(r, layout);
-        let mut bodies = vec![collision?.install(physics)?.0];
+        let mut bodies = Vec::with_capacity(1 + landmark_count() + layout.population(r).colliders);
+        bodies.push(collision?.install(physics)?.0);
         let mut collider = |center: Vec3, half: Vec3| {
             if id(center) == r {
                 bodies.push(
@@ -277,8 +315,7 @@ impl Tile {
                 );
             }
         };
-        monuments(&mut collider);
-        collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
+        landmarks(&mut collider);
         for &Scenery {
             kind,
             tree,
@@ -352,7 +389,7 @@ impl Valley {
         // authored placements, and overlapping old/new tiles during edits.
         let mut physics = PhysicsWorld::prepare(PhysicsConfig {
             gravity: Vec3::ZERO,
-            capacity: PhysicsCapacity::queries(2048),
+            capacity: collision_capacity(0),
             ..Default::default()
         })
         .expect("valley collision storage");
@@ -398,18 +435,21 @@ impl Valley {
     }
     /// Reserve every replacement before touching the live world. A busy pool
     /// leaves both the old floor and the editable layout intact.
-    pub fn set_layout(
-        &mut self,
-        layout: Layout,
-    ) -> Result<(), sashiko::regions::StreamReserveError> {
+    pub fn set_layout(&mut self, layout: Layout) -> Result<(), LayoutError> {
         let mut replacements: [Option<Lease>; CELLS] = std::array::from_fn(|_| None);
         for ((r, _), slot) in self.regions.resident().zip(&mut replacements) {
             if self.layout.changed(&layout, r.region()) {
-                *slot = Some(
-                    self.streams
-                        .terrain()
-                        .ok_or(sashiko::regions::StreamReserveError::Busy)?,
-                );
+                *slot = Some(self.streams.terrain().ok_or(LayoutError::Busy)?);
+            }
+        }
+        // No live floor or body has been changed. A failed grow releases the
+        // tentative leases, and reserve preserves all previous physics handles.
+        if let Some(scene) = &layout.landscape {
+            let required = collision_capacity(scene.census.colliders);
+            if required.bodies > self.physics.config().capacity.bodies {
+                self.physics
+                    .reserve(required)
+                    .map_err(LayoutError::Physics)?;
             }
         }
         let layout = Arc::new(layout);
@@ -580,6 +620,11 @@ mod tests {
     #[ignore = "run alone to isolate process-wide allocation counters"]
     fn profile_collision_loads() {
         use sashiko_renderer::core::measurement::Snapshot;
+        #[cfg(feature = "review-cli")]
+        let stage = sashiko_world_review::storage::Stage::new(&std::env::temp_dir()).unwrap();
+        #[cfg(feature = "review-cli")]
+        let layout = Arc::new(world::authoring::dense_forest(stage.path()).unwrap());
+        #[cfg(not(feature = "review-cli"))]
         let layout = Arc::<Layout>::default();
         let mut largest = [0u64; 2];
         let streams = Streams::new();
@@ -596,7 +641,7 @@ mod tests {
             let r = cell(i);
             let mut physics = PhysicsWorld::prepare(PhysicsConfig {
                 gravity: Vec3::ZERO,
-                capacity: PhysicsCapacity::queries(2048),
+                capacity: collision_capacity(layout.population(r).colliders),
                 ..Default::default()
             })
             .unwrap();

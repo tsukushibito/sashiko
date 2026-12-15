@@ -248,13 +248,12 @@ impl Session {
     }
     fn sync_view(&mut self) -> Result<()> {
         let g = &self.app.game;
-        self.renderer.set_camera(
-            g.view
-                .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?
-                .camera,
-        );
+        let camera = g
+            .view
+            .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?;
+        self.renderer.set_camera(camera.camera);
         self.view
-            .sync(g, &mut self.menu, &mut self.renderer, self.size[1])?;
+            .sync(g, &mut self.menu, &mut self.renderer, camera)?;
         #[cfg(all(feature = "qa", feature = "capture"))]
         if self.media.is_some() {
             return Ok(());

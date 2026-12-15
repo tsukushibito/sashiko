@@ -73,6 +73,13 @@ pub struct Layout {
     terrain: TerrainEdits,
 }
 impl Layout {
+    pub(crate) fn population(&self, r: RegionId) -> world::Cell {
+        self.landscape
+            .as_ref()
+            .map_or(world::Cell::default(), |scene| {
+                scene.census.cells[(r.x + r.z * 5) as usize]
+            })
+    }
     pub fn generated(
         &self,
         r: RegionId,
@@ -358,7 +365,7 @@ mod tests {
         next.sculpt([50., 190.], 8., 3., Brush::Lower).unwrap();
         // Enough room for just one side of the seam must change neither side.
         use crate::streaming::{COLLISION, Kind};
-        use sashiko::regions::{StreamMemory, StreamReserveError};
+        use sashiko::regions::StreamMemory;
         let usage = valley.streams().usage();
         let leave_one = usage.limit.cpu_bytes - usage.reserved.cpu_bytes - COLLISION.cpu_bytes;
         let pressure = valley
@@ -371,10 +378,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(
-            valley.set_layout(next.clone()),
-            Err(StreamReserveError::Busy)
-        );
+        assert_eq!(valley.set_layout(next.clone()), Err(LayoutError::Busy));
         assert!(Arc::ptr_eq(&before, valley.surface(a).unwrap()));
         check(&valley, 2.);
         drop(pressure);

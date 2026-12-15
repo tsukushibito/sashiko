@@ -315,7 +315,8 @@ impl WindowGame<Controls3d> for Viewer {
         self.game.clock = self.pose.tick;
         self.game.player = Vec3::new(self.pose.eye[0], 0., self.pose.eye[2]);
         self.game.world.update(self.game.player, self.game.clock);
-        let view = camera(self.pose)?.camera;
+        let camera = camera(self.pose)?;
+        let view = camera.camera;
         if self.ready == 0 {
             // A restored view or version must not inherit the previous
             // viewpoint's vegetation LOD history, even for resident blocks.
@@ -329,14 +330,9 @@ impl WindowGame<Controls3d> for Viewer {
             .as_mut()
             .ok_or("review pipeline is not active")?;
         state.terrain_only = self.pose.terrain_only;
-        state.fov_y = self.pose.fov_y;
         state.after = self.after;
-        self.view.sync(
-            &self.game,
-            &mut self.menu,
-            &mut self.renderer,
-            self.pose.extent[1],
-        )?;
+        self.view
+            .sync(&self.game, &mut self.menu, &mut self.renderer, camera)?;
         // The terrain morph counter decreases after building a draw. Require
         // another stable draw with zero morph before allowing the readback.
         self.ready = if self.view.settled(&self.game, &self.menu) {

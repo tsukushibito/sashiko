@@ -35,6 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod forest;
 mod lod;
 use lod::{LodView, ModelLod, fade};
 mod actors;
@@ -67,6 +68,14 @@ struct Placement {
     far: f32,
     sway: bool,
 }
+fn shadows() -> ShadowSettings {
+    ShadowSettings {
+        resolution: 1536,
+        distance: 92.,
+        ..Default::default()
+    }
+}
+
 struct Maps {
     images: BTreeMap<&'static str, ManagedImage>,
     environment: EnvironmentMaps,
@@ -383,7 +392,6 @@ pub struct View {
 #[cfg(feature = "review")]
 pub struct Review {
     picks: Vec<(u64, usize)>,
-    pub fov_y: f32,
     pub terrain_only: bool,
     pub after: bool,
     alternate: [Option<RenderObject>; 25],
@@ -423,9 +431,9 @@ impl View {
         let peak = worlds
             .into_iter()
             .flatten()
-            .map(|s| s.peak)
+            .map(|s| s.peak())
             .fold(world::Population::default(), world::Population::union);
-        let instances = landscape::instances(peak);
+        let instances = landscape::instances(peak)?;
         let shaders = folder.join("shaders");
         let read = |n: &str| {
             std::fs::read(
@@ -459,11 +467,7 @@ impl View {
             mode: ExposureMode::Fixed(-13.),
             compensation_ev: 0.,
         });
-        config.shadows = Some(ShadowSettings {
-            resolution: 1536,
-            distance: 92.,
-            ..Default::default()
-        });
+        config.shadows = Some(shadows());
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let canvas = FrameCanvas::import(
@@ -610,7 +614,6 @@ impl View {
             Some(Review {
                 water,
                 picks: Vec::with_capacity(instances),
-                fov_y: super::VERTICAL_FOV,
                 terrain_only: false,
                 after: false,
                 alternate,
@@ -686,12 +689,20 @@ impl View {
         self.cover.retry_transfer(g, &mut self.lib, renderer)
     }
 
+    fn sunlight(&self, menu: &super::Menu) -> Sun {
+        if menu.page == super::Page::Title {
+            self.title_sun
+        } else {
+            self.sun
+        }
+    }
+
     pub fn sync(
         &mut self,
         g: &Game,
         menu: &mut super::Menu,
         renderer: &mut WindowRenderer,
-        height: u32,
+        camera: CameraView,
     ) -> Result<()> {
         let focus = menu.focus(g);
         let high = menu.settings.high;
@@ -704,11 +715,17 @@ impl View {
             self.cover.inspect(g, e);
             e.labels(g.world.layout());
         }
+        let view = LodView::new(
+            g,
+            focus,
+            camera,
+            high,
+            self.sunlight(menu),
+            #[cfg(feature = "review")]
+            self.review.is_some(),
+        );
         let v = &mut self.visible;
         v.clear();
-        let view = LodView::new(g, focus, height, high);
-        #[cfg(feature = "review")]
-        let view = view.for_review(height, self.review.as_ref());
         #[cfg(feature = "review")]
         let terrain_only = self.review.as_ref().is_some_and(|s| s.terrain_only);
         #[cfg(not(feature = "review"))]
@@ -801,11 +818,7 @@ impl View {
         menu: &super::Menu,
     ) -> Result<()> {
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
-            .with_sun(if menu.page == super::Page::Title {
-                self.title_sun
-            } else {
-                self.sun
-            })
+            .with_sun(self.sunlight(menu))
             .with_bounds(self.bounds);
         scene.environment = Some(
             self.cover
