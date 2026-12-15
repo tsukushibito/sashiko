@@ -59,6 +59,10 @@ pub struct MaterialFactors {
     pub alpha_cutoff: f32,
     pub alpha_mode: AlphaMode,
     pub double_sided: bool,
+    /// Masked, two-sided sprays with outward canopy normals. The linear normal
+    /// texture contains tangent XY, occlusion and sun transmission (RGBA).
+    /// Leaves use scalar roughness and albedo-tinted studio fill, no ORM/emission maps.
+    pub leaf_cluster: bool,
     pub normal_encoding: NormalEncoding,
 }
 
@@ -76,6 +80,7 @@ impl Default for MaterialFactors {
             alpha_cutoff: 0.5,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
+            leaf_cluster: false,
             normal_encoding: NormalEncoding::Xyz,
         }
     }
@@ -122,6 +127,7 @@ impl MaterialFactors {
                 _ => return Err(GraphError::invalid_input("invalid normal encoding")),
             },
             double_sided: u32::from_le_bytes(block[13]) != 0,
+            leaf_cluster: diffuse & 8 != 0,
         };
         if factors.encode()? != *bytes {
             return Err(GraphError::invalid_input(
@@ -149,6 +155,16 @@ impl MaterialFactors {
         {
             return Err(GraphError::invalid_input("invalid PBR material factors"));
         }
+        if self.leaf_cluster
+            && (!self.double_sided
+                || self.alpha_mode != AlphaMode::Mask
+                || self.normal_encoding != NormalEncoding::Xy
+                || self.metallic != 0.)
+        {
+            return Err(GraphError::invalid_input(
+                "leaf clusters require two-sided, masked dielectric and packed XY detail",
+            ));
+        }
         let floats = self
             .base_color
             .into_iter()
@@ -172,6 +188,7 @@ impl MaterialFactors {
                 u32::from(self.double_sided),
                 self.normal_encoding as u32,
                 self.diffuse_model as u32
+                    | (u32::from(self.leaf_cluster) << 3)
                     | self
                         .diffuse_roughness
                         .map_or(0, |r| 4 | (((r * 65535.).round() as u32) << 8)),
@@ -405,6 +422,47 @@ mod tests {
             .encode()
             .is_err()
         );
+    }
+
+    #[test]
+    fn leaf_transfer_is_opt_in_and_cannot_override_a_regular_two_sided_surface() {
+        let factors = MaterialFactors {
+            double_sided: true,
+            alpha_mode: AlphaMode::Mask,
+            normal_encoding: NormalEncoding::Xy,
+            ..Default::default()
+        };
+        let mut bytes = factors.encode().unwrap();
+        assert!(!MaterialFactors::decode(&bytes).unwrap().leaf_cluster);
+        let leaf = MaterialFactors {
+            leaf_cluster: true,
+            ..factors
+        };
+        bytes[60] |= 8;
+        assert_eq!(leaf.encode().unwrap(), bytes);
+        assert!(MaterialFactors::decode(&bytes).unwrap().leaf_cluster);
+        for invalid in [
+            MaterialFactors {
+                double_sided: false,
+                ..leaf
+            },
+            MaterialFactors {
+                alpha_mode: AlphaMode::Blend,
+                ..leaf
+            },
+            MaterialFactors {
+                normal_encoding: NormalEncoding::Xyz,
+                ..leaf
+            },
+            MaterialFactors {
+                metallic: 1.,
+                ..leaf
+            },
+        ] {
+            assert!(invalid.encode().is_err());
+        }
+        bytes[60] |= 16;
+        assert!(MaterialFactors::decode(&bytes).is_err());
     }
 
     #[test]

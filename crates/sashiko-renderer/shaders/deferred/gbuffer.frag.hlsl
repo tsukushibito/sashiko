@@ -36,9 +36,13 @@ GBuffer main(PixelInput input) {
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
+    // Evaluate derivatives before the alpha/LOD discards.
+    float3 plane = unit_or(cross(ddx(input.world_position), ddy(input.world_position)), float3(0,0,0));
     float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
     Surface surface = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing).surface;
+    leaf_receiver(surface, plane, camera.light_color.w > 0.0
+        ? -camera.camera_forward_blend.xyz : camera.eye.xyz - input.world_position);
     apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, lightmap_grad, input.world_position
 #ifdef INDIRECT_SHADOW
         , input.pixel.xyz
@@ -57,6 +61,10 @@ GBuffer main(PixelInput input) {
     result.emissive_occlusion = float4(min(surface.emissive * scene_gain(camera.light_color.w), 65504.0), surface.occlusion);
     uint r = uint(round(saturate(surface.diffuse_roughness)*65535.0));
     uint reflection = (surface.lightmapped_reflection ? 128u : 0u) + uint(round((1.0 - surface.sky_visibility) * 127.0));
-    result.diffuse_parameters = float4(surface.diffuse_model, r & 255u, r >> 8u, reflection) / 255.0;
+    // Preserve the diffuse model in bits 0..1. Leaf flag and transmission
+    // occupy the remaining bits of this existing UNORM8 channel.
+    uint policy = surface.diffuse_model | (surface.leaf_cluster
+        ? (4u | (uint(round(surface.transmission * 31.0)) << 3u)) : 0u);
+    result.diffuse_parameters = float4(policy, r & 255u, r >> 8u, reflection) / 255.0;
     return result;
 }

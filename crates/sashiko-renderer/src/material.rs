@@ -97,6 +97,26 @@ pub struct PbrParams {
 }
 
 impl PbrParams {
+    /// Alpha-tested leaf clusters. UVs and tangents must match both atlases.
+    /// Detail is linear RGBA (normal X/Y, occlusion, transmission).
+    pub fn leaf_cluster(base: MaterialTexture, detail: MaterialTexture, cutoff: f32) -> Self {
+        let mut params = Self {
+            factors: MaterialFactors {
+                alpha_mode: AlphaMode::Mask,
+                double_sided: true,
+                leaf_cluster: true,
+                normal_encoding: pbr::NormalEncoding::Xy,
+                roughness: 0.84,
+                alpha_cutoff: cutoff,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        params.textures.base_color = Some(base);
+        params.textures.normal = Some(detail);
+        params
+    }
+
     /// Start with the standard dielectric and override its linear base color.
     pub fn color(base_color: [f32; 4]) -> Self {
         Self {
@@ -167,6 +187,20 @@ impl PbrMaterial {
                 .is_some_and(MaterialTexture::is_virtual_bc5)
         {
             params.factors.normal_encoding = pbr::NormalEncoding::Xy;
+        }
+        if params.factors.leaf_cluster
+            && (params.textures.base_color.is_none()
+                || params
+                    .textures
+                    .normal
+                    .as_ref()
+                    .is_none_or(MaterialTexture::is_virtual_bc5)
+                || params.textures.orm.is_some()
+                || params.textures.emissive.is_some())
+        {
+            return Err(GraphError::invalid_input(
+                "leaf clusters require only color and RGBA detail atlases",
+            ));
         }
         let encoded = params.factors.encode()?;
         Self::from_source(
