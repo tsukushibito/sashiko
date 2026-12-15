@@ -1,8 +1,8 @@
 use super::{RATE, Result, trial::Trial};
 use sashiko::{
     animation::{
-        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, LegChain, LocalBuffer,
-        MotionSet, PlantSettings, PoseClip, PoseWorkspace, RootMotion,
+        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, FootTarget, LegChain,
+        LocalBuffer, MotionSet, PlantSettings, PoseClip, PoseWorkspace, RootMotion,
     },
     math::{Pose3, Vec3},
     physics::{Bodies, BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
@@ -218,7 +218,7 @@ impl<'a> Actor<'a> {
             if phase < window.start {
                 support.pose.translation = support.pose.translation - self.stride;
             }
-            Some(support)
+            Some(FootTarget::Plant(support))
         })?;
         Ok(())
     }

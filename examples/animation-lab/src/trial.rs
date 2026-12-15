@@ -2,7 +2,9 @@
 //! is fixed before playback. Physics always owns the resulting position.
 use crate::{RATE, Result, lab::Actor};
 use sashiko::{
-    animation::{FootSupport, LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits},
+    animation::{
+        FootSupport, FootTarget, LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits,
+    },
     math::{Pose3, Rotation3, Vec3},
     physics::{Bodies, CapsuleMotor, PhysicsWorld},
 };
@@ -187,7 +189,7 @@ impl<'a> Trial<'a> {
                     t == self.end || contacts[leg].contains(phase)
                 };
                 if planted {
-                    FootSupport::cast(world, point, 0.4, 0.4)
+                    FootSupport::cast(world, point, 0.4, 0.4).map(FootTarget::Plant)
                 } else {
                     None
                 }

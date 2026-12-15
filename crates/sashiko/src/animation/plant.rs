@@ -54,6 +54,16 @@ pub struct FootSupport<K> {
     pub normal: Vec3,
 }
 
+/// A flat sole can lock to a surface. During heel strike and toe-off the
+/// animated foot must still roll and travel relative to that surface.
+#[derive(Clone, Copy)]
+pub enum FootTarget<K> {
+    Plant(FootSupport<K>),
+    /// Signed displacement along actor Y in metres, limited to the lock
+    /// distance and the leg's reach. Applies for one tick without an anchor.
+    Lift(f32),
+}
+
 #[cfg(feature = "physics")]
 impl FootSupport<crate::physics::ColliderId> {
     pub fn cast(
@@ -138,6 +148,7 @@ struct Leg<K> {
     rest_rotation: Quat,
     anchor: Option<Anchor<K>>,
     lift: u16,
+    height: f32,
     // Cached correction fades after lift-off. Never chase a stale body.
     offset: V,
     turn: Quat,
@@ -216,6 +227,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 rest_rotation,
                 anchor: None,
                 lift: 0,
+                height: 0.,
                 offset: V::ZERO,
                 turn: Quat::IDENTITY,
                 result: PlantedFoot::default(),
@@ -249,6 +261,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
         for leg in &mut self.legs {
             leg.anchor = None;
             leg.lift = 0;
+            leg.height = 0.;
             leg.offset = V::ZERO;
             leg.turn = Quat::IDENTITY;
             leg.result = PlantedFoot::default();
@@ -262,7 +275,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
         &mut self,
         pose: &mut PoseWorkspace,
         actor: Pose3,
-        mut probe: impl FnMut(usize, Vec3) -> Option<FootSupport<K>>,
+        mut probe: impl FnMut(usize, Vec3) -> Option<FootTarget<K>>,
     ) -> Result<(), AnimationError> {
         if !Arc::ptr_eq(&self.rig, pose.skeleton()) || !v(actor.translation).is_finite() {
             return Err(Invalid("foot placement actor or skeleton differs"));
@@ -293,7 +306,16 @@ impl<K: Copy + Eq> FootPlacement<K> {
             let end = joint(leg.chain.joints[2])?;
             let sole = leg.sampled[3];
             let world = actor.point(sole);
-            let hit = probe(i, vec3(world));
+            leg.height = 0.;
+            let hit = match probe(i, vec3(world)) {
+                Some(FootTarget::Plant(hit)) => Some(hit),
+                Some(FootTarget::Lift(height)) if height.is_finite() => {
+                    leg.height =
+                        height.clamp(-settings.max_lock_distance, settings.max_lock_distance);
+                    None
+                }
+                _ => None,
+            };
             let normal = leg.update_anchor(actor, world, end, hit, settings);
             if let Some(n) = normal {
                 normals += n;
@@ -333,7 +355,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
             let [hip, knee, ankle, sole] = leg.sampled;
             let slot = 1 + i * 3;
             let mut result = [body; 3];
-            if leg.result.weight > 0. {
+            if leg.result.weight > 0. || leg.height != 0. {
                 if let Some(solved) = leg.solve(body, hip, knee, ankle) {
                     result = solved;
                 } else {
@@ -427,7 +449,8 @@ impl<K: Copy + Eq> Leg<K> {
     fn solve(&mut self, body: Frame, hip: V, knee: V, ankle: V) -> Option<[Frame; 3]> {
         let w = self.result.weight;
         let a = body.point(hip);
-        let goal = body.point(ankle).lerp(ankle + self.offset, w);
+        let free = body.point(ankle) + V::Y * self.height;
+        let goal = free.lerp(ankle + self.offset, w);
         let leg = LegIk::new(hip.distance(knee), knee.distance(ankle)).ok()?;
         let axis = (goal - a).try_normalize()?;
         let pole = v(self.chain.bend);

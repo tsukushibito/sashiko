@@ -1,8 +1,8 @@
 #![cfg(all(feature = "animation", feature = "physics"))]
 use sashiko::{
     animation::{
-        AnimationLibrary, FootPlacement, FootSupport, LegChain, MotionSet, PlantSettings,
-        PoseWorkspace,
+        AnimationLibrary, FootPlacement, FootSupport, FootTarget, LegChain, MotionSet,
+        PlantSettings, PoseWorkspace,
     },
     math::{Pose3, Rotation3, Vec3},
     physics::{BodyKind, ColliderId, PhysicsWorld},
@@ -39,7 +39,7 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
             clip.sample_phase(phase.fract())?.evaluate(&mut pose)?;
             placement.advance(&mut pose, location, |i, sole| {
                 if contacts[i].contains(phase) {
-                    FootSupport::cast(&world, sole, 0.4, 0.4)
+                    FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
                 } else {
                     None
                 }
@@ -70,7 +70,7 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
     };
     let before = shin(&pose);
     placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-        FootSupport::cast(&world, sole, 0.1, 0.5)
+        FootSupport::cast(&world, sole, 0.1, 0.5).map(FootTarget::Plant)
     })?;
     assert!(placement.feet().all(|f| f.limited));
     assert!((before - shin(&pose)).abs() < 1e-5);
@@ -106,6 +106,30 @@ fn actor(name: &str, legs: &[&str]) -> Result<(MotionSet, FootPlacement<Collider
 }
 
 #[test]
+fn rolling_foot_follows_height_for_one_tick_without_locking_or_flattening() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    let ankle = set.endpoint("leg_l")?;
+    let mut sole = Vec3::ZERO;
+    for height in [Some(0.03), None] {
+        set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+        let before = pose.joint(ankle).unwrap();
+        placement.advance(&mut pose, Pose3::IDENTITY, |_, point| {
+            sole = point;
+            height.map(FootTarget::Lift)
+        })?;
+        let foot = placement.feet().next().unwrap();
+        let expected = sole + Vec3::Y * height.unwrap_or_default();
+        assert!((foot.sole - expected).length() < 1e-5);
+        assert!(foot.target.is_none() && !foot.limited && foot.weight == 0.);
+        assert_eq!(placement.pelvis_shift(), 0.);
+        assert_eq!(placement.body_tilt(), 0.);
+        assert_eq!(&pose.joint(ankle).unwrap()[..3], &before[..3]);
+    }
+    Ok(())
+}
+
+#[test]
 fn soles_remain_fixed_in_translating_and_turning_support_space_until_lift_off() -> Result<()> {
     for (name, clip, legs) in [
         ("traveller", "idle", &["leg_l", "leg_r"][..]),
@@ -134,7 +158,7 @@ fn soles_remain_fixed_in_translating_and_turning_support_space_until_lift_off() 
                 .sample_at(tick, action.timeline().sample_rate())
                 .evaluate(&mut pose)?;
             placement.advance(&mut pose, player, |_, p| {
-                FootSupport::cast(&world, p, 0.4, 0.4)
+                FootSupport::cast(&world, p, 0.4, 0.4).map(FootTarget::Plant)
             })?;
             assert_eq!(placement.feet().len(), legs.len());
             for (i, foot) in placement.feet().enumerate() {
@@ -179,7 +203,7 @@ fn slope_tilts_body_within_limit_and_replaced_support_cannot_reuse_anchor() -> R
     for _ in 0..15 {
         set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
         placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-            FootSupport::cast(&world, sole, 0.4, 0.4)
+            FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
         })?;
     }
     assert!((0.18..0.221).contains(&placement.body_tilt()));
@@ -192,7 +216,7 @@ fn slope_tilts_body_within_limit_and_replaced_support_cannot_reuse_anchor() -> R
     )?;
     set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
     placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-        FootSupport::cast(&world, sole, 0.4, 0.4)
+        FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
     })?;
     assert!(
         placement
