@@ -236,7 +236,12 @@ fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
     .map_err(|e| e.to_string().into())
 }
 
-pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
+fn open(
+    d: Design,
+    materials: PathBuf,
+    out: &Path,
+    args: &ArgMatches,
+) -> Result<(WindowHost<Input>, Session, Option<usize>)> {
     let studio = Studio::new(d, materials).map_err(|e| e.to_string())?;
     let mut editor = Editor::new(studio, out.to_owned());
     editor.lod = *args.get_one::<u8>("lod").unwrap() as usize;
@@ -283,7 +288,7 @@ pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Resu
     if shot.is_some() {
         renderer.prepare_capture(scene.assets(), false)?;
     }
-    let mut session = Session {
+    let session = Session {
         window,
         size,
         renderer,
@@ -295,12 +300,24 @@ pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Resu
         #[cfg(feature = "capture")]
         shot: shot.map(|p| (p, limit.unwrap() as u64 - 1)),
     };
+    Ok((host, session, limit))
+}
+
+impl Session {
+    fn close(self) -> Result<()> {
+        let mut runtime = self.renderer.into_runtime()?;
+        self.scene.close(&mut runtime)?;
+        validation(runtime)
+    }
+}
+
+pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
+    let (host, mut session, limit) = open(d, materials, out, args)?;
     let result = host.run(&mut session, limit, Duration::from_secs(60));
-    let mut runtime = session.renderer.into_runtime()?;
-    session.scene.close(&mut runtime)?;
-    validation(runtime)?;
+    let frames = session.frames;
+    session.close()?;
     result?;
-    println!("{} frames presented", session.frames);
+    println!("{frames} frames presented");
     Ok(())
 }
 
@@ -328,4 +345,77 @@ fn validation(runtime: Runtime) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "memory-profiling"))]
+mod tests {
+    use super::*;
+    use sashiko_renderer::core::measurement::{CountingAllocator, NativeEvent, Snapshot};
+    use std::alloc::System;
+
+    #[global_allocator]
+    static HEAP: CountingAllocator<System> = CountingAllocator::new(System);
+
+    #[test]
+    #[ignore = "requires a real GPU, the source assets and a dedicated test process"]
+    fn steady_preview() -> Result<()> {
+        let mut args = vec!["vegetation", "edit", "--out", "."];
+        match std::env::var("SASHIKO_VEGETATION_API")?.as_str() {
+            "vulkan" => args.push("--vulkan"),
+            "d3d12" => {}
+            _ => return Err("expected d3d12 or vulkan".into()),
+        }
+        let parsed = crate::command().try_get_matches_from(args)?;
+        let (mut host, mut session, _) = open(
+            Design::preset("keyaki")?,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("materials"),
+            Path::new("."),
+            parsed.subcommand_matches("edit").unwrap(),
+        )?;
+        // Pump native events separately. Use fixed inputs so moving the OS
+        // pointer can't change a control or rebuild the UI during the sample.
+        let mut input = Input::default();
+        let dt = Duration::from_secs_f32(1. / 60.);
+        let mut totals = [Snapshot::default(); 2];
+        for (moving, total) in [false, true].into_iter().zip(&mut totals) {
+            for frame in 0..72 {
+                host.pump(Duration::ZERO);
+                if host.closed() {
+                    return Err("preview closed early".into());
+                }
+                if let Some(size) = host.take_resize() {
+                    session.resize(size, false)?;
+                }
+                let before = Snapshot::now();
+                if moving {
+                    session.editor.orbit.yaw += 0.025;
+                }
+                session.update(&mut input, dt)?;
+                let start = Instant::now();
+                loop {
+                    match session.draw()? {
+                        Presentation::Presented(_) => break,
+                        Presentation::Resize => return Err("unexpected resize".into()),
+                        Presentation::Retry => std::thread::yield_now(),
+                    }
+                    if start.elapsed() > Duration::from_secs(30) {
+                        return Err("preview timed out".into());
+                    }
+                }
+                session.presented(dt);
+                if frame >= 8 {
+                    total.accumulate(Snapshot::now().since(before));
+                }
+            }
+        }
+        session.close()?;
+        for (mode, mut total) in ["idle", "orbit"].into_iter().zip(totals) {
+            eprintln!("{mode} (64 frames): {total:?}");
+            // Resetting an existing pool is allowed. All other counters,
+            // including deallocations and overflow, must remain clear.
+            total.native[NativeEvent::Reset as usize] = 0;
+            assert_eq!(total, Snapshot::default(), "{mode}");
+        }
+        Ok(())
+    }
 }

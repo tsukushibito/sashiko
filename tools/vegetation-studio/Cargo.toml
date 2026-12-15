@@ -21,6 +21,7 @@ sha2 = "0.10.9"
 [features]
 desktop = ["dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]
 development-validation = ["sashiko?/development-validation"]
+memory-profiling = ["desktop", "sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture"]
 
 [target.'cfg(windows)'.dependencies]

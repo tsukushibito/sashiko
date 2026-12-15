@@ -379,7 +379,9 @@ fn finish(tree: &mut TreeSkeleton, canopy: &Canopy) {
                         * offset.length();
             }
             if !canopy.clear(origin, next) {
-                next = s.tip;
+                // The parent may have moved. Aim at the previous tip without
+                // stretching the internode to reach its old world position.
+                next = origin + (s.tip - origin).normalize_or_zero() * offset.length();
             }
             if !canopy.clear(origin, next) || origin.distance_squared(next) < 1e-10 {
                 continue;
