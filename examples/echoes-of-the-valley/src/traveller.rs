@@ -37,6 +37,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Stance {
     toe: usize,
     toe_height: f32,
+    heel: ContactWindow,
+    forefoot: ContactWindow,
     walk: ContactWindow,
     back: ContactWindow,
     side: [ContactWindow; 2],
@@ -55,10 +57,26 @@ impl Stance {
                 .contact(tip)
                 .ok_or_else(|| format!("missing foot contact for {name}").into())
         };
+        let heel = contact("stroll")?;
+        let forefoot = set
+            .clip("stroll")?
+            .timeline()
+            .contact(toe)
+            .ok_or("missing walking footbase, regenerate the traveller")?;
+        let land = (forefoot.start - heel.start).rem_euclid(1.);
+        let flat = heel.duration - land;
+        if !(land > 0. && flat > 0. && flat < forefoot.duration && land + forefoot.duration < 1.) {
+            return Err("invalid heel and toe contact order".into());
+        }
         Ok(Self {
             toe,
             toe_height: set.rig().bind_matrix(toe).ok_or("missing toe joint")?[3][1],
-            walk: contact("stroll")?,
+            heel,
+            forefoot,
+            walk: ContactWindow {
+                start: forefoot.start,
+                duration: flat,
+            },
             back: contact("back")?,
             side: [contact("left")?, contact("right")?],
             run: contact("run")?,
@@ -80,61 +98,114 @@ impl Stance {
         forward.lerp(self.side[side].lerp(self.strafe[side], run), lateral)
     }
 
-    // Walk_Loop rolls from heel to toe outside the short flat-foot window.
-    // Pull down only from heel strike to toe-off. Blending in idle at low
-    // speeds shortens the swing arc, so reserve clearance as the feet pass.
-    fn roll(
+    // Only the overlap locks a flat foot. During the roll, preserve the
+    // animation relative to the support plane instead of forcing a flat sole.
+    fn footbase(
         &self,
         pose: &PoseWorkspace,
         frame: Pose3,
-        phase: f32,
+        phase: f64,
         weight: f32,
-    ) -> Option<FootRoll> {
+    ) -> Option<Footbase> {
         if weight <= 0. {
             return None;
         }
-        let t = phase.rem_euclid(1.);
-        let swing = ((t - 0.60) / 0.34).clamp(0., 1.);
+        let t = (phase - self.heel.start).rem_euclid(1.) as f32;
+        let land = (self.forefoot.start - self.heel.start).rem_euclid(1.) as f32;
+        let release = land + self.forefoot.duration as f32;
+        let swing = ((t - release) / (1. - release) - 0.20).clamp(0., 0.68) / 0.68;
+        let smooth = |s: f32| {
+            let s = s.clamp(0., 1.);
+            s * s * (3. - 2. * s)
+        };
+        // Wrap during swing, when the terrain tilt has already faded out.
+        let time = if t > (1. + release) * 0.5 { t - 1. } else { t };
+        let transfer = self.walk.duration as f32 * 0.5;
         let toe = pose.joint(self.toe)?;
         let column = |i: usize| {
             let [x, y, z, _] = toe[i];
             Vec3::new(x, y, z)
         };
         let ball = column(3) - column(1) * self.toe_height;
-        Some(FootRoll {
+        Some(Footbase {
             ball: frame.transform_point(ball),
             tip: frame.transform_point(ball + column(2) * 0.112),
             weight,
-            lower: (t.min(0.51 - t) / 0.08).clamp(0., 1.),
+            balance: smooth((time - transfer) / land),
+            align: smooth((time + 0.12) / (land + 0.12)) * smooth((land + 0.20 - time) / 0.20),
+            lower: smooth(time.min(release - time) / 0.08),
             clearance: 0.03 * (4. * swing * (1. - swing)).powi(2),
         })
     }
 }
 
-struct FootRoll {
+struct Footbase {
     ball: Vec3,
     tip: Vec3,
     weight: f32,
+    balance: f32,
+    align: f32,
     lower: f32,
     clearance: f32,
 }
 
-impl FootRoll {
-    fn target(&self, sole: Vec3, ground: FootSupport<ColliderId>) -> FootTarget<ColliderId> {
-        // Approximate the boot tread at the heel, ball and flexible tip
-        // against the same tangent plane used to plant the ankle.
+impl Footbase {
+    fn target(
+        &self,
+        sole: Vec3,
+        world: &PhysicsWorld,
+        planted: bool,
+    ) -> Option<FootTarget<ColliderId>> {
         let heel = sole + (sole - self.ball) * 0.4;
-        let gap = |p: Vec3| (ground.point - p).dot(ground.normal) / ground.normal.y();
-        let height = (gap(heel) + 0.001)
-            .max(gap(self.ball) + 0.007)
-            .max(gap(self.tip) + 0.003)
+        let mut ground = FootSupport::cast(world, heel, 0.36, 0.4)?;
+        // Fit the slope across the length of the sole. The ankle can cross
+        // a triangle edge while the heel and toe still straddle it.
+        let mut n = ground.normal;
+        if let Some(front) = FootSupport::cast(world, self.tip, 0.36, 0.4)
+            && ground.id == front.id
+        {
+            let span = front.point - ground.point;
+            let axis = Vec3::new(span.x(), 0., span.z());
+            let length_sq = axis.dot(axis);
+            if length_sq > 0.001 {
+                let slope = (n - axis * (span.dot(n) / length_sq)).normalize_or_zero();
+                if slope.y() >= 0.6 {
+                    n = slope;
+                }
+            }
+        }
+        // Use the same plane for the transition and the lock. Project the
+        // anchor under the ankle, allowing for the thickness of the boot.
+        if planted {
+            let height = (ground.point - sole).dot(n) / n.y() + 0.005 * self.weight;
+            ground.point = sole + Vec3::Y * height;
+            ground.normal = n;
+            return Some(FootTarget::Plant(ground));
+        }
+        let pivot = heel + (self.ball - heel) * self.balance;
+        let axis = Vec3::Y.cross(n);
+        let tilt = Rotation3::from_unnormalized([axis.x(), axis.y(), axis.z(), 1. + n.y()]).ok()?;
+        let rotation = Rotation3::IDENTITY
+            .slerp(tilt, self.align * self.weight)
+            .ok()?;
+        let gap = |p: Vec3| {
+            let rotated = pivot + rotation.rotate_vector(p - pivot);
+            (ground.point - rotated).dot(n) / n.y()
+        };
+        let height = (gap(heel) + 0.002)
+            .max(gap(self.ball) + 0.006)
+            .max(gap(self.tip) + 0.006)
             + self.clearance;
         let weight = if height < 0. {
             self.weight * self.lower
         } else {
             self.weight
         };
-        FootTarget::Lift(height.clamp(-0.05, 0.08) * weight)
+        Some(FootTarget::Roll {
+            pivot,
+            rotation,
+            height: height.clamp(-0.05, 0.08) * weight,
+        })
     }
 }
 
@@ -547,9 +618,9 @@ impl Traveller {
         } else {
             0.
         };
-        let rolls = [
-            self.stance[0].roll(&self.pose, frame, phase as f32, walk_weight),
-            self.stance[1].roll(&self.pose, frame, phase as f32 - 0.5, walk_weight),
+        let footbases = [
+            self.stance[0].footbase(&self.pose, frame, phase, walk_weight),
+            self.stance[1].footbase(&self.pose, frame, phase, walk_weight),
         ];
         self.feet.advance(&mut self.pose, frame, |leg, p| {
             if !grounded || rolling {
@@ -568,11 +639,12 @@ impl Traveller {
                 }
                 contact.contains(phase)
             };
-            if planted {
+            if let Some(footbase) = &footbases[leg] {
+                footbase.target(p, world, planted)
+            } else if planted {
                 FootSupport::cast(world, p, 0.36, 0.4).map(FootTarget::Plant)
             } else {
-                let roll = rolls[leg].as_ref()?;
-                Some(roll.target(p, FootSupport::cast(world, p, 0.36, 0.4)?))
+                None
             }
         })?;
         self.footprint = None;
@@ -707,6 +779,53 @@ mod tests {
                 previous = Some(y);
             }
             assert!(steps >= 5, "slope {slope} steps {steps}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn walking_rolls_onto_both_forefeet_without_snapping_to_the_slope() -> Result<()> {
+        for slope in [-0.095, 0., 0.095] {
+            let (world, mut driver) = ground(slope)?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            let mut previous = [0.; 2];
+            let mut locked = [false; 2];
+            let mut landings = [0; 2];
+            for tick in 0..340 {
+                let input = MotionInput {
+                    axes: [0., WALK / 3.3],
+                    ..Default::default()
+                };
+                let delta = driver.step(&world, &mut position, input, None, |_| true);
+                actor.advance(&world, position, &driver, delta, false)?;
+                let phase = actor.actor.locomotion().sample().0;
+                for (leg, foot) in actor.feet().feet().enumerate() {
+                    let stance = &actor.stance[leg];
+                    let ankle = actor.pose().joint(assets().legs[leg].tip).unwrap()[3];
+                    let toe = actor.pose().joint(stance.toe).unwrap()[3];
+                    let pitch =
+                        (toe[1] - ankle[1]).atan2((toe[0] - ankle[0]).hypot(toe[2] - ankle[2]));
+                    let planted = foot.target.is_some();
+                    if tick >= 60 && (phase - stance.heel.start).rem_euclid(1.) < 0.18 {
+                        let change: f32 = pitch - previous[leg];
+                        assert!(
+                            change.abs() < 0.14,
+                            "slope {slope} tick {tick} leg {leg} pitch delta {change}"
+                        );
+                        if planted && !locked[leg] {
+                            assert!(stance.forefoot.contains(phase));
+                            landings[leg] += 1;
+                        }
+                    }
+                    previous[leg] = pitch;
+                    locked[leg] = planted;
+                }
+            }
+            assert!(
+                landings.iter().all(|&n| n >= 4),
+                "slope {slope} landings {landings:?}"
+            );
         }
         Ok(())
     }

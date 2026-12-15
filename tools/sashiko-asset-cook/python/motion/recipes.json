@@ -66,7 +66,7 @@
     "rise": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Jump_Start","range":[1,19],"frames":17},
     "descend": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Jump_Start","range":[19,76],"frames":24},
     "impact": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Jump_Land","range":[0,44],"frames":22},
-    "stroll": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Walk_Loop","loop":true,"ground":true,"ground_offset":-0.016,"frames":66,"steps":true,"stance":{"leg_l":[0.08,0.13],"leg_r":[0.58,0.13]}},
+    "stroll": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Walk_Loop","loop":true,"ground":true,"ground_offset":-0.016,"frames":66,"steps":true,"footbase":[["leg_l","toe_l"],["leg_r","toe_r"]]},
     "sprint": {"file":"quaternius/UAL1_Standard.fbx","profile":"human","posture":"relaxed","action":"Sprint_Loop","loop":true,"ground":true,"frames":40,"steps":true,"stance":{"leg_l":[0.04,0.16],"leg_r":[0.54,0.16]}},
     "strafe_r": {"file":"Neutral_SR.bvh","profile":"100style","posture":"relaxed","range":[2737,2776],"loop":true,"frames":40,"phase":19,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.05,0.18],"leg_r":[0.55,0.18]}},
     "strafe_l": {"file":"Neutral_SR.bvh","profile":"100style","posture":"relaxed","range":[2737,2776],"loop":true,"frames":40,"phase":39,"mirror":true,"center":true,"ground":true,"steps":true,"extract":true,"stance":{"leg_l":[0.05,0.18],"leg_r":[0.55,0.18]}},

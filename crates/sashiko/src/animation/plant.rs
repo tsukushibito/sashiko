@@ -1,6 +1,6 @@
 //! Support-relative foot planting. One update per fixed tick on a fresh model pose.
 use super::{AnimationError, LegIk, MotionRig, PoseWorkspace, Skeleton};
-use crate::math::{Pose3, Vec3};
+use crate::math::{Pose3, Rotation3, Vec3};
 use glam::{Mat4, Quat, Vec3 as V};
 use sashiko_animation::{AnimationError::Invalid, ModelLayer};
 use std::sync::Arc;
@@ -59,9 +59,13 @@ pub struct FootSupport<K> {
 #[derive(Clone, Copy)]
 pub enum FootTarget<K> {
     Plant(FootSupport<K>),
-    /// Signed displacement along actor Y in metres, limited to the lock
-    /// distance and the leg's reach. Applies for one tick without an anchor.
-    Lift(f32),
+    /// Rotate the animated foot about a world-space support point, then
+    /// move it along world Y in metres. This does not request a pelvis shift.
+    Roll {
+        pivot: Vec3,
+        rotation: Rotation3,
+        height: f32,
+    },
 }
 
 #[cfg(feature = "physics")]
@@ -148,7 +152,7 @@ struct Leg<K> {
     rest_rotation: Quat,
     anchor: Option<Anchor<K>>,
     lift: u16,
-    height: f32,
+    roll: Option<Frame>,
     // Cached correction fades after lift-off. Never chase a stale body.
     offset: V,
     turn: Quat,
@@ -227,7 +231,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
                 rest_rotation,
                 anchor: None,
                 lift: 0,
-                height: 0.,
+                roll: None,
                 offset: V::ZERO,
                 turn: Quat::IDENTITY,
                 result: PlantedFoot::default(),
@@ -261,7 +265,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
         for leg in &mut self.legs {
             leg.anchor = None;
             leg.lift = 0;
-            leg.height = 0.;
+            leg.roll = None;
             leg.offset = V::ZERO;
             leg.turn = Quat::IDENTITY;
             leg.result = PlantedFoot::default();
@@ -306,12 +310,24 @@ impl<K: Copy + Eq> FootPlacement<K> {
             let end = joint(leg.chain.joints[2])?;
             let sole = leg.sampled[3];
             let world = actor.point(sole);
-            leg.height = 0.;
+            leg.roll = None;
             let hit = match probe(i, vec3(world)) {
                 Some(FootTarget::Plant(hit)) => Some(hit),
-                Some(FootTarget::Lift(height)) if height.is_finite() => {
-                    leg.height =
-                        height.clamp(-settings.max_lock_distance, settings.max_lock_distance);
+                Some(FootTarget::Roll {
+                    pivot,
+                    rotation,
+                    height,
+                }) if height.is_finite()
+                    && v(pivot).distance(world) <= settings.max_lock_distance =>
+                {
+                    let from = actor.local(v(pivot));
+                    let dy = height.clamp(-settings.max_lock_distance, settings.max_lock_distance);
+                    let r = actor.r.conjugate() * Quat::from_array(rotation.into()) * actor.r;
+                    leg.roll = Some(Frame::pivot(
+                        from,
+                        from + actor.r.conjugate() * V::Y * dy,
+                        r.normalize(),
+                    ));
                     None
                 }
                 _ => None,
@@ -355,7 +371,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
             let [hip, knee, ankle, sole] = leg.sampled;
             let slot = 1 + i * 3;
             let mut result = [body; 3];
-            if leg.result.weight > 0. || leg.height != 0. {
+            if leg.result.weight > 0. || leg.roll.is_some() {
                 if let Some(solved) = leg.solve(body, hip, knee, ankle) {
                     result = solved;
                 } else {
@@ -449,8 +465,8 @@ impl<K: Copy + Eq> Leg<K> {
     fn solve(&mut self, body: Frame, hip: V, knee: V, ankle: V) -> Option<[Frame; 3]> {
         let w = self.result.weight;
         let a = body.point(hip);
-        let free = body.point(ankle) + V::Y * self.height;
-        let goal = free.lerp(ankle + self.offset, w);
+        let free = self.roll.unwrap_or(body);
+        let goal = free.point(ankle).lerp(ankle + self.offset, w);
         let leg = LegIk::new(hip.distance(knee), knee.distance(ankle)).ok()?;
         let axis = (goal - a).try_normalize()?;
         let pole = v(self.chain.bend);
@@ -471,7 +487,7 @@ impl<K: Copy + Eq> Leg<K> {
         Some([
             Frame::pivot(hip, a, arc(knee - hip, b - a)?),
             Frame::pivot(knee, b, arc(ankle - knee, c - b)?),
-            Frame::pivot(ankle, c, body.r.slerp(self.turn, w).normalize()),
+            Frame::pivot(ankle, c, free.r.slerp(self.turn, w).normalize()),
         ])
     }
 }
