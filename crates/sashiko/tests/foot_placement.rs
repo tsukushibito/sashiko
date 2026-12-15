@@ -116,7 +116,11 @@ fn rolling_foot_follows_height_for_one_tick_without_locking_or_flattening() -> R
         let before = pose.joint(ankle).unwrap();
         placement.advance(&mut pose, Pose3::IDENTITY, |_, point| {
             sole = point;
-            height.map(FootTarget::Lift)
+            height.map(|height| FootTarget::Roll {
+                pivot: point,
+                rotation: Rotation3::IDENTITY,
+                height,
+            })
         })?;
         let foot = placement.feet().next().unwrap();
         let expected = sole + Vec3::Y * height.unwrap_or_default();
@@ -126,6 +130,33 @@ fn rolling_foot_follows_height_for_one_tick_without_locking_or_flattening() -> R
         assert_eq!(placement.body_tilt(), 0.);
         assert_eq!(&pose.joint(ankle).unwrap()[..3], &before[..3]);
     }
+    Ok(())
+}
+
+#[test]
+fn heel_roll_uses_the_world_pivot_even_when_the_actor_turns() -> Result<()> {
+    let (set, mut placement) = actor("traveller", &["leg_l"])?;
+    let mut pose = PoseWorkspace::all(set.rig().skeleton());
+    set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
+    let frame = Pose3::new(
+        Vec3::new(2., 0.2, -3.),
+        Rotation3::from_axis_angle(Vec3::Y, 1.)?,
+    );
+    let rotation = Rotation3::from_axis_angle(Vec3::X, 0.12)?;
+    let mut expected = Vec3::ZERO;
+    placement.advance(&mut pose, frame, |_, sole| {
+        let pivot = sole - Vec3::Z * 0.08;
+        expected = pivot + rotation.rotate_vector(sole - pivot) + Vec3::Y * 0.03;
+        Some(FootTarget::Roll {
+            pivot,
+            rotation,
+            height: 0.03,
+        })
+    })?;
+    let foot = placement.feet().next().unwrap();
+    assert!((foot.sole - expected).length() < 1e-5);
+    assert!(foot.target.is_none() && !foot.limited && foot.weight == 0.);
+    assert_eq!(placement.pelvis_shift(), 0.);
     Ok(())
 }
 

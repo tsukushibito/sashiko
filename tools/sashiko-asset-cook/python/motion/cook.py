@@ -107,6 +107,42 @@ def curve(keys, end):
     return PchipInterpolator(*data.T)(np.arange(end + 1))
 
 
+def footbase_contacts(positions, world, bind, profile, feet, markers):
+    """Split each heel-to-heel step at the flat interval in the retargeted take."""
+    count = len(positions)
+    if len(feet) != 2 or len(markers) != 2 or markers[0]["frame"] >= markers[1]["frame"]:
+        raise ValueError("footbase needs two feet in heel-strike order")
+    result = {}
+    for i, (leg, toe) in enumerate(feet):
+        ankle = profile.contacts[leg]
+        ball = profile.chains[toe][-1]
+        start = markers[i]["frame"]
+        stop = markers[1 - i]["frame"] + i * count
+        # Compare the sole under the ankle and ball in the same reference
+        # plane. Both move with the hip, including the constant floor offset.
+        def sole_y(j):
+            return positions[:, j, 1] - world[:, j, 1, 1] * bind[j, 1]
+
+        height = (sole_y(ball) - sole_y(ankle))[np.arange(start, stop) % count]
+        # Wait for the ball to settle. Allow a few mm of heel rise before
+        # release, so small differences between left and right don't chatter.
+        flat = np.flatnonzero(height <= 0.001)
+        raised = np.flatnonzero(height < -0.002)
+        if not len(flat) or not len(raised) or not flat[0] or flat[0] >= raised[0]:
+            raise ValueError(f"missing heel-to-toe roll for {leg}")
+        land = start + int(flat[0])
+        # At full walk speed a tick can span slightly more than one sample.
+        # Hold a brief overlap through the start of heel lift, never land early.
+        lift = max(land + 2, start + int(raised[0]))
+        if lift >= stop or np.any(height[land - start : lift - start] > 0.001):
+            raise ValueError(f"discontinuous flat contact for {leg}")
+        for joint, begin, end in ((ankle, start, lift), (ball, land, stop)):
+            if joint in result:
+                raise ValueError("duplicate footbase endpoint")
+            result[joint] = dict(joint=joint, start=(begin % count) / count, duration=(end - begin) / count)
+    return [result[j] for j in sorted(result)]
+
+
 def convert(motion, target, src, dst, item, posture=None):
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
@@ -179,6 +215,13 @@ def convert(motion, target, src, dst, item, posture=None):
         path[1:, 2] = np.cumsum((base + (peak - base) * np.sin(phase)) / 60.0)
         tracks["root_translation"] = path.tolist()
     annotate(tracks, item, frames, mapping.dst.contacts)
+    if "footbase" in item:
+        if not loop or "contacts" in tracks or not item.get("steps"):
+            raise ValueError("footbase requires a looping stride without manual contacts")
+        tracks["contacts"] = footbase_contacts(
+            target.fk(world, offsets), world, target.bind, mapping.dst,
+            item["footbase"], tracks["sync_markers"],
+        )
     return world, offsets, loop, tracks
 
 

@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from cook import annotate, convert, cook, curve, target_spec
+from cook import annotate, convert, cook, curve, footbase_contacts, target_spec
 from mixamo import canonical, write_texture
 from encode import channel
 from formats import bvh
@@ -48,6 +48,26 @@ Frame Time: 0.016667
 
 
 class MotionTests(unittest.TestCase):
+    def test_footbase_keeps_asymmetric_toe_landings_through_the_loop_seam(self):
+        profile = SimpleNamespace(contacts={"l": 0, "r": 2}, chains={"lt": [1], "rt": [3]})
+        markers = [{"frame": 3}, {"frame": 11}]
+        feet = [("l", "lt"), ("r", "rt")]
+        world = np.tile(np.eye(3), (16, 4, 1, 1))
+        bind = np.zeros((4, 3))
+        bind[:, 1] = [0.08, 0.03, 0.08, 0.03]
+        positions = np.tile(bind, (16, 1, 1))
+        positions[:, :, 1] += np.linspace(0, 0.05, 16)[:, None]
+        positions[3:11, 1, 1] += [0.03, 0.02, 0, 0, 0, -0.01, -0.02, -0.03]
+        positions[np.arange(11, 19) % 16, 3, 1] += [0.04, 0.03, 0.02, 0.01, 0, -0.005, -0.01, -0.02]
+        contacts = footbase_contacts(positions, world, bind, profile, feet, markers)
+        self.assertEqual(
+            [(c["joint"], c["start"] * 16, c["duration"] * 16) for c in contacts],
+            [(0, 3, 5), (1, 5, 6), (2, 11, 6), (3, 15, 4)],
+        )
+        positions[:, 1, 1] += 0.1
+        with self.assertRaisesRegex(ValueError, "heel-to-toe"):
+            footbase_contacts(positions, world, bind, profile, feet, markers)
+
     def test_valley_selection_reuses_only_the_primary_rest_model_and_hands(self):
         recipe = json.loads(Path(__file__).with_name("recipes.json").read_bytes())
         valley = target_spec(recipe, "valley")
