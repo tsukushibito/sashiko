@@ -202,12 +202,12 @@ impl Selection {
             if stride < 12 || part.pose.is_some() || part.index_range.is_some() {
                 return Err("expected whole rigid mesh with xyz at byte zero".into());
             }
-            let m = self.matrix * Mat4::from_cols_array_2d(&part.transform.columns());
+            let model = Mat4::from_cols_array_2d(&part.transform.columns());
             self.projected.clear();
             self.projected
                 .extend(data.vertex_bytes().chunks_exact(stride).map(|v| {
                     let [x, y, z] = words(&v[..12]).map(f32::from_bits);
-                    m * Vec4::new(x, y, z, 1.)
+                    project_rigid(self.matrix, model, Vec3::new(x, y, z))
                 }));
             for triangle in data.index_bytes().as_chunks::<12>().0 {
                 self.face(words(triangle), id)?;
@@ -300,6 +300,14 @@ impl Selection {
     }
 }
 
+// Match transform_position then project_vertex in the PBR vertex shader.
+// Pre-multiplying the matrices changes rounding when the camera is close
+// to a translated tree and can push a whole crown outside the D32 tolerance.
+fn project_rigid(camera: Mat4, model: Mat4, point: Vec3) -> Vec4 {
+    let world = model.transform_point3(point);
+    camera * world.extend(1.)
+}
+
 fn words(bytes: &[u8]) -> [u32; 3] {
     std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()))
 }
@@ -322,6 +330,31 @@ mod tests {
         let projection = CaptureProjection::new(infinite_far, [1, 1]).unwrap();
         assert_eq!(projection.world_at([0, 0], 0.), None);
         assert_eq!(projection.world_at([0, 0], 0.5), Some([0., 0., 2.]));
+    }
+
+    #[test]
+    fn nearby_translated_leaf_matches_the_depth_buffer() {
+        // A camera at z=96 looking along +Z at a card 2.2 m away.
+        // The shader yields this FP32 depth across its face. Folding the
+        // model into the camera first misses by 26 * f32::EPSILON.
+        let camera =
+            Mat4::perspective_lh(1., 1., 0.25, 1350.) * Mat4::from_translation(Vec3::Z * -96.);
+        let model = Mat4::from_translation(Vec3::Z * 98.);
+        let mut selection = Selection {
+            width: 1,
+            height: 1,
+            matrix: camera,
+            projected: vec![],
+            pixels: vec![Pixel {
+                depth: 0.886_526_47,
+                ground: 1.,
+                id: SCENERY,
+            }],
+        };
+        let card = [(-1., -1.), (1., -1.), (0., 1.)]
+            .map(|(x, y)| project_rigid(camera, model, Vec3::new(x, y, 0.2)));
+        selection.raster(card, FIRST_MANUAL);
+        assert_eq!(selection.pixels[0].id, FIRST_MANUAL);
     }
 
     #[test]
