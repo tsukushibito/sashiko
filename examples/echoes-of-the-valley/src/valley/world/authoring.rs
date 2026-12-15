@@ -204,12 +204,15 @@ fn flow_edits_and_deletion_use_stable_ids_and_the_selected_generation() -> io::R
     assert!((velocity[0].hypot(velocity[1]) - 2.).abs() < 0.001);
     let mut profile = ProfileQuery {
         route: Some("brook".into()),
-        across_at: Some(25.),
+        across_at: Some(29.),
         half_width: Some(9.),
+        spacing: Some(0.1),
         ..Default::default()
     };
     let cross = r.profile(candidate.revision, &profile)?;
-    assert!((cross.samples.last().unwrap().distance - 18.).abs() < 0.0001);
+    assert_eq!(cross.samples.len(), 181);
+    assert_eq!(cross.samples.last().unwrap().distance, 18.);
+    assert!(cross.samples.windows(2).all(|p| p[0].xz != p[1].xz));
     assert!(cross.samples[0].water.is_none());
     assert!(
         cross
