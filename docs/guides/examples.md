@@ -175,6 +175,40 @@ foreach ($slots in 2,1) {
 
 <a id="camera-post"></a>
 
+<a id="gpu-passes"></a>
+
+#### RenderGraph のパス別 GPU 時間を測る
+
+上の `--gpu-profile` を `--gpu-passes` に替えます。通常の `capture` ビルドでは `--frames` も指定します。
+終了後の標準出力に従来の `gpu_ns` 行と、各フレームの `gpu_detail` に続く JSON が出ます。
+`passes_ns` は実行順の `[名前, ns]` の配列です。同名パスは複数回現れます。
+`tail_ns` は最後のパス以降、`present_ns` は別途提出した全画面描画の GPU 時間です。
+`prepare_ns`、`record_ns`、`submit_ns`、`retire_ns` は Runtime の CPU 時間です。
+詳細計測では各フレームにつき最大 128 パス、名前は合計 4,096 バイト分を開始時に確保します。
+
+`review` ビルドでは `--review-session` と組み合わせて、画像を読み戻さずに
+[スギ林のカメラ経路](../verification/scenes/valley-sugi-poses.json)を再生できます。
+PowerShell 7 でリポジトリのルートから実行します。`$run/game` は生成済みのゲーム資産を指します。
+`output` には未作成のフォルダーを指定し、再実行時には名前を変えます。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features review --bin echoes-of-the-valley
+$poses = Get-Content -Raw docs/verification/scenes/valley-sugi-poses.json | ConvertFrom-Json
+$shots = foreach ($p in $poses) {
+    $view = @{eye=$p[0..2]; yaw=$p[3]; pitch=$p[4]; tick=$p[5]; fov_y=58; extent=@(1280,720); terrain_only=$false}
+    @{viewpoint=$view; after=$false}
+}
+@{base="$run/game/world"; output="$run/replay"; viewpoint=$shots[0].viewpoint; shots=$shots} |
+    ConvertTo-Json -Depth 8 -Compress | Set-Content "$run/route.json" -Encoding utf8NoBOM
+./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/route.json" --gpu-passes
+```
+
+標準は D3D12 です。Vulkan は `--vulkan` を追加します。変更案のないレビューで
+`shots` に 1 件以上の視点を渡し、先頭で読み込みが安定してから 16 回更新した後、
+1 視点につき 1 フレームを計測します。全体のみを測る場合は `--gpu-profile` に替えます。
+どちらも提示ごとに完了を待つため、通常の FPS 測定とは分けます。
+[両 API での測定値と読み方](../verification/current.md#sugi-gpu)
+
 ### 同じ場面でカメラの効果を比較する
 
 [設定ファイル](../../examples/echoes-of-the-valley/postprocess.json)は起動時にゲームのデータフォルダーから読みます。ソースから起動した場合は `$run/game/postprocess.json`、配布版は `valley/postprocess.json` を編集します。F6 で数値を再読込し、F7 で効果を切り替えます。読み込みエラーや起動時に予約していない処理の追加では元の設定を維持します。新しい処理を使うときは再起動します。

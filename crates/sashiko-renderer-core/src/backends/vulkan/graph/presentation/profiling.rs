@@ -81,7 +81,7 @@ impl PresentProfile {
     pub(super) unsafe fn finish(&self) -> Result<GpuTiming, RuntimeError> {
         // SAFETY: The caller proves completion of the command that reset and
         // wrote this unique query pair. Retrieval adds no GPU wait.
-        unsafe { self.lease.read(self.started.elapsed()) }
+        unsafe { self.lease.read(self.started.elapsed(), None) }
     }
 }
 

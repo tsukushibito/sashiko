@@ -1,0 +1,72 @@
+//! Explicit, fixed-length benchmark. Allocate before sampling, format after retirement.
+use super::{Result, WindowRenderer};
+use sashiko::profiling::WindowTimings;
+use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
+use serde_json::json;
+
+pub(super) struct Profile {
+    timings: WindowTimings,
+    passes: Option<PassProfiler>,
+}
+
+fn ns(time: GpuTiming) -> Result<u128> {
+    match time {
+        GpuTiming::Available { elapsed, .. } => Ok(elapsed.as_nanos()),
+        _ => Err(format!("unavailable GPU timestamp: {time:?}").into()),
+    }
+}
+
+impl Profile {
+    pub(super) fn start(renderer: &mut WindowRenderer, count: usize, detail: bool) -> Result<Self> {
+        let passes = detail.then(|| PassProfiler::new(count, 128, 4096));
+        if let Some(p) = &passes {
+            renderer.set_pass_profiler(Some(p.clone()))?;
+        }
+        renderer.set_profiling(true)?;
+        Ok(Self {
+            timings: WindowTimings::new(count),
+            passes,
+        })
+    }
+
+    pub(super) fn poll(&mut self, renderer: &mut WindowRenderer) -> Option<GpuTiming> {
+        self.timings.poll(renderer)
+    }
+
+    pub(super) fn report(self, count: usize) -> Result<()> {
+        for (frame, (graph, present)) in self.timings.finish(count)?.enumerate() {
+            let total = ns(graph.gpu)?;
+            let cpu = (graph.cpu_prepare + graph.cpu_record + graph.cpu_submit + graph.cpu_retire)
+                .as_nanos();
+            println!("gpu_ns {total} draws {} cpu_ns {cpu}", graph.raster_draws);
+            if let Some(collector) = &self.passes {
+                let sample = collector.take().ok_or("missing graph pass timings")?;
+                if sample.total() != graph.gpu {
+                    return Err("graph timing order mismatch".into());
+                }
+                let passes = sample
+                    .passes()
+                    .map(|(name, time)| Ok((name, ns(time)?)))
+                    .collect::<Result<Vec<_>>>()?;
+                let record = json!({
+                    "frame": frame,
+                    "graph_id": sample.graph_id(),
+                    "gpu_ns": total,
+                    "draws": graph.raster_draws,
+                    "present_ns": ns(present)?,
+                    "tail_ns": ns(sample.tail())?,
+                    "passes_ns": passes,
+                    "prepare_ns": graph.cpu_prepare.as_nanos(),
+                    "record_ns": graph.cpu_record.as_nanos(),
+                    "submit_ns": graph.cpu_submit.as_nanos(),
+                    "retire_ns": graph.cpu_retire.as_nanos(),
+                });
+                println!("gpu_detail {record}");
+            }
+        }
+        if self.passes.is_some_and(|p| p.take().is_some()) {
+            return Err("unexpected graph pass timings".into());
+        }
+        Ok(())
+    }
+}

@@ -322,6 +322,21 @@ impl WindowRenderer {
         self.renderer.drawing.drain_asset_transfers()
     }
 
+    /// Collect pass detail for frame draws, excluding auxiliary uploads.
+    /// Configure at an idle boundary. This is independent of the
+    /// graph timing switch, so it can be prepared before enabling profiling.
+    pub fn set_pass_profiler(
+        &mut self,
+        collector: Option<sashiko_renderer_core::profiling::PassProfiler>,
+    ) -> PipelineResult<()> {
+        self.ready_for_change()?;
+        self.renderer
+            .drawing
+            .runtime()
+            .set_pass_profiler(collector.map(|c| c.frame_images_only()))?;
+        Ok(())
+    }
+
     /// Configure timestamps at an idle change boundary. The graph and the
     /// fullscreen presentation commands have separate GPU intervals.
     pub fn set_profiling(&mut self, enabled: bool) -> PipelineResult<()> {

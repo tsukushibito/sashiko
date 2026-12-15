@@ -53,16 +53,14 @@ impl TransferPayload for GraphWork {
             )
         });
         let device = &self.owner.device;
-        if let Some(lease) = self
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.lease.as_ref())
-        {
-            // SAFETY: This command and unique query pair are retained by this
+        let timing = self.profile.as_ref().and_then(|p| p.lease.as_ref());
+        if let Some(lease) = timing {
+            // SAFETY: This command and unique query range are retained by this
             // recording/pending payload, outside all dynamic rendering scopes.
             unsafe { lease.begin(command) };
         }
-        for pass in &self.passes {
+        let markers = timing.filter(|lease| lease.pass_markers(self.passes.len()));
+        for (ordinal, pass) in self.passes.iter().enumerate() {
             #[cfg(feature = "tracy")]
             let _span = tracy_client::Client::running().map(|client| {
                 client.span(
@@ -321,6 +319,9 @@ impl TransferPayload for GraphWork {
                 }
                 #[cfg(feature = "vulkan-diagnostics")]
                 device.debug_utils().cmd_end_debug_utils_label(command);
+                if let Some(lease) = markers {
+                    lease.mark(command, ordinal);
+                }
             }
         }
         if !self.result.readbacks.is_empty() {
@@ -330,11 +331,7 @@ impl TransferPayload for GraphWork {
                 super::super::super::transfer::record_host_read(device, command);
             }
         }
-        if let Some(lease) = self
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.lease.as_ref())
-        {
+        if let Some(lease) = timing {
             // SAFETY: The matching start precedes every Graph command and this
             // end timestamp follows all rendering/readback scopes.
             unsafe { lease.end(command) };

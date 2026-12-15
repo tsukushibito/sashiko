@@ -1531,7 +1531,13 @@ impl VulkanRuntime {
         // Reserve native capacity before accepting any other bounded resources.
         let reservation = self.execution.reserve()?;
         let timestamp = if self.profiling_enabled {
-            Some(self.timestamp_pool.as_ref().unwrap().acquire()?)
+            Some(
+                self.timestamp_pool
+                    .as_ref()
+                    .unwrap()
+                    .acquire()?
+                    .for_graph(graph)?,
+            )
         } else {
             None
         };

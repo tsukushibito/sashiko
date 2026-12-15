@@ -394,6 +394,9 @@ impl D3D12Runtime {
         if let Some((_, batches)) = &self.recording_jobs {
             pool.prepare_bundles(batches.get())?;
         }
+        if let Some(c) = self.pool.pass_profiler() {
+            pool.prepare_timestamps(Some(c))?;
+        }
         if self.pool.profiling_enabled() {
             pool.set_profiling(true)?;
         }

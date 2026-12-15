@@ -188,7 +188,7 @@ pub(super) struct ExecutionSlot {
     pub(super) provenance: Vec<BufferProvenance>,
     pub(super) provenance_needed: Vec<bool>,
     pub(super) provenance_scratch: BufferProvenance,
-    pub(super) timestamps: Option<super::metrics::TimestampPair>,
+    pub(super) timestamps: Option<super::metrics::TimestampQueries>,
 }
 // SAFETY: These free-threaded native objects move as one exclusive lease. Their
 // allocator and resources are never reset/reused before actual GPU completion.
@@ -543,35 +543,60 @@ impl FramePool {
     }
     pub(super) fn set_profiling(&self, enabled: bool) -> Result<(), D3D12RuntimeError> {
         self.owner.ensure_active()?;
-        if enabled && !self.timestamps_prepared.load(Ordering::Relaxed) {
-            self.reap()?;
-            let mut state = self.state();
-            if !state
-                .executions
-                .iter()
-                .all(|entry| matches!(entry, ExecutionEntry::Available(_)))
-            {
-                return Err(D3D12RuntimeError::capacity_with(
-                    "return executions before preparing timestamp storage",
-                    RuntimeCapacityError::new(
-                        RuntimeCapacityKind::ExecutionSlots,
-                        CapacityRecovery::ReleaseOwners,
-                        None,
-                        None,
-                    ),
-                ));
-            }
-            for entry in &mut state.executions {
-                let ExecutionEntry::Available(slot) = entry else {
-                    unreachable!()
-                };
-                if slot.timestamps.is_none() {
-                    slot.timestamps = Some(super::metrics::TimestampPair::new(&self.owner)?);
-                }
-            }
-            self.timestamps_prepared.store(true, Ordering::Relaxed);
+        if enabled && !self.timestamps_prepared() {
+            self.prepare_timestamps(None)?;
         }
         self.profiling.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub(super) fn timestamps_prepared(&self) -> bool {
+        self.timestamps_prepared.load(Ordering::Relaxed)
+    }
+
+    // The working set can be replaced only while all slots are idle. They
+    // carry the same collector, installed atomically by prepare_timestamps.
+    pub(super) fn pass_profiler(&self) -> Option<crate::profiling::PassProfiler> {
+        let state = self.state();
+        let ExecutionEntry::Available(slot) = state.executions.first()? else {
+            return None;
+        };
+        slot.timestamps.as_ref()?.collector.clone()
+    }
+
+    pub(super) fn prepare_timestamps(
+        &self,
+        collector: Option<crate::profiling::PassProfiler>,
+    ) -> Result<(), D3D12RuntimeError> {
+        self.owner.ensure_active()?;
+        self.reap()?;
+        let mut state = self.state();
+        if !state
+            .executions
+            .iter()
+            .all(|entry| matches!(entry, ExecutionEntry::Available(_)))
+        {
+            return Err(D3D12RuntimeError::capacity_with(
+                "return executions before preparing timestamp storage",
+                RuntimeCapacityError::new(
+                    RuntimeCapacityKind::ExecutionSlots,
+                    CapacityRecovery::ReleaseOwners,
+                    None,
+                    None,
+                ),
+            ));
+        }
+        // Publish the new configuration only if every allocation succeeded.
+        let timestamps = (0..state.executions.len())
+            .map(|_| super::metrics::TimestampQueries::new(&self.owner, collector.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (entry, queries) in state.executions.iter_mut().zip(timestamps) {
+            let ExecutionEntry::Available(slot) = entry else {
+                unreachable!()
+            };
+            slot.timestamps = Some(queries);
+        }
+        self.timestamps_prepared.store(true, Ordering::Relaxed);
         Ok(())
     }
     pub(super) fn is_idle(&self) -> bool {
@@ -1005,19 +1030,39 @@ impl FrameWork {
         &mut self,
         started: Option<Instant>,
         graph: &crate::graph::CompiledGraph,
-    ) {
-        self.profile = started.map(|start| {
+    ) -> Result<(), D3D12RuntimeError> {
+        if let Some(start) = started {
             let mut profile = super::metrics::WorkProfile::new(start);
             profile.metrics.raster_draws = graph.recorded_draw_count();
-            profile
-        });
+            if let Some(c) = &self.slot().timestamps.as_ref().unwrap().collector {
+                profile.sample = c.acquire(graph).map_err(|e| {
+                    D3D12RuntimeError::capacity_with("pass timing capacity exhausted", e)
+                })?;
+            }
+            self.profile = Some(profile);
+        }
+        Ok(())
+    }
+    pub(super) fn mark_pass(&mut self) {
+        if let Some(profile) = &mut self.profile
+            && let Some(sample) = &profile.sample
+        {
+            let ordinal = profile.markers;
+            assert!((ordinal as usize) < sample.passes().len());
+            profile.markers += 1;
+            let slot = self.slot();
+            // SAFETY: Exclusive DIRECT list. One checked marker per compiled pass.
+            unsafe {
+                slot.timestamps.as_ref().unwrap().mark(&slot.list, ordinal);
+            }
+        }
     }
     pub(super) fn begin_recording_metrics(&mut self) {
         if let Some(profile) = &mut self.profile {
             profile.metrics.cpu_prepare = profile.started.elapsed();
             profile.recording = Some(Instant::now());
             // SAFETY: This execution exclusively owns an open DIRECT list and
-            // its prepared pair, which returned only after prior completion.
+            // its prepared range, which returned only after prior completion.
             unsafe {
                 self.slot()
                     .timestamps
@@ -1065,15 +1110,19 @@ impl FrameWork {
         if let Some(result) = self.result_mut() {
             result.readbacks.sort_unstable_by_key(|meta| meta.pass);
         }
-        if self.profile.is_some() {
-            // SAFETY: The pair's matching begin precedes all Graph commands;
-            // pending FrameWork keeps the pair/readback alive through its Fence.
+        if let Some(profile) = &self.profile {
+            assert_eq!(
+                profile.markers as usize,
+                profile.sample.as_ref().map_or(0, |s| s.passes().len())
+            );
+            // SAFETY: The matching begin precedes all Graph commands;
+            // pending FrameWork keeps the heap/readback alive through its Fence.
             unsafe {
                 self.slot()
                     .timestamps
                     .as_ref()
                     .unwrap()
-                    .end(&self.slot().list);
+                    .end(&self.slot().list, profile.markers);
             }
         }
         // A failed Close makes this native command list permanently unresettable.
@@ -1190,11 +1239,11 @@ impl FrameWork {
             // SAFETY: FrameSubmission observed the successful execution Fence;
             // this slot cannot return/reuse until after query data is copied.
             profile.metrics.gpu = unsafe {
-                self.slot()
-                    .timestamps
-                    .as_ref()
-                    .unwrap()
-                    .read(&self.pool.owner, profile.started.elapsed())
+                self.slot().timestamps.as_ref().unwrap().read(
+                    &self.pool.owner,
+                    profile.started.elapsed(),
+                    profile.sample,
+                )
             }?;
             Some(profile.metrics)
         } else {

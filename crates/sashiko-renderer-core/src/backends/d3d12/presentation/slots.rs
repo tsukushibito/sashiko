@@ -2,7 +2,7 @@
 
 use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind};
 
-use super::super::metrics::TimestampPair;
+use super::super::metrics::TimestampQueries;
 use super::*;
 
 pub(super) struct Slot {
@@ -17,7 +17,7 @@ pub(super) struct Slot {
     pub(super) sequence: u64,
     next: u64,
     wait_value: u64,
-    timestamps: Option<TimestampPair>,
+    timestamps: Option<TimestampQueries>,
     metrics: Option<(Instant, PresentationMetrics)>,
 }
 impl Slot {
@@ -70,7 +70,7 @@ impl Slot {
     }
     pub(super) fn prepare_timestamps(&mut self, owner: &DeviceOwner) -> Result<(), Error> {
         if self.timestamps.is_none() {
-            self.timestamps = Some(TimestampPair::new(owner)?);
+            self.timestamps = Some(TimestampQueries::new(owner, None)?);
         }
         Ok(())
     }
@@ -242,7 +242,7 @@ impl Slot {
         if profiling {
             // SAFETY: The matching query pair's begin is recorded in this list;
             // end resolves to this slot's retained idle readback arena.
-            unsafe { self.timestamps.as_ref().unwrap().end(&self.list) };
+            unsafe { self.timestamps.as_ref().unwrap().end(&self.list, 0) };
         }
         // SAFETY: The uniquely owned list has completed its recording.
         unsafe { self.list.Close() }
@@ -313,7 +313,7 @@ impl Slot {
                 self.timestamps
                     .as_ref()
                     .unwrap()
-                    .read(owner, started.elapsed())
+                    .read(owner, started.elapsed(), None)
             }?;
             metrics.cpu_retire = retire_started.unwrap().elapsed();
             // Capacity was reserved before acquiring this sample; each pending

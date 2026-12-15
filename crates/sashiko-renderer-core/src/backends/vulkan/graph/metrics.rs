@@ -5,6 +5,7 @@ use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKin
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use crate::profiling::{PassProfiler, PassSample};
 use ash::vk;
 
 use super::{MemoryOwner, RuntimeError, VulkanRuntime};
@@ -114,6 +115,38 @@ impl VulkanRuntime {
             )?);
         }
         self.profiling_enabled = enabled;
+        Ok(())
+    }
+
+    /// Select the pass collector for subsequent profiled submissions.
+    pub fn set_pass_profiler(
+        &mut self,
+        collector: Option<PassProfiler>,
+    ) -> Result<(), RuntimeError> {
+        self.owner
+            .device
+            .ensure_active()
+            .map_err(RuntimeError::device_unavailable)?;
+        if let Some(timestamps) = &self.timestamp_pool {
+            if timestamps.0.lock().iter().any(|&leased| leased) {
+                return Err(RuntimeError::capacity_with(
+                    "return executions before changing timestamp storage",
+                    RuntimeCapacityError::new(
+                        RuntimeCapacityKind::ExecutionSlots,
+                        CapacityRecovery::ReleaseOwners,
+                        None,
+                        None,
+                    ),
+                ));
+            }
+        } else if collector.is_none() {
+            return Ok(());
+        }
+        self.timestamp_pool = Some(TimestampPool::prepare(
+            Arc::clone(&self.owner),
+            self.config.execution_slots,
+            collector,
+        )?);
         Ok(())
     }
 
@@ -238,6 +271,8 @@ struct TimestampOwner {
     valid_bits: u32,
     period_ns: f64,
     leased: Mutex<Vec<bool>>,
+    stride: u32,
+    collector: Option<PassProfiler>,
 }
 
 impl TimestampOwner {
@@ -255,8 +290,17 @@ impl TimestampOwner {
 
 impl TimestampPool {
     pub(super) fn new(owner: Arc<MemoryOwner>, capacity: usize) -> Result<Self, RuntimeError> {
+        Self::prepare(owner, capacity, None)
+    }
+
+    fn prepare(
+        owner: Arc<MemoryOwner>,
+        capacity: usize,
+        collector: Option<PassProfiler>,
+    ) -> Result<Self, RuntimeError> {
+        let stride = collector.as_ref().map_or(2, |c| c.queries);
         let count = capacity
-            .checked_mul(2)
+            .checked_mul(stride as usize)
             .and_then(|count| u32::try_from(count).ok())
             .filter(|&count| count != 0)
             .ok_or_else(|| RuntimeError::invalid("timestamp query capacity exceeds u32"))?;
@@ -301,6 +345,8 @@ impl TimestampPool {
             pool,
             valid_bits,
             period_ns,
+            stride,
+            collector,
             leased: Mutex::new(vec![false; capacity]),
         })))
     }
@@ -327,6 +373,7 @@ impl TimestampPool {
         Ok(TimestampLease {
             pool: Arc::clone(&self.0),
             index: index as u32,
+            sample: None,
         })
     }
 }
@@ -345,9 +392,55 @@ impl Drop for TimestampOwner {
 pub(super) struct TimestampLease {
     pool: Arc<TimestampOwner>,
     index: u32,
+    sample: Option<PassSample>,
 }
 
 impl TimestampLease {
+    pub(super) fn for_graph(
+        mut self,
+        graph: &crate::graph::CompiledGraph,
+    ) -> Result<Self, RuntimeError> {
+        if let Some(c) = &self.pool.collector {
+            self.sample = c
+                .acquire(graph)
+                .map_err(|e| RuntimeError::capacity_with("pass timing capacity exhausted", e))?;
+        }
+        Ok(self)
+    }
+
+    pub(super) fn pass_markers(&self, passes: usize) -> bool {
+        if let Some(sample) = &self.sample {
+            // The prepared command loop must cover the exact reserved prefix.
+            assert_eq!(sample.passes().len(), passes);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn base(&self) -> u32 {
+        self.index * self.pool.stride
+    }
+    fn count(&self) -> u32 {
+        self.sample
+            .as_ref()
+            .map_or(2, |s| s.passes().len() as u32 + 2)
+    }
+
+    /// # Safety
+    /// Called once per executed pass after begin, in compiled order and outside rendering.
+    pub(super) unsafe fn mark(&self, command: vk::CommandBuffer, ordinal: usize) {
+        // SAFETY: The lease reserved one interior query per live pass.
+        unsafe {
+            self.pool.owner.device.raw().cmd_write_timestamp2(
+                command,
+                vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+                self.pool.pool,
+                self.base() + 1 + ordinal as u32,
+            );
+        }
+    }
+
     /// # Safety
     /// command records on this Device, outside rendering. This lease is retained
     /// by the same recording/pending owner through completion or cancellation.
@@ -355,15 +448,15 @@ impl TimestampLease {
         let device = self.pool.owner.device.raw();
         #[cfg(feature = "memory-profiling")]
         crate::measurement::record_native(crate::measurement::NativeEvent::Reset, 1);
-        // SAFETY: The unique pair is not in use by another recording/submission.
-        // Queue reset orders both writes without requiring hostQueryReset.
+        // SAFETY: The unique range is not in use by another recording/submission.
+        // Queue reset orders the writes without requiring hostQueryReset.
         unsafe {
-            device.cmd_reset_query_pool(command, self.pool.pool, self.index * 2, 2);
+            device.cmd_reset_query_pool(command, self.pool.pool, self.base(), self.count());
             device.cmd_write_timestamp2(
                 command,
                 vk::PipelineStageFlags2::TOP_OF_PIPE,
                 self.pool.pool,
-                self.index * 2,
+                self.base(),
             );
         }
     }
@@ -371,43 +464,58 @@ impl TimestampLease {
     /// # Safety
     /// The matching begin preceded all Graph commands on the retained command.
     pub(super) unsafe fn end(&self, command: vk::CommandBuffer) {
-        // SAFETY: This is the other query in the uniquely leased pair, outside
+        // SAFETY: This is the final query in the leased range, outside
         // rendering; BOTTOM_OF_PIPE includes preceding Graph execution stages.
         unsafe {
             self.pool.owner.device.raw().cmd_write_timestamp2(
                 command,
                 vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
                 self.pool.pool,
-                self.index * 2 + 1,
+                self.base() + self.count() - 1,
             );
         }
     }
 
     /// # Safety
     /// The whole recorded submit has completed with a successful Fence wait.
-    pub(super) unsafe fn read(&self, host_lifetime: Duration) -> Result<GpuTiming, RuntimeError> {
+    pub(super) unsafe fn read(
+        &self,
+        host_lifetime: Duration,
+        mut sample: Option<PassSample>,
+    ) -> Result<GpuTiming, RuntimeError> {
         let device = &self.pool.owner.device;
-        let mut values = [[0_u64; 2]; 2];
+        let mut pair = [[0_u64; 2]; 2];
+        let values = sample.as_mut().map_or(&mut pair[..], PassSample::counters);
         // SAFETY: Actual Fence completion proves both reset and writes executed.
         // ash uses the slice length as query count and each [u64;2] as stride.
         // Results and availability are copied without a new GPU wait.
         let result = unsafe {
             device.raw().get_query_pool_results(
                 self.pool.pool,
-                self.index * 2,
-                &mut values,
+                self.base(),
+                values,
                 vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
             )
         };
         match result {
-            Ok(()) if values[0][1] != 0 && values[1][1] != 0 => Ok(counter_interval(
-                values[0][0],
-                values[1][0],
-                self.pool.valid_bits,
-                self.pool.period_ns,
-                host_lifetime,
-            )),
-            Ok(()) | Err(vk::Result::NOT_READY) => Ok(GpuTiming::NotReady),
+            Ok(()) | Err(vk::Result::NOT_READY) => {
+                let interval = |a, b| {
+                    counter_interval(
+                        a,
+                        b,
+                        self.pool.valid_bits,
+                        self.pool.period_ns,
+                        host_lifetime,
+                    )
+                };
+                Ok(if let Some(sample) = sample {
+                    sample.publish(interval)
+                } else if pair[0][1] != 0 && pair[1][1] != 0 {
+                    interval(pair[0][0], pair[1][0])
+                } else {
+                    GpuTiming::NotReady
+                })
+            }
             Err(result) => {
                 device.observe_result(result);
                 Err(RuntimeError::native(
@@ -507,10 +615,11 @@ impl WorkProfile {
         self.result.cpu_record = pending[0];
         self.result.cpu_submit = pending[1];
         drop(pending);
-        if let Some(lease) = self.lease.take() {
+        if let Some(mut lease) = self.lease.take() {
+            let sample = lease.sample.take();
             // SAFETY: Caller proved completion; lease excludes reset/reuse until
             // the owned result is copied, after which it is returned immediately.
-            self.result.gpu = unsafe { lease.read(self.started.elapsed()) }?;
+            self.result.gpu = unsafe { lease.read(self.started.elapsed(), sample) }?;
         }
         self.result.cpu_retire += started.elapsed();
         Ok(())
@@ -640,6 +749,8 @@ mod tests {
             drop(submission);
 
             runtime.set_profiling(true).unwrap();
+            let collector = PassProfiler::new(2, 2, 32);
+            runtime.set_pass_profiler(Some(collector.clone())).unwrap();
             let query_owner = Arc::clone(&runtime.timestamp_pool.as_ref().unwrap().0);
             let mut expected = HashMap::new();
             let mut results = Vec::new();
@@ -657,6 +768,7 @@ mod tests {
                     drop(frame);
                 }
                 assert!(query_owner.lock().iter().all(|leased| *leased));
+                assert!(runtime.set_pass_profiler(None).is_err());
                 runtime.set_profiling(false).unwrap();
                 let pending_memory = runtime.memory_stats().unwrap();
                 assert_eq!(pending_memory.upload.used_bytes, 32);
@@ -685,6 +797,7 @@ mod tests {
                                 panic!("completed real-GPU queries must be readable: {other:?}")
                             }
                         }
+                        collector.check_graph(&["upload", "read"], sample.gpu);
                         results.push(frame);
                     } else {
                         assert!(Instant::now() < deadline, "GPU frames must complete");

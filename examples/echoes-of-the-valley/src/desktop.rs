@@ -24,6 +24,8 @@ use std::{
 #[cfg(feature = "editor")]
 pub(crate) mod editor;
 mod geometry;
+#[cfg(feature = "capture")]
+mod gpu;
 mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
@@ -131,7 +133,7 @@ struct Session {
     #[cfg(feature = "capture")]
     encode: Option<std::thread::JoinHandle<std::io::Result<()>>>,
     #[cfg(feature = "capture")]
-    profile: Option<sashiko::profiling::WindowTimings>,
+    profile: Option<gpu::Profile>,
     #[cfg(feature = "capture")]
     resize_check: Option<u8>,
     #[cfg(feature = "capture")]
@@ -555,18 +557,22 @@ pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     let has = |s: &str| args.iter().any(|a| a == s);
     let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
+    #[cfg(not(feature = "capture"))]
+    if has("--gpu-passes") {
+        return Err("build with --features capture for pass profiling".into());
+    }
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
     #[cfg(feature = "review")]
     if has("--review-session") {
-        return review::run(
-            &root,
-            serde_json::from_slice(&std::fs::read(
-                arg("--review-session").ok_or("expected review session JSON")?,
-            )?)?,
-            has("--vulkan"),
-        );
+        let request = serde_json::from_slice(&std::fs::read(
+            arg("--review-session").ok_or("expected review session JSON")?,
+        )?)?;
+        if has("--gpu-profile") || has("--gpu-passes") {
+            return review::benchmark::run(&root, request, has("--vulkan"), has("--gpu-passes"));
+        }
+        return review::run(&root, request, has("--vulkan"));
     }
     #[cfg(not(feature = "review"))]
     if has("--review-session") {
@@ -618,6 +624,7 @@ fn play(
                 "--stream-stress",
                 "--stream-report",
                 "--gpu-profile",
+                "--gpu-passes",
                 "--check-resize",
             ]
             .into_iter()
@@ -949,10 +956,13 @@ fn play(
         session.renderer.set_graph_profiling(true)?;
     }
     #[cfg(feature = "capture")]
-    if has("--gpu-profile") {
-        let count = limit.ok_or("--gpu-profile requires --frames")?;
-        session.renderer.set_profiling(true)?;
-        session.profile = Some(sashiko::profiling::WindowTimings::new(count));
+    if has("--gpu-profile") || has("--gpu-passes") {
+        let count = limit.ok_or("GPU profiling requires --frames")?;
+        session.profile = Some(gpu::Profile::start(
+            &mut session.renderer,
+            count,
+            has("--gpu-passes"),
+        )?);
     }
     #[cfg(all(feature = "qa", feature = "capture"))]
     if inspection {
@@ -998,24 +1008,12 @@ fn play(
     result?;
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {
-        use sashiko_renderer::core::profiling::GpuTiming;
         println!(
             "final render resolution {:?} to {:?}",
             session.renderer.render_extent(),
             session.size
         );
-        for (graph, _) in profile.finish(session.frames as usize)? {
-            let GpuTiming::Available { elapsed, .. } = graph.gpu else {
-                return Err("missing GPU graph time".into());
-            };
-            println!(
-                "gpu_ns {} draws {} cpu_ns {}",
-                elapsed.as_nanos(),
-                graph.raster_draws,
-                (graph.cpu_prepare + graph.cpu_record + graph.cpu_submit + graph.cpu_retire)
-                    .as_nanos()
-            );
-        }
+        profile.report(session.frames as usize)?;
     }
     #[cfg(feature = "capture")]
     session.finish_capture()?;

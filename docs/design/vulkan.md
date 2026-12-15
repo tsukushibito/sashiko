@@ -1241,7 +1241,7 @@ driver内の関数帰属を確認したことにはならない。CPU/QPC/Tracy�
 無効へ戻しても、既に受理したsampleの所有・回収は変えない。
 
 timestampは実queueの`timestampValidBits`と`timestampPeriod`を確認し、
-上限付きquery pairを記録中・pendingのpayloadが保持する。
+上限付きのquery範囲を記録中・pendingのpayloadが保持する。
 同じcommand bufferでquery reset、TOP_OF_PIPEの開始、Graph命令、BOTTOM_OF_PIPEの終了を記録し、
 実Fence完了後に64-bit値とavailabilityをWAITなしで取得する。
 未完了queryのresetや、結果取得のための毎frame待機は行わない。
@@ -1255,6 +1255,36 @@ CPU retireはpayload整理、query取得、native実行枠のreset・返却を�
 失敗したpollの反復費用はそのsampleに含めず、利用側のpoll全体時間と区別する。
 
 Graph結果の`SubmissionMetrics`／`GpuTiming`は`crate::profiling`の二API共通型を使う。
+#### パスごとの GPU 時間
+
+`Runtime` と `WindowRenderer` は、実行枠が空いているときに
+`set_pass_profiler(Some(collector.clone()))` で記録先を準備できる。
+`PassProfiler::new(samples, max_passes, name_bytes)` は同時に保持する Graph 数、
+各 Graph の実行パス数と名前の合計 UTF-8 バイト数を指定する。
+有効化は従来どおり `set_profiling(true)` で行う。
+`set_profiling(false)` は設定を保持し、`set_pass_profiler(None)` は全体計測用の 2 枠に戻す。
+Runtime は既定で全 Graph を対象とする。WindowRenderer は
+`frame_images_only()` を指定し、`export_frame_image` を行うフレームだけを採る。
+同じ Runtime で背景転送が発生しても、提示と対応させる詳細計測枠を消費しない。
+WebGPU は詳細計測に対応していない。
+
+- 記録時にカリング後の名前を実行順にコピーする。Graph や結果の寿命に依存しない。
+  未完了、回収待ち、利用者が保持中の標本が容量を共有し、超過は投入前に
+  `TimingSamples` エラーとして返す。キャンセル時は格納枠を返す。
+  完了処理が公開した標本は `collector.take()` で回収し、drop で再利用可能になる。
+- N パスの Graph に開始、各パスの直後、最後の遷移後の終了を合わせて N+2 個記録する。
+  Vulkan は同じ実行枠内で必要な範囲を reset し、動的レンダリングの外で
+  [vkCmdWriteTimestamp2](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html)
+  の BOTTOM_OF_PIPE を境界に使う。D3D12 は DIRECT リストの EndQuery で書いた範囲だけを
+  [ResolveQueryData](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-resolvequerydata)
+  で実行枠専用の読出しバッファへ解決する。どちらも実 Fence 完了後に読む。
+- `passes()` は隣接境界の差、`tail()` は最後の境界から終了まで、`total()` は開始から終了まで。
+  パス数が 0 のときは全体が末尾区間になる。各区間の時間変換に丸めが入る。
+  先行バリアを含み、GPU 内の並行実行や計測命令の影響を受ける。パスを外したときの短縮量は別途比較する。
+  [スギ林での計測](../verification/current.md#sugi-gpu)を参照。
+
+#### 表示の任意計測
+
 表示側は独立した`Presenter::set_profiling(bool)`で有効にし、`profiling_enabled()`で要求を確認する。
 有効化はtimestamp能力と固定容量を確認する準備境界であり、Graph計測を暗黙に有効にしない。
 `take_profile()`は完了済みの`PresentationMetrics`をFIFOで一件ずつ返す。

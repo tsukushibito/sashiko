@@ -3,6 +3,9 @@
 
 use std::time::Duration;
 
+mod passes;
+pub use passes::{PassProfiler, PassSample};
+
 /// GPU elapsed time for a recorded native command interval, not display latency
 /// or FPS. The containing sample identifies Graph or presentation work.
 #[derive(Clone, Copy, Debug, PartialEq)]

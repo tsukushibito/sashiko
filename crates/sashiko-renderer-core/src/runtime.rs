@@ -429,6 +429,32 @@ impl Runtime {
         }
     }
 
+    /// Configure additional pass markers for profiled submissions. Set this
+    /// while idle, then enable timing with [Self::set_profiling]. Passing None
+    /// restores aggregate-only timing. Presentation is unaffected.
+    pub fn set_pass_profiler(
+        &mut self,
+        collector: Option<crate::profiling::PassProfiler>,
+    ) -> Result<(), ExecutionError> {
+        match self.inner {
+            #[cfg(sashiko_webgpu)]
+            RuntimeInner::WebGpu(_) if collector.is_some() => Err(ExecutionError::webgpu(
+                ExecutionErrorKind::Unsupported,
+                "WebGPU timing is unavailable",
+            )),
+            #[cfg(sashiko_webgpu)]
+            RuntimeInner::WebGpu(_) => Ok(()),
+            #[cfg(feature = "vulkan")]
+            RuntimeInner::Vulkan(ref mut runtime) => {
+                runtime.set_pass_profiler(collector).map_err(Into::into)
+            }
+            #[cfg(all(feature = "d3d12", windows))]
+            RuntimeInner::D3D12(ref mut runtime) => {
+                runtime.set_pass_profiler(collector).map_err(Into::into)
+            }
+        }
+    }
+
     /// Change profiling for subsequent Graph submissions. Enabling profiling
     /// may prepare native queries at this explicit configuration boundary.
     pub fn set_profiling(&mut self, enabled: bool) -> Result<(), ExecutionError> {

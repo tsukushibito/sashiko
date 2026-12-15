@@ -1,6 +1,7 @@
 //! Separate Windows host for authoring. Uses the game's streams, collision
 //! and display path, without ticking the adventure or opening a save slot.
 use super::*;
+pub(super) mod benchmark;
 pub(crate) mod studio;
 use crate::valley::{self, Layout, world};
 use sashiko::{
