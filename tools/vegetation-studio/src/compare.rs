@@ -36,14 +36,15 @@ pub fn run(mut d: Design, count: u32, maps: &Maps, out: &Path) -> Result<()> {
             let mut center = Vec3::ZERO;
             let mut tips = 0;
             let mut terminal = vec![true; tree.segments().len()];
-            for s in tree.segments() {
-                let v = s.tip - tree.start(s);
+            let axes = tree.axes().collect::<Vec<_>>();
+            for &(base, s) in &axes {
+                let v = s.tip - base;
                 length += v.length();
                 if let Some(parent) = s.parent {
                     terminal[parent] = false;
-                    let p = &tree.segments()[parent];
+                    let (p_base, p) = axes[parent];
                     if p.order != s.order {
-                        let incident = (p.tip - tree.start(p)).normalize_or_zero();
+                        let incident = (p.tip - p_base).normalize_or_zero();
                         angle += incident
                             .dot(v.normalize_or_zero())
                             .clamp(-1., 1.)
@@ -75,7 +76,7 @@ pub fn run(mut d: Design, count: u32, maps: &Maps, out: &Path) -> Result<()> {
                 "live_tips":tips,"crown_center_m":center/tips.max(1) as f32,
                 "mean_fork_degrees":angle/forks.max(1) as f32,
                 "mean_segment_m":length/n as f32,"trunk_radius_m":tree.segments()[0].radius,
-                "contacts":crossings::count(&tree),"segments":n,"mesh_bytes":bytes,
+                "contacts":crossings::count(&axes),"segments":n,"mesh_bytes":bytes,
                 "growth_us":growth,"total_us":total,
                 "triangles":asset.lods.each_ref().map(|l|(l.wood.indices.len()+l.foliage.indices.len())/3)
             }));

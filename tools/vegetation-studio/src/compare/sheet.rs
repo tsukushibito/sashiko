@@ -99,7 +99,7 @@ impl Panel<'_> {
                         % image.side
                 };
                 let [r, g, b, alpha] = image.at(uv(0), uv(1));
-                if alpha < 85 {
+                if alpha < crate::texture::TWIG_ALPHA {
                     continue;
                 }
                 let shade = interp(light);

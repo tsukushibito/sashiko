@@ -1,4 +1,4 @@
-//! Screen error, distance fade and the complementary draws for one rock.
+//! Projected error, distance fade and complementary draws for rocks and trees.
 use super::*;
 use sashiko_renderer::model::{LodBlend, ScreenLod};
 

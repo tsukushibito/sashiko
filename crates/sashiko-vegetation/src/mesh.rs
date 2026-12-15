@@ -154,6 +154,13 @@ struct Ring {
     u_scale: f32,
 }
 
+struct Section {
+    origin: Vec3,
+    axis: Vec3,
+    radius: f32,
+    step: f32,
+}
+
 struct Sweep<'a> {
     tree: &'a TreeSkeleton,
     height: f32,
@@ -187,6 +194,7 @@ impl Sweep<'_> {
         let sides = self.sides(s.order);
         let parent = s.parent.map(|i| &self.tree.segments[i]);
         let fork = parent.is_some_and(|p| p.order != s.order);
+        let mut remaining = 1.;
         let mut ring = if let Some(ring) = previous.filter(|_| !fork) {
             ring
         } else {
@@ -208,17 +216,30 @@ impl Sweep<'_> {
                 distance: 0.,
                 u_scale: (TAU * r / tile).round().max(1.),
             };
-            let base = self.ring(mesh, s, frame, pivot, axis, r, 0.)?;
+            let base = self.ring(
+                mesh,
+                s,
+                frame,
+                Section {
+                    origin: pivot,
+                    axis,
+                    radius: r,
+                    step: 0.,
+                },
+            )?;
             if self.lod == 0 && (root || s.order == 1) {
                 let step = if root { 0.38 } else { 0.26 };
+                remaining -= step;
                 let collar = self.ring(
                     mesh,
                     s,
                     base,
-                    start + delta * step,
-                    axis,
-                    s.radius * 1.09,
-                    delta.length() * step,
+                    Section {
+                        origin: start + delta * step,
+                        axis,
+                        radius: s.radius * 1.09,
+                        step: delta.length() * step,
+                    },
                 )?;
                 join(mesh, base, collar, sides)?;
                 collar
@@ -230,21 +251,16 @@ impl Sweep<'_> {
             mesh,
             s,
             ring,
-            s.tip,
-            end_axis,
-            if next.is_none() {
-                s.radius * 0.48
-            } else {
-                s.radius
-            },
-            delta.length()
-                * (if self.lod == 0 && parent.is_none() {
-                    0.62
-                } else if self.lod == 0 && fork && s.order == 1 {
-                    0.74
+            Section {
+                origin: s.tip,
+                axis: end_axis,
+                radius: if next.is_none() {
+                    s.radius * 0.48
                 } else {
-                    1.
-                }),
+                    s.radius
+                },
+                step: delta.length() * remaining,
+            },
         )?;
         join(mesh, ring, end, sides)?;
         ring = end;
@@ -264,17 +280,19 @@ impl Sweep<'_> {
         Ok(ring)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn ring(
         &self,
         mesh: &mut Mesh,
         s: &Segment,
         prev: Ring,
-        origin: Vec3,
-        axis: Vec3,
-        r: f32,
-        step: f32,
+        section: Section,
     ) -> Result<Ring, Error> {
+        let Section {
+            origin,
+            axis,
+            radius: r,
+            step,
+        } = section;
         let count = self.sides(s.order);
         mesh.check_space(count as usize + 2)?;
         let mut right = prev.right - axis * prev.right.dot(axis);

@@ -1,4 +1,4 @@
-use crate::{Result, read_design, texture::Maps};
+use crate::{Result, texture::Maps};
 use sashiko_vegetation::*;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -84,7 +84,7 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
             "bufferViews":views,"accessors":accessors,
             "materials":[
               {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":0.65}},
-              {"name":"Twigs","doubleSided":true,"alphaMode":"MASK","alphaCutoff":0.33,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicFactor":0.0,"roughnessFactor":0.84}}
+              {"name":"Twigs","doubleSided":true,"alphaMode":"MASK","alphaCutoff":crate::texture::TWIG_CUTOFF,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicFactor":0.0,"roughnessFactor":0.84}}
             ],
             "textures":(0..4).map(|i|json!({"source":i})).collect::<Vec<_>>(),
             "images":textures.map(|uri|json!({"uri":uri}))
@@ -123,7 +123,7 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
     let mut entries = Vec::<Value>::new();
     for (name, _) in PRESETS {
-        let mut d = read_design(name)?;
+        let mut d = Design::preset(name)?;
         Maps::load(materials, &d.species.material)?.valley(out, name)?;
         for habitat in Habitat::ALL {
             d.environment.habitat = habitat;

@@ -2,6 +2,19 @@
 //!
 //! The generator owns no GPU resources. A skeleton is immutable after growth and
 //! can be meshed repeatedly without replaying the simulation.
+//!
+//! ```
+//! use sashiko_vegetation::{Design, Habitat, build_asset, grow};
+//!
+//! let mut d = Design::preset("keyaki")?;
+//! d.growth.seed = 103;
+//! d.environment.habitat = Habitat::Edge;
+//! let tree = grow(&d)?;
+//! let model = build_asset(&tree)?;
+//! assert_eq!(tree.axes().len(), tree.segments().len());
+//! assert!(!model.lods[0].wood.indices.is_empty());
+//! # Ok::<(), sashiko_vegetation::Error>(())
+//! ```
 mod growth;
 mod light;
 mod mesh;
@@ -86,7 +99,12 @@ impl TreeSkeleton {
     pub fn config(&self) -> GrowthConfig {
         self.config
     }
-    pub fn start(&self, segment: &Segment) -> Vec3 {
+    /// Iterate over (base, segment) pairs in parent-before-child order.
+    pub fn axes(&self) -> impl ExactSizeIterator<Item = (Vec3, &Segment)> {
+        self.segments.iter().map(|s| (self.start(s), s))
+    }
+
+    fn start(&self, segment: &Segment) -> Vec3 {
         segment.parent.map_or(Vec3::ZERO, |i| self.segments[i].tip)
     }
 }
@@ -102,6 +120,15 @@ pub struct Design {
 }
 
 impl Design {
+    /// Load a fresh, editable copy of one of the embedded [`PRESETS`].
+    pub fn preset(name: &str) -> Result<Self, Error> {
+        let (_, json) = PRESETS
+            .iter()
+            .find(|(key, _)| *key == name)
+            .ok_or(Error::Invalid("preset"))?;
+        serde_json::from_str(json).map_err(|_| Error::Invalid("bundled preset"))
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
         if self.version != 1 {
             return Err(Error::Invalid("version"));

@@ -1,5 +1,5 @@
 //! Sliders, editable numbers and curve handles share the same quantization.
-use sashiko_vegetation::{Design, Vec3};
+use sashiko_vegetation::{Design, Vec3, limits};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -46,7 +46,7 @@ pub struct Range {
     pub precision: usize,
 }
 impl Range {
-    fn new(label: &'static str, min: f32, max: f32, precision: usize) -> Self {
+    fn new(label: &'static str, [min, max]: [f32; 2], precision: usize) -> Self {
         Self {
             label,
             min,
@@ -67,7 +67,7 @@ impl Range {
 // Keep each scalar's path, range and display metadata on one line. Seeds use
 // lossless u64 input. Sun controls edit angles while preserving vector length.
 macro_rules! fields {
-    ($( $id:ident, $parent:ident.$key:ident, $label:literal, $min:expr, $max:expr, $precision:literal; )*) => {
+    ($( $id:ident, $parent:ident.$key:ident, $label:literal, $limits:ident, $precision:literal; )*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Field {
             $($id,)*
@@ -76,11 +76,11 @@ macro_rules! fields {
         impl Field {
             pub fn range(self) -> Range {
                 match self {
-                    $( Self::$id => Range::new($label, $min, $max, $precision), )*
-                    Self::Azimuth => Range::new("太陽の方位角  °", -180., 180., 1),
-                    Self::Elevation => Range::new("太陽の仰角  °", 0.1, 90., 1),
-                    Self::Extension(_) => Range::new("年伸長量  m", 0.05, 2., 2),
-                    Self::Control(_) => Range::new("頂芽優勢", 0., 1., 2),
+                    $( Self::$id => Range::new($label, limits::$limits, $precision), )*
+                    Self::Azimuth => Range::new("太陽の方位角  °", [-180., 180.], 1),
+                    Self::Elevation => Range::new("太陽の仰角  °", [0.1, 90.], 1),
+                    Self::Extension(_) => Range::new("年伸長量  m", limits::EXTENSION_M, 2),
+                    Self::Control(_) => Range::new("頂芽優勢", limits::APICAL_CONTROL, 2),
                 }
             }
             pub fn read(self, d: &Design) -> f32 {
@@ -116,23 +116,23 @@ macro_rules! fields {
 }
 
 fields! {
-    Age, growth.age, "樹齢  年", 1., 120., 0;
-    Maturity, species.maturity, "成熟まで  年", 2., 120., 0;
-    First, species.first_branch, "分枝開始  年", 1., 120., 0;
-    Buds, species.lateral_buds, "側芽数", 1., 8., 0;
-    Angle, species.angle_deg, "分枝角  °", 10., 110., 1;
-    Divergence, species.divergence_deg, "開度  °", 0., 360., 1;
-    Lateral, species.lateral_scale, "側枝の伸長率", 0.2, 1., 2;
-    Ramification, species.ramification, "分枝率", 0., 1., 2;
-    Density, species.leaf_density, "葉の密度", 0.1, 4., 2;
-    Span, species.leaf_span_m, "葉群の幅  m", 0.08, 2., 2;
-    Radius, species.twig_radius_m, "小枝の半径  m", 0.002, 0.025, 4;
-    Bark, species.bark_tile_m, "樹皮の反復長  m", 0.1, 4., 2;
-    Crooked, species.crookedness, "枝のゆらぎ", 0., 0.8, 2;
-    Flexibility, species.flexibility, "たわみ", 0., 1., 2;
-    Gravity, species.gravitropism, "屈地性", -0.6, 0.6, 2;
-    Shade, species.shade_tolerance, "耐陰性", 0., 1., 2;
-    Distance, environment.neighbour_distance_m, "隣木との距離  m", 1., 100., 1;
-    Light, species.phototropism, "屈光性", 0., 1., 2;
-    Voxel, growth.voxel_m, "空間セル幅  m", 0.12, 2., 2;
+    Age, growth.age, "樹齢  年", AGE, 0;
+    Maturity, species.maturity, "成熟まで  年", MATURITY, 0;
+    First, species.first_branch, "分枝開始  年", FIRST_BRANCH, 0;
+    Buds, species.lateral_buds, "側芽数", LATERAL_BUDS, 0;
+    Angle, species.angle_deg, "分枝角  °", ANGLE_DEG, 1;
+    Divergence, species.divergence_deg, "開度  °", DIVERGENCE_DEG, 1;
+    Lateral, species.lateral_scale, "側枝の伸長率", LATERAL_SCALE, 2;
+    Ramification, species.ramification, "分枝率", RAMIFICATION, 2;
+    Density, species.leaf_density, "葉の密度", LEAF_DENSITY, 2;
+    Span, species.leaf_span_m, "葉群の幅  m", LEAF_SPAN_M, 2;
+    Radius, species.twig_radius_m, "小枝の半径  m", TWIG_RADIUS_M, 4;
+    Bark, species.bark_tile_m, "樹皮の反復長  m", BARK_TILE_M, 2;
+    Crooked, species.crookedness, "枝のゆらぎ", CROOKEDNESS, 2;
+    Flexibility, species.flexibility, "たわみ", FLEXIBILITY, 2;
+    Gravity, species.gravitropism, "屈地性", GRAVITROPISM, 2;
+    Shade, species.shade_tolerance, "耐陰性", SHADE_TOLERANCE, 2;
+    Distance, environment.neighbour_distance_m, "隣木との距離  m", NEIGHBOUR_DISTANCE_M, 1;
+    Light, species.phototropism, "屈光性", PHOTOTROPISM, 2;
+    Voxel, growth.voxel_m, "空間セル幅  m", VOXEL_M, 2;
 }

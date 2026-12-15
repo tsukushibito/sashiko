@@ -75,6 +75,12 @@ pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<Tree
                 };
                 continue;
             }
+            let site = BudSite {
+                parent: i,
+                axis,
+                light,
+                strength,
+            };
             let begin = tree.segments.len();
             let steps = state.steps;
             let life = match s.order {
@@ -85,7 +91,7 @@ pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<Tree
                 _ => 1,
             };
             if steps < life {
-                season.shoot(&mut tree, &canopy, i, axis, light, strength, 0)?;
+                season.shoot(&mut tree, &canopy, &site, 0)?;
             }
             if s.bud == Bud::Growing && s.year >= p.first_branch && s.order < 3 {
                 let buds = if s.order == 0 { p.lateral_buds } else { 1 };
@@ -96,7 +102,7 @@ pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<Tree
                         p.ramification / (s.order as f32).sqrt()
                     };
                     if unit(s.id, 100 + u64::from(bud)) <= odds * strength.sqrt() {
-                        season.shoot(&mut tree, &canopy, i, axis, light, strength, bud)?;
+                        season.shoot(&mut tree, &canopy, &site, bud)?;
                     }
                 }
             }
@@ -182,19 +188,29 @@ struct Season<'a> {
     control: f32,
 }
 
+/// Conditions shared by the terminal and lateral buds on a single shoot.
+struct BudSite {
+    parent: usize,
+    axis: Vec3,
+    light: Light,
+    strength: f32,
+}
+
 impl Season<'_> {
-    #[allow(clippy::too_many_arguments)]
     fn shoot(
         &self,
         tree: &mut TreeSkeleton,
         canopy: &Canopy,
-        i: usize,
-        axis: Vec3,
-        light: Light,
-        strength: f32,
+        site: &BudSite,
         bud: u8,
     ) -> Result<(), Error> {
         let p = self.p;
+        let BudSite {
+            parent: i,
+            axis,
+            light,
+            strength,
+        } = *site;
         let parent = tree.segments[i];
         let id = mix(parent.id.wrapping_add(u64::from(bud) + 1));
         let order = parent.order + u8::from(bud != 0);

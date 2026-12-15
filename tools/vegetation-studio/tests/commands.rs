@@ -39,8 +39,7 @@ fn save_input(path: &Path) {
     w.write_image_data(&data).unwrap();
 }
 
-#[test]
-fn generated_gltf_and_wind_streams_agree_with_the_document() {
+fn temporary_dir() -> std::path::PathBuf {
     let out = std::env::temp_dir().join(format!(
         "sashiko-vegetation-test-{}-{}",
         std::process::id(),
@@ -50,6 +49,12 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
             .as_nanos()
     ));
     fs::create_dir(&out).unwrap();
+    out
+}
+
+#[test]
+fn generated_gltf_and_wind_streams_agree_with_the_document() {
+    let out = temporary_dir();
     for name in ["sugi_bark.png", "sugi_twigs.png"] {
         save_input(&out.join(name));
     }
@@ -93,5 +98,75 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
             count * 8
         );
     }
+    fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
+fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
+    use std::io::Read;
+    let out = temporary_dir();
+    let species = ["sugi", "keyaki", "akamatsu"];
+    for name in species {
+        for map in ["bark", "twigs"] {
+            save_input(&out.join(format!("{name}_{map}.png")));
+        }
+    }
+    let pack = out.join("game");
+    let r = veg()
+        .args(["valley", "--materials"])
+        .arg(&out)
+        .arg("--out")
+        .arg(&pack)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let catalog: serde_json::Value =
+        serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
+    assert_eq!(catalog["version"], 1);
+    let prototypes = catalog["prototypes"].as_array().unwrap();
+    assert_eq!(prototypes.len(), 36);
+    // The valley stores an index in each instance, so changing the order
+    // without changing the consumer would silently swap the selected tree.
+    for (i, prototype) in prototypes.iter().enumerate() {
+        let name = species[i / 12];
+        let site = ["open", "edge", "forest"][i / 4 % 3];
+        let key = format!("{name}-{site}-{}", i % 4);
+        assert_eq!(prototype["key"], key);
+        assert_eq!(prototype["seed"], 42 + i % 4);
+        assert!((0.001..=0.35).contains(&prototype["radius"].as_f64().unwrap()));
+        let mut previous = u64::MAX;
+        for lod in 0..3 {
+            let mut triangles = 0;
+            for part in ["wood", "leaves"] {
+                let mut file =
+                    fs::File::open(pack.join(format!("{key}-{lod}-{part}.mesh"))).unwrap();
+                let mut header = [0; 8];
+                file.read_exact(&mut header).unwrap();
+                let count = |bytes: &[u8]| u64::from(u32::from_le_bytes(bytes.try_into().unwrap()));
+                let (vertices, indices) = (count(&header[..4]), count(&header[4..]));
+                assert!((1..=500_000).contains(&vertices));
+                assert!((3..=1_500_000).contains(&indices) && indices.is_multiple_of(3));
+                assert_eq!(
+                    file.metadata().unwrap().len(),
+                    8 + vertices * 32 + indices * 4
+                );
+                triangles += indices / 3;
+            }
+            assert!(triangles < previous);
+            assert_eq!(prototype["triangles"][lod], triangles);
+            previous = triangles;
+        }
+    }
+    for name in species {
+        for map in ["bark", "bark-normal", "bark-orm", "twigs"] {
+            let data = fs::read(pack.join(format!("{name}-{map}.rgba"))).unwrap();
+            let header = data[..12].as_chunks::<4>().0;
+            let [w, h, n] = [0, 1, 2].map(|i| u32::from_le_bytes(header[i]));
+            assert!(w.is_power_of_two() && w == h && n > 1 && n <= w.ilog2() + 1);
+            let size = (0..n).map(|level| (w >> level).pow(2) * 4).sum::<u32>();
+            assert_eq!(data.len(), 12 + size as usize);
+        }
+    }
+    assert_eq!(fs::read_dir(&pack).unwrap().count(), 229);
     fs::remove_dir_all(out).unwrap();
 }

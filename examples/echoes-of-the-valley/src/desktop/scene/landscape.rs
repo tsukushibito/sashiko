@@ -1,8 +1,9 @@
 use super::*;
 
-// A transitioning tree has two parts at two adjacent levels.
+// Each resident cell fits the peak draw count. The 450 trail and 480 landmark
+// flowers are split by region and can never exceed their combined total.
 pub(super) fn instances(peak: world::Population) -> usize {
-    4 * peak.props * crate::streaming::CELLS + 930
+    peak.prop_draws * crate::streaming::CELLS + 930
 }
 pub(super) struct Flower {
     pub pos: Vec3,

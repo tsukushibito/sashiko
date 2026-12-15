@@ -11,14 +11,18 @@ fn deterministic_individuals_and_sound_skeletons() {
     assert_eq!(tree, grow(&d).unwrap());
     d.growth.seed += 1;
     assert_ne!(tree.segments(), grow(&d).unwrap().segments());
-    for (i, s) in tree.segments().iter().enumerate() {
+    for (i, (base, s)) in tree.axes().enumerate() {
         assert_eq!(s.parent.is_none(), i == 0);
         if let Some(p) = s.parent {
             assert!(p < i);
             assert!(s.year > tree.segments()[p].year);
         }
         assert!(s.tip.y() > 0. && s.tip.length().is_finite() && s.radius > 0.);
-        assert!(s.tip.distance_squared(tree.start(s)) > 1e-10);
+        assert_eq!(
+            base,
+            s.parent.map_or(Vec3::ZERO, |p| tree.segments()[p].tip)
+        );
+        assert!(s.tip.distance_squared(base) > 1e-10);
     }
 }
 

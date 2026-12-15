@@ -4,6 +4,7 @@ use super::{Result, texture::Maps};
 use sashiko_vegetation::{Design, TreeSkeleton, VegetationAsset, build_asset, grow_with_cancel};
 use std::{
     collections::VecDeque,
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -135,12 +136,12 @@ pub struct Studio {
 
 impl Studio {
     pub fn new(document: Design, materials: PathBuf) -> Result<Self> {
-        let preview = Arc::new(Preview::prepare(
-            document.clone(),
-            &materials,
-            &mut None,
-            || false,
-        )?);
+        let preview = Arc::new(Preview::prepare(document, &materials, &mut None, || false)?);
+        Self::start(preview, materials)
+    }
+
+    fn start(preview: Arc<Preview>, materials: PathBuf) -> Result<Self> {
+        let document = preview.design.clone();
         let worker = Worker::new(materials, &preview)?;
         Ok(Self {
             document,
@@ -205,6 +206,23 @@ impl Studio {
         Ok(false)
     }
 
+    /// Save only an editable, successfully generated design. Rename within the
+    /// same directory so a failed write keeps the previous document intact.
+    pub fn save(&self, folder: &Path) -> Result<()> {
+        let design = &self.current()?.design;
+        let bytes = serde_json::to_vec_pretty(design)?;
+        fs::create_dir_all(folder)?;
+        let temp = folder.join(format!("design-{}.json.tmp", std::process::id()));
+        fs::write(&temp, bytes)?;
+        fs::rename(temp, folder.join("design.json"))?;
+        Ok(())
+    }
+
+    pub fn export(&self, folder: &Path) -> Result<()> {
+        let p = self.current()?;
+        crate::export::gltf(&folder.join("gltf"), &p.design, &p.asset, &p.maps)
+    }
+
     pub fn current(&self) -> Result<&Arc<Preview>> {
         if self.busy || self.document != self.preview.design {
             return Err("最新の生成結果がありません".into());
@@ -214,11 +232,27 @@ impl Studio {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    // UI state tests run on hosts without the Git LFS originals or a GPU.
+    pub(crate) fn fixture() -> Result<Studio> {
+        let image = || crate::texture::Image::build(4, |_, _| [255; 4]);
+        let maps = Arc::new(Maps {
+            bark: image(),
+            twigs: image(),
+            normal: image(),
+            orm: image(),
+        });
+        let initial = crate::read_design("sugi")?;
+        let mut cache = Some((initial.species.material.clone(), maps));
+        let preview = Preview::prepare(initial, Path::new(""), &mut cache, || false)?;
+        Studio::start(Arc::new(preview), PathBuf::new())
+    }
+
     use std::time::{Duration, Instant};
 
-    fn settle(studio: &mut Studio) -> Result<()> {
+    pub(crate) fn settle(studio: &mut Studio) -> Result<()> {
         let start = Instant::now();
         while !studio.poll()? {
             assert!(start.elapsed() < Duration::from_secs(30));
@@ -229,9 +263,8 @@ mod tests {
 
     #[test]
     fn drags_coalesce_stale_previews_and_failures_keep_the_last_valid_tree() -> Result<()> {
-        let initial = crate::read_design("sugi")?;
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("materials");
-        let mut s = Studio::new(initial.clone(), dir)?;
+        let mut s = fixture()?;
+        let initial = s.document.clone();
         for age in 4..16 {
             let mut d = initial.clone();
             d.growth.age = age;

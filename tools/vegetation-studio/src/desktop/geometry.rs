@@ -89,7 +89,7 @@ pub fn parts(
             let mut leaves = PbrParams::color([1.; 4]);
             leaves.factors.double_sided = true;
             leaves.factors.alpha_mode = AlphaMode::Mask;
-            leaves.factors.alpha_cutoff = 0.33;
+            leaves.factors.alpha_cutoff = crate::texture::TWIG_CUTOFF as f32;
             leaves.factors.roughness = 0.74;
             leaves.textures.base_color = Some(maps[3].snapshot().clone().into());
             leaves.textures.emissive = Some(maps[3].snapshot().clone().into());
@@ -98,14 +98,14 @@ pub fn parts(
         }
     } else {
         let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());
-        for s in p.tree.segments() {
+        for (base, s) in p.tree.axes() {
             let group = if mode == Mode::Skeleton {
                 0
             } else {
                 ((s.exposure * 4.) as usize).min(3)
             };
             let ratio = if s.order == 0 { 0.0025 } else { 0.0013 };
-            groups[group].add(p.tree.start(s), s.tip, p.asset.height * ratio)?;
+            groups[group].add(base, s.tip, p.asset.height * ratio)?;
         }
         for (group, (_, color)) in groups.into_iter().zip(EXPOSURE) {
             if group.indices.is_empty() {

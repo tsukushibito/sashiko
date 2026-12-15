@@ -1,14 +1,13 @@
-use sashiko_vegetation::{TreeSkeleton, Vec3};
+use sashiko_vegetation::{Segment, Vec3};
 use std::collections::HashMap;
 
 /// Contacts between disjoint axes, approximating internodes as capsules.
 /// Exclude adjacent segments, siblings, and the next segment near a fork.
-pub(super) fn count(tree: &TreeSkeleton) -> usize {
+pub(super) fn count(axes: &[(Vec3, &Segment)]) -> usize {
     let mut bins = HashMap::<[i32; 3], Vec<usize>>::new();
-    let mut stamp = vec![0; tree.segments().len()];
+    let mut stamp = vec![0; axes.len()];
     let mut total = 0;
-    for (i, s) in tree.segments().iter().enumerate() {
-        let a = tree.start(s);
+    for (i, &(a, s)) in axes.iter().enumerate() {
         let b = s.tip;
         let cells = |axis: usize| {
             let lo = (a[axis].min(b[axis]) - s.radius).floor() as i32;
@@ -24,19 +23,17 @@ pub(super) fn count(tree: &TreeSkeleton) -> usize {
                             continue;
                         }
                         stamp[j] = i;
-                        let q = &tree.segments()[j];
+                        let (c, q) = axes[j];
                         if s.parent == Some(j) || s.parent == q.parent {
                             continue;
                         }
                         if let Some(p) = s.parent {
-                            let g = tree.segments()[p].parent;
+                            let g = axes[p].1.parent;
                             if g == Some(j) || g == q.parent {
                                 continue;
                             }
                         }
-                        if distance_squared(a, b, tree.start(q), q.tip)
-                            < (s.radius + q.radius).powi(2)
-                        {
+                        if distance_squared(a, b, c, q.tip) < (s.radius + q.radius).powi(2) {
                             total += 1;
                         }
                     }

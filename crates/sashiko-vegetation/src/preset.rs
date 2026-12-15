@@ -41,7 +41,32 @@ pub struct SpeciesPreset {
     pub bark_tile_m: f32,
 }
 
-fn bounded(name: &'static str, value: f32, lo: f32, hi: f32) -> Result<(), Error> {
+/// Inclusive authoring ranges shared by validation and interactive controls.
+pub mod limits {
+    pub const MATURITY: [f32; 2] = [2., 120.];
+    pub const FIRST_BRANCH: [f32; 2] = [1., 120.];
+    pub const LATERAL_BUDS: [f32; 2] = [1., 8.];
+    pub const EXTENSION_M: [f32; 2] = [0.05, 2.];
+    pub const APICAL_CONTROL: [f32; 2] = [0., 1.];
+    pub const DIVERGENCE_DEG: [f32; 2] = [0., 360.];
+    pub const ANGLE_DEG: [f32; 2] = [10., 110.];
+    pub const LATERAL_SCALE: [f32; 2] = [0.2, 1.];
+    pub const RAMIFICATION: [f32; 2] = [0., 1.];
+    pub const CROOKEDNESS: [f32; 2] = [0., 0.8];
+    pub const PHOTOTROPISM: [f32; 2] = [0., 1.];
+    pub const GRAVITROPISM: [f32; 2] = [-0.6, 0.6];
+    pub const FLEXIBILITY: [f32; 2] = [0., 1.];
+    pub const SHADE_TOLERANCE: [f32; 2] = [0., 1.];
+    pub const TWIG_RADIUS_M: [f32; 2] = [0.002, 0.025];
+    pub const LEAF_SPAN_M: [f32; 2] = [0.08, 2.];
+    pub const LEAF_DENSITY: [f32; 2] = [0.1, 4.];
+    pub const BARK_TILE_M: [f32; 2] = [0.1, 4.];
+    pub const NEIGHBOUR_DISTANCE_M: [f32; 2] = [1., 100.];
+    pub const AGE: [f32; 2] = [1., 120.];
+    pub const VOXEL_M: [f32; 2] = [0.12, 2.];
+}
+
+fn bounded(name: &'static str, value: f32, [lo, hi]: [f32; 2]) -> Result<(), Error> {
     if (lo..=hi).contains(&value) {
         Ok(())
     } else {
@@ -63,28 +88,44 @@ impl SpeciesPreset {
         {
             return Err(Error::Invalid("material"));
         }
-        bounded("maturity", self.maturity as f32, 2., 120.)?;
-        bounded("first_branch", self.first_branch as f32, 1., 120.)?;
-        bounded("lateral_buds", self.lateral_buds as f32, 1., 8.)?;
+        bounded("maturity", self.maturity as f32, limits::MATURITY)?;
+        bounded(
+            "first_branch",
+            self.first_branch as f32,
+            limits::FIRST_BRANCH,
+        )?;
+        bounded(
+            "lateral_buds",
+            self.lateral_buds as f32,
+            limits::LATERAL_BUDS,
+        )?;
         for v in self.extension_m.0 {
-            bounded("extension_m", v, 0.05, 2.)?;
+            bounded("extension_m", v, limits::EXTENSION_M)?;
         }
         for v in self.apical_control.0 {
-            bounded("apical_control", v, 0., 1.)?;
+            bounded("apical_control", v, limits::APICAL_CONTROL)?;
         }
-        bounded("divergence_deg", self.divergence_deg, 0., 360.)?;
-        bounded("angle_deg", self.angle_deg, 10., 110.)?;
-        bounded("lateral_scale", self.lateral_scale, 0.2, 1.)?;
-        bounded("ramification", self.ramification, 0., 1.)?;
-        bounded("crookedness", self.crookedness, 0., 0.8)?;
-        bounded("phototropism", self.phototropism, 0., 1.)?;
-        bounded("gravitropism", self.gravitropism, -0.6, 0.6)?;
-        bounded("flexibility", self.flexibility, 0., 1.)?;
-        bounded("shade_tolerance", self.shade_tolerance, 0., 1.)?;
-        bounded("twig_radius_m", self.twig_radius_m, 0.002, 0.025)?;
-        bounded("leaf_span_m", self.leaf_span_m, 0.08, 2.)?;
-        bounded("leaf_density", self.leaf_density, 0.1, 4.)?;
-        bounded("bark_tile_m", self.bark_tile_m, 0.1, 4.)
+        bounded(
+            "divergence_deg",
+            self.divergence_deg,
+            limits::DIVERGENCE_DEG,
+        )?;
+        bounded("angle_deg", self.angle_deg, limits::ANGLE_DEG)?;
+        bounded("lateral_scale", self.lateral_scale, limits::LATERAL_SCALE)?;
+        bounded("ramification", self.ramification, limits::RAMIFICATION)?;
+        bounded("crookedness", self.crookedness, limits::CROOKEDNESS)?;
+        bounded("phototropism", self.phototropism, limits::PHOTOTROPISM)?;
+        bounded("gravitropism", self.gravitropism, limits::GRAVITROPISM)?;
+        bounded("flexibility", self.flexibility, limits::FLEXIBILITY)?;
+        bounded(
+            "shade_tolerance",
+            self.shade_tolerance,
+            limits::SHADE_TOLERANCE,
+        )?;
+        bounded("twig_radius_m", self.twig_radius_m, limits::TWIG_RADIUS_M)?;
+        bounded("leaf_span_m", self.leaf_span_m, limits::LEAF_SPAN_M)?;
+        bounded("leaf_density", self.leaf_density, limits::LEAF_DENSITY)?;
+        bounded("bark_tile_m", self.bark_tile_m, limits::BARK_TILE_M)
     }
 }
 
@@ -127,17 +168,21 @@ pub struct GrowthEnvironment {
 
 impl GrowthEnvironment {
     pub fn validate(&self) -> Result<(), Error> {
-        bounded("sun", self.sun.length(), 0.01, 100.)?;
+        bounded("sun", self.sun.length(), [0.01, 100.])?;
         if self.sun.y() <= 0. {
             return Err(Error::Invalid("sun elevation"));
         }
-        bounded("neighbour_distance_m", self.neighbour_distance_m, 1., 100.)?;
+        bounded(
+            "neighbour_distance_m",
+            self.neighbour_distance_m,
+            limits::NEIGHBOUR_DISTANCE_M,
+        )?;
         if self.obstacles.len() > 32 {
             return Err(Error::Capacity("obstacles"));
         }
         for o in &self.obstacles {
-            bounded("center", o.center.length(), 0., 1000.)?;
-            bounded("radius", o.radius, 0.01, 100.)?;
+            bounded("center", o.center.length(), [0., 1000.])?;
+            bounded("radius", o.radius, [0.01, 100.])?;
             if o.center.length() <= o.radius {
                 return Err(Error::Invalid("root inside obstacle"));
             }
@@ -179,8 +224,8 @@ pub struct GrowthConfig {
 
 impl GrowthConfig {
     pub fn validate(self) -> Result<(), Error> {
-        bounded("age", self.age as f32, 1., 120.)?;
-        bounded("voxel_m", self.voxel_m, 0.12, 2.)?;
+        bounded("age", self.age as f32, limits::AGE)?;
+        bounded("voxel_m", self.voxel_m, limits::VOXEL_M)?;
         if !(1..=65_536).contains(&self.max_segments) {
             return Err(Error::Invalid("max_segments"));
         }

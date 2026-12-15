@@ -29,11 +29,34 @@ use std::{
 use winit::{dpi::LogicalSize, event::MouseButton};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap()
+
+struct Resources {
+    shaders: PathBuf,
+    canvas: PathBuf,
+    font: PathBuf,
+}
+
+impl Resources {
+    fn locate() -> Self {
+        if let Some(bundle) = crate::packaged_assets() {
+            Self {
+                shaders: bundle.join("shaders"),
+                canvas: bundle.join("shaders"),
+                font: bundle.join("NotoSansJP-Regular.otf"),
+            }
+        } else {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .unwrap();
+            let source = repo.join("crates/sashiko-renderer");
+            Self {
+                shaders: source.join("standard-shaders"),
+                canvas: source.join("tests/fixtures/shaders"),
+                font: repo.join("examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf"),
+            }
+        }
+    }
 }
 
 pub fn command(base: Command) -> Command {
@@ -244,13 +267,15 @@ pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Resu
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
+    let resources = Resources::locate();
     let (mut scene, mut renderer) = scene::Scene::new(
+        &resources,
         window.clone(),
         backend,
         scene::camera(&editor, size, logical)?,
         &editor.shown().maps,
     )?;
-    let mut panel = Panel::new()?;
+    let mut panel = Panel::new(&resources.font)?;
     panel.prepare(&editor, logical)?;
     scene.prepare(&mut renderer, &panel, &editor)?;
     editor.dirty = false;

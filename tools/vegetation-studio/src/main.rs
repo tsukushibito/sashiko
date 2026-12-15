@@ -10,6 +10,7 @@ use clap::{Arg, Command, value_parser};
 use sashiko_vegetation::{Design, Habitat, PRESETS, build_asset, grow};
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -96,25 +97,62 @@ fn command() -> Command {
 }
 
 fn read_design(preset: &str) -> Result<Design> {
-    if let Some((_, source)) = PRESETS.iter().find(|p| p.0 == preset) {
-        return Ok(serde_json::from_str(source)?);
+    if PRESETS.iter().any(|p| p.0 == preset) {
+        return Ok(Design::preset(preset)?);
     }
-    let path = Path::new(preset);
-    if path.metadata().map_err(|e| format!("{preset}: {e}"))?.len() > 1024 * 1024 {
+    read_file(Path::new(preset))
+}
+
+fn read_file(path: &Path) -> Result<Design> {
+    const LIMIT: u64 = 1024 * 1024;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
         return Err("preset larger than 1 MiB".into());
     }
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// Packaged copies resolve all inputs next to the executable. A missing
+/// packaged asset is an error even on a machine with the source checkout.
+fn packaged_assets() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join("sashiko-package.json")
+        .is_file()
+        .then(|| dir.join("vegetation"))
+}
+
+fn arguments() -> clap::ArgMatches {
+    #[cfg(all(windows, feature = "desktop"))]
+    if std::env::args_os().len() == 1
+        && let Some(bundle) = packaged_assets()
+    {
+        let out = bundle.with_file_name("exports");
+        return command().get_matches_from([
+            "vegetation".into(),
+            "edit".into(),
+            "--out".into(),
+            out.into_os_string(),
+        ]);
+    }
+    command().get_matches()
 }
 
 fn run() -> Result<()> {
-    let parsed = command().get_matches();
+    let parsed = arguments();
     let Some((name, args)) = parsed.subcommand() else {
         return Err("specify a command".into());
     };
     let materials = args
         .get_one::<PathBuf>("materials")
         .cloned()
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("materials"));
+        .unwrap_or_else(|| {
+            packaged_assets()
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .join("materials")
+        });
     if name == "valley" {
         return export::valley(&materials, args.get_one::<PathBuf>("out").unwrap());
     }

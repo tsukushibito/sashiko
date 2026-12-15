@@ -95,20 +95,18 @@ pub struct Scene {
 }
 impl Scene {
     pub fn new(
+        resources: &super::Resources,
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
         maps: &Maps,
     ) -> Result<(Self, WindowRenderer)> {
-        let source = super::repo().join("crates/sashiko-renderer");
-        let dir = source.join("standard-shaders");
-        let canvas = source.join("tests/fixtures/shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {
-                &canvas
+                &resources.canvas
             } else {
-                &dir
+                &resources.shaders
             };
             fs::read(
                 folder
@@ -117,7 +115,7 @@ impl Scene {
             )
         };
         let mut config = StandardConfig::new(camera.extent);
-        config.shader_assets = PbrShaderAssets::from_directory(format, dir.clone());
+        config.shader_assets = PbrShaderAssets::from_directory(format, resources.shaders.clone());
         config.clear_color = [0.82, 0.88, 0.84, 1.];
         config.fxaa = false;
         config.display = Some(CameraDisplay {

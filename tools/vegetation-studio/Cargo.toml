@@ -24,7 +24,7 @@ development-validation = ["sashiko?/development-validation"]
 capture = ["desktop", "sashiko-renderer/window-capture"]
 
 [target.'cfg(windows)'.dependencies]
-sashiko = { version = "0.1.0", path = "../../crates/sashiko", optional = true, default-features = false, features = ["presentation", "d3d12", "vulkan", "physics"] }
+sashiko = { version = "0.1.0", path = "../../crates/sashiko", optional = true, default-features = false, features = ["presentation", "d3d12", "vulkan"] }
 sashiko-ui = { version = "0.1.0", path = "../../crates/sashiko-ui", optional = true }
 sashiko-ui-renderer = { version = "0.1.0", path = "../../crates/sashiko-ui-renderer", optional = true, features = ["d3d12", "vulkan", "presentation"] }
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }

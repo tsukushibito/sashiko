@@ -8,6 +8,10 @@ use std::{
     path::Path,
 };
 
+/// Single cutoff for exported materials, preview, software sheets and mip coverage.
+pub const TWIG_CUTOFF: f64 = 0.33;
+pub const TWIG_ALPHA: u8 = (TWIG_CUTOFF * 255.).ceil() as u8;
+
 pub struct Maps {
     pub bark: Image,
     pub twigs: Image,
@@ -145,7 +149,7 @@ impl Image {
         });
         if masked && mip.side >= 4 {
             // Match parent coverage at the same cutoff as the valley shader.
-            let wanted = self.pixels.iter().filter(|p| p[3] >= 85).count() / 4;
+            let wanted = self.pixels.iter().filter(|p| p[3] >= TWIG_ALPHA).count() / 4;
             let mut histogram = [0usize; 256];
             for p in &mip.pixels {
                 histogram[p[3] as usize] += 1;
@@ -154,7 +158,7 @@ impl Image {
             for threshold in (1..=255).rev() {
                 sum += histogram[threshold];
                 if sum >= wanted {
-                    let factor = (85. / threshold as f32).clamp(0.65, 1.65);
+                    let factor = (f32::from(TWIG_ALPHA) / threshold as f32).clamp(0.65, 1.65);
                     for pixel in &mut mip.pixels {
                         pixel[3] = (pixel[3] as f32 * factor).round() as u8;
                     }

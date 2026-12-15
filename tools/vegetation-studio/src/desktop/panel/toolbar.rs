@@ -1,0 +1,164 @@
+//! Application commands, view switches and read-only preview statistics.
+use super::{Action, DARK, Editor, GOLD, GREEN, LIGHT, MUTED, PANEL, Panel, Result, WIDTH, rect};
+use crate::desktop::{editor::Mode, geometry::EXPOSURE};
+
+impl Panel {
+    pub(super) fn toolbar(&mut self, e: &Editor) -> Result<()> {
+        let [w, h] = self.size;
+        self.fill(rect(0., 0., w, 60.), DARK, 0.);
+        for (from, to) in [
+            ([34., 47.], [34., 12.]),
+            ([34., 37.], [19., 23.]),
+            ([34., 31.], [48., 17.]),
+            ([34., 24.], [26., 16.]),
+            ([34., 43.], [48., 29.]),
+        ] {
+            self.line(from, to, 2.4, GREEN);
+        }
+        self.label(rect(66., 4., 235., 30.), "樹形スタジオ", 19., LIGHT, false)?;
+        self.label(
+            rect(67., 31., 242., 20.),
+            "S A S H I K O    /    V E G E T A T I O N",
+            11.,
+            GREEN,
+            false,
+        )?;
+        for (i, (a, name)) in [
+            (Action::Undo, "元に戻す"),
+            (Action::Redo, "やり直す"),
+            (Action::Pin, "A に記録"),
+            (
+                Action::Compare,
+                if e.comparing {
+                    "B に戻る"
+                } else {
+                    "A を表示"
+                },
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.button(
+                rect(
+                    WIDTH + 16. + i as f32 * 92. + (i / 2) as f32 * 13.,
+                    13.,
+                    85.,
+                    34.,
+                ),
+                name,
+                a,
+                a == Action::Compare && e.comparing,
+            )?;
+        }
+        self.button(rect(w - 349., 13., 92., 34.), "読込", Action::Load, false)?;
+        self.button(rect(w - 250., 13., 92., 34.), "保存", Action::Save, false)?;
+        self.button(
+            rect(w - 151., 13., 134., 34.),
+            "glTF 書き出し",
+            Action::Export,
+            true,
+        )?;
+        self.fill(rect(WIDTH + 18., 79., 299., 42.), DARK, 9.);
+        for (i, (mode, name)) in [Mode::Tree, Mode::Bare, Mode::Skeleton, Mode::Exposure]
+            .into_iter()
+            .zip(["全体", "枝幹", "骨格", "受光量"])
+            .enumerate()
+        {
+            self.button(
+                rect(WIDTH + 23. + 73. * i as f32, 84., 69., 32.),
+                name,
+                Action::Mode(mode),
+                e.mode == mode,
+            )?;
+        }
+        self.fill(rect(w - 334., 79., 316., 42.), DARK, 9.);
+        for i in 0..3 {
+            self.button(
+                rect(w - 329. + 72. * i as f32, 84., 68., 32.),
+                &format!("LOD {i}"),
+                Action::Lod(i),
+                e.lod == i,
+            )?;
+        }
+        self.button(
+            rect(w - 111., 84., 88., 32.),
+            "全景  F",
+            Action::Reset,
+            false,
+        )?;
+        if e.mode == Mode::Exposure {
+            self.fill(rect(WIDTH + 18., 131., 289., 31.), PANEL, 6.);
+            for (i, (v, c)) in EXPOSURE.into_iter().enumerate() {
+                self.fill(rect(WIDTH + 30. + 69. * i as f32, 142., 10., 10.), c, 5.);
+                self.label(
+                    rect(WIDTH + 46. + 69. * i as f32, 133., 48., 27.),
+                    v,
+                    12.,
+                    LIGHT,
+                    false,
+                )?;
+            }
+        }
+        let shown = e.shown();
+        let stats = &shown.asset.lods[e.lod];
+        let n = match e.mode {
+            Mode::Tree => (stats.wood.indices.len() + stats.foliage.indices.len()) / 3,
+            Mode::Bare => stats.wood.indices.len() / 3,
+            _ => shown.tree.segments().len() * 8,
+        };
+        self.fill(rect(WIDTH, h - 76., w - WIDTH, 76.), DARK, 0.);
+        let x = WIDTH + 19.;
+        self.fill(
+            rect(x, h - 56., 34., 34.),
+            if e.comparing { GOLD } else { GREEN },
+            6.,
+        );
+        self.label(
+            rect(x, h - 56., 34., 34.),
+            if e.comparing { "A" } else { "B" },
+            18.,
+            DARK,
+            true,
+        )?;
+        let d = &shown.design;
+        self.label(
+            rect(x + 49., h - 66., 238., 26.),
+            &format!(
+                "{}    {} 年    {:.2} m",
+                d.species.name, d.growth.age, shown.asset.height
+            ),
+            16.,
+            LIGHT,
+            false,
+        )?;
+        self.label(
+            rect(x + 49., h - 39., 256., 27.),
+            &format!("{} 節    /    {} 三角形", shown.tree.segments().len(), n),
+            13.,
+            MUTED,
+            false,
+        )?;
+        let status = if e.studio.busy {
+            "生成中…"
+        } else if e.status.is_empty() {
+            "左ドラッグ  回転     右ドラッグ  移動     ホイール  拡大・縮小"
+        } else {
+            &e.status
+        };
+        self.label(
+            rect(x + 292., h - 66., w - x - 306., 26.),
+            status,
+            14.,
+            if status.starts_with('!') { GOLD } else { LIGHT },
+            false,
+        )?;
+        self.label(
+            rect(x + 292., h - 38., w - x - 306., 26.),
+            "Space  A / B 切替      N  次のシード      JSON をドロップして読込",
+            13.,
+            MUTED,
+            false,
+        )
+    }
+}
