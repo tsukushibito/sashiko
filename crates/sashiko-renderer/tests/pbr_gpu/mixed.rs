@@ -23,6 +23,19 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[path = "../../examples/support/toon.rs"]
 mod toon;
 use toon::toon;
+fn linear_rgb(bytes: &[u8], x: usize) -> [f32; 3] {
+    let start = (32 * 8 + x) * 8;
+    std::array::from_fn(|i| {
+        let j = start + i * 2;
+        let bits = u16::from_le_bytes([bytes[j], bytes[j + 1]]);
+        if bits == 0 {
+            0.
+        } else {
+            (1. + f32::from(bits & 1023) / 1024.) * 2f32.powi(i32::from(bits >> 10) - 15)
+        }
+    })
+}
+
 fn quad(pbr: bool, baked: Option<f32>) -> Result<MeshData> {
     let points = [[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]]
         .map(|[x, y, z]| baked.map_or([x, y, z], |depth| [x * 0.25, y, depth]));
@@ -41,6 +54,19 @@ fn quad(pbr: bool, baked: Option<f32>) -> Result<MeshData> {
         )?)
     }
 }
+// Identical outward normals and opposite winding on either side of the
+// diagonal. A change of raster face must only affect the reference material.
+fn leaf_card() -> Result<MeshData> {
+    let vertices = [
+        [-1., -1., 0.5],
+        [1., -1., 0.5],
+        [1., 1., 0.5],
+        [-1., 1., 0.5],
+    ]
+    .map(|p| pbr::PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., -1.], [0.5; 2]).unwrap());
+    Ok(MeshData::pbr(&vertices, &[0, 1, 2, 2, 0, 3])?)
+}
+
 fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     let opaque = toon(config, false)?;
     let blend = toon(config, true)?;
@@ -125,7 +151,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             max_character_draws: 0,
             frames_in_flight: NonZeroUsize::MIN,
             max_draws: 8,
-            max_materials: 6,
+            max_materials: 8,
             max_shadowed_rect_lights: 2,
             max_local_lights: 2,
             max_shadow_casters: 1,
@@ -141,10 +167,11 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         );
     }
     let mut meshes = Meshes::new(MeshCapacity {
-        meshes: 4,
+        meshes: 5,
         retired_mesh_versions: 4,
     })?;
     let pbr_mesh = meshes.create(quad(true, None)?)?;
+    let card_mesh = meshes.create(leaf_card()?)?;
     let mesh = meshes.create(quad(false, None)?)?;
     let glass_mesh = meshes.create(quad(true, Some(0.3))?)?;
     let blue_mesh = meshes.create(quad(false, Some(0.2))?)?;
@@ -155,7 +182,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     let offset_desc = BufferDesc { size: 16 };
     let map_desc = sashiko_renderer_core::graph::ImageDesc::rgba8(1, 1);
     prep.reserve_buffer(offset_desc, 1)?;
-    prep.reserve_image(map_desc, 2)?;
+    prep.reserve_image(map_desc, 3)?;
     let capacity = prep.graph_capacity(GraphCapacity::default())?;
     let mut pool = GraphPool::new(capacity, 1)?;
     let mut runtime = Runtime::new(
@@ -187,11 +214,13 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     };
     let cyan = map(&[0, 255, 255, 255])?;
     let yellow = map(&[255, 255, 0, 255])?;
+    let leaf_detail = map(&[128, 128, 255, 192])?;
     let plan = graph.compile()?;
     let pending = runtime.submit(&plan)?;
     let offset = pending.export_buffer(offset)?;
     let cyan = pending.export_image(cyan)?;
     let yellow = pending.export_image(yellow)?;
+    let leaf_detail = pending.export_image(leaf_detail)?;
     drop(
         runtime
             .wait_for_frame(pending.id(), Duration::from_secs(10))?
@@ -208,7 +237,20 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             ("albedo", Value::Texture(cyan.clone())),
         ],
     )?;
-    materials.prepare_samplers(&mut runtime, [floor, glass, unlit, green, blue, swatch])?;
+    let cluster = materials.create_pbr(PbrParams::leaf_cluster(
+        yellow.clone().into(),
+        leaf_detail.clone().into(),
+        0.33,
+    ))?;
+    let mut regular = PbrParams::color([1.; 4]);
+    regular.factors.double_sided = true;
+    regular.factors.alpha_mode = AlphaMode::Mask;
+    regular.textures.base_color = Some(yellow.clone().into());
+    let regular = materials.create_pbr(regular)?;
+    materials.prepare_samplers(
+        &mut runtime,
+        [floor, glass, unlit, green, blue, swatch, regular, cluster],
+    )?;
     let mut bytes = [0u8; 32 * 16 * 8];
     let input = pbr::ViewInput::new(
         IDENTITY,
@@ -345,18 +387,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             let delta = sashiko_renderer_core::measurement::Snapshot::now().since(before);
             assert!(delta.is_allocation_free(), "{delta:?}");
         }
-        let pixel = |x: usize| -> [f32; 3] {
-            let start = (32 * 8 + x) * 8;
-            std::array::from_fn(|i| {
-                let j = start + i * 2;
-                let bits = u16::from_le_bytes([bytes[j], bytes[j + 1]]);
-                if bits == 0 {
-                    0.
-                } else {
-                    (1. + f32::from(bits & 1023) / 1024.) * 2f32.powi(i32::from(bits >> 10) - 15)
-                }
-            })
-        };
+        let pixel = |x| linear_rgb(&bytes, x);
         let green = if index == 0 { 2. / 3. } else { 1. / 3. };
         for (x, expected) in [
             (1, [1., 0., 0.]),
@@ -468,6 +499,49 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             );
         }
     }
+    {
+        let mut sample = |material, z| -> Result<[f32; 2]> {
+            let mut card = RenderObject::new(card_mesh, material);
+            card.casts_shadow = false;
+            let objects = [card];
+            let input = SceneInput::new(&meshes, &materials, &objects)
+                .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)
+                .with_sun(pbr::Sun::from_lux(
+                    [0., 0., z],
+                    [1.; 3],
+                    std::f32::consts::PI,
+                )?);
+            scene.prepare_scene(group, input)?;
+            let mut frame = scene.begin_frame(&mut pool)?;
+            frame.draw_scene(&view, input)?;
+            let hdr = frame.standard_output(view.id).unwrap().scene.hdr;
+            let read = frame
+                .graph()
+                .readback_image("two-sided leaf response", hdr)?;
+            let pending = frame.submit(&mut runtime)?;
+            let mut rgba = [0; 32 * 16 * 8];
+            runtime
+                .wait_for_frame(pending.id(), Duration::from_secs(10))?
+                .ok_or("leaf response timeout")?
+                .readback_into(read, &mut rgba)?;
+            Ok([4, 27].map(|x| linear_rgb(&rgba, x)[1]))
+        };
+        let reference = sample(regular, -1.)?;
+        assert!(
+            (reference[0] - reference[1]).abs() > 0.6,
+            "ordinary two-sided {reference:?}"
+        );
+        let lit = sample(cluster, -1.)?;
+        let backlit = sample(cluster, 1.)?;
+        assert!(
+            (lit[0] - lit[1]).abs() < 0.02 && lit[0] > 0.7,
+            "front {lit:?}"
+        );
+        assert!(
+            (backlit[0] - backlit[1]).abs() < 0.02 && (0.5..0.7).contains(&backlit[0]),
+            "transmission {backlit:?}"
+        );
+    }
     if technique == pbr::Technique::Forward {
         let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(pbr::Transform::new([
             [0.5, 0., 0., 0.],
@@ -488,7 +562,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
     scene.clear(&mut runtime)?;
     meshes.release_gpu(&mut runtime)?;
     materials.clear(&mut runtime)?;
-    for key in [offset.key(), cyan.key(), yellow.key()] {
+    for key in [offset.key(), cyan.key(), yellow.key(), leaf_detail.key()] {
         runtime.delete(key)?;
     }
     super::runtime::check_validation(runtime)

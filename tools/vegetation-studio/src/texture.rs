@@ -1,5 +1,7 @@
 //! Derive runtime maps from pinned photographs or generated artwork at cook time.
 //! The four foliage quadrants are filtered in isolation, with a transparent gutter.
+mod atlas;
+mod leaf;
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,12 +11,13 @@ use std::{
 };
 
 /// Single cutoff for exported materials, preview, software sheets and mip coverage.
-pub const TWIG_CUTOFF: f64 = 0.33;
+pub use sashiko_vegetation::cooked::ALPHA_CUTOFF as TWIG_CUTOFF;
 pub const TWIG_ALPHA: u8 = (TWIG_CUTOFF * 255.).ceil() as u8;
 
 pub struct Maps {
     pub bark: Image,
     pub twigs: Image,
+    pub detail: Image,
     pub normal: Image,
     pub orm: Image,
 }
@@ -95,36 +98,6 @@ impl Image {
         })
     }
 
-    fn atlas(&self, side: usize) -> Self {
-        let half = side / 2;
-        let gutter = half / 48;
-        let local = |i: usize| {
-            let k = i % half;
-            let start = i / half * (self.side / 2);
-            let t = k.saturating_sub(gutter).min(half - 2 * gutter - 1);
-            let coord = start + t * (self.side / 2) / (half - 2 * gutter);
-            (coord, k < gutter || k >= half - gutter)
-        };
-        Self::build(side, |x, y| {
-            let (px, u) = local(x);
-            let (py, v) = local(y);
-            let mut color = self.at(px, py);
-            if u || v {
-                color[3] = 0;
-            }
-            if color[3] < 12 {
-                // A transparent border with a plausible underlying hue
-                // avoids black fringes in bilinearly sampled leaf cards.
-                color = if x >= half && y >= half {
-                    [95, 68, 45, 0]
-                } else {
-                    [66, 101, 29, 0]
-                };
-            }
-            color
-        })
-    }
-
     fn downsample(&self, masked: bool) -> Self {
         let mut mip = Self::build(self.side / 2, |x, y| {
             let samples = [
@@ -148,23 +121,7 @@ impl Image {
             out
         });
         if masked && mip.side >= 4 {
-            // Match parent coverage at the same cutoff as the valley shader.
-            let wanted = self.pixels.iter().filter(|p| p[3] >= TWIG_ALPHA).count() / 4;
-            let mut histogram = [0usize; 256];
-            for p in &mip.pixels {
-                histogram[p[3] as usize] += 1;
-            }
-            let mut sum = 0;
-            for threshold in (1..=255).rev() {
-                sum += histogram[threshold];
-                if sum >= wanted {
-                    let factor = (f32::from(TWIG_ALPHA) / threshold as f32).clamp(0.65, 1.65);
-                    for pixel in &mut mip.pixels {
-                        pixel[3] = (pixel[3] as f32 * factor).round() as u8;
-                    }
-                    break;
-                }
-            }
+            mip.filter_sprays(self);
         }
         mip
     }
@@ -187,16 +144,6 @@ impl Image {
 
     pub fn save_png(&self, path: &Path) -> Result<()> {
         save_png(path, self.side, self.side, self.pixels.as_flattened())
-    }
-
-    fn valley(&self, path: &Path, masked: bool) -> Result<()> {
-        let mut w = BufWriter::new(fs::File::create(path)?);
-        for field in [self.side as u32, self.side as u32, self.side.ilog2() + 1] {
-            w.write_all(&field.to_le_bytes())?;
-        }
-        w.write_all(&self.mips(masked))?;
-        w.flush()?;
-        Ok(())
     }
 }
 
@@ -231,6 +178,7 @@ impl Maps {
         });
         let orm = Image::build(n, |x, y| [255, (232. - height(x, y) * 44.) as u8, 0, 255]);
         Ok(Self {
+            detail: leaf::bake(&twigs),
             bark,
             twigs,
             normal,
@@ -238,31 +186,64 @@ impl Maps {
         })
     }
 
+    pub fn layers(&self) -> [Layer<'_>; 5] {
+        [
+            Layer::new("bark", &self.bark, Filter::Color),
+            Layer::new("bark-normal", &self.normal, Filter::Linear),
+            Layer::new("bark-orm", &self.orm, Filter::Linear),
+            Layer::new("twigs", &self.twigs, Filter::Mask),
+            Layer::new("twigs-detail", &self.detail, Filter::Detail(&self.twigs)),
+        ]
+    }
+
     pub fn valley(&self, path: &Path, key: &str) -> Result<()> {
-        for (name, image) in [
-            ("bark", &self.bark),
-            ("bark-normal", &self.normal),
-            ("bark-orm", &self.orm),
-            ("twigs", &self.twigs),
-        ] {
-            image.valley(&path.join(format!("{key}-{name}.rgba")), name == "twigs")?;
+        for layer in self.layers() {
+            let mut w = BufWriter::new(fs::File::create(
+                path.join(format!("{key}-{}.rgba", layer.name)),
+            )?);
+            let side = layer.image.side as u32;
+            for field in [side, side, side.ilog2() + 1] {
+                w.write_all(&field.to_le_bytes())?;
+            }
+            w.write_all(&layer.mips())?;
+            w.flush()?;
         }
         Ok(())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn masking_ignores_hidden_rgb_and_pads_all_cells() {
-        let mut leaf = Image::build(128, |_, _| [60, 125, 32, 255]);
-        leaf.pixels[0] = [255, 0, 0, 0];
-        assert_eq!(leaf.downsample(false).pixels[0], [60, 125, 32, 191]);
-        let atlas = leaf.atlas(256);
-        assert_eq!(atlas.at(127, 55)[3], 0);
-        assert_eq!(atlas.at(129, 55)[3], 0);
-        assert_eq!(atlas.at(132, 55)[3], 255);
-        assert_eq!(atlas.mips(true).len(), (256 * 256 * 4 - 1) / 3 * 4);
+enum Filter<'a> {
+    Linear,
+    Color,
+    Mask,
+    Detail(&'a Image),
+}
+
+pub struct Layer<'a> {
+    name: &'static str,
+    pub image: &'a Image,
+    filter: Filter<'a>,
+}
+
+impl<'a> Layer<'a> {
+    fn new(name: &'static str, image: &'a Image, filter: Filter<'a>) -> Self {
+        Self {
+            name,
+            image,
+            filter,
+        }
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    pub fn is_srgb(&self) -> bool {
+        matches!(self.filter, Filter::Color | Filter::Mask)
+    }
+
+    pub fn mips(&self) -> Vec<u8> {
+        match self.filter {
+            Filter::Detail(atlas) => leaf::mips(self.image, atlas),
+            Filter::Mask => self.image.mips(true),
+            _ => self.image.mips(false),
+        }
     }
 }

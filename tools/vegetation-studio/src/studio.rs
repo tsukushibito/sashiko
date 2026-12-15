@@ -241,6 +241,7 @@ pub(crate) mod tests {
         let maps = Arc::new(Maps {
             bark: image(),
             twigs: image(),
+            detail: crate::texture::Image::build(2, |_, _| [128, 128, 255, 0]),
             normal: image(),
             orm: image(),
         });

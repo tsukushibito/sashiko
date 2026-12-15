@@ -14,6 +14,31 @@ impl Curve {
     }
 }
 
+/// Transfer the smooth surface of a branch, the whole crown or both to leaf cards.
+/// Face retains the actual sheet normals as a reference for lighting comparisons.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LeafNormals {
+    Face,
+    Branch,
+    Crown,
+    #[default]
+    Hybrid,
+}
+
+impl LeafNormals {
+    pub const ALL: [Self; 4] = [Self::Face, Self::Branch, Self::Crown, Self::Hybrid];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Face => "face",
+            Self::Branch => "branch",
+            Self::Crown => "crown",
+            Self::Hybrid => "hybrid",
+        }
+    }
+}
+
 /// Biological controls are artistic approximations, not forestry estimates.
 /// Curves run from germination to maturity and hold their final value after it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -38,6 +63,8 @@ pub struct SpeciesPreset {
     pub twig_radius_m: f32,
     pub leaf_span_m: f32,
     pub leaf_density: f32,
+    #[serde(default)]
+    pub leaf_normals: LeafNormals,
     pub bark_tile_m: f32,
 }
 

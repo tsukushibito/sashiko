@@ -75,7 +75,7 @@ impl Materials {
         }
         let material = PbrMaterial::from_source(
             PbrSource::Inline(bytes),
-            AlphaMode::Opaque,
+            MaterialMode::Standard(AlphaMode::Opaque),
             MaterialTextures {
                 base_color: Some(albedo.into()),
                 normal: Some(normal_roughness.into()),

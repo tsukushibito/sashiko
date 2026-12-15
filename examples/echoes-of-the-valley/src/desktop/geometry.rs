@@ -408,7 +408,20 @@ pub fn ring() -> Result<MeshData> {
 }
 pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
-    decode_mesh(&raw, None)
+    decode_mesh(&raw, None, generic_vertex)
+}
+
+pub fn tree_model(folder: &Path, name: &str) -> Result<MeshData> {
+    let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
+    decode_mesh(&raw, None, |bytes| {
+        let v = sashiko_vegetation::cooked::decode(bytes)?;
+        Ok(PbrVertex::new(
+            v.position.into(),
+            v.normal.into(),
+            v.tangent,
+            v.uv,
+        )?)
+    })
 }
 pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<MeshData> {
     use std::io::Read;
@@ -419,9 +432,24 @@ pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<Me
     }
     let mut raw = vec![0; size];
     file.read_exact(&mut raw)?;
-    decode_mesh(&raw, Some((v, i)))
+    decode_mesh(&raw, Some((v, i)), generic_vertex)
 }
-fn decode_mesh(raw: &[u8], expected: Option<(usize, usize)>) -> Result<MeshData> {
+fn generic_vertex(bytes: &[u8; 32]) -> Result<PbrVertex> {
+    let words = bytes.as_chunks::<4>().0;
+    let a: [f32; 8] = std::array::from_fn(|i| f32::from_le_bytes(words[i]));
+    let p = Vec3::new(a[0], a[1], a[2]);
+    let normal = Vec3::new(a[3], a[4], a[5]);
+    if !a.iter().all(|x| x.is_finite()) || normal.length() < 0.01 {
+        return Err("mesh vertex".into());
+    }
+    Ok(vert(p, normal, [a[6], a[7]]))
+}
+
+fn decode_mesh<const STRIDE: usize>(
+    raw: &[u8],
+    expected: Option<(usize, usize)>,
+    decode: impl Fn(&[u8; STRIDE]) -> Result<PbrVertex>,
+) -> Result<MeshData> {
     if raw.len() < 8 {
         return Err("mesh header".into());
     }
@@ -431,21 +459,18 @@ fn decode_mesh(raw: &[u8], expected: Option<(usize, usize)>) -> Result<MeshData>
     if expected.is_some_and(|e| e != (n, m))
         || n > 500000
         || m > 1500000
-        || raw.len() != 8 + n * 32 + m * 4
+        || raw.len() != 8 + n * STRIDE + m * 4
     {
         return Err("mesh size".into());
     }
-    let mut v = Vec::with_capacity(n);
-    for bytes in raw[8..8 + n * 32].as_chunks::<32>().0 {
-        let a: [f32; 8] = std::array::from_fn(|i| f32::from_bits(uint(&bytes[i * 4..])));
-        let p = Vec3::new(a[0], a[1], a[2]);
-        let normal = Vec3::new(a[3], a[4], a[5]);
-        if !a.iter().all(|x| x.is_finite()) || normal.length() < 0.01 {
-            return Err("mesh vertex".into());
-        }
-        v.push(vert(p, normal, [a[6], a[7]]));
-    }
-    let idx = raw[8 + n * 32..]
+    let end = 8 + n * STRIDE;
+    let v = raw[8..end]
+        .as_chunks::<STRIDE>()
+        .0
+        .iter()
+        .map(decode)
+        .collect::<Result<Vec<_>>>()?;
+    let idx = raw[end..]
         .as_chunks::<4>()
         .0
         .iter()

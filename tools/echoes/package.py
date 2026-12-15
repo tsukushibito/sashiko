@@ -99,14 +99,14 @@ def check(reader, expected):
     trees = json.loads(reader.read("valley/trees.json"))
     species = ["sugi", "keyaki", "akamatsu"]
     keys = [f"{s}-{h}-{i}" for s in species for h in ("open", "edge", "forest") for i in range(4)]
-    if trees["version"] != 1 or [p["key"] for p in trees["prototypes"]] != keys:
+    if trees["version"] != 2 or [p["key"] for p in trees["prototypes"]] != keys:
         raise ValueError("unexpected tree catalog")
     for key in keys:
         for level in range(3):
             for part in ("wood", "leaves"):
                 if f"valley/{key}-{level}-{part}.mesh" not in expected:
                     raise ValueError(f"missing tree mesh {key} {level} {part}")
-    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs")]
+    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")]
     for name in ["ground", "ground-normal", *textures]:
         if f"valley/{name}.rgba" not in expected:
             raise ValueError(f"missing world texture {name}")

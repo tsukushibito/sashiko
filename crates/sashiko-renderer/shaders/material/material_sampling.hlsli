@@ -49,6 +49,14 @@ SamplerState emissive_sampler : register(s7, space1);
 // switch the indirect reflection model at adjacent texels.
 #define MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION (material.metallic_roughness_occlusion_cutoff.z == 0.0 && all(material.emissive_normal_scale.rgb == 0.0))
 
+// Shader templates with a custom material need not implement this policy.
+#define BISTRO_LEAF_CARDS
+void leaf_receiver(inout Surface surface, float3 plane, float3 to_eye) {
+    if (surface.leaf_cluster && dot(plane, plane) > 0.0) {
+        surface.geometric_normal = dot(plane, to_eye) < 0.0 ? -plane : plane;
+    }
+}
+
 struct MaterialSample {
     Surface surface;
     float output_alpha;
@@ -134,13 +142,28 @@ MaterialSample sample_material(
     world_normal = scale_extreme_direction(world_normal);
 #endif
     float3 geometric = unit_or(world_normal, float3(0.0, 0.0, 1.0));
+    result.surface.leaf_cluster = (material.flags.w & 8u) != 0u;
     result.surface.geometric_normal = front_facing ? geometric : -geometric;
     return result;
 #else
     MaterialSample result;
     result.output_alpha = alpha_mode == 2u ? alpha : 1.0;
     float3 mapped;
-    if ((material.flags.z & 255u) >= 3u) {
+    result.surface.leaf_cluster = (material.flags.w & 8u) != 0u;
+    result.surface.transmission = 0.0;
+    [branch]
+    if (result.surface.leaf_cluster) {
+        // Reuse the normal binding. No ORM, emissive or transmission lookup.
+        float4 detail = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, texcoord, dx, dy);
+        float2 xy = detail.xy * 2.0 - 1.0;
+        mapped = float3(xy * material.emissive_normal_scale.w, sqrt(saturate(1.0 - dot(xy, xy))));
+        result.surface.base_color = base.rgb;
+        result.surface.roughness = material.metallic_roughness_occlusion_cutoff.y;
+        result.surface.metallic = 0.0;
+        result.surface.occlusion = lerp(1.0, saturate(detail.z), material.metallic_roughness_occlusion_cutoff.z);
+        result.surface.transmission = saturate(detail.w);
+        result.surface.emissive = material.emissive_normal_scale.rgb * base.rgb * result.surface.occlusion;
+    } else if ((material.flags.z & 255u) >= 3u) {
         sample_terrain(texcoord, dx, dy, result.surface.base_color, mapped, result.surface.roughness);
         mapped.xy *= material.metallic_roughness_occlusion_cutoff.y;
         result.surface.metallic = 0.0;
@@ -178,7 +201,9 @@ MaterialSample sample_material(
                       : unit_or(cross(float3(0.0, 1.0, 0.0), n), float3(1.0, 0.0, 0.0)));
     float3 b = cross(n, t) * (world_tangent.w < 0.0 ? -1.0 : 1.0);
     n = unit_or(t * mapped.x + b * mapped.y + n * mapped.z, n);
-    result.surface.normal = front_facing ? n : -n;
+    // An outward-facing canopy has the same lighting on both sides. Actual
+    // double-sided surfaces (including glTF) still reverse the mapped normal.
+    result.surface.normal = (front_facing || result.surface.leaf_cluster) ? n : -n;
     return result;
 #endif
 }

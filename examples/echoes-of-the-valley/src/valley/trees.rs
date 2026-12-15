@@ -17,6 +17,8 @@ pub(crate) fn key(i: usize) -> (&'static str, String) {
     (species, format!("{species}-{habitat}-{}", i % VARIANTS))
 }
 
+pub(super) use sashiko_vegetation::GENERATOR_VERSION as CATALOG_VERSION;
+
 #[derive(Deserialize)]
 struct Catalog {
     version: u32,
@@ -30,7 +32,7 @@ struct Prototype {
 impl Catalog {
     fn parse(bytes: &[u8]) -> io::Result<[f32; COUNT]> {
         let catalog: Self = serde_json::from_slice(bytes)?;
-        if catalog.version != 1 || catalog.prototypes.len() != COUNT {
+        if catalog.version != CATALOG_VERSION || catalog.prototypes.len() != COUNT {
             return Err(io::Error::other("unsupported tree catalog"));
         }
         let mut radii = [0.; COUNT];
@@ -190,7 +192,10 @@ mod tests {
         let mut rows = sample_prototypes();
         let parse = |rows: &[serde_json::Value]| {
             Catalog::parse(
-                &serde_json::to_vec(&serde_json::json!({"version":1,"prototypes":rows})).unwrap(),
+                &serde_json::to_vec(
+                    &serde_json::json!({"version":CATALOG_VERSION,"prototypes":rows}),
+                )
+                .unwrap(),
             )
         };
         assert!(parse(&rows).is_ok());

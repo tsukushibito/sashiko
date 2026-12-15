@@ -57,7 +57,7 @@ def build(folder, offline):
     if app.exists() or archive.exists():
         raise FileExistsError("Use a new output folder to preserve prior exports")
     cmd = ["cargo", "build", "--locked", "--release", "-p", "sashiko-vegetation-studio",
-           "--features", "desktop", "--target-dir", str(ROOT / "target")]
+           "--features", "capture", "--target-dir", str(ROOT / "target")]
     if offline:
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
@@ -70,7 +70,7 @@ def build(folder, offline):
         # Resolve presets and material originals without a checkout-relative cwd.
         subprocess.run([stage / exe.name, "generate", "--preset", "vegetation/presets/keyaki.json",
                         "--out", root / "test-export"], check=True, cwd=stage)
-        desktop_package.bundle(stage, archive, STUDIO, "desktop", check)
+        desktop_package.bundle(stage, archive, STUDIO, "capture", check)
         stage.rename(app)
 
 

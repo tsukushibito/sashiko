@@ -15,6 +15,7 @@
 //! assert!(!model.lods[0].wood.indices.is_empty());
 //! # Ok::<(), sashiko_vegetation::Error>(())
 //! ```
+pub mod cooked;
 mod growth;
 mod light;
 mod mesh;
@@ -27,7 +28,7 @@ pub use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Bump when the same document produces a different asset.
-pub const GENERATOR_VERSION: u32 = 1;
+pub const GENERATOR_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

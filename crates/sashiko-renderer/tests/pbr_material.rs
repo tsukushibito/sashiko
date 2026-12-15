@@ -25,6 +25,10 @@ fn cooked_material_rejects_invalid_modes_factors_and_padding() {
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 mod native {
     use super::*;
+    use sashiko_renderer::{
+        material::PbrMaterial,
+        pbr::{MaterialTextures, NormalEncoding},
+    };
     use sashiko_renderer_core::{
         capacity::Preparation,
         runtime::{Runtime, RuntimeConfig, RuntimeLimits},
@@ -37,6 +41,13 @@ mod native {
         preparation
             .reserve_buffer(MaterialUniform::DESC, 1)
             .unwrap();
+        let linear = sashiko_renderer_core::graph::ImageDesc::rgba8(1, 1);
+        let srgb = sashiko_renderer_core::graph::ImageDesc {
+            format: sashiko_renderer_core::ImageFormat::Rgba8Srgb,
+            ..linear
+        };
+        preparation.reserve_image(linear, 1).unwrap();
+        preparation.reserve_image(srgb, 1).unwrap();
         let mut runtime = Runtime::new(config, limits, preparation.working_set()).unwrap();
         #[cfg(feature = "vulkan")]
         if let Some(vulkan) = runtime.as_vulkan() {
@@ -46,12 +57,45 @@ mod native {
         let mut graph = pool.begin().unwrap();
         let factors = MaterialFactors {
             alpha_mode: AlphaMode::Mask,
+            leaf_cluster: true,
+            double_sided: true,
+            normal_encoding: NormalEncoding::Xy,
             ..MaterialFactors::default()
         };
         let uniform = MaterialUniform::upload(&mut graph, "material", factors).unwrap();
         uniform.export(&mut graph).unwrap();
+        let [color, detail] = [srgb, linear].map(|desc| {
+            let image = graph.image("atlas", desc).unwrap();
+            graph
+                .upload_image("pixel", image, &[128, 128, 255, 255])
+                .unwrap();
+            graph.export_image(image).unwrap();
+            image
+        });
         let submitted = runtime.submit(&graph.compile().unwrap()).unwrap();
         let mut resident = uniform.accept(&submitted).unwrap();
+        // A resident import must still reject a gamma-encoded detail atlas.
+        let color = submitted.export_image(color).unwrap();
+        let detail = submitted.export_image(detail).unwrap();
+        let surface = |normal| {
+            PbrMaterial::resident(
+                &resident,
+                MaterialTextures {
+                    base_color: color.clone(),
+                    normal,
+                    orm: color.clone(),
+                    emissive: color.clone(),
+                },
+                Default::default(),
+            )
+        };
+        assert_eq!(
+            surface(color.clone()).unwrap_err().kind(),
+            GraphErrorKind::InvalidInput
+        );
+        assert!(surface(detail.clone()).is_ok());
+        runtime.delete(color.key()).unwrap();
+        runtime.delete(detail.key()).unwrap();
         let startup = submitted.id();
         drop(submitted);
 

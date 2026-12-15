@@ -256,11 +256,23 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     // The character pass integrates direct light over the skin or cornea.
     return indirect;
 #else
-    // At exactly zero N dot L, finite shadow visibility can only multiply
-    // zero. Shadow sampling uses explicit LOD, so this branch needs no gradients.
+    float3 direct = direct_brdf * camera.light_color.rgb * nl;
+    float3 receiver = surface.geometric_normal;
+    float through = 0.0;
+    [branch]
+    if (surface.leaf_cluster) {
+        // A thin cluster can receive light on either side of the sheet.
+        // Use its triangle, not its canopy normal, for receiver bias.
+        receiver = dot(receiver, l) < 0.0 ? -receiver : receiver;
+        float back = saturate(-dot(v, l));
+        float wrap = saturate(-dot(n, l));
+        through = surface.transmission * wrap * (0.18 + 0.62 * back * back);
+        direct += diffuse_color * camera.light_color.rgb * (through / PI);
+    }
+    // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;
-    if (nl != 0.0) { shadow_visibility = sun_visibility(position, surface.geometric_normal, l); }
+    if (nl != 0.0 || through != 0.0) { shadow_visibility = sun_visibility(position, receiver, l); }
     float3 emitted = surface.lightmapped_reflection ? surface.emissive * diffuse_color : surface.emissive;
-    return direct_brdf * camera.light_color.rgb * nl * shadow_visibility + indirect + emitted;
+    return direct * shadow_visibility + indirect + emitted;
 #endif
 }

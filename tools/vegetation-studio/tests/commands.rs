@@ -59,7 +59,16 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
         save_input(&out.join(name));
     }
     let result = veg()
-        .args(["generate", "--age", "5", "--seed", "9", "--materials"])
+        .args([
+            "generate",
+            "--age",
+            "5",
+            "--seed",
+            "9",
+            "--leaf-normals",
+            "branch",
+            "--materials",
+        ])
         .arg(&out)
         .arg("--out")
         .arg(&out)
@@ -74,11 +83,28 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
         serde_json::from_slice::<serde_json::Value>(&fs::read(out.join(name)).unwrap()).unwrap()
     };
     assert_eq!(read("preset.json")["growth"]["seed"], 9);
+    assert_eq!(read("preset.json")["species"]["leaf_normals"], "branch");
     let doc = read("tree.json");
+    assert_eq!(doc["generator"], sashiko_vegetation::GENERATOR_VERSION);
     let levels = doc["levels"].as_array().unwrap();
     assert_eq!(levels.len(), 3);
     for level in levels {
         let gltf = read(level["file"].as_str().unwrap());
+        let leaves = &gltf["materials"][1];
+        assert_eq!(leaves["doubleSided"], true);
+        assert_eq!(leaves["alphaMode"], "MASK");
+        assert_eq!(
+            leaves["occlusionTexture"]["index"],
+            leaves["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+        );
+        for slot in ["normalTexture", "occlusionTexture"] {
+            let i = leaves[slot]["index"].as_u64().unwrap() as usize;
+            let source = gltf["textures"][i]["source"].as_u64().unwrap() as usize;
+            assert!(
+                out.join(gltf["images"][source]["uri"].as_str().unwrap())
+                    .is_file()
+            );
+        }
         let data = &gltf["buffers"][0];
         assert_eq!(
             fs::metadata(out.join(data["uri"].as_str().unwrap()))
@@ -88,6 +114,8 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
         );
         let mut count = 0;
         for part in gltf["meshes"][0]["primitives"].as_array().unwrap() {
+            let t = part["attributes"]["TANGENT"].as_u64().unwrap() as usize;
+            assert_eq!(gltf["accessors"][t]["type"], "VEC4");
             let pos = part["attributes"]["POSITION"].as_u64().unwrap() as usize;
             count += gltf["accessors"][pos]["count"].as_u64().unwrap();
         }
@@ -122,7 +150,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let catalog: serde_json::Value =
         serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
-    assert_eq!(catalog["version"], 1);
+    assert_eq!(catalog["version"], 2);
     let prototypes = catalog["prototypes"].as_array().unwrap();
     assert_eq!(prototypes.len(), 36);
     // The valley stores an index in each instance, so changing the order
@@ -148,7 +176,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                 assert!((3..=1_500_000).contains(&indices) && indices.is_multiple_of(3));
                 assert_eq!(
                     file.metadata().unwrap().len(),
-                    8 + vertices * 32 + indices * 4
+                    8 + vertices * sashiko_vegetation::cooked::STRIDE as u64 + indices * 4
                 );
                 triangles += indices / 3;
             }
@@ -158,7 +186,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         }
     }
     for name in species {
-        for map in ["bark", "bark-normal", "bark-orm", "twigs"] {
+        for map in ["bark", "bark-normal", "bark-orm", "twigs", "twigs-detail"] {
             let data = fs::read(pack.join(format!("{name}-{map}.rgba"))).unwrap();
             let header = data[..12].as_chunks::<4>().0;
             let [w, h, n] = [0, 1, 2].map(|i| u32::from_le_bytes(header[i]));
@@ -167,6 +195,6 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
             assert_eq!(data.len(), 12 + size as usize);
         }
     }
-    assert_eq!(fs::read_dir(&pack).unwrap().count(), 229);
+    assert_eq!(fs::read_dir(&pack).unwrap().count(), 232);
     fs::remove_dir_all(out).unwrap();
 }

@@ -112,14 +112,17 @@ impl Maps {
             "sugi-bark-normal",
             "sugi-bark-orm",
             "sugi-twigs",
+            "sugi-twigs-detail",
             "keyaki-bark",
             "keyaki-bark-normal",
             "keyaki-bark-orm",
             "keyaki-twigs",
+            "keyaki-twigs-detail",
             "akamatsu-bark",
             "akamatsu-bark-normal",
             "akamatsu-bark-orm",
             "akamatsu-twigs",
+            "akamatsu-twigs-detail",
             "trunk",
             "crown",
             "boulder",
@@ -163,6 +166,7 @@ impl Maps {
             }
             let mut desc = if name.ends_with("-normal")
                 || name.ends_with("-orm")
+                || name.ends_with("-twigs-detail")
                 || matches!(name, "glyphs" | "valley-fx")
             {
                 ImageDesc::rgba8(w, h)
@@ -296,6 +300,20 @@ impl Library {
             visualize: scene.is_diagnostic(),
         })?)
     }
+    fn leaf_cluster(&mut self, species: &str) -> Result<MaterialHandle> {
+        let layer = |suffix: &str| {
+            self.maps.images[format!("{species}-{suffix}").as_str()]
+                .snapshot()
+                .clone()
+                .into()
+        };
+        Ok(self.materials.create_pbr(PbrParams::leaf_cluster(
+            layer("twigs"),
+            layer("twigs-detail"),
+            sashiko_vegetation::cooked::ALPHA_CUTOFF as f32,
+        ))?)
+    }
+
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
         let [r, g, b] = color;
         let mut p = PbrParams::color([r, g, b, 1.]);
@@ -313,7 +331,7 @@ impl Library {
                 p.factors.roughness = 1.;
             }
         }
-        if name.ends_with("-twigs") || matches!(name, "bush" | "traveller") {
+        if matches!(name, "bush" | "traveller") {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }

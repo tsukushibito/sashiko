@@ -18,11 +18,24 @@ fn json_file(path: &Path, value: &impl serde::Serialize) -> Result<()> {
 /// Extra streams stay in sidecars so strict glTF importers see standard attributes.
 pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Result<()> {
     fs::create_dir_all(out)?;
-    let textures = ["bark.png", "normal.png", "orm.png", "twigs.png"];
-    for (name, image) in textures
-        .iter()
-        .zip([&maps.bark, &maps.normal, &maps.orm, &maps.twigs])
-    {
+    let textures = [
+        "bark.png",
+        "normal.png",
+        "orm.png",
+        "twigs.png",
+        "twigs-normal.png",
+        "twigs-orm.png",
+    ];
+    let normal = maps.detail.leaf_normal();
+    let occlusion = maps.detail.leaf_orm();
+    for (name, image) in textures.iter().zip([
+        &maps.bark,
+        &maps.normal,
+        &maps.orm,
+        &maps.twigs,
+        &normal,
+        &occlusion,
+    ]) {
         image.save_png(&out.join(name))?;
     }
     let mut levels = Vec::new();
@@ -53,16 +66,17 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
                 floats(&mut buffer, vertex.position.to_array());
                 floats(&mut buffer, vertex.normal.to_array());
                 floats(&mut buffer, vertex.uv);
+                floats(&mut buffer, vertex.tangent);
             }
             let view = views.len();
-            views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":32,"target":34962}));
+            views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":48,"target":34962}));
             let index_start = buffer.len();
             for index in &m.indices {
                 buffer.extend(index.to_le_bytes());
             }
             views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":buffer.len()-index_start,"target":34963}));
             let attr = accessors.len();
-            for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2")] {
+            for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2"), (32, "VEC4")] {
                 let mut a = json!({"bufferView":view,"byteOffset":offset,"componentType":5126,"count":m.vertices.len(),"type":format});
                 if offset == 0 {
                     a["min"] = json!(lo);
@@ -71,7 +85,7 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
                 accessors.push(a);
             }
             accessors.push(json!({"bufferView":view+1,"componentType":5125,"count":m.indices.len(),"type":"SCALAR"}));
-            primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2},"indices":attr+3,"material":material,"mode":4}));
+            primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2,"TANGENT":attr+3},"indices":attr+4,"material":material,"mode":4}));
         }
         let file = format!("{basename}.gltf");
         let data = format!("{basename}.bin");
@@ -84,9 +98,9 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
             "bufferViews":views,"accessors":accessors,
             "materials":[
               {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":0.65}},
-              {"name":"Twigs","doubleSided":true,"alphaMode":"MASK","alphaCutoff":crate::texture::TWIG_CUTOFF,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicFactor":0.0,"roughnessFactor":0.84}}
+              {"name":"Twigs","doubleSided":true,"normalTexture":{"index":4},"occlusionTexture":{"index":5},"alphaMode":"MASK","alphaCutoff":crate::texture::TWIG_CUTOFF,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicRoughnessTexture":{"index":5},"metallicFactor":0.0,"roughnessFactor":0.84}}
             ],
-            "textures":(0..4).map(|i|json!({"source":i})).collect::<Vec<_>>(),
+            "textures":(0..textures.len()).map(|i|json!({"source":i})).collect::<Vec<_>>(),
             "images":textures.map(|uri|json!({"uri":uri}))
         });
         fs::write(out.join(&data), buffer)?;
@@ -103,13 +117,12 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
 }
 
 fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
-    let mut bytes = Vec::with_capacity(8 + mesh.vertices.len() * 32 + mesh.indices.len() * 4);
+    let mut bytes =
+        Vec::with_capacity(8 + mesh.vertices.len() * cooked::STRIDE + mesh.indices.len() * 4);
     bytes.extend((mesh.vertices.len() as u32).to_le_bytes());
     bytes.extend((mesh.indices.len() as u32).to_le_bytes());
     for v in &mesh.vertices {
-        floats(&mut bytes, (v.position * scale).to_array());
-        floats(&mut bytes, v.normal.to_array());
-        floats(&mut bytes, v.uv);
+        bytes.extend(cooked::encode(v, scale));
     }
     for index in &mesh.indices {
         bytes.extend(index.to_le_bytes());

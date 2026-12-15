@@ -1,6 +1,9 @@
 //! Application commands, view switches and read-only preview statistics.
 use super::{Action, DARK, Editor, GOLD, GREEN, LIGHT, MUTED, PANEL, Panel, Result, WIDTH, rect};
-use crate::desktop::{editor::Mode, geometry::EXPOSURE};
+use crate::desktop::{
+    editor::{Lighting, Mode},
+    geometry::EXPOSURE,
+};
 
 impl Panel {
     pub(super) fn toolbar(&mut self, e: &Editor) -> Result<()> {
@@ -59,11 +62,17 @@ impl Panel {
             Action::Export,
             true,
         )?;
-        self.fill(rect(WIDTH + 18., 79., 299., 42.), DARK, 9.);
-        for (i, (mode, name)) in [Mode::Tree, Mode::Bare, Mode::Skeleton, Mode::Exposure]
-            .into_iter()
-            .zip(["全体", "枝幹", "骨格", "受光量"])
-            .enumerate()
+        self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
+        for (i, (mode, name)) in [
+            Mode::Tree,
+            Mode::Bare,
+            Mode::Skeleton,
+            Mode::Exposure,
+            Mode::Normals,
+        ]
+        .into_iter()
+        .zip(["全体", "枝幹", "骨格", "受光量", "法線"])
+        .enumerate()
         {
             self.button(
                 rect(WIDTH + 23. + 73. * i as f32, 84., 69., 32.),
@@ -87,6 +96,41 @@ impl Panel {
             Action::Reset,
             false,
         )?;
+        self.fill(rect(w - 334., 129., 316., 40.), DARK, 9.);
+        for (i, (light, name)) in Lighting::ALL
+            .into_iter()
+            .zip(["標準", "順光", "側光", "逆光"])
+            .enumerate()
+        {
+            self.button(
+                rect(w - 329. + 77. * i as f32, 133., 74., 32.),
+                name,
+                Action::Light(light),
+                e.lighting == light,
+            )?;
+        }
+        if matches!(e.mode, Mode::Tree | Mode::Normals) {
+            self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
+            self.label(
+                rect(WIDTH + 25., 133., 67., 32.),
+                "葉の法線",
+                13.,
+                MUTED,
+                true,
+            )?;
+            for (i, (n, label)) in sashiko_vegetation::LeafNormals::ALL
+                .into_iter()
+                .zip(["面", "枝", "樹冠", "混合"])
+                .enumerate()
+            {
+                self.button(
+                    rect(WIDTH + 96. + 73. * i as f32, 133., 69., 32.),
+                    label,
+                    Action::Transfer(n),
+                    e.shown().design.species.leaf_normals == n,
+                )?;
+            }
+        }
         if e.mode == Mode::Exposure {
             self.fill(rect(WIDTH + 18., 131., 289., 31.), PANEL, 6.);
             for (i, (v, c)) in EXPOSURE.into_iter().enumerate() {
@@ -103,7 +147,9 @@ impl Panel {
         let shown = e.shown();
         let stats = &shown.asset.lods[e.lod];
         let n = match e.mode {
-            Mode::Tree => (stats.wood.indices.len() + stats.foliage.indices.len()) / 3,
+            Mode::Tree | Mode::Normals => {
+                (stats.wood.indices.len() + stats.foliage.indices.len()) / 3
+            }
             Mode::Bare => stats.wood.indices.len() / 3,
             _ => shown.tree.segments().len() * 8,
         };
@@ -155,7 +201,7 @@ impl Panel {
         )?;
         self.label(
             rect(x + 292., h - 38., w - x - 306., 26.),
-            "Space  A / B 切替      N  次のシード      JSON をドロップして読込",
+            "Space  A / B 切替      N  次のシード      L  照明切替      JSON ドロップで読込",
             13.,
             MUTED,
             false,

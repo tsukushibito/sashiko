@@ -16,7 +16,7 @@ use crate::passes::pbr::MATERIAL_BYTES;
 
 const SIZE: u64 = MATERIAL_BYTES as u64;
 
-use crate::material::AlphaMode;
+use crate::material::{AlphaMode, MaterialMode};
 
 /// Tangent-space normal channels delivered by the sampled view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,6 +59,10 @@ pub struct MaterialFactors {
     pub alpha_cutoff: f32,
     pub alpha_mode: AlphaMode,
     pub double_sided: bool,
+    /// Masked, two-sided sprays with outward canopy normals. The linear normal
+    /// texture contains tangent XY, occlusion and sun transmission (RGBA).
+    /// Leaves use scalar roughness and albedo-tinted studio fill, no ORM/emission maps.
+    pub leaf_cluster: bool,
     pub normal_encoding: NormalEncoding,
 }
 
@@ -76,12 +80,21 @@ impl Default for MaterialFactors {
             alpha_cutoff: 0.5,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
+            leaf_cluster: false,
             normal_encoding: NormalEncoding::Xyz,
         }
     }
 }
 
 impl MaterialFactors {
+    pub(crate) fn mode(self) -> MaterialMode {
+        if self.leaf_cluster {
+            MaterialMode::LeafCluster
+        } else {
+            MaterialMode::Standard(self.alpha_mode)
+        }
+    }
+
     /// Set the emitted luminance of a white emissive texel (linear Rec.709 tint).
     pub fn with_emission_nits(mut self, tint: [f32; 3], nits: f32) -> Result<Self, GraphError> {
         self.emissive_nits = super::photometric_rgb(tint, nits)?;
@@ -122,6 +135,7 @@ impl MaterialFactors {
                 _ => return Err(GraphError::invalid_input("invalid normal encoding")),
             },
             double_sided: u32::from_le_bytes(block[13]) != 0,
+            leaf_cluster: diffuse & 8 != 0,
         };
         if factors.encode()? != *bytes {
             return Err(GraphError::invalid_input(
@@ -149,6 +163,16 @@ impl MaterialFactors {
         {
             return Err(GraphError::invalid_input("invalid PBR material factors"));
         }
+        if self.leaf_cluster
+            && (!self.double_sided
+                || self.alpha_mode != AlphaMode::Mask
+                || self.normal_encoding != NormalEncoding::Xy
+                || self.metallic != 0.)
+        {
+            return Err(GraphError::invalid_input(
+                "leaf clusters require two-sided, masked dielectric and packed XY detail",
+            ));
+        }
         let floats = self
             .base_color
             .into_iter()
@@ -172,6 +196,7 @@ impl MaterialFactors {
                 u32::from(self.double_sided),
                 self.normal_encoding as u32,
                 self.diffuse_model as u32
+                    | (u32::from(self.leaf_cluster) << 3)
                     | self
                         .diffuse_roughness
                         .map_or(0, |r| 4 | (((r * 65535.).round() as u32) << 8)),
@@ -191,7 +216,7 @@ impl MaterialFactors {
 pub struct MaterialUniform {
     buffer: BufferHandle,
     graph: u64,
-    alpha_mode: AlphaMode,
+    mode: MaterialMode,
 }
 
 impl MaterialUniform {
@@ -211,7 +236,7 @@ impl MaterialUniform {
         name: &str,
         factors: MaterialFactors,
     ) -> Result<Self, GraphError> {
-        Self::append(graph, name, &factors.encode()?, factors.alpha_mode)
+        Self::append(graph, name, &factors.encode()?, factors.mode())
     }
 
     /// Import a cooked standard material block without changing its bytes.
@@ -222,21 +247,21 @@ impl MaterialUniform {
         bytes: &[u8; MATERIAL_BYTES],
     ) -> Result<Self, GraphError> {
         let factors = MaterialFactors::decode(bytes)?;
-        Self::append(graph, name, bytes, factors.alpha_mode)
+        Self::append(graph, name, bytes, factors.mode())
     }
 
     pub(crate) fn append(
         graph: &mut Graph,
         name: &str,
         bytes: &[u8; MATERIAL_BYTES],
-        alpha_mode: AlphaMode,
+        mode: MaterialMode,
     ) -> Result<Self, GraphError> {
         let buffer = graph.buffer(name, Self::DESC)?;
         graph.upload_buffer(name, buffer, 0, bytes)?;
         Ok(Self {
             buffer,
             graph: graph.graph_id(),
-            alpha_mode,
+            mode,
         })
     }
 
@@ -244,16 +269,16 @@ impl MaterialUniform {
         graph: &mut Graph,
         name: &str,
         snapshot: &ImportBuffer,
-        alpha_mode: AlphaMode,
+        mode: MaterialMode,
     ) -> Result<Self, GraphError> {
         Ok(Self {
             buffer: graph.import_buffer(name, snapshot)?,
             graph: graph.graph_id(),
-            alpha_mode,
+            mode,
         })
     }
     pub const fn alpha_mode(self) -> AlphaMode {
-        self.alpha_mode
+        self.mode.alpha()
     }
 
     /// Keep the uploaded data available to later Graphs.
@@ -271,7 +296,7 @@ impl MaterialUniform {
         Ok(ResidentMaterialUniform {
             key: snapshot.key(),
             snapshot: Some(snapshot),
-            alpha_mode: self.alpha_mode,
+            mode: self.mode,
         })
     }
 
@@ -339,18 +364,18 @@ impl MaterialUniform {
 pub struct ResidentMaterialUniform {
     key: ResourceKey,
     snapshot: Option<ImportBuffer>,
-    alpha_mode: AlphaMode,
+    pub(crate) mode: MaterialMode,
 }
 
 impl ResidentMaterialUniform {
     pub const fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
+        self.mode.alpha()
     }
 
     /// Import the scheduled contents of this material without waiting for GPU
     /// completion. The Runtime retains them through every accepted consumer.
     pub fn import(&self, graph: &mut Graph, name: &str) -> Result<MaterialUniform, GraphError> {
-        MaterialUniform::import_snapshot(graph, name, self.snapshot()?, self.alpha_mode)
+        MaterialUniform::import_snapshot(graph, name, self.snapshot()?, self.mode)
     }
     pub(crate) fn snapshot(&self) -> Result<&ImportBuffer, GraphError> {
         self.snapshot
@@ -405,6 +430,47 @@ mod tests {
             .encode()
             .is_err()
         );
+    }
+
+    #[test]
+    fn leaf_transfer_is_opt_in_and_cannot_override_a_regular_two_sided_surface() {
+        let factors = MaterialFactors {
+            double_sided: true,
+            alpha_mode: AlphaMode::Mask,
+            normal_encoding: NormalEncoding::Xy,
+            ..Default::default()
+        };
+        let mut bytes = factors.encode().unwrap();
+        assert!(!MaterialFactors::decode(&bytes).unwrap().leaf_cluster);
+        let leaf = MaterialFactors {
+            leaf_cluster: true,
+            ..factors
+        };
+        bytes[60] |= 8;
+        assert_eq!(leaf.encode().unwrap(), bytes);
+        assert!(MaterialFactors::decode(&bytes).unwrap().leaf_cluster);
+        for invalid in [
+            MaterialFactors {
+                double_sided: false,
+                ..leaf
+            },
+            MaterialFactors {
+                alpha_mode: AlphaMode::Blend,
+                ..leaf
+            },
+            MaterialFactors {
+                normal_encoding: NormalEncoding::Xyz,
+                ..leaf
+            },
+            MaterialFactors {
+                metallic: 1.,
+                ..leaf
+            },
+        ] {
+            assert!(invalid.encode().is_err());
+        }
+        bytes[60] |= 16;
+        assert!(MaterialFactors::decode(&bytes).is_err());
     }
 
     #[test]

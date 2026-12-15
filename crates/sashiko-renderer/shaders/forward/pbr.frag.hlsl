@@ -33,7 +33,7 @@ ShadedPixel main(PixelInput input) {
 #else
 float4 main(PixelInput input) : SV_Target0 {
 #endif
-#ifndef SHADOW_RECEIVER
+#if !defined(SHADOW_RECEIVER) || defined(BISTRO_LEAF_CARDS)
     float3 receiver_plane = unit_or(cross(ddx(input.world_position), ddy(input.world_position)), float3(0,0,0));
 #endif
 #ifdef SHADOW_HALF_RESOLVE
@@ -53,6 +53,13 @@ float4 main(PixelInput input) : SV_Target0 {
     apply_lod_coverage(input.mirrored, input.pixel.xy);
 #endif
     Surface surface = sampled.surface;
+#ifdef BISTRO_LEAF_CARDS
+    leaf_receiver(surface, receiver_plane, camera.light_color.w > 0.0
+        ? -camera.camera_forward_blend.xyz : camera.eye.xyz - input.world_position);
+#else
+    surface.leaf_cluster = false;
+    surface.transmission = 0.0;
+#endif
 #ifdef SHADOW_RECEIVER
     if (input.lightmap_slot == 0u) discard;
     return half_receiver(input.world_position, surface.geometric_normal, input.pixel.xyz);

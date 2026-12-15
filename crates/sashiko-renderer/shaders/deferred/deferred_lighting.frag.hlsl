@@ -52,7 +52,9 @@ float4 main(float4 pixel : SV_Position) : SV_Target0 {
     uint4 diffuse = uint4(round(diffuse_parameters_image.Load(int3(uint2(pixel.xy),0))*255.0));
     surface.lightmapped_reflection = (diffuse.w & 128u) != 0u;
     surface.sky_visibility = 1.0 - float(diffuse.w & 127u) / 127.0;
-    surface.diffuse_model = diffuse.x;
+    surface.diffuse_model = diffuse.x & 3u;
+    surface.leaf_cluster = (diffuse.x & 4u) != 0u;
+    surface.transmission = float(diffuse.x >> 3u) / 31.0;
     surface.diffuse_roughness = float(diffuse.y + (diffuse.z << 8u))/65535.0;
     BrdfInputs brdf = make_brdf_inputs(position, surface);
     float3 color = evaluate_lighting(position, surface, brdf, receiver_plane);

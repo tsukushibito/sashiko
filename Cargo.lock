@@ -686,6 +686,7 @@ dependencies = [
  "sashiko",
  "sashiko-heap",
  "sashiko-renderer",
+ "sashiko-vegetation",
  "sashiko-world-review",
  "serde",
  "serde_json",

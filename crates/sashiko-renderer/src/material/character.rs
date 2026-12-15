@@ -1,8 +1,8 @@
 //! Character surfaces use the standard four maps and 64-byte material slot.
 //! The first two flag words stay opaque and single-sided for the shadow pass.
 use super::{
-    AlphaMode, GraphError, MaterialHandle, MaterialTexture, MaterialTextures, Materials,
-    PbrMaterial, PbrSource,
+    AlphaMode, GraphError, MaterialHandle, MaterialMode, MaterialTexture, MaterialTextures,
+    Materials, PbrMaterial, PbrSource,
 };
 
 /// Skin inputs in model metres. Normal RGB stores a tangent-space direction,
@@ -172,7 +172,7 @@ impl PbrMaterial {
         }
         let mut surface = Self::from_source(
             PbrSource::Inline(bytes),
-            AlphaMode::Opaque,
+            MaterialMode::Standard(AlphaMode::Opaque),
             maps,
             Default::default(),
         )?;
@@ -364,7 +364,7 @@ mod tests {
             (skin.clone().material().unwrap(), 1, skin.diffusion_radius),
             (eye.clone().material().unwrap(), 2, eye.iris_source_radius),
         ] {
-            assert_eq!(material.alpha, AlphaMode::Opaque);
+            assert_eq!(material.mode.alpha(), AlphaMode::Opaque);
             let PbrSource::Inline(bytes) = material.source else {
                 panic!()
             };

@@ -31,6 +31,23 @@ pub enum AlphaMode {
     Blend,
 }
 
+/// Retain the texture contract through uniform uploads and resident snapshots.
+/// This is CPU metadata only. Character and terrain use their own flag words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaterialMode {
+    Standard(AlphaMode),
+    LeafCluster,
+}
+
+impl MaterialMode {
+    pub(crate) const fn alpha(self) -> AlphaMode {
+        match self {
+            Self::Standard(alpha) => alpha,
+            Self::LeafCluster => AlphaMode::Mask,
+        }
+    }
+}
+
 /// Registered image and the mip levels that this material can sample.
 /// The loader keeps the registration owner until the last using graph is submitted.
 #[derive(Clone, Debug)]
@@ -46,6 +63,14 @@ enum TextureImage {
 }
 
 impl MaterialTexture {
+    fn is_leaf_detail(&self) -> bool {
+        use sashiko_renderer_core::ImageFormat::*;
+        matches!(
+            self.snapshot().desc().format,
+            Rgba8Unorm | Rgba16Float | Rgba32Float | Bc3RgbaUnorm | Bc7RgbaUnorm
+        )
+    }
+
     fn snapshot(&self) -> ImportImage {
         match &self.image {
             TextureImage::Fixed(image) => image.clone(),
@@ -97,6 +122,26 @@ pub struct PbrParams {
 }
 
 impl PbrParams {
+    /// Alpha-tested leaf clusters. UVs and tangents must match both atlases.
+    /// Detail is linear RGBA (normal X/Y, occlusion, transmission).
+    pub fn leaf_cluster(base: MaterialTexture, detail: MaterialTexture, cutoff: f32) -> Self {
+        let mut params = Self {
+            factors: MaterialFactors {
+                alpha_mode: AlphaMode::Mask,
+                double_sided: true,
+                leaf_cluster: true,
+                normal_encoding: pbr::NormalEncoding::Xy,
+                roughness: 0.84,
+                alpha_cutoff: cutoff,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        params.textures.base_color = Some(base);
+        params.textures.normal = Some(detail);
+        params
+    }
+
     /// Start with the standard dielectric and override its linear base color.
     pub fn color(base_color: [f32; 4]) -> Self {
         Self {
@@ -128,7 +173,7 @@ pub struct PbrMaterial {
     source: PbrSource,
     textures: MaterialTextures<Option<MaterialTexture>>,
     samplers: MaterialSamplers,
-    alpha: AlphaMode,
+    mode: MaterialMode,
 }
 #[derive(Clone, Debug)]
 enum PbrSource {
@@ -152,7 +197,7 @@ impl PbrMaterial {
         self.textures
             .base_color
             .as_ref()
-            .filter(|_| self.alpha == AlphaMode::Mask)
+            .filter(|_| self.mode.alpha() == AlphaMode::Mask)
             .map(MaterialTexture::snapshot)
     }
 
@@ -171,17 +216,27 @@ impl PbrMaterial {
         let encoded = params.factors.encode()?;
         Self::from_source(
             PbrSource::Inline(encoded),
-            params.factors.alpha_mode,
+            params.factors.mode(),
             params.textures,
             params.samplers,
         )
     }
     fn from_source(
         mut source: PbrSource,
-        alpha: AlphaMode,
+        mode: MaterialMode,
         textures: MaterialTextures<Option<MaterialTexture>>,
         samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
+        if mode == MaterialMode::LeafCluster
+            && (textures.base_color.is_none()
+                || textures.normal.as_ref().is_none_or(|t| !t.is_leaf_detail())
+                || textures.orm.is_some()
+                || textures.emissive.is_some())
+        {
+            return Err(GraphError::invalid_input(
+                "leaf clusters require only color and linear RGBA detail atlases",
+            ));
+        }
         for (slot, texture) in [
             &textures.base_color,
             &textures.normal,
@@ -209,13 +264,14 @@ impl PbrMaterial {
         Ok(Self {
             character: false,
             source,
-            alpha,
+            mode,
             textures,
             samplers,
         })
     }
     /// Keep a snapshot of an accepted resident uniform and its four texture maps.
     /// The asset owner retains their runtime registrations while building future frames.
+    /// For leaf clusters the normal binding carries detail, and ORM and emission are unused.
     pub fn resident(
         uniform: &pbr::ResidentMaterialUniform,
         textures: MaterialTextures<impl Into<MaterialTexture>>,
@@ -226,12 +282,13 @@ impl PbrMaterial {
                 buffer: Arc::new(uniform.snapshot()?.clone()),
                 uploaded_by: None,
             },
-            uniform.alpha_mode(),
+            uniform.mode,
             MaterialTextures {
                 base_color: Some(textures.base_color.into()),
                 normal: Some(textures.normal.into()),
-                orm: Some(textures.orm.into()),
-                emissive: Some(textures.emissive.into()),
+                orm: (uniform.mode != MaterialMode::LeafCluster).then(|| textures.orm.into()),
+                emissive: (uniform.mode != MaterialMode::LeafCluster)
+                    .then(|| textures.emissive.into()),
             },
             samplers,
         )
@@ -244,9 +301,9 @@ impl PbrMaterial {
         defaults: Option<DefaultViews>,
     ) -> Result<pbr::GraphMaterial, GraphError> {
         let uniform = match &self.source {
-            PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.alpha)?,
+            PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
             PbrSource::Imported { buffer, .. } => {
-                MaterialUniform::import_snapshot(graph, name, buffer, self.alpha)?
+                MaterialUniform::import_snapshot(graph, name, buffer, self.mode)?
             }
         };
         let mut import =
@@ -319,7 +376,7 @@ impl MaterialInstance {
 
     pub fn alpha_mode(&self) -> AlphaMode {
         match self {
-            Self::Pbr(p) => p.alpha,
+            Self::Pbr(p) => p.mode.alpha(),
             Self::Unlit(_) => AlphaMode::Opaque,
             Self::Custom(p) => p.definition().alpha_mode(),
         }
