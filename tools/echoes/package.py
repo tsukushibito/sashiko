@@ -99,10 +99,12 @@ def generation(read):
     return revision, files
 
 
-def check_tree_meshes(reader):
+def check_tree_meshes(reader, prototypes):
+    declared = {p["key"]: p["triangles"] for p in prototypes}
     # Cooked procedural vertices carry an encoded tangent frame. The scan
     # keeps the same full float position / normal / UV streams as the rocks.
     for key in [*TREE_KEYS, "quiver"]:
+        totals = []
         parts, stride = (quiver.TARGETS, 32) if key == "quiver" else (("wood", "leaves"), 28)
         for level, limit in enumerate((10000, 4800, 1600)):
             triangles = 0
@@ -116,6 +118,9 @@ def check_tree_meshes(reader):
                 triangles += indices // 3
             if triangles > limit:
                 raise ValueError(f"{key} LOD{level} exceeds {limit} triangles")
+            totals.append(triangles)
+        if key in declared and totals != declared[key]:
+            raise ValueError(f"tree catalog triangle counts do not match {key}")
 
 
 def check(reader, expected):
@@ -142,7 +147,7 @@ def check(reader, expected):
         if {p for p in expected if p.endswith("." + suffix)} != {
                 f"valley/{name}.{suffix}" for name in names}:
             raise ValueError(f"unexpected set of world {suffix} files")
-    check_tree_meshes(reader)
+    check_tree_meshes(reader, trees["prototypes"])
     for i in range(25):
         for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
@@ -153,8 +158,7 @@ def check(reader, expected):
                     raise ValueError(f"invalid region address {name}")
     for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
         for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
-                       "depth.vert", "shadow.frag", "depth_transformed.vert",
-                       "depth_transformed_small.vert", "depth_transformed.frag",
+                       *desktop_package.CAMERA_DEPTH_SHADERS,
                        "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
                        "object_motion.vert", "object_motion.frag", "bloom_downsample.comp",
                        "post_blur.comp", "post_defocus.comp", "post_focus.comp", "post_flare.comp",

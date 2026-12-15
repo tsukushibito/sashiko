@@ -9,6 +9,12 @@ import zipfile
 import package_game
 
 ROOT = Path(__file__).resolve().parents[1]
+# Standard Forward+ uses the shadow mask fragment program for world-space
+# geometry and a camera-specific LOD mask for both model transform tiers.
+CAMERA_DEPTH_SHADERS = (
+    "depth.vert", "shadow.frag", "depth_transformed.vert",
+    "depth_transformed_small.vert", "depth_transformed.frag",
+)
 SHADERS = [
     f"shaders/{api}/{sub}*.{suffix}"
     for api, suffix in (("d3d12", "dxil"), ("vulkan", "spv"))

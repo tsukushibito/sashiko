@@ -1,6 +1,7 @@
 """Package the native tree editor, CLI and editable source material for Windows."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import tempfile
 
 STUDIO = Path(__file__).resolve().parent
 ROOT = STUDIO.parents[1]
+TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 sys.path.insert(0, str(ROOT / "tools"))
 import desktop_package
 import package_game
@@ -46,8 +48,8 @@ def check(reader, expected):
             if f"vegetation/materials/{name}_{kind}.png" not in expected:
                 raise ValueError(f"missing {name} {kind}")
     for api, suffix in (("vulkan", "spv"), ("d3d12", "dxil")):
-        for program in ("canvas", "canvas_fill"):
-            if f"vegetation/shaders/{api}/{program}.frag.{suffix}" not in expected:
+        for program in ("canvas.frag", "canvas_fill.frag", *desktop_package.CAMERA_DEPTH_SHADERS):
+            if f"vegetation/shaders/{api}/{program}.{suffix}" not in expected:
                 raise ValueError(f"missing {api} {program}")
 
 
@@ -57,7 +59,7 @@ def build(folder, offline):
     if app.exists() or archive.exists():
         raise FileExistsError("Use a new output folder to preserve prior exports")
     cmd = ["cargo", "build", "--locked", "--release", "-p", "sashiko-vegetation-studio",
-           "--features", "capture", "--target-dir", str(ROOT / "target")]
+           "--features", "capture", "--target-dir", str(TARGET)]
     if offline:
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
@@ -65,7 +67,7 @@ def build(folder, offline):
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         root = Path(temporary)
         stage = root / "windows"
-        exe = ROOT / "target/release/vegetation.exe"
+        exe = TARGET / "release/vegetation.exe"
         package_game.package(prepare(root / "assets"), exe, stage)
         # Resolve presets and material originals without a checkout-relative cwd.
         subprocess.run([stage / exe.name, "generate", "--preset", "vegetation/presets/keyaki.json",
