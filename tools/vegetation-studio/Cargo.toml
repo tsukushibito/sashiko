@@ -1,0 +1,35 @@
+[package]
+name = "sashiko-vegetation-studio"
+description = "Native vegetation editor and offline tree cooker"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "vegetation"
+path = "src/main.rs"
+
+[dependencies]
+sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde = { version = "1", features = ["derive"] }
+png = "0.18"
+clap = { version = "4", default-features = false, features = ["std","help","usage","error-context"] }
+sha2 = "0.10.9"
+
+[features]
+desktop = ["dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]
+development-validation = ["sashiko?/development-validation"]
+memory-profiling = ["desktop", "sashiko/memory-profiling"]
+capture = ["desktop", "sashiko-renderer/window-capture"]
+
+[target.'cfg(windows)'.dependencies]
+sashiko = { version = "0.1.0", path = "../../crates/sashiko", optional = true, default-features = false, features = ["presentation", "d3d12", "vulkan"] }
+sashiko-ui = { version = "0.1.0", path = "../../crates/sashiko-ui", optional = true }
+sashiko-ui-renderer = { version = "0.1.0", path = "../../crates/sashiko-ui-renderer", optional = true, features = ["d3d12", "vulkan", "presentation"] }
+sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
+
+[lints]
+workspace = true

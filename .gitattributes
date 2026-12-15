@@ -27,6 +27,10 @@
 /crates/sashiko-physics/shaders/*.spv binary
 /crates/sashiko-physics/shaders/*.dxil binary
 
+# Vegetation Studio's selected source maps. CLI validation and CPU tests
+# are usable without the optional texture originals.
+/tools/vegetation-studio/materials/*.png filter=lfs diff=lfs merge=lfs -text
+
 # Bistro source, verified interchange assets, and comparison image.
 /examples/renderer-scenes/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
 # Preserve upstream text bytes, including its original whitespace.
@@ -57,6 +61,8 @@
 /tools/sashiko-asset-cook/tests/equipment/source/*.png binary
 
 /docs/verification/**/*-evidence.zip filter=lfs diff=lfs merge=lfs -text
+/docs/verification/gameplay/vegetation-preview.png filter=lfs diff=lfs merge=lfs -text
+/docs/verification/gameplay/vegetation-studio-preview.png filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-*-60fps.mp4 filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/sponza-ddgi-wake-burst-*.mp4 filter=lfs diff=lfs merge=lfs -text
 /docs/verification/lighting/ddgi/engine-gi-*.mp4 filter=lfs diff=lfs merge=lfs -text

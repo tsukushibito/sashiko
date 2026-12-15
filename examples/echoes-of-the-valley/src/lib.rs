@@ -17,7 +17,7 @@ fn install_world(
     game: &mut crate::Game,
     root: &std::path::Path,
 ) -> Result<sashiko::asset::Digest, Box<dyn std::error::Error>> {
-    let (revision, layout) = crate::valley::world::open(&root.join("world"))?;
+    let (revision, layout) = crate::valley::world::open(root)?;
     game.world.set_layout(layout)?;
     eprintln!("world {revision}");
     Ok(revision)

@@ -132,14 +132,16 @@ def cook(cache, out):
     for name in ["cliff_side", "cliff_side-normal", "gravelly_sand", "gravelly_sand-normal"]:
         texture(out, name, Image.open(cache / (name + ".jpg")).convert("RGBA"))
     terrain_palette(cache, out)
-    evergreen(cache, out)
 
 
-def evergreen(cache, out):
-    needles = Image.open(cache / "fir_tree_01-twig.jpg").convert("RGBA")
-    needles.putalpha(Image.open(cache / "fir_tree_01-alpha.jpg").convert("L"))
-    texture(out, "needles", needles)
-    texture(out, "bark", Image.open(cache / "fir_tree_01-bark.jpg").convert("RGBA"))
+def trees(out, offline):
+    """Reuse one baked catalog in the game and both review versions."""
+    command = ["cargo", "run", "--quiet", "--locked", "--release", "--target-dir",
+               str(ROOT / "target"), "-p", "sashiko-vegetation-studio", "--bin", "vegetation"]
+    if offline:
+        command.append("--offline")
+    subprocess.run([*command, "--", "valley", "--out", str(out.resolve())],
+                   cwd=ROOT, check=True)
 
 
 def terrain_palette(cache, out):
@@ -270,6 +272,8 @@ def prepare(folder, offline, ui_only):
         fetch(cache, offline)
         cook(cache, out)
         region_assets(out)
+    if not ui_only or not (out / "trees.json").is_file():
+        trees(out, offline)
     letters(out)
     effects(out)
     mesh = traveller_mesh()

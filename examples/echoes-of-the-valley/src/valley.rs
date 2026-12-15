@@ -80,6 +80,7 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || x < -115. && z < 84. && z > -42.
 }
 mod layout;
+pub(crate) mod trees;
 pub mod world;
 pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
 
@@ -134,11 +135,21 @@ pub fn monuments(mut add: impl FnMut(Vec3, Vec3)) {
         }
     }
 }
-fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
+fn prop_bounds(
+    kind: Prop,
+    p: Vec3,
+    s: Vec3,
+    yaw: f32,
+    tree_radius: Option<f32>,
+) -> Option<(Vec3, Vec3)> {
     match kind {
         Prop::Tree | Prop::Fir => Some((
             p + Vec3::Y * s.y(),
-            Vec3::new(0.11 * s.x(), s.y(), 0.11 * s.z()),
+            Vec3::new(
+                tree_radius.unwrap_or(0.11) * s.x(),
+                s.y(),
+                tree_radius.unwrap_or(0.11) * s.z(),
+            ),
         )),
         Prop::Boulder => {
             let (a, b) = yaw.sin_cos();
@@ -156,6 +167,7 @@ fn prop_bounds(kind: Prop, p: Vec3, s: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
 pub struct Scenery {
     pub id: u64,
     pub kind: Prop,
+    pub(crate) tree: Option<trees::Tree>,
     pub position: Vec3,
     pub size: Vec3,
     pub yaw: f32,
@@ -173,12 +185,14 @@ impl Surface {
             .filter_map(|(item, rule)| {
                 let kind = Prop::from_asset(&rule.asset)?;
                 let [x, z] = item.xz;
+                let tree = layout.landscape.as_ref()?.trees.tree(item.id);
                 Some(Scenery {
+                    tree,
                     id: item.id,
                     kind,
                     position: Vec3::new(x, layout.height(x, z), z),
                     size: Vec3::ONE * item.scale,
-                    yaw: item.yaw,
+                    yaw: tree.map_or(item.yaw, |t| t.yaw),
                 })
             })
             .collect();
@@ -267,13 +281,14 @@ impl Tile {
         collider(at([-12., 194.]) + Vec3::Y, Vec3::new(1.85, 1.1, 2.7));
         for &Scenery {
             kind,
+            tree,
             position: p,
             size: s,
             yaw,
             ..
         } in &surface.props
         {
-            if let Some((center, half)) = prop_bounds(kind, p, s, yaw) {
+            if let Some((center, half)) = prop_bounds(kind, p, s, yaw, tree.map(|t| t.radius)) {
                 collider(center, half)
             }
         }

@@ -86,7 +86,18 @@ def check(reader, expected):
     if (expected.get(f"valley/{mesh.name}") != mesh.stem or
             "valley/traveller.rgba" not in expected or "valley/CREDITS.txt" not in expected):
         raise ValueError("missing traveller skin, albedo or credits")
-    for name in ["ground", "ground-normal", "bark", "needles"]:
+    trees = json.loads(reader.read("valley/trees.json"))
+    species = ["sugi", "keyaki", "akamatsu"]
+    keys = [f"{s}-{h}-{i}" for s in species for h in ("open", "edge", "forest") for i in range(4)]
+    if trees["version"] != 1 or [p["key"] for p in trees["prototypes"]] != keys:
+        raise ValueError("unexpected tree catalog")
+    for key in keys:
+        for level in range(3):
+            for part in ("wood", "leaves"):
+                if f"valley/{key}-{level}-{part}.mesh" not in expected:
+                    raise ValueError(f"missing tree mesh {key} {level} {part}")
+    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs")]
+    for name in ["ground", "ground-normal", *textures]:
         if f"valley/{name}.rgba" not in expected:
             raise ValueError(f"missing world texture {name}")
     for i in range(25):
@@ -130,7 +141,7 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["*.mesh", traveller_mesh().name, "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
+        "files": ["*.mesh", "trees.json", traveller_mesh().name, "*.rgba", "*.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
                   *desktop_package.SHADERS, *["world/" + name for name in world_files]]

@@ -21,8 +21,8 @@ struct Version {
     layers: Layers,
 }
 impl Version {
-    fn read(path: &Path) -> Result<Self> {
-        let (revision, layout, layers) = world::snapshot(path)?;
+    fn read(path: &Path, assets: &Path) -> Result<Self> {
+        let (revision, layout, layers) = world::snapshot(path, assets)?;
         Ok(Self {
             revision,
             layout,
@@ -425,11 +425,11 @@ impl Viewer {
         native: Arc<NativeWindow>,
         studio: bool,
     ) -> Result<Self> {
-        let mut base = Version::read(&request.base)?;
+        let mut base = Version::read(&request.base, assets)?;
         let mut candidate = request
             .candidate
             .as_deref()
-            .map(Version::read)
+            .map(|root| Version::read(root, assets))
             .transpose()?;
         let pose = request.viewpoint;
         check(pose)?;

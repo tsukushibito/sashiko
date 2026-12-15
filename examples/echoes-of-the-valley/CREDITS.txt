@@ -11,10 +11,12 @@ Additional Poly Haven textures, CC0
 https://polyhaven.com/a/snow_01
 https://polyhaven.com/a/forrest_ground_03
 https://polyhaven.com/a/aerial_grass_rock
-https://polyhaven.com/a/fir_tree_01
 Ground albedo, normals and roughness combined in a tiled atlas.
-Fir bark and masked foliage on locally generated branches.
-The accompanying sources.json pins the inputs and checksums.
+The accompanying sources.json pins the external inputs and checksums.
+
+Sugi, keyaki and akamatsu models by Sashiko Vegetation.
+Bark and twig sources generated with OpenAI ImageGen. See the prompts and
+checksums in tools/vegetation-studio/materials in the source repository.
 
 AgX Base sRGB from Blender 4.5 color management, converted to half precision.
 Noto Sans JP Regular, SIL Open Font License 1.1 (LICENSE_OFL.txt).

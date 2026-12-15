@@ -1,22 +1,24 @@
-use crate::{
-    math::Vec3,
-    physics::{Bodies, PhysicsWorld},
-};
+use crate::math::Vec3;
+#[cfg(feature = "physics")]
+use crate::physics::{Bodies, PhysicsWorld};
 
 /// Third-person boom. Retract immediately, ease back only into clear space.
 /// Use one instance per camera. Positive yaw turns toward +X, positive pitch raises the eye.
+#[cfg(feature = "physics")]
 pub struct OrbitCamera {
     distance: f32,
     radius: f32,
     current: f32,
 }
 
+/// A camera pose shared by authoring tools and physics-based orbit cameras.
 #[derive(Clone, Copy, Debug)]
 pub struct OrbitView {
     pub eye: Vec3,
     pub forward: Vec3,
 }
 
+#[cfg(feature = "physics")]
 impl OrbitCamera {
     pub fn new(distance: f32, radius: f32) -> Result<Self, &'static str> {
         if !distance.is_finite() || !(0. < radius && radius < distance) {
@@ -110,7 +112,7 @@ impl OrbitView {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "physics"))]
 mod tests {
     use super::*;
     use crate::{math::Pose3, physics::BodyKind};

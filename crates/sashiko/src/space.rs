@@ -2,11 +2,13 @@
 mod navigation;
 pub mod sculpt;
 pub use navigation::{NavMesh, RouteError, WalkTriangle};
-#[cfg(feature = "physics")]
+#[cfg(any(feature = "physics", feature = "rendering"))]
 mod orbit;
 use crate::math::Vec2;
 #[cfg(feature = "physics")]
-pub use orbit::{OrbitCamera, OrbitView};
+pub use orbit::OrbitCamera;
+#[cfg(any(feature = "physics", feature = "rendering"))]
+pub use orbit::OrbitView;
 #[cfg(feature = "physics")]
 mod third_person;
 use serde::{Deserialize, Serialize};
