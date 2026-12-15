@@ -570,7 +570,17 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return Err("build with --features review for a world review session".into());
     }
-    let reconstruction = resolution::Settings::parse(&args)?;
+    play(root, resolution::Settings::parse(&args)?, has, arg)
+}
+
+// Keep the full game state off the stack when opening a review session.
+// Unoptimized Windows builds otherwise retain both initialization frames.
+fn play(
+    root: PathBuf,
+    reconstruction: resolution::Settings,
+    has: impl Fn(&str) -> bool,
+    arg: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<()> {
     let auto = has("--tour") || has("--replay") || has("--record");
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
@@ -608,7 +618,7 @@ pub fn run() -> Result<()> {
                 "--check-resize",
             ]
             .into_iter()
-            .any(has)
+            .any(&has)
         {
             return Err(
                 "use an isolated QA session without tour, editor, user saves or benchmark flags"

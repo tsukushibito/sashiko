@@ -36,6 +36,11 @@ path = "src/bin/scene-viewer.rs"
 required-features = ["scene-viewer"]
 
 [[bin]]
+name = "vt-inspect"
+path = "src/bin/vt-inspect/main.rs"
+required-features = ["scene-stream-metrics"]
+
+[[bin]]
 name = "post"
 path = "src/bin/post.rs"
 required-features = ["post-scene"]

@@ -47,6 +47,8 @@ pub use scene::{
     BakedLightingInput, EnvironmentMaps, IndirectShadowSource, MeshIndexRange, ProbeLighting,
     ReflectionProbeInput, RenderObject, ResidentBakedLighting, SceneInput,
 };
+mod surface_upload;
+pub use surface_upload::SurfaceUpload;
 mod scene_pairs;
 pub use scene_pairs::{FrameScene, PipelineId};
 mod contract;

@@ -32,7 +32,7 @@ impl MaterialCheckpoint {
                     .into_iter()
                     .flatten()
                     {
-                        runtime.refresh_image(image.image.key())?;
+                        runtime.refresh_image(image.snapshot().key())?;
                     }
                 }
                 MaterialInstance::Custom(m) => {

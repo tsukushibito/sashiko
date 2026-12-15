@@ -96,6 +96,7 @@ pub struct ShaderSettings {
     pub film: bool,
     pub display_curves: Vec<ToneCurve>,
     pub virtual_shadows: bool,
+    pub virtual_textures: bool,
 }
 
 /// Resolve the union of the supplied configurations into a deterministic backend manifest.
@@ -132,6 +133,9 @@ pub fn resolve<'a>(
         }
         if settings.virtual_shadows {
             modules.extend(VirtualShadowPrograms::modules(format, false));
+        }
+        if settings.virtual_textures {
+            modules.extend(crate::passes::vt::FeedbackProgram::MODULES);
         }
     }
     if modules.is_empty() {

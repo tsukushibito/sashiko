@@ -70,25 +70,36 @@ impl ScenePairs {
         changed: SceneInput<'_>,
     ) -> Result<(), GraphError> {
         self.staged.clear();
+        let mut additions = 0;
         for obj in changed.objects {
             let pair = (obj.mesh, obj.material);
             if self.staged.contains_key(&pair) {
                 continue;
             }
             let current = revisions(changed, obj)?;
-            if self.registered.get(&pair) != Some(&current) {
+            let previous = self.registered.get(&pair);
+            if previous != Some(&current) {
+                additions += usize::from(previous.is_none());
                 pipeline.check_object(changed, obj)?;
                 self.staged.insert(pair, current);
             }
         }
         self.registered
-            .try_reserve(self.staged.len())
+            .try_reserve(additions)
             .map_err(|_| GraphError::invalid_input("unable to reserve scene pair registrations"))?;
         Ok(())
     }
 
     pub(super) fn publish(&mut self) {
-        self.registered.extend(self.staged.drain());
+        // Ordinary mip promotions can replace every pair at once. Extending
+        // from the full iterator would reserve space for a second scene.
+        for (pair, revision) in self.staged.drain() {
+            if let Some(old) = self.registered.get_mut(&pair) {
+                *old = revision;
+            } else {
+                self.registered.insert(pair, revision);
+            }
+        }
     }
 
     pub(super) fn remove(&mut self, mesh: MeshHandle, material: MaterialHandle) -> bool {

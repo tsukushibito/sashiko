@@ -192,14 +192,18 @@ impl Upload {
         let [soil, stone, grass, petals] = paints;
         let [color, diffuse, specular, page] = self.images;
         let r = self.request.region();
-        let ground = self
-            .data
-            .surface
-            .layout
-            .landscape
-            .as_ref()
-            .map(|scene| lib.terrain(scene, page.as_ref().map(|p| ([r.x as u16, r.z as u16], p))))
-            .transpose()?;
+        let key = PageKey::leaf([r.x as u16, r.z as u16]);
+        let mut detail = None;
+        let ground = if let Some(scene) = &self.data.surface.layout.landscape {
+            // Upload::poll has observed the last accepted image completion.
+            if let Some(image) = page {
+                lib.maps.pages(scene.revision)?.attach(key, image)?;
+                detail = Some((scene.revision, key));
+            }
+            Some(lib.terrain(scene, Some(key))?)
+        } else {
+            None
+        };
         let environment = diffuse.as_ref().zip(specular.as_ref()).map(|(d, s)| {
             let sky = &lib.maps.environment;
             EnvironmentMaps {
@@ -253,7 +257,8 @@ impl Upload {
                 has_grass,
                 materials: [ground, material],
                 environment,
-                _owners: [color, diffuse, specular, page],
+                detail,
+                _owners: [color, diffuse, specular],
             },
         })
     }
@@ -268,7 +273,8 @@ struct Patch {
     has_grass: bool,
     materials: [Option<MaterialHandle>; 2],
     environment: Option<EnvironmentMaps>,
-    _owners: [Option<ManagedImage>; 4],
+    detail: Option<(Digest, PageKey)>,
+    _owners: [Option<ManagedImage>; 3],
     lease: Lease,
 }
 
@@ -330,6 +336,12 @@ impl Patch {
             retire.pairs = &pairs[..self.parts.len()];
             let mut empty = AssetCandidate::new(&lib.meshes, &lib.materials, &[])?;
             renderer.commit_candidate(&mut empty, &mut lib.meshes, &mut lib.materials, retire)?;
+        }
+        if let Some((generation, page)) = self.detail {
+            lib.maps
+                .pages(generation)?
+                .detach(page)
+                .ok_or("untracked terrain image")?;
         }
         Ok(self.lease)
     }

@@ -3,6 +3,7 @@
 mod character;
 mod definition;
 mod residency;
+mod streaming;
 mod terrain;
 use crate::pbr::{self, DefaultViews, MaterialUniform};
 pub use crate::pbr::{MaterialFactors, MaterialSamplers, MaterialTextures};
@@ -18,6 +19,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
 
 /// Alpha interpretation used for scene classification and shadow rendering.
@@ -33,26 +35,37 @@ pub enum AlphaMode {
 /// The loader keeps the registration owner until the last using graph is submitted.
 #[derive(Clone, Debug)]
 pub struct MaterialTexture {
-    image: ImportImage,
+    image: TextureImage,
     mips: std::ops::Range<u32>,
 }
 
+#[derive(Clone, Debug)]
+enum TextureImage {
+    Fixed(ImportImage),
+    Atlas(StreamingImage, u8),
+}
+
 impl MaterialTexture {
+    fn snapshot(&self) -> ImportImage {
+        match &self.image {
+            TextureImage::Fixed(image) => image.clone(),
+            TextureImage::Atlas(atlas, _) => atlas.snapshot(),
+        }
+    }
+
     pub fn new(image: ImportImage, mips: std::ops::Range<u32>) -> Result<Self, GraphError> {
-        let map = Self { image, mips };
+        let map = Self {
+            image: TextureImage::Fixed(image),
+            mips,
+        };
         map.validate()?;
         Ok(map)
     }
 
     fn validate(&self) -> Result<(), GraphError> {
-        definition::check_texture(&self.image)?;
-        if self.mips.is_empty()
-            || self.mips.end > self.image.desc().mip_levels
-            || !self
-                .mips
-                .clone()
-                .all(|level| self.image.is_mip_initialized(level))
-        {
+        let image = self.snapshot();
+        definition::check_texture(&image)?;
+        if !image.contains_mips(self.mips.clone()) {
             return Err(GraphError::invalid_input(
                 "material requires an initialized mip range",
             ));
@@ -61,7 +74,7 @@ impl MaterialTexture {
     }
 
     fn view(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
-        let image = graph.import_image("material texture", &self.image)?;
+        let image = graph.import_image("material texture", &self.snapshot())?;
         graph.sampled_image_view(image, self.mips.start, self.mips.end - self.mips.start)
     }
 }
@@ -69,7 +82,10 @@ impl MaterialTexture {
 impl From<ImportImage> for MaterialTexture {
     fn from(image: ImportImage) -> Self {
         let mips = 0..image.desc().mip_levels;
-        Self { image, mips }
+        Self {
+            image: TextureImage::Fixed(image),
+            mips,
+        }
     }
 }
 
@@ -132,15 +148,26 @@ impl PbrMaterial {
             PbrSource::Imported { uploaded_by, .. } => uploaded_by,
         }
     }
-    pub(crate) fn coverage_image(&self) -> Option<&ImportImage> {
+    pub(crate) fn coverage_image(&self) -> Option<ImportImage> {
         self.textures
             .base_color
             .as_ref()
             .filter(|_| self.alpha == AlphaMode::Mask)
-            .map(|map| &map.image)
+            .map(MaterialTexture::snapshot)
     }
 
-    fn new(params: PbrParams) -> Result<Self, GraphError> {
+    fn new(mut params: PbrParams) -> Result<Self, GraphError> {
+        // A BC5 atlas carries just XY. Match the glTF cooker's default
+        // reconstruction while preserving explicit DirectX orientation.
+        if params.factors.normal_encoding == pbr::NormalEncoding::Xyz
+            && params
+                .textures
+                .normal
+                .as_ref()
+                .is_some_and(MaterialTexture::is_virtual_bc5)
+        {
+            params.factors.normal_encoding = pbr::NormalEncoding::Xy;
+        }
         let encoded = params.factors.encode()?;
         Self::from_source(
             PbrSource::Inline(encoded),
@@ -150,21 +177,34 @@ impl PbrMaterial {
         )
     }
     fn from_source(
-        source: PbrSource,
+        mut source: PbrSource,
         alpha: AlphaMode,
         textures: MaterialTextures<Option<MaterialTexture>>,
         samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
-        for texture in [
+        for (slot, texture) in [
             &textures.base_color,
             &textures.normal,
             &textures.orm,
             &textures.emissive,
         ]
         .into_iter()
-        .flatten()
+        .enumerate()
         {
-            texture.validate()?
+            let Some(texture) = texture else { continue };
+            texture.validate()?;
+            if let TextureImage::Atlas(_, tag) = &texture.image {
+                let PbrSource::Inline(bytes) = &mut source else {
+                    return Err(GraphError::invalid_input(
+                        "virtual images require PbrParams",
+                    ));
+                };
+                // Low byte retains the normal encoding. The other bits hold
+                // four independent atlas formats and wrap modes.
+                let mut flags = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
+                flags |= u32::from(*tag) << (8 + 5 * slot);
+                bytes[56..60].copy_from_slice(&flags.to_le_bytes());
+            }
         }
         Ok(Self {
             character: false,
@@ -327,6 +367,49 @@ impl Materials {
     pub fn create_pbr(&mut self, params: PbrParams) -> Result<MaterialHandle, GraphError> {
         Ok(self.insert(Arc::new(MaterialInstance::Pbr(PbrMaterial::new(params)?))))
     }
+    /// Rebind conventional mip chains without invalidating a prepared uniform.
+    /// A live snapshot pins this revision. Retry after its last consumer or
+    /// create a separate material at an asset change boundary.
+    pub fn rebind_mips(
+        &mut self,
+        handle: MaterialHandle,
+        replacements: MaterialTextures<Option<MaterialTexture>>,
+    ) -> Result<(), GraphError> {
+        let entry = self.entries.get_mut(&handle).ok_or_else(invalid_handle)?;
+        let MaterialInstance::Pbr(material) = Arc::get_mut(entry)
+            .ok_or_else(|| GraphError::invalid_input("material revision is still shared"))?
+        else {
+            return Err(GraphError::invalid_input("expected PBR material"));
+        };
+        let maps = &mut material.textures;
+        let updates = [
+            (&mut maps.base_color, replacements.base_color),
+            (&mut maps.normal, replacements.normal),
+            (&mut maps.orm, replacements.orm),
+            (&mut maps.emissive, replacements.emissive),
+        ];
+        for (old, new) in &updates {
+            let Some(new) = new else { continue };
+            let Some(old) = old.as_ref() else {
+                return Err(GraphError::invalid_input("missing mip chain"));
+            };
+            let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&old.image, &new.image) else {
+                return Err(GraphError::invalid_input("expected ordinary mip chains"));
+            };
+            if a.desc().format != b.desc().format {
+                return Err(GraphError::invalid_input("mip chain format changed"));
+            }
+            new.validate()?;
+        }
+        for (old, new) in updates {
+            if new.is_some() {
+                *old = new;
+            }
+        }
+        self.bump_revision(handle);
+        Ok(())
+    }
+
     pub fn create_resident_pbr(&mut self, pbr: PbrMaterial) -> MaterialHandle {
         self.insert(Arc::new(MaterialInstance::Pbr(pbr)))
     }

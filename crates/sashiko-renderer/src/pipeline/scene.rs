@@ -221,20 +221,92 @@ pub struct ResidentBakedLighting {
 }
 
 pub(super) struct ResidentSurfacePage {
-    pub irradiance: sashiko_renderer_core::runtime::ManagedImage,
+    pub irradiance: SurfaceImage,
     pub auxiliary: Option<sashiko_renderer_core::runtime::ManagedImage>,
 }
 
+pub(super) enum SurfaceImage {
+    Fixed(sashiko_renderer_core::runtime::ManagedImage),
+    Mip(sashiko_renderer_core::runtime::ManagedImage),
+    Virtual(crate::material::StreamingImage),
+}
+
+impl SurfaceImage {
+    pub fn snapshot(&self) -> sashiko_renderer_core::graph::ImportImage {
+        match self {
+            Self::Fixed(image) | Self::Mip(image) => image.snapshot().clone(),
+            Self::Virtual(image) => image.snapshot(),
+        }
+    }
+}
+
 impl ResidentBakedLighting {
+    /// Begin a partial selection. Placements not supplied here keep their
+    /// ordinary environment lighting. The stream retains the registrations.
+    pub fn virtual_surfaces() -> Self {
+        Self {
+            shadow_probes: None,
+            complete: false,
+            pages: Vec::new(),
+            placements: Default::default(),
+            diffuse: None,
+            reflections: None,
+        }
+    }
+
+    /// Share one UV2 irradiance atlas across placements using the same chart.
+    /// A streamed chart is one lighting key with identical front and back UVs.
+    pub fn add_virtual_surface(
+        &mut self,
+        image: crate::material::StreamingImage,
+        placements: &[u32],
+        directory: u32,
+        rough_reflections: bool,
+        directional_sky: bool,
+    ) -> Result<(), sashiko_renderer_core::graph::GraphError> {
+        let d = image.snapshot().desc();
+        let ids: std::collections::BTreeSet<_> = placements.iter().copied().collect();
+        if d.format != sashiko_renderer_core::ImageFormat::Rgba32Float
+            || !d.width.is_multiple_of(128)
+            || d.height <= 128
+            || directory >= 1 << 28
+            || u64::from(directory) + 3 > u64::from(d.width) * u64::from(d.height - 128)
+            || ids.is_empty()
+            || ids.len() != placements.len()
+            || ids.iter().any(|id| self.placements.contains_key(id))
+        {
+            return Err(sashiko_renderer_core::graph::GraphError::invalid_input(
+                "invalid streamed lightmap or duplicate placement",
+            ));
+        }
+        let slot = (1 << 31)
+            | (u32::from(rough_reflections) << 28)
+            | (u32::from(directional_sky) << 29)
+            | directory;
+        let page=self.pages.iter().position(|p| {
+            matches!(&p.irradiance,SurfaceImage::Virtual(existing) if existing.shares_registration(&image))
+        }).unwrap_or_else(||{
+            self.pages.push(ResidentSurfacePage {
+                irradiance: SurfaceImage::Virtual(image),
+                auxiliary: None,
+            });
+            self.pages.len()-1
+        });
+        for id in ids {
+            self.placements
+                .insert(id, crate::pbr::LightmapAddress { page, slot });
+        }
+        Ok(())
+    }
+
     /// Descriptions of the actual resident surface textures in upload order, including
     /// auxiliary images and row padding. Their logical byte lengths exclude driver overhead.
     pub fn surface_images(
         &self,
     ) -> impl Iterator<Item = sashiko_renderer_core::graph::ImageDesc> + '_ {
         self.pages.iter().flat_map(|page| {
-            std::iter::once(&page.irradiance)
-                .chain(&page.auxiliary)
-                .map(|image| image.snapshot().desc())
+            std::iter::once(page.irradiance.snapshot().desc())
+                .chain(page.auxiliary.iter().map(|image| image.snapshot().desc()))
         })
     }
 }

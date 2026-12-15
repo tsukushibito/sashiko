@@ -24,6 +24,45 @@ pub struct LightmapPage {
 }
 
 impl LightmapPage {
+    /// Build one single-scenario, two-sided UV rectangle. The input includes
+    /// one filtering texel on every edge. It shares the stored page contract.
+    pub fn single_chart(
+        [w, h]: [u32; 2],
+        bordered: &[[f32; 4]],
+        rough_reflections: bool,
+        directional_sky: bool,
+    ) -> Result<Self, GraphError> {
+        if !(1..=2046).contains(&w)
+            || !(1..=2048).contains(&h)
+            || bordered.len() != ((w + 2) * (h + 2)) as usize
+        {
+            return Err(invalid());
+        }
+        let stride = (w + 2) as f32;
+        let flags = u32::from(rough_reflections) | (u32::from(directional_sky) << 1);
+        let header = [
+            [1., 1., 3., flags as f32],
+            [stride + 1., stride, stride + 1., stride],
+            [w as f32, h as f32, 0., 0.],
+        ];
+        let extent = [w + 2, h + 3];
+        let len = (extent[0] * extent[1]) as usize * 16;
+        let mut texels = Vec::with_capacity(len);
+        for value in header.iter().chain(bordered).flatten() {
+            texels.extend_from_slice(&value.to_le_bytes());
+        }
+        texels.resize(len, 0);
+        SurfacePageRecord::from_texels(1, extent, vec![0], &texels)?;
+        Ok(Self {
+            extent,
+            texels,
+            compact: false,
+            fallback: Default::default(),
+        })
+    }
+    pub(crate) fn single_placement(&self) -> bool {
+        f32::from_le_bytes(self.rgba32f()[..4].try_into().unwrap()) == 1.
+    }
     pub fn extent(&self) -> [u32; 2] {
         self.extent
     }
@@ -447,6 +486,22 @@ impl SurfaceLightmapIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_chart_preserves_the_gutter_and_requires_integral_sky_masks() {
+        let mut data = [[0.25, 1., 0.75, 16777215.]; 12];
+        let page = LightmapPage::single_chart([2, 1], &data, true, true).unwrap();
+        assert_eq!(page.extent(), [4, 4]);
+        assert!(page.single_placement());
+        assert_eq!(
+            page.rgba32f()[48..64],
+            data[0].map(f32::to_le_bytes).as_flattened()[..]
+        );
+        assert!(LightmapPage::single_chart([2, 1], &data[..11], false, true).is_err());
+        data[11][3] = 0.5;
+        assert!(LightmapPage::single_chart([2, 1], &data, false, true).is_err());
+        assert!(LightmapPage::single_chart([2, 1], &data, false, false).is_ok());
+    }
+
     fn page(id: u32, color: f32) -> (SurfacePageRecord, Vec<u8>) {
         let mut words = vec![1., 1., 3., 0., 5., 4., 5., 4., 2., 2., 0., 0.];
         words.resize(20 * 4, color);

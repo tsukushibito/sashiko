@@ -24,6 +24,9 @@ mod compact_lightmaps;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[path = "pbr_gpu/mixed.rs"]
 mod mixed;
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "pbr_gpu/vt_feedback.rs"]
+mod vt_feedback;
 mod cpu {
     use std::num::NonZeroUsize;
 

@@ -1,5 +1,9 @@
 use super::geometry::*;
 use crate::{Game, valley::*};
+use sashiko::asset::{
+    Digest,
+    vt::{PageKey, PageProducer, PinnedPages},
+};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -66,7 +70,7 @@ struct Placement {
 struct Maps {
     images: BTreeMap<&'static str, ManagedImage>,
     environment: EnvironmentMaps,
-    roots: [Option<sashiko::asset::Digest>; 2],
+    terrain: Vec<(Digest, PinnedPages<ManagedImage>)>,
 }
 
 impl Maps {
@@ -79,11 +83,10 @@ impl Maps {
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
         let mut raw = vec![];
-        let roots = worlds.map(|m| m.map(|w| w.revision));
-        for (scene, name) in worlds.into_iter().zip(["base-surface", "proposed-surface"]) {
-            use sashiko::asset::vt::PageProducer;
+        let names = ["base-surface", "proposed-surface"];
+        for (scene, name) in worlds.into_iter().zip(names) {
             if let Some(scene) = scene {
-                let pages = scene.archive.layout();
+                let pages = scene.pages.layout();
                 let [w, h] = pages.extent();
                 raw.push((
                     name,
@@ -93,7 +96,7 @@ impl Maps {
                 ));
             }
         }
-        let virtual_terrain = roots.iter().any(Option::is_some);
+        let virtual_terrain = worlds.iter().any(Option::is_some);
         for name in [
             "ground",
             "ground-normal",
@@ -204,11 +207,33 @@ impl Maps {
             yaw_radians: 0.,
             max_prefilter_lod: 4,
         };
+        // The regional queue owns submission and retirement. Each review
+        // revision has a separate lookup and a permanent fallback.
+        let mut terrain = Vec::with_capacity(2);
+        for (scene, name) in worlds.into_iter().zip(names) {
+            if let Some(scene) = scene {
+                let root = images.remove(name).ok_or("missing terrain root")?;
+                let pages = PinnedPages::new(
+                    scene.pages.layout(),
+                    (crate::streaming::CELLS + 2) as u16,
+                    root,
+                )?;
+                terrain.push((scene.revision, pages));
+            }
+        }
         Ok(Self {
             images,
             environment,
-            roots,
+            terrain,
         })
+    }
+
+    fn pages(&mut self, revision: Digest) -> Result<&mut PinnedPages<ManagedImage>> {
+        self.terrain
+            .iter_mut()
+            .find(|(id, _)| *id == revision)
+            .map(|(_, pages)| pages)
+            .ok_or_else(|| "VT generation not prepared".into())
     }
 }
 
@@ -221,28 +246,16 @@ impl Library {
     fn terrain(
         &mut self,
         scene: &world::Landscape,
-        detail: Option<([u16; 2], &ManagedImage)>,
+        detail: Option<PageKey>,
     ) -> Result<MaterialHandle> {
-        use sashiko::asset::vt::{PageKey, PageProducer};
         use sashiko_renderer::material::TerrainParams;
-        let i = self
-            .maps
-            .roots
-            .iter()
-            .position(|&r| r == Some(scene.revision))
-            .ok_or("VT generation not prepared")?;
-        let root = &self.maps.images[["base-surface", "proposed-surface"][i]];
-        let layout = scene.archive.layout();
-        let key = detail.map_or(layout.root(), |(xy, _)| PageKey::leaf(xy));
-        let (page, image) = layout
-            .resolve(key, |k| {
-                if k == layout.root() {
-                    Some(root)
-                } else {
-                    detail.map(|(_, image)| image)
-                }
-            })
-            .ok_or("missing resident VT root")?;
+        let pages = self.maps.pages(scene.revision)?;
+        let layout = pages.layout();
+        let (page, image) = pages
+            .resolve(detail.unwrap_or(layout.root()))
+            .ok_or("invalid terrain page")?;
+        let image = image.snapshot().clone();
+        let root = pages.root().snapshot().clone();
         let transform = |page| -> Result<[f32; 4]> {
             let [sx, sz, ox, oz] = layout.transform(page)?;
             // Terrain UV repeats every 5 m and starts at world zero.
@@ -251,8 +264,8 @@ impl Library {
         Ok(self.materials.create_terrain(TerrainParams {
             albedo: self.maps.images["ground"].snapshot().clone(),
             normal_roughness: self.maps.images["ground-normal"].snapshot().clone(),
-            page: image.snapshot().clone(),
-            root: root.snapshot().clone(),
+            page: image,
+            root,
             page_uv: transform(page)?,
             root_uv: transform(layout.root())?,
             gutter: layout.gutter(),

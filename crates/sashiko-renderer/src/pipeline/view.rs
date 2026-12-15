@@ -372,7 +372,7 @@ impl StandardPipeline {
                                     let page = &baked.pages[address.page];
                                     let image = crate::material::texture_view(
                                         graph,
-                                        page.irradiance.snapshot(),
+                                        &page.irradiance.snapshot(),
                                     )?;
                                     let surface = pbr::DrawLightmap::new(uv, image, address);
                                     Some(match &page.auxiliary {

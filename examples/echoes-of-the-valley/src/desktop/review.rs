@@ -443,11 +443,11 @@ impl Viewer {
                         .as_mut()
                         .ok_or("missing landscape")?,
                 );
-                landscape.colors = Some(Arc::new(sashiko_world_review::landscape::Colors::new(
+                landscape.visualize(sashiko_world_review::landscape::Colors::new(
                     &landscape.map,
                     &reference,
                     pose.layer,
-                )?));
+                )?)?;
             }
         }
         for shot in &request.shots {
