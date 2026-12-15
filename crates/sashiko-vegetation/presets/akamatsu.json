@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "species": {
+    "name": "アカマツ",
+    "material": "akamatsu",
+    "maturity": 30,
+    "extension_m": [
+      0.54,
+      0.68,
+      0.62,
+      0.39,
+      0.21
+    ],
+    "apical_control": [
+      0.95,
+      0.74,
+      0.53,
+      0.38,
+      0.24
+    ],
+    "lateral_buds": 4,
+    "first_branch": 4,
+    "divergence_deg": 137.5,
+    "angle_deg": 68,
+    "ramification": 0.68,
+    "lateral_scale": 0.72,
+    "crookedness": 0.24,
+    "phototropism": 0.47,
+    "gravitropism": 0.072,
+    "flexibility": 0.56,
+    "shade_tolerance": 0.23,
+    "twig_radius_m": 0.007,
+    "leaf_span_m": 0.73,
+    "leaf_density": 1.15,
+    "bark_tile_m": 0.9
+  },
+  "environment": {
+    "habitat": "open",
+    "sun": [
+      0.35,
+      1,
+      -0.22
+    ],
+    "neighbour_distance_m": 4.8,
+    "obstacles": []
+  },
+  "growth": {
+    "seed": 42,
+    "age": 24,
+    "voxel_m": 0.42,
+    "max_segments": 16384,
+    "simulation": "full"
+  }
+}

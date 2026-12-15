@@ -10,6 +10,7 @@ members = [
     "crates/sashiko-ui",
     "crates/sashiko-ui-renderer",
     "crates/sashiko-math",
+    "crates/sashiko-vegetation",
     "crates/sashiko-physics",
     "crates/sashiko-inspect",
     "tools/inspector-door",

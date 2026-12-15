@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "species": {
+    "name": "スギ",
+    "material": "sugi",
+    "maturity": 30,
+    "extension_m": [
+      0.64,
+      0.94,
+      0.77,
+      0.56,
+      0.31
+    ],
+    "apical_control": [
+      0.99,
+      0.99,
+      0.98,
+      0.96,
+      0.94
+    ],
+    "lateral_buds": 6,
+    "first_branch": 3,
+    "divergence_deg": 137.5,
+    "angle_deg": 81,
+    "ramification": 0.64,
+    "lateral_scale": 0.51,
+    "crookedness": 0.045,
+    "phototropism": 0.24,
+    "gravitropism": -0.025,
+    "flexibility": 0.21,
+    "shade_tolerance": 0.67,
+    "twig_radius_m": 0.0052,
+    "leaf_span_m": 0.65,
+    "leaf_density": 1.65,
+    "bark_tile_m": 0.9
+  },
+  "environment": {
+    "habitat": "open",
+    "sun": [
+      0.35,
+      1,
+      -0.22
+    ],
+    "neighbour_distance_m": 4.8,
+    "obstacles": []
+  },
+  "growth": {
+    "seed": 42,
+    "age": 24,
+    "voxel_m": 0.42,
+    "max_segments": 16384,
+    "simulation": "full"
+  }
+}

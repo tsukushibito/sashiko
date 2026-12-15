@@ -1,0 +1,108 @@
+//! Seeded, offline tree growth. Positions are in metres, Y up.
+//!
+//! The generator owns no GPU resources. A skeleton is immutable after growth and
+//! can be meshed repeatedly without replaying the simulation.
+mod preset;
+
+pub use preset::*;
+pub use sashiko_math::Vec3;
+use serde::{Deserialize, Serialize};
+
+/// Bump when the same document produces a different asset.
+pub const GENERATOR_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    Invalid(&'static str),
+    Capacity(&'static str),
+    Cancelled,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(field) => write!(f, "invalid vegetation input: {field}"),
+            Self::Capacity(resource) => write!(f, "vegetation limit reached: {resource}"),
+            Self::Cancelled => f.write_str("growth cancelled"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+/// Independent streams indexed by bud identity. Culling one limb never shifts
+/// the random sequence of a sibling.
+pub fn mix(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
+pub(crate) fn unit(seed: u64, stream: u64) -> f32 {
+    (mix(seed ^ stream.wrapping_mul(0x9e3779b97f4a7c15)) >> 40) as f32 / 16777216.
+}
+
+/// A bud at the end of a yearly growth segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Bud {
+    Growing,
+    Dormant,
+    Spent,
+    Dead,
+}
+
+/// One internode. The root starts at the origin. All other starts are
+/// the tip of an earlier segment and share its position exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Segment {
+    pub parent: Option<usize>,
+    pub tip: Vec3,
+    pub radius: f32,
+    pub order: u8,
+    pub year: u16,
+    pub bud: Bud,
+    pub exposure: f32,
+    pub id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreeSkeleton {
+    segments: Vec<Segment>,
+    species: SpeciesPreset,
+    config: GrowthConfig,
+}
+
+impl TreeSkeleton {
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+    pub fn species(&self) -> &SpeciesPreset {
+        &self.species
+    }
+    pub fn config(&self) -> GrowthConfig {
+        self.config
+    }
+    pub fn start(&self, segment: &Segment) -> Vec3 {
+        segment.parent.map_or(Vec3::ZERO, |i| self.segments[i].tip)
+    }
+}
+
+/// One saved design shared between the editor and batch generation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Design {
+    pub version: u32,
+    pub species: SpeciesPreset,
+    pub environment: GrowthEnvironment,
+    pub growth: GrowthConfig,
+}
+
+impl Design {
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.version != 1 {
+            return Err(Error::Invalid("version"));
+        }
+        self.species.validate()?;
+        self.environment.validate()?;
+        self.growth.validate()
+    }
+}
