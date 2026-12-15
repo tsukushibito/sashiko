@@ -127,7 +127,6 @@ fn blend(a: Vec3, b: Vec3, weight: f32) -> Vec3 {
 }
 
 pub(super) struct Canopy {
-    mode: LeafNormals,
     pad: f32,
     crown: Crown,
     lobes: Vec<Lobe>,
@@ -167,7 +166,6 @@ impl Canopy {
         }
         let crown = Crown::fit(&all, &low, &high, pad);
         Self {
-            mode: tree.species.leaf_normals,
             pad,
             crown,
             lobes,
@@ -175,28 +173,35 @@ impl Canopy {
         }
     }
 
-    fn transfer(&self, source: usize, point: Vec3) -> Vec3 {
+    fn transfer(&self, mode: LeafNormals, source: usize, point: Vec3) -> Vec3 {
         let crown = self.crown.normal(point);
         let Some(owner) = self.owners[source] else {
             return crown;
         };
         let branch = self.lobes[owner].normal(point, self.pad, crown);
-        match self.mode {
+        match mode {
             LeafNormals::Branch => branch,
             LeafNormals::Hybrid => blend(branch, crown, 0.38),
             _ => crown,
         }
     }
 
-    pub(super) fn card(&self, source: usize, center: Vec3, face: Vec3) -> Card<'_> {
-        let target = if self.mode == LeafNormals::Face {
+    pub(super) fn card(
+        &self,
+        mode: LeafNormals,
+        source: usize,
+        center: Vec3,
+        face: Vec3,
+    ) -> Card<'_> {
+        let target = if mode == LeafNormals::Face {
             face
         } else {
-            self.transfer(source, center)
+            self.transfer(mode, source, center)
         };
         let reversed = face.dot(target) < 0.;
         Card {
             canopy: self,
+            mode,
             source,
             target,
             reversed,
@@ -206,6 +211,7 @@ impl Canopy {
 
 pub(super) struct Card<'a> {
     canopy: &'a Canopy,
+    mode: LeafNormals,
     source: usize,
     target: Vec3,
     pub(super) reversed: bool,
@@ -213,12 +219,12 @@ pub(super) struct Card<'a> {
 
 impl Card<'_> {
     pub(super) fn normal(&self, p: Vec3, face: Vec3) -> Vec3 {
-        if self.canopy.mode == LeafNormals::Face {
+        if self.mode == LeafNormals::Face {
             return face;
         }
         // A large collapsed spray can straddle the centre of a lobe. Keep a
         // consistent hemisphere on both triangles without flattening its tips.
-        let n = self.canopy.transfer(self.source, p);
+        let n = self.canopy.transfer(self.mode, self.source, p);
         let target = blend(
             self.target,
             n,

@@ -78,7 +78,7 @@ struct Decoded {
     land: (MeshData, Option<MeshData>),
     page: Option<Vec<u8>>,
     plants: Vegetation,
-    placements: Vec<Placement>,
+    instances: Vec<lod::Instance>,
     flowers: Vec<landscape::Flower>,
     material: Option<Vec<u8>>,
     light: Option<Vec<u8>>,
@@ -100,7 +100,6 @@ impl Decoded {
         folder: &Path,
         r: RegionId,
         surface: Arc<Surface>,
-        palette: &landscape::Palette,
         peak: world::Population,
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;
@@ -118,7 +117,8 @@ impl Decoded {
         let light = lighting(folder, i)
             .inspect_err(|e| fallback("light", e))
             .ok();
-        let (placements, flowers) = palette.placements(r, &surface);
+        let instances = surface.props.iter().map(lod::Instance::new).collect();
+        let flowers = landscape::flowers(r, &surface);
         let page = surface.layout.landscape.as_ref().and_then(|scene| {
             let key = sashiko::asset::vt::PageKey::leaf([r.x as u16, r.z as u16]);
             scene
@@ -129,7 +129,7 @@ impl Decoded {
         Ok(Self {
             land: plane(&surface)?,
             page,
-            placements,
+            instances,
             flowers,
             surface,
             plants,
@@ -252,7 +252,7 @@ impl Upload {
                 surface: self.data.surface,
                 morph: 255,
                 parts,
-                placements: self.data.placements,
+                instances: self.data.instances,
                 flowers: self.data.flowers,
                 terrain_count,
                 has_grass,
@@ -268,7 +268,7 @@ struct Patch {
     morph: u8,
     surface: Arc<Surface>,
     parts: Vec<RenderObject>,
-    placements: Vec<Placement>,
+    instances: Vec<lod::Instance>,
     flowers: Vec<landscape::Flower>,
     terrain_count: usize,
     has_grass: bool,
@@ -379,7 +379,7 @@ impl Cover {
     pub(super) fn open(
         lib: &mut Library,
         folder: &Path,
-        palette: landscape::Palette,
+        palette: &landscape::Palette,
         peak: world::Population,
     ) -> Result<Self> {
         let root = folder.to_owned();
@@ -391,9 +391,7 @@ impl Cover {
             io: RegionLoader::with_payload(
                 IO_SLOTS.try_into()?,
                 move |r, (s, lease): (Arc<Surface>, Lease)| {
-                    lease.load(|| {
-                        Decoded::read(&root, r, s, &palette, peak).map_err(|e| e.to_string())
-                    })
+                    lease.load(|| Decoded::read(&root, r, s, peak).map_err(|e| e.to_string()))
                 },
             )?,
             cells: Regions::new(CELLS),
@@ -775,6 +773,7 @@ impl Cover {
     pub(super) fn draw_placements(
         &mut self,
         view: &LodView<'_>,
+        palette: &landscape::Palette,
         visible: &mut Vec<RenderObject>,
         #[cfg(feature = "review")] mut review: Option<&mut Review>,
     ) {
@@ -784,19 +783,19 @@ impl Cover {
         }
         let pieces = self.models.pieces();
         self.patches(view, |_, patch| {
-            for item in &mut patch.placements {
+            // The patch retains the same immutable surface used to build the instances.
+            for (prop, item) in patch.surface.props.iter().zip(&mut patch.instances) {
                 #[cfg(feature = "review")]
                 let start = visible.len();
-                view.append(item, visible);
+                item.append(prop, palette, view, visible);
                 #[cfg(feature = "review")]
                 if let Some(s) = &mut review {
-                    s.picks
-                        .extend((start..visible.len()).map(|i| (item.generated, i)));
+                    s.picks.extend((start..visible.len()).map(|i| (prop.id, i)));
                 }
             }
             if let Some(models) = pieces {
                 for flower in &patch.flowers {
-                    view.append(&mut flower.place(models), visible);
+                    flower.draw(view, models, visible);
                 }
             }
         });

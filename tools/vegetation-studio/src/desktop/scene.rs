@@ -1,10 +1,11 @@
 use super::{
     Result,
     editor::{Editor, Mode},
-    geometry,
+    geometry::{self, Inspection},
     panel::{self, Panel},
 };
-use crate::{studio::Preview, texture::Maps};
+use crate::texture::Maps;
+mod tree;
 use sashiko::{space::OrbitView, window::NativeWindow};
 use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -33,12 +34,13 @@ use sashiko_ui_renderer::{
     atlas::GlyphAtlas,
     surface::{Surface, SurfaceRenderer, native_program},
 };
-use sashiko_vegetation::Vec3;
+use sashiko_vegetation::{Vec3, cooked::TreeMap};
 use std::{
     fs,
     sync::Arc,
     time::{Duration, Instant},
 };
+use tree::Tree;
 
 const PAGE: u32 = 1024;
 
@@ -69,10 +71,10 @@ fn upload(r: &mut WindowRenderer, d: ImageDesc, bytes: &[u8]) -> Result<ManagedI
     Ok(image)
 }
 
-fn descriptions(m: &Maps) -> [ImageDesc; 5] {
+fn descriptions(m: &Maps) -> [ImageDesc; TreeMap::ALL.len()] {
     m.layers().map(|layer| {
-        let w = layer.image.side as u32;
-        let mut desc = if !layer.is_srgb() {
+        let w = layer.image().side as u32;
+        let mut desc = if !layer.kind.is_srgb() {
             ImageDesc::rgba8(w, w)
         } else {
             ImageDesc::rgba8_srgb(w, w)
@@ -86,8 +88,10 @@ pub struct Scene {
     meshes: Meshes,
     materials: Materials,
     objects: Vec<RenderObject>,
-    maps: Vec<ManagedImage>,
-    loaded: Option<(Arc<Preview>, Mode, usize)>,
+    floor: RenderObject,
+    tree: Tree,
+    inspection: Option<Inspection>,
+    lines: Vec<RenderObject>,
     surface: SurfaceRenderer,
     page: Option<(GlyphAtlas, ManagedImage)>,
     sun: Sun,
@@ -128,8 +132,9 @@ impl Scene {
             ..Default::default()
         });
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 5,
-            retired_mesh_versions: 8,
+            // Floor, three pairs of meshes and up to four exposure groups.
+            meshes: 1 + 3 * 2 + 4,
+            retired_mesh_versions: 3 * 2 + 4,
         })?;
         let mut materials = Materials::default();
         let output = SdrOutput::display(false);
@@ -194,9 +199,11 @@ impl Scene {
             Self {
                 meshes,
                 materials,
-                objects: vec![ground],
-                maps: Vec::new(),
-                loaded: None,
+                objects: Vec::with_capacity(5),
+                floor: ground,
+                tree: Tree::default(),
+                inspection: None,
+                lines: Vec::with_capacity(4),
                 surface: SurfaceRenderer::new(panel::LIMIT),
                 page: None,
                 sun: Sun::from_lux([-0.47, 0.83, 0.55], [1., 0.96, 0.9], 4.4)?,
@@ -207,21 +214,27 @@ impl Scene {
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {
-        let mut a = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
-        a.reserve_pbr_instances(5);
-        a
+        let mut assets = SceneAssets::new(
+            &mut self.meshes,
+            &mut self.materials,
+            std::slice::from_ref(&self.floor),
+        );
+        for &object in self.tree.parts().chain(&self.lines) {
+            assets.add_object(object);
+        }
+        assets
     }
 
     pub fn prepare(&mut self, r: &mut WindowRenderer, panel: &Panel, e: &Editor) -> Result<()> {
         let p = e.shown();
-        let tree = self.loaded.as_ref().is_none_or(|(last, mode, lod)| {
-            !Arc::ptr_eq(p, last) || e.mode != *mode || e.lod != *lod
-        });
+        let tree = !self.tree.matches(p);
+        let inspect = Inspection::for_view(e.mode, e.lod);
+        let geometry = tree || (inspect.is_some() && self.inspection != inspect);
         let glyphs = self
             .page
             .as_ref()
             .is_none_or(|(a, _)| !a.covers(&panel.list));
-        if (tree || glyphs) && !r.wait_idle(Duration::from_secs(20))? {
+        if (geometry || glyphs) && !r.wait_idle(Duration::from_secs(20))? {
             return Err("asset change timed out".into());
         }
         if glyphs {
@@ -230,32 +243,34 @@ impl Scene {
             let image = upload(r, atlas.desc(), atlas.pixels())?;
             self.page = Some((atlas, image));
         }
-        if tree {
-            if self
-                .loaded
-                .as_ref()
-                .is_none_or(|(prev, ..)| !Arc::ptr_eq(&prev.maps, &p.maps))
-            {
-                let m = &p.maps;
-                let mut images = Vec::new();
-                for (d, layer) in descriptions(m).into_iter().zip(m.layers()) {
-                    images.push(upload(r, d, &layer.mips())?);
-                }
-                self.maps = images;
+        if geometry {
+            if tree {
+                self.tree
+                    .prepare(p, r, &mut self.meshes, &mut self.materials)?;
             }
-            let parts = geometry::parts(p, e.mode, e.lod, &self.maps)?;
-            for o in self.objects.drain(1..) {
+            for o in self.lines.drain(..) {
                 self.meshes.remove(o.mesh)?;
                 self.materials.remove(o.material)?;
             }
-            for (mesh, material) in parts {
-                self.objects.push(RenderObject::new(
-                    self.meshes.create(mesh)?,
-                    self.materials.create_pbr(material)?,
-                ));
+            if let Some(view) = inspect {
+                for (mesh, material) in view.parts(p)? {
+                    self.lines.push(RenderObject::new(
+                        self.meshes.create(mesh)?,
+                        self.materials.create_pbr(material)?,
+                    ));
+                }
             }
+            self.inspection = inspect;
             r.prepare_scene(self.assets())?;
-            self.loaded = Some((p.clone(), e.mode, e.lod));
+        }
+        self.objects.clear();
+        self.objects.push(self.floor);
+        if matches!(e.mode, Mode::Tree | Mode::Bare | Mode::Normals) {
+            self.tree
+                .select(e.lod, e.mode != Mode::Bare, &mut self.objects);
+        }
+        if inspect.is_some() {
+            self.objects.extend_from_slice(&self.lines);
         }
         let s = 4. / e.orbit.meters;
         let scale = Transform::new([[s, 0., 0., 0.], [0., s, 0., 0.], [0., 0., s, 0.]])?;

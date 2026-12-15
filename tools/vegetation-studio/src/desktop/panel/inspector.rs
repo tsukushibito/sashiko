@@ -4,7 +4,7 @@ use super::{
     rect,
 };
 use crate::desktop::fields::{self, Field};
-use sashiko_vegetation::{Habitat, PRESETS, Simulation};
+use sashiko_vegetation::{Habitat, Preset, Simulation};
 
 impl Panel {
     fn number(&mut self, e: &Editor, r: Rect, f: Option<Field>) -> Result<()> {
@@ -12,9 +12,9 @@ impl Panel {
         let value = if let Some((_, v)) = active {
             format!("{v}|")
         } else if let Some(f) = f {
-            format!("{:.*}", f.range().precision, f.read(&e.studio.document))
+            format!("{:.*}", f.range().precision, f.read(e.studio.document()))
         } else {
-            e.studio.document.growth.seed.to_string()
+            e.studio.document().growth.seed.to_string()
         };
         self.hit.push((r, Action::Edit(f)));
         self.fill(
@@ -41,7 +41,7 @@ impl Panel {
         self.label(rect(20., y, 180., 23.), range.label, 15., LIGHT, false)?;
         self.label(
             rect(193., y, 121., 23.),
-            &format!("0 ～ {} 年", e.studio.document.species.maturity),
+            &format!("0 ～ {} 年", e.studio.document().species.maturity),
             13.,
             MUTED,
             true,
@@ -58,7 +58,7 @@ impl Panel {
         for i in 0..5 {
             let f = field(i);
             let x = r.min[0] + i as f32 * 61.;
-            let y = r.max[1] - r.size()[1] * range.ratio(f.read(&e.studio.document));
+            let y = r.max[1] - r.size()[1] * range.ratio(f.read(e.studio.document()));
             if let Some(prev) = last {
                 self.line(prev, [x, y], 2.2, GREEN);
             }
@@ -78,7 +78,7 @@ impl Panel {
     pub(super) fn inspector(&mut self, e: &Editor) -> Result<()> {
         use Action::*;
         let h = self.size[1];
-        let d = &e.studio.document;
+        let d = e.studio.document();
         self.fill(rect(0., 60., WIDTH, h - 60.), PANEL, 0.);
         self.label(
             rect(20., 76., 130., 24.),
@@ -94,12 +94,17 @@ impl Panel {
             GREEN,
             true,
         )?;
-        for (i, name) in ["スギ", "ケヤキ", "アカマツ"].iter().enumerate() {
+        for (i, preset) in Preset::ALL.into_iter().enumerate() {
+            let name = match preset {
+                Preset::Sugi => "スギ",
+                Preset::Keyaki => "ケヤキ",
+                Preset::Akamatsu => "アカマツ",
+            };
             self.button(
                 rect(20. + 97. * i as f32, 106., 92., 34.),
                 name,
-                Species(i),
-                d.species.material == PRESETS[i].0,
+                Species(preset),
+                d.species.material == preset.name(),
             )?;
         }
         self.label(rect(20., 152., 57., 30.), "シード", 14., MUTED, false)?;

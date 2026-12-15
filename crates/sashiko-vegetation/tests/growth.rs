@@ -1,7 +1,7 @@
 use sashiko_vegetation::*;
 
 fn design(index: usize) -> Design {
-    serde_json::from_str(PRESETS[index].1).unwrap()
+    Preset::ALL[index].design().unwrap()
 }
 
 #[test]

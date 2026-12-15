@@ -1,0 +1,10 @@
+{
+  "version": 4,
+  "species": ["sugi", "keyaki", "akamatsu"],
+  "habitats": ["open", "edge", "forest"],
+  "seeds": [42, 43, 44, 45],
+  "parts": ["wood", "leaves"],
+  "stride": 28,
+  "triangles": [10000, 4800, 1600],
+  "maps": ["bark", "bark-normal", "bark-orm", "twigs", "twigs-detail"]
+}

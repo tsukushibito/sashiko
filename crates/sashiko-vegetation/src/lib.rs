@@ -28,7 +28,7 @@ pub use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Bump when the same document produces a different asset.
-pub const GENERATOR_VERSION: u32 = 3;
+pub const GENERATOR_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -83,9 +83,15 @@ pub struct Segment {
     pub id: u64,
 }
 
+impl Segment {
+    fn start(&self, segments: &[Segment]) -> Vec3 {
+        self.parent.map_or(Vec3::ZERO, |i| segments[i].tip)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeSkeleton {
-    segments: Vec<Segment>,
+    segments: std::sync::Arc<[Segment]>,
     species: SpeciesPreset,
     config: GrowthConfig,
 }
@@ -106,7 +112,7 @@ impl TreeSkeleton {
     }
 
     fn start(&self, segment: &Segment) -> Vec3 {
-        segment.parent.map_or(Vec3::ZERO, |i| self.segments[i].tip)
+        segment.start(&self.segments)
     }
 }
 
@@ -121,13 +127,9 @@ pub struct Design {
 }
 
 impl Design {
-    /// Load a fresh, editable copy of one of the embedded [`PRESETS`].
+    /// Load an editable embedded [preset](Preset) by its configuration key.
     pub fn preset(name: &str) -> Result<Self, Error> {
-        let (_, json) = PRESETS
-            .iter()
-            .find(|(key, _)| *key == name)
-            .ok_or(Error::Invalid("preset"))?;
-        serde_json::from_str(json).map_err(|_| Error::Invalid("bundled preset"))
+        Preset::find(name).ok_or(Error::Invalid("preset"))?.design()
     }
 
     pub fn validate(&self) -> Result<(), Error> {

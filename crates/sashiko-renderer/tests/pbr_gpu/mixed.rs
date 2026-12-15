@@ -4,6 +4,7 @@ use sashiko_renderer::{
         UnlitParams, Value,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
+    model::LodSelection,
     pbr,
     pipeline::{
         CameraView, GeometryPrograms, RenderObject, SceneInput, StandardConfig, StandardPipeline,
@@ -24,7 +25,11 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 mod toon;
 use toon::toon;
 fn linear_rgb(bytes: &[u8], x: usize) -> [f32; 3] {
-    let start = (32 * 8 + x) * 8;
+    pixel_rgb(bytes, 32 * 8 + x)
+}
+
+fn pixel_rgb(bytes: &[u8], pixel: usize) -> [f32; 3] {
+    let start = pixel * 8;
     std::array::from_fn(|i| {
         let j = start + i * 2;
         let bits = u16::from_le_bytes([bytes[j], bytes[j + 1]]);
@@ -158,7 +163,9 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             max_shadowed_rect_lights: 2,
             max_local_lights: 2,
             max_shadow_casters: 1,
-            max_transforms: 1,
+            // The Forward+ readback draws two adjacent LODs at different
+            // depths. The other techniques still exercise a single slot.
+            max_transforms: 1 + usize::from(technique == pbr::Technique::ForwardPlus),
         },
         &[opaque, blend, textured.clone()],
     )?;
@@ -308,7 +315,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             draw(mesh, green, 0.55, 0., 0.4)?,
             draw(glass_mesh, glass, 1., 0., 0.)?,
             draw(pbr_mesh, floor, 1., 0., 0.5)?,
-            // Multiple primitives of one model share the single reserved transform.
+            // Multiple primitives of one model share a transform.
             draw(pbr_mesh, floor, 1., 0., 0.5)?,
             draw(mesh, unlit, 0.1, -0.7, 0.2)?,
             draw(mesh, swatch, 0.1, 0.8, 0.2)?,
@@ -549,13 +556,9 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         // A missing discard in the prepass punches black holes in the rear
         // surface. Verify both the visible color and the stored camera depth.
         let at = |z| pbr::Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., z]]);
-        let rear = RenderObject::new(mesh, unlit).with_transform(at(0.75)?);
-        let front = RenderObject::new(pbr_mesh, floor)
-            .with_transform(at(0.25)?.with_lod_coverage(128, false));
-        let pair = [rear, front].map(|mut o| {
-            o.casts_shadow = false;
-            o
-        });
+        let mut rear = RenderObject::new(mesh, unlit).with_transform(at(0.75)?);
+        rear.casts_shadow = false;
+        let blend = LodSelection::select(&mut Default::default(), [0.25, 1.], 100., 100., 1.);
         for alpha in [1., 0.] {
             let mut mask = brick(AlphaMode::Mask, alpha);
             mask.factors.alpha_cutoff = 0.33;
@@ -570,40 +573,64 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
                         .ok_or("coverage upload timed out")?,
                 );
             }
-            let input = SceneInput::new(&meshes, &materials, &pair)
-                .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1.; 3])?)
-                .with_sun(pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 0.)?);
-            scene.prepare_scene(group, input)?;
-            let mut frame = scene.begin_frame(&mut pool)?;
-            frame.draw_scene(&view, input)?;
-            let scene = frame.standard_output(view.id).unwrap().scene;
-            let color = frame.graph().readback_image("covered color", scene.hdr)?;
-            let depth = frame
-                .graph()
-                .readback_image("covered depth", scene.depth.unwrap())?;
-            let pending = frame.submit(&mut runtime)?;
-            let mut done = runtime
-                .wait_for_frame(pending.id(), Duration::from_secs(10))?
-                .ok_or("coverage frame timed out")?;
-            done.readback_into(color, &mut bytes)?;
-            let mut raw = [0; 32 * 16 * 4];
-            done.readback_into(depth, &mut raw)?;
-            let mut leaves = 0;
-            for x in 0..32 {
-                let z = f32::from_le_bytes(raw.as_chunks::<4>().0[32 * 8 + x]);
-                let [red, _, blue] = linear_rgb(&bytes, x);
-                if z == 0.25 {
-                    assert!(red > 0.99 && blue < 0.01);
-                    leaves += 1;
-                } else {
-                    assert_eq!(z, 0.75);
-                    assert!(red < 0.01 && blue > 0.99);
+            for (selection, coverage) in [(LodSelection::FINEST, 128), (blend, 255), (blend, 128)] {
+                let mut objects = vec![rear];
+                for layer in selection.layers(coverage) {
+                    let depth = if layer.level == 2 { 0.5 } else { 0.25 };
+                    let mut object = RenderObject::new(pbr_mesh, floor)
+                        .with_transform(layer.transform(at(depth)?));
+                    object.casts_shadow = false;
+                    objects.push(object);
                 }
-            }
-            if alpha > 0. {
-                assert!((1..32).contains(&leaves), "LOD coverage: {leaves}");
-            } else {
-                assert_eq!(leaves, 0);
+                let input = SceneInput::new(&meshes, &materials, &objects)
+                    .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1.; 3])?)
+                    .with_sun(pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 0.)?);
+                scene.prepare_scene(group, input)?;
+                let mut frame = scene.begin_frame(&mut pool)?;
+                frame.draw_scene(&view, input)?;
+                let scene = frame.standard_output(view.id).unwrap().scene;
+                let color = frame.graph().readback_image("covered color", scene.hdr)?;
+                let depth = frame
+                    .graph()
+                    .readback_image("covered depth", scene.depth.unwrap())?;
+                let pending = frame.submit(&mut runtime).map_err(|e| {
+                    format!(
+                        "coverage {coverage}, alpha {alpha}, {} draws: {e:?}",
+                        objects.len()
+                    )
+                })?;
+                let mut done = runtime
+                    .wait_for_frame(pending.id(), Duration::from_secs(10))?
+                    .ok_or("coverage frame timed out")?;
+                done.readback_into(color, &mut bytes)?;
+                let mut raw = [0; 32 * 16 * 4];
+                done.readback_into(depth, &mut raw)?;
+                let mut covered = [0_usize; 2];
+                for (pixel, &depth) in raw.as_chunks::<4>().0.iter().enumerate() {
+                    let z = f32::from_le_bytes(depth);
+                    let [red, _, blue] = pixel_rgb(&bytes, pixel);
+                    if z == 0.25 || z == 0.5 {
+                        assert!(red > 0.99 && blue < 0.01);
+                        covered[usize::from(z == 0.5)] += 1;
+                    } else {
+                        assert_eq!(z, 0.75);
+                        assert!(red < 0.01 && blue > 0.99);
+                    }
+                }
+                if alpha == 0. {
+                    assert_eq!(covered, [0, 0]);
+                } else {
+                    // Full overlap must leave no holes. With a distance fade,
+                    // both levels share the same approximate half-screen budget.
+                    let total = covered.iter().sum::<usize>();
+                    if coverage == 255 {
+                        assert_eq!(total, 512);
+                    } else {
+                        assert!((240..=272).contains(&total), "coverage {covered:?}");
+                    }
+                    assert!(covered[0] > 0);
+                    assert_eq!(covered[1] > 0, objects.len() == 3);
+                }
             }
         }
     }

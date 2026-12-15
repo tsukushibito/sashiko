@@ -1,12 +1,14 @@
 //! Continuous sweeps within a branch, flared overlapping collars at forks.
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
+mod builder;
+pub use builder::TreeBuilder;
 mod canopy;
 mod cards;
 mod reduction;
 use crate::{growth::radial, *};
 use canopy::Canopy;
 use reduction::{Plan, Topology};
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
@@ -35,10 +37,10 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Level {
-    pub wood: Mesh,
-    pub foliage: Mesh,
+    pub wood: Arc<Mesh>,
+    pub foliage: Arc<Mesh>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
@@ -48,7 +50,7 @@ pub struct TrunkCollider {
     pub radius: f32,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VegetationAsset {
     pub material: String,
     pub lods: [Level; 3],
@@ -66,30 +68,85 @@ impl Level {
 }
 
 pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
-    let height = tree.segments.iter().map(|s| s.tip.y()).fold(0., f32::max);
-    let root = tree.segments[0];
-    let top = tree
-        .segments
-        .iter()
-        .take_while(|s| s.year <= tree.species.first_branch)
-        .filter(|s| s.order == 0)
-        .last();
-    let collider = TrunkCollider {
-        base: Vec3::ZERO,
-        top: top.unwrap_or(&root).tip,
-        radius: root.radius * 1.12,
-    };
-    let topology = Topology::new(tree);
-    Ok(VegetationAsset {
-        material: tree.species.material.clone(),
-        height,
-        collider,
-        lods: [
-            build_level(tree, &topology, 0, height)?,
-            build_level(tree, &topology, 1, height)?,
-            build_level(tree, &topology, 2, height)?,
-        ],
-    })
+    Geometry::prepare(tree)?.asset(&tree.species)
+}
+
+/// Geometry before transferring lighting normals. A normal edit can reverse
+/// winding and tangent sign, but cannot change a spray's shape or attachment.
+struct Geometry {
+    height: f32,
+    collider: TrunkCollider,
+    canopy: Canopy,
+    lods: [PreparedLevel; 3],
+}
+
+struct PreparedLevel {
+    wood: Arc<Mesh>,
+    sprays: Vec<cards::Spray>,
+    sections: usize,
+}
+
+impl Geometry {
+    fn prepare(tree: &TreeSkeleton) -> Result<Self, Error> {
+        let height = tree.segments.iter().map(|s| s.tip.y()).fold(0., f32::max);
+        let root = tree.segments[0];
+        let top = tree
+            .segments
+            .iter()
+            .take_while(|s| s.year <= tree.species.first_branch)
+            .filter(|s| s.order == 0)
+            .last();
+        let collider = TrunkCollider {
+            base: Vec3::ZERO,
+            top: top.unwrap_or(&root).tip,
+            radius: root.radius * 1.12,
+        };
+        let topology = Topology::new(tree);
+        Ok(Self {
+            height,
+            collider,
+            lods: [
+                build_level(tree, &topology, 0, height)?,
+                build_level(tree, &topology, 1, height)?,
+                build_level(tree, &topology, 2, height)?,
+            ],
+            canopy: topology.canopy,
+        })
+    }
+
+    fn asset(&self, species: &SpeciesPreset) -> Result<VegetationAsset, Error> {
+        let level = |lod: usize| -> Result<Level, Error> {
+            let source = &self.lods[lod];
+            let mut foliage = Mesh::default();
+            foliage
+                .vertices
+                .reserve((source.sprays.len() + source.sections) * 2);
+            foliage.indices.reserve(source.sections * 6);
+            for spray in &source.sprays {
+                spray.emit(
+                    &mut foliage,
+                    &self.canopy,
+                    species.leaf_span_m,
+                    self.height,
+                    species.leaf_normals,
+                )?;
+            }
+            let result = Level {
+                wood: source.wood.clone(),
+                foliage: Arc::new(foliage),
+            };
+            if result.triangles() > TRIANGLE_BUDGETS[lod] {
+                return Err(Error::Capacity("tree triangles"));
+            }
+            Ok(result)
+        };
+        Ok(VegetationAsset {
+            material: species.material.clone(),
+            height: self.height,
+            collider: self.collider,
+            lods: [level(0)?, level(1)?, level(2)?],
+        })
+    }
 }
 
 fn build_level(
@@ -97,8 +154,8 @@ fn build_level(
     topology: &Topology,
     lod: usize,
     height: f32,
-) -> Result<Level, Error> {
-    let mut level = Level::default();
+) -> Result<PreparedLevel, Error> {
+    let mut wood = Mesh::default();
     let Plan {
         tree,
         retained,
@@ -110,21 +167,27 @@ fn build_level(
     let path = Sweep {
         tree: &tree,
         source,
-        canopy: &topology.canopy,
         height,
         lod,
     };
     for (i, s) in segments.iter().enumerate() {
         let previous = s.parent.and_then(|p| rings[p]);
-        rings[i] = Some(path.append(&mut level.wood, s, previous, child[i])?);
+        rings[i] = Some(path.append(&mut wood, s, previous, child[i])?);
     }
+    let mut sprays = Vec::with_capacity(clusters.iter().map(|c| c.cards).sum());
     for c in clusters {
-        path.leaves(&mut level, &segments[retained[c.source]], c)?;
+        path.leaves(&mut wood, &mut sprays, &segments[retained[c.source]], c)?;
     }
-    if level.triangles() > TRIANGLE_BUDGETS[lod] {
-        return Err(Error::Capacity("tree triangles"));
-    }
-    Ok(level)
+    Ok(PreparedLevel {
+        sections: sprays.iter().map(cards::Spray::sections).sum(),
+        wood: Arc::new(wood),
+        sprays,
+    })
+}
+
+fn wind(p: Vec3, height: f32, order: u8) -> [f32; 2] {
+    let h = (p.y() / height).clamp(0., 1.);
+    [h * h, (order as f32 / 3.).min(1.) * h.sqrt()]
 }
 
 #[derive(Clone, Copy)]
@@ -145,7 +208,6 @@ struct Section {
 struct Sweep<'a> {
     tree: &'a TreeSkeleton,
     source: &'a TreeSkeleton,
-    canopy: &'a Canopy,
     height: f32,
     lod: usize,
 }
@@ -168,11 +230,6 @@ impl Sweep<'_> {
         let floor = (self.height * [0.00116, 0.00145, 0.0018][self.lod])
             .min(self.tree.species.twig_radius_m * 3.6);
         s.radius.max(floor)
-    }
-
-    fn wind(&self, p: Vec3, s: &Segment) -> [f32; 2] {
-        let h = (p.y() / self.height).clamp(0., 1.);
-        [h * h, (s.order as f32 / 3.).min(1.) * h.sqrt()]
     }
 
     fn append(
@@ -277,7 +334,7 @@ impl Sweep<'_> {
                 normal: axis,
                 tangent: tangent_frame(axis, ring.right, -1.),
                 uv: [0.5, ring.distance],
-                wind: self.wind(pos, s),
+                wind: wind(pos, self.height, s.order),
             });
             for j in 0..sides {
                 mesh.triangle(ring.base + j, ring.base + j + 1, center)?;
@@ -333,7 +390,7 @@ impl Sweep<'_> {
                 normal,
                 tangent: tangent_frame(normal, axis.cross(n), -1.),
                 uv: [prev.u_scale * j as f32 / count as f32, -distance],
-                wind: self.wind(position, s),
+                wind: wind(position, self.height, s.order),
             });
         }
         Ok(Ring {
@@ -360,7 +417,7 @@ impl Sweep<'_> {
                 normal: n,
                 tangent: tangent_frame(n, axis.cross(n), -1.),
                 uv,
-                wind: self.wind(position, s),
+                wind: wind(position, self.height, s.order),
             });
         };
         if delta.length() > self.height * 0.057 {

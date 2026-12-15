@@ -19,8 +19,18 @@ import quiver
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 GAME = ROOT / "examples/echoes-of-the-valley"
-# Must match sashiko_vegetation::GENERATOR_VERSION, also checked when loading.
-TREE_CATALOG_VERSION = 3
+# The repository owns this allowlist. The Rust contract test checks it against
+# the cooker. Never derive filenames to publish from a prepared directory.
+TREES = json.loads((ROOT / "crates/sashiko-vegetation/catalog.json").read_bytes())
+TREE_KEYS = [
+    f"{s}-{h}-{i}" for s in TREES["species"] for h in TREES["habitats"]
+    for i in range(len(TREES["seeds"]))
+]
+TREE_TEXTURES = [f"{s}-{m}" for s in TREES["species"] for m in TREES["maps"]]
+TREE_MESHES = [
+    f"{key}-{level}-{part}" for key in TREE_KEYS
+    for level in range(len(TREES["triangles"])) for part in TREES["parts"]
+]
 MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
@@ -146,6 +156,41 @@ def cook(cache, out):
     for name in ["cliff_side", "cliff_side-normal", "gravelly_sand", "gravelly_sand-normal"]:
         texture(out, name, Image.open(cache / (name + ".jpg")).convert("RGBA"))
     terrain_palette(cache, out)
+
+
+def valid_catalog(doc):
+    """Match the typed Rust import checks before reusing cooked files."""
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+            or doc["version"] != TREES["version"]):
+        return False
+    rows = doc.get("prototypes")
+    if not isinstance(rows, list) or len(rows) != len(TREE_KEYS):
+        return False
+    seeds, limits = TREES["seeds"], TREES["triangles"]
+    for i, (key, row) in enumerate(zip(TREE_KEYS, rows)):
+        if not isinstance(row, dict) or row.get("key") != key:
+            return False
+        seed, radius, counts = row.get("seed"), row.get("radius"), row.get("triangles")
+        if type(seed) is not int or seed != seeds[i % len(seeds)]:
+            return False
+        if not isinstance(radius, (float, int)) or not 0.001 <= radius <= 0.35:
+            return False
+        if not isinstance(counts, list) or len(counts) != len(limits):
+            return False
+        for count, limit in zip(counts, limits):
+            if type(count) is not int or not len(TREES["parts"]) <= count <= limit:
+                return False
+    return True
+
+
+def trees_ready(out):
+    try:
+        catalog = json.loads((out / "trees.json").read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (valid_catalog(catalog)
+            and all((out / f"{m}.mesh").is_file() for m in TREE_MESHES)
+            and all((out / f"{t}.rgba").is_file() for t in TREE_TEXTURES))
 
 
 def trees(out, offline):
@@ -284,9 +329,7 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
             fetch(cache, True, {"quiver_tree_01.gltf", "quiver_tree_01.bin"})
         for index, part in enumerate(quiver.TARGETS):
             primitive(cache, out, "quiver_tree_01", 0, index, part)
-    catalog = out / "trees.json"
-    if (not ui_only or not catalog.is_file()
-            or json.loads(catalog.read_bytes()).get("version") != TREE_CATALOG_VERSION):
+    if not ui_only or not trees_ready(out):
         trees(out, offline)
     letters(out)
     effects(out)

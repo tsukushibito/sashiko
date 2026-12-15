@@ -19,8 +19,11 @@ impl ImageRole {
 }
 
 use png::{ColorType, Decoder, Transformations};
-use sashiko_asset::ImageBlob;
-use std::{error::Error, io::Cursor, ops::Range};
+use sashiko_asset::{
+    ImageBlob,
+    mip::{self, Filter, srgb_to_linear},
+};
+use std::{error::Error, io::Cursor};
 
 pub(crate) struct Decoded {
     pub width: u32,
@@ -149,6 +152,12 @@ pub(super) fn pyramid(
     role: ImageRole,
     cutout: bool,
 ) -> ImageBlob {
+    let filter = match role {
+        ImageRole::Color if cutout => Filter::Cutout,
+        ImageRole::Color => Filter::Color,
+        ImageRole::Normal => Filter::Normal,
+        ImageRole::Orm | ImageRole::Scalar => Filter::Linear,
+    };
     let mut blob = ImageBlob {
         width,
         height,
@@ -163,9 +172,9 @@ pub(super) fn pyramid(
     let (mut w, mut h) = (width as usize, height as usize);
     let mut start = 0;
     while w > 1 || h > 1 {
-        let next = downsample(&blob.pixels[start..], w, h, role, cutout);
+        let next = mip::downsample(blob.pixels[start..].as_chunks::<4>().0, w, h, filter);
         start = blob.pixels.len();
-        blob.pixels.extend(next);
+        blob.pixels.extend_from_slice(next.as_flattened());
         blob.mip_levels += 1;
         w = (w / 2).max(1);
         h = (h / 2).max(1);
@@ -217,91 +226,6 @@ fn preserve_coverage(level: &mut [u8], target: f64) {
     }
 }
 
-// Each destination texel covers a box in the source. Integer overlap lengths
-// include fractional border texels for odd dimensions and keep axes independent.
-fn footprint(index: usize, src: usize, dst: usize) -> Range<u64> {
-    let first = index as u64 * src as u64;
-    first / dst as u64..(first + src as u64).div_ceil(dst as u64)
-}
-
-fn overlap(sample: u64, index: usize, src: usize, dst: usize) -> f64 {
-    let dst = dst as u64;
-    let first = index as u64 * src as u64;
-    ((first + src as u64).min((sample + 1) * dst) - first.max(sample * dst)) as f64
-}
-
-fn srgb_to_linear(value: f64) -> f64 {
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_to_srgb(value: f64) -> f64 {
-    if value <= 0.0031308 {
-        value * 12.92
-    } else {
-        1.055 * value.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn downsample(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    role: ImageRole,
-    cutout: bool,
-) -> Vec<u8> {
-    let w = (width / 2).max(1);
-    let h = (height / 2).max(1);
-    let mut out = Vec::with_capacity(w * h * 4);
-    let to_linear: [f64; 256] = std::array::from_fn(|i| {
-        let value = i as f64 / 255.;
-        match role {
-            ImageRole::Color => srgb_to_linear(value),
-            ImageRole::Normal => 2. * value - 1.,
-            ImageRole::Orm | ImageRole::Scalar => value,
-        }
-    });
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0.; 4];
-            for sy in footprint(y, height, h) {
-                let wy = overlap(sy, y, height, h);
-                for sx in footprint(x, width, w) {
-                    let weight = wy * overlap(sx, x, width, w);
-                    let offset = (sy as usize * width + sx as usize) * 4;
-                    let alpha = f64::from(pixels[offset + 3]) / 255.;
-                    let rgb_weight = if cutout { weight * alpha } else { weight };
-                    for channel in 0..3 {
-                        sum[channel] += rgb_weight * to_linear[pixels[offset + channel] as usize];
-                    }
-                    sum[3] += weight * alpha;
-                }
-            }
-            let [r, g, b, alpha] = sum.map(|v| v / (width as f64 * height as f64));
-            let rgb = match role {
-                ImageRole::Color if cutout && alpha > 0. => {
-                    [r, g, b].map(|v| linear_to_srgb(v / alpha))
-                }
-                ImageRole::Color => [r, g, b].map(linear_to_srgb),
-                ImageRole::Orm | ImageRole::Scalar => [r, g, b],
-                ImageRole::Normal => {
-                    let length = (r * r + g * g + b * b).sqrt();
-                    if length > 1e-12 {
-                        [r, g, b].map(|v| 0.5 + 0.5 * v / length)
-                    } else {
-                        [0.5, 0.5, 1.]
-                    }
-                }
-            };
-            out.extend([rgb[0], rgb[1], rgb[2], alpha].map(|v| (v * 255.).round() as u8));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,7 +272,7 @@ mod tests {
     fn cutout_mips_keep_covered_color_and_the_closest_threshold_count() {
         let pixels = [255, 0, 0, 0, 0, 255, 0, 255];
         assert_eq!(
-            downsample(&pixels, 2, 1, ImageRole::Color, true),
+            pyramid(2, 1, pixels.into(), ImageRole::Color, true).pixels[8..],
             [0, 255, 0, 128]
         );
         let mut level: Vec<_> = [255, 100, 60, 0]
@@ -382,27 +306,6 @@ mod tests {
         assert_eq!(
             image.pixels,
             [0, 0, 0, 0, 255, 255, 255, 255, 188, 188, 188, 128]
-        );
-    }
-
-    #[test]
-    fn diagonal_normal_is_renormalized_after_filtering() {
-        let pixels = [255, 128, 128, 255, 128, 255, 128, 255];
-        assert_eq!(
-            downsample(&pixels, 2, 1, ImageRole::Normal, false),
-            [218, 218, 128, 255]
-        );
-    }
-
-    #[test]
-    fn odd_width_covers_both_edges_and_splits_the_middle_texel() {
-        let pixels: Vec<_> = [0, 0, 100, 0, 200]
-            .into_iter()
-            .flat_map(|v| [v; 4])
-            .collect();
-        assert_eq!(
-            downsample(&pixels, 5, 1, ImageRole::Orm, false),
-            [20, 20, 20, 20, 100, 100, 100, 100]
         );
     }
 }

@@ -2,53 +2,17 @@
 //! Prototype indices refer to immutable meshes shared by both review worlds.
 use super::{Prop, world::MAX_SCALE};
 use sashiko::asset::world::{BiomeMap, Generated};
-use serde::Deserialize;
+use sashiko_vegetation::{
+    Habitat, Preset,
+    cooked::{Catalog, PrototypeId, VARIANTS},
+};
 use std::{collections::HashMap, fs, io, path::Path};
 
-pub(crate) const SPECIES: [&str; 3] = ["sugi", "keyaki", "akamatsu"];
-const HABITATS: [&str; 3] = ["open", "edge", "forest"];
-const VARIANTS: usize = 4;
-pub(crate) const COUNT: usize = SPECIES.len() * HABITATS.len() * VARIANTS;
-pub(crate) const AUTHORED_FIR: usize = 0;
-
-pub(crate) fn key(i: usize) -> (&'static str, String) {
-    let species = SPECIES[i / (VARIANTS * HABITATS.len())];
-    let habitat = HABITATS[(i / VARIANTS) % HABITATS.len()];
-    (species, format!("{species}-{habitat}-{}", i % VARIANTS))
-}
-
-pub(super) use sashiko_vegetation::GENERATOR_VERSION as CATALOG_VERSION;
-
-#[derive(Deserialize)]
-struct Catalog {
-    version: u32,
-    prototypes: Vec<Prototype>,
-}
-#[derive(Deserialize)]
-struct Prototype {
-    key: String,
-    radius: f32,
-}
-impl Catalog {
-    fn parse(bytes: &[u8]) -> io::Result<[f32; COUNT]> {
-        let catalog: Self = serde_json::from_slice(bytes)?;
-        if catalog.version != CATALOG_VERSION || catalog.prototypes.len() != COUNT {
-            return Err(io::Error::other("unsupported tree catalog"));
-        }
-        let mut radii = [0.; COUNT];
-        for (i, p) in catalog.prototypes.into_iter().enumerate() {
-            if p.key != key(i).1 || !(0.001..=0.35).contains(&p.radius) {
-                return Err(io::Error::other(format!("invalid tree prototype {i}")));
-            }
-            radii[i] = p.radius;
-        }
-        Ok(radii)
-    }
-}
+pub(crate) const AUTHORED_FIR: PrototypeId = PrototypeId::new(Preset::Sugi, Habitat::Open, 0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Tree {
-    pub index: usize,
+    pub prototype: PrototypeId,
     pub yaw: f32,
     pub radius: f32,
 }
@@ -59,12 +23,12 @@ pub(crate) struct Forest {
     planted: HashMap<u64, Tree>,
 }
 
-fn species(prop: Prop, biome: &str) -> Option<usize> {
+fn species(prop: Prop, biome: &str) -> Option<Preset> {
     match (prop, biome) {
-        (Prop::Fir, "rocky" | "grassland") => Some(2),
-        (Prop::Fir, _) => Some(0),
+        (Prop::Fir, "rocky" | "grassland") => Some(Preset::Akamatsu),
+        (Prop::Fir, _) => Some(Preset::Sugi),
         (Prop::Tree, "desert") => None, // keep the quiver tree
-        (Prop::Tree, _) => Some(1),
+        (Prop::Tree, _) => Some(Preset::Keyaki),
         _ => None,
     }
 }
@@ -100,9 +64,9 @@ impl<'a> Neighbours<'a> {
 
 fn choose<'a>(
     item: &Generated,
-    species: usize,
+    species: Preset,
     nearby: impl IntoIterator<Item = &'a Generated>,
-) -> (usize, f32) {
+) -> (PrototypeId, f32) {
     let mut neighbours = 0;
     let [mut dx, mut dz] = [0f32; 2];
     for other in nearby {
@@ -126,21 +90,18 @@ fn choose<'a>(
         }
     }
     let habitat = match neighbours {
-        0 => 0,
-        1..=2 => 1,
-        _ => 2,
+        0 => Habitat::Open,
+        1..=2 => Habitat::Edge,
+        _ => Habitat::Forest,
     };
     // +X is the open side of a forest-edge prototype. Never rotate a pin.
-    let yaw = if !item.pinned && habitat == 1 && dx.hypot(dz) > 0.001 {
+    let yaw = if !item.pinned && habitat == Habitat::Edge && dx.hypot(dz) > 0.001 {
         dz.atan2(dx)
     } else {
         item.yaw
     };
     let variant = ((item.id ^ (item.id >> 32)) as usize) % VARIANTS;
-    (
-        (species * HABITATS.len() + habitat) * VARIANTS + variant,
-        yaw,
-    )
+    (PrototypeId::new(species, habitat, variant), yaw)
 }
 
 impl Forest {
@@ -149,7 +110,8 @@ impl Forest {
         if path.metadata()?.len() > 65536 {
             return Err(io::Error::other("oversize tree catalog"));
         }
-        let radii = Catalog::parse(&fs::read(path)?)?;
+        let catalog: Catalog = serde_json::from_slice(&fs::read(path)?)?;
+        let radii = catalog.radii()?;
         let kind = |g: &Generated| Prop::from_asset(&map.rules()[g.rule as usize].asset);
         let mut neighbours = Neighbours::default();
         for tree in (0..25)
@@ -164,25 +126,25 @@ impl Forest {
                 .sample(g.xz)
                 .ok_or_else(|| io::Error::other("tree outside biome map"))?;
             if let Some(species) = species(kind(g).unwrap(), &sample.dominant().id) {
-                let (index, yaw) = choose(g, species, neighbours.around(g.xz));
+                let (prototype, yaw) = choose(g, species, neighbours.around(g.xz));
                 planted.insert(
                     g.id,
                     Tree {
-                        index,
+                        prototype,
                         yaw,
-                        radius: radii[index],
+                        radius: radii[prototype.index()],
                     },
                 );
             }
         }
         Ok(Self {
-            authored_radius: radii[AUTHORED_FIR],
+            authored_radius: radii[AUTHORED_FIR.index()],
             planted,
         })
     }
     #[cfg(all(windows, feature = "desktop"))]
-    pub(crate) fn required(&self) -> impl Iterator<Item = usize> + '_ {
-        self.planted.values().map(|t| t.index)
+    pub(crate) fn required(&self) -> impl Iterator<Item = PrototypeId> + '_ {
+        self.planted.values().map(|t| t.prototype)
     }
 
     pub fn tree(&self, id: u64) -> Option<Tree> {
@@ -191,10 +153,18 @@ impl Forest {
 }
 
 #[cfg(test)]
-pub(super) fn sample_prototypes() -> Vec<serde_json::Value> {
-    (0..COUNT)
-        .map(|i| serde_json::json!({"key":key(i).1,"radius":0.04}))
-        .collect()
+pub(super) fn sample_catalog() -> Catalog {
+    Catalog {
+        version: sashiko_vegetation::GENERATOR_VERSION,
+        prototypes: PrototypeId::all()
+            .map(|id| sashiko_vegetation::cooked::CatalogEntry {
+                key: id.key(),
+                seed: id.seed(),
+                radius: 0.04,
+                triangles: [2; 3],
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -218,16 +188,25 @@ mod tests {
         let mut trees = Neighbours::default();
         trees.add(&g);
         trees.add(&neighbour);
-        let (edge, yaw) = choose(&g, 1, trees.around(g.xz));
-        assert!(key(edge).1.starts_with("keyaki-edge-"));
+        let (edge, yaw) = choose(&g, Preset::Keyaki, trees.around(g.xz));
+        assert!(edge.key().starts_with("keyaki-edge-"));
         assert!(yaw.cos() < -0.99);
         assert_eq!(
-            choose(&Generated { pinned: true, ..g }, 1, trees.around(g.xz)),
+            choose(
+                &Generated { pinned: true, ..g },
+                Preset::Keyaki,
+                trees.around(g.xz)
+            ),
             (edge, g.yaw)
         );
-        assert!(key(choose(&g, 1, [&g]).0).1.starts_with("keyaki-open-"));
+        assert!(
+            choose(&g, Preset::Keyaki, [&g])
+                .0
+                .key()
+                .starts_with("keyaki-open-")
+        );
         assert_eq!(species(Prop::Tree, "desert"), None);
-        assert_eq!(species(Prop::Fir, "rocky"), Some(2));
+        assert_eq!(species(Prop::Fir, "rocky"), Some(Preset::Akamatsu));
     }
     #[test]
     fn indexed_neighbours_agree_with_a_full_scan_at_bin_edges() {
@@ -257,30 +236,22 @@ mod tests {
             index.add(tree);
         }
         for tree in &trees {
-            let selection = choose(tree, 0, index.around(tree.xz));
-            assert_eq!(selection, choose(tree, 0, &trees));
+            let selection = choose(tree, Preset::Sugi, index.around(tree.xz));
+            assert_eq!(selection, choose(tree, Preset::Sugi, &trees));
         }
-        let (i, yaw) = choose(&trees[0], 0, index.around(trees[0].xz));
-        assert!(key(i).1.starts_with("sugi-forest-"));
+        let (i, yaw) = choose(&trees[0], Preset::Sugi, index.around(trees[0].xz));
+        assert!(i.key().starts_with("sugi-forest-"));
         assert_eq!(yaw, trees[0].yaw);
     }
 
     #[test]
     fn wrong_order_and_bad_colliders_fail_at_load() {
-        let mut rows = sample_prototypes();
-        let parse = |rows: &[serde_json::Value]| {
-            Catalog::parse(
-                &serde_json::to_vec(
-                    &serde_json::json!({"version":CATALOG_VERSION,"prototypes":rows}),
-                )
-                .unwrap(),
-            )
-        };
-        assert!(parse(&rows).is_ok());
-        rows.swap(0, 1);
-        assert!(parse(&rows).is_err());
-        rows.swap(0, 1);
-        rows[5]["radius"] = serde_json::json!(0.);
-        assert!(parse(&rows).is_err());
+        let mut catalog = sample_catalog();
+        assert!(catalog.radii().is_ok());
+        catalog.prototypes.swap(0, 1);
+        assert!(catalog.radii().is_err());
+        catalog.prototypes.swap(0, 1);
+        catalog.prototypes[5].radius = 0.;
+        assert!(catalog.radii().is_err());
     }
 }

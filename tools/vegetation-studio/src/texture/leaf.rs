@@ -8,7 +8,7 @@ use super::{
 const NEUTRAL: [u8; 4] = [128, 128, 255, 0];
 
 pub(super) fn bake(atlas: &Image) -> Image {
-    let image = atlas.downsample(false);
+    let image = atlas.half(sashiko_asset::mip::Filter::Cutout);
     let n = image.side;
     let coverage = image
         .pixels
@@ -59,7 +59,18 @@ pub(super) fn bake(atlas: &Image) -> Image {
 pub(super) fn mips(detail: &Image, atlas: &Image) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(detail.side * detail.side * 6);
     bytes.extend_from_slice(detail.pixels.as_flattened());
-    let mut coverage = atlas.downsample(false);
+    // Only opacity is needed. Reduce it in place alongside the detail map.
+    let mut coverage = Vec::with_capacity(detail.side * detail.side);
+    for y in 0..detail.side {
+        for x in 0..detail.side {
+            let i = 2 * (y * atlas.side + x);
+            let alpha = [i, i + 1, i + atlas.side, i + atlas.side + 1]
+                .map(|j| u32::from(atlas.pixels[j][3]))
+                .into_iter()
+                .sum::<u32>();
+            coverage.push(((alpha + 2) / 4) as u8);
+        }
+    }
     let mut prev = detail;
     let mut mip;
     while prev.side > 1 {
@@ -68,12 +79,13 @@ pub(super) fn mips(detail: &Image, atlas: &Image) -> Vec<u8> {
             let mut sum = 0;
             for (u, v) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 let (i, j) = (x * 2 + u, y * 2 + v);
-                let a = u32::from(coverage.at(i, j)[3]);
+                let a = u32::from(coverage[j * prev.side + i]);
                 sum += a;
                 for (w, value) in weighted.iter_mut().zip(prev.at(i, j)) {
                     *w += a * u32::from(value);
                 }
             }
+            coverage[y * (prev.side / 2) + x] = ((sum + 2) / 4) as u8;
             if sum == 0 {
                 NEUTRAL
             } else {
@@ -81,7 +93,6 @@ pub(super) fn mips(detail: &Image, atlas: &Image) -> Vec<u8> {
             }
         });
         bytes.extend_from_slice(mip.pixels.as_flattened());
-        coverage = coverage.downsample(false);
         prev = &mip;
     }
     bytes

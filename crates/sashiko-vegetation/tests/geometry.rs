@@ -2,8 +2,9 @@ use sashiko_vegetation::*;
 
 #[test]
 fn mesh_integrity_and_lod_reduction() {
-    for (species, source) in PRESETS {
-        let mut d: Design = serde_json::from_str(source).unwrap();
+    for preset in Preset::ALL {
+        let species = preset.name();
+        let mut d = preset.design().unwrap();
         for habitat in Habitat::ALL {
             d.environment.habitat = habitat;
             let tree = grow(&d).unwrap();
@@ -48,9 +49,10 @@ fn mesh_integrity_and_lod_reduction() {
 
 #[test]
 fn mature_trees_stay_within_the_combined_budget_as_leaf_density_changes() {
-    for (name, _) in PRESETS {
+    for preset in Preset::ALL {
+        let name = preset.name();
         for density in [0.1, 4.] {
-            let mut design = Design::preset(name).unwrap();
+            let mut design = preset.design().unwrap();
             design.growth.age = 80;
             design.growth.seed = 55773;
             design.species.leaf_density = density;
@@ -104,7 +106,7 @@ fn a_single_live_tip_has_valid_normals_without_a_fitted_branch() {
         d.species.leaf_normals = mode;
         for level in build_asset(&grow(&d).unwrap()).unwrap().lods {
             assert!(!level.foliage.vertices.is_empty());
-            for v in level.foliage.vertices {
+            for v in &level.foliage.vertices {
                 assert!((v.normal.length() - 1.).abs() < 1e-4);
             }
         }

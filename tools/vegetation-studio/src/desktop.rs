@@ -20,7 +20,7 @@ use sashiko_renderer::{
         runtime::{Runtime, RuntimeConfig},
     },
 };
-use sashiko_vegetation::Design;
+use sashiko_vegetation::{Design, Preset};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -140,7 +140,7 @@ impl Session {
     fn exercise(&mut self) -> Result<()> {
         let action = match self.frames {
             0 => Action::Pin,
-            2 => Action::Species(1),
+            2 => Action::Species(Preset::Keyaki),
             5 => Action::Tab(fields::Tab::Curves),
             8 => Action::Mode(Mode::Exposure),
             11 => Action::Compare,
@@ -149,7 +149,7 @@ impl Session {
             20 => Action::Tab(fields::Tab::Site),
             23 => Action::Mode(Mode::Bare),
             26 => Action::Lod(2),
-            29 => Action::Species(2),
+            29 => Action::Species(Preset::Akamatsu),
             32 => Action::Mode(Mode::Tree),
             35 => Action::Undo,
             38 => Action::Redo,
@@ -524,8 +524,9 @@ mod tests {
         // pointer can't change a control or rebuild the UI during the sample.
         let mut input = Input::default();
         let dt = Duration::from_secs_f32(1. / 60.);
-        let mut totals = [Snapshot::default(); 2];
-        for (moving, total) in [false, true].into_iter().zip(&mut totals) {
+        let modes = ["idle", "orbit", "lod"];
+        let mut totals = [Snapshot::default(); 3];
+        for (mode, total) in modes.into_iter().zip(&mut totals) {
             for frame in 0..72 {
                 host.pump(Duration::ZERO);
                 if host.closed() {
@@ -535,10 +536,25 @@ mod tests {
                     session.resize(size, false)?;
                 }
                 let before = Snapshot::now();
-                if moving {
+                if mode == "orbit" {
                     session.editor.orbit.yaw += 0.025;
                 }
                 session.update(&mut input, dt)?;
+                if mode == "lod" {
+                    // Exercise the prepared selection separately from HUD
+                    // re-layout, glyph upload and preview regeneration.
+                    session.editor.lod = frame % 3;
+                    session.editor.mode = if frame % 2 == 0 {
+                        Mode::Tree
+                    } else {
+                        Mode::Bare
+                    };
+                    session.scene.prepare(
+                        &mut session.renderer,
+                        &session.panel,
+                        &session.editor,
+                    )?;
+                }
                 let start = Instant::now();
                 loop {
                     match session.draw()? {
@@ -557,7 +573,7 @@ mod tests {
             }
         }
         session.close()?;
-        for (mode, mut total) in ["idle", "orbit"].into_iter().zip(totals) {
+        for (mode, mut total) in modes.into_iter().zip(totals) {
             eprintln!("{mode} (64 frames): {total:?}");
             // Resetting an existing pool is allowed. All other counters,
             // including deallocations and overflow, must remain clear.

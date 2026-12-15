@@ -2790,6 +2790,7 @@ name = "sashiko-vegetation"
 version = "0.1.0"
 dependencies = [
  "sashiko-math",
+ "sashiko-renderer",
  "serde",
  "serde_json",
 ]
@@ -2801,6 +2802,7 @@ dependencies = [
  "clap",
  "png",
  "sashiko",
+ "sashiko-asset",
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",

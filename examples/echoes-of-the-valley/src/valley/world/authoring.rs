@@ -71,12 +71,9 @@ pub(crate) fn walk(layout: crate::valley::Layout, z: f32) -> io::Result<()> {
 fn write_prototypes(assets: &std::path::Path) -> io::Result<()> {
     // The headless project only needs the catalog of trunk radii. The GPU
     // review runs with the actual cooked prototypes.
-    let prototypes = crate::valley::trees::sample_prototypes();
     std::fs::write(
         assets.join("trees.json"),
-        serde_json::to_vec(
-            &serde_json::json!({"version":crate::valley::trees::CATALOG_VERSION, "prototypes":prototypes}),
-        )?,
+        serde_json::to_vec(&crate::valley::trees::sample_catalog())?,
     )
 }
 
@@ -138,7 +135,7 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
     assert!(trunks > 2048, "exercise the old physics limit: {trunks}");
     let budget = layout.landscape.as_ref().unwrap().peak();
     assert!(budget.prop_draws >= trunks * 4);
-    assert!(budget.parts >= valley.surface(cell(16)).unwrap().props.len());
+    assert!(budget.props >= valley.surface(cell(16)).unwrap().props.len());
     let trunk = valley
         .surface(cell(16))
         .unwrap()

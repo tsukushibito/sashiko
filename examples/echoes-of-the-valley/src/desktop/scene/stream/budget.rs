@@ -9,7 +9,7 @@ pub(super) const IO: u64 = (8 * 2 + ALBEDO + 4 + DIFFUSE + SPECULAR + WEIGHTS) a
 // Admission remains conservative for every valid world. The actual device
 // reservation is specialized once to the loaded pair of world revisions.
 const PLANTS: [[usize; 2]; 3] = plant_sizes(world::Population {
-    parts: 0,
+    props: 0,
     prop_draws: 0, // only grass and flower meshes use the tile pool
     grass: world::TUFTS,
     flowers: world::CLUSTERS,

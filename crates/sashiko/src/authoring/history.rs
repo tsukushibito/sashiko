@@ -29,6 +29,12 @@ impl<T> EditHistory<T> {
         self.index = self.states.len();
         self.states.push_back(snapshot);
     }
+    /// Replace the selected snapshot during an ongoing gesture. As with
+    /// push, editing an older snapshot abandons the redo branch.
+    pub fn amend(&mut self, snapshot: T) {
+        self.states.truncate(self.index + 1);
+        self.states[self.index] = snapshot;
+    }
     pub fn undo(&mut self) -> bool {
         if self.index == 0 {
             return false;
@@ -60,5 +66,20 @@ mod tests {
         h.push(9);
         assert!(!h.redo() && h.undo());
         assert_eq!(h.current(), &2);
+    }
+
+    #[test]
+    fn amending_a_gesture_retains_one_undo_step_and_clears_redo() {
+        let mut h = EditHistory::new(0, 3.try_into().unwrap());
+        h.push(1);
+        h.amend(2);
+        h.amend(3);
+        assert!(h.undo() && !h.undo() && h.redo());
+        assert_eq!(h.current(), &3);
+        h.push(4);
+        assert!(h.undo());
+        h.amend(5);
+        assert!(!h.redo() && h.undo());
+        assert_eq!(h.current(), &0);
     }
 }

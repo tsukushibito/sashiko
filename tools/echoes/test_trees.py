@@ -1,12 +1,16 @@
 """Asset-free regression tests for the valley tree cooker and package reader."""
 from io import BytesIO
+import json
 import struct
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
 import numpy as np
 
 import package
+import prepare
 import quiver
 
 
@@ -72,6 +76,36 @@ def tree_archive(changes):
 class PackageTests(unittest.TestCase):
     def setUp(self):
         self.catalog = [{"key": key, "triangles": [2, 2, 2]} for key in package.TREE_KEYS]
+
+    def test_reuse_needs_the_trusted_order_seeds_and_all_files(self):
+        seeds = prepare.TREES["seeds"]
+        for i, p in enumerate(self.catalog):
+            p.update(radius=0.04, seed=seeds[i % len(seeds)])
+        doc = {"version": prepare.TREES["version"], "prototypes": self.catalog}
+        with TemporaryDirectory() as root:
+            out = Path(root)
+            path = out / "trees.json"
+            self.assertFalse(prepare.trees_ready(out))
+            path.write_text(json.dumps(doc))
+            for key in prepare.TREE_MESHES:
+                (out / f"{key}.mesh").touch()
+            self.assertFalse(prepare.trees_ready(out))
+            for name in prepare.TREE_TEXTURES:
+                (out / f"{name}.rgba").touch()
+            self.assertTrue(prepare.trees_ready(out))
+            for field, value in (
+                ("seed", seeds[0] + 1), ("seed", float(seeds[0])), ("radius", 0),
+                ("triangles", None), ("triangles", [2, 2]), ("triangles", [1, 2, 2]),
+                ("triangles", [2, 2, 2.0]), ("triangles", [2, 2, 1601]),
+            ):
+                with self.subTest(field=field, value=value):
+                    original = self.catalog[0][field]
+                    self.catalog[0][field] = value
+                    self.assertFalse(prepare.valid_catalog(doc))
+                    self.catalog[0][field] = original
+            self.catalog[0]["key"] = "traveller/unlisted"
+            path.write_text(json.dumps(doc))
+            self.assertFalse(prepare.trees_ready(out))
 
     def test_combined_budget_applies_to_both_tree_formats(self):
         key = package.TREE_KEYS[0]

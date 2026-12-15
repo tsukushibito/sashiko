@@ -1,6 +1,6 @@
 use crate::{Result, texture::Maps};
 use sashiko_vegetation::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{fs, path::Path};
 
 fn floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
@@ -134,33 +134,38 @@ fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
 /// The existing valley scatter scale multiplies a roughly three-metre model.
 pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
-    let mut entries = Vec::<Value>::new();
-    for (name, _) in PRESETS {
-        let mut d = Design::preset(name)?;
-        Maps::load(materials, &d.species.material)?.valley(out, name)?;
-        for habitat in Habitat::ALL {
-            d.environment.habitat = habitat;
-            for variant in 0..4 {
-                d.growth.seed = 42 + variant;
-                let a = build_asset(&grow(&d)?)?;
-                let key = format!("{name}-{}-{variant}", habitat.name());
-                let scale = 2.85 / a.height;
-                for (lod, l) in a.lods.iter().enumerate() {
-                    for (kind, mesh) in [("wood", &l.wood), ("leaves", &l.foliage)] {
-                        if mesh.indices.is_empty() {
-                            return Err(format!("empty {kind} in {key}").into());
-                        }
-                        valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
+    let mut prototypes = Vec::with_capacity(cooked::COUNT);
+    for preset in Preset::ALL {
+        let mut d = preset.design()?;
+        Maps::load(materials, &d.species.material)?.valley(out, preset.name())?;
+        for id in cooked::PrototypeId::all().filter(|id| id.species() == preset) {
+            d.environment.habitat = id.habitat();
+            d.growth.seed = id.seed();
+            let a = build_asset(&grow(&d)?)?;
+            let key = id.key();
+            let scale = 2.85 / a.height;
+            for (lod, l) in a.lods.iter().enumerate() {
+                for (kind, mesh) in cooked::PARTS.into_iter().zip([&l.wood, &l.foliage]) {
+                    if mesh.indices.is_empty() {
+                        return Err(format!("empty {kind} in {key}").into());
                     }
+                    valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
                 }
-                let triangles = a.lods.each_ref().map(|l| l.triangles());
-                entries.push(json!({"key":key,"seed":d.growth.seed,"radius":a.collider.radius*scale,"triangles":triangles}));
-                println!("{key} {triangles:?}");
             }
+            let triangles = a.lods.each_ref().map(|l| l.triangles());
+            println!("{key} {triangles:?}");
+            prototypes.push(cooked::CatalogEntry {
+                key,
+                seed: id.seed(),
+                radius: a.collider.radius * scale,
+                triangles,
+            });
         }
     }
-    json_file(
-        &out.join("trees.json"),
-        &json!({"version":GENERATOR_VERSION,"prototypes":entries}),
-    )
+    let catalog = cooked::Catalog {
+        version: GENERATOR_VERSION,
+        prototypes,
+    };
+    catalog.radii()?;
+    json_file(&out.join("trees.json"), &catalog)
 }

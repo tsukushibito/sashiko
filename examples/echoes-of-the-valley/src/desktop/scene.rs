@@ -37,7 +37,7 @@ use std::{
 
 mod forest;
 mod lod;
-use lod::{LodView, ModelLod, fade};
+use lod::{LodView, fade};
 mod actors;
 mod effects;
 mod grove;
@@ -59,14 +59,9 @@ impl Piece {
 
 #[derive(Clone, Copy)]
 struct Placement {
-    #[cfg(feature = "review")]
-    generated: u64,
-    lod: Option<ModelLod>,
     o: RenderObject,
     pos: Vec3,
-    near: f32,
     far: f32,
-    sway: bool,
 }
 fn shadows() -> ShadowSettings {
     ShadowSettings {
@@ -76,8 +71,35 @@ fn shadows() -> ShadowSettings {
     }
 }
 
+struct WorldAssets<'a> {
+    worlds: [Option<&'a world::Landscape>; 2],
+    peak: world::Population,
+    trees: landscape::TreeSet,
+}
+
+impl<'a> WorldAssets<'a> {
+    fn new(worlds: [Option<&'a world::Landscape>; 2]) -> Self {
+        let peak = worlds
+            .into_iter()
+            .flatten()
+            .map(|s| s.peak())
+            .fold(world::Population::default(), world::Population::union);
+        let trees = landscape::TreeSet::new(
+            worlds
+                .into_iter()
+                .flatten()
+                .flat_map(|s| s.trees.required()),
+        );
+        Self {
+            worlds,
+            peak,
+            trees,
+        }
+    }
+}
+
 struct Maps {
-    images: BTreeMap<&'static str, ManagedImage>,
+    images: BTreeMap<String, ManagedImage>,
     environment: EnvironmentMaps,
     terrain: Vec<(Digest, PinnedPages<ManagedImage>)>,
 }
@@ -86,12 +108,12 @@ impl Maps {
     fn load(
         folder: &Path,
         renderer: &mut WindowRenderer,
-        worlds: [Option<&world::Landscape>; 2],
-        peak: world::Population,
+        plan: &WorldAssets<'_>,
         fx: Option<&effects::Effects>,
         playable: bool,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
     ) -> Result<Self> {
+        let worlds = plan.worlds;
         let mut raw = vec![];
         let names = ["base-surface", "proposed-surface"];
         for (scene, name) in worlds.into_iter().zip(names) {
@@ -99,7 +121,7 @@ impl Maps {
                 let pages = scene.pages.layout();
                 let [w, h] = pages.extent();
                 raw.push((
-                    name,
+                    name.to_owned(),
                     ImageDesc::rgba8(w, h),
                     scene.surface_page(pages.root())?,
                     0,
@@ -107,7 +129,7 @@ impl Maps {
             }
         }
         let virtual_terrain = worlds.iter().any(Option::is_some);
-        for name in [
+        let common = [
             "ground",
             "ground-normal",
             "gravelly_sand",
@@ -117,27 +139,18 @@ impl Maps {
             "glyphs",
             "valley-fx",
             "bush",
-            "sugi-bark",
-            "sugi-bark-normal",
-            "sugi-bark-orm",
-            "sugi-twigs",
-            "sugi-twigs-detail",
-            "keyaki-bark",
-            "keyaki-bark-normal",
-            "keyaki-bark-orm",
-            "keyaki-twigs",
-            "keyaki-twigs-detail",
-            "akamatsu-bark",
-            "akamatsu-bark-normal",
-            "akamatsu-bark-orm",
-            "akamatsu-twigs",
-            "akamatsu-twigs-detail",
             "trunk",
             "crown",
             "boulder",
             "traveller",
             "traveller-normal",
-        ] {
+        ]
+        .into_iter()
+        .map(|name| {
+            let srgb = !name.ends_with("-normal") && !matches!(name, "glyphs" | "valley-fx");
+            (name.to_owned(), srgb)
+        });
+        for (name, srgb) in common.chain(plan.trees.textures()) {
             let dir = if name.starts_with("traveller") {
                 if !playable {
                     continue;
@@ -171,16 +184,12 @@ impl Maps {
             if name == "valley-fx"
                 && let Some(fx) = fx
             {
-                fx.layer.world.library().validate_atlas(name, [w, h])?;
+                fx.layer.world.library().validate_atlas(&name, [w, h])?;
             }
-            let mut desc = if name.ends_with("-normal")
-                || name.ends_with("-orm")
-                || name.ends_with("-twigs-detail")
-                || matches!(name, "glyphs" | "valley-fx")
-            {
-                ImageDesc::rgba8(w, h)
-            } else {
+            let mut desc = if srgb {
                 ImageDesc::rgba8_srgb(w, h)
+            } else {
+                ImageDesc::rgba8(w, h)
             };
             desc.mip_levels = levels;
             raw.push((name, desc, data, 12));
@@ -193,7 +202,7 @@ impl Maps {
             let mut desc = ImageDesc::rgba16_float(w, h);
             desc.mip_levels = levels;
             raw.push((
-                name,
+                name.to_owned(),
                 desc,
                 std::fs::read(folder.join(format!("{name}.hdr16")))?,
                 0,
@@ -209,7 +218,7 @@ impl Maps {
         if renderer
             .replace_asset_reservations(
                 "valley maps",
-                &stream::buffers(peak, virtual_terrain),
+                &stream::buffers(plan.peak, virtual_terrain),
                 &descs,
                 &[s.base_color, s.normal, s.orm, s.emissive],
             )?
@@ -309,20 +318,6 @@ impl Library {
             visualize: scene.is_diagnostic(),
         })?)
     }
-    fn leaf_cluster(&mut self, species: &str) -> Result<MaterialHandle> {
-        let layer = |suffix: &str| {
-            self.maps.images[format!("{species}-{suffix}").as_str()]
-                .snapshot()
-                .clone()
-                .into()
-        };
-        Ok(self.materials.create_pbr(PbrParams::leaf_cluster(
-            layer("twigs"),
-            layer("twigs-detail"),
-            sashiko_vegetation::cooked::ALPHA_CUTOFF as f32,
-        ))?)
-    }
-
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
         let [r, g, b] = color;
         let mut p = PbrParams::color([r, g, b, 1.]);
@@ -333,15 +328,7 @@ impl Library {
             p.textures.base_color = Some(texture.into());
             if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
                 p.textures.normal = Some(n.snapshot().clone().into());
-                p.factors.normal_scale = if name.ends_with("-bark") {
-                    sashiko_vegetation::cooked::BARK_NORMAL_SCALE as f32
-                } else {
-                    0.65
-                };
-            }
-            if let Some(m) = self.maps.images.get(format!("{name}-orm").as_str()) {
-                p.textures.orm = Some(m.snapshot().clone().into());
-                p.factors.roughness = 1.;
+                p.factors.normal_scale = 0.65;
             }
         }
         if matches!(name, "bush" | "traveller") {
@@ -442,13 +429,8 @@ impl View {
             .filter(|v| Some(*v) != layout.landscape.as_deref());
         #[cfg(not(feature = "review"))]
         let second = None;
-        let worlds = [layout.landscape.as_deref(), second];
-        let peak = worlds
-            .into_iter()
-            .flatten()
-            .map(|s| s.peak())
-            .fold(world::Population::default(), world::Population::union);
-        let instances = landscape::instances(peak)?;
+        let plan = WorldAssets::new([layout.landscape.as_deref(), second]);
+        let instances = landscape::instances(plan.peak)?;
         let shaders = folder.join("shaders");
         let read = |n: &str| {
             std::fs::read(
@@ -462,7 +444,7 @@ impl View {
             // foliage) are shared, terrain tiles belong to each version.
             meshes: 130
                 + 1
-                + (trees::COUNT + 1) * 3 * 2
+                + plan.trees.mesh_count()
                 + if cfg!(feature = "review") { 25 + 1 } else { 0 },
             retired_mesh_versions: stream::SLOTS,
         })?;
@@ -603,8 +585,7 @@ impl View {
         let maps = Maps::load(
             folder,
             &mut renderer,
-            worlds,
-            peak,
+            &plan,
             fx.as_ref(),
             playable,
             #[cfg(feature = "review")]
@@ -616,7 +597,7 @@ impl View {
             maps,
         };
         let mut prepared = Vec::new();
-        let (landscape, palette) = landscape::generate(&mut lib, folder, layout, worlds)?;
+        let (landscape, palette) = landscape::generate(&mut lib, folder, layout, &plan.trees)?;
         let water = lib.river(layout)?;
         prepared.extend(water);
         #[cfg(feature = "review")]
@@ -648,7 +629,7 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, palette.clone(), peak)?;
+        let cover = stream::Cover::open(&mut lib, folder, &palette, plan.peak)?;
         palette.prepare(&mut prepared);
         let actors = traveller
             .map(|mesh| actors::Cast::new(&mut lib, &mut prepared, mesh))
@@ -823,11 +804,12 @@ impl View {
             marker.casts_shadow = false;
             v.push(marker);
         }
-        for item in &mut self.landscape[25..] {
+        for item in &self.landscape[25..] {
             view.append(item, v);
         }
         self.cover.draw_placements(
             &view,
+            &self.palette,
             v,
             #[cfg(feature = "review")]
             self.review.as_mut(),

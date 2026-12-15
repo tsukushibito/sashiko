@@ -1,109 +1,123 @@
 //! Projected error, distance fade and complementary draws for rocks and trees.
 use super::*;
-use sashiko_renderer::model::{LodBlend, ScreenLod};
+use sashiko_renderer::model::{LodSelection, ScreenLod};
 
 pub(super) fn fade(distance: f32, limit: f32) -> u8 {
     (((limit - distance) / (limit * 0.14).max(1.)).clamp(0., 1.) * 255.).round() as u8
 }
 
-#[derive(Clone, Copy)]
-struct Step {
-    proxy: Piece,
-    error: f32,
-    state: ScreenLod,
-}
-impl Step {
-    fn new(proxy: Piece, error: f32) -> Self {
-        Self {
-            proxy,
-            error,
-            state: ScreenLod::default(),
-        }
-    }
+/// Streamed state per prop, independent of material count or mesh handles.
+pub(super) struct Instance {
+    transform: Transform,
+    scale: f32,
+    history: [ScreenLod; 2],
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct ModelLod {
-    first: Step,
-    tree: Option<TreeLevel>,
-}
-
-#[derive(Clone, Copy)]
-struct TreeLevel {
-    far: Step,
-    radius: f32,
-}
-
-impl ModelLod {
-    pub(super) fn rock(coarse: Piece, error: f32) -> Self {
+impl Instance {
+    pub(super) fn new(prop: &Scenery) -> Self {
+        let size = prop.size;
         Self {
-            first: Step::new(coarse, error),
-            tree: None,
-        }
-    }
-    pub(super) fn tree(mid: Piece, far: Piece, scale: f32, radius: f32) -> Self {
-        // Artistic screen-error estimates in metres. The bands are disjoint,
-        // so at most two levels contribute to either part of a tree.
-        Self {
-            first: Step::new(mid, scale * 0.012),
-            tree: Some(TreeLevel {
-                far: Step::new(far, scale * 0.038),
-                radius: scale * radius,
-            }),
+            transform: pose(prop.position, size, prop.yaw),
+            scale: size.x().max(size.y()).max(size.z()),
+            history: Default::default(),
         }
     }
 
-    fn select(
+    pub(super) fn append(
         &mut self,
+        prop: &Scenery,
+        palette: &landscape::Palette,
         view: &LodView<'_>,
-        pos: Vec3,
-        object: &mut RenderObject,
-    ) -> Option<(Piece, LodBlend)> {
+        visible: &mut Vec<RenderObject>,
+    ) {
+        #[cfg(feature = "review")]
+        if view.review {
+            self.history = Default::default();
+        }
+        let pos = prop.position;
+        let distance = (pos - view.focus).length();
         let delta = pos - view.game.view.eye;
-        let mut depth = delta.dot(view.game.view.forward);
-        if self.tree.is_some() {
-            // A tree beside/behind the camera can still cast a distant shadow.
-            depth = depth.max(delta.length() * 0.75);
-        }
-        for step in
-            std::iter::once(&mut self.first).chain(self.tree.iter_mut().map(|tree| &mut tree.far))
-        {
-            #[cfg(feature = "review")]
-            if view.review {
-                step.state = ScreenLod::default();
+        let depth = delta.dot(view.game.view.forward);
+        match prop.kind {
+            Prop::Tree | Prop::Fir => {
+                // Keep history up to date even when no part can contribute.
+                // Trees behind the eye can still cast distant shadows.
+                let lod = LodSelection::select(
+                    &mut self.history,
+                    tree_errors(self.scale),
+                    view.focal,
+                    depth.max(delta.length() * 0.75),
+                    view.tolerance,
+                );
+                let coverage = fade(distance, TREE_RANGE * view.scale);
+                if coverage == 0 {
+                    return;
+                }
+                let tree = palette.tree(prop.tree);
+                let casts_shadow = match &view.forest {
+                    Some(forest) => match forest.test(pos, tree.radius * self.scale) {
+                        forest::Contribution::None => return,
+                        forest::Contribution::CameraOnly => false,
+                        forest::Contribution::Caster => true,
+                    },
+                    None => true,
+                };
+                self.emit(&tree.levels, lod, coverage, casts_shadow, visible);
             }
-            let blend = step
-                .state
-                .select(step.error, view.focal, depth, view.tolerance);
-            if blend.fine != 0 {
-                return Some((step.proxy, blend));
+            Prop::Boulder if prop.size.x() < 5. => {
+                let lod = LodSelection::select(
+                    std::array::from_mut(&mut self.history[0]),
+                    [0.025 * self.scale],
+                    view.focal,
+                    depth,
+                    view.tolerance,
+                );
+                self.emit(
+                    &[[palette.rock], [palette.ridge]],
+                    lod,
+                    fade(distance, 174. * view.scale),
+                    true,
+                    visible,
+                );
             }
-            object.mesh = step.proxy.mesh;
-            object.material = step.proxy.mat;
+            Prop::Boulder => self.emit(
+                &[[palette.ridge]],
+                LodSelection::FINEST,
+                fade(distance, 410. * view.scale),
+                true,
+                visible,
+            ),
+            Prop::Bush => {
+                let coverage = fade(distance, 59. * view.scale);
+                view.sway(pos, self.transform, coverage, &palette.bushes, visible);
+            }
         }
-        None
+    }
+
+    fn emit<const PARTS: usize>(
+        &self,
+        levels: &[[Piece; PARTS]],
+        lod: LodSelection,
+        coverage: u8,
+        casts_shadow: bool,
+        visible: &mut Vec<RenderObject>,
+    ) {
+        for layer in lod.layers(coverage) {
+            let transform = layer.transform(self.transform);
+            for part in levels[layer.level] {
+                let mut object = part.object(transform);
+                object.casts_shadow = casts_shadow && layer.casts_shadow;
+                visible.push(object);
+            }
+        }
     }
 }
 
-fn sway(o: &mut RenderObject, pos: Vec3, clock: u64) {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut key = DefaultHasher::new();
-    (pos.to_array().map(f32::to_bits), o.mesh).hash(&mut key);
-    o.motion = Some(temporal::MotionId {
-        instance: key.finish(),
-        generation: 1,
-    });
-    let t = 0.037 * clock as f32 + pos.x() * 0.53 + pos.z() * 0.3;
-    let p = o.transform.transform_point([0.; 3]);
-    let axis =
-        |a: Vec3| Vec3::from_array(o.transform.transform_point(a.to_array())) - Vec3::from_array(p);
-    let y = axis(Vec3::Y);
-    o.transform = basis(
-        p.into(),
-        axis(Vec3::X),
-        y + Vec3::X * y.length() * (t.sin() * 0.07),
-        axis(Vec3::Z),
-    );
+const TREE_RANGE: f32 = 145.;
+
+// Artistic error estimates in metres, with disjoint transition bands.
+fn tree_errors(scale: f32) -> [f32; 2] {
+    [0.012 * scale, 0.038 * scale]
 }
 
 pub(super) struct LodView<'a> {
@@ -145,49 +159,70 @@ impl<'a> LodView<'a> {
         }
     }
 
-    pub(super) fn append(&self, item: &mut Placement, visible: &mut Vec<RenderObject>) {
-        let mut object = item.o;
-        let transition = item
-            .lod
-            .as_mut()
-            .and_then(|lod| lod.select(self, item.pos, &mut object));
+    pub(super) fn append(&self, item: &Placement, visible: &mut Vec<RenderObject>) {
         let distance = (item.pos - self.focus).length();
-        let far = item.far * self.scale;
-        if distance < item.near * self.scale || distance > far {
-            return;
-        }
-        // Keep LOD history even when no part of the tree can contribute.
-        if let Some(tree) = item.lod.as_ref().and_then(|lod| lod.tree.as_ref())
-            && let Some(forest) = &self.forest
-        {
-            match forest.test(item.pos, tree.radius) {
-                forest::Contribution::None => return,
-                forest::Contribution::CameraOnly => object.casts_shadow = false,
-                forest::Contribution::Caster => {}
-            }
-        }
-        if item.sway {
-            if !self.game.world.active(id(item.pos)) {
-                return;
-            }
-            sway(&mut object, item.pos, self.game.clock);
-        }
-        if let Some((coarse, LodBlend { fine, fine_shadow })) = transition
-            && fine < 255
-        {
-            let mut detail = object;
-            detail.transform = detail.transform.with_lod_coverage(fine, false);
-            detail.casts_shadow &= fine_shadow;
-            visible.push(detail);
-            let mut proxy = coarse.object(object.transform.with_lod_coverage(fine, true));
-            proxy.casts_shadow = object.casts_shadow && !fine_shadow;
-            visible.push(proxy);
-            return;
-        }
-        let coverage = fade(distance, far);
+        let coverage = fade(distance, item.far * self.scale);
         if coverage > 0 {
+            let mut object = item.o;
             object.transform = object.transform.with_lod_coverage(coverage, false);
             visible.push(object);
         }
+    }
+
+    pub(super) fn sway(
+        &self,
+        pos: Vec3,
+        transform: Transform,
+        coverage: u8,
+        parts: &[Piece],
+        visible: &mut Vec<RenderObject>,
+    ) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if coverage == 0 || !self.game.world.active(id(pos)) {
+            return;
+        }
+        let t = 0.037 * self.game.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3;
+        let axis = |a: Vec3| Vec3::from_array(transform.transform_point(a.to_array())) - pos;
+        let y = axis(Vec3::Y);
+        let transform = basis(
+            pos,
+            axis(Vec3::X),
+            y + Vec3::X * y.length() * (t.sin() * 0.07),
+            axis(Vec3::Z),
+        )
+        .with_lod_coverage(coverage, false);
+        for part in parts {
+            let mut object = part.object(transform);
+            object.casts_shadow = false;
+            let mut key = DefaultHasher::new();
+            (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
+            object.motion = Some(temporal::MotionId {
+                instance: key.finish(),
+                generation: 1,
+            });
+            visible.push(object);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_metre_of_a_4k_tree_fades_during_the_second_transition() {
+        let focal = 1080. / 29_f32.to_radians().tan();
+        let lod = LodSelection::select(&mut Default::default(), tree_errors(3.7), focal, 148.6, 2.);
+        let coverage = fade(144., TREE_RANGE);
+        assert_eq!(coverage, 13);
+        let mut layers = lod.layers(coverage);
+        let mid = layers.next().unwrap();
+        let far = layers.next().unwrap();
+        assert_eq!((mid.level, far.level), (1, 2));
+        let t = Transform::IDENTITY;
+        assert_eq!(mid.transform(t), t.with_lod_coverage(252, true));
+        assert_eq!(far.transform(t), t.with_lod_coverage(10, false));
+        assert_ne!(mid.casts_shadow, far.casts_shadow);
+        assert_eq!(lod.layers(fade(145., TREE_RANGE)).count(), 0);
     }
 }

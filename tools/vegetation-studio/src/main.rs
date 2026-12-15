@@ -7,7 +7,7 @@ mod export;
 mod studio;
 mod texture;
 use clap::{Arg, Command, value_parser};
-use sashiko_vegetation::{Design, Habitat, LeafNormals, PRESETS, build_asset, grow};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, build_asset, grow};
 use std::{
     fs,
     io::Read,
@@ -103,8 +103,8 @@ fn command() -> Command {
 }
 
 fn read_design(preset: &str) -> Result<Design> {
-    if PRESETS.iter().any(|p| p.0 == preset) {
-        return Ok(Design::preset(preset)?);
+    if let Some(preset) = Preset::find(preset) {
+        return Ok(preset.design()?);
     }
     read_file(Path::new(preset))
 }

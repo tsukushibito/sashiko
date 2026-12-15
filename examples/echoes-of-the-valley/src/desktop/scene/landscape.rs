@@ -1,7 +1,11 @@
 use super::*;
+use sashiko_vegetation::{
+    Preset,
+    cooked::{self, PrototypeId, TreeMap},
+};
 
 pub(super) fn instances(peak: world::Population) -> Result<usize> {
-    let bytes = peak.parts * size_of::<Placement>();
+    let bytes = peak.props * size_of::<lod::Instance>();
     if bytes > stream::PLACEMENT_BYTES {
         return Err(format!(
             "scenery patch needs {bytes} bytes, available {}",
@@ -19,31 +23,31 @@ pub(super) struct Flower {
     far: f32,
 }
 impl Flower {
-    pub fn place(&self, models: [Piece; 2]) -> Placement {
-        let mut o = models[self.index].object(self.transform);
-        o.casts_shadow = false;
-        Placement {
-            #[cfg(feature = "review")]
-            generated: 0,
-            lod: None,
-            o,
-            pos: self.pos,
-            near: 0.,
-            far: self.far,
-            sway: true,
-        }
+    pub(super) fn draw(
+        &self,
+        view: &LodView<'_>,
+        models: [Piece; 2],
+        visible: &mut Vec<RenderObject>,
+    ) {
+        let coverage = fade((self.pos - view.focus).length(), self.far * view.scale);
+        view.sway(
+            self.pos,
+            self.transform,
+            coverage,
+            std::slice::from_ref(&models[self.index]),
+            visible,
+        );
     }
 }
 
-#[derive(Clone)]
 pub(super) struct Palette {
-    ridge: Piece,
+    pub(super) ridge: Piece,
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
     quiver: Prototype,
-    forest: Arc<BTreeMap<usize, Prototype>>,
-    rock: Piece,
-    bushes: [Piece; 3],
+    forest: [Option<Prototype>; cooked::COUNT],
+    pub(super) rock: Piece,
+    pub(super) bushes: [Piece; 3],
 }
 impl Palette {
     pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
@@ -55,7 +59,8 @@ impl Palette {
             .chain(self.bushes)
             .chain(
                 self.forest
-                    .values()
+                    .iter()
+                    .flatten()
                     .flat_map(|p| p.levels.into_iter().flatten()),
             )
             .chain([self.rock, self.ridge])
@@ -64,134 +69,21 @@ impl Palette {
         }
     }
 
-    pub(super) fn placements(
-        &self,
-        r: sashiko::regions::RegionId,
-        surface: &Surface,
-    ) -> (Vec<Placement>, Vec<Flower>) {
-        let Self {
-            rock: near_rock,
-            ridge,
-            bushes,
-            ..
-        } = *self;
-        let position = |[x, z]: Site| Vec3::new(x, surface.layout.height(x, z), z);
-        let mut world = Vec::with_capacity(surface.layout.population(r).parts);
-        let mut place = |piece: Piece,
-                         prop: &Scenery,
-                         transform: Transform,
-                         lod: Option<ModelLod>,
-                         far: f32,
-                         sway: bool| {
-            let pos = prop.position;
-            let mut o = piece.object(transform);
-            if sway || far < 25. {
-                o.casts_shadow = false;
-            }
-            world.push(Placement {
-                #[cfg(feature = "review")]
-                generated: prop.id,
-                lod,
-                o,
-                pos,
-                near: 0.,
-                far,
-                sway,
-            });
-        };
-        let mut seed = 6318u32;
-        let mut random = || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            (seed >> 8) as f32 / 16777216.
-        };
-
-        for prop in &surface.props {
-            let Scenery {
-                kind,
-                position: p,
-                size,
-                yaw,
-                ..
-            } = *prop;
-            let t = pose(p, size, yaw);
-            match kind {
-                Prop::Tree | Prop::Fir => {
-                    let prototype = prop
-                        .tree
-                        .map_or(&self.quiver, |tree| &self.forest[&tree.index]);
-                    let [near, mid, far] = prototype.levels;
-                    let scale = size.x().max(size.y()).max(size.z());
-                    for i in 0..2 {
-                        let lod = ModelLod::tree(mid[i], far[i], scale, prototype.radius);
-                        place(near[i], prop, t, Some(lod), 145., false);
-                    }
-                }
-                Prop::Boulder => {
-                    if size.x() < 5. {
-                        // Artist estimate of displacement at unit scale.
-                        let error = 0.025 * size.x().max(size.y()).max(size.z());
-                        place(
-                            near_rock,
-                            prop,
-                            t,
-                            Some(ModelLod::rock(ridge, error)),
-                            174.,
-                            false,
-                        );
-                    } else {
-                        place(ridge, prop, t, None, 410., false);
-                    }
-                }
-                Prop::Bush => {
-                    for piece in bushes {
-                        place(piece, prop, t, None, 59., true);
-                    }
-                }
-            }
-        }
-        let mut flowers = Vec::new();
-        let mut flower = |index: usize, pos: Vec3, transform: Transform, far: f32| {
-            if id(pos) == r {
-                flowers.push(Flower {
-                    index,
-                    pos,
-                    transform,
-                    far,
-                })
-            }
-        };
-        // Golden flowers mark both outward trails. The blue flowers grow beside seals.
-        for sign in [-1., 1.] {
-            for k in 0..225 {
-                let t = k as f32 / 225.;
-                let x = sign * (2. + 158. * t + random() * 2.);
-                let z = 194. - 154. * t + random() * 4. - 2.;
-                let p = position([x, z]);
-                flower(
-                    0,
-                    p,
-                    pose(p, Vec3::ONE * (1.4 + random()), random() * 6.),
-                    39.,
-                );
-            }
-        }
-        for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
-            for i in 0..80 {
-                let a = random() * std::f32::consts::TAU;
-                let d = random() * 11. + 1.;
-                let p = position([site[0] + a.cos() * d, site[1] + a.sin() * d]);
-                let (piece, s) = if i % 11 == 0 { (1, 1.85) } else { (0, 2.4) };
-                flower(piece, p, pose(p, Vec3::ONE * s, a), 25.);
-            }
-        }
-
-        (world, flowers)
+    pub(super) fn tree(&self, tree: Option<trees::Tree>) -> &Prototype {
+        tree.map_or(&self.quiver, |tree| self.prototype(tree.prototype))
     }
+
+    fn prototype(&self, id: PrototypeId) -> &Prototype {
+        self.forest[id.index()]
+            .as_ref()
+            .expect("tree in prepared world")
+    }
+
     pub(super) fn draw(&self, layout: &Layout, item: Placed, v: &mut Vec<RenderObject>) {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.quiver.levels[0],
-            Prop::Fir => &self.forest[&trees::AUTHORED_FIR].levels[0],
+            Prop::Fir => &self.prototype(trees::AUTHORED_FIR).levels[0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
         };
@@ -199,10 +91,52 @@ impl Palette {
     }
 }
 
+pub(super) fn flowers(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<Flower> {
+    let mut seed = 6318u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 16777216.
+    };
+
+    let mut flowers = Vec::new();
+    // Consume the same random values in every region. Only sample terrain
+    // and construct a transform for flowers owned by this patch.
+    let mut flower = |index: usize, [x, z]: Site, scale: f32, yaw: f32, far: f32| {
+        if id(Vec3::new(x, 0., z)) == r {
+            let pos = Vec3::new(x, surface.layout.height(x, z), z);
+            flowers.push(Flower {
+                index,
+                pos,
+                transform: pose(pos, Vec3::ONE * scale, yaw),
+                far,
+            })
+        }
+    };
+    // Golden flowers mark both outward trails. The blue flowers grow beside seals.
+    for sign in [-1., 1.] {
+        for k in 0..225 {
+            let t = k as f32 / 225.;
+            let x = sign * (2. + 158. * t + random() * 2.);
+            let z = 194. - 154. * t + random() * 4. - 2.;
+            flower(0, [x, z], 1.4 + random(), random() * 6., 39.);
+        }
+    }
+    for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
+        for i in 0..80 {
+            let a = random() * std::f32::consts::TAU;
+            let d = random() * 11. + 1.;
+            let xz = [site[0] + a.cos() * d, site[1] + a.sin() * d];
+            let (piece, s) = if i % 11 == 0 { (1, 1.85) } else { (0, 2.4) };
+            flower(piece, xz, s, a, 25.);
+        }
+    }
+
+    flowers
+}
 #[derive(Clone, Copy)]
-struct Prototype {
-    levels: [[Piece; 2]; 3],
-    radius: f32,
+pub(super) struct Prototype {
+    pub(super) levels: [[Piece; 2]; 3],
+    pub(super) radius: f32,
 }
 
 impl Prototype {
@@ -226,44 +160,77 @@ impl Prototype {
     }
 }
 
-/// The region worker can only see surfaces from these two prepared worlds.
-/// Load the union at scene creation. Editing may place the default fir at
-/// any time, even where no biome currently scatters it.
-fn prototypes(
-    lib: &mut Library,
-    folder: &Path,
-    worlds: [Option<&world::Landscape>; 2],
-) -> Result<Arc<BTreeMap<usize, Prototype>>> {
-    let mut used = [false; trees::COUNT];
-    used[trees::AUTHORED_FIR] = true;
-    for scene in worlds.into_iter().flatten() {
-        for i in scene.trees.required() {
-            used[i] = true;
-        }
-    }
-    let mut models = BTreeMap::new();
-    let mut materials = BTreeMap::new();
-    for (i, _) in used.into_iter().enumerate().filter(|(_, v)| *v) {
-        let (species, key) = trees::key(i);
-        let [wood, leaves] = match materials.entry(species) {
-            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-            std::collections::btree_map::Entry::Vacant(entry) => *entry.insert([
-                lib.paint(&format!("{species}-bark"), [1.; 3], 0.)?,
-                lib.leaf_cluster(species)?,
-            ]),
-        };
-        let parts = [("wood", wood), ("leaves", leaves)];
-        models.insert(i, Prototype::load(lib, folder, &key, parts, tree_model)?);
-    }
-    #[cfg(feature = "capture")]
-    eprintln!("tree prototypes {}/{} prepared", models.len(), trees::COUNT);
-    Ok(Arc::new(models))
+/// Reserve and load from the same union. Editing can place the default fir
+/// even if neither base nor comparison currently scatters it.
+pub(super) struct TreeSet {
+    used: [bool; cooked::COUNT],
 }
+
+impl TreeSet {
+    pub(super) fn new(required: impl Iterator<Item = PrototypeId>) -> Self {
+        let mut used = [false; cooked::COUNT];
+        used[trees::AUTHORED_FIR.index()] = true;
+        for id in required {
+            used[id.index()] = true;
+        }
+        Self { used }
+    }
+
+    fn ids(&self) -> impl Iterator<Item = PrototypeId> {
+        PrototypeId::all().filter(|id| self.used[id.index()])
+    }
+
+    pub(super) fn mesh_count(&self) -> usize {
+        // The scanned quiver tree has the same part and LOD counts.
+        (self.ids().count() + 1) * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len()
+    }
+
+    fn species(&self) -> impl Iterator<Item = Preset> {
+        Preset::ALL
+            .into_iter()
+            .filter(|name| self.ids().any(|id| id.species() == *name))
+    }
+
+    pub(super) fn textures(&self) -> impl Iterator<Item = (String, bool)> {
+        self.species().flat_map(|species| {
+            TreeMap::ALL.map(|kind| (kind.name(species.name()), kind.is_srgb()))
+        })
+    }
+
+    fn load(&self, lib: &mut Library, folder: &Path) -> Result<[Option<Prototype>; cooked::COUNT]> {
+        let mut models = [None; cooked::COUNT];
+        for species in self.species() {
+            let [wood, leaves] = cooked::materials(|kind| {
+                lib.maps.images[&kind.name(species.name())]
+                    .snapshot()
+                    .clone()
+                    .into()
+            });
+            let parts = [
+                (cooked::PARTS[0], lib.materials.create_pbr(wood)?),
+                (cooked::PARTS[1], lib.materials.create_pbr(leaves)?),
+            ];
+            for id in self.ids().filter(|id| id.species() == species) {
+                models[id.index()] =
+                    Some(Prototype::load(lib, folder, &id.key(), parts, tree_model)?);
+            }
+        }
+        #[cfg(feature = "capture")]
+        eprintln!(
+            "tree prototypes {}/{} prepared, {} maps",
+            self.ids().count(),
+            cooked::COUNT,
+            self.species().count() * TreeMap::ALL.len()
+        );
+        Ok(models)
+    }
+}
+
 pub(super) fn generate(
     lib: &mut Library,
     folder: &Path,
     layout: &Layout,
-    worlds: [Option<&world::Landscape>; 2],
+    trees: &TreeSet,
 ) -> Result<(Vec<Placement>, Palette)> {
     let sand = if let Some(scene) = &layout.landscape {
         lib.terrain(scene, None)?
@@ -292,25 +259,15 @@ pub(super) fn generate(
         ("crown", lib.paint("crown", [1.; 3], 0.)?),
     ];
     let quiver = Prototype::load(lib, folder, "quiver", parts, quiver_model)?;
-    let forest = prototypes(lib, folder, worlds)?;
+    let forest = trees.load(lib, folder)?;
     let mut world = Vec::new();
-    let mut place =
-        |piece: Piece, pos: Vec3, transform: Transform, near: f32, far: f32, sway: bool| {
-            let mut o = piece.object(transform);
-            if sway || far < 25. || near > 80. {
-                o.casts_shadow = false;
-            }
-            world.push(Placement {
-                #[cfg(feature = "review")]
-                generated: 0,
-                lod: None,
-                o,
-                pos,
-                near,
-                far,
-                sway,
-            });
-        };
+    let mut place = |piece: Piece, pos: Vec3, transform: Transform, far: f32| {
+        world.push(Placement {
+            o: piece.object(transform),
+            pos,
+            far,
+        });
+    };
     let mut seed = 6318u32;
     let mut random = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -323,9 +280,7 @@ pub(super) fn generate(
             lib.shape(proxy(i, layout)?, sand)?,
             center,
             Transform::IDENTITY,
-            0.,
             1200.,
-            false,
         );
     }
     for j in 0..88 {
@@ -337,19 +292,10 @@ pub(super) fn generate(
             ridge,
             pos,
             pose(pos, Vec3::new(60., h, 70.), a + random()),
-            0.,
             1200.,
-            false,
         );
         let q = pos * 0.865 - Vec3::Y * 5.;
-        place(
-            ridge,
-            q,
-            pose(q, Vec3::new(28., h * 0.53, 22.), a),
-            0.,
-            1200.,
-            false,
-        );
+        place(ridge, q, pose(q, Vec3::new(28., h * 0.53, 22.), a), 1200.);
     }
     // Flank the approach with eroded terraces, leaving the central sight line open.
     for s in [-1., 1.] {
@@ -360,9 +306,7 @@ pub(super) fn generate(
                     slab,
                     q,
                     pose(q, Vec3::new(39. - k as f32 * 3., 1.6, 10.), 0.),
-                    0.,
                     900.,
-                    false,
                 );
             }
         }
@@ -371,38 +315,30 @@ pub(super) fn generate(
             slab,
             obelisk,
             pose(obelisk, Vec3::new(3.4, 15., 3.4), 0.),
-            0.,
             900.,
-            false,
         );
         place(
             amber,
             obelisk + Vec3::Y * 14.,
             pose(obelisk + Vec3::Y * 14., Vec3::new(3.6, 1., 3.6), 0.),
-            0.,
             900.,
-            false,
         );
     }
     place(
         rock,
         at([0., -210.]),
         pose(Vec3::new(0., 69., -207.), Vec3::new(4., 8., 4.), 0.),
-        0.,
         900.,
-        false,
     );
     monuments(|p, r| {
-        place(slab, p, pose(p, r, 0.), 0., 1200., false);
+        place(slab, p, pose(p, r, 0.), 1200.);
         if r.y() > 2.5 && r.x() < 2. {
             let q = p + Vec3::Y * (r.y() * 0.55);
             place(
                 amber,
                 q,
                 pose(q, Vec3::new(r.x() + 0.04, 0.065, r.z() + 0.04), 0.),
-                0.,
                 295.,
-                false,
             );
         }
     });
@@ -414,9 +350,7 @@ pub(super) fn generate(
                 slab,
                 p,
                 pose(p + Vec3::Y * (j as f32 * 0.28), Vec3::new(r, 0.15, r), 0.),
-                0.,
                 420.,
-                false,
             );
         }
     }
@@ -433,18 +367,14 @@ pub(super) fn generate(
                 Vec3::new(s * 0.07, 0.06, 0.),
                 Vec3::Z * 2.8,
             ),
-            0.,
             300.,
-            false,
         );
         let mast = camp + Vec3::Z * (s * 2.6) + Vec3::Y;
         place(
             timber,
             mast,
             pose(mast, Vec3::new(0.08, 1.8, 0.08), 0.),
-            0.,
             200.,
-            false,
         );
     }
     for j in 0..4 {
@@ -453,9 +383,7 @@ pub(super) fn generate(
             timber,
             p,
             pose(p, Vec3::new(0.39, 0.31, 0.34), j as f32 * 0.17),
-            0.,
             80.,
-            false,
         );
     }
     let lamp = camp + Vec3::Y * 1.8 - Vec3::Z * 2.8;
@@ -463,9 +391,7 @@ pub(super) fn generate(
         amber,
         lamp,
         pose(lamp, Vec3::new(0.13, 0.23, 0.13), 0.),
-        0.,
         93.,
-        false,
     );
     Ok((
         world,
@@ -486,11 +412,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn texture_and_mesh_reservations_follow_the_same_union() {
+        let empty = TreeSet::new(std::iter::empty());
+        assert_eq!(empty.mesh_count(), 12);
+        assert_eq!(empty.textures().count(), 5);
+        let edge = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Edge, 1);
+        let forest = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Forest, 2);
+        let set = TreeSet::new([edge, edge, forest, trees::AUTHORED_FIR].into_iter());
+        assert_eq!(set.mesh_count(), 24);
+        let names: BTreeMap<_, _> = set.textures().collect();
+        assert_eq!(names.len(), 10);
+        assert!(names["sugi-twigs"] && names["keyaki-bark"]);
+        assert!(!names["keyaki-twigs-detail"]);
+        assert!(!names.contains_key("akamatsu-bark"));
+    }
+
+    #[test]
     fn comparison_reserves_the_larger_patch_without_dropping_parts() {
-        let limit = stream::PLACEMENT_BYTES / size_of::<Placement>();
-        let patch = |parts| world::Population {
-            parts,
-            prop_draws: 2 * parts,
+        let limit = stream::PLACEMENT_BYTES / size_of::<lod::Instance>();
+        let patch = |props| world::Population {
+            props,
+            prop_draws: 4 * props,
             ..Default::default()
         };
         let base = patch(2);

@@ -10,7 +10,10 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import GAME, MOTION, ROOT, TARGET, TREE_CATALOG_VERSION, prepare
+from prepare import (
+    GAME, MOTION, ROOT, TARGET, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
+    prepare, valid_catalog,
+)
 import desktop_package
 import package_game
 import quiver
@@ -22,22 +25,16 @@ TRAVELLER_TOOLS = (
     "inputs.py", "retarget.py", "scene.py", "sources.json", "recipes.json", "requirements.txt",
 )
 
-SPECIES = ("sugi", "keyaki", "akamatsu")
-TREE_KEYS = [
-    f"{s}-{h}-{i}" for s in SPECIES for h in ("open", "edge", "forest") for i in range(4)
-]
 # Reusing a prepared game directory must not pick up private or obsolete files.
 WORLD_TEXTURES = [
     "daisy", "blue", "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
     "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx",
-    *[f"{s}-{m}" for s in SPECIES for m in
-      ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")],
+    *TREE_TEXTURES,
 ]
 WORLD_MESHES = [
     "daisy", "blue", "bush", "leaves", "tips", "boulder", "ridge",
     *quiver.MESHES,
-    *[f"{key}-{level}-{part}" for key in TREE_KEYS for level in range(3)
-      for part in ("wood", "leaves")],
+    *TREE_MESHES,
 ]
 
 REGION_TILES = {
@@ -105,8 +102,8 @@ def check_tree_meshes(reader, prototypes):
     # keeps the same full float position / normal / UV streams as the rocks.
     for key in [*TREE_KEYS, "quiver"]:
         totals = []
-        parts, stride = (quiver.TARGETS, 32) if key == "quiver" else (("wood", "leaves"), 28)
-        for level, limit in enumerate((10000, 4800, 1600)):
+        parts, stride = (quiver.TARGETS, 32) if key == "quiver" else (TREES["parts"], TREES["stride"])
+        for level, limit in enumerate(TREES["triangles"]):
             triangles = 0
             for part in parts:
                 name = f"valley/{key}-{level}-{part}.mesh"
@@ -141,7 +138,7 @@ def check(reader, expected):
             "traveller-tools/" + p for p in TRAVELLER_TOOLS}:
         raise ValueError("unexpected traveller tool set")
     trees = json.loads(reader.read("valley/trees.json"))
-    if trees["version"] != TREE_CATALOG_VERSION or [p["key"] for p in trees["prototypes"]] != TREE_KEYS:
+    if not valid_catalog(trees):
         raise ValueError("unexpected tree catalog")
     for suffix, names in (("mesh", WORLD_MESHES), ("rgba", WORLD_TEXTURES)):
         if {p for p in expected if p.endswith("." + suffix)} != {

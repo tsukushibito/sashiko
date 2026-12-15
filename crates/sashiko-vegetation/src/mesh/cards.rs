@@ -1,9 +1,9 @@
 //! A shoot is a spray of leaves and its stem, not an individual blade.
 //! Keep the masked footprint in UV space when trimming transparent corners.
-use super::{Sweep, tangent_frame};
+use super::{Canopy, Sweep, tangent_frame, wind};
 use crate::{
-    Bud, Error, Level, Mesh, Segment, SpeciesPreset, TreeSkeleton, Vec3, Vertex, growth::radial,
-    unit,
+    Bud, Error, LeafNormals, Mesh, Segment, SpeciesPreset, TreeSkeleton, Vec3, Vertex,
+    growth::radial, unit,
 };
 use std::f32::consts::TAU;
 
@@ -27,7 +27,7 @@ fn shoot_area(p: &SpeciesPreset, shoot: &Segment) -> f32 {
 
 pub(super) struct Cluster {
     pub source: usize,
-    cards: usize,
+    pub(super) cards: usize,
     length: f32,
     center: Vec3,
     branch: Vec3,
@@ -35,7 +35,10 @@ pub(super) struct Cluster {
     pub single: bool,
 }
 
-struct Spray {
+#[derive(Clone, Copy)]
+pub(super) struct Spray {
+    source: usize,
+    order: u8,
     anchor: Vec3,
     axis: Vec3,
     right: Vec3,
@@ -120,7 +123,8 @@ impl Cluster {
 impl Sweep<'_> {
     pub(super) fn leaves(
         &self,
-        level: &mut Level,
+        wood: &mut Mesh,
+        sprays: &mut Vec<Spray>,
         s: &Segment,
         group: Cluster,
     ) -> Result<(), Error> {
@@ -140,7 +144,7 @@ impl Sweep<'_> {
         // Keep every stem on real wood. A collapsed cluster can instead
         // attach along the short bridge to its surviving ancestor.
         let (base, tip) = if reach > length * 0.12 {
-            self.twig(&mut level.wood, s, center)?;
+            self.twig(wood, s, center)?;
             (s.tip, center)
         } else {
             (self.tree.start(s), s.tip)
@@ -186,7 +190,9 @@ impl Sweep<'_> {
             };
             // Spend just one extra cross-section on the leading spray.
             let curved = k == 0 && self.lod == 0 && cell != 3;
-            let spray = Spray {
+            sprays.push(Spray {
+                source,
+                order: s.order,
                 anchor: tip + stem * along,
                 axis,
                 right,
@@ -201,20 +207,28 @@ impl Sweep<'_> {
                     } else {
                         0.
                     },
-            };
-            self.spray(&mut level.foliage, s, source, spray)?;
+            });
         }
         Ok(())
     }
+}
 
-    fn spray(
-        &self,
+impl Spray {
+    pub(super) fn sections(&self) -> usize {
+        1 + usize::from(self.curve > 0.)
+    }
+
+    pub(super) fn emit(
+        self,
         mesh: &mut Mesh,
-        s: &Segment,
-        source: usize,
-        spray: Spray,
+        canopy: &Canopy,
+        radius: f32,
+        tree_height: f32,
+        mode: LeafNormals,
     ) -> Result<(), Error> {
         let Spray {
+            source,
+            order,
             anchor,
             axis,
             right,
@@ -222,16 +236,13 @@ impl Sweep<'_> {
             cell,
             curve,
             twist,
-        } = spray;
+        } = self;
         let face = right.cross(axis).normalize_or_zero();
         // Transfer over a shoot-sized footprint, even when the distant
         // sheet is enlarged to cover a number of collapsed tips.
-        let radius = self.tree.species.leaf_span_m;
         let probe_scale = (radius * 1.2 / length).min(1.);
         let probe = |p: Vec3| anchor + (p - anchor) * probe_scale;
-        let card = self
-            .canopy
-            .card(source, probe(anchor + axis * (0.46 * length)), face);
+        let card = canopy.card(mode, source, probe(anchor + axis * (0.46 * length)), face);
         // Start the surface itself on the wood, at the opaque part of the
         // stem. Backing up a curved card by its gutter leaves a visible gap.
         let height = length * crate::cooked::STEM_V;
@@ -240,7 +251,7 @@ impl Sweep<'_> {
         let narrow = if cell >= 2 { 0.41 } else { 0.5 };
         let curved = [(0., 0.34), (0.46, 0.5), (1., 0.32)];
         let flat = [(0., narrow), (1., narrow)];
-        let rows: &[(f32, f32)] = if curve > 0. { &curved } else { &flat };
+        let rows: &[(f32, f32)] = if self.sections() == 2 { &curved } else { &flat };
         mesh.check_space(rows.len() * 2)?;
         for (row, &(h, half)) in rows.iter().enumerate() {
             let t = (right + face * (twist * (h - 0.5))).normalize_or_zero();
@@ -249,7 +260,7 @@ impl Sweep<'_> {
             let index = mesh.vertices.len() as u32;
             for x in [-half, half] {
                 let position = center + t * (x * length * 1.04);
-                let mut wind = self.wind(position, s);
+                let mut wind = wind(position, tree_height, order);
                 wind[1] += (1. - wind[1]) * h;
                 let stem = axis
                     + face

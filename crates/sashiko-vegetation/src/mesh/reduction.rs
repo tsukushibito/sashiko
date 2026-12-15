@@ -187,24 +187,20 @@ fn split(tree: &TreeSkeleton, tips: &mut [usize], count: usize, out: &mut Vec<Cl
 
 fn simplify(source: &TreeSkeleton, keep: &[bool], clusters: Vec<Cluster>) -> Plan {
     let segments = &source.segments;
-    let mut reduced = TreeSkeleton {
-        segments: Vec::with_capacity(keep.iter().filter(|&&v| v).count()),
-        config: source.config,
-        species: source.species.clone(),
-    };
+    let mut reduced = Vec::with_capacity(keep.iter().filter(|&&v| v).count());
     let mut retained = Vec::with_capacity(segments.len());
     for (i, &s) in segments.iter().enumerate() {
         let parent = s.parent.map(|p| retained[p]);
         let attachment = if keep[i] {
-            let index = reduced.segments.len();
-            reduced.segments.push(Segment { parent, ..s });
+            let index = reduced.len();
+            reduced.push(Segment { parent, ..s });
             index
         } else {
             parent.expect("the root is always retained")
         };
         retained.push(attachment);
     }
-    let segments = &reduced.segments;
+    let segments = &reduced;
     let mut child = vec![None; segments.len()];
     for (i, s) in segments.iter().enumerate() {
         if let Some(p) = s.parent
@@ -214,7 +210,11 @@ fn simplify(source: &TreeSkeleton, keep: &[bool], clusters: Vec<Cluster>) -> Pla
         }
     }
     Plan {
-        tree: reduced,
+        tree: TreeSkeleton {
+            segments: reduced.into(),
+            config: source.config,
+            species: source.species.clone(),
+        },
         retained,
         child,
         clusters,

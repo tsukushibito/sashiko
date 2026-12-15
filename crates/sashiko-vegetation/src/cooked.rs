@@ -4,6 +4,68 @@
 //! expands once during mesh creation, never during drawing.
 use crate::{Error, Vec3, Vertex};
 
+mod catalog;
+pub use catalog::*;
+
+/// Order shared by atlas uploads and the two PBR materials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeMap {
+    Bark,
+    BarkNormal,
+    BarkOrm,
+    Twigs,
+    TwigDetail,
+}
+
+impl TreeMap {
+    pub const ALL: [Self; 5] = [
+        Self::Bark,
+        Self::BarkNormal,
+        Self::BarkOrm,
+        Self::Twigs,
+        Self::TwigDetail,
+    ];
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Bark => "bark",
+            Self::BarkNormal => "bark-normal",
+            Self::BarkOrm => "bark-orm",
+            Self::Twigs => "twigs",
+            Self::TwigDetail => "twigs-detail",
+        }
+    }
+
+    pub fn name(self, species: &str) -> String {
+        format!("{species}-{}", self.suffix())
+    }
+
+    pub fn is_srgb(self) -> bool {
+        matches!(self, Self::Bark | Self::Twigs)
+    }
+}
+
+/// The studio and game share the material recipe. Preview-only ambient fill
+/// and the lifetime of texture resources belong to the caller.
+#[cfg(feature = "renderer")]
+pub fn materials(
+    texture: impl Fn(TreeMap) -> sashiko_renderer::material::MaterialTexture,
+) -> [sashiko_renderer::material::PbrParams; 2] {
+    use sashiko_renderer::material::PbrParams;
+    let mut bark = PbrParams::color([1.; 4]);
+    bark.textures.base_color = Some(texture(TreeMap::Bark));
+    bark.textures.normal = Some(texture(TreeMap::BarkNormal));
+    bark.textures.orm = Some(texture(TreeMap::BarkOrm));
+    bark.factors.roughness = 1.;
+    bark.factors.normal_scale = BARK_NORMAL_SCALE as f32;
+    let leaves = PbrParams::leaf_cluster(
+        texture(TreeMap::Twigs),
+        texture(TreeMap::TwigDetail),
+        ALPHA_CUTOFF as f32,
+    );
+    [bark, leaves]
+}
+
 pub const STRIDE: usize = 28;
 pub const ALPHA_CUTOFF: f64 = 0.33;
 /// Tangent-space relief strength shared by glTF, preview and runtime.

@@ -111,7 +111,13 @@ impl Image {
             1.
         });
         for (i, pixel) in self.pixels.iter_mut().enumerate() {
-            pixel[3] = (pixel[3] as f32 * factors[cell(i, self.side)]).round() as u8;
+            if pixel[3] == 0 {
+                // Preserve the hidden gutter tint across bilinear samples.
+                let [r, g, b, _] = parent.at(2 * (i % self.side), 2 * (i / self.side));
+                *pixel = [r, g, b, 0];
+            } else {
+                pixel[3] = (pixel[3] as f32 * factors[cell(i, self.side)]).round() as u8;
+            }
         }
     }
 }
@@ -119,6 +125,7 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sashiko_asset::mip::Filter;
     #[test]
     fn offset_stems_meet_the_card_base_in_each_atlas_cell() {
         let image = Image::build(512, |x, y| {
@@ -150,7 +157,7 @@ mod tests {
                 };
                 [60, 125, 32, a]
             })
-            .downsample(true)
+            .downsample(Filter::Cutout)
         };
         let empty = make(0);
         let full = make(255);
@@ -170,7 +177,10 @@ mod tests {
                 [0; 4]
             }
         });
-        let mip = atlas.downsample(true).downsample(true).downsample(true);
+        let mip = atlas
+            .downsample(Filter::Cutout)
+            .downsample(Filter::Cutout)
+            .downsample(Filter::Cutout);
         assert!(mip.at(7, 14)[3] >= TWIG_ALPHA);
         assert_eq!(mip.at(6, 14)[3], 0);
         assert_eq!(mip.at(8, 14)[3], 0);
@@ -179,14 +189,29 @@ mod tests {
     }
 
     #[test]
+    fn foliage_averages_linear_light_without_black_gutters() {
+        let atlas = Image::build(8, |x, y| match (x, y) {
+            (0, 0) => [255; 4],
+            (1, 0) => [0, 0, 0, 255],
+            _ => [35, 91, 28, 0],
+        });
+        let mip = atlas.downsample(Filter::Cutout);
+        assert_eq!(&mip.at(0, 0)[..3], &[188; 3]);
+        assert_eq!(mip.at(3, 3), [35, 91, 28, 0]);
+    }
+
+    #[test]
     fn masking_ignores_hidden_rgb_and_pads_all_cells() {
         let mut leaf = Image::build(128, |_, _| [60, 125, 32, 255]);
         leaf.pixels[0] = [255, 0, 0, 0];
-        assert_eq!(leaf.downsample(false).pixels[0], [60, 125, 32, 191]);
+        assert_eq!(leaf.half(Filter::Cutout).pixels[0], [60, 125, 32, 191]);
         let atlas = leaf.atlas(256);
         assert_eq!(atlas.at(127, 55)[3], 0);
         assert_eq!(atlas.at(129, 55)[3], 0);
         assert_eq!(atlas.at(132, 55)[3], 255);
-        assert_eq!(atlas.mips(true).len(), (256 * 256 * 4 - 1) / 3 * 4);
+        assert_eq!(
+            atlas.mips(Filter::Cutout).len(),
+            (256 * 256 * 4 - 1) / 3 * 4
+        );
     }
 }

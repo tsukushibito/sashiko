@@ -1,9 +1,9 @@
 //! The document may advance while a slow preview is being built. Only the
 //! newest request can replace the last successful (and exportable) snapshot.
 use super::{Result, texture::Maps};
-use sashiko_vegetation::{Design, TreeSkeleton, VegetationAsset, build_asset, grow_with_cancel};
+use sashiko::authoring::EditHistory;
+use sashiko_vegetation::{Design, TreeBuilder, TreeSkeleton, VegetationAsset};
 use std::{
-    collections::VecDeque,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -21,44 +21,38 @@ pub struct Preview {
     pub maps: Arc<Maps>,
 }
 
-impl Preview {
+#[derive(Default)]
+struct PreviewCache {
+    builder: TreeBuilder,
+    maps: Option<(String, Arc<Maps>)>,
+}
+
+impl PreviewCache {
     fn prepare(
+        &mut self,
         design: Design,
         materials: &Path,
-        cached: &mut Option<(String, Arc<Maps>)>,
         cancelled: impl Fn() -> bool,
-    ) -> Result<Self> {
-        let tree = grow_with_cancel(&design, &cancelled)?;
-        let key = &design.species.material;
-        if cached.as_ref().is_none_or(|(k, _)| k != key) {
-            *cached = Some((key.clone(), Arc::new(Maps::load(materials, key)?)));
-        }
+    ) -> Result<Preview> {
+        let (tree, asset) = self.builder.build(&design, &cancelled)?;
         if cancelled() {
             return Err(sashiko_vegetation::Error::Cancelled.into());
         }
-        let asset = build_asset(&tree)?;
-        Ok(Self {
+        let key = &design.species.material;
+        let maps = match &self.maps {
+            Some((name, maps)) if name == key => maps.clone(),
+            _ => {
+                let maps = Arc::new(Maps::load(materials, key)?);
+                self.maps = Some((key.clone(), maps.clone()));
+                maps
+            }
+        };
+        Ok(Preview {
             design,
             tree,
             asset,
-            maps: cached.as_ref().unwrap().1.clone(),
+            maps,
         })
-    }
-}
-
-#[derive(Default)]
-struct History {
-    past: VecDeque<Design>,
-    future: Vec<Design>,
-}
-
-impl History {
-    fn checkpoint(&mut self, previous: Design) {
-        if self.past.len() == 64 {
-            self.past.pop_front();
-        }
-        self.past.push_back(previous);
-        self.future.clear();
     }
 }
 
@@ -72,8 +66,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(materials: PathBuf, initial: &Preview) -> Result<Self> {
-        let mut cache = Some((initial.asset.material.clone(), initial.maps.clone()));
+    fn new(materials: PathBuf, mut cache: PreviewCache) -> Result<Self> {
         let generation = Arc::new(AtomicU64::new(0));
         let newest = generation.clone();
         let (tx, rx) = mpsc::channel();
@@ -84,7 +77,7 @@ impl Worker {
                 while let Ok(first) = rx.recv() {
                     let (id, d) = rx.try_iter().last().unwrap_or(first);
                     let stale = || newest.load(Ordering::Relaxed) != id;
-                    let result = Preview::prepare(d, &materials, &mut cache, stale);
+                    let result = cache.prepare(d, &materials, stale);
                     if !stale()
                         && completed
                             .send((id, result.map(Arc::new).map_err(|e| e.to_string())))
@@ -126,60 +119,64 @@ impl Drop for Worker {
 }
 
 pub struct Studio {
-    pub document: Design,
     pub preview: Arc<Preview>,
     pub reference: Arc<Preview>,
     pub busy: bool,
-    history: History,
+    history: EditHistory<Design>,
     worker: Worker,
 }
 
 impl Studio {
     pub fn new(document: Design, materials: PathBuf) -> Result<Self> {
-        let preview = Arc::new(Preview::prepare(document, &materials, &mut None, || false)?);
-        Self::start(preview, materials)
+        Self::start(document, materials, PreviewCache::default())
     }
 
-    fn start(preview: Arc<Preview>, materials: PathBuf) -> Result<Self> {
-        let document = preview.design.clone();
-        let worker = Worker::new(materials, &preview)?;
+    fn start(document: Design, materials: PathBuf, mut cache: PreviewCache) -> Result<Self> {
+        let preview = Arc::new(cache.prepare(document.clone(), &materials, || false)?);
+        let worker = Worker::new(materials, cache)?;
         Ok(Self {
-            document,
             reference: preview.clone(),
             preview,
             worker,
-            history: History::default(),
+            // One current document and up to 64 undo steps.
+            history: EditHistory::new(document, 65.try_into().unwrap()),
             busy: false,
         })
     }
 
+    pub fn document(&self) -> &Design {
+        self.history.current()
+    }
+
     pub fn change(&mut self, next: Design, continue_gesture: bool) -> Result<bool> {
         next.validate()?;
-        if self.document == next {
+        if self.document() == &next {
             return Ok(false);
         }
         self.worker.submit(next.clone())?;
-        let previous = std::mem::replace(&mut self.document, next);
-        if !continue_gesture {
-            self.history.checkpoint(previous);
+        if continue_gesture {
+            self.history.amend(next);
+        } else {
+            self.history.push(next);
         }
         self.busy = true;
         Ok(true)
     }
 
     pub fn step(&mut self, redo: bool) -> Result<()> {
-        let next = if redo {
-            self.history.future.pop()
+        let moved = if redo {
+            self.history.redo()
         } else {
-            self.history.past.pop_back()
+            self.history.undo()
         };
-        if let Some(next) = next {
-            self.worker.submit(next.clone())?;
-            let last = std::mem::replace(&mut self.document, next);
-            if redo {
-                self.history.past.push_back(last);
-            } else {
-                self.history.future.push(last);
+        if moved {
+            if let Err(e) = self.worker.submit(self.document().clone()) {
+                if redo {
+                    self.history.undo();
+                } else {
+                    self.history.redo();
+                }
+                return Err(e);
             }
             self.busy = true;
         }
@@ -224,7 +221,7 @@ impl Studio {
     }
 
     pub fn current(&self) -> Result<&Arc<Preview>> {
-        if self.busy || self.document != self.preview.design {
+        if self.busy || self.document() != &self.preview.design {
             return Err("最新の生成結果がありません".into());
         }
         Ok(&self.preview)
@@ -246,9 +243,11 @@ pub(crate) mod tests {
             orm: image(),
         });
         let initial = crate::read_design("sugi")?;
-        let mut cache = Some((initial.species.material.clone(), maps));
-        let preview = Preview::prepare(initial, Path::new(""), &mut cache, || false)?;
-        Studio::start(Arc::new(preview), PathBuf::new())
+        let cache = PreviewCache {
+            maps: Some((initial.species.material.clone(), maps)),
+            ..Default::default()
+        };
+        Studio::start(initial, PathBuf::new(), cache)
     }
 
     use std::time::{Duration, Instant};
@@ -263,9 +262,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn lighting_edit_reuses_the_initial_workers_geometry_and_maps() -> Result<()> {
+        let mut s = fixture()?;
+        let original = s.reference.clone();
+        let mut d = s.document().clone();
+        d.species.leaf_normals = sashiko_vegetation::LeafNormals::Face;
+        assert!(s.change(d.clone(), false)?);
+        settle(&mut s)?;
+        let next = s.current()?;
+        assert_eq!(next.tree.species(), &d.species);
+        assert!(std::ptr::eq(original.tree.segments(), next.tree.segments()));
+        assert!(Arc::ptr_eq(
+            &original.asset.lods[0].wood,
+            &next.asset.lods[0].wood
+        ));
+        assert!(Arc::ptr_eq(&original.maps, &next.maps));
+        assert_ne!(original.asset.lods[0].foliage, next.asset.lods[0].foliage);
+        s.step(false)?;
+        settle(&mut s)?;
+        assert_eq!(s.current()?.asset, original.asset);
+        Ok(())
+    }
+
+    #[test]
     fn drags_coalesce_stale_previews_and_failures_keep_the_last_valid_tree() -> Result<()> {
         let mut s = fixture()?;
-        let initial = s.document.clone();
+        let initial = s.document().clone();
         for age in 4..16 {
             let mut d = initial.clone();
             d.growth.age = age;
@@ -275,11 +297,11 @@ pub(crate) mod tests {
         settle(&mut s)?;
         assert_eq!(s.current()?.tree.config().age, 15);
         s.step(false)?;
-        assert_eq!(s.document, initial);
+        assert_eq!(s.document(), &initial);
         s.step(true)?;
         settle(&mut s)?;
         let last = s.current()?.clone();
-        let mut broken = s.document.clone();
+        let mut broken = s.document().clone();
         broken.growth.max_segments = 1;
         s.change(broken, false)?;
         assert!(settle(&mut s).is_err());

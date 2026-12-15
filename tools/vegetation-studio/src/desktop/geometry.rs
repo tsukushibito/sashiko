@@ -2,9 +2,7 @@
 //! polygon reduction level chosen for the two production meshes.
 use super::{Result, editor::Mode};
 use crate::studio::Preview;
-use sashiko_renderer::{
-    core::runtime::ManagedImage, material::PbrParams, mesh::MeshData, pbr::PbrVertex,
-};
+use sashiko_renderer::{material::PbrParams, mesh::MeshData, pbr::PbrVertex};
 use sashiko_vegetation::{Mesh, Vec3};
 
 pub const EXPOSURE: [(&str, u32); 4] = [
@@ -24,7 +22,7 @@ fn vertex(p: Vec3, n: Vec3, uv: [f32; 2]) -> Result<PbrVertex> {
     Ok(PbrVertex::new(p.into(), n.into(), [x, y, z, 1.], uv)?)
 }
 
-fn model(m: &Mesh) -> Result<MeshData> {
+pub(super) fn model(m: &Mesh) -> Result<MeshData> {
     let v = m
         .vertices
         .iter()
@@ -74,35 +72,30 @@ impl Lines {
     }
 }
 
-pub fn parts(
-    p: &Preview,
-    mode: Mode,
-    lod: usize,
-    maps: &[ManagedImage],
-) -> Result<Vec<(MeshData, PbrParams)>> {
-    let mut out = Vec::new();
-    if matches!(mode, Mode::Tree | Mode::Bare | Mode::Normals) {
-        let level = &p.asset.lods[lod];
-        let mut wood = PbrParams::color([1.; 4]);
-        wood.textures.base_color = Some(maps[0].snapshot().clone().into());
-        wood.textures.normal = Some(maps[1].snapshot().clone().into());
-        wood.textures.orm = Some(maps[2].snapshot().clone().into());
-        wood.factors.roughness = 1.;
-        wood.factors.normal_scale = sashiko_vegetation::cooked::BARK_NORMAL_SCALE as f32;
-        wood.textures.emissive = wood.textures.base_color.clone();
-        wood.factors.emissive_nits = [0.18, 0.20, 0.24];
-        out.push((model(&level.wood)?, wood));
-        if mode != Mode::Bare && !level.foliage.indices.is_empty() {
-            let mut leaves = PbrParams::leaf_cluster(
-                maps[3].snapshot().clone().into(),
-                maps[4].snapshot().clone().into(),
-                crate::texture::TWIG_CUTOFF as f32,
-            );
-            // The isolated preview has no sky probe. Approximate its diffuse
-            // fill independently of the directional transmission response.
-            leaves.factors.emissive_nits = [0.46, 0.51, 0.44];
-            out.push((model(&level.foliage)?, leaves));
-            if mode == Mode::Normals {
+/// Diagnostics are generated on demand. Changing LOD only changes a
+/// normal overlay. Exposure and skeleton views use the original axes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Inspection {
+    Normals(usize),
+    Exposure,
+    Skeleton,
+}
+
+impl Inspection {
+    pub(super) fn for_view(mode: Mode, lod: usize) -> Option<Self> {
+        match mode {
+            Mode::Tree | Mode::Bare => None,
+            Mode::Normals => Some(Self::Normals(lod)),
+            Mode::Exposure => Some(Self::Exposure),
+            Mode::Skeleton => Some(Self::Skeleton),
+        }
+    }
+
+    pub(super) fn parts(self, p: &Preview) -> Result<Vec<(MeshData, PbrParams)>> {
+        let mut out = Vec::new();
+        if let Self::Normals(lod) = self {
+            let level = &p.asset.lods[lod];
+            if !level.foliage.indices.is_empty() {
                 // Bound the overlay independently of production mesh resolution.
                 let vertices = &level.foliage.vertices;
                 let step = vertices.len().div_ceil(1200);
@@ -116,33 +109,33 @@ pub fn parts(
                 ink.factors.emissive_nits = [0.05, 1.4, 2.0];
                 out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
             }
-        }
-    } else {
-        let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());
-        for (base, s) in p.tree.axes() {
-            let group = if mode == Mode::Skeleton {
-                0
-            } else {
-                ((s.exposure * 4.) as usize).min(3)
-            };
-            let ratio = if s.order == 0 { 0.0025 } else { 0.0013 };
-            groups[group].add(base, s.tip, p.asset.height * ratio)?;
-        }
-        for (group, (_, color)) in groups.into_iter().zip(EXPOSURE) {
-            if group.indices.is_empty() {
-                continue;
+        } else {
+            let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());
+            for (base, s) in p.tree.axes() {
+                let group = if self == Self::Skeleton {
+                    0
+                } else {
+                    ((s.exposure * 4.) as usize).min(3)
+                };
+                let ratio = if s.order == 0 { 0.0025 } else { 0.0013 };
+                groups[group].add(base, s.tip, p.asset.height * ratio)?;
             }
-            let rgb = if mode == Mode::Skeleton {
-                0x342b20
-            } else {
-                color
-            };
-            let [r, g, b, _] = super::panel::rgba(rgb);
-            let mut material = PbrParams::color([r, g, b, 1.]);
-            material.factors.double_sided = true;
-            material.factors.emissive_nits = [r, g, b];
-            out.push((MeshData::pbr(&group.vertices, &group.indices)?, material));
+            for (group, (_, color)) in groups.into_iter().zip(EXPOSURE) {
+                if group.indices.is_empty() {
+                    continue;
+                }
+                let rgb = if self == Self::Skeleton {
+                    0x342b20
+                } else {
+                    color
+                };
+                let [r, g, b, _] = super::panel::rgba(rgb);
+                let mut material = PbrParams::color([r, g, b, 1.]);
+                material.factors.double_sided = true;
+                material.factors.emissive_nits = [r, g, b];
+                out.push((MeshData::pbr(&group.vertices, &group.indices)?, material));
+            }
         }
+        Ok(out)
     }
-    Ok(out)
 }

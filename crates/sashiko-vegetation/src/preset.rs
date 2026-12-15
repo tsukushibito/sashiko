@@ -260,22 +260,49 @@ impl GrowthConfig {
     }
 }
 
-/// Bundled, editable documents. File loading and asset discovery belong to tools.
-pub const PRESETS: [(&str, &str); 3] = [
-    ("sugi", include_str!("../presets/sugi.json")),
-    ("keyaki", include_str!("../presets/keyaki.json")),
-    ("akamatsu", include_str!("../presets/akamatsu.json")),
-];
+/// Built-in starting points for an editable design. This order is also
+/// part of the cooked catalog. A custom design need not match a preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Sugi,
+    Keyaki,
+    Akamatsu,
+}
+
+impl Preset {
+    pub const ALL: [Self; 3] = [Self::Sugi, Self::Keyaki, Self::Akamatsu];
+
+    pub fn find(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sugi => "sugi",
+            Self::Keyaki => "keyaki",
+            Self::Akamatsu => "akamatsu",
+        }
+    }
+
+    pub fn design(self) -> Result<Design, Error> {
+        let source = match self {
+            Self::Sugi => include_str!("../presets/sugi.json"),
+            Self::Keyaki => include_str!("../presets/keyaki.json"),
+            Self::Akamatsu => include_str!("../presets/akamatsu.json"),
+        };
+        serde_json::from_str(source).map_err(|_| Error::Invalid("bundled preset"))
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn shipped_recipes_and_curve_endpoints() {
-        for (key, source) in PRESETS {
-            let d: Design = serde_json::from_str(source).unwrap();
+        for preset in Preset::ALL {
+            let d = preset.design().unwrap();
             d.validate().unwrap();
-            assert_eq!(d.species.material, key);
+            assert_eq!(d.species.material, preset.name());
             let c = d.species.extension_m;
             assert_eq!(c.at(-1.), c.0[0]);
             assert!((c.at(2.) - c.0[4]).abs() < 1e-6);
@@ -284,7 +311,7 @@ mod tests {
 
     #[test]
     fn reject_invalid_or_unbounded_inputs() {
-        let mut d: Design = serde_json::from_str(PRESETS[1].1).unwrap();
+        let mut d = Preset::Keyaki.design().unwrap();
         d.species.material = "../unsafe".into();
         assert_eq!(d.validate(), Err(Error::Invalid("material")));
         d.species.material = "sample".into();

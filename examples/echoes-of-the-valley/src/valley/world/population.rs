@@ -1,5 +1,5 @@
-//! Plan the active world once, at bake and import. A patch owns one copy
-//! of each part. A crossfade may submit both LODs to the renderer.
+//! Plan the active world once, at bake and import. A patch owns one instance
+//! per prop. A crossfade may submit both LODs to the renderer.
 use super::{CLUSTERS, MATERIALS, TUFTS};
 use crate::{
     streaming::{CELLS, SCENERY_BYTES},
@@ -14,7 +14,6 @@ pub(crate) const MAX_SCALE: f32 = 4.;
 pub(crate) struct Cell {
     pub props: usize,
     pub colliders: usize,
-    pub parts: usize,
     draws: usize,
 }
 
@@ -26,7 +25,6 @@ impl Cell {
             Prop::Boulder => (1, 2),
             Prop::Bush => (3, 1),
         };
-        self.parts += parts;
         self.draws += parts * levels;
         self.colliders += usize::from(prop != Prop::Bush);
     }
@@ -42,7 +40,7 @@ pub struct Population {
     /// All resident cells, including overlapping LODs.
     pub prop_draws: usize,
     /// Each of these is a maximum for a single streamed patch.
-    pub parts: usize,
+    pub props: usize,
     pub grass: usize,
     pub flowers: usize,
 }
@@ -51,7 +49,7 @@ impl Population {
     pub fn union(self, other: Self) -> Self {
         Self {
             prop_draws: self.prop_draws.max(other.prop_draws),
-            parts: self.parts.max(other.parts),
+            props: self.props.max(other.props),
             grass: self.grass.max(other.grass),
             flowers: self.flowers.max(other.flowers),
         }
@@ -112,7 +110,7 @@ impl Census {
                     load.storage()
                 )));
             }
-            peak.parts = peak.parts.max(load.parts);
+            peak.props = peak.props.max(load.props);
             peak.grass = peak.grass.max(grass);
             peak.flowers = peak.flowers.max(flowers);
         }

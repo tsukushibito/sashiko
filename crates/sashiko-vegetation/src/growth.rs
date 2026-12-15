@@ -2,6 +2,13 @@ use super::light::{Canopy, Light};
 use super::*;
 use std::f32::consts::TAU;
 
+// Growth alone mutates the axes. Published skeletons share the frozen data.
+struct Growing<'a> {
+    segments: Vec<Segment>,
+    species: &'a SpeciesPreset,
+    config: GrowthConfig,
+}
+
 /// Simulate through the requested age. This is an offline operation.
 pub fn grow(d: &Design) -> Result<TreeSkeleton, Error> {
     grow_with_cancel(d, || false)
@@ -11,9 +18,9 @@ pub fn grow(d: &Design) -> Result<TreeSkeleton, Error> {
 pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<TreeSkeleton, Error> {
     d.validate()?;
     let mut canopy = Canopy::new(d);
-    let mut tree = TreeSkeleton {
+    let mut tree = Growing {
         segments: Vec::new(),
-        species: d.species.clone(),
+        species: &d.species,
         config: d.growth,
     };
     let p = &d.species;
@@ -62,7 +69,7 @@ pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<Tree
             if !state.active {
                 continue;
             }
-            let axis = (s.tip - tree.start(&s)).normalize_or_zero();
+            let axis = (s.tip - s.start(&tree.segments)).normalize_or_zero();
             let light = state.light;
             let strength = (0.65 * state.share + 0.35 * light.amount).clamp(0., 1.);
             // A shaded terminal can rest before being lost. A dormant bud
@@ -116,7 +123,11 @@ pub fn grow_with_cancel(d: &Design, cancelled: impl Fn() -> bool) -> Result<Tree
         }
     }
     finish(&mut tree, &canopy);
-    Ok(tree)
+    Ok(TreeSkeleton {
+        segments: tree.segments.into(),
+        species: d.species.clone(),
+        config: d.growth,
+    })
 }
 
 struct State {
@@ -199,7 +210,7 @@ struct BudSite {
 impl Season<'_> {
     fn shoot(
         &self,
-        tree: &mut TreeSkeleton,
+        tree: &mut Growing<'_>,
         canopy: &Canopy,
         site: &BudSite,
         bud: u8,
@@ -303,7 +314,7 @@ pub(crate) fn radial(axis: Vec3, angle: f32) -> Vec3 {
 
 /// Pipe area and load are accumulated basipetally. Drop unsupported dead
 /// subtrees after two seasons, leaving short-lived bare twigs at the margin.
-fn finish(tree: &mut TreeSkeleton, canopy: &Canopy) {
+fn finish(tree: &mut Growing<'_>, canopy: &Canopy) {
     let n = tree.segments.len();
     let mut mass = vec![0.0_f32; n];
     // Light-demanding species shed shaded lower whorls earlier. A

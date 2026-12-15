@@ -4,7 +4,7 @@ use crate::{
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{Design, Habitat, LeafNormals, PRESETS, Simulation, Vec3};
+use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, Simulation, Vec3};
 use std::{path::PathBuf, sync::Arc};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -56,7 +56,7 @@ impl Lighting {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
-    Species(usize),
+    Species(Preset),
     Site(Habitat),
     Transfer(LeafNormals),
     Tab(Tab),
@@ -204,7 +204,7 @@ impl Editor {
         self.entry = None;
         self.drag = None;
         self.status.clear();
-        let mut d = self.studio.document.clone();
+        let mut d = self.studio.document().clone();
         if self.comparing && matches!(action, Save | Export) {
             return Err("編集側 B に戻してください".into());
         }
@@ -242,8 +242,8 @@ impl Editor {
                 self.studio.export(&self.output)?;
                 self.status = "gltf フォルダに 3 LOD を出力しました".into();
             }
-            Species(i) => {
-                let mut preset = Design::preset(PRESETS[i].0)?;
+            Species(species) => {
+                let mut preset = species.design()?;
                 preset.growth.seed = d.growth.seed;
                 preset.environment = d.environment;
                 self.change(preset, false, true)?;
@@ -293,7 +293,7 @@ impl Editor {
                 } else {
                     (point[0] - r.min[0]) / r.size()[0]
                 };
-                let mut d = self.studio.document.clone();
+                let mut d = self.studio.document().clone();
                 f.set(&mut d, f.range().value(ratio))?;
                 if self.change(d, merge, false)? {
                     self.drag = Some(Drag::Adjust(f, r, vertical, true));
@@ -315,7 +315,7 @@ impl Editor {
                     value.pop();
                 }
                 Enter | NumpadEnter => {
-                    let mut d = self.studio.document.clone();
+                    let mut d = self.studio.document().clone();
                     match field {
                         Some(f) => f.set(&mut d, value.parse()?)?,
                         None => d.growth.seed = value.parse()?,
@@ -414,14 +414,14 @@ mod tests {
         press(&mut e, Action::Edit(Some(Field::Age)))?;
         e.open(saved.clone())?;
         assert!(e.entry.is_none() && !e.comparing);
-        assert_eq!(e.studio.document.growth.seed, u64::MAX);
+        assert_eq!(e.studio.document().growth.seed, u64::MAX);
         press(&mut e, Action::Undo)?;
-        assert_eq!(e.studio.document.growth.seed, 0);
+        assert_eq!(e.studio.document().growth.seed, 0);
         settle(&mut e.studio)?;
         press(&mut e, Action::Save)?;
         assert_eq!(read_file(&saved)?.growth.seed, 0);
 
-        let mut broken = e.studio.document.clone();
+        let mut broken = e.studio.document().clone();
         broken.growth.max_segments = 1;
         e.change(broken, false, false)?;
         assert!(settle(&mut e.studio).is_err());
@@ -436,15 +436,15 @@ mod tests {
     #[test]
     fn a_drag_remains_one_undoable_change_even_if_it_starts_at_the_current_value() -> Result<()> {
         let mut e = Editor::new(fixture()?, PathBuf::new());
-        let original = e.studio.document.clone();
+        let original = e.studio.document().clone();
         e.cursor[0] = Field::Age.range().ratio(original.growth.age as f32);
         press(&mut e, Action::Slide(Field::Age))?;
         e.motion([0.12, 0.], 1.)?;
         e.motion([0.2, 0.], 1.)?;
         e.release();
-        assert_ne!(e.studio.document, original);
+        assert_ne!(e.studio.document(), &original);
         press(&mut e, Action::Undo)?;
-        assert_eq!(e.studio.document, original);
+        assert_eq!(e.studio.document(), &original);
         Ok(())
     }
 }
