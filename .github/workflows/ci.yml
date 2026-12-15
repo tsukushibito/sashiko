@@ -272,7 +272,7 @@ jobs:
       - name: Verify physics replay on the macOS host
         run: |
           rustc -vV
-          cargo test --locked -p sashiko-physics --test replay
+          cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --test replay
 
   dependencies:
     # Leave space in the first wave for macOS and long builds. A failed
@@ -318,7 +318,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - name: Exercise physics in portable Rust changes without a platform matrix
         if: needs.changes.outputs.lint == 'true'
-        run: cargo test --locked -p sashiko-physics --no-default-features --tests
+        run: cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --no-default-features --tests
       - name: Check game physics and math dependencies
         run: python3 tools/check_game_dependencies.py
       - name: Check built-in physics shader sources and binaries
