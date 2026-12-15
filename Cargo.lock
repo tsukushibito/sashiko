@@ -2787,10 +2787,15 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "png",
+ "sashiko",
+ "sashiko-renderer",
+ "sashiko-ui",
+ "sashiko-ui-renderer",
  "sashiko-vegetation",
  "serde",
  "serde_json",
  "sha2",
+ "winit",
 ]
 
 [[package]]

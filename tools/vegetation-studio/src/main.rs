@@ -1,6 +1,10 @@
 //! One authoring document, one generator, two front ends.
 mod compare;
+#[cfg(all(feature = "desktop", windows))]
+mod desktop;
 mod export;
+#[cfg(all(feature = "desktop", windows))]
+mod studio;
 mod texture;
 use clap::{Arg, Command, value_parser};
 use sashiko_vegetation::{Design, Habitat, PRESETS, build_asset, grow};
@@ -45,7 +49,12 @@ fn command() -> Command {
             .value_parser(value_parser!(u32).range(1..=1024))
             .default_value("1")
     };
-    Command::new("vegetation")
+    let command = Command::new("vegetation");
+    #[cfg(all(feature = "desktop", windows))]
+    let command = command.subcommand(desktop::command(
+        common("edit", "Open the 3D tree editor").arg(output()),
+    ));
+    command
         .about("Offline tree studio • built-in presets: sugi, keyaki, akamatsu")
         .arg_required_else_help(true)
         .arg(
@@ -129,6 +138,10 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
+    #[cfg(all(feature = "desktop", windows))]
+    if name == "edit" {
+        return desktop::run(d, materials, out, args).map_err(|e| e.to_string().into());
+    }
     let count = if name == "generate" {
         1
     } else {
