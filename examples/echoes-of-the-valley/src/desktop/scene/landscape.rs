@@ -214,13 +214,13 @@ fn prototypes(
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => *entry.insert([
                 lib.paint(&format!("{species}-bark"), [1.; 3], 0.)?,
-                lib.paint(&format!("{species}-twigs"), [1.; 3], 0.)?,
+                lib.leaf_cluster(species)?,
             ]),
         };
         let mut level = |n: usize| -> Result<[Piece; 2]> {
             Ok([
-                lib.shape(model(folder, &format!("{key}-{n}-wood"))?, wood)?,
-                lib.shape(model(folder, &format!("{key}-{n}-leaves"))?, leaves)?,
+                lib.shape(tree_model(folder, &format!("{key}-{n}-wood"))?, wood)?,
+                lib.shape(tree_model(folder, &format!("{key}-{n}-leaves"))?, leaves)?,
             ])
         };
         models.insert(i, [level(0)?, level(1)?, level(2)?]);

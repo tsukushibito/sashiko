@@ -198,7 +198,6 @@ impl Canopy {
         Card {
             canopy: self,
             source,
-            face: if reversed { -face } else { face },
             target,
             reversed,
         }
@@ -208,15 +207,14 @@ impl Canopy {
 pub(super) struct Card<'a> {
     canopy: &'a Canopy,
     source: usize,
-    face: Vec3,
     target: Vec3,
     pub(super) reversed: bool,
 }
 
 impl Card<'_> {
-    pub(super) fn normal(&self, p: Vec3) -> Vec3 {
+    pub(super) fn normal(&self, p: Vec3, face: Vec3) -> Vec3 {
         if self.canopy.mode == LeafNormals::Face {
-            return self.face;
+            return face;
         }
         // A large collapsed spray can straddle the centre of a lobe. Keep a
         // consistent hemisphere on both triangles without flattening its tips.
@@ -226,7 +224,7 @@ impl Card<'_> {
             n,
             0.72 * (1. + n.dot(self.target)).clamp(0., 1.),
         );
-        blend(self.face, target, 0.77)
+        blend(if self.reversed { -face } else { face }, target, 0.77)
     }
 }
 

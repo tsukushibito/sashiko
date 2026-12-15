@@ -17,7 +17,7 @@ pub(crate) fn key(i: usize) -> (&'static str, String) {
     (species, format!("{species}-{habitat}-{}", i % VARIANTS))
 }
 
-pub(super) const CATALOG_VERSION: u32 = 2;
+pub(super) use sashiko_vegetation::GENERATOR_VERSION as CATALOG_VERSION;
 
 #[derive(Deserialize)]
 struct Catalog {

@@ -84,7 +84,7 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("framing")
                 .long("framing")
-                .value_parser(["whole", "crown", "detail"])
+                .value_parser(["whole", "crown", "detail", "tip"])
                 .default_value("whole"),
         )
         .arg(
@@ -153,7 +153,9 @@ impl Session {
             32 => Action::Mode(Mode::Tree),
             35 => Action::Undo,
             38 => Action::Redo,
+            40 => Action::Transfer(sashiko_vegetation::LeafNormals::Branch),
             41 => Action::Lod(1),
+            43 => Action::Transfer(sashiko_vegetation::LeafNormals::Hybrid),
             44 => Action::Lod(0),
             46 => Action::Mode(Mode::Normals),
             47 => Action::Reset,
@@ -284,7 +286,26 @@ fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
 fn frame_tree(e: &mut Editor, frame: &str) {
     let p = e.shown().clone();
     e.orbit.fit(&p);
-    if frame != "whole" {
+    if frame == "tip" {
+        // Follow the outermost live shoot, independent of card placement
+        // and LOD. Leave a little negative space to inspect the silhouette.
+        let (_, right, up) = e.orbit.axes();
+        let h = p.asset.height;
+        let tip = p
+            .tree
+            .segments()
+            .iter()
+            .filter(|s| s.bud != sashiko_vegetation::Bud::Dead && s.tip.y() > h * 0.25)
+            .map(|s| s.tip)
+            .max_by(|a, b| a.dot(right).total_cmp(&b.dot(right)))
+            .unwrap_or(sashiko_vegetation::Vec3::Y * h);
+        let meters = e.orbit.meters;
+        e.orbit.zoom = (meters / (p.design.species.leaf_span_m * 2.65)).clamp(1.2, 6.5);
+        e.orbit.pan = [
+            tip.dot(right) / meters,
+            0.5 + (tip / meters - sashiko_vegetation::Vec3::Y * 0.5).dot(up),
+        ];
+    } else if frame != "whole" {
         e.orbit.zoom = if frame == "detail" { 3.75 } else { 1.56 };
         e.orbit.pan[1] = p.asset.height * 0.69 / e.orbit.meters;
     }
@@ -316,13 +337,15 @@ impl Shot {
                     lod,
                 });
             }
-            shots.push(Self {
-                path: out.join(format!("{name}-detail.png")),
-                light,
-                frame: "detail",
-                mode: Mode::Tree,
-                lod: 0,
-            });
+            for frame in ["detail", "tip"] {
+                shots.push(Self {
+                    path: out.join(format!("{name}-{frame}.png")),
+                    light,
+                    frame,
+                    mode: Mode::Tree,
+                    lod: 0,
+                });
+            }
         }
         shots.push(Self {
             path: out.join("normals.png"),

@@ -1,17 +1,30 @@
 //! Continuous sweeps within a branch, flared overlapping collars at forks.
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
 mod canopy;
+mod cards;
 use crate::{growth::radial, *};
 use canopy::Canopy;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub position: Vec3,
     pub normal: Vec3,
     pub uv: [f32; 2],
+    /// Increasing U projected onto the shading plane, and bitangent sign.
+    pub tangent: [f32; 4],
     /// Height-weighted trunk sway and higher-frequency branch motion.
     pub wind: [f32; 2],
+}
+
+fn tangent_frame(n: Vec3, du: Vec3, sign: f32) -> [f32; 4] {
+    let t = du - n * n.dot(du);
+    let t = if t.dot(t) < 1e-8 {
+        radial(n, 0.)
+    } else {
+        t.normalize_or_zero()
+    };
+    [t.x(), t.y(), t.z(), sign]
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -119,10 +132,7 @@ fn simplify(
         let attachment = if keep {
             let index = reduced.segments.len();
             reduced.segments.push(Segment { parent, ..s });
-            clusters.push(Cluster {
-                source: i,
-                ..Cluster::default()
-            });
+            clusters.push(Cluster::default());
             index
         } else {
             parent.expect("trunk is always retained")
@@ -130,9 +140,34 @@ fn simplify(
         retained.push(attachment);
         if topology.terminal[i] && (s.bud != Bud::Dead || lod == 0) {
             let group = &mut clusters[attachment];
+            // Retain a real shoot ID so a collapsed tip does not reroll
+            // its atlas cell, span and azimuth when changing LOD.
+            let origin = reduced.segments[attachment].tip;
+            if group.count == 0
+                || s.tip.distance_squared(origin)
+                    > segments[group.source].tip.distance_squared(origin)
+            {
+                group.source = i;
+            }
+            group.area += cards::shoot_area(&source.species, &s);
             group.sum += s.tip;
             group.direction += (s.tip - source.start(&s)).normalize_or_zero();
             group.count += 1;
+        }
+    }
+    // A broad group needs two distinct attachment points to retain its
+    // silhouette. Find the opposite live tip within the same branch only.
+    if lod > 0 {
+        for (i, &attachment) in retained.iter().enumerate() {
+            if !topology.terminal[i] || segments[i].bud == Bud::Dead {
+                continue;
+            }
+            let group = &mut clusters[attachment];
+            let d = segments[group.source].tip.distance_squared(segments[i].tip);
+            if d > group.spread_sq {
+                group.spread_sq = d;
+                group.opposite = i;
+            }
         }
     }
     (reduced, clusters)
@@ -158,6 +193,7 @@ fn build_level(
     let mut rings = vec![None; segments.len()];
     let path = Sweep {
         tree: &tree,
+        source,
         canopy: &topology.canopy,
         height,
         lod,
@@ -175,6 +211,9 @@ fn build_level(
 #[derive(Debug, Clone, Copy, Default)]
 struct Cluster {
     source: usize,
+    opposite: usize,
+    spread_sq: f32,
+    area: f32,
     sum: Vec3,
     direction: Vec3,
     count: u32,
@@ -197,6 +236,7 @@ struct Section {
 
 struct Sweep<'a> {
     tree: &'a TreeSkeleton,
+    source: &'a TreeSkeleton,
     canopy: &'a Canopy,
     height: f32,
     lod: usize,
@@ -205,6 +245,18 @@ struct Sweep<'a> {
 impl Sweep<'_> {
     fn sides(&self, order: u8) -> u32 {
         [[16, 7, 4, 3], [9, 4, 3, 3], [5, 3, 3, 3]][self.lod][order as usize]
+    }
+
+    // A polygonal twig projects to less than its diameter, especially
+    // when the sweep is triangular. Preserve a connected silhouette at
+    // authoring scale without changing the biological radius or collider.
+    fn radius(&self, s: &Segment) -> f32 {
+        if s.order == 0 {
+            return s.radius;
+        }
+        let floor = (self.height * [0.00116, 0.00145, 0.0018][self.lod])
+            .min(self.tree.species.twig_radius_m * 3.6);
+        s.radius.max(floor)
     }
 
     fn wind(&self, p: Vec3, s: &Segment) -> [f32; 2] {
@@ -227,6 +279,7 @@ impl Sweep<'_> {
             (axis + forward).normalize_or_zero()
         });
         let sides = self.sides(s.order);
+        let radius = self.radius(s);
         let parent = s.parent.map(|i| &self.tree.segments[i]);
         let fork = parent.is_some_and(|p| p.order != s.order);
         let mut remaining = 1.;
@@ -236,7 +289,7 @@ impl Sweep<'_> {
             let tile = self.tree.species.bark_tile_m;
             let root = parent.is_none();
             let r = if let Some(p) = parent {
-                (s.radius * 1.35).min(p.radius * 0.89)
+                (radius * 1.35).min(self.radius(p) * 0.96)
             } else {
                 s.radius * 1.65
             };
@@ -272,7 +325,7 @@ impl Sweep<'_> {
                     Section {
                         origin: start + delta * step,
                         axis,
-                        radius: s.radius * 1.09,
+                        radius: radius * 1.09,
                         step: delta.length() * step,
                     },
                 )?;
@@ -290,21 +343,28 @@ impl Sweep<'_> {
                 origin: s.tip,
                 axis: end_axis,
                 radius: if next.is_none() {
-                    s.radius * 0.48
+                    radius * 0.82
                 } else {
-                    s.radius
+                    radius
                 },
                 step: delta.length() * remaining,
             },
         )?;
         join(mesh, ring, end, sides)?;
         ring = end;
-        if next.is_none() {
+        // Close thin tips with the existing rim. Reusing the end ring
+        // saves two triangles and one vertex per twig at every level.
+        if next.is_none() && s.order > 0 {
+            for j in 1..sides - 1 {
+                mesh.triangle(ring.base, ring.base + j, ring.base + j + 1)?;
+            }
+        } else if next.is_none() {
             let center = mesh.vertices.len() as u32;
             let pos = s.tip + axis * (0.66 * s.radius);
             mesh.vertices.push(Vertex {
                 position: pos,
                 normal: axis,
+                tangent: tangent_frame(axis, ring.right, -1.),
                 uv: [0.5, ring.distance],
                 wind: self.wind(pos, s),
             });
@@ -360,6 +420,7 @@ impl Sweep<'_> {
             mesh.vertices.push(Vertex {
                 position,
                 normal,
+                tangent: tangent_frame(normal, axis.cross(n), -1.),
                 uv: [prev.u_scale * j as f32 / count as f32, -distance],
                 wind: self.wind(position, s),
             });
@@ -372,111 +433,54 @@ impl Sweep<'_> {
         })
     }
 
-    // A tapered, triangular twig bridges the gap left by removing an axis.
-    // The spray can stay at its original centre instead of stretching from
-    // the trunk to the outer canopy.
+    // A short support can disappear under the leaves. On long supports,
+    // extend a perpendicular edge across the far end: a closed tetrahedron
+    // retains width along the shaft for one more triangle and no extra vertices.
     fn twig(&self, wood: &mut Mesh, s: &Segment, tip: Vec3) -> Result<(), Error> {
-        let axis = (tip - s.tip).normalize_or_zero();
-        let r = (self.tree.species.twig_radius_m * 1.45).min(s.radius);
+        let delta = tip - s.tip;
+        let axis = delta.normalize_or_zero();
+        let r = self.radius(s).min(self.height * 0.0022);
         let base = wood.vertices.len() as u32;
-        wood.check_space(6)?;
-        for i in 0..3 {
-            let normal = radial(axis, i as f32 * TAU / 3.);
-            for (center, scale) in [(s.tip, 1.), (tip, 0.55)] {
-                let position = center + normal * (scale * r);
-                wood.vertices.push(Vertex {
-                    position,
-                    normal,
-                    uv: [i as f32 * 0.33, scale],
-                    wind: self.wind(position, s),
-                });
+        wood.check_space(4)?;
+        let mut vertex = |position: Vec3, normal: Vec3, uv| {
+            let n = normal.normalize_or_zero();
+            wood.vertices.push(Vertex {
+                position,
+                normal: n,
+                tangent: tangent_frame(n, axis.cross(n), -1.),
+                uv,
+                wind: self.wind(position, s),
+            });
+        };
+        if delta.length() > self.height * 0.057 {
+            let u = radial(axis, 0.);
+            let v = axis.cross(u);
+            for sign in [1., -1.] {
+                vertex(
+                    s.tip + u * (sign * r * 1.25),
+                    u * sign - axis * 0.2,
+                    [0.5 + 0.4 * sign, 1.],
+                );
             }
-        }
-        for i in 0..3 {
-            let j = base + 2 * i;
-            let k = base + 2 * ((i + 1) % 3);
-            wood.triangle(j, k, k + 1)?;
-            wood.triangle(j, k + 1, j + 1)?;
-        }
-        Ok(())
-    }
-
-    fn leaves(&self, level: &mut Level, s: &Segment, cluster: Cluster) -> Result<(), Error> {
-        let p = &self.tree.species;
-        let start = self.tree.start(s);
-        let center = cluster.sum / cluster.count as f32;
-        let reach = (center - s.tip).length();
-        let branch = if cluster.direction.length() > 0.05 {
-            cluster.direction.normalize_or_zero()
-        } else {
-            (s.tip - start).normalize_or_zero()
-        };
-        let span = p.leaf_span_m * (0.76 + 0.44 * unit(s.id, 201));
-        let count = if s.bud == Bud::Dead {
-            1
-        } else {
-            ((p.leaf_density * (1. + 0.18 * cluster.count.min(8) as f32) + unit(s.id, 203))
-                as usize)
-                .clamp(1, 5)
-        };
-        // Approximate the total leaf area of the tips represented by this
-        // cluster. A long shoot must not also inflate the card's width.
-        let area = if cluster.count == 1 {
-            span * span
-        } else {
-            span * span * (cluster.count as f32 * p.leaf_density * 1.18 / count as f32).max(1.)
-        };
-        let length = area.sqrt();
-        let half_width = length * 0.52;
-        let origin = if reach > length * 0.44 {
-            self.twig(&mut level.wood, s, center)?;
-            center
-        } else {
-            s.tip
-        };
-        let mesh = &mut level.foliage;
-        mesh.check_space(count * 4)?;
-        for k in 0..count {
-            let turn = unit(s.id, 202) * TAU + k as f32 * p.divergence_deg.to_radians();
-            let outward = radial(branch, turn);
-            let axis =
-                (branch * 0.64 + outward * 0.56 + (center - origin) / length + Vec3::Y * 0.18)
-                    .normalize_or_zero();
-            let tangent = radial(axis, turn + FRAC_PI_2 * k as f32);
-            let side = tangent * half_width;
-            let bottom =
-                origin - branch * ((s.tip - start).length().min(length * 0.64) * (0.14 * k as f32));
-            let top = bottom + axis * length;
-            let face = tangent.cross(axis).normalize_or_zero();
-            let card = self.canopy.card(cluster.source, (top + bottom) * 0.5, face);
-            let cell = if s.bud == Bud::Dead {
-                3
-            } else if k > 1 && self.lod == 0 {
-                2
-            } else {
-                usize::from(unit(s.id, 300 + k as u64) > 0.48)
-            };
-            let u = (cell % 2) as f32 * 0.5;
-            let v = (cell / 2) as f32 * 0.5;
-            let first = mesh.vertices.len() as u32;
-            for (position, du, dv) in [
-                (bottom - side, 0., 0.5),
-                (bottom + side, 0.5, 0.5),
-                (top + side, 0.5, 0.),
-                (top - side, 0., 0.),
-            ] {
-                let mut wind = self.wind(position, s);
-                wind[1] = if dv == 0. { 1. } else { wind[1] };
-                mesh.vertices.push(Vertex {
-                    position,
-                    normal: card.normal(position),
-                    uv: [u + du, v + dv],
-                    wind,
-                });
+            for sign in [1., -1.] {
+                vertex(
+                    tip + v * (sign * r),
+                    v * sign + axis * 0.2,
+                    [0.5 + 0.3 * sign, 0.55],
+                );
             }
-            let (a, b) = if card.reversed { (3, 1) } else { (1, 3) };
-            mesh.triangle(first, first + a, first + 2)?;
-            mesh.triangle(first, first + 2, first + b)?;
+            for [a, b, c] in [[0, 1, 2], [1, 0, 3], [2, 3, 0], [3, 2, 1]] {
+                wood.triangle(base + a, base + b, base + c)?;
+            }
+        } else {
+            for i in 0..3 {
+                let n = radial(axis, i as f32 * TAU / 3.);
+                vertex(s.tip + n * r, n, [i as f32 / 3., 1.]);
+            }
+            vertex(tip, axis, [0.33, 0.55]);
+            for i in 0..3 {
+                wood.triangle(base + i, base + (i + 1) % 3, base + 3)?;
+            }
         }
         Ok(())
     }

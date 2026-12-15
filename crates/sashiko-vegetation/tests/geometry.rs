@@ -22,6 +22,18 @@ fn mesh_integrity_and_lod_reduction() {
                         assert!((v.normal.length() - 1.).abs() < 1e-4);
                         assert!(v.wind.into_iter().all(|x| (0.0..=1.0).contains(&x)));
                         assert!(v.uv.into_iter().all(f32::is_finite));
+                        let [x, y, z, w] = v.tangent;
+                        let tangent = Vec3::new(x, y, z);
+                        assert!(tangent.dot(v.normal).abs() < 0.001);
+                        assert!((tangent.length() - 1.).abs() < 0.001);
+                        assert_eq!(w.abs(), 1.);
+                        let packed = cooked::decode(&cooked::encode(v, 0.25)).unwrap();
+                        assert_eq!(packed.position, v.position * 0.25);
+                        assert_eq!(packed.uv, v.uv);
+                        assert_eq!(packed.tangent[3], w);
+                        assert!(packed.normal.dot(v.normal) > 0.99999);
+                        let [x, y, z, _] = packed.tangent;
+                        assert!(Vec3::new(x, y, z).dot(tangent) > 0.99999);
                     }
                     for tri in mesh.indices.as_chunks::<3>().0 {
                         let p = |i: usize| mesh.vertices[tri[i] as usize].position;
@@ -69,4 +81,39 @@ fn a_single_live_tip_has_valid_normals_without_a_fitted_branch() {
             }
         }
     }
+}
+
+#[test]
+fn a_dense_shoot_attaches_at_distinct_positions_and_keeps_distant_cards_flat() {
+    let mut d = Design::preset("keyaki").unwrap();
+    d.growth.age = 1;
+    d.species.leaf_density = 4.;
+    let tree = grow(&d).unwrap();
+    let tip = tree.segments()[0].tip;
+    let mut counts = Vec::new();
+    for (i, level) in build_asset(&tree).unwrap().lods.into_iter().enumerate() {
+        let mesh = &level.foliage;
+        let mut offsets = Vec::new();
+        for [a, b] in mesh.vertices.as_chunks::<2>().0 {
+            if (a.uv[1] % 0.5 - cooked::STEM_V * 0.5).abs() > 1e-5 {
+                continue;
+            }
+            let point = (a.position + b.position) * 0.5;
+            let f = point.dot(tip) / tip.dot(tip);
+            assert!(f > 0. && f <= 1.00001);
+            assert!((point - tip * f).length() < 1e-5);
+            offsets.push(f);
+        }
+        offsets.sort_by(f32::total_cmp);
+        assert!(offsets.len() >= 3);
+        assert!(offsets.windows(2).all(|p| p[1] - p[0] > 0.01));
+        counts.push(offsets.len());
+        let flat_budget = offsets.len() * 6;
+        if i == 0 {
+            assert_eq!(mesh.indices.len(), flat_budget + 6);
+        } else {
+            assert_eq!(mesh.indices.len(), flat_budget);
+        }
+    }
+    assert!(counts.windows(2).all(|n| n[0] == n[1]));
 }

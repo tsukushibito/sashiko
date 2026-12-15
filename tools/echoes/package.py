@@ -96,7 +96,7 @@ def check(reader, expected):
             for part in ("wood", "leaves"):
                 if f"valley/{key}-{level}-{part}.mesh" not in expected:
                     raise ValueError(f"missing tree mesh {key} {level} {part}")
-    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs")]
+    textures = [f"{s}-{m}" for s in species for m in ("bark", "bark-normal", "bark-orm", "twigs", "twigs-detail")]
     for name in ["ground", "ground-normal", *textures]:
         if f"valley/{name}.rgba" not in expected:
             raise ValueError(f"missing world texture {name}")

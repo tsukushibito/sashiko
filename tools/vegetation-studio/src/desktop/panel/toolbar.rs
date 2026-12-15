@@ -127,7 +127,7 @@ impl Panel {
                     rect(WIDTH + 96. + 73. * i as f32, 133., 69., 32.),
                     label,
                     Action::Transfer(n),
-                    e.studio.document.species.leaf_normals == n,
+                    e.shown().design.species.leaf_normals == n,
                 )?;
             }
         }

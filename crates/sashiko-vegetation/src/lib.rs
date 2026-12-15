@@ -15,6 +15,7 @@
 //! assert!(!model.lods[0].wood.indices.is_empty());
 //! # Ok::<(), sashiko_vegetation::Error>(())
 //! ```
+pub mod cooked;
 mod growth;
 mod light;
 mod mesh;

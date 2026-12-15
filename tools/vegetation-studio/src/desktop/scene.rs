@@ -69,10 +69,10 @@ fn upload(r: &mut WindowRenderer, d: ImageDesc, bytes: &[u8]) -> Result<ManagedI
     Ok(image)
 }
 
-fn descriptions(m: &Maps) -> [ImageDesc; 4] {
-    [&m.bark, &m.normal, &m.orm, &m.twigs].map(|img| {
-        let w = img.side as u32;
-        let mut desc = if std::ptr::eq(img, &m.normal) || std::ptr::eq(img, &m.orm) {
+fn descriptions(m: &Maps) -> [ImageDesc; 5] {
+    m.layers().map(|layer| {
+        let w = layer.image.side as u32;
+        let mut desc = if !layer.is_srgb() {
             ImageDesc::rgba8(w, w)
         } else {
             ImageDesc::rgba8_srgb(w, w)
@@ -238,12 +238,8 @@ impl Scene {
             {
                 let m = &p.maps;
                 let mut images = Vec::new();
-                for (i, (d, img)) in descriptions(m)
-                    .into_iter()
-                    .zip([&m.bark, &m.normal, &m.orm, &m.twigs])
-                    .enumerate()
-                {
-                    images.push(upload(r, d, &img.mips(i == 3))?);
+                for (d, layer) in descriptions(m).into_iter().zip(m.layers()) {
+                    images.push(upload(r, d, &layer.mips())?);
                 }
                 self.maps = images;
             }
