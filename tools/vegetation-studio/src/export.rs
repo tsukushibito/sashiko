@@ -1,0 +1,156 @@
+use crate::{Result, read_design, texture::Maps};
+use sashiko_vegetation::*;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+fn floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
+    bytes.extend(values.into_iter().flat_map(f32::to_le_bytes));
+}
+
+fn json_file(path: &Path, value: &impl serde::Serialize) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+/// All three files describe a single independently importable static mesh.
+/// Extra streams stay in sidecars so strict glTF importers see standard attributes.
+pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Result<()> {
+    fs::create_dir_all(out)?;
+    let textures = ["bark.png", "normal.png", "orm.png", "twigs.png"];
+    for (name, image) in textures
+        .iter()
+        .zip([&maps.bark, &maps.normal, &maps.orm, &maps.twigs])
+    {
+        image.save_png(&out.join(name))?;
+    }
+    let mut levels = Vec::new();
+    for (lod, level) in asset.lods.iter().enumerate() {
+        let basename = format!("tree-{lod}");
+        let mut buffer = Vec::new();
+        let mut wind = Vec::new();
+        let mut primitives = Vec::new();
+        let mut views = Vec::new();
+        let mut accessors = Vec::new();
+        let mut counts = Vec::new();
+        for (material, m) in [&level.wood, &level.foliage].into_iter().enumerate() {
+            if m.indices.is_empty() {
+                continue;
+            }
+            counts.push(m.vertices.len());
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for vertex in &m.vertices {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(vertex.position[i]);
+                    hi[i] = hi[i].max(vertex.position[i]);
+                }
+                floats(&mut wind, vertex.wind);
+            }
+            let vertex_start = buffer.len();
+            for vertex in &m.vertices {
+                floats(&mut buffer, vertex.position.to_array());
+                floats(&mut buffer, vertex.normal.to_array());
+                floats(&mut buffer, vertex.uv);
+            }
+            let view = views.len();
+            views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":32,"target":34962}));
+            let index_start = buffer.len();
+            for index in &m.indices {
+                buffer.extend(index.to_le_bytes());
+            }
+            views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":buffer.len()-index_start,"target":34963}));
+            let attr = accessors.len();
+            for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2")] {
+                let mut a = json!({"bufferView":view,"byteOffset":offset,"componentType":5126,"count":m.vertices.len(),"type":format});
+                if offset == 0 {
+                    a["min"] = json!(lo);
+                    a["max"] = json!(hi);
+                }
+                accessors.push(a);
+            }
+            accessors.push(json!({"bufferView":view+1,"componentType":5125,"count":m.indices.len(),"type":"SCALAR"}));
+            primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2},"indices":attr+3,"material":material,"mode":4}));
+        }
+        let file = format!("{basename}.gltf");
+        let data = format!("{basename}.bin");
+        let weights = format!("{basename}.wind");
+        let doc = json!({
+            "asset":{"version":"2.0","generator":"Sashiko Vegetation"},
+            "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+            "meshes":[{"primitives":primitives}],
+            "buffers":[{"uri":data,"byteLength":buffer.len()}],
+            "bufferViews":views,"accessors":accessors,
+            "materials":[
+              {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":0.65}},
+              {"name":"Twigs","doubleSided":true,"alphaMode":"MASK","alphaCutoff":0.33,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicFactor":0.0,"roughnessFactor":0.84}}
+            ],
+            "textures":(0..4).map(|i|json!({"source":i})).collect::<Vec<_>>(),
+            "images":textures.map(|uri|json!({"uri":uri}))
+        });
+        fs::write(out.join(&data), buffer)?;
+        fs::write(out.join(&weights), wind)?;
+        json_file(&out.join(&file), &doc)?;
+        levels.push(json!({"file":file,"weights":weights,"vertices":counts}));
+    }
+    json_file(&out.join("preset.json"), d)?;
+    json_file(
+        &out.join("tree.json"),
+        &json!({"generator":GENERATOR_VERSION,"height_m":asset.height,
+        "collider":asset.collider,"wind_format":"float32x2-le, primitive order","levels":levels}),
+    )
+}
+
+fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
+    let mut bytes = Vec::with_capacity(8 + mesh.vertices.len() * 32 + mesh.indices.len() * 4);
+    bytes.extend((mesh.vertices.len() as u32).to_le_bytes());
+    bytes.extend((mesh.indices.len() as u32).to_le_bytes());
+    for v in &mesh.vertices {
+        floats(&mut bytes, (v.position * scale).to_array());
+        floats(&mut bytes, v.normal.to_array());
+        floats(&mut bytes, v.uv);
+    }
+    for index in &mesh.indices {
+        bytes.extend(index.to_le_bytes());
+    }
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+/// The existing valley scatter scale multiplies a roughly three-metre model.
+pub fn valley(materials: &Path, out: &Path) -> Result<()> {
+    fs::create_dir_all(out)?;
+    let mut entries = Vec::<Value>::new();
+    for (name, _) in PRESETS {
+        let mut d = read_design(name)?;
+        Maps::load(materials, &d.species.material)?.valley(out, name)?;
+        for habitat in Habitat::ALL {
+            d.environment.habitat = habitat;
+            for variant in 0..4 {
+                d.growth.seed = 42 + variant;
+                let a = build_asset(&grow(&d)?)?;
+                let key = format!("{name}-{}-{variant}", habitat.name());
+                let scale = 2.85 / a.height;
+                for (lod, l) in a.lods.iter().enumerate() {
+                    for (kind, mesh) in [("wood", &l.wood), ("leaves", &l.foliage)] {
+                        if mesh.indices.is_empty() {
+                            return Err(format!("empty {kind} in {key}").into());
+                        }
+                        valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
+                    }
+                }
+                let triangles = a
+                    .lods
+                    .each_ref()
+                    .map(|l| (l.wood.indices.len() + l.foliage.indices.len()) / 3);
+                entries.push(json!({"key":key,"seed":d.growth.seed,"radius":a.collider.radius*scale,"triangles":triangles}));
+                println!("{key} {triangles:?}");
+            }
+        }
+    }
+    json_file(
+        &out.join("trees.json"),
+        &json!({"version":GENERATOR_VERSION,"prototypes":entries}),
+    )
+}

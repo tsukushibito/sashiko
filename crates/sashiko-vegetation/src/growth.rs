@@ -217,16 +217,17 @@ impl Season<'_> {
         dir = if order == 0 {
             dir * (1. - 0.65 * self.control)
                 + Vec3::Y * (0.7 * self.control + 0.15)
-                + jitter
+                + jitter * (0.85 + 1.8 * (1. - self.control))
                 + bias * 0.28
         } else {
             dir + jitter + bias
         };
         dir = dir.normalize_or_zero();
+        // As apical control fades, a fan-shaped crown overtakes the leader.
         let rank = if order == 0 {
-            1.
+            0.34 + 0.66 * self.control
         } else {
-            p.lateral_scale.powi(order.into()) * (1. - 0.24 * self.control)
+            p.lateral_scale.powi(order.into()) * (1.14 - 0.36 * self.control)
         };
         let length = self.extension * rank * (0.83 + 0.32 * unit(id, 5)) * (0.55 + 0.45 * strength);
         let origin = parent.tip;
@@ -289,9 +290,34 @@ pub(crate) fn radial(axis: Vec3, angle: f32) -> Vec3 {
 fn finish(tree: &mut TreeSkeleton, canopy: &Canopy) {
     let n = tree.segments.len();
     let mut mass = vec![0.0_f32; n];
+    // Light-demanding species shed shaded lower whorls earlier. A
+    // neighbour on every side raises the live crown further above ground.
+    let lift = if matches!(tree.config.simulation, Simulation::Full | Simulation::Light) {
+        let shade = match canopy.habitat() {
+            Habitat::Open => 0.,
+            Habitat::Edge => 0.05,
+            Habitat::Forest => 0.2,
+        };
+        (0.70 - tree.species.shade_tolerance).max(0.) * 0.83 + shade
+    } else {
+        0.
+    };
+    let mut shed = vec![false; n];
+    for (i, s) in tree.segments.iter().enumerate() {
+        if let Some(parent) = s.parent {
+            shed[i] = shed[parent]
+                || (s.order == 1
+                    && tree.segments[parent].order == 0
+                    && (s.year as f32)
+                        < tree.config.age as f32 * (lift * (0.86 + 0.31 * unit(s.id, 42))));
+        }
+    }
     let mut children = vec![false; n];
     let mut alive = vec![false; n];
     for i in (0..n).rev() {
+        if shed[i] {
+            continue;
+        }
         let s = &mut tree.segments[i];
         if !children[i] && s.bud != Bud::Dead {
             alive[i] = true;
@@ -316,6 +342,9 @@ fn finish(tree: &mut TreeSkeleton, canopy: &Canopy) {
     let mut remap = vec![None::<usize>; n];
     let mut kept = Vec::<Segment>::with_capacity(n);
     for (i, &s) in tree.segments.iter().enumerate() {
+        if shed[i] {
+            continue;
+        }
         let mut segment = s;
         if let Some(parent) = s.parent {
             let Some(new_parent) = remap[parent] else {

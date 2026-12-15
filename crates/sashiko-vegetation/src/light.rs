@@ -36,6 +36,9 @@ impl<'a> Canopy<'a> {
         (p / self.voxel).to_array().map(|v| v.floor() as i32)
     }
 
+    pub fn habitat(&self) -> Habitat {
+        self.env.habitat
+    }
     pub fn update(&mut self, segments: &[Segment]) {
         self.cells.clear();
         self.height = 0.;
