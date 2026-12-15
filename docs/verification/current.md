@@ -753,6 +753,12 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 2026-12-14〜15、Windows x86-64、Core i5-14600KF、Rust 1.99.0、RTX 3060 12 GiB（610.88）。物理規則 `sashiko-physics/2`。[実行先と決定性の仕様](../design/physics.md)・[再現手順](../design/physics.md#acceptance)。以下の Rust ヒープ件数は通常確保 / ゼロ初期化確保 / 再確保 / 解放の順。物理の準備済み領域内と、ロードや画面表示も行うゲーム全体を別々に測った。
 
+### Physics Lab の表示と再生
+
+[Physics Lab](../guides/examples.md#physics-lab) の一斉落下（256 体）を Windows で実行した。CPU のみの `--scene rain --ticks 180` と、D3D12・Vulkan の `--scene rain --frames 181` で 180 tick 目の状態ハッシュはすべて `c149156f5ec4d58f`。開発検証を無効にした release の `desktop,memory-profiling` では 20 枚目の提示完了から 181 枚目までに、どちらも Rust ヒープ 4 種、VMA ホスト 3 種、計測対象のネイティブ生成・破棄とメモリ・記述子の確保・解放はすべて 0 回。再利用のためのリセットは D3D12 で 644 回、Vulkan で 805 回。初期化、手動入力、リサイズ、撮影、ドライバー内部はこの測定に含まない。
+
+表示には既存の WindowRenderer と提示枠 1 個を使用。撮影時の再準備に依存しないよう、最初の準備で床と目盛りを含む最大 315 個の表示に必要な枠を確保した。開発検証を有効にした別の release で一斉落下の 42〜57 tick を両 API で提示し、最終状態は一致、検証の警告・エラーは 0 件。積み箱の崩れとドミノの連鎖を静止画で確認した。
+
 ### CPU での動作とヒープ操作
 
 [単一テストの計測バイナリ](../../crates/sashiko-physics/tests/steady_state.rs)を最適化し、全スレッドのアロケーターを計数した。既定の容量は剛体 1,024、候補 2,048、接触 1,024、ジョイント 64。時間は 1 更新あたりの中央値 / p95。静止と力積の比較は[旧 Survivor の独立試験](#physics-box)の条件を復元し、`88a0c5f0` の Rapier 0.36.1 でも再測定した。過去の別構成の測定値とは区別する。
