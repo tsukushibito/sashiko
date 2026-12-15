@@ -4,6 +4,8 @@
 //! can be meshed repeatedly without replaying the simulation.
 mod growth;
 mod light;
+mod mesh;
+pub use mesh::*;
 mod preset;
 pub use growth::{grow, grow_with_cancel};
 
