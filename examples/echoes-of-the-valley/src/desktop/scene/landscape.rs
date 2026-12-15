@@ -465,3 +465,25 @@ pub(super) fn generate(
         },
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparison_reserves_the_larger_patch_without_dropping_parts() {
+        let limit = stream::PLACEMENT_BYTES / size_of::<Placement>();
+        let patch = |parts| world::Population {
+            parts,
+            prop_draws: 2 * parts,
+            ..Default::default()
+        };
+        let base = patch(2);
+        let dense = patch(limit);
+        assert_eq!(
+            instances(base.union(dense)).unwrap(),
+            instances(dense).unwrap()
+        );
+        assert!(instances(patch(limit + 1).union(base)).is_err());
+    }
+}
