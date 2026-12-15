@@ -112,17 +112,7 @@ impl Desk {
             query.line.dedup();
             "指示の経路"
         };
-        let mut chart = source.measure(&query)?;
-        // Keep the chart inside the fixed UI draw budget even on long tracks.
-        let n = chart.samples.len();
-        if n > 161 {
-            let mut i = 0;
-            let step = (n - 1).div_ceil(160);
-            chart.samples.retain(|_| {
-                i += 1;
-                i == n || (i - 1).is_multiple_of(step)
-            });
-        }
+        let chart = source.chart(&query)?;
         if numbers.is_empty() {
             numbers = format!("測線 {:.1} m", chart.samples.last().unwrap().distance);
         }

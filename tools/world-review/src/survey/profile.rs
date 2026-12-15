@@ -42,6 +42,10 @@ fn distance(a: Xz, b: Xz) -> f32 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
+fn path_length(path: &[Xz]) -> f32 {
+    path.windows(2).map(|p| distance(p[0], p[1])).sum()
+}
+
 fn cross(line: &Ribbon, at: f32, width: Option<f32>) -> Result<Vec<Xz>> {
     let pair = line
         .stations()
@@ -140,7 +144,6 @@ pub(crate) struct Profiles {
     pub revision: Digest,
     base: Terrain,
     selected: Option<Terrain>,
-    spacing: f32,
 }
 
 impl Review {
@@ -158,12 +161,19 @@ impl Review {
             selected: (revision != self.data.base)
                 .then(|| load(revision))
                 .transpose()?,
-            spacing: f32::from(self.project.grid.step_m) * 0.5,
         })
     }
 
     pub fn profile(&self, revision: Digest, query: &ProfileQuery) -> Result<Profile> {
-        self.profiles(revision)?.measure(query)
+        let profiles = self.profiles(revision)?;
+        let path = query.path(&profiles)?;
+        // Explicit spacing must fit the query budget. With no requested
+        // spacing, fit even the longest valid route in one response.
+        let spacing = query.spacing.unwrap_or_else(|| {
+            let step = f32::from(self.project.grid.step_m);
+            (step * 0.5).max(path_length(&path) / (MAX_SAMPLES - 2) as f32)
+        });
+        profiles.sample(&path, spacing)
     }
 }
 
@@ -172,19 +182,20 @@ impl Profiles {
         self.selected.as_ref().unwrap_or(&self.base)
     }
 
-    pub(crate) fn measure(&self, query: &ProfileQuery) -> Result<Profile> {
-        let current = self.current();
+    /// Use the available chart width even for short cross sections. A power
+    /// of two keeps the midpoint and end aligned, within the UI draw budget.
+    #[cfg(feature = "studio")]
+    pub(crate) fn chart(&self, query: &ProfileQuery) -> Result<Profile> {
         let path = query.path(self)?;
+        self.sample(&path, path_length(&path) / 128.)
+    }
+
+    fn sample(&self, path: &[Xz], spacing: f32) -> Result<Profile> {
+        let current = self.current();
         if path.iter().any(|&p| !current.surface.contains(p)) {
             return Err(invalid("profile outside world"));
         }
-        // Fit even the longest valid track in the default chart. An explicit
-        // measurement spacing is exact and must fit the query budget itself.
-        let spacing = query.spacing.unwrap_or_else(|| {
-            let length = path.windows(2).map(|p| distance(p[0], p[1])).sum::<f32>();
-            self.spacing.max(length / (MAX_SAMPLES - 2) as f32)
-        });
-        let samples = resample(&path, spacing)?
+        let samples = resample(path, spacing)?
             .into_iter()
             .map(|(distance, xz)| {
                 let m = current.surface.measure(xz)?;
