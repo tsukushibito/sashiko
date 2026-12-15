@@ -4,6 +4,8 @@ use sashiko::{
     space::MotionInput,
 };
 
+mod traction;
+
 pub(super) fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
     ground(0.)
 }

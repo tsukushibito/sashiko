@@ -85,6 +85,8 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 ゲームは各 tick の `motion_at_tick` を衝突解決へ一度だけ渡す。補正区間の外や `cancel` 後は元のローカル差分を返す。イベントや再生自体の停止はゲームが決める。[比較サンプル](../../examples/animation-lab/src/trial.rs) は手を伸ばすマーカーで指先の位置を求め、固定された石碑から逆算して水平面上のルート目標を決める。壁で止まれば動作を中断して待機に戻す。動く目標の追跡や腕の IK は行わない。
 
+<a id="motion-matching"></a>
+
 ### 姿勢と予測軌道による Motion Matching
 
 `sashiko` の `motion-matching` 機能を有効にすると [`sashiko::animation::matching`](../../crates/sashiko-animation-motion-matching/src/lib.rs) から使える。通常の `animation` だけなら検索クレートへの依存は生じない。短い候補リストを対象とする決定的な全探索で、学習済みモデルや実行時のモーション原本は不要。[残響の谷の例](../../examples/echoes-of-the-valley/src/traveller/transitions.rs)と[同じ動作素材での比較](../verification/current.md#valley-matching)。
