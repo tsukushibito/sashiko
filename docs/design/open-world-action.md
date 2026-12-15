@@ -209,9 +209,9 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 #### 温帯針葉樹林のスギ
 
-[谷の森](../../examples/echoes-of-the-valley/world/biomes/forest.json)は日本のスギ人工林をモデルにした。針葉樹全般に共通する寸法は置かない。[山形県の収穫予想表（少雪地位 3）](https://www.pref.yamagata.jp/documents/3838/r03okitamachiiki_3.pdf#page=23)では 40、50、60 年生の樹高が 18.0、21.0、23.3 m、胸高直径が 22.7、26.5、29.8 cm。幹の太さは地上 1.2 m の直径、生枝下高は地面から生きた最下主枝の付け根までを測る。垂れた枝葉の下端はさらに低い。
+[谷の森](../../examples/echoes-of-the-valley/world/biomes/forest.json)は日本のスギ人工林をモデルにした。針葉樹全般に共通する寸法は置かない。[山形県のスギ育林技術体系図（少雪地位 3）](https://www.pref.yamagata.jp/documents/3838/r03okitamachiiki_3.pdf#page=23)では 40、50、60 年生の樹高が 18.0、21.0、23.3 m、胸高直径が 22.7、26.5、29.8 cm。幹の太さは地上 1.2 m の直径、生枝下高は地面から生きた最下主枝の付け根までを測る。垂れた枝葉の下端はさらに低い。
 
-[群馬県の調査表 3](https://www.pref.gunma.jp/uploaded/attachment/45838.pdf#page=4)と[過密人工林の調査表 2](https://www.pref.gunma.jp/uploaded/attachment/646953.pdf#page=2)を目安に、[4 種類の成長条件](../../crates/sashiko-vegetation/src/stand.rs)で枝を残す最初の年、隣木間隔、枝の伸び、末端の太さを変える。樹冠長率は樹高に占める生きた樹冠の長さの割合。林齢や施業歴も異なるため、本数だけで成長を予測する用途には使えない。
+[群馬県の調査表 3](https://www.pref.gunma.jp/uploaded/attachment/45838.pdf#page=4)と[過密人工林の調査表 2](https://www.pref.gunma.jp/uploaded/attachment/646953.pdf#page=3)を目安に、[4 種類の成長条件](../../crates/sashiko-vegetation/src/stand.rs)で枝を残す最初の年、隣木間隔、枝の伸び、末端の太さを変える。樹冠長率は樹高に占める生きた樹冠の長さの割合。林齢や施業歴も異なるため、本数だけで成長を予測する用途には使えない。
 
 | 生育条件 | 比較した林分 | 樹形の狙い |
 |---|---|---|
@@ -221,7 +221,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 | 過密林 | 1,550～1,950 本/ha、上層木の樹高 22～23 m、直径 24～26 cm | 樹冠長率 28～31% から、生枝下高を約 15～17 m と推定 |
 
 - [散布設定](../../examples/echoes-of-the-valley/world/biomes/catalog.json)の `sugi` は成木。半径 10 m 未満の円内で自分を含む上層木を区画境界越しに数える。[相対幹距と生枝下高の関係](https://www.jstage.jst.go.jp/article/jjfs1953/67/10/67_10_391/_article/-char/ja)を参考に、1 ha 換算本数に `(円内の平均尺度 / 3)²` を掛ける。尺度を相対樹高と見なすゲーム用の近似で、220、740、1,350 本/ha を境に上表の順で選ぶ。配置前の頂点と衝突半径を実寸の 1/3 にし、配置尺度 2.55～3.45 で元の寸法の 85～115% にする。
-- `species.stem_form = "sugi"` では [Nagahama・Kondoh の表 2](https://www.forestplanning.jp/jfp/files/JFP19-2.pdf#page=7)の全スギの係数を使う。樹高 H、地上高 h、`x = (H − h) / (H − 1.2)` とし、`f(x) = 1.0168x − 0.9764x² + 0.4585x³` を胸高の値で正規化する。胸高より上では荷重から求めた半径を上限にする。[根張りと枝の折れ跡](../../crates/sashiko-vegetation/src/mesh/bole.rs)は形状の補足で、折れ跡は近・中景の枝の三角形予算に含む。生枝には数えない。
+- `species.stem_form = "sugi"` では [Nagahama・Kondoh の表 2](https://www.forestplanning.jp/jfp/files/JFP19-2.pdf#page=10)の全スギの係数を使う。樹高 H、地上高 h、`x = (H − h) / (H − 1.2)` とし、`f(x) = 1.0168x − 0.9764x² + 0.4585x³` を胸高の値で正規化する。胸高より上では荷重から求めた半径を上限にする。[根張りと枝の折れ跡](../../crates/sashiko-vegetation/src/mesh/bole.rs)は形状の補足で、折れ跡は近・中景の枝の三角形予算に含む。生枝には数えない。
 - [スギの樹皮](https://www.pref.yamagata.jp/documents/36116/060304mori.pdf#page=18)には灰褐色から赤褐色まで幅がある。樹皮の凹凸を抽出した後、明るい繊維ほど彩度を落とす。谷ではシードに応じて灰褐色、基本色、赤褐色を使い分ける。同一原型は全 LOD で同じ色を使う。
 - `sapling` は小さく配置した通常のスギで、上層の本数から除く。`fern` は[シダ状の下草](../../examples/echoes-of-the-valley/src/desktop/geometry.rs)で、地被の間隔を使い、樹木と場所を取り合わない。3 株を 144 三角形の 1 メッシュにまとめ、スギの枝葉の画像と両面マスク材質を共有する。当たり判定はなく、近くで影を落とす。[地表のページ合成](../../examples/echoes-of-the-valley/src/valley/world.rs)で林床の重みの一部を草地に移し、道の処理を最後に適用する。
 
