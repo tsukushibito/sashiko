@@ -710,12 +710,12 @@ mod tests {
 
     // Measure the evaluated ankle and toe, independently of the probe
     // targets. A lost lock or a lifted pelvis must not hide an intersection.
-    fn boot_gap(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<f32> {
+    fn boot_gaps(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<[f32; 2]> {
         let frame = Pose3::new(
             position,
             Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - actor.heading())?,
         );
-        let mut gap = f32::INFINITY;
+        let mut gaps = [f32::INFINITY; 2];
         for (leg, foot) in actor.feet().feet().enumerate() {
             let stance = &actor.stance[leg];
             let toe = actor.pose().joint(stance.toe).unwrap();
@@ -726,10 +726,15 @@ mod tests {
             for p in [heel, foot.sole, ball, tip] {
                 let hit = sashiko::animation::FootSupport::cast(world, p, 0.45, 0.8)
                     .ok_or("shoe outside test floor")?;
-                gap = gap.min(p.y() - hit.point.y());
+                gaps[leg] = gaps[leg].min(p.y() - hit.point.y());
             }
         }
-        Ok(gap)
+        Ok(gaps)
+    }
+
+    fn boot_gap(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<f32> {
+        let [left, right] = boot_gaps(actor, world, position)?;
+        Ok(left.min(right))
     }
 
     #[test]
@@ -829,6 +834,42 @@ mod tests {
             }
             assert!(top > height - 0.01 && position.y() < 0.02 && position.z() < -start - 3.2);
             assert!(low > -0.015, "curb {start} gap {low}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stopping_near_a_riser_clears_the_lip_and_returns_both_boots_to_rest() -> Result<()> {
+        for brake in [165, 173, 181, 187, 191, 193, 201, 389] {
+            let (mut world, mut driver) = level_ground()?;
+            world.add_box(
+                Pose3::from_translation(Vec3::new(0., 0.09, -5.6)),
+                Vec3::new(1.4, 0.11, 1.6),
+                BodyKind::Fixed,
+            )?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            for tick in 0..brake + 75 {
+                let input = MotionInput {
+                    axes: [0., if tick < brake { WALK / 3.3 } else { 0. }],
+                    ..Default::default()
+                };
+                let step = driver.step(&world, &mut position, input, None, |_| true);
+                actor.advance(&world, position, &driver, step, false)?;
+                if tick < brake {
+                    continue;
+                }
+                let gaps = boot_gaps(&actor, &world, position)?;
+                for (foot, gap) in actor.feet().feet().zip(gaps) {
+                    assert!(gap > -0.012, "brake {brake} tick {tick} gap {gap}");
+                    if tick >= brake + 55 {
+                        assert!(
+                            foot.target.is_some() && !foot.limited && gap < 0.012,
+                            "brake {brake} tick {tick} gap {gap} {foot:?}"
+                        );
+                    }
+                }
+            }
         }
         Ok(())
     }

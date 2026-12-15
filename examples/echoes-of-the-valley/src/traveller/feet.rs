@@ -167,6 +167,8 @@ impl Stance {
             foot.flex = 0.015 * foot.weight;
             foot.align = foot.weight;
             foot.lower = foot.weight;
+            foot.approach = 1.;
+            foot.rest = Some(gait.stopped);
             return Some(foot);
         }
 
@@ -221,7 +223,12 @@ impl Stance {
             running * smooth((time - start + 0.045) / 0.035) * smooth((end + 0.134 - time) / 0.072);
         foot.balance = smooth((time - transfer) / land);
         foot.lower = smooth(time.min(release - time) / 0.08) * walk + stance * (1. - walk);
-        foot.approach = smooth((time + 0.20) / 0.22) * smooth((release + 0.05 - time) / 0.10);
+        // At a near standstill the capsule can slide back down a riser
+        // while the stride clock barely advances. Let either shoe reach
+        // the lower support instead of waiting for its next heel strike.
+        let settle = smooth((0.40 - speed) / 0.22);
+        foot.approach =
+            settle.max(smooth((time + 0.20) / 0.22) * smooth((release + 0.05 - time) / 0.10));
         foot.clearance = 0.03 * (4. * swing * (1. - swing)).powi(2) * walk;
         let passing = smooth((t - 0.43) / 0.27) * smooth((1. - t) / 0.23);
         foot.clearance += (0.028 + 0.038 * run) * passing * (side + back).min(1.);
@@ -240,6 +247,7 @@ pub(super) struct Footbase {
     travel: Vec3,
     supported: bool,
     bearing: bool,
+    rest: Option<u8>,
     weight: f32,
     grip: f32,
     balance: f32,
@@ -259,7 +267,6 @@ fn height(surface: Surface, point: Vec3) -> f32 {
 // but never join the top and bottom of a step into an imaginary ramp.
 #[derive(Default, Clone, Copy)]
 pub(super) struct Track {
-    direction: Vec3,
     previous: Option<Vec3>,
     advance: Vec3,
     crossing: bool,
@@ -373,7 +380,7 @@ impl Track {
         sole: Vec3,
         probes: [Vec3; 8],
         velocity: Vec3,
-        bearing: bool,
+        foot: &Footbase,
     ) -> (Surface, Vec3) {
         let Terrain {
             mut ground,
@@ -387,13 +394,14 @@ impl Track {
             // Fade the residual offset even after the edge leaves the probes.
             let length = self.advance.length();
             let decay = (length - TRAVEL).max(0.) / length.max(TRAVEL);
+            self.crossing = foot.rest.is_some() && decay > 0.;
             return (ground, self.advance * decay);
         }
         let origin = low.point + Vec3::Y * (0.5 * rise);
         let span = high.point - low.point - Vec3::Y * rise;
         let Some(edge) = world
             .ray(origin, span, Bodies::Fixed)
-            .filter(|edge| edge.normal.y().abs() < 0.35 && self.direction != Vec3::ZERO)
+            .filter(|edge| edge.normal.y().abs() < 0.35 && foot.supported)
         else {
             return (high, Vec3::ZERO);
         };
@@ -408,13 +416,23 @@ impl Track {
         // start climbing before the toe reaches the wall, but a
         // boot that comes to rest short of the edge must settle.
         let margin = along + reach + 0.025;
-        let ascending = self.direction.dot(inward) > 0.;
+        let standing = foot.rest.is_some();
+        let ascending = if standing {
+            // Use the settled capsule to choose the tread. The idle clip
+            // can still swing the toe back and forth across the lip.
+            foot.body.y() >= low.point.y() + rise * 0.5
+        } else {
+            foot.travel.dot(inward) > 0.
+        };
         let approach = velocity.dot(inward).max(0.);
         let previous = self.advance.dot(inward);
         let threshold = 0.085;
         let crossing = margin + previous.max(0.) > -threshold;
         let on_lower = self.floor.is_some_and(|y| y < low.point.y() + 0.4 * rise);
-        let mut lift = if ascending && bearing && on_lower && margin < 0.09 {
+        let mut lift = if standing && !ascending {
+            desired = -(margin + 0.025).max(0.);
+            0.
+        } else if ascending && foot.bearing && on_lower && margin < 0.09 {
             // A slowing capsule brings the swing foot back towards
             // the body. Keep the loaded shoe on the lower tread.
             desired = -(margin + 0.045).max(0.);
@@ -452,7 +470,8 @@ impl Track {
             lift = 1.;
         }
         let offset = inward * reach_offset;
-        self.crossing = lift > 0. && (lift < 1. || margin + reach_offset < 0.025);
+        self.crossing = (lift > 0. && (lift < 1. || margin + reach_offset < 0.025))
+            || (standing && (desired - reach_offset).abs() > 0.002);
         if lift < 1. {
             ground = low;
             ground.point += Vec3::Y * (lift * rise);
@@ -467,13 +486,30 @@ impl Track {
         world: &PhysicsWorld,
         sole: Vec3,
         probes: [Vec3; 8],
-        bearing: bool,
+        foot: &Footbase,
     ) -> Option<(Surface, Vec3)> {
-        let terrain = Terrain::sample(world, sole, probes, self.direction)?;
+        let terrain = Terrain::sample(world, sole, probes, foot.travel)?;
         let velocity = self.previous.map_or(Vec3::ZERO, |last| sole - last);
         self.previous = Some(sole);
         self.crossing = false;
-        let (mut ground, offset) = self.tread(world, terrain, sole, probes, velocity, bearing);
+        let (mut ground, offset) = self.tread(world, terrain, sole, probes, velocity, foot);
+        // When braking or reversing on the lip, the previous horizontal
+        // correction may still put the toe over the upper tread even when
+        // the authored footprint has cleared it.
+        if offset != Vec3::ZERO
+            && self
+                .floor
+                .is_some_and(|floor| floor > sole.y() + height(ground, sole) + 0.025)
+        {
+            for p in probes {
+                if let Some(hit) = cast(world, p + offset)
+                    && !continuous(ground, hit)
+                    && height(ground, hit.point) < -0.025
+                {
+                    ground = hit;
+                }
+            }
+        }
         // Ease a drop over the edge independently of normal downhill travel.
         self.advance = offset;
         let y = sole.y() + height(ground, sole);
@@ -521,11 +557,7 @@ impl Footbase {
             sole - self.width * 0.8,
         ]
         .map(|p| p + stride);
-        if self.travel != Vec3::ZERO {
-            track.direction = self.travel;
-        }
-        let Some((mut ground, step_offset)) =
-            track.surface(world, sole + stride, probes, self.bearing)
+        let Some((mut ground, step_offset)) = track.surface(world, sole + stride, probes, self)
         else {
             *track = Track::default();
             return None;
@@ -557,14 +589,24 @@ impl Footbase {
         ground.point = planted + Vec3::Y * (height(ground, planted) + 0.0045);
         // Reserve the last six centimetres of the pelvis range for ledges.
         let slope = ((grade - 0.14).max(0.) * 0.52).min((0.14 - self.flex).max(0.));
-        let step = (-height(ground, self.body) - 0.025).max(0.) * self.approach;
+        let depth = -height(ground, self.body);
+        let (step, weight) = if let Some(ticks) = self.rest
+            && depth > 0.025
+        {
+            // Allow the pelvis to settle onto the low foot before locking.
+            // At rest the body can descend by 5 mm per tick.
+            let settled = smooth((f32::from(ticks) - 5.) / (4. + depth / 0.005));
+            (depth, self.weight.min(settled))
+        } else {
+            ((depth - 0.025).max(0.) * self.approach, self.weight)
+        };
         Some(FootTarget::Roll {
             pivot,
             rotation,
             translation: stride + Vec3::Y * dy,
             contact: self.supported.then_some(FootContact {
                 support: ground,
-                weight: if track.crossing { 0. } else { self.weight },
+                weight: if track.crossing { 0. } else { weight },
                 compression: self.flex + slope.max(step),
             }),
         })
