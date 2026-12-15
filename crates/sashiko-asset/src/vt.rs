@@ -11,6 +11,8 @@ pub use lightmap::{LightmapFlags, LightmapTiles};
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 mod stream;
 pub use atlas::AtlasLayout;
+#[cfg(all(feature = "renderer", feature = "metrics", not(target_arch = "wasm32")))]
+pub use stream::{CacheUsage, Coverage, DebugView};
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 pub use stream::{StreamStats, TextureChoice, TextureId, VirtualPlan, VirtualTextures};
 mod pack;

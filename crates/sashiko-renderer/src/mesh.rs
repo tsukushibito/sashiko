@@ -464,7 +464,9 @@ impl Meshes {
         Ok(())
     }
 
-    pub(crate) fn import_lightmap_uvs(
+    /// Import a mesh's resident secondary stream for lightmap feedback.
+    /// The caller uses this alongside the same mesh's vertex/index range.
+    pub fn import_lightmap_uvs(
         &self,
         graph: &mut Graph,
         mesh: MeshHandle,

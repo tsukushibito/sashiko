@@ -220,6 +220,18 @@ fn compare(
                 .join(format!("{module}.{}", format.extension())),
         )?)
     })?;
+    #[cfg(feature = "scene-stream-metrics")]
+    let mut feedback = {
+        use sashiko_renderer::passes::vt::{FeedbackProgram, FeedbackRaster};
+        let program = FeedbackProgram::import(format, |name| -> PipelineResult<_> {
+            Ok(std::fs::read(
+                directory
+                    .join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        })?;
+        FeedbackRaster::new(program, VIEW, 8, 1)?
+    };
     let shaders = PbrShaderAssets::from_directory(format, directory);
     let group = CameraGroup::standard(
         camera,
@@ -240,6 +252,11 @@ fn compare(
     ] {
         setup.reserve_texture("map", desc)?;
     }
+    #[cfg(feature = "scene-stream-metrics")]
+    {
+        feedback.prepare(setup.preparation_mut())?;
+        setup.reserve_readback("feedback", ImageDesc::rgba8(30, 30))?;
+    }
     setup.prepare_runtime(&mut rt)?;
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
     for stage in 0..=2 {
@@ -256,16 +273,49 @@ fn compare(
         let input =
             SceneInput::new(&meshes, &materials, &objects).with_baked_lighting(&surfaces, 0.);
         let mut frame = renderer.begin_frame()?;
+        #[cfg(feature = "scene-stream-metrics")]
+        let requests = {
+            use sashiko_renderer::{passes::vt::FeedbackDraw, pbr::Transform};
+            let mut draw = FeedbackDraw::new(
+                meshes.import(frame.graph(), mesh)?,
+                Transform::IDENTITY,
+                stream.target(baked)?,
+            );
+            draw.uv = Some(meshes.import_lightmap_uvs(frame.graph(), mesh)?);
+            feedback
+                .record(frame.graph(), camera.camera, &[draw])?
+                .unwrap()
+        };
         let bound = frame.bind_for_view(camera.id, input)?;
         let result = frame.draw_view(bound, &camera)?;
         let read = frame.graph().readback_image("linear HDR", result.color)?;
         let ticket = frame.submit()?;
         let mut hdr = vec![0; (SIDE * SIDE * 8) as usize];
-        renderer
+        let mut done = renderer
             .runtime()
             .wait_for_frame(ticket.id(), TIMEOUT)?
-            .ok_or("HDR timeout")?
-            .readback_into(read, &mut hdr)?;
+            .ok_or("HDR timeout")?;
+        done.readback_into(read, &mut hdr)?;
+        #[cfg(feature = "scene-stream-metrics")]
+        {
+            use sashiko_asset::vt::DebugView::*;
+            assert_eq!(feedback.read(&mut done, requests)?.count(), 900);
+            let mut rgba = vec![0; feedback.readback_bytes()];
+            for mode in [RequestedMip, SuppliedMip, Fallback, Residency] {
+                let result = stream.inspect(feedback.pixels(), Some((mode, &mut rgba)))?;
+                assert_eq!(result.requested, 900);
+                assert_eq!(result.exact_ratio(), Some(f64::from(stage) * 0.5));
+                assert_eq!(result.root_fallback, 900 - result.exact);
+                assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            }
+            let usage = stream.usage();
+            assert_eq!(usage.resident, 2 + 4 * usize::from(stage));
+            assert_eq!(usage.slots, 10);
+            assert!(usage.resident_bytes <= usage.resident_limit);
+            assert_eq!(usage.transfer_limit, budget);
+            assert!(stream.inspect(&[0; 3], None).is_err());
+            assert!(stream.inspect(&[255; 4], None).is_err());
+        }
         let mut peak = 0f32;
         for (i, pixel) in hdr.as_chunks::<8>().0.iter().enumerate() {
             let x = i as u32 % SIDE;

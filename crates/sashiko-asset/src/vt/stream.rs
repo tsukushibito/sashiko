@@ -1,5 +1,9 @@
 //! Budgeted native streaming. Resources and provider lifetimes are scoped
 //! to a plan. A stopped stream can be replaced at a setup boundary.
+#[cfg(feature = "metrics")]
+mod metrics;
+#[cfg(feature = "metrics")]
+pub use metrics::{CacheUsage, Coverage, DebugView};
 mod transfer;
 mod worker;
 
@@ -234,6 +238,8 @@ impl VirtualPlan {
             phase: Phase::Idle,
             cursor: 0,
             budget: self.policy.transfer_bytes,
+            #[cfg(feature = "metrics")]
+            resident_limit: self.policy.resident_bytes,
             stats: StreamStats {
                 resident_bytes: self.resident,
                 ..Default::default()
@@ -279,6 +285,8 @@ pub struct VirtualTextures {
     phase: Phase,
     cursor: usize,
     budget: u64,
+    #[cfg(feature = "metrics")]
+    resident_limit: u64,
     stats: StreamStats,
 }
 
