@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>音楽制作室</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="39" height="39" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5" aria-hidden="true">
+      <circle cx="20" cy="20" r="19" fill="currentColor" stroke="none"/>
+      <path d="M8 17v6m6-12v18m6-13v8m6-17v26m6-18v10" stroke="var(--paper)"/>
+    </svg>
+    <h1></h1><span>音楽制作室</span>
+  </div>
+  <div class="links"><span class="spec">48 kHz　24 bit　Stereo</span><button id="help">操作ガイド</button></div>
+</header>
+<nav id="playlist" aria-label="曲と効果音"></nav>
+<main>
+  <div class="workspace">
+    <section class="deck">
+      <div class="landscape">
+        <svg id="valley" viewBox="0 0 920 180" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="title">
+          <b id="chapter"></b><h2 id="title"></h2>
+          <div id="meta"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="transport">
+          <div class="controls">
+            <button id="first" class="icon" title="先頭へ" aria-label="先頭へ"><svg viewBox="0 0 24 24"><path d="M5 4h2v16H5zm14 0L8 12l11 8z"/></svg></button>
+            <button id="play" class="icon" aria-label="再生" title="再生 / 一時停止">
+              <svg viewBox="0 0 24 24"><path id="playIcon" d="M6 3v18l15-9z"/></svg>
+            </button>
+            <button id="loop" class="icon" aria-label="リピート" title="リピート" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 11V9a4 4 0 0 1 4-4h12m-3.5-3.5L19 5l-3.5 3.5M21 13v2a4 4 0 0 1-4 4H5m3.5 3.5L5 19l3.5-3.5"/></svg>
+            </button>
+          </div>
+          <div class="clock"><strong id="time"></strong> / <span id="total"></span></div>
+          <span id="bar"></span>
+          <label class="level">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
+            <input id="volume" aria-label="試聴音量" type="range" min="0" max="100" value="82">
+          </label>
+        </div>
+        <canvas id="wave" tabindex="0" role="slider" aria-label="再生位置" aria-valuemin="0"></canvas>
+        <div class="row" id="seek">
+          <select id="section" aria-label="セクションに移動"></select>
+          <label id="region">
+            反復区間 <input type="number" id="from" aria-label="開始小節"> – <input type="number" id="to" aria-label="終了小節"> 小節
+          </label>
+        </div>
+        <div id="feedback" role="status"></div>
+      </div>
+    </section>
+    <section class="panel" id="notation">
+      <div class="row"><h3>ピアノロール</h3><span class="links">
+        <a id="midi" download>MIDI ↓</a><a id="xml" download>MusicXML ↓</a>
+      </span></div>
+      <canvas id="roll" aria-label="現在位置を含む小節の譜面"></canvas>
+    </section>
+    <section class="panel">
+      <div class="row"><h3>試聴メモ</h3><button id="export">全曲のメモを保存 ↓</button></div>
+      <form id="comment"><span id="stamp"></span><input id="memo" aria-label="試聴メモ" placeholder="この位置にメモを追加" maxlength="1000" required><button>追加</button></form>
+      <ul id="notes"></ul>
+    </section>
+  </div>
+  <aside>
+    <section class="panel" id="mix">
+      <div class="row"><h3 id="mixTitle">ミキサー</h3><button id="reset">リセット</button></div>
+      <div id="presets" aria-label="場面別の音量"></div>
+      <div id="tracks"></div>
+    </section>
+    <section class="panel" id="measure">
+      <div class="row"><h3>マスター</h3><a id="flac" download>FLAC ↓</a></div>
+      <div id="stats"></div>
+      <canvas id="spectrum" aria-label="試聴中の周波数分布"></canvas>
+      <div class="row compare">
+        <div><button id="a" aria-pressed="true">A</button><button id="b" aria-pressed="false" disabled>B</button></div>
+        <button id="pick">比較用の音源を選ぶ</button>
+        <input id="ref" type="file" accept="audio/*,.flac,.wav" hidden>
+      </div>
+    </section>
+  </aside>
+</main>
+<dialog id="guide">
+  <h3>操作ガイド</h3>
+  <p>波形とピアノロールをクリックして移動できます。スペースで再生・一時停止、左右の矢印で 1 小節ずつ、効果音では 1 秒ずつ移動します。区間を編集するとリピートが有効になります。</p>
+  <p>楽器名から各パートの FLAC を保存できます。M は消音、S はソロです。楽器を初めて調整すると、全パートを読み込んで同じ位置から再開します。マスターの数値は書き出し時の測定値です。</p>
+  <p>A は現在のミックスです。曲全体を含むローカル音源を選ぶと、マスターと実効値を合わせた B を同じ位置で試聴できます。過大入力を避けるため必要に応じて両方の音量を下げます。</p>
+  <p>場面名を選ぶと、その場面での伴奏の音量になります。フェーダーの変更は試聴用です。メモは書き始めた位置に付き、このブラウザーに保存されます。ファイルを移動する前に JSON で保存してください。音源とメモは外部に送信されません。</p>
+  <form method="dialog"><button>閉じる</button></form>
+</dialog>
+<script type="application/json" id="session">/*SESSION*/</script>
+<script>/*PLAYER*/</script>
+</body>
+</html>

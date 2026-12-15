@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import quiver
+import sound
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -235,7 +236,7 @@ def terrain_palette(cache, out):
 
 
 def region_assets(out):
-    """Bake seasonal albedo mips and a four second wildlife loop."""
+    """Bake seasonal albedo mips and lighting."""
     probes = [np.fromfile(out / (name + ".hdr16"), dtype="<f2").reshape(-1, 4)
               for name in ("sky-light", "reflection")]
     for i in range(25):
@@ -265,15 +266,18 @@ def region_assets(out):
             data += (pixels * tint).astype("<f2").tobytes()
         (out / f"light-{i:02}.tile").write_bytes(data)
 
-        t = np.arange(48000) / 12000
-        samples = np.zeros_like(t)
-        for start in sorted(rng.uniform(.25, 3.6, 3)):
-            phase = np.clip((t - start) / .21, 0., 1.)
-            pitch = (1200 + i * 44) * .21
-            samples += .026 * np.sin(np.pi * phase) ** 3 * np.sin(
-                2 * np.pi * (pitch * phase + 29 * phase ** 2))
-        samples += np.sin(np.pi * t / 4) ** 2 * np.convolve(
-            rng.normal(0., .035, t.shape), np.ones(24) / 24, mode="same")
+
+def region_air(out):
+    """Short circular room tones, no identifiable calls on a four-second loop."""
+    bins = np.fft.rfftfreq(48000, 1/12000)
+    for i in range(25):
+        rng = np.random.default_rng(7206 + i)
+        # Low wind through the canyon, leaf hiss along the western route.
+        centre = (520, 930, 370, 235, 170)[i % 5]
+        width = .56 + .1*(i//5)
+        shape = np.exp(-.5*(np.log(np.maximum(bins, 1)/centre)/width)**2)
+        samples = np.fft.irfft(shape*np.exp(2j*np.pi*rng.random(len(bins))))
+        samples *= .0032 / samples.std()
         data = struct.pack("<4sI", b"VAM1", i) + (samples * 32767).astype("<i2").tobytes()
         (out / f"ambient-{i:02}.tile").write_bytes(data)
 
@@ -333,6 +337,8 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
         trees(out, offline)
     letters(out)
     effects(out)
+    region_air(out)
+    sound.prepare(GAME / "sound/banks", out)
     if mixamo_fbx is not None:
         subprocess.run([
             sys.executable, str(MOTION / "prepare_traveller.py"), "--assets", str(out),

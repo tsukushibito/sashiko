@@ -290,28 +290,6 @@ pub struct PlantMesh {
 }
 pub type Vegetation = [Option<PlantMesh>; 3];
 
-pub fn tile_bytes(
-    folder: &Path,
-    kind: &str,
-    i: usize,
-    magic: [u8; 4],
-    size: usize,
-) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(folder.join(format!("{kind}-{i:02}.tile")))?;
-    if file.metadata()?.len() != size as u64 + 8 {
-        return Err("invalid region asset length".into());
-    }
-    let mut header = [0; 8];
-    file.read_exact(&mut header)?;
-    if header[..4] != magic || header[4..] != (i as u32).to_le_bytes() {
-        return Err("region asset header or address mismatch".into());
-    }
-    let mut bytes = vec![0; size];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
 pub fn vegetation(i: usize, layout: &Layout, peak: Population) -> Result<Vegetation> {
     let tile = valley::cell(i);
     let rows = |key: &'static str| {

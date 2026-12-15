@@ -13,6 +13,7 @@ review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
 review-studio = ["review-cli", "sashiko-world-review/studio"]
 review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review/desktop"]
 qa = ["sashiko/live-inspector"]
+audio-review = ["sashiko/audio", "dep:hound"]
 desktop = ["sashiko-vegetation/renderer", "dep:windows-sys", "sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
 editor = ["desktop"]
@@ -20,6 +21,7 @@ memory-profiling = ["sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 
 [dependencies]
+hound = { version = "3.5", optional = true }
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
 sashiko-world-review = { version = "0.1.0", path = "../../tools/world-review", optional = true }
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["asset", "physics", "animation"] }

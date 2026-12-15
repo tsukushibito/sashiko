@@ -1,5 +1,7 @@
 //! Echoes of the Valley. The window and replay drive this same 60 Hz world.
 mod app;
+#[cfg(any(all(windows, feature = "desktop"), feature = "audio-review"))]
+mod audio;
 pub use app::run;
 #[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
 mod controls;
@@ -40,6 +42,8 @@ use sashiko::{
 pub use sentinel::{Phase, Sentinel};
 use serde::{Deserialize, Serialize};
 use valley::*;
+
+const SENTINEL_RADIUS: f32 = 28.;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
@@ -524,7 +528,8 @@ impl Game {
         }
         self.pitch = (self.pitch + i.look[1]).clamp(-0.55, 1.06);
         let resolved = self.movement(i);
-        if self.progress.unlocked() && self.progress.seals < 3 && self.near(ARENA, 28.) {
+        if self.progress.unlocked() && self.progress.seals < 3 && self.near(ARENA, SENTINEL_RADIUS)
+        {
             if self.progress.checkpoint != 6 {
                 self.progress.checkpoint = 6;
                 self.tell("赤い閃光で回避　青い隙に近くで共鳴", Sound::Warning);

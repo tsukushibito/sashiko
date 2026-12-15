@@ -1,3 +1,4 @@
+use crate::audio;
 use crate::tour::Tour;
 use crate::{Game, Progress};
 use crate::{
@@ -20,7 +21,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-mod audio;
 #[cfg(feature = "editor")]
 pub(crate) mod editor;
 mod geometry;
@@ -168,6 +168,7 @@ impl Session {
         self.menu.has_save = true;
         self.menu
             .show(if progress.won { Page::End } else { Page::Play });
+        audio::Music::command(&mut self.sound, |s| s.restart(&self.app.game))?;
         Ok(())
     }
     fn command(
@@ -175,7 +176,16 @@ impl Session {
         c: Command,
         advance: impl FnOnce(&mut Game, crate::Input) -> Result<bool>,
     ) -> Result<()> {
-        match self.menu.route(&c) {
+        let previous = (self.menu.page, self.menu.row);
+        let effect = self.menu.route(&c);
+        if previous.0 != self.menu.page || matches!(effect, Effect::Start(_)) {
+            audio::Music::command(&mut self.sound, |s| {
+                s.menu(self.menu.page, c.back || c.pause, false)
+            })?;
+        } else if previous.1 != self.menu.row || matches!(effect, Effect::Settings) {
+            audio::Music::command(&mut self.sound, |s| s.menu(self.menu.page, false, true))?;
+        }
+        match effect {
             Effect::Stay => {
                 self.deferred = None;
                 return Ok(());
@@ -184,9 +194,7 @@ impl Session {
             Effect::Settings => {
                 let settings = self.menu.settings;
                 self.profile_data.settings(settings)?;
-                if let Some(sound) = &mut self.sound {
-                    sound.volume(settings.volume);
-                }
+                audio::Music::command(&mut self.sound, |s| s.volume(settings.volume))?;
                 return Ok(());
             }
             Effect::Exit => {
@@ -241,9 +249,7 @@ impl Session {
         if g.progress.won {
             m.show(Page::End);
         }
-        if let Some(s) = &mut self.sound {
-            s.play(g);
-        }
+        audio::Music::command(&mut self.sound, |s| s.play(g, before))?;
         Ok(())
     }
     fn sync_view(&mut self) -> Result<()> {
@@ -258,12 +264,9 @@ impl Session {
         if self.media.is_some() {
             return Ok(());
         }
-        if let Some(sound) = &mut self.sound
-            && let Err(e) = sound.stream(self.menu.focus(g), g.world.streams())
-        {
-            eprintln!("audio: {e}");
-            self.sound = None;
-        }
+        audio::Music::command(&mut self.sound, |s| {
+            s.stream(self.menu.focus(g), g.world.streams())
+        })?;
         Ok(())
     }
     fn cursor(&mut self, wanted: bool) -> Result<()> {

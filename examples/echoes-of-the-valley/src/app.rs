@@ -44,8 +44,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // A source checkout's CPU-only QA run needs no art. An explicit
     // asset directory and a packaged game must have a complete world.
     let adjacent = std::env::current_exe()?.with_file_name("valley");
-    if let Some(root) = assets.or_else(|| adjacent.exists().then_some(adjacent)) {
-        version = install_world(&mut g, &root)?.to_string();
+    let root = assets.or_else(|| adjacent.exists().then_some(adjacent));
+    if let Some(root) = &root {
+        version = install_world(&mut g, root)?.to_string();
     }
     if has("--layout") {
         use sashiko::save::{SaveSlot, user_directory};
@@ -62,6 +63,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         return qa::headless(g);
     }
     let mut pilot = tour::Tour::from_args(&mut g)?;
+    #[cfg(feature = "audio-review")]
+    let mut bounce = if let Some(i) = args.iter().position(|a| a == "--bounce") {
+        let output = args.get(i + 1).ok_or("expected --bounce FILE.wav")?;
+        Some(crate::audio::Bounce::new(
+            root.as_deref().ok_or("--bounce requires --assets")?,
+            output.as_ref(),
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "audio-review"))]
+    if has("--bounce") {
+        return Err("--bounce requires audio-review".into());
+    }
     if has("--replay") {
         version = "replay".into();
     }
@@ -89,11 +104,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         while !g.tick(input) {
             std::thread::yield_now();
         }
+        #[cfg(feature = "audio-review")]
+        if let Some(render) = &mut bounce {
+            render.tick(&g, last)?;
+        }
         if last != g.progress {
             println!("tick {}  {:?}", g.clock, g.progress);
             last = g.progress;
         }
         if last.won {
+            #[cfg(feature = "audio-review")]
+            if let Some(render) = bounce {
+                render.finish()?;
+            }
             println!("Return complete, {} regions published", g.world.published);
             pilot.finish(&g)?;
             return Ok(());
