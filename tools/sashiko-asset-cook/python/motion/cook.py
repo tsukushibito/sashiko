@@ -142,10 +142,11 @@ def convert(motion, target, src, dst, item, posture=None):
     if item.get("pin", True):
         mapping.pin(motion, world, offsets)
     if item.get("ground"):
-        # Use the low ankle envelope to remove only the constant capture-floor offset.
+        # Calibrate the floor without changing the vertical arc. A negative
+        # offset leaves the knees room to extend during runtime foot roll.
         feet = list(mapping.dst.contacts.values())
         y = target.fk(world, offsets)[:, feet, 1] - target.bind[feet, 1]
-        offsets[:, mapping.hip, 1] -= np.percentile(y, 8)
+        offsets[:, mapping.hip, 1] += item.get("ground_offset", 0.0) - np.percentile(y, 8)
     if loop:
         seamless(world, offsets)
     world, offsets = resample(world, offsets, frames, loop)

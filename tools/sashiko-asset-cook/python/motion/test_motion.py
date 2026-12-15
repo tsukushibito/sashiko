@@ -240,6 +240,13 @@ class MotionTests(unittest.TestCase):
         np.testing.assert_allclose(
             np.linalg.norm(out[:, 3] - out[:, 2], axis=1), np.linalg.norm(dst.offsets[3])
         )
+        # The final ground offset is in metres on the target rig, including
+        # after a change of scale. It must translate every joint equally.
+        spec = {"ground": True}
+        r, t, _, _ = convert(motion, dst, profile, profile, spec)
+        base = dst.fk(r, t)
+        r, t, _, _ = convert(motion, dst, profile, profile, dict(spec, ground_offset=-0.016))
+        np.testing.assert_allclose(dst.fk(r, t), base - [0, 0.016, 0], atol=1e-6)
 
     def test_unmapped_posture_follows_parent_without_replacing_recorded_joints(self):
         src = ribbon(2)

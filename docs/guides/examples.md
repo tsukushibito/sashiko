@@ -45,7 +45,7 @@ cargo run --locked --release -p physics-lab --features desktop -- --scene rain -
 
 Windows 11 x64 の短編三人称アクションです。プレイ用の主人公には、手元の [Mixamo](https://www.mixamo.com/) の **Erika Archer** を使います。Characters からスキンとテクスチャを含む FBX Binary を取得してください。T ポーズでも動作付きでも、変換にはバインド姿勢を使います。ファイル名は任意です。
 
-ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echoes-of-the-valley/README.txt)に従って初回に `traveller-tools/prepare_traveller.py` を実行します。生成先は実行ファイルの隣の `valley/traveller` です。通常版と配置エディターで共用します。準備後は `echoes-of-the-valley.exe` を開くだけで遊べます。プレイ中に Python やネット接続は不要です。
+ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echoes-of-the-valley/README.txt)に従って初回に `traveller-tools/prepare_traveller.py` を実行します。生成先は実行ファイルの隣の `valley/traveller` です。通常版と配置エディターで共用します。準備後は `echoes-of-the-valley.exe` を開くだけで遊べます。プレイ中に Python やネット接続は不要です。 歩行を `Walk_Loop` に更新した版では動作の長さが変わっています。旧版の `traveller` を使っていた場合は、新しい変換ツールで同じ FBX から再生成してください。
 
 標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 

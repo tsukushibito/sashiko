@@ -4,8 +4,8 @@ mod turn;
 use crate::{dir, wrap};
 use sashiko::{
     animation::{
-        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, JointMask, LegChain,
-        LocalBuffer, MotionManifest, MotionSet, PlantSettings, PoseWorkspace,
+        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, FootTarget, JointMask,
+        LegChain, LocalBuffer, MotionManifest, MotionSet, PlantSettings, PoseWorkspace,
         character::{
             Action, ActionClip, ActionSet, AirClips, Character, DirectionalPose, DirectionalSet,
             Gaits, Interrupt, Locomotion, Notification, Slot, TravelState,
@@ -35,6 +35,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// A shorter side step releases its trailing foot sooner. Resolve the
 /// authored intervals once per endpoint and blend during diagonal travel.
 struct Stance {
+    toe: usize,
+    toe_height: f32,
     walk: ContactWindow,
     back: ContactWindow,
     side: [ContactWindow; 2],
@@ -45,7 +47,8 @@ struct Stance {
 }
 
 impl Stance {
-    fn load(set: &MotionSet, tip: usize) -> Result<Self> {
+    fn load(set: &MotionSet, tip: usize, toe: &str) -> Result<Self> {
+        let toe = set.endpoint(toe)?;
         let contact = |name| -> Result<ContactWindow> {
             set.clip(name)?
                 .timeline()
@@ -53,6 +56,8 @@ impl Stance {
                 .ok_or_else(|| format!("missing foot contact for {name}").into())
         };
         Ok(Self {
+            toe,
+            toe_height: set.rig().bind_matrix(toe).ok_or("missing toe joint")?[3][1],
             walk: contact("stroll")?,
             back: contact("back")?,
             side: [contact("left")?, contact("right")?],
@@ -73,6 +78,63 @@ impl Stance {
             self.walk.lerp(self.run, run).lerp(self.sprint, sprint)
         };
         forward.lerp(self.side[side].lerp(self.strafe[side], run), lateral)
+    }
+
+    // Walk_Loop rolls from heel to toe outside the short flat-foot window.
+    // Pull down only from heel strike to toe-off. Blending in idle at low
+    // speeds shortens the swing arc, so reserve clearance as the feet pass.
+    fn roll(
+        &self,
+        pose: &PoseWorkspace,
+        frame: Pose3,
+        phase: f32,
+        weight: f32,
+    ) -> Option<FootRoll> {
+        if weight <= 0. {
+            return None;
+        }
+        let t = phase.rem_euclid(1.);
+        let swing = ((t - 0.60) / 0.34).clamp(0., 1.);
+        let toe = pose.joint(self.toe)?;
+        let column = |i: usize| {
+            let [x, y, z, _] = toe[i];
+            Vec3::new(x, y, z)
+        };
+        let ball = column(3) - column(1) * self.toe_height;
+        Some(FootRoll {
+            ball: frame.transform_point(ball),
+            tip: frame.transform_point(ball + column(2) * 0.112),
+            weight,
+            lower: (t.min(0.51 - t) / 0.08).clamp(0., 1.),
+            clearance: 0.03 * (4. * swing * (1. - swing)).powi(2),
+        })
+    }
+}
+
+struct FootRoll {
+    ball: Vec3,
+    tip: Vec3,
+    weight: f32,
+    lower: f32,
+    clearance: f32,
+}
+
+impl FootRoll {
+    fn target(&self, sole: Vec3, ground: FootSupport<ColliderId>) -> FootTarget<ColliderId> {
+        // Approximate the boot tread at the heel, ball and flexible tip
+        // against the same tangent plane used to plant the ankle.
+        let heel = sole + (sole - self.ball) * 0.4;
+        let gap = |p: Vec3| (ground.point - p).dot(ground.normal) / ground.normal.y();
+        let height = (gap(heel) + 0.001)
+            .max(gap(self.ball) + 0.007)
+            .max(gap(self.tip) + 0.003)
+            + self.clearance;
+        let weight = if height < 0. {
+            self.weight * self.lower
+        } else {
+            self.weight
+        };
+        FootTarget::Lift(height.clamp(-0.05, 0.08) * weight)
     }
 }
 
@@ -249,7 +311,8 @@ impl Assets {
         if motion.chain("body")?.first() != Some(&0) || legs[0].tip == legs[1].tip {
             return Err("invalid pelvis or foot bindings".into());
         }
-        let [left, right] = legs.map(|leg| Stance::load(&motion, leg.tip));
+        let left = Stance::load(&motion, legs[0].tip, "toe_l")?;
+        let right = Stance::load(&motion, legs[1].tip, "toe_r")?;
         let prepared = Self {
             steering: Steering::load(&motion)?,
             motion,
@@ -257,7 +320,7 @@ impl Assets {
             field,
             layers,
             legs,
-            stance: [left?, right?],
+            stance: [left, right],
             roll,
         };
         // Check the leg hierarchy and bind transforms while the imported set
@@ -272,7 +335,8 @@ impl Assets {
             PlantSettings {
                 pelvis: 0,
                 max_shift: 0.14,
-                max_tilt: 0.07,
+                // Keep the authored spine angle when the support foot changes.
+                max_tilt: 0.,
                 max_lock_distance: 0.43,
                 release_ticks: 4,
             },
@@ -351,7 +415,7 @@ impl Traveller {
                 Locomotion::new(a.gaits.clone())
                     .with_stride(&[
                         (0., 0.32),
-                        (WALK, 1.58),
+                        (WALK, 1.40),
                         (EASY_RUN, 1.65),
                         (MotionSettings::default().walk, 2.38),
                         (MotionSettings::default().run, 4.0),
@@ -476,7 +540,21 @@ impl Traveller {
         let facing = Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - self.heading)?;
         let frame = Pose3::new(position, facing);
         let walking = self.base.state() == TravelState::Ground;
+        let walk_weight = if grounded && walking && !rolling {
+            (speed / (0.5 * WALK)).min(1.)
+                * ((EASY_RUN - speed) / (EASY_RUN - WALK)).clamp(0., 1.)
+                * ((velocity[1] / speed.max(0.1) - 0.7) / 0.3).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let rolls = [
+            self.stance[0].roll(&self.pose, frame, phase as f32, walk_weight),
+            self.stance[1].roll(&self.pose, frame, phase as f32 - 0.5, walk_weight),
+        ];
         self.feet.advance(&mut self.pose, frame, |leg, p| {
+            if !grounded || rolling {
+                return None;
+            }
             // A stop needs time to bring the trailing foot under the body.
             // Anchoring both feet at zero velocity would freeze a split stride.
             let planted = if speed == 0. {
@@ -490,10 +568,11 @@ impl Traveller {
                 }
                 contact.contains(phase)
             };
-            if grounded && !rolling && planted {
-                FootSupport::cast(world, p, 0.36, 0.4)
+            if planted {
+                FootSupport::cast(world, p, 0.36, 0.4).map(FootTarget::Plant)
             } else {
-                None
+                let roll = rolls[leg].as_ref()?;
+                Some(roll.target(p, FootSupport::cast(world, p, 0.36, 0.4)?))
             }
         })?;
         self.footprint = None;
@@ -522,9 +601,14 @@ mod tests {
     };
 
     pub(super) fn level_ground() -> Result<(PhysicsWorld, ThirdPerson)> {
+        ground(0.)
+    }
+
+    fn ground(pitch: f32) -> Result<(PhysicsWorld, ThirdPerson)> {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+        let slope = Rotation3::from_axis_angle(Vec3::X, pitch)?;
         world.add_box(
-            Pose3::from_translation(-Vec3::Y),
+            Pose3::new(slope.rotate_vector(-Vec3::Y), slope),
             Vec3::new(100., 1., 100.),
             BodyKind::Fixed,
         )?;
@@ -594,6 +678,72 @@ mod tests {
     }
 
     #[test]
+    fn walk_keeps_its_vertical_arc_across_foot_changes_and_the_loop_seam() -> Result<()> {
+        for slope in [-0.075, 0., 0.075] {
+            let (world, mut driver) = ground(slope)?;
+            let mut actor = Traveller::new(0.);
+            let mut position = Vec3::ZERO;
+            let mut previous = None;
+            let mut steps = 0;
+            for tick in 0..260 {
+                let input = MotionInput {
+                    axes: [0., WALK / 3.3],
+                    ..Default::default()
+                };
+                let delta = driver.step(&world, &mut position, input, None, |_| true);
+                let step = actor.advance(&world, position, &driver, delta, false)?;
+                if tick < 60 {
+                    continue;
+                }
+                steps += usize::from(step);
+                let feet = actor.feet();
+                assert!(feet.body_tilt() < 0.001);
+                assert!(feet.pelvis_shift().abs() < 0.001);
+                let y = actor.pose().joint(0).unwrap()[3][1];
+                if let Some(last) = previous {
+                    let dy: f32 = y - last;
+                    assert!(dy.abs() < 0.008, "slope {slope} tick {tick} hip delta {dy}");
+                }
+                previous = Some(y);
+            }
+            assert!(steps >= 5, "slope {slope} steps {steps}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn slow_walk_clears_the_ground_as_the_swing_foot_passes() -> Result<()> {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::ZERO;
+        let mut checked = [0; 2];
+        for tick in 0..220 {
+            let input = MotionInput {
+                axes: [0., 0.23],
+                ..Default::default()
+            };
+            let delta = driver.step(&world, &mut position, input, None, |_| true);
+            actor.advance(&world, position, &driver, delta, false)?;
+            if tick < 40 {
+                continue;
+            }
+            let phase = actor.actor.locomotion().sample().0;
+            for (leg, stance) in actor.stance.iter().enumerate() {
+                let t = (phase - leg as f64 * 0.5).rem_euclid(1.);
+                if (0.73..0.81).contains(&t) {
+                    let toe = actor.pose().joint(stance.toe).unwrap();
+                    let tip = position.y() + toe[3][1] - toe[1][1] * stance.toe_height
+                        + toe[2][1] * 0.112;
+                    assert!(tip > 0.01, "leg {leg} phase {t} toe height {tip}");
+                    checked[leg] += 1;
+                }
+            }
+        }
+        assert!(checked.iter().all(|n| *n > 0));
+        Ok(())
+    }
+
+    #[test]
     fn resonance_marker_follows_the_deferred_reach_once() -> Result<()> {
         let (world, mut driver) = level_ground()?;
         let mut actor = Traveller::new(0.);
@@ -619,6 +769,7 @@ mod tests {
     #[test]
     fn stance_at_game_speeds_survives_directional_blending() -> Result<()> {
         for (axes, sprint) in [
+            ([0., WALK / 3.3], false),
             ([0., 1.], false),
             ([0., 1.], true),
             ([0., -1.], false),
