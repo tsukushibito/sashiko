@@ -14,6 +14,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 |---|---|
 | Namaqualand の屋外区画を歩いて植生 LOD を比較する | [準備・操作](guides/examples.md#namaqualand)・[UE5との影と性能の比較](verification/current.md#vsm-walk)・[太陽光の測光](verification/current.md#namaqualand-photometry)・[空の照明と明暗差](verification/current.md#namaqualand-sky-light)・[岩と地面の接地比較](verification/current.md#namaqualand-contact)・[ストリーミング](verification/current.md#namaqualand-residency) |
 | Bistro と Sponza を標準ビューアーで歩く、撮影する | [昼光シーンの再クックと起動](guides/examples.md#standard-daylight)・[4 視点の実機画像](verification/current.md#standard-daylight) |
+| 固定常駐、Mip 配信、仮想テクスチャを使い分ける | [設定とクック](design/asset-pipeline.md#virtual-textures)・[転送と同期](design/vulkan.md#vt-streaming)・[比較手順](guides/examples.md#vt-inspect)・[実機計測](verification/current.md#vt-evaluation) |
 | ライトマップの保存形式と適応密度の提案を検討する | [Phase 1–3 設計案（PDF）](tmp/Sashiko_Lightmap_Phase1-3_Design.pdf)・[標準昼光の実測](verification/current.md#standard-daylight) |
 | 静的ライトマップをベイクしたい | [レシピと公開手順](guides/examples.md#lighting-bake-volumes)・[容量指定の実装と画質・費用](verification/current.md#budget-lightmap)・[ベイカーの設計](design/lightmap-baker.md)・[Lucy 検証室と Cycles・Glim の比較](verification/current.md#lucy-lightmap)・[箱を使った M1 実測](verification/current.md#m1-lightmap)・[Glim と Godot の実測](verification/current.md#external-lightmap-bakers) |
 | ライトマップベイクの実装候補と参考資料を調べたい | [技術調査（2026年12月時点）](design/lightmap-baking-research.md)・[現行設計](design/lightmap-baker.md) |

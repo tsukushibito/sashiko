@@ -583,6 +583,48 @@ PowerShell で `$env:SASHIKO_PROFILE_SURFACE_BAKE = '1'` を設定して `bake-b
 
 `transport` にはCPU上での入力の詰め替え・書込み、記録とsubmit、フェンス待ち、読戻し・復号を記録する。`gpu_s` はGPUタイムスタンプが利用可能なときの実行時間で、フェンス待ちと重なる。`fence_return_to_next_submit_s` は同じ工程内で前回の完了をCPUが確認してから次の投入を開始するまでの合計で、受光点準備や転送も含む。この値はベイカーの投入間隔を見る指標で、GPU全体のアイドル時間を直接測るものではない。三角形探索と補間・露出補正を分けるため、計測時のみ並列ループを二段に分ける。速度比較には計測を無効にした実時間も使う。
 
+<a id="vt-inspect"></a>
+
+## 同じ経路で固定常駐、Mip 配信、仮想テクスチャを比較する
+
+[vt-inspect](../../examples/renderer-scenes/src/bin/vt-inspect/main.rs) は画面を開かず、
+3 方式で同じカメラを動かしてから、水平の向きを一度に 180 度変えます。
+`terrain` は 512 m 四方の固有画像、`shared` は同じ地形を 144 区画に分けて
+同じ画像を繰り返す例です。この 2 つは外部データ不要です。Windows での実行例です。
+
+```powershell
+$root = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$out = Join-Path $root "task-runs/sashiko-bb82"
+cargo build --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,memory-profiling --bin vt-inspect
+$vt = "target/release/vt-inspect.exe"
+& $vt --scene terrain --backend vulkan --frames 300 --repeats 3 --output "$out/terrain-vk"
+& $vt --scene shared --backend d3d12 --frames 300 --capture --output "$out/shared-dx"
+```
+
+Bistro の照度マップを調べる場合は、[標準シーンの手順](#standard-daylight)で
+ベイクまで済ませます。以下では `$package` が生成先の `bistro/scene` を指します。
+Vulkan だけの環境では上のビルドから `d3d12` を外します。
+
+```powershell
+& $vt --scene bistro --package $package --backend vulkan --capture --output "$out/bistro-vk"
+```
+
+- 出力には新しいディレクトリを指定します。各方式で使う原本からページを切り出し、
+  画像ごとに `texture-N.vt` を作ります。Bistro は 1 回あたり約 2.5 GB の空きが必要です。
+- `--budget-mib` は比較するテクスチャの上限です。既定は地形 16、共有 10、Bistro 192 MiB。
+  `--transfer-kib` は 1 更新の転送上限で、既定は 2,048 KiB です。
+  `--separate-charts` で Bistro の物理枠を各照度マップに固定配分できます。
+- `results.json` の `results` は試行と方式ごとに、フレーム別の要求と供給、占有枠、転送量、
+  所要時間、集計値を記録します。`recovery_95` は 3 フレーム連続で要求の 95% 以上を満たした
+  最初のフレームまでの時間です。旋回直後から達成なら 0、未到達なら `null` です。
+- `--capture` は最終試行の旋回直前・直後・最終フレームで描画結果と `*.coverage.png` を保存します。
+  緑は要求を満たした場所、黄は粗い表示、赤は VT の最粗ページによる代替です。
+  VT では `*.requested.png` と `*.supplied.png` で要求と表示の Mip を比較できます。
+  `*.residency.png` は常駐が緑、処理中が青、更新待ちが紫、未常駐が赤です。
+  速度比較用の実行では `--capture` を省き、追加の読み戻しを避けてください。
+
+[配信方式の選択と入力のクック](../design/asset-pipeline.md#virtual-textures)・[各方式の測定結果と適用範囲](../verification/current.md#vt-evaluation)
+
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く
