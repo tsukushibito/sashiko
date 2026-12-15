@@ -90,7 +90,7 @@ impl Desk {
             MASK,
             result.map(|mut a| {
                 if let Some(s) = &self.survey {
-                    a.target.describe(&s.map);
+                    a.target.describe(&s.map, s.routes.as_deref());
                 }
                 self.target = Some(a.target);
                 a.overlay

@@ -92,7 +92,15 @@ impl Target {
             Subject::Image { .. } => None,
         }
     }
-    pub(crate) fn describe(&mut self, map: &BiomeMap) {
+    pub(crate) fn describe(
+        &mut self,
+        map: &BiomeMap,
+        routes: Option<&sashiko::asset::world::route::Routes>,
+    ) {
+        self.route = self
+            .focus()
+            .and_then(|p| routes?.at(p))
+            .map(|(r, _)| r.id().to_owned());
         self.landscape = self.focus().and_then(|xz| Location::at(map, xz));
     }
 }
@@ -132,6 +140,9 @@ pub fn layers(map: &BiomeMap) -> Vec<(ReviewLayer, String)> {
         (Materials, "地表材質".into()),
         (Density, "生成密度".into()),
         (Overrides, "上書き".into()),
+        (Protected, "保護区域".into()),
+        (Routes, "道と川".into()),
+        (WaterDepth, "水深 (m)".into()),
     ];
     for (i, name) in map.fields().iter().enumerate() {
         let label = match name.as_str() {
@@ -174,7 +185,13 @@ fn density(map: &BiomeMap) -> Vec<f32> {
 }
 
 impl Colors {
-    pub fn new(map: &BiomeMap, reference: &BiomeMap, layer: ReviewLayer) -> Result<Self> {
+    pub fn new(
+        map: &BiomeMap,
+        reference: &BiomeMap,
+        layer: ReviewLayer,
+        rules: sashiko::authoring::world::TerrainRules,
+        routes: Option<&sashiko::asset::world::route::Routes>,
+    ) -> Result<Self> {
         use ReviewLayer::*;
         let grid = map.grid();
         let [width, height] = map.size();
@@ -209,6 +226,22 @@ impl Colors {
                 .ok_or_else(|| invalid("invalid map sample"))?;
             let rgb = match layer {
                 Surface | Biomes => s.dominant().color,
+                Protected => {
+                    if (rules.editable)(point(i).map(|x| (x / step).round() as i16)) {
+                        [70, 105, 97]
+                    } else {
+                        [231, 95, 74]
+                    }
+                }
+                Routes => match routes.and_then(|r| r.at(point(i))) {
+                    Some((_, hit)) if hit.weight < 1. => [124, 102, 89],
+                    Some((line, _)) if line.section().is_river() => [70, 193, 230],
+                    Some(_) => [246, 189, 83],
+                    None => [46, 56, 71],
+                },
+                WaterDepth => routes
+                    .and_then(|r| r.water(point(i), s.environment("elevation")?))
+                    .map_or([46, 56, 71], |w| depth_color(w.depth)),
                 Blend => ramp(
                     2. * (1.
                         - (0..map.biomes().len())
@@ -231,6 +264,7 @@ impl Colors {
                     1 => [63, 190, 226],
                     2 => [246, 189, 83],
                     4 => [167, 114, 239],
+                    8 => [115, 210, 150],
                     _ => [239, 106, 101],
                 },
             };
@@ -254,10 +288,29 @@ impl Colors {
     }
 }
 
+fn depth_color(depth: f32) -> [u8; 3] {
+    let t = (depth / 3.).clamp(0., 1.);
+    [178. - 159. * t, 239. - 153. * t, 240. - 45. * t].map(|v| v.round() as u8)
+}
+
 pub fn legend(map: &BiomeMap, layer: ReviewLayer) -> Vec<([u8; 3], String)> {
     use ReviewLayer::*;
     match layer {
         Surface => vec![],
+        Protected => vec![
+            ([70, 105, 97], "編集可".into()),
+            ([231, 95, 74], "保護".into()),
+        ],
+        Routes => vec![
+            ([246, 189, 83], "道".into()),
+            ([70, 193, 230], "川".into()),
+            ([124, 102, 89], "周辺".into()),
+        ],
+        WaterDepth => vec![
+            (depth_color(0.), "0 m".into()),
+            (depth_color(1.5), "1.5 m".into()),
+            (depth_color(3.), "3 m 以上".into()),
+        ],
         Biomes => map
             .biomes()
             .iter()
@@ -271,6 +324,7 @@ pub fn legend(map: &BiomeMap, layer: ReviewLayer) -> Vec<([u8; 3], String)> {
             ([63, 190, 226], "環境".into()),
             ([246, 189, 83], "分布".into()),
             ([167, 114, 239], "密度".into()),
+            ([115, 210, 150], "材質".into()),
             ([239, 106, 101], "複合".into()),
         ],
         _ => vec![
@@ -313,7 +367,7 @@ impl crate::Review {
         write_overview(
             &output.join("0000"),
             &base,
-            reference,
+            (reference, self.project.terrain),
             self.data.base,
             pose,
             backend,
@@ -324,7 +378,7 @@ impl crate::Review {
             write_overview(
                 &output.join("0001"),
                 &self.layers(revision)?,
-                reference,
+                (reference, self.project.terrain),
                 revision,
                 pose,
                 backend,

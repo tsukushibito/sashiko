@@ -109,6 +109,11 @@ pub(super) fn map_margins(
                 && let Some(field) = s.map.fields().get(index as usize)
             {
                 line(50., field, sample.environment(field).unwrap());
+            } else if let Some((route, _)) = s.routes.as_ref().and_then(|r| r.at(pos)) {
+                if let Some(w) = route.water(pos, sample.environment("elevation").unwrap()) {
+                    line(50., "水深", w.depth);
+                }
+                left(ui, R(x, cy + 74., margin - 18., 24.), route.id(), 12., cyan);
             }
         } else {
             let x = b.max[0] - margin + 16.;

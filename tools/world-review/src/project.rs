@@ -33,6 +33,7 @@ pub struct Report {
     pub positions: Vec<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub impact: Option<crate::Impact>,
+    pub earthworks: Option<crate::survey::Earthworks>,
 }
 
 impl Project {
@@ -61,19 +62,19 @@ impl Project {
         source: &Path,
         output: &Path,
         ops: &[Operation],
-        reference: Option<&BiomeMap>,
+        reference: Option<&Layers>,
     ) -> Result<Report> {
         let draft = WorldSource::read(source, &self.grid, self.limits)?;
         // A review already owns a checked immutable cook. Standalone calls
         // with operations can resolve their baseline from the input alone.
         let cooked;
-        let original = if reference.is_none() && draft.biomes.is_some() && !ops.is_empty() {
+        let original = if reference.is_none() && !ops.is_empty() {
             cooked = (self.bake)(&draft)?;
-            cooked.biomes.as_deref()
+            Some(&cooked)
         } else {
             reference
         };
-        let draft = (self.edit)(draft, original, ops)?;
+        let draft = (self.edit)(draft, original.and_then(|o| o.biomes.as_deref()), ops)?;
         let layers = (self.bake)(&draft)?;
         fs::create_dir(output)?;
         let (text, binary) = (output.join("source"), output.join("world"));
@@ -89,10 +90,15 @@ impl Project {
         }
         let positions = (self.positions)(&layers)?;
         let impact = original
+            .and_then(|o| o.biomes.as_deref())
             .zip(layers.biomes.as_deref())
             .map(|(base, map)| crate::Impact::compare(base, map, ops))
             .transpose()?;
+        let earthworks = original
+            .map(|base| crate::survey::Earthworks::compare(self, base, &layers))
+            .transpose()?;
         Ok(Report {
+            earthworks,
             impact,
             revision,
             grid: self.grid.clone(),

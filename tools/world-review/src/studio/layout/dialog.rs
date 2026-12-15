@@ -9,6 +9,7 @@ impl Desk {
         let p = ui.theme.colors;
         ui.fill(R(0., 0., w, h), opacity(rgb(0x050913), 0.60));
         let (title, height, confirm) = match modal {
+            Modal::Sections => ("地形の断面", 516., None),
             Modal::Settings => ("外観とレイアウト", 350., None),
             Modal::Cases => ("レビュー案件", 484., None),
             Modal::Placement => ("手動配置を選択", 484., None),
@@ -24,7 +25,11 @@ impl Desk {
             Modal::Details => ("指示と修正案", 480., None),
             Modal::Error => ("操作を完了できませんでした", 350., None),
         };
-        let width = 548.;
+        let width = if modal == Modal::Sections {
+            (w - 48.).clamp(548., 740.)
+        } else {
+            548.
+        };
         let x = (w - width) / 2.;
         let y = (h - height) / 2.;
         let r = R(x, y, width, height);
@@ -72,6 +77,11 @@ impl Desk {
         );
         let mut message = String::new();
         match modal {
+            Modal::Sections => {
+                if let Some(chart) = &self.sections {
+                    sections::draw(ui, chart, x, y, w);
+                }
+            }
             Modal::Settings => {
                 left(ui, R(x, y, w, 28.), "カラーテーマ", 14., p.text);
                 for (idx, (s, label)) in [
@@ -162,7 +172,7 @@ impl Desk {
                             let layer = &s.layers[n];
                             let fg = ui.control(
                                 R(x, y, w, 38.),
-                                Button::new(A::Layer(n), Role::Row)
+                                Button::new(A::Layer(layer.kind), Role::Row)
                                     .selected(layer.kind == self.pose.layer),
                             );
                             let room = if layer.range.is_some() {
@@ -317,6 +327,9 @@ impl Desk {
                         v.changed.len(),
                         v.changed.join("\n")
                     );
+                    if let Some(earth) = &v.earthworks {
+                        message.push_str(&earth.summary());
+                    }
                     if self.dirty || self.local.has_edits() {
                         message.push_str("\n\n保存していない下書きは確定に含まれません。");
                     }
@@ -362,6 +375,9 @@ impl Desk {
                             "採用＋保留"
                         };
                         message.push_str(&format!("\n\n{scope}の全体\n{}", impact.summary()));
+                        if let Some(earth) = &v.earthworks {
+                            message.push_str(&earth.summary());
+                        }
                     }
                 }
             }

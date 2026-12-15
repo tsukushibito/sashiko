@@ -447,6 +447,8 @@ impl Viewer {
                     &landscape.map,
                     &reference,
                     pose.layer,
+                    crate::valley::world::TERRAIN_RULES,
+                    landscape.routes.as_deref(),
                 )?)?;
             }
         }

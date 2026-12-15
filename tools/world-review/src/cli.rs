@@ -54,6 +54,13 @@ fn parser(name: &'static str) -> Command {
                 .value_parser(value_parser!(u64)),
         )
     };
+    let inspect = |name, help| {
+        change(name, help).arg(
+            option("scope")
+                .value_parser(["base", "candidate", "preview"])
+                .default_value("base"),
+        )
+    };
     let live = || option("live").action(ArgAction::SetTrue);
     Command::new(name)
         .subcommand_required(true)
@@ -80,6 +87,15 @@ fn parser(name: &'static str) -> Command {
                 .arg(path("inbox"))
                 .arg(option("title").required(true)),
         )
+        .subcommand(
+            inspect("survey", "座標や範囲の地形・植生・道路・水深を照会")
+                .arg(path("query").required(true)),
+        )
+        .subcommand(
+            inspect("profile", "折れ線や道路・川の縦断面と横断面を比較")
+                .arg(path("query").required(true)),
+        )
+        .subcommand(inspect("check", "勾配・水深・切土盛土・区画の検査結果"))
         .subcommand(command("show", "指示・候補・採否と版を参照"))
         .subcommand(command("prompt", "Codex への依頼文を取得"))
         .subcommand(
@@ -197,12 +213,14 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
         out["directory"] = json!(r.folder);
         out["base_source"] = json!(r.folder.join("base/source"));
         out["kinds"] = json!(project.kinds);
+        out["routes"] = json!(r.route_source(r.data.base)?);
         for (name, version) in [
             ("candidate", &r.data.candidate),
             ("preview", &r.data.preview),
         ] {
             if let Some(v) = version {
                 out[name]["directory"] = json!(r.version(v.revision));
+                out[name]["routes"] = json!(r.route_source(v.revision)?);
             }
         }
         if r.data.published.is_none()
@@ -229,6 +247,27 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
     }
     match action {
         "create" => {}
+        "survey" | "profile" | "check" => {
+            let revision = match arg(a, "scope") {
+                Some("candidate") => r.chosen(Scope::Candidate)?.revision,
+                Some("preview") => r.chosen(Scope::Preview)?.revision,
+                _ => r.data.base,
+            };
+            return Ok(match action {
+                "survey" => json!(r.survey(revision, input(&path("query").unwrap())?)?),
+                "profile" => json!(r.profile(revision, &input(&path("query").unwrap())?)?),
+                _ => {
+                    let base = r.layers(r.data.base)?;
+                    let selected = (revision != r.data.base)
+                        .then(|| r.layers(revision))
+                        .transpose()?;
+                    let layers = selected.as_ref().unwrap_or(&base);
+                    let result = crate::survey::Earthworks::compare(project, &base, layers)?;
+                    json!({"revision":revision,"samples":layers.terrain.len(),"capacity":project.limits.samples,
+                        "earthworks":result})
+                }
+            });
+        }
         "capture" => {
             r.check(rev)?;
             let backend = string("backend");

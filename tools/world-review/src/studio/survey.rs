@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub(super) struct Survey {
     pub map: Arc<BiomeMap>,
+    pub routes: Option<Arc<sashiko::asset::world::route::Routes>>,
     pub layers: Vec<Layer>,
 }
 pub(super) struct Layer {
@@ -15,7 +16,10 @@ pub(super) struct Layer {
 }
 
 impl Survey {
-    pub fn new(map: Arc<BiomeMap>) -> Self {
+    pub fn new(
+        map: Arc<BiomeMap>,
+        routes: Option<Arc<sashiko::asset::world::route::Routes>>,
+    ) -> Self {
         // The reference map stays immutable until the case is replaced.
         // Do not rescan every lattice channel when painting a menu row.
         let layers = landscape::layers(&map)
@@ -35,7 +39,11 @@ impl Survey {
                 }
             })
             .collect();
-        Self { layers, map }
+        Self {
+            layers,
+            map,
+            routes,
+        }
     }
 }
 
@@ -60,13 +68,14 @@ impl Desk {
         result
     }
 
-    pub(super) fn choose_layer(&mut self, index: usize) -> Result<()> {
-        let layer = self
+    pub(super) fn choose_layer(&mut self, layer: ReviewLayer) -> Result<()> {
+        if !self
             .survey
             .as_ref()
-            .and_then(|s| s.layers.get(index))
-            .map(|l| l.kind)
-            .ok_or_else(|| invalid("このレイヤーは利用できません"))?;
+            .is_some_and(|s| s.layers.iter().any(|l| l.kind == layer))
+        {
+            return Err(invalid("このレイヤーは利用できません"));
+        }
         self.close_modal();
         if self.pose.overhead && layer == ReviewLayer::Surface {
             self.pose.overhead = false;

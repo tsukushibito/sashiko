@@ -18,6 +18,7 @@ impl Desk {
     }
     pub(super) fn close_modal(&mut self) {
         self.modal = None;
+        self.sections = None;
         self.focused = false;
         self.dialog_scroll = Default::default();
         self.follow_caret = true;
@@ -378,7 +379,10 @@ impl Desk {
             Overview => self.overview()?,
             Jump => self.jump()?,
             Layers if self.survey.is_some() => self.open_modal(Modal::Layers),
-            Layer(n) => self.choose_layer(n)?,
+            Layer(layer) => self.choose_layer(layer)?,
+            Sections => self.open_section(0, None)?,
+            SectionMove(n) if self.modal == Some(Modal::Sections) => self.open_section(n, None)?,
+            SectionAt(at) if self.modal == Some(Modal::Sections) => self.open_section(0, at)?,
             Home => {
                 self.pose = self
                     .frame

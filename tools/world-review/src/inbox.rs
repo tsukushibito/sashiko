@@ -62,6 +62,8 @@ pub struct Version {
     pub positions: Vec<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub impact: Option<crate::Impact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earthworks: Option<crate::survey::Earthworks>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<Digest>,
 }
@@ -441,8 +443,9 @@ impl Review {
             note.text = required(&note.text)?;
             let frame = r.frame(&note.frame)?;
             let mut marked = frame.select(&note, r.project.masked_kinds)?;
-            if let Some(map) = r.layers(r.data.base)?.biomes {
-                marked.target.describe(&map);
+            let layers = r.layers(r.data.base)?;
+            if let Some(map) = layers.biomes {
+                marked.target.describe(&map, layers.routes.as_deref());
             }
             let key = match replace {
                 Some(k) if r.data.instructions.contains_key(k) => k.to_owned(),
@@ -535,7 +538,7 @@ impl Review {
                 &self.folder.join("base/source"),
                 &prepared,
                 &ops,
-                original.biomes.as_deref(),
+                Some(&original),
             )
             .map_err(|e| invalid(format!("conflict in {}: {e}", keys.join(", "))))?;
         let revision = report.revision;
@@ -563,6 +566,7 @@ impl Review {
             positions: report.positions,
             samples: report.samples,
             impact: report.impact,
+            earthworks: report.earthworks,
             token: None,
         })
     }
@@ -594,7 +598,7 @@ impl Review {
     }
     pub fn prompt(&self, exe: &Path) -> String {
         format!(
-            "「{}」のワールドレビューを確認してください（コピー時 r{}）。\n& '{}' show '{}'\n最新の指示・元画像・注釈・対象と再修正理由を照合し、waiting と rework に propose で案を作り、compare で比較して影響範囲と結果を報告してください。地形・手置きのほか、バイオームがある作品では base_source の定義を使い、個体は安定 ID、草花や環境値は grid_spans で指定してください。操作は docs/guides/examples.md のワールドレビューを参照してください。他の案を保持し、採否と一括確定は私が明示したときに行ってください。",
+            "「{}」のワールドレビューを確認してください（コピー時 r{}）。\n& '{}' show '{}'\n最新の指示・元画像・注釈・対象と再修正理由を照合し、waiting と rework に propose で案を作り、compare で比較して影響範囲と結果を報告してください。地形・手置きのほか、バイオームがある作品では base_source の定義を使い、個体は安定 ID、草花や環境値は grid_spans で指定してください。道や川は paths の座標を順番に読み、survey と profile で地形・保護範囲を調べてから put_route を提案し、check と断面で勾配・水深・土量を確認してください。操作は docs/guides/examples.md のワールドレビューを参照してください。他の案を保持し、採否と一括確定は私が明示したときに行ってください。",
             self.data.title,
             self.data.revision,
             exe.display().to_string().replace('\'', "''"),

@@ -18,6 +18,7 @@ mod render;
 pub mod storage;
 #[cfg(feature = "studio")]
 pub mod studio;
+pub mod survey;
 pub use annotation::{Annotation, Frame, Mark, Metadata, Mode, Note, Subject, Target, Tool, paint};
 pub use image::Image;
 pub use impact::{Changes, Impact};

@@ -20,7 +20,7 @@ pub enum Area {
 }
 
 impl Area {
-    pub(super) fn points(&self, grid: &Grid) -> Result<Vec<Point>, String> {
+    pub fn points(&self, grid: &Grid) -> Result<Vec<Point>, String> {
         let mut points = Vec::new();
         let mut span = |z: i16, from: i16, to: i16| -> Result<(), String> {
             if from > to
