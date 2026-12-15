@@ -23,6 +23,9 @@ pub enum ReviewLayer {
     Materials,
     Density,
     Overrides,
+    Protected,
+    Routes,
+    WaterDepth,
 }
 
 /// Portable camera controls. Angles are radians except the vertical FOV.

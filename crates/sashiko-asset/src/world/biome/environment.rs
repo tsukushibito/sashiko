@@ -7,6 +7,11 @@ use crate::Digest;
 pub trait EnvironmentProvider {
     fn elevation(&self, xz: [f32; 2]) -> f32;
 
+    /// Cooked centre lines modify material weights and scatter at the same coordinates.
+    fn routes(&self) -> Option<&super::super::route::Routes> {
+        None
+    }
+
     /// Project-owned clearances, gameplay paths and reserved landmarks.
     fn allows(&self, _rule: &ScatterRule, _xz: [f32; 2], _scale: f32) -> bool {
         true
@@ -55,6 +60,17 @@ impl BiomeSource {
         let defs = self.resolve()?;
         self.edits.validate(self, grid)?;
         let catalog = &self.catalog;
+        if let Some(network) = provider.routes() {
+            for r in network.lines() {
+                if !catalog.materials.iter().any(|s| s == r.material()) {
+                    return Err(invalid(format!(
+                        "unknown material {} for route {}",
+                        r.material(),
+                        r.id()
+                    )));
+                }
+            }
+        }
         // Include edits even when a change currently has no visible effect.
         let source = Digest::of(&serde_json::to_vec(&(
             catalog,
@@ -64,6 +80,14 @@ impl BiomeSource {
             self.edits.density.iter().collect::<Vec<_>>(),
             &self.edits.instances,
         ))?);
+        let source = if self.edits.materials.is_empty() {
+            source
+        } else {
+            Digest::of(&serde_json::to_vec(&(
+                source,
+                self.edits.materials.iter().collect::<Vec<_>>(),
+            ))?)
+        };
         let profile = Profile {
             rules: catalog
                 .rules
@@ -111,7 +135,8 @@ impl BiomeSource {
             let edits = self.edits.environment.get(&p);
             map.flags[i] = u8::from(edits.is_some())
                 | u8::from(self.edits.biomes.contains_key(&p)) << 1
-                | u8::from(self.edits.density.contains_key(&p)) << 2;
+                | u8::from(self.edits.density.contains_key(&p)) << 2
+                | u8::from(self.edits.materials.contains_key(&p)) << 3;
             for ((id, f, seed), dst) in fields.iter().zip(&mut row[2..]) {
                 let mut v =
                     f.base + f.gradient[0] * xz[0] + f.gradient[1] * xz[1] + f.per_height * y;
@@ -150,16 +175,35 @@ impl BiomeSource {
                     .collect::<Vec<_>>()
             })
             .collect();
-        for (weights, row) in map
+        for (i, (weights, row)) in map
             .weights
             .chunks_exact(defs.len())
             .zip(map.materials.chunks_exact_mut(catalog.materials.len()))
+            .enumerate()
         {
             let mut contributions = [0.; MAX_MATERIALS];
             for (&weight, base) in weights.iter().zip(&materials) {
                 for (out, fraction) in contributions.iter_mut().zip(base) {
                     *out += f32::from(weight) * fraction;
                 }
+            }
+            let point = blend::point(grid, w, i);
+            let mut paint = |material: &str, strength: f32| {
+                for (v, name) in contributions.iter_mut().zip(&catalog.materials) {
+                    *v *= 1. - strength;
+                    if name == material {
+                        *v += 255. * strength;
+                    }
+                }
+            };
+            if let Some(p) = self.edits.materials.get(&point) {
+                paint(&p.material, p.strength);
+            }
+            if let Some((r, hit)) = provider
+                .routes()
+                .and_then(|routes| routes.at(point.map(|x| f32::from(x) * step)))
+            {
+                paint(r.material(), hit.weight);
             }
             blend::quantize(&contributions[..row.len()], row);
         }

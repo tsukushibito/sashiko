@@ -120,7 +120,12 @@ impl BiomeSource {
                     .iter()
                     .position(|v| v.id == *rule)
                     .ok_or_else(|| invalid("missing pinned rule"))?;
-                if !provider.allows(&self.catalog.rules[rule], *xz, *scale) {
+                if !provider.allows(&self.catalog.rules[rule], *xz, *scale)
+                    || provider
+                        .routes()
+                        .and_then(|routes| routes.at(*xz))
+                        .is_some()
+                {
                     return Err(invalid(format!(
                         "pinned instance {id:016x} conflicts with protected space"
                     )));
@@ -226,7 +231,14 @@ impl BiomeSource {
                             continue;
                         }
                         let scale = rule.scale[0] + unit(id ^ 4) * (rule.scale[1] - rule.scale[0]);
-                        if provider.allows(rule, xz, scale) {
+                        // Thin the shoulder with an independent deterministic sample.
+                        // No candidate in a bed or on the road survives. Pins are checked above.
+                        if provider.allows(rule, xz, scale)
+                            && provider
+                                .routes()
+                                .and_then(|routes| routes.at(xz))
+                                .is_none_or(|(_, hit)| unit(id ^ 13) >= hit.weight)
+                        {
                             pool.push(Generated {
                                 id,
                                 rule: slot as u8,

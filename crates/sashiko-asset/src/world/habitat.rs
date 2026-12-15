@@ -9,25 +9,8 @@ pub const MAX_MATERIALS: usize = 8;
 /// Return the complete terrain lattice, including the last shared edge.
 /// Capacity checks precede all allocations based on external grid sizes.
 pub(crate) fn lattice(grid: &Grid) -> io::Result<[usize; 2]> {
-    let step = i32::from(grid.step_m);
-    if step == 0
-        || grid.region_m == 0
-        || !grid.region_m.is_multiple_of(grid.step_m)
-        || grid.dimensions.contains(&0)
-    {
-        return Err(invalid("invalid biome grid spacing"));
-    }
-    let dims = grid
-        .dimensions
-        .map(|d| 1 + usize::from(d) * usize::from(grid.region_m / grid.step_m));
-    for (&n, origin) in dims.iter().zip(grid.origin) {
-        if origin % step != 0
-            || i16::try_from(origin / step).is_err()
-            || i16::try_from(i64::from(origin / step) + n as i64 - 1).is_err()
-        {
-            return Err(invalid("biome lattice must fit world sample coordinates"));
-        }
-    }
+    let [lo, hi] = grid.lattice_bounds()?;
+    let dims = std::array::from_fn(|i| (i32::from(hi[i]) - i32::from(lo[i]) + 1) as usize);
     if dims[0].saturating_mul(dims[1]) > 16 << 20 {
         return Err(invalid("biome lattice exceeds cook capacity"));
     }
@@ -273,7 +256,7 @@ impl BiomeMap {
             let (weights, row) = row.split_at(b);
             let (surface, row) = row.split_at(m);
             let total = |slice: &[u8]| slice.iter().map(|v| u32::from(*v)).sum::<u32>();
-            if total(weights) != 255 || total(surface) != 255 || row[0] & !7 != 0 {
+            if total(weights) != 255 || total(surface) != 255 || row[0] & !15 != 0 {
                 return Err(invalid("invalid biome sample"));
             }
             self.weights[i * b..(i + 1) * b].copy_from_slice(weights);

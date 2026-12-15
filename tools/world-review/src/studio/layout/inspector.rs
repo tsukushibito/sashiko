@@ -176,7 +176,8 @@ impl Desk {
                 Subject::Image { .. } => "画像上の位置".into(),
                 Subject::Terrain { center, .. } => {
                     let biome = t.landscape.as_ref().map_or("地形", |p| p.biome.as_str());
-                    format!("{biome}   X {:.1}   Z {:.1}", center[0], center[2])
+                    let subject = t.route.as_deref().unwrap_or(biome);
+                    format!("{subject}   X {:.1}   Z {:.1}", center[0], center[2])
                 }
                 Subject::Manual { placement } => format!("{}  ·  {}", placement.kind, placement.id),
                 Subject::Generated { instance } => format!(

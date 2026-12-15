@@ -8,6 +8,8 @@ use crate::space::sculpt::Stroke;
 use serde::{Deserialize, Serialize};
 
 mod area;
+mod terrain;
+pub use terrain::{Grade, Measurement, Surface, TerrainRules};
 mod edit;
 pub use area::Area;
 use area::Point;
@@ -19,6 +21,23 @@ pub enum Operation {
     /// Coordinates and radius are in metres in the authoring API.
     Sculpt {
         stroke: Stroke,
+    },
+    Grade {
+        area: Area,
+        target: Grade,
+        #[serde(default)]
+        feather: f32,
+    },
+    SetMaterial {
+        area: Area,
+        material: String,
+        strength: f32,
+    },
+    PutRoute {
+        route: crate::asset::world::route::Route,
+    },
+    RemoveRoute {
+        id: String,
     },
     Add {
         item: Placement,
@@ -78,6 +97,7 @@ pub enum Operation {
 #[serde(tag = "layer", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OverrideTarget {
     Biome { area: Area },
+    Material { area: Area },
     Environment { area: Area, field: String },
     Density { area: Area, rule: String },
     Generated { id: String },
@@ -92,6 +112,9 @@ pub enum EditKey<'a> {
     Definition(&'a str),
     Scatter(&'a str),
     Biome(Point),
+    Grade(Point),
+    Material(Point),
+    Route(&'a str),
     Environment(&'a str, Point),
     Density(&'a str, Point),
 }
@@ -102,6 +125,13 @@ impl Operation {
         use OverrideTarget as T;
         Ok(match self {
             Self::Sculpt { .. } => vec![],
+            Self::Grade { area, .. } => area.points(grid)?.into_iter().map(Grade).collect(),
+            Self::SetMaterial { area, .. }
+            | Self::ClearOverride {
+                target: T::Material { area },
+            } => area.points(grid)?.into_iter().map(Material).collect(),
+            Self::PutRoute { route } => vec![Route(&route.id)],
+            Self::RemoveRoute { id } => vec![Route(id)],
             Self::Add { item } => vec![Placement(&item.id)],
             Self::Remove { id } | Self::Move { id, .. } => vec![Placement(id)],
             Self::UpdateBiome { id, .. } => vec![Definition(id)],

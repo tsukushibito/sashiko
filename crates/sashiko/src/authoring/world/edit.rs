@@ -1,12 +1,9 @@
-//! The project supplies the terrain brush. Each operation has access to an
+//! The project supplies the terrain rules. Each operation has access to an
 //! owned draft and, only for individual edits, an immutable original index.
-use super::{Operation, OverrideTarget, Point};
-use crate::{
-    asset::world::{
-        BiomeMap, Generated, Grid, Sample, WorldSource,
-        biome::{BiomeSource, CellEdits, InstanceEdit, Paint, parse_id},
-    },
-    space::sculpt::Stroke,
+use super::{Operation, OverrideTarget, Point, TerrainRules};
+use crate::asset::world::{
+    BiomeMap, Generated, Grid, WorldSource,
+    biome::{BiomeSource, CellEdits, InstanceEdit, MaterialPaint, Paint, parse_id},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -90,6 +87,11 @@ fn biomes(source: &mut WorldSource) -> Result<&mut BiomeSource, String> {
 fn clear(target: &OverrideTarget, grid: &Grid, source: &mut BiomeSource) -> Result<(), String> {
     let edits = &mut source.edits;
     match target {
+        OverrideTarget::Material { area } => {
+            for p in area.points(grid)? {
+                edits.materials.remove(&p);
+            }
+        }
         OverrideTarget::Biome { area } => {
             for p in area.points(grid)? {
                 edits.biomes.remove(&p);
@@ -123,7 +125,7 @@ fn apply_one(
     draft: &mut WorldSource,
     grid: &Grid,
     instances: &mut Instances<'_>,
-    sculpt: &impl Fn(&mut Vec<Sample>, Stroke) -> Result<(), &'static str>,
+    rules: TerrainRules,
 ) -> Result<(), String> {
     use Operation::*;
     let items = &mut draft.layers.placements;
@@ -134,7 +136,42 @@ fn apply_one(
             .ok_or_else(|| format!("unknown manual placement {id}"))
     };
     match op {
-        Sculpt { stroke } => sculpt(&mut draft.layers.terrain, *stroke)?,
+        Sculpt { stroke } => rules.brush(grid, &mut draft.layers.terrain, *stroke)?,
+        Grade {
+            area,
+            target,
+            feather,
+        } => rules.grade(grid, &mut draft.layers.terrain, area, *target, *feather)?,
+        PutRoute { route } => {
+            match draft
+                .routes
+                .binary_search_by_key(&route.id.as_str(), |r| r.id.as_str())
+            {
+                Ok(i) => draft.routes[i].clone_from(route),
+                Err(i) => draft.routes.insert(i, route.clone()),
+            }
+        }
+        RemoveRoute { id } => {
+            let i = draft
+                .routes
+                .binary_search_by_key(&id.as_str(), |r| r.id.as_str())
+                .map_err(|_| format!("unknown route {id}"))?;
+            draft.routes.remove(i);
+        }
+        SetMaterial {
+            area,
+            material,
+            strength,
+        } => {
+            let paint = MaterialPaint {
+                material: material.clone(),
+                strength: *strength,
+            };
+            let edits = &mut biomes(draft)?.edits;
+            for p in area.points(grid)? {
+                edits.materials.insert(p, paint.clone());
+            }
+        }
         Add { item } => {
             if find(&item.id).is_ok() {
                 return Err(format!("duplicate placement {}", item.id));
@@ -230,14 +267,14 @@ pub fn apply(
     grid: &Grid,
     original: Option<&BiomeMap>,
     operations: &[Operation],
-    sculpt: impl Fn(&mut Vec<Sample>, Stroke) -> Result<(), &'static str>,
+    rules: TerrainRules,
 ) -> Result<WorldSource, String> {
     let mut instances = Instances {
         base: original,
         index: None,
     };
     for (index, op) in operations.iter().enumerate() {
-        apply_one(op, &mut draft, grid, &mut instances, &sculpt)
+        apply_one(op, &mut draft, grid, &mut instances, rules)
             .map_err(|e| format!("operation {index}: {e}"))?;
     }
     draft

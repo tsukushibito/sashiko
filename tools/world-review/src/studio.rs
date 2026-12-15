@@ -5,6 +5,7 @@ mod input;
 mod layout;
 mod local;
 mod pictures;
+mod sections;
 mod survey;
 
 use crate::{
@@ -79,7 +80,10 @@ pub enum Action {
     Home,
     Overview,
     Layers,
-    Layer(usize),
+    Layer(crate::ReviewLayer),
+    Sections,
+    SectionMove(i32),
+    SectionAt(Option<u8>),
     Jump,
     Terrain,
     Capture,
@@ -117,6 +121,7 @@ enum Modal {
     Placement,
     Generated,
     Layers,
+    Sections,
     Rework,
     Confirm,
     Replace,
@@ -153,6 +158,7 @@ pub struct Scene {
 
 pub struct Desk {
     survey: Option<survey::Survey>,
+    sections: Option<sections::Sections>,
     review: Review,
     backend: String,
     local: Local,
@@ -251,11 +257,12 @@ impl Desk {
         if let Some(k) = edit {
             selection.keys.insert(k.to_owned());
         }
+        let layers = review.layers(review.data.base)?;
         let mut desk = Self {
-            survey: review
-                .layers(review.data.base)?
+            sections: None,
+            survey: layers
                 .biomes
-                .map(survey::Survey::new),
+                .map(|map| survey::Survey::new(map, layers.routes)),
             review,
             backend,
             local,
@@ -452,7 +459,7 @@ impl Desk {
             .retain(|k| self.review.data.instructions.contains_key(k));
         if matches!(
             self.modal,
-            Some(Modal::Confirm | Modal::Replace | Modal::Rework)
+            Some(Modal::Confirm | Modal::Replace | Modal::Rework | Modal::Sections)
         ) {
             self.close_modal();
         }

@@ -58,6 +58,12 @@ pub struct Note {
 pub struct Target {
     #[serde(flatten)]
     pub subject: Subject,
+    /// Kept separately from the area mask. Disconnected and erased pieces
+    /// are never silently connected through sky or another selected object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<Vec<[f64; 3]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
     pub uncertain: bool,
     pub visible_share: f64,
     pub manual_candidates: Vec<String>,
@@ -354,6 +360,40 @@ impl Frame {
         self.projection.world_at([x, y], z)
     }
 
+    fn path_pieces(&self, note: &Note, selected: &[bool]) -> Vec<Vec<[f64; 3]>> {
+        let mut paths = Vec::new();
+        for stroke in note.strokes.iter().filter(|s| s.tool == Tool::Path) {
+            let mut piece = Vec::new();
+            let mut previous = None;
+            for pair in stroke.points.windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                let n = a[0].abs_diff(b[0]).max(a[1].abs_diff(b[1])).max(1);
+                for j in 0..=n {
+                    let p = std::array::from_fn(|k| {
+                        ((f64::from(a[k]) * f64::from(n - j) + f64::from(b[k]) * f64::from(j))
+                            / f64::from(n))
+                        .round() as u32
+                    });
+                    if previous == Some(p) {
+                        continue;
+                    }
+                    previous = Some(p);
+                    if selected[(p[1] * self.image.size[0] + p[0]) as usize]
+                        && let Some(world) = self.ground(p)
+                    {
+                        piece.push(world);
+                    } else if !piece.is_empty() {
+                        paths.push(std::mem::take(&mut piece));
+                    }
+                }
+            }
+            if !piece.is_empty() {
+                paths.push(piece);
+            }
+        }
+        paths
+    }
+
     pub fn select(&self, note: &Note, masked_kinds: &[&str]) -> Result<Annotation> {
         let mut mask = vec![0; self.labels.len()];
         for mark in &note.strokes {
@@ -446,6 +486,12 @@ impl Frame {
             .map(|p| item(p.0).id.clone())
             .collect();
         let target = Target {
+            paths: if key == 1 {
+                self.path_pieces(note, &selected)
+            } else {
+                Vec::new()
+            },
+            route: None,
             generated_candidates: ranked
                 .iter()
                 .filter(|p| usize::from(p.0) >= start)
@@ -505,6 +551,24 @@ fn overlay(size: [u32; 2], mask: &[u8], selected: &[bool], strokes: &[Mark]) -> 
                 segment(size, [x, y], [x, y], radius, |i| set(i, color));
             }
         } else if stroke.tool == Tool::Path && stroke.points.len() > 1 {
+            for (i, &p) in stroke.points.iter().enumerate() {
+                if mask[(p[1] * w + p[0]) as usize] == 0 {
+                    continue;
+                }
+                let end = i == 0 || i + 1 == stroke.points.len();
+                if end || i % 12 == 0 {
+                    segment(size, p, p, if end { 5 } else { 2 }, |j| {
+                        set(
+                            j,
+                            if i == 0 {
+                                [80, 255, 187, 255]
+                            } else {
+                                [255, 206, 96, 255]
+                            },
+                        )
+                    });
+                }
+            }
             let [a, b] = stroke.points[stroke.points.len() - 2];
             let angle = (y as f32 - b as f32).atan2(x as f32 - a as f32);
             for t in [angle - 0.52, angle + 0.52] {

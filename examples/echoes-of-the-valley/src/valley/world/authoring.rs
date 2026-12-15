@@ -1,0 +1,267 @@
+//! End-to-end CPU tests for the Valley adapter. Test fixtures are also used
+//! by the opt-in desktop test for the same project.
+use crate::{Game, Input, Progress};
+use crate::{
+    review::{checkout, project},
+    valley::world,
+};
+use sashiko::asset::world::{Layers, WorldSource};
+use sashiko::math::Vec3;
+use sashiko_world_review::{Operation, storage::Stage};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
+
+pub(crate) fn road(z: f32) -> Operation {
+    serde_json::from_value(serde_json::json!({
+        "op":"put_route","route":{"id":"east-path","material":"sand","shoulder":4.,
+        "section":{"kind":"road","max_grade":0.15},
+        "points":[{"xz":[24.,z],"y":3.,"width":6.},{"xz":[50.,z],"y":2.5,"width":7.},
+                  {"xz":[82.,z],"y":0.5,"width":5.}]}
+    }))
+    .unwrap()
+}
+
+pub(crate) fn river(z: f32) -> Operation {
+    serde_json::from_value(serde_json::json!({
+        "op":"put_route","route":{"id":"brook","material":"rock","shoulder":5.,
+        "section":{"kind":"river","depth":1.2,"speed":0.9},
+        "points":[{"xz":[20.,z],"y":1.0,"width":6.},{"xz":[49.,z-6.],"y":0.3,"width":8.},
+                  {"xz":[80.,z],"y":-1.5,"width":6.}]}
+    }))
+    .unwrap()
+}
+
+/// Walk the real motor over the regional seam after reopening the cooked
+/// generation. Wait for streaming without advancing the input or game clock.
+pub(crate) fn walk(layout: crate::valley::Layout, z: f32) -> io::Result<()> {
+    let mut game = Game::new(Progress::default());
+    game.player = Vec3::new(26., layout.height(26., z), z);
+    game.world
+        .set_layout(layout)
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let begin = Instant::now();
+    let mut frames = 0;
+    while game.player.x() < 79. {
+        if !game.tick(Input {
+            walk: [1., 0.],
+            ..Input::default()
+        }) {
+            std::thread::yield_now();
+        } else {
+            frames += 1;
+            let p = game.player;
+            let floor = game.world.layout().height(p.x(), p.z());
+            assert!(
+                (p.y() - floor).abs() < 0.10 && (p.z() - z).abs() < 0.3,
+                "left road at {p:?}, floor {floor}"
+            );
+        }
+        assert!(
+            frames < 1800 && begin.elapsed() < Duration::from_secs(20),
+            "walk stalled at {:?}",
+            game.player
+        );
+    }
+    eprintln!("walked {} fixed ticks to {:?}", frames, game.player);
+    Ok(())
+}
+
+#[test]
+fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
+    let project = checkout();
+    let tmp = Stage::new(&std::env::temp_dir())?;
+    let root = tmp.path();
+    let compile = |name: &str, source: &std::path::Path, ops: &[Operation]| {
+        let start = Instant::now();
+        let report = project.compile(source, &root.join(name), ops)?;
+        eprintln!(
+            "{name}: {:?} {} samples {}",
+            start.elapsed(),
+            report.samples,
+            report.revision
+        );
+        Ok::<_, io::Error>(report.revision)
+    };
+    let base = compile("base", &project.source(), &[])?;
+    let both = compile("both", &project.source(), &[road(190.), river(158.)])?;
+    let assets = root.join("both");
+    let source = assets.join("source");
+    // The headless project only needs the catalog of trunk radii. The GPU
+    // review runs this walk with the actual cooked prototypes.
+    let prototypes = crate::valley::trees::sample_prototypes();
+    std::fs::write(
+        assets.join("trees.json"),
+        serde_json::to_vec(&serde_json::json!({"version":1, "prototypes":prototypes}))?,
+    )?;
+    let (revision, layout) = world::open(&assets)?;
+    assert_eq!(revision, both);
+    let land = layout.landscape.as_ref().unwrap();
+    let routes = land.routes.as_ref().unwrap();
+    let water = routes.water([49., 152.], layout.height(49., 152.)).unwrap();
+    assert!(water.depth > 0.9 && water.velocity[0] > 0.);
+    for (p, slot) in [([50., 190.], 0), ([50., 152.], 1)] {
+        assert!(land.map.sample(p).unwrap().material(slot).unwrap() > 0.95);
+    }
+    for i in 0..25 {
+        for g in land.map.generated([i % 5, i / 5]) {
+            assert!(!routes.at(g.xz).is_some_and(|(_, hit)| hit.weight >= 1.));
+        }
+    }
+    walk(layout, 190.)?;
+    let draft = WorldSource::read(&source, &project.grid, project.limits)?;
+    assert!(draft.layers.terrain.is_empty());
+    let item = serde_json::from_str(
+        r#"{"op":"add","item":{"id":"wall","kind":"boulder","x":50,"z":190,"scale":1,"turn":0}}"#,
+    )?;
+    assert!(
+        project
+            .compile(&source, &root.join("invalid"), &[item])
+            .is_err()
+    );
+    let moved = compile("moved", &source, &[river(150.), road(196.)])?;
+    assert_ne!(moved, both);
+    let snapshot = Layers::open(&root.join("moved/world"), &project.grid, project.limits)?;
+    let lines = snapshot.layers.routes.unwrap();
+    assert!(lines.water([49., 152.], -10.).is_none());
+    let restored = compile(
+        "restored",
+        &root.join("moved/source"),
+        &["east-path", "brook"].map(|id| Operation::RemoveRoute { id: id.into() }),
+    )?;
+    assert_eq!(base, restored);
+    Ok(())
+}
+
+#[test]
+fn flow_edits_and_deletion_use_stable_ids_and_the_selected_generation() -> io::Result<()> {
+    use sashiko::asset::world::route::Section;
+    use sashiko_world_review::{
+        Decision, Mark, Mode, Note, Proposal, Review, Scope, Tool,
+        survey::{ProfileQuery, SurveyQuery},
+    };
+    let temp = Stage::new(&std::env::temp_dir())?;
+    let mut p = project(temp.path().canonicalize()?);
+    let assets = p.root.join("game");
+    // Install an already authored stream in a private copy, without opening
+    // a GPU window or changing the example sources or active game.
+    p.compile(&checkout().source(), &assets, &[river(158.)])?;
+    std::fs::create_dir_all(&p.game)?;
+    std::fs::rename(assets.join("source"), p.source())?;
+    p.viewpoint.extent = [480, 320];
+    let mut r = Review::create(&p, &assets, &Review::inbox(&assets)?, "水流を調整")?;
+    let dir = p.root.join("overview");
+    let mut view = p.viewpoint;
+    view.overhead = true;
+    view.layer = sashiko_world_review::ReviewLayer::Routes;
+    r.overview(view, "vulkan", None, &dir)?;
+    let frame = r.capture(r.data.revision, &[dir.join("0000")])?;
+    let note = Note {
+        frame,
+        text: "この川を調整".into(),
+        mode: Mode::Terrain,
+        strokes: vec![Mark {
+            tool: Tool::Pin,
+            points: vec![[270, 254]],
+            radius: 1,
+        }],
+        ..Default::default()
+    };
+    let first = r.annotate(r.data.revision, note.clone(), None)?;
+    assert_eq!(
+        r.data.instructions[&first].target.route.as_deref(),
+        Some("brook")
+    );
+    let mut route = r.route_source(r.data.base)?.remove(0);
+    let Section::River { speed, .. } = &mut route.section else {
+        panic!("expected a river")
+    };
+    *speed = 2.;
+    let proposal = |op| Proposal {
+        summary: "小川".into(),
+        operations: vec![op],
+        requires: vec![],
+        reason: String::new(),
+    };
+    r.propose(
+        r.data.revision,
+        &first,
+        proposal(Operation::PutRoute { route }),
+    )?;
+    let candidate = r.chosen(Scope::Candidate)?;
+    assert_ne!(candidate.revision, r.data.base);
+    let change = candidate.earthworks.as_ref().unwrap();
+    assert!(!change.cells.is_empty());
+    assert_eq!((change.cut_m3, change.fill_m3), (0., 0.));
+    let q = SurveyQuery {
+        points: vec![[49., 152.]],
+        ..Default::default()
+    };
+    let point = r.survey(candidate.revision, q.clone())?.points.remove(0);
+    assert_eq!(point.route.as_deref(), Some("brook"));
+    let velocity = point.water.unwrap().velocity;
+    assert!((velocity[0].hypot(velocity[1]) - 2.).abs() < 0.001);
+    let mut profile = ProfileQuery {
+        route: Some("brook".into()),
+        across_at: Some(29.),
+        half_width: Some(9.),
+        spacing: Some(0.1),
+        ..Default::default()
+    };
+    let cross = r.profile(candidate.revision, &profile)?;
+    assert_eq!(cross.samples.len(), 181);
+    assert_eq!(cross.samples.last().unwrap().distance, 18.);
+    assert!(cross.samples.windows(2).all(|p| p[0].xz != p[1].xz));
+    assert!(cross.samples[0].water.is_none());
+    assert!(
+        cross
+            .samples
+            .iter()
+            .any(|p| p.water.is_some_and(|level| level > p.after))
+    );
+    profile.across_at = Some(99.);
+    assert!(r.profile(candidate.revision, &profile).is_err());
+    let second = r.annotate(r.data.revision, note, None)?;
+    let mut remove = proposal(Operation::RemoveRoute { id: "brook".into() });
+    let rev = r.data.revision;
+    assert!(
+        r.propose(rev, &second, remove.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("both edit")
+    );
+    assert_eq!(r.reload()?.data.revision, rev);
+    remove.requires.push(first.clone());
+    remove.reason = "流速案の後に取り除く".into();
+    r.propose(rev, &second, remove)?;
+    let deleted = r.chosen(Scope::Candidate)?.revision;
+    let longitudinal = ProfileQuery {
+        route: Some("brook".into()),
+        ..Default::default()
+    };
+    let original_line = r.profile(deleted, &longitudinal)?;
+    assert!(original_line.samples.iter().all(|p| p.water.is_none()));
+    assert!(
+        original_line
+            .samples
+            .iter()
+            .any(|p| (p.after - p.before).abs() > 0.5)
+    );
+    assert!(
+        r.decide(
+            r.data.revision,
+            &[(second, Decision::Accepted, String::new())]
+        )
+        .is_err()
+    );
+    r.decide(
+        r.data.revision,
+        &[(first, Decision::Accepted, String::new())],
+    )?;
+    r.preview(r.data.revision)?;
+    let approved = r.chosen(Scope::Preview)?.revision;
+    assert!(r.survey(approved, q)?.points[0].water.is_some());
+    assert_eq!(p.verify(&assets.join("world"))?, r.data.base);
+    Ok(())
+}

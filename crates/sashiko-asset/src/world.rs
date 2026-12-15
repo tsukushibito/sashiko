@@ -18,6 +18,7 @@ pub use cook::WorldSource;
 #[cfg(feature = "world-cook")]
 pub mod biome;
 mod habitat;
+pub mod route;
 mod scatter;
 pub use scatter::{Generated, RuleInfo};
 mod surface;
@@ -39,6 +40,30 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Inclusive lattice coordinates including the world's last shared edge.
+    pub fn lattice_bounds(&self) -> io::Result<[[i16; 2]; 2]> {
+        let step = i64::from(self.step_m);
+        if step == 0
+            || self.region_m == 0
+            || !self.region_m.is_multiple_of(self.step_m)
+            || self.dimensions.contains(&0)
+        {
+            return Err(invalid("invalid terrain grid spacing"));
+        }
+        let mut bounds = [[0; 2]; 2];
+        for (i, origin) in self.origin.map(i64::from).into_iter().enumerate() {
+            let end = origin + i64::from(self.dimensions[i]) * i64::from(self.region_m);
+            if origin % step != 0 {
+                return Err(invalid("terrain grid is not aligned to its sample spacing"));
+            }
+            for (bound, value) in bounds.iter_mut().zip([origin, end]) {
+                bound[i] = i16::try_from(value / step)
+                    .map_err(|_| invalid("terrain outside sample coordinates"))?;
+            }
+        }
+        Ok(bounds)
+    }
+
     pub fn owner(&self, point: [i16; 2], terrain: bool) -> io::Result<[u16; 2]> {
         let mut cell = [0; 2];
         let scale = if terrain { self.step_m } else { 1 };
@@ -84,6 +109,7 @@ pub type Sample = ([i16; 2], i16);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layers {
     pub terrain: Vec<Sample>,
+    pub routes: Option<std::sync::Arc<route::Routes>>,
     pub placements: Vec<Placement>,
     pub biomes: Option<std::sync::Arc<BiomeMap>>,
 }
@@ -162,6 +188,13 @@ impl Layers {
         }
         let mut seen = BTreeSet::new();
         let mut layers = Self::default();
+        if let Some(hash) = index.routes {
+            let data = bounded(&path.join("routes.json"), route::BYTE_LIMIT)?;
+            if Digest::of(&data) != hash {
+                return Err(invalid("damaged route data"));
+            }
+            layers.routes = Some(route::Routes::decode(&data, expected)?.into());
+        }
         let mut map = index
             .biomes
             .map(|profile| BiomeMap::allocate(expected, profile))
@@ -300,6 +333,8 @@ struct Index {
     grid: Grid,
     biomes: Option<habitat::Profile>,
     pages: Option<Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    routes: Option<Digest>,
     chunks: Vec<Chunk>,
 }
 

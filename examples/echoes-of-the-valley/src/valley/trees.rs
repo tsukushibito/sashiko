@@ -149,6 +149,13 @@ impl Forest {
 }
 
 #[cfg(test)]
+pub(super) fn sample_prototypes() -> Vec<serde_json::Value> {
+    (0..COUNT)
+        .map(|i| serde_json::json!({"key":key(i).1,"radius":0.04}))
+        .collect()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -180,9 +187,7 @@ mod tests {
     }
     #[test]
     fn wrong_order_and_bad_colliders_fail_at_load() {
-        let mut rows: Vec<_> = (0..COUNT)
-            .map(|i| serde_json::json!({"key":key(i).1,"radius":0.04}))
-            .collect();
+        let mut rows = sample_prototypes();
         let parse = |rows: &[serde_json::Value]| {
             Catalog::parse(
                 &serde_json::to_vec(&serde_json::json!({"version":1,"prototypes":rows})).unwrap(),

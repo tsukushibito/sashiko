@@ -3,6 +3,7 @@
 mod dialog;
 mod inspector;
 mod map;
+mod sections;
 mod viewport;
 use map::map_margins;
 

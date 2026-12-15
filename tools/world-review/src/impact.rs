@@ -34,7 +34,11 @@ impl Impact {
                 if let EditKey::Scatter(rule) | EditKey::Density(rule, _) = key {
                     result.by_rule.entry(rule.to_owned()).or_default();
                 }
-                if let EditKey::Biome(p) | EditKey::Environment(_, p) | EditKey::Density(_, p) = key
+                if let EditKey::Biome(p)
+                | EditKey::Environment(_, p)
+                | EditKey::Density(_, p)
+                | EditKey::Grade(p)
+                | EditKey::Material(p) = key
                     && edited.insert(p)
                 {
                     result.cells.insert(grid.owner(p, true)?);

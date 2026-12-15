@@ -158,6 +158,79 @@ fn strokes_selection_corrections_and_frame_identity() {
 }
 
 #[test]
+fn directed_strokes_keep_order_without_bridging_erased_pixels_or_sky() {
+    let (_tmp, mut review) = fixture();
+    let mut n = note();
+    n.strokes = serde_json::from_value(json!([
+        {"type":"path","points":[[82,48],[62,48],[42,48]]},
+        {"type":"erase","points":[[62,48]],"radius":3},
+        {"type":"path","points":[[44,9],[46,1],[51,9]]}
+    ]))
+    .unwrap();
+    let id = review.annotate(2, n, None).unwrap();
+    let saved = review.reload().unwrap();
+    let paths = &saved.data.instructions[&id].target.paths;
+    assert_eq!(paths.len(), 4);
+    for p in &paths[..2] {
+        assert!(p.windows(2).all(|pair| pair[0][0] > pair[1][0]));
+    }
+    assert!(paths[0].last().unwrap()[0] > paths[1][0][0]);
+    assert!(paths[2].first().unwrap()[1] > paths[2].last().unwrap()[1]);
+    assert!(paths[3].first().unwrap()[1] < paths[3].last().unwrap()[1]);
+}
+
+#[test]
+fn survey_and_profile_measure_the_chosen_cook_without_changing_the_review() {
+    use sashiko_world_review::survey::{ProfileQuery, SurveyQuery};
+    let (_tmp, mut r) = fixture();
+    let id = propose(
+        &mut r,
+        r#"{"op":"grade","area":{"shape":"circle","center":[58,190],"radius":7},
+        "target":{"shape":"plane","origin":[58,190],"y":2,"slope":[0.1,0]},"feather":3}"#,
+    );
+    let candidate = r.data.candidate.as_ref().unwrap();
+    assert_eq!(candidate.instructions, [id]);
+    let rev = candidate.revision;
+    let impact = candidate.earthworks.as_ref().unwrap();
+    assert!(!impact.cells.is_empty() && impact.cut_m3 + impact.fill_m3 > 0.);
+    let query = SurveyQuery {
+        points: vec![[58., 190.], [46., 190.]],
+        ..Default::default()
+    };
+    let base = r.survey(r.data.base, query.clone()).unwrap();
+    let changed = r.survey(rev, query).unwrap();
+    assert_eq!(base.points[1].manual, ["marker"]);
+    let point = changed.points[0].terrain;
+    assert!((point.y - 2.).abs() < 0.01);
+    assert!((point.slope_deg - 0.1f32.atan().to_degrees()).abs() < 0.3);
+    assert!((point.normal[1] - 1. / 1.01f32.sqrt()).abs() < 0.005);
+    let mut line: ProfileQuery =
+        serde_json::from_value(json!({"line":[[54,190],[58,190],[62,190]],"spacing":1})).unwrap();
+    let profile = r.profile(rev, &line).unwrap();
+    assert_eq!(profile.samples.len(), 9);
+    assert_eq!(profile.samples[4].after, point.y);
+    assert_eq!(profile.samples[4].before, base.points[0].terrain.y);
+    for spacing in [0., 0.00001] {
+        line.spacing = Some(spacing);
+        assert!(r.profile(rev, &line).is_err());
+    }
+    assert!(
+        r.survey(
+            rev,
+            SurveyQuery {
+                points: vec![[-270., 0.]],
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    line.line[1] = [0., 300.];
+    line.spacing = Some(2000.);
+    assert!(r.profile(rev, &line).is_err());
+    assert_eq!(r.data.revision, r.reload().unwrap().data.revision);
+}
+
+#[test]
 fn partial_selection_is_rebuilt_and_stale_changes_rejected() {
     let (_tmp, mut r) = fixture();
     let hill = propose(&mut r, HILL);
@@ -569,7 +642,10 @@ mod studio {
         assert!(!pose.overhead && (pose.eye[0] - xz[0]).abs() < 0.01);
         assert_eq!(d.snapshot().text, "この生成物の周囲を空ける");
         act(&mut d, Action::Layers);
-        act(&mut d, Action::Layer(6));
+        act(
+            &mut d,
+            Action::Layer(sashiko_world_review::ReviewLayer::Environment(0)),
+        );
         assert_eq!(
             d.scene().pose.layer,
             sashiko_world_review::ReviewLayer::Environment(0)

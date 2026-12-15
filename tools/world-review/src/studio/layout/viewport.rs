@@ -186,7 +186,29 @@ impl Desk {
                     true,
                 );
             }
+            let has_route = s.routes.is_some()
+                || self
+                    .review
+                    .chosen(self.scope)
+                    .ok()
+                    .and_then(|v| v.earthworks.as_ref())
+                    .is_some_and(|w| !w.routes.is_empty())
+                || self
+                    .target
+                    .as_ref()
+                    .is_some_and(|v| v.paths.iter().any(|line| line.len() >= 2));
             let mut left_edge = x + 228.;
+            if w >= if jump { 425. } else { 300. } {
+                button(
+                    ui,
+                    R(x + 217., top, 64., 29.),
+                    A::Sections,
+                    Role::Button,
+                    "断面",
+                    has_route,
+                );
+                left_edge += 69.;
+            }
             let right_edge = x + w - if jump { 137. } else { 12. };
             if layer == crate::ReviewLayer::Surface {
                 if right_edge - left_edge > 176. {

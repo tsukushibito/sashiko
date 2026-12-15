@@ -2,7 +2,7 @@
 use super::{Layout, MAX_PLACEMENTS, layout};
 use sashiko::asset::{
     Digest,
-    world::{Grid, Layers, Limits},
+    world::{Grid, Layers, Limits, route::Routes},
 };
 use sashiko::asset::{
     vt::{LayerStack, PageKey, PageProducer, RuntimeLayer},
@@ -16,6 +16,7 @@ pub struct Landscape {
     #[cfg(feature = "review")]
     diagnostic: bool,
     pub revision: Digest,
+    pub routes: Option<Arc<Routes>>,
     pub map: Arc<BiomeMap>,
     pub pages: LayerStack,
     pub peak: Population,
@@ -171,6 +172,7 @@ fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
             #[cfg(feature = "review")]
             diagnostic: false,
             revision: snapshot.revision,
+            routes: snapshot.layers.routes.clone(),
             peak,
             map: map.clone(),
             trees: super::trees::Forest::load(map, assets)?,
@@ -179,6 +181,9 @@ fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
     }
     Ok(layout)
 }
+
+#[cfg(feature = "review-cli")]
+pub use layout::TERRAIN_RULES;
 
 pub fn grid() -> Grid {
     Grid {
@@ -203,10 +208,13 @@ pub fn open(assets: &Path) -> io::Result<(Digest, Layout)> {
 
 #[cfg(feature = "review-cli")]
 pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
-    struct ValleyFields(Layout);
+    struct ValleyFields(Layout, Option<Arc<Routes>>);
     impl sashiko::asset::world::biome::EnvironmentProvider for ValleyFields {
         fn elevation(&self, [x, z]: [f32; 2]) -> f32 {
             self.0.height(x, z)
+        }
+        fn routes(&self) -> Option<&Routes> {
+            self.1.as_deref()
         }
         fn allows(
             &self,
@@ -242,9 +250,23 @@ pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
             }
         }
     }
-    let mut layers = source.layers.clone();
+    let mut layers = layout::TERRAIN_RULES.bake(&grid(), source)?;
+    if let Some(routes) = &layers.routes {
+        if source.biomes.is_none() {
+            return Err(io::Error::other("valley routes require terrain materials"));
+        }
+        for item in &layers.placements {
+            if let Some((line, _)) = routes.at([item.x.into(), item.z.into()]) {
+                return Err(io::Error::other(format!(
+                    "route {} conflicts with manual placement {}",
+                    line.id(),
+                    item.id
+                )));
+            }
+        }
+    }
     if let Some(biomes) = &source.biomes {
-        let fields = ValleyFields(Layout::from_layers(&layers)?);
+        let fields = ValleyFields(Layout::from_layers(&layers)?, layers.routes.clone());
         let paging = biomes
             .catalog
             .paging
@@ -294,12 +316,15 @@ pub fn edit(
         &grid(),
         original,
         operations,
-        Layout::edit_terrain,
+        layout::TERRAIN_RULES,
     )
     .map_err(io::Error::other)?;
     Layout::from_layers(&result.layers)?;
     Ok(result)
 }
+
+#[cfg(all(test, feature = "review-cli"))]
+pub(crate) mod authoring;
 
 #[cfg(all(test, feature = "review-cli"))]
 mod tests {
@@ -315,6 +340,7 @@ mod tests {
 
     fn edit(base: &Layers, operations: &[Operation]) -> io::Result<Layers> {
         let source = sashiko::asset::world::WorldSource {
+            routes: Vec::new(),
             layers: base.clone(),
             biomes: None,
         };

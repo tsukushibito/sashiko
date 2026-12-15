@@ -163,7 +163,7 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 ### ワールドレビューで Codex に修正を依頼する
 
-**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では地形、手置き、生成した木・岩・低木の個体、草花の密度、バイオームや散布の規則を変更できます。
+**人が撮影して指示を残し、Codex が案を作り、人が採用分を確認して確定します。** 「残響の谷」では[地形の造成・道・川](#terrain-routes)、手置き、生成した木・岩・低木の個体、草花の密度、バイオームや散布の規則を変更できます。
 
 #### Windows で開く
 
@@ -185,7 +185,7 @@ python -B tools/echoes/prepare.py $run
 |---|---|
 | 外観を整える | 「外観」でグラファイト・ライト・インディゴと、角丸・直角の枠線付きスタイルを選べます。左右の境界をドラッグして幅を変え、左の保存視点や右の指示一覧は折りたためます。右の入力欄はどの表示でも使えます。設定は次回も有効です。 |
 | 位置を決める | 中央の「3D」で右ドラッグで見回し、WASD で移動、Q/E で下降・上昇、Shift で加速します。ホイールで画角を調整し、Home で基準視点に戻ります。T で地形だけの表示と景観込みの表示を切り替えます。 |
-| 分布を見る | 「俯瞰」で全域を開き、レイヤーからバイオーム、境界の混合度、地表材質、生成密度、上書き、各環境値を選びます。点は生成物と手置きです。地図上に印を付けて「地点を 3D で」を押すと、その場所の地表を見渡せます。3D のレイヤーも同じ一覧で切り替えます。 |
+| 分布を見る | 「俯瞰」で全域を開き、レイヤーからバイオーム、境界の混合度、地表材質、生成密度、上書き、各環境値、保護区域、道と川、水深を選びます。点は生成物と手置きです。地図上に印を付けて「地点を 3D で」を押すと、その場所の地表を見渡せます。3D のレイヤーも同じ一覧で切り替えます。 |
 | 視点を残す | 基準の 3D で「ピン」「経路」「ブラシ」を選び、左クリックまたはドラッグするとその視点を撮影し、最初の印を静止画に残します。Space で先に撮影することもできます。左のサムネイルから保存視点を呼び出せます。 |
 | 指示を付ける | 静止画はホイールで拡大・縮小、中ドラッグで移動します。太さの変更、消しゴム、Ctrl+Z／Ctrl+Y で印を調整します。右の対象と輪郭を確認し、日本語の指示を入力して Ctrl+Enter で保存します。別々に採否を決めたい指示は「＋ 新規」で分けます。 |
 | 対象を補正する | 「自動」で要確認になったら、木の奥の斜面には「地形」、手置きの物には「手置き」、木や岩の個体には「生成物」で ID を指定します。草と花は「地形」で範囲を指定します。遠景や空などには「画像」を使います。 |
@@ -218,6 +218,60 @@ $r = & $tool show $review | ConvertFrom-Json
 | 移動 | `{"op":"move","id":"rock-01","x":56,"z":189}`。必要なら `scale` と `turn` を加えます。区画を越えても ID は同じです。 |
 | 削除 | `{"op":"remove","id":"rock-01"}` |
 
+<a id="terrain-routes"></a>
+
+#### 指示線から道や川を作る
+
+**人は経路を描き、仕上がりを伝えます。** 例えば「キャンプの東に二人で並べる砂の道を通す」「道から見える場所に浅い小川を作る」を別の指示として残します。俯瞰または静止画で「地形」「経路」を選び、川は上流から下流に描きます。始点を緑、終点を黄色の矢印で示します。太さ、路肩、水深、残す木など、判断に必要な条件は本文に書きます。
+
+**Codex は基準版を調べ、指示ごとに提案します。** `show` の `instructions.I001.target.paths` は、地形に戻せた点を筆順に並べた `[[X,Y,Z],…]` の列を、途切れた部分ごとに分けたものです。空や消した部分を越えてつながず、俯瞰で位置を照合します。範囲指定には `grid_spans` を使います。`routes` は基準の制御点、`candidate.routes` と `preview.routes` は各案の制御点です。既存の経路は同じ ID で編集します。
+
+以下は谷を複製し、道の指示 I001 と小川の指示 I002 を保存した例です。数値はこの例の地形に合わせてあります。実際の案件では、対象の位置、既存の経路、材質名と保護区域を先に確認してください。
+
+```powershell
+$r = & $tool show $review | ConvertFrom-Json
+$r.instructions.I001.target.paths
+'{"points":[[24,190],[50,190],[82,190]],"area":{"shape":"circle","center":[49,152],"radius":8}}' |
+    & $tool survey $review --revision $r.revision --query -
+'{"line":[[20,158],[49,152],[80,158]],"spacing":1}' |
+    & $tool profile $review --revision $r.revision --query -
+
+@'
+[{"op":"put_route","route":{"id":"east-path","curve":"smooth","material":"sand","shoulder":4,
+  "section":{"kind":"road","max_grade":0.15},
+  "points":[{"xz":[24,190],"y":3,"width":6},{"xz":[50,190],"y":2.5,"width":7},{"xz":[82,190],"y":0.5,"width":5}]}}]
+'@ | & $tool propose $review --revision $r.revision --id I001 --ops - --summary "緩やかに下る砂の道"
+$r = & $tool show $review | ConvertFrom-Json
+@'
+[{"op":"put_route","route":{"id":"brook","material":"rock","shoulder":5,
+  "section":{"kind":"river","depth":1.2,"speed":0.9},
+  "points":[{"xz":[20,158],"y":1,"width":6},{"xz":[49,152],"y":0.3,"width":8},{"xz":[80,158],"y":-1.5,"width":6}]}}]
+'@ | & $tool propose $review --revision $r.revision --id I002 --ops - --summary "道の北に浅い小川"
+$r = & $tool show $review | ConvertFrom-Json
+& $tool check $review --revision $r.revision --scope candidate
+'{"route":"brook","across_at":29,"half_width":9,"spacing":0.25}' |
+    & $tool profile $review --revision $r.revision --scope candidate --query -
+& $tool compare $review --revision $r.revision
+```
+
+| 調べること | 読み方 |
+|---|---|
+| `survey` | `points` と `area` の片方または両方で 1〜8,192 点を照会します。標高、法線、傾斜角、曲率、最寄りの格子点の保護状態、地表材質、手置き、固定個体、規則別の生成数を返します。経路上では `route` と `projection`、水中では `water` に水位、水深と X/Z の流速ベクトルが入ります。 |
+| `profile` | 任意の折れ線 `line` または `route` の ID を指定します。経路の始点からの水平距離 `across_at` を付けると横断、外すと縦断です。`half_width` は横断の片側の長さ、`spacing` は測点の間隔です。基準と指定版を同じ位置で比較します。末端も含めるので、18 m を 0.1 m 間隔で測ると 181 点になります。 |
+| `check` | `samples` と `capacity` は地形の使用点数と上限です。`earthworks` は影響区画、格子点の高低差から概算した切土・盛土量、各経路の延長、最小幅、最大勾配、隣り合う測点の最大高低差、川の最小中心水深と警告を返します。歩きやすさはゲームでも確認してください。 |
+
+3 コマンドとも `--scope` は `base`（既定）、`candidate`（採用＋保留）、`preview`（採用分のみ）です。読み取りでも `show` で得た最新の `--revision` を指定します。`propose` が失敗した場合は、出力の ID、位置や理由を確認し、同じ指示の操作列を直します。採否や一括確定は依頼者が決めます。
+
+制御点の `width` は全幅、`shoulder` は片側のすり付け幅です。どちらも谷では 2 m 以上です。`curve` は `smooth`（既定）または `linear` です。道の `y` は路面標高、`max_grade` は上り下りの勾配の絶対値で、0.15 は 15 ％です。川の `y` は水位で、下流へ上げられません。`depth` は中心の目標水深、`speed` は流速の大きさ（m/s）です。変更時は `put_route` に全制御点を渡します。削除は `{"op":"remove_route","id":"brook"}` です。道と川の交差、橋、合流は扱いません。
+
+| その他の造成 | 操作例 |
+|---|---|
+| 平らな面、または一定勾配にする | `{"op":"grade","area":{"shape":"circle","center":[50,128],"radius":7},"target":{"shape":"plane","origin":[50,128],"y":2,"slope":[0.03,0]},"feather":5}`。`slope` は X/Z 方向に 1 m 進んだときの標高差です。省略すると水平になります。`feather` は選択範囲の内側で周囲となじませる幅です。 |
+| 凹凸をならす | `{"op":"grade","area":{"shape":"samples","grid_spans":[[64,24,26]]},"target":{"shape":"smooth","strength":0.5}}`。強さは 0〜1 です。 |
+| 地表を塗る | `{"op":"set_material","area":{"shape":"circle","center":[50,128],"radius":7},"material":"sand","strength":0.9}`。範囲の上書きを戻すには `clear_override` の `target` に `layer` が `material` の範囲を指定します。 |
+
+**人は「断面」と「比較」で採否を決めます。** 左右の矢印で道、川、指示線を切り替えます。縦断のほか、道・川の延長の 25・50・75 ％地点で横断を確認できます。黄は変更前、緑は変更後、青は水位です。「保護区域」「道と川」「水深 (m)」「標高 (m)」「傾斜 (°)」の分布を確かめ、通常の地表に戻して水面と岸のつながりを見ます。削除案は元の中心線で比較できます。[計算の範囲と制約](../design/open-world-action.md#terrain-routes)
+
 #### ゲーム独自のバイオームを作る
 
 谷の例では [カタログ](../../examples/echoes-of-the-valley/world/biomes/catalog.json) に素材と散布規則、同じフォルダーの各 JSON にバイオームを定義します。既存の材質と規則を使う場合は JSON を 1 ファイル追加できます。例えば `world/biomes/wet_forest.json` を次の内容にすると、[針葉樹林](../../examples/echoes-of-the-valley/world/biomes/forest.json) の気温条件、地表や草花を引き継いだ「湿潤林」ができます。
@@ -242,7 +296,7 @@ $r = & $tool show $review | ConvertFrom-Json
 | 目的 | 操作例 |
 |---|---|
 | 範囲を草原に寄せる | `{"op":"set_biome","biome":"grassland","strength":0.9,"area":{"shape":"circle","center":[-150,147],"radius":13}}`。強さは 0〜1 です。 |
-| 湿度を指定する | `{"op":"set_environment","field":"moisture","value":0.6,"area":{"shape":"samples","grid_spans":[[73,-76,-74],[74,-75,-74]]}}`。標高と傾斜は地形から決まるため `sculpt` を使います。 |
+| 湿度を指定する | `{"op":"set_environment","field":"moisture","value":0.6,"area":{"shape":"samples","grid_spans":[[73,-76,-74],[74,-75,-74]]}}`。標高と傾斜は地形から決まるため `sculpt` や `grade` を使います。 |
 | 草を半分にする | `{"op":"set_density","rule":"grass","multiplier":0.5,"area":{"shape":"circle","center":[-150,147],"radius":8}}`。倍率は 0〜100 で、候補の上限は規則で決まります。 |
 | 定義と規則を変える | `update_biome` に `id` と `definition`、`update_scatter` に `id` と `rule` を渡します。新しい ID は制作原本のカタログと定義で追加します。 |
 | 岩を残す、または除外する | `{"op":"pin_generated","id":"41369ddfd3e4e531"}` または `exclude_generated`。ID は例です。必ず指示の `target.instance.id` にある 16 桁の小文字の文字列を使います。 |

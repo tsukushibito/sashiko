@@ -23,6 +23,7 @@ pub fn project(root: PathBuf) -> Project {
         },
         grid: world::grid(),
         limits: world::LIMITS,
+        terrain: world::TERRAIN_RULES,
         edit: world::edit,
         bake: world::bake,
         positions: world::positions,

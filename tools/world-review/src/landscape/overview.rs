@@ -43,7 +43,7 @@ impl Sheet {
 pub fn write_overview(
     path: &Path,
     layers: &Layers,
-    reference: &BiomeMap,
+    (reference, rules): (&BiomeMap, sashiko::authoring::world::TerrainRules),
     revision: Digest,
     viewpoint: Viewpoint,
     backend: &str,
@@ -57,7 +57,13 @@ pub fn write_overview(
         .biomes
         .as_deref()
         .ok_or_else(|| invalid("バイオームをクックしてください"))?;
-    let colors = Colors::new(map, reference, viewpoint.layer)?;
+    let colors = Colors::new(
+        map,
+        reference,
+        viewpoint.layer,
+        rules,
+        layers.routes.as_deref(),
+    )?;
     let grid = map.grid();
     let [w, h] = viewpoint.extent;
     let n = (w as usize) * (h as usize);

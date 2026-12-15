@@ -20,10 +20,30 @@ pub(super) fn json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WorldSource {
     pub layers: Layers,
+    pub routes: Vec<route::Route>,
     pub biomes: Option<BiomeSource>,
 }
 
 impl WorldSource {
+    /// Read only the editable centre lines for the review handoff. A missing
+    /// file denotes an empty network, just as in the full source reader.
+    pub fn read_routes(root: &Path) -> io::Result<Vec<route::Route>> {
+        let path = root.join("routes.json");
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(invalid("expected regular routes.json")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && root.is_dir() => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        }
+        let mut routes: Vec<route::Route> =
+            serde_json::from_slice(&bounded(&path, route::BYTE_LIMIT)?)?;
+        routes.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        if routes.windows(2).any(|p| p[0].id == p[1].id) {
+            return Err(invalid("duplicate route ID"));
+        }
+        Ok(routes)
+    }
+
     /// Read sparse source directories. A missing layer means an empty layer.
     /// Reject unknown files so a typo cannot silently erase a region.
     pub fn read(root: &Path, grid: &Grid, limits: Limits) -> io::Result<Self> {
@@ -34,8 +54,13 @@ impl WorldSource {
         let mut layers = Layers::default();
         let mut edits = CellEdits::default();
         let mut has_catalog = false;
+        let mut routes = Vec::new();
         for entry in fs::read_dir(root)? {
             let entry = entry?;
+            if entry.file_name() == "routes.json" && entry.file_type()?.is_file() {
+                routes = Self::read_routes(root)?;
+                continue;
+            }
             if entry.file_name() == "biomes" && entry.file_type()?.is_dir() {
                 has_catalog = true;
                 continue;
@@ -106,7 +131,11 @@ impl WorldSource {
         } else {
             return Err(invalid("biome edits require a catalog"));
         };
-        Ok(Self { layers, biomes })
+        Ok(Self {
+            layers,
+            biomes,
+            routes,
+        })
     }
 
     pub fn write(&self, root: &Path, grid: &Grid, limits: Limits) -> io::Result<()> {
@@ -114,6 +143,9 @@ impl WorldSource {
         layers.check(grid, limits)?;
         fs::create_dir(root)?;
         json(&root.join("world.json"), grid)?;
+        if !self.routes.is_empty() {
+            json(&root.join("routes.json"), &self.routes)?;
+        }
         for (cell, data) in layers.partition(grid)? {
             let dir = root.join(format!("{}-{}", cell[0], cell[1]));
             fs::create_dir(&dir)?;
@@ -163,6 +195,7 @@ impl Layers {
     /// Caller must verify project-specific policy before publishing.
     pub fn cook(mut self, grid: &Grid, limits: Limits, output: &Path) -> io::Result<Digest> {
         self.check(grid, limits)?;
+        let routes = self.routes.take();
         let map = self.biomes.take();
         let mut cells = self.partition(grid)?;
         if map.is_some() {
@@ -184,6 +217,16 @@ impl Layers {
                 .map(|m| m.cook_surface(&folder))
                 .transpose()?
                 .flatten(),
+            routes: if let Some(routes) = routes {
+                let bytes = serde_json::to_vec(routes.as_ref())?;
+                if bytes.len() > route::BYTE_LIMIT {
+                    return Err(invalid("oversized route data"));
+                }
+                fs::write(folder.join("routes.json"), &bytes)?;
+                Some(Digest::of(&bytes))
+            } else {
+                None
+            },
             chunks: Vec::new(),
         };
         for (cell, data) in cells {
@@ -259,6 +302,7 @@ mod tests {
             placements: 2,
         };
         let layers = Layers {
+            routes: None,
             biomes: None,
             terrain: vec![([-1, 0], -20), ([0, 0], 15), ([8, 8], 1)],
             placements: vec![Placement {
@@ -272,6 +316,7 @@ mod tests {
         };
         let (first, second, source) = (root.join("one"), root.join("two"), root.join("source"));
         let draft = WorldSource {
+            routes: Vec::new(),
             layers: layers.clone(),
             biomes: None,
         };
