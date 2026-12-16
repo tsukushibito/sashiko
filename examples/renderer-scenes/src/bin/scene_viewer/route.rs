@@ -1,5 +1,8 @@
-use super::{backend, finish};
-use sashiko_asset::scene::{DisplayScene, PerspectiveView};
+use super::{
+    RuntimeConfig, Technique,
+    setup::{self, Display},
+};
+use sashiko_asset::scene::{PerspectiveView, SceneLoad};
 use sashiko_renderer::pipeline::PipelineResult;
 use std::{
     fs,
@@ -65,13 +68,14 @@ pub(super) enum Output<'a> {
     Reference,
     Display,
     Profile {
-        technique: &'a str,
+        technique: Technique,
         recipe: &'a Path,
         report: &'a Path,
         exposure: bool,
     },
 }
 pub(super) fn record(
+    api: RuntimeConfig,
     package: &Path,
     name: &str,
     path: &Path,
@@ -83,40 +87,22 @@ pub(super) fn record(
     }
     let route = Route::load(path)?;
     let extent = [1920, 1080];
-    use sashiko_renderer::pipeline::Technique;
-    let (mut scene, mut renderer) = match output {
+    let (display, technique) = match output {
         Output::Profile {
             technique, recipe, ..
         } => {
-            let technique = match technique {
-                "forward" => Technique::Forward,
-                "deferred" => Technique::Deferred,
-                _ => return Err("expected forward or deferred".into()),
-            };
-            let technique = super::capture_programs(package, technique, backend())?;
-            if recipe == Path::new("reference") {
-                DisplayScene::headless_with_programs(package, name, extent, backend(), technique)?
+            let display = if recipe == Path::new("reference") {
+                Display::Reference
             } else {
-                DisplayScene::headless_display(
-                    package,
-                    name,
-                    extent,
-                    backend(),
-                    technique,
-                    Some(recipe),
-                )?
-            }
+                Display::Game(Some(recipe))
+            };
+            (display, Some(technique))
         }
-        Output::Display => DisplayScene::headless_display(
-            package,
-            name,
-            extent,
-            backend(),
-            Default::default(),
-            None,
-        )?,
-        Output::Reference => DisplayScene::headless(package, name, extent, backend())?,
+        Output::Display => (Display::Game(None), None),
+        Output::Reference => (Display::Reference, None),
     };
+    let load = SceneLoad::open(package, name, extent)?;
+    let (mut scene, mut renderer) = setup::headless(api, package, load, display, technique)?;
     let profiling = matches!(output, Output::Profile { .. });
     renderer.set_capture_profiling(profiling)?;
     let mut samples = Vec::new();
@@ -130,7 +116,7 @@ pub(super) fn record(
         renderer.set_camera(view.camera);
         let mut frame = renderer.begin_frame()?;
         frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(fps)));
-        scene.draw(&mut frame)?;
+        setup::draw(&scene, &mut frame)?;
         let ticket = if matches!(output, Output::Profile { exposure: true, .. }) {
             frame.capture_with_exposure()?
         } else {
@@ -153,7 +139,7 @@ pub(super) fn record(
     if let Output::Profile { report, .. } = output {
         fs::write(report, serde_json::to_vec(&samples)?)?;
     }
-    finish(scene, renderer.into_runtime()?)
+    setup::finish(scene, renderer.into_runtime()?)
 }
 
 #[cfg(test)]

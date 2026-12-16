@@ -880,7 +880,7 @@ $vt = "target/release/vt-inspect.exe"
 
 Bistro の照度マップを調べる場合は、[標準シーンの手順](#standard-daylight)で
 ベイクまで済ませます。以下では `$package` が生成先の `bistro/scene` を指します。
-Vulkan だけの環境では上のビルドから `d3d12` を外します。
+Vulkan だけの環境では上のビルドから `d3d12` を外します。Windows で D3D12 だけを組み込む場合は `--no-default-features` を加えます。`--backend` を省略すると Vulkan が優先され、D3D12 単独構成では D3D12 が選ばれます。
 
 ```powershell
 & $vt --scene bistro --package $package --backend vulkan --capture --output "$out/bistro-vk"
@@ -1008,18 +1008,26 @@ python -B tools/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10
 target/release/scene-viewer.exe --api d3d12 build/tasks/sashiko-ief4.10/stream rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
-既存アプリが所有するWindowsウィンドウを `DisplayScene::window` に渡す。次のコードは作成済みイベントループの描画ハンドラーで使う公開APIを示す。`pose` はパッケージの名前付きビューまたはアプリから渡した `PerspectiveView`、`extent` はクライアント領域のピクセル寸法。
+既存アプリでは `SceneLoad::open(&package, "rock", extent)?` で初期データを読み込む。
+[`scene-viewer` の初期化例](../../examples/renderer-scenes/src/bin/scene_viewer/setup.rs)のように、アプリの Windows ウィンドウ、描画 API、`load.camera()`、`load.assets()` とシェーダーを使って `WindowRenderer` を作る。フレーム数は `load.frame_slots()` 以上を確保する。
+次の例は初期転送から描画までの流れを示す。`extent` はクライアント領域のピクセル寸法。
 
 ```rust
-let (mut scene, mut renderer) = DisplayScene::window(
-    &package, "rock", extent, window.clone(), backend,
-)?;
-let pose = scene.settings.views["rock"];
+let mut scene = load.upload(&mut renderer, WindowRenderer::load_surface_lighting)?;
+renderer.prepare_scene(scene.assets())?;
+
+// 描画イベントごとにアプリのカメラを適用する。
+let pose = scene.named_view();
 renderer.set_camera(pose.camera(extent, [0.02, 1500.0])?.camera);
-scene.advance_streaming(&mut renderer, &pose, extent[1], false)?;
+scene.advance_streaming(&mut renderer, &pose, extent, false)?;
 renderer.draw(|frame| {
     scene.select_lods(&pose, frame.scene_view().extent[1]);
-    scene.draw(frame)
+    if let Some(film) = scene.film_output(frame.scene_view()) {
+        frame.draw_film(scene.input(), film)?;
+    } else {
+        frame.draw_scene(scene.input(), 1.0)?;
+    }
+    Ok(())
 })?;
 ```
 
@@ -1487,6 +1495,19 @@ Bistroの全シーン以外の実行には、リポジトリに含まれる小�
 通常のCIでは、小さなCPU fixtureで準備APIとGraph構築を検証します。
 `scene-viewer` は Linux の Vulkan 構成と Windows の Vulkan・D3D12 構成でビルドします。
 ほかの入口は`crates/sashiko-renderer-core/examples/`にあり、試験や計測と共用するfixtureのRustコードは`crates/sashiko-renderer-core/fixtures/`にあります。
+
+`renderer-scenes` の既定は `scene-viewer,vulkan` です。Windows では `--features d3d12` で両 API を組み込み、`--api` で選べます。D3D12 だけを使う場合は次のようにします。
+
+```powershell
+cargo build --locked --release -p renderer-scenes --bin scene-viewer --no-default-features --features scene-viewer,d3d12
+```
+
+`scene-film` が追加するレイトレーシング撮影には Vulkan が必要です。
+[固定カメラの可視性試験](../../examples/renderer-scenes/tests/visibility.rs)は `SASHIKO_VISIBILITY_PACKAGE` にクック済み Landscape の overview パッケージを指定して実行します。
+
+```powershell
+cargo test --locked --release -p renderer-scenes --no-default-features --features scene-viewer,vulkan,development-validation --test visibility -- --ignored --test-threads=1
+```
 
 
 <a id="camera-display"></a>

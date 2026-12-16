@@ -1,5 +1,9 @@
 //! Opt-in native acceptance of the public virtual texture APIs.
-#![cfg(all(feature = "scene-viewer", not(target_arch = "wasm32")))]
+#![cfg(all(
+    feature = "scene-viewer",
+    not(target_arch = "wasm32"),
+    any(feature = "vulkan", all(windows, feature = "d3d12"))
+))]
 
 #[path = "virtual_textures/pbr.rs"]
 mod pbr;
@@ -254,6 +258,7 @@ fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
     validation::check_validation(rt)
 }
 
+#[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_pipelined() -> PipelineResult<()> {
@@ -345,6 +350,7 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     validation::check_validation(rt)
 }
 
+#[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_revisions() -> PipelineResult<()> {
@@ -357,6 +363,7 @@ fn d3d12_revisions() -> PipelineResult<()> {
     revisions(RuntimeConfig::D3D12(Default::default()))
 }
 
+#[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_cache() -> PipelineResult<()> {

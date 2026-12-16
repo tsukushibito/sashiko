@@ -1,6 +1,6 @@
 use super::{DisplayScene, PerspectiveView};
 use crate::{
-    BlobRef, ImageBlob, MaterialSlot, ObjectStore,
+    ImageBlob, MaterialSlot, ObjectStore,
     scene::{SceneStreaming, StreamDetail},
 };
 use glam::Vec3;
@@ -10,7 +10,7 @@ use sashiko_renderer::{
         program::SamplerDescriptor,
         runtime::{FrameId, ManagedImage, TextureUpload},
     },
-    material::{MaterialHandle, MaterialTextures},
+    material::{MaterialHandle, MaterialTextures, PbrParams},
     mesh::{MeshData, MeshHandle},
     pbr::Bounds,
     pipeline::{
@@ -19,6 +19,7 @@ use sashiko_renderer::{
     },
 };
 use std::{
+    collections::HashMap,
     sync::{Arc, Weak},
     task::Poll,
     thread::JoinHandle,
@@ -50,7 +51,7 @@ struct Section {
     center: Vec3,
     radius: f32,
 }
-struct Group {
+pub(super) struct Group {
     detail: StreamDetail,
     members: Vec<Member>,
     sections: Vec<Section>,
@@ -63,6 +64,30 @@ struct Group {
     owns_mesh: bool,
     retry: Option<Instant>,
 }
+
+impl Group {
+    pub(super) fn bounds_for(&self, fallback: Bounds) -> PipelineResult<Bounds> {
+        self.detail.bounds_for(fallback)
+    }
+
+    pub(super) fn placement(
+        &mut self,
+        object: usize,
+        center: Vec3,
+        diameter: f32,
+        mesh: MeshHandle,
+        material: MaterialHandle,
+    ) {
+        self.base = Some((mesh, material));
+        self.members.push(Member {
+            object,
+            center,
+            diameter,
+            near: false,
+        });
+    }
+}
+
 struct Resident {
     pair: Pair,
     buffers: Vec<BufferDesc>,
@@ -88,6 +113,8 @@ struct SharedTexture {
     cost: u64,
 }
 pub(super) struct Stream {
+    // Immutable fallback materials used to create streamed revisions.
+    materials: HashMap<MaterialHandle, PbrParams>,
     textures: Vec<SharedTexture>,
     groups: Vec<Group>,
     order: Vec<usize>,
@@ -124,7 +151,7 @@ pub(super) fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
 fn decode(
     store: &ObjectStore,
     detail: &StreamDetail,
-    base: [Option<BlobRef>; 4],
+    changed: [bool; 4],
     owns_mesh: bool,
     uploaded: [Option<Arc<ManagedImage>>; 4],
 ) -> PipelineResult<Decoded> {
@@ -176,7 +203,7 @@ fn decode(
     for slot in MaterialSlot::ALL {
         let i = slot.index();
         if uploaded[i].is_none()
-            && detail.images[i] != base[i]
+            && changed[i]
             && let Some(reference) = detail.images[i]
         {
             let owner = store.load(&reference)?;
@@ -202,7 +229,7 @@ impl Stream {
         primitives: &[crate::Primitive],
     ) -> PipelineResult<Self> {
         let mut groups = Vec::with_capacity(config.details.len());
-        let mut texture_ids = std::collections::HashMap::new();
+        let mut texture_ids = HashMap::new();
         let mut textures = Vec::new();
         for detail in config.details {
             let base = &primitives[detail.primitive];
@@ -252,6 +279,7 @@ impl Stream {
             });
         }
         Ok(Self {
+            materials: HashMap::new(),
             textures,
             order: (0..groups.len()).collect(),
             assets: config.max_resident.min(groups.len()),
@@ -280,11 +308,12 @@ impl Stream {
             metrics: Default::default(),
         })
     }
-    pub(super) fn bounds(&self, primitive: usize) -> Option<[[f32; 3]; 2]> {
+    /// A temporary index for the package's primitive and placement loops.
+    pub(super) fn by_primitive(&mut self) -> HashMap<usize, &mut Group> {
         self.groups
-            .iter()
-            .find(|g| g.detail.primitive == primitive)
-            .map(|g| g.detail.bounds)
+            .iter_mut()
+            .map(|g| (g.detail.primitive, g))
+            .collect()
     }
     pub(super) fn slots(&self) -> usize {
         self.assets
@@ -326,28 +355,10 @@ impl Stream {
         }
         Ok(())
     }
-    pub(super) fn placement(
-        &mut self,
-        primitive: usize,
-        object: usize,
-        bounds: Bounds,
-        mesh: MeshHandle,
-        material: MaterialHandle,
-    ) {
-        if let Some(g) = self
-            .groups
-            .iter_mut()
-            .find(|g| g.detail.primitive == primitive)
-        {
-            g.base = Some((mesh, material));
-            g.members.push(Member {
-                object,
-                center: bounds.center().into(),
-                diameter: (Vec3::from(bounds.max()) - Vec3::from(bounds.min())).length(),
-                near: false,
-            });
-        }
+    pub(super) fn register_material(&mut self, handle: MaterialHandle, params: PbrParams) {
+        self.materials.insert(handle, params);
     }
+
     pub(super) fn base_reservations(
         &mut self,
         images: &[ImageDesc],
@@ -557,12 +568,8 @@ impl Stream {
             .find(|&&i| self.groups[i].wanted && self.groups[i].live.is_none())
         {
             let g = &self.groups[i];
-            let (_, _, refs) = scene
-                .paints
-                .iter()
-                .find(|e| e.0 == g.base.unwrap().1)
-                .unwrap();
-            let base = *refs;
+            // Stream::new classified the immutable slots against the fallback.
+            let changed = g.textures.map(|texture| texture.is_some());
             let store = scene.store.clone();
             let detail = g.detail.clone();
             let owns_mesh = g.owns_mesh;
@@ -572,7 +579,7 @@ impl Stream {
             self.change = Some(Change::Read(
                 i,
                 std::thread::Builder::new().spawn(move || {
-                    decode(&store, &detail, base, owns_mesh, shared).map_err(|e| e.to_string())
+                    decode(&store, &detail, changed, owns_mesh, shared).map_err(|e| e.to_string())
                 })?,
             ));
         } else {
@@ -726,13 +733,7 @@ impl Stream {
                     }
                 }
                 let base = self.groups[i].base.unwrap();
-                let mut params = scene
-                    .paints
-                    .iter()
-                    .find(|paint| paint.0 == base.1)
-                    .unwrap()
-                    .1
-                    .clone();
+                let mut params = self.materials[&base.1].clone();
                 let texture = |k: usize, existing: &Option<_>| {
                     self.groups[i].detail.images[k]?;
                     d.uploaded[k]

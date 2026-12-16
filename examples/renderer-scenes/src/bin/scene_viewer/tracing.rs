@@ -1,6 +1,6 @@
 use sashiko_asset::scene::{FilmProjection, ScenePackage};
 use sashiko_lighting::{FilmLighting, FilmSampler, FilmTracer};
-use sashiko_renderer::{core::vulkan::ValidationMode, pipeline::PipelineResult};
+use sashiko_renderer::{core::runtime::RuntimeConfig, pipeline::PipelineResult};
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path};
 
 pub(super) enum Output<'a> {
@@ -13,12 +13,19 @@ pub(super) enum Output<'a> {
 }
 
 pub(super) fn capture(
+    api: RuntimeConfig,
     package: &Path,
     name: &str,
     spp: NonZeroU32,
     rect: [u32; 4],
     output: Output<'_>,
 ) -> PipelineResult<()> {
+    let validation = match api {
+        RuntimeConfig::Vulkan(config) => config.validation,
+        // Other workspace packages can enable additional RuntimeConfig variants.
+        #[allow(unreachable_patterns)]
+        _ => return Err("film tracing requires --api vulkan".into()),
+    };
     let [x0, y0, w, h] = rect;
     let (extent, lens) = {
         let s = ScenePackage::open(package)?;
@@ -39,11 +46,6 @@ pub(super) fn capture(
     {
         return Err("invalid film rectangle".into());
     }
-    let validation = if cfg!(feature = "development-validation") {
-        ValidationMode::Required
-    } else {
-        ValidationMode::Disabled
-    };
     let mut tracer = match output {
         Output::Coverage(_) => FilmTracer::open(package, validation)?,
         Output::Radiance { lighting, .. } => {

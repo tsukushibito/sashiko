@@ -397,6 +397,7 @@ fn compare(
     validation::check_validation(rt)
 }
 
+#[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_pbr() -> PipelineResult<()> {

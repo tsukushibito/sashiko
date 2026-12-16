@@ -95,6 +95,8 @@ int boardHit(vec3 pos, vec3 dir, float eps, inout float limit) {
 
 
 def configure_driver(driver):
+    # build.py extracts capture/asset from the evidence archive. Its frozen
+    # DisplayScene API and module layout belong to that capture workspace.
     asset = driver / "asset/src/scene"
     shutil.copyfile(HERE / "local_boards.rs", asset / "display/local_boards.rs")
     replace(

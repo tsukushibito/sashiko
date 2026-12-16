@@ -1,12 +1,11 @@
 //! Headless, same-route texture residency comparison. See docs/guides/examples.md.
+#[path = "../shared/backend.rs"]
+mod backend;
 mod report;
 mod residency;
 mod trial;
 mod workload;
-mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
-    include!("../../../../../crates/sashiko-renderer/examples/support/validation.rs");
-}
+use backend::validation;
 
 use sashiko_asset::vt::Residency;
 #[cfg(feature = "memory-profiling")]
@@ -45,7 +44,7 @@ impl Args {
             scene: String::new(),
             output: PathBuf::new(),
             package: None,
-            backend: "vulkan".into(),
+            backend: backend::DEFAULT.into(),
             frames: 300,
             repeats: 1,
             budget: 0,
@@ -93,12 +92,7 @@ impl Args {
         Ok(opts)
     }
     fn config(&self) -> PipelineResult<RuntimeConfig> {
-        match self.backend.as_str() {
-            "vulkan" => Ok(RuntimeConfig::Vulkan(Default::default())),
-            #[cfg(all(windows, feature = "d3d12"))]
-            "d3d12" => Ok(RuntimeConfig::D3D12(Default::default())),
-            _ => Err("unknown or unavailable backend".into()),
-        }
+        backend::select(self.backend.as_ref())
     }
     fn texture_budget(&self) -> PipelineResult<u64> {
         // Include feedback color and depth in the VT texture ceiling.

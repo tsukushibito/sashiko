@@ -152,24 +152,27 @@ pub fn run(
         } else {
             None
         };
-        let ticket = frame.submit()?;
-        let mut done = renderer
-            .runtime()
-            .wait_for_frame(ticket.id(), TIMEOUT)?
-            .ok_or("view timeout")?;
-        if let Some((read, dst)) = capture {
-            done.readback_into(read, dst)?;
-        }
-        if let (Some(pass), Some(read), Some(stream)) = (&mut feedback, request, &mut maps.stream) {
-            let samples = pass.read(&mut done, read)?;
-            if active {
-                stream.begin_requests();
-                stream.feedback(samples)?;
-                stream.dispatch()?;
+        // Return the result and submission before sampling frame time and memory.
+        {
+            let ticket = frame.submit()?;
+            let mut done = renderer
+                .runtime()
+                .wait_for_frame(ticket.id(), TIMEOUT)?
+                .ok_or("view timeout")?;
+            if let Some((read, dst)) = capture {
+                done.readback_into(read, dst)?;
+            }
+            if let (Some(pass), Some(read), Some(stream)) =
+                (&mut feedback, request, &mut maps.stream)
+            {
+                let samples = pass.read(&mut done, read)?;
+                if active {
+                    stream.begin_requests();
+                    stream.feedback(samples)?;
+                    stream.dispatch()?;
+                }
             }
         }
-        drop(done);
-        drop(ticket);
         let elapsed = start.elapsed();
         if active {
             #[cfg(feature = "memory-profiling")]

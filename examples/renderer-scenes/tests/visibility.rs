@@ -1,27 +1,39 @@
-use super::*;
-use crate::scene::SceneSpatialIndex;
+//! Compare full and fixed-camera scene selection using only public APIs.
+#![cfg(all(feature = "scene-viewer", feature = "vulkan"))]
+
+use sashiko_asset::{
+    ObjectStore,
+    scene::{FilmProjection, SceneLoad, ScenePackage, SceneSpatialIndex},
+};
 use sashiko_renderer::{
     core::{
+        graph::ImageDesc,
         runtime::{RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
     picking::{PickPass, PickPrograms},
-    pipeline::{CameraGroup, GeometryPrograms, RendererSetup},
+    pipeline::{
+        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneRenderer,
+        StandardConfig,
+    },
 };
+use std::time::Duration;
 
 /// Read the actual alpha-tested camera and cascade depth and the solid picking
 /// IDs from a freshly prepared view, so previous shadow history cannot mask a miss.
 fn read_planes(
-    mut scene: DisplayScene,
+    mut load: SceneLoad,
     camera: CameraView,
     ids: &[u32],
 ) -> PipelineResult<Vec<Vec<u8>>> {
     let [w, h] = camera.extent;
-    let dim = scene.settings.shadow_resolution;
+    let dim = load.settings().shadow_resolution;
+    let mut config = StandardConfig::new(camera.extent);
+    config.shadows = load.settings().direct_shadows();
     let mut group = CameraGroup::standard(
         camera,
         GeometryPrograms::Forward,
-        scene.config().with_shader_assets(
+        config.with_shader_assets(
             sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
                 sashiko_renderer::shader_assets::ShaderFormat::SpirV,
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,8 +42,8 @@ fn read_planes(
         ),
     );
     group.output = None;
-    let max = scene.objects.len();
-    let mut plan = RendererSetup::new(group).prepare(scene.assets())?;
+    let max = ids.len();
+    let mut plan = RendererSetup::new(group).prepare(load.assets())?;
     let shader_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer/tests/fixtures/shaders/vulkan");
     let read = |name: &str| std::fs::read(shader_root.join(format!("{name}.spv")));
@@ -64,7 +76,7 @@ fn read_planes(
         validation: ValidationMode::Required,
         ..Default::default()
     }))?;
-    scene.upload_materials(&mut renderer)?;
+    let mut scene = load.upload(&mut renderer, SceneRenderer::load_surface_lighting)?;
     renderer.prepare_assets(scene.assets())?;
     let mut frame = renderer.begin_frame()?;
     frame.draw_scene(&camera, scene.input())?;
@@ -117,11 +129,12 @@ fn fixed_selection_preserves_real_depth_ids_and_offscreen_shadows() -> PipelineR
     let full = source.view("view-0")?.camera([3840, 2160], [0.02, 1500.])?;
     let camera = FilmProjection::crop(full, [930, 1340, 128, 128])?;
     let index = SceneSpatialIndex::new(&source, &ObjectStore::new(&path), 8.)?;
-    let all = DisplayScene::open(&path, "view-0", camera.extent, None)?;
+    let all = SceneLoad::open(&path, "view-0", camera.extent)?;
+    let settings = &source.settings;
     let view = camera
         .camera
-        .culling(all.bounds, all.sun, all.settings.direct_shadows())?;
-    let mut keep = vec![false; all.objects.len()];
+        .culling(index.bounds(), settings.sun()?, settings.direct_shadows())?;
+    let mut keep = vec![false; source.placements.len()];
     let mut offscreen = 0;
     index.visit(&view, |p| {
         keep[p.placement] = true;
@@ -135,7 +148,7 @@ fn fixed_selection_preserves_real_depth_ids_and_offscreen_shadows() -> PipelineR
         .collect();
     assert!(offscreen > 0 && selected.len() < ids.len());
     let baseline = read_planes(all, camera, &ids)?;
-    let subset = DisplayScene::open(&path, "view-0", camera.extent, Some(&[camera]))?;
+    let subset = SceneLoad::for_views(&path, "view-0", &[camera])?;
     let actual = read_planes(subset, camera, &selected)?;
     let mut occupied = Vec::new();
     for (i, (a, b)) in baseline.iter().zip(actual).enumerate() {

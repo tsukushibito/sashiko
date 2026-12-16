@@ -145,6 +145,7 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
     validation::check_validation(rt)
 }
 
+#[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires Vulkan"]
 fn vulkan_bc5() -> PipelineResult<()> {

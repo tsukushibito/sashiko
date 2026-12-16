@@ -1,5 +1,5 @@
-use super::{backend, finish, route::Route};
-use sashiko_asset::scene::{DisplayScene, PerspectiveView};
+use super::{RuntimeConfig, route::Route, setup};
+use sashiko_asset::scene::{DisplayScene, PerspectiveView, SceneLoad};
 use sashiko_renderer::{WindowRenderer, core::PresentOutcome, pipeline::PipelineResult};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use winit::{
@@ -111,7 +111,7 @@ impl Display {
                 self.scene
                     .select_lods(&self.view, frame.scene_view().extent[1]);
             }
-            self.scene.draw(frame)
+            setup::draw(&self.scene, frame)
         };
         let outcome = if self.capture_requested && self.renderer.capture_available() {
             let outcome = self.renderer.draw_with_capture(
@@ -158,6 +158,7 @@ impl Display {
 }
 
 struct App {
+    backend: RuntimeConfig,
     frames_left: Option<usize>,
     package: PathBuf,
     view_name: String,
@@ -195,13 +196,9 @@ impl App {
             )?,
         );
         let size = window.inner_size();
-        let (scene, mut renderer) = DisplayScene::window(
-            &self.package,
-            &self.view_name,
-            [size.width, size.height],
-            window.clone(),
-            backend(),
-        )?;
+        let load = SceneLoad::open(&self.package, &self.view_name, [size.width, size.height])?;
+        let (scene, mut renderer, compensation_ev) =
+            setup::window(self.backend, &self.package, load, window.clone())?;
         if self.report.is_some() {
             renderer.set_vsync(false)?;
             renderer.set_profiling(self.profile)?;
@@ -209,11 +206,11 @@ impl App {
                 return Err("benchmark requires native 1920x1080".into());
             }
         }
-        let view = scene.settings.views[&self.view_name];
+        let view = scene.named_view();
         window.request_redraw();
         self.display = Some(Display {
             exposure_locked: false,
-            compensation_ev: scene.display.unwrap_or_default().compensation_ev,
+            compensation_ev,
             window,
             renderer,
             scene,
@@ -349,7 +346,7 @@ impl ApplicationHandler for App {
                             KeyCode::Home => {
                                 display.playback = None;
                                 display.keys.fill(false);
-                                display.view = display.scene.settings.views[&self.view_name];
+                                display.view = display.scene.named_view();
                                 display.camera_cut = true;
                             }
                             KeyCode::KeyL => {
@@ -392,27 +389,35 @@ impl ApplicationHandler for App {
 }
 
 pub(super) fn run(
+    backend: RuntimeConfig,
     package: PathBuf,
     view_name: String,
     frames_left: Option<usize>,
 ) -> PipelineResult<()> {
-    execute(package, view_name, frames_left, None, None)
+    execute(backend, package, view_name, frames_left, None, None)
 }
 
 pub(super) fn benchmark(
+    backend: RuntimeConfig,
     package: PathBuf,
     view: String,
     route: Route,
     report: PathBuf,
 ) -> PipelineResult<()> {
-    execute(package, view, None, Some(route), Some(report))
+    execute(backend, package, view, None, Some(route), Some(report))
 }
 
-pub(super) fn walk(package: PathBuf, view: String, route: Route) -> PipelineResult<()> {
-    execute(package, view, None, Some(route), None)
+pub(super) fn walk(
+    backend: RuntimeConfig,
+    package: PathBuf,
+    view: String,
+    route: Route,
+) -> PipelineResult<()> {
+    execute(backend, package, view, None, Some(route), None)
 }
 
 fn execute(
+    backend: RuntimeConfig,
     package: PathBuf,
     view_name: String,
     frames_left: Option<usize>,
@@ -422,6 +427,7 @@ fn execute(
     let duration = route.as_ref().map(Route::duration);
     let profile = report.is_some() && std::env::var_os("SASHIKO_ROUTE_PROFILE").is_some();
     let mut app = App {
+        backend,
         profile,
         graph_timings: if profile {
             Vec::with_capacity(65536)
@@ -455,7 +461,7 @@ fn execute(
         .as_ref()
         .and_then(|d| d.scene.streaming_metrics());
     if let Some(display) = app.display {
-        finish(display.scene, display.renderer.into_runtime()?)?;
+        setup::finish(display.scene, display.renderer.into_runtime()?)?;
     }
     app.result?;
     if let Some(path) = app.report {
