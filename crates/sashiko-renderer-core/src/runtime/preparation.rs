@@ -104,6 +104,9 @@ pub struct WebGpuConfig {
 #[cfg(feature = "vulkan")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VulkanConfig {
+    /// Ask Runtime::for_window to enable inline queries if supported by the
+    /// selected presentation adapter. Check VulkanRuntime::ray_query_enabled.
+    pub window_ray_query: bool,
     pub validation: crate::vulkan::ValidationMode,
     /// Minimum byte capacity of each shared staging buffer. The backing
     /// allocation rounds up to the selected device's cache/copy alignment.
@@ -120,6 +123,7 @@ impl Default for VulkanConfig {
     fn default() -> Self {
         let config = crate::vulkan::RuntimeConfig::default();
         Self {
+            window_ray_query: false,
             validation: crate::vulkan::ValidationMode::default(),
             staging_bytes: config.staging_bytes,
             staging_ranges: config.staging_ranges,

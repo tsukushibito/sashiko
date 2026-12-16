@@ -532,6 +532,15 @@ impl DerefMut for SceneFrame<'_> {
     }
 }
 impl<'a> SceneFrame<'a> {
+    pub(crate) fn import_latest_buffer(
+        &mut self,
+        name: &str,
+        key: sashiko_renderer_core::graph::ResourceKey,
+    ) -> PipelineResult<sashiko_renderer_core::graph::BufferHandle> {
+        let snapshot = self.runtime.refresh_buffer(key)?;
+        Ok(self.frame.graph().import_buffer(name, &snapshot)?)
+    }
+
     pub fn compile(self) -> Result<CompiledSceneFrame<'a>, GraphError> {
         Ok(CompiledSceneFrame {
             frame: self.frame.compile()?,

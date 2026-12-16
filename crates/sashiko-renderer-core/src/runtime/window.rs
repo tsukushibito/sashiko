@@ -55,11 +55,12 @@ impl Runtime {
             RuntimeConfig::Vulkan(settings) => {
                 let capacity = limits.vulkan_capacity()?;
                 let (mut runtime, presenter) =
-                    crate::vulkan::VulkanRuntime::for_window_with_validation(
+                    crate::vulkan::VulkanRuntime::for_window_with_queries(
                         limits.vulkan_config(settings, presentation.max_frames)?,
                         window,
                         presentation,
                         settings.validation,
+                        settings.window_ray_query,
                     )?;
                 runtime.set_frame_limit(limits.frames)?;
                 runtime.prepare_graph_working_set(Some(capacity), working_set)?;

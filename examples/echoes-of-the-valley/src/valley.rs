@@ -47,7 +47,7 @@ pub fn id(p: Vec3) -> RegionId {
     }
 }
 
-fn grid(r: RegionId, layout: &Layout) -> HeightGrid {
+pub(crate) fn grid(r: RegionId, layout: &Layout) -> HeightGrid {
     HeightGrid::sample(
         Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
         50,

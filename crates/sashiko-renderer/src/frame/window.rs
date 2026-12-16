@@ -323,6 +323,64 @@ impl WindowRenderer {
         self.renderer.prepare_scene(assets)
     }
 
+    /// Add device-dependent host passes once at a scene change, after building
+    /// e.g. a ray query scene on this window's device. Keep them across resizes.
+    pub fn prepare_scene_with_passes(
+        &mut self,
+        assets: SceneAssets<'_>,
+        configure: impl FnOnce(
+            &mut sashiko_renderer_core::capacity::Preparation,
+        ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
+    ) -> PipelineResult<()> {
+        self.ready_for_change()?;
+        self.renderer.add_scene_passes(assets, configure)
+    }
+
+    /// Initialize a registered host buffer at a scene boundary. Reserve its
+    /// physical class and the largest single upload before calling. The caller
+    /// deletes the key on the returned runtime after the last use.
+    pub fn upload_buffer(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+    ) -> PipelineResult<sashiko_renderer_core::graph::ResourceKey> {
+        use sashiko_renderer_core::graph::{BufferDesc, GraphCapacity, GraphPool};
+        self.ready_for_change()?;
+        let rt = self.renderer.drawing.runtime();
+        // Index provenance can retain the upload Graph for the buffer's
+        // lifetime. Never take a frame or streaming slot for this transfer.
+        let mut pool = GraphPool::new(
+            GraphCapacity {
+                upload_bytes: bytes.len(),
+                ..Default::default()
+            },
+            1,
+        )?;
+        let mut graph = pool.begin()?;
+        let key = rt.register_buffer(
+            name,
+            BufferDesc {
+                size: bytes.len() as u64,
+            },
+        )?;
+        let upload = (|| -> PipelineResult<()> {
+            let handle = graph.import_buffer(name, &rt.refresh_buffer(key)?)?;
+            graph.upload_buffer(name, handle, 0, bytes)?;
+            graph.export_buffer(handle)?;
+            let submitted = rt.submit(&graph.compile()?)?;
+            while rt
+                .wait_for_frame(submitted.id(), Duration::from_secs(1))?
+                .is_none()
+            {}
+            Ok(())
+        })();
+        if let Err(error) = upload {
+            rt.delete(key)?;
+            return Err(error);
+        }
+        Ok(key)
+    }
+
     /// Current internal raster resolution, including an exact override.
     pub fn render_extent(&self) -> [u32; 2] {
         self.renderer.render_extent()

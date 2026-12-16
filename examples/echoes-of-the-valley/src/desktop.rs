@@ -602,6 +602,9 @@ pub fn run() -> Result<()> {
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
     }
+    if has("--review-session") && (has("--ddgi") || has("--ddgi-approx")) {
+        return Err("world comparison requires environment lighting".into());
+    }
     if has("--no-vsync") && !has("--review-timing") {
         return Err("--no-vsync requires --review-timing".into());
     }
@@ -657,7 +660,7 @@ pub fn run() -> Result<()> {
 // Unoptimized Windows builds otherwise retain both initialization frames.
 fn play(
     root: PathBuf,
-    reconstruction: resolution::Settings,
+    mut reconstruction: resolution::Settings,
     has: impl Fn(&str) -> bool,
     arg: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<()> {
@@ -665,6 +668,15 @@ fn play(
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
+    if editing {
+        if matches!(
+            reconstruction.ddgi,
+            scene::Lighting::Directional | scene::Lighting::Approximate
+        ) {
+            return Err("live terrain editing requires environment lighting".into());
+        }
+        reconstruction.ddgi = scene::Lighting::Off;
+    }
     if editing && !cfg!(feature = "editor") {
         return Err("build with --features editor to use --editor".into());
     }
@@ -771,7 +783,10 @@ fn play(
     }
     let backend = if has("--vulkan") {
         window_config.presentation.max_frames = 1;
-        RuntimeConfig::Vulkan(Default::default())
+        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+            window_ray_query: reconstruction.ddgi != scene::Lighting::Off,
+            ..Default::default()
+        })
     } else {
         RuntimeConfig::D3D12(Default::default())
     };

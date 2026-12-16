@@ -686,6 +686,7 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-heap",
+ "sashiko-lighting",
  "sashiko-renderer",
  "sashiko-vegetation",
  "sashiko-world-review",

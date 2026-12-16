@@ -18,6 +18,15 @@ impl VulkanRuntime {
         presentation: PresentationConfig,
         validation: ValidationMode,
     ) -> Result<(Self, Presenter), RuntimeError> {
+        Self::for_window_with_queries(config, window, presentation, validation, false)
+    }
+    pub(crate) fn for_window_with_queries(
+        config: RuntimeConfig,
+        window: impl HasWindowHandle + 'static,
+        presentation: PresentationConfig,
+        validation: ValidationMode,
+        request_queries: bool,
+    ) -> Result<(Self, Presenter), RuntimeError> {
         Self::validate_config(config)?;
         validate_config(presentation)?;
         let window = HostWindow::new(window).map_err(|e| RuntimeError::invalid(e.to_string()))?;
@@ -25,8 +34,12 @@ impl VulkanRuntime {
         let diagnostics = Diagnostics::new();
         let instance = WindowSurface::instance(diagnostics.clone(), validation)?;
         let surface = WindowSurface::new(window, instance)?;
-        let device = VulkanDevice::for_presentation(Arc::clone(&surface.instance), Some(&surface))?;
-        let runtime = Self::from_device(config, diagnostics, device, false)?;
+        let (device, enabled) = VulkanDevice::for_presentation(
+            Arc::clone(&surface.instance),
+            Some(&surface),
+            request_queries,
+        )?;
+        let runtime = Self::from_device(config, diagnostics, device, enabled)?;
         let presenter = runtime.presenter_for_surface(surface, size, presentation)?;
         Ok((runtime, presenter))
     }
@@ -40,7 +53,7 @@ impl VulkanRuntime {
         Self::validate_config(config)?;
         let diagnostics = Diagnostics::new();
         let instance = WindowSurface::instance(diagnostics.clone(), validation)?;
-        let device = VulkanDevice::for_presentation(instance, None)?;
+        let (device, _) = VulkanDevice::for_presentation(instance, None, false)?;
         Self::from_device(config, diagnostics, device, false)
     }
 

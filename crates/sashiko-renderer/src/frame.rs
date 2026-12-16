@@ -1124,6 +1124,15 @@ impl Frame<'_> {
         self.recording.graph()
     }
 
+    /// Import the scheduled contents of a persistent buffer at recording time.
+    pub fn import_buffer(
+        &mut self,
+        name: &str,
+        key: sashiko_renderer_core::graph::ResourceKey,
+    ) -> PipelineResult<sashiko_renderer_core::graph::BufferHandle> {
+        self.recording.import_latest_buffer(name, key)
+    }
+
     fn new_target(&mut self) -> Result<ImageHandle, GraphError> {
         let [w, h] = self.output_extent;
         self.graph().image(LINEAR, ImageDesc::rgba16_float(w, h))

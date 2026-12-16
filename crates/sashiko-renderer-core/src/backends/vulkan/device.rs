@@ -636,7 +636,8 @@ impl VulkanDevice {
     pub(super) fn for_presentation(
         instance: Arc<VulkanInstance>,
         surface: Option<&super::presentation::WindowSurface>,
-    ) -> Result<Self, DeviceInitError> {
+        request_queries: bool,
+    ) -> Result<(Self, bool), DeviceInitError> {
         // SAFETY: This live WSI instance owns each enumerated adapter; surface capabilities are queried
         // synchronously before the selected Device is created.
         let physical =
@@ -738,7 +739,10 @@ impl VulkanDevice {
             }
             candidates.push(candidate);
         }
-        Self::create_selected_shared(instance, select_device(candidates)?, true, false)
+        let selected = select_device(candidates)?;
+        let enabled = request_queries && Self::supports_queries(&instance, &selected)?;
+        let device = Self::create_selected_shared(instance, selected, true, enabled)?;
+        Ok((device, enabled))
     }
 
     #[cfg(all(feature = "presentation", windows))]
@@ -874,15 +878,24 @@ impl VulkanDevice {
     pub(super) fn try_ray_queries(
         instance: VulkanInstance,
     ) -> Result<Option<Self>, DeviceInitError> {
+        // Use the same adapter ranking for both tracing paths.
+        let selected = Self::select_headless(&instance)?;
+        if !Self::supports_queries(&instance, &selected)? {
+            return Ok(None);
+        }
+        Self::create_selected_shared(Arc::new(instance), selected, false, true).map(Some)
+    }
+
+    fn supports_queries(
+        instance: &VulkanInstance,
+        selected: &SelectedDevice,
+    ) -> Result<bool, DeviceInitError> {
         let raw = instance.raw();
         let err = |result| DeviceInitError::Vulkan {
             operation: "inspect ray query adapters",
             device_name: None,
             result,
         };
-        // Keep the normal adapter ranking. An RT-capable secondary adapter must not
-        // silently replace the preferred device used by the software comparison.
-        let selected = Self::select_headless(&instance)?;
         let physical = selected.physical_device;
         // SAFETY: The adapter belongs to this live instance.
         let extensions =
@@ -892,7 +905,7 @@ impl VulkanDevice {
                 .iter()
                 .any(|e| e.extension_name_as_c_str() == Ok(*name))
         }) {
-            return Ok(None);
+            return Ok(false);
         }
         let mut address = vk::PhysicalDeviceVulkan12Features::default();
         let mut acceleration = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default();
@@ -905,13 +918,9 @@ impl VulkanDevice {
         unsafe {
             raw.get_physical_device_features2(physical, &mut features);
         }
-        if address.buffer_device_address != vk::TRUE
-            || acceleration.acceleration_structure != vk::TRUE
-            || queries.ray_query != vk::TRUE
-        {
-            return Ok(None);
-        }
-        Self::create_selected_shared(Arc::new(instance), selected, false, true).map(Some)
+        Ok(address.buffer_device_address == vk::TRUE
+            && acceleration.acceleration_structure == vk::TRUE
+            && queries.ray_query == vk::TRUE)
     }
 
     fn select_headless(instance: &VulkanInstance) -> Result<SelectedDevice, DeviceInitError> {
@@ -1377,14 +1386,15 @@ mod tests {
     }
 
     #[test]
-    fn memory_budget_is_optional_and_coexists_with_presentation_extensions() {
-        for presentation in [false, true] {
+    fn optional_extensions_coexist_with_presentation() {
+        for (presentation, queries) in [(false, false), (true, false), (false, true), (true, true)]
+        {
             with_presentation_create_info(
                 0,
                 presentation,
                 true,
                 vk::PhysicalDeviceFeatures::default(),
-                false,
+                queries,
                 |info| {
                     // SAFETY: The helper retains the extension pointers and C strings.
                     let pointers = unsafe {
@@ -1401,7 +1411,14 @@ mod tests {
                         })
                         .collect::<Vec<_>>();
                     assert!(names.contains(&ash::ext::memory_budget::NAME));
-                    assert_eq!(names.len(), if presentation { 3 } else { 1 });
+                    for extension in RAY_EXTENSIONS {
+                        assert_eq!(names.contains(&extension), queries);
+                    }
+                    assert_eq!(
+                        names.len(),
+                        1 + 2 * usize::from(presentation)
+                            + RAY_EXTENSIONS.len() * usize::from(queries)
+                    );
                     assert_eq!(names.contains(&ash::khr::swapchain::NAME), presentation);
                     assert_eq!(
                         names.contains(&ash::ext::swapchain_maintenance1::NAME),

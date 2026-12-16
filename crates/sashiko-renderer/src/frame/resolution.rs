@@ -139,7 +139,7 @@ impl Renderer {
         camera: CameraView,
         assets: SceneAssets<'_>,
     ) -> PipelineResult<()> {
-        self.configure_view(ViewChange::Reconfigure(&camera), assets)
+        self.configure_view(ViewChange::Reconfigure(&camera), assets, None)
     }
 
     /// Current raster size, including any scene override.
@@ -182,13 +182,31 @@ impl Renderer {
         extent: Option<[u32; 2]>,
         assets: SceneAssets<'_>,
     ) -> PipelineResult<()> {
-        self.configure_view(ViewChange::SceneExtent(extent), assets)
+        self.configure_view(ViewChange::SceneExtent(extent), assets, None)
+    }
+
+    #[cfg(all(
+        windows,
+        feature = "presentation",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(super) fn add_scene_passes(
+        &mut self,
+        assets: SceneAssets<'_>,
+        configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
+    ) -> PipelineResult<()> {
+        let mut host = Preparation::new(self.host.frames_in_flight());
+        host.add_requirements(self.host.graph_requirements(), self.host.working_set())?;
+        configure(&mut host)?;
+        let camera = self.camera;
+        self.configure_view(ViewChange::Reconfigure(&camera), assets, Some(host))
     }
 
     fn configure_view(
         &mut self,
         change: ViewChange<'_>,
         assets: SceneAssets<'_>,
+        replacement: Option<Preparation>,
     ) -> PipelineResult<()> {
         let (camera, scene_extent) = match change {
             ViewChange::Reconfigure(camera) => (*camera, self.scene_extent),
@@ -203,8 +221,9 @@ impl Renderer {
             self.host.frames_in_flight(),
             &self.programs,
         )?;
+        let host = replacement.as_ref().unwrap_or(&self.host);
         plan.preparation_mut()
-            .add_requirements(self.host.graph_requirements(), self.host.working_set())?;
+            .add_requirements(host.graph_requirements(), host.working_set())?;
         let working_set = Self::base_working_set(&plan)?;
         let replaced = self.drawing.replace_fitted_working_set(plan);
         if replaced.is_ok()
@@ -212,6 +231,9 @@ impl Renderer {
                 .as_ref()
                 .is_err_and(|error| error.is::<crate::pipeline::RetiredViewError>())
         {
+            if let Some(host) = replacement {
+                self.host = host;
+            }
             if camera.id != self.camera.id
                 && let Some(eye) = &mut self.eye
             {

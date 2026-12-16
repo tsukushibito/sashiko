@@ -945,9 +945,7 @@ impl VulkanRuntime {
         let Some(device) = VulkanDevice::try_ray_queries(instance)? else {
             return Ok(None);
         };
-        let mut runtime = Self::from_device(config, diagnostics, device, true)?;
-        runtime.ray_query_enabled = true;
-        Ok(Some(runtime))
+        Self::from_device(config, diagnostics, device, true).map(Some)
     }
 
     /// Create Renderer-owned VMA, execution and staging resources on an existing
@@ -1050,7 +1048,7 @@ impl VulkanRuntime {
                 .map_err(|error| RuntimeError::with_source(RuntimeErrorKind::Native, error))?,
         );
         Ok(Self {
-            ray_query_enabled: false,
+            ray_query_enabled: ray_query,
             owner,
             #[cfg(any(test, feature = "vulkan-diagnostics"))]
             diagnostics: _diagnostics,

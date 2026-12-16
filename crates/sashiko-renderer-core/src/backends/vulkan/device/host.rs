@@ -168,7 +168,9 @@ mod tests {
         let device = {
             use crate::backends::vulkan::presentation::WindowSurface;
             let instance = WindowSurface::instance(diagnostics.clone(), validation).unwrap();
-            VulkanDevice::for_presentation(instance, None).unwrap()
+            VulkanDevice::for_presentation(instance, None, false)
+                .unwrap()
+                .0
         };
         #[cfg(not(all(feature = "presentation", windows)))]
         let device = {

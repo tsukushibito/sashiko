@@ -40,6 +40,8 @@ mod herbs;
 mod lod;
 use lod::{LodView, fade};
 mod actors;
+mod indirect;
+pub(super) use indirect::Lighting;
 mod effects;
 mod grove;
 mod landscape;
@@ -411,6 +413,7 @@ pub struct View {
     visible: Vec<RenderObject>,
     sun: Sun,
     title_sun: Sun,
+    indirect: Option<indirect::Probes>,
     bounds: Bounds,
 }
 #[cfg(feature = "review")]
@@ -712,10 +715,17 @@ impl View {
             prepared,
             visible,
             sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
+            indirect: None,
             title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], 41000.)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
-        renderer.prepare_scene(world.assets())?;
+        if let Some(probes) =
+            indirect::Probes::prepare(reconstruction.ddgi, &mut renderer, &mut world, layout)?
+        {
+            world.indirect = Some(probes);
+        } else {
+            renderer.prepare_scene(world.assets())?;
+        }
         Ok((world, renderer))
     }
     #[cfg(feature = "capture")]
@@ -877,14 +887,21 @@ impl View {
         game: &Game,
         menu: &super::Menu,
     ) -> Result<()> {
+        let sun = self.sunlight(menu);
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
-            .with_sun(self.sunlight(menu))
+            .with_sun(sun)
             .with_bounds(self.bounds);
         scene.environment = Some(
             self.cover
                 .lighting(game, id(menu.focus(game)))
                 .unwrap_or(&self.lib.maps.environment),
         );
+        if let Some(probes) = &mut self.indirect {
+            scene = scene.with_ddgi(
+                probes.update(frame, sun, game.clock)?,
+                sashiko_renderer::pbr::DdgiView::Shaded,
+            );
+        }
         // Use the same world-space mixture as the surface under the camera.
         let eye = game.view.eye;
         if self.post.active {
@@ -1036,6 +1053,9 @@ impl View {
         Ok((map, instances))
     }
     pub fn close(mut self, rt: &mut Runtime) -> Result<()> {
+        if let Some(probes) = self.indirect.take() {
+            probes.release(rt)?;
+        }
         self.lib.meshes.release_gpu(rt)?;
         self.lib.materials.clear(rt)?;
         drop(self);

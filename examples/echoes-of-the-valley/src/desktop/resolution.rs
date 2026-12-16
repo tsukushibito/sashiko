@@ -60,6 +60,7 @@ pub(super) fn virtual_lod_bias(args: &[std::ffi::OsString]) -> Result<Option<i8>
 
 #[derive(Default)]
 pub(super) struct Settings {
+    pub ddgi: super::scene::Lighting,
     pub scale: RenderScale,
     pub budget: Option<Budget>,
     pub quality: Option<TemporalQuality>,
@@ -108,6 +109,11 @@ impl Settings {
             );
         }
         Ok(Self {
+            ddgi: super::scene::Lighting::parse(
+                has("--ddgi"),
+                has("--ddgi-approx"),
+                has("--no-ddgi"),
+            )?,
             scale: render_scale,
             budget,
             quality,
