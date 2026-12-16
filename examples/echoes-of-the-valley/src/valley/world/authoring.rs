@@ -143,7 +143,19 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
     }
     assert!(trunks > 2048, "exercise the old physics limit: {trunks}");
     let budget = layout.landscape.as_ref().unwrap().peak();
-    assert!(budget.prop_draws >= trunks * 4);
+    assert!(budget.forest_trees >= trunks);
+    assert_eq!(
+        budget.forest_trees,
+        (0..25)
+            .map(|i| layout
+                .generated(cell(i))
+                .filter(|(_, rule)| {
+                    !rule.ground_cover
+                        && matches!(Prop::from_asset(&rule.asset), Some(Prop::Tree | Prop::Fir))
+                })
+                .count())
+            .sum::<usize>()
+    );
     assert!(budget.props >= valley.surface(cell(16)).unwrap().props.len());
     let trunk = valley
         .surface(cell(16))

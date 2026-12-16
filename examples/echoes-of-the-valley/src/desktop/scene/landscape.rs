@@ -14,7 +14,7 @@ const FLOWERS_PER_SITE: usize = 80;
 pub(super) const LANDMARKS: usize = 2 * TRAIL + SITES.len() * FLOWERS_PER_SITE;
 
 pub(super) fn instances(peak: world::Population) -> Result<usize> {
-    let bytes = peak.props * size_of::<lod::Instance>() + herbs::storage(peak);
+    let bytes = peak.patch_props * size_of::<lod::Instance>() + herbs::storage(peak);
     if bytes > stream::PLACEMENT_BYTES {
         return Err(format!(
             "scenery patch needs {bytes} bytes, available {}",
@@ -55,8 +55,12 @@ impl Palette {
         }
     }
 
-    pub(super) fn tree(&self, tree: Option<trees::Tree>) -> &Prototype {
-        tree.map_or(&self.quiver, |tree| self.prototype(tree.prototype))
+    pub(super) fn tree(&self, index: usize) -> &Prototype {
+        if index == world::forest::SCAN {
+            &self.quiver
+        } else {
+            self.forest[index].as_ref().expect("tree in prepared world")
+        }
     }
 
     fn prototype(&self, id: PrototypeId) -> &Prototype {
@@ -178,14 +182,16 @@ impl TreeSet {
         Self { used }
     }
 
-    fn ids(&self) -> impl Iterator<Item = PrototypeId> {
+    pub(super) fn ids(&self) -> impl Iterator<Item = PrototypeId> {
         PrototypeId::all().filter(|id| self.used[id.index()])
     }
 
     pub(super) fn mesh_count(&self) -> usize {
         // Reserve a separate caster only for procedural trees.
         let count = self.ids().count();
-        (count + 1) * TRIANGLE_BUDGETS.len() * catalog::PARTS.len() + count
+        (count + 1) * (TRIANGLE_BUDGETS.len() * catalog::PARTS.len() + 1)
+            + count
+            + sashiko::forest::Cards::MESHES
     }
 
     fn species(&self) -> impl Iterator<Item = Preset> {
@@ -467,12 +473,15 @@ mod tests {
     #[test]
     fn texture_and_mesh_reservations_follow_the_same_union() {
         let empty = TreeSet::new(std::iter::empty());
-        assert_eq!(empty.mesh_count(), 13);
+        // Six near parts and a relief per model + the procedural
+        // shadow. Every model shares nine singles and nine stands.
+        let shared = 2 * sashiko_vegetation::cook::VIEW_COUNT;
+        assert_eq!(empty.mesh_count(), 2 * 7 + 1 + shared);
         assert_eq!(empty.textures().count(), 5);
         let edge = PrototypeId::new(Preset::Keyaki, Habitat::Edge, 1);
         let forest = PrototypeId::new(Preset::Keyaki, Habitat::Forest, 2);
         let set = TreeSet::new([edge, edge, forest, trees::AUTHORED_FIR].into_iter());
-        assert_eq!(set.mesh_count(), 27);
+        assert_eq!(set.mesh_count(), 4 * 7 + 3 + shared);
         let names: BTreeMap<_, _> = set.textures().collect();
         assert_eq!(names.len(), 10);
         assert!(names["sugi-twigs"] && names["keyaki-bark"]);
@@ -485,7 +494,7 @@ mod tests {
         let limit = (stream::PLACEMENT_BYTES - herbs::storage(Default::default()))
             / size_of::<lod::Instance>();
         let patch = |props| world::Population {
-            props,
+            patch_props: props,
             prop_draws: 4 * props,
             ..Default::default()
         };

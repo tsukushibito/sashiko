@@ -43,6 +43,7 @@ fn setup() -> (Stage, Review) {
         };
     let p = Project {
         terrain: RULES,
+        prepare_assets: None,
         game: root.join("moon"),
         root,
         title: "月",

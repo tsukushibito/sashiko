@@ -112,6 +112,7 @@ impl<'a> WorldAssets<'a> {
 }
 
 struct Maps {
+    canopies: forest::layer::Canopies,
     images: BTreeMap<String, ManagedImage>,
     environment: EnvironmentMaps,
     terrain: Vec<(Digest, PinnedPages<ManagedImage>)>,
@@ -233,6 +234,7 @@ impl Maps {
                 0,
             ));
         }
+        let canopies = forest::layer::images(folder, &plan.trees, &mut raw)?;
         let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
         stream::reserve_images(&mut descs, virtual_terrain);
         #[cfg(feature = "review")]
@@ -293,6 +295,7 @@ impl Maps {
         }
         Ok(Self {
             images,
+            canopies,
             environment,
             terrain,
         })
@@ -397,6 +400,9 @@ pub struct View {
     #[cfg(feature = "review")]
     pub review: Option<Review>,
     grove: Option<grove::Grove>,
+    trees: forest::layer::Layer,
+    #[cfg(feature = "capture")]
+    trial: Option<RenderObject>,
     post: Post,
     fx: Option<effects::Effects>,
     lib: Library,
@@ -418,7 +424,7 @@ pub struct View {
 }
 #[cfg(feature = "review")]
 pub struct Review {
-    picks: Vec<(u64, usize)>,
+    picks: Vec<((bool, u64), usize)>,
     pub terrain_only: bool,
     pub after: bool,
     alternate: [Option<RenderObject>; 25],
@@ -460,7 +466,33 @@ impl View {
             reconstruction.shadows.terrain_meshlets(),
             herbs::catalog(folder)?,
         );
+        #[cfg(feature = "capture")]
+        let trial = matches!(world, Some("forest" | "forest-faults"));
+        #[cfg(feature = "capture")]
+        let trial_config = trial.then(|| forest_trial::Trial {
+            height: camera.extent[1],
+            faults: world == Some("forest-faults"),
+        });
+        #[cfg(feature = "capture")]
+        let (plan, world) = if trial {
+            let trees = landscape::TreeSet::new(forest_trial::TREES.into_iter());
+            (WorldAssets { trees, ..plan }, Some("off"))
+        } else {
+            (plan, world)
+        };
+        let layouts = std::iter::once(layout);
+        #[cfg(feature = "review")]
+        let layouts = layouts.chain(comparison.filter(|l| l.landscape != layout.landscape));
+        let mut trees = forest::layer::Layer::open(
+            folder,
+            layouts,
+            #[cfg(feature = "capture")]
+            trial_config,
+        )?;
         let instances = landscape::instances(plan.peak)?;
+        #[cfg(feature = "capture")]
+        let instances = if trial { 1 } else { instances };
+        let instances = instances + trees.capacity();
         let shaders = folder.join("shaders");
         let read = |n: &str| {
             std::fs::read(
@@ -473,6 +505,7 @@ impl View {
             // One water mesh per version. Tree meshes (3 LODs, trunk and
             // foliage) are shared, terrain tiles belong to each version.
             meshes: 130
+                + usize::from(cfg!(feature = "capture"))
                 + herbs::MESHES
                 + 1
                 + plan.trees.mesh_count()
@@ -596,6 +629,8 @@ impl View {
             )?;
             assets = assets.with_froxel_programs(programs);
         }
+        #[cfg(feature = "capture")]
+        let vfx = vfx && !trial;
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
             let mut programs = sashiko_renderer::vfx::VfxPrograms::import(
@@ -652,6 +687,15 @@ impl View {
         let mut prepared = Vec::new();
         let (landscape, palette) =
             landscape::generate(&mut lib, folder, layout, &plan, reconstruction.shadows)?;
+        #[cfg(feature = "capture")]
+        let trial = if trial {
+            let mat = lib.paint("", [0.085, 0.11, 0.045], 0.)?;
+            let ground = lib.shape(trial_floor()?, mat)?.object(Transform::IDENTITY);
+            prepared.push(ground);
+            Some(ground)
+        } else {
+            None
+        };
         let water = lib.river(layout)?;
         prepared.extend(water);
         #[cfg(feature = "review")]
@@ -685,6 +729,7 @@ impl View {
         };
         let cover = stream::Cover::open(folder, &palette, &plan, grove.is_some())?;
         palette.prepare(&mut prepared);
+        trees.register(&mut lib, &palette, &mut prepared)?;
         let actors = traveller
             .map(|mesh| actors::Cast::new(&mut lib, &mut prepared, mesh))
             .transpose()?;
@@ -697,6 +742,9 @@ impl View {
             #[cfg(feature = "review")]
             review,
             grove,
+            trees,
+            #[cfg(feature = "capture")]
+            trial,
             post,
             fx,
             lib,
@@ -719,6 +767,10 @@ impl View {
             title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], 41000.)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
+        #[cfg(feature = "capture")]
+        if world.trial.is_some() {
+            world.bounds = Bounds::new([-1000., -70., -1000.], [1000., 200., 1000.])?;
+        }
         if let Some(probes) =
             indirect::Probes::prepare(reconstruction.ddgi, &mut renderer, &mut world, layout)?
         {
@@ -727,6 +779,11 @@ impl View {
             renderer.prepare_scene(world.assets())?;
         }
         Ok((world, renderer))
+    }
+    #[cfg(feature = "capture")]
+    pub fn trial_view(&self, frame: u64) -> Option<sashiko::space::OrbitView> {
+        self.trial?;
+        Some(forest_trial::camera(frame))
     }
     #[cfg(feature = "capture")]
     pub fn complete(&self, game: &Game, menu: &super::Menu) -> bool {
@@ -777,6 +834,27 @@ impl View {
     ) -> Result<()> {
         let focus = menu.focus(g);
         let high = menu.settings.high;
+        #[cfg(feature = "capture")]
+        if let Some(ground) = self.trial {
+            let view = LodView::new(
+                g,
+                focus,
+                camera,
+                high,
+                self.sunlight(menu),
+                #[cfg(feature = "review")]
+                false,
+            );
+            self.visible.clear();
+            self.visible.push(ground);
+            return self.trees.draw(
+                &view,
+                camera,
+                &mut self.visible,
+                #[cfg(feature = "review")]
+                None,
+            );
+        }
         self.cover.update(g, focus, &mut self.lib, renderer)?;
         if let Some(grove) = &mut self.grove {
             grove.sync(g, focus)?;
@@ -837,7 +915,7 @@ impl View {
             v.extend(water);
         }
         for &item in g.world.layout().items() {
-            if g.world.active(id(item.position())) {
+            if !matches!(item.prop, Prop::Tree | Prop::Fir) && g.world.active(id(item.position())) {
                 self.palette.draw(g.world.layout(), item, v);
             }
         }
@@ -875,6 +953,13 @@ impl View {
             #[cfg(feature = "review")]
             self.review.as_mut(),
         );
+        self.trees.draw(
+            &view,
+            camera,
+            v,
+            #[cfg(feature = "review")]
+            self.review.as_mut(),
+        )?;
         if let Some(actors) = &mut self.actors {
             actors.animate(g, &mut self.lib.meshes, v)?;
         }
@@ -973,6 +1058,8 @@ impl View {
             frame.draw_scene(scene, 1.)?;
             None
         };
+        #[cfg(feature = "capture")]
+        let ui = ui.filter(|_| self.trial.is_none());
         if let Some(ui) = ui {
             ui.draw(frame, self.lib.maps.images["glyphs"].snapshot(), game, menu)?;
         }
@@ -986,6 +1073,7 @@ impl View {
     #[cfg(feature = "capture")]
     pub fn report(&self) {
         self.cover.report();
+        self.trees.report();
     }
     #[cfg(feature = "review")]
     pub fn settled(&self, game: &Game, menu: &super::Menu) -> bool {
@@ -1017,22 +1105,27 @@ impl View {
         if let Some(state) = self.review.as_ref().filter(|s| !s.terrain_only) {
             let mut parts = Vec::with_capacity(3);
             let layout = game.world.layout();
+            let mut ordinals = BTreeMap::new();
             for (i, &item) in layout.items().iter().enumerate() {
-                if game.world.active(id(item.position())) {
+                if matches!(item.prop, Prop::Tree | Prop::Fir) {
+                    ordinals.insert((true, world::forest::authored_id(layout, i)), i.try_into()?);
+                } else if game.world.active(id(item.position())) {
                     parts.clear();
                     self.palette.draw(layout, item, &mut parts);
                     parts.retain(|p| p.camera_visible);
                     map.placement(i.try_into()?, &self.lib.meshes, &parts)?;
                 }
             }
-            let mut ordinals = BTreeMap::new();
             for i in 0..25 {
-                if !game.world.active(cell(i)) {
-                    continue;
-                }
+                let active = game.world.active(cell(i));
                 for (item, rule) in layout.generated(cell(i)).filter(|(_, r)| !r.ground_cover) {
+                    if !active
+                        && !matches!(Prop::from_asset(&rule.asset), Some(Prop::Tree | Prop::Fir))
+                    {
+                        continue;
+                    }
                     ordinals.insert(
-                        item.id,
+                        (false, item.id),
                         u16::try_from(layout.items().len() + instances.len())?,
                     );
                     instances.push(sashiko_world_review::landscape::Instance::new(item, rule));

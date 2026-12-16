@@ -15,14 +15,19 @@ pub(crate) struct Cell {
     pub props: usize,
     pub colliders: usize,
     draws: usize,
+    trees: usize,
 }
 
 impl Cell {
     fn add(&mut self, prop: Prop) {
         self.props += 1;
         self.draws += match prop {
-            // Two visible LODs with bark and leaves, plus one shadow-only mesh.
-            Prop::Tree | Prop::Fir => 2 * 2 + 1,
+            // The forest owns every tree draw. Physics still needs the
+            // original props and colliders when the local patch is active.
+            Prop::Tree | Prop::Fir => {
+                self.trees += 1;
+                0
+            }
             Prop::Boulder => 2,
             Prop::Bush => 3,
             Prop::Fern => 2, // hand-placed with an opaque proxy
@@ -38,8 +43,12 @@ impl Cell {
 /// The two versions of a review share one pool but are never drawn together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Population {
-    /// All resident cells, including overlapping LODs.
+    /// Non-tree draws in resident cells, including overlapping LODs.
     pub prop_draws: usize,
+    /// Scattered trees across the complete forest.
+    pub forest_trees: usize,
+    /// Non-tree instances per streamed render patch.
+    pub patch_props: usize,
     /// Each of these is a maximum for a single streamed patch.
     pub props: usize,
     pub understory: usize,
@@ -50,6 +59,8 @@ impl Population {
     pub fn union(self, other: Self) -> Self {
         Self {
             prop_draws: self.prop_draws.max(other.prop_draws),
+            forest_trees: self.forest_trees.max(other.forest_trees),
+            patch_props: self.patch_props.max(other.patch_props),
             props: self.props.max(other.props),
             understory: self.understory.max(other.understory),
             flowers: self.flowers.max(other.flowers),
@@ -120,6 +131,8 @@ impl Census {
                 )));
             }
             peak.props = peak.props.max(load.props);
+            peak.patch_props = peak.patch_props.max(load.props - load.trees);
+            peak.forest_trees += load.trees;
             peak.understory = peak.understory.max(understory);
             peak.flowers = peak.flowers.max(flowers);
         }

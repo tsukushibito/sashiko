@@ -13,6 +13,10 @@ use std::{io, path::Path, sync::Arc};
 /// The region loader and render worker hold the same immutable version.
 #[derive(Clone, Debug)]
 pub struct Landscape {
+    #[cfg(any(feature = "review-cli", all(windows, feature = "desktop")))]
+    pub(crate) authored: Vec<(super::Placed, u64)>,
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) original: Layout,
     #[cfg(feature = "review")]
     diagnostic: bool,
     pub revision: Digest,
@@ -39,6 +43,8 @@ const HALF_M: i32 = (REGIONS * REGION_M) as i32 / 2;
 pub(crate) const HERB_RANGE: f32 = 55.;
 pub(crate) const HERB_SHADOW_RANGE: f32 = 24.;
 pub const CLUSTERS: usize = 400;
+#[cfg(any(feature = "review-cli", all(windows, feature = "desktop")))]
+pub(crate) mod forest;
 mod population;
 use population::Census;
 pub use population::Population;
@@ -120,6 +126,21 @@ fn from_snapshot(snapshot: &Snapshot, assets: &Path) -> io::Result<Layout> {
         layout.landscape = Some(Arc::new(Landscape {
             #[cfg(feature = "review")]
             diagnostic: false,
+            #[cfg(any(feature = "review-cli", all(windows, feature = "desktop")))]
+            authored: layout
+                .items()
+                .iter()
+                .copied()
+                .zip(
+                    snapshot
+                        .layers
+                        .placements
+                        .iter()
+                        .map(|p| forest::identity(&p.id)),
+                )
+                .collect(),
+            #[cfg(all(windows, feature = "desktop"))]
+            original: layout.clone(),
             revision: snapshot.revision,
             routes: snapshot.layers.routes.clone(),
             census,

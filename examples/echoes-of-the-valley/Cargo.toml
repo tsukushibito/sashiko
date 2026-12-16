@@ -48,3 +48,8 @@ workspace = true
 name = "valley-review"
 path = "src/bin/valley-review.rs"
 required-features = ["review-cli"]
+
+[[bin]]
+name = "valley-forest"
+path = "src/bin/valley-forest.rs"
+required-features = ["review-cli"]

@@ -80,6 +80,8 @@ fn on_road(p: Vec3, margin: f32) -> bool {
         || (x - 0.15 * (194. - z)).abs() < 6. + margin
         || x < -115. && z < 84. && z > -42.
 }
+#[cfg(any(feature = "review-cli", all(windows, feature = "capture")))]
+pub mod forest_trial;
 mod layout;
 pub(crate) mod trees;
 pub mod world;
@@ -460,6 +462,11 @@ impl Valley {
     pub fn active(&self, r: RegionId) -> bool {
         self.regions.active(r).is_some()
     }
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn layout_owner(&self) -> &Arc<Layout> {
+        &self.layout
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }

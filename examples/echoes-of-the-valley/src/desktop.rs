@@ -300,6 +300,12 @@ impl Session {
         let camera = g
             .view
             .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?;
+        #[cfg(feature = "capture")]
+        let camera = if let Some(pose) = self.view.trial_view(self.frames) {
+            pose.view(ViewId(0), self.size, VERTICAL_FOV, [0.25, 2900.])?
+        } else {
+            camera
+        };
         self.renderer.set_camera(camera.camera);
         self.view
             .sync(g, &mut self.menu, &mut self.renderer, camera)?;
@@ -668,6 +674,16 @@ fn play(
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
+    #[cfg(feature = "capture")]
+    if matches!(
+        arg("--world").as_deref().and_then(std::ffi::OsStr::to_str),
+        Some("forest" | "forest-faults")
+    ) {
+        if !has("--tour") || editing || has("--ddgi") {
+            return Err("use --world forest with --tour and environment lighting".into());
+        }
+        reconstruction.ddgi = scene::Lighting::Off;
+    }
     if editing {
         if matches!(
             reconstruction.ddgi,

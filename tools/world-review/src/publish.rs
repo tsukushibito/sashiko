@@ -59,6 +59,15 @@ impl Project {
         let name = revision.to_string();
         let destination = active.join(&name);
         let binary = prepared.join("world");
+        if let Some(prepare) = self.prepare_assets {
+            let snapshot = sashiko::asset::world::Layers::open(&binary, &self.grid, self.limits)?;
+            prepare(
+                active
+                    .parent()
+                    .ok_or_else(|| invalid("missing asset directory"))?,
+                &snapshot,
+            )?;
+        }
         if destination.exists() {
             // Verify a previously staged generation before reusing it, without
             // moving the pointer or modifying any file a running game may read.

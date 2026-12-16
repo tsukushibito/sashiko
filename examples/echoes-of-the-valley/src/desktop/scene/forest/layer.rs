@@ -1,0 +1,318 @@
+//! Valley's material/placement adapter. The engine owns distance selection,
+//! residency, transitions, and the choice of views for a given camera.
+use super::super::*;
+use super::Contribution;
+use crate::valley::world::forest as cook;
+use sashiko::forest::{Archive, Canopy, Forest, Model, Prototype, Visibility};
+use std::io;
+
+pub(in crate::desktop::scene) struct Revision {
+    layout: Arc<Layout>,
+    revision: Digest,
+    forest: Forest,
+}
+
+impl Revision {
+    fn new(
+        folder: &Path,
+        layout: &Layout,
+        #[cfg(feature = "capture")] trial: Option<forest_trial::Trial>,
+    ) -> Result<Self> {
+        #[cfg(feature = "capture")]
+        if let Some(trial) = trial {
+            let revision = forest_trial::revision();
+            return Ok(Self {
+                revision,
+                layout: Arc::new(layout.clone()),
+                forest: trial.open(folder, crate::desktop::VERTICAL_FOV)?,
+            });
+        }
+        let revision = layout
+            .landscape
+            .as_ref()
+            .map_or_else(|| Digest::of(&[]), |s| s.revision);
+        let path = cook::path(folder, revision);
+        let archive = if layout.original() && path.try_exists()? {
+            Archive::open(&path, revision)?
+        } else {
+            // A staged review, a saved overlay or an editor-only layout may
+            // have no published companion. Reuse the exact same placement cook.
+            let prototypes = cook::prototypes(folder)?;
+            let data = cook::bake(layout, revision, &prototypes, None)?;
+            Archive::from_bytes(data.bytes, revision)?
+        };
+        let forest = Forest::prepare(archive)?;
+        Ok(Self {
+            revision,
+            layout: Arc::new(layout.clone()),
+            forest,
+        })
+    }
+
+    fn refresh(&mut self, layout: &Arc<Layout>, models: &[Option<Registered>]) -> Result<()> {
+        if Arc::ptr_eq(&self.layout, layout) {
+            return Ok(());
+        }
+        if &self.layout == layout {
+            self.layout = layout.clone();
+            return Ok(());
+        }
+        // Explicit edit/undo boundary. Never mix a new floor with proxies
+        // from a previous placement generation.
+        let data = cook::bake(layout, self.revision, self.forest.prototypes(), None)?;
+        let archive = Archive::from_bytes(data.bytes, self.revision)?;
+        let next = Forest::prepare(archive)?;
+        check(&next, models)?;
+        self.forest = next;
+        self.layout = layout.clone();
+        Ok(())
+    }
+}
+
+#[cfg(feature = "capture")]
+#[derive(Default, Debug)]
+struct Survey {
+    frames: u64,
+    levels: [u64; 6],
+    max_objects: usize,
+    transform_bytes: u64,
+    max_slots: usize,
+    transitions: usize,
+    incomplete: u64,
+    ambiguous_shadow: u64,
+}
+
+struct Registered {
+    model: Model,
+    prototype: Prototype,
+    radius: f32,
+}
+
+fn check(forest: &Forest, models: &[Option<Registered>]) -> io::Result<()> {
+    forest.check_models(|index| {
+        let entry = models.get(index)?.as_ref()?;
+        Some((entry.prototype, &entry.model))
+    })
+}
+
+pub(in crate::desktop::scene) struct Layer {
+    versions: Vec<Revision>,
+    models: Vec<Option<Registered>>,
+    #[cfg(feature = "capture")]
+    survey: Survey,
+}
+
+pub(in crate::desktop::scene) type Images = Vec<(String, ImageDesc, Vec<u8>, usize)>;
+pub(in crate::desktop::scene) type Canopies = Vec<(usize, Prototype, MeshData)>;
+
+fn names(index: usize) -> [String; 2] {
+    [
+        format!("tree-{index}-color"),
+        format!("tree-{index}-normal"),
+    ]
+}
+
+pub(in crate::desktop::scene) fn images(
+    folder: &Path,
+    set: &landscape::TreeSet,
+    raw: &mut Images,
+) -> Result<Canopies> {
+    let mut list = vec![];
+    for (index, key) in set
+        .ids()
+        .map(|id| (id.index(), id.key()))
+        .chain([(cook::SCAN, "quiver".into())])
+    {
+        let (canopy, prototype) = cook::read(folder, &key)?;
+        list.push((index, prototype, canopy.relief.render_mesh()?));
+        for ((name, desc), pixels) in names(index)
+            .into_iter()
+            .zip(Canopy::descriptions())
+            .zip([canopy.color, canopy.normal_depth])
+        {
+            raw.push((name, desc, pixels, 0));
+        }
+    }
+    Ok(list)
+}
+
+impl Layer {
+    pub(in crate::desktop::scene) fn open<'a>(
+        folder: &Path,
+        layouts: impl Iterator<Item = &'a Layout>,
+        #[cfg(feature = "capture")] trial: Option<forest_trial::Trial>,
+    ) -> Result<Self> {
+        let versions = layouts
+            .map(|l| {
+                Revision::new(
+                    folder,
+                    l,
+                    #[cfg(feature = "capture")]
+                    trial,
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            versions,
+            models: (0..=cook::SCAN).map(|_| None).collect(),
+            #[cfg(feature = "capture")]
+            survey: Survey::default(),
+        })
+    }
+
+    pub(in crate::desktop::scene) fn capacity(&self) -> usize {
+        // Per tree at most four camera parts + a shared shadow owner.
+        // During a hierarchy transition the child has at most two parts and
+        // the parent is one card, with only one caster across the pair.
+        self.versions
+            .iter()
+            .map(|v| v.forest.object_capacity())
+            .max()
+            .unwrap_or(0)
+            + MAX_PLACEMENTS * 5
+    }
+
+    pub(in crate::desktop::scene) fn register(
+        &mut self,
+        lib: &mut Library,
+        palette: &landscape::Palette,
+        prepared: &mut Vec<RenderObject>,
+    ) -> Result<()> {
+        let cards = sashiko::forest::Cards::register(&mut lib.meshes)?;
+        for (index, prototype, data) in std::mem::take(&mut lib.maps.canopies) {
+            let near = palette.tree(index);
+            let mat = lib.materials.create_pbr(Canopy::material(
+                names(index).map(|name| lib.maps.images[&name].snapshot().clone().into()),
+            ))?;
+            let model = cards.model(
+                near.levels
+                    .map(|parts| parts.map(|p| p.object(Transform::IDENTITY)).into()),
+                lib.meshes.create(data)?,
+                mat,
+                near.shadow
+                    .map(|s| (s.piece.object(Transform::IDENTITY), s.first_lod)),
+            );
+            prepared.push(model.relief);
+            prepared.extend(model.views);
+            prepared.extend(model.stands);
+            let radius = near.radius.max(
+                Vec3::from(prototype.center).length()
+                    + prototype.size[0].hypot(prototype.size[1]) * 0.5,
+            );
+            self.models[index] = Some(Registered {
+                model,
+                prototype,
+                radius,
+            });
+        }
+        for version in &self.versions {
+            check(&version.forest, &self.models)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::desktop::scene) fn draw(
+        &mut self,
+        view: &LodView<'_>,
+        camera: CameraView,
+        out: &mut Vec<RenderObject>,
+        #[cfg(feature = "review")] mut review: Option<&mut Review>,
+    ) -> Result<()> {
+        let layout = view.game.world.layout_owner();
+        let version = self
+            .versions
+            .iter_mut()
+            .find(|v| v.layout.landscape == layout.landscape)
+            .ok_or("unknown forest revision")?;
+        version.refresh(layout, &self.models)?;
+        let m = camera.camera.clip_from_world();
+        let v = sashiko::forest::View {
+            eye: camera.camera.eye().into(),
+            forward: Vec3::new(m[0][3], m[1][3], m[2][3]).normalize_or_zero(),
+            focal_pixels: view.focal,
+            tolerance: view.tolerance,
+        };
+        version.forest.update(v);
+        let models = &self.models;
+        #[cfg(feature = "capture")]
+        let first = out.len();
+        version.forest.draw(
+            v,
+            |placed| {
+                let tree = &placed.instance;
+                let radius = models[tree.prototype as usize].as_ref().unwrap().radius;
+                let (position, radius) = if tree.members > 1 {
+                    (placed.center, placed.radius())
+                } else {
+                    (
+                        tree.root.into(),
+                        radius * tree.scale.into_iter().fold(0., f32::max),
+                    )
+                };
+                match &view.forest {
+                    Some(clip) => match clip.test(position, radius) {
+                        Contribution::None => Visibility::Hidden,
+                        Contribution::CameraOnly => Visibility::Camera,
+                        Contribution::Caster if !clip.intersects(position, radius) => {
+                            Visibility::ShadowOnly
+                        }
+                        Contribution::Caster => Visibility::Caster,
+                    },
+                    None => Visibility::Caster,
+                }
+            },
+            |draw| {
+                let t = draw.instance;
+                let model = &models[t.prototype as usize].as_ref().unwrap().model;
+                #[cfg(feature = "review")]
+                let start = out.len();
+                #[cfg(feature = "capture")]
+                {
+                    if draw.camera_visible {
+                        self.survey.levels[if t.members > 1 { 5 } else { draw.level.index() }] += 1;
+                    }
+                }
+                model.emit(draw, out);
+                #[cfg(feature = "review")]
+                if let Some(r) = review.as_mut()
+                    && t.members == 1
+                {
+                    r.picks.extend(
+                        (start..out.len())
+                            .filter(|&i| out[i].camera_visible)
+                            .map(|i| ((t.authored, t.id), i)),
+                    );
+                }
+            },
+        );
+        #[cfg(feature = "capture")]
+        {
+            let count = out.len() - first;
+            let stats = version.forest.stats();
+            let population = version.forest.population() as u64;
+            let (coverage, owners) = version.forest.coverage();
+            let survey = &mut self.survey;
+            survey.frames += 1;
+            survey.max_objects = survey.max_objects.max(count);
+            survey.transform_bytes += (count * 96) as u64;
+            survey.max_slots = survey.max_slots.max(stats.resident + stats.pending);
+            survey.transitions += stats.transitions;
+            survey.incomplete += u64::from(coverage != population * 255);
+            survey.ambiguous_shadow += u64::from(owners != population);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "capture")]
+    pub(in crate::desktop::scene) fn report(&self) {
+        println!("forest {:?}", self.survey);
+        for version in &self.versions {
+            println!(
+                "forest {} trees {:?} {:?}",
+                version.forest.population(),
+                version.forest.stats(),
+                version.forest.memory(),
+            );
+        }
+    }
+}

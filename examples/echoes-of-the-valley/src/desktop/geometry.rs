@@ -78,6 +78,19 @@ pub fn water(routes: &sashiko::asset::world::route::Routes) -> Result<Option<Mes
     Ok(Some(MeshData::pbr(&vertices, &indices)?))
 }
 
+#[cfg(feature = "capture")]
+pub fn trial_floor() -> Result<MeshData> {
+    use crate::valley::forest_trial::height;
+    let grid =
+        sashiko::physics::HeightGrid::sample(Vec3::new(-1000., 0., -1000.), 250, 8., height)?;
+    let vertices: Vec<_> = grid
+        .vertices()
+        .iter()
+        .map(|&p| terrain_vertex(p, height))
+        .collect();
+    Ok(MeshData::pbr(&vertices, grid.triangles().as_flattened())?)
+}
+
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
 /// neighbours change resolution independently.
 pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {

@@ -21,6 +21,9 @@ pub struct Project {
     pub terrain: sashiko::authoring::world::TerrainRules,
     pub edit: fn(WorldSource, Option<&BiomeMap>, &[Operation]) -> Result<WorldSource>,
     pub bake: fn(&WorldSource) -> Result<Layers>,
+    /// Optional derived asset cook after verification and before the active
+    /// pointer moves. Headless source comparisons do not need art assets.
+    pub prepare_assets: Option<fn(&Path, &sashiko::asset::world::Snapshot) -> Result<()>>,
     pub positions: fn(&Layers) -> Result<Vec<[f32; 3]>>,
 }
 

@@ -145,12 +145,42 @@ def check_tree_meshes(reader, prototypes):
             raise ValueError(f"tree catalog triangle counts do not match {key}")
 
 
+def check_forest(reader, revision):
+    # The archive directory pins both the active world and the exact atlas
+    # bytes. Verify every lazy page while building the distribution.
+    data = reader.read(f"valley/{revision}.forest")
+    if len(data) < 40 or data[:4] != b"SFR1":
+        raise ValueError("invalid forest archive")
+    offset = 40 + int.from_bytes(data[4:8], "little")
+    if offset > len(data) or sha256(data[40:offset]).digest() != data[8:40]:
+        raise ValueError("damaged forest directory")
+    directory = json.loads(data[40:offset])
+    if (directory["revision"] != revision or not directory["nodes"]
+            or len(directory["prototypes"]) != len(CANOPIES)):
+        raise ValueError("forest generation mismatch")
+    for key, prototype in zip(CANOPIES, directory["prototypes"]):
+        if sha256(reader.read("valley/" + key)).hexdigest() != prototype["digest"]:
+            raise ValueError(f"forest prototype changed: {key}")
+    for node in directory["nodes"]:
+        page = node["page"]
+        end = offset + page["size"]
+        if (page["size"] < 0 or page["size"] % 48 or end > len(data)
+                or sha256(data[offset:end]).hexdigest() != page["hash"]):
+            raise ValueError("corrupt forest page")
+        offset = end
+    if offset != len(data):
+        raise ValueError("trailing forest bytes")
+
+
 def check(reader, expected):
     audio = sound.files(lambda key: reader.read("valley/" + key))
     if {"valley/"+name for name in audio} != {p for p in expected if p.startswith("valley/audio/")}:
         raise ValueError("unexpected audio clips")
     prefix = "valley/world/"
-    _, files = generation(lambda path: reader.read(prefix + path))
+    revision, files = generation(lambda path: reader.read(prefix + path))
+    if {p for p in expected if p.endswith(".forest")} != {f"valley/{revision}.forest"}:
+        raise ValueError("package must contain exactly the active forest")
+    check_forest(reader, revision)
     if {prefix + f for f in files} != {f for f in expected if f.startswith(prefix)}:
         raise ValueError("package must contain exactly the active world")
     if "balanced" not in json.loads(reader.read("valley/postprocess.json")):
@@ -223,10 +253,10 @@ def build(folder, offline, with_editor=False):
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
     recipe = assets / "package.json"
-    _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
+    revision, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["trees.json", "herbs.json", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
+        "files": ["trees.json", "herbs.json", f"{revision}.forest", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
                   *[f"{name}.mesh" for name in WORLD_MESHES],
                   *[f"{name}.rgba" for name in WORLD_TEXTURES],
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",

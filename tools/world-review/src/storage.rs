@@ -36,7 +36,7 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     atomic(path, &json)
 }
 
-pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_file_name(format!(".write-{}", unique()));
     let mut f = File::create_new(&tmp)?;
     let result = (|| {

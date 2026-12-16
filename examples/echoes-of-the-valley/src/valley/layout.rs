@@ -171,6 +171,12 @@ impl Layout {
             .filter(inside)
             .ne(other.terrain.samples().filter(inside))
     }
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn original(&self) -> bool {
+        self.landscape
+            .as_deref()
+            .is_some_and(|l| self.items == l.original.items && self.terrain == l.original.terrain)
+    }
     pub fn items(&self) -> &[Placed] {
         &self.items
     }

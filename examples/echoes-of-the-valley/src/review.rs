@@ -26,6 +26,7 @@ pub fn project(root: PathBuf) -> Project {
         terrain: world::TERRAIN_RULES,
         edit: world::edit,
         bake: world::bake,
+        prepare_assets: Some(world::forest::publish),
         positions: world::positions,
     }
 }

@@ -119,7 +119,12 @@ impl Decoded {
         let light = lighting(folder, i)
             .inspect_err(|e| fallback("light", e))
             .ok();
-        let instances = surface.props.iter().map(lod::Instance::new).collect();
+        let instances = surface
+            .props
+            .iter()
+            .filter(|p| !matches!(p.kind, Prop::Tree | Prop::Fir))
+            .map(lod::Instance::new)
+            .collect();
         let beds = herbs::Beds::build(r, &surface, world_page, radii);
         let page = surface.layout.landscape.as_ref().and_then(|scene| {
             let key = sashiko::asset::vt::PageKey::leaf([r.x as u16, r.z as u16]);
@@ -731,7 +736,13 @@ impl Cover {
         let flowers = self.models.resident();
         Self::patches(&mut self.cells, view, |_, patch| {
             // The patch retains the same immutable surface used to build the instances.
-            for (prop, item) in patch.surface.props.iter().zip(&mut patch.instances) {
+            for (prop, item) in patch
+                .surface
+                .props
+                .iter()
+                .filter(|p| !matches!(p.kind, Prop::Tree | Prop::Fir))
+                .zip(&mut patch.instances)
+            {
                 #[cfg(feature = "review")]
                 let start = visible.len();
                 item.append(prop, palette, view, visible);
@@ -740,7 +751,7 @@ impl Cover {
                     s.picks.extend(
                         (start..visible.len())
                             .filter(|&i| visible[i].camera_visible)
-                            .map(|i| (prop.id, i)),
+                            .map(|i| ((false, prop.id), i)),
                     );
                 }
             }

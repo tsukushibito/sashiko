@@ -1,5 +1,6 @@
 //! A tree can matter even behind the camera. Clip its entire shadow ray
 //! against the four sides of the view before emitting any render objects.
+pub(super) mod layer;
 use super::{CameraView, Sun, Vec3, shadows};
 use sashiko_renderer::pbr::Projection;
 

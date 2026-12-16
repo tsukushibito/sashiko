@@ -1,4 +1,4 @@
-//! Projected error, distance fade and complementary draws for rocks and trees.
+//! Projected error and distance fades for region-local props.
 use super::*;
 use sashiko_renderer::model::{LodSelection, ScreenLod};
 
@@ -38,31 +38,7 @@ impl Instance {
         let delta = pos - view.game.view.eye;
         let depth = delta.dot(view.game.view.forward);
         match prop.kind {
-            Prop::Tree | Prop::Fir => {
-                // Keep history up to date even when no part can contribute.
-                // Trees behind the eye can still cast distant shadows.
-                let lod = LodSelection::select(
-                    &mut self.history,
-                    tree_errors(self.scale),
-                    view.focal,
-                    depth.max(delta.length() * 0.75),
-                    view.tolerance,
-                );
-                let coverage = fade(distance, TREE_RANGE * view.scale);
-                if coverage == 0 {
-                    return;
-                }
-                let tree = palette.tree(prop.tree);
-                let casts_shadow = match &view.forest {
-                    Some(forest) => match forest.test(pos, tree.radius * self.scale) {
-                        forest::Contribution::None => return,
-                        forest::Contribution::CameraOnly => false,
-                        forest::Contribution::Caster => true,
-                    },
-                    None => true,
-                };
-                tree.emit(self.transform, lod, coverage, casts_shadow, visible);
-            }
+            Prop::Tree | Prop::Fir => unreachable!("trees use the independent forest hierarchy"),
             Prop::Boulder if prop.size.x() < 5. => {
                 let lod = LodSelection::select(
                     std::array::from_mut(&mut self.history[0]),
@@ -155,9 +131,7 @@ fn emit<const PARTS: usize>(
     }
 }
 
-const TREE_RANGE: f32 = 145.;
-
-// Artistic error estimates in metres, with disjoint transition bands.
+#[cfg(test)]
 fn tree_errors(scale: f32) -> [f32; 2] {
     [0.012 * scale, 0.038 * scale]
 }
@@ -166,11 +140,11 @@ pub(super) struct LodView<'a> {
     pub(super) game: &'a Game,
     pub(super) focus: Vec3,
     pub(super) scale: f32,
-    focal: f32,
+    pub(super) focal: f32,
     #[cfg(feature = "review")]
     pub(super) review: bool,
-    tolerance: f32,
-    forest: Option<forest::Visibility>,
+    pub(super) tolerance: f32,
+    pub(super) forest: Option<forest::Visibility>,
 }
 
 impl<'a> LodView<'a> {
@@ -336,19 +310,16 @@ mod tests {
     }
 
     #[test]
-    fn last_metre_of_a_4k_tree_fades_during_the_second_transition() {
-        let focal = 1080. / 29_f32.to_radians().tan();
-        let lod = LodSelection::select(&mut Default::default(), tree_errors(3.7), focal, 148.6, 2.);
-        let coverage = fade(144., TREE_RANGE);
-        assert_eq!(coverage, 13);
-        let mut layers = lod.layers(coverage);
-        let mid = layers.next().unwrap();
-        let far = layers.next().unwrap();
-        assert_eq!((mid.level, far.level), (1, 2));
-        let t = Transform::IDENTITY;
-        assert_eq!(mid.transform(t), t.with_lod_coverage(252, true));
-        assert_eq!(far.transform(t), t.with_lod_coverage(10, false));
-        assert_ne!(mid.casts_shadow, far.casts_shadow);
-        assert_eq!(lod.layers(fade(145., TREE_RANGE)).count(), 0);
+    fn a_tree_remains_represented_across_the_old_cutoff_and_into_the_distance() {
+        use sashiko::forest::View;
+        let view = View::new(Vec3::ZERO, Vec3::Z, 1080, 58_f32.to_radians());
+        let mut history = Default::default();
+        for distance in [144., 145., 146., 200., 500., 1000.] {
+            let lod = view.select(&mut history, Vec3::Z * distance, 15.);
+            assert_eq!(
+                lod.layers(255).filter(|layer| layer.casts_shadow).count(),
+                1
+            );
+        }
     }
 }
