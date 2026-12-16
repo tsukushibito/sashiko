@@ -150,7 +150,7 @@ cargo run --locked --release -p sashiko-animation --features experimental-rayon 
 
 型消去した借用クロージャの受け渡しと panic 時の合流は `cargo +nightly-2026-11-15 miri test --locked --target x86_64-unknown-linux-gnu -p sashiko-jobs` で検証できる（同 nightly の miri と rust-src が必要）。
 
-比較ツールに残した旧 Rapier とゲームの CPU ジョブで Rayon プールを共有する試作は、下の二つのコマンドを一つずつ実行して比較する。ブラウザ側には Google Chrome、Playwright、下記の Wasm ツールチェーンを使う。`--wasm-bindgen` で CLI のパスを指定できる。各行の先頭は実行方式、並列度、負荷名。時間の単位は µs。計測窓と結果の読み方は[共有プールの評価](../verification/current.md#shared-worker-budget)を参照する。
+比較ツールに残した旧 Rapier とゲームの CPU ジョブで Rayon プールを共有する試作は、下の二つのコマンドを一つずつ実行して比較する。ブラウザ側には Google Chrome、Playwright、下記の Wasm ツールチェーンを使う。`--wasm-bindgen` で CLI のパスを指定できる。各行の先頭は実行方式、並列度、負荷名。時間の単位は µs。計測窓と結果の読み方は[共有プールの評価](../verification/runtime.md#shared-worker-budget)を参照する。
 
 ```sh
 python -B tools/worker-budget/compare.py native
@@ -187,7 +187,7 @@ pass内overlap/read圧縮を変更する場合は、`graph::accesses::tests`の�
 writer数4/5の境界、元の宣言順の競合pair、全access容量、read属性/rangeの昇格とpass間resetを確認する。
 その後も以下のnative受入と通常frameメモリ窓を実行する。
 局所probeと通常release全Bistroは測定範囲を分け、前後で同じprofile・画質・計測境界・CPU条件を使う。
-[現在のGraph構築比較](../verification/current.md#rendergraph-hotspot-optimization)はsource/EXE/PDBのidentity、
+[現在のGraph構築比較](../verification/rendergraph.md#rendergraph-hotspot-optimization)はsource/EXE/PDBのidentity、
 全独立process、個別sampleのp95、一般入力の交換条件、未実行範囲を記録している。
 
 `FrameGraph`は確定済み出力を持つ。標準snapshotの拡張と出力選択は`sashiko_renderer::techniques::unlit::snapshot::build_graph`のcallback内で行い、
@@ -290,7 +290,7 @@ python -B tools/run_webgpu_tests.py --ddgi-fixture $fixture --ddgi-timing
 Remove-Item Env:SASHIKO_DDGI_TIMING, Env:SASHIKO_DDGI_FIXTURE, Env:SASHIKO_DDGI_REFERENCE
 ```
 
-時間を測らない場合は `SASHIKO_DDGI_TIMING` と `--ddgi-timing` を省く。計測時は点灯前の2回と点灯後を含む8回の更新を対にして、実行順を毎組入れ替える。ネイティブは先に測る API も2組ごとに入れ替える。最初の4組を除き、残り16組で各組の時間差を6で割った値の中央値を使う。ネイティブは GPU と投入から完了までの実時間、ブラウザは実時間を記録する。[結果と比較条件](../verification/current.md#ddgi-portable)
+時間を測らない場合は `SASHIKO_DDGI_TIMING` と `--ddgi-timing` を省く。計測時は点灯前の2回と点灯後を含む8回の更新を対にして、実行順を毎組入れ替える。ネイティブは先に測る API も2組ごとに入れ替える。最初の4組を除き、残り16組で各組の時間差を6で割った値の中央値を使う。ネイティブは GPU と投入から完了までの実時間、ブラウザは実時間を記録する。[結果と比較条件](../verification/ddgi.md#ddgi-portable)
 
 ## 必要なツール
 
@@ -430,7 +430,7 @@ Blenderの63 byte超の名前短縮も固定版の規則で追跡し、Model/Geo
 `summarize.py --help`の各report引数を指定し、[素材検証データ](../verification/assets/bistro-assets.json)へ現在の証拠をまとめる。
 
 検証profileのTANGENT省略による警告、未使用UVのinfo、確定した全ゼロalphaの扱いは
-[検証結果](../verification/current.md#bistro-assets)を参照する。警告を黙って抑制せず、全量reportと失敗した変換条件も保持する。
+[検証結果](../verification/bistro.md#bistro-assets)を参照する。警告を黙って抑制せず、全量reportと失敗した変換条件も保持する。
 検査の保証は取込・作成・更新境界へ置き、描画ごとのasset全量検査や診断専用payload保持を前提にしない。
 
 ### 2材質のalpha根拠と比較画像の再現
@@ -517,7 +517,7 @@ Renderer追加検証・専用診断をコンパイル除外しnative検証を無
 [GBVはshader・commandを計装する](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-d3d12-debug-layer-gpu-based-validation)ため、
 その実行時間を通常性能として扱わない。既存の警告/エラーゼロと破棄後までの確認を維持する。
 画像閾値は既知の誤りを検出できる条件から受入前に固定し、性能予算は同条件の実測から決める。
-[B5 の統合受入](../verification/current.md#bistro-b5-acceptance)までの検証は完了している。
+[B5 の統合受入](../verification/bistro.md#bistro-b5-acceptance)までの検証は完了している。
 再検証の結果は[該当分野の検証記録](../verification/current.md)に反映し、未確認範囲は変更を扱う Beads 課題に残す。
 
 <a id="bistro-pbr"></a>
@@ -527,7 +527,7 @@ Renderer追加検証・専用診断をコンパイル除外しnative検証を無
 旧 Bistro サンプルでは、利用側で素材を cook して読み込み、同じ公開 Graph と trusted Raster を
 Vulkan/D3D12 へ接続した（`sashiko-7ft.3.1`／`.3.2`）。Renderer 本体に Model の読込や PBR 固有の effect 列挙を追加しない。
 [形式・保証・対応範囲](../design/implementation-policy.md#bistro-runtime-cook)、
-[実行済みの検証と計測](../verification/current.md#bistro-pbr)も参照する。
+[実行済みの検証と計測](../verification/bistro.md#bistro-pbr)も参照する。
 
 ### 実行用データのcook
 
@@ -693,7 +693,7 @@ Linux CPUの検証を選んだ場合、ワークスペースのDebugテストと
 ## 設計比較の再現
 
 公開APIと実装基盤の採用時に使った試作は、[実行手順を記録したコミット](https://github.com/tsukushibito/sashiko/blob/3fee62930ed59a01d2fdee902a9a11542fdd6de1/docs/guides/development.md#公開apiのcpu比較試作)から再現できる。
-[公開APIの比較結果](../verification/current.md#public-api-comparison)と[実装基盤の比較結果](../verification/current.md#foundation-comparison)に実行条件を記録している。
+[公開APIの比較結果](../verification/bistro.md#public-api-comparison)と[実装基盤の比較結果](../verification/bistro.md#foundation-comparison)に実行条件を記録している。
 現行の公開APIを動かすには[Examplesガイド](examples.md)を参照する。
 
 <a id="管理下uniform-programの作成と受入"></a>
@@ -727,7 +727,7 @@ SDKなしのABI契約回帰は次を使う。生成条件を更新した場合�
 ```
 
 厳格構成と製品構成の実GPU受入は[owned Computeの二API手順](#owned-compute-acceptance)を使う。
-結果・限界は[現在の検証状況](../verification/current.md#managed-uniform)へ記録する。
+結果・限界は[現在の検証状況](../verification/backends.md#managed-uniform)へ記録する。
 
 <a id="validation-settings"></a>
 
@@ -1529,7 +1529,7 @@ target/release/examples/raster_draw_scaling.exe --api d3d12 --draws 50000 --word
 画像比較は別runで`--warmup 0 --frames 0 --capture <stem>`を指定し、同じAPI・入力・出力番号のRGBAをバイト照合する。
 実機検証には`development-validation`を有効にした実行物を使う。性能比較の実行物は同じfeatureで作り、
 PコアとHighQoSを読戻した独立processを変更前後交互に起動する。build・画像照合・他のGPU試験が重ならないようにする。
-[計測結果](../verification/current.md#raster-constant-storage)を参照する。
+[計測結果](../verification/runtime.md#raster-constant-storage)を参照する。
 
 同じ総描画数で CPU のコマンド生成を比較するには `--passes`、`--batches-per-pass`、`--topology independent|chain`、`--workers` を指定する。各パスが専用の同寸法画像を描く。最大32パスで、2カラー出力・2フレーム分の画像データは128 MiBになる。`chain` は同じ GPU の描画内容にパス間の明示的な順序依存を加える。前の画像をサンプリングする GPU 処理は含まない。パス数を変えると画像数とクリア回数も変わるため、ジョブの効果はパス数・バッチ数が等しい条件で比較する。
 
@@ -1541,9 +1541,9 @@ PコアとHighQoSを読戻した独立processを変更前後交互に起動す�
 python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/raster-jobs" --draws 50000 --words 0 --workers 0 1 4 --warmup 120 --frames 600 --repeats 3 --profile both
 ```
 
-`--conditions in-pass` でパス内4バッチに絞れる。`--profile off` は完了フレーム/秒を測る通常走、`--profile on` はネイティブ記録・GPU 時間を取得する診断走に使う。`build_excluding_packet_p50_ms` は各フレームの `build_ns` から命令の別配列への生成・合流にかかった `packet_prepare_ns` を差し引いて集計した値である。直接登録の値にはインラインの命令生成も含まれる。[5万描画の比較結果](../verification/current.md#raster-jobs)
+`--conditions in-pass` でパス内4バッチに絞れる。`--profile off` は完了フレーム/秒を測る通常走、`--profile on` はネイティブ記録・GPU 時間を取得する診断走に使う。`build_excluding_packet_p50_ms` は各フレームの `build_ns` から命令の別配列への生成・合流にかかった `packet_prepare_ns` を差し引いて集計した値である。直接登録の値にはインラインの命令生成も含まれる。[5万描画の比較結果](../verification/runtime.md#raster-jobs)
 
-ネイティブ記録を比較する場合は `--workers 0` で入力生成を固定し、`--native-workers 0 1 4` を変える。0 は元の直接記録、1 は同じ二次バッファ／バンドルを1人で記録、4 は呼び出し元を含む4人で記録する。一つの実行ファイルを使い、画像照合、通常の FPS、`--profile on` の記録・GPU 計時は別プロセスで測る。`memory-profiling` 付き実行ファイルでは `memory` に計測ループの Rust 確保・ゼロ初期化確保・再確保・解放、VMA host callback、native event の各累積差分も出る。配列の順序は `measurement::{RustEvent, HostEvent, NativeEvent}` に対応する。[ネイティブ記録の比較結果](../verification/current.md#native-raster-jobs)
+ネイティブ記録を比較する場合は `--workers 0` で入力生成を固定し、`--native-workers 0 1 4` を変える。0 は元の直接記録、1 は同じ二次バッファ／バンドルを1人で記録、4 は呼び出し元を含む4人で記録する。一つの実行ファイルを使い、画像照合、通常の FPS、`--profile on` の記録・GPU 計時は別プロセスで測る。`memory-profiling` 付き実行ファイルでは `memory` に計測ループの Rust 確保・ゼロ初期化確保・再確保・解放、VMA host callback、native event の各累積差分も出る。配列の順序は `measurement::{RustEvent, HostEvent, NativeEvent}` に対応する。[ネイティブ記録の比較結果](../verification/runtime.md#native-raster-jobs)
 
 ```powershell
 python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/native-record" --workers 0 --native-workers 0 1 4 --conditions in-pass independent mixed --draws 50000 --words 0 20 --warmup 80 --frames 360 --repeats 3 --profile both
@@ -1576,7 +1576,7 @@ target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 -
 
 同一シーンを備えた旧バイナリと比較するには、標準ランナーに `--serial-exe PATH --stages serial auto` を渡す。反復ごとに両実装の実行順を入れ替え、双方の実行物のSHA-256を記録する。
 
-低レベルの `raster_job_benchmark.py` は `--graph-workers 0 1 4` で従来の登録、最終領域への1人の一括登録、4人の一括登録を比べられる。GPUカリングの比較では同じジオメトリと材質順を使い、個別のCPU直接描画に加え、可視の連続範囲をまとめる直接描画、グループ全体を一括描画できる場合の直接描画も含める。[実機の採用結果](../verification/current.md#standard-renderer-jobs)
+低レベルの `raster_job_benchmark.py` は `--graph-workers 0 1 4` で従来の登録、最終領域への1人の一括登録、4人の一括登録を比べられる。GPUカリングの比較では同じジオメトリと材質順を使い、個別のCPU直接描画に加え、可視の連続範囲をまとめる直接描画、グループ全体を一括描画できる場合の直接描画も含める。[実機の採用結果](../verification/runtime.md#standard-renderer-jobs)
 
 `frame_loop`は`--draws 0..1024`、`--layout overlap|grid`、`--extent WIDTHxHEIGHT`、
 `--mesh-layout shared|distinct`を受け付けます。
@@ -1855,7 +1855,7 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 cargo run --quiet --release --locked -p inspector-door --features live-inspector,memory-profiling -- --measure-observed 100000
 ```
 
-Windows の検証スクリプトには `target/release/inspector-door.exe` を渡す。独立にビルドした通常版があれば `--shipping` にそのパスを渡すと、通常版の機能除外と同一 tick の結果も照合する。[計測結果と測定範囲](../verification/current.md#live-inspector)
+Windows の検証スクリプトには `target/release/inspector-door.exe` を渡す。独立にビルドした通常版があれば `--shipping` にそのパスを渡すと、通常版の機能除外と同一 tick の結果も照合する。[計測結果と測定範囲](../verification/gameplay.md#live-inspector)
 
 ## 診断ログと生成物
 

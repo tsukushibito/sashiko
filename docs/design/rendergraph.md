@@ -19,8 +19,8 @@ Graphの宣言・解析と、各backendが実行できる操作の範囲は区�
 Engine の固定構成からの[移行と受入](implementation-policy.md#public-api-migration)では、
 [採用した基盤](implementation-policy.md#foundation-selection)の所有規則を使い、構築時の owned 命令と
 binding・attachment 由来のアクセスを二 API へ接続した。
-Bistro では[実行用 cook と PBR](../verification/current.md#bistro-pbr)から
-[外部 Bloom を含む統合受入](../verification/current.md#bistro-b5-acceptance)までを確認した。
+Bistro では[実行用 cook と PBR](../verification/bistro.md#bistro-pbr)から
+[外部 Bloom を含む統合受入](../verification/bistro.md#bistro-b5-acceptance)までを確認した。
 以下の契約は変更を実装・検証するまで有効であり、将来の内部表現や基盤の選択を固定しない。
 
 ## 実行時のレイトレーシング用加速構造
@@ -240,7 +240,7 @@ resourceの最初のreadと、その全属性が完全一致する反復はhash�
 昇格後も最初のreadとの完全一致比較を先に行い、そのreadの反復をhashへ戻さない。
 代案の昇格後hash直行はこの比較を省けるが、最初のreadが反復する場合の費用を戻す。
 現在はBistroの実測効果と完全一致readの再利用を選び、単一resourceの多数の異なるrange等で残る
-追加定数費用を[前後比較の交換条件](../verification/current.md#rendergraph-hotspot-optimization)へ記録する。
+追加定数費用を[前後比較の交換条件](../verification/rendergraph.md#rendergraph-hotspot-optimization)へ記録する。
 templateは最大`bindings × size_of::<ResourceAccess>()`、setの使用markと
 列は最大`bindings × (size_of::<bool>() + size_of::<usize>())`を各Graph slotに準備する。
 access容量は圧縮前の構築作業領域も覆う。通常frameでheapを増設せず、容量不足は明示エラーとする。
@@ -511,7 +511,7 @@ Programバッチの開始位置とProgram ABIの固定幅で定数を参照す�
 記録は定数を使うバッチで定数配列も順に読み、失敗・unwindはdrawと定数を同時に巻き戻す。
 各slotは定数の容量を準備時に予約し、`RasterConstantWords`の容量不足は型付きエラーとして返す。
 定数の多い入力では記録時の追加読み取りとバッチの開始位置も費用に含める。
-前後比較は[現行検証](../verification/current.md#raster-constant-storage)を参照する。
+前後比較は[現行検証](../verification/runtime.md#raster-constant-storage)を参照する。
 公開iteratorのsize_hintやExactSizeIteratorの長さを容量の保証には使わず、実際の要素ごとに準備済みdraw容量を確認する。
 
 `sashiko-7ft.2.2.4`で公開の単一drawとEngine専用batchを同じowned命令列へ統合した。
@@ -742,7 +742,7 @@ CPU で描画コマンドを作れる時点は、その入力が揃った時点�
 
 Unreal Engineも、パスごとの描画準備と、可視描画数・コア数に応じたパス内の記録を別のジョブにしている。Khronosのサンプルは、独立した記録先をワーカーに渡し、バッチが小さくなると呼び出し費用が増えることを示す。標準Rendererでもシーン分類、Graph登録、ネイティブ記録を個別に切り替え、完了FPSとフレーム間隔のp95で判断する。[Unreal Engine Mesh Drawing Parallelism](https://dev.epicgames.com/documentation/en-us/unreal-engine/mesh-drawing-pipeline-in-unreal-engine)・[Khronos Command Buffer Usage](https://docs.vulkan.org/samples/latest/samples/performance/command_buffer_usage/README.html)
 
-標準ビューに `prepare_jobs` を設定すると、長い同一プログラムの描画列を最大3,125件の均等な連続バッチに分ける。ネイティブ記録には4人以上のチームを使う。Vulkanは対象8バッチかつ計25,000描画、D3D12は16バッチかつ計50,000描画から分担する。短いバッチ（1,563描画未満）はこの判定から除く。D3D12ではbundleで扱えるバインディングを持つ描画が対象となる。記録先は同時実行枠ごとに64バッチ分を準備する。低レベルのAPIではホストが別の予算や粒度を設定できる。[専用シーンの結果と計測環境](../verification/current.md#standard-renderer-jobs)
+標準ビューに `prepare_jobs` を設定すると、長い同一プログラムの描画列を最大3,125件の均等な連続バッチに分ける。ネイティブ記録には4人以上のチームを使う。Vulkanは対象8バッチかつ計25,000描画、D3D12は16バッチかつ計50,000描画から分担する。短いバッチ（1,563描画未満）はこの判定から除く。D3D12ではbundleで扱えるバインディングを持つ描画が対象となる。記録先は同時実行枠ごとに64バッチ分を準備する。低レベルのAPIではホストが別の予算や粒度を設定できる。[専用シーンの結果と計測環境](../verification/runtime.md#standard-renderer-jobs)
 
 標準ビューの自動選択は当該フレームの入力5万物体から適用する。カメラの初回とカット直後は直列で計算し、直前の同じカメラの描画リストと影更新から次回の方式を選ぶ。不透明なForward描画を対象にし、Vulkanではカスケードを更新する不透明シーンも対象にする。影のない不透明PBRは共有メッシュの登録をまとめた最終比較で自動並列化の基準を満たさず、両APIで直列を使う。半透明や矩形光源の影を含むビュー、および採用条件を満たさなかった組み合わせは直列で準備する。方式が切り替わっても当該フレームの入力で境界と可視性を計算する。ビューの外側のGraphは元の登録設定に戻る。
 
@@ -935,7 +935,7 @@ buffer classをbinary searchとprepared bitmap/cursorで選び、各classのcurs
 最終的な貸出し条件として維持する。cursor通過後に参照が返った候補は次のrecordingから使えるため、
 現在のbindが一時的な容量不足を返す場合がある。内部waitや候補領域の増設は行わない。
 代償はregistry容量分のnode/class metadataで、同classのlease保持候補の線形確認は残る。
-CPU探索と所有取得・返却の比較は[現在の検証](../verification/current.md#runtime-review-improvements)へ記録する。
+CPU探索と所有取得・返却の比較は[現在の検証](../verification/runtime.md#runtime-review-improvements)へ記録する。
 通常のprepareは登録中・参照中の物理資源、実行枠、結果枠、export metadata、range tokenの不足を
 容量エラーとして返し、増設もGPU待機もしない。`initialized_ranges_per_resource`と`range_snapshots`は
 個別に指定でき、途中のtoken取得失敗でも既に取得した参照を全て返す。
@@ -1166,7 +1166,7 @@ Loadは初期化済み内容を保持し、Clearは0 drawでも初期化する�
 
 独自の頂点変形や切り抜きを持ち得るカスタム材質、追加の草のレイヤー、半透明面には自動で深度プリパスを付けない。Deferred は G-buffer の書き込みを使う。低水準の `techniques::PbrConfig::display` では `depth_prepass` を明示的に選ぶ。直接構築するカスタムプログラムと Deferred では指定を拒否する。シェーダープロファイルの `geometry[].depth_prepass` は標準パイプラインと同じ既定値で、低水準の利用側が省くときは `false` を指定できる。
 
-画面上の重なりが大きいワールドでは、隠れた部分で重い材質や照明を評価する量を減らせる。頂点処理、マスクのサンプル、深度の保存とロードが増えるため、見通しのよい場面も比較する。[深度の一致条件](vulkan.md#camera-depth)・[密度別の計測](../verification/current.md#forest-density)
+画面上の重なりが大きいワールドでは、隠れた部分で重い材質や照明を評価する量を減らせる。頂点処理、マスクのサンプル、深度の保存とロードが増えるため、見通しのよい場面も比較する。[深度の一致条件](vulkan.md#camera-depth)・[密度別の計測](../verification/vegetation.md#forest-density)
 
 `passes::opaque`は渡されたdraw順を維持し、alphaは出力へ格納する。
 PBR Forwardは不透明・マスク描画の後にalpha blendを行い、透明な描画の順序は入力に従う。
@@ -1355,7 +1355,7 @@ Vulkanの用途集約も論理資源indexの準備済み配列と利用index列�
 単一drawの比較は同じ公開APIで一drawずつpassを作り、複数drawの一passと出力を照合する。
 標準opaqueは管理下mesh shaderを明示する契約で、公開PassEncoderや任意パスの自動統合ではない。
 別の描画先、Compute、copy等の必要な境界と同期は維持する。
-共有mesh／異なるmeshの画像・同期・性能の確認は[検証記録](../verification/current.md#draw-listの本実装と比較計測)を参照する。
+共有mesh／異なるmeshの画像・同期・性能の確認は[検証記録](../verification/backends.md#draw-listの本実装と比較計測)を参照する。
 
 拡張点はopaque描画後の完全なlinear RGBA8画像である。
 Viewと同じextentで初期化済みの画像を返し、通常のGraph builderで処理を追加する。

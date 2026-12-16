@@ -82,7 +82,7 @@ foreach ($kind in "grass", "fern", "sasa", "yellow-flower", "blue-flower") {
 - 谷に反映するには [素材の準備](examples.md#echoes-of-the-valley)を済ませてゲームを閉じ、`& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。谷はシード 42～45 と草・シダ・ササの群落、野花の単株を使います。設定ファイルは別に保管し、`prepare.py` を再実行したら上書きを再適用してください。
 - 谷で使える原型の半径は、風揺れを含めて **0.01～5 m** です。`spread` は編集時に 0.04～1.6 m の範囲で指定でき、群落の半径は株の位置やシードでも変わります。たとえばイネ科の既定値で `spread` を 0.8 m にすると、谷のシード 42 では半径が約 5.19 m になります。`valley` は出力を始める前に種類、シード、半径と許容範囲を報告して停止します。この場合は `spread` を小さくして再実行してください。
 
-[谷の配置と描画](../design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](../verification/current.md#ground-cover)
+[谷の配置と描画](../design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](../verification/vegetation.md#ground-cover)
 
 ### 同じ枝先で光と法線を比べる
 
@@ -99,7 +99,7 @@ foreach ($mode in "face", "branch", "crown", "hybrid") {
 - 最初に `side-0.png` で光が当たる側と陰の側を比べます。次に `side-tip.png` で枝先につながる葉柄、`back-detail.png` で逆光時の透け方を見ます。形とシードは共通です。`face` でも細部の法線マップと葉群の両面処理は有効です。
 - `--study` は固定した照明 `day/front/side/back` ごとに全景の `0/1/2`、近景の樹冠 `detail` と枝先 `tip`、最後に `normals.png` を保存し、計 21 枚で終了します。同名の画像は上書きします。対話表示の初期状態は `--lighting side --framing tip` のように指定します。画角には `whole/crown/detail/tip` が使えます。
 - スギ林の設定は `sugi-clearing`、`sugi-margin`、`sugi-closed`、`sugi-dense` の順に生きた枝が高い位置に残ります。`species.stem_form` はこの 4 種で `sugi` となり、胸高から上の幹が先細りになります。省略時は `pipe` で枝の荷重から太さを決めます。`--habitat` は生育環境だけを上書きします。
-- `species.leaf_normals` の既定は `hybrid`（混合）です。`branch` は主枝ごと、`crown` は樹冠全体の包絡面を使います。`face` は転写を切った比較用です。[法線の生成方法](../design/open-world-action.md#leaf-cards)・[実機での比較](../verification/current.md#leaf-cards)
+- `species.leaf_normals` の既定は `hybrid`（混合）です。`branch` は主枝ごと、`crown` は樹冠全体の包絡面を使います。`face` は転写を切った比較用です。[法線の生成方法](../design/open-world-action.md#leaf-cards)・[実機での比較](../verification/vegetation.md#leaf-cards)
 
 ### CLI で再生成する
 
@@ -116,10 +116,10 @@ $veg = "target/release/vegetation.exe"
 & $veg compare --preset sugi --habitat edge --seed 42 --count 20 --out "$run/study"
 ```
 
-- 幹・枝・葉を合わせた 1 本あたりの上限は、LOD 0 が 10,000、LOD 1 が 4,800、LOD 2 が 1,600 三角形です。スタジオで「1」～「3」を押すと各段階の形と三角形数を確認できます。[三角形の配分と樹皮の凹凸](../design/open-world-action.md#vegetation)・[谷のスギ林の寸法と三角形数](../verification/current.md#sugi-stand)
+- 幹・枝・葉を合わせた 1 本あたりの上限は、LOD 0 が 10,000、LOD 1 が 4,800、LOD 2 が 1,600 三角形です。スタジオで「1」～「3」を押すと各段階の形と三角形数を確認できます。[三角形の配分と樹皮の凹凸](../design/open-world-action.md#vegetation)・[谷のスギ林の寸法と三角形数](../verification/vegetation.md#sugi-stand)
 - `generate` は各段階の `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
-- `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/current.md#vegetation)
+- `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
 - `valley --out <ディレクトリ>` は[「残響の谷」](examples.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `tools/echoes/prepare.py` が呼び出します。生成器第 6 版は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。旧版と混ぜずにカタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
@@ -158,7 +158,7 @@ let patch = build_asset(&plant)?;
 
 ## 音源を取り込んで試聴する
 
-[機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/current.md#game-audio)
+[機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/gameplay.md#game-audio)
 
 Python 3.11 と `tools/audio/requirements.txt` で指定した PyAV のバイナリを制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
 次の PowerShell 例はリポジトリ直下で実行し、`<Beads ID>` を作業中の課題番号に置き換える。
@@ -234,7 +234,7 @@ $env:SASHIKO_VALLEY_ASSETS = "$run/game"
 cargo test --locked --release -p echoes-of-the-valley --features audio-review,memory-profiling --lib -- audio:: --include-ignored --test-threads=1 --nocapture
 ```
 
-`--bounce` は未使用のファイル名に 32 bit float WAV を作る。最大音量のミキサーで 1 tick ごとに 800 フレームを取り出し、最後に 7 秒の余韻を残す。出力行の `mix` にはイベントの tick と秒が出る。ファイルの欠損、クリップ、発音拒否、開始通知欠落、音源フレーム不足は録音失敗とする。実際のタイトル・メニューは[画面付き QA](examples.md#valley-media-qa)で聴く。[両ルートの測定結果](../verification/current.md#valley-audio)
+`--bounce` は未使用のファイル名に 32 bit float WAV を作る。最大音量のミキサーで 1 tick ごとに 800 フレームを取り出し、最後に 7 秒の余韻を残す。出力行の `mix` にはイベントの tick と秒が出る。ファイルの欠損、クリップ、発音拒否、開始通知欠落、音源フレーム不足は録音失敗とする。実際のタイトル・メニューは[画面付き QA](examples.md#valley-media-qa)で聴く。[両ルートの測定結果](../verification/gameplay.md#valley-audio)
 
 ### 取り込みと配布
 
@@ -728,7 +728,7 @@ let receipt = frame.submit()?;
 登録された PBR 個体はそれぞれ独立して移動できる。初期姿勢が同じ場合も初回移動のための余裕指定は不要である。
 新しいサイズのメッシュ、独自シェーダーや追加の描画方式を使う際は、変更時にそれらの資源も予約する。
 
-大量描画をジョブ化する場合は、初期化後、フレーム開始前にホストのチームを一度渡す。以下は呼び出し元と3ワーカーで実行する例。`Renderer`、`WindowRenderer`、`SceneRenderer` は同じ `prepare_jobs` を持つ。複数の利用者で共有する場合は `core::jobs::SharedJobs::new(team)` のクローンを渡す。アプリが所有する Graph を `begin_host_frame` に渡す場合は、その `GraphPool` の登録方針をホストが設定する。[ジョブの適用条件と実測](../verification/current.md#standard-renderer-jobs)
+大量描画をジョブ化する場合は、初期化後、フレーム開始前にホストのチームを一度渡す。以下は呼び出し元と3ワーカーで実行する例。`Renderer`、`WindowRenderer`、`SceneRenderer` は同じ `prepare_jobs` を持つ。複数の利用者で共有する場合は `core::jobs::SharedJobs::new(team)` のクローンを渡す。アプリが所有する Graph を `begin_host_frame` に渡す場合は、その `GraphPool` の登録方針をホストが設定する。[ジョブの適用条件と実測](../verification/runtime.md#standard-renderer-jobs)
 
 ```rust
 use sashiko_renderer::core::jobs::JobSystem;
@@ -1163,7 +1163,7 @@ captureは実体解決後もreport directory内にあることを要求する。
 これらの計測にWPRや管理者実行は不要であり、ETWの収集手順とは独立する。
 並行build/cook/重い試験/GPU/性能収集には`tools/bistro/exclusive_work.ps1`の共有lockを使い、
 `FileMode.CreateNew`で取得した自分のtokenだけをfinallyで解放する。他者lockを消さない。
-実行したprofile/hash・レビュー修正・二APIの内容照合と計測値は[現行検証](../verification/current.md#bistro-pbr)へまとめる。
+実行したprofile/hash・レビュー修正・二APIの内容照合と計測値は[現行検証](../verification/bistro.md#bistro-pbr)へまとめる。
 
 ## D3D12 bindingsの生成
 
@@ -1274,10 +1274,10 @@ typed画像format、mutability、group/register、local sizeとuniform/storage�
 
 変換optionの意味は[採用版SPIRV-Cross CLI](https://github.com/KhronosGroup/SPIRV-Cross/blob/vulkan-sdk-1.4.341.0/main.cpp)を参照する。
 この生成確認は静的ABI・再現性の証拠であり、それ自体では実GPUの内容一致を証明しない。
-uniformの二API buffer内容照合は[現在の検証状況](../verification/current.md#managed-uniform)へ分けて記録する。
-sampled fixtureの二API内容照合は同じ[検証状況](../verification/current.md#managed-uniform)へ記録する。
+uniformの二API buffer内容照合は[現在の検証状況](../verification/backends.md#managed-uniform)へ分けて記録する。
+sampled fixtureの二API内容照合は同じ[検証状況](../verification/backends.md#managed-uniform)へ記録する。
 一般Graph画像、非identity camera、geometry／深度、Compute／合成の二API照合は、
-生成単独の確認と分けてB1の各受入と[B2の実GPU結果](../verification/current.md#bistro-pbr)へ記録する。
+生成単独の確認と分けてB1の各受入と[B2の実GPU結果](../verification/bistro.md#bistro-pbr)へ記録する。
 4／80 byteの従来論理定数ABIや、B2のcamera／材質ABIと、runtimeのroot constants／CBVの配置・range要件を区別する。
 
 <a id="tracy-profiling"></a>

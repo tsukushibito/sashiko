@@ -307,7 +307,7 @@ slot不足ならconsumerの返却、metadataやworking set不足なら明示準�
 通常frameから暗黙にheap拡張、native増設、GPU待機へfallbackしません。
 
 この規約は必要な同期・安全性・容量検査・native失敗処理を削除する理由にはなりません。
-既存のゼロcounterは[検証済みworkloadと観測窓](../verification/current.md#通常フレームのメモリ規約と実装)に限る証拠であり、
+既存のゼロcounterは[検証済みworkloadと観測窓](../verification/rendergraph.md#通常フレームのメモリ規約と実装)に限る証拠であり、
 別負荷の速度やdriver内部の確保についての保証ではありません。
 ソース：[GraphCapacity](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/storage.rs)、
 契約：[通常フレームのメモリ規約](implementation-policy.md#steady-state-memory)。

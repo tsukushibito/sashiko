@@ -63,9 +63,9 @@ WebGPU の契約検査はブラウザが管理する。Renderer 自身の追加�
 
 クッカーの拡散プローブは L2 を既定とし、1 プローブあたり 256 方向を積分する。自動配置は保存量と常駐量を反射プローブと分け合う。配置間隔、最大深度、SH 次数の明示設定は [プローブ単独の再ベイク](../guides/examples.md#lighting-bake-volumes) で行う。
 
-表面ライトマップは既定で 1 テクセルあたり 1024 レイを積分する。クッカーは照度と反射の再利用情報を作業パッケージの `lighting-inputs/probe-cache/` に別々に保存する。共通の入力はクッカー実行ファイル、実際にトレースする三角形のワールド座標・材質 UV・材質割当、材質と照明用テクスチャ、空と太陽。照度ではプローブ設定とベイクバックエンド指定、反射では配置設定または入力の配置、探索範囲、自動配置用の視点も照合する。表面用の UV、テクセル密度、レイ数はプローブの入力に含めない。再利用時に記録のチェックサムと全参照オブジェクトの内容を検査し、欠損・不一致のある種類を再生成する。この処理はクック時に完結する。[再ベイクの検証](../verification/current.md#standard-probe-reuse)
+表面ライトマップは既定で 1 テクセルあたり 1024 レイを積分する。クッカーは照度と反射の再利用情報を作業パッケージの `lighting-inputs/probe-cache/` に別々に保存する。共通の入力はクッカー実行ファイル、実際にトレースする三角形のワールド座標・材質 UV・材質割当、材質と照明用テクスチャ、空と太陽。照度ではプローブ設定とベイクバックエンド指定、反射では配置設定または入力の配置、探索範囲、自動配置用の視点も照合する。表面用の UV、テクセル密度、レイ数はプローブの入力に含めない。再利用時に記録のチェックサムと全参照オブジェクトの内容を検査し、欠損・不一致のある種類を再生成する。この処理はクック時に完結する。[再ベイクの検証](../verification/scenes.md#standard-probe-reuse)
 
-表面受光の可視性判定では、プローブから受光点へのベクトルと受光面の幾何法線を使う。裏側から届く候補については、幾何法線のうち測定距離を伸ばす軸成分だけを、可視性の遷移幅（セル幅の5%）に掛ける。これで軸に垂直な面では、ちょうど面上で終わる裏側からの光を遮断できる。セル選択・三線形重みには元の受光位置を、SH評価には材質のシェーディング法線を使う。旧アトラスにも表裏判定が働く。配置や方向精度を更新するには再ベイクする。[岩と地面での検証](../verification/current.md#probe-ground-gi)
+表面受光の可視性判定では、プローブから受光点へのベクトルと受光面の幾何法線を使う。裏側から届く候補については、幾何法線のうち測定距離を伸ばす軸成分だけを、可視性の遷移幅（セル幅の5%）に掛ける。これで軸に垂直な面では、ちょうど面上で終わる裏側からの光を遮断できる。セル選択・三線形重みには元の受光位置を、SH評価には材質のシェーディング法線を使う。旧アトラスにも表裏判定が働く。配置や方向精度を更新するには再ベイクする。[岩と地面での検証](../verification/lighting.md#probe-ground-gi)
 
 クックはメッシュごとに正規化ライトマップ UV を持ち、必要なシームで頂点を分割する。材質用の 48 バイトの主ストリーム、インデックス、ライトマップ用の副ストリームを区別する。配置ごとの寸法と表裏を先にページへ割り付ける。Bake はページごとに有効な受光点を積分し、その結果をパディングに複写する。GPU は表面の全ページでデバイスと BVH テクスチャを再利用する。標準 PBR は配置 ID からページと矩形を解決し、材質とメッシュを共有する。移動・スキニングする物体は照度プローブを参照する。固定レイアウトのページ番号を指定して部分ベイク・部分ロードできる。照明や遮蔽物の変更時は、それらの影響が及ぶ全ページとプローブを再評価する。[利用例](../guides/examples.md#bistro-baked-lighting)
 
@@ -73,21 +73,21 @@ N 条件の拡散アトラスでは、各プローブが L1 で 2＋4N、L2 で 
 
 ### 鏡面反射プローブ
 
-自動配置で候補の影響範囲を拡張するときは、最大の試行箱に入る受光点の可視率をグループごとに並列計算する。角度別の初回ヒット距離はグループ内で再利用する。各試行箱は同じ可視率とキャプチャ画像を使い、フェードと反射方向の箱投影を評価する。最大4案を同時に採点し、小さい箱から順に採否を決める。受光点の集計順と利得が同点の候補の選択順は固定する。[Sponzaでの実測と出力照合](../verification/current.md#sponza-probe-ranking-time)
+自動配置で候補の影響範囲を拡張するときは、最大の試行箱に入る受光点の可視率をグループごとに並列計算する。角度別の初回ヒット距離はグループ内で再利用する。各試行箱は同じ可視率とキャプチャ画像を使い、フェードと反射方向の箱投影を評価する。最大4案を同時に採点し、小さい箱から順に採否を決める。受光点の集計順と利得が同点の候補の選択順は固定する。[Sponzaでの実測と出力照合](../verification/lighting.md#sponza-probe-ranking-time)
 
 配置方式は `ReflectionPlacementMethod` で選ぶ。`Remedy` は Quantum Break の「近くから見える面積を増やす」という基準を使う。本実装ではボクセル内の面を法線の主軸と符号で 6 組にまとめ、面積重心への可視性をベイク BVH で求める。候補ごとの近傍は各軸 ±3 セル。受光面の重みは面積 × ボックス内のフェード / (1 + ボクセル幅で正規化した距離の二乗)。各面の既存の最大重みからの増分の総和で候補を選び、同点ではセル座標順を使う。ボックスは 6 軸方向の最初の遮蔽物から最大でボクセル幅の 1/8 だけ先へ延ばし、面上のフェードを確保する。探索上限は 262,144 セルと 4,194,304 本の候補・面の対応。超過はベイク前にエラーとし、生成した配置は従来の形式で編集できる。[Remedy の講演資料](https://arisilvennoinen.github.io/Publications/SIGGRAPH_2015_Remedy_Notes.pdf)
 
 広域候補の面積利得が最初の半分を下回るか候補が尽き、個数予算に余裕があるとき、遮蔽を考慮して全枠を選び直す。占有セルの中心から6軸にレイを飛ばし、2軸以上で正負両側に面があり、裏面ヒットやボクセル幅の1割未満の近接面がない中心も候補にする。追加候補のフェード幅は箱の余白に合わせる。面側の外向き・接線方向5本と候補の6本で遮蔽を比較し、面積利得に (1 + 面側の遮蔽方向数) / (1 + 遮蔽の不一致数)² を掛ける。この段階では距離を探索半径（3セル）で正規化する。柱の近くに集中するより、そこから見える遠方の壁も覆う配置の利得が上がる。
 
-詳細選択後、2軸以上を両側から囲まれたプローブでは、元の箱から外へ1セル以内の面も調べる。中心から面重心への最初のヒットが表向きで、距離と法線の主軸方向の符号が一致した面を、フェードの余白（最大1セル）込みで箱に収める。これにより、軸レイが柱に当たった場合も、その脇から見える壁や床を覆える。拡張候補の探索は常に元の箱を基準にする。開口部や薄壁をまたぐ場合には軸平行箱の近似誤差が残る。[配置・実描画の検証](../verification/current.md#remedy-enclosure)
+詳細選択後、2軸以上を両側から囲まれたプローブでは、元の箱から外へ1セル以内の面も調べる。中心から面重心への最初のヒットが表向きで、距離と法線の主軸方向の符号が一致した面を、フェードの余白（最大1セル）込みで箱に収める。これにより、軸レイが柱に当たった場合も、その脇から見える壁や床を覆える。拡張候補の探索は常に元の箱を基準にする。開口部や薄壁をまたぐ場合には軸平行箱の近似誤差が残る。[配置・実描画の検証](../verification/lighting.md#remedy-enclosure)
 
-配置後に遮蔽の一致度で各プローブのフェード幅を選び直す試作では、Sponza の上階側壁は改善したが、シーン全体から面積比例で抽出した点で誤差の中央値が許容幅を超えた。ベイクでは引き続き配置時に決めた幅を使う。[フェード幅の検証](../verification/current.md#remedy-blend-distance)
+配置後に遮蔽の一致度で各プローブのフェード幅を選び直す試作では、Sponza の上階側壁は改善したが、シーン全体から面積比例で抽出した点で誤差の中央値が許容幅を超えた。ベイクでは引き続き配置時に決めた幅を使う。[フェード幅の検証](../verification/lighting.md#remedy-blend-distance)
 
 任意のオフライン品質チェックでは、各キャプチャから5セル以内の表向きの最初の交点を2組、各24方向まで決定的に抽出する。粗さ0.5、F0=0.04の共通材質で、各点から64本のGGXレイによる鏡面参照を計算する。配置の推定には32×16の局所キャプチャを32×8にGGXフィルタした値、箱投影・重み正規化、同じ受光点の空の積分を使う。候補間で参照とフィルタ結果を再利用する。測定範囲は既存プローブから見える面と指定した材質・視線に限られる。
 
-一方の受光点集合で、各プローブの6面を個別に±0.5セル動かす。通る候補がなければ、誤差の大きい可視面に向けて見通せる線分の半分、最大0.5セルだけキャプチャを移す案を2個まで調べる。変更のあった4点以上で平均絶対RGB誤差が1%を超えて改善し、元のプローブごとの変更点の誤差増加が5%以下の候補から、誤差総和の減少が最大の案を選ぶ。別に確保した受光点集合で同じ基準を適用し、全体の90パーセンタイルも悪化しなければ1件採用する。評価数で計算量を制限する。プローブ数は固定で、追加の計算と低解像度キャプチャはベイクツール内で完結する。[CLI](../guides/examples.md)・[実測](../verification/current.md#reflection-placement-repair)
+一方の受光点集合で、各プローブの6面を個別に±0.5セル動かす。通る候補がなければ、誤差の大きい可視面に向けて見通せる線分の半分、最大0.5セルだけキャプチャを移す案を2個まで調べる。変更のあった4点以上で平均絶対RGB誤差が1%を超えて改善し、元のプローブごとの変更点の誤差増加が5%以下の候補から、誤差総和の減少が最大の案を選ぶ。別に確保した受光点集合で同じ基準を適用し、全体の90パーセンタイルも悪化しなければ1件採用する。評価数で計算量を制限する。プローブ数は固定で、追加の計算と低解像度キャプチャはベイクツール内で完結する。[CLI](../guides/examples.md)・[実測](../verification/lighting.md#reflection-placement-repair)
 
-固定面で箱が重なる場合の次の実装候補は、中心への可視性をベイクして混合に使う方式とする。受光面側の既存チャートの表裏とUVを利用し、各プローブの可視性を最大32ビットのマスクとして格納する案を検証する。描画時は可視な候補へ元の局所重みの総和を再配分する。全候補が隠れた点と静的チャートを持たない物体には現行の箱の混合を使う。遮蔽境界での急変、マスク解像度・容量・読取費用、プローブ配置や遮蔽物変更時の再生成を実機で評価してから形式を決める。現時点で検証済みなのは、各受光点で直接判定した場合の精度。[中心1本と最大7本の比較](../verification/current.md#reflection-receiver-visibility)
+固定面で箱が重なる場合の次の実装候補は、中心への可視性をベイクして混合に使う方式とする。受光面側の既存チャートの表裏とUVを利用し、各プローブの可視性を最大32ビットのマスクとして格納する案を検証する。描画時は可視な候補へ元の局所重みの総和を再配分する。全候補が隠れた点と静的チャートを持たない物体には現行の箱の混合を使う。遮蔽境界での急変、マスク解像度・容量・読取費用、プローブ配置や遮蔽物変更時の再生成を実機で評価してから形式を決める。現時点で検証済みなのは、各受光点で直接判定した場合の精度。[中心1本と最大7本の比較](../verification/lighting.md#reflection-receiver-visibility)
 
 既定の `Floor` は床に対するキャプチャ高さを使う。
 
@@ -107,7 +107,7 @@ Forward、Forward+、Deferred は共通の PBR 関数を使う。4 箱までは�
 
 表面ライトマップは受光点の表裏ごとにワールド軸の立方体6面を4分割した24方向へレイを飛ばし、透過マスクを考慮して環境に抜けた方向をRGBA32Fのαに24ビット整数として保存する。各照明キーで同じマスクを使う。シェーダーは反射方向と粗さに応じて方向を重み付けし、4テクセルを復号後に補間してグローバル鏡面環境に掛ける。局所プローブの箱・深度による重みは独立する。鋭い反射や細い開口を解像できる範囲は24方向の角度分解能で制限される。
 
-表面ページの先頭 w はビット0が `rough_reflection_lightmaps`、ビット1が環境可視性を表す。取り込み時にフラグとマスクの整数範囲を検査する。既存の0/1ページは可視率1で描画する。粗い反射のオプションはAO強度・発光係数がゼロの標準材質で、遮られた方向の広い反射ローブに受光点の間接照度 E/π を使い、局所反射には半分の照度補正を掛ける。Deferredは既存RGBA8の拡散パラメーターのαに粗い反射モード1ビットと鏡面遮蔽7ビットを格納し、Forwardと同じ照明式を使う。追加のテクスチャやフレームごとのメモリ確保はない。[実機検証](../verification/current.md#metric-sky-visibility)
+表面ページの先頭 w はビット0が `rough_reflection_lightmaps`、ビット1が環境可視性を表す。取り込み時にフラグとマスクの整数範囲を検査する。既存の0/1ページは可視率1で描画する。粗い反射のオプションはAO強度・発光係数がゼロの標準材質で、遮られた方向の広い反射ローブに受光点の間接照度 E/π を使い、局所反射には半分の照度補正を掛ける。Deferredは既存RGBA8の拡散パラメーターのαに粗い反射モード1ビットと鏡面遮蔽7ビットを格納し、Forwardと同じ照明式を使う。追加のテクスチャやフレームごとのメモリ確保はない。[実機検証](../verification/lightmaps.md#metric-sky-visibility)
 
 標準クッカーは配置一覧とキャプチャ単位のコンテンツハッシュを保存する。各キャプチャの単一照明条件の HDR 放射輝度は RGBA32F の 128×132 テクセルで、最も鋭い層のアルファに、材質のアルファ抜きを考慮して最初に交差した静的形状までの距離を保持する。既存パッケージの単体・二条件アトラスは従来経路で読める。
 
@@ -115,13 +115,13 @@ Forward、Forward+、Deferred は共通の PBR 関数を使う。4 箱までは�
 
 さらに `supported` の品質補正では、登録視点ごとに 56×36 本のレイで見える受光点を調べる。幾何法線、材質の粗さ・金属度を使い、32 サンプルで見積もった鏡面反射と、低解像度の候補プローブで予測した反射の色を比べる。受光面の手前に候補を置き、遮蔽、箱投影、粗さ、上位 1～4 個と空の混合を評価する。交互に分けた候補生成用と検査用の受光点群で共に誤差が減った場合に、末尾 1/4 の枠を順に置き換える。この評価はベイク時のみで、常駐入れ替えと法線マップは近似に含めない。
 
-自動配置では受光点を空間・材質・法線方向で層化し、小面積のひさし上面なども評価する。各反射キャプチャから見通せて反射の推定誤差が改善した受光点を、キャプチャ中心の各八分空間につき最大1点保存する。常駐候補は視錐台内の代表受光点までの距離も考慮する。代表点を持たないカタログでは影響箱とキャプチャ位置を使う。[Bistro のひさしでの検証](../verification/current.md#receiver-coverage-2048)
+自動配置では受光点を空間・材質・法線方向で層化し、小面積のひさし上面なども評価する。各反射キャプチャから見通せて反射の推定誤差が改善した受光点を、キャプチャ中心の各八分空間につき最大1点保存する。常駐候補は視錐台内の代表受光点までの距離も考慮する。代表点を持たないカタログでは影響箱とキャプチャ位置を使う。[Bistro のひさしでの検証](../verification/lightmaps.md#receiver-coverage-2048)
 
 実行時は影響ボックスの BVH を一度構築し、視錐台と交差する箱を優先して最寄りの常駐枠を選ぶ。優先順位が動いても同じ集合なら転送は発生しない。選択が変わると、ワーカーが重複するキャプチャの検証済みバイトを再利用して新しいアトラスを組み立てる。1 回の更新で最大 1 MiB を転送し、最後の完了後に画像と配置情報を一緒に切り替える。進行中の描画は以前の画像を使用できる。32 枠の公開アトラスは約 8.25 MiB で、切り替え中は転送先の同容量が別途必要になる。
 
-アトラスの先頭 2 行に配置レコードと 4×4×4 セルの候補マスクを置く。受光位置と各候補のキャプチャを結ぶ線分を、キャプチャからの距離テクスチャの周囲 4 点で検査する。斜面では各方向の受光平面までの距離で比較する。可視性と箱のフェードを掛け、上位の正の重みだけで鏡面放射輝度を混合する。総和が 1 に届かない分は大域環境に戻る。奥行きの角度分解能は 128×64 で、細い遮蔽物や輪郭のサブテクセル精度には限界がある。[Bistro の実機比較](../verification/current.md#reflection-residency)
+アトラスの先頭 2 行に配置レコードと 4×4×4 セルの候補マスクを置く。受光位置と各候補のキャプチャを結ぶ線分を、キャプチャからの距離テクスチャの周囲 4 点で検査する。斜面では各方向の受光平面までの距離で比較する。可視性と箱のフェードを掛け、上位の正の重みだけで鏡面放射輝度を混合する。総和が 1 に届かない分は大域環境に戻る。奥行きの角度分解能は 128×64 で、細い遮蔽物や輪郭のサブテクセル精度には限界がある。[Bistro の実機比較](../verification/scenes.md#reflection-residency)
 
-受光平面を視点へ向け、反対側のキャプチャを除く。各タップの平面交差距離を元の距離の 0.8～1.2 倍に制限し、法線方向の許容幅をそのタップのレイ方向の距離に換算する。折れた布を浅角から見る場合に同じ面を遮蔽物と誤認するのを抑える。[手調整・自動配置・パストレーシングの比較](../verification/current.md#bistro-reflection-fit)
+受光平面を視点へ向け、反対側のキャプチャを除く。各タップの平面交差距離を元の距離の 0.8～1.2 倍に制限し、法線方向の許容幅をそのタップのレイ方向の距離に換算する。折れた布を浅角から見る場合に同じ面を遮蔽物と誤認するのを抑える。[手調整・自動配置・パストレーシングの比較](../verification/scenes.md#bistro-reflection-fit)
 
 ### レンダラーとベイカーの照明単位
 
@@ -137,7 +137,7 @@ Forward、Forward+、Deferred は共通の PBR 関数を使う。4 箱までは�
 
 ### 標準 PBR で太陽光に使う仮想シャドウマップ
 
-Namaqualand の比較元はベイク済みシーンの4分割CSM（各1024²、60 m、分割係数0.86）。太陽光だけを切り替え、カメラ・照明・LOD・マスク・ベイク・出力を共用する。UEの16K仮想面、128²ページ、受光深度からの要求とフレーム間再利用を参照する。Sashikoの物理容量と近距離のピッチは検証用の設計値である。[比較基準](../verification/current.md#near-csm)・[Epicの技術解説](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)
+Namaqualand の比較元はベイク済みシーンの4分割CSM（各1024²、60 m、分割係数0.86）。太陽光だけを切り替え、カメラ・照明・LOD・マスク・ベイク・出力を共用する。UEの16K仮想面、128²ページ、受光深度からの要求とフレーム間再利用を参照する。Sashikoの物理容量と近距離のピッチは検証用の設計値である。[比較基準](../verification/scenes.md#near-csm)・[Epicの技術解説](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)
 
 1. **要求とアドレス。** 不透明・両面マスクのカメラ深度を先に描く。当該フレームの受光位置を復元し、光空間のワールド格子でクリップマップのページをGPU上で要求する。最密レベルを0.3125 mm/texelとし、以降は倍々に広げる。シーンの `virtual_shadow_lod_bias`（整数 −7～7、既定0）を使い、レベル選択に用いる距離に 2 の bias 乗を掛ける。要求・太陽光・診断用の受光計算で同じ倍率を用いる。+1 は半分の距離で次のレベルへ進み、同一物理容量で広い範囲に影を残せる。ワールド格子のピッチと描画距離は維持する。法線バイアスで中心が移り得る隣接ページと粗い親も要求する。負の座標、ページ境界、カメラの急旋回とテレポートで要求を確認する。
 2. **常駐と更新。** 準備時に4096² D32（64 MiB、各128²の有効領域に各辺2テクセルのガターを加えた132²を31×31＝961枚）とページ表・作業バッファを確保する。粗い被覆を予約し、有効な親へフォールバックする。光方向、casterの旧・新範囲、LOD、アルファマスクの変更で深度を失効させる。ページ再利用時は世代と完了順を検査し、投入失敗時にキャッシュを公開しない。通常フレームにCPU読戻し・待機・動的確保を持ち込まない。
@@ -150,9 +150,9 @@ VSMの歩行表示は同時フレーム数を2にし、前のGraphをGPUが実�
 
 選択した要求の順位と物理番号は別に管理する。前回の所有者をワールド格子で照合し、順位が変わっても今回選ばれたページは同じ物理タイルを保持する。残りの要求を空いたタイルに割り当てる。保持パスはグループ内同期後に対応表の領域を再利用する。共有メモリは961要素の32ビット表4個と64要素の64ビット作業領域で15,888バイトとなり、Vulkanの保証値16 KiBに収まる。[Vulkanの必須リミット](https://docs.vulkan.org/refpages/latest/refpages/source/Required_Limits.html)
 
-履歴はビュー単位で保持し、フレーム投入成功後にアトラスと所有者バッファの版を一緒に採用する。太陽方向・深度を正規化する範囲の変更は全タイル、ジオメトリ・LOD・ポーズ・マスクの変更は旧・新の境界を各レベルで2テクセル広げた領域と交差するタイルを失効させる。未投入のフレームを破棄すると、次回も直前に採用した履歴から始まる。[実機で確認した範囲](../verification/current.md#太陽vsmのページ管理と受光)
+履歴はビュー単位で保持し、フレーム投入成功後にアトラスと所有者バッファの版を一緒に採用する。太陽方向・深度を正規化する範囲の変更は全タイル、ジオメトリ・LOD・ポーズ・マスクの変更は旧・新の境界を各レベルで2テクセル広げた領域と交差するタイルを失効させる。未投入のフレームを破棄すると、次回も直前に採用した履歴から始まる。[実機で確認した範囲](../verification/scenes.md#太陽vsmのページ管理と受光)
 
-[歩行時の画質と性能](../verification/current.md#vsm-walk)には、目標に対する実測と比較条件を記録した。
+[歩行時の画質と性能](../verification/scenes.md#vsm-walk)には、目標に対する実測と比較条件を記録した。
 
 ## 2. 最終目標と対象範囲
 
@@ -220,7 +220,7 @@ Rustのedition、MSRV、シェーダーコンパイラー、ウィンドウ接�
 Vulkan は ash 0.38／vk-mem 0.5、D3D12 は生成 bindings と Device/Fence の所有を出発点とした。
 第7章のA（構築時owned命令＋binding/attachment由来アクセス）を両APIへ接続し、
 利用側の画像変換やeffectは不変のProgramとGraph命令で記述する。
-比較に使った試作と実装の受入範囲は区別する。[B2 の実測](../verification/current.md#bistro-pbr)・[B5 の統合受入](../verification/current.md#bistro-b5-acceptance)
+比較に使った試作と実装の受入範囲は区別する。[B2 の実測](../verification/bistro.md#bistro-pbr)・[B5 の統合受入](../verification/bistro.md#bistro-b5-acceptance)
 
 判断の順序は、確定要件への適合、保証・製品費用を管理できる境界、Bistroまでの総作業、保守負担とする。
 既存コード量や過去の工数を採用理由にしない。再利用するのは、将来も必要な契約を実装し、
@@ -333,7 +333,7 @@ Bistro の初期構成と、その後の校正・受入は[第15章](#bistro-roa
 保証済み本文の再走査を移す場合は、保証期間・失効条件・残る同期/容量/失敗/完了処理を記録する。
 既存のnative受入を落とさず、旧経路は新経路の該当回帰が揃ってから置換する。互換APIの長期併存は目的にしない。
 比較試作の再現・実行範囲は[開発手順](../guides/development.md#foundation-comparison)と
-[現在の検証状況](../verification/current.md#foundation-comparison)を参照する。
+[現在の検証状況](../verification/bistro.md#foundation-comparison)を参照する。
 
 <a id="source-boundaries"></a>
 
@@ -347,7 +347,7 @@ Bistro の初期構成と、その後の校正・受入は[第15章](#bistro-roa
 | 表示 | ネイティブ層が Swapchain の所有・記録・退役を担い、Graph との接続側が共有資源の状態と使用権を保持する。 |
 
 [クレートとモジュールの分け方](../guides/development.md#crate-boundaries)に沿って責務と依存から配置を判断する。
-公開入口は内部状態を隠し、必要な操作だけを提供する。[境界を整理した際の確認](../verification/current.md#source-reorganization)
+公開入口は内部状態を隠し、必要な操作だけを提供する。[境界を整理した際の確認](../verification/rendergraph.md#source-reorganization)
 
 <a id="math-library-policy"></a>
 
@@ -435,7 +435,7 @@ record、submit、poll/retire、present、結果のCPU消費/返却までを含�
 初期化、明示したwarm-up、ロード、資源追加/削除、resize/設定変更、容量変更、保守的trim、
 異常処理/終了は、それぞれの準備・変更・保守境界として費用を別に記録する。
 
-Windows 単体ゲームの `WindowHost::run` はイベントハンドラーを一度登録し、同じ更新結果で提示を再試行する。Survivor の計測区間は連続する提示通知の間とし、リトライ中の OS イベント処理と前フレームの回収も含める。[終盤500体の確保計測](../verification/current.md#compute-skin)
+Windows 単体ゲームの `WindowHost::run` はイベントハンドラーを一度登録し、同じ更新結果で提示を再試行する。Survivor の計測区間は連続する提示通知の間とし、リトライ中の OS イベント処理と前フレームの回収も含める。[終盤500体の確保計測](../verification/animation.md#compute-skin)
 
 必要なworking setを予算内で予約し、通常フレームでは配列・作業領域・資源を再利用する。
 全資源を起動時に最大量確保することや、特定のarena/allocator/cacheの採用は要求しない。
@@ -646,7 +646,7 @@ callbackでも型付きpass data／bindingから宣言を作れるため、callb
 |---|---|---|
 | A: 構築時に命令を所有 | 即時closureでframeのdraw slice等を借用し、終了後は命令・定数・資源参照をplanが所有する | 実際のbinding／attachmentから用途・範囲を導ける。除去される処理も命令生成する。命令列の格納とnative記録時の走査が必要 |
 | B: frame内の遅延callback | 宣言時に型付きpass dataを渡し、同じdataと制限されたencoderで後から記録する。`FnOnce + 'frame`で借用できる | 不要passのcallbackを呼ばずに済む。先に宣言したアクセス集合を実命令が越えない保証、captureの寿命、record時の失敗処理が必要 |
-| B0比較元の固定操作 | 当時の単一draw `Graph::raster`、固定`ComputeTransform`、build時custom closure | B0比較当時の制限を示す。現行の一般Program／独自Raster・HDRとB2の受入は[現在の検証結果](../verification/current.md#bistro-pbr)を参照する |
+| B0比較元の固定操作 | 当時の単一draw `Graph::raster`、固定`ComputeTransform`、build時custom closure | B0比較当時の制限を示す。現行の一般Program／独自Raster・HDRとB2の受入は[現在の検証結果](../verification/bistro.md#bistro-pbr)を参照する |
 
 **第一案はAと、binding／attachmentからアクセスを導く公開builderの組合せ**とする。
 通常作者が入出力とdraw／dispatchを同じ場所で書け、実命令が確定した境界で検査でき、
@@ -883,10 +883,10 @@ CPU契約回帰と二APIの実GPU内容照合、製品/追加検証の別構成�
 
 | 境界 | 契約と確認範囲 |
 |---|---|
-| [入力接続・出力所有](rendergraph.md#利用側からの入力接続と出力選択) | 描画を追加せず入力を接続し、所有と生成時の保証を引き継ぐ。出力は合成後に選べる。[実行結果](../verification/current.md#利用側graphへの入力接続と出力選択) |
-| [標準部品](#public-api-layers) | 不透明描画、深度プリパス、色出力のコピーを公開し、呼び出し側の描画先・Load/Store・任意の深度を扱う。標準利用、独自 Compute の追加・交換・無効化、直接合成の[三経路を確認](../verification/current.md#公開三経路のconsumer移行と混合compute受入)した。 |
-| 常駐資源と履歴 | 物理資源の同一性、内容の版、更新時の保持、失敗と退役を[一般資源の受入](../verification/current.md#一般資源のimport更新履歴と退役)で確認した。 |
-| 独自 Raster | 利用側の graphics shader・ABI・blend・depth を使い、[半透明の実行](../verification/current.md#利用側raster-shaderとblenddepthの二api実行)を照合した。 |
+| [入力接続・出力所有](rendergraph.md#利用側からの入力接続と出力選択) | 描画を追加せず入力を接続し、所有と生成時の保証を引き継ぐ。出力は合成後に選べる。[実行結果](../verification/rendergraph.md#利用側graphへの入力接続と出力選択) |
+| [標準部品](#public-api-layers) | 不透明描画、深度プリパス、色出力のコピーを公開し、呼び出し側の描画先・Load/Store・任意の深度を扱う。標準利用、独自 Compute の追加・交換・無効化、直接合成の[三経路を確認](../verification/rendergraph.md#公開三経路のconsumer移行と混合compute受入)した。 |
+| 常駐資源と履歴 | 物理資源の同一性、内容の版、更新時の保持、失敗と退役を[一般資源の受入](../verification/backends.md#一般資源のimport更新履歴と退役)で確認した。 |
+| 独自 Raster | 利用側の graphics shader・ABI・blend・depth を使い、[半透明の実行](../verification/backends.md#利用側raster-shaderとblenddepthの二api実行)を照合した。 |
 | [表示と時間計測](#d3d12-presentation) | 同じ公開 Graph と登録資源を使い、自由カメラ、固定巡回、resize、未完了処理が残る状態での終了を確認した。 |
 
 公開契約を改めるときは利用側と文書を同時に移行する。互換性のためだけに旧 API のラッパーや並行経路を残さない。
@@ -897,7 +897,7 @@ CPU契約回帰と二APIの実GPU内容照合、製品/追加検証の別構成�
 
 単体ゲームが 3D と HUD を一画面に描けること、既存エンジンが自分のシーン・UI・提出権を保てること、GPU 基盤だけでも使えることを同時に満たす。
 製品クレートは `sashiko-renderer` と `sashiko-renderer-core` の二つ。以下に利用コードから選んだ境界と、その判断を再検証する条件を示す。
-現在使える API は[組み込みガイド](../guides/tooling.md#scene-materials)、実行済みの検証は[現行の検証記録](../verification/current.md#engine-integration)を参照する。
+現在使える API は[組み込みガイド](../guides/tooling.md#scene-materials)、実行済みの検証は[現行の検証記録](../verification/runtime.md#engine-integration)を参照する。
 
 ゲーム世界の所有と描画入力の境界は、Filament の平坦な描画シーンと Bevy の描画用データ抽出が参考になる。どちらの入力でも同じ描画方式へ到達できるかを試す。
 2D と 3D の連携には Godot の Viewport と同様に、描画先を別の描画の入力にする経路を用いる。[Filament Scene](https://github.com/google/filament/blob/main/filament/include/filament/Scene.h)・[Bevy ExtractSchedule](https://docs.rs/bevy/latest/bevy/render/struct.ExtractSchedule.html)・[Godot Viewport](https://docs.godotengine.org/en/stable/tutorials/rendering/viewports.html)
@@ -1009,7 +1009,7 @@ Canvas の試作は表示リニア空間で乗算済みアルファを合成す�
 #### 二クレートへの移行と受入範囲
 
 `sashiko-p47` で旧 `sashiko-renderer` の GPU 基盤を `sashiko-renderer-core` に移し、旧 `renderer-pipeline` の標準部品を `sashiko-renderer` に統合した。
-単体ゲーム、ホストからの記録、core 単独の利用を確認した。[訓練場と Bistro の検証](../verification/current.md#engine-integration)には当時の比較条件と未確認範囲を示す。
+単体ゲーム、ホストからの記録、core 単独の利用を確認した。[訓練場と Bistro の検証](../verification/runtime.md#engine-integration)には当時の比較条件と未確認範囲を示す。
 以下はこの移行の受入条件である。
 
 実機受入は Windows の Vulkan・D3D12 で、実ウィンドウとヘッドレス、開発検証ありと最適化した製品構成を分ける。
@@ -1360,12 +1360,12 @@ ROI後の画像capture/teardownはtraceへ含まれても、定常費用の集�
 
 | 段階 | 設計・判断 | 確認した範囲 |
 |---|---|---|
-| B0 | [素材と描画条件](#bistro-requirements)・[公開 API の比較](#public-api-comparison)・[採用基盤](#foundation-selection) | [入力と比較条件](../verification/current.md#bistro-conditions)・[利用側の試作](../verification/current.md#public-api-comparison) |
-| B1 | [入力・パス・資源と表示](#public-api-migration) | [公開 API の三経路](../verification/current.md#公開三経路のconsumer移行と混合compute受入) |
-| B2 | [実行用 cook と Forward PBR](#bistro-runtime-cook)・[資源の更新](#bistro-residency) | [描画](../verification/current.md#bistro-pbr)・[全素材の保持と差し替え](../verification/current.md#bistro-residency) |
-| B3 | [影・HDR・表示変換](#bistro-b3) | [画質と照明](../verification/current.md#bistro-lighting)・[性能比較](../verification/current.md#bistro-b3-performance) |
-| B4 | 利用側で独自の多段 Bloom を追加・無効化・交換 | [小さな HDR 入力と全景](../verification/current.md#bistro-bloom-fixture) |
-| B5 | 固定視点・巡回・自由操作・実ウィンドウ・組み込みの統合受入 | [画像・表示・寿命・性能](../verification/current.md#bistro-b5-acceptance) |
+| B0 | [素材と描画条件](#bistro-requirements)・[公開 API の比較](#public-api-comparison)・[採用基盤](#foundation-selection) | [入力と比較条件](../verification/bistro.md#bistro-conditions)・[利用側の試作](../verification/bistro.md#public-api-comparison) |
+| B1 | [入力・パス・資源と表示](#public-api-migration) | [公開 API の三経路](../verification/rendergraph.md#公開三経路のconsumer移行と混合compute受入) |
+| B2 | [実行用 cook と Forward PBR](#bistro-runtime-cook)・[資源の更新](#bistro-residency) | [描画](../verification/bistro.md#bistro-pbr)・[全素材の保持と差し替え](../verification/bistro.md#bistro-residency) |
+| B3 | [影・HDR・表示変換](#bistro-b3) | [画質と照明](../verification/bistro.md#bistro-lighting)・[性能比較](../verification/bistro.md#bistro-b3-performance) |
+| B4 | 利用側で独自の多段 Bloom を追加・無効化・交換 | [小さな HDR 入力と全景](../verification/bistro.md#bistro-bloom-fixture) |
+| B5 | 固定視点・巡回・自由操作・実ウィンドウ・組み込みの統合受入 | [画像・表示・寿命・性能](../verification/bistro.md#bistro-b5-acceptance) |
 
 旧 M4 で確認した範囲は準備・Device・buffer 実行（6/22 課題）に限る。
 B0〜B5 へ置き換えた旧計画の残りを実装済みとは扱わない。
@@ -1629,7 +1629,7 @@ GPU前のindex内容保証はprivateな`graph::provenance`へ共有し、変わ�
 これは一般graphics state APIではなく、depth必須・Load必須と明示準備の契約を持つ。
 任意の Program、MRT、first_index／base_vertex、多 instance、複数 subresource にまたがる View、他の mip・layer・filter や比較 sampler まで初期の実証範囲には含めない。
 保証境界は[管理下bufferの契約](vulkan.md#managed-uniform)、
-実行/未実行は[検証状況](../verification/current.md#managed-uniform)に記録する。
+実行/未実行は[検証状況](../verification/backends.md#managed-uniform)に記録する。
 
 `.2.4`は利用側のtrusted静的Compute descriptorとtyped storage画像をowned dispatchへ接続する。
 固定dispatchと出力extent由来の2D dispatch、bufferの実byte footprint、全域画像writeの保証を分け、
@@ -1748,13 +1748,13 @@ OSのusage/budgetも動的な会計値・推定値であり、全pageの物理VR
 診断中の確保量が足りるか、更新を繰り返しても所有・native必要量が増え続けないかを実測で判断する。
 native OOMやDevice lossの注入試験と、準備容量を使い切る通常のbackpressure試験は区別する。
 追加allocator、圧縮形式への変更、suballocationの導入は、対象GPUで必要性が示されたときに別途判断する。
-[当時の手順](../guides/development.md#bistro-residency)と[実測結果](../verification/current.md#bistro-residency)を参照する。
+[当時の手順](../guides/development.md#bistro-residency)と[実測結果](../verification/bistro.md#bistro-residency)を参照する。
 
 根拠: [Vulkan memory budget](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceMemoryBudgetPropertiesEXT.html)、
 [D3D12の確保要件](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-getresourceallocationinfo(uint_uint_constd3d12_resource_desc))、
 [DXGIの使用量と予算](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo)。
 
-B2 での[素材の準備](../guides/development.md#bistro-pbr)と[描画・CPU/GPU の計測](../verification/current.md#bistro-pbr)は、B3 以降の画質・表示の受入と条件が異なる。
+B2 での[素材の準備](../guides/development.md#bistro-pbr)と[描画・CPU/GPU の計測](../verification/bistro.md#bistro-pbr)は、B3 以降の画質・表示の受入と条件が異なる。
 
 <a id="godot-performance-target"></a>
 
@@ -1781,7 +1781,7 @@ Rendererの現在の達成を宣言したものではなく、実表示・ゲー
 B3/B4の機能や画質を追加したときは比較側にも同じ機能を与えて再校正する。
 既存のvalidation、同期、GPU/CPU consumerの寿命、容量・失敗処理、steady-state memoryの規約は維持する。
 native API方針の変更・vendor最適化の採用や、一般推奨からの逸脱は行わない。
-[手順](../guides/development.md#godot-bistro)と[実測・未確認範囲](../verification/current.md#godot-bistro)を参照する。
+[手順](../guides/development.md#godot-bistro)と[実測・未確認範囲](../verification/bistro.md#godot-bistro)を参照する。
 
 <a id="bistro-b3"></a>
 
@@ -1846,7 +1846,7 @@ native readbackの形式・非圧縮・完全なmip数、全667材質参照とfi
 
 出力は露出前HDR→EV+1→Khronos PBR Neutral→FXAA→sRGB一回で、AAなしも保存する。
 Godotはnative AgX/FXAAの位置/IBL/PCF、影のcaster判定、depth prepass/batchingと表示処理の差を残す。
-[B3の描画・メモリ受入](../verification/current.md#bistro-lighting)は成功した。
+[B3の描画・メモリ受入](../verification/bistro.md#bistro-lighting)は成功した。
 初回比較はCPU変動とGodotのmip不足があったため目標へ採用しなかった。
 全mip、Pコア群（論理CPU 0〜11、mask 4095）・HighQoSを両processで揃えた24 runの正式比較を完了した。
 これは比較対象のCPU条件を制御する選択であり、shippingコードの高速化や既定schedulerでの全機材性能を意味しない。
@@ -1865,7 +1865,7 @@ caller threadだけではGodotのculling workerを捉えられず、elapsedで�
 
 CPU参照予算はGodot all・詳細timer/query無効の独立3 processの平均のうち最大を0.5 ms単位で切り上げる。
 式は`0.5 ms × ceil(max(run平均1, run平均2, run平均3) / 0.5 ms)`とする。
-GPUはtiming有効の最悪run p95を同様に切り上げる。値と独立反復の変動は[現行検証](../verification/current.md#bistro-b3-performance)へ記録する。
+GPUはtiming有効の最悪run p95を同様に切り上げる。値と独立反復の変動は[現行検証](../verification/bistro.md#bistro-b3-performance)へ記録する。
 これは固定機材・全mip・B3画質・route・CPU policyでの改善目標であり、frame上限や他機材の保証ではない。
 run平均をper-frame p95へ読み替えず、通常CIへ壁時計の固定合否閾値を置かない。
 旧Godot setup＋viewport p95から丸めた3.0 msは異なるscopeの参考値であり、Renderer全経路の必達CPU予算にしない。
@@ -1882,10 +1882,10 @@ wall/Nによるthroughput、iteration percentile、観測完了latency、実表�
 CPUとGPUの時間を加算してFPSを求めない。旧B2予算は別の機能・材質mip条件として保持する。
 
 共通Graph buildは`sashiko-7ft.9`で厳密な小writer照合とread再利用を実装し、
-[効果と一般入力の追加費用](../verification/current.md#rendergraph-hotspot-optimization)を確認した。
-4 cascade の caster 選別と D3D12 の記録費用を含む[120 FPS 目標の比較](../verification/current.md#bistro-120-performance)は別の測定である。
+[効果と一般入力の追加費用](../verification/rendergraph.md#rendergraph-hotspot-optimization)を確認した。
+4 cascade の caster 選別と D3D12 の記録費用を含む[120 FPS 目標の比較](../verification/bistro.md#bistro-120-performance)は別の測定である。
 個別 timer は呼出側の区間へ重複加算せず、計画・同期・GPU/CPU 寿命・容量・ネイティブ失敗の扱いを維持する。
-測定条件と未確認範囲は [B3 の性能比較](../verification/current.md#bistro-b3-performance)を参照する。
+測定条件と未確認範囲は [B3 の性能比較](../verification/bistro.md#bistro-b3-performance)を参照する。
 
 ### B4: 利用側の独自Bloomとパスの合成・交換
 
@@ -1924,7 +1924,7 @@ buffer snapshotを取り直す。定常処理では準備済みのGraph、結果
 
 ### B5 後の拡張と採用を見送った案
 
-[ラスターパイプラインの拡張](../verification/current.md#bistro-raster-expansion)（`sashiko-7ft.13`）では、Forward の 4× MSAA、Deferred の MRT と描画中の Program 切替、Forward+ のライト一覧、直接インスタンシングと GPU 生成の間接描画を確認した。
+[ラスターパイプラインの拡張](../verification/bistro.md#bistro-raster-expansion)（`sashiko-7ft.13`）では、Forward の 4× MSAA、Deferred の MRT と描画中の Program 切替、Forward+ のライト一覧、直接インスタンシングと GPU 生成の間接描画を確認した。
 Renderer はパス・資源・描画命令を、利用側は照明・G-buffer・Program 選択・可視性を担当する。
 受入は専用例と Bistro、両 API の製品構成と開発用検証、出力内容、通常フレームのメモリと CPU/GPU 費用を対象とした。Deferred の初回受入は 1× である。
 
@@ -1957,9 +1957,9 @@ Apple展開が優先要件になった場合やWindows実機を維持できな�
 | 検証 | Device作成前のDebug Layer／GBV設定、InfoQueueとGBV有効の起動報告、最終COM Release後までの診断を3回反復確認。shaderのGBV実行と画像等価性は未実施。GBVは性能測定と分ける。[^d3dvalidation] |
 | CI | Windows／Linuxのbuild・check・CPU試験を維持し、WindowsのD3D12単独／Vulkan併用を追加。実GPU runnerはなく、管理者のWindows実機で逐次受入する。[実行手順](../guides/development.md#m4のd3d12準備と実gpu受入経路)を使う。 |
 
-一般 Program・binding と Graph が所有するパスに B2 の cook を接続し、[実 GPU での PBR 描画](../verification/current.md#bistro-pbr)を確認した。
-[差し替えとメモリ観測](../verification/current.md#bistro-residency)は全素材を保持した状態で行った。ネイティブの確保要件と OS 予算の観測だけでは、全ページの物理常駐を保証できない。
-IBL・影・表示変換・外部 Bloom を含む [B5 の統合受入](../verification/current.md#bistro-b5-acceptance)では、両 API の Windows 表示とオフスクリーン画像比較を行った。
+一般 Program・binding と Graph が所有するパスに B2 の cook を接続し、[実 GPU での PBR 描画](../verification/bistro.md#bistro-pbr)を確認した。
+[差し替えとメモリ観測](../verification/bistro.md#bistro-residency)は全素材を保持した状態で行った。ネイティブの確保要件と OS 予算の観測だけでは、全ページの物理常駐を保証できない。
+IBL・影・表示変換・外部 Bloom を含む [B5 の統合受入](../verification/bistro.md#bistro-b5-acceptance)では、両 API の Windows 表示とオフスクリーン画像比較を行った。
 
 shaderは既存GLSL／SPIR-VからSPIRV-CrossでHLSLを生成し、DXCでDXILへ変換する経路を採用した。[^spirvcross][^dxc]
 固定5種類の再生成一致とreflectionを確認し、tool版・hash・引数・ABIを[ツールガイド](../guides/tooling.md#d3d12の固定shader生成)と管理下metadataに記す。
@@ -1994,7 +1994,7 @@ resourceごとのheapによるメモリ・作成費用を許容する単純な�
 `sashiko-k51`（ローカル実GPU反復実行基盤）で実施した。
 現在の`d3d12` featureはDevice・buffer／画像資源・一般Graph／Programを提供し、
 `presentation` feature併用時はWindows表示も提供する。
-同じ一般経路へ接続したB2 PBRも[実GPU受入](../verification/current.md#bistro-pbr)で確認した。
+同じ一般経路へ接続したB2 PBRも[実GPU受入](../verification/bistro.md#bistro-pbr)で確認した。
 以下はそのうち管理下Program／bufferの保証境界を示す。
 
 <a id="d3d12-runtime"></a>
@@ -2018,11 +2018,11 @@ D32は`R32_TYPELESS`のDEFAULT資源とし、DSVは`D32_FLOAT`、SRVは`R32_FLOA
 実DeviceのTEXTURE2D／DEPTH_STENCIL／SHADER_SAMPLE対応を用途ごとに確認する。
 画像uploadのrow配置は[GetCopyableFootprints](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-getcopyablefootprints)の結果を使う。
 Graphのproducer→consumer間でnative依存を設定し、実行の途中にCPU待機を挟まない。
-二APIの内容と寿命の確認は[検証状況](../verification/current.md#managed-uniform)を参照する。
+二APIの内容と寿命の確認は[検証状況](../verification/backends.md#managed-uniform)を参照する。
 
 ### D3D12のDeviceとGraph実行
 
-ネイティブ描画の並列記録を有効にした実行枠は専用 allocator と bundle を保持する。適用するバッチ、資源遷移、インデックス内容の保証、直接記録との比較は[RenderGraph のパス内・パス間記録](rendergraph.md#raster-recording)と[実機検証](../verification/current.md#native-raster-jobs)を参照する。
+ネイティブ描画の並列記録を有効にした実行枠は専用 allocator と bundle を保持する。適用するバッチ、資源遷移、インデックス内容の保証、直接記録との比較は[RenderGraph のパス内・パス間記録](rendergraph.md#raster-recording)と[実機検証](../verification/runtime.md#native-raster-jobs)を参照する。
 
 Windows限定の`D3D12Runtime`が、hardware adapter、Device、単一DIRECT queueと明示終了を所有する。
 adapterのvendor／device IDとLUID、照会した能力をnative型なしで公開する。
@@ -2208,7 +2208,7 @@ hitでは既存descriptorを変更しない。keyはnative所有者を追加保�
   再準備の失敗時も元の構成を保持する。通常時はパス・描画・Computeの必要数、bufferの整列・範囲、
   SRV追加時の空きを検査し、満杯でも既存キーを使える。暗黙の増設やGPU待機は行わない。
 
-[全5万件の実機検証](../verification/current.md#standard-renderer-jobs)では予約量と実使用量を分けた。
+[全5万件の実機検証](../verification/runtime.md#standard-renderer-jobs)では予約量と実使用量を分けた。
 `memory-profiling` の `descriptor_stats` は利用可能な実行枠の直近の記録を返す。未投入の取消も含み、最大使用量は追跡しない。
 
 任意Tracyの`renderer.d3d12.raster.create_srv` child zoneはmiss時の実CreateSRV呼出しだけを囲み、
@@ -2258,7 +2258,7 @@ Fenceの`UINT64_MAX`やDevice removalを正常完了とみなさない。[^d3dfe
 タイムアウト後の再試行でも登録を維持する。`poll` とゼロ時間の待機は Fence の完了値を読むだけである。
 ポーリングで回収した前回の通知が残っていた場合やデバイス喪失でも起床するため、実際の完了値を毎回確認する。
 登録・待機が失敗しても未完了の枠は解放しない。イベントは未完了処理を含む枠の所有者が保持する。
-1 ms ごとの休止を使っていた際との[実機比較](../verification/current.md#as-manager)は読み戻しを伴う明示待機を対象とする。
+1 ms ごとの休止を使っていた際との[実機比較](../verification/lightmaps.md#as-manager)は読み戻しを伴う明示待機を対象とする。
 
 `ExecuteCommandLists`後の`Signal`失敗は未投入rollbackを保証できない。[^d3dexecute][^d3dsignal]
 その場合はDeviceを停止し、GPU利用終了を証明できない所有連鎖を保持する。

@@ -298,7 +298,7 @@ Renderer発行のnative資源・memory作成・破棄をゼロにする方針で
 構築・compileからprepare、record、submit、poll/retire、present、CPU結果の消費・返却までを対象にします。
 固定planだけの反復に限定せず、容量内で入力やpass構成が変わる場合も含みます。
 
-既存の[検証記録](../verification/current.md#通常フレームのメモリ規約と実装)では、
+既存の[検証記録](../verification/rendergraph.md#通常フレームのメモリ規約と実装)では、
 製品releaseのCPU24frame、D3D12/Vulkan buffer各48frame、Vulkan Engine48frame、
 Vulkan WSI18source/36present等の指定窓で、対象の確保・解放counterゼロを確認しています。
 attachment/subresourceのCPU計画とowned Rasterも、それぞれ24変動frameの別窓で確認されています。
@@ -327,5 +327,5 @@ CPUだけの試験はnative dispatch対応やnative allocationゼロの証拠に
 標準グラフの定義を再利用してもframeごとの描画対象は変更できます。基本は入力から各frameのGraphを構築・compileし、
 不変のCompiledGraphへdraw列を後から差し込む機能の実装とは区別します。
 利用側のBistro例は、cook済みのgeometry/materialとPBR shaderを同じGraphへ接続します。
-[実行手順](../guides/development.md#bistro-pbr)と[現在の検証](../verification/current.md#bistro-pbr)で範囲を確認できます。
+[実行手順](../guides/development.md#bistro-pbr)と[現在の検証](../verification/bistro.md#bistro-pbr)で範囲を確認できます。
 複数 queue と物理 aliasing を評価する条件は [Bistro の受入範囲と拡張条件](implementation-policy.md#bistro-roadmap)を参照してください。

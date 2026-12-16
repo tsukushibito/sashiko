@@ -2,7 +2,7 @@
 
 ## 現在の検証室 · Stanford Lucy
 
-既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/current.md#lucy-lightmap)
+既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/lightmaps.md#lucy-lightmap)
 
 リポジトリ直下で Blender 4.2.0 の Python を使う。1行目で Cycles の参照値と全面画像を再生成し、2行目で Sashiko と Glim を比較する。
 
@@ -25,7 +25,7 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B tools/lightmap/budget_compare.py build/tasks/sashiko-63dc/lucy --budget 699048 --samples 4096
 ```
 
-開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/current.md#budget-lightmap)
+開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/lightmaps.md#budget-lightmap)
 
 比較図の左端は Cycles の拡散間接光（`DiffInd`）と拡散色（`DiffCol`）を線形 RGB で掛けたカメラ画像。既存の固定カメラで CPU 2,048サンプル/画素、シード17、デノイズ無効とし、Standard・sRGB・露出+1 EV で保存する。
 
@@ -175,7 +175,7 @@ Cycles の5パッチを再ベイクして固定参照値と照合し、両シー
 
 `--backend sashiko --validation` を同じ設定で指定すると、Vulkan 開発検証を必須にして新ベイカーのみを測る。新ベイカーは同一実行で直接・間接の2ページを出力する。時間は両方の書き出しと UV 対応表までを含み、比較用 RGBA16F 変換は別計測。容量の比較には1照明成分の全ミップを使う。生の各ページは小端の RGB32F、行0が V=0。`mapping.json` はメッシュ番号と先頭三角形番号に対応する各頂点のページ UV を保持する。
 
-輸送単体は各 2 mm パッチの16受光点を別プロセスで直接評価する。完成ページでは同じ座標を双線形補間する。4,096 paths/texel・32 texels/m の受入では両方の直接・間接 RGB を Cycles に対し絶対0.002＋相対4%で判定する。間接光の64×64床全面では RGB 平均絶対誤差 ≤ 0.004、画素ごとの最大チャンネル絶対誤差の P95 ≤ 0.012 を要求する。結果と符号付き誤差画像は各実行ディレクトリに保存する。[実機結果](../../../../../docs/verification/current.md#m1-lightmap)
+輸送単体は各 2 mm パッチの16受光点を別プロセスで直接評価する。完成ページでは同じ座標を双線形補間する。4,096 paths/texel・32 texels/m の受入では両方の直接・間接 RGB を Cycles に対し絶対0.002＋相対4%で判定する。間接光の64×64床全面では RGB 平均絶対誤差 ≤ 0.004、画素ごとの最大チャンネル絶対誤差の P95 ≤ 0.012 を要求する。結果と符号付き誤差画像は各実行ディレクトリに保存する。[実機結果](../../../../../docs/verification/lightmaps.md#m1-lightmap)
 
 シェーダーを変更した場合は Vulkan SDK 1.4.341.1 の `glslangValidator -V --target-env vulkan1.2 -Os crates/sashiko-lightmap-bake/shaders/diffuse.comp -o crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で再生成し、`spirv-val --target-env vulkan1.2 crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で検査する。
 

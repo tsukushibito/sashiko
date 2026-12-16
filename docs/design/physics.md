@@ -4,12 +4,12 @@
 
 | やりたいこと | 使う API | 確認する条件 |
 |---|---|---|
-| 地形上を歩く、カメラのめり込みを防ぐ | `CapsuleMotor::resolve`、`sweep_ball` | ゲームが変位を一度だけ適用する。[屋外の往復](../verification/current.md#open-world)で接地と費用を確認する。 |
+| 地形上を歩く、カメラのめり込みを防ぐ | `CapsuleMotor::resolve`、`sweep_ball` | ゲームが変位を一度だけ適用する。[屋外の往復](../verification/world.md#open-world)で接地と費用を確認する。 |
 | 箱を積む、押す、動く床に載せる | `PhysicsWorld::step` | [固定 tick](#world) で接触とジョイントを同じ順序で解く。 |
-| 大量の箱を並列に解く | `PhysicsWorld::set_workers` | 既定は逐次実行。起動時に[ホストの共通チーム](game-engine.md#共通-cpu-ジョブ)を渡す。[配置と並列度ごとの測定](../verification/current.md#physics-rigid-bodies)を参照。 |
+| 大量の箱を並列に解く | `PhysicsWorld::set_workers` | 既定は逐次実行。起動時に[ホストの共通チーム](game-engine.md#共通-cpu-ジョブ)を渡す。[配置と並列度ごとの測定](../verification/physics.md#physics-rigid-bodies)を参照。 |
 | レイをまとめて投げる、破片を動かす | `PhysicsBatch::rays`、`advance` | [実行先](#execution)と[決定性](#determinism)の組み合わせを選ぶ。 |
 | リプレイの途中から再開する | `snapshot`、`write_snapshot`、`restore_bytes` | [ゲームと物理の同じ tick を保存する](#snapshot)。 |
-| 定常時に確保・再確保・解放を避ける | `PhysicsCapacity`、`reserve` | [容量の単位と再試行](#memory)を決め、[実測](../verification/current.md#physics)を確認する。 |
+| 定常時に確保・再確保・解放を避ける | `PhysicsCapacity`、`reserve` | [容量の単位と再試行](#memory)を決め、[実測](../verification/physics.md#physics)を確認する。 |
 
 ## 実装を分ける基準
 
@@ -123,15 +123,15 @@ fn scene() -> Result<PhysicsWorld, PhysicsError> {
 
 `config()` で実行先を確認する。`Auto` が候補を見送った場合は `fallback_reason()` に理由が残る。速度の予測は行わない。明示した実行先が使えなければ準備は失敗する。CPU の並列化には `set_workers(Some(team))` で[ホストの共通ジョブ](game-engine.md#共通-cpu-ジョブ)を渡す。接触の生成、単独の箱の解決、島や色ごとの解決とレイはワールドのチーム、独立した箱はバッチのチームを使う。`None` は呼び出し元だけで処理する。ホストが物理・アニメーション・描画でワーカーを共有し、物理側が島や同じ色の接触を分割する。
 
-候補探索を作り直すときは 512 スロット以上で分割を試みる。各範囲の組を安定キー順にまとめ、割り当てが局所的に不足したら全体の容量で探索をやり直す。接触の生成は 64 件以上、島の処理は 2 島以上かつ合計 32 制約以上で分割する。島が一つでも計算計画を再利用できる場合は、128 接触以上の再判定を分割できる。小さい仕事はその場で処理する。島ごとに反復回数が違うため、作業を参加人数より多くの範囲に分け、手が空いた参加者が残りを引き受ける。ほかの処理がチームを使用中の場合、`SharedJobs::with` は呼び出し元で進める。[同じ並列度での比較](../verification/current.md#physics-rigid-bodies)を参照。
+候補探索を作り直すときは 512 スロット以上で分割を試みる。各範囲の組を安定キー順にまとめ、割り当てが局所的に不足したら全体の容量で探索をやり直す。接触の生成は 64 件以上、島の処理は 2 島以上かつ合計 32 制約以上で分割する。島が一つでも計算計画を再利用できる場合は、128 接触以上の再判定を分割できる。小さい仕事はその場で処理する。島ごとに反復回数が違うため、作業を参加人数より多くの範囲に分け、手が空いた参加者が残りを引き受ける。ほかの処理がチームを使用中の場合、`SharedJobs::with` は呼び出し元で進める。[同じ並列度での比較](../verification/physics.md#physics-rigid-bodies)を参照。
 
-**並列度の選び方。** 色ごとに全員の完了を待つため、短い反復を多数のワーカーに分けると待ち時間が増えることがある。[共通ジョブと専用プールの比較](../verification/current.md#physics-jobs)では、まずホストを含む 4 枠と 8 枠を試すのが有効だった。実際の枠数はホストが設定する。対象機で加力中と加力を止めた後を分けて測り、アニメーションや描画も含めたフレーム時間の中央値と p95 を確認する。
+**並列度の選び方。** 色ごとに全員の完了を待つため、短い反復を多数のワーカーに分けると待ち時間が増えることがある。[共通ジョブと専用プールの比較](../verification/physics.md#physics-jobs)では、まずホストを含む 4 枠と 8 枠を試すのが有効だった。実際の枠数はホストが設定する。対象機で加力中と加力を止めた後を分けて測り、アニメーションや描画も含めたフレーム時間の中央値と p95 を確認する。
 
 **結果の所有権。** `rays` と `advance` は出力を借用する `PendingBatch` を返す。CPU は呼び出し中に完了する。GPU は入力の転送、Compute、読み戻しまでを [RenderGraph](rendergraph.md) に宣言し、`finish(timeout)` が `Ok(true)` を返したときだけ出力を公開する。`Duration::ZERO` で待たずに確認できる。`Ok(false)` なら同じ要求を保持して再確認する。`Hybrid` では独立した箱を投入した後、完了までの間に `world.rays` でゲームの問い合わせを進められる。
 
 **切り替え。** 完了後に結果を受け取り、借用を終えてから `reconfigure(backend, capacity)` を呼ぶ。独立した箱の位置、速度、境界、係数、衝突面は呼び出し側の配列にそろう。移行先の準備が失敗すれば旧設定と配列を保持する。実行中の GPU 要求を破棄すると公開は取り消される。`discard_pending(timeout)` で処理の完了と領域の返却を確認するまで、再投入と切り替えは `Busy` になる。
 
-[GPU 実装](../../crates/sashiko-physics/src/batch/gpu.rs)はバッチ専用の画面外 Runtime と 1 件の処理枠を使う。各 64 要素を 1 グループとして端数を埋め、実際の件数分だけ返す。GPU レイは箱 1 個または三角形 1 枚を 1 要素として最大 4,096 要素。[ワールドの問い合わせ](../../crates/sashiko-physics/src/world/query.rs)が準備済みの領域を使い、安定キーと三角形番号の順で形状を渡す。等距離なら CPU と同じ順で命中を選べる。[転送処理](../../crates/sashiko-physics/src/batch/gpu/transfer.rs)はスロットを直接参照せず、形状と動的かどうかをシェーダー用の形式に変換する。CPU と GPU でレイの始点・変位・終点の有限性を判定する関数を共有し、無効な入力は命中なしとする。独立した箱は 1 個 64 バイト、一括レイは 1 本 32 バイト、結果は各 32 バイト。GPU 常駐の描画連携は行わず、[計測時間](../verification/current.md#physics)には読み戻しと待機を含める。
+[GPU 実装](../../crates/sashiko-physics/src/batch/gpu.rs)はバッチ専用の画面外 Runtime と 1 件の処理枠を使う。各 64 要素を 1 グループとして端数を埋め、実際の件数分だけ返す。GPU レイは箱 1 個または三角形 1 枚を 1 要素として最大 4,096 要素。[ワールドの問い合わせ](../../crates/sashiko-physics/src/world/query.rs)が準備済みの領域を使い、安定キーと三角形番号の順で形状を渡す。等距離なら CPU と同じ順で命中を選べる。[転送処理](../../crates/sashiko-physics/src/batch/gpu/transfer.rs)はスロットを直接参照せず、形状と動的かどうかをシェーダー用の形式に変換する。CPU と GPU でレイの始点・変位・終点の有限性を判定する関数を共有し、無効な入力は命中なしとする。独立した箱は 1 個 64 バイト、一括レイは 1 本 32 バイト、結果は各 32 バイト。GPU 常駐の描画連携は行わず、[計測時間](../verification/physics.md#physics)には読み戻しと待機を含める。
 
 <a id="determinism"></a>
 
@@ -143,7 +143,7 @@ fn scene() -> Result<PhysicsWorld, PhysicsError> {
 |---|---|---|
 | `None` | ビット一致を要求しない | 浮動小数点レイを含む切り替えが可能。 |
 | `Local` | 同一マシン、ビルド、実行先での再現。CPU ジョブの並列度は変更可能。 | レイを実行したバッチでは、その計算を別の GPU や CPU へ移す変更を拒否する。 |
-| `CrossPlatform` | 対応する CPU 間での再現。実装の対象は x86-64、AArch64、wasm32。 | [試験を通過した環境](../verification/current.md#physics)に限定する。ワールドかバッチの一方でもこの指定なら GPU の浮動小数点レイは使えない。CPU または併用を選ぶ。 |
+| `CrossPlatform` | 対応する CPU 間での再現。実装の対象は x86-64、AArch64、wasm32。 | [試験を通過した環境](../verification/physics.md#physics)に限定する。ワールドかバッチの一方でもこの指定なら GPU の浮動小数点レイは使えない。CPU または併用を選ぶ。 |
 | `CrossBackend` | CPU と対応 GPU 間で独立した箱の整数状態が一致 | `IndependentBox` の更新に限定し、ワールドとレイには使えない。 |
 
 CPU では候補を剛体の安定キーと三角形番号で並べる。同距離の命中にもこの順序を使う。接触面と島の計算は別の出力枠へ書き、決められた順序で反映する。島内の制約順、彩色と色順、反復上限と終了判定は人数・実行順・経過時間に依存しない。回転の積分では四元数の成分を固定した順に正規化する。入力を作る側も同じビット列を渡す。異なる三角関数で生成した姿勢、演算の再結合を許すビルド、浮動小数点の丸めや非正規化数の扱いを変えた環境には一致を拡張しない。
@@ -187,7 +187,7 @@ CPU では候補を剛体の安定キーと三角形番号で並べる。同距�
 
 ## 受け入れと再現手順
 
-[現在の検証結果と限界](../verification/current.md#physics)に従って、物理単体、[屋外の往復](open-world-action.md#小規模な往復例の試し方)、ゲーム全体を分けて測る。旧実装との比較では接地や進行を確認し、位置と法線の差を残す。独自実装の決定性試験では許容差を使わない。
+[現在の検証結果と限界](../verification/physics.md#physics)に従って、物理単体、[屋外の往復](open-world-action.md#小規模な往復例の試し方)、ゲーム全体を分けて測る。旧実装との比較では接地や進行を確認し、位置と法線の差を残す。独自実装の決定性試験では許容差を使わない。
 
 ```sh
 cargo test --locked -p sashiko-physics --no-default-features
@@ -212,7 +212,7 @@ RUSTFLAGS="-C target-cpu=native" cargo run --locked --release -p sashiko-worker-
 RUSTFLAGS="-C target-cpu=native" cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies --features rapier3d/simd8 -- 4096 4 10 cuboids
 ```
 
-[4 論理 CPU に固定した測定](../verification/current.md#physics-rigid-bodies)では、Windows 上で子プロセスに論理 CPU 0・2・4・6 のマスクを継承させた。固定は測定時だけ行う。CPU 構成が異なる場合は利用可能なマスクを選び直す。たとえば次のように同じ実行ファイルで落下中の直方体を測れる。
+[4 論理 CPU に固定した測定](../verification/physics.md#physics-rigid-bodies)では、Windows 上で子プロセスに論理 CPU 0・2・4・6 のマスクを継承させた。固定は測定時だけ行う。CPU 構成が異なる場合は利用可能なマスクを選び直す。たとえば次のように同じ実行ファイルで落下中の直方体を測れる。
 
 ```powershell
 cargo build --locked --release -p sashiko-worker-budget --example rigid_bodies

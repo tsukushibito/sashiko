@@ -2,11 +2,12 @@
 
 ## Scope and completion
 
-- Questions and review-only requests authorize no edits, issue updates or
-  publication. Explicit user limits take precedence.
+- Questions, reviews and monitoring alone are read-only. Investigate and
+  report failures. Fix them only within an authorized implementation task.
+  Explicit user limits take precedence.
 - A request to implement or edit includes relevant checks, documentation and
   Beads updates, commit, integration into `main`, push to `origin/main` and CI
-  verification. Fix in-scope failures. Report outcomes and material gaps.
+  verification. Resolve in-scope failures and report any remaining blockers.
 - Default to `main`. Fetch and fast-forward before editing. Preserve local
   changes and keep unrelated work out of the commit.
 - Track changes in [Beads](.beads/README.md). Start issue work with `bd prime`

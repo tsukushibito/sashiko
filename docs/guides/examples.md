@@ -70,9 +70,9 @@ python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
 
-素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 6 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 6 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/vegetation.md#vegetation)
 
-[温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/current.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
+[温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/vegetation.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](#world-review)の変更を反映するには `--ui-only` を指定します。
 
@@ -88,7 +88,7 @@ python -m pip install -r tools/sashiko-asset-cook/python/motion/requirements.txt
 python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/character" --targets valley --fetch
 ```
 
-`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `prepare.py` も再実行します。[動作の作り方](../design/animation.md)と[待機・停止の検証](../verification/current.md#valley-ual2)を参照してください。
+`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `prepare.py` も再実行します。[動作の作り方](../design/animation.md)と[待機・停止の検証](../verification/animation.md#valley-ual2)を参照してください。
 
 #### 手元の Erika Archer と比較する場合
 
@@ -140,7 +140,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 自動切替では 50、67、83% のうち指定した上限未満の段階と、上限自体を準備します。例の上限 83% なら 50、67、83% の 3 段階です。上限から開始し、初期の 16 件を除いて 8 件ずつの GPU 計測の中央値で判定します。目標を 4% 超えると 1 段階下げます。上位段階の画素数で見積もっても 6% 以上の余裕が 3 区間続くと 1 段階上げます。変更直後の 8 件は使いません。計測不能な区間では変更しません。CPU 負荷、提示待ち、下限での処理時間によっては目標に届きません。固定倍率より多くの画像を確保します。
 
-`--post-quality low` は通常 FXAA を選びますが、`--temporal-quality` または `--supersampled-history` を指定すると時間的 AA が優先されます。別の版から更新するときは、実行ファイルと一緒に `prepare.py` でシェーダーも更新してください。[設計](../design/open-world-action.md#時間的-aa)・[実機の画質と処理時間](../verification/current.md#taa-stability)
+`--post-quality low` は通常 FXAA を選びますが、`--temporal-quality` または `--supersampled-history` を指定すると時間的 AA が優先されます。別の版から更新するときは、実行ファイルと一緒に `prepare.py` でシェーダーも更新してください。[設計](../design/open-world-action.md#時間的-aa)・[実機の画質と処理時間](../verification/world.md#taa-stability)
 
 <a id="world-drawing"></a>
 
@@ -166,7 +166,7 @@ foreach ($mode in "cpu","gpu","hiz","off") {
 }
 ```
 
-Vulkan では起動引数に `--vulkan` を加えます。配布構成（`--features desktop`）で高速移動を比べるには `--tour --stride 16 --mute`、等速には `--tour --stride 1 --mute` を使います。提示枠の既定値は Vulkan で 1、D3D12 で 2 です。同じ API と解像度で `--present-frames 1` と `--present-frames 2` を切り替え、提示間隔の p95、p99、25 ms を超えた回数を比べてください。描画・転送用の Graph は常に 2 枠です。[実機での比較](../verification/current.md#valley-pacing)
+Vulkan では起動引数に `--vulkan` を加えます。配布構成（`--features desktop`）で高速移動を比べるには `--tour --stride 16 --mute`、等速には `--tour --stride 1 --mute` を使います。提示枠の既定値は Vulkan で 1、D3D12 で 2 です。同じ API と解像度で `--present-frames 1` と `--present-frames 2` を切り替え、提示間隔の p95、p99、25 ms を超えた回数を比べてください。描画・転送用の Graph は常に 2 枠です。[実機での比較](../verification/world.md#valley-pacing)
 
 Windows の配布構成はコンソールを開きません。上の手順で準備した素材を使い、次のように標準出力を受け取ると、各走行が終わるたびに結果を読めます。
 
@@ -180,7 +180,7 @@ foreach ($slots in 2,1) {
 
 アプリは、前の提示要求が受理されてから次の要求が受理されるまでの時間を測ります。`--gpu-profile` は提示ごとに GPU を待つため、通常の提示間隔の測定では外します。`capture` では最初の 120 フレームを除いた最長フレームについて、ゲーム更新、シーン・音、描画・提示の時間を表示します。メモリを調べる場合は `memory-profiling` を追加し、`--memory-start 480 --frames 720` のように読み込み後の区間を指定します。
 
-`capture` 付きのビルドでは次の比較用引数を組み合わせられます。同じワールドとリプレイで引数を一つずつ変えます。[森林密度と GPU 時間の比較](../verification/current.md#forest-density)
+`capture` 付きのビルドでは次の比較用引数を組み合わせられます。同じワールドとリプレイで引数を一つずつ変えます。[森林密度と GPU 時間の比較](../verification/vegetation.md#forest-density)
 
 | 引数 | 変わる処理 |
 | --- | --- |
@@ -223,9 +223,9 @@ $shots = foreach ($p in $poses) {
 `shots` に 1 件以上の視点を渡し、先頭で読み込みが安定してから 16 回更新した後、
 1 視点につき 1 フレームを計測します。全体のみを測る場合は `--gpu-profile` に替えます。
 どちらも提示ごとに完了を待つため、通常の FPS 測定とは分けます。
-[両 API での測定値と読み方](../verification/current.md#sugi-gpu)
+[両 API での測定値と読み方](../verification/vegetation.md#sugi-gpu)
 
-[草花の比較](../verification/current.md#ground-cover)では、上の `$poses` を次に置き換え、`$shots` 以降を実行します。`$path` は林床が `floor`、草原が `meadow` です。比較ごとに `output` を分けてください。
+[草花の比較](../verification/vegetation.md#ground-cover)では、上の `$poses` を次に置き換え、`$shots` 以降を実行します。`$path` は林床が `floor`、草原が `meadow` です。比較ごとに `output` を分けてください。
 
 ```powershell
 $path = "floor"
@@ -296,7 +296,7 @@ foreach ($quality in 'off', 'balanced') {
 }
 ```
 
-[標準 Renderer への組み込み](tooling.md#froxel)・[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/current.md#froxel)
+[標準 Renderer への組み込み](tooling.md#froxel)・[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/vegetation.md#froxel)
 
 #### 同じ経路で太陽の影を切り替える
 
@@ -325,7 +325,7 @@ $route | ConvertTo-Json -Depth 8 -Compress | Set-Content "$run/vsm.json" -Encodi
 - 影の細かさを調整する場合は `--vsm-lod-bias 1` などを追加します。範囲は整数 −7～7、既定は 0 です。正の値では近い位置から粗いページを選択します。
 - 画質を確認するときは `--gpu-passes` を外し、`shots` を必要な視点だけに絞ります。通常のレビュー撮影では視点ごとに表示の安定を待つので、動画の移動中とキャッシュの状態が異なります。
 - この切り替えはゲーム実行ファイルのレビュー用です。通常プレイとスタジオの標準設定は CSM です。
-  [スギ林での比較と計測区間](../verification/current.md#sugi-vsm)
+  [スギ林での比較と計測区間](../verification/vegetation.md#sugi-vsm)
 
 ### 同じ場面でカメラの効果を比較する
 
@@ -348,7 +348,7 @@ cargo test --release --locked -p renderer-scenes --no-default-features --feature
 cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
 ```
 
-[ゲームへの組み込み](../design/game-engine.md#camera-post)・[実機検証と処理時間](../verification/current.md#camera-post)
+[ゲームへの組み込み](../design/game-engine.md#camera-post)・[実機検証と処理時間](../verification/renderer.md#camera-post)
 
 ### 谷の地形を変えて木や岩を配置する
 
@@ -513,7 +513,7 @@ $r = & $tool show $review | ConvertFrom-Json
 
 湿度が 0.85 以上の場所を中心に、針葉樹林より優先して割り当てます。モミの密度は 0 で、境界では隣のバイオームの密度が混ざります。谷は `mist` を霧に使います。追加した `echo` はゲームのコードから `sample.property("echo")` で混合後の数値を取得できます。音に反映する処理は作品側で用意します。
 
-森を濃くするには、各バイオームの `scatter.tree` と `scatter.fir` を増やします。値の単位は本/m² です。カタログの `candidates_per_m2` で候補の密度、`spacing_m` で最小間隔を調整します。実際の本数は傾斜、間隔、道や遺跡の保護領域によって変わります。100 m 四方の木・岩・低木を合わせた 64 件の制限は撤廃しました。配信用のメモリ枠を超えた場合は、表示された必要バイト数と利用可能量を見て密度や間隔を見直してください。[密度別の実測](../verification/current.md#forest-density)
+森を濃くするには、各バイオームの `scatter.tree` と `scatter.fir` を増やします。値の単位は本/m² です。カタログの `candidates_per_m2` で候補の密度、`spacing_m` で最小間隔を調整します。実際の本数は傾斜、間隔、道や遺跡の保護領域によって変わります。100 m 四方の木・岩・低木を合わせた 64 件の制限は撤廃しました。配信用のメモリ枠を超えた場合は、表示された必要バイト数と利用可能量を見て密度や間隔を見直してください。[密度別の実測](../verification/vegetation.md#forest-density)
 
 作業中の案件は開始時の原本を参照します。新しい定義を試すときは、別の制作コピーで原本を変更してから `valley-review prepare --assets <素材フォルダー>` でクックし、新しい案件の俯瞰図で分布を確認してください。材質の種類や生成モデルも増やすときは、作品の素材と描画・衝突の対応を更新します。[分布、継承、仮想ページの仕組み](../design/open-world-action.md#biome)
 
@@ -563,7 +563,7 @@ $p.preview
 - 一括確定の途中で停止したら、`.world-transaction/owner.json` のレビュー、版、トークンを使って同じ `finalize` を再実行します。原本が更新済みでも、起動版の切り替えが残っている場合があります。容量不足などを解消して再試行します。復旧中に原本を外部から編集した場合は、新旧の両方を保全し、差分を確認します。
 - 配布物には確定した一つの版を同梱します。個人用の `--layout` はユーザーの保存内容を使い、通しプレイの `--replay` は録画に含まれる配置と地形を使います。`--layout` と `--replay` の併用時は両者の一致が必要です。
 
-[データと確定処理の設計](../design/open-world-action.md#world-review)・[検証条件と結果](../verification/current.md#world-review)
+[データと確定処理の設計](../design/open-world-action.md#world-review)・[検証条件と結果](../verification/world.md#world-review)
 
 <a id="valley-input-qa"></a>
 
@@ -664,7 +664,7 @@ Astra などから使うときは親プロセスが標準入出力をパイプ�
 {"id":"9","op":"read","object":"PLAYER","fields":["page","clock","y","grounded"]}
 ```
 
-入力は 60 Hz で、タイトルや休息中も `step` の回数だけ進みます。ゲーム内の `clock` は休息中に止まります。`schema` で `Player` の項目を調べ、`page_changed` と `dodge_started` を `wait` や `watch` で観測できます。入力の予約と記録は合計 4,096 イベントまでです。`qa` を外した配布用ビルドは操作要求を受け付けません。[入力の設計](../design/game-engine.md#fixed-input)・[検証結果](../verification/current.md#valley-input-qa)
+入力は 60 Hz で、タイトルや休息中も `step` の回数だけ進みます。ゲーム内の `clock` は休息中に止まります。`schema` で `Player` の項目を調べ、`page_changed` と `dodge_started` を `wait` や `watch` で観測できます。入力の予約と記録は合計 4,096 イベントまでです。`qa` を外した配布用ビルドは操作要求を受け付けません。[入力の設計](../design/game-engine.md#fixed-input)・[検証結果](../verification/world.md#valley-input-qa)
 
 ### 通しプレイを再現する
 
@@ -679,7 +679,7 @@ cargo test --locked --release -p echoes-of-the-valley
 
 バイオームと生成物を含めて確認するには、あらかじめ素材を準備し、録画と再生の両方で同じ `--assets` を指定してください。採用を確定して起動版が変わると、古い録画は開始前に停止します。素材を用意せず手続き生成の地形だけで試すときは、両方から `--assets "$run/game"` を外します。
 
-Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/current.md#echoes)
+Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../design/open-world-action.md#echoes)・[実機の結果](../verification/world.md#echoes)
 
 標準設定と `--fxaa` の両方で、空、遠景の霞、風で動く雲に[共通の大気モデル](../design/open-world-action.md#大気散乱)を使います。軽くしたいときは `--clear-sky` で体積雲だけをオフにできます。以前の素材から更新する場合は `prepare.py` を再実行して新しいシェーダーを用意してください。
 
@@ -708,7 +708,7 @@ Windows で `psutil` と `pywin32` が使える場合、[計測スクリプト](
 python -B tools/echoes/measure.py --capture $game "$run/game" "$run/west-vulkan" --tour --vulkan --stride 16
 ```
 
-`game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/current.md#stream-memory)も参照してください。
+`game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/world.md#stream-memory)も参照してください。
 
 地形ワーカーの費用は次の隔離試験で測ります。固定容量の物理ワールドを準備してから、25 区画の生成と登録を別々に集計します。プロセス全体の確保カウンターを使うため、同じテスト実行ファイル内では他の試験を並行させません。
 
@@ -766,7 +766,7 @@ python -B "$tool/cook.py" "$run/source" "$run/all" --fetch --bpy (Get-Command py
 
 接地する脚は `profiles` の `contacts` に末端の関節名を登録します。各クリップの `stance` は変換後の周期を 1 とした「開始位置、長さ」の組です。例えば `"hind_l": [0.76, 0.32]` は左の後ろ脚が周期の 76% から次の周期の 8% まで接地する指定です。姿勢の鏡映や開始位相の調整後に適用されます。ループしない動作で終端を超える設定や、同じ関節に複数の区間を指定することはできません。
 
-入力側の `motion-cache` は制作時だけ使います。出力先は同じ内容のデータを共有し、選択から外した旧ファイルも残します。配布量を比べるときは空の出力先を使ってください。配布には対象素材の作者、出典、ライセンス、変更点を記載したクレジットも含めます。[保存と共有の仕組み](../design/animation.md#animation-library)・[検証と性能](../verification/current.md#character-motion)
+入力側の `motion-cache` は制作時だけ使います。出力先は同じ内容のデータを共有し、選択から外した旧ファイルも残します。配布量を比べるときは空の出力先を使ってください。配布には対象素材の作者、出典、ライセンス、変更点を記載したクレジットも含めます。[保存と共有の仕組み](../design/animation.md#animation-library)・[検証と性能](../verification/animation.md#character-motion)
 
 準備時間を比べるには生成した JSON ファイルを渡します。次の例では 1 本、全件、同じ骨格で全件を再利用、1 本ずつ順に追加する場合を測ります。ファイルの読み込みとメッシュの準備は計測に含みません。
 
@@ -791,7 +791,7 @@ cargo run --locked --release -p renderer-scenes --no-default-features --features
 
 既定は Vulkan です。正射影の壁への投影、移動するリボン、粒子群を描きます。`--screen` は 3D シーンを用意せず、画面座標の演出だけを描きます。発生数は 1～100,000 の範囲で変更できます。計測は先頭 120 フレームを除いた 240 フレームです。メモリ量を比較するときは画像保存用の読み戻し領域を省くため `--shot` を外してください。
 
-[ゲームに組み込む](../design/game-engine.md#game-vfx)・[性能と検証範囲](../verification/current.md#game-vfx)
+[ゲームに組み込む](../design/game-engine.md#game-vfx)・[性能と検証範囲](../verification/renderer.md#game-vfx)
 
 <a id="gui-hud-terminal"></a>
 
@@ -817,13 +817,13 @@ Windows で次を実行すると、左上の HUD と、室内の斜め向きの�
 cargo run --release -p sashiko-ui-renderer --features vulkan,presentation --example gui-hud-terminal -- vulkan --window
 ```
 
-D3D12 では機能名と引数の `vulkan` をともに `d3d12` にする。`--window` を省くと、固定座標の押下、共有 HP、両画面のラベル変化、遮蔽と満タンを実機で検査する。`--capture-dir <保存先>` を付けると初期画面、HUD 操作後、端末操作後、遮蔽時の PNG を保存する。初版の API と検証範囲は[GUI 設計](../design/gui-framework.md)・[実機結果](../verification/current.md#gui-hud-terminal)を参照。
+D3D12 では機能名と引数の `vulkan` をともに `d3d12` にする。`--window` を省くと、固定座標の押下、共有 HP、両画面のラベル変化、遮蔽と満タンを実機で検査する。`--capture-dir <保存先>` を付けると初期画面、HUD 操作後、端末操作後、遮蔽時の PNG を保存する。初版の API と検証範囲は[GUI 設計](../design/gui-framework.md)・[実機結果](../verification/gameplay.md#gui-hud-terminal)を参照。
 
 <a id="budget-scene"></a>
 
 ## Lucy と実シーンのライトマップ
 
-新ベイカーは既定で表面照度の各ページに BC6H 圧縮を試す。RGBA32F で比較する場合は `"bc6h": false` を指定する。`max_surface_bytes` を省略すると表面全体の容量上限はなく、必須の `texels_per_metre` と受光面積からページを決める。Namaqualand は 232,755,648 B を上限に指定している。この上限は余白・配置表を含む非圧縮ページの見積もりと、実際に格納する全ページの両方に適用し、超過するとベイクを終了する。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[32 texels/m の容量](../verification/current.md#scaled-lightmap-pages)・[8 texels/m での3視点の画質](../verification/current.md#compact-namaqualand)
+新ベイカーは既定で表面照度の各ページに BC6H 圧縮を試す。RGBA32F で比較する場合は `"bc6h": false` を指定する。`max_surface_bytes` を省略すると表面全体の容量上限はなく、必須の `texels_per_metre` と受光面積からページを決める。Namaqualand は 232,755,648 B を上限に指定している。この上限は余白・配置表を含む非圧縮ページの見積もりと、実際に格納する全ページの両方に適用し、超過するとベイクを終了する。アトラスの一時ファイル、描画メッシュ、拡散・反射プローブは別会計。詳細な受光面に使う素材UVは自動判定される。[32 texels/m の容量](../verification/lightmaps.md#scaled-lightmap-pages)・[8 texels/m での3視点の画質](../verification/lightmaps.md#compact-namaqualand)
 
 標準ベイクには Vulkan Ray Query 対応 GPU、Python 3 と NumPy、Intel Open Image Denoise 2 のランタイムが必要。OIDN をシステムのライブラリ検索パスにインストールするか、共有ライブラリの絶対パスを `OIDN_LIBRARY` に指定する。Windows の公式 2.3.0 配布物なら `bin/OpenImageDenoise.dll`。任意で `OIDN_DEFAULT_DEVICE` に `cpu` や `cuda` を指定できる。標準ではチャートごとに OIDN RTLightmap を適用し、余白を再構築してから共有辺の照度を補正する。比較用にレシピで `"denoise": false` を指定すると共有辺の補正だけを使う。デノイズに必要な範囲情報は `bake-budget` で生成する。以前の中間アトラスを使う場合はこの段階から再生成する。
 
@@ -847,11 +847,11 @@ $cook = "target/release/sashiko-asset-cook.exe"
 python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
 ```
 
-4シーンの標準ベイクは1,024サンプルで、間接光と静的直接光の補間誤差をそれぞれ10%まで許容してチャート密度を選ぶ。面積に応じて測定点を追加し、密度決定後に独立系列で再測定する。チャートは90度回転を許してページに詰める。`texels_per_metre` は密度探索の起点で、既定は4 tex/m。標準設定は上記のレシピで有効になる。[Lucyの配置と画質](../verification/current.md#surface-chart-packing)
+4シーンの標準ベイクは1,024サンプルで、間接光と静的直接光の補間誤差をそれぞれ10%まで許容してチャート密度を選ぶ。面積に応じて測定点を追加し、密度決定後に独立系列で再測定する。チャートは90度回転を許してページに詰める。`texels_per_metre` は密度探索の起点で、既定は4 tex/m。標準設定は上記のレシピで有効になる。[Lucyの配置と画質](../verification/lightmaps.md#surface-chart-packing)
 
 許容誤差を5%にするには `"surface_error_target": 0.05` を指定する。密度別面積、未達面積、実際に使った判定条件と計測秒数は `atlas.json` の `surface_error_target` に記録する。`max_surface_bytes` を超える場合は、本ベイク前に必要容量・格納見積もり・ページ寸法別の枚数を表示して終了する。[密度と容量の決定方法](../design/lightmap-baker.md#surface-error-target)
 
-比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/current.md#four-scene-lightmaps)
+比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/lightmaps.md#four-scene-lightmaps)
 
 表面誤差目標を使うベイクでは、配置完了時に総ページ数と寸法別の枚数を表示する。各ページの書き出し・評価後に表示する残り時間は、完了したページの面積と実時間から求めた表面ベイクの概算。取り込み・撮影は別工程。
 
@@ -911,13 +911,13 @@ Vulkan だけの環境では上のビルドから `d3d12` を外します。Wind
   `*.residency.png` は常駐が緑、処理中が青、更新待ちが紫、未常駐が赤です。
   速度比較用の実行では `--capture` を省き、追加の読み戻しを避けてください。
 
-[配信方式の選択と入力のクック](../design/asset-pipeline.md#virtual-textures)・[各方式の測定結果と適用範囲](../verification/current.md#vt-evaluation)
+[配信方式の選択と入力のクック](../design/asset-pipeline.md#virtual-textures)・[各方式の測定結果と適用範囲](../verification/assets.md#vt-evaluation)
 
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く
 
-Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Blender AgX Base sRGB と自動露出。クック時に Blender 4.5 の固定 LUT を取得する。オフラインでは環境変数 `SASHIKO_AGX_CUBE` に原本の絶対パスを指定する。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/current.md#standard-daylight)
+Namaqualand と同じクッカーと `scene-viewer` で、太陽 VSM、表面ライトマップ、L2 照度プローブ、局所反射、FXAA を使う昼光シーンを作る。表示は Blender AgX Base sRGB と自動露出。クック時に Blender 4.5 の固定 LUT を取得する。オフラインでは環境変数 `SASHIKO_AGX_CUBE` に原本の絶対パスを指定する。Bistro の店先と通り、Sponza の回廊と中庭を撮影した。[4 視点の画像と測定結果](../verification/scenes.md#standard-daylight)
 
 Bistro を複数の worktree で開発するときは次のように起動する。最初の worktree で作ったクッカーのパスを各 worktree で共通に使う。Python 3.11 以降と NumPy が必要。LFS ポインターだけの新しい worktree でも、同じ入力に対するシーンと照明を直接開ける。[プロジェクト宣言と配布方法](tooling.md#project-packages)
 
@@ -945,7 +945,7 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook 
 python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
 ```
 
-ベイク前のクックだけを反復・計測するには次のコマンドを使う。[Bistro の初回・照明変更時の所要時間と圧縮画質](../verification/current.md#bistro-scene-cook)
+ベイク前のクックだけを反復・計測するには次のコマンドを使う。[Bistro の初回・照明変更時の所要時間と圧縮画質](../verification/assets.md#bistro-scene-cook)
 
 ```powershell
 python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene-only --cook $cook --timings "$out/bistro/timings.json"
@@ -955,11 +955,11 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene
 
 シーンの BC1・BC3・BC5 圧縮には既定で GPU を使う。GPU を利用できない環境や圧縮に失敗した場合は CPU に切り替える。画像の並列数はプロセスが利用可能な論理 CPU 数に合わせ、画像数を上限にする。`--image-workers N` でメモリ使用量や並列数を調整できる。GPU 使用時もデコードとミップ生成は CPU で並列実行する。CPU 固定は環境変数 `SASHIKO_TEXTURE_ENCODER=cpu`、GPU 必須は `gpu`、自動選択は `auto`。クッカーの `scene-texture-encoder` コマンドで選択結果を確認できる。
 
-`--gpu-batch-mib N` で、1回の GPU 送信にまとめる画像の作業量を MiB で指定する（既定 128）。入力の全ミップ、圧縮出力、読み戻しを合算し、準備済みの画像から残容量に収まる組み合わせを選ぶ。追加の枚数上限は `--gpu-batch-images N` で指定でき、`1` で画像別送信と比較できる。キャッシュが空のときの実際の送信回数・枚数分布は計測 JSON の `gpu_batches.submissions` と `images_per_submission` に記録する。`peak_working_bytes` は最大バッチの推定作業バイト数、`readback_wait_s` は送信後の読み戻し待ちの合計秒数、`image_wall_s` はキャッシュ処理を含む画像工程の経過秒数。[Bistro のバッチ別計測](../verification/current.md#bistro-gpu-batches)
+`--gpu-batch-mib N` で、1回の GPU 送信にまとめる画像の作業量を MiB で指定する（既定 128）。入力の全ミップ、圧縮出力、読み戻しを合算し、準備済みの画像から残容量に収まる組み合わせを選ぶ。追加の枚数上限は `--gpu-batch-images N` で指定でき、`1` で画像別送信と比較できる。キャッシュが空のときの実際の送信回数・枚数分布は計測 JSON の `gpu_batches.submissions` と `images_per_submission` に記録する。`peak_working_bytes` は最大バッチの推定作業バイト数、`readback_wait_s` は送信後の読み戻し待ちの合計秒数、`image_wall_s` はキャッシュ処理を含む画像工程の経過秒数。[Bistro のバッチ別計測](../verification/assets.md#bistro-gpu-batches)
 
 `timings.json` の `texture_encoder` は実際に使ったエンコーダー、`fallback_reason` は CPU への切り替え理由。`gltf_to_publish_s` は glTF 読み込みからシーン公開までの経過秒数、`stages_s` は工程別の作業秒数で、画像処理ではワーカー間の合計。画像変換 `image` の内訳は `decode`、`mips`、`bc_compress`。変換と再利用の件数は `conversions` に保存する。キャッシュ照合には変換器・入力内容・変換条件を使い、ヒット時に格納済みオブジェクトの内容ハッシュを検証する。
 
-`stages_s.mesh_material_placements_wall` は画像工程が終わってからメッシュ・材質・配置を組み立てる区間の経過秒数。glTF の `scene` に `--timings` と `--cache` を指定すると、`serial_cache_s` にメッシュ・材質別の内訳も出力する。`prepare_inputs` はメッシュ属性・インデックスなどの入力ハッシュ生成を含む。`cache_object_publish`、`recipe_publish`、`output_object_publish` は保存先別の経過秒数で、`write_all`、`sync_all`、`rename` はその内数。実行されなかった操作のキーは省略する。[Bistro の実測](../verification/current.md#bistro-serial-cook)
+`stages_s.mesh_material_placements_wall` は画像工程が終わってからメッシュ・材質・配置を組み立てる区間の経過秒数。glTF の `scene` に `--timings` と `--cache` を指定すると、`serial_cache_s` にメッシュ・材質別の内訳も出力する。`prepare_inputs` はメッシュ属性・インデックスなどの入力ハッシュ生成を含む。`cache_object_publish`、`recipe_publish`、`output_object_publish` は保存先別の経過秒数で、`write_all`、`sync_all`、`rename` はその内数。実行されなかった操作のキーは省略する。[Bistro の実測](../verification/assets.md#bistro-serial-cook)
 
 太陽に正対した面の照度は両シーンとも **100,000 lx**。晴天モデルは Hošek–Wilkie 1.4a、大気混濁度 3、地表反射率 0.2。元の太陽方向を保つため、Sponza の太陽高度は約 69°、Bistro は約 29° になる。円盤の分光放射輝度を CIE 1931 の等色関数で積分し、直射が指定照度になるよう太陽と空の両方に同じ校正倍率を掛ける。下半球は太陽と空に照らされた水平な拡散地面として扱う。背景にだけ太陽円盤を入れ、照明・反射の環境マップには円盤周辺の明るい空を残す。アセットには半精度の格納倍率を記録し、描画・ベイク時に物理単位へ戻す。
 
@@ -992,7 +992,7 @@ Lucy、Bistro、Sponza、Namaqualand は同じ自動配置を使う。既定の�
 
 既存の表面ページを保ってプローブを更新するには、元の `lighting-inputs` を持つパッケージで `sashiko-asset-cook bake-probes <package> <lighting-recipe>` を実行する。プローブで受光する不透明物を含むシーンでは、通常のクック時と同じ `probe_primitives` を渡す。初回のログには保存量、GPUペイロード、キャプチャ数と常駐枠数が出る。照明・形状・材質・予算を保って表面設定やカメラだけを変更すると `joint probes: reused` で再利用できる。
 
-`supported` で `repair` を有効にすると、登録視点から見える材質の鏡面反射も評価し、同じ個数予算の中で候補を入れ替える。暗い客席やひさしを重視する場合は、そこが見える視点をシーンに登録して再ベイクする。[Bistro の手調整と自動配置を同じ予算で比較](../verification/current.md#bistro-reflection-fit)
+`supported` で `repair` を有効にすると、登録視点から見える材質の鏡面反射も評価し、同じ個数予算の中で候補を入れ替える。暗い客席やひさしを重視する場合は、そこが見える視点をシーンに登録して再ベイクする。[Bistro の手調整と自動配置を同じ予算で比較](../verification/scenes.md#bistro-reflection-fit)
 
 <a id="namaqualand"></a>
 
@@ -1074,7 +1074,7 @@ target/release/scene-viewer.exe "$task/package" rock --walk-route examples/rende
 
 生成した `recipe.json` を `scene` に渡すと、形状の cook から表面ページとプローブの公開までを一括実行できる。分割実行には `scene-only.json` と `budget.json` を使う。
 
-Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は表面ライトマップを使う。植生の受光指定をベイカーに渡し、照度の分割と反射の配置には共通の容量上限を使う。[花・葉の同視点比較](../verification/current.md#namaqualand-vegetation-lighting)
+Namaqualand の植物は、太陽の直射光と影を描画時に計算し、間接光の拡散成分を照度プローブから、環境の鏡面反射を反射プローブから受ける。地形と岩は表面ライトマップを使う。植生の受光指定をベイカーに渡し、照度の分割と反射の配置には共通の容量上限を使う。[花・葉の同視点比較](../verification/lightmaps.md#namaqualand-vegetation-lighting)
 
 R で30秒の固定経路と自由移動を切り替える。Home で初期視点に戻り、L で通常と最高詳細を切り替える。F12 で現在のカメラの PNG を作業ディレクトリに保存する。自由移動では WASD で前後左右へ移動し、矢印キーで視線を変える。Esc で終了する。静止画の視点名は `rock`、`flowers`、`vista`。最高詳細は書き出した各配置の元形状、通常は同じ位置・材質・テクスチャで距離に応じて簡略形状を使う。どちらも対象資産を起動時に常駐させる。
 
@@ -1087,7 +1087,7 @@ $viewer = "target/release/scene-viewer.exe"
 & $python tools/namaqualand/compare.py "$task/evidence"
 ```
 
-NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証と成果物](../verification/current.md#namaqualand)
+NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証と成果物](../verification/scenes.md#namaqualand)
 
 <a id="lighting-bake-volumes"></a>
 
@@ -1141,9 +1141,9 @@ target/release/scene-viewer.exe --api vulkan "$ref/restored-walk" rock --walk-ro
 target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "$ref/flowers-4k.png"
 ```
 
-経路を測る場合は `--benchmark-route examples/renderer-scenes/assets/namaqualand/walk.json 出力.json` を使う。両APIの9視点、UE5の同一経路計測、単体植生の対照を保存している。[比較結果](../verification/current.md#near-csm)
+経路を測る場合は `--benchmark-route examples/renderer-scenes/assets/namaqualand/walk.json 出力.json` を使う。両APIの9視点、UE5の同一経路計測、単体植生の対照を保存している。[比較結果](../verification/scenes.md#near-csm)
 
-同じベイク・カメラで太陽VSMを表示するには、上で復元した歩行パッケージを使ってVSM用マニフェストを展開する。通常のアプリでは `settings.virtual_shadows` が太陽VSMの切替設定となる。[VSMの画質・速度](../verification/current.md#太陽vsmのページ管理と受光)
+同じベイク・カメラで太陽VSMを表示するには、上で復元した歩行パッケージを使ってVSM用マニフェストを展開する。通常のアプリでは `settings.virtual_shadows` が太陽VSMの切替設定となる。[VSMの画質・速度](../verification/scenes.md#太陽vsmのページ管理と受光)
 
 ```powershell
 $vsm = "build/tasks/sashiko-ya35.8/restored-walk"
@@ -1173,7 +1173,7 @@ $script = (Resolve-Path "tools/namaqualand/apply_ue_solar.py").Path
 & "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
 ```
 
-背景ドームには太陽円盤を含むHDR、Sky Lightの `Specified Cubemap` には円盤を分離したHDRを指定する。Sky Lightの回転は270°で、ドームのキューブ参照方向と一致する。照度の絶対校正は行っていないため、元HDRの1単位を1 cd/m²相当とする共通スケールで比較する。[修正後の実測](../verification/current.md#namaqualand-solar)
+背景ドームには太陽円盤を含むHDR、Sky Lightの `Specified Cubemap` には円盤を分離したHDRを指定する。Sky Lightの回転は270°で、ドームのキューブ参照方向と一致する。照度の絶対校正は行っていないため、元HDRの1単位を1 cd/m²相当とする共通スケールで比較する。[修正後の実測](../verification/scenes.md#namaqualand-solar)
 
 <a id="namaqualand-contact"></a>
 
@@ -1189,7 +1189,7 @@ python tools/namaqualand/prepare_contact_reference.py build/tasks/sashiko-ya35.1
 target/release/scene-viewer.exe --api vulkan $aligned rock
 ```
 
-Sashikoの生成先には新しいディレクトリを指定する。入力は焼き込み済みのVSMパッケージと、それと同じプリミティブ順を持つ元のglTF。撮影では植物のLOD、マテリアル、ライトマップ、プローブ、太陽とカメラの設定を引き継ぐ。[接地境界の検証と比較写真](../verification/current.md#namaqualand-contact)
+Sashikoの生成先には新しいディレクトリを指定する。入力は焼き込み済みのVSMパッケージと、それと同じプリミティブ順を持つ元のglTF。撮影では植物のLOD、マテリアル、ライトマップ、プローブ、太陽とカメラの設定を引き継ぐ。[接地境界の検証と比較写真](../verification/scenes.md#namaqualand-contact)
 
 生成接線の修正を含む比較には、上記の手順で接地を揃えたパッケージと、現行クッカーで同じ元glTF・レシピから生成したパッケージを使う。検証ZIPの `rebind.py` は、各メッシュについて接線wだけが変わったことを照合してからライトマップ用UVと影メッシュを対応付ける。リポジトリのルートで実行する。
 
@@ -1202,7 +1202,7 @@ python "$fixed/evidence/rebind.py" $aligned "$fixed/recooked" "$fixed/aligned"
 target/release/scene-viewer.exe --api vulkan "$fixed/aligned" b
 ```
 
-旧CSM・VSM測定を復元するときは、上記の復元ツールが旧マニフェストのSHA-256に一致するメッシュを使う。[再クック前後の通常照明とワールド法線](../verification/current.md#namaqualand-tangents)
+旧CSM・VSM測定を復元するときは、上記の復元ツールが旧マニフェストのSHA-256に一致するメッシュを使う。[再クック前後の通常照明とワールド法線](../verification/scenes.md#namaqualand-tangents)
 
 <a id="landscape"></a>
 <a id="landscape-の原画と比較する"></a>
@@ -1406,7 +1406,7 @@ cargo test --locked --release -p sashiko-renderer --no-default-features --featur
 cargo test --locked --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling --test pbr_gpu character_surfaces -- --ignored --test-threads=1
 ```
 
-[材質の使い方](tooling.md#character-materials)・[マップと照明の設計](../design/asset-pipeline.md#character-materials)・[画質・性能の結果](../verification/current.md#character-rendering-lab)
+[材質の使い方](tooling.md#character-materials)・[マップと照明の設計](../design/asset-pipeline.md#character-materials)・[画質・性能の結果](../verification/renderer.md#character-rendering-lab)
 
 <a id="pbr-forward-example"></a>
 
@@ -1548,4 +1548,4 @@ scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```
 
 線形 RGBA16F の測光画像は `scene-viewer --api vulkan PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]` で保存できます。
-比較撮影には従来の `--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、フレーム別の露出レポートを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/current.md#camera-display)
+比較撮影には従来の `--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、フレーム別の露出レポートを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/renderer.md#camera-display)

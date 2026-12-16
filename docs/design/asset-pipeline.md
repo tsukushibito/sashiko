@@ -22,7 +22,7 @@
 
 同一 clone のプロジェクト準備と回収は OS のファイルロックで直列化する。変換コマンドには専用の入力、依存出力の作業用コピー、空の出力先を渡す。宣言した成果物を検査し、入力を再確認してから世代を選択する。パッケージのファイルは共通ストア内のハードリンクで、ゲームは読み取り専用として扱う。新しい選択や GC と並行して動くゲームは `AssetPackage::from_env()` の生存期間中、旧世代を共有ロックで保持する。装備の修復と回収も同じビルドロックとオブジェクトプールを使う。フレーム中の Git 操作・キャッシュ探索は発生しない。
 
-Bistro の実機試験では、LFS ポインターだけの二つ目の worktree が 3 ステップすべてに命中した。原本展開 0 件、クック 0 回、成果物書き込み 0 バイトで、独立ビルドしたビューアーが 1920×1080 の同一画像を描画した。新しい worktree の選択 JSON は 292 バイトだった。[測定条件・編集時の結果](../verification/current.md#shared-project-packages)
+Bistro の実機試験では、LFS ポインターだけの二つ目の worktree が 3 ステップすべてに命中した。原本展開 0 件、クック 0 回、成果物書き込み 0 バイトで、独立ビルドしたビューアーが 1920×1080 の同一画像を描画した。新しい worktree の選択 JSON は 292 バイトだった。[測定条件・編集時の結果](../verification/assets.md#shared-project-packages)
 
 ## 静的シーンパッケージ
 
@@ -68,11 +68,11 @@ GPU 担当はブロック境界まで埋めた RGBA8 ミップの転送量、圧
 
 照度プローブのベイクでは、形状に重なる大きなセルを8分割する。目標間隔と深度上限で決まる長さの8倍以内では、3軸の両側から中央と四分点を通してアルファテスト済みの受光面を探す。粗い段階では、面の向きや同一平面からの距離も判定に使う。照明の判定では受光面、親セルの頂点、分割候補の頂点から同じ32方向を追跡する。実測値は受光面の法線との余弦で積分し、予測値は設定された球面調和関数の次数、捕捉位置の移動、6方向の距離による遮蔽を反映して補間する。プローブ受光面が近いときは、面の法線に沿って空気側へ離した位置への移動を試し、移動区間の遮蔽とセル幅の35%の上限を確認する。各照明シナリオについて分割前後の誤差を比べ、最終段はセル全体の改善、またはプローブ受光面を含む子領域での改善と有効な頂点の到達状況を確認する。最終配置の共有頂点は、最小の隣接セル幅で移動量を決めて本ベイクする。配置はカメラに依存せず、調査用のレイとメタデータはベイク時だけ使う。実行時は従来の八分木と球面調和係数を読み込む。
 
-照度グリッドの予算配分では、折れ面による分割判定を先に済ませ、必要なセルで照度の予備積分を行う。一緒に採点するセルの間で、位置の浮動小数点ビット列と照明シナリオが同じ32方向の放射輝度を共有する。シーン・照明と方向列はこの採点中に固定され、結果は採点バッチごとに破棄する。粗密それぞれの準備、配分、配置表の構築、位置補正、輸送・読み戻し、格納とグリッド間の比較時間をクッカーのログに出す。[工程別計測](../verification/current.md#sponza-placement-grid-cost)
+照度グリッドの予算配分では、折れ面による分割判定を先に済ませ、必要なセルで照度の予備積分を行う。一緒に採点するセルの間で、位置の浮動小数点ビット列と照明シナリオが同じ32方向の放射輝度を共有する。シーン・照明と方向列はこの採点中に固定され、結果は採点バッチごとに破棄する。粗密それぞれの準備、配分、配置表の構築、位置補正、輸送・読み戻し、格納とグリッド間の比較時間をクッカーのログに出す。[工程別計測](../verification/lighting.md#sponza-placement-grid-cost)
 
 CPU では二つの間隔での支持面探索、各面の遮蔽分類、床ごとの提案、受光点からの候補ボックス生成を並列に進める。Vulkan 配置では最大16候補の入力をまとめて準備し、同じトレーサーで順に投射してから、各候補の可視性重みと予測値を並列に求める。照度グリッドでは同時に採点できるセルを Rayon のワーカーで分担し、最小隣接セル幅が確定した共有頂点の位置を並列に補正する。並列処理の結果を入力順に集めてから利得を比較し、同点時の選択と予算適用の順番を保つ。
 
-反射キャプチャの放射輝度と深度は、標準クッカーの自動選択で Vulkan Ray Query を準備できれば GPU でベイクする。読み戻しを終えた最大8キャプチャの粗さフィルタと BC6H 符号化を CPU で並列に実行する。CPU 経路も同じワーカープールでキャプチャと画素を分担する。各バッチのオブジェクトを並列に保存し、カタログには配置順位順に登録する。[CPU・GPU の比較](../verification/current.md#sponza-reflection-ray-query)・[Sponza の生成時間とメモリ実測](../verification/current.md#sponza-probe-bake-time)
+反射キャプチャの放射輝度と深度は、標準クッカーの自動選択で Vulkan Ray Query を準備できれば GPU でベイクする。読み戻しを終えた最大8キャプチャの粗さフィルタと BC6H 符号化を CPU で並列に実行する。CPU 経路も同じワーカープールでキャプチャと画素を分担する。各バッチのオブジェクトを並列に保存し、カタログには配置順位順に登録する。[CPU・GPU の比較](../verification/lighting.md#sponza-reflection-ray-query)・[Sponza の生成時間とメモリ実測](../verification/lighting.md#sponza-probe-bake-time)
 
 反射プローブのカタログでは、各キャプチャの標準出力 `RSPCAP01` に粗さ7段階の放射輝度を BC6H_UF16、遮蔽判定用の128×64方向の初回ヒット距離をそのまま R32F で格納する。12バイトの先頭情報には、半精度の範囲を超えるHDR入力を扱うための2の累乗の倍率を含む。1個の保存量は49,676バイト。読み込み時に形式・長さ・ブロックモード・深度を検査し、GPUの共通アトラス向けにRGBA32Fに展開する。検査と展開の結果は不変のオブジェクトを参照している間共有する。旧形式の270,336バイトのRGBA32Fキャプチャも読み込める。
 
@@ -125,11 +125,11 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 カタログを開くときは `Catalog::decode` が SHA-256、形式版、装備 ID の一意性、装備ごとの primitive の存在を確認する。ランタイムは検査済みの世代を保持する。プレビュー用のスナップショットが不正な世代を指すときは再構築し、直前の世代への復帰時にもそのカタログを検査する。GC は保護対象のカタログをすべて検査してから参照をたどる。読み取れない保護対象が一つでもあれば成果物を削除する前に終了する。
 
-glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省略時は glTF の UV を MikkTSpace に渡し、得た各コーナーの w を反転して glTF の法線マップの +Y に合わせる。ノード変換をメッシュへ焼く場合はその後で負の行列式を反映する。実行時の従接線は `cross(N, T) * w`。既存の glTF パッケージは元データから再クックする。変換キャッシュとプレビューのキーはクッカー実行ファイルのハッシュを含む。[実形状・明示接線・鏡像UVによる検証](../verification/current.md#namaqualand-tangents)
+glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省略時は glTF の UV を MikkTSpace に渡し、得た各コーナーの w を反転して glTF の法線マップの +Y に合わせる。ノード変換をメッシュへ焼く場合はその後で負の行列式を反映する。実行時の従接線は `cross(N, T) * w`。既存の glTF パッケージは元データから再クックする。変換キャッシュとプレビューのキーはクッカー実行ファイルのハッシュを含む。[実形状・明示接線・鏡像UVによる検証](../verification/scenes.md#namaqualand-tangents)
 
 ### glTF材質テクスチャのクック設定
 
-PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG は不透明な RGBA に展開してから用途ごとの mip と圧縮形式を選ぶ。表面ライトマップの UV は材質 UV と独立しており、アトラス内で f32 に丸めた結果、面積を失った三角形には専用セルを割り当て直す。[Bistro と Sponza の被覆と画像](../verification/current.md#standard-daylight)
+PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG は不透明な RGBA に展開してから用途ごとの mip と圧縮形式を選ぶ。表面ライトマップの UV は材質 UV と独立しており、アトラス内で f32 に丸めた結果、面積を失った三角形には専用セルを割り当て直す。[Bistro と Sponza の被覆と画像](../verification/scenes.md#standard-daylight)
 
 標準glTFクッカーのPC既定値は `auto`。不透明なベースカラーと発光にはBC1 sRGB、アルファ値を持つ画像にはBC3 sRGBを選ぶ。ORMは同じ基準で線形BC1またはBC3を使う。法線は線形BC5にし、材質にXY復号を記録する。法線専用mipを作り、正規化したXYZからXYを保存し、シェーダーで正のZを復元する。非圧縮の法線はRGBA8のXYZを使う。HDR環境・ライトマップ・プローブ・PBRTはそれぞれ既存の専用経路を使う。
 
@@ -145,7 +145,7 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
 
 優先順は画像、用途、既定値。用途は `base_color`、`emissive`、`normal`、`orm`。外部画像は入力ルート（sceneでは元glTFのディレクトリ）からの相対パスを `/` で区切り、埋め込み画像は `model.gltf#image:0` の形で指定する。法線には `auto`・`bc5`・`rgba8`、他の用途には `auto`・`bc1`・`bc3`・`rgba8` を選べる。明示したBC1に非不透明な画素があればクック時にエラーとなる。BC1で独立したORM各成分の誤差が目立つ資産は個別にRGBA8を指定できる。
 
-`RIMAG001` の形式値0と1は従来の線形／sRGB RGBA8。新しい形式値は2がBC5、3・4が線形／sRGB BC1、5・6が線形／sRGB BC3。mipごとに4×4ブロックへ切り上げたサイズで検査・転送・ストリーミング予約を行う。[Namaqualandでの実測](../verification/current.md#namaqualand-texture-cook)
+`RIMAG001` の形式値0と1は従来の線形／sRGB RGBA8。新しい形式値は2がBC5、3・4が線形／sRGB BC1、5・6が線形／sRGB BC3。mipごとに4×4ブロックへ切り上げたサイズで検査・転送・ストリーミング予約を行う。[Namaqualandでの実測](../verification/scenes.md#namaqualand-texture-cook)
 
 <a id="virtual-textures"></a>
 
@@ -198,7 +198,7 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
 要求 Mip と供給 Mip を同じ配色で表示できる。代替表示では緑が要求通り、黄が親、
 赤が最粗ページ。常駐表示では青が処理中、紫が更新待ち、赤が未常駐。
 `usage` は占有枠、予約容量、予算と待ち件数を返す。
-[比較ツールの実行方法](../guides/examples.md#vt-inspect)・[用途別の実測と選び方](../verification/current.md#vt-evaluation)
+[比較ツールの実行方法](../guides/examples.md#vt-inspect)・[用途別の実測と選び方](../verification/assets.md#vt-evaluation)
 
 ### ID、版、依存の粒度
 
@@ -314,7 +314,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 [Bistro の cook](../../tools/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。[訓練場の装備要求](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs) は要求世代と装着先を追跡する。
 
-標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/current.md#asset-preparation)に示す。
+標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
 
 **初版の装備経路。** Rust の制作ツールが静的 glTF をモデルローカル座標で変換し、メッシュ・標準 PBR 材質・用途別画像を個別の不変オブジェクトとして保存する。カタログの装備 ID は複数の部位を参照でき、部位ごとにメッシュ、材質、画像の版を結び付ける。画像の画素だけが変わった場合、同じ材質設定とメッシュを再利用して新しいカタログを公開する。[取込・配布の手順](../guides/tooling.md#equipment-cook)
 
@@ -361,7 +361,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 - `RenderObject::character` の瞳孔と眼球回転は `with_eye` で検査・正規化し、変換番号と効果の切り替えを含む 32 バイトを描画単位で渡す。複数人で材質を共有しても、視線変更で材質の再作成は起きない。収集した描画は上限内で再利用し、実行中に容量を拡張しない。
 - Vulkan / D3D12 の Forward、Forward+、Deferred の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Deferred でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
 
-[材質 API](../guides/tooling.md#character-materials)・[モデルと撮影条件](../guides/examples.md#character-rendering-lab)・[実機検証](../verification/current.md#character-rendering-lab)
+[材質 API](../guides/tooling.md#character-materials)・[モデルと撮影条件](../guides/examples.md#character-rendering-lab)・[実機検証](../verification/renderer.md#character-rendering-lab)
 
 ## 標準PBR材質の直接拡散反射
 
@@ -385,10 +385,10 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 EONでは不透明・非金属・吸収ゼロの白い試験面（線形ベースカラー1、F0=0.04）を基準にする。方向ごとにGGX単一散乱を半球積分し、1からその値を引いた量を白い拡散ローブの目標とする。多重散乱項の入射側と出射側を平均し、同じ係数を両方向に掛ける。係数は白いローブの方位平均と余弦重みで数値的に解く。着色面では同じ係数を使い、単一・多重散乱の色と吸収を保つ。この配分は単一散乱GGXと粗い基材を組み合わせるリアルタイム近似であり、実在する多層材質を一意に復元するものではない。
 
-`tools/diffuse/eon_balance.py` はGGX可視法線を積分し、√cosθと鏡面粗さの33×33格子に拡散粗さ0と1の係数を格納する。実行時はシェーダー定数4,356 Bを補間する。マテリアル・描画APIへの追加バインドは不要。係数生成と独立した直接光の半球積分は `tools/diffuse/furnace.py` で実行できる。[GGX可視法線のサンプリング](https://jcgt.org/published/0007/04/01/)・[数値と静止画](../verification/current.md#eon-energy)
+`tools/diffuse/eon_balance.py` はGGX可視法線を積分し、√cosθと鏡面粗さの33×33格子に拡散粗さ0と1の係数を格納する。実行時はシェーダー定数4,356 Bを補間する。マテリアル・描画APIへの追加バインドは不要。係数生成と独立した直接光の半球積分は `tools/diffuse/furnace.py` で実行できる。[GGX可視法線のサンプリング](https://jcgt.org/published/0007/04/01/)・[数値と静止画](../verification/lighting.md#eon-energy)
 
 `roughness` は0～1の拡散専用値で、省略すると各ピクセルでテクスチャと係数から求めた粗さを使う。鏡面反射は全方式で同じGGX。太陽・点・スポット・片面矩形光源に対応する。矩形のLambertは従来の解析積分、他の3方式は4×4小領域に分けた余弦重み付き立体角による積分を使う。環境の拡散照度・ライトマップは従来の照度×拡散色/πを使う。ベイク済み照度から入射方向ごとの拡散ローブは復元できない。
 
 Rustでは `MaterialFactors::{diffuse_model,diffuse_roughness}` を設定する。材質の64バイトABIの末尾の32ビットのbit 0–1がモデル、bit 2が粗さ指定の有無、bit 8–23がUNORM16粗さ。予約ビットは0とし、クック・材質取り込み時に検査する。描画時のヒープ確保や新規パイプラインを方式別に必要としない。Deferredでは既存のRGBA16F 3枚にモデルと実効粗さ用のRGBA8を1枚追加する。追加の論理ストレージは4 B/画素、書き込みと読み出しの合計は全画面で8 B/画素（4Kで66.4 MB/フレーム）。実際のVRAM帯域はタイル化・圧縮・可視率に依存する。
 
-Namaqualandでは `tools/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/current.md#拡散反射モデルの比較)
+Namaqualandでは `tools/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)

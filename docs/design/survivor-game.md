@@ -21,11 +21,11 @@
 | 序盤 | 8 | 弾 0、経験値 0 | 初見で逃げ道を選べるか。最初の撃破後、危険を承知でドロップを拾いに戻るか。 |
 | 終盤直行 | 500 | 弾 32、経験値 128 | 混戦中に突進の予兆と退路を見つけて回避できるか。被弾後に原因を説明できるか。 |
 
-基準は Windows、Core i5-14600KF、GeForce RTX 3060 12 GiB、1920 × 1080。ゲームの更新周期は 60 Hz。描画は実験体 500 体が活動する条件で 60 fps（提示間隔 p95 が 16.67 ms 以内）を目指す。画面内・描画・活動中の数を分けて記録する。初回計測の完了条件は、仮目標との差と次の改善点を再現可能なデータで説明できること。出荷時の性能条件とランの長さは通しプレイの結果から定める。[既存の実機環境と訓練場の検証](../verification/current.md#engine-integration)
+基準は Windows、Core i5-14600KF、GeForce RTX 3060 12 GiB、1920 × 1080。ゲームの更新周期は 60 Hz。描画は実験体 500 体が活動する条件で 60 fps（提示間隔 p95 が 16.67 ms 以内）を目指す。画面内・描画・活動中の数を分けて記録する。初回計測の完了条件は、仮目標との差と次の改善点を再現可能なデータで説明できること。出荷時の性能条件とランの長さは通しプレイの結果から定める。[既存の実機環境と訓練場の検証](../verification/runtime.md#engine-integration)
 
 ## 最初のプレイ版の実装順と受入条件
 
-作業の状態・担当・依存関係は Beads の親課題 `sashiko-zgrl` に集約する。最初のプレイ版は次の三件を並行して進めた。操作方法と実測値は[起動手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#survivor)と[研究施設の検証記録](../verification/current.md#survivor-lab)にまとめる。
+作業の状態・担当・依存関係は Beads の親課題 `sashiko-zgrl` に集約する。最初のプレイ版は次の三件を並行して進めた。操作方法と実測値は[起動手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#survivor)と[研究施設の検証記録](../verification/gameplay.md#survivor-lab)にまとめる。
 
 | Beads | 最初の成果物 | 完了時に答えられる問い |
 |---|---|---|
