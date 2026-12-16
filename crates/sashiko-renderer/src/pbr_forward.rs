@@ -12,7 +12,7 @@ use sashiko_renderer_core::{
 use crate::{
     passes::{
         output::OutputImages,
-        pbr::{ForwardPass, TransformTechnique, blend_program, opaque_program, shadow_program},
+        pbr::{ForwardPass, ForwardPrograms, TransformTechnique},
     },
     pbr::{
         Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
@@ -21,21 +21,8 @@ use crate::{
     },
 };
 
-pub use crate::pbr::{
-    Config,
-    raster::{add_scene_passes, add_shadow_pass},
-    scene::Programs,
-};
-
-impl Default for Programs {
-    fn default() -> Self {
-        Self {
-            opaque: opaque_program(),
-            blend: blend_program(),
-            shadow: shadow_program(),
-        }
-    }
-}
+use crate::pbr::Config;
+pub use crate::pbr::raster::add_scene_passes;
 
 /// Prepared Forward programs, frame capacity and PBR scratch.
 pub struct Prepared {
@@ -43,14 +30,19 @@ pub struct Prepared {
 }
 
 pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphError> {
-    prepare_variant(config, limits, Programs::default(), DrawMode::Indirect)
+    prepare_variant(
+        config,
+        limits,
+        ForwardPrograms::default(),
+        DrawMode::Indirect,
+    )
 }
 
-/// Prepare Forward 1× with custom Programs for ordinary indexed draws.
+/// Prepare Forward 1× with custom programs for ordinary indexed draws.
 pub fn prepare_with_programs(
     config: Config,
     limits: SceneLimits,
-    programs: Programs,
+    programs: ForwardPrograms,
 ) -> Result<Prepared, GraphError> {
     if config.samples != SampleCount::X1 {
         return Err(GraphError::invalid_input(
@@ -70,7 +62,7 @@ pub fn prepare_with_programs(
 fn prepare_variant(
     config: Config,
     limits: SceneLimits,
-    programs: Programs,
+    programs: ForwardPrograms,
     mode: DrawMode,
 ) -> Result<Prepared, GraphError> {
     Ok(Prepared {

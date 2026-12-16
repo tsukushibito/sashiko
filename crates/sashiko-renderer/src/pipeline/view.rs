@@ -256,7 +256,7 @@ impl StandardPipeline {
         view: &mut StandardViewState,
         camera: &CameraView,
         input: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, pbr::GBuffer) -> Result<(), GraphError>>,
+        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
         allow_jobs: bool,
     ) -> Result<StandardViewOutput, GraphError> {
         if input.objects.len() > self.limits.max_draws {
@@ -535,7 +535,7 @@ impl ViewPipeline for StandardPipeline {
             state,
             camera,
             scene.input(),
-            None::<fn(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>>,
+            None::<fn(&mut Graph, GBuffer) -> Result<(), GraphError>>,
         )
     }
     fn check_submission(
@@ -583,7 +583,7 @@ impl StandardPipeline {
         state: &mut StandardViewState,
         camera: &CameraView,
         scene: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>>,
+        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
     ) -> Result<(ViewImages, StandardViewOutput), GraphError> {
         // Only scheduling uses the previous output of this camera. Each frame
         // still classifies its actual objects and evaluates current shadow history.

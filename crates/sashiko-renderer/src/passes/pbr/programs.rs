@@ -338,7 +338,7 @@ macro_rules! opaque_variants {
 }
 
 pub(crate) fn after_depth(plain: &ManagedRasterProgram) -> ManagedRasterProgram {
-    use super::transform_programs::{character_full, character_small, full, small};
+    use super::transforms::{character_full, character_small, full, small};
     static VARIANTS: &[OpaqueVariants] = &[
         opaque_variants!(OPAQUE),
         opaque_variants!(forward_plus::REFERENCE_OPAQUE),
@@ -402,7 +402,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             },
         ]
     }
-    use super::transform_programs::appended;
+    use super::transforms::appended;
     const fn table(binding: u32) -> BindingLayout {
         BindingLayout {
             group: 0,
@@ -581,7 +581,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             4
         ),
         variants!(
-            super::transform_programs::small::FORWARD,
+            super::transforms::small::FORWARD,
             "pbr_lightmap_transformed_small.vert",
             "pbr_transformed.frag",
             "pbr_lightmap_transformed_small.vert",
@@ -590,7 +590,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::small::ALL_LIGHTS,
+            super::transforms::small::ALL_LIGHTS,
             "pbr_lightmap_transformed_small.vert",
             "pbr_all_lights_transformed.frag",
             "pbr_lightmap_transformed_small.vert",
@@ -599,7 +599,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::small::FORWARD_PLUS,
+            super::transforms::small::FORWARD_PLUS,
             "pbr_lightmap_transformed_small.vert",
             "pbr_forward_plus_transformed.frag",
             "pbr_lightmap_transformed_small.vert",
@@ -608,7 +608,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::small::DEFERRED,
+            super::transforms::small::DEFERRED,
             "gbuffer_lightmap_transformed_small.vert",
             "gbuffer_transformed.frag",
             "pbr_lightmap_transformed_small.vert",
@@ -617,7 +617,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::full::FORWARD,
+            super::transforms::full::FORWARD,
             "pbr_lightmap_transformed.vert",
             "pbr_transformed.frag",
             "pbr_lightmap_transformed.vert",
@@ -626,7 +626,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::full::ALL_LIGHTS,
+            super::transforms::full::ALL_LIGHTS,
             "pbr_lightmap_transformed.vert",
             "pbr_all_lights_transformed.frag",
             "pbr_lightmap_transformed.vert",
@@ -635,7 +635,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::full::FORWARD_PLUS,
+            super::transforms::full::FORWARD_PLUS,
             "pbr_lightmap_transformed.vert",
             "pbr_forward_plus_transformed.frag",
             "pbr_lightmap_transformed.vert",
@@ -644,7 +644,7 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transform_programs::full::DEFERRED,
+            super::transforms::full::DEFERRED,
             "gbuffer_lightmap_transformed.vert",
             "gbuffer_transformed.frag",
             "pbr_lightmap_transformed.vert",

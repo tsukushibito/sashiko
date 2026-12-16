@@ -1,11 +1,18 @@
 //! Common preparation and frame operations for the standard PBR techniques.
 
+use crate::passes::pbr::deferred::GBuffer;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{Graph, GraphError, ImageHandle, SampleCount},
 };
 
-use crate::{passes::output::OutputImages, pbr_deferred, pbr_forward, pbr_forward_plus};
+use crate::{
+    passes::{
+        output::OutputImages,
+        pbr::{deferred::DeferredPrograms, forward_plus::TileCulling},
+    },
+    pbr_deferred, pbr_forward, pbr_forward_plus,
+};
 
 use crate::pbr::{
     Bounds, Config, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
@@ -48,7 +55,7 @@ impl Technique {
 /// [`GeometryPrograms`], or supply a specialized Forward recipe via its variant.
 pub enum GeometryPipeline {
     Forward(pbr_forward::Prepared),
-    ForwardPlus(pbr_forward_plus::Prepared),
+    ForwardPlus(pbr_forward::Prepared),
     Deferred(pbr_deferred::Prepared),
 }
 
@@ -60,20 +67,16 @@ pub enum GeometryPrograms {
     #[default]
     Standard,
     Forward,
-    ForwardPlus(Option<pbr_forward_plus::TileCulling>),
-    Deferred(pbr_deferred::passes::DeferredPrograms),
+    ForwardPlus(Option<TileCulling>),
+    Deferred(DeferredPrograms),
 }
 
 impl GeometryPrograms {
     pub fn metadata(technique: Technique, point_lights: bool) -> Self {
         match technique {
             Technique::Forward => Self::Forward,
-            Technique::ForwardPlus => {
-                Self::ForwardPlus(point_lights.then(pbr_forward_plus::TileCulling::metadata))
-            }
-            Technique::Deferred => Self::Deferred(
-                pbr_deferred::passes::DeferredPrograms::metadata(point_lights),
-            ),
+            Technique::ForwardPlus => Self::ForwardPlus(point_lights.then(TileCulling::metadata)),
+            Technique::Deferred => Self::Deferred(DeferredPrograms::metadata(point_lights)),
         }
     }
 
@@ -86,16 +89,13 @@ impl GeometryPrograms {
         Ok(match technique {
             Technique::Forward => Self::Forward,
             Technique::ForwardPlus => Self::ForwardPlus(if point_lights {
-                use pbr_forward_plus::TileCulling;
                 Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
             } else {
                 None
             }),
-            Technique::Deferred => Self::Deferred(pbr_deferred::passes::DeferredPrograms::import(
-                format,
-                point_lights,
-                read,
-            )?),
+            Technique::Deferred => {
+                Self::Deferred(DeferredPrograms::import(format, point_lights, read)?)
+            }
         })
     }
 }
@@ -217,7 +217,7 @@ impl GeometryPipeline {
         &mut self,
         graph: &mut Graph,
         frame: PbrDrawInput<'_>,
-        consume: impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>,
+        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
     ) -> Result<SceneImages, GraphError> {
         let Self::Deferred(recipe) = self else {
             return Err(GraphError::invalid_input(

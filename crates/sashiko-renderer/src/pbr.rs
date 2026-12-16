@@ -55,7 +55,7 @@ use sashiko_renderer_core::graph::{BufferHandle, GraphError, ImageHandle, ImageV
 use crate::material::GraphMaterial;
 use crate::passes::output::OutputPrograms;
 
-pub use crate::pbr_deferred::GBuffer;
+use crate::passes::pbr::deferred::GBuffer;
 
 pub const CASCADE_COUNT: usize = 4;
 

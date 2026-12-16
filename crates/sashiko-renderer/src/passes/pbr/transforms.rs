@@ -5,17 +5,14 @@ use sashiko_renderer_core::program::{
     RasterProgramDescriptor, ShaderStages,
 };
 
-use crate::pbr::{
-    instances::{InstanceTier, TRANSFORM_BINDING},
-    scene::Programs,
-};
+use crate::pbr::instances::{InstanceTier, TRANSFORM_BINDING};
 
-use super::pbr_programs::{
+use super::programs::{
     BLEND, OPAQUE, SHADOW,
     deferred::GBUFFER_LAYOUT,
     forward_plus::{REFERENCE_OPAQUE, TILED_OPAQUE},
 };
-use super::raster_assets;
+use super::{ForwardPrograms, raster_assets};
 
 #[derive(Clone, Copy)]
 pub(crate) enum TransformTechnique {
@@ -191,7 +188,10 @@ pub(crate) fn character_program(
     })
 }
 
-pub(crate) fn transformed_programs(tier: InstanceTier, technique: TransformTechnique) -> Programs {
+pub(crate) fn transformed_programs(
+    tier: InstanceTier,
+    technique: TransformTechnique,
+) -> ForwardPrograms {
     let (opaque, blend, shadow) = match tier {
         InstanceTier::Small => match technique {
             TransformTechnique::Forward => {
@@ -230,7 +230,7 @@ pub(crate) fn transformed_programs(tier: InstanceTier, technique: TransformTechn
             TransformTechnique::Deferred => (&full::DEFERRED, &full::FORWARD_BLEND, &full::CASCADE),
         },
     };
-    Programs {
+    ForwardPrograms {
         opaque: import(opaque),
         blend: import(blend),
         shadow: import(shadow),

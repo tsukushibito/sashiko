@@ -1,9 +1,11 @@
 use std::num::NonZeroUsize;
 
 use sashiko_renderer::{
-    passes::output::{PreparedOutput, SdrOutput},
+    passes::{
+        output::{PreparedOutput, SdrOutput},
+        pbr::deferred,
+    },
     pbr::VIEW_BYTES,
-    pbr_deferred::passes as deferred,
     unlit_forward::{ForwardConfig, PreparedForward},
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation};

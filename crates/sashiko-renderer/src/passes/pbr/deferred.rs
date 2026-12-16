@@ -1,8 +1,8 @@
 //! Shared single-sample G-buffer and deferred lighting pass composition.
 
-use super::{DEFERRED_RECONSTRUCTION_BYTES, VIEW_BYTES};
+pub use super::programs::deferred::{DEFERRED_RECONSTRUCTION_BYTES, DeferredPrograms};
 use crate::inverse::Inverse;
-pub use crate::passes::pbr::deferred::DeferredPrograms;
+use crate::pbr::VIEW_BYTES;
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
     graph::{
@@ -47,7 +47,7 @@ pub struct Inputs {
     pub view_projection: [[f32; 4]; 4],
     /// Caller-provided lighting bindings. Reserve the samplers supplied here.
     pub lighting: [Binding; 11],
-    /// Optional [light table](crate::pbr_forward_plus::LocalLightLayout) and rectangle shadow atlas.
+    /// Optional [light table](crate::passes::pbr::forward_plus::LocalLightLayout) and rectangle shadow atlas.
     /// When no light casts rectangle shadows, the light table can fill both slots.
     pub local_lights: Option<(ImageView, ImageView)>,
 }
@@ -77,7 +77,7 @@ pub fn reserve(
     reserve_passes(preparation, extent, false, shaders)
 }
 
-pub(super) fn reserve_passes(
+pub(crate) fn reserve_passes(
     preparation: &mut Preparation,
     [width, height]: [u32; 2],
     opaque_pass_reserved: bool,
@@ -158,7 +158,7 @@ pub fn append(
     append_with_post(graph, scene, shaders, inverse, None, draws).map(|(gb, _)| gb)
 }
 
-pub(super) fn append_with_post(
+pub(crate) fn append_with_post(
     graph: &mut Graph,
     scene: Inputs,
     shaders: &DeferredPrograms,

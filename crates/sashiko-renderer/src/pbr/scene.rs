@@ -11,11 +11,11 @@ use sashiko_renderer_core::program::{
 
 use super::indirect_shadow::{IndirectShadowMode, ShadowStage};
 use crate::material::AlphaMode;
+use crate::passes::pbr::forward_plus::TileCulling;
 use crate::passes::{
     output::{Exposure, OutputImages, PreparedOutput},
-    pbr::{TransformTechnique, transformed_programs},
+    pbr::{ForwardPrograms, TransformTechnique, add_shadow_pass, transformed_programs},
 };
-use crate::pbr_forward_plus::TileCulling;
 
 use super::{
     Bounds, CASCADE_COUNT, CameraStorage, Config, Draw, Environment, PbrDrawInput,
@@ -23,21 +23,13 @@ use super::{
     SunShadows, VIEW_BYTES, ViewInput,
     draw::{Batch, Bindings, image_binding, sampler_binding},
     instances::{InstanceBuffer, InstanceTier},
-    raster::{SHADOW_IMAGES, add_shadow_pass},
+    raster::SHADOW_IMAGES,
 };
-
-/// Immutable Programs already accepted through the Renderer's trust boundary.
-/// Custom Forward Programs must match the ABI of their respective roles.
-pub struct Programs {
-    pub opaque: ManagedRasterProgram,
-    pub blend: ManagedRasterProgram,
-    pub shadow: ManagedRasterProgram,
-}
 
 pub(crate) struct ScenePrograms {
     character: Option<ManagedRasterProgram>,
-    world: Programs,
-    model: Option<Programs>,
+    world: ForwardPrograms,
+    model: Option<ForwardPrograms>,
     surfaces: Surfaces,
 }
 
@@ -46,7 +38,7 @@ type Surfaces = [[[[Option<ManagedRasterProgram>; 2]; 4]; 2]; 2];
 
 impl ScenePrograms {
     fn new(
-        world: Programs,
+        world: ForwardPrograms,
         model: Option<(InstanceTier, TransformTechnique)>,
         characters: bool,
     ) -> Self {
@@ -161,7 +153,7 @@ pub(crate) enum DrawMode {
 }
 
 struct LocalLights {
-    layout: crate::pbr_forward_plus::LocalLightLayout,
+    layout: crate::passes::pbr::forward_plus::LocalLightLayout,
     bytes: Vec<u8>,
     mask: Option<(ImageDesc, TileCulling)>,
     programs: ScenePrograms,
@@ -181,7 +173,8 @@ impl LocalLights {
             forward_plus::{CULL_PASS, raster_program},
             shadow_program,
         };
-        let layout = crate::pbr_forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
+        let layout =
+            crate::passes::pbr::forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
         let tiled = matches!(technique, TransformTechnique::ForwardPlus);
         let deferred = matches!(technique, TransformTechnique::Deferred);
         let lit = if deferred {
@@ -191,7 +184,7 @@ impl LocalLights {
         } else {
             TransformTechnique::AllLights
         };
-        let world = Programs {
+        let world = ForwardPrograms {
             opaque: if deferred {
                 opaque.clone()
             } else {
@@ -334,7 +327,7 @@ impl PreparedScene {
     pub(crate) fn new(
         mut config: Config,
         limits: SceneLimits,
-        programs: Programs,
+        programs: ForwardPrograms,
         opaque_uses_lighting: bool,
         mode: DrawMode,
         model_technique: Option<TransformTechnique>,
@@ -824,14 +817,16 @@ impl PreparedScene {
             let mask = if let Some((desc, program)) = &state.mask {
                 let target = graph.image("tile light masks", *desc)?;
                 let tiles = graph.image_view(target, 0, 0)?;
-                crate::pbr_forward_plus::append_culling(program, graph, camera, view, tiles)?;
+                crate::passes::pbr::forward_plus::append_culling(
+                    program, graph, camera, view, tiles,
+                )?;
                 fog_mask = Some(tiles);
                 tiled_light_source = Some((view, state.layout.image_desc()));
                 Some(tiles)
             } else {
                 None
             };
-            for binding in crate::pbr_forward_plus::raster_bindings(view, mask, atlas) {
+            for binding in crate::passes::pbr::forward_plus::raster_bindings(view, mask, atlas) {
                 extended[count] = binding;
                 count += 1;
             }

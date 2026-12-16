@@ -1,7 +1,5 @@
 //! Single-sample Deferred PBR with a typed G-buffer and Forward transparency.
 
-pub mod passes;
-
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{
@@ -14,20 +12,19 @@ use crate::{
     passes::{
         output::OutputImages,
         pbr::{
-            TransformTechnique, blend_program,
-            deferred::{DEFERRED_RECONSTRUCTION_BYTES, DeferredPrograms},
+            ForwardPrograms, TransformTechnique, blend_program,
+            deferred::{self, DeferredPrograms, GBuffer},
             shadow_program,
         },
     },
     pbr::{
         Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
-        Sun, VIEW_BYTES, ViewInput,
-        scene::{DrawMode, PreparedScene, Programs},
+        Sun, ViewInput,
+        scene::{DrawMode, PreparedScene},
     },
 };
 
-pub use crate::pbr::Config;
-pub use passes::GBuffer;
+use crate::pbr::Config;
 
 /// Prepared Deferred programs, frame capacities and PBR scratch.
 pub struct Prepared {
@@ -54,7 +51,7 @@ pub fn prepare(
         ));
     }
     let shaders = shaders.with_surfaces(&config.shader_assets)?;
-    let programs = Programs {
+    let programs = ForwardPrograms {
         opaque: shaders.geometry().clone(),
         blend: blend_program(),
         shadow: shadow_program(),
@@ -69,7 +66,7 @@ pub fn prepare(
         Some(TransformTechnique::Deferred),
         None,
     )?;
-    passes::reserve_passes(common.preparation_mut(), extent, true, &shaders)?;
+    deferred::reserve_passes(common.preparation_mut(), extent, true, &shaders)?;
     Ok(Prepared { common, shaders })
 }
 
@@ -121,9 +118,9 @@ impl Prepared {
             let depth = graph.image("depth", ImageDesc::depth32(width, height))?;
             let hdr_view = graph.image_view(hdr, 0, 0)?;
             let depth_view = graph.image_view(depth, 0, 0)?;
-            let (views, hdr) = passes::append_with_post(
+            let (views, hdr) = deferred::append_with_post(
                 graph,
-                passes::Inputs {
+                deferred::Inputs {
                     hdr: hdr_view,
                     depth: depth_view,
                     clear,

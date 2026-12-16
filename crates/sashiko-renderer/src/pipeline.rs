@@ -1,4 +1,5 @@
 //! Draw mixed materials into one scene-linear HDR view.
+use crate::passes::pbr::deferred::GBuffer;
 pub use crate::pbr::{
     Bounds, CameraStorage, Config, Environment, LocalLight, PreparedView, Projection, SceneImages,
     SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
@@ -540,7 +541,7 @@ impl StandardPipeline {
         graph: &mut Graph,
         materials: &Materials,
         frame: GeometryDrawInput<'_>,
-        consume: impl FnOnce(&mut Graph, pbr::GBuffer) -> Result<(), GraphError>,
+        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
     ) -> Result<SceneImages, GraphError> {
         if self.recipe.technique() != Technique::Deferred {
             return Err(GraphError::invalid_input(

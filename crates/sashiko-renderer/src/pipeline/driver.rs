@@ -6,6 +6,7 @@ use super::{
     StandardJobPolicy, StandardPipeline, StandardViewOutput, ViewId, ViewImages, ViewPipeline,
 };
 use crate::passes::output::{OutputPrograms, PreparedOutput, SdrImage};
+use crate::passes::pbr::deferred::GBuffer;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{CompiledGraph, Graph, GraphError, GraphPool, ImageDesc, ImageHandle},
@@ -490,7 +491,7 @@ impl<'a> ViewFrame<'a> {
         &mut self,
         scene: FrameScene<'_>,
         camera: &CameraView,
-        consume: impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>,
+        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
     ) -> Result<ViewImages, GraphError> {
         self.record_with(scene, camera, |group, graph, camera, input| {
             let group = (group as &mut dyn Any)

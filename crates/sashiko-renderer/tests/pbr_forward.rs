@@ -10,8 +10,10 @@ use sashiko_renderer::pbr::{
     PbrDrawInput, PreparedView, Projection, SceneLimits, ShadowHistory, ShadowKey, ShadowSettings,
     ShadowSource, Sun, SunShadows, Transform, VIEW_BYTES, ViewInput,
 };
-use sashiko_renderer::pbr_forward::{
-    Config, Prepared, Programs, add_shadow_pass, prepare, prepare_with_programs,
+use sashiko_renderer::{
+    passes::pbr::{ForwardPrograms, add_shadow_pass},
+    pbr::Config,
+    pbr_forward::{Prepared, prepare, prepare_with_programs},
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation, ResourceClass};
 use sashiko_renderer_core::geometry::GeometryData;
@@ -780,9 +782,9 @@ fn external_camera_can_be_uploaded_once_before_the_recipe() {
 
 #[test]
 fn custom_programs_validate_their_role_during_preparation() {
-    let programs = Programs {
+    let programs = ForwardPrograms {
         opaque: sashiko_renderer::passes::pbr::blend_program(),
-        ..Programs::default()
+        ..ForwardPrograms::default()
     };
     assert_eq!(
         prepare_with_programs(config(), limits(), programs)
@@ -791,7 +793,7 @@ fn custom_programs_validate_their_role_during_preparation() {
             .kind(),
         GraphErrorKind::InvalidInput
     );
-    assert!(prepare_with_programs(config(), limits(), Programs::default()).is_ok());
+    assert!(prepare_with_programs(config(), limits(), ForwardPrograms::default()).is_ok());
 }
 
 #[test]
