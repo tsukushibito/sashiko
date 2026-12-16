@@ -1,7 +1,7 @@
 # Vulkan実装・レビューのベストプラクティス
 
 調査日: **2026-11-12**。対象は、このRendererで使うVulkan 1.3のPC向け基盤と、
-RenderGraph・描画・Compute・将来のPresentationへ進む際の実装判断である。
+RenderGraph・描画・Compute・Presentation に関する実装判断である。
 Khronosの仕様・Guide・Samples、Vulkan Validation Layers、VMA、GPUベンダーの一次資料を参照する。
 全拡張を列挙する文書ではなく、正しさ・寿命・性能に影響する契約を分野別に整理する。
 
@@ -11,11 +11,8 @@ Khronosの仕様・Guide・Samples、Vulkan Validation Layers、VMA、GPUベン�
 実測結果は[現在の検証状況](../verification/current.md)を正とする。
 本書の調査は、新しいGPU機能の実装・実機検証を意味しない。
 
-Vulkan関連の実装・レビューでは、本書の該当内容に従う。
-適用区分、一般推奨から異なる選択をする際の記録、機材依存の最適化の採用条件は
-[AGENTS.mdの実装規約](../../AGENTS.md#vulkan-implementation-and-review)を参照する。
-
-分野別の参照先:
+Graph の変換や実行時の資源管理を含む Vulkan の実装・レビューでは、[適用の原則](#application-rules)と、変更に関係する次の節を参照する。
+検査をどこに置くかは[製品版と開発用の検証方針](validation-policy.md)に従う。
 
 - [能力の照会と初期化](#capabilities)
 - [メモリ・資源の作成と所有](#memory)
@@ -23,12 +20,14 @@ Vulkan関連の実装・レビューでは、本書の該当内容に従う。
 - [Shader・SPIR-V・CPU/GPU ABI](#shader)
 - [Descriptor・pipeline・キャッシュ](#bindings)
 - [Compute・subgroup・shaderの信頼境界](#compute)
-- [描画・画像・Attachment（M2で導入）](#raster)
-- [WSI・Swapchain（M3で導入）](#wsi)
+- [描画・画像・Attachment](#raster)
+- [WSI・Swapchain](#wsi)
 - [検証・診断・性能測定](#measurement)
 - [最適化の判断と後続機能](#optimization)
 - [本Rendererへの適用とレビュー基準](#application)
 - [資料の選び方と更新](#sources)
+
+<a id="application-rules"></a>
 
 ## 読み方と根拠の優先順位
 
@@ -36,15 +35,18 @@ Vulkan関連の実装・レビューでは、本書の該当内容に従う。
 |---|---|---|
 | **仕様要件** | VulkanのValid Usage、同期・寿命・featureなどの契約 | 使用するAPI・拡張の条件を満たす。性能測定を理由に破らない |
 | **VMAの契約** | 利用版allocatorの同期・所有・API条件 | Vulkanの要件とともに必ず満たす |
-| **一般推奨** | 公式Guide・Samples等の設計・調査上の助言 | 原則採用する。異なる選択は理由・代案・リスク・根拠を記録する |
-| **条件付き最適化** | 特定GPU・ドライバー・負荷での改善候補 | 対象環境で正しさとCPU/GPU時間・メモリ・latencyを測る |
+| **一般推奨** | 公式 Guide・Samples 等の設計・調査上の助言 | 原則採用する。異なる選択では理由・代案・リスク・根拠を変更規模に応じて現行設計と Beads に残す |
+| **条件付き最適化** | 特定の GPU・ドライバー・負荷での改善候補 | 必要な能力と正しさを確認し、対象機材・負荷で基準経路と比較する。CPU/GPU 時間・メモリ・遅延の利益と代償を測ってから採用する |
 | **本Rendererの方針** | 単一キュー、VMA、上限付き再利用、厳格な検証など | 現行方針を守る。変更は理由を現在の設計とBeadsへ明記する |
 
-APIの可否は仕様・reference pageで確認し、Guide/Samplesは使い方の説明として読む。
-ベンダー推奨の対象世代・記事更新日を保持し、他社GPUへの普遍的な保証へ読み替えない。
-`latest`のリンクは将来更新される。実装時には使用中のSDK・ash・vk-memと、
-記載機能の提供core version／extension／featureを照合する。
-現行のSDKやRust依存の更新は本書によって自動的に承認・要求されない。
+使用中の API 版、有効な拡張・feature、SDK、固定版の ash・vk-mem と同梱 VMA に照らして判断する。
+仕様と助言・既存実装が食い違う場合は、該当する一次資料で契約を確認し、本書・現行設計・Beads の誤りを修正する。
+性能上の理由や推奨の例外でも API・同期・寿命・安全性の契約は維持する。
+
+比較のために正しい基準経路を保ち、実験中の案と実測済みの効果を区別する。
+ベンダー推奨は対象世代・記事更新日を記録し、他の機材にも当てはまるとは仮定しない。
+後続機能や依存ライブラリの更新は、対象の要件に含まれる場合に扱う。
+適用した指針、推奨から外れた根拠、実行した検証と未確認範囲は該当文書と既存の Beads 課題に記録する。
 [Khronos Registryの仕様公開方針](https://registry.khronos.org/vulkan/)、
 [Vulkanのversionと移植](https://docs.vulkan.org/guide/latest/versions.html)。
 
@@ -78,7 +80,7 @@ format対応は単独のformat bitだけでなく、実際のtype・tiling・usa
 
 | 確認領域 | 実装前に必要な情報 |
 |---|---|
-| キュー | Graphics/Compute/Transfer、queue数、将来のsurfaceごとのpresent対応、timestamp対応 |
+| キュー | Graphics/Compute/Transfer、queue 数、Surface ごとの present 対応、timestamp 対応 |
 | リソース | usage・format・tilingの組、サイズ・mip・layer・sample数、メモリ要件 |
 | バインディング | descriptorの種別別・stage別上限、push constant範囲、buffer offset整列 |
 | Compute | workgroup各軸・総invocation・shared memory・subgroup能力 |
@@ -239,7 +241,7 @@ Rendererの固定staging容量不足を混同しない。VMAの軽量budget照�
 native作成失敗後も既存資源を有効に保つか、Device loss等で停止するかをエラー種別で決め、
 無制限なpool増設や全体idleを暗黙のOOM対策にしない。これは現行方針であり、一般仕様の固定回復アルゴリズムではない。
 
-### 後続の最適化: aliasing・defragmentation・GPU address
+### エイリアシング、デフラグ、バッファのデバイスアドレス
 
 **後続:** aliasingは、実際のGPU使用が重ならないこと、size/alignment/typeの適合、dedicated条件、
 画像作成flags、切り替え時の依存と初期化を満たして導入する。`CAN_ALIAS`は寿命解析や同期を実装しない。
@@ -251,7 +253,7 @@ native作成失敗後も既存資源を有効に保つか、Device loss等で停
 移動できない資源を明示し、コピー量・停止時間と削減したblock量を計測する。
 [VMA: Defragmentation](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/defragmentation.html)
 
-**後続:** buffer device addressはVulkan 1.3で対応していても、自動で有効にはならない。
+[ベイク用 Device](../design/vulkan.md#instancedeviceキュー) などで使う buffer device address は Vulkan 1.3 で対応していても、自動で有効にはならない。
 Deviceのfeature有効化、buffer usage、allocationのdevice-address条件と、VMAへの有効化通知をそろえる。
 GPU pointerは所有権を保持せず、移動や破棄後の古いaddressを修復してくれない。
 [Khronos: Buffer Device Address](https://docs.vulkan.org/guide/latest/buffer_device_address.html)、[VMA: Enabling buffer device address](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/enabling_buffer_device_address.html)
@@ -259,8 +261,8 @@ GPU pointerは所有権を保持せず、移動や破棄後の古いaddressを�
 ### このリポジトリへの適用
 
 現行のVMA既定pool、bounded execution/staging、atom単位lease、明示完了とreadback消費後の回収を維持する。
-M2でusageやformatを増やす際に、transfer-onlyのlayoutと内容有効性の結合を解き、
-ImageView・descriptor・pipelineも同じGPU寿命へ含める。aliasing、defrag、BDAは導入時に別途実証する。
+usage や format を増やすときもレイアウトと内容の有効性を別々に追跡し、ImageView・descriptor・pipeline を GPU 寿命の管理に含める。
+エイリアシング、デフラグ、デバイスアドレスを使う場合は対象の経路で実証する。
 この調査は実機non-coherent memory、OOM、Device lossの追加実行確認を意味しない。
 
 <a id="synchronization"></a>
@@ -451,7 +453,6 @@ lossを返すAPIの`VK_ERROR_DEVICE_LOST`は、pending/in-useの判定に限っ�
 
 ## Shader・SPIR-V・CPU/GPU ABI
 
-
 ### 再現可能な入力と実行環境
 
 - **仕様要件:** SPIR-Vのversion、capability、extension、entry point、stageを、使用DeviceのAPI・有効feature・extensionへ照合する。新しいSDKでコンパイルできたことだけでは、Vulkan 1.3の実行環境で使用可能とは判断しない。[SPIR-V拡張の使用手順](https://docs.vulkan.org/guide/latest/spirv_extensions.html)、[ShaderModuleのValid Usage](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)
@@ -518,7 +519,7 @@ Khronosのmobile測定値をこのPCの改善倍率へ置き換えない。
 [Descriptor indexing Guide](https://docs.vulkan.org/guide/latest/extensions/VK_EXT_descriptor_indexing.html)、[Descriptor indexing sample](https://docs.vulkan.org/samples/latest/samples/extensions/descriptor_indexing/README.html)
 
 **後続:** bindless tableを導入するときは、shaderが到達し得る集合、table更新の公開時点、slotの世代と回収、参照先のGPU寿命をGraph/runtimeへ組み込む。
-M2では通常のdescriptor setから始める。これは複雑さを限定する本Rendererの判断であり、bindless一般の性能評価ではない。
+通常の descriptor set を採用した理由は複雑さを抑えるためであり、bindless 一般の性能評価は含まない。
 
 **後続:** `VK_EXT_descriptor_buffer`はlayoutのsize/binding offset、descriptor size、alignmentを実照会して利用する。
 単純な`descriptorSize * count`だけでlayout全体の必要byte数を推定しない。
@@ -601,8 +602,7 @@ robustnessの選択は安全要件と測定したコストに基づき、単に�
 
 <a id="raster"></a>
 
-## 描画・画像・Attachment（M2で導入）
-
+## 描画・画像・Attachment
 
 ### Dynamic Renderingと状態管理
 
@@ -644,12 +644,12 @@ robustnessの選択は安全要件と測定したコストに基づき、単に�
 ### tile memoryと描画パスの統合
 
 `TRANSIENT_ATTACHMENT`と`LAZILY_ALLOCATED`は、必要なusage／memory typeが対応し、内容を後の通常sampling・storage・transferへ残す必要がない場合に検討する。
-すべての一時画像へ機械的に指定しない。M2の「描画結果を別Computeパスで読む」画像はそのconsumerまで内容を保存する必要がある。
+すべての一時画像へ機械的に指定しない。別の Compute パスで読む画像は、そのパスが使い終わるまで内容を保つ。
 サブパスが同じtileへ統合されるかはattachment容量、依存、GPU実装等に依存し、論理的なパス統合だけで保証されない。
 [Subpasses](https://docs.vulkan.org/samples/latest/samples/performance/subpasses/README.html)
 
 Dynamic Renderingでも`VK_KHR_dynamic_rendering_local_read`を使うとpixel-local inputを扱えるが、1.3の`dynamicRendering`だけからは利用可能と判断しない。
-任意座標のtexture samplingとpixel-local readの用途は異なる。M2の単純な別パス構成を基準として、必要になった時点でsubpass／local readと外部帯域・GPU時間を比較する。
+任意座標の texture sampling と pixel-local read では用途が異なる。別パス構成を基準として、必要な場合に subpass／local read と外部帯域・GPU 時間を比較する。
 [Dynamic Rendering local read](https://docs.vulkan.org/samples/latest/samples/extensions/dynamic_rendering_local_read/README.html)
 
 画像の既知layoutを保持し、不要な`UNDEFINED`経由の遷移を避けることには実装依存の利益もある。
@@ -675,7 +675,7 @@ HDRではformatだけで表示が決まらず、色域・transfer function・ton
 
 <a id="wsi"></a>
 
-## WSI・Swapchain（M3で導入）
+## WSI・Swapchain
 
 ### Surface能力と待機の境界
 
@@ -736,10 +736,10 @@ present待機Semaphoreを破棄する場合は、そのSemaphoreに対応するp
 通常のGPU処理の完了とpresentation固有の使用終了は別条件であり、shutdownも対象にした回収方法を選ぶ。
 [Swapchain Semaphore Reuse: maintenance1](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html#_vk_ext_swapchain_maintenance1_extension)
 
-### 導入時の受入条件
+### 描画と表示の受入条件
 
-- M2: clear/load/storeと部分有効範囲、depth occlusion、attachment→shader→copy、宣言とView／formatの整合、再実行時のView／pipeline保持をCPU・実GPUで分けて確認する。
-- M3: acquire／present成功だけでなく、最小化、急速なリサイズ、`OUT_OF_DATE`、取得後キャンセル、終了、画像数変更、frame slotとimage indexの違いを検証する。
+- 描画では clear/load/store と部分有効範囲、深度による遮蔽、attachment→shader→copy、宣言と View／format の整合、再実行時の View／pipeline 保持を CPU・実 GPU で分けて確認する。
+- 表示では acquire／present 成功に加え、最小化、急速なリサイズ、`OUT_OF_DATE`、取得後キャンセル、終了、画像数変更、frame slot と image index の違いを検証する。
 - present Semaphoreの再signal、旧世代の早期解放、false completionがないことをValidationと明示的な状態試験で確認し、未対応拡張の経路も区別する。
 
 <a id="measurement"></a>
@@ -766,7 +766,7 @@ VulkanのValid Usage違反は未定義動作を招く。ドライバーの暗黙
 |---|---|---|
 | API・オブジェクト・通常の状態 | Core validation | 正しさ受入の既定経路 |
 | コマンド間のアクセス競合 | Synchronization Validation | Coreを残して追加する |
-| シェーダー実行時にしか分からないアクセス | GPU-Assisted Validation | M2のshader導入後、追加の明示実行経路として検討 |
+| シェーダー実行時にしか分からないアクセス | GPU-Assisted Validation | 追加の明示実行経路として検討 |
 | 仕様違反に限らない疑わしい使用・性能傾向 | Best Practices Validation | 定期的な追加診断。各warningの対象機材と根拠を確認 |
 
 SyncValの検査対象には制限がある。固定SDKの資料ではhost memory access、memory aliasing、
@@ -911,8 +911,8 @@ culled pass、overdraw、bandwidth、occupancy等は調査の手掛かりであ�
 
 ### 高度な経路を導入する際の追加契約
 
-以下は後続機能の調査入口であり、M2の実装済み機能や完了条件へ追加する一覧ではない。
-具体的な導入時は、専用の設計・受入条件と対象GPUでの計測を用意する。
+次の表は各機能を導入・変更するときの判断材料である。該当する機能の設計・受入条件と対象 GPU での測定を用意する。
+対応の有無は[現在の Vulkan 設計](../design/vulkan.md)で確認する。
 
 | 経路 | 導入時に追加で確認すること | 一次資料 |
 |---|---|---|
@@ -940,11 +940,10 @@ Video、保護memory、device group、プラットフォーム固有の表示連
 | Graph | producer・hazard・culling・canonical importを分離した単一queueの実行 | producerの意味と同期辺、生存解析、内容有効性、canonical import、予定／完了状態を分離する |
 | Shader/Compute/描画 | 管理下のCompute・indexed mesh・clear・合成、MVP/tint、資源保持再利用 | bindingと宣言の照合、ImageView/pipeline/descriptorの保持再利用、実際の用途に合う同期を実証する |
 | Presentation/複数frame | Runtime所有の非待機frame、Windows表示はEXT maintenance1による限定対応 | frame資源とpresent資源、acquire後キャンセル、旧Swapchain世代の完了を区別する |
-| 第二API/高度な最適化 | 後続段階 | 同じ論理Graphの出力・性能を実機比較し、共通契約とAPI固有条件を抽出する |
+| 他 API との比較 | [Windows の D3D12](../design/implementation-policy.md#d3d12-runtime) と Vulkan で共通の Graph を実行 | 同じ論理 Graph の出力・性能を実機比較し、共通契約と API 固有条件を抽出する |
 
-この表は現行[Vulkan設計](../design/vulkan.md)と[実装方針](../design/implementation-policy.md)への
-調査結果の適用であり、コード全体の再監査や追加GPU実行の合格記録ではない。
-課題の状態・依存関係・次の実装対象はBeadsを参照する。
+この表は[現行設計](../design/vulkan.md)に基づくレビューの観点である。
+実際の合否と未確認範囲は[検証記録](../verification/current.md)で確認する。
 
 ### 変更のレビューで答える問い
 

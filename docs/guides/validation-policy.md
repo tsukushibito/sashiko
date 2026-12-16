@@ -1,14 +1,13 @@
 # 製品版と開発用の検証方針
 
 調査・制定日: **2026-11-13**。対象はゲームへ組み込むRenderer全体であり、
-Rustの公開API、asset入力、RenderGraph、VulkanとD3D12を含む各バックエンドへ適用する。
-本書は[AGENTS.md](../../AGENTS.md#production-and-development-validation)から参照するリポジトリ規約である。
-API仕様の要件、一次資料の推奨・公開事例、そこから採用するRendererの方針を区別する。
+Rust の公開 API、アセット入力、RenderGraph、すべてのバックエンドで検査を追加・移動・無効化・レビューする際に適用する。
+保証する内容から[検査を置く場所](#classification)を決め、[変更時の受入条件](#verification)に従う。
 
 **製品版の描画・submit経路では、保証済みの内容を繰り返し検証しない。**
 高価な不具合検出は開発用構成へ分離し、入力の保証は適切な境界で確立して引き継ぐ。
 必要な同期・所有・容量管理・失敗処理は製品版でも維持する。
-Vulkan Valid UsageやRustの安全性を免除する方針ではなく、条件を満たす方法と場所を整理する方針である。
+すべての構成で Rust の安全性と各ネイティブ API の契約を満たす。
 
 [現行実装への適用](#current)で、実装済みの切替と残る保証処理を確認する。
 現行の具体的な契約は[RenderGraph設計](../design/rendergraph.md)と[Vulkan設計](../design/vulkan.md)、
@@ -109,7 +108,7 @@ private状態を書き換えるsafe関数も保証の一部として確認する
 
 `assert!`はreleaseでも評価される。必要な内部不変条件を止める最後の防御があること自体は禁止しない。
 通常発生する入力失敗や容量不足には型付きエラーを使う。[assert][rust-assert]
-`debug_assert!`は開発用診断に使えるが、unsafe処理の安全性をそれだけに依存させない。[debug_assert][rust-debug-assert]
+`debug_assert!` は開発用診断に限る。必要な検査を置き換えるには、所有権や不変性など別の保証が必要である。[debug_assert][rust-debug-assert]
 予約、submit、状態更新、資源解放等の必要な副作用をassertや検証用cfgの中へ入れない。
 外部値のsize／offset計算は、debug時だけのoverflow検出へ依存させず、必要なchecked演算か成立する範囲を使う。
 [checked演算][rust-checked]・[profile設定][cargo-profiles]
@@ -172,10 +171,9 @@ robustnessは、対応する範囲外アクセス等への動作保証を与え�
 すべての検証の唯一の切替にしない。最適化ビルドでも検証を使える必要がある。
 Rustの`debug-assertions`と`overflow-checks`も独立した設定である。[Cargo Profiles][cargo-profiles]
 
-製品から除外する追加検証は、実行時boolで呼出しを避けるだけでなく、専用のmodule・field・収集・
-payload保持・文字列化・依存関係まで、該当するものを条件付きコンパイルで外せる構造を基本とする。
-`#[cfg]`は項目を除外し、`cfg!`はboolへ展開される。最適化による除去を使う場合は結果を確認する。
-ログの非表示やsubscriber未設定を、検証処理の除去の証明にしない。[条件付きコンパイル][rust-cfg]
+開発用の検査と専用の走査、モジュール、メタデータ、保持データ、文字列・整形処理、依存関係は製品構成からコンパイル時に除外する。
+`#[cfg]` は項目を除外し、`cfg!` は bool へ展開される。最適化による除去を使う場合は生成物を確認する。
+ログ非表示、subscriber 未設定、ネイティブ検証レイヤーの無効化だけでは Renderer 内の処理は除去できない。[条件付きコンパイル][rust-cfg]
 
 Cargo featureを使う場合は追加型の検証featureを基本とし、負のfeatureで安全性を消す設計を避ける。
 featureは依存経路で統合されるため、製品の最終的なfeature集合・profile・環境設定を確認する。
@@ -192,12 +190,12 @@ debug_utils、名前・label、profiling、障害ログは検証と独立した�
 
 ## 8. 変更時の確認と受入
 
-検証の追加・移動・除去では、変更に関係する次の内容を既存設計文書とBeadsへ記録する。
-固定件数のテストや毎回すべてのGPU機能の再実行を要求するものではない。
+検証経路を変更したときは、以下のうち変更に関係する保証・失効条件、除去した処理、根拠、結果と未確認範囲を対応する設計文書と Beads に残す。
+対象の実 GPU 受入条件は維持する。
 
 1. 何を保証し、どの境界・所有・内容の不変性により反復検査を省くか。更新・削除・copy等の失効条件。
 2. 製品に残る処理と、開発用へ移るscan・metadata・CPU payload保持・文字列・native検証。
-3. 検証あり／なし双方のbuildと有効入力の挙動。必要な入力拒否、容量不足、未投入失敗、pending、退役の回帰。
+3. 最適化構成を含む検証あり／なし両経路のビルドと有効入力の挙動。必要な入力拒否、容量不足、未投入失敗、pending、退役の回帰。
 4. GPU実行に影響する変更では、最適化＋Renderer追加検証なし＋native検証なしの通常経路でも内容照合する。
    別runでnative検証有効の適用範囲の実GPU受入を行い、両方を確認する。
 5. 除去を主張する処理について、cfg／依存関係・生成物の確認、または走査回数・allocation・保持byte等の根拠。
@@ -214,7 +212,7 @@ GPU-AV／GBVは計装や追加処理を行うため、通常受入・追加診�
 Metalの検証設定やUnrealのImmediate Modeのように負荷・最適化を変える調査経路だけの成功を、
 通常の製品経路の確認で代替しない。[Metal][metal-validation]・[Unreal RDG][ue-rdg]
 
-実行方法は[開発ガイド](development.md)、結果と未実行範囲は[現在の検証状況](../verification/current.md)へ記録する。
+[開発ガイド](development.md)に沿って検証し、実測結果と未実行範囲は[検証記録](../verification/current.md)にまとめる。
 
 native検証の要求設定と、Layer等から観測した実効状態は別に記録する。
 起動報告の不在だけで外部Layer注入がないと証明したことにせず、未確認ならそのまま記録して測定の主張を限定する。
