@@ -1,4 +1,4 @@
-use crate::math::Vec3;
+use sashiko_math::Vec3;
 
 /// Two-link solve in world metres. Supply a ground contact plus the shoe offset
 /// as the target. The caller applies the result to the display pose only.

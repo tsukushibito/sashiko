@@ -3,8 +3,11 @@
 use super::{MotionSet, RATE, Result, Travel, smooth, transitions::Kind};
 use sashiko::{
     animation::{
-        FootPlacement, FootTarget, LegChain, PoseWorkspace,
-        balance::{MassDistribution, RootOffset, Segment},
+        PoseWorkspace,
+        character::{
+            FootPlacement, FootTarget, LegChain,
+            balance::{MassDistribution, RootOffset, Segment},
+        },
         footing::Footbase,
     },
     math::{Pose3, Vec3},

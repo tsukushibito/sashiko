@@ -2,11 +2,10 @@
 use super::{DODGE, EASY_RUN, RATE, RESONATE, Result, Stance, WALK, embedded, turn::Steering};
 use sashiko::{
     animation::{
-        AnimationLibrary, FootPlacement, JointMask, LegChain, MotionManifest, MotionSet,
-        PlantSettings, PoseWorkspace,
+        AnimationLibrary, JointMask, MotionManifest, MotionSet, PoseWorkspace,
         character::{
-            Action, ActionClip, ActionSet, AirClips, DirectionalSet, Gaits, Interrupt, Locomotion,
-            Slot,
+            Action, ActionClip, ActionSet, AirClips, DirectionalSet, FootPlacement, Gaits,
+            Interrupt, LegChain, Locomotion, PlantSettings, Slot,
         },
     },
     math::Vec3,
@@ -20,7 +19,7 @@ pub(super) struct Assets {
     local: Option<std::path::PathBuf>,
     pub(super) motion: MotionSet,
     pub(super) steering: Steering,
-    pub(super) mass: sashiko::animation::balance::MassDistribution,
+    pub(super) mass: sashiko::animation::character::balance::MassDistribution,
     pub(super) rest: super::balance::RestPose,
     pub(super) gait: Locomotion,
     pub(super) field: Arc<DirectionalSet>,
@@ -185,8 +184,8 @@ impl Assets {
             })
             .collect();
         let legs = [
-            LegChain::from_chain(rig, motion.chain("leg_l")?, Vec3::Z)?,
-            LegChain::from_chain(rig, motion.chain("leg_r")?, Vec3::Z)?,
+            LegChain::from_chain(rig.bind_pose(), motion.chain("leg_l")?, Vec3::Z)?,
+            LegChain::from_chain(rig.bind_pose(), motion.chain("leg_r")?, Vec3::Z)?,
         ];
         if motion.chain("body")?.first() != Some(&0) || legs[0].tip == legs[1].tip {
             return Err("invalid pelvis or foot bindings".into());
@@ -229,7 +228,7 @@ impl Assets {
 
     pub(super) fn feet(&self) -> Result<FootPlacement<ColliderId>> {
         Ok(FootPlacement::new(
-            self.motion.rig(),
+            self.motion.rig().bind_pose(),
             PlantSettings {
                 pelvis: 0,
                 // One 20 cm riser plus flexion for the lower knee.

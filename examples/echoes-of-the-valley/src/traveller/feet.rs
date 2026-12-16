@@ -114,7 +114,7 @@ impl Stance {
             return Err("invalid heel and toe contact order".into());
         }
         Ok(Self {
-            shoe: FootShape::new(set.rig(), toe, size.tip, size.half_width)?,
+            shoe: FootShape::new(set.rig().bind_pose(), toe, size.tip, size.half_width)?,
             clearance: size.clearance,
             heel,
             forefoot,

@@ -1,8 +1,10 @@
 use super::{RATE, Result, trial::Trial};
 use sashiko::{
     animation::{
-        AnimationLibrary, ContactWindow, FootPlacement, FootSupport, FootTarget, LegChain,
-        LocalBuffer, MotionSet, PlantSettings, PoseClip, PoseWorkspace, RootMotion,
+        AnimationLibrary, ContactWindow, LocalBuffer, MotionSet, PoseClip, PoseWorkspace,
+        RootMotion,
+        character::{FootPlacement, FootTarget, LegChain, PlantSettings},
+        footing,
     },
     math::{Pose3, Vec3},
     physics::{Bodies, BodyKind, CapsuleMotor, ColliderId, PhysicsWorld},
@@ -130,7 +132,11 @@ impl<'a> Actor<'a> {
                 } else {
                     Vec3::Z
                 };
-                Ok(LegChain::from_chain(rig, set.chain(key)?, bend)?)
+                Ok(LegChain::from_chain(
+                    rig.bind_pose(),
+                    set.chain(key)?,
+                    bend,
+                )?)
             })
             .collect::<Result<Vec<_>>>()?;
         let clip = set.clip(if quad { QUAD[0] } else { HUMAN[0] })?;
@@ -152,7 +158,7 @@ impl<'a> Actor<'a> {
             pose: PoseWorkspace::all(rig.skeleton()),
             root: Pose3::IDENTITY,
             feet: FootPlacement::new(
-                rig,
+                rig.bind_pose(),
                 PlantSettings {
                     pelvis: set.chain("body")?[0],
                     max_shift: 0.16,
@@ -189,7 +195,7 @@ impl<'a> Actor<'a> {
         self.stride = match name {
             "prowl" | "bound" => {
                 let hip = self.set.chain("hind_l")?[0];
-                let h = self.set.rig().bind_matrix(hip).unwrap()[3][1];
+                let h = self.set.rig().bind_pose().joint(hip).unwrap()[3][1];
                 let stride = if name == "prowl" { 1.6 } else { 4.4 };
                 Vec3::Z * (h * stride)
             }
@@ -213,7 +219,7 @@ impl<'a> Actor<'a> {
             if !plant || !window.contains(phase) {
                 return None;
             }
-            let mut support = FootSupport::cast(world, sole, 0.4, 0.4)?;
+            let mut support = footing::probe(world, sole, 0.4, 0.4)?;
             // Rebase a contact spanning the seam by the same stride as the
             // visible root. Both positions stay bounded over long previews.
             if phase < window.start {

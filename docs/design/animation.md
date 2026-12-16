@@ -18,8 +18,8 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 | 配置 | 状態と責務 |
 |---|---|
-| `sashiko-animation` | 実装済みの CPU 評価基盤。不変の骨格・クリップを共有し、再生カーソルと作業領域は利用側が持つ。直接再生、ブレンド、階層変換、バッチ評価を提供する。並列評価には `sashiko-jobs` を使う。 |
-| `sashiko-animation-character` | 実装済みの固定 tick キャラクター制御。`sashiko-animation` に依存し、移動クリップの同期、代表マーカーの選択、アクションのスロット・中断・合成順を所有する。 |
+| `sashiko-animation` | CPU 評価基盤。不変の骨格・バインド姿勢・クリップを共有し、再生カーソルと作業領域は利用側が持つ。直接再生、ブレンド、階層変換、バッチ評価を提供する。並列評価には `sashiko-jobs` を使う。 |
+| `sashiko-animation-character` | 固定 tick キャラクター制御。`sashiko-animation` と `sashiko-math` を使い、移動の同期、代表マーカーの選択、アクションのスロット・中断・合成順、脚の IK、接地と重心補正を担当する。 |
 | [`sashiko-animation-motion-matching`](../../crates/sashiko-animation-motion-matching/src/lib.rs) | 任意の検索ライブラリ。`sashiko-animation` と `sashiko-math` に依存し、特徴量・共有索引・候補検索を提供する。ゲームが個体ごとに直前の標本、選択した区間と再生時刻を持つ。 |
 | `sashiko::animation` | ゲーム向けの統合入口。カタログと保存可能なタイムラインを読み、スキンから評価用クリップを準備する。メッシュのジョイント対応と逆バインド行列を適用して描画用パレットを作る。 |
 | `sashiko-asset` / `sashiko-asset-cook` | スキンを含む保存形式とオフライン変換を担当する。非ループ動作の切り出し、左右の反転、支持区間とルート軌道の取得も行う。 |
@@ -75,15 +75,17 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 
 ### 起伏のある地面に足を合わせる
 
-ゲーム API の [LegIk](../../crates/sashiko/src/animation/ik.rs) は、表示用の股関節、足首の目標、膝の曲がる方向をワールド座標で受け取る。股関節から足首までの長さを大腿と下腿の長さの差の絶対値から和までに制限し、余弦定理で膝を決める。曲がる面を定義できないときは `None` を返す。姿勢の適用側は元のアニメーションを維持できる。[残響の谷](open-world-action.md) は左右の靴の下を個別に調べる。
+`sashiko::animation::character` の [LegIk](../../crates/sashiko-animation-character/src/ik.rs) は、表示用の股関節、足首の目標、膝の曲がる方向をワールド座標で受け取る。股関節から足首までの長さを大腿と下腿の長さの差の絶対値から和までに制限し、余弦定理で膝を決める。曲がる面を定義できないときは `None` を返す。姿勢の適用側は元のアニメーションを維持できる。[残響の谷](open-world-action.md) は左右の靴の下を個別に調べる。
 
 [ContactWindow](../../crates/sashiko-animation/src/contact.rs) は目的の骨格で接地する末端の関節番号と、一歩行周期に占める接地開始位相・長さを対応させる。各末端に一区間を持ち、終端は含まない。ループの境界をまたぐ区間も照会できる。開始位置の補間は円周上の短い側を通す。ゲームは準備時に `ClipTimeline::contact` から区間を取り出し、移動速度や横移動の比率に合わせて混ぜる。足音など一度だけ発行するイベントとは独立している。
 
-[FootPlacement](../../crates/sashiko/src/animation/plant.rs) は準備した脚ごとに、接地中の足裏を支持体のローカル空間に固定する。ゲームは毎 tick の新しいモデル姿勢と確定後のワールド変換を渡し、足裏全体を固定する区間で `FootTarget::Plant` に `FootSupport` を渡す。物理を使う場合は `FootSupport::cast` が表面位置、法線、支持体の世代を含む ID と姿勢を取得する。支持体が移動・回転すると固定点も追従する。支持体の交換や消失、許容距離を超えたときは固定を解く。
+`MotionRig::bind_pose()` が返す `BindPose` は、骨格と全関節のモデル空間行列を一緒に保持する。読込時にクリップと共通のローカル TRS の検査を行い、親から順に行列を合成して逆変換可能であることを確かめる。関節名・ファイル形式・メッシュを知らずに、同じ姿勢から `LegChain::from_chain` と `FootPlacement::new` を準備できる。
+
+[FootPlacement](../../crates/sashiko-animation-character/src/plant.rs) は準備した脚ごとに、接地中の足裏を支持体のローカル空間に固定する。ゲームは毎 tick の新しいモデル姿勢と確定後のワールド変換を渡し、足裏全体を固定する区間で `FootTarget::Plant` に `FootSupport` を渡す。物理を使う場合は `sashiko::animation::footing::probe` が表面位置、法線、支持体の世代を含む ID と姿勢を取得する。支持体が移動・回転すると固定点も追従する。支持体の交換や消失、許容距離を超えたときは固定を解く。
 
 物理とアニメーションを併用する場合は [footing](../../crates/sashiko/src/animation/footing.rs) で靴底から目標を作れる。成人大の人型、60 Hz、バインド時に上が +Y、つま先が +Z のモデルを想定する。
 
-1. 準備時に `FootShape::new` へ足指の付け根の関節、そこから靴先までの長さ、靴の半幅（m）を渡す。左右別々に `FootTrack` を持つ。
+1. 準備時に `FootShape::new` へ `BindPose`、足指の付け根の関節、そこから靴先までの長さ、靴の半幅（m）を渡す。左右別々に `FootTrack` を持つ。
 2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](../../examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。 停止時の `Rest::yaw` はバインド姿勢からモデルの上方向を軸に回す角度（rad）で、標準の向きは 0。`FootContact::yaw` を適用してから地面の傾斜に合わせ、固定した向きを支持体の座標系で保持する。
 3. `FootPlacement::advance` のコールバックで `Footbase::target` に足裏位置、物理世界、足ごとの履歴、任意の着地予定点 `FootGoal` を渡す。段の縁では解決後の `PlantedFoot::sole` を `FootTrack::placed` に返す。転送時は固定と履歴を一緒に破棄する。
 
@@ -113,7 +115,7 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 
 ### 表示ルートと重心
 
-[`MassDistribution`](../../crates/sashiko/src/animation/balance.rs) は各体節の両端の関節、始点から重心までの比率、相対質量を準備時に関節ごとの重みにまとめる。`centre` は IK とアクションを含む評価後のモデル空間重心を返す。別の骨格や必要な関節が欠けた部分姿勢では `None` を返す。
+[`MassDistribution`](../../crates/sashiko-animation-character/src/balance.rs) は各体節の両端の関節、始点から重心までの比率、相対質量を準備時に関節ごとの重みにまとめる。`centre` は IK とアクションを含む評価後のモデル空間重心を返す。別の骨格や必要な関節が欠けた部分姿勢では `None` を返す。
 
 `RootOffset::advance` は表示したい移動と実際の変位との差を加え、指定した半減期の経過数に応じて目標へ近づけ、水平距離を半径内に制限する。両方の移動から足場の運搬を除き、ワールド軸で計算する。表示側は返った変位をモデル空間に直して `LocalBuffer::translate_local` でルートに加え、その後に階層を評価する。カプセルの変位やルートモーションへ二重に加えない。
 

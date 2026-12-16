@@ -97,13 +97,25 @@ impl LocalPose {
         scale: Vec3::ONE,
     };
 
-    /// A local transform with an XYZW quaternion. Clip preparation validates its components.
+    /// A local transform with an XYZW quaternion. Clip and bind preparation validate it.
     pub fn new(translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> Self {
         Self {
             translation: Vec3::from_array(translation),
             rotation: Quat::from_array(rotation),
             scale: Vec3::from_array(scale),
         }
+    }
+
+    fn checked(mut self) -> Result<Self, AnimationError> {
+        if !self.translation.is_finite()
+            || !self.scale.is_finite()
+            || self.scale.min_element() <= 0.
+            || !self.rotation.is_normalized()
+        {
+            return Err(Invalid("invalid local TRS"));
+        }
+        self.rotation = self.rotation.normalize();
+        Ok(self)
     }
 
     fn matrix(self) -> Mat4 {
@@ -121,6 +133,44 @@ impl LocalPose {
             },
             scale: self.scale.lerp(to.scale, t),
         }
+    }
+}
+
+/// Immutable model-space bind transforms, indexed like the skeleton.
+/// Mesh palettes and authoring joint names are separate from this pose.
+pub struct BindPose {
+    skeleton: Arc<Skeleton>,
+    matrices: Box<[Mat4]>,
+}
+
+impl BindPose {
+    /// Read each joint's local transform once, in parent-before-child order.
+    pub fn new(
+        skeleton: Arc<Skeleton>,
+        mut local: impl FnMut(usize) -> LocalPose,
+    ) -> Result<Self, AnimationError> {
+        let mut matrices = vec![Mat4::IDENTITY; skeleton.joint_count()];
+        for &joint in &skeleton.order {
+            let m = local(joint).checked()?.matrix();
+            let model = skeleton.parents[joint].map_or(m, |p| matrices[p] * m);
+            if !model.is_finite() || !model.inverse().is_finite() {
+                return Err(Invalid("invalid rest hierarchy"));
+            }
+            matrices[joint] = model;
+        }
+        Ok(Self {
+            skeleton,
+            matrices: matrices.into_boxed_slice(),
+        })
+    }
+
+    pub fn skeleton(&self) -> &Arc<Skeleton> {
+        &self.skeleton
+    }
+
+    /// Model-space joint transform in column-major order.
+    pub fn joint(&self, index: usize) -> Option<[[f32; 4]; 4]> {
+        self.matrices.get(index).map(Mat4::to_cols_array_2d)
     }
 }
 
@@ -179,14 +229,7 @@ impl Clip {
             return Err(Invalid("contact joint outside skeleton"));
         }
         for p in &mut local {
-            if !p.translation.is_finite()
-                || !p.scale.is_finite()
-                || p.scale.min_element() <= 0.
-                || !p.rotation.is_normalized()
-            {
-                return Err(Invalid("invalid local TRS"));
-            }
-            p.rotation = p.rotation.normalize();
+            *p = p.checked()?;
         }
         Ok(Self {
             skeleton,

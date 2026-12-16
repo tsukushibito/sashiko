@@ -3,7 +3,8 @@
 //! adult-sized feet at 60 Hz. The game supplies the gait and intended
 //! landings. The solver keeps track of collider-relative anchors separately.
 use super::{
-    AnimationError, FootContact, FootSupport, FootTarget, MotionRig, PoseWorkspace, Skeleton,
+    AnimationError, BindPose, PoseWorkspace, Skeleton,
+    character::{FootContact, FootSupport, FootTarget, SoleBounds},
 };
 use crate::{
     math::{Pose3, Rotation3, Vec3},
@@ -16,6 +17,30 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+/// Cast vertically against fixed colliders and return a walkable support.
+/// Distances are measured above and below the sole in metres.
+pub fn probe(
+    world: &PhysicsWorld,
+    sole: Vec3,
+    above: f32,
+    below: f32,
+) -> Option<FootSupport<ColliderId>> {
+    let hit = world.ray(
+        sole + Vec3::Y * above,
+        -Vec3::Y * (above + below),
+        Bodies::Fixed,
+    )?;
+    if hit.normal.y() < 0.6 {
+        return None;
+    }
+    Some(FootSupport {
+        id: hit.collider,
+        pose: world.pose(hit.collider.body()).ok()?,
+        point: hit.point,
+        normal: hit.normal,
+    })
+}
+
 /// Depth in metres for anticipatory hip flexion over a step, excluding ramps.
 /// Supply horizontal velocity in m/s and its magnitude. Projecting the
 /// leading surface back to the body excludes a continuous slope.
@@ -24,7 +49,7 @@ pub fn drop_ahead(world: &PhysicsWorld, body: Vec3, travel: Vec3, speed: f32) ->
         return 0.;
     }
     let lead = body + travel * (0.43_f32.min(0.58 / speed));
-    let Some(hit) = FootSupport::cast(world, lead, 0.30, 0.40) else {
+    let Some(hit) = probe(world, lead, 0.30, 0.40) else {
         return 0.;
     };
     let depth = -height(hit, body) - 0.025;
@@ -47,7 +72,7 @@ pub struct FootShape {
 impl FootShape {
     /// The toe joint is at the ball. Length extends from the ball to the tip.
     pub fn new(
-        rig: &MotionRig,
+        rig: &BindPose,
         toe: usize,
         length: f32,
         half_width: f32,
@@ -59,7 +84,7 @@ impl FootShape {
             return Err(AnimationError::Invalid("invalid shoe dimensions"));
         }
         let toe_height = rig
-            .bind_matrix(toe)
+            .joint(toe)
             .ok_or(AnimationError::Invalid("missing toe joint"))?[3][1];
         Ok(Self {
             rig: rig.skeleton().clone(),
@@ -201,7 +226,7 @@ pub struct FootTrack {
 fn cast(world: &PhysicsWorld, point: Vec3) -> Option<Surface> {
     // Keep the lower tread in range even at the apex of a swing above
     // a high step. Losing it here would discard the ongoing correction.
-    FootSupport::cast(world, point, 0.40, 0.80)
+    probe(world, point, 0.40, 0.80)
 }
 
 fn continuous(a: Surface, b: Surface) -> bool {
@@ -504,7 +529,7 @@ impl FootGoal {
 }
 
 impl Footbase {
-    /// Call from the [super::FootPlacement::advance] probe with the supplied
+    /// Call from the [super::character::FootPlacement::advance] probe with the supplied
     /// world-space sole. A failed probe discards stale edge history.
     pub fn target(
         &self,
@@ -618,7 +643,7 @@ impl Footbase {
             contact: self.supported.then_some(FootContact {
                 support: ground,
                 yaw: self.rest.map_or(0., |rest| rest.yaw),
-                bounds: Some(super::SoleBounds {
+                bounds: Some(SoleBounds {
                     heel,
                     toe: self.tip,
                     half_width: self.width,

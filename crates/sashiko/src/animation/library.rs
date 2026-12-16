@@ -1,7 +1,9 @@
 //! A library is a preparation-time cache shared by all appearances of a rig.
 //! Mesh selection, inverse binds and materials never enter the animation cache key.
-use super::{CatalogResult, ClipTimeline, Digest, LocalPose, PoseClip, Skeleton, TimelineAsset};
-use glam::{Mat4, Quat, Vec3};
+use super::{
+    BindPose, CatalogResult, ClipTimeline, Digest, LocalPose, PoseClip, Skeleton, TimelineAsset,
+};
+use glam::Mat4;
 use sashiko_asset::{
     motion::{LocalTracks, RestSkeleton},
     skin::SkinBinding,
@@ -74,44 +76,23 @@ fn decode_timeline(rig: Digest, bytes: &[u8]) -> CatalogResult<(LocalTracks<'_>,
 /// Names are authoring identities, independent of a mesh's palette ordering.
 pub struct MotionRig {
     id: Digest,
-    skeleton: Arc<Skeleton>,
     rest: RestSkeleton,
-    bind: Vec<Mat4>,
+    bind: BindPose,
 }
 
 impl MotionRig {
     fn decode(id: Digest, bytes: &[u8]) -> CatalogResult<Self> {
         let rest = RestSkeleton::decode(bytes)?;
         let skeleton = Skeleton::new(rest.joints.iter().map(|j| j.parent).collect())?;
-        let mut bind: Vec<Mat4> = Vec::with_capacity(rest.joints.len());
-        for joint in &rest.joints {
-            let local = joint.local;
-            let scale = Vec3::from_array(local.scale);
-            let rotation = Quat::from_array(local.rotation);
-            if !rotation.is_normalized() || !scale.is_finite() || scale.min_element() <= 0. {
-                return Err("invalid joint rest transform".into());
-            }
-            let m = Mat4::from_scale_rotation_translation(
-                scale,
-                rotation.normalize(),
-                local.translation.into(),
-            );
-            let m = joint.parent.map_or(m, |p| bind[p] * m);
-            if !m.is_finite() || !m.inverse().is_finite() {
-                return Err("invalid rest hierarchy".into());
-            }
-            bind.push(m);
-        }
-        Ok(Self {
-            id,
-            skeleton,
-            rest,
-            bind,
-        })
+        let bind = BindPose::new(skeleton, |j| {
+            let local = rest.joints[j].local;
+            LocalPose::new(local.translation, local.rotation, local.scale)
+        })?;
+        Ok(Self { id, rest, bind })
     }
 
     pub fn skeleton(&self) -> &Arc<Skeleton> {
-        &self.skeleton
+        self.bind.skeleton()
     }
     pub fn joint(&self, name: &str) -> Option<usize> {
         self.rest.joints.iter().position(|j| j.name == name)
@@ -119,8 +100,8 @@ impl MotionRig {
     pub fn name(&self, index: usize) -> Option<&str> {
         self.rest.joints.get(index).map(|j| j.name.as_str())
     }
-    pub fn bind_matrix(&self, index: usize) -> Option<[[f32; 4]; 4]> {
-        self.bind.get(index).map(Mat4::to_cols_array_2d)
+    pub fn bind_pose(&self) -> &BindPose {
+        &self.bind
     }
     pub fn id(&self) -> Digest {
         self.id
@@ -129,7 +110,7 @@ impl MotionRig {
     fn decode_clip(&self, bytes: &[u8], budget: usize) -> CatalogResult<PoseClip> {
         let (tracks, timeline) = decode_timeline(self.id, bytes)?;
         let count = self
-            .skeleton
+            .skeleton()
             .joint_count()
             .checked_mul(timeline.frames())
             .filter(|&n| n <= budget)
@@ -141,7 +122,7 @@ impl MotionRig {
             LocalPose::new(v.translation, v.rotation, v.scale)
         })?;
         Ok(PoseClip::from_timeline(
-            self.skeleton.clone(),
+            self.skeleton().clone(),
             local,
             timeline,
         )?)
@@ -202,7 +183,7 @@ impl AnimationLibrary {
             let bytes = checked_read(file.rig, "srig", &mut read)?;
             Arc::new(MotionRig::decode(file.rig, bytes.as_ref())?)
         };
-        let parents = rig.skeleton.parents();
+        let parents = rig.skeleton().parents();
         for (role, chain) in file.chains.iter() {
             if role.is_empty()
                 || chain.is_empty()
@@ -226,7 +207,7 @@ impl AnimationLibrary {
             } else {
                 let bytes = checked_read(id, "sclip", &mut read)?;
                 let clip = Arc::new(rig.decode_clip(bytes.as_ref(), remaining)?);
-                remaining -= clip.timeline().frames() * rig.skeleton.joint_count();
+                remaining -= clip.timeline().frames() * rig.skeleton().joint_count();
                 pending.insert(id, clip.clone());
                 clip
             };
@@ -313,7 +294,7 @@ impl MotionSet {
         for (&j, rows) in mesh.joints.iter().zip(&mesh.inverse_bind) {
             let [x, y, z] = *rows;
             let m = Mat4::from_cols_array_2d(&[x, y, z, [0., 0., 0., 1.]]).transpose();
-            if j as usize >= self.rig.skeleton.joint_count()
+            if j as usize >= self.rig.skeleton().joint_count()
                 || !m.is_finite()
                 || !m.inverse().is_finite()
             {

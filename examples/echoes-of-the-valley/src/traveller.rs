@@ -13,8 +13,8 @@ use feet::{Stance, Stride};
 use sashiko::space::MotionSettings;
 use sashiko::{
     animation::{
-        FootPlacement, LocalBuffer, MotionSet, PoseWorkspace,
-        character::{Character, DirectionalPose, Notification, TravelState},
+        LocalBuffer, MotionSet, PoseWorkspace,
+        character::{Character, DirectionalPose, FootPlacement, Notification, TravelState},
         footing::{self, FootTrack},
     },
     math::{Pose3, Rotation3, Vec3},
@@ -227,7 +227,7 @@ impl Traveller {
             && self.settled
             && !rising
             && self.unsupported <= 9
-            && sashiko::animation::FootSupport::cast(world, position, 0.04, 0.36).is_some();
+            && footing::probe(world, position, 0.04, 0.36).is_some();
         let walking_surface = grounded || stepping;
         let in_flight = self.settled && !walking_surface && (rising || self.unsupported > 2);
         let rolling = motion.rolling() > 0;

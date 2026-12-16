@@ -430,7 +430,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 - [ThirdPerson](../../crates/sashiko/src/space/third_person.rs) は、固定更新でカメラ相対入力、注視、重力、跳躍、回避、支持面の移動を一度のカプセル移動にまとめる。`MotionSettings` の更新周波数を物理に合わせる。移動先の床が未準備なら水平移動を止め、重力を継続する。回避はクリップから準備した `RollStep` の列を受け取り、各 tick の移動とヨー角を順に適用する。解決後の変位から支持面の変位を除き、移動アニメーションに使う。転送や落下復帰時は `reset` で支持面・速度・入力の猶予を破棄する。
 - [OrbitCamera](../../crates/sashiko/src/space/orbit.rs) は注視点から球を掃引する。障害物が近づいたときは即座に縮め、離れたときは指定の割合で距離を戻す。`physics` だけで視点を計算でき、`rendering` を加えると透視投影の `CameraView` を作れる。
 - [NavMesh](../../crates/sashiko/src/space/navigation.rs) は歩行可能と指定された三角形の共有辺を準備時に接続する。同じ XZ 上の面は高さで区別し、有効な区画だけを幅優先で探索する。出力は通過する辺の中点列と終点。体幅の余白は入力に含め、区画の公開状態が変わったら再探索する。通路の自動抽出や動的障害物への対応は今後の対象。
-- [LegIk](../../crates/sashiko/src/animation/ik.rs) は腰、接地点から求めた足首の目標、膝の曲がる方向から二つの骨長を保つ位置を求める。届かない場合は到達可能な範囲に制限する。「残響の谷」は [FootPlacement](animation.md#起伏のある地面に足を合わせる) で支持区間にある足を固定し、腰と脚の補正を 60 Hz の姿勢へ適用する。
+- [LegIk](../../crates/sashiko-animation-character/src/ik.rs) は腰、接地点から求めた足首の目標、膝の曲がる方向から二つの骨長を保つ位置を求める。届かない場合は到達可能な範囲に制限する。「残響の谷」は [FootPlacement](animation.md#起伏のある地面に足を合わせる) で支持区間にある足を固定し、腰と脚の補正を 60 Hz の姿勢へ適用する。
 
 ### 区画の公開と保存
 

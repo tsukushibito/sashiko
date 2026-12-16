@@ -1,13 +1,15 @@
 [package]
 name = "sashiko-animation-character"
-description = "Fixed-tick locomotion and action control"
+description = "Fixed-tick locomotion, action control and pose correction"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 [dependencies]
+glam = "0.30"
 sashiko-animation = { path = "../sashiko-animation", version = "0.1.0" }
+sashiko-math = { path = "../sashiko-math", version = "0.1.0" }
 
 [lints]
 workspace = true

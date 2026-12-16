@@ -3,9 +3,9 @@
 //! Append --recorded-walk to replay the original four walking intervals exactly.
 use sashiko::{
     animation::{
-        ClipTimeline, LegIk, Marker,
+        ClipTimeline, Marker,
         character::{
-            Action, ActionClip, ActionSet, Character, Gaits, Locomotion, Notification, Slot,
+            Action, ActionClip, ActionSet, Character, Gaits, LegIk, Locomotion, Notification, Slot,
         },
     },
     math::{Pose3, Vec3},

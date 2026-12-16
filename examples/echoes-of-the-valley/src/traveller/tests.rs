@@ -340,7 +340,11 @@ fn toe_lengths() -> [f32; 2] {
         let set = Traveller::motions();
         let mesh = Traveller::mesh().unwrap();
         ["toe_l", "toe_r"].map(|name| {
-            let toe = set.rig().bind_matrix(set.endpoint(name).unwrap()).unwrap()[3];
+            let toe = set
+                .rig()
+                .bind_pose()
+                .joint(set.endpoint(name).unwrap())
+                .unwrap()[3];
             let mut length = 0_f32;
             for v in &mesh.skin().vertices {
                 let [x, y, z] = v.surface.position;
@@ -402,7 +406,7 @@ fn boot_gaps(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<
         let tip = ball + frame.transform_vector(point(2)) * toe_lengths()[leg];
         let heel = foot.sole + (foot.sole - ball) * 0.4;
         for p in [heel, foot.sole, ball, tip] {
-            let hit = sashiko::animation::FootSupport::cast(world, p, 0.45, 0.8)
+            let hit = sashiko::animation::footing::probe(world, p, 0.45, 0.8)
                 .ok_or("shoe outside test floor")?;
             gaps[leg] = gaps[leg].min(p.y() - hit.point.y());
         }

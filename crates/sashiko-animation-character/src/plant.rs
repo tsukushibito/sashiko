@@ -1,8 +1,10 @@
 //! Support-relative foot planting. One update per fixed tick on a fresh model pose.
-use super::{AnimationError, LegIk, MotionRig, PoseWorkspace, Skeleton};
-use crate::math::{Pose3, Rotation3, Vec3};
+use super::LegIk;
 use glam::{Mat4, Quat, Vec3 as V};
-use sashiko_animation::{AnimationError::Invalid, ModelLayer};
+use sashiko_animation::{
+    AnimationError, AnimationError::Invalid, BindPose, ModelLayer, PoseWorkspace, Skeleton,
+};
+use sashiko_math::{Pose3, Rotation3, Vec3};
 use std::sync::Arc;
 
 /// Three consecutive joints, optionally followed by a hock or paw. `tip`
@@ -18,14 +20,10 @@ pub struct LegChain {
 
 impl LegChain {
     /// For a Y-up rig whose rest feet stand on the Y=0 plane.
-    pub fn from_chain(
-        rig: &MotionRig,
-        chain: &[usize],
-        bend: Vec3,
-    ) -> Result<Self, AnimationError> {
+    pub fn from_chain(rig: &BindPose, chain: &[usize], bend: Vec3) -> Result<Self, AnimationError> {
         let (&joints, _) = chain.split_first_chunk::<3>().ok_or(Invalid("short leg"))?;
         let tip = *chain.last().unwrap();
-        let clearance = rig.bind_matrix(tip).ok_or(Invalid("unknown foot joint"))?[3][1];
+        let clearance = rig.joint(tip).ok_or(Invalid("unknown foot joint"))?[3][1];
         Ok(Self {
             joints,
             tip,
@@ -97,31 +95,6 @@ pub enum FootTarget<K> {
         translation: Vec3,
         contact: Option<FootContact<K>>,
     },
-}
-
-#[cfg(feature = "physics")]
-impl FootSupport<crate::physics::ColliderId> {
-    pub fn cast(
-        world: &crate::physics::PhysicsWorld,
-        sole: Vec3,
-        above: f32,
-        below: f32,
-    ) -> Option<Self> {
-        let hit = world.ray(
-            sole + Vec3::Y * above,
-            -Vec3::Y * (above + below),
-            crate::physics::Bodies::Fixed,
-        )?;
-        if hit.normal.y() < 0.6 {
-            return None;
-        }
-        Some(Self {
-            id: hit.collider,
-            pose: world.pose(hit.collider.body()).ok()?,
-            point: hit.point,
-            normal: hit.normal,
-        })
-    }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -270,7 +243,7 @@ pub struct FootPlacement<K> {
 
 impl<K: Copy + Eq> FootPlacement<K> {
     pub fn new(
-        rig: &MotionRig,
+        rig: &BindPose,
         settings: PlantSettings,
         chains: &[LegChain],
     ) -> Result<Self, AnimationError> {
@@ -295,7 +268,7 @@ impl<K: Copy + Eq> FootPlacement<K> {
             j = p;
         };
         let bind = |j| {
-            rig.bind_matrix(j)
+            rig.joint(j)
                 .map(|b| Mat4::from_cols_array_2d(&b))
                 .ok_or(Invalid("unknown foot joint"))
         };

@@ -1,7 +1,7 @@
 //! Pose-derived mass and bounded visual root motion. Neither changes
 //! controller position, root tracks, gameplay heading or event timing.
-use super::{AnimationError, PoseWorkspace, Skeleton};
-use crate::math::Vec3;
+use sashiko_animation::{AnimationError, PoseWorkspace, Skeleton};
+use sashiko_math::Vec3;
 use std::sync::Arc;
 
 /// A body part with its centre a fraction of the way from the first joint
@@ -102,7 +102,7 @@ impl RootOffset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::LocalBuffer;
+    use sashiko_animation::LocalBuffer;
 
     #[test]
     fn weighted_endpoints_follow_the_evaluated_hierarchy_and_root() {

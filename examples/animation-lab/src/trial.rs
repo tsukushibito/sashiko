@@ -3,7 +3,7 @@
 use crate::{RATE, Result, lab::Actor};
 use sashiko::{
     animation::{
-        FootSupport, FootTarget, LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits,
+        LocalBuffer, MotionWarp, PoseClip, RootMotion, WarpLimits, character::FootTarget, footing,
     },
     math::{Pose3, Rotation3, Vec3},
     physics::{Bodies, CapsuleMotor, PhysicsWorld},
@@ -189,7 +189,7 @@ impl<'a> Trial<'a> {
                     t == self.end || contacts[leg].contains(phase)
                 };
                 if planted {
-                    FootSupport::cast(world, point, 0.4, 0.4).map(FootTarget::Plant)
+                    footing::probe(world, point, 0.4, 0.4).map(FootTarget::Plant)
                 } else {
                     None
                 }

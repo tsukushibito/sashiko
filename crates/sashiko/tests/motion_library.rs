@@ -24,8 +24,8 @@ fn selected_captures_follow_distinct_human_and_quadruped_rest_lengths()
         let pos = |m: [[f32; 4]; 4]| Mat4::from_cols_array_2d(&m).w_axis.truncate();
         let foot = rig.joint(joint).unwrap();
         let parent = rig.skeleton().parents()[foot].unwrap();
-        let expected =
-            pos(rig.bind_matrix(parent).unwrap()).distance(pos(rig.bind_matrix(foot).unwrap()));
+        let expected = pos(rig.bind_pose().joint(parent).unwrap())
+            .distance(pos(rig.bind_pose().joint(foot).unwrap()));
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = -min;
         for action in set.names() {

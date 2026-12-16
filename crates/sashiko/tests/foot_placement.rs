@@ -1,9 +1,9 @@
 #![cfg(all(feature = "animation", feature = "physics"))]
 use sashiko::{
     animation::{
-        AnimationLibrary, FootContact, FootPlacement, FootSupport, FootTarget, LegChain, MotionSet,
-        PlantSettings, PoseWorkspace,
-        footing::{FootShape, FootTrack},
+        AnimationLibrary, MotionSet, PoseWorkspace,
+        character::{FootContact, FootPlacement, FootSupport, FootTarget, LegChain, PlantSettings},
+        footing::{self, FootShape, FootTrack},
     },
     math::{Pose3, Rotation3, Vec3},
     physics::{BodyKind, ColliderId, PhysicsWorld},
@@ -16,9 +16,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn a_single_curve_plants_the_shoe_only_on_its_own_rig() -> Result<()> {
     let (set, mut placement) = actor("traveller", &["leg_l"])?;
     let toe = set.endpoint("toe_l")?;
-    assert!(FootShape::new(set.rig(), toe, f32::NAN, 0.04).is_err());
-    assert!(FootShape::new(set.rig(), usize::MAX, 0.08, 0.04).is_err());
-    let shoe = FootShape::new(set.rig(), toe, 0.08, 0.04)?;
+    assert!(FootShape::new(set.rig().bind_pose(), toe, f32::NAN, 0.04).is_err());
+    assert!(FootShape::new(set.rig().bind_pose(), usize::MAX, 0.08, 0.04).is_err());
+    let shoe = FootShape::new(set.rig().bind_pose(), toe, 0.08, 0.04)?;
     let (other, _) = actor("traveller", &["leg_l"])?;
     let frame = Pose3::from_translation(Vec3::ZERO);
     assert!(
@@ -75,7 +75,7 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
             clip.sample_phase(phase.fract())?.evaluate(&mut pose)?;
             placement.advance(&mut pose, location, |i, sole| {
                 if contacts[i].contains(phase) {
-                    FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
+                    footing::probe(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
                 } else {
                     None
                 }
@@ -106,7 +106,7 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
     };
     let before = shin(&pose);
     placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-        FootSupport::cast(&world, sole, 0.1, 0.5).map(FootTarget::Plant)
+        footing::probe(&world, sole, 0.1, 0.5).map(FootTarget::Plant)
     })?;
     assert!(placement.feet().all(|f| f.limited));
     assert!((before - shin(&pose)).abs() < 1e-5);
@@ -124,11 +124,15 @@ fn actor(name: &str, legs: &[&str]) -> Result<(MotionSet, FootPlacement<Collider
             } else {
                 Vec3::Z
             };
-            Ok(LegChain::from_chain(set.rig(), set.chain(role)?, pole)?)
+            Ok(LegChain::from_chain(
+                set.rig().bind_pose(),
+                set.chain(role)?,
+                pole,
+            )?)
         })
         .collect::<Result<Vec<_>>>()?;
     let placement = FootPlacement::new(
-        set.rig(),
+        set.rig().bind_pose(),
         PlantSettings {
             pelvis: set.chain("body")?[0],
             max_shift: 0.16,
@@ -279,7 +283,7 @@ fn turning_pivots_a_loaded_shoe_in_place_only_after_the_angle_limit() -> Result<
     let mut centre = None;
     // A relaxed foot points outwards before the body starts turning.
     let toe_out = 0.38;
-    let [x, y, z, _] = set.rig().bind_matrix(ankle).unwrap()[0];
+    let [x, y, z, _] = set.rig().bind_pose().joint(ankle).unwrap()[0];
     let initial = Rotation3::from_axis_angle(Vec3::Y, toe_out)?.rotate_vector(Vec3::new(x, y, z));
     // Unwinding a small angle should keep the new pin, with no spring back.
     for (yaw, expected) in [(0., 0.), (0.3, 0.), (0.85, 0.3), (1.25, 0.7), (1., 0.7)] {
@@ -422,7 +426,7 @@ fn soles_remain_fixed_in_translating_and_turning_support_space_until_lift_off() 
                 .sample_at(tick, action.timeline().sample_rate())
                 .evaluate(&mut pose)?;
             placement.advance(&mut pose, player, |_, p| {
-                FootSupport::cast(&world, p, 0.4, 0.4).map(FootTarget::Plant)
+                footing::probe(&world, p, 0.4, 0.4).map(FootTarget::Plant)
             })?;
             assert_eq!(placement.feet().len(), legs.len());
             for (i, foot) in placement.feet().enumerate() {
@@ -437,7 +441,7 @@ fn soles_remain_fixed_in_translating_and_turning_support_space_until_lift_off() 
                 // Also check the actual corrected joint, independently of reported error.
                 let tip = *set.chain(legs[i])?.last().unwrap();
                 let [x, y, z, _] = pose.joint(tip).unwrap()[3];
-                let clearance = set.rig().bind_matrix(tip).unwrap()[3][1];
+                let clearance = set.rig().bind_pose().joint(tip).unwrap()[3][1];
                 let actual = player.transform_point(Vec3::new(x, y, z)) - Vec3::Y * clearance;
                 assert!((actual - expected).length() < 0.01);
             }
@@ -467,7 +471,7 @@ fn slope_tilts_body_within_limit_and_replaced_support_cannot_reuse_anchor() -> R
     for _ in 0..15 {
         set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
         placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-            FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
+            footing::probe(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
         })?;
     }
     assert!((0.18..0.221).contains(&placement.body_tilt()));
@@ -480,7 +484,7 @@ fn slope_tilts_body_within_limit_and_replaced_support_cannot_reuse_anchor() -> R
     )?;
     set.clip("idle")?.sample_phase(0.)?.evaluate(&mut pose)?;
     placement.advance(&mut pose, Pose3::IDENTITY, |_, sole| {
-        FootSupport::cast(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
+        footing::probe(&world, sole, 0.4, 0.4).map(FootTarget::Plant)
     })?;
     assert!(
         placement
