@@ -233,8 +233,7 @@ mod tests {
         mesh::{MeshCapacity, MeshData, Meshes},
         pbr::{PbrVertex, Projection, ShadowCapsule, ShadowProxy, ViewInput},
         pipeline::SceneAssets,
-        unlit_forward::IDENTITY,
-        view::ViewId,
+        view::{IDENTITY, ViewId},
     };
 
     #[test]

@@ -3,7 +3,6 @@ use sashiko_renderer_core::graph::{
     SampleCount, StoreOp,
 };
 
-pub(crate) const SHADOW_IMAGES: [&str; 4] = ["cascade_0", "cascade_1", "cascade_2", "cascade_3"];
 /// Add Forward attachment operations and caller-provided Raster draws.
 ///
 /// Return single-sample HDR and, at 1×, single-sample depth. Under 4× MSAA

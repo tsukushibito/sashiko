@@ -3,12 +3,10 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{LocalLight, PbrVertex, Projection, Transform, ViewInput},
-    pipeline::{
-        CameraGroup, GeometryPrograms, RendererSetup, SceneAssets, StandardConfig, Technique,
-    },
+    pipeline::{CameraGroup, RendererSetup, SceneAssets, StandardConfig},
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeLimits};
 

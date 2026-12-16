@@ -11,8 +11,9 @@ use sashiko_renderer::{
         pbr::PbrShaderAssets,
         virtual_shadow::VirtualShadowPrograms,
     },
-    pipeline::{GeometryPrograms, SceneAssets, StandardConfig, Technique},
+    pipeline::{SceneAssets, StandardConfig},
     shader_assets::ShaderFormat,
+    techniques::{GeometryPrograms, Technique},
 };
 use std::path::Path;
 

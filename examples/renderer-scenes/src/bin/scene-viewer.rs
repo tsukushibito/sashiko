@@ -1,5 +1,5 @@
 use sashiko_asset::scene::SceneLoad;
-use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig, pipeline::Technique};
+use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig, techniques::Technique};
 use setup::Display;
 use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 

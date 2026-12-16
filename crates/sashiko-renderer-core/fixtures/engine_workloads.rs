@@ -1,6 +1,9 @@
 //! Shared executable acceptance scenarios. GPU creation is always explicit.
 
-use sashiko_renderer::unlit_forward::{Draw, FrameSnapshot, IDENTITY, View};
+use sashiko_renderer::{
+    techniques::unlit::{Draw, FrameSnapshot, View},
+    view::IDENTITY,
+};
 #[path = "image_transform.rs"]
 mod image_transform;
 use image_transform::Transform;
@@ -12,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sashiko_renderer::unlit_forward::{self, ForwardConfig};
+use sashiko_renderer::techniques::unlit::{self, ForwardConfig};
 use sashiko_renderer_core::{
     GpuTiming,
     geometry::{MeshCapacity, MeshHandle, MeshRegistry, SnapshotPool},
@@ -209,7 +212,7 @@ impl Driver {
         let mut prepared = self.renderer.begin_graph()?;
         let inputs = self.renderer.connect_snapshot(&mut prepared, snapshot)?;
         let view = snapshot.view();
-        let scene = unlit_forward::forward(
+        let scene = unlit::forward(
             &mut prepared.graph,
             if snapshot.draw_count() == 0 {
                 "view clear"

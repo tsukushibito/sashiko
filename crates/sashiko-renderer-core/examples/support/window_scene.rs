@@ -1,6 +1,6 @@
 //! Application-owned scene declarations shared by both windowed backends.
 
-use sashiko_renderer::unlit_forward;
+use sashiko_renderer::techniques::unlit;
 use sashiko_renderer_core::{
     graph::{
         Attachment, BufferDesc, BufferHandle, Graph, GraphCapacity, GraphError, ImageDesc,
@@ -130,11 +130,11 @@ pub fn build(
     let color_desc = ImageDesc::rgba8(extent.0, extent.1);
     let color = match composition {
         Composition::Standard => {
-            unlit_forward::forward(
+            unlit::forward(
                 graph,
                 "standard forward scene",
                 draws,
-                unlit_forward::ForwardConfig {
+                unlit::ForwardConfig {
                     color: color_desc,
                     clear_color: CLEAR,
                     depth: true,

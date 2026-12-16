@@ -1,6 +1,8 @@
-use sashiko_renderer::unlit_forward::FrameSnapshot;
-use sashiko_renderer::unlit_forward::snapshot::build_graph;
-use sashiko_renderer::unlit_forward::{Draw, IDENTITY, Vertex, View, mesh_data};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, FrameSnapshot, View, snapshot::build_graph},
+    view::IDENTITY,
+};
 use sashiko_renderer_core::geometry::{
     GeometryData, MeshCapacity, MeshErrorKind, MeshRegistry, SnapshotPool,
 };

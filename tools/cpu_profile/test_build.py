@@ -35,7 +35,7 @@ class BuildTests(unittest.TestCase):
 
     def test_renderer_example_archive_binds_its_pipeline_dependency(self):
         snapshot = source_snapshot()
-        self.assertIn("crates/sashiko-renderer/src/unlit_forward.rs", snapshot)
+        self.assertIn("crates/sashiko-renderer/src/techniques/unlit.rs", snapshot)
 
     def test_shipping_features_reject_direct_diagnostics(self):
         self.assertEqual(parse_features("vulkan,d3d12 vulkan,presentation"),

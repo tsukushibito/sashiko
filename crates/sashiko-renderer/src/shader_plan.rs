@@ -17,9 +17,9 @@ use crate::{
         visibility::VisibilityProgram,
         vt::FeedbackProgram,
     },
-    pbr::{CameraStorage, Config, SceneLimits, ShadowSettings},
-    pipeline::{GeometryPipeline, GeometryPrograms, Technique},
+    pbr::{SceneLimits, ShadowSettings},
     shader_assets::{FROXEL_VFX_MODULES, ShaderFormat, VFX_MODULES, reviewed_digest},
+    techniques::{CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, Technique},
     world::WorldPrograms,
 };
 use serde::Deserialize;
@@ -92,7 +92,7 @@ impl GeometrySettings {
             }
             let pipeline = GeometryPipeline::new(
                 programs,
-                Config {
+                PbrConfig {
                     shader_assets: Default::default(),
                     extent: [16, 16],
                     clear_color: [0.; 4],

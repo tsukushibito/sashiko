@@ -15,8 +15,9 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{froxel::*, output::SdrOutput},
     pbr::{LocalLight, PbrVertex, PointLight, Projection, SpotLight, Transform, ViewInput},
-    pipeline::{GeometryPrograms, SceneAssets, SceneInput, StandardConfig, Technique},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
     view::{CameraView, ViewId},
 };
 use std::time::Duration;

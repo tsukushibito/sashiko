@@ -727,8 +727,7 @@ mod tests {
     use super::*;
     use crate::{
         material::UnlitParams,
-        mesh::{MeshCapacity, MeshData},
-        unlit_forward::Vertex,
+        mesh::{MeshCapacity, MeshData, unlit::Vertex},
     };
 
     fn triangle() -> Result<MeshData, GraphError> {

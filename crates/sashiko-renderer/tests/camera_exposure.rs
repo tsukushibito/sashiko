@@ -16,8 +16,7 @@ use sashiko_renderer::{
     pbr::{PbrVertex, Projection, ViewInput},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use std::time::Duration;
 #[path = "../examples/support/validation.rs"]
@@ -27,8 +26,8 @@ mod validation;
 /// a particular histogram implementation. The red HUD patch is display-linear.
 fn response(backend: RuntimeConfig) -> PipelineResult<()> {
     for technique in [
-        sashiko_renderer::pipeline::Technique::Forward,
-        sashiko_renderer::pipeline::Technique::Deferred,
+        sashiko_renderer::techniques::Technique::Forward,
+        sashiko_renderer::techniques::Technique::Deferred,
     ] {
         check_camera(backend, technique)?;
     }
@@ -37,7 +36,7 @@ fn response(backend: RuntimeConfig) -> PipelineResult<()> {
 
 fn check_camera(
     backend: RuntimeConfig,
-    technique: sashiko_renderer::pipeline::Technique,
+    technique: sashiko_renderer::techniques::Technique,
 ) -> PipelineResult<()> {
     let extent = [32, 32];
     let camera = CameraView {
@@ -95,7 +94,7 @@ fn check_camera(
     config.display = Some(Default::default());
     let format = backend.shader_format();
     let programs =
-        sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, |name| {
+        sashiko_renderer::techniques::GeometryPrograms::import(technique, format, false, |name| {
             Ok(std::fs::read(
                 output_assets::root()
                     .join(format.asset_directory())
@@ -237,7 +236,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
     use sashiko_renderer::{
         passes::{post::*, temporal},
         pbr::Transform,
-        pipeline::Technique,
+        techniques::Technique,
     };
     for technique in [
         Technique::Forward,
@@ -295,7 +294,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
             )?)
         };
         let programs =
-            sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, read)?;
+            sashiko_renderer::techniques::GeometryPrograms::import(technique, format, false, read)?;
         let motion = read(temporal::MOTION_MODULE)?;
         let temporal = if upscale {
             use temporal::TemporalQuality;

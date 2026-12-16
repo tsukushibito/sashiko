@@ -1,8 +1,7 @@
 //! An unlit Forward recipe assembled from the common raster passes.
 
 mod input;
-pub use crate::mesh::unlit::{Vertex, mesh_data};
-pub use input::{Draw, FrameSnapshot, IDENTITY, Matrix4, View};
+pub use input::{Draw, FrameSnapshot, View};
 pub mod snapshot;
 
 use std::borrow::Borrow;

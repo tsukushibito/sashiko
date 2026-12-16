@@ -11,6 +11,7 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::DdgiView,
     pipeline::*,
+    techniques::{GeometryPrograms, Technique},
 };
 const VIEW: [u32; 2] = [576, 444];
 const PROBES: usize = 34 * 16 * 22;

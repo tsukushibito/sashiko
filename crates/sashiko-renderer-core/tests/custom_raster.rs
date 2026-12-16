@@ -328,11 +328,11 @@ mod native {
     ) -> (CompiledGraph, BufferHandle, ImageHandle, PassHandle) {
         let mut graph = pool.begin().unwrap();
         let inputs = fixture::inputs(&mut graph, 2);
-        let scene = sashiko_renderer::unlit_forward::forward(
+        let scene = sashiko_renderer::techniques::unlit::forward(
             &mut graph,
             "pending input base",
             inputs.opaque,
-            sashiko_renderer::unlit_forward::ForwardConfig {
+            sashiko_renderer::techniques::unlit::ForwardConfig {
                 color: fixture::hdr(),
                 clear_color: [0.25, 0.5, 0.75, 1.0],
                 depth: true,

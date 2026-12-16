@@ -6,8 +6,7 @@ use sashiko_renderer::{
     pbr::{PbrVertex, Projection, ViewInput},
     pipeline::{RendererSetup, SceneAssets},
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{
     graph::{GraphPool, ImageDesc},

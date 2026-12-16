@@ -1,20 +1,10 @@
 //! Immutable inputs for the vertex-color Forward recipe.
+use crate::view::Matrix4;
 use sashiko_renderer_core::geometry::{
     MeshError, MeshHandle, MeshRegistry, MeshSnapshot, SnapshotPool,
 };
 use sashiko_renderer_core::graph::RasterParameters;
 use sashiko_renderer_core::program::ManagedRasterProgram;
-
-/// Four columns, each containing four rows. Vectors are column vectors.
-/// `clip_from_world * world_from_model` transforms a local vertex to clip space.
-pub type Matrix4 = [[f32; 4]; 4];
-
-pub const IDENTITY: Matrix4 = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-];
 
 /// A complete offscreen view. Clip depth is 0..W; viewport height is positive.
 /// Projection/handedness are chosen by the caller through `clip_from_world`.

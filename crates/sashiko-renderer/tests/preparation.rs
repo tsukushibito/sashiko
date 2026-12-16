@@ -6,7 +6,7 @@ use sashiko_renderer::{
         pbr::deferred,
     },
     pbr::VIEW_BYTES,
-    unlit_forward::{ForwardConfig, PreparedForward},
+    techniques::unlit::{ForwardConfig, PreparedForward},
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation};
 use sashiko_renderer_core::graph::{

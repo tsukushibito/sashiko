@@ -8,7 +8,7 @@ use sashiko_renderer::{
     mesh::Mesh,
     passes::vt::{FeedbackDraw, FeedbackProgram, FeedbackRaster, FeedbackTarget},
     pbr::{Bounds, PbrVertex, Projection, Transform, ViewInput},
-    unlit_forward::IDENTITY,
+    view::IDENTITY,
 };
 use std::{num::NonZeroUsize, path::Path, time::Duration};
 

@@ -10,8 +10,7 @@ use sashiko_renderer::{
     pbr::{BakedLighting, PbrVertex, Projection, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sha2::{Digest, Sha256};
 use std::time::Duration;

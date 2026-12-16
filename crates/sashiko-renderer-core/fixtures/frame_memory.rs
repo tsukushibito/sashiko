@@ -1,9 +1,13 @@
 //! Fixed-storage measurement driver. Report construction is outside the window.
 
 use super::image_transform::{self, Transform};
-use sashiko_renderer::unlit_forward::{Draw, FrameSnapshot, IDENTITY, Vertex, View, mesh_data};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, FrameSnapshot, View},
+    view::IDENTITY,
+};
 
-use sashiko_renderer::unlit_forward;
+use sashiko_renderer::techniques::unlit;
 use sashiko_renderer_core::geometry::{MeshCapacity, MeshErrorKind, MeshRegistry, SnapshotPool};
 use sashiko_renderer_core::graph::{
     Access, AccessKind, AccessPurpose, AccessRange, Attachment, Binding, BufferDesc, CompiledGraph,
@@ -148,11 +152,11 @@ fn cpu_frames(
         let graph = phase(&mut phases[1], || {
             let mut graph = pool.begin().unwrap();
             let inputs = captured.connect_graph(&mut graph).unwrap();
-            let scene = unlit_forward::forward(
+            let scene = unlit::forward(
                 &mut graph,
                 "memory forward",
                 inputs.draws(),
-                unlit_forward::ForwardConfig {
+                unlit::ForwardConfig {
                     color: ImageDesc::rgba8(16, 16),
                     clear_color: view.clear_color,
                     depth: frame.is_multiple_of(2),

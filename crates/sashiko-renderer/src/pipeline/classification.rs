@@ -163,7 +163,8 @@ mod tests {
     use super::*;
     use crate::{
         material::{MaterialFactors, PbrParams},
-        unlit_forward::IDENTITY,
+        pbr::Projection,
+        view::IDENTITY,
     };
     use sashiko_renderer_core::{
         graph::{BufferDesc, GraphPool, ImageDesc},

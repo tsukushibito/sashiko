@@ -1,8 +1,8 @@
 //! Deterministic draw-count workloads; input generation is outside frame timing.
 
 #[cfg(test)]
-use sashiko_renderer::unlit_forward::FrameSnapshot;
-use sashiko_renderer::unlit_forward::{Draw, IDENTITY};
+use sashiko_renderer::techniques::unlit::FrameSnapshot;
+use sashiko_renderer::{techniques::unlit::Draw, view::IDENTITY};
 use sashiko_renderer_core::geometry::MeshHandle;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,7 +134,7 @@ pub(super) fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_renderer::unlit_forward::{self, ForwardConfig};
+    use sashiko_renderer::techniques::unlit::{self, ForwardConfig};
     use sashiko_renderer_core::{
         geometry::{MeshCapacity, MeshRegistry, SnapshotPool},
         graph::{GraphCapacity, GraphPool, ImageDesc},
@@ -208,7 +208,7 @@ mod tests {
             let snapshot = FrameSnapshot::capture(&assets, &snapshots, &view, &distinct).unwrap();
             let mut graph = graph_pool.begin().unwrap();
             let inputs = snapshot.connect_graph(&mut graph).unwrap();
-            let scene = unlit_forward::forward(
+            let scene = unlit::forward(
                 &mut graph,
                 "distinct mesh draw order",
                 inputs.draws(),

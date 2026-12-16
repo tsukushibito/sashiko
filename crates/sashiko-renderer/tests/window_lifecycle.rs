@@ -16,8 +16,7 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, Meshes},
     pbr::{Projection, ViewInput},
     pipeline::{AssetPreparation, SceneAssets, SceneInput},
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{PresentOutcome, runtime::RuntimeConfig};
 use std::{

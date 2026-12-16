@@ -9,7 +9,7 @@ use sashiko_renderer::{
         DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPass, DdgiPlacement,
         DdgiTracking, DdgiVolume, PreparedDdgi,
     },
-    unlit_forward::IDENTITY,
+    view::IDENTITY,
 };
 use std::{error::Error, time::Duration};
 

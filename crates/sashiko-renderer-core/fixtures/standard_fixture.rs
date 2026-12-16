@@ -3,7 +3,7 @@
 
 use super::compute_fixture as compute;
 pub use compute::{Expected, HEIGHT, IMAGE_BYTES, PIXELS, READBACKS, Readback, WIDTH, hdr};
-use sashiko_renderer::{passes, unlit_forward};
+use sashiko_renderer::{passes, techniques::unlit};
 use sashiko_renderer_core::graph::{
     Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphCapacity,
     GraphPool, ImageDesc, ImageHandle, LoadOp, RasterDraw, RasterParameters, StoreOp,
@@ -303,23 +303,22 @@ pub fn build(pool: &mut GraphPool, frame: usize) -> (Graph, Expected) {
 pub fn append(graph: &mut Graph, frame: usize) -> Expected {
     let draws = draws(graph, frame);
     let draws = &draws[..draw_count(frame)];
-    let settings = unlit_forward::ForwardConfig {
+    let settings = unlit::ForwardConfig {
         color: hdr(),
         clear_color: [-0.25, 0.5, 1.0, 1.0],
         depth: false,
     };
     let inputs = post_inputs(graph, frame);
-    let direct = unlit_forward::forward(graph, "standard direct route", draws, settings).unwrap();
-    let identity =
-        unlit_forward::forward(graph, "standard identity route", draws, settings).unwrap();
+    let direct = unlit::forward(graph, "standard direct route", draws, settings).unwrap();
+    let identity = unlit::forward(graph, "standard identity route", draws, settings).unwrap();
     let identity_color = post(graph, identity.color, inputs, PostMode::Disabled);
     assert_eq!(identity_color, identity.color);
     let mode = post_mode(frame);
-    let scene = unlit_forward::forward(
+    let scene = unlit::forward(
         graph,
         "standard consumer post route",
         draws,
-        unlit_forward::ForwardConfig {
+        unlit::ForwardConfig {
             depth: frame.is_multiple_of(2),
             ..settings
         },

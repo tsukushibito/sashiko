@@ -8,12 +8,11 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::{self, LocalLight, PointLight, Transform},
     pipeline::{
-        AssetPreparation, CameraGroup, GeometryPrograms, RendererSetup, SceneAssets, SceneInput,
-        StandardConfig, Technique,
+        AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig,
     },
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{path::Path, time::Duration};

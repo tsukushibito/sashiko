@@ -13,7 +13,8 @@ use sashiko_renderer::{
         vulkan::ValidationMode,
     },
     passes::picking::PickPrograms,
-    pipeline::{CameraGroup, GeometryPrograms, RendererSetup, SceneRenderer, StandardConfig},
+    pipeline::{CameraGroup, RendererSetup, SceneRenderer, StandardConfig},
+    techniques::GeometryPrograms,
     view::CameraView,
 };
 use std::time::Duration;

@@ -24,9 +24,8 @@ use sashiko_renderer::{
     },
     passes::pbr::PbrShaderAssets,
     pbr::{Bounds, ShadowSettings, Sun},
-    pipeline::{
-        CameraGroup, GeometryPrograms, RendererSetup, SceneInput, SceneRenderer, StandardConfig,
-    },
+    pipeline::{CameraGroup, RendererSetup, SceneInput, SceneRenderer, StandardConfig},
+    techniques::GeometryPrograms,
     view::CameraView,
 };
 use serde::{Deserialize, Serialize};

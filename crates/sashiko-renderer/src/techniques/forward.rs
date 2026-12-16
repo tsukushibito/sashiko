@@ -14,22 +14,22 @@ use crate::{
         output::OutputImages,
         pbr::{ForwardPass, ForwardPrograms, TransformTechnique},
     },
-    pbr::{
-        Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
-        Sun, ViewInput,
+    pbr::{Bounds, Environment, PreparedView, SceneLimits, Sun, ViewInput},
+    techniques::{
+        FrameImages, PbrDrawInput, SceneImages,
         scene::{DrawMode, PreparedScene},
     },
 };
 
-use crate::pbr::Config;
-pub use crate::pbr::raster::add_scene_passes;
+use super::PbrConfig;
+pub use super::raster::add_scene_passes;
 
 /// Prepared Forward programs, frame capacity and PBR scratch.
 pub struct Prepared {
     pub(crate) common: PreparedScene,
 }
 
-pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphError> {
+pub fn prepare(config: PbrConfig, limits: SceneLimits) -> Result<Prepared, GraphError> {
     prepare_variant(
         config,
         limits,
@@ -40,7 +40,7 @@ pub fn prepare(config: Config, limits: SceneLimits) -> Result<Prepared, GraphErr
 
 /// Prepare Forward 1× with custom programs for ordinary indexed draws.
 pub fn prepare_with_programs(
-    config: Config,
+    config: PbrConfig,
     limits: SceneLimits,
     programs: ForwardPrograms,
 ) -> Result<Prepared, GraphError> {
@@ -60,7 +60,7 @@ pub fn prepare_with_programs(
 }
 
 fn prepare_variant(
-    config: Config,
+    config: PbrConfig,
     limits: SceneLimits,
     programs: ForwardPrograms,
     mode: DrawMode,
@@ -140,7 +140,7 @@ impl Prepared {
         graph: &mut Graph,
         frame: PbrDrawInput<'_>,
     ) -> Result<SceneImages, GraphError> {
-        let Config {
+        let PbrConfig {
             extent,
             clear_color,
             samples,
@@ -153,7 +153,7 @@ impl Prepared {
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
         self.common.add_scene_using(graph, frame, |graph, scene| {
-            crate::pbr::raster::add_forward_passes(
+            crate::techniques::raster::add_forward_passes(
                 graph,
                 extent,
                 clear_color,

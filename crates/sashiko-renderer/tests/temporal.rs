@@ -101,7 +101,7 @@ fn reconstruction_checks_raster_output_and_retained_frame_independently() -> Res
         assert!(TemporalArchive::new(older, view, view, view, value).is_err());
     }
     let ortho = ViewInput::new(
-        sashiko_renderer::unlit_forward::IDENTITY,
+        sashiko_renderer::view::IDENTITY,
         [0., 0., -1.],
         [0., 0., 1.],
         [1., 2.],

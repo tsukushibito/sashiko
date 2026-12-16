@@ -14,11 +14,11 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
+    pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use std::{path::Path, time::Duration};
 const VIEW: [u32; 2] = [24, 16];

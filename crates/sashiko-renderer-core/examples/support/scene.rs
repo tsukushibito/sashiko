@@ -1,7 +1,11 @@
 //! The same small scene and external Graph extension for headless and display.
 
 use super::image_transform::{self, Transform};
-use sashiko_renderer::unlit_forward::{Draw, IDENTITY, Vertex, View, mesh_data};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, View},
+    view::IDENTITY,
+};
 
 use sashiko_renderer_core::{
     geometry::{GeometryData, MeshHandle},

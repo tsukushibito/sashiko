@@ -14,10 +14,10 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::output::SdrOutput,
     pbr::{PbrVertex, Projection, Sun, ViewInput},
-    pipeline::{GeometryPrograms, SceneAssets, SceneInput, StandardConfig, Technique},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
     world::{BLOCK_SIZE, Material, Plant, Visibility, WorldPage, WorldPrograms, WorldView},
 };
 use std::time::Duration;

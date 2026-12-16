@@ -9,11 +9,11 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{PbrVertex, SurfaceLightmapIndex, SurfacePageRecord},
+    pbr::{PbrVertex, Projection, Sun, SurfaceLightmapIndex, SurfacePageRecord, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use std::path::Path;
 

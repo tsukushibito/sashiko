@@ -4,9 +4,10 @@ use crate::{
     canvas::{self, Layer},
     passes::output::{self, SdrOutput},
     pipeline::{
-        CameraGroup, FramePrograms, GeometryPrograms, PreparedSetup, RendererSetup, SceneAssets,
-        SceneFrame, SceneInput, SceneRenderer, StandardConfig,
+        CameraGroup, FramePrograms, PreparedSetup, RendererSetup, SceneAssets, SceneFrame,
+        SceneInput, SceneRenderer, StandardConfig,
     },
+    techniques::GeometryPrograms,
     view::CameraView,
 };
 use sashiko_renderer_core::{

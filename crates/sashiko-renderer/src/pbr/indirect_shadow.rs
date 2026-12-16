@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn offscreen_caster_is_retained_when_its_influence_reaches_the_view() {
-        let matrix = crate::unlit_forward::IDENTITY;
+        let matrix = crate::view::IDENTITY;
         let caster = |x| ShadowCapsule::new([x, 0., 0.5], [x, 0.1, 0.5], 0.05).unwrap();
         assert_eq!(tile_bounds(caster(1.15), &matrix).unwrap()[1][0], GRID - 1);
         assert!(tile_bounds(caster(1.5), &matrix).is_none());
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn tile_lists_match_all_active_capsules_across_word_boundaries() {
         let volume = BakedLighting::uniform([[1.; 3]]).unwrap();
-        let matrix = crate::unlit_forward::IDENTITY;
+        let matrix = crate::view::IDENTITY;
         for size in [0, 1, 16, 17, 33, 256] {
             let capsules: Vec<_> = (0..size)
                 .map(|i| {
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn only_contributing_capsules_consume_capacity_and_a_failed_view_can_retry() {
         let volume = BakedLighting::uniform([[1.; 3]]).unwrap();
-        let matrix = crate::unlit_forward::IDENTITY;
+        let matrix = crate::view::IDENTITY;
         let mut workspace = Workspace::new(1, None).unwrap();
         let sphere = |z| ShadowCapsule::new([0.5, 0.5, z], [0.5, 0.5, z], 0.01).unwrap();
         let mut encode = |capsules: &[ShadowCapsule]| {
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn perspective_culling_distinguishes_behind_eye_from_eye_plane_crossings() {
-        let mut matrix = crate::unlit_forward::IDENTITY;
+        let mut matrix = crate::view::IDENTITY;
         matrix[2][3] = 1.0;
         matrix[3][3] = 0.0;
         let sphere = |z| ShadowCapsule::new([0.0, 0.0, z], [0.0, 0.0, z], 0.1).unwrap();

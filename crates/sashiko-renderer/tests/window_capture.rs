@@ -19,9 +19,9 @@ use sashiko_renderer::{
     canvas::{Layer, Paint},
     material::Materials,
     mesh::{MeshCapacity, Meshes},
-    pipeline::{Projection, SceneAssets, SceneInput, StandardConfig, ViewInput},
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    pbr::{Projection, ViewInput},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{
     PresentOutcome,

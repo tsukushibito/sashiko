@@ -3,10 +3,10 @@ use sashiko_renderer::{
     PipelineResult,
     material::Materials,
     mesh::{MeshCapacity, Meshes},
+    pbr::{Projection, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId, ViewImages},
+    view::{CameraView, IDENTITY, ViewId, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

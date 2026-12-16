@@ -2,11 +2,12 @@
 use sashiko_renderer::{
     PipelineResult,
     material::{Materials, UnlitParams},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
+    pbr::{Projection, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::{IDENTITY, Vertex},
-    view::{CameraView, ViewId},
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::time::Duration;

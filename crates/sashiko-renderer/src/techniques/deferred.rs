@@ -17,14 +17,14 @@ use crate::{
             shadow_program,
         },
     },
-    pbr::{
-        Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
-        Sun, ViewInput,
+    pbr::{Bounds, Environment, PreparedView, SceneLimits, Sun, ViewInput},
+    techniques::{
+        FrameImages, PbrDrawInput, SceneImages,
         scene::{DrawMode, PreparedScene},
     },
 };
 
-use crate::pbr::Config;
+use super::PbrConfig;
 
 /// Prepared Deferred programs, frame capacities and PBR scratch.
 pub struct Prepared {
@@ -36,7 +36,7 @@ pub struct Prepared {
 /// depth. Opaque and alpha-mask draws contribute material data. Transparent
 /// draws retain caller order in a later Forward pass.
 pub fn prepare(
-    config: Config,
+    config: PbrConfig,
     limits: SceneLimits,
     shaders: DeferredPrograms,
 ) -> Result<Prepared, GraphError> {

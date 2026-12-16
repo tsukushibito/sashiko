@@ -11,7 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
 mod meshlets;
 mod skin;
-pub(crate) mod unlit;
+pub mod unlit;
 pub(crate) use meshlets::ShadowMeshlet;
 pub use meshlets::ShadowPartition;
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]

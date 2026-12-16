@@ -1,7 +1,6 @@
 //! Preparation and reuse of the standard PBR fallback images.
 
-use crate::AssetPrepareError;
-use crate::material::MaterialTextures;
+use crate::{AssetPrepareError, material::MaterialTextures};
 use sashiko_renderer_core::graph::{GraphCapacity, GraphPool, ImageHandle};
 use sashiko_renderer_core::runtime::{ExecutionError, FrameId, Runtime};
 use sashiko_renderer_core::{
@@ -10,7 +9,7 @@ use sashiko_renderer_core::{
 };
 
 use super::{
-    Config, Environment, UnshadowedView,
+    Environment, UnshadowedView,
     unshadowed::{NAME as SHADOW_NAME, desc as shadow_desc},
 };
 
@@ -50,7 +49,7 @@ fn material_descriptions() -> [ImageDesc; 5] {
 }
 
 /// Which images to share across standard PBR views. Use
-/// [`Self::for_recipe`] for scenes using the standard material or IBL defaults.
+/// [`crate::techniques::PbrConfig::defaults`] for scenes using the standard material or IBL defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Defaults {
     /// Fallback material maps and a disabled IBL environment.
@@ -62,14 +61,6 @@ pub enum Defaults {
 }
 
 impl Defaults {
-    pub const fn for_recipe(config: &Config) -> Self {
-        if config.shadows.is_some() {
-            Self::Materials
-        } else {
-            Self::MaterialsAndUnshadowed
-        }
-    }
-
     const fn materials(self) -> bool {
         matches!(self, Self::Materials | Self::MaterialsAndUnshadowed)
     }

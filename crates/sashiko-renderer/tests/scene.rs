@@ -1,10 +1,8 @@
-use sashiko_renderer::scene::Scene;
 use sashiko_renderer::{
     material::{Materials, PbrParams, UnlitParams},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::Transform,
-    scene::RenderObject,
-    unlit_forward::Vertex,
+    scene::{RenderObject, Scene},
 };
 
 #[test]

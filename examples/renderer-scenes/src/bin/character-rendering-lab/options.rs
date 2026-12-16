@@ -4,7 +4,7 @@ use sashiko_renderer::{
     PipelineResult,
     core::runtime::RuntimeConfig,
     pbr::{LocalLight, PointLight},
-    pipeline::Technique,
+    techniques::Technique,
 };
 use std::path::PathBuf;
 

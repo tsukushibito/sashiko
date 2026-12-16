@@ -8,12 +8,10 @@ use sashiko_renderer::{
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
     },
     pbr,
-    pipeline::{
-        CameraGroup, GeometryPrograms, RendererSetup, SceneAssets, SceneInput, StandardConfig,
-    },
+    pipeline::{CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{path::Path, time::Duration};

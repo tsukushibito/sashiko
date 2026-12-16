@@ -1,19 +1,21 @@
-use sashiko_renderer::pipeline;
 use std::num::NonZeroUsize;
 
-use sashiko_renderer::material::{
-    AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform,
-};
-use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
-use sashiko_renderer::pbr::{
-    self, Bounds, CASCADE_COUNT, CameraStorage, Defaults, Draw, Environment, IndexedDraw,
-    PbrDrawInput, PreparedView, Projection, SceneLimits, ShadowHistory, ShadowKey, ShadowSettings,
-    ShadowSource, Sun, SunShadows, Transform, VIEW_BYTES, ViewInput,
-};
 use sashiko_renderer::{
-    passes::pbr::{ForwardPrograms, add_shadow_pass},
-    pbr::Config,
-    pbr_forward::{Prepared, prepare, prepare_with_programs},
+    material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
+    passes::{
+        output::{OutputPrograms, SdrOutput},
+        pbr::{ForwardPrograms, add_shadow_pass},
+    },
+    pbr::{
+        self, Bounds, CASCADE_COUNT, Defaults, Draw, Environment, IndexedDraw, PreparedView,
+        Projection, SceneLimits, ShadowHistory, ShadowKey, ShadowSettings, ShadowSource, Sun,
+        Transform, VIEW_BYTES, ViewInput,
+    },
+    techniques::{
+        CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, PbrDrawInput, SunShadows,
+        Technique,
+        forward::{Prepared, prepare, prepare_with_programs},
+    },
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation, ResourceClass};
 use sashiko_renderer_core::geometry::GeometryData;
@@ -27,8 +29,8 @@ use sashiko_renderer_core::program::SamplerDescriptor;
 const EXTENT: [u32; 2] = [7, 5];
 const SHADOW_SIZE: u32 = 16;
 
-fn config() -> Config {
-    Config {
+fn config() -> PbrConfig {
+    PbrConfig {
         shader_assets: Default::default(),
         extent: EXTENT,
         clear_color: [0.1, 0.2, 0.3, 1.0],
@@ -198,7 +200,7 @@ fn inputs(recipe: &Prepared, graph: &mut Graph) -> (PreparedView, GraphMaterial,
 #[test]
 fn disabled_shadows_omit_maps_and_reject_cascade_inputs() {
     let mut recipe = prepare(
-        Config {
+        PbrConfig {
             shadows: None,
             ..config()
         },
@@ -276,24 +278,22 @@ fn disabled_shadows_omit_maps_and_reject_cascade_inputs() {
 
 #[test]
 fn forward_plus_without_local_lights_does_not_read_or_reserve_the_tile_kernel() {
-    let programs = pipeline::GeometryPrograms::import(
-        pbr::Technique::ForwardPlus,
+    let programs = GeometryPrograms::import(
+        Technique::ForwardPlus,
         sashiko_renderer::shader_assets::ShaderFormat::SpirV,
         false,
         |name| panic!("unexpected shader read: {name}"),
     )
     .unwrap();
-    let recipe = pipeline::GeometryPipeline::new(programs.clone(), config(), limits()).unwrap();
+    let recipe = GeometryPipeline::new(programs.clone(), config(), limits()).unwrap();
     assert!(recipe.preparation().working_set().compute.is_empty());
     let lit = SceneLimits {
         max_local_lights: 1,
         ..limits()
     };
-    assert!(pipeline::GeometryPipeline::new(programs, config(), lit).is_err());
-    let automatic =
-        pipeline::GeometryPipeline::new(pipeline::GeometryPrograms::default(), config(), lit)
-            .unwrap();
-    assert_eq!(automatic.technique(), pbr::Technique::ForwardPlus);
+    assert!(GeometryPipeline::new(programs, config(), lit).is_err());
+    let automatic = GeometryPipeline::new(GeometryPrograms::default(), config(), lit).unwrap();
+    assert_eq!(automatic.technique(), Technique::ForwardPlus);
     assert!(!automatic.preparation().working_set().compute.is_empty());
 }
 
@@ -305,12 +305,12 @@ fn standard_techniques_accept_point_lights_and_share_output() {
             .unwrap(),
     ); 65];
     for technique in [
-        pbr::Technique::Forward,
-        pbr::Technique::ForwardPlus,
-        pbr::Technique::Deferred,
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
     ] {
-        let mut prepared = pipeline::GeometryPipeline::new(
-            pipeline::GeometryPrograms::metadata(technique, true),
+        let mut prepared = GeometryPipeline::new(
+            GeometryPrograms::metadata(technique, true),
             config(),
             SceneLimits {
                 max_shadowed_rect_lights: 0,
@@ -351,7 +351,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         let names = || graph.ordered_pass_names();
         assert_eq!(
             names().any(|name| name == "Forward+ tile light masks"),
-            technique == pbr::Technique::ForwardPlus,
+            technique == Technique::ForwardPlus,
         );
         assert_eq!(
             names().filter(|name| *name == "pbr camera upload").count(),
@@ -535,7 +535,7 @@ fn rejected_workload_does_not_consume_graph_or_recipe_scratch() {
 fn hdr_only_preparation_does_not_reserve_output_images_or_programs() {
     let standard = recipe();
     let mut hdr_only = prepare(
-        Config {
+        PbrConfig {
             output: None,
             ..config()
         },
@@ -672,7 +672,7 @@ fn invalid_exposure_is_rejected_before_scene_declarations() {
 #[test]
 fn msaa_resolves_empty_opaque_batches_and_transparent_batches_without_depth_output() {
     let mut recipe = prepare(
-        Config {
+        PbrConfig {
             samples: SampleCount::X4,
             ..config()
         },
@@ -728,7 +728,7 @@ fn msaa_resolves_empty_opaque_batches_and_transparent_batches_without_depth_outp
 #[test]
 fn external_camera_can_be_uploaded_once_before_the_recipe() {
     let mut recipe = prepare(
-        Config {
+        PbrConfig {
             camera_storage: CameraStorage::PreUploaded,
             ..config()
         },
@@ -800,7 +800,7 @@ fn custom_programs_validate_their_role_during_preparation() {
 fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
     for samples in [SampleCount::X1, SampleCount::X4] {
         let mut recipe = prepare(
-            Config {
+            PbrConfig {
                 depth_prepass: true,
                 samples,
                 ..config()
@@ -864,7 +864,7 @@ fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
 #[test]
 fn no_camera_prepass_for_only_blended_models() {
     let mut recipe = prepare(
-        Config {
+        PbrConfig {
             depth_prepass: true,
             ..config()
         },

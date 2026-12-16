@@ -9,10 +9,11 @@ use sashiko_renderer::{material::AlphaMode, pbr::Transform};
 use sashiko_renderer::{
     passes::bloom::{BloomPrograms, PreparedBloom},
     pbr::{
-        Bounds, CASCADE_COUNT, CameraStorage, Config, DefaultResources, DefaultViews, Defaults,
-        Draw, IndexedDraw, LocalLight, PbrDrawInput, PbrVertex, PreparedDefaults, Projection,
-        SceneLimits, ShadowHistory, ShadowSettings, ShadowUpdates, Sun, SunShadows, ViewInput,
+        Bounds, CASCADE_COUNT, DefaultResources, DefaultViews, Defaults, Draw, IndexedDraw,
+        LocalLight, PbrVertex, PreparedDefaults, Projection, SceneLimits, ShadowHistory,
+        ShadowSettings, ShadowUpdates, Sun, ViewInput,
     },
+    techniques::{CameraStorage, PbrConfig, PbrDrawInput, SunShadows},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -22,7 +23,7 @@ use sashiko_renderer_core::{
     },
 };
 
-pub use sashiko_renderer::{pbr::Technique, pipeline::GeometryPipeline as Prepared};
+pub use sashiko_renderer::techniques::{GeometryPipeline as Prepared, Technique};
 
 pub const EXTENT: [u32; 2] = [64, 48];
 pub const SHADOW_RESOLUTION: u32 = 64;
@@ -373,8 +374,11 @@ impl ViewFixture {
     }
 }
 
-pub fn configuration(frames_in_flight: NonZeroUsize, settings: Settings) -> (Config, SceneLimits) {
-    let config = Config {
+pub fn configuration(
+    frames_in_flight: NonZeroUsize,
+    settings: Settings,
+) -> (PbrConfig, SceneLimits) {
+    let config = PbrConfig {
         shader_assets: Default::default(),
         extent: EXTENT,
         clear_color: [0.0, 0.0, 0.0, 1.0],
@@ -445,7 +449,7 @@ pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Pre
     use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
     let (mut config, limits) = configuration(frames_in_flight, settings);
     config.output = Some(OutputPrograms::metadata(SdrOutput::capture(false)));
-    let shaders = sashiko_renderer::pipeline::GeometryPrograms::metadata(
+    let shaders = sashiko_renderer::techniques::GeometryPrograms::metadata(
         settings.technique,
         limits.max_local_lights > 0,
     );

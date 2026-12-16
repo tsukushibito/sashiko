@@ -3,7 +3,7 @@
 #[path = "../fixtures/compute_fixture.rs"]
 mod fixture;
 
-use sashiko_renderer::unlit_forward::{self, ForwardConfig};
+use sashiko_renderer::techniques::unlit::{self, ForwardConfig};
 use sashiko_renderer_core::graph::{
     Binding, BindingResource, BufferDesc, GraphCapacity, GraphErrorKind, GraphPool, ImageDesc,
     RasterDraw,
@@ -54,7 +54,7 @@ fn consumer_owned_hdr_programs_form_a_changing_multistage_graph() {
 fn forward_color_can_feed_a_pass_with_a_different_format_and_extent() {
     let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
     let mut graph = pool.begin().unwrap();
-    let scene = unlit_forward::forward(
+    let scene = unlit::forward(
         &mut graph,
         "standard scene",
         std::iter::empty::<RasterDraw>(),

@@ -1,9 +1,4 @@
 //! Draw mixed materials into one scene-linear HDR view.
-use crate::passes::pbr::deferred::GBuffer;
-pub use crate::pbr::{
-    Bounds, CameraStorage, Config, Environment, LocalLight, PreparedView, Projection, SceneImages,
-    SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
-};
 use crate::{
     PipelineResult,
     material::{
@@ -11,33 +6,34 @@ use crate::{
         MaterialUniform, Materials,
     },
     mesh::Mesh,
-    pbr::{self, DefaultViews},
+    passes::pbr::deferred::GBuffer,
+    pbr::{
+        self, Bounds, DefaultViews, Environment, LocalLight, PreparedView, SceneLimits,
+        ShadowSettings, Sun, Transform, ViewInput,
+    },
     scene::RenderObject,
+    techniques::{
+        CameraStorage, CharacterDraw, ForwardCommand, ForwardDraws, GeometryPipeline,
+        GeometryPrograms, PbrConfig, PbrDrawInput, SceneImages, SunShadows, Technique,
+    },
     view::{CameraView, ViewId, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
-    graph::{
-        Graph, GraphError, RasterBindings, RasterDraw, RasterParameters, RasterPass, SampleCount,
-    },
+    graph::{Graph, GraphError, RasterBindings, RasterDraw, RasterParameters, SampleCount},
     program::ManagedRasterProgram,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::collections::{HashMap, HashSet};
 
 type InstanceKey = ([[u32; 4]; 3], [u32; 2]);
 
 mod batching;
 mod classification;
 pub(crate) use classification::material_casts_shadow;
-mod geometry;
 mod history;
-mod virtual_history;
-pub use geometry::{GeometryPipeline, GeometryPrograms, Technique};
 mod input;
 mod view;
+mod virtual_history;
 pub use input::{Draw, GeometryDrawInput};
 pub use view::{StandardViewOutput, StandardViewState, StandardViewTimings};
 
@@ -67,94 +63,6 @@ pub use scene_renderer::{CompiledSceneFrame, RetiredViewError, SceneFrame, Scene
 mod setup;
 pub use setup::*;
 
-struct ForwardCommand {
-    program: ManagedRasterProgram,
-    draw: RasterDraw,
-}
-impl ForwardCommand {
-    fn record_runs(commands: &[Self], pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
-        for run in commands.chunk_by(|a, b| a.program.same(&b.program)) {
-            pass.draw_generated(&run[0].program, run.len(), |i| &run[i].draw)?;
-        }
-        Ok(())
-    }
-}
-
-/// Prepared graph operands, borrowed only during recipe declaration.
-pub(crate) struct CharacterDraw {
-    pub(crate) geometry: pbr::IndexedDraw,
-    pub(crate) transform: u32,
-    pub(crate) controls: crate::material::CharacterControls,
-}
-
-pub(crate) struct ForwardDraws {
-    pub(crate) has_unlit: bool,
-    pub(crate) characters: Vec<CharacterDraw>,
-    opaque: Vec<ForwardCommand>,
-    blend: Vec<(usize, ForwardCommand)>,
-    pbr_blends: usize,
-    shadow: [Vec<ForwardCommand>; 4],
-    rect_shadow: Vec<Vec<ForwardCommand>>,
-}
-impl ForwardDraws {
-    pub(crate) fn draw_unlit_depth(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
-        let depth = ManagedRasterProgram::depth_only();
-        let shaded = ManagedRasterProgram::mesh_hdr_prepassed();
-        // Same index ranges and clip matrices. Custom vertex shaders can
-        // displace geometry, so only reuse draws with the built-in program.
-        for run in self.opaque.chunk_by(|a, b| a.program.same(&b.program)) {
-            if run[0].program.same(&shaded) {
-                pass.draw_generated(&depth, run.len(), |i| &run[i].draw)?;
-            }
-        }
-        Ok(())
-    }
-    pub(crate) fn has_blend(&self) -> bool {
-        !self.blend.is_empty()
-    }
-    pub(crate) fn has_opaque(&self) -> bool {
-        !self.opaque.is_empty() || !self.characters.is_empty()
-    }
-    pub(crate) fn draw_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
-        ForwardCommand::record_runs(&self.opaque, pass)
-    }
-    pub(crate) fn draw_rect_shadow(
-        &self,
-        pass: &mut RasterPass<'_, '_>,
-        face: usize,
-    ) -> Result<(), GraphError> {
-        ForwardCommand::record_runs(&self.rect_shadow[face], pass)
-    }
-    pub(crate) fn draw_shadow(
-        &self,
-        pass: &mut RasterPass<'_, '_>,
-        cascade: usize,
-    ) -> Result<(), GraphError> {
-        ForwardCommand::record_runs(&self.shadow[cascade], pass)
-    }
-    pub(crate) fn draw_color(
-        &self,
-        pass: &mut RasterPass<'_, '_>,
-        mut pbr: impl FnMut(&mut RasterPass<'_, '_>, Range<usize>) -> Result<(), GraphError>,
-    ) -> Result<(), GraphError> {
-        let mut start = 0;
-        for run in self
-            .blend
-            .chunk_by(|a, b| a.0 == b.0 && a.1.program.same(&b.1.program))
-        {
-            let (before, cmd) = &run[0];
-            if start < *before {
-                pbr(pass, start..*before)?;
-            }
-            pass.draw_generated(&cmd.program, run.len(), |i| &run[i].1.draw)?;
-            start = *before;
-        }
-        if start < self.pbr_blends {
-            pbr(pass, start..self.pbr_blends)?
-        }
-        Ok(())
-    }
-}
 #[derive(Clone, Copy)]
 struct Resolved {
     pbr: Option<usize>,
@@ -224,7 +132,7 @@ pub struct StandardPipeline {
     alternatives: Vec<([u32; 2], GeometryPipeline)>,
     preparation: Preparation,
     defaults: pbr::PreparedDefaults,
-    config: pbr::Config,
+    config: PbrConfig,
     limits: pbr::SceneLimits,
     definitions: HashSet<MaterialDefinition>,
     unlit: ManagedRasterProgram,
@@ -286,7 +194,7 @@ impl StandardPipeline {
         let sort_shadows = config.shadow_front_to_back && config.shadows.is_some();
         let sort_cascades = sort_shadows && shadow_programs.is_none();
         let meshlet_shadows = shadow_programs.as_ref().is_some_and(|v| v.has_meshlets());
-        let config = pbr::Config {
+        let config = PbrConfig {
             shader_assets: config.shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
@@ -300,7 +208,7 @@ impl StandardPipeline {
         let alternatives = extra
             .iter()
             .map(|&extent| {
-                let variant = pbr::Config {
+                let variant = PbrConfig {
                     extent,
                     ..config.clone()
                 };
@@ -327,7 +235,7 @@ impl StandardPipeline {
                 )
             })
             .transpose()?;
-        let defaults = pbr::Defaults::for_recipe(&config).prepare(&mut preparation)?;
+        let defaults = config.defaults().prepare(&mut preparation)?;
         let unlit = if config.depth_prepass {
             ManagedRasterProgram::mesh_hdr_prepassed()
         } else {
@@ -468,17 +376,7 @@ impl StandardPipeline {
             shadow_order: Vec::with_capacity(if sort_shadows { max } else { 0 }),
             shadow_draws: Vec::with_capacity(if sort_cascades { max } else { 0 }),
             order: Vec::with_capacity(max),
-            forward: ForwardDraws {
-                has_unlit: false,
-                characters: Vec::with_capacity(limits.max_character_draws),
-                opaque: Vec::with_capacity(max),
-                blend: Vec::with_capacity(max),
-                pbr_blends: 0,
-                rect_shadow: (0..rect_faces)
-                    .map(|_| Vec::with_capacity(limits.max_shadow_casters))
-                    .collect(),
-                shadow: std::array::from_fn(|_| Vec::with_capacity(shadow_max)),
-            },
+            forward: ForwardDraws::new(limits, shadow_max, rect_faces),
         })
     }
     fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
@@ -577,7 +475,7 @@ impl StandardPipeline {
         append: impl FnOnce(
             &mut GeometryPipeline,
             &mut Graph,
-            pbr::PbrDrawInput<'_>,
+            PbrDrawInput<'_>,
         ) -> Result<SceneImages, GraphError>,
     ) -> Result<SceneImages, GraphError> {
         let GeometryDrawInput {
@@ -609,9 +507,6 @@ impl StandardPipeline {
         if let Some(state) = &mut self.virtual_shadows {
             state.clear();
         }
-        for list in &mut self.forward.rect_shadow {
-            list.clear();
-        }
         self.cache.clear();
         self.materials.clear();
         self.opaque.clear();
@@ -624,13 +519,7 @@ impl StandardPipeline {
         self.shadow_order.clear();
         self.transform_indices.clear();
         self.order.clear();
-        self.forward.opaque.clear();
-        self.forward.has_unlit = false;
-        self.forward.characters.clear();
-        self.forward.blend.clear();
-        for s in &mut self.forward.shadow {
-            s.clear()
-        }
+        self.forward.clear();
         // A pose replaces only the vertex stream. Keep transforms and
         // lightmap bindings in the already connected draw.
         let resolve_mesh = |graph: &mut Graph, index: usize| -> Result<Mesh, GraphError> {
@@ -768,7 +657,7 @@ impl StandardPipeline {
             }
         }
         self.forward.pbr_blends = self.transparent.len();
-        let mut frame = pbr::PbrDrawInput::new(
+        let mut frame = PbrDrawInput::new(
             view,
             &self.materials,
             &self.opaque,
@@ -787,7 +676,7 @@ impl StandardPipeline {
             let (input, sun, bounds, settings) = view
                 .virtual_input
                 .ok_or_else(|| GraphError::invalid_input("missing virtual shadow view inputs"))?;
-            frame.sun_shadows = pbr::SunShadows::Virtual(
+            frame.sun_shadows = SunShadows::Virtual(
                 state.append(
                     graph,
                     input,
@@ -806,7 +695,7 @@ impl StandardPipeline {
                 )?,
             );
         } else if self.config.shadows.is_some() {
-            frame.sun_shadows = pbr::SunShadows::Cascades(std::array::from_fn(|i| {
+            frame.sun_shadows = SunShadows::Cascades(std::array::from_fn(|i| {
                 let casters = self.casters[i].as_slice();
                 shadow_history.map_or(
                     pbr::ShadowSource::Render {

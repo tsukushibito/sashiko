@@ -9,24 +9,29 @@ use sashiko_renderer_core::program::{
     ManagedRasterProgram, RasterPipelineRequest, SamplerDescriptor,
 };
 
-use super::indirect_shadow::{IndirectShadowMode, ShadowStage};
-use crate::material::AlphaMode;
-use crate::passes::pbr::forward_plus::TileCulling;
-use crate::passes::{
-    output::{Exposure, OutputImages, PreparedOutput},
-    pbr::{ForwardPrograms, TransformTechnique, add_shadow_pass, transformed_programs},
+use crate::{
+    material::AlphaMode,
+    passes::{
+        output::{Exposure, OutputImages, PreparedOutput},
+        pbr::{
+            ForwardPrograms, TransformTechnique, add_shadow_pass, forward_plus::TileCulling,
+            transformed_programs,
+        },
+    },
+    pbr::indirect_shadow::{IndirectShadowMode, ShadowStage},
 };
 
 use super::{
-    Bounds, CASCADE_COUNT, CameraStorage, Config, Draw, Environment, PbrDrawInput,
-    PreparedInstances, PreparedView, SceneImages, SceneLimits, ShadowSettings, ShadowSource, Sun,
-    SunShadows, VIEW_BYTES, ViewInput,
-    draw::{Batch, Bindings, image_binding, sampler_binding},
-    instances::{InstanceBuffer, InstanceTier},
-    raster::SHADOW_IMAGES,
+    CameraStorage, PbrConfig, PbrDrawInput, SceneImages, SunShadows,
+    batch::{Batch, Bindings, image_binding, sampler_binding},
+};
+use crate::pbr::{
+    Bounds, CASCADE_COUNT, Draw, Environment, PreparedView, SHADOW_IMAGES, SceneLimits,
+    ShadowSettings, ShadowSource, Sun, VIEW_BYTES, ViewInput,
+    instances::{InstanceBuffer, InstanceTier, PreparedInstances},
 };
 
-pub(crate) struct ScenePrograms {
+pub(super) struct ScenePrograms {
     character: Option<ManagedRasterProgram>,
     world: ForwardPrograms,
     model: Option<ForwardPrograms>,
@@ -54,7 +59,7 @@ impl ScenePrograms {
 
     fn raster_requests(
         &mut self,
-        config: &Config,
+        config: &PbrConfig,
         include_shadows: bool,
         limits: SceneLimits,
         standard: bool,
@@ -162,7 +167,7 @@ struct LocalLights {
 impl LocalLights {
     fn new(
         prep: &mut Preparation,
-        config: &Config,
+        config: &PbrConfig,
         limits: SceneLimits,
         technique: TransformTechnique,
         tier: Option<InstanceTier>,
@@ -249,7 +254,7 @@ impl LocalLights {
 /// Immutable recipe settings and scratch reused when declaring frames. The
 /// Graph owns all recorded work, so prepare another frame after construction.
 pub(crate) struct PreparedScene {
-    config: Config,
+    config: PbrConfig,
     pub(crate) limits: SceneLimits,
     preparation: Preparation,
     output: Option<PreparedOutput>,
@@ -257,7 +262,7 @@ pub(crate) struct PreparedScene {
     local_lights: Option<LocalLights>,
     opaque_uses_lighting: bool,
     mode: DrawMode,
-    pub(crate) shadow_workspace: Option<super::indirect_shadow::Workspace>,
+    pub(crate) shadow_workspace: Option<crate::pbr::indirect_shadow::Workspace>,
     instances: Option<PreparedInstances>,
     characters: Vec<RasterDraw>,
     opaque: Batch,
@@ -273,7 +278,7 @@ struct DepthPrograms {
 
 fn prepare_depth(
     preparation: &mut Preparation,
-    config: &Config,
+    config: &PbrConfig,
     limits: SceneLimits,
     tier: Option<InstanceTier>,
     technique: Option<TransformTechnique>,
@@ -325,7 +330,7 @@ fn prepare_depth(
 
 impl PreparedScene {
     pub(crate) fn new(
-        mut config: Config,
+        mut config: PbrConfig,
         limits: SceneLimits,
         programs: ForwardPrograms,
         opaque_uses_lighting: bool,
@@ -392,7 +397,7 @@ impl PreparedScene {
             .map(|state| state.layout.image_desc());
         let shadow_workspace = (limits.max_indirect_shadow_capsules > 0)
             .then(|| {
-                super::indirect_shadow::Workspace::new(
+                crate::pbr::indirect_shadow::Workspace::new(
                     limits.max_indirect_shadow_capsules,
                     light_tail,
                 )
@@ -462,9 +467,9 @@ impl PreparedScene {
                 "shadowed rectangles exceed local light capacity",
             ));
         }
-        let rect_faces = checked(rect_count.checked_mul(super::rect_shadows::FACES))?;
+        let rect_faces = checked(rect_count.checked_mul(crate::pbr::rect_shadows::FACES))?;
         if rect_count > 0 {
-            preparation.reserve_image(super::rect_shadows::atlas_desc(rect_count)?, 1)?;
+            preparation.reserve_image(crate::pbr::rect_shadows::atlas_desc(rect_count)?, 1)?;
             preparation.reserve_buffer(camera_desc(), rect_faces)?;
         }
         let raster = programs.raster_requests(
@@ -669,7 +674,7 @@ impl PreparedScene {
         })
     }
 
-    pub(crate) fn config(&self) -> &Config {
+    pub(crate) fn config(&self) -> &PbrConfig {
         &self.config
     }
 
@@ -1148,12 +1153,12 @@ impl PreparedScene {
         frame: &PbrDrawInput<'_>,
         transforms: Option<InstanceBuffer>,
     ) -> Result<Option<ImageView>, GraphError> {
-        use super::rect_shadows::{FACES, atlas_desc, matrix, tile};
+        use crate::pbr::rect_shadows::{FACES, atlas_desc, matrix, tile};
         use sashiko_renderer_core::graph::{Attachment, LoadOp, RasterAttachments, StoreOp};
         let mut lights = frame
             .lights
             .iter()
-            .filter_map(super::LocalLight::shadow_emitter)
+            .filter_map(crate::pbr::LocalLight::shadow_emitter)
             .peekable();
         if lights.peek().is_none() {
             return Ok(None);
@@ -1287,7 +1292,7 @@ impl PreparedScene {
 }
 
 impl PbrDrawInput<'_> {
-    fn character_draws(&self) -> &[crate::pipeline::CharacterDraw] {
+    fn character_draws(&self) -> &[super::CharacterDraw] {
         self.forward_draws
             .map_or(&[], |draws| draws.characters.as_slice())
     }
@@ -1341,7 +1346,7 @@ impl<'a> CharacterBatch<'a> {
 pub(crate) struct DepthBatch<'a> {
     commands: &'a Batch,
     programs: &'a DepthPrograms,
-    unlit: Option<&'a crate::pipeline::ForwardDraws>,
+    unlit: Option<&'a super::ForwardDraws>,
 }
 
 impl DepthBatch<'_> {
@@ -1365,7 +1370,7 @@ pub(crate) struct RasterScene<'a> {
     pub(crate) lighting: [Binding; 11],
     pub(crate) local_lights: Option<(ImageView, ImageView)>,
     pub(crate) has_transparency: bool,
-    forward_draws: Option<&'a crate::pipeline::ForwardDraws>,
+    forward_draws: Option<&'a super::ForwardDraws>,
     opaque: &'a Batch,
     transparent: &'a Batch,
     programs: &'a ScenePrograms,
@@ -1447,7 +1452,7 @@ fn lighting_bindings(
         image_binding(3, 2, shadows[2]),
         image_binding(3, 3, shadows[3]),
         sampler_binding(3, 4, SHADOW_SAMPLER),
-        super::ReflectionProbes::bind_metadata(environment.reflection_metadata),
+        crate::pbr::ReflectionProbes::bind_metadata(environment.reflection_metadata),
     ]
 }
 

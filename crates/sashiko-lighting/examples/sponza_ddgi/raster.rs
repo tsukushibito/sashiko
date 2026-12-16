@@ -10,9 +10,10 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
+    pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
     scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
     view::{CameraView, ViewId},
 };
 const VIEW: [u32; 2] = [576, 444];

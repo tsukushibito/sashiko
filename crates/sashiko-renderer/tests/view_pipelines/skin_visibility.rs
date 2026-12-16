@@ -3,11 +3,10 @@ use sashiko_renderer::{
     PipelineResult,
     material::{Materials, PbrParams},
     mesh::{JointWeights, MeshCapacity, MeshData, Meshes},
-    pbr::{PbrVertex, ShadowSettings, Sun, Transform},
+    pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::*,
     scene::RenderObject,
-    unlit_forward::IDENTITY,
-    view::{CameraView, ViewId},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::runtime::RuntimeConfig;
 use std::time::Duration;
@@ -83,7 +82,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     });
     let mut group = CameraGroup::custom(camera, move |_, limits, definitions| {
         let mut standard = StandardPipeline::new(
-            sashiko_renderer::pipeline::GeometryPrograms::Forward,
+            sashiko_renderer::techniques::GeometryPrograms::Forward,
             cfg,
             limits,
             definitions,

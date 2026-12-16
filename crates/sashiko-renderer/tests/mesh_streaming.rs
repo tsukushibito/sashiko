@@ -5,9 +5,8 @@ mod validation;
 
 use sashiko_renderer::{
     material::{Materials, UnlitParams},
-    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
+    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, unlit::Vertex},
     scene::RenderObject,
-    unlit_forward::Vertex,
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

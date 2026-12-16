@@ -98,7 +98,7 @@ pub fn render_configured(
         &bloom_assets::read(format, OutputFragment::ToneNeutral.module())?,
         &bloom_assets::read(format, OutputFragment::Sdr(output).module())?,
     )?);
-    let shaders = sashiko_renderer::pipeline::GeometryPrograms::import(
+    let shaders = sashiko_renderer::techniques::GeometryPrograms::import(
         settings.technique,
         format,
         limits.max_local_lights > 0,
