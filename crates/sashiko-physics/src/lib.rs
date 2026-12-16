@@ -78,5 +78,17 @@
 //! # Ok::<(), BatchError>(())
 //! ```
 
-mod backend;
-pub use backend::*;
+mod batch;
+mod collision;
+mod config;
+mod world;
+
+pub use batch::{
+    Backend, BatchConfig, BatchError, GpuApi, IndependentBox, PendingBatch, PhysicsBatch,
+};
+pub use config::{Determinism, Limit, PhysicsCapacity, PhysicsConfig, PhysicsError, WrongWorld};
+pub use world::{
+    Bodies, BodyId, BodyKey, BodyKind, CapsuleMotor, CharacterMove, ColliderId, ContactChange,
+    ContactEvent, HeightGrid, Hit, JointId, JointKey, Material, PhysicsWorld, PreparedStaticMesh,
+    RayQuery, WorldSnapshot,
+};
