@@ -1,8 +1,11 @@
 //! Geometry shared by the test camera draws, ray-query fixture and witness rays.
-use super::*;
+use super::{DisplayScene, SceneLoad};
 use sashiko_renderer::{
+    PipelineResult,
+    material::PbrParams,
     mesh::MeshData,
-    pbr::{LocalLight, PbrVertex, PointLight},
+    pbr::{LocalLight, PbrVertex, PointLight, Transform},
+    scene::RenderObject,
 };
 
 const RED: [f32; 3] = [0.90, 0.015, 0.015];
@@ -112,7 +115,8 @@ impl Boards {
         world.extend_from_slice(&[0u8; 16]);
     }
 
-    pub fn prepare(&self, display: &mut DisplayScene) -> PipelineResult<()> {
+    pub fn prepare(&self, load: &mut SceneLoad) -> PipelineResult<()> {
+        let display = &mut load.scene;
         let x = self.x;
         let y = self.y;
         let plate = [

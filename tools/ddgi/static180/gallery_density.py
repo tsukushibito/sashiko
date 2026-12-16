@@ -91,8 +91,8 @@ def build(*, output=OUT, scene_bounds=None):
         main = main[:start] + "        if flags & 8 == 0 {\n" + main[end:]
     (driver / "src").mkdir(exist_ok=True)
     (driver / "src/main.rs").write_text(main, encoding="utf8")
-    manifest = (original / "Cargo.toml").read_text().replace('path="asset"', f'path="{(original / "asset").as_posix()}"')
-    (driver / "Cargo.toml").write_text(manifest, encoding="utf8")
+    shutil.copyfile(original / "src/camera.rs", driver / "src/camera.rs")
+    shutil.copyfile(original / "Cargo.toml", driver / "Cargo.toml")
     shutil.copyfile(original / "Cargo.lock", driver / "Cargo.lock")
     subprocess.run(["cargo", "build", "--offline", "--release", "--features", "counters",
                     "--manifest-path", driver / "Cargo.toml", "--target-dir", ROOT / "target"], check=True)

@@ -136,6 +136,8 @@ Sponza の回廊と中庭を固定し、16サンプルで180フレーム描画�
 
 Windows のリポジトリルートで以下を実行する。入力ディレクトリには同じ Sponza の `tri.bin`、`world.bin`、両視点を持つ cook 済み `scene/` を置く。ビルドには Rust の取得済み依存関係と Vulkan SDK の `glslangValidator`・`spirv-val`、集計には NumPy、OpenEXR 対応 OpenCV、Pillow を使用する。実験用のシェーダーとバイナリは `task-runs/sashiko-ygej/short/` に生成される。[計測コード](../../tools/ddgi/static180/run.py)・[実機の判定と証拠](../verification/current.md#ddgi-static180)
 
+[ビルド手順](../../tools/ddgi/static180/build.py) は現行の `sashiko-asset`、`sashiko-lighting`、`sashiko-renderer` と DDGI シェーダー目録を実験用に複製する。通常版と可変レイ版は [同じ Forward カメラ](../../tools/ddgi/static180/camera.rs) を使い、`SceneLoad` から描画容量を決めて GPU への転送後に `DisplayScene` を受け取る。板を局所光で照らす実験では描画と DDGI に同じ光源を渡し、適応履歴のスポット光は DDGI だけに渡す。保存済みの計測マスクは証跡 ZIP から読む。実験用の変更は複製したコードに限り、過去の実行結果は元の生成条件と合わせて扱う。
+
 ```powershell
 python tools/ddgi/static180/build.py
 python tools/ddgi/static180/run.py --fixture task-runs/sashiko-xc2n/sponza

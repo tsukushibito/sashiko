@@ -95,21 +95,23 @@ int boardHit(vec3 pos, vec3 dir, float eps, inout float limit) {
 
 
 def configure_driver(driver):
-    # build.py extracts capture/asset from the evidence archive. Its frozen
-    # DisplayScene API and module layout belong to that capture workspace.
-    asset = driver / "asset/src/scene"
-    shutil.copyfile(HERE / "local_boards.rs", asset / "display/local_boards.rs")
+    # Limit access to the unuploaded scene to the experiment's private copy.
+    asset = driver.parent / "crates/sashiko-asset/src/scene"
+    load = asset / "display/load.rs"
+    load.with_suffix("").mkdir(exist_ok=True)
+    shutil.copyfile(HERE / "local_boards.rs", load.with_suffix("") / "local_boards.rs")
+    replace(load, "impl SceneLoad {", "pub mod local_boards;\n\nimpl SceneLoad {")
+    replace(load, ".checked_add(spare)", ".checked_add(spare + 3)")
     replace(
         asset / "display.rs",
-        "mod reflections;",
-        "pub mod local_boards;\nmod reflections;",
+        "pub use load::SceneLoad;",
+        "pub use load::{SceneLoad, local_boards::Boards};",
     )
     replace(
         asset.with_suffix(".rs"),
-        "pub use display::{DisplayScene, SceneShaders};",
-        "pub use display::{DisplayScene, SceneShaders, local_boards::Boards};",
+        "pub use display::{DisplayScene, SceneLoad, SceneShaders};",
+        "pub use display::{Boards, DisplayScene, SceneLoad, SceneShaders};",
     )
-    replace(asset / "display.rs", ".checked_add(spare)", ".checked_add(spare + 3)")
     path = driver / "src/main.rs"
     replace(path, "let triangles: Vec", "let mut triangles: Vec")
     replace(
@@ -123,13 +125,13 @@ def configure_driver(driver):
     )
     replace(
         path,
-        "let view = display.camera;",
-        "boards.prepare(&mut display)?;\n    let view = display.camera;",
+        "let view = load.camera();",
+        "boards.prepare(&mut load)?;\n    let view = load.camera();",
     )
     replace(
         path,
-        "setup.prepare(display.assets())",
-        "setup.prepare(display.assets().with_lights(&lights))",
+        "setup.prepare(load.assets())",
+        "setup.prepare(load.assets().with_lights(&lights))",
     )
     replace(
         path,
@@ -137,8 +139,7 @@ def configure_driver(driver):
         """
         let shape = boards.position(&mut display,index)?;
         g.upload_buffer("board geometry",ids[0],sizes[0]-16,&shape)?;
-        let mut input = display.input();
-        input.lights = &lights;""",
+        let mut input = display.input().with_lights(&lights);""",
     )
     replace(path, "if !alpha_step ||", "if !(alpha_prepare || alpha_step) ||")
     replace(
