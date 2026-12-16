@@ -188,6 +188,9 @@ impl Surface {
     fn build(r: RegionId, layout: Arc<Layout>, lease: Lease) -> Self {
         let mut props = Vec::with_capacity(layout.population(r).props);
         props.extend(layout.generated(r).filter_map(|(item, rule)| {
+            if rule.ground_cover {
+                return None;
+            }
             let kind = Prop::from_asset(&rule.asset)?;
             let [x, z] = item.xz;
             let tree = layout.landscape.as_ref()?.trees.tree(item.id);

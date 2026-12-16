@@ -99,6 +99,7 @@
       "candidates_per_m2": 0.38,
       "cluster_m": 8,
       "conditions": {
+        "moisture": { "min": 0.34, "max": 2, "falloff": 0.19 },
         "slope": {
           "min": 0,
           "max": 33,
@@ -156,6 +157,18 @@
         }
       }
     },
+    "sasa": {
+      "asset": "sasa",
+      "ground_cover": true,
+      "scale": [0.61, 1.33],
+      "spacing_m": 0.43,
+      "candidates_per_m2": 0.21,
+      "cluster_m": 6,
+      "conditions": {
+        "moisture": { "min": 0.36, "max": 2, "falloff": 0.17 },
+        "slope": { "min": 0, "max": 32, "falloff": 8 }
+      }
+    },
     "grass": {
       "asset": "grass",
       "scale": [
@@ -164,7 +177,6 @@
       ],
       "spacing_m": 0,
       "candidates_per_m2": 0.44,
-      "cluster_m": 10,
       "ground_cover": true,
       "conditions": {
         "slope": {

@@ -8,6 +8,9 @@ use sashiko_vegetation::{
 };
 use std::{collections::HashMap, fs, io, path::Path};
 
+#[cfg(any(all(windows, feature = "desktop"), all(test, feature = "review-cli")))]
+mod ground;
+
 pub(crate) const AUTHORED_FIR: PrototypeId = PrototypeId::new(Preset::Sugi, Habitat::Open, 0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +24,9 @@ pub(crate) struct Tree {
 pub(crate) struct Forest {
     pub authored_radius: f32,
     planted: HashMap<u64, Tree>,
+    /// Local canopy influence and stem exclusion for sites in this revision.
+    #[cfg(any(all(windows, feature = "desktop"), all(test, feature = "review-cli")))]
+    shade: HashMap<u64, f32>,
 }
 
 fn species(prop: Prop, biome: &str) -> Option<Preset> {
@@ -189,6 +195,8 @@ impl Forest {
         Ok(Self {
             authored_radius: radii[AUTHORED_FIR.index()],
             planted,
+            #[cfg(any(all(windows, feature = "desktop"), all(test, feature = "review-cli")))]
+            shade: ground::shade(map, &neighbours),
         })
     }
     #[cfg(all(windows, feature = "desktop"))]

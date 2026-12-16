@@ -52,7 +52,7 @@ impl Image {
     }
 
     pub(super) fn filter_sprays(&mut self, parent: &Image) {
-        self.preserve_coverage(parent);
+        self.preserve_coverage::<4>(parent, 2);
         self.keep_stems();
     }
 
@@ -83,19 +83,19 @@ impl Image {
         }
     }
 
-    fn preserve_coverage(&mut self, parent: &Image) {
+    pub(super) fn preserve_coverage<const CELLS: usize>(&mut self, parent: &Image, columns: usize) {
         // Each quadrant represents a different twig. Counting them as one
         // mask favours dense sprays at the expense of finer silhouettes.
-        let cell = |i: usize, n: usize| (i / (n * n / 2)) * 2 + (i % n) / (n / 2);
-        let mut wanted = [0usize; 4];
-        let mut histogram = [[0usize; 256]; 4];
+        let cell = |i: usize, n: usize| (i / (n * n / columns)) * columns + (i % n) / (n / columns);
+        let mut wanted = [0usize; CELLS];
+        let mut histogram = [[0usize; 256]; CELLS];
         for (i, p) in parent.pixels.iter().enumerate() {
             wanted[cell(i, parent.side)] += usize::from(p[3] >= TWIG_ALPHA);
         }
         for (i, p) in self.pixels.iter().enumerate() {
             histogram[cell(i, self.side)][p[3] as usize] += 1;
         }
-        let factors: [f32; 4] = std::array::from_fn(|k| {
+        let factors: [f32; CELLS] = std::array::from_fn(|k| {
             let target = (wanted[k] + 2) / 4;
             if target == 0 {
                 return 1.;

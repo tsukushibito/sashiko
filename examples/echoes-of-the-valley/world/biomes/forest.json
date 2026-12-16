@@ -31,9 +31,11 @@
     "sugi": 0.235,
     "sapling": 0.025,
     "fern": 0.275,
+    "sasa": 0.102,
+    "flowers": 0.0024,
     "tree": 0.0016,
     "boulder": 0.00046,
     "bush": 0.0035,
-    "grass": 0.028
+    "grass": 0.093
   }
 }

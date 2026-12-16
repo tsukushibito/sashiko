@@ -1,10 +1,10 @@
 use super::fields::{Field, Tab};
 use crate::{
-    Result, read_file,
+    Document, Result, read_file,
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{Design, Habitat, LeafNormals, Preset, Simulation, SugiStand, Vec3};
+use sashiko_vegetation::{Habitat, HerbKind, LeafNormals, Preset, Simulation, SugiStand, Vec3};
 use std::{path::PathBuf, sync::Arc};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -16,6 +16,18 @@ pub enum Mode {
     Skeleton,
     Exposure,
     Normals,
+    Wire,
+    Proxy,
+}
+
+impl Mode {
+    pub fn available(self, preview: &Preview) -> bool {
+        match self {
+            Self::Bare | Self::Exposure => matches!(preview, Preview::Tree(_)),
+            Self::Proxy => matches!(preview,Preview::Herb(h) if h.asset.shadow.is_some()),
+            _ => true,
+        }
+    }
 }
 
 /// The growth sun in the document is independent of studio illumination.
@@ -57,6 +69,9 @@ impl Lighting {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Species(Preset),
+    Herb(HerbKind),
+    Patch(bool),
+    Wind,
     Stand(SugiStand),
     Site(Habitat),
     Transfer(LeafNormals),
@@ -94,15 +109,30 @@ pub struct Orbit {
 }
 impl Orbit {
     pub fn fit(&mut self, preview: &Preview) {
-        let mut size = preview.asset.height;
-        for s in preview.tree.segments() {
-            size = size.max(s.tip.x().hypot(s.tip.z()) * 1.8);
+        self.meters = match preview {
+            Preview::Tree(t) => {
+                let size = t.tree.segments().iter().fold(t.asset.height, |a, s| {
+                    a.max(s.tip.x().hypot(s.tip.z()) * 1.8)
+                });
+                size + t.design.species.leaf_span_m * 0.7
+            }
+            Preview::Herb(h) => h.asset.lods[0]
+                .vertices
+                .iter()
+                .fold(h.asset.height * 1.15, |a, v| {
+                    a.max(v.position.x().hypot(v.position.z()) * 1.86)
+                }),
         }
-        self.meters = (size + preview.design.species.leaf_span_m * 0.7).max(0.1);
+        .max(0.1);
         self.zoom = 1.;
-        self.pitch = 0.10;
+        self.pitch = match preview {
+            Preview::Tree(_) => 0.10,
+            Preview::Herb(h) if h.asset.kind.is_flower() => 0.65,
+            Preview::Herb(h) if h.asset.kind == HerbKind::Fern => 0.54,
+            Preview::Herb(_) => 0.32,
+        };
         self.yaw = -0.42;
-        self.pan = [0., preview.asset.height * 0.5 / self.meters];
+        self.pan = [0., preview.height() * 0.5 / self.meters];
     }
 
     pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
@@ -121,6 +151,7 @@ pub struct Editor {
     pub lod: usize,
     pub tab: Tab,
     pub comparing: bool,
+    pub wind: bool,
     pub orbit: Orbit,
     pub entry: Option<(Option<Field>, String)>,
     pub status: String,
@@ -145,6 +176,7 @@ impl Editor {
             lod: 0,
             tab: Tab::Form,
             comparing: false,
+            wind: false,
             entry: None,
             status: String::new(),
             dirty: true,
@@ -166,6 +198,7 @@ impl Editor {
     pub fn poll(&mut self) -> Result<()> {
         if self.studio.poll()? {
             if self.fit_next {
+                self.mode = Mode::Tree;
                 self.orbit.fit(&self.studio.preview);
                 self.fit_next = false;
             }
@@ -188,13 +221,13 @@ impl Editor {
         Ok(())
     }
 
-    fn change(&mut self, d: Design, merge: bool, fit: bool) -> Result<bool> {
+    fn change(&mut self, d: Document, merge: bool, fit: bool) -> Result<bool> {
         let changed = self.studio.change(d, merge)?;
         self.comparing = false;
         self.dirty = true;
         self.status.clear();
         if changed {
-            self.fit_next = fit;
+            self.fit_next |= fit;
         }
         Ok(changed)
     }
@@ -218,10 +251,17 @@ impl Editor {
             Edit(field) => self.entry = Some((field, String::new())),
             Undo | Redo => {
                 self.comparing = false;
+                let was_tree = matches!(d, Document::Tree(_));
                 self.studio.step(action == Redo)?;
+                self.fit_next = was_tree != matches!(self.studio.document(), Document::Tree(_))
+                    || matches!(d, Document::Herb(_));
             }
             Tab(t) => self.tab = t,
-            Mode(m) => self.mode = m,
+            Mode(m) => {
+                if m.available(self.shown()) {
+                    self.mode = m
+                }
+            }
             Light(light) => self.lighting = light,
             Lod(n) => self.lod = n,
             Reset => {
@@ -231,9 +271,21 @@ impl Editor {
             Pin => {
                 self.studio.reference = self.studio.current()?.clone();
                 self.comparing = false;
-                self.status = "現在の樹形を A に記録しました".into();
+                self.status = "現在の形を A に記録しました".into();
             }
-            Compare => self.comparing = !self.comparing,
+            Compare => {
+                let framing = |p: &Preview| match p {
+                    Preview::Tree(_) => None,
+                    Preview::Herb(h) => Some((h.asset.kind, h.plant.design().patch)),
+                };
+                let before = framing(self.shown());
+                self.comparing = !self.comparing;
+                if before != framing(self.shown()) {
+                    let p = self.shown().clone();
+                    self.orbit.fit(&p);
+                    self.mode = Default::default();
+                }
+            }
             Save => {
                 self.studio.save(&self.output)?;
                 self.status = "design.json に保存しました".into();
@@ -243,33 +295,48 @@ impl Editor {
                 self.studio.export(&self.output)?;
                 self.status = "gltf フォルダに 3 LOD を出力しました".into();
             }
+            Wind => self.wind = !self.wind,
+            Patch(patch) => {
+                if let Document::Herb(h) = &mut d {
+                    h.patch = patch;
+                    self.change(d, false, true)?;
+                }
+            }
+            Herb(kind) => {
+                let mut preset = kind.design()?;
+                preset.seed = d.seed();
+                self.change(Document::Herb(preset), false, true)?;
+            }
             Species(species) => {
                 let mut preset = species.design()?;
-                preset.growth.seed = d.growth.seed;
-                preset.environment = d.environment;
-                self.change(preset, false, true)?;
+                preset.growth.seed = d.seed();
+                if let Document::Tree(t) = d {
+                    preset.environment = t.environment;
+                }
+                self.change(Document::Tree(Box::new(preset)), false, true)?;
             }
             Stand(stand) => {
                 let mut preset = stand.design()?;
-                preset.growth.seed = d.growth.seed;
-                preset.environment.sun = d.environment.sun;
-                preset.environment.obstacles = d.environment.obstacles;
-                self.change(preset, false, true)?;
+                preset.growth.seed = d.seed();
+                if let Document::Tree(t) = d {
+                    preset.environment.sun = t.environment.sun;
+                    preset.environment.obstacles = t.environment.obstacles;
+                }
+                self.change(Document::Tree(Box::new(preset)), false, true)?;
             }
-            Transfer(normals) => {
-                d.species.leaf_normals = normals;
-                self.change(d, false, false)?;
-            }
-            Site(h) => {
-                d.environment.habitat = h;
-                self.change(d, false, false)?;
-            }
-            Model(m) => {
-                d.growth.simulation = m;
-                self.change(d, false, false)?;
+            Transfer(_) | Site(_) | Model(_) => {
+                if let Document::Tree(t) = &mut d {
+                    match action {
+                        Transfer(n) => t.species.leaf_normals = n,
+                        Site(h) => t.environment.habitat = h,
+                        Model(m) => t.growth.simulation = m,
+                        _ => unreachable!(),
+                    }
+                    self.change(d, false, false)?;
+                }
             }
             Next => {
-                d.growth.seed = d.growth.seed.wrapping_add(1);
+                d.set_seed(d.seed().wrapping_add(1));
                 self.change(d, false, false)?;
             }
         }
@@ -326,7 +393,7 @@ impl Editor {
                     let mut d = self.studio.document().clone();
                     match field {
                         Some(f) => f.set(&mut d, value.parse()?)?,
-                        None => d.growth.seed = value.parse()?,
+                        None => d.set_seed(value.parse()?),
                     }
                     self.change(d, false, false)?;
                     self.entry = None;
@@ -374,9 +441,11 @@ mod tests {
         let mut e = Editor::new(fixture()?, PathBuf::new());
         let before = e.studio.document().clone();
         press(&mut e, Action::Stand(SugiStand::Dense))?;
-        let applied = e.studio.document();
-        assert_eq!(applied.growth.seed, before.growth.seed);
-        assert_eq!(applied.environment.sun, before.environment.sun);
+        let (Document::Tree(applied), Document::Tree(tree)) = (e.studio.document(), &before) else {
+            unreachable!()
+        };
+        assert_eq!(applied.growth.seed, tree.growth.seed);
+        assert_eq!(applied.environment.sun, tree.environment.sun);
         assert_eq!(applied.environment.habitat, Habitat::Forest);
         assert_eq!(applied.species, SugiStand::Dense.design()?.species);
         press(&mut e, Action::Undo)?;
@@ -384,6 +453,34 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn edit_patch_and_undo_back_to_tree() -> Result<()> {
+        use sashiko_vegetation::herb::Parameter;
+        let mut e = Editor::new(fixture()?, PathBuf::new());
+        let original = e.studio.document().clone();
+        press(&mut e, Action::Herb(HerbKind::Fern))?;
+        press(&mut e, Action::Patch(true))?;
+        press(
+            &mut e,
+            Action::Edit(Some(Field::Herb(Parameter::Height, HerbKind::Fern))),
+        )?;
+        e.key(KeyCode::Digit1, false, "0.812")?;
+        e.key(KeyCode::Enter, false, "")?;
+        settle(&mut e.studio)?;
+        let Preview::Herb(p) = e.shown().as_ref() else {
+            panic!()
+        };
+        assert_eq!(p.plant.design().height, 0.812);
+        assert!(p.plant.design().patch && p.asset.shadow.is_some());
+        assert_eq!(p.plant.design().seed, original.seed());
+        for _ in 0..3 {
+            press(&mut e, Action::Undo)?;
+        }
+        settle(&mut e.studio)?;
+        assert_eq!(&original, e.studio.document());
+        assert!(e.studio.current()?.matches(&original));
+        Ok(())
+    }
     #[test]
     fn raking_lights_track_the_observer_without_editing_growth() {
         for yaw in [-1.2, 0., 2.] {
@@ -421,15 +518,15 @@ mod tests {
         settle(&mut e.studio)?;
         e.key(KeyCode::KeyS, true, "")?;
         let saved = out.join("design.json");
-        assert_eq!(read_file(&saved)?.growth.seed, u64::MAX);
+        assert_eq!(read_file(&saved)?.seed(), u64::MAX);
 
         press(&mut e, Action::Pin)?;
         press(&mut e, Action::Next)?;
         settle(&mut e.studio)?;
-        assert_eq!(e.shown().design.growth.seed, 0);
+        assert_eq!(e.shown().tree().unwrap().design.growth.seed, 0);
         let camera = (e.orbit.yaw, e.orbit.pan, e.orbit.meters);
         press(&mut e, Action::Compare)?;
-        assert_eq!(e.shown().design.growth.seed, u64::MAX);
+        assert_eq!(e.shown().tree().unwrap().design.growth.seed, u64::MAX);
         assert_eq!((e.orbit.yaw, e.orbit.pan, e.orbit.meters), camera);
         assert!(press(&mut e, Action::Save).is_err());
         assert!(press(&mut e, Action::Export).is_err());
@@ -437,20 +534,23 @@ mod tests {
         press(&mut e, Action::Edit(Some(Field::Age)))?;
         e.open(saved.clone())?;
         assert!(e.entry.is_none() && !e.comparing);
-        assert_eq!(e.studio.document().growth.seed, u64::MAX);
+        assert_eq!(e.studio.document().seed(), u64::MAX);
         press(&mut e, Action::Undo)?;
-        assert_eq!(e.studio.document().growth.seed, 0);
+        assert_eq!(e.studio.document().seed(), 0);
         settle(&mut e.studio)?;
         press(&mut e, Action::Save)?;
-        assert_eq!(read_file(&saved)?.growth.seed, 0);
+        assert_eq!(read_file(&saved)?.seed(), 0);
 
         let mut broken = e.studio.document().clone();
-        broken.growth.max_segments = 1;
+        let Document::Tree(t) = &mut broken else {
+            unreachable!()
+        };
+        t.growth.max_segments = 1;
         e.change(broken, false, false)?;
         assert!(settle(&mut e.studio).is_err());
         assert!(press(&mut e, Action::Save).is_err());
         assert!(press(&mut e, Action::Export).is_err());
-        assert_eq!(read_file(&saved)?.growth.seed, 0);
+        assert_eq!(read_file(&saved)?.seed(), 0);
         assert!(!out.join("gltf").exists());
         fs::remove_dir_all(out)?;
         Ok(())
@@ -460,7 +560,7 @@ mod tests {
     fn a_drag_remains_one_undoable_change_even_if_it_starts_at_the_current_value() -> Result<()> {
         let mut e = Editor::new(fixture()?, PathBuf::new());
         let original = e.studio.document().clone();
-        e.cursor[0] = Field::Age.range().ratio(original.growth.age as f32);
+        e.cursor[0] = Field::Age.range().ratio(Field::Age.read(&original));
         press(&mut e, Action::Slide(Field::Age))?;
         e.motion([0.12, 0.], 1.)?;
         e.motion([0.2, 0.], 1.)?;

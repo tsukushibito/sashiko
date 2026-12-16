@@ -1,4 +1,4 @@
-"""Package the native tree editor, CLI and editable source material for Windows."""
+"""Package the native vegetation editor, CLI and editable source material for Windows."""
 import argparse
 import json
 import os
@@ -72,6 +72,8 @@ def build(folder, offline):
         # Resolve presets and material originals without a checkout-relative cwd.
         subprocess.run([stage / exe.name, "generate", "--preset", "vegetation/presets/keyaki.json",
                         "--out", root / "test-export"], check=True, cwd=stage)
+        subprocess.run([stage / exe.name, "generate", "--preset", "vegetation/presets/fern.json",
+                        "--patch", "--out", root / "test-herb"], check=True, cwd=stage)
         desktop_package.bundle(stage, archive, STUDIO, "capture", check)
         stage.rename(app)
 

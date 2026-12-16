@@ -36,6 +36,7 @@ use std::{
 };
 
 mod forest;
+mod herbs;
 mod lod;
 use lod::{LodView, fade};
 mod actors;
@@ -45,6 +46,8 @@ mod landscape;
 mod post;
 mod stream;
 pub use post::Post;
+#[cfg(feature = "capture")]
+pub(super) use stream::TIGHT_GPU;
 
 #[derive(Clone, Copy)]
 struct Piece {
@@ -75,11 +78,16 @@ struct WorldAssets<'a> {
     worlds: [Option<&'a world::Landscape>; 2],
     peak: world::Population,
     trees: landscape::TreeSet,
+    herbs: sashiko_vegetation::herb::catalog::Catalog,
     terrain_meshlets: bool,
 }
 
 impl<'a> WorldAssets<'a> {
-    fn new(worlds: [Option<&'a world::Landscape>; 2], terrain_meshlets: bool) -> Self {
+    fn new(
+        worlds: [Option<&'a world::Landscape>; 2],
+        terrain_meshlets: bool,
+        herbs: sashiko_vegetation::herb::catalog::Catalog,
+    ) -> Self {
         let peak = worlds
             .into_iter()
             .flatten()
@@ -94,6 +102,7 @@ impl<'a> WorldAssets<'a> {
         Self {
             worlds,
             peak,
+            herbs,
             trees,
             terrain_meshlets: terrain_meshlets && worlds[0].is_some(),
         }
@@ -131,6 +140,17 @@ impl Maps {
             }
         }
         let virtual_terrain = worlds.iter().any(Option::is_some);
+        for (name, map) in sashiko_vegetation::herb::catalog::UNDERSTORY
+            .into_iter()
+            .zip(sashiko_vegetation::cooked::TreeMap::FOLIAGE)
+        {
+            raw.push((
+                name.to_owned(),
+                map.description(),
+                herbs::pixels(folder, name, map)?,
+                0,
+            ));
+        }
         let common = [
             "ground",
             "ground-normal",
@@ -438,6 +458,7 @@ impl View {
         let plan = WorldAssets::new(
             [layout.landscape.as_deref(), second],
             reconstruction.shadows.terrain_meshlets(),
+            herbs::catalog(folder)?,
         );
         let instances = landscape::instances(plan.peak)?;
         let shaders = folder.join("shaders");
@@ -452,7 +473,7 @@ impl View {
             // One water mesh per version. Tree meshes (3 LODs, trunk and
             // foliage) are shared, terrain tiles belong to each version.
             meshes: 130
-                + 1 // shared fern clump
+                + herbs::MESHES
                 + 1
                 + plan.trees.mesh_count()
                 + if cfg!(feature = "review") { 25 + 1 } else { 0 },
@@ -615,13 +636,8 @@ impl View {
             maps,
         };
         let mut prepared = Vec::new();
-        let (landscape, palette) = landscape::generate(
-            &mut lib,
-            folder,
-            layout,
-            &plan.trees,
-            reconstruction.shadows,
-        )?;
+        let (landscape, palette) =
+            landscape::generate(&mut lib, folder, layout, &plan, reconstruction.shadows)?;
         let water = lib.river(layout)?;
         prepared.extend(water);
         #[cfg(feature = "review")]
@@ -653,7 +669,7 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, &palette, &plan)?;
+        let cover = stream::Cover::open(folder, &palette, &plan, grove.is_some())?;
         palette.prepare(&mut prepared);
         let actors = traveller
             .map(|mesh| actors::Cast::new(&mut lib, &mut prepared, mesh))
@@ -764,7 +780,7 @@ impl View {
         let terrain_only = self.review.as_ref().is_some_and(|s| s.terrain_only);
         #[cfg(not(feature = "review"))]
         let terrain_only = false;
-        self.cover.draw_terrain(&view, v, terrain_only);
+        self.cover.draw_terrain(&view, v);
         // The first 25 objects are the distant terrain cells. During review
         // each version has immutable proxies for its changed cells.
         for i in 0..25 {
@@ -977,6 +993,7 @@ impl View {
                 if game.world.active(id(item.position())) {
                     parts.clear();
                     self.palette.draw(layout, item, &mut parts);
+                    parts.retain(|p| p.camera_visible);
                     map.placement(i.try_into()?, &self.lib.meshes, &parts)?;
                 }
             }

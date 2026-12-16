@@ -4,8 +4,8 @@ use super::{
     geometry::{self, Inspection},
     panel::{self, Panel},
 };
-use crate::texture::Maps;
-mod tree;
+mod plant;
+use plant::Plant;
 use sashiko::{space::OrbitView, window::NativeWindow};
 use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -40,7 +40,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tree::Tree;
 
 const PAGE: u32 = 1024;
 
@@ -71,25 +70,12 @@ fn upload(r: &mut WindowRenderer, d: ImageDesc, bytes: &[u8]) -> Result<ManagedI
     Ok(image)
 }
 
-fn descriptions(m: &Maps) -> [ImageDesc; TreeMap::ALL.len()] {
-    m.layers().map(|layer| {
-        let w = layer.image().side as u32;
-        let mut desc = if !layer.kind.is_srgb() {
-            ImageDesc::rgba8(w, w)
-        } else {
-            ImageDesc::rgba8_srgb(w, w)
-        };
-        desc.mip_levels = w.ilog2() + 1;
-        desc
-    })
-}
-
 pub struct Scene {
     meshes: Meshes,
     materials: Materials,
     objects: Vec<RenderObject>,
     floor: RenderObject,
-    tree: Tree,
+    plant: Plant,
     inspection: Option<Inspection>,
     lines: Vec<RenderObject>,
     surface: SurfaceRenderer,
@@ -103,7 +89,6 @@ impl Scene {
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
-        maps: &Maps,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
         let read = |name: &str| {
@@ -175,7 +160,8 @@ impl Scene {
             cfg,
             |_| Ok(()),
         )?;
-        let mut desc = descriptions(maps).repeat(2);
+        // Both ground-cover textures use the leaf pair already reserved for trees.
+        let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
         desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
         let s = PbrParams::default().samplers;
         if renderer
@@ -201,7 +187,7 @@ impl Scene {
                 materials,
                 objects: Vec::with_capacity(5),
                 floor: ground,
-                tree: Tree::default(),
+                plant: Plant::default(),
                 inspection: None,
                 lines: Vec::with_capacity(4),
                 surface: SurfaceRenderer::new(panel::LIMIT),
@@ -219,7 +205,7 @@ impl Scene {
             &mut self.materials,
             std::slice::from_ref(&self.floor),
         );
-        for &object in self.tree.parts().chain(&self.lines) {
+        for &object in self.plant.parts().chain(&self.lines) {
             assets.add_object(object);
         }
         assets
@@ -227,9 +213,9 @@ impl Scene {
 
     pub fn prepare(&mut self, r: &mut WindowRenderer, panel: &Panel, e: &Editor) -> Result<()> {
         let p = e.shown();
-        let tree = !self.tree.matches(p);
+        let changed = !self.plant.matches(p);
         let inspect = Inspection::for_view(e.mode, e.lod);
-        let geometry = tree || (inspect.is_some() && self.inspection != inspect);
+        let geometry = changed || (inspect.is_some() && self.inspection != inspect);
         let glyphs = self
             .page
             .as_ref()
@@ -244,8 +230,8 @@ impl Scene {
             self.page = Some((atlas, image));
         }
         if geometry {
-            if tree {
-                self.tree
+            if changed {
+                self.plant
                     .prepare(p, r, &mut self.meshes, &mut self.materials)?;
             }
             for o in self.lines.drain(..) {
@@ -266,16 +252,25 @@ impl Scene {
         self.objects.clear();
         self.objects.push(self.floor);
         if matches!(e.mode, Mode::Tree | Mode::Bare | Mode::Normals) {
-            self.tree
+            self.plant
                 .select(e.lod, e.mode != Mode::Bare, &mut self.objects);
         }
         if inspect.is_some() {
             self.objects.extend_from_slice(&self.lines);
         }
+        self.pose(e, 0.)
+    }
+    pub fn pose(&mut self, e: &Editor, seconds: f32) -> Result<()> {
         let s = 4. / e.orbit.meters;
-        let scale = Transform::new([[s, 0., 0., 0.], [0., s, 0., 0.], [0., 0., s, 0.]])?;
+        let wind = match e.shown().as_ref() {
+            crate::studio::Preview::Herb(h) if e.wind && e.mode != Mode::Proxy => {
+                h.asset.kind.sway() * (2.22 * seconds).sin()
+            }
+            _ => 0.,
+        };
+        let transform = Transform::new([[s, s * wind, 0., 0.], [0., s, 0., 0.], [0., 0., s, 0.]])?;
         for o in &mut self.objects[1..] {
-            o.transform = scale;
+            o.transform = transform;
         }
         Ok(())
     }

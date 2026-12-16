@@ -79,6 +79,8 @@ pub(super) enum Inspection {
     Normals(usize),
     Exposure,
     Skeleton,
+    Wire(usize),
+    Proxy,
 }
 
 impl Inspection {
@@ -88,28 +90,89 @@ impl Inspection {
             Mode::Normals => Some(Self::Normals(lod)),
             Mode::Exposure => Some(Self::Exposure),
             Mode::Skeleton => Some(Self::Skeleton),
+            Mode::Wire => Some(Self::Wire(lod)),
+            Mode::Proxy => Some(Self::Proxy),
         }
     }
 
     pub(super) fn parts(self, p: &Preview) -> Result<Vec<(MeshData, PbrParams)>> {
         let mut out = Vec::new();
-        if let Self::Normals(lod) = self {
-            let level = &p.asset.lods[lod];
-            if !level.foliage.indices.is_empty() {
-                // Bound the overlay independently of production mesh resolution.
-                let vertices = &level.foliage.vertices;
-                let step = vertices.len().div_ceil(1200);
-                let mut lines = Lines::default();
-                let l = p.asset.height * 0.022;
-                for v in vertices.iter().step_by(step) {
-                    lines.add(v.position, v.position + v.normal * l, l * 0.035)?;
+        if let Self::Normals(lod) | Self::Wire(lod) = self {
+            let mut lines = Lines::default();
+            let mut inspect = |mesh: &Mesh| -> Result<()> {
+                if mesh.indices.is_empty() {
+                    return Ok(());
                 }
+                let v = &mesh.vertices;
+                if matches!(self, Self::Wire(_)) {
+                    let mut edges = std::collections::BTreeSet::new();
+                    for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
+                        for (i, j) in [(a, b), (b, c), (c, a)] {
+                            if edges.insert((i.min(j), i.max(j))) {
+                                lines.add(
+                                    v[i as usize].position,
+                                    v[j as usize].position,
+                                    p.height() * 0.0011,
+                                )?;
+                            }
+                        }
+                    }
+                } else {
+                    let length = p.height() * 0.033;
+                    for vertex in v.iter().step_by(v.len().div_ceil(1200)) {
+                        lines.add(
+                            vertex.position,
+                            vertex.position + vertex.normal * length,
+                            length * 0.035,
+                        )?;
+                    }
+                }
+                Ok(())
+            };
+            match p {
+                Preview::Herb(h) => inspect(&h.asset.lods[lod])?,
+                Preview::Tree(t) => {
+                    let level = &t.asset.lods[lod];
+                    if matches!(self, Self::Wire(_)) {
+                        inspect(&level.wood)?;
+                    }
+                    inspect(&level.foliage)?;
+                }
+            }
+            if !lines.indices.is_empty() {
                 let mut ink = PbrParams::color([0.03, 0.8, 0.98, 1.]);
                 ink.factors.double_sided = true;
-                ink.factors.emissive_nits = [0.05, 1.4, 2.0];
+                ink.factors.emissive_nits = if matches!(self, Self::Wire(_)) {
+                    [0.02, 0.12, 0.13]
+                } else {
+                    [0.05, 1.4, 2.]
+                };
                 out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
             }
-        } else {
+        } else if let Preview::Herb(h) = p {
+            let mut ink = PbrParams::color([0.12, 0.29, 0.09, 1.]);
+            ink.factors.double_sided = true;
+            ink.factors.emissive_nits = [0.05, 0.13, 0.06];
+            if self == Self::Proxy {
+                if let Some(shadow) = &h.asset.shadow {
+                    out.push((model(shadow)?, ink));
+                }
+            } else {
+                let mut lines = Lines::default();
+                for [a, b, c] in h.plant.axes() {
+                    let mut start = a;
+                    for i in 1..=6 {
+                        let t = i as f32 / 6.;
+                        let end = a * ((1. - t) * (1. - t)) + b * (2. * t * (1. - t)) + c * (t * t);
+                        if (end - start).length() > 1e-7 {
+                            lines.add(start, end, p.height() * 0.0028)?;
+                        }
+                        start = end;
+                    }
+                }
+                out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
+            }
+        } else if let Preview::Tree(p) = p {
             let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());
             for (base, s) in p.tree.axes() {
                 let group = if self == Self::Skeleton {

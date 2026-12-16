@@ -24,7 +24,7 @@ pub struct Vertex {
     pub wind: [f32; 2],
 }
 
-fn tangent_frame(n: Vec3, du: Vec3, sign: f32) -> [f32; 4] {
+pub(crate) fn tangent_frame(n: Vec3, du: Vec3, sign: f32) -> [f32; 4] {
     let t = du - n * n.dot(du);
     let t = if t.dot(t) < 1e-8 {
         radial(n, 0.)

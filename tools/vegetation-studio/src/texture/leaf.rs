@@ -2,12 +2,12 @@
 //! artwork without depth, so this is a relief estimate, not measured normals.
 use super::{
     Image,
-    relief::{Grid, light},
+    relief::{Atlas, Grid, light},
 };
 
 const NEUTRAL: [u8; 4] = [128, 128, 255, 0];
 
-pub(super) fn bake(atlas: &Image) -> Image {
+pub(super) fn bake(atlas: &Image, layout: Atlas) -> Image {
     let image = atlas.half(sashiko_asset::mip::Filter::Cutout);
     let n = image.side;
     let coverage = image
@@ -21,7 +21,7 @@ pub(super) fn bake(atlas: &Image) -> Image {
         .zip(&coverage)
         .map(|(&pixel, &a)| a * (0.6 + light(pixel)))
         .collect::<Vec<_>>();
-    let grid = Grid::Atlas(n);
+    let grid = Grid::Atlas(n, layout);
     let fine = grid.smooth(&relief, 1);
     let broad = grid.smooth(&fine, 2);
     let density = grid.smooth(&grid.smooth(&grid.smooth(&coverage, 1), 2), 4);
@@ -40,7 +40,7 @@ pub(super) fn bake(atlas: &Image) -> Image {
         let occlusion = 1. - 0.32 * overlap * overlap;
         // Brown stems and the dead-twig quadrant should not glow like foliage.
         let green = (f32::from(g) - f32::from(b) + 0.8 * (f32::from(g) - f32::from(r))) / 52.;
-        let transmission = if x >= n / 2 && y >= n / 2 {
+        let transmission = if layout == Atlas::Sprays && x >= n / 2 && y >= n / 2 {
             0.
         } else {
             green.clamp(0., 1.) * (0.48 + f32::from(g) * 0.0018) * (1. - overlap * 0.23)
@@ -126,7 +126,7 @@ mod tests {
                 [0; 4]
             }
         });
-        let detail = bake(&image);
+        let detail = bake(&image, Atlas::Sprays);
         let [l, _, _, _] = detail.at(8, 14);
         let [r, _, _, _] = detail.at(23, 14);
         assert!(l < 118 && r > 138);

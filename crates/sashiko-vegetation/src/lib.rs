@@ -1,4 +1,4 @@
-//! Seeded, offline tree growth. Positions are in metres, Y up.
+//! Seeded, offline growth of trees and ground cover. Positions are in metres, Y up.
 //!
 //! The generator owns no GPU resources. A skeleton is immutable after growth and
 //! can be meshed repeatedly without replaying the simulation.
@@ -15,8 +15,20 @@
 //! assert!(!model.lods[0].wood.indices.is_empty());
 //! # Ok::<(), sashiko_vegetation::Error>(())
 //! ```
+//!
+//! ```
+//! use sashiko_vegetation::{HerbKind, build_herb_asset, grow_herb};
+//!
+//! let mut d = HerbKind::Fern.design()?;
+//! d.patch = true;
+//! let patch = build_herb_asset(&grow_herb(&d)?)?;
+//! assert!(patch.shadow.is_some());
+//! # Ok::<(), sashiko_vegetation::Error>(())
+//! ```
 pub mod cooked;
 mod growth;
+pub mod herb;
+pub use herb::{HerbAsset, HerbDesign, HerbKind, HerbSkeleton, build_herb_asset, grow_herb};
 mod light;
 mod mesh;
 pub use mesh::*;

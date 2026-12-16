@@ -24,19 +24,20 @@ use budget::TILE;
 use budget::{Admission, IO, Turn, Work};
 use retirement::Retirements;
 
-const PARTS: usize = 5;
-pub(super) const SLOTS: usize = (CELLS + 1) * PARTS + 2;
+// Exercise actual refusal on a nine-cell view with the flower set loaded.
+// Allow six camp cells, their replacement and the prefetch margin.
+#[cfg(feature = "capture")]
+pub(in crate::desktop) const TIGHT_GPU: u64 = flowers::DEVICE + (CELLS - 1) as u64 * TILE.gpu_bytes;
+
+const PARTS: usize = 2;
+pub(super) const SLOTS: usize = (CELLS + 1) * PARTS + herbs::FLOWER_MESHES;
 const DIFFUSE: usize = 16384;
 const SPECULAR: usize = 349184;
-const ALBEDO: usize = 349524;
 const PAGE_SIDE: u32 = world::SURFACE_SIDE as u32;
-fn textures() -> [ImageDesc; 4] {
-    let mut color = ImageDesc::rgba8_srgb(256, 256);
-    color.mip_levels = 9;
+fn textures() -> [ImageDesc; 3] {
     let mut reflection = ImageDesc::rgba16_float(256, 128);
     reflection.mip_levels = 5;
     [
-        color,
         ImageDesc::rgba16_float(64, 32),
         reflection,
         ImageDesc::rgba8(PAGE_SIDE, PAGE_SIDE * 2),
@@ -48,7 +49,7 @@ pub(super) fn reserve_images(descs: &mut Vec<ImageDesc>, virtual_terrain: bool) 
         descs.extend(
             textures()
                 .into_iter()
-                .take(if virtual_terrain { 4 } else { 3 }),
+                .take(if virtual_terrain { 3 } else { 2 }),
         );
     }
 }
@@ -58,7 +59,7 @@ pub(super) fn buffers(plan: &WorldAssets<'_>, virtual_terrain: bool) -> Vec<Buff
         BufferDesc {
             size: MATERIAL_BYTES as u64
         };
-        2 * CELLS + 8
+        CELLS + 8
     ];
     for _ in 0..=CELLS {
         let size = if plan.terrain_meshlets {
@@ -67,7 +68,7 @@ pub(super) fn buffers(plan: &WorldAssets<'_>, virtual_terrain: bool) -> Vec<Buff
             [2601, 15000]
         };
         let ground = std::iter::repeat_n(size, if virtual_terrain { 1 } else { 2 });
-        for [v, i] in ground.chain(plant_sizes(plan.peak)).filter(|s| s[0] != 0) {
+        for [v, i] in ground {
             buffers.push(BufferDesc {
                 size: (v * VERTEX_BYTES) as u64,
             });
@@ -76,7 +77,7 @@ pub(super) fn buffers(plan: &WorldAssets<'_>, virtual_terrain: bool) -> Vec<Buff
             });
         }
     }
-    flowers::reserve_buffers(&mut buffers);
+    flowers::reserve_buffers(&mut buffers, &plan.herbs);
     buffers
 }
 
@@ -84,10 +85,8 @@ struct Decoded {
     surface: Arc<Surface>,
     land: (MeshData, Option<MeshData>),
     page: Option<Vec<u8>>,
-    plants: Vegetation,
     instances: Vec<lod::Instance>,
-    flowers: Vec<landscape::Flower>,
-    material: Option<Vec<u8>>,
+    beds: herbs::Beds,
     light: Option<Vec<u8>>,
 }
 fn lighting(folder: &Path, i: usize) -> Result<Vec<u8>> {
@@ -107,26 +106,17 @@ impl Decoded {
         folder: &Path,
         r: RegionId,
         surface: Arc<Surface>,
-        peak: world::Population,
+        world_page: bool,
+        radii: &[f32; sashiko_vegetation::herb::catalog::COUNT],
         terrain_meshlets: bool,
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;
         let fallback = |kind: &str, e: &dyn std::fmt::Display| eprintln!("{kind}-{i:02}.tile: {e}");
-        let plants = vegetation(i, &surface.layout, peak)?;
-        let material = plants
-            .iter()
-            .any(Option::is_some)
-            .then(|| {
-                tile_bytes(folder, "material", i, *b"VMT1", ALBEDO + 4)
-                    .inspect_err(|e| fallback("material", e))
-                    .ok()
-            })
-            .flatten();
         let light = lighting(folder, i)
             .inspect_err(|e| fallback("light", e))
             .ok();
         let instances = surface.props.iter().map(lod::Instance::new).collect();
-        let flowers = landscape::flowers(r, &surface);
+        let beds = herbs::Beds::build(r, &surface, world_page, radii);
         let page = surface.layout.landscape.as_ref().and_then(|scene| {
             let key = sashiko::asset::vt::PageKey::leaf([r.x as u16, r.z as u16]);
             scene
@@ -138,19 +128,16 @@ impl Decoded {
             land: plane(&surface, terrain_meshlets)?,
             page,
             instances,
-            flowers,
+            beds,
             surface,
-            plants,
-            material,
             light,
         })
     }
     fn bytes(&self, i: usize) -> Option<&[u8]> {
         match i {
-            0 => self.material.as_ref().map(|m| &m[4..]),
-            1 => self.light.as_ref().map(|l| &l[..DIFFUSE]),
-            2 => self.light.as_ref().map(|l| &l[DIFFUSE..]),
-            3 => self.page.as_deref(),
+            0 => self.light.as_ref().map(|l| &l[..DIFFUSE]),
+            1 => self.light.as_ref().map(|l| &l[DIFFUSE..]),
+            2 => self.page.as_deref(),
             _ => None,
         }
     }
@@ -161,7 +148,7 @@ struct Upload {
     data: Decoded,
     next: usize,
     ticket: Option<FrameId>,
-    images: [Option<ManagedImage>; 4],
+    images: [Option<ManagedImage>; 3],
     lease: Lease,
 }
 
@@ -197,9 +184,9 @@ impl Upload {
         }
         Ok(true)
     }
-    fn stage(self, lib: &mut Library, paints: [MaterialHandle; 4]) -> Result<Transfer> {
-        let [soil, stone, grass, petals] = paints;
-        let [color, diffuse, specular, page] = self.images;
+    fn stage(self, lib: &mut Library, paints: [MaterialHandle; 2]) -> Result<Transfer> {
+        let [soil, stone] = paints;
+        let [diffuse, specular, page] = self.images;
         let r = self.request.region();
         let key = PageKey::leaf([r.x as u16, r.z as u16]);
         let mut detail = None;
@@ -224,16 +211,6 @@ impl Upload {
                 max_prefilter_lod: sky.max_prefilter_lod,
             }
         });
-        let material = if let (Some(image), Some(bytes)) = (&color, &self.data.material) {
-            let component = |i: usize| f32::from(bytes[i]) / 255.;
-            let mut p = PbrParams::color([component(1), component(2), component(3), 1.]);
-            p.textures.base_color = Some(image.snapshot().clone().into());
-            p.factors.roughness = component(0);
-            p.factors.double_sided = true;
-            Some(lib.materials.create_pbr(p)?)
-        } else {
-            None
-        };
         let mut object = |data, mat| -> Result<RenderObject> {
             Ok(lib.shape(data, mat)?.object(Transform::IDENTITY))
         };
@@ -242,14 +219,6 @@ impl Upload {
         parts.push(object(a, ground.unwrap_or(soil))?);
         if let Some(b) = b {
             parts.push(object(b, stone)?);
-        }
-        let terrain_count = parts.len();
-        let grass = material.unwrap_or(grass);
-        let has_grass = self.data.plants[0].is_some();
-        for (mesh, paint) in self.data.plants.into_iter().zip([grass, petals, grass]) {
-            if let Some(plant) = mesh {
-                parts.push(object(plant.mesh, paint)?.with_index_range(0..plant.indices)?);
-            }
         }
         let candidate = AssetCandidate::new(&lib.meshes, &lib.materials, &parts)?;
         Ok(Transfer {
@@ -261,13 +230,11 @@ impl Upload {
                 morph: 255,
                 parts,
                 instances: self.data.instances,
-                flowers: self.data.flowers,
-                terrain_count,
-                has_grass,
-                materials: [ground, material],
+                beds: self.data.beds,
+                ground,
                 environment,
                 detail,
-                _owners: [color, diffuse, specular],
+                _owners: [diffuse, specular],
             },
         })
     }
@@ -277,46 +244,24 @@ struct Patch {
     surface: Arc<Surface>,
     parts: Vec<RenderObject>,
     instances: Vec<lod::Instance>,
-    flowers: Vec<landscape::Flower>,
-    terrain_count: usize,
-    has_grass: bool,
-    materials: [Option<MaterialHandle>; 2],
+    beds: herbs::Beds,
+    ground: Option<MaterialHandle>,
     environment: Option<EnvironmentMaps>,
     detail: Option<(Digest, PageKey)>,
-    _owners: [Option<ManagedImage>; 3],
+    _owners: [Option<ManagedImage>; 2],
     lease: Lease,
 }
 
 impl Patch {
     fn needs_flowers(&self, focus: Vec3) -> bool {
-        self.flowers.iter().any(|f| (f.pos - focus).length() < 85.)
+        self.beds.needs_flowers(focus)
     }
     fn draw_terrain(&mut self, visible: &mut Vec<RenderObject>) {
-        for mut terrain in self.parts[..self.terrain_count].iter().copied() {
+        for mut terrain in self.parts.iter().copied() {
             terrain.transform = terrain.transform.with_terrain_morph(self.morph);
             visible.push(terrain);
         }
         self.morph = self.morph.saturating_sub(17);
-    }
-
-    fn draw_meadow(&self, cell: RegionId, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
-        if self.parts.len() == self.terrain_count {
-            return;
-        }
-        let center = at([(cell.x - 2) as f32 * 100., (cell.z - 2) as f32 * 100.]);
-        let distance = (view.focus - center).length();
-        for (mut part, range) in self.parts[self.terrain_count..].iter().copied().zip([
-            if self.has_grass { 115. } else { 105. },
-            105.,
-            105.,
-        ]) {
-            let coverage = fade(distance, range * view.scale);
-            if coverage > 0 {
-                part.transform = part.transform.with_lod_coverage(coverage, false);
-                part.casts_shadow &= distance < 65. * view.scale;
-                visible.push(part);
-            }
-        }
     }
 
     fn retire(
@@ -329,11 +274,7 @@ impl Patch {
             std::array::from_fn(|i| self.parts[i.min(self.parts.len() - 1)].mesh);
         let pairs: [_; PARTS] =
             std::array::from_fn(|i| (meshes[i], self.parts[i.min(self.parts.len() - 1)].material));
-        let materials: &[MaterialHandle] = match self.materials {
-            [Some(a), Some(b)] => &[a, b],
-            [Some(a), None] | [None, Some(a)] => &[a],
-            [None, None] => &[],
-        };
+        let materials = self.ground.as_slice();
         let mut retire = RetireAssets {
             meshes: &meshes[..self.parts.len()],
             materials,
@@ -368,7 +309,7 @@ pub(super) struct Cover {
     cells: Regions<Patch>,
     upload: Option<Upload>,
     transfer: Option<Transfer>,
-    paints: [MaterialHandle; 4],
+    paints: [MaterialHandle; 2],
     retiring: Retirements,
     retry: Option<Turn>,
     pressure: u8,
@@ -385,24 +326,22 @@ fn current(g: &Game, r: RegionId, surface: &Arc<Surface>) -> bool {
 }
 impl Cover {
     pub(super) fn open(
-        lib: &mut Library,
         folder: &Path,
         palette: &landscape::Palette,
         plan: &WorldAssets<'_>,
+        world_page: bool,
     ) -> Result<Self> {
-        let peak = plan.peak;
         let terrain_meshlets = plan.terrain_meshlets;
+        let radii = std::array::from_fn(|i| plan.herbs.prototypes[i].radius);
         let root = folder.to_owned();
-        let grass = lib.paint("", [0.26, 0.32, 0.074], 0.)?;
-        let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
-        let paints = [palette.soil, palette.cliff, grass, petals];
+        let paints = [palette.soil, palette.cliff];
         Ok(Self {
-            models: flowers::Flowers::open(folder)?,
+            models: flowers::Flowers::open(folder, &plan.herbs)?,
             io: RegionLoader::with_payload(
                 IO_SLOTS.try_into()?,
                 move |r, (s, lease): (Arc<Surface>, Lease)| {
                     lease.load(|| {
-                        Decoded::read(&root, r, s, peak, terrain_meshlets)
+                        Decoded::read(&root, r, s, world_page, &radii, terrain_meshlets)
                             .map_err(|e| e.to_string())
                     })
                 },
@@ -424,8 +363,8 @@ impl Cover {
     }
     pub(super) fn prepare(&self, assets: &mut SceneAssets<'_>) {
         assets.reserve_streaming_slots(SLOTS + (MAX_PLACEMENTS + 1) * 3);
-        if let Some(pieces) = self.models.pieces() {
-            for piece in pieces {
+        if let Some(models) = self.models.resident() {
+            for piece in models.pieces() {
                 assets.add_object(piece.object(Transform::IDENTITY));
             }
         }
@@ -605,10 +544,7 @@ impl Cover {
         let data = result?;
         lease.stage(Stage::Uploading);
         #[cfg(feature = "capture")]
-        if data.light.is_none()
-            || data.material.is_none() && data.plants.iter().any(Option::is_some)
-            || data.surface.layout.landscape.is_some() && data.page.is_none()
-        {
+        if data.light.is_none() || data.surface.layout.landscape.is_some() && data.page.is_none() {
             self.counts[4] += 1;
         }
         self.upload = Some(Upload {
@@ -617,7 +553,7 @@ impl Cover {
             data,
             next: 0,
             ticket: None,
-            images: [None, None, None, None],
+            images: [None, None, None],
         });
         Ok(Some(Work::Terrain))
     }
@@ -761,12 +697,16 @@ impl Cover {
             None
         }
     }
-    fn patches(&mut self, view: &LodView<'_>, mut visit: impl FnMut(RegionId, &mut Patch)) {
+    fn patches(
+        cells: &mut Regions<Patch>,
+        view: &LodView<'_>,
+        mut visit: impl FnMut(RegionId, &mut Patch),
+    ) {
         #[cfg(feature = "review")]
         if view.review {
             // The order of resident slots depends on the camera's approach.
             let mut patches = [const { None }; 25];
-            for (r, patch) in self.cells.resident_mut() {
+            for (r, patch) in cells.resident_mut() {
                 let id = r.region();
                 if current(view.game, id, &patch.surface) {
                     patches[(id.x + id.z * 5) as usize] = Some((id, patch));
@@ -777,7 +717,7 @@ impl Cover {
             }
             return;
         }
-        for (r, patch) in self.cells.resident_mut() {
+        for (r, patch) in cells.resident_mut() {
             if current(view.game, r.region(), &patch.surface) {
                 visit(r.region(), patch);
             }
@@ -794,8 +734,8 @@ impl Cover {
         if let Some(s) = &mut review {
             s.picks.clear()
         }
-        let pieces = self.models.pieces();
-        self.patches(view, |_, patch| {
+        let flowers = self.models.resident();
+        Self::patches(&mut self.cells, view, |_, patch| {
             // The patch retains the same immutable surface used to build the instances.
             for (prop, item) in patch.surface.props.iter().zip(&mut patch.instances) {
                 #[cfg(feature = "review")]
@@ -810,11 +750,7 @@ impl Cover {
                     );
                 }
             }
-            if let Some(models) = pieces {
-                for flower in &patch.flowers {
-                    flower.draw(view, models, visible);
-                }
-            }
+            patch.beds.draw(view, &palette.herbs, flowers, visible);
         });
     }
 
@@ -827,17 +763,9 @@ impl Cover {
             .filter(|&r| self.cells.loading(r))
             .count();
     }
-    pub(super) fn draw_terrain(
-        &mut self,
-        view: &LodView<'_>,
-        visible: &mut Vec<RenderObject>,
-        terrain_only: bool,
-    ) {
-        self.patches(view, |r, patch| {
-            patch.draw_terrain(visible);
-            if !terrain_only {
-                patch.draw_meadow(r, view, visible);
-            }
+    pub(super) fn draw_terrain(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
+        Self::patches(&mut self.cells, view, |_, patch| {
+            patch.draw_terrain(visible)
         });
     }
 
@@ -858,7 +786,7 @@ impl Cover {
             .filter(|&r| in_bounds(r) && include(r))
             .all(|r| self.ready(g, r))
             && self.counts[4] == 0
-            && (self.models.pieces().is_some()
+            && (self.models.resident().is_some()
                 || !self.cells.resident().any(|(_, p)| p.needs_flowers(focus)))
     }
 

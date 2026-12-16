@@ -32,6 +32,12 @@ impl Eq for Landscape {}
 pub const SURFACE_SIDE: u16 = 128;
 pub const SURFACE_GUTTER: u8 = 2;
 pub const TUFTS: usize = 4800;
+pub(crate) const REGION_M: u16 = 100;
+const REGIONS: u16 = 5;
+const HALF_M: i32 = (REGIONS * REGION_M) as i32 / 2;
+/// The renderer and its import-time sliding window use the same upper bounds.
+pub(crate) const HERB_RANGE: f32 = 55.;
+pub(crate) const HERB_SHADOW_RANGE: f32 = 24.;
 pub const CLUSTERS: usize = 400;
 mod population;
 use population::Census;
@@ -132,9 +138,9 @@ pub fn grid() -> Grid {
     Grid {
         world: "echoes-of-the-valley".into(),
         base: 1,
-        origin: [-250, -250],
-        dimensions: [5, 5],
-        region_m: 100,
+        origin: [-HALF_M; 2],
+        dimensions: [REGIONS; 2],
+        region_m: REGION_M,
         step_m: 2,
     }
 }

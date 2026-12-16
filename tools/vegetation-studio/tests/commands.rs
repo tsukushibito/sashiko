@@ -140,8 +140,26 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         }
     }
     let pack = out.join("game");
+    let design = out.join("fern.json");
+    let mut fern = sashiko_vegetation::HerbKind::Fern.design().unwrap();
+    fern.shoots = 5;
+    fern.seed = 99;
+    fs::write(&design, serde_json::to_vec(&fern).unwrap()).unwrap();
+    let failed = veg()
+        .arg("valley")
+        .arg("--herb-design")
+        .arg(&design)
+        .arg("--herb-design")
+        .arg(&design)
+        .arg("--out")
+        .arg(&pack)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success() && !pack.exists());
     let r = veg()
-        .args(["valley", "--materials"])
+        .args(["valley", "--herb-design"])
+        .arg(&design)
+        .arg("--materials")
         .arg(&out)
         .arg("--out")
         .arg(&pack)
@@ -219,6 +237,144 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     let meshes =
         cooked::COUNT * (sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len() + 1);
     let images = species.len() * cooked::TreeMap::ALL.len();
-    assert_eq!(fs::read_dir(&pack).unwrap().count(), 1 + meshes + images);
+    use sashiko_vegetation::herb::catalog as herbs;
+    let ground: herbs::Catalog =
+        serde_json::from_slice(&fs::read(pack.join("herbs.json")).unwrap()).unwrap();
+    ground.validate().unwrap();
+    // Valley retains the edited shape and supplies the patch layout and seed.
+    fern.seed = herbs::SEED;
+    fern.patch = true;
+    let model =
+        sashiko_vegetation::build_herb_asset(&sashiko_vegetation::grow_herb(&fern).unwrap())
+            .unwrap();
+    let entry = &ground.prototypes[herbs::VARIANTS * fern.herb as usize];
+    assert_eq!(entry.sizes, herbs::Entry::new(&model, 0).sizes);
+    assert_eq!(entry.radius, model.radius);
+    let mut plant_meshes = 0;
+    for plant in ground.prototypes {
+        for (level, [v, i]) in plant.sizes.into_iter().enumerate() {
+            if v == 0 {
+                continue;
+            }
+            let bytes = fs::read(pack.join(format!("{}-{level}.mesh", plant.key))).unwrap();
+            assert_eq!(
+                &bytes[..8],
+                [v as u32, i as u32].map(u32::to_le_bytes).as_flattened()
+            );
+            assert_eq!(bytes.len(), 8 + v * cooked::STRIDE + i * 4);
+            for vertex in bytes[8..8 + v * cooked::STRIDE]
+                .as_chunks::<{ cooked::STRIDE }>()
+                .0
+            {
+                let vertex = cooked::decode(vertex).unwrap();
+                assert!(vertex.position.length() <= plant.radius);
+            }
+            plant_meshes += 1;
+        }
+    }
+    for (name, map) in herbs::MAPS
+        .into_iter()
+        .zip(cooked::TreeMap::FOLIAGE.into_iter().cycle())
+    {
+        let side = map.side() as u32;
+        let pixels = fs::read(pack.join(format!("{name}.rgba"))).unwrap();
+        let header = [side, side, side.ilog2() + 1].map(u32::to_le_bytes);
+        assert_eq!(&pixels[..12], header.as_flattened());
+        assert_eq!(pixels.len(), 12 + map.mip_bytes());
+    }
+    assert_eq!(
+        fs::read_dir(&pack).unwrap().count(),
+        2 + meshes + images + plant_meshes + herbs::MAPS.len()
+    );
+    fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
+fn herb_options_affect_the_saved_recipe_and_only_accept_supported_organs() {
+    use sashiko_vegetation::{HerbDesign, HerbKind};
+    let out = temporary_dir();
+    let result = veg()
+        .args([
+            "generate",
+            "--preset",
+            "blue-flower",
+            "--patch",
+            "--height",
+            "0.272",
+            "--petals",
+            "5",
+            "--bloom",
+            "0.83",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let preset = out.join("preset.json");
+    let d: HerbDesign = serde_json::from_slice(&fs::read(&preset).unwrap()).unwrap();
+    assert_eq!(
+        (d.herb, d.patch, d.height, d.petals, d.bloom),
+        (HerbKind::BlueFlower, true, 0.272, 5, 0.83)
+    );
+    assert!(
+        veg()
+            .args(["validate", "--preset"])
+            .arg(&preset)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("herb.json")).unwrap()).unwrap();
+    let levels = metadata["levels"].as_array().unwrap();
+    assert_eq!(levels.len(), 3);
+    for level in levels {
+        let mesh = out.join(level["file"].as_str().unwrap());
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(mesh).unwrap()).unwrap();
+        assert_eq!(doc["materials"][0]["alphaMode"], "MASK");
+        assert_eq!(doc["materials"][0]["doubleSided"], true);
+        assert_eq!(doc["accessors"][0]["count"], level["vertices"][0]);
+        assert_eq!(
+            fs::metadata(out.join(level["weights"].as_str().unwrap()))
+                .unwrap()
+                .len(),
+            level["vertices"][0].as_u64().unwrap() * 8
+        );
+    }
+    for (kind, option, value) in [
+        ("fern", "--petals", "4"),
+        ("sasa", "--height", "NaN"),
+        ("blue-flower", "--petals", "3.5"),
+        ("sugi", "--bloom", "1"),
+        ("grass", "--age", "2"),
+    ] {
+        assert!(
+            !veg()
+                .args(["validate", "--preset", kind, option, value])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(metadata["shadow"].is_null());
+    let result = veg()
+        .args(["generate", "--preset", "fern", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("herb.json")).unwrap()).unwrap();
+    let proxy = out.join(meta["shadow"]["file"].as_str().unwrap());
+    let doc: serde_json::Value = serde_json::from_slice(&fs::read(proxy).unwrap()).unwrap();
+    assert_eq!(doc["materials"][0]["alphaMode"], "OPAQUE");
+    assert!(doc.get("textures").is_none());
     fs::remove_dir_all(out).unwrap();
 }
