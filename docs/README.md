@@ -13,6 +13,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 読みたいこと | 入口 |
 |---|---|
 | 林の光の筋と高さ霧・局所霧を調整する | [標準 Renderer の Froxel](guides/tooling.md#froxel)・[残響の谷での切り替え](guides/examples.md#valley-froxel)・[散乱と照明](design/open-world-action.md#froxel)・[スギ林での検証](verification/current.md#froxel) |
+| 草花を設計してスギ林と草原に配置する | [草花の編集と書き出し](guides/tooling.md#ground-cover)・[群落と描画](design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](verification/current.md#ground-cover) |
 | スギ・ケヤキ・アカマツを生成して編集する | [樹形スタジオと Rust API](guides/tooling.md#vegetation)・[成長モデルと谷への導入](design/open-world-action.md#vegetation)・[方式と描画負荷の比較](verification/current.md#vegetation)・[スギ林の影と負荷](verification/current.md#tree-shadow-cost) |
 | Namaqualand の屋外区画を歩いて植生 LOD を比較する | [準備・操作](guides/examples.md#namaqualand)・[UE5との影と性能の比較](verification/current.md#vsm-walk)・[太陽光の測光](verification/current.md#namaqualand-photometry)・[空の照明と明暗差](verification/current.md#namaqualand-sky-light)・[岩と地面の接地比較](verification/current.md#namaqualand-contact)・[ストリーミング](verification/current.md#namaqualand-residency) |
 | Bistro と Sponza を標準ビューアーで歩く、撮影する | [昼光シーンの再クックと起動](guides/examples.md#standard-daylight)・[4 視点の実機画像](verification/current.md#standard-daylight) |

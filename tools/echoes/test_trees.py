@@ -73,6 +73,43 @@ def tree_archive(changes):
     return ZipFile(data)
 
 
+class GroundCoverTests(unittest.TestCase):
+    def setUp(self):
+        self.doc = {"version": prepare.HERBS["version"], "prototypes": [
+            {"key": key, "seed": seed, "radius": 1.,
+             "sizes": [[3, 3] if limit else [0, 0] for limit in limits]}
+            for key, seed, limits in prepare.HERB_KEYS
+        ]}
+
+    def test_cache_needs_the_complete_ground_cover_and_matched_limits(self):
+        with TemporaryDirectory() as temp:
+            out = Path(temp)
+            for name in prepare.HERB_MESHES:
+                (out / f"{name}.mesh").touch()
+            for name in prepare.HERBS["maps"]:
+                (out / f"{name}.rgba").touch()
+            catalog = out / "herbs.json"
+            catalog.write_text(json.dumps(self.doc))
+            self.assertTrue(prepare.herbs_ready(out))
+            for size in ([0, 0], [3, 5], [3, 3361 * 3], [3, True]):
+                self.doc["prototypes"][0]["sizes"][0] = size
+                catalog.write_text(json.dumps(self.doc))
+                self.assertFalse(prepare.herbs_ready(out))
+            self.doc["prototypes"][0]["sizes"][0] = [3, 3]
+            self.doc["prototypes"][0]["key"] = "../unexpected"
+            self.assertFalse(prepare.valid_herbs(self.doc))
+
+    def test_packaged_mesh_header_must_match_its_catalog(self):
+        data = BytesIO()
+        with ZipFile(data, "w") as writer:
+            writer.writestr("valley/herbs.json", json.dumps(self.doc))
+            writer.writestr("valley/herb-grass-0-0.mesh", struct.pack("<II", 3, 6)
+                            + bytes(3 * prepare.HERBS["stride"] + 24))
+        with ZipFile(data) as archive:
+            with self.assertRaisesRegex(ValueError, "ground cover mesh"):
+                package.check_herbs(archive)
+
+
 class PackageTests(unittest.TestCase):
     def setUp(self):
         self.catalog = [{"key": key, "triangles": [2, 2, 2], "shadow_triangles": 1}

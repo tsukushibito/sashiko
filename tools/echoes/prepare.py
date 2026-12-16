@@ -32,6 +32,13 @@ TREE_MESHES = [
     f"{key}-{level}-{part}" for key in TREE_KEYS
     for level in range(len(TREES["triangles"])) for part in TREES["parts"]
 ] + [f"{key}-shadow" for key in TREE_KEYS]
+HERBS = json.loads((ROOT / "crates/sashiko-vegetation/herbs.json").read_bytes())
+HERB_KEYS = [
+    (f"herb-{name}-{i}", seed, limits) for name, limits in HERBS["species"]
+    for i, seed in enumerate(HERBS["seeds"])
+]
+HERB_MESHES = [f"{key}-{level}" for key, _, limits in HERB_KEYS
+               for level, limit in enumerate(limits) if limit]
 MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
@@ -136,8 +143,6 @@ def environment(cache, out):
 def cook(cache, out):
     environment(cache, out)
     for model, index, part, name in [
-        ("flower_gazania", 4, 0, "daisy"),
-        ("flower_heliophila", 2, 0, "blue"),
         ("wild_rooibos_bush", 3, 0, "bush"),
         ("wild_rooibos_bush", 3, 1, "leaves"),
         ("wild_rooibos_bush", 3, 2, "tips"),
@@ -145,7 +150,6 @@ def cook(cache, out):
     ]:
         primitive(cache, out, model, index, part, name)
     for source, name in [
-        ("flower_gazania", "daisy"), ("flower_heliophila", "blue"),
         ("wild_rooibos_bush", "bush"), ("quiver_tree_01_trunk", "trunk"),
         ("quiver_tree_01_leaf", "crown"), ("namaqualand_boulder_02", "boulder"),
     ]:
@@ -187,6 +191,39 @@ def valid_catalog(doc):
     return True
 
 
+def valid_herbs(doc):
+    if (not isinstance(doc, dict) or set(doc) != {"version", "prototypes"}
+            or type(doc["version"]) is not int or doc["version"] != HERBS["version"]):
+        return False
+    rows = doc["prototypes"]
+    if not isinstance(rows, list) or len(rows) != len(HERB_KEYS):
+        return False
+    for row, (key, seed, limits) in zip(rows, HERB_KEYS):
+        if (not isinstance(row, dict) or set(row) != {"key", "seed", "radius", "sizes"}
+                or row["key"] != key or type(row["seed"]) is not int or row["seed"] != seed
+                or type(row["radius"]) not in (int, float) or not .01 <= row["radius"] <= 5):
+            return False
+        sizes = row["sizes"]
+        if not isinstance(sizes, list) or len(sizes) != len(limits):
+            return False
+        for size, limit in zip(sizes, limits):
+            if (not isinstance(size, list) or len(size) != 2
+                    or any(type(n) is not int or not (3 if limit else 0) <= n <= limit * 3 for n in size)
+                    or size[1] % 3):
+                return False
+    return True
+
+
+def herbs_ready(out):
+    try:
+        doc = json.loads((out / "herbs.json").read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (valid_herbs(doc)
+            and all((out / f"{m}.mesh").is_file() for m in HERB_MESHES)
+            and all((out / f"{t}.rgba").is_file() for t in HERBS["maps"]))
+
+
 def trees_ready(out):
     try:
         catalog = json.loads((out / "trees.json").read_bytes())
@@ -212,7 +249,7 @@ def terrain_palette(cache, out):
     names = ["gravelly_sand", "cliff_side", "forrest_ground_03", "aerial_grass_rock", "snow_01"]
     # Match the old valley's sand and stone tints. Scale albedo in linear light.
     tints = [(0.86, 0.72, 0.54), (0.95, 0.74, 0.58), (0.91, 1, 0.83),
-             (0.72, 1, 0.62), (0.91, 0.97, 1)]
+             (0.47, 1.06, 0.56), (0.91, 0.97, 1)]
     def load(name, normal):
         if normal:
             rgb = Image.open(cache / (name + "-normal.jpg")).convert("RGBA")
@@ -221,7 +258,7 @@ def terrain_palette(cache, out):
             return rgb
         src = np.asarray(Image.open(cache / (name + ".jpg")).convert("RGB"), np.float32)
         tinted = src * np.power(tints[names.index(name)], 1 / 2.2)
-        return Image.fromarray(np.rint(tinted).astype(np.uint8)).convert("RGBA")
+        return Image.fromarray(np.rint(tinted).clip(0,255).astype(np.uint8)).convert("RGBA")
     for normal, output in [(False, "ground"), (True, "ground-normal")]:
         sources = [load(name, normal) for name in names]
         with (out / (output + ".rgba")).open("wb") as stream:
@@ -239,27 +276,10 @@ def terrain_palette(cache, out):
 
 
 def region_assets(out):
-    """Bake seasonal albedo mips and lighting."""
+    """Bake local lighting."""
     probes = [np.fromfile(out / (name + ".hdr16"), dtype="<f2").reshape(-1, 4)
               for name in ("sky-light", "reflection")]
     for i in range(25):
-        rng = np.random.Generator(np.random.PCG64(1573 + i))
-        # Evaluate the colour field at texel centres in world metres.
-        v, u = np.indices((256, 256))
-        x = (u + .5) * (100 / 256) + i % 5 * 100 - 250
-        z = (v + .5) * (100 / 256) + i // 5 * 100 - 250
-        water = .5 + .29 * np.sin(.11 * x) + .21 * np.cos(.17 * z)
-        grain = rng.uniform(-10, 10, x.shape)
-        rgb = np.stack((183 - 85 * water + grain, 153 + grain,
-                        65 + 11 * water + grain), axis=-1)
-        tile = Image.fromarray(rgb.astype(np.uint8)).convert("RGBA")
-        # UNORM8 roughness and RGB tint followed by the complete RGBA8 mip chain.
-        data = bytearray(struct.pack("<4sI4B", b"VMT1", i, 202 + i, 255, 236 + i % 20, 229))
-        for _ in range(9):
-            data.extend(tile.tobytes())
-            tile = tile.resize((max(1, tile.width // 2),) * 2, Image.Resampling.BOX)
-        (out / f"material-{i:02}.tile").write_bytes(data)
-
         # Warmer dust at the western ruins, cool skylight towards the river.
         west = np.exp(-((i % 5 - .4) ** 2 + (i // 5 - 2.4) ** 2) / 1.4)
         east = np.exp(-((i % 5 - 3.6) ** 2 + (i // 5 - 2.1) ** 2) / 1.4)
@@ -336,7 +356,7 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
             fetch(cache, True, {"quiver_tree_01.gltf", "quiver_tree_01.bin"})
         for index, part in enumerate(quiver.TARGETS):
             primitive(cache, out, "quiver_tree_01", 0, index, part)
-    if not ui_only or not trees_ready(out):
+    if not ui_only or not trees_ready(out) or not herbs_ready(out):
         trees(out, offline)
     letters(out)
     effects(out)

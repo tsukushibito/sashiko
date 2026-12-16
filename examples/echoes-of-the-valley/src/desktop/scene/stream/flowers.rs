@@ -1,74 +1,69 @@
-//! Many patches can reference the same pair of authored flower models. Keep
-//! exactly one copy from first approach until the last visitor leaves.
+//! One streamed wildflower set for all visiting patches.
 use super::*;
 use crate::streaming::FLOWER_LIMIT;
 use sashiko_renderer::core::runtime::TextureUpload;
+use sashiko_vegetation::{
+    HerbKind,
+    cooked::{self, TreeMap},
+    herb::catalog::{self, Catalog, Entry, FLOWER_START},
+};
 
-// Vertex/index counts of the two pinned meshes, checked at decode.
-const MODELS: [(&str, usize, usize); 2] = [("daisy", 3914, 10620), ("blue", 10241, 52779)];
-const MIPS: usize = 5_592_404;
-const VERTICES: usize = MODELS[0].1 + MODELS[1].1;
-const INDICES: usize = MODELS[0].2 + MODELS[1].2;
-const FILE_BYTES: u64 = (2 * (12 + MIPS + 8) + VERTICES * 32 + INDICES * 4) as u64;
-const MESH: u64 = (VERTICES * VERTEX_BYTES + INDICES * 4) as u64;
-const DEVICE: u64 = MESH + 2 * (MIPS + MATERIAL_BYTES) as u64;
+const PIXELS: usize = TreeMap::Twigs.mip_bytes() + TreeMap::TwigDetail.mip_bytes();
+const fn vertices(kind: HerbKind) -> usize {
+    let [a, b, c, _] = kind.budgets();
+    (a + b + c) * 3 * catalog::VARIANTS
+}
+// Worst case: no indices are shared. The catalog enforces these limits at import.
+const MAX: usize = vertices(HerbKind::YellowFlower) + vertices(HerbKind::BlueFlower);
+const FILE_BYTES: u64 =
+    (2 * 12 + PIXELS + herbs::FLOWER_MESHES * 8 + MAX * (sashiko_vegetation::cooked::STRIDE + 4))
+        as u64;
+const MESH: u64 = (MAX * (VERTEX_BYTES + 4)) as u64;
+pub(super) const DEVICE: u64 = MESH + (PIXELS + MATERIAL_BYTES) as u64;
 const LOAD: StreamMemory = StreamMemory::new(FLOWER_LIMIT.cpu_bytes, DEVICE);
-const _: () = assert!(DEVICE <= FLOWER_LIMIT.gpu_bytes && FILE_BYTES < LOAD.cpu_bytes);
-fn desc() -> ImageDesc {
-    let mut d = ImageDesc::rgba8_srgb(1024, 1024);
-    d.mip_levels = 11;
-    d
-}
+const _: () = assert!(DEVICE <= FLOWER_LIMIT.gpu_bytes && FILE_BYTES + MESH < LOAD.cpu_bytes);
 pub(super) fn reserve_images(images: &mut Vec<ImageDesc>) {
-    images.extend([desc(); 2]);
+    images.extend(TreeMap::FOLIAGE.map(TreeMap::description));
 }
-pub(super) fn reserve_buffers(buffers: &mut Vec<BufferDesc>) {
-    for (_, v, i) in MODELS {
-        buffers.extend([
-            BufferDesc {
-                size: (v * VERTEX_BYTES) as u64,
-            },
-            BufferDesc {
-                size: (4 * i) as u64,
-            },
-        ]);
+pub(super) fn reserve_buffers(buffers: &mut Vec<BufferDesc>, catalog: &Catalog) {
+    for entry in &catalog.prototypes[FLOWER_START..] {
+        for &[v, i] in &entry.sizes[..3] {
+            buffers.extend([
+                BufferDesc {
+                    size: (v * VERTEX_BYTES) as u64,
+                },
+                BufferDesc {
+                    size: (4 * i) as u64,
+                },
+            ]);
+        }
     }
 }
 
 struct Source {
-    mesh: MeshData,
-    pixels: Vec<u8>,
+    meshes: Vec<MeshData>,
+    pixels: [Vec<u8>; 2],
 }
 impl Source {
-    fn read(folder: &Path, (name, v, i): (&str, usize, usize)) -> Result<Self> {
-        use std::io::Read;
-        let mut file = std::fs::File::open(folder.join(format!("{name}.rgba")))?;
-        let mut header = [0u8; 12];
-        file.read_exact(&mut header)?;
-        let d = desc();
-        if header
-            != [d.width, d.height, d.mip_levels]
-                .map(u32::to_le_bytes)
-                .as_flattened()[..]
-            || file.metadata()?.len() != 12 + MIPS as u64
-        {
-            return Err(format!("invalid {name} mip chain").into());
-        }
-        let mut pixels = vec![0; MIPS];
-        file.read_exact(&mut pixels)?;
-        let mesh = bounded_model(folder, name, v, i)?;
-        Ok(Self { mesh, pixels })
+    fn read(folder: &Path, entries: &[Entry]) -> Result<Self> {
+        Ok(Self {
+            meshes: herbs::read(folder, entries)?,
+            pixels: [
+                herbs::pixels(folder, catalog::WILDFLOWERS[0], TreeMap::Twigs)?,
+                herbs::pixels(folder, catalog::WILDFLOWERS[1], TreeMap::TwigDetail)?,
+            ],
+        })
     }
 }
-
 struct Models {
-    pieces: [Piece; 2],
+    set: herbs::Set,
     _images: [ManagedImage; 2],
     lease: Lease,
 }
 impl Models {
-    fn objects(&self) -> [RenderObject; 2] {
-        self.pieces.map(|p| p.object(Transform::IDENTITY))
+    fn pieces(&self) -> [Piece; herbs::FLOWER_MESHES] {
+        let mut pieces = self.set.pieces();
+        std::array::from_fn(|_| pieces.next().expect("all flower LODs installed"))
     }
     fn release(
         self,
@@ -76,10 +71,11 @@ impl Models {
         renderer: &mut WindowRenderer,
         cancel: Option<&mut AssetCandidate>,
     ) -> Result<Lease> {
-        let pairs = self.pieces.map(|p| (p.mesh, p.mat));
+        let pieces = self.pieces();
+        let pairs = pieces.map(|p| (p.mesh, p.mat));
         let retire = RetireAssets {
-            meshes: &self.pieces.map(|p| p.mesh),
-            materials: &self.pieces.map(|p| p.mat),
+            meshes: &pieces.map(|p| p.mesh),
+            materials: &[pieces[0].mat],
             pairs: if cancel.is_some() { &[] } else { &pairs },
         };
         if let Some(candidate) = cancel {
@@ -99,7 +95,7 @@ pub(super) enum Lane {
 }
 
 struct Textures {
-    sources: [Source; 2],
+    sources: Source,
     images: [Option<ManagedImage>; 2],
     chunk: TextureUpload,
     ticket: Option<FrameId>,
@@ -123,7 +119,7 @@ impl Textures {
         match renderer.upload_texture_chunk(
             "valley maps",
             &mut self.chunk,
-            &self.sources[i].pixels,
+            &self.sources.pixels[i],
             turn.budget.bytes,
         ) {
             Ok((t, owner)) => {
@@ -131,7 +127,9 @@ impl Textures {
                 self.ticket = Some(t);
                 if let Some(image) = owner {
                     self.images[i] = Some(image);
-                    self.chunk = TextureUpload::new(desc());
+                    if i == 0 {
+                        self.chunk = TextureUpload::new(TreeMap::TwigDetail.description());
+                    }
                 }
             }
             Err(e) if turn.defer(&e) => {}
@@ -139,31 +137,24 @@ impl Textures {
         }
         Ok(false)
     }
-    fn stage(self, lib: &mut Library) -> Result<Models> {
+    fn stage(self, lib: &mut Library, entries: &[Entry]) -> Result<Models> {
         let images = self.images.map(Option::unwrap);
-        let [a, b] = self.sources;
-        let mut piece = |source: Source, image: &ManagedImage| -> Result<Piece> {
-            let mut p = PbrParams::color([1.; 4]);
-            p.factors.alpha_mode = AlphaMode::Mask;
-            p.factors.alpha_cutoff = 0.33;
-            p.factors.roughness = 0.84;
-            p.factors.double_sided = true;
-            p.textures.base_color = Some(image.snapshot().clone().into());
-            let paint = lib.materials.create_pbr(p)?;
-            lib.shape(source.mesh, paint)
-        };
-        let pieces = [piece(a, &images[0])?, piece(b, &images[1])?];
+        let masked =
+            cooked::foliage_material(images.each_ref().map(|i| i.snapshot().clone().into()));
+        let paint = lib.materials.create_pbr(masked)?;
+        let set = herbs::Set::assemble(lib, entries, self.sources.meshes, paint, None)?;
         let mut lease = self.lease;
         lease.retain(StreamMemory::new(MESH, DEVICE));
         Ok(Models {
-            pieces,
+            set,
             lease,
             _images: images,
         })
     }
 }
-type Reply = std::result::Result<[Source; 2], String>;
+type Reply = std::result::Result<Source, String>;
 pub(super) struct Flowers {
+    entries: Arc<[Entry]>,
     io: RegionLoader<Loaded<Reply>, Lease>,
     slot: Regions<Option<Models>>,
     upload: Option<Textures>,
@@ -172,12 +163,13 @@ pub(super) struct Flowers {
     counts: [u32; 2],
 }
 impl Flowers {
-    pub(super) fn open(folder: &Path) -> Result<Self> {
+    pub(super) fn open(folder: &Path, catalog: &Catalog) -> Result<Self> {
         let folder = folder.to_owned();
+        let entries: Arc<[Entry]> = Arc::from(&catalog.prototypes[FLOWER_START..]);
         Ok(Self {
+            entries: entries.clone(),
             io: RegionLoader::with_payload(1.try_into()?, move |_, lease: Lease| {
-                let load = |m| Source::read(&folder, m).map_err(|e| e.to_string());
-                lease.load(|| Ok([load(MODELS[0])?, load(MODELS[1])?]))
+                lease.load(|| Source::read(&folder, &entries).map_err(|e| e.to_string()))
             })?,
             slot: Regions::new(1),
             upload: None,
@@ -186,8 +178,8 @@ impl Flowers {
             counts: [0; 2],
         })
     }
-    pub(super) fn pieces(&self) -> Option<[Piece; 2]> {
-        self.slot.resident().next()?.1.as_ref().map(|m| m.pieces)
+    pub(super) fn resident(&self) -> Option<&herbs::Set> {
+        self.slot.resident().next()?.1.as_ref().map(|m| &m.set)
     }
     pub(super) fn drain(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
         let begin = Instant::now();
@@ -272,13 +264,15 @@ impl Flowers {
                     return Ok(Lane::Free);
                 }
             };
-            renderer.check_texture_support(desc(), true)?;
+            for map in TreeMap::FOLIAGE {
+                renderer.check_texture_support(map.description(), true)?;
+            }
             lease.stage(Stage::Uploading);
             self.upload = Some(Textures {
                 lease,
                 sources,
                 images: [None, None],
-                chunk: TextureUpload::new(desc()),
+                chunk: TextureUpload::new(TreeMap::Twigs.description()),
                 ticket: None,
             });
         }
@@ -296,8 +290,12 @@ impl Flowers {
             if !self.upload.as_mut().unwrap().submit(renderer, turn)? {
                 return Ok(());
             }
-            let models = self.upload.take().unwrap().stage(lib)?;
-            let candidate = AssetCandidate::new(&lib.meshes, &lib.materials, &models.objects())?;
+            let models = self.upload.take().unwrap().stage(lib, &self.entries)?;
+            let candidate = AssetCandidate::new(
+                &lib.meshes,
+                &lib.materials,
+                &models.pieces().map(|p| p.object(Transform::IDENTITY)),
+            )?;
             self.stage = Some((models, candidate));
         }
         let (_, candidate) = self.stage.as_mut().unwrap();

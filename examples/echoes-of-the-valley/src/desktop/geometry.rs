@@ -245,203 +245,6 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     sphere(&mut v, &mut i, rough);
     Ok(MeshData::pbr(&v, &i)?)
 }
-/// Three asymmetric rosettes share a single instanced mesh and the first
-/// two cedar atlas cells. The opaque base of each spray starts at STEM_V.
-/// Spread the outer fronds while the centre stays upright.
-pub fn fern_clump() -> Result<MeshData> {
-    use sashiko_vegetation::cooked::STEM_V;
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for (origin, scale, fronds, steps) in [
-        (Vec3::ZERO, 1., 14, 3),
-        (Vec3::new(0.56, 0., 0.28), 0.57, 8, 2),
-        (Vec3::new(-0.41, 0., -0.54), 0.46, 7, 2),
-    ] {
-        for i in 0..fronds {
-            let angle = 2.4 * i as f32 + scale;
-            let (s, c) = angle.sin_cos();
-            let out = Vec3::new(c, 0., s);
-            let side = out.cross(Vec3::Y);
-            let inner = (i as f32 / fronds as f32).powi(2);
-            let spread = 1.05 + 0.18 * (angle * 0.7).sin() - 0.74 * inner;
-            let rise = 1.34 + 0.37 * (angle * 1.6).cos();
-            let drop = rise - 0.21 - 0.61 * inner;
-            let base = vertices.len() as u32;
-            for j in 0..=steps {
-                let t = j as f32 / steps as f32;
-                let center =
-                    out * (spread * (0.51 + 0.49 * t) * t) + Vec3::Y * ((rise - drop * t) * t);
-                let width = (0.088 + 0.122 * t) * (1. - 0.24 * inner);
-                let slope = rise - 2. * drop * t;
-                let normal =
-                    (Vec3::Y * (0.6 + spread * t) - out * (slope * 0.52)).normalize_or_zero();
-                for x in [0., 1.] {
-                    let pos =
-                        origin - Vec3::Y * 0.09 + (center + side * (width * (2. * x - 1.))) * scale;
-                    let uv = [0.5 * ((i % 2) as f32 + x), (1. - t) * STEM_V * 0.5];
-                    vertices.push(PbrVertex::new(
-                        pos.to_array(),
-                        normal.to_array(),
-                        [side.x(), 0., side.z(), -1.],
-                        uv,
-                    )?);
-                }
-                if j < steps {
-                    let b = base + j * 2;
-                    indices.extend([b, b + 1, b + 2, b + 2, b + 1, b + 3]);
-                }
-            }
-        }
-    }
-    Ok(MeshData::pbr(&vertices, &indices)?)
-}
-
-use crate::valley::world::Population;
-/// Product of the area's peak population and the procedural mesh topology.
-/// Stream reservations and the decoder must use exactly the same byte classes.
-pub const fn plant_sizes(peak: Population) -> [[usize; 2]; 3] {
-    [
-        [peak.grass * 18; 2],
-        [peak.flowers * 42, peak.flowers * 108],
-        [peak.flowers * 36; 2],
-    ]
-}
-pub struct PlantMesh {
-    pub mesh: MeshData,
-    pub indices: u32,
-}
-pub type Vegetation = [Option<PlantMesh>; 3];
-
-pub fn vegetation(i: usize, layout: &Layout, peak: Population) -> Result<Vegetation> {
-    let tile = valley::cell(i);
-    let rows = |key: &'static str| {
-        layout
-            .generated(tile)
-            .filter_map(move |(g, r)| (r.asset == key).then_some(g))
-    };
-    let [tufts, petals, stems] = plant_sizes(peak);
-    let mut grass = rows("grass").peekable();
-    let grass = if grass.peek().is_some() {
-        Some(meadow(i, layout, grass, tufts)?)
-    } else {
-        None
-    };
-    let mut flowers = rows("flowers").peekable();
-    if flowers.peek().is_none() {
-        return Ok([grass, None, None]);
-    }
-    let (petals, stems) = drifts(layout, flowers, petals, stems)?;
-    Ok([grass, Some(petals), Some(stems)])
-}
-
-fn variation(id: u64) -> impl FnMut() -> f32 {
-    let mut seed = (id ^ (id >> 32)) as u32;
-    move || {
-        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed >> 8) as f32 / 16777216.
-    }
-}
-
-// Match the prepared classes for all nonempty regions. Upload capacity
-// and the active draw range are distinct. Padding never expands bounds.
-fn cover_mesh(
-    mut vertices: Vec<PbrVertex>,
-    mut indices: Vec<u32>,
-    counts: [usize; 2],
-) -> Result<PlantMesh> {
-    if vertices.is_empty() || vertices.len() > counts[0] || indices.len() > counts[1] {
-        return Err("ground cover exceeds its prepared class".into());
-    }
-    let used = indices.len().try_into()?;
-    vertices.resize(counts[0], vertices[0]);
-    indices.resize(counts[1], 0);
-    Ok(PlantMesh {
-        mesh: MeshData::pbr(&vertices, &indices)?,
-        indices: used,
-    })
-}
-
-fn drifts<'a>(
-    layout: &Layout,
-    positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
-    petal_size: [usize; 2],
-    stem_size: [usize; 2],
-) -> Result<(PlantMesh, PlantMesh)> {
-    let mut stems = Vec::with_capacity(stem_size[0]);
-    let mut stem_indices = Vec::with_capacity(stem_size[1]);
-    let mut v = Vec::with_capacity(petal_size[0]);
-    let mut indices = Vec::with_capacity(petal_size[1]);
-    for g in positions {
-        let [center_x, center_z] = g.xz;
-        let mut rng = variation(g.id);
-        for _ in 0..6 {
-            let x = center_x + rng() * 3. - 1.5;
-            let z = center_z + rng() * 3. - 1.5;
-            let p = Vec3::new(x, layout.height(x, z) + g.scale * (0.19 + 0.16 * rng()), z);
-            let r = g.scale * (0.034 + 0.04 * rng());
-            let root = Vec3::new(x, layout.height(x, z) - 0.09, z);
-            let b = stems.len() as u32;
-            for d in [Vec3::X, Vec3::Z] {
-                stems.push(vert(root - d * 0.015, Vec3::Y, [0., 0.]));
-                stems.push(vert(root + d * 0.015, Vec3::Y, [1., 0.]));
-                stems.push(vert(p, Vec3::Y, [0., 1.]));
-            }
-            stem_indices.extend([b, b + 1, b + 2, b + 3, b + 4, b + 5]);
-            let a = v.len() as u32;
-            let n = Vec3::Y + Vec3::Z * (rng() * 0.65);
-            v.push(vert(p, n, [0., 0.]));
-            for j in 0..6 {
-                let (s, c) = (j as f32 * TAU / 6.).sin_cos();
-                v.push(vert(p + Vec3::new(c, 0.31 - s * n.z(), s) * r, n, [1., 1.]));
-                indices.extend([a, a + 1 + (j + 1) % 6, a + 1 + j]);
-            }
-        }
-    }
-    Ok((
-        cover_mesh(v, indices, petal_size)?,
-        cover_mesh(stems, stem_indices, stem_size)?,
-    ))
-}
-/// Crossed, tapered seed heads scattered over the curved terrain. One mesh
-/// per patch rather than a draw and a transform per plant.
-fn meadow<'a>(
-    i: usize,
-    layout: &Layout,
-    positions: impl Iterator<Item = &'a sashiko::asset::world::Generated>,
-    size: [usize; 2],
-) -> Result<PlantMesh> {
-    let mut v = Vec::with_capacity(size[0]);
-    let mut indices = Vec::with_capacity(size[1]);
-    for g in positions {
-        let [x, z] = g.xz;
-        let mut rng = variation(g.id);
-        let h = (0.18 + 0.45 * rng()) * g.scale;
-        let p = Vec3::new(x, layout.height(x, z) - 0.04, z);
-        let cell = valley::cell(i);
-        let uv = [
-            (x + 250.) / 100. - cell.x as f32,
-            (z + 250.) / 100. - cell.z as f32,
-        ];
-        for j in 0..6 {
-            let a = rng() * TAU;
-            let d = Vec3::new(a.cos(), 0., a.sin());
-            let pos = p + d * (0.16 * rng());
-            let r = d * 0.048;
-            let n = d.cross(Vec3::Y) + Vec3::Y;
-            let base = v.len() as u32;
-            v.push(vert(pos - r, n, uv));
-            v.push(vert(pos + r, n, uv));
-            v.push(vert(
-                pos + Vec3::Y * (h * (0.55 + 0.15 * j as f32)) + d * 0.12,
-                n,
-                uv,
-            ));
-            indices.extend([base, base + 1, base + 2]);
-        }
-    }
-    cover_mesh(v, indices, size)
-}
-
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];
     let mut idx = vec![];
@@ -462,15 +265,18 @@ pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     decode_mesh(&raw, None, generic_vertex, false)
 }
 
+fn plant_vertex(v: sashiko_vegetation::cooked::SurfaceVertex) -> Result<PbrVertex> {
+    Ok(PbrVertex::new(
+        v.position.into(),
+        v.normal.into(),
+        v.tangent,
+        v.uv,
+    )?)
+}
+
 pub fn tree_model(folder: &Path, name: &str, meshlets: bool) -> Result<(MeshData, f32)> {
     measured_model(folder, name, meshlets, |bytes| {
-        let v = sashiko_vegetation::cooked::decode(bytes)?;
-        Ok(PbrVertex::new(
-            v.position.into(),
-            v.normal.into(),
-            v.tangent,
-            v.uv,
-        )?)
+        plant_vertex(sashiko_vegetation::cooked::decode(bytes)?)
     })
 }
 
@@ -502,16 +308,29 @@ fn measured_model<const STRIDE: usize>(
     Ok((mesh, squared.sqrt()))
 }
 
-pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<MeshData> {
+pub fn herb_mesh(folder: &Path, name: &str, [v, i]: [usize; 2], radius: f32) -> Result<MeshData> {
     use std::io::Read;
     let mut file = std::fs::File::open(folder.join(format!("{name}.mesh")))?;
-    let size = 8 + v * 32 + i * 4;
+    let size = 8 + v * sashiko_vegetation::cooked::STRIDE + i * 4;
     if file.metadata()?.len() != size as u64 {
-        return Err("invalid model size".into());
+        return Err("invalid herb size".into());
     }
     let mut raw = vec![0; size];
     file.read_exact(&mut raw)?;
-    decode_mesh(&raw, Some((v, i)), generic_vertex, false)
+    decode_mesh(
+        &raw,
+        Some((v, i)),
+        |bytes| {
+            let vertex = sashiko_vegetation::cooked::decode(bytes)?;
+            if vertex.position.length() > radius
+                || !vertex.uv.iter().all(|u| (0.0..=1.).contains(u))
+            {
+                return Err("herb outside cooked bounds".into());
+            }
+            plant_vertex(vertex)
+        },
+        false,
+    )
 }
 fn generic_vertex(bytes: &[u8; 32]) -> Result<PbrVertex> {
     let words = bytes.as_chunks::<4>().0;

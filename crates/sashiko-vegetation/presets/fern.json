@@ -1,0 +1,15 @@
+{
+  "herb": "fern",
+  "seed": 42,
+  "patch": false,
+  "height": 0.63,
+  "spread": 0.79,
+  "width": 0.297,
+  "shoots": 14,
+  "petals": 0,
+  "arch": 0.82,
+  "maturity": 0.87,
+  "senescence": 0.09,
+  "bloom": 0.84,
+  "twist": 0.35
+}

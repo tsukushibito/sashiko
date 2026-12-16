@@ -7,6 +7,7 @@ mod input;
 mod panel;
 mod scene;
 
+use crate::Document;
 use crate::studio::Studio;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use editor::{Action, Editor, Lighting, Mode};
@@ -20,7 +21,7 @@ use sashiko_renderer::{
         runtime::{Runtime, RuntimeConfig},
     },
 };
-use sashiko_vegetation::{Design, Preset};
+use sashiko_vegetation::Preset;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -71,7 +72,9 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("view")
                 .long("view")
-                .value_parser(["tree", "bare", "skeleton", "light", "normals"])
+                .value_parser([
+                    "tree", "bare", "skeleton", "light", "normals", "wire", "proxy",
+                ])
                 .default_value("tree"),
         )
         .arg(
@@ -118,6 +121,7 @@ struct Session {
     editor: Editor,
     panel: Panel,
     frames: u64,
+    elapsed: Duration,
     exercise: bool,
     #[cfg(feature = "capture")]
     shot: Option<(PathBuf, u64)>,
@@ -162,6 +166,24 @@ impl Session {
             48 => Action::Light(Lighting::Back),
             49 => Action::Mode(Mode::Tree),
             50 => Action::Light(Lighting::Day),
+            52 => Action::Herb(sashiko_vegetation::HerbKind::Grass),
+            54 => Action::Patch(true),
+            56 => Action::Wind,
+            58 => Action::Mode(Mode::Wire),
+            60 => Action::Herb(sashiko_vegetation::HerbKind::Fern),
+            62 => Action::Mode(Mode::Proxy),
+            64 => Action::Lod(1),
+            66 => Action::Mode(Mode::Normals),
+            68 => Action::Herb(sashiko_vegetation::HerbKind::Sasa),
+            70 => Action::Mode(Mode::Skeleton),
+            72 => Action::Herb(sashiko_vegetation::HerbKind::YellowFlower),
+            74 => Action::Herb(sashiko_vegetation::HerbKind::BlueFlower),
+            76 => Action::Lod(2),
+            78 => Action::Undo,
+            80 => Action::Redo,
+            82 => Action::Compare,
+            84 => Action::Compare,
+            86 => Action::Species(Preset::Sugi),
             _ => return Ok(()),
         };
         let e = &mut self.editor;
@@ -187,7 +209,7 @@ impl WindowGame<Input> for Session {
         self.renderer.resize(size, self.scene.assets())?;
         Ok(())
     }
-    fn update(&mut self, input: &mut Input, _: Duration) -> Result<()> {
+    fn update(&mut self, input: &mut Input, dt: Duration) -> Result<()> {
         #[cfg(feature = "capture")]
         if let Some(shot) = self.study.get(self.frames as usize) {
             shot.apply(&mut self.editor);
@@ -210,6 +232,10 @@ impl WindowGame<Input> for Session {
             self.panel.prepare(e, logical)?;
             self.scene.prepare(&mut self.renderer, &self.panel, e)?;
             e.dirty = false;
+        }
+        if e.wind {
+            self.elapsed += dt;
+            self.scene.pose(e, self.elapsed.as_secs_f32())?;
         }
         Ok(())
     }
@@ -283,31 +309,47 @@ fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
     .map_err(|e| e.to_string().into())
 }
 
-fn frame_tree(e: &mut Editor, frame: &str) {
+fn frame_plant(e: &mut Editor, frame: &str) {
     let p = e.shown().clone();
     e.orbit.fit(&p);
     if frame == "tip" {
-        // Follow the outermost live shoot, independent of card placement
-        // and LOD. Leave a little negative space to inspect the silhouette.
         let (_, right, up) = e.orbit.axes();
-        let h = p.asset.height;
-        let tip = p
-            .tree
-            .segments()
-            .iter()
-            .filter(|s| s.bud != sashiko_vegetation::Bud::Dead && s.tip.y() > h * 0.25)
-            .map(|s| s.tip)
-            .max_by(|a, b| a.dot(right).total_cmp(&b.dot(right)))
-            .unwrap_or(sashiko_vegetation::Vec3::Y * h);
+        let (tip, span) = match p.as_ref() {
+            crate::studio::Preview::Tree(p) => {
+                // Follow the outermost live shoot, independent of card placement and LOD.
+                let h = p.asset.height;
+                let tip = p
+                    .tree
+                    .segments()
+                    .iter()
+                    .filter(|s| s.bud != sashiko_vegetation::Bud::Dead && s.tip.y() > h * 0.25)
+                    .map(|s| s.tip)
+                    .max_by(|a, b| a.dot(right).total_cmp(&b.dot(right)))
+                    .unwrap_or(sashiko_vegetation::Vec3::Y * h);
+                (tip, p.design.species.leaf_span_m * 2.65)
+            }
+            crate::studio::Preview::Herb(h) => {
+                let tip = h
+                    .plant
+                    .axes()
+                    .map(|a| a[2])
+                    .max_by(|a, b| a.y().total_cmp(&b.y()))
+                    .unwrap_or_default();
+                (
+                    tip,
+                    h.asset.height * if h.asset.kind.is_flower() { 0.58 } else { 0.92 },
+                )
+            }
+        };
         let meters = e.orbit.meters;
-        e.orbit.zoom = (meters / (p.design.species.leaf_span_m * 2.65)).clamp(1.2, 6.5);
+        e.orbit.zoom = (meters / span).clamp(1.2, 6.5);
         e.orbit.pan = [
             tip.dot(right) / meters,
             0.5 + (tip / meters - sashiko_vegetation::Vec3::Y * 0.5).dot(up),
         ];
     } else if frame != "whole" {
         e.orbit.zoom = if frame == "detail" { 3.75 } else { 1.56 };
-        e.orbit.pan[1] = p.asset.height * 0.69 / e.orbit.meters;
+        e.orbit.pan[1] = p.height() * 0.69 / e.orbit.meters;
     }
 }
 
@@ -361,12 +403,12 @@ impl Shot {
         e.mode = self.mode;
         e.lod = self.lod;
         e.dirty = true;
-        frame_tree(e, self.frame);
+        frame_plant(e, self.frame);
     }
 }
 
 fn open(
-    d: Design,
+    d: Document,
     materials: PathBuf,
     out: &Path,
     args: &ArgMatches,
@@ -377,19 +419,24 @@ fn open(
     editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
         "normals" => Mode::Normals,
         "bare" => Mode::Bare,
+        "wire" => Mode::Wire,
+        "proxy" => Mode::Proxy,
         "skeleton" => Mode::Skeleton,
         "light" => Mode::Exposure,
         _ => Mode::Tree,
     };
+    if !editor.mode.available(editor.shown()) {
+        return Err("selected view is unavailable for this plant".into());
+    }
     editor.lighting = match args.get_one::<String>("lighting").unwrap().as_str() {
         "front" => Lighting::Front,
         "side" => Lighting::Side,
         "back" => Lighting::Back,
         _ => Lighting::Day,
     };
-    frame_tree(&mut editor, args.get_one::<String>("framing").unwrap());
+    frame_plant(&mut editor, args.get_one::<String>("framing").unwrap());
     let exercise = args.get_flag("exercise");
-    let limit = exercise.then_some(52);
+    let limit = exercise.then_some(88);
     #[cfg(feature = "capture")]
     let shot = args.get_one::<PathBuf>("shot").cloned();
     #[cfg(feature = "capture")]
@@ -404,7 +451,7 @@ fn open(
         .or_else(|| shot.is_some().then_some(1))
         .or_else(|| (!study.is_empty()).then_some(study.len()));
     let host = WindowHost::open(
-        "Sashiko   /   樹形スタジオ",
+        "Sashiko   /   植生スタジオ",
         [1500, 920],
         Input::default(),
         Duration::from_secs(15),
@@ -424,7 +471,6 @@ fn open(
         window.clone(),
         backend,
         scene::camera(&editor, size, logical)?,
-        &editor.shown().maps,
     )?;
     let mut panel = Panel::new(&resources.font)?;
     panel.prepare(&editor, logical)?;
@@ -442,6 +488,7 @@ fn open(
         editor,
         panel,
         frames: 0,
+        elapsed: Duration::ZERO,
         exercise,
         #[cfg(feature = "capture")]
         shot: shot.map(|p| (p, limit.unwrap() as u64 - 1)),
@@ -459,7 +506,7 @@ impl Session {
     }
 }
 
-pub fn run(d: Design, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
+pub fn run(d: Document, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
     let (host, mut session, limit) = open(d, materials, out, args)?;
     let result = host.run(&mut session, limit, Duration::from_secs(60));
     let frames = session.frames;
@@ -507,7 +554,8 @@ mod tests {
     #[test]
     #[ignore = "requires a real GPU, the source assets and a dedicated test process"]
     fn steady_preview() -> Result<()> {
-        let mut args = vec!["vegetation", "edit", "--out", "."];
+        let preset = std::env::var("SASHIKO_VEGETATION_PRESET").unwrap_or_else(|_| "keyaki".into());
+        let mut args = vec!["vegetation", "edit", "--out", ".", "--preset", &preset];
         match std::env::var("SASHIKO_VEGETATION_API")?.as_str() {
             "vulkan" => args.push("--vulkan"),
             "d3d12" => {}
@@ -515,7 +563,8 @@ mod tests {
         }
         let parsed = crate::command().try_get_matches_from(args)?;
         let (mut host, mut session, _) = open(
-            Design::preset("keyaki")?,
+            Document::from_args(parsed.subcommand_matches("edit").unwrap())
+                .map_err(|e| e.to_string())?,
             Path::new(env!("CARGO_MANIFEST_DIR")).join("materials"),
             Path::new("."),
             parsed.subcommand_matches("edit").unwrap(),
@@ -524,6 +573,8 @@ mod tests {
         // pointer can't change a control or rebuild the UI during the sample.
         let mut input = Input::default();
         let dt = Duration::from_secs_f32(1. / 60.);
+        let herb = session.editor.shown().tree().is_none();
+        session.editor.wind = herb;
         let modes = ["idle", "orbit", "lod"];
         let mut totals = [Snapshot::default(); 3];
         for (mode, total) in modes.into_iter().zip(&mut totals) {
@@ -544,7 +595,7 @@ mod tests {
                     // Exercise the prepared selection separately from HUD
                     // re-layout, glyph upload and preview regeneration.
                     session.editor.lod = frame % 3;
-                    session.editor.mode = if frame % 2 == 0 {
+                    session.editor.mode = if herb || frame % 2 == 0 {
                         Mode::Tree
                     } else {
                         Mode::Bare

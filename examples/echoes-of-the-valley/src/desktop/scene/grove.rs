@@ -4,6 +4,8 @@ use super::*;
 use sashiko::regions::RegionId;
 use sashiko::world::{BLOCK_SIZE, Cluster, Material, Plant, Visibility, WorldPage, WorldView};
 
+pub(super) const ANCHORS: usize = BLOCK_SIZE / 5;
+
 pub(super) struct Grove {
     page: WorldPage,
     visibility: Visibility,
@@ -16,8 +18,8 @@ impl Grove {
         let visibility = match mode {
             Some("cpu") => Visibility::Cpu,
             Some("hiz") => Visibility::HiZ,
-            None | Some("gpu") => Visibility::Frustum,
-            Some("off") => return Ok(None),
+            Some("gpu") => Visibility::Frustum,
+            None | Some("off") => return Ok(None),
             _ => return Err("expected --world off|cpu|gpu|hiz".into()),
         };
         Ok(Some(Self {
@@ -100,7 +102,7 @@ fn plant(page: &mut WorldPage, block: usize, r: RegionId, layout: &Layout) -> Re
     for (i, (g, _)) in layout
         .generated(r)
         .filter(|(_, rule)| rule.asset == "grass")
-        .take(BLOCK_SIZE / 5)
+        .take(ANCHORS)
         .enumerate()
     {
         let [x, z] = g.xz;

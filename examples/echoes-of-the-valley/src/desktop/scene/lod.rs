@@ -22,7 +22,6 @@ impl Instance {
             history: Default::default(),
         }
     }
-
     pub(super) fn append(
         &mut self,
         prop: &Scenery,
@@ -91,15 +90,18 @@ impl Instance {
                 None,
                 visible,
             ),
-            Prop::Bush | Prop::Fern => {
-                let (limit, parts): (_, &[Piece]) = match prop.kind {
-                    Prop::Fern => (43., std::slice::from_ref(&palette.fern)),
-                    _ => (59., &palette.bushes),
-                };
-                let coverage = fade(distance, limit * view.scale);
-                let shadow = prop.kind == Prop::Fern && distance < 24. * view.scale;
-                view.sway(pos, self.transform, coverage, parts, shadow, visible);
+            Prop::Bush => {
+                let coverage = fade(distance, 59. * view.scale);
+                if coverage > 0 {
+                    let t = view
+                        .sway(pos, self.transform, 0.07)
+                        .with_lod_coverage(coverage, false);
+                    for part in palette.bushes {
+                        visible.push(moving(part, t, pos));
+                    }
+                }
             }
+            Prop::Fern => palette.herbs.placed_fern(self.transform, visible),
         }
     }
 }
@@ -149,10 +151,7 @@ fn emit<const PARTS: usize>(
     }
     if let Some(shadow) = caster {
         // Keep camera dither and LOD switches out of the shadow cache key.
-        let mut object = shadow.piece.object(base);
-        object.camera_visible = false;
-        object.indirect_shadow_source = sashiko_renderer::pipeline::IndirectShadowSource::Disabled;
-        visible.push(object);
+        visible.push(self::caster(shadow.piece, base));
     }
 }
 
@@ -212,41 +211,63 @@ impl<'a> LodView<'a> {
         }
     }
 
-    pub(super) fn sway(
+    pub(super) fn intersects(&self, pos: Vec3, radius: f32) -> bool {
+        self.forest
+            .as_ref()
+            .is_none_or(|f| f.intersects(pos, radius))
+    }
+    pub(super) fn casts(&self, pos: Vec3, radius: f32) -> bool {
+        self.forest
+            .as_ref()
+            .is_none_or(|f| f.test(pos, radius) == forest::Contribution::Caster)
+    }
+    pub(super) fn herb_lod(
         &self,
         pos: Vec3,
-        transform: Transform,
-        coverage: u8,
-        parts: &[Piece],
-        casts_shadow: bool,
-        visible: &mut Vec<RenderObject>,
-    ) {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        if coverage == 0 || !self.game.world.active(id(pos)) {
-            return;
+        errors: [f32; 2],
+        history: &mut [ScreenLod; 2],
+    ) -> LodSelection {
+        #[cfg(feature = "review")]
+        if self.review {
+            *history = Default::default();
         }
-        let t = 0.037 * self.game.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3;
+        let delta = pos - self.game.view.eye;
+        let depth = delta.dot(self.game.view.forward).max(delta.length() * 0.75);
+        LodSelection::select(history, errors, self.focal, depth, self.tolerance)
+    }
+    pub(super) fn gust(&self, pos: Vec3) -> f32 {
+        (0.037 * self.game.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3).sin()
+    }
+    fn sway(&self, pos: Vec3, transform: Transform, amplitude: f32) -> Transform {
         let axis = |a: Vec3| Vec3::from_array(transform.transform_point(a.to_array())) - pos;
         let y = axis(Vec3::Y);
-        let transform = basis(
+        basis(
             pos,
             axis(Vec3::X),
-            y + Vec3::X * y.length() * (t.sin() * 0.07),
+            y + Vec3::X * y.length() * (self.gust(pos) * amplitude),
             axis(Vec3::Z),
         )
-        .with_lod_coverage(coverage, false);
-        for part in parts {
-            let mut object = part.object(transform);
-            object.casts_shadow = casts_shadow;
-            let mut key = DefaultHasher::new();
-            (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
-            object.motion = Some(temporal::MotionId {
-                instance: key.finish(),
-                generation: 1,
-            });
-            visible.push(object);
-        }
     }
+}
+
+pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObject {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut object = part.object(transform);
+    object.casts_shadow = false;
+    let mut key = DefaultHasher::new();
+    (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
+    object.motion = Some(temporal::MotionId {
+        instance: key.finish(),
+        generation: 1,
+    });
+    object
+}
+
+pub(super) fn caster(piece: Piece, transform: Transform) -> RenderObject {
+    let mut object = piece.object(transform);
+    object.camera_visible = false;
+    object.indirect_shadow_source = sashiko_renderer::pipeline::IndirectShadowSource::Disabled;
+    object
 }
 
 #[cfg(test)]

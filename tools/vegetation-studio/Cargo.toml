@@ -1,6 +1,6 @@
 [package]
 name = "sashiko-vegetation-studio"
-description = "Native vegetation editor and offline tree cooker"
+description = "Native vegetation editor and offline asset cooker"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

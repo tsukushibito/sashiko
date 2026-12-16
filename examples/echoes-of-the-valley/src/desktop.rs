@@ -777,7 +777,7 @@ fn play(
     let streams = Streams::new();
     #[cfg(feature = "capture")]
     let streams = if has("--stream-tight") {
-        Streams::constrained()
+        Streams::constrained(scene::TIGHT_GPU)
     } else {
         Streams::new()
     };

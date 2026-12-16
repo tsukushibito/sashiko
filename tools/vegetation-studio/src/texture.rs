@@ -2,6 +2,7 @@
 //! The four foliage quadrants are filtered in isolation, with a transparent gutter.
 mod atlas;
 mod bark;
+pub mod herb;
 mod leaf;
 mod relief;
 use crate::Result;
@@ -183,14 +184,16 @@ impl Maps {
     }
 
     pub fn load(dir: &Path, key: &str) -> Result<Self> {
-        let mut bark = Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(512);
-        let twigs = Image::source(dir, &format!("{key}_twigs.png"), true)?.atlas(1024);
+        let mut bark =
+            Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(TreeMap::Bark.side());
+        let twigs =
+            Image::source(dir, &format!("{key}_twigs.png"), true)?.atlas(TreeMap::Twigs.side());
         let (normal, orm) = bark::bake(&bark);
         if key == "sugi" {
             bark::weather_cedar(&mut bark);
         }
         Ok(Self {
-            detail: leaf::bake(&twigs),
+            detail: leaf::bake(&twigs, relief::Atlas::Sprays),
             bark,
             twigs,
             normal,

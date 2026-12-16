@@ -19,22 +19,6 @@
     "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/goegap_1k.hdr",
     "56bb97ac7fcbfcbc91116adfb96e26b9da54475dabb7ec2c442f41bf99cda085"
   ],
-  "flower_gazania.gltf": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/flower_gazania/flower_gazania_1k.gltf",
-    "73c7f4094f2ad78ddfbe6373f8372ddb736a5d9fc6485db08ae32301edc95a24"
-  ],
-  "flower_gazania.bin": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/flower_gazania/flower_gazania.bin",
-    "a3864c51fce2dacb01629a0c364730e5988ac5a7a937acc0e2635c946d786797"
-  ],
-  "flower_gazania_diff_1k.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_gazania/flower_gazania_diff_1k.jpg",
-    "9d3022ebe7bfe0493a3e46aad87ea4746ea51df8c8b3e19294f1bb718a3147bb"
-  ],
-  "flower_gazania-alpha.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_gazania/flower_gazania_alpha_1k.jpg",
-    "e850150fa4b76dade6dea9eca949250853fbb7b10ce1d583d24be71dd1256464"
-  ],
   "namaqualand_boulder_02.gltf": [
     "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/namaqualand_boulder_02/namaqualand_boulder_02_1k.gltf",
     "3c41b5946cd5b208673ec481a3969047665688b2fab1de99b57a7b4eedde099b"
@@ -62,22 +46,6 @@
   "quiver_tree_01_leaf_diff_1k.jpg": [
     "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/quiver_tree_01/quiver_tree_01_leaf_diff_1k.jpg",
     "5622b466a950b74d296c3d066e0d28d85770232fd5624c5ab0f752de825fae18"
-  ],
-  "flower_heliophila.gltf": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/flower_heliophila/flower_heliophila_1k.gltf",
-    "629274399d44a1a9c8666d7a341bf7c5b2083c3ec292166cb23419ff9eb192b1"
-  ],
-  "flower_heliophila_diff_1k.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_diff_1k.jpg",
-    "50a3eb8afd206eff0ea95ff73db7dc3ca9188d3e120d93a708d2a72790fa0240"
-  ],
-  "flower_heliophila.bin": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/flower_heliophila/flower_heliophila.bin",
-    "dd5cba0ea1890ed9dc2e13e109551cefd069fe47bb34f8deb2b302af76b2bab1"
-  ],
-  "flower_heliophila-alpha.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/flower_heliophila/flower_heliophila_alpha_1k.jpg",
-    "d62a11f4eed9860be4ff90edc901eb76519c0fcae575db0809344de10f403d40"
   ],
   "wild_rooibos_bush.gltf": [
     "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/wild_rooibos_bush/wild_rooibos_bush_1k.gltf",

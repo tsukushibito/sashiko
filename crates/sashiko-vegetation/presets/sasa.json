@@ -1,0 +1,15 @@
+{
+  "herb": "sasa",
+  "seed": 42,
+  "patch": false,
+  "height": 0.64,
+  "spread": 0.29,
+  "width": 0.057,
+  "shoots": 5,
+  "petals": 0,
+  "arch": 0.36,
+  "maturity": 0.87,
+  "senescence": 0.09,
+  "bloom": 0.84,
+  "twist": 0.35
+}
