@@ -367,6 +367,7 @@ fn run_review(exercise: fn(&mut Driver) -> Result<()>) -> Result<()> {
     let (host, app) = open(
         &project,
         GuiOptions {
+            froxel: None,
             backend,
             assets: Some(assets),
             review: None,

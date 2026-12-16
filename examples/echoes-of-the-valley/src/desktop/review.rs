@@ -19,30 +19,10 @@ use std::{fs, io::BufWriter};
 #[derive(Default)]
 pub(crate) struct Options {
     pub vulkan: bool,
+    pub froxel: Option<sashiko_renderer::passes::froxel::FroxelSettings>,
+    pub clear_sky: bool,
     pub virtual_lod_bias: Option<i8>,
     pub shadows: super::shadows::ShadowOptions,
-}
-
-impl Options {
-    pub(super) fn new(vulkan: bool, vsm: bool, bias: Option<&std::ffi::OsStr>) -> Result<Self> {
-        let virtual_lod_bias = match (vsm, bias) {
-            (false, None) => None,
-            (false, Some(_)) => return Err("--vsm-lod-bias requires --vsm".into()),
-            (true, None) => Some(0),
-            (true, Some(value)) => Some(
-                value
-                    .to_str()
-                    .and_then(|s| s.parse::<i8>().ok())
-                    .filter(|v| (-7..=7).contains(v))
-                    .ok_or("--vsm-lod-bias expects -7..7")?,
-            ),
-        };
-        Ok(Self {
-            vulkan,
-            virtual_lod_bias,
-            ..Default::default()
-        })
-    }
 }
 
 struct Version {
@@ -175,6 +155,7 @@ struct Viewer {
     batch: bool,
     written: usize,
     ready: u8,
+    stable_frames: u8,
     title: Option<[bool; 4]>,
     serial: u64,
     requested: bool,
@@ -218,7 +199,7 @@ impl Viewer {
         let flags = [
             self.pose.terrain_only,
             self.after,
-            self.ready >= 2,
+            self.ready >= self.stable_frames,
             self.requested,
         ];
         if self.title != Some(flags) {
@@ -229,7 +210,7 @@ impl Viewer {
             } else {
                 "景観"
             };
-            let status = if self.ready < 2 {
+            let status = if self.ready < self.stable_frames {
                 "読込中"
             } else if self.requested {
                 "撮影中"
@@ -408,7 +389,7 @@ impl Viewer {
             self.renderer
                 .draw_with_capture(tag, CapturePlane::DisplayColor, draw)?
         } else if self.requested
-            && self.ready >= 2
+            && self.ready >= self.stable_frames
             && self.inflight.is_none()
             && self.renderer.capture_available()
         {
@@ -453,6 +434,8 @@ impl Viewer {
     ) -> Result<Self> {
         let Options {
             vulkan,
+            froxel,
+            clear_sky,
             virtual_lod_bias,
             shadows,
         } = options;
@@ -509,7 +492,7 @@ impl Viewer {
         } else {
             RuntimeConfig::D3D12(Default::default())
         };
-        // Fixed exposure and FXAA: no jitter, history, moving actors or overlays.
+        // Fixed exposure and FXAA. Only optional volumetric history advances.
         let comparison = candidate.as_ref().unwrap_or(&base);
         let mut output = camera(pose)?;
         if studio {
@@ -527,12 +510,13 @@ impl Viewer {
             sashiko_renderer::pipeline::StandardConfig::new(output.extent),
             &super::resolution::Settings {
                 virtual_lod_bias,
+                froxel,
                 shadows,
                 fxaa: true,
                 ..Default::default()
             },
             scene::Post::open(assets, None, true)?,
-            false,
+            clear_sky,
             false,
             None,
         )?;
@@ -561,6 +545,13 @@ impl Viewer {
                 has_save: false,
             },
             ready: 0,
+            // Wait for the stochastic froxel samples to converge after the
+            // terrain settles. The timed route has its own continuous warmup.
+            stable_frames: if froxel.is_some_and(|s| s.history_enabled()) {
+                16
+            } else {
+                2
+            },
             after: false,
             batch: count > 0,
             written: 0,
@@ -592,22 +583,4 @@ pub(crate) fn run(assets: &Path, request: Request, options: Options) -> Result<(
         return Err("incomplete review capture".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Options;
-    #[test]
-    fn virtual_sun_is_opt_in_and_rejects_invalid_bias() {
-        let mode = |enabled, bias: Option<&str>| {
-            Options::new(false, enabled, bias.map(std::ffi::OsStr::new)).map(|o| o.virtual_lod_bias)
-        };
-        assert_eq!(mode(false, None).unwrap(), None);
-        assert_eq!(mode(true, None).unwrap(), Some(0));
-        assert_eq!(mode(true, Some("2")).unwrap(), Some(2));
-        assert!(mode(false, Some("1")).is_err());
-        for value in ["-8", "8", "1.5", "--vulkan"] {
-            assert!(mode(true, Some(value)).is_err());
-        }
-    }
 }

@@ -562,9 +562,6 @@ pub fn run() -> Result<()> {
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
     }
-    if (has("--vsm") || has("--vsm-lod-bias")) && !has("--review-session") {
-        return Err("--vsm requires --review-session".into());
-    }
     if has("--no-vsync") && !has("--review-timing") {
         return Err("--no-vsync requires --review-timing".into());
     }
@@ -584,11 +581,13 @@ pub fn run() -> Result<()> {
         let request = serde_json::from_slice(&std::fs::read(
             arg("--review-session").ok_or("expected review session JSON")?,
         )?)?;
-        let bias = has("--vsm-lod-bias")
-            .then(|| arg("--vsm-lod-bias").ok_or("missing --vsm-lod-bias value"))
-            .transpose()?;
-        let mut options = review::Options::new(has("--vulkan"), has("--vsm"), bias.as_deref())?;
-        options.shadows = shadows::ShadowOptions::parse(&args)?;
+        let options = review::Options {
+            vulkan: has("--vulkan"),
+            virtual_lod_bias: resolution::virtual_lod_bias(&args)?,
+            shadows: shadows::ShadowOptions::parse(&args)?,
+            froxel: resolution::parse_froxel(&args)?,
+            clear_sky: has("--clear-sky"),
+        };
         if has("--review-timing") || has("--gpu-profile") || has("--gpu-passes") {
             use review::benchmark::Mode;
             let mode = if has("--review-timing") {

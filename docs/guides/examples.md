@@ -221,6 +221,30 @@ $shots = foreach ($p in $poses) {
 ディスプレイやウィンドウシステムによる上限が残る場合があります。
 ビルドの feature に `memory-profiling` を加えると同区間の確保・解放も出力します。
 
+<a id="valley-froxel"></a>
+
+#### 体積霧と木漏れ日を比較する
+
+Windows 版の「残響の谷」は通常プレイと `--review-session` で同じ設定を受け取ります。既定は `--froxel off` で、これまでの高さに応じた大気と雲を表示します。霧を有効にすると太陽の影が空中の散乱にも反映されます。対応する描画方式は Vulkan・D3D12 の標準 Forward、Forward+、Deferred です。
+
+| 起動オプション | 1920×1080 の格子 | 用途 |
+|---|---|---|
+| `--froxel performance` | 120×68×32 | 追加負荷とメモリを抑える |
+| `--froxel balanced` | 160×90×48 | 霧を使うときの標準品質 |
+| `--froxel high` | 240×135×64 | 細い筋や輪郭の比較 |
+
+```powershell
+./target/release/echoes-of-the-valley.exe --assets "$run/game" --froxel balanced
+./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/route.json" --froxel balanced --vulkan --gpu-passes
+```
+
+- ワールドレビューの GUI では `valley-review gui` にも `--froxel balanced` など、上表の品質または `off` を指定できます。静止画の撮影では、霧の履歴を使うときに地形の安定後 16 フレーム待ちます。
+- ゲームと `--review-session` では、品質に `--froxel-no-history` を加えると格子内の標本位置が固定されます。画面全体の時間的 AA の選択とは独立です。
+- `--vsm` と併用した場合、霧による追加の粗いページは既定で最大 120 枚です。`--froxel-pages 0` は表面が要求したページだけを共有します。指定範囲は 0～961 枚です。CSM ではページを使いません。
+- 撮影するには `--gpu-passes` を外します。例えばスギ林の `eye=[-192,4.912526,112]`、`yaw=0.914`、`pitch=0.48`、`fov_y=58`、`tick=240` で樹冠を通る光の筋を確認できます。出力先は実行ごとに変更してください。
+
+[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/current.md#froxel)
+
 #### 同じ経路で太陽の影を切り替える
 
 通常プレイとレビューでは、生成木の幹・枝・葉を最大 512 三角形の不透明な影用メッシュにまとめます。
@@ -233,7 +257,7 @@ $shots = foreach ($p in $poses) {
 | `--tree-shadow original` | 各距離で表示用メッシュを使い、葉を α テストします。 |
 | `--shadow-sort` | 光源に近い順に 24 m の帯に分けて描きます。既定は無効です。 |
 
-`--review-session` では、標準の 4 段カスケード（CSM）を `--vsm` で仮想シャドウマップ（VSM）に切り替えられます。
+通常プレイと `--review-session` では、標準の 4 段カスケード（CSM）を `--vsm` で仮想シャドウマップ（VSM）に切り替えられます。
 上の手順で作った経路の出力先だけを変更し、同じ視点で比較します。
 
 ```powershell

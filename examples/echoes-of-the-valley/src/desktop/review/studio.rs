@@ -14,6 +14,7 @@ struct Workbench {
     native: Arc<NativeWindow>,
     desk: Desk,
     viewer: Option<Viewer>,
+    froxel: Option<sashiko_renderer::passes::froxel::FroxelSettings>,
     textures: Textures,
     stage: Option<Stage>,
     screenshot: Option<PathBuf>,
@@ -42,6 +43,7 @@ impl Workbench {
             request,
             super::Options {
                 vulkan: self.desk.backend() == "vulkan",
+                froxel: self.froxel,
                 ..Default::default()
             },
             self.native.clone(),
@@ -162,7 +164,7 @@ impl WindowGame<NativeInput> for Workbench {
         let screenshot = (self.screenshot.is_some()
             && !self.capturing
             && !self.desk.busy()
-            && (!self.desk.scene().visible || viewer.ready >= 2)
+            && (!self.desk.scene().visible || viewer.ready >= viewer.stable_frames)
             && viewer.renderer.capture_available())
         .then_some(u64::MAX);
         let present = viewer.render(Some((&self.desk, &mut self.textures)), screenshot)?;
@@ -180,6 +182,8 @@ impl WindowGame<NativeInput> for Workbench {
 
 fn open(project: &Project, options: GuiOptions) -> Result<(WindowHost<NativeInput>, Workbench)> {
     let screenshot = options.capture_ui.clone();
+    let froxel = resolution::froxel_quality(options.froxel.as_deref().unwrap_or("off"))?
+        .map(sashiko_renderer::passes::froxel::FroxelSettings::new);
     let desk = Desk::open(project, options)?;
     let mut host = WindowHost::open(
         "Sashiko   /   ワールドレビュー   ·   残響の谷",
@@ -193,6 +197,7 @@ fn open(project: &Project, options: GuiOptions) -> Result<(WindowHost<NativeInpu
         native,
         desk,
         viewer: None,
+        froxel,
         textures: Textures::default(),
         stage: None,
         screenshot,

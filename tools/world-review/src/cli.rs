@@ -19,6 +19,7 @@ pub struct GuiOptions {
     pub inbox: Option<PathBuf>,
     pub review: Option<PathBuf>,
     pub backend: String,
+    pub froxel: Option<String>,
     pub capture_ui: Option<PathBuf>,
 }
 
@@ -72,6 +73,11 @@ fn parser(name: &'static str) -> Command {
                 .arg(path("assets"))
                 .arg(path("inbox"))
                 .arg(path("review"))
+                .arg(
+                    option("froxel")
+                        .value_parser(["off", "performance", "balanced", "high"])
+                        .help("体積霧の品質を指定（既定は off）"),
+                )
                 .arg(path("capture-ui").help("画面全体を PNG で保存して終了"))
                 .arg(backend()),
         )
@@ -195,6 +201,7 @@ fn run(project: &Project, host: &impl Display, action: &str, a: &ArgMatches) -> 
                 inbox: path("inbox"),
                 review: path("review"),
                 backend: string("backend"),
+                froxel: arg(a, "froxel").map(str::to_owned),
                 capture_ui: path("capture-ui"),
             },
         )?;

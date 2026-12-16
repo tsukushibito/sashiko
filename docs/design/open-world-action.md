@@ -499,6 +499,25 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 「残響の谷」では写真の天球を廃止した。通常の空気（0.0018 /m、23 m）、西の砂塵（0.0043 /m、29 m）、東の靄（0.0055 /m、22 m）を視点の位置で補間する。簡略地形にも詳細地形と同じ高低差から求めた法線を使う。地表の間接光と鏡面反射には従来の HDR 環境マップを使い、天候に応じた動的ベイクは行わない。
 
+<a id="froxel"></a>
+
+### 体積霧と木漏れ日
+
+標準 Renderer の [Froxel](../../crates/sashiko-renderer/src/passes/froxel.rs) は透視投影の視錐台を XY のタイルと奥行き区間に分ける。木陰でも空気中の粒子は光を吸収・散乱する。木や地形で遮るのは太陽の直射成分だけで、視線に沿う減衰、環境光、局所光と発光は残る。このため同じ濃度の霧の中で、葉の隙間から日光が届いた部分に光の筋が見える。
+
+構成は Philipp Krause の [GPC 2025 講演資料 pp.40–45](https://static.graphicsprogrammingconference.com/public/2025/talks/the-fog-is-lifting-volumetric-rendering-enshrouded/Krause-the-fog-is-lifting-volumetric-rendering-enshrouded.pdf#page=40) を参考にした。Sashiko では既存の分子散乱、遠景の霧と雲を引き続き利用する。Enshrouded の独自の濃霧のレイマーチや雲の実装は対象外。
+
+1. [深度の縮小](../../crates/sashiko-renderer/shaders/post/froxel/froxel_depth.comp.hlsl)では、線形補間で寄与し得る領域全体の最大深度を取る。空の見える隙間を含む列は奥まで処理する。奥行きはビュー空間の m で、層境界は `z(i) = 0.05 D (21^(i/N) − 1)`。既定の距離 D は 100 m、層数 N は品質で決まる。距離の積算では斜めの視線の長さを補正する。
+2. [媒質の評価](../../crates/sashiko-renderer/shaders/post/froxel/froxel_inject.comp.hlsl)では、高さに応じたエアロゾルと球・軸平行箱の局所霧の散乱係数 RGB、消散係数を足す。アルベドに消散係数を掛けてから足すので、色と濃さの異なる領域も重ねられる。発光は消散ゼロでも指定できる。1 ビュー最大 64 領域で、境界の外側に指定した距離で滑らかに減衰する。
+3. [照明](../../crates/sashiko-renderer/shaders/post/froxel/froxel_lighting.hlsli)には点光源・スポット光源、間接光と霧自身の発光を含める。局所光は既存の光源表と、利用できる場合はタイルマスクを参照する。間接光はベイク済みプローブの球面調和関数の定数項を優先し、位置補正・壁の遮蔽・時刻の補間を使う。環境マップの場合は拡散照度を 6 方向から近似し、どちらもない場合は大気の拡散光を使う。明示指定の環境放射輝度は加算する。矩形光、局所光の体積影、DDGI の空中サンプリングは含めない。将来の DDGI は法線のない点の入射光を `fog_indirect` で求めれば、後段の積算と合成を共有できる。
+4. [太陽の可視率](../../crates/sashiko-renderer/shaders/post/froxel/froxel_shadow.hlsli)は別に保存する。CSM はカスケード境界を補間し、法線のない点に一定の奥行きバイアスだけを使う。VSM は受光面の解像度から粗い親へ探索する。[ページの要求と欠落時の規則](vulkan.md#froxel-vsm)も参照。影のない太陽は可視率 1。
+5. 格子内の標本位置をフレームごとに変え、格子の中心を前フレームに再投影する。視野外、以前の遮蔽、露出倍率の大幅な変更、カメラカットでは過去を使わない。密度・照明の差に応じて履歴の重みを下げる。太陽方向の変化、ページの欠落状態の変化、直前に日光を評価していない領域では可視率の履歴を減らすか棄却する。色の履歴は露出倍率を合わせる。
+6. [視線方向の積算](../../crates/sashiko-renderer/shaders/post/froxel/froxel_integrate.comp.hlsl)で現在の太陽の位相関数を適用する。消散係数 σ、区間長 d に対し透過率は exp(−σd)、積分係数は (1−exp(−σd))/σ。光学的厚さが小さいときは極限 d 付近の展開を使う。手前から各層の奥までの放射輝度と透過率を保存する。位相適用後の太陽光を格子の履歴に混ぜない。
+
+[合成](../../crates/sashiko-renderer/shaders/post/froxel/froxel_transfer.hlsli)は視点で放射輝度 0、透過率 1 とし、受光点の深度までを補間する。遠方の解析的なエアロゾル光路長から格子内の区間を引き、分子層と遠景を通した背景へ手前の霧を合成する。空と雲はそれぞれ空の深度と雲の代表距離を使う。不透明・MASK と投影デカールの後、標準 BLEND は各面の深度、ワールドの粒子・リボンは各フラグメントの深度で同じ格子を引く。加算描画には透過だけを掛ける。画面の演出と HUD は対象外。
+
+単一散乱と無彩色の局所消散の近似であり、格子より細い領域、急な濃度変化、移動する遮蔽物にはぼけや短い残像が生じ得る。霧自身が光源からの光路を遮る効果は計算しない。[有効化と画質の選択](../guides/examples.md#valley-froxel)・[比較と実機試験](../verification/current.md#froxel)
+
 ### GPU による演出
 
 Phase 7 の演出を `sashiko-m4n1` で共通化した。[残響の谷の発生条件](../../examples/echoes-of-the-valley/src/desktop/scene/effects.rs)は歩行時の砂埃と足跡、回避中の残光、共鳴時の光、紋章発見と封印解除、風に流れる微粒子、取得時の HUD を含む。地形の公開待ちとポーズ中は進行を止める。足跡はその場で描かれた地表の深度に従う。空気の透過と散乱は地形と同じ係数を使い、加算発光には透過だけを適用する。

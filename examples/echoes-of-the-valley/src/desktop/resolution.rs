@@ -2,9 +2,61 @@
 //! Completions arrive asynchronously. Never use presentation or CPU time
 //! to infer the cost of rendering pixels.
 use super::{Result, shadows::ShadowOptions};
+use sashiko_renderer::passes::froxel::{FroxelQuality, FroxelSettings, MAX_FOG_VOLUMES};
 use sashiko_renderer::{
     RenderScale, WindowRenderer, core::profiling::GpuTiming, passes::temporal::TemporalQuality,
 };
+
+pub(super) fn froxel_quality(name: &str) -> Result<Option<FroxelQuality>> {
+    Ok(match name {
+        "off" => None,
+        "performance" => Some(FroxelQuality::Performance),
+        "balanced" => Some(FroxelQuality::Balanced),
+        "high" => Some(FroxelQuality::High),
+        _ => return Err("--froxel expects off, performance, balanced or high".into()),
+    })
+}
+
+pub(super) fn parse_froxel(args: &[std::ffi::OsString]) -> Result<Option<FroxelSettings>> {
+    let index = |s: &str| args.iter().position(|v| v == s);
+    let arg = |i: usize| args.get(i + 1).and_then(|v| v.to_str());
+    let history = index("--froxel-no-history").is_none();
+    let pages = index("--froxel-pages");
+    let value = match index("--froxel") {
+        Some(i) => arg(i).ok_or("--froxel expects a preset")?,
+        None => "off",
+    };
+    let Some(quality) = froxel_quality(value)? else {
+        if !history || pages.is_some() {
+            return Err("enable --froxel to set its history or page budget".into());
+        }
+        return Ok(None);
+    };
+    let mut fog = FroxelSettings::new(quality).with_history(history);
+    if let Some(i) = pages {
+        let budget = arg(i)
+            .and_then(|v| v.parse().ok())
+            .ok_or("--froxel-pages expects a page count")?;
+        fog = fog.with_capacity(MAX_FOG_VOLUMES, budget)?;
+    }
+    Ok(Some(fog))
+}
+
+pub(super) fn virtual_lod_bias(args: &[std::ffi::OsString]) -> Result<Option<i8>> {
+    let enabled = args.iter().any(|a| a == "--vsm");
+    let bias = args.iter().position(|a| a == "--vsm-lod-bias");
+    match (enabled, bias) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err("--vsm-lod-bias requires --vsm".into()),
+        (true, None) => Ok(Some(0)),
+        (true, Some(i)) => Ok(Some(
+            args.get(i + 1)
+                .and_then(|s| s.to_str()?.parse::<i8>().ok())
+                .filter(|v| (-7..=7).contains(v))
+                .ok_or("--vsm-lod-bias expects -7..7")?,
+        )),
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Settings {
@@ -13,6 +65,7 @@ pub(super) struct Settings {
     pub quality: Option<TemporalQuality>,
     pub supersampled: bool,
     pub fxaa: bool,
+    pub froxel: Option<FroxelSettings>,
     pub virtual_lod_bias: Option<i8>,
     pub shadows: ShadowOptions,
 }
@@ -60,7 +113,8 @@ impl Settings {
             quality,
             supersampled,
             fxaa,
-            virtual_lod_bias: None,
+            froxel: parse_froxel(args)?,
+            virtual_lod_bias: virtual_lod_bias(args)?,
             shadows: ShadowOptions::parse(args)?,
         })
     }
@@ -174,6 +228,42 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn volumetric_and_virtual_shadows_are_independent_and_opt_in() {
+        let parse =
+            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
+        assert!(parse("").unwrap().froxel.is_none());
+        assert!(parse("--froxel off").unwrap().froxel.is_none());
+        assert!(
+            parse("--froxel balanced --fxaa --froxel-no-history")
+                .unwrap()
+                .froxel
+                .is_some()
+        );
+        assert_eq!(parse("--froxel high").unwrap().virtual_lod_bias, None);
+        assert_eq!(parse("--vsm").unwrap().virtual_lod_bias, Some(0));
+        assert_eq!(
+            parse("--vsm --vsm-lod-bias 2 --froxel performance --froxel-pages 0")
+                .unwrap()
+                .virtual_lod_bias,
+            Some(2)
+        );
+        for bad in [
+            "--froxel",
+            "--froxel x",
+            "--froxel-pages",
+            "--froxel off --froxel-no-history",
+            "--froxel high --froxel-pages 962",
+            "--vsm-lod-bias 1",
+            "--vsm --vsm-lod-bias",
+            "--vsm --vsm-lod-bias 8",
+            "--vsm --vsm-lod-bias -8",
+            "--vsm --vsm-lod-bias 1.5",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

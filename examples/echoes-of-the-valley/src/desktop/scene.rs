@@ -526,7 +526,6 @@ impl View {
             post.programs = Some(p.clone());
             assets = assets.with_post_programs(p);
         }
-        let motion = read(temporal::MOTION_MODULE)?;
         #[cfg(feature = "review")]
         let playable = comparison.is_none();
         #[cfg(not(feature = "review"))]
@@ -537,43 +536,58 @@ impl View {
                     .load_mesh(|key| std::fs::read(folder.join("traveller").join(key)))
             })
             .transpose()?;
-        let temporal = if fxaa {
-            temporal::TemporalPrograms::atmosphere_only(format, &motion)?
-        } else {
-            temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
-        };
         let needs_motion = !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required());
-        let temporal = if needs_motion {
-            temporal.with_object_motion(
+        if needs_motion || reconstruction.froxel.is_none() {
+            let motion = read(temporal::MOTION_MODULE)?;
+            let temporal = if fxaa {
+                temporal::TemporalPrograms::atmosphere_only(format, &motion)?
+            } else {
+                temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
+            };
+            let temporal = if needs_motion {
+                temporal.with_object_motion(
+                    format,
+                    &read("object_motion.vert")?,
+                    &read("object_motion.frag")?,
+                    instances + 256,
+                    traveller
+                        .as_ref()
+                        .map(|skin| u32::try_from(skin.skin().vertices.len()))
+                        .transpose()?
+                        .as_slice(),
+                )?
+            } else {
+                temporal
+            };
+            let temporal = if !fxaa && reconstruction.supersampled {
+                temporal.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
+            } else {
+                temporal
+            };
+            assets = assets.with_temporal_programs(
+                temporal.with_quality(reconstruction.quality.unwrap_or_default()),
+            );
+        }
+        if let Some(fog) = reconstruction.froxel {
+            let programs = sashiko_renderer::passes::froxel::FroxelPrograms::import(
+                fog,
                 format,
-                &read("object_motion.vert")?,
-                &read("object_motion.frag")?,
-                instances + 256,
-                traveller
-                    .as_ref()
-                    .map(|skin| u32::try_from(skin.skin().vertices.len()))
-                    .transpose()?
-                    .as_slice(),
-            )?
-        } else {
-            temporal
-        };
-        let temporal = if !fxaa && reconstruction.supersampled {
-            temporal.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
-        } else {
-            temporal
-        };
-        assets = assets.with_temporal_programs(
-            temporal.with_quality(reconstruction.quality.unwrap_or_default()),
-        );
+                |n| -> Result<_> { Ok(read(n)?) },
+            )?;
+            assets = assets.with_froxel_programs(programs);
+        }
         let fx = if vfx {
             let fx = effects::Effects::new(folder)?;
-            assets = assets.with_vfx_programs(sashiko_renderer::vfx::VfxPrograms::import(
+            let mut programs = sashiko_renderer::vfx::VfxPrograms::import(
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
                 Some(fx.layer.world.capacity()),
                 &[fx.hud.world.capacity()],
-            )?);
+            )?;
+            if reconstruction.froxel.is_some() {
+                programs = programs.with_froxel(format, |n| -> Result<_> { Ok(read(n)?) })?;
+            }
+            assets = assets.with_vfx_programs(programs);
             Some(fx)
         } else {
             None

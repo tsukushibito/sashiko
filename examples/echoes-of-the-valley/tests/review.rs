@@ -580,6 +580,7 @@ mod studio {
         let mut desk = Desk::open(
             &r.project,
             GuiOptions {
+                froxel: None,
                 assets: None,
                 inbox: None,
                 review: Some(r.path()),
