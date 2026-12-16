@@ -1,5 +1,5 @@
-//! Embed only the immutable simulation inputs. No asset tools or network
-//! are required for a clean checkout or headless replay.
+//! Share the baked traveller between play and replay. Only the desktop
+//! and skin regression tests need to embed the mesh as well.
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
@@ -20,11 +20,14 @@ fn main() {
     let mut keys = std::collections::BTreeSet::new();
     let mut source =
         String::from("fn embedded(key:&str)->std::io::Result<&'static [u8]>{ match key {\n");
-    for (id, kind) in clips.chain([(&set["rig"], "srig")]) {
+    for (id, kind) in clips.chain([(&set["rig"], "srig"), (&set["mesh"], "smesh")]) {
         let id = id.as_str().unwrap();
         assert!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
         let key = format!("{id}.{kind}");
         if keys.insert(key.clone()) {
+            if kind == "smesh" {
+                source.push_str("#[cfg(any(test, all(windows, feature = \"desktop\")))]\n");
+            }
             writeln!(source, r#""{key}" => Ok(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../characters/{key}"))),"#).unwrap();
         }
     }

@@ -49,10 +49,35 @@ impl Stride {
     }
 }
 
+/// Probe dimensions in metres from the rig's ball joint to the shoe edges.
+#[derive(Clone, Copy)]
+pub(super) struct Shoe {
+    pub(super) tip: f32,
+    half_width: f32,
+    pad: f32,
+}
+
+impl Shoe {
+    pub(super) const MANNEQUIN: Self = Self {
+        tip: 0.092,
+        half_width: 0.066,
+        // The rounded heel and tip sit above the bind plane. Account for
+        // their contact surface while rolling through the flat proxy.
+        pad: 0.004,
+    };
+    #[cfg(any(test, all(windows, feature = "desktop")))]
+    pub(super) const ARCHER: Self = Self {
+        tip: 0.112,
+        half_width: 0.065,
+        pad: 0.,
+    };
+}
+
 /// A shorter side step releases its trailing foot sooner. Resolve the
 /// authored intervals once per endpoint and blend during diagonal travel.
 pub(super) struct Stance {
     pub(super) shoe: FootShape,
+    pub(super) pad: f32,
     pub(super) heel: ContactWindow,
     pub(super) forefoot: ContactWindow,
     walk: ContactWindow,
@@ -65,7 +90,7 @@ pub(super) struct Stance {
 }
 
 impl Stance {
-    pub(super) fn load(set: &MotionSet, tip: usize, toe: &str) -> Result<Self> {
+    pub(super) fn load(set: &MotionSet, tip: usize, toe: &str, size: Shoe) -> Result<Self> {
         let toe = set.endpoint(toe)?;
         let contact = |name| -> Result<ContactWindow> {
             set.clip(name)?
@@ -85,7 +110,8 @@ impl Stance {
             return Err("invalid heel and toe contact order".into());
         }
         Ok(Self {
-            shoe: FootShape::new(set.rig(), toe, 0.112, 0.065)?,
+            shoe: FootShape::new(set.rig(), toe, size.tip, size.half_width)?,
+            pad: size.pad,
             heel,
             forefoot,
             walk: ContactWindow {
@@ -129,13 +155,16 @@ impl Stance {
         if gait.speed == 0. {
             // Let the trailing foot catch up after braking.
             foot.weight = smooth((f32::from(gait.stopped) - 5.) / 4.);
-            foot.flex = 0.015 * foot.weight;
+            // Match the capsule's small gap to the ground. The IK solver
+            // adds any extra bend needed to reach a different tread.
+            foot.flex = 0.005 * foot.weight;
             foot.align = foot.weight;
             foot.lower = foot.weight;
             foot.approach = 1.;
             foot.rest = Some(Rest {
                 elapsed: gait.stopped,
                 trailing: false,
+                yaw: 0.,
             });
             return Some(foot);
         }
@@ -161,7 +190,7 @@ impl Stance {
         let limit = if forward < 0.8 {
             0.13 - 0.04 * gait.sprint
         } else {
-            0.15 - 0.09 * gait.sprint
+            0.15 - 0.09 * gait.sprint + 0.08 * walk
         };
         let end = start + (contact.duration as f32).min(limit);
         // Shorter stances at speed leave the ankle free for the toe push.
@@ -188,9 +217,14 @@ impl Stance {
         // of ankle rotation, then free it as the toe leaves the floor.
         let running = smooth((speed - WALK) / (EASY_RUN - WALK)) * smooth(forward);
         foot.grip =
-            running * smooth((time - start + 0.045) / 0.035) * smooth((end + 0.134 - time) / 0.072);
+            running * smooth((time - start + 0.045) / 0.035) * smooth((end + 0.194 - time) / 0.072);
         foot.balance = smooth((time - transfer) / land);
         foot.lower = smooth(time.min(release - time) / 0.08) * walk + stance * (1. - walk);
+        // Through push-off the heel is free, but the ball can still
+        // support the leg. Keep a small reserve of reach at running speed.
+        let push = running * smooth((time + 0.10) / 0.10) * smooth((0.34 - time) / 0.05);
+        foot.lower = foot.lower.max(push);
+        foot.flex = foot.flex.max(0.015 * running);
         // At a near standstill the capsule can slide back down a riser
         // while the stride clock barely advances. Let either shoe reach
         // the lower support instead of waiting for its next heel strike.

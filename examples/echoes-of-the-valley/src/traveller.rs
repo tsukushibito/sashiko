@@ -397,8 +397,10 @@ impl Traveller {
                 );
                 if let Some(rest) = &mut foot.rest {
                     rest.trailing = leg == self.balance.rear;
+                    rest.yaw = assets().rest.yaw[leg];
                 }
             }
+            foot.clearance -= self.stance[leg].pad;
             let target = foot.target(
                 p,
                 world,

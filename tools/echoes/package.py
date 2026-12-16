@@ -1,4 +1,4 @@
-"""Build and verify the Windows x64 sample and local traveller cooker. Never uploads it."""
+"""Build and verify the playable Windows x64 sample. Never uploads it."""
 import argparse
 from hashlib import sha256
 import re
@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from prepare import (
-    GAME, MOTION, ROOT, TARGET, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
+    GAME, ROOT, TARGET, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
     prepare, valid_catalog,
 )
 import desktop_package
@@ -19,17 +19,10 @@ import package_game
 import quiver
 import sound
 
-# Only ship the import code and source recipes. Never copy a local cook,
-# motion cache, model, or embedded FBX image into the distributable.
-TRAVELLER_TOOLS = (
-    "prepare_traveller.py", "mixamo.py", "cook.py", "encode.py", "fbx.py", "formats.py",
-    "inputs.py", "retarget.py", "scene.py", "sources.json", "recipes.json", "requirements.txt",
-)
-
 # Reusing a prepared game directory must not pick up private or obsolete files.
 WORLD_TEXTURES = [
     "daisy", "blue", "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
-    "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx",
+    "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx", "mannequin",
     *TREE_TEXTURES,
 ]
 WORLD_MESHES = [
@@ -142,13 +135,10 @@ def check(reader, expected):
     effects = json.loads(reader.read("valley/vfx.json"))
     if effects.get("atlas") != "valley-fx" or "valley/valley-fx.rgba" not in expected:
         raise ValueError("missing VFX atlas")
-    if (any(p.startswith("valley/traveller") or p.lower().endswith(
+    if (any(p.startswith(("valley/traveller", "traveller-tools/")) or p.lower().endswith(
             (".fbx", ".sclip", ".srig", ".smesh")) for p in expected)
             or "valley/CREDITS.txt" not in expected):
         raise ValueError("local traveller data in package or missing credits")
-    if {p for p in expected if p.startswith("traveller-tools/")} != {
-            "traveller-tools/" + p for p in TRAVELLER_TOOLS}:
-        raise ValueError("unexpected traveller tool set")
     trees = json.loads(reader.read("valley/trees.json"))
     if not valid_catalog(trees):
         raise ValueError("unexpected tree catalog")
@@ -211,10 +201,6 @@ def build(folder, offline, with_editor=False):
         stage = Path(temporary) / "windows"
         exe = TARGET / "release/echoes-of-the-valley.exe"
         package_game.package(recipe, exe, stage)
-        tools = stage / "traveller-tools"
-        tools.mkdir()
-        for name in TRAVELLER_TOOLS:
-            shutil.copyfile(MOTION / name, tools / name)
         if with_editor:
             # Editor enables only the desktop dependency set. Stage the ordinary
             # executable first because Cargo writes both variants to the same path.

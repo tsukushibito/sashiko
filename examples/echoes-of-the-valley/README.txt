@@ -4,27 +4,10 @@
 花の中に隠れた三つの紋章と、渓谷に残る五つの音。
 古い石に手をかざし、谷の記憶をキャンプへ持ち帰ろう。
 
-■ 初回の準備
-Windows 11 x64 で ZIP をすべて展開します。主人公のモデルは同梱していません。
-https://www.mixamo.com/ の Characters で Erika Archer を選び、スキン付きの
-FBX Binary をダウンロードしてください。付属のアニメーションは読み飛ばします。
-例ではファイル名を Erika Archer.fbx としています。実際の名前に置き換えてください。
-
-Python 3.11 x64 を用意し、展開したフォルダーで PowerShell を開いて実行します。
-  py -3.11 -m venv .venv
-  .\.venv\Scripts\python.exe -m pip install -r .\traveller-tools\requirements.txt bpy==4.2.0
-  .\.venv\Scripts\python.exe -B .\traveller-tools\prepare_traveller.py --mixamo-fbx "$HOME\Downloads\Erika Archer.fbx" --assets .\valley
-
-初回はネット接続が必要です。動作の原本は motion-inputs に保存します。
-Ready と表示されたら準備完了です。生成した valley\traveller は自分の PC で使用し、
-元の FBX とともに配布用 ZIP には入れないでください。
-再作成時に原本がそろっていれば最後のコマンドに --offline を付けられます。
-旧版の待機姿勢を直すには、本版のツールで上の変換コマンドを再実行します。
-発進・停止・急旋回を含む 51 動作を再作成してからゲームを起動してください。
-
 ■ 起動
-echoes-of-the-valley.exe を実行します。valley フォルダーを実行ファイルの隣に
-置いてください。プレイ中はネット接続も Python も不要です。
+Windows 11 x64 で ZIP をすべて展開し、echoes-of-the-valley.exe を実行します。
+valley フォルダーを実行ファイルの隣に置いてください。
+主人公と動作は同梱済みです。初回からネット接続や Python は不要です。
 標準は Direct3D 12、1920×1080。ウィンドウサイズは変更できます。
 --small で 1280×720、--4k で 3840×2160 のウィンドウを開きます。
 --vulkan で Vulkan、--fxaa で空間フィルターによる描画、--mute で無音になります。

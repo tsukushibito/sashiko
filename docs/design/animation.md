@@ -55,9 +55,15 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 ゲームが `DirectionalPose` などから作ったベース姿勢には `Character::apply_layers` を一度適用する。`ActionClip::Additive` はマスク内で先頭姿勢との差分を加え、`Posed` は指定の姿勢へ補間する。姿勢と足の接地結果は描画の再試行でも再利用する。転送時はキャラクター、方向遷移、足の支持情報をまとめてリセットする。
 
-[残響の谷](open-world-action.md)の `valley` レシピは検証用の `primary` と姿勢定義を共用する。[ローカル FBX 変換](../../tools/sashiko-asset-cook/python/motion/mixamo.py)ではスキンのバインド姿勢、UV 境界ごとの頂点、埋め込みの色と法線を取り出す。付属アニメーションは取り込まない。部品名順にメッシュを結合し、色は線形空間で透明度を考慮して縮小する。法線は UV の上下反転を反映し、縮小後に正規化する。衣装の暗部だけを変換時に持ち上げる。回避の腰高と前進距離は[レシピの制御点](../../tools/sashiko-asset-cook/python/motion/recipes.json)を形状保持三次補間で 60 Hz に展開し、両骨格で同じ前進距離を使う。素材の差し替えは再変換と再起動で反映する。
+[残響の谷](open-world-action.md)の標準モデルは [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキン。[GLB の取り込み](../../tools/sashiko-asset-cook/python/motion/inputs.py)では `motion_root` が指定された場合、スキンの重みがなく、子が腰だけの最上位関節を外す。腰を先頭にした 64 関節にメッシュの参照を付け替える。同じ GLB の動作は指を含めて元の関節回転と腰の軌道を読み、基準姿勢の親子間隔で元の関節位置を復元できることを検査する。
 
-Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収録した回転の差分を移すだけでは後傾が重なる。[ローカル変換](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)で待機用の `idle` に限り、[RetargetMap](../../tools/sashiko-asset-cook/python/motion/retarget.py) の `match_torso` を有効にする。前後・左右の傾きは各サンプルの骨盤から首への方向に合わせ、収録時の小さな揺れも残す。[待機姿勢と接地の比較](../verification/current.md#valley-idle)を参照。
+[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `valley.overrides` で動作ごとに素材を選ぶ。`subtree` は同じ時間軸の別動作から指定した関節以下を親に対する局所姿勢で移す。待機には `Idle_No_Loop` の胴体と手足、`Idle_Lantern_Loop` の首から先を使う。首を繰り返し左右に振る動作を避け、腕には物を持たせない。左右反転した姿勢を 36% 混ぜて前後の開きを抑え、足の平均高で腰を一度合わせる。`then` は境界の全関節の位置と回転が一致するときだけ終端を共有して動作を連結する。スライドでは `Slide_Start` から `Slide_Exit` へつなぐ。
+
+素手の移動には 100STYLE の Neutral を用いる。[歩幅と姿勢の加工](../../tools/sashiko-asset-cook/python/motion/stride.py)では、前進の歩行とダッシュに左右反転した半周期先の姿勢を混ぜる。脚と腕の角度差は周期的な三次スプラインで指定する。歩行の足裏が平らになる付近だけ残った傾きを整えてから、左右それぞれのかかとと前足部の接地区間を抽出する。指の役割を持たない原本にはマネキンの待機時の指の姿勢を補う。これらの加工は変換時に完了する。
+
+比較用の[ローカル FBX 変換](../../tools/sashiko-asset-cook/python/motion/mixamo.py)ではスキンのバインド姿勢、UV 境界ごとの頂点、埋め込みの色と法線を取り出す。付属アニメーションは取り込まない。部品名順にメッシュを結合し、色は線形空間で透明度を考慮して縮小する。法線は UV の上下反転を反映し、縮小後に正規化する。衣装の暗部だけを変換時に持ち上げる。素材の差し替えは再変換と再起動で反映する。
+
+Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収録した回転の差分を移すだけでは後傾が重なる。[ローカル変換](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)で待機用の `idle` に限り、[RetargetMap](../../tools/sashiko-asset-cook/python/motion/retarget.py) の `match_torso` を有効にする。前後・左右の傾きは各サンプルの骨盤から首への方向に合わせ、収録時の小さな揺れも残す。スライドでは変換した全身の頂点からフレームごとに必要な床との間隔を求め、沈み込む分だけ腰を上げる。前後のサンプルも使い、接地前後の高さを滑らかにする。[以前の待機姿勢の比較](../verification/current.md#valley-idle)・[現在の標準モデル](../verification/current.md#valley-ual2)。
 
 この指定は `body` が骨盤から脊椎、首、頭へ続く骨格で使う。骨盤の向きと最初の脊椎関節の位置は固定する。その関節を中心とし、変換後の首までの距離を半径とする球に、骨盤から収録方向に伸ばした半直線を交差させる。遠い側の交点へ首を運ぶ最小回転を、脊椎の各関節のモデル空間回転に共通に掛ける。脊椎内の相対回転と、対応付けた首・頭・四肢のモデル空間回転を保ち、未対応の子は補正後の親に従わせる。方向が定まらない場合や届かない場合は変換を中止する。接地の処理に入る前に完了するため、再生時の処理は増えない。
 
@@ -72,7 +78,7 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 物理とアニメーションを併用する場合は [footing](../../crates/sashiko/src/animation/footing.rs) で靴底から目標を作れる。成人大の人型、60 Hz、バインド時に上が +Y、つま先が +Z のモデルを想定する。
 
 1. 準備時に `FootShape::new` へ足指の付け根の関節、そこから靴先までの長さ、靴の半幅（m）を渡す。左右別々に `FootTrack` を持つ。
-2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](../../examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。
+2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](../../examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。 停止時の `Rest::yaw` はバインド姿勢からモデルの上方向を軸に回す角度（rad）で、標準の向きは 0。`FootContact::yaw` を適用してから地面の傾斜に合わせ、固定した向きを支持体の座標系で保持する。
 3. `FootPlacement::advance` のコールバックで `Footbase::target` に足裏位置、物理世界、足ごとの履歴、任意の着地予定点 `FootGoal` を渡す。段の縁では解決後の `PlantedFoot::sole` を `FootTrack::placed` に返す。転送時は固定と履歴を一緒に破棄する。
 
 かかとから前足部へ支点を移す間や遊脚には `FootTarget::Roll` を使う。ワールド座標の `pivot` のまわりに差分回転 `rotation` を加え、続いてワールド座標の `translation`（m）だけ移す。`contact: None` ならその tick の足だけを補正し、前の固定位置は使わない。地表を見失ったときなど、目標自体が `None` なら直前の固定補正を `release_ticks` で減衰させる。

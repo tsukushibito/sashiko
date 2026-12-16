@@ -28,9 +28,56 @@ fn ground(pitch: f32) -> Result<(PhysicsWorld, ThirdPerson)> {
 }
 
 #[test]
-fn desktop_rejects_a_missing_local_model() {
+fn explicit_override_rejects_a_missing_local_model() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(Assets::playable(&root.join("no-traveller-here")).is_err());
+    assert!(Assets::local(&root.join("no-traveller-here")).is_err());
+}
+
+#[test]
+fn level_stops_recover_the_authored_weight_shift_and_foot_angles() -> Result<()> {
+    let set = Traveller::motions();
+    let mut idle = PoseWorkspace::all(set.rig().skeleton());
+    set.clip("idle")?.sample_at(0, RATE).evaluate(&mut idle)?;
+    let ankles = [set.endpoint("leg_l")?, set.endpoint("leg_r")?];
+    let pelvis = idle.joint(0).unwrap()[3];
+    for (speed, ticks) in [(0., 0), (WALK, 120), (WALK, 152), (3.3, 130), (6.2, 115)] {
+        let (world, mut driver) = level_ground()?;
+        let mut actor = Traveller::new(0.);
+        let mut position = Vec3::Y * 0.005;
+        for tick in 0..(ticks + 144) {
+            let mut input = MotionInput::default();
+            if (24..24 + ticks).contains(&tick) {
+                input.sprint = speed > 3.3;
+                input.axes[1] = speed / if input.sprint { 6.2 } else { 3.3 };
+            }
+            let input = actor.balance(&world, position, &driver, input);
+            let delta = driver.step(&world, &mut position, input, None, |_| true);
+            actor.advance(&world, position, &driver, delta, false)?;
+        }
+        let pose = actor.pose();
+        assert!(actor.feet().feet().all(|foot| foot.target.is_some()));
+        let hip = pose.joint(0).unwrap()[3];
+        assert!(
+            (hip[0] - pelvis[0]).abs() < 0.035,
+            "hip shift after {speed} m/s"
+        );
+        for joint in ankles {
+            let start = idle.joint(joint).unwrap();
+            let end = pose.joint(joint).unwrap();
+            let width = start[3][0] - pelvis[0];
+            let final_width = end[3][0] - hip[0];
+            assert!(
+                (width - final_width).abs() < 0.035,
+                "stance after {speed} m/s"
+            );
+            let heading = |[x, _, z, _]: [f32; 4]| x.atan2(z);
+            assert!(
+                (heading(start[2]) - heading(end[2])).abs() < 0.05,
+                "ankle after {speed} m/s"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -238,6 +285,27 @@ fn walking_rolls_onto_both_forefeet_without_snapping_to_the_slope() -> Result<()
     Ok(())
 }
 
+// Measure each toe from the actual skin, independently of the probes used for IK.
+fn toe_lengths() -> [f32; 2] {
+    static LENGTHS: std::sync::OnceLock<[f32; 2]> = std::sync::OnceLock::new();
+    *LENGTHS.get_or_init(|| {
+        let set = Traveller::motions();
+        let mesh = Traveller::mesh().unwrap();
+        ["toe_l", "toe_r"].map(|name| {
+            let toe = set.rig().bind_matrix(set.endpoint(name).unwrap()).unwrap()[3];
+            let mut length = 0_f32;
+            for v in &mesh.skin().vertices {
+                let [x, y, z] = v.surface.position;
+                if x * toe[0] > 0. && y < 0.012 {
+                    length = length.max(z - toe[2]);
+                }
+            }
+            assert!(length > 0.);
+            length
+        })
+    })
+}
+
 #[test]
 fn slow_walk_clears_the_ground_as_the_swing_foot_passes() -> Result<()> {
     let (world, mut driver) = level_ground()?;
@@ -260,7 +328,7 @@ fn slow_walk_clears_the_ground_as_the_swing_foot_passes() -> Result<()> {
             if (0.73..0.81).contains(&t) {
                 let toe = actor.pose().joint(stance.shoe.toe()).unwrap();
                 let tip = position.y() + toe[3][1] - toe[1][1] * stance.shoe.toe_height()
-                    + toe[2][1] * 0.112;
+                    + toe[2][1] * toe_lengths()[leg];
                 assert!(tip > 0.01, "leg {leg} phase {t} toe height {tip}");
                 checked[leg] += 1;
             }
@@ -283,7 +351,7 @@ fn boot_gaps(actor: &Traveller, world: &PhysicsWorld, position: Vec3) -> Result<
         let toe = actor.pose().joint(stance.shoe.toe()).unwrap();
         let point = |i: usize| Vec3::new(toe[i][0], toe[i][1], toe[i][2]);
         let ball = frame.transform_point(point(3) - point(1) * stance.shoe.toe_height());
-        let tip = ball + frame.transform_vector(point(2)) * 0.105;
+        let tip = ball + frame.transform_vector(point(2)) * toe_lengths()[leg];
         let heel = foot.sole + (foot.sole - ball) * 0.4;
         for p in [heel, foot.sole, ball, tip] {
             let hit = sashiko::animation::FootSupport::cast(world, p, 0.45, 0.8)

@@ -153,13 +153,17 @@ impl Maps {
             (name.to_owned(), srgb)
         });
         for (name, srgb) in common.chain(plan.trees.textures()) {
-            let dir = if name.starts_with("traveller") {
+            let path = if name.starts_with("traveller") {
                 if !playable {
                     continue;
                 }
-                folder.join("traveller")
+                match crate::Traveller::local_folder() {
+                    Some(local) => local.join(format!("{name}.rgba")),
+                    None if name == "traveller" => folder.join("mannequin.rgba"),
+                    None => continue,
+                }
             } else {
-                folder.to_owned()
+                folder.join(format!("{name}.rgba"))
             };
             if name == "valley-fx" && fx.is_none() {
                 continue;
@@ -169,7 +173,7 @@ impl Maps {
             {
                 continue;
             }
-            let data = std::fs::read(dir.join(format!("{name}.rgba")))?;
+            let data = std::fs::read(path)?;
             let get = |at| -> Result<u32> {
                 Ok(u32::from_le_bytes(
                     data.get(at..at + 4).ok_or("texture header")?.try_into()?,
@@ -333,7 +337,7 @@ impl Library {
                 p.factors.normal_scale = 0.65;
             }
         }
-        if matches!(name, "bush" | "traveller") {
+        if name == "bush" || (name == "traveller" && crate::Traveller::local_folder().is_some()) {
             p.factors.alpha_mode = AlphaMode::Mask;
             p.factors.alpha_cutoff = 0.33;
         }
@@ -531,12 +535,7 @@ impl View {
         let playable = comparison.is_none();
         #[cfg(not(feature = "review"))]
         let playable = true;
-        let traveller = playable
-            .then(|| {
-                crate::Traveller::motions()
-                    .load_mesh(|key| std::fs::read(folder.join("traveller").join(key)))
-            })
-            .transpose()?;
+        let traveller = playable.then(crate::Traveller::mesh).transpose()?;
         let temporal = if fxaa {
             temporal::TemporalPrograms::atmosphere_only(format, &motion)?
         } else {
