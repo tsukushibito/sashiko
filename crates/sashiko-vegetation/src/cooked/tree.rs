@@ -11,6 +11,8 @@ const STANDARD: usize = Preset::ALL.len() * Habitat::ALL.len() * VARIANTS;
 pub const COUNT: usize = STANDARD + SugiStand::ALL.len() * VARIANTS;
 /// Scale in the valley scatter rules at which the stand has its growth dimensions.
 pub const STAND_SCALE: f32 = 3.;
+/// Trunk collider radius in metres after cooking, before instance scaling.
+pub const RADIUS_M: [f32; 2] = [0.001, 0.35];
 pub const PARTS: [&str; 2] = ["wood", "leaves"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,10 +105,11 @@ impl Catalog {
             return Err(io::Error::other("unsupported tree catalog"));
         }
         let mut radii = [0.; COUNT];
+        let [min, max] = RADIUS_M;
         for (id, p) in PrototypeId::all().zip(&self.prototypes) {
             if p.key != id.key()
                 || p.seed != id.seed()
-                || !(0.001..=0.35).contains(&p.radius)
+                || !(min..=max).contains(&p.radius)
                 || !(1..=SHADOW_TRIANGLES).contains(&p.shadow_triangles)
                 || p.triangles
                     .into_iter()
@@ -157,8 +160,13 @@ mod tests {
         }
         // Python packaging must decide which files are safe to include before
         // reading any generated data, even without a Rust executable installed.
-        let schema: serde_json::Value =
+        let mut schema: serde_json::Value =
             serde_json::from_str(include_str!("../../catalog.json")).unwrap();
+        let radius = schema.as_object_mut().unwrap().remove("radius_m").unwrap();
+        assert_eq!(
+            serde_json::from_value::<[f32; 2]>(radius).unwrap(),
+            RADIUS_M
+        );
         assert_eq!(
             schema,
             serde_json::json!({
