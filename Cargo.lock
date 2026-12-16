@@ -2557,7 +2557,6 @@ version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
  "half",
- "raw-window-handle",
  "sashiko-renderer",
  "serde",
  "serde_json",
