@@ -49,10 +49,7 @@ impl Bank<'_> {
         {
             return Err(format!("unexpected Valley clip: {name}").into());
         }
-        // The clip filename must be a hex digest before resolving it on disk.
-        index.validate()?;
-        let input = fs::File::open(self.folder.join(&index.file))?;
-        let clip = index.load(input)?;
+        let clip = index.load_with(|file| fs::File::open(self.folder.join(file)))?;
         Ok(self.mixer.register(clip)?)
     }
 

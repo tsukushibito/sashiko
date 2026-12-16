@@ -1,5 +1,5 @@
 //! Bounded prefetch for native sources and browser workers.
-use super::{Asset, Packet};
+use super::{Asset, Packet, invalid};
 use crate::{AudioClip, Frame, RATE};
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom};
@@ -17,7 +17,11 @@ use std::{
 impl Asset {
     /// Supply packets incrementally from a host worker (including a Web fetch worker).
     pub fn streaming(self) -> io::Result<(AudioClip, StreamPump)> {
-        self.validate()?;
+        let (_, max_packet) = self.validate_index()?;
+        Ok(self.streaming_validated(max_packet))
+    }
+
+    fn streaming_validated(self, max_packet: usize) -> (AudioClip, StreamPump) {
         let width = self.packets[0].count as usize;
         let loop_page = self.region.unwrap_or([0, self.frames])[0] as usize / width;
         let cache = Arc::new(Cache {
@@ -40,9 +44,9 @@ impl Asset {
             cache: Some(cache.clone()),
             extra: self.packets.capacity() * std::mem::size_of::<Packet>()
                 + width * (8 * PAGES + 16)
-                + self.packets.iter().map(|p| p.size).max().unwrap(),
+                + max_packet,
         };
-        Ok((
+        (
             clip,
             StreamPump {
                 asset: self,
@@ -50,17 +54,17 @@ impl Asset {
                 scratch: Vec::with_capacity(width * 2),
                 frames: vec![[0.; 2]; width],
             },
-        ))
+        )
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn spawn(
+    pub(super) fn spawn_validated(
         self,
         mut source: impl Read + Seek + Send + 'static,
+        max_packet: usize,
     ) -> io::Result<AudioClip> {
-        let (clip, mut feed) = self.streaming()?;
-        let mut bytes =
-            Vec::with_capacity(feed.asset.packets.iter().map(|p| p.size).max().unwrap());
+        let (clip, mut feed) = self.streaming_validated(max_packet);
+        let mut bytes = Vec::with_capacity(max_packet);
         let mut fill = move |f: &mut StreamPump| -> io::Result<bool> {
             let Some((idx, p)) = f.next_packet() else {
                 return Ok(false);
@@ -141,9 +145,10 @@ impl StreamPump {
             .find(|(i, _)| self.cache.page(*i).number.load(Acquire) != *i as u64)
     }
     pub fn supply(&mut self, i: usize, bytes: &[u8]) -> io::Result<()> {
+        let packet = self.asset.packets.get(i).ok_or_else(invalid)?;
         let n = self
             .asset
-            .packet(i, bytes, &mut self.scratch, &mut self.frames)?;
+            .decode_packet(packet, bytes, &mut self.scratch, &mut self.frames)?;
         let p = self.cache.page(i);
         p.number.store(u64::MAX, SeqCst);
         for (x, s) in p.pcm.iter().zip(&self.frames[..n]) {

@@ -1,4 +1,6 @@
 //! Game-side reservations, resource ownership and bounded command submission.
+mod publication;
+
 use crate::{
     AudioClip, AudioConfig, AudioEmitter, AudioError, AudioEvent, AudioListener, AudioRenderer,
     AudioStats, BusId, ClipId, MixGraph, MixSnapshot, Play, Result, StartNotice, VoiceId,
@@ -34,6 +36,7 @@ pub struct AudioController {
     status: Arc<Status>,
     config: AudioConfig,
     catalog: Vec<Option<Entry>>,
+    publications: publication::Publications,
     reservations: Vec<Option<Reservation>>,
     generation: u64,
     engine: u64,
@@ -64,6 +67,7 @@ impl AudioController {
                 status,
                 config,
                 catalog: (0..config.clips).map(|_| None).collect(),
+                publications: Default::default(),
                 reservations: vec![None; config.logical],
                 generation: 0,
                 bytes: 0,
@@ -95,8 +99,14 @@ impl AudioController {
         });
         Ok(id)
     }
-    /// Retire only after every pending command, playback and completion has released this generation.
+    /// Unload a registration and its publication, if any. Pending commands, voices
+    /// and unconsumed completions keep both intact until their last reference is gone.
     pub fn unload(&mut self, id: ClipId) -> Result<()> {
+        self.release(id)?;
+        self.publications.forget(id);
+        Ok(())
+    }
+    fn release(&mut self, id: ClipId) -> Result<()> {
         let entry = self.entry(id)?;
         if Arc::strong_count(&entry.clip) != 1 {
             return Err(AudioError::InUse);

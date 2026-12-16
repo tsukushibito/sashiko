@@ -28,14 +28,19 @@ impl AudioClip {
         {
             return Err(AudioError::Invalid);
         }
-        Ok(Self {
+        Ok(Self::from_validated_pcm(samples, rate))
+    }
+
+    // The importer has checked the rate and all samples, including nonempty length.
+    pub(crate) fn from_validated_pcm(samples: Vec<Frame>, rate: u32) -> Self {
+        Self {
             length: samples.len() as u64,
             samples,
             rate,
             region: None,
             cache: None,
             extra: 0,
-        })
+        }
     }
     pub fn mono(samples: &[f32], rate: u32) -> Result<Self> {
         Self::pcm(samples.iter().map(|&x| [x, x]).collect(), rate)

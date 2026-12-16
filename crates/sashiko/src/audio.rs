@@ -68,9 +68,7 @@ pub fn load_package(
     manifest: &std::path::Path,
 ) -> std::io::Result<AudioClip> {
     let asset: Asset = serde_json::from_reader(package.open_file(manifest)?)?;
-    asset.validate()?;
-    let file = package.open_file(manifest.with_file_name(&asset.file))?;
-    asset.load(file)
+    asset.load_with(|file| package.open_file(manifest.with_file_name(file)))
 }
 
 #[cfg(test)]

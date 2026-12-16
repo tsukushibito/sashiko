@@ -84,10 +84,8 @@ fn load(path: &Path, offline: bool) -> Result<AudioClip> {
         return Ok(AudioClip::from_wav(File::open(path)?)?);
     }
     let mut a: Asset = serde_json::from_reader(File::open(path)?)?;
-    a.validate()?;
-    let file = File::open(path.with_file_name(&a.file))?;
     if offline {
         a.mode = Loading::Resident
     }
-    Ok(a.load(file)?)
+    Ok(a.load_with(|file| File::open(path.with_file_name(file)))?)
 }
