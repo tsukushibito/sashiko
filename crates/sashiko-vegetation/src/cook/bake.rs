@@ -1,0 +1,350 @@
+//! Orthographic, two-sided, alpha-tested CPU capture. Each view owns a
+//! separate gutter and mip chain. RGB is straight sRGB, normals are tangent
+//! space (+V points down) and A in the normal map is frontmost linear depth.
+use super::{Part, Surface};
+use crate::{Error, Mesh, Vec3, Vertex};
+
+pub const VIEW_COUNT: usize = 9;
+const TILE: usize = 128;
+const SAMPLES: usize = 2;
+const SIDE: usize = TILE * SAMPLES;
+const GUTTER: f32 = 1.125;
+
+#[derive(Debug, PartialEq)]
+pub struct Canopy {
+    pub center: Vec3,
+    /// Width (also depth) and height of a padded vertical view in metres.
+    pub size: [f32; 2],
+    pub color: Vec<u8>,
+    pub normal_depth: Vec<u8>,
+    pub relief: Mesh,
+}
+
+fn axes(view: usize) -> [Vec3; 3] {
+    if view == 8 {
+        [Vec3::X, -Vec3::Z, Vec3::Y]
+    } else {
+        let (s, c) = (view as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        [Vec3::new(c, 0., -s), Vec3::Y, Vec3::new(s, 0., c)]
+    }
+}
+
+impl Canopy {
+    pub const SIDE: usize = TILE * 3;
+    pub const MIPS: usize = 5;
+
+    pub fn map_bytes() -> usize {
+        (0..Self::MIPS).map(|i| (Self::SIDE >> i).pow(2) * 4).sum()
+    }
+
+    pub fn rescale(&mut self, scale: f32) -> Result<(), Error> {
+        if !scale.is_finite()
+            || scale <= 0.
+            || self
+                .size
+                .iter()
+                .any(|v| !(1e-6..=1e6).contains(&(*v * scale)))
+        {
+            return Err(Error::Invalid("canopy scale"));
+        }
+        self.size = self.size.map(|d| d * scale);
+        self.center = self.center * scale;
+        for v in &mut self.relief.vertices {
+            v.position = v.position * scale;
+        }
+        Ok(())
+    }
+
+    /// Direction from tree centre to camera in model space.
+    pub fn view(direction: Vec3) -> usize {
+        if direction.y() > direction.length() * std::f32::consts::FRAC_1_SQRT_2 {
+            return 8;
+        }
+        let angle = direction.x().atan2(direction.z());
+        (angle / std::f32::consts::FRAC_PI_4).round() as i32 as usize & 7
+    }
+
+    /// Unit quad shared by all tree prototypes. Position using the centre
+    /// and dimensions of the selected view, keeping the object's yaw.
+    pub fn impostor(view: usize) -> Mesh {
+        assert!(view < VIEW_COUNT);
+        let mut mesh = Mesh::default();
+        grid(&mut mesh, view, [1, 1], Vec3::ZERO, [1.; 2], |_, _| 0.);
+        mesh
+    }
+}
+
+fn grid(
+    mesh: &mut Mesh,
+    view: usize,
+    [nx, ny]: [usize; 2],
+    center: Vec3,
+    [w, h]: [f32; 2],
+    depth: impl Fn(f32, f32) -> f32,
+) {
+    let [r, up, front] = axes(view);
+    let height = if view == 8 { w } else { h };
+    let start = mesh.vertices.len();
+    for y in 0..=ny {
+        for x in 0..=nx {
+            let u = x as f32 / nx as f32;
+            let v = y as f32 / ny as f32;
+            let position =
+                center + r * ((u - 0.5) * w) + up * ((0.5 - v) * height) + front * depth(u, v);
+            mesh.vertices.push(Vertex {
+                position,
+                normal: front,
+                tangent: [r.x(), r.y(), r.z(), -1.],
+                uv: [((view % 3) as f32 + u) / 3., ((view / 3) as f32 + v) / 3.],
+                wind: [1. - v, 0.],
+            });
+            if x > 0 && y > 0 {
+                let d = (start + y * (nx + 1) + x) as u32;
+                let b = d - nx as u32 - 1;
+                mesh.indices.extend([b - 1, d - 1, b, b, d - 1, d]);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pixel {
+    rgb: [f32; 3],
+    normal: Vec3,
+    depth: f32,
+    alpha: f32,
+}
+
+fn encode(x: f32) -> u8 {
+    (x.clamp(0., 1.) * 255.).round() as u8
+}
+
+fn filter(px: &[Pixel], side: usize) -> Vec<Pixel> {
+    let mut result = Vec::with_capacity(side * side / 4);
+    for y in (0..side).step_by(2) {
+        for x in (0..side).step_by(2) {
+            let mut sum = Pixel::default();
+            for i in [0, 1, side, side + 1] {
+                let p = px[y * side + x + i];
+                for (a, b) in sum.rgb.iter_mut().zip(p.rgb) {
+                    *a += p.alpha * b;
+                }
+                sum.normal += p.normal * p.alpha;
+                sum.depth += p.depth * p.alpha;
+                sum.alpha += p.alpha;
+            }
+            if sum.alpha > 0. {
+                sum.rgb = sum.rgb.map(|c| c / sum.alpha);
+                sum.depth /= sum.alpha;
+                sum.normal = sum.normal.normalize_or_zero();
+                sum.alpha *= 0.25;
+            }
+            result.push(sum);
+        }
+    }
+    result
+}
+
+// Preserve the projected cutout silhouette as mip texels merge. Select a
+// quantile of non-zero alpha independently on each tile.
+fn store(atlas: &mut Canopy, view: usize, mut pixels: Vec<Pixel>) {
+    let mut offset = 0;
+    let mut coverage = 0.;
+    for mip in 0..Canopy::MIPS {
+        let side = TILE >> mip;
+        let mut bins = [0usize; 256];
+        for pixel in &pixels {
+            bins[encode(pixel.alpha) as usize] += 1;
+        }
+        if mip == 0 {
+            coverage = bins[85..].iter().sum::<usize>() as f32 / pixels.len() as f32;
+        }
+        let target = (coverage * pixels.len() as f32).round() as usize;
+        let mut count = 0;
+        let mut scale = 1.;
+        if mip > 0 && target > 0 {
+            for i in (1..=255).rev() {
+                count += bins[i];
+                if count >= target {
+                    scale = (86. / i as f32).clamp(1., 4.);
+                    break;
+                }
+            }
+        }
+        for (i, pixel) in pixels.iter().enumerate() {
+            let x = i % side;
+            let y = i / side;
+            let addr = offset + 4 * ((view / 3 * side + y) * side * 3 + view % 3 * side + x);
+            // Extend colour just outside the mask so linear filtering cannot
+            // introduce black outlines. Keep a transparent outside border.
+            let mut sample = *pixel;
+            if sample.alpha == 0. {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let xx = x.wrapping_add_signed(dx);
+                        let yy = y.wrapping_add_signed(dy);
+                        if xx < side && yy < side && pixels[yy * side + xx].alpha > sample.alpha {
+                            sample = pixels[yy * side + xx];
+                        }
+                    }
+                }
+            }
+            let [r, g, b] = sample.rgb.map(|c| encode(c.powf(1. / 2.2)));
+            let border = x == 0 || y == 0 || x + 1 == side || y + 1 == side;
+            let a = if border {
+                0
+            } else {
+                encode(pixel.alpha * scale)
+            };
+            atlas.color[addr..addr + 4].copy_from_slice(&[r, g, b, a]);
+            let n = if sample.alpha > 0. {
+                sample.normal
+            } else {
+                Vec3::Z
+            };
+            let [x, y, z] = n.to_array().map(|c| encode(c * 0.5 + 0.5));
+            atlas.normal_depth[addr..addr + 4].copy_from_slice(&[x, y, z, encode(sample.depth)]);
+        }
+        offset += side * side * 9 * 4;
+        if mip + 1 < Canopy::MIPS {
+            pixels = filter(&pixels, side);
+        }
+    }
+}
+
+fn color(surface: &Surface, u: f32, v: f32) -> Option<[f32; 3]> {
+    let [w, h] = surface.extent;
+    let sample = |x: f32, n: u32| ((x.rem_euclid(1.) * n as f32) as usize).min(n as usize - 1);
+    let offset = (sample(v, h) * w as usize + sample(u, w)) * 4;
+    let p = &surface.rgba[offset..offset + 4];
+    if surface
+        .cutoff
+        .is_some_and(|cut| p[3] as f32 / 255. * surface.factor[3] < cut)
+    {
+        return None;
+    }
+    Some(std::array::from_fn(|i| {
+        (p[i] as f32 / 255.).powf(2.2) * surface.factor[i]
+    }))
+}
+
+fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pixel> {
+    let [r, up, front] = axes(view);
+    let (h, d) = if view == 8 { (w, h) } else { (h, w) };
+    let mut pixels = vec![Pixel::default(); SIDE * SIDE];
+    let project = |p: Vec3| {
+        let q = p - center;
+        Vec3::new(
+            (q.dot(r) / w + 0.5) * SIDE as f32 - 0.5,
+            (0.5 - q.dot(up) / h) * SIDE as f32 - 0.5,
+            q.dot(front) / d + 0.5,
+        )
+    };
+    for part in parts {
+        let mesh = &part.levels[0];
+        let projected: Vec<_> = mesh.vertices.iter().map(|v| project(v.position)).collect();
+        for &ids in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = ids.map(|id| projected[id as usize]);
+            let e = b - a;
+            let f = c - a;
+            let det = e.x() * f.y() - e.y() * f.x();
+            if det.abs() < 1e-8 {
+                continue;
+            }
+            let range = |x: f32, y: f32, z: f32| {
+                x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(SIDE - 1)
+            };
+            let [v0, v1, v2] = ids.map(|id| &mesh.vertices[id as usize]);
+            for y in range(a.y(), b.y(), c.y()) {
+                for x in range(a.x(), b.x(), c.x()) {
+                    let dx = x as f32 - a.x();
+                    let dy = y as f32 - a.y();
+                    let j = (dx * f.y() - dy * f.x()) / det;
+                    let k = (dy * e.x() - dx * e.y()) / det;
+                    let i = 1. - j - k;
+                    if i.min(j).min(k) < -1e-5 {
+                        continue;
+                    }
+                    let depth = a.z() + e.z() * j + f.z() * k;
+                    let dst = &mut pixels[y * SIDE + x];
+                    if dst.depth >= depth {
+                        continue;
+                    }
+                    let uv = |n: usize| v0.uv[n] * i + v1.uv[n] * j + v2.uv[n] * k;
+                    let Some(rgb) = color(&part.surface, uv(0), uv(1)) else {
+                        continue;
+                    };
+                    let n = v0.normal * i + v1.normal * j + v2.normal * k;
+                    let normal = Vec3::new(n.dot(r), -n.dot(up), n.dot(front).abs().max(0.12))
+                        .normalize_or_zero();
+                    *dst = Pixel {
+                        rgb,
+                        normal,
+                        alpha: 1.,
+                        depth,
+                    };
+                }
+            }
+        }
+    }
+    filter(&pixels, SIDE)
+}
+
+pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
+    let points = || {
+        parts
+            .iter()
+            .flat_map(|p| p.levels[0].vertices.iter().map(|v| v.position))
+    };
+    let mut min = Vec3::ONE * 1e6;
+    let mut max = -min;
+    for p in points() {
+        min = Vec3::new(min.x().min(p.x()), min.y().min(p.y()), min.z().min(p.z()));
+        max = Vec3::new(max.x().max(p.x()), max.y().max(p.y()), max.z().max(p.z()));
+    }
+    let center = (min + max) * 0.5;
+    let r = points()
+        .map(|p| {
+            let d = p - center;
+            d.x().hypot(d.z())
+        })
+        .fold(0., f32::max);
+    let size = [r * 2. * GUTTER, (max.y() - min.y()) * GUTTER];
+    if size.iter().any(|v| *v < 1e-6) {
+        return Err(Error::Invalid("tree bounds"));
+    }
+    let mut result = Canopy {
+        center,
+        size,
+        color: vec![0; Canopy::map_bytes()],
+        normal_depth: vec![0; Canopy::map_bytes()],
+        relief: Mesh::default(),
+    };
+    for view in 0..VIEW_COUNT {
+        let image = render(parts, view, center, size);
+        // Fit the two crossing crown sheets and top cap to the filtered front
+        // surface. Keep depth shallow so the two sheets still meet at the bole.
+        if matches!(view, 0 | 2 | 8) {
+            let mut depth = image.clone();
+            for i in 0..4 {
+                depth = filter(&depth, TILE >> i);
+            }
+            let cells = if view == 8 { [2, 4] } else { [6, 10] };
+            grid(&mut result.relief, view, cells, center, size, |u, v| {
+                let p = depth[(v * 7.).round() as usize * 8 + (u * 7.).round() as usize];
+                if view == 8 {
+                    (p.depth.max(0.5) - 0.5) * size[1] * 0.7
+                } else if p.alpha > 0. {
+                    (p.depth - 0.5) * size[0] * 0.32
+                } else {
+                    0.
+                }
+            });
+        }
+        store(&mut result, view, image);
+    }
+    if !result.color.as_chunks::<4>().0.iter().any(|p| p[3] >= 85) {
+        return Err(Error::Invalid("empty tree silhouette"));
+    }
+    Ok(result)
+}

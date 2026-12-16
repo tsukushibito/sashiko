@@ -25,6 +25,7 @@
 //! assert!(patch.shadow.is_some());
 //! # Ok::<(), sashiko_vegetation::Error>(())
 //! ```
+pub mod cook;
 pub mod cooked;
 mod geometry;
 pub mod herb;

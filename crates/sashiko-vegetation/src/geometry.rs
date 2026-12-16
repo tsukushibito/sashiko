@@ -22,7 +22,7 @@ pub(crate) fn tangent_frame(n: Vec3, du: Vec3, sign: f32) -> [f32; 4] {
     [t.x(), t.y(), t.z(), sign]
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,

@@ -27,6 +27,19 @@ TREE_GROUPS = [
     f"{s}-{h}" for s in TREES["species"] for h in TREES["habitats"]
 ] + TREES["stands"]
 TREE_KEYS = [f"{name}-{i}" for name in TREE_GROUPS for i in range(len(TREES["seeds"]))]
+CANOPIES = [f"{key}.canopy" for key in [*TREE_KEYS, "quiver"]]
+# SCN1 stores two RGBA8 mip chains and 169 unpacked vertices.
+CANOPY_BYTES = 24 + 8 * sum((384 >> mip)**2 for mip in range(5)) + 8 + 169*56 + 256*12
+
+
+def valid_canopy(path):
+    try:
+        with path.open("rb") as file:
+            return path.stat().st_size == CANOPY_BYTES and file.read(4) == b"SCN1"
+    except OSError:
+        return False
+
+
 TREE_TEXTURES = [f"{s}-{m}" for s in TREES["species"] for m in TREES["maps"]]
 TREE_MESHES = [
     f"{key}-{level}-{part}" for key in TREE_KEYS
@@ -232,6 +245,7 @@ def trees_ready(out):
     except (OSError, ValueError):
         return False
     return (valid_catalog(catalog)
+            and all(valid_canopy(out / key) for key in CANOPIES)
             and all((out / f"{m}.mesh").is_file() for m in TREE_MESHES)
             and all((out / f"{t}.rgba").is_file() for t in TREE_TEXTURES))
 

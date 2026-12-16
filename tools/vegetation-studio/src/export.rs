@@ -1,4 +1,6 @@
+mod scan;
 use crate::{Result, texture::Maps};
+use sashiko_vegetation::cook::{TreeSource, cook_tree};
 use sashiko_vegetation::{
     Mesh, cooked,
     herb::{self, HerbAsset, HerbDesign},
@@ -70,10 +72,12 @@ pub fn gltf(out: &Path, d: &Design, asset: &TreeAsset, maps: &Maps) -> Result<()
         &textures,
         &materials,
     )?;
+    let cooked = cook_tree(TreeSource::Generated(asset, maps.surfaces()))?;
+    fs::write(out.join("model.tree"), cooked.encode())?;
     json_file(&out.join("preset.json"), d)?;
     json_file(
         &out.join("tree.json"),
-        &json!({"generator":GENERATOR_VERSION,"height_m":asset.height,
+        &json!({"generator":GENERATOR_VERSION,"cooked":"model.tree","height_m":asset.height,
         "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels}),
     )
 }
@@ -237,9 +241,11 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
     let mut prototypes = Vec::with_capacity(cooked::tree::COUNT);
     let mut coverage = [[0.; 4]; Preset::ALL.len()];
+    let mut surfaces = Vec::new();
     for preset in Preset::ALL {
         let maps = Maps::load(materials, &preset.design()?.species.material)?;
         coverage[preset as usize] = maps.shadow_coverage();
+        surfaces.push(maps.surfaces());
         maps.valley(out, preset.name())?;
     }
     for id in cooked::tree::PrototypeId::all() {
@@ -261,6 +267,12 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
                 valley_mesh(&out.join(format!("{key}-{lod}-{kind}.mesh")), mesh, scale)?;
             }
         }
+        let mut cooked = cook_tree(TreeSource::Generated(
+            &a,
+            surfaces[id.species() as usize].clone(),
+        ))?;
+        cooked.canopy.rescale(scale)?;
+        fs::write(out.join(format!("{key}.canopy")), cooked.canopy.encode())?;
         let triangles = a.lods.each_ref().map(|l| l.triangles());
         let shadow_triangles = shadow.indices.len() / 3;
         valley_mesh(&out.join(format!("{key}-shadow.mesh")), &shadow, scale)?;
@@ -272,6 +284,9 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
             triangles,
             shadow_triangles,
         });
+    }
+    if out.join("quiver-0-trunk.mesh").try_exists()? {
+        scan::valley(out)?;
     }
     let catalog = cooked::tree::Catalog {
         version: GENERATOR_VERSION,

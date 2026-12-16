@@ -20,7 +20,7 @@ use crate::{Error, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Bump when the same document produces a different asset.
-pub const GENERATOR_VERSION: u32 = 6;
+pub const GENERATOR_VERSION: u32 = 7;
 
 /// A bud at the end of a yearly growth segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

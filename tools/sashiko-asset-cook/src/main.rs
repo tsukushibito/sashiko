@@ -262,6 +262,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, source] if cmd == "release" => development::release(Path::new(source), false)?,
         [cmd, source, opt] if cmd == "release" && opt == "--apply" => development::release(Path::new(source), true)?,
         [cmd, source] if cmd == "import" => println!("{}", import(Path::new(source))?),
+        [cmd, source, output] if cmd == "tree" => gltf::tree::run(Path::new(source), Path::new(output))?,
         [cmd, source, settings, directory, options @ ..] if cmd == "scene" => {
             scene::run(Path::new(source), Path::new(settings), Path::new(directory), options)?;
         }
@@ -269,7 +270,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
+        _ => return Err("usage: sashiko-asset-cook shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | tree <source.gltf|source.glb> <output.tree> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
     }
     Ok(())
 }
@@ -303,6 +304,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn static_tree_uses_resolved_mesh_and_material() -> Result<(), Error> {
+        let tmp = Sandbox::new()?;
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source/comparison.gltf");
+        let output = tmp.0.join("comparison.tree");
+        gltf::tree::run(&source, &output)?;
+        let bytes = fs::read(&output)?;
+        let tree = sashiko_vegetation::cook::CookedTree::decode(&bytes)?;
+        assert_eq!(tree.parts[0].levels[0].indices.len(), 6);
+        assert!(tree.parts[0].surface.rgba.len() > 4);
+        assert_eq!(tree.encode(), bytes);
+        Ok(())
     }
 
     #[test]

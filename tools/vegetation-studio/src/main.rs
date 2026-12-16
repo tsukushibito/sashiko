@@ -91,7 +91,7 @@ fn command() -> Command {
         .subcommand(
             common(
                 "generate",
-                "Export three glTF levels, textures, wind weights and recipe",
+                "Export a cooked tree with distant views, three glTF levels, textures, wind weights and recipe",
             )
             .arg(output()),
         )

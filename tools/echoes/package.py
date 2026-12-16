@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from prepare import (
-    GAME, ROOT, TARGET, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
+    GAME, ROOT, TARGET, CANOPIES, CANOPY_BYTES, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
     HERBS, HERB_MESHES, prepare, valid_catalog, valid_herbs,
 )
 import desktop_package
@@ -169,6 +169,13 @@ def check(reader, expected):
         if {p for p in expected if p.endswith("." + suffix)} != {
                 f"valley/{name}.{suffix}" for name in names}:
             raise ValueError(f"unexpected set of world {suffix} files")
+    if {p for p in expected if p.endswith(".canopy")} != {"valley/" + k for k in CANOPIES}:
+        raise ValueError("unexpected forest canopy set")
+    for file in CANOPIES:
+        path = "valley/" + file
+        with reader.open(path) as stream:
+            if stream.read(4) != b"SCN1" or reader.getinfo(path).file_size != CANOPY_BYTES:
+                raise ValueError(f"invalid tree canopy {file}")
     check_tree_meshes(reader, trees["prototypes"])
     check_herbs(reader)
     for i in range(25):
@@ -219,7 +226,7 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["trees.json", "herbs.json", *sound.files(lambda name: (assets / name).read_bytes()),
+        "files": ["trees.json", "herbs.json", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
                   *[f"{name}.mesh" for name in WORLD_MESHES],
                   *[f"{name}.rgba" for name in WORLD_TEXTURES],
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",

@@ -201,6 +201,19 @@ impl Maps {
         })
     }
 
+    pub fn surfaces(&self) -> [sashiko_vegetation::cook::Surface; 2] {
+        let surface = |image: &Image, cutoff| sashiko_vegetation::cook::Surface {
+            extent: [image.side as u32; 2],
+            rgba: image.pixels.as_flattened().into(),
+            factor: [1.; 4],
+            cutoff,
+        };
+        [
+            surface(&self.bark, None),
+            surface(&self.twigs, Some(TWIG_CUTOFF as f32)),
+        ]
+    }
+
     pub fn layers(&self) -> [Layer<'_>; TreeMap::ALL.len()] {
         TreeMap::ALL.map(|kind| Layer { kind, maps: self })
     }

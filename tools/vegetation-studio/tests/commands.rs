@@ -96,6 +96,9 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
     assert_eq!(read("preset.json")["growth"]["seed"], 9);
     assert_eq!(read("preset.json")["species"]["leaf_normals"], "branch");
     let doc = read("tree.json");
+    let data = fs::read(out.join(doc["cooked"].as_str().unwrap())).unwrap();
+    let model = sashiko_vegetation::cook::CookedTree::decode(&data).unwrap();
+    assert_eq!(model.canopy.relief.indices.len(), 256 * 3);
     assert_eq!(doc["generator"], tree::GENERATOR_VERSION);
     let levels = doc["levels"].as_array().unwrap();
     assert_eq!(levels.len(), 3);
@@ -183,6 +186,9 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     catalog.radii().unwrap();
     for (id, prototype) in PrototypeId::all().zip(&catalog.prototypes) {
         let key = id.key();
+        let canopy = fs::read(pack.join(format!("{key}.canopy"))).unwrap();
+        let canopy = sashiko_vegetation::cook::Canopy::decode(&canopy).unwrap();
+        assert_eq!(canopy.relief.indices.len(), 256 * 3);
         let shadow = fs::read(pack.join(format!("{key}-shadow.mesh"))).unwrap();
         let indices = u32::from_le_bytes(shadow[4..8].try_into().unwrap()) as usize;
         assert_eq!(indices, 3 * prototype.shadow_triangles);
@@ -291,7 +297,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     }
     assert_eq!(
         fs::read_dir(&pack).unwrap().count(),
-        2 + meshes + images + plant_meshes + herbs::MAPS.len()
+        2 + meshes + images + catalog.prototypes.len() + plant_meshes + herbs::MAPS.len()
     );
     fs::remove_dir_all(out).unwrap();
 }

@@ -15,6 +15,7 @@ use std::{
 use crate::texture::{ImageRecipe, TexturePolicy};
 mod geometry;
 mod material;
+pub(crate) mod tree;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

@@ -130,7 +130,14 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(prepare.trees_ready(out))
             for name in prepare.TREE_TEXTURES:
                 (out / f"{name}.rgba").touch()
+            self.assertFalse(prepare.trees_ready(out))
+            for name in prepare.CANOPIES:
+                with (out / name).open("wb") as file:
+                    file.write(b"SCN1")
+                    file.truncate(prepare.CANOPY_BYTES)
             self.assertTrue(prepare.trees_ready(out))
+            (out / name).write_bytes(b"SCN0")
+            self.assertFalse(prepare.trees_ready(out))
             for field, value in (
                 ("seed", seeds[0] + 1), ("seed", float(seeds[0])), ("radius", 0),
                 ("triangles", None), ("triangles", [2, 2]), ("triangles", [1, 2, 2]),

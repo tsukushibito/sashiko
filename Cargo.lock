@@ -2584,6 +2584,7 @@ dependencies = [
  "sashiko-lighting",
  "sashiko-lightmap-bake",
  "sashiko-renderer",
+ "sashiko-vegetation",
  "serde",
  "serde_json",
  "sha2",
