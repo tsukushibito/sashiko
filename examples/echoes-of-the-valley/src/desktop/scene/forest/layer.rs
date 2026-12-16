@@ -3,7 +3,8 @@
 use super::super::*;
 use super::Contribution;
 use crate::valley::world::forest as cook;
-use sashiko::forest::{Archive, Canopy, Forest, Model, Prototype, Visibility};
+use sashiko::forest::{Archive, Atlas, Canopy, Forest, Model, Prototype, Visibility};
+use sashiko_renderer::pbr::AtlasTile;
 use std::io;
 
 pub(in crate::desktop::scene) struct Revision {
@@ -103,20 +104,15 @@ pub(in crate::desktop::scene) struct Layer {
 }
 
 pub(in crate::desktop::scene) type Images = Vec<(String, ImageDesc, Vec<u8>, usize)>;
-pub(in crate::desktop::scene) type Canopies = Vec<(usize, Prototype, MeshData)>;
-
-fn names(index: usize) -> [String; 2] {
-    [
-        format!("tree-{index}-color"),
-        format!("tree-{index}-normal"),
-    ]
-}
+pub(in crate::desktop::scene) type Canopies = Vec<(usize, Prototype, MeshData, AtlasTile)>;
+const MAPS: [&str; 2] = ["tree-color", "tree-normal"];
 
 pub(in crate::desktop::scene) fn images(
     folder: &Path,
     set: &landscape::TreeSet,
     raw: &mut Images,
 ) -> Result<Canopies> {
+    let mut atlas = Atlas::new(set.ids().count() + 1)?;
     let mut list = vec![];
     for (index, key) in set
         .ids()
@@ -124,14 +120,22 @@ pub(in crate::desktop::scene) fn images(
         .chain([(cook::SCAN, "quiver".into())])
     {
         let (canopy, prototype) = cook::read(folder, &key)?;
-        list.push((index, prototype, canopy.relief.render_mesh()?));
-        for ((name, desc), pixels) in names(index)
-            .into_iter()
-            .zip(Canopy::descriptions())
-            .zip([canopy.color, canopy.normal_depth])
-        {
-            raw.push((name, desc, pixels, 0));
-        }
+        list.push((
+            index,
+            prototype,
+            canopy.relief.render_mesh()?,
+            atlas.push(&canopy)?,
+        ));
+    }
+    for (name, (desc, pixels)) in MAPS.into_iter().zip(atlas.images()) {
+        #[cfg(feature = "capture")]
+        eprintln!(
+            "forest {name} {}x{} {} upload bytes",
+            desc.width,
+            desc.height,
+            pixels.len()
+        );
+        raw.push((name.into(), desc, pixels, 0));
     }
     Ok(list)
 }
@@ -179,12 +183,15 @@ impl Layer {
         prepared: &mut Vec<RenderObject>,
     ) -> Result<()> {
         let cards = sashiko::forest::Cards::register(&mut lib.meshes)?;
-        for (index, prototype, data) in std::mem::take(&mut lib.maps.canopies) {
+        let mat = lib.materials.create_pbr(Canopy::material(
+            MAPS.map(|name| lib.maps.images[name].snapshot().clone().into()),
+        ))?;
+        for (i, (index, prototype, data, tile)) in std::mem::take(&mut lib.maps.canopies)
+            .into_iter()
+            .enumerate()
+        {
             let near = palette.tree(index);
-            let mat = lib.materials.create_pbr(Canopy::material(
-                names(index).map(|name| lib.maps.images[&name].snapshot().clone().into()),
-            ))?;
-            let model = cards.model(
+            let mut model = cards.model(
                 near.levels
                     .map(|parts| parts.map(|p| p.object(Transform::IDENTITY)).into()),
                 lib.meshes.create(data)?,
@@ -192,9 +199,12 @@ impl Layer {
                 near.shadow
                     .map(|s| (s.piece.object(Transform::IDENTITY), s.first_lod)),
             );
+            model.tile = tile;
             prepared.push(model.relief);
-            prepared.extend(model.views);
-            prepared.extend(model.stands);
+            if i == 0 {
+                prepared.extend(model.views);
+                prepared.extend(model.stands);
+            }
             let radius = near.radius.max(
                 Vec3::from(prototype.center).length()
                     + prototype.size[0].hypot(prototype.size[1]) * 0.5,
@@ -232,6 +242,13 @@ impl Layer {
             focal_pixels: view.focal,
             tolerance: view.tolerance,
         };
+        #[cfg(feature = "review")]
+        if view.review {
+            version.forest.snapshot(v);
+        } else {
+            version.forest.update(v);
+        }
+        #[cfg(not(feature = "review"))]
         version.forest.update(v);
         let models = &self.models;
         #[cfg(feature = "capture")]
@@ -246,7 +263,8 @@ impl Layer {
                 } else {
                     (
                         tree.root.into(),
-                        radius * tree.scale.into_iter().fold(0., f32::max),
+                        // Include the maximum displacement of the wind shear.
+                        radius * tree.scale.into_iter().fold(0., f32::max) * 1.004,
                     )
                 };
                 match &view.forest {
@@ -272,7 +290,7 @@ impl Layer {
                         self.survey.levels[if t.members > 1 { 5 } else { draw.level.index() }] += 1;
                     }
                 }
-                model.emit(draw, out);
+                model.emit(draw.with_wind(view.gust(t.root.into())), out);
                 #[cfg(feature = "review")]
                 if let Some(r) = review.as_mut()
                     && t.members == 1

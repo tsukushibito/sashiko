@@ -297,14 +297,8 @@ impl Scene {
                 camera.extent[1],
                 28f32.to_radians(),
             );
-            self.plant.select(
-                e.display_lod(),
-                e.mode != Mode::Bare,
-                s,
-                root,
-                view,
-                &mut self.objects,
-            )?;
+            self.plant
+                .select(e, s, root, view, seconds, &mut self.objects)?;
         }
         let first = if e.shown().canopy().is_some() && e.mode != Mode::Bare {
             self.objects.len()

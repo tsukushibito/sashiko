@@ -142,6 +142,15 @@ impl Panel {
                 e.lighting == light,
             )?;
         }
+        if tree && e.mode == Mode::Tree {
+            self.fill(rect(w - 423., 129., 85., 40.), DARK, 9.);
+            self.button(
+                rect(w - 419., 133., 77., 32.),
+                "風揺れ",
+                Action::Wind,
+                e.wind,
+            )?;
+        }
         if let Preview::Herb(h) = shown {
             self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
             self.button(

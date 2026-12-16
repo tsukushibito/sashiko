@@ -73,16 +73,7 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.quiver.levels[0],
-            Prop::Fir => {
-                self.prototype(trees::AUTHORED_FIR).emit(
-                    t,
-                    sashiko_renderer::model::LodSelection::FINEST,
-                    255,
-                    true,
-                    v,
-                );
-                return;
-            }
+            Prop::Fir => &self.prototype(trees::AUTHORED_FIR).levels[0],
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
             Prop::Fern => return self.herbs.placed_fern(t, v),

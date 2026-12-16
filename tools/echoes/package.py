@@ -155,8 +155,11 @@ def check_forest(reader, revision):
     if offset > len(data) or sha256(data[40:offset]).digest() != data[8:40]:
         raise ValueError("damaged forest directory")
     directory = json.loads(data[40:offset])
+    required = directory.get("required")
     if (directory["revision"] != revision or not directory["nodes"]
-            or len(directory["prototypes"]) != len(CANOPIES)):
+            or len(directory["prototypes"]) != len(CANOPIES)
+            or not isinstance(required, list) or len(required) != len(CANOPIES)
+            or any(type(flag) is not bool for flag in required)):
         raise ValueError("forest generation mismatch")
     for key, prototype in zip(CANOPIES, directory["prototypes"]):
         if sha256(reader.read("valley/" + key)).hexdigest() != prototype["digest"]:
@@ -167,6 +170,15 @@ def check_forest(reader, revision):
         if (page["size"] < 0 or page["size"] % 48 or end > len(data)
                 or sha256(data[offset:end]).hexdigest() != page["hash"]):
             raise ValueError("corrupt forest page")
+        population = 0
+        for start in range(offset, end, 48):
+            prototype = int.from_bytes(data[start + 12:start + 16], "little")
+            members = int.from_bytes(data[start + 44:start + 48], "little")
+            if prototype >= len(required) or not required[prototype] or not members:
+                raise ValueError("invalid forest placement")
+            population += members
+        if population != node["population"]:
+            raise ValueError("invalid forest population")
         offset = end
     if offset != len(data):
         raise ValueError("trailing forest bytes")

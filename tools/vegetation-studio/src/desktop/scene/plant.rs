@@ -14,6 +14,7 @@ pub(super) struct Plant {
     loaded: Option<Arc<Preview>>,
     cards: Option<Cards>,
     tree: Option<(Model, Prototype)>,
+    placement: Option<sashiko::forest::Placement>,
     history: History,
     atlas: Vec<ManagedImage>,
     images: Vec<ManagedImage>,
@@ -60,6 +61,7 @@ impl Plant {
             }
         }
         self.atlas.clear();
+        self.placement = None;
         self.history = History::default();
         let bounds = |c: &Canopy| Prototype {
             center: c.center.into(),
@@ -205,13 +207,15 @@ impl Plant {
 
     pub(super) fn select(
         &mut self,
-        lod: usize,
-        foliage: bool,
+        editor: &super::Editor,
         scale: f32,
         root: Vec3,
         view: View,
+        seconds: f32,
         draws: &mut Vec<RenderObject>,
     ) -> Result<()> {
+        let foliage = editor.mode != super::Mode::Bare;
+        let lod = editor.display_lod();
         if let Some((model, prototype)) = &self.tree
             && foliage
         {
@@ -229,9 +233,18 @@ impl Plant {
                 members: 1,
                 ..Instance::default()
             };
-            let placement = sashiko::forest::Placement::new(tree, *prototype)?;
+            if self.placement.as_ref().is_none_or(|p| p.instance != tree) {
+                self.placement = Some(sashiko::forest::Placement::new(tree, *prototype)?);
+            }
             self.history
-                .single(&placement, view, level, |d| model.emit(d, draws));
+                .single(self.placement.as_ref().unwrap(), view, level, |d| {
+                    let d = if editor.wind && editor.mode == super::Mode::Tree {
+                        d.with_wind((2.22 * seconds).sin())
+                    } else {
+                        d
+                    };
+                    model.emit(d, draws);
+                });
         } else {
             let [wood, leaves] = self.levels[lod];
             draws.extend(wood);

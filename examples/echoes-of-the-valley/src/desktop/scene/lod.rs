@@ -10,7 +10,7 @@ pub(super) fn fade(distance: f32, limit: f32) -> u8 {
 pub(super) struct Instance {
     transform: Transform,
     scale: f32,
-    history: [ScreenLod; 2],
+    history: ScreenLod,
 }
 
 impl Instance {
@@ -39,33 +39,29 @@ impl Instance {
         let depth = delta.dot(view.game.view.forward);
         match prop.kind {
             Prop::Tree | Prop::Fir => unreachable!("trees use the independent forest hierarchy"),
-            Prop::Boulder if prop.size.x() < 5. => {
-                let lod = LodSelection::select(
-                    std::array::from_mut(&mut self.history[0]),
-                    [0.025 * self.scale],
-                    view.focal,
-                    depth,
-                    view.tolerance,
-                );
-                emit(
-                    self.transform,
-                    &[[palette.rock], [palette.ridge]],
-                    lod,
-                    fade(distance, 174. * view.scale),
-                    true,
-                    None,
-                    visible,
-                );
+            Prop::Boulder => {
+                let (lod, near, limit) = if prop.size.x() < 5. {
+                    (
+                        LodSelection::select(
+                            std::array::from_mut(&mut self.history),
+                            [0.025 * self.scale],
+                            view.focal,
+                            depth,
+                            view.tolerance,
+                        ),
+                        palette.rock,
+                        174.,
+                    )
+                } else {
+                    (LodSelection::FINEST, palette.ridge, 410.)
+                };
+                let levels = [near, palette.ridge];
+                for layer in lod.layers(fade(distance, limit * view.scale)) {
+                    let mut object = levels[layer.level].object(layer.transform(self.transform));
+                    object.casts_shadow = layer.casts_shadow;
+                    visible.push(object);
+                }
             }
-            Prop::Boulder => emit(
-                self.transform,
-                &[[palette.ridge]],
-                LodSelection::FINEST,
-                fade(distance, 410. * view.scale),
-                true,
-                None,
-                visible,
-            ),
             Prop::Bush => {
                 let coverage = fade(distance, 59. * view.scale);
                 if coverage > 0 {
@@ -80,60 +76,6 @@ impl Instance {
             Prop::Fern => palette.herbs.placed_fern(self.transform, visible),
         }
     }
-}
-
-impl landscape::Prototype {
-    pub(super) fn emit(
-        &self,
-        transform: Transform,
-        lod: LodSelection,
-        coverage: u8,
-        casts_shadow: bool,
-        visible: &mut Vec<RenderObject>,
-    ) {
-        emit(
-            transform,
-            &self.levels,
-            lod,
-            coverage,
-            casts_shadow,
-            self.shadow,
-            visible,
-        );
-    }
-}
-
-fn emit<const PARTS: usize>(
-    base: Transform,
-    levels: &[[Piece; PARTS]],
-    lod: LodSelection,
-    coverage: u8,
-    casts_shadow: bool,
-    proxy: Option<landscape::TreeShadow>,
-    visible: &mut Vec<RenderObject>,
-) {
-    let mut caster = None;
-    for layer in lod.layers(coverage) {
-        let transform = layer.transform(base);
-        let owns = casts_shadow && layer.casts_shadow;
-        if owns {
-            caster = proxy.filter(|p| layer.level >= p.first_lod);
-        }
-        for part in levels[layer.level] {
-            let mut object = part.object(transform);
-            object.casts_shadow = owns && caster.is_none();
-            visible.push(object);
-        }
-    }
-    if let Some(shadow) = caster {
-        // Keep camera dither and LOD switches out of the shadow cache key.
-        visible.push(self::caster(shadow.piece, base));
-    }
-}
-
-#[cfg(test)]
-fn tree_errors(scale: f32) -> [f32; 2] {
-    [0.012 * scale, 0.038 * scale]
 }
 
 pub(super) struct LodView<'a> {
@@ -247,67 +189,6 @@ pub(super) fn caster(piece: Piece, transform: Transform) -> RenderObject {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tree_shadow_substitution_has_one_owner_even_during_fade() -> Result<()> {
-        let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 2,
-            retired_mesh_versions: 1,
-        })?;
-        let mat = Materials::default().create_pbr(PbrParams::default())?;
-        let part = Piece {
-            mesh: meshes.create(cube()?)?,
-            mat,
-        };
-        let proxy = Piece {
-            mesh: meshes.create(cube()?)?,
-            mat,
-        };
-        let mut tree = landscape::Prototype {
-            levels: [[part; 2]; 3],
-            shadow: Some(landscape::TreeShadow {
-                piece: proxy,
-                first_lod: 1,
-            }),
-            radius: 1.,
-        };
-        let mut draws = Vec::new();
-        let base = Transform::IDENTITY;
-        tree.emit(base, LodSelection::FINEST, 255, true, &mut draws);
-        assert_eq!(draws.len(), 2);
-        assert!(draws.iter().all(|o| o.camera_visible && o.casts_shadow));
-        draws.clear();
-        let lod = LodSelection::select(
-            &mut Default::default(),
-            tree_errors(3.7),
-            1080. / 29_f32.to_radians().tan(),
-            148.6,
-            2.,
-        );
-        tree.emit(base, lod, 13, true, &mut draws);
-        assert_eq!(draws.len(), 5);
-        assert!(
-            draws[..4]
-                .iter()
-                .all(|o| o.camera_visible && !o.casts_shadow)
-        );
-        let shadow = draws[4];
-        assert!(!shadow.camera_visible && shadow.casts_shadow);
-        assert_eq!((shadow.mesh, shadow.transform), (proxy.mesh, base));
-        assert!(matches!(
-            shadow.indirect_shadow_source,
-            sashiko_renderer::scene::IndirectShadowSource::Disabled
-        ));
-        draws.clear();
-        tree.emit(base, lod, 13, false, &mut draws);
-        assert!(draws.iter().all(|o| o.camera_visible && !o.casts_shadow));
-        draws.clear();
-        tree.shadow = None;
-        tree.emit(base, lod, 13, true, &mut draws);
-        assert_eq!(draws.len(), 4);
-        assert_eq!(draws.iter().filter(|o| o.casts_shadow).count(), 2);
-        Ok(())
-    }
 
     #[test]
     fn a_tree_remains_represented_across_the_old_cutoff_and_into_the_distance() {

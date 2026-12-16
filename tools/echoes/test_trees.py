@@ -1,5 +1,6 @@
 """Asset-free regression tests for the valley tree cooker and package reader."""
 from io import BytesIO
+from hashlib import sha256
 import json
 import struct
 from pathlib import Path
@@ -176,3 +177,32 @@ class PackageTests(unittest.TestCase):
         with tree_archive({"quiver-2-crown": 0}) as archive:
             with self.assertRaisesRegex(ValueError, "invalid tree mesh"):
                 package.check_tree_meshes(archive, self.catalog)
+
+    def test_package_checks_lazy_pages_and_their_required_models(self):
+        item = struct.pack("<QII7fI", 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1)
+        tiles = package.CANOPIES
+        tile_digest = sha256(b"tile").hexdigest()
+        directory = {
+            "revision": "world",
+            "required": [True] + [False] * (len(tiles) - 1),
+            "prototypes": [{"digest": tile_digest}] * len(tiles),
+            "nodes": [{"population": 1, "page": {"size": 48, "hash": sha256(item).hexdigest()}}],
+        }
+
+        def check(payload=item, image=b"tile"):
+            index = json.dumps(directory).encode()
+            data = b"SFR1" + struct.pack("<I", len(index)) + sha256(index).digest() + index
+            with ZipFile(BytesIO(), "w") as archive:
+                for key in tiles:
+                    archive.writestr("valley/" + key, image)
+                archive.writestr("valley/world.forest", data + payload)
+                package.check_forest(archive, "world")
+
+        check()
+        with self.assertRaisesRegex(ValueError, "corrupt forest page"):
+            check(item[:-1])
+        with self.assertRaisesRegex(ValueError, "prototype changed"):
+            check(image=b"changed")
+        directory["required"][0] = False
+        with self.assertRaisesRegex(ValueError, "invalid forest placement"):
+            check()

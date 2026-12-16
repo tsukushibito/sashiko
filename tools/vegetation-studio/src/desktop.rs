@@ -608,7 +608,7 @@ mod tests {
         let mut input = Input::default();
         let dt = Duration::from_secs_f32(1. / 60.);
         let herb = session.editor.shown().canopy().is_none();
-        session.editor.wind = herb;
+        session.editor.wind = true;
         let modes = ["idle", "orbit", "lod"];
         let mut totals = [Snapshot::default(); 3];
         for (mode, total) in modes.into_iter().zip(&mut totals) {
