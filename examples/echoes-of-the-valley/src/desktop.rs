@@ -187,6 +187,8 @@ struct Session {
     resize_check: Option<u8>,
     #[cfg(feature = "capture")]
     stress: Option<stream_check::Reversals>,
+    #[cfg(feature = "capture")]
+    forest_tour: bool,
     frames: u64,
 }
 fn hz() -> NonZeroU32 {
@@ -345,6 +347,14 @@ impl Session {
             if let Some(stream) = &mut self.media {
                 return stream.receive(image.tag, image.extent, image.bytes);
             }
+            if self.forest_tour
+                && let Some(exposure) = image.exposure
+            {
+                eprintln!(
+                    "forest frame {} base EV {:.3} exposure scale {:.8}",
+                    image.tag, exposure.base_ev, exposure.effective_scale
+                );
+            }
             let (path, _) = self.shot.take().ok_or("unexpected capture")?;
             // One bounded diagnostic snapshot. Never encode PNG on the
             // presentation thread. Join the writer and propagate errors at exit.
@@ -402,6 +412,11 @@ impl WindowGame<Controls> for Session {
         let start = Instant::now();
         if self.quit {
             inputs.request_quit();
+        }
+        #[cfg(feature = "capture")]
+        if self.forest_tour {
+            stream_check::forest_view(&mut self.app.game, self.frames);
+            return self.sync_view();
         }
         let focus = inputs.devices.focused();
         if !focus && self.menu.page == Page::Play && self.pilot.is_none() {
@@ -462,8 +477,10 @@ impl WindowGame<Controls> for Session {
         #[cfg(feature = "capture")]
         self.collect()?;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
-            self.view
-                .draw(frame, Some(&mut self.hud), &self.app.game, &self.menu)
+            let hud = Some(&mut self.hud);
+            #[cfg(feature = "capture")]
+            let hud = hud.filter(|_| !self.forest_tour);
+            self.view.draw(frame, hud, &self.app.game, &self.menu)
         };
         #[cfg(feature = "capture")]
         let wants_capture = self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames);
@@ -602,11 +619,14 @@ pub fn run() -> Result<()> {
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
     }
+    if has("--forest-tour") && (!cfg!(feature = "capture") || has("--review-session")) {
+        return Err("--forest-tour needs capture and a standalone play session".into());
+    }
     if has("--review-session") && (has("--ddgi") || has("--ddgi-approx")) {
         return Err("world comparison requires environment lighting".into());
     }
-    if has("--no-vsync") && !has("--review-timing") {
-        return Err("--no-vsync requires --review-timing".into());
+    if has("--no-vsync") && !has("--review-timing") && !has("--forest-tour") {
+        return Err("--no-vsync requires --review-timing or --forest-tour".into());
     }
     if has("--review-timing")
         && (!has("--review-session") || has("--gpu-profile") || has("--gpu-passes"))
@@ -665,6 +685,7 @@ fn play(
     arg: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<()> {
     let auto = has("--tour") || has("--replay") || has("--record");
+    let forest_tour = reconstruction.forest_tour;
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
@@ -872,6 +893,10 @@ fn play(
         game.world
             .set_layout(saved.with_landscape(game.world.layout()))?;
     }
+    #[cfg(feature = "capture")]
+    if forest_tour && (auto || editing || inspection || stress || limit.is_none()) {
+        return Err("--forest-tour needs --frames and no other playback or editor".into());
+    }
     let mut pilot = auto.then(|| Tour::from_args(&mut game)).transpose()?;
     if let Some(p) = &mut pilot {
         let skip = arg("--skip")
@@ -884,13 +909,17 @@ fn play(
                 std::thread::yield_now();
             }
         }
-    } else {
+    } else if !forest_tour {
         for _ in 0..12 {
             while !game.tick(Default::default()) {
                 std::thread::yield_now();
             }
         }
         game.frame_title();
+    }
+    #[cfg(feature = "capture")]
+    if forest_tour {
+        stream_check::forest_view(&mut game, 0);
     }
     #[cfg(feature = "editor")]
     let editor =
@@ -939,9 +968,13 @@ fn play(
         camera,
         config,
         &reconstruction,
-        scene::Post::open(&root, arg("--post-quality").as_deref(), has("--no-post"))?,
+        scene::Post::open(
+            &root,
+            arg("--post-quality").as_deref(),
+            has("--no-post") || reconstruction.ddgi_view.is_some(),
+        )?,
         has("--clear-sky"),
-        !has("--no-vfx"),
+        !has("--no-vfx") && !forest_tour,
         arg("--world")
             .as_deref()
             .map(|s| s.to_str().ok_or("invalid --world"))
@@ -950,7 +983,7 @@ fn play(
     let menu = Menu {
         #[cfg(feature = "editor")]
         editor,
-        page: if auto || editing {
+        page: if auto || editing || forest_tour {
             Page::Play
         } else {
             Page::Title
@@ -1023,6 +1056,8 @@ fn play(
         #[cfg(feature = "capture")]
         stress: stress.then(stream_check::Reversals::default),
         #[cfg(feature = "capture")]
+        forest_tour,
+        #[cfg(feature = "capture")]
         profile: None,
         #[cfg(feature = "capture")]
         encode: None,
@@ -1036,6 +1071,10 @@ fn play(
             )
         }),
     };
+    #[cfg(feature = "capture")]
+    if forest_tour && has("--no-vsync") {
+        session.renderer.set_vsync(false)?;
+    }
     if session.budget.is_some() {
         session.renderer.set_graph_profiling(true)?;
     }

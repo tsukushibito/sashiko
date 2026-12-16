@@ -36,11 +36,20 @@ use plan::{Inputs, Plan};
 pub const FRAME_BYTES: u64 = layout::FRAME_BYTES as u64;
 pub const RECEIVER_BYTES: u64 = 32;
 
+/// Linear RGB sky radiance in cd/m^2, excluding the solar disc.
+#[derive(Clone, Copy, Debug)]
+pub enum DdgiSky {
+    /// Constant ambient term at opaque hits and direct sample receivers.
+    Ambient([f32; 3]),
+    /// Light enters the probe field only through unobstructed rays with positive world Y.
+    UpperHemisphere([f32; 3]),
+}
+
 #[derive(Clone, Copy)]
 pub struct DdgiLighting<'a> {
     pub frame: u32,
     pub seed: u32,
-    pub sky: [f32; 3],
+    pub sky: DdgiSky,
     pub sun: crate::pbr::Sun,
     /// The shared snapshot holds up to eight local emitters, including explicit panels.
     pub lights: &'a [crate::pbr::LocalLight],
@@ -51,7 +60,7 @@ impl<'a> DdgiLighting<'a> {
     pub fn from_lights(
         frame: u32,
         seed: u32,
-        sky: [f32; 3],
+        sky: DdgiSky,
         sun: crate::pbr::Sun,
         lights: &'a [crate::pbr::LocalLight],
     ) -> Self {
@@ -64,7 +73,7 @@ impl<'a> DdgiLighting<'a> {
             panels: &[],
         }
     }
-    pub fn from_panels(frame: u32, seed: u32, sky: [f32; 3], panels: &'a [DdgiPanel]) -> Self {
+    pub fn from_panels(frame: u32, seed: u32, sky: DdgiSky, panels: &'a [DdgiPanel]) -> Self {
         Self {
             frame,
             seed,

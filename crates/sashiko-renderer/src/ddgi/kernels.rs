@@ -289,14 +289,7 @@ impl Kernel {
                     "publish"
                 },
                 local: [8, 8, 1],
-                groups: if glossy {
-                    Fixed([p.probes, 1, 1])
-                } else {
-                    DispatchWorkgroups::Image2d {
-                        group: 0,
-                        binding: 2,
-                    }
-                },
+                groups: Fixed([p.probes, 1, 1]),
                 slots: vec![
                     (Atlas, Read),
                     header,

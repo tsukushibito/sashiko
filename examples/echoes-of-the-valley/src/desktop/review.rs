@@ -279,7 +279,7 @@ impl Viewer {
             "format":1,"frame":expected,"revision":version.revision,"after":self.after,
             "viewpoint":self.pose,"clip_from_world":camera.camera.clip_from_world(),
             "viewport":[0,0,extent[0],extent[1]],"focus_cell":[cell.x,cell.z],
-            "grid":world::grid(),"placements":version.layers.placements,"exposure_ev":-13,
+            "grid":world::grid(),"placements":version.layers.placements,"exposure_ev":super::scene::FIXED_EV,
             "generated":generated,
             "backend":self.backend,
         });
@@ -537,6 +537,8 @@ impl Viewer {
             output,
             sashiko_renderer::pipeline::StandardConfig::new(output.extent),
             &super::resolution::Settings {
+                // A single static trace scene cannot represent both revisions.
+                ddgi: scene::Lighting::Off,
                 virtual_lod_bias,
                 froxel,
                 shadows,

@@ -64,21 +64,20 @@ impl Replay {
             Ok(data)
         };
         let mut first = read(self.first)?;
+        if self.fields != 0 && self.first != self.second {
+            let second = read(self.second)?;
+            let lo = if self.fields == 2 { 64 } else { 0 };
+            let hi = if self.fields == 1 { 64 } else { 321 };
+            for p in self.begin..self.end {
+                let range = (p * 321 + lo) * 16..(p * 321 + hi) * 16;
+                first[range.clone()].copy_from_slice(&second[range]);
+            }
+        }
         if let Some(code) = self.corner_channel {
             // Only the private receiver shader consumes this unused alpha word.
             for tile in first.chunks_exact_mut(321 * 16) {
                 tile[12..16].copy_from_slice(&(code as f32).to_le_bytes());
             }
-        }
-        if self.fields == 0 || self.first == self.second {
-            return Ok(first);
-        }
-        let second = read(self.second)?;
-        let lo = if self.fields == 2 { 64 } else { 0 };
-        let hi = if self.fields == 1 { 64 } else { 321 };
-        for p in self.begin..self.end {
-            let range = (p * 321 + lo) * 16..(p * 321 + hi) * 16;
-            first[range.clone()].copy_from_slice(&second[range]);
         }
         Ok(first)
     }

@@ -188,7 +188,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     if (camera.shadow_bias.w != 18.0 && (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0)) {
         float3 irradiance;
         float3 reflected = reflect(-v, n);
-        float3 scene_reflection = 0.0;
+        float4 scene_reflection = 0.0;
         bool ddgi = camera.shadow_bias.w == 16.0 || camera.shadow_bias.w == 17.0;
         [branch]
         if (ddgi) {
@@ -211,8 +211,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float3 indirect_diffuse = irradiance * diffuse_color / PI * surface.occlusion;
         float3 split_sum = f0 * brdf.x + brdf.y;
         if (camera.shadow_bias.w == 17.0)
-            return indirect_diffuse + scene_reflection * split_sum;
-        float3 reflection_fallback = prefiltered * environment_strength + scene_reflection;
+            return indirect_diffuse + scene_reflection.rgb * split_sum;
+        float3 reflection_fallback = prefiltered * environment_strength * (1.0-scene_reflection.a) + scene_reflection.rgb;
         float3 indirect_specular = prefiltered * split_sum;
         indirect = camera.shadow_bias.w >= 1.0
             ? indirect_diffuse + reflection_fallback * split_sum

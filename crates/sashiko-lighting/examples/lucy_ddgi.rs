@@ -311,7 +311,12 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         volume.update(
             &mut g,
             b,
-            sashiko_renderer::ddgi::DdgiLighting::from_panels(update_index, seed, *sky, panels),
+            sashiko_renderer::ddgi::DdgiLighting::from_panels(
+                update_index,
+                seed,
+                sashiko_renderer::ddgi::DdgiSky::Ambient(*sky),
+                panels,
+            ),
         )?;
         if update_index != 0 && frame == 0 {
             g.export_buffer(b.atlas)?;

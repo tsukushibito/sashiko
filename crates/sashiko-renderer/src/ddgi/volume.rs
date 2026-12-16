@@ -73,11 +73,12 @@ impl DdgiVolume {
     }
 }
 pub(super) fn image_extent(probes: u32, levels: u32) -> [u32; 2] {
-    // The minimum 2x2x2 grid already exceeds a row. Both publish.comp
-    // and the DDGI path in probe_volume.hlsli rely on this fixed width.
+    // Separate tile rows let PBR filter each bordered octahedron with one tap.
     const WIDTH: u32 = 2048;
-    let texels = 16 * levels + PROBE_TEXELS * probes;
-    [WIDTH, texels.div_ceil(WIDTH)]
+    let metadata = (16 * levels + probes).div_ceil(WIDTH);
+    let light = 8 * probes.div_ceil(WIDTH / 8);
+    let depth = 16 * probes.div_ceil(WIDTH / 16);
+    [WIDTH, metadata + light + depth]
 }
 
 /// An opaque, two-sided rectangular emitter; half edges are world-space vectors.
@@ -136,6 +137,10 @@ impl DdgiVolume {
             lights,
             sun,
         } = lighting;
+        let (sky, hemisphere) = match sky {
+            super::DdgiSky::Ambient(rgb) => (rgb, 0.),
+            super::DdgiSky::UpperHemisphere(rgb) => (rgb, 1.),
+        };
         if panels.len().saturating_add(lights.len()) > MAX_PANELS
             || sky.iter().any(|v| !v.is_finite() || *v < 0.)
         {
@@ -191,7 +196,7 @@ impl DdgiVolume {
             self.counts[2],
             rectangles as u32,
         ]);
-        row([sky[0], sky[1], sky[2], 0.].map(f32::to_bits));
+        row([sky[0], sky[1], sky[2], hemisphere].map(f32::to_bits));
         for record in records {
             for v in record {
                 row(v.map(f32::to_bits));
@@ -207,6 +212,32 @@ impl DdgiVolume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sky_semantics_are_part_of_the_lighting_snapshot() {
+        use crate::ddgi::{DdgiLighting, DdgiSky};
+        let grid = DdgiVolume::new([0.; 3], [1.; 3], [2; 3]).unwrap();
+        let frame = |sky| grid.frame_bytes(DdgiLighting::from_panels(0, 3, sky, &[]));
+        let sky = [1., 2., 3.];
+        let ambient = frame(DdgiSky::Ambient(sky)).unwrap();
+        let hemisphere = frame(DdgiSky::UpperHemisphere(sky)).unwrap();
+        assert_eq!(&ambient[64..76], &hemisphere[64..76]);
+        assert_eq!(ambient[76..80], 0f32.to_le_bytes());
+        assert_eq!(hemisphere[76..80], 1f32.to_le_bytes());
+        for v in [-1., f32::INFINITY, f32::NAN] {
+            assert!(frame(DdgiSky::UpperHemisphere([0., v, 0.])).is_err());
+            assert!(frame(DdgiSky::Ambient([0., v, 0.])).is_err());
+        }
+    }
+
+    #[test]
+    fn publication_accounts_for_partial_tiles_and_metadata_rows() {
+        assert_eq!(image_extent(8, 1), [2048, 25]);
+        assert_eq!(image_extent(256, 1), [2048, 41]);
+        assert_eq!(image_extent(257, 1), [2048, 65]);
+        assert_eq!(image_extent(2048, 2), [2048, 322]);
+        assert_eq!(image_extent(1440, 2), [2048, 241]);
+    }
+
     #[test]
     fn rejects_unrepresentable_grid_and_trace_ranges() {
         assert!(DdgiVolume::new([0.; 3], [1.; 3], [256; 3]).is_err());

@@ -7,7 +7,7 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode, VulkanRuntime},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPass, DdgiPlacement,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPass, DdgiPlacement, DdgiSky,
         DdgiTracking, DdgiVolume, FRAME_BYTES, PreparedDdgi, SdfPose, SdfWorld,
     },
     ddgi_sdf::Triangle,
@@ -263,7 +263,7 @@ fn run(soft: bool) -> Result<Vec<Vec<u8>>> {
         let lighting = DdgiLighting {
             frame: 0,
             seed: 73,
-            sky: [0.1; 3],
+            sky: DdgiSky::Ambient([0.1; 3]),
             sun: Sun::from_lux([0., 1., 0.], [1.; 3], std::f32::consts::PI)?,
             lights: &[],
             panels: &[],
@@ -469,7 +469,7 @@ fn regional_classification(reference: bool) -> Result<()> {
             DdgiLighting::from_panels(
                 frame as u32,
                 73,
-                if frame < SWITCH { [0.1; 3] } else { [0.; 3] },
+                DdgiSky::Ambient(if frame < SWITCH { [0.1; 3] } else { [0.; 3] }),
                 &[],
             ),
             DdgiObservation {

@@ -323,7 +323,7 @@ impl Fixture {
         };
         g.upload_buffer("placement", buffers.placement, 0, placement.initial_data())?;
         g.upload_buffer("clear", buffers.atlas, 0, &vec![0; sizes[8] as usize])?;
-        let sun = DdgiLighting::from_panels(0, 123, [1.; 3], &[]);
+        let sun = DdgiLighting::from_panels(0, 123, DdgiSky::Ambient([1.; 3]), &[]);
         if tracked {
             bound.update_camera(&mut g, buffers, CAMERA, sun, None)?;
         } else {

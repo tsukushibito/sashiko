@@ -20,7 +20,7 @@ const VIEW: [u32; 2] = [576, 444];
 const LIGHTING_MODEL: &[u8] = b"scene-sun-and-local-lights";
 fn main() -> Result<()> {
     use crate::ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPlacement, DdgiTracking, DdgiVolume,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiSky, DdgiPlacement, DdgiTracking, DdgiVolume,
         PreparedDdgi,
     };
     use sashiko_asset::scene::SceneLoad;
@@ -401,7 +401,7 @@ fn main() -> Result<()> {
             input.sun = pbr::Sun::OFF;
         }
         let lighting =
-            DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights.as_slice());
+            DdgiLighting::from_lights(index, seed, DdgiSky::Ambient([0.; 3]), input.sun, input.lights.as_slice());
         let policy_bindings = [
             buf(0, ids[3], sizes[3]),
             buf(1, ids[5], sizes[5]),

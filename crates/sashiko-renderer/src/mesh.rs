@@ -316,6 +316,13 @@ impl Meshes {
             .map(|asset| asset.layout.index_count)
             .ok_or_else(|| GraphError::invalid_input("unknown mesh"))
     }
+    /// Local bounds of the staged, unskinned mesh, before any instance transform.
+    pub fn source_bounds(&self, mesh: MeshHandle) -> Result<Bounds, GraphError> {
+        self.assets
+            .get(&mesh)
+            .map(|asset| asset.layout.bounds)
+            .ok_or_else(|| GraphError::invalid_input("unknown mesh"))
+    }
     /// Borrow the current source at an asset or authoring boundary. This is
     /// the unskinned mesh and may differ from an older in-flight GPU version.
     /// Use [`Self::source_index_count`] for the main range of the index buffer.

@@ -60,7 +60,9 @@ pub(super) fn virtual_lod_bias(args: &[std::ffi::OsString]) -> Result<Option<i8>
 
 #[derive(Default)]
 pub(super) struct Settings {
+    pub forest_tour: bool,
     pub ddgi: super::scene::Lighting,
+    pub ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
     pub scale: RenderScale,
     pub budget: Option<Budget>,
     pub quality: Option<TemporalQuality>,
@@ -108,9 +110,25 @@ impl Settings {
                 "--fxaa conflicts with --temporal-quality and --supersampled-history".into(),
             );
         }
+        let ddgi_view = if has("--ddgi-view") {
+            use sashiko_renderer::pbr::DdgiView;
+            if !has("--forest-tour") || has("--no-ddgi") {
+                return Err("--ddgi-view requires --forest-tour with DDGI enabled".into());
+            }
+            Some(match arg("--ddgi-view").and_then(|s| s.to_str()) {
+                Some("direct") => DdgiView::Direct,
+                Some("indirect") => DdgiView::Indirect,
+                Some("shaded") => DdgiView::Shaded,
+                _ => return Err("--ddgi-view expects direct, indirect or shaded".into()),
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            forest_tour: has("--forest-tour"),
+            ddgi_view,
             ddgi: super::scene::Lighting::parse(
-                has("--ddgi"),
+                has("--ddgi") || ddgi_view.is_some() && !has("--ddgi-approx"),
                 has("--ddgi-approx"),
                 has("--no-ddgi"),
             )?,
@@ -234,6 +252,32 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forest_diagnostics_require_actual_ddgi() {
+        use crate::desktop::scene::Lighting;
+        use sashiko_renderer::pbr::DdgiView;
+        let parse =
+            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
+        assert_eq!(parse("").unwrap().ddgi, Lighting::Auto);
+        let diag = parse("--forest-tour --ddgi-view indirect").unwrap();
+        assert_eq!(diag.ddgi, Lighting::Directional);
+        assert!(matches!(diag.ddgi_view, Some(DdgiView::Indirect)));
+        assert_eq!(
+            parse("--forest-tour --ddgi-view shaded --ddgi-approx")
+                .unwrap()
+                .ddgi,
+            Lighting::Approximate
+        );
+        for bad in [
+            "--ddgi-view direct",
+            "--forest-tour --ddgi-view",
+            "--forest-tour --ddgi-view sky",
+            "--forest-tour --ddgi-view direct --no-ddgi",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn volumetric_and_virtual_shadows_are_independent_and_opt_in() {
         let parse =

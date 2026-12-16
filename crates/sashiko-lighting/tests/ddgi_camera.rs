@@ -8,7 +8,7 @@ use sashiko_renderer::{
         vulkan::ValidationMode,
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement, DdgiSky,
         DdgiTracking, DdgiVolume, FRAME_BYTES, PreparedDdgi,
     },
     material::{Materials, PbrParams},
@@ -304,12 +304,12 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         if !matches!(index, 1 | 2) {
             let lighting = if glossy {
                 // Isolate GI-only shading for the glossy material test.
-                DdgiLighting::from_panels(tick, 0, [0.; 3], &panels)
+                DdgiLighting::from_panels(tick, 0, DdgiSky::Ambient([0.; 3]), &panels)
             } else {
                 DdgiLighting::from_lights(
                     tick,
                     0,
-                    [0.; 3],
+                    DdgiSky::Ambient([0.; 3]),
                     sashiko_renderer::pbr::Sun::OFF,
                     &lights,
                 )

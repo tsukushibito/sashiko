@@ -42,15 +42,17 @@ int paperIntersect(uint p, vec3 pos, vec3 d, out float t) {
 }
 vec3 paperRadiance(uint p, vec3 pos, vec3 d, uint seed, out float t, out float directY) {
   int tri = paperIntersect(p, pos, d, t);
-  directY = 0.;
-  if (tri < 0)
-    return vec3(0);
+  if (tri < 0) {
+    vec3 miss = skyMiss(d, t, levelStep(p / levelSize()).w);
+    directY = dot(miss, vec3(.2126, .7152, .0722));
+    return miss;
+  }
   vec4 normal = scene[uint(tri) * 2u], mat = scene[uint(tri) * 2u + 1u];
   vec3 n = normal.xyz;
   if (dot(n, d) > 0.)
     n = -n;
   vec3 diffuse = mat.rgb * (1. - (normal.w >= 1. ? clamp(mat.w, 0., 1.) : 0.));
-  vec3 hit = pos + t * d, direct = diffuse * sky.rgb;
+  vec3 hit = pos + t * d, direct = diffuse * hitAmbient();
   if (abs(dot(n, n) - 1.) < .001) {
     direct += analyticLighting(hit, n, -d, mat, normal.w);
     for (uint i = 0u; i < panelCount(); ++i) {

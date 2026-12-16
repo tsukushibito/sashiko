@@ -172,7 +172,7 @@ void traceSample(uint rayIndex) {
 #endif
         return;
     }
-    vec3 indirect = vec3(0);
+    vec3 indirect = skyMiss(d, distance, stepM.w);
     if (tri >= 0) {
         // The immutable TLAS uses the same triangle order as these records.
         uint base = 2u * uint(tri);
@@ -197,7 +197,7 @@ void traceSample(uint rayIndex) {
         if (back)
             n = -n;
         vec3 bounce = frame.x == 0u ? vec3(0) : irradiance(hit, n, n - d);
-        indirect = diffuse * (sky.rgb + bounce);
+        indirect = diffuse * (hitAmbient() + bounce);
         if (abs(dot(n, n) - 1.0) < 0.001) {
             indirect += analyticLighting(hit, n, -d, material, roughnessTag);
             for (uint i = 0u; i < panelCount(); ++i) {
