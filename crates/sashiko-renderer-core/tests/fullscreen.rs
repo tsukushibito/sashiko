@@ -160,7 +160,7 @@ mod native {
         },
         vulkan::{FrameCapacity, ResourceClass, RuntimeConfig, ValidationMode, VulkanRuntime},
     };
-    use std::path::Path;
+    include!("support/reviewed_shader.rs");
     use std::time::Duration;
 
     const VERTICES: BufferDesc = BufferDesc { size: 84 };
@@ -170,33 +170,21 @@ mod native {
     const WAIT: Duration = Duration::from_secs(30);
 
     fn load_fullscreen(vulkan: bool) -> ManagedRasterProgram {
-        let load = |path: &str, reviewed: &[u8]| {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
-            let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
-            assert_eq!(bytes.as_slice(), reviewed, "unreviewed fixture: {path:?}");
-            bytes
-        };
         let shaders = if vulkan {
             ShaderBinaries::vulkan(RasterShaderStages {
-                vertex: load(
-                    "tests/support/shaders/fullscreen_uniform.vert.spv",
-                    include_bytes!("support/shaders/fullscreen_uniform.vert.spv"),
-                ),
-                fragment: Some(load(
-                    "shaders/mesh.frag.spv",
-                    include_bytes!("../shaders/raster/generated/vulkan/mesh.frag.spv"),
+                vertex: load_reviewed_shader!("tests/support/shaders/fullscreen_uniform.vert.spv"),
+                fragment: Some(load_reviewed_shader!(
+                    "shaders/raster/generated/vulkan/mesh.frag.spv"
                 )),
             })
         } else {
             ShaderBinaries::d3d12(D3D12RasterShaders {
                 stages: RasterShaderStages {
-                    vertex: load(
-                        "tests/support/shaders/dxil/fullscreen_uniform.vert.dxil",
-                        include_bytes!("support/shaders/dxil/fullscreen_uniform.vert.dxil"),
+                    vertex: load_reviewed_shader!(
+                        "tests/support/shaders/dxil/fullscreen_uniform.vert.dxil"
                     ),
-                    fragment: Some(load(
-                        "shaders/dxil/mesh.frag.dxil",
-                        include_bytes!("../shaders/raster/generated/d3d12/mesh.frag.dxil"),
+                    fragment: Some(load_reviewed_shader!(
+                        "shaders/raster/generated/d3d12/mesh.frag.dxil"
                     )),
                 },
                 inline_constants: None,

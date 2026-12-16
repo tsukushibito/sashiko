@@ -301,7 +301,7 @@ mod native {
         },
     };
     use serde_json::{Value, json};
-    use std::path::Path;
+    include!("support/reviewed_shader.rs");
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(30);
@@ -652,27 +652,20 @@ mod native {
     ];
 
     fn load_transform(transform: Transform, vulkan: bool) -> ManagedProgram {
-        let (path, reviewed): (&str, &[u8]) = match (transform, vulkan) {
-            (Transform::Invert, true) => (
-                "fixtures/shaders/invert_rgba8.comp.spv",
-                include_bytes!("../fixtures/shaders/invert_rgba8.comp.spv"),
-            ),
-            (Transform::Invert, false) => (
-                "fixtures/shaders/dxil/invert_rgba8.comp.dxil",
-                include_bytes!("../fixtures/shaders/dxil/invert_rgba8.comp.dxil"),
-            ),
-            (Transform::SwapRedBlue, true) => (
-                "fixtures/shaders/swap_red_blue_rgba8.comp.spv",
-                include_bytes!("../fixtures/shaders/swap_red_blue_rgba8.comp.spv"),
-            ),
-            (Transform::SwapRedBlue, false) => (
-                "fixtures/shaders/dxil/swap_red_blue_rgba8.comp.dxil",
-                include_bytes!("../fixtures/shaders/dxil/swap_red_blue_rgba8.comp.dxil"),
-            ),
+        let bytes = match (transform, vulkan) {
+            (Transform::Invert, true) => {
+                load_reviewed_shader!("fixtures/shaders/invert_rgba8.comp.spv")
+            }
+            (Transform::Invert, false) => {
+                load_reviewed_shader!("fixtures/shaders/dxil/invert_rgba8.comp.dxil")
+            }
+            (Transform::SwapRedBlue, true) => {
+                load_reviewed_shader!("fixtures/shaders/swap_red_blue_rgba8.comp.spv")
+            }
+            (Transform::SwapRedBlue, false) => {
+                load_reviewed_shader!("fixtures/shaders/dxil/swap_red_blue_rgba8.comp.dxil")
+            }
         };
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
-        let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
-        assert_eq!(bytes.as_slice(), reviewed, "unreviewed fixture: {path:?}");
         let shaders = if vulkan {
             ShaderBinaries::vulkan(bytes)
         } else {
