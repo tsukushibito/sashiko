@@ -1503,7 +1503,11 @@ cargo build --locked --release -p renderer-scenes --bin scene-viewer --no-defaul
 ```
 
 `scene-film` が追加するレイトレーシング撮影には Vulkan が必要です。
-[固定カメラの可視性試験](../../examples/renderer-scenes/tests/visibility.rs)は `SASHIKO_VISIBILITY_PACKAGE` にクック済み Landscape の overview パッケージを指定して実行します。
+[固定カメラの可視性試験](../../examples/renderer-scenes/tests/visibility.rs)は `SASHIKO_VISIBILITY_PACKAGE` にクック済みシーンのディレクトリを指定して実行します。
+`view-0` の 3840 × 2160 画像から左上 (930, 1340) の 128 × 128 領域を使います。
+画面外から影を落とす配置と、描画から除ける配置の両方があるシーンを選んでください。
+元の Landscape の overview に加え、Sponza の回廊でも確認できます。後者は試験用コピーの `scene.json` で
+`settings.views.gallery` と同じカメラを `settings.views.view-0` にも設定します。確認時の `shadow_resolution` は 1024 です。
 
 ```powershell
 cargo test --locked --release -p renderer-scenes --no-default-features --features scene-viewer,vulkan,development-validation --test visibility -- --ignored --test-threads=1

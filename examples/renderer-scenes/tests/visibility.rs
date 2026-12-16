@@ -124,7 +124,7 @@ fn read_planes(
 }
 
 #[test]
-#[ignore = "requires the cooked Landscape overview and a validated Vulkan device"]
+#[ignore = "requires SASHIKO_VISIBILITY_PACKAGE with offscreen shadow casters and Vulkan validation"]
 fn fixed_selection_preserves_real_depth_ids_and_offscreen_shadows() -> PipelineResult<()> {
     let path = std::path::PathBuf::from(std::env::var("SASHIKO_VISIBILITY_PACKAGE")?);
     let source = ScenePackage::open(&path)?;
