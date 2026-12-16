@@ -1,11 +1,17 @@
-//! Compact static vegetation vertices shared by offline cook and asset import.
+//! Valley catalog contracts, texture layout and compact static vertices.
 //! Position and UV stay float32. Store each unit direction with ten signed
 //! bits per axis and keep the tangent sign in the high bit. The renderer
 //! expands once during mesh creation, never during drawing.
 use crate::{Error, Vec3, Vertex};
 
-mod catalog;
-pub use catalog::*;
+pub mod herb;
+#[cfg(feature = "renderer")]
+pub mod renderer;
+pub mod tree;
+
+/// Valley variants are ordered by seed in both catalogs.
+pub const SEEDS: [u64; 4] = [42, 43, 44, 45];
+pub const VARIANTS: usize = SEEDS.len();
 
 /// Order shared by atlas uploads and the two PBR materials.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,19 +47,6 @@ impl TreeMap {
         4 * ((4 * self.side() * self.side() - 1) / 3)
     }
 
-    #[cfg(feature = "renderer")]
-    pub fn description(self) -> sashiko_renderer::core::graph::ImageDesc {
-        use sashiko_renderer::core::graph::ImageDesc;
-        let w = self.side() as u32;
-        let mut d = if self.is_srgb() {
-            ImageDesc::rgba8_srgb(w, w)
-        } else {
-            ImageDesc::rgba8(w, w)
-        };
-        d.mip_levels = w.ilog2() + 1;
-        d
-    }
-
     pub fn suffix(self) -> &'static str {
         match self {
             Self::Bark => "bark",
@@ -73,38 +66,10 @@ impl TreeMap {
     }
 }
 
-/// The studio and game share the material recipe. Preview-only ambient fill
-/// and the lifetime of texture resources belong to the caller.
-#[cfg(feature = "renderer")]
-pub fn materials(
-    texture: impl Fn(TreeMap) -> sashiko_renderer::material::MaterialTexture,
-) -> [sashiko_renderer::material::PbrParams; 2] {
-    use sashiko_renderer::material::PbrParams;
-    let mut bark = PbrParams::color([1.; 4]);
-    bark.textures.base_color = Some(texture(TreeMap::Bark));
-    bark.textures.normal = Some(texture(TreeMap::BarkNormal));
-    bark.textures.orm = Some(texture(TreeMap::BarkOrm));
-    bark.factors.roughness = 1.;
-    bark.factors.normal_scale = BARK_NORMAL_SCALE as f32;
-    let leaves = foliage_material(TreeMap::FOLIAGE.map(texture));
-    [bark, leaves]
-}
-
-/// A masked two-sided leaf cluster. Vertex normals describe the whole
-/// cluster while individual leaves keep their baked relief and transmission.
-#[cfg(feature = "renderer")]
-pub fn foliage_material(
-    [base, detail]: [sashiko_renderer::material::MaterialTexture; 2],
-) -> sashiko_renderer::material::PbrParams {
-    sashiko_renderer::material::PbrParams::leaf_cluster(base, detail, ALPHA_CUTOFF as f32)
-}
-
 pub const STRIDE: usize = 28;
 pub const ALPHA_CUTOFF: f64 = 0.33;
 /// Tangent-space relief strength shared by glTF, preview and runtime.
 pub const BARK_NORMAL_SCALE: f64 = 0.65;
-/// The stem crosses the centre of a spray at this V coordinate inside its cell.
-pub const STEM_V: f32 = 0.95;
 
 fn pack(n: Vec3) -> u32 {
     let [x, y, z] = n
@@ -151,7 +116,7 @@ pub fn decode(bytes: &[u8; STRIDE]) -> Result<SurfaceVertex, Error> {
         || (tangent.dot(tangent) - 1.).abs() > 0.005
         || normal.dot(tangent).abs() > 0.005
     {
-        return Err(Error::Invalid("packed tree vertex"));
+        return Err(Error::Invalid("packed vegetation vertex"));
     }
     let normal = normal.normalize_or_zero();
     let [a, b, c] = (tangent - normal * tangent.dot(normal))

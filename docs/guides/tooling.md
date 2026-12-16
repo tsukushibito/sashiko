@@ -80,6 +80,7 @@ foreach ($kind in "grass", "fern", "sasa", "yellow-flower", "blue-flower") {
 - `compare` は GPU を使わず、シードごとの `<種類>-<シード>.png` に低い視点と斜め上から見た 3 段階の形を並べます。最終的な陰影と透過光は `edit --study` で確認します。
 - `generate` は `preset.json`、高さと各ファイルを示す `herb.json`、`herb-0.gltf`～`herb-2.gltf`、バッファ、色・法線・ORM の PNG、シダとササだけに `herb-shadow.gltf` も出力します。各 `.wind` は glTF の頂点順に、正規化した高さを h として h² と h をリトルエンディアンの float32 で記録します。
 - 谷に反映するには [素材の準備](examples.md#echoes-of-the-valley)を済ませてゲームを閉じ、`& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。谷はシード 42～45 と草・シダ・ササの群落、野花の単株を使います。設定ファイルは別に保管し、`prepare.py` を再実行したら上書きを再適用してください。
+- 谷で使える原型の半径は、風揺れを含めて **0.01～5 m** です。`spread` は編集時に 0.04～1.6 m の範囲で指定でき、群落の半径は株の位置やシードでも変わります。たとえばイネ科の既定値で `spread` を 0.8 m にすると、谷のシード 42 では半径が約 5.19 m になります。`valley` は出力を始める前に種類、シード、半径と許容範囲を報告して停止します。この場合は `spread` を小さくして再実行してください。
 
 [谷の配置と描画](../design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](../verification/current.md#ground-cover)
 
@@ -125,10 +126,10 @@ JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radi
 
 ### Rust で組み込む
 
-[ライブラリ](../../crates/sashiko-vegetation/src/lib.rs)は描画とファイル入出力に依存しません。以下は `Result` を返す関数内の例です。
+[ライブラリ](../../crates/sashiko-vegetation/src/lib.rs)の `tree` と `herb` は描画とファイル入出力に依存しません。谷で使う保存形式は `cooked` にまとめています。以下は `Result` を返す関数内の例です。
 
 ```rust
-use sashiko_vegetation::{Design, Habitat, build_asset, grow};
+use sashiko_vegetation::tree::{Design, Habitat, build_asset, grow};
 
 let mut d = Design::preset("keyaki")?;
 d.growth.seed = 103;
@@ -137,16 +138,16 @@ let tree = grow(&d)?;
 let model = build_asset(&tree)?;
 ```
 
-草花では成長後の器官を `grow_herb`、メッシュと影を `build_herb_asset` で生成します。
+草花では成長後の器官を `grow`、メッシュと影を `build_asset` で生成します。
 
 ```rust
-use sashiko_vegetation::{HerbDesign, build_herb_asset, grow_herb};
+use sashiko_vegetation::herb::{HerbDesign, build_asset, grow};
 
 let mut d = HerbDesign::preset("sasa")?;
 d.patch = true;
 d.seed = 103;
-let plant = grow_herb(&d)?;
-let patch = build_herb_asset(&plant)?;
+let plant = grow(&d)?;
+let patch = build_asset(&plant)?;
 ```
 
 樹木で骨格だけが必要なら `tree.axes()` で始点と節を親から順に列挙します。対話操作では `grow_with_cancel` にキャンセル判定を渡せます。[成長モデル、制限とゲームへの取り込み](../design/open-world-action.md#vegetation)

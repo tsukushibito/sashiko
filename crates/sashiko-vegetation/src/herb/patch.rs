@@ -19,7 +19,7 @@ pub(super) const LIMITS: [usize; 4] = [
 
 pub(super) fn build(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
     let clump = mesh::single(plant)?;
-    if clump.kind != HerbKind::Grass {
+    if clump.kind() != HerbKind::Grass {
         return cluster(&plant.design, &clump);
     }
     // The first atlas cell holds a tuft, the second a whole group.

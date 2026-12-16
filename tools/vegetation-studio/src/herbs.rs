@@ -4,12 +4,14 @@ use crate::{
     texture::{self, herb::HerbMaps},
 };
 use sashiko_vegetation::{
-    HerbAsset, HerbDesign, HerbKind, Vec3, build_herb_asset, grow_herb, herb::catalog,
+    Vec3,
+    cooked::{self, herb as catalog},
+    herb::{self, HerbAsset, HerbDesign, HerbKind, build_asset, grow},
 };
 use std::{fs, path::Path};
 
 pub fn generate(d: &HerbDesign, out: &Path, compare: bool) -> Result<()> {
-    let asset = build_herb_asset(&grow_herb(d)?)?;
+    let asset = build_asset(&grow(d)?)?;
     let maps = HerbMaps::bake(&[&asset]);
     if compare {
         let path = out.join(format!("{}-{}.png", d.herb.name(), d.seed));
@@ -95,19 +97,18 @@ impl Valley {
                 Some(design) => design,
                 None => kind.design()?,
             };
-            d.patch = !kind.is_flower();
-            for variant in 0..catalog::VARIANTS {
-                d.seed = catalog::SEED + variant as u64;
-                let asset = build_herb_asset(&grow_herb(&d)?)?;
-                prototypes.push(catalog::Entry::new(&asset, variant));
+            d.patch = catalog::uses_patch(kind);
+            for (variant, seed) in cooked::SEEDS.into_iter().enumerate() {
+                d.seed = seed;
+                let asset = build_asset(&grow(&d)?)?;
+                prototypes.push(catalog::Entry::new(&asset, variant)?);
                 models.push(asset);
             }
         }
         let catalog = catalog::Catalog {
-            version: catalog::VERSION,
+            version: herb::GENERATOR_VERSION,
             prototypes,
         };
-        catalog.validate()?;
         Ok(Self { catalog, models })
     }
 
@@ -122,8 +123,8 @@ impl Valley {
             let models = self
                 .models
                 .iter()
-                .step_by(catalog::VARIANTS)
-                .filter(|a| a.kind.is_flower() == flowers)
+                .step_by(cooked::VARIANTS)
+                .filter(|a| a.kind().is_flower() == flowers)
                 .collect::<Vec<_>>();
             HerbMaps::bake(&models).save(out, names)?;
         }

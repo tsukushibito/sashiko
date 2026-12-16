@@ -1,7 +1,8 @@
 //! Editable Japanese cedar recipes for a temperate stand. These start from
 //! the same sugi design as an isolated tree. They change growth, not the
 //! positions of vertices on a finished model.
-use crate::{Curve, Design, Error, Habitat, Preset, Segment, StemForm};
+use super::{Curve, Design, Habitat, Preset, Segment, StemForm};
+use crate::Error;
 
 /// The clearing is an exposed tree. Margin, closed canopy and crowded
 /// stand follow progressively shorter live crowns. See the stand data in
@@ -77,7 +78,7 @@ impl SugiStand {
 /// Relative stem curve for sugi, Nagahama & Kondoh (2014), Table 2,
 /// all surveyed trees. Normalize the fitted radius at breast height to
 /// preserve each tree's pipe-model girth. Leave very young trees alone.
-pub(crate) fn taper(segments: &mut [Segment], tip_radius: f32) {
+pub(super) fn taper(segments: &mut [Segment], tip_radius: f32) {
     const BREAST: f32 = 1.2;
     let stem = segments.iter().filter(|s| s.order == 0);
     let Some(top) = stem.clone().next_back() else {

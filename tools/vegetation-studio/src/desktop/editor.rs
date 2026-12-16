@@ -4,7 +4,11 @@ use crate::{
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{Habitat, HerbKind, LeafNormals, Preset, Simulation, SugiStand, Vec3};
+use sashiko_vegetation::{
+    Vec3,
+    herb::HerbKind,
+    tree::{Habitat, LeafNormals, Preset, Simulation, SugiStand},
+};
 use std::{path::PathBuf, sync::Arc};
 use winit::{event::MouseButton, keyboard::KeyCode};
 
@@ -127,8 +131,8 @@ impl Orbit {
         self.zoom = 1.;
         self.pitch = match preview {
             Preview::Tree(_) => 0.10,
-            Preview::Herb(h) if h.asset.kind.is_flower() => 0.65,
-            Preview::Herb(h) if h.asset.kind == HerbKind::Fern => 0.54,
+            Preview::Herb(h) if h.asset.kind().is_flower() => 0.65,
+            Preview::Herb(h) if h.asset.kind() == HerbKind::Fern => 0.54,
             Preview::Herb(_) => 0.32,
         };
         self.yaw = -0.42;
@@ -276,7 +280,7 @@ impl Editor {
             Compare => {
                 let framing = |p: &Preview| match p {
                     Preview::Tree(_) => None,
-                    Preview::Herb(h) => Some((h.asset.kind, h.plant.design().patch)),
+                    Preview::Herb(h) => Some((h.asset.kind(), h.asset.is_patch())),
                 };
                 let before = framing(self.shown());
                 self.comparing = !self.comparing;

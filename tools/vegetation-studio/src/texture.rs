@@ -167,7 +167,7 @@ impl Maps {
     /// Projected opaque fraction of each trimmed card in the cooked atlas.
     pub fn shadow_coverage(&self) -> [f32; 4] {
         let cell = self.twigs.side / 2;
-        let height = (cell as f32 * sashiko_vegetation::cooked::STEM_V).round() as usize;
+        let height = (cell as f32 * sashiko_vegetation::tree::STEM_V).round() as usize;
         std::array::from_fn(|i| {
             let start = i % 2 * cell + i / 2 * cell * self.twigs.side;
             let count = (0..height)

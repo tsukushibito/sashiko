@@ -1,7 +1,7 @@
 //! Plant selection is shared by the streamed scene and offline habitat checks.
 //! Shade is sparse and belongs to a single immutable world revision.
 use super::{BiomeMap, Forest, Generated, HashMap, Neighbours};
-use sashiko_vegetation::HerbKind;
+use sashiko_vegetation::herb::HerbKind;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Site {

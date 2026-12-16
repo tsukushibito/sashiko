@@ -198,10 +198,11 @@ def valid_herbs(doc):
     rows = doc["prototypes"]
     if not isinstance(rows, list) or len(rows) != len(HERB_KEYS):
         return False
+    minimum, maximum = HERBS["radius_m"]
     for row, (key, seed, limits) in zip(rows, HERB_KEYS):
         if (not isinstance(row, dict) or set(row) != {"key", "seed", "radius", "sizes"}
                 or row["key"] != key or type(row["seed"]) is not int or row["seed"] != seed
-                or type(row["radius"]) not in (int, float) or not .01 <= row["radius"] <= 5):
+                or type(row["radius"]) not in (int, float) or not minimum <= row["radius"] <= maximum):
             return False
         sizes = row["sizes"]
         if not isinstance(sizes, list) or len(sizes) != len(limits):

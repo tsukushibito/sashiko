@@ -1,18 +1,17 @@
 //! Stable, dense prototype order used by the cooker and game.
-use crate::{
-    Design, Error, GENERATOR_VERSION, Habitat, Preset, SHADOW_TRIANGLES, SugiStand,
-    TRIANGLE_BUDGETS,
+use super::{SEEDS, VARIANTS};
+use crate::Error;
+use crate::tree::{
+    Design, GENERATOR_VERSION, Habitat, Preset, SHADOW_TRIANGLES, SugiStand, TRIANGLE_BUDGETS,
 };
 use serde::{Deserialize, Serialize};
 use std::io;
 
-pub const VARIANTS: usize = 4;
 const STANDARD: usize = Preset::ALL.len() * Habitat::ALL.len() * VARIANTS;
 pub const COUNT: usize = STANDARD + SugiStand::ALL.len() * VARIANTS;
 /// Scale in the valley scatter rules at which the stand has its growth dimensions.
 pub const STAND_SCALE: f32 = 3.;
 pub const PARTS: [&str; 2] = ["wood", "leaves"];
-const FIRST_SEED: u64 = 42;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrototypeId(usize);
@@ -66,7 +65,7 @@ impl PrototypeId {
     }
 
     pub fn seed(self) -> u64 {
-        FIRST_SEED + (self.0 % VARIANTS) as u64
+        SEEDS[self.0 % VARIANTS]
     }
 
     pub fn key(self) -> String {
@@ -83,7 +82,7 @@ impl PrototypeId {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct CatalogEntry {
+pub struct Entry {
     pub key: String,
     pub seed: u64,
     pub radius: f32,
@@ -94,7 +93,7 @@ pub struct CatalogEntry {
 #[derive(Serialize, Deserialize)]
 pub struct Catalog {
     pub version: u32,
-    pub prototypes: Vec<CatalogEntry>,
+    pub prototypes: Vec<Entry>,
 }
 
 impl Catalog {
@@ -137,22 +136,22 @@ mod tests {
         }
         for species in Preset::ALL {
             for habitat in Habitat::ALL {
-                for variant in 0..VARIANTS {
+                for (variant, seed) in SEEDS.into_iter().enumerate() {
                     let id = PrototypeId::new(species, habitat, variant);
                     assert_eq!(id.species(), species);
                     assert_eq!(id.habitat(), habitat);
-                    assert_eq!(id.seed(), FIRST_SEED + variant as u64);
+                    assert_eq!(id.seed(), seed);
                 }
             }
         }
         for stand in SugiStand::ALL {
-            for variant in 0..VARIANTS {
+            for (variant, seed) in SEEDS.into_iter().enumerate() {
                 let id = PrototypeId::cedar(stand, variant);
                 assert_eq!(id.stand(), Some(stand));
                 assert_eq!(id.species(), Preset::Sugi);
                 assert_eq!(id.habitat(), stand.habitat());
                 let mut d = Design::preset(stand.name()).unwrap();
-                d.growth.seed = FIRST_SEED + variant as u64;
+                d.growth.seed = seed;
                 assert_eq!(id.design().unwrap(), d);
             }
         }
@@ -167,7 +166,7 @@ mod tests {
                 "species": Preset::ALL.map(Preset::name),
                 "stands": SugiStand::ALL.map(SugiStand::name),
                 "habitats": Habitat::ALL.map(Habitat::name),
-                "seeds": (0..VARIANTS).map(|i| FIRST_SEED + i as u64).collect::<Vec<_>>(),
+                "seeds": SEEDS,
                 "parts": PARTS,
                 "stride": super::super::STRIDE,
                 "triangles": TRIANGLE_BUDGETS,

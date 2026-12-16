@@ -3,15 +3,17 @@ use super::*;
 use crate::streaming::FLOWER_LIMIT;
 use sashiko_renderer::core::runtime::TextureUpload;
 use sashiko_vegetation::{
-    HerbKind,
-    cooked::{self, TreeMap},
-    herb::catalog::{self, Catalog, Entry, FLOWER_START},
+    cooked::{
+        self, TreeMap,
+        herb::{self as catalog, Catalog, Entry, FLOWER_START},
+    },
+    herb::HerbKind,
 };
 
 const PIXELS: usize = TreeMap::Twigs.mip_bytes() + TreeMap::TwigDetail.mip_bytes();
 const fn vertices(kind: HerbKind) -> usize {
     let [a, b, c, _] = kind.budgets();
-    (a + b + c) * 3 * catalog::VARIANTS
+    (a + b + c) * 3 * cooked::VARIANTS
 }
 // Worst case: no indices are shared. The catalog enforces these limits at import.
 const MAX: usize = vertices(HerbKind::YellowFlower) + vertices(HerbKind::BlueFlower);
@@ -139,8 +141,9 @@ impl Textures {
     }
     fn stage(self, lib: &mut Library, entries: &[Entry]) -> Result<Models> {
         let images = self.images.map(Option::unwrap);
-        let masked =
-            cooked::foliage_material(images.each_ref().map(|i| i.snapshot().clone().into()));
+        let masked = cooked::renderer::foliage_material(
+            images.each_ref().map(|i| i.snapshot().clone().into()),
+        );
         let paint = lib.materials.create_pbr(masked)?;
         let set = herbs::Set::assemble(lib, entries, self.sources.meshes, paint, None)?;
         let mut lease = self.lease;

@@ -7,7 +7,10 @@ use crate::{
     Document,
     desktop::fields::{self, Field, herb_fields},
 };
-use sashiko_vegetation::{Habitat, HerbKind, Preset, Simulation, SugiStand};
+use sashiko_vegetation::{
+    herb::HerbKind,
+    tree::{Habitat, Preset, Simulation, SugiStand},
+};
 
 impl Panel {
     fn slider(&mut self, e: &Editor, f: Field, y: f32) -> Result<()> {

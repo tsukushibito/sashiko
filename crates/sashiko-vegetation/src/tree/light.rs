@@ -1,6 +1,7 @@
 //! A sparse canopy rebuilt once per growing season. No hash table iteration
 //! affects the simulation. Crowding and light are always read from last winter.
-use super::*;
+use super::{Bud, Design, GrowthEnvironment, Habitat, Segment, Simulation};
+use crate::Vec3;
 use std::collections::HashMap;
 
 pub(super) struct Canopy<'a> {

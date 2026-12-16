@@ -1,7 +1,11 @@
 //! Authored in organ coordinates. No external photography enters the atlas.
 use super::{Filter, Image, Result, leaf};
 use crate::raster::Panel;
-use sashiko_vegetation::{HerbAsset, HerbKind, Vec3, cooked::TreeMap, herb::Tile};
+use sashiko_vegetation::{
+    Vec3,
+    cooked::TreeMap,
+    herb::{HerbAsset, HerbKind, Tile},
+};
 use std::{
     f32::consts::{PI, TAU},
     fs::File,
@@ -19,7 +23,7 @@ pub struct HerbMaps {
 impl HerbMaps {
     pub fn bake(plants: &[&HerbAsset]) -> Self {
         use super::relief::Atlas;
-        let flowers = plants[0].kind.is_flower();
+        let flowers = plants[0].kind().is_flower();
         let mut color = paint(plants);
         for plant in plants {
             for side in [false, true] {
@@ -79,7 +83,7 @@ impl HerbMaps {
 fn project(image: &mut Image, asset: &HerbAsset, side: bool) {
     // Bake a pair of unlit, depth-tested views of the actual high-detail
     // clump. At distance all variants of a species share these two views.
-    let [x, y, _, _] = Tile::View(asset.kind, side).rect();
+    let [x, y, _, _] = Tile::View(asset.kind(), side).rect();
     let n = SIDE / 4;
     let mut pixels = vec![[70, 100, 42, 0]; n * n];
     let mut frame = Panel {
@@ -115,7 +119,7 @@ fn project(image: &mut Image, asset: &HerbAsset, side: bool) {
 
 fn paint(plants: &[&HerbAsset]) -> Image {
     use Tile::*;
-    let flowers = plants[0].kind.is_flower();
+    let flowers = plants[0].kind().is_flower();
     let tiles: &[Tile] = if flowers {
         &[
             Leaf, DryLeaf, Stem, Ray, Blue, Gold, Pollen, Bud, YellowHead, BlueHead,
@@ -132,7 +136,7 @@ fn paint(plants: &[&HerbAsset]) -> Image {
                 } else {
                     HerbKind::YellowFlower
                 };
-                let Some(plant) = plants.iter().find(|p| p.kind == kind) else {
+                let Some(plant) = plants.iter().find(|p| p.kind() == kind) else {
                     continue;
                 };
                 plant.petals
@@ -329,14 +333,14 @@ fn fern(tile: Tile, x: f32, t: f32, grain: f32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_vegetation::{build_herb_asset, grow_herb};
+    use sashiko_vegetation::herb::{build_asset, grow};
 
     #[test]
     fn middle_distance_keeps_the_edited_petals_of_each_flower() {
         let flower = |kind: HerbKind, petals| {
             let mut d = kind.design().unwrap();
             d.petals = petals;
-            build_herb_asset(&grow_herb(&d).unwrap()).unwrap()
+            build_asset(&grow(&d).unwrap()).unwrap()
         };
         let blue = flower(HerbKind::BlueFlower, 5);
         let yellow = flower(HerbKind::YellowFlower, 10);

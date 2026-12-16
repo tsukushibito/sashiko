@@ -1,4 +1,6 @@
-use super::*;
+use super::Design;
+use crate::{Error, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 /// Five evenly spaced samples. Linear interpolation cannot overshoot the bounds.
@@ -229,7 +231,7 @@ impl GrowthEnvironment {
         Ok(())
     }
 
-    pub(crate) fn neighbours(&self) -> impl Iterator<Item = Vec3> + '_ {
+    pub(super) fn neighbours(&self) -> impl Iterator<Item = Vec3> + '_ {
         (0u32..8).filter_map(|i| {
             let a = i as f32 * TAU / 8.;
             if self.habitat == Habitat::Open || self.habitat == Habitat::Edge && i.abs_diff(4) > 1 {
@@ -298,9 +300,9 @@ impl Preset {
 
     pub fn design(self) -> Result<Design, Error> {
         let source = match self {
-            Self::Sugi => include_str!("../presets/sugi.json"),
-            Self::Keyaki => include_str!("../presets/keyaki.json"),
-            Self::Akamatsu => include_str!("../presets/akamatsu.json"),
+            Self::Sugi => include_str!("../../presets/sugi.json"),
+            Self::Keyaki => include_str!("../../presets/keyaki.json"),
+            Self::Akamatsu => include_str!("../../presets/akamatsu.json"),
         };
         serde_json::from_str(source).map_err(|_| Error::Invalid("bundled preset"))
     }

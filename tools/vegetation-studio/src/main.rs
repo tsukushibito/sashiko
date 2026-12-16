@@ -13,7 +13,7 @@ use clap::{Arg, Command, value_parser};
 use document::Document;
 #[cfg(all(feature = "desktop", windows))]
 use document::read_file;
-use sashiko_vegetation::{LeafNormals, build_asset, grow};
+use sashiko_vegetation::tree::{LeafNormals, build_asset, grow};
 use std::{fs, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -113,7 +113,7 @@ fn command() -> Command {
                 .about("Cook all shared valley prototypes")
                 .arg(Arg::new("herb-design").long("herb-design")
                     .action(clap::ArgAction::Append).value_parser(value_parser!(PathBuf))
-                    .help("Override one species per JSON file. Valley uses seeds 42–45 and its own patch layout."))
+                    .help("Override one species per JSON file. Valley uses seeds 42–45 and its own patch layout. Each resulting radius must be within 0.01–5 m."))
                 .arg(output()),
         )
 }

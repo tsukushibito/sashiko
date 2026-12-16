@@ -1,7 +1,11 @@
 use super::*;
 use sashiko_vegetation::{
-    Preset,
-    cooked::{self, PrototypeId, TreeMap},
+    cooked::{
+        TreeMap,
+        renderer::tree_materials,
+        tree::{self as catalog, PrototypeId},
+    },
+    tree::{Preset, TRIANGLE_BUDGETS},
 };
 
 const TRAIL: usize = 225;
@@ -25,7 +29,7 @@ pub(super) struct Palette {
     pub(super) soil: MaterialHandle,
     pub(super) cliff: MaterialHandle,
     quiver: Prototype,
-    forest: [Option<Prototype>; cooked::COUNT],
+    forest: [Option<Prototype>; catalog::COUNT],
     pub(super) rock: Piece,
     pub(super) bushes: [Piece; 3],
     pub(super) herbs: herbs::Set,
@@ -161,12 +165,12 @@ impl Prototype {
 /// Reserve and load from the same union. Editing can place the default fir
 /// even if neither base nor comparison currently scatters it.
 pub(super) struct TreeSet {
-    used: [bool; cooked::COUNT],
+    used: [bool; catalog::COUNT],
 }
 
 impl TreeSet {
     pub(super) fn new(required: impl Iterator<Item = PrototypeId>) -> Self {
-        let mut used = [false; cooked::COUNT];
+        let mut used = [false; catalog::COUNT];
         used[trees::AUTHORED_FIR.index()] = true;
         for id in required {
             used[id.index()] = true;
@@ -181,7 +185,7 @@ impl TreeSet {
     pub(super) fn mesh_count(&self) -> usize {
         // Reserve a separate caster only for procedural trees.
         let count = self.ids().count();
-        (count + 1) * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len() + count
+        (count + 1) * TRIANGLE_BUDGETS.len() * catalog::PARTS.len() + count
     }
 
     fn species(&self) -> impl Iterator<Item = Preset> {
@@ -201,8 +205,8 @@ impl TreeSet {
         lib: &mut Library,
         folder: &Path,
         options: super::super::shadows::ShadowOptions,
-    ) -> Result<[Option<Prototype>; cooked::COUNT]> {
-        let mut models = [None; cooked::COUNT];
+    ) -> Result<[Option<Prototype>; catalog::COUNT]> {
+        let mut models = [None; catalog::COUNT];
         let caster = if let Some(level) = options.tree_proxy_from {
             let mut opaque = PbrParams::color([1.; 4]);
             opaque.factors.double_sided = true;
@@ -211,7 +215,7 @@ impl TreeSet {
             None
         };
         for species in self.species() {
-            let [wood, leaves] = cooked::materials(|kind| {
+            let [wood, leaves] = tree_materials(|kind| {
                 lib.maps.images[&kind.name(species.name())]
                     .snapshot()
                     .clone()
@@ -236,7 +240,7 @@ impl TreeSet {
                         *bark[shade].insert(lib.materials.create_pbr(params)?)
                     }
                 };
-                let parts = [(cooked::PARTS[0], trunk), (cooked::PARTS[1], foliage)];
+                let parts = [(catalog::PARTS[0], trunk), (catalog::PARTS[1], foliage)];
                 let key = id.key();
                 let mut tree = Prototype::load(lib, folder, &key, parts, |path, name, lod| {
                     tree_model(
@@ -262,7 +266,7 @@ impl TreeSet {
         eprintln!(
             "tree prototypes {}/{} prepared, {} maps",
             self.ids().count(),
-            cooked::COUNT,
+            catalog::COUNT,
             self.species().count() * TreeMap::ALL.len()
         );
         Ok(models)
@@ -458,14 +462,15 @@ pub(super) fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sashiko_vegetation::tree::Habitat;
 
     #[test]
     fn texture_and_mesh_reservations_follow_the_same_union() {
         let empty = TreeSet::new(std::iter::empty());
         assert_eq!(empty.mesh_count(), 13);
         assert_eq!(empty.textures().count(), 5);
-        let edge = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Edge, 1);
-        let forest = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Forest, 2);
+        let edge = PrototypeId::new(Preset::Keyaki, Habitat::Edge, 1);
+        let forest = PrototypeId::new(Preset::Keyaki, Habitat::Forest, 2);
         let set = TreeSet::new([edge, edge, forest, trees::AUTHORED_FIR].into_iter());
         assert_eq!(set.mesh_count(), 27);
         let names: BTreeMap<_, _> = set.textures().collect();

@@ -3,7 +3,10 @@ mod crossings;
 mod sheet;
 
 use crate::{Result, texture::Maps};
-use sashiko_vegetation::*;
+use sashiko_vegetation::{
+    Vec3,
+    tree::{Bud, Design, Simulation, build_asset, grow},
+};
 use serde_json::json;
 use std::{fs, path::Path, time::Instant};
 

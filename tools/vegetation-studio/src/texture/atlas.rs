@@ -1,6 +1,6 @@
 //! Prepare the four independent cutouts used by every leaf material.
 use super::{Image, TWIG_ALPHA};
-use sashiko_vegetation::cooked::STEM_V;
+use sashiko_vegetation::tree::STEM_V;
 
 impl Image {
     pub(super) fn atlas(&self, side: usize) -> Self {
