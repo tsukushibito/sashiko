@@ -1,12 +1,12 @@
 //! Application implementation using the public asset and Graph APIs.
 use sashiko_renderer::{
+    PipelineResult,
     material::{MaterialDefinition, MaterialInstance},
     mesh::Meshes,
     pbr::SceneLimits,
-    pipeline::{
-        CameraView, PipelineResult, PreparedScene, RenderObject, SceneInput, ViewImages,
-        ViewPipeline,
-    },
+    pipeline::{PreparedScene, SceneInput, ViewPipeline},
+    scene::RenderObject,
+    view::{CameraView, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -81,13 +81,13 @@ impl ViewPipeline for ToonPipeline {
         camera: &CameraView,
         scene: PreparedScene<'_, Self>,
     ) -> Result<(ViewImages, ()), GraphError> {
-        let scene = scene.input();
+        let scene = scene.input().geometry();
         if scene.objects.len() > self.limit {
             return Err(GraphError::invalid_input("toon draw capacity exceeded"));
         }
         self.draws.clear();
         for obj in scene.objects.iter().filter(|obj| obj.camera_visible) {
-            let mesh = scene.import_mesh(g, obj)?;
+            let mesh = obj.import_mesh(g, scene.streams)?;
             let MaterialInstance::Unlit(mat) = scene.materials.get(obj.material)? else {
                 unreachable!("validated material revision")
             };

@@ -63,7 +63,10 @@ impl PreparedGroup<StandardPipeline> {
         );
         self.pipeline.auto_jobs = Some(policy);
     }
-    pub(super) fn check_lights(&self, lights: &[crate::pbr::LocalLight]) -> Result<(), GraphError> {
+    pub(super) fn check_lights(
+        &self,
+        lights: crate::pbr::LocalLights<'_>,
+    ) -> Result<(), GraphError> {
         self.pipeline.limits.check_lights(lights)
     }
 }
@@ -135,7 +138,7 @@ impl PreparedGroup<StandardPipeline> {
         graph: &mut Graph,
         camera: &CameraView,
         scene: SceneInput<'_>,
-        consume: impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>,
+        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
     ) -> Result<ViewImages, GraphError> {
         self.record_with(graph, camera, scene, |p, g, state, camera, scene| {
             p.record_camera(g, state, camera, scene.input(), Some(consume))

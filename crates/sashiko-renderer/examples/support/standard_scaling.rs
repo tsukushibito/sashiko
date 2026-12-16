@@ -9,15 +9,17 @@ mod validation;
 
 use geometry::{INDICES, SEED, TRIANGLE, camera_x, placement};
 use sashiko_renderer::{
+    PipelineResult,
     material::{AlphaMode, Materials, PbrParams, UnlitParams},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject,
-        RendererSetup, SceneAssets, SceneInput, SceneRenderer, StandardConfig, StandardPipeline,
-        StandardViewTimings, ViewId,
+        AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput, SceneRenderer,
+        StandardConfig, StandardPipeline, StandardViewTimings,
     },
-    unlit_forward::{IDENTITY, Vertex},
+    scene::RenderObject,
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{
     graph::{ImageDesc, PassHandle, RasterBuildMetrics},

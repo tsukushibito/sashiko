@@ -2,8 +2,8 @@
 
 use std::{num::NonZeroUsize, time::Duration};
 
+use sashiko_renderer::passes::pbr::add_shadow_pass;
 use sashiko_renderer::pbr::{CASCADE_COUNT, ShadowHistory, ShadowHistoryError, ShadowKey};
-use sashiko_renderer::pbr_forward::add_shadow_pass;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{GraphCapacity, GraphPool, ImageDesc},

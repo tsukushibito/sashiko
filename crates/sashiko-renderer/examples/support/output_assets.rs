@@ -1,7 +1,7 @@
 use sashiko_renderer::{
+    PipelineResult,
     core::runtime::RuntimeConfig,
     passes::output::{OutputFragment, OutputPrograms, SdrOutput},
-    pipeline::PipelineResult,
 };
 
 pub fn load(config: RuntimeConfig, output: SdrOutput) -> PipelineResult<OutputPrograms> {

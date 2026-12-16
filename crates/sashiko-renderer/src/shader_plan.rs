@@ -7,19 +7,19 @@ use crate::{
         bloom::Bloom,
         froxel::{FroxelPrograms, FroxelSettings, MAX_FOG_VOLUMES},
         output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
-        pbr::{ForwardPass, PbrShaderAssets},
+        pbr::{
+            ForwardPass, PbrShaderAssets, deferred::DeferredPrograms, forward_plus::TileCulling,
+        },
+        picking::PickPrograms,
         post::{PostProcessProfile, PostProcessSettings, PostProcessVolume},
         temporal::{self, TemporalPrograms},
         virtual_shadow::VirtualShadowPrograms,
         visibility::VisibilityProgram,
         vt::FeedbackProgram,
     },
-    pbr::{CameraStorage, Config, SceneLimits, ShadowSettings},
-    pbr_deferred::passes::DeferredPrograms,
-    pbr_forward_plus::TileCulling,
-    picking::PickPrograms,
-    pipeline::{GeometryPipeline, GeometryPrograms, Technique},
+    pbr::{SceneLimits, ShadowSettings},
     shader_assets::{FROXEL_VFX_MODULES, ShaderFormat, VFX_MODULES, reviewed_digest},
+    techniques::{CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, Technique},
     world::WorldPrograms,
 };
 use serde::Deserialize;
@@ -92,7 +92,7 @@ impl GeometrySettings {
             }
             let pipeline = GeometryPipeline::new(
                 programs,
-                Config {
+                PbrConfig {
                     shader_assets: Default::default(),
                     extent: [16, 16],
                     clear_color: [0.; 4],

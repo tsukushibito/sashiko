@@ -1,164 +1,12 @@
 //! Inputs borrowed from the application.
-use super::{Bounds, Environment, LocalLight, Sun, Transform};
+use super::{Bounds, Environment, LocalLight, LocalLights, Sun};
 use crate::{
-    material::{MaterialHandle, Materials},
-    mesh::{MeshHandle, Meshes},
+    material::Materials,
+    mesh::{MeshStreams, Meshes},
+    scene::{RenderObject, SceneGeometry},
 };
 use sashiko_renderer_core::graph::{Graph, GraphError};
 
-/// A nonempty triangle-list range starting at an index in the registered mesh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MeshIndexRange {
-    first: u32,
-    count: u32,
-}
-
-impl MeshIndexRange {
-    pub fn new(range: std::ops::Range<u32>) -> Result<Self, GraphError> {
-        let count = range
-            .end
-            .checked_sub(range.start)
-            .filter(|count| *count > 0 && count.is_multiple_of(3))
-            .ok_or_else(|| {
-                GraphError::invalid_input("submesh must select one or more complete triangles")
-            })?;
-        Ok(Self {
-            first: range.start,
-            count,
-        })
-    }
-
-    pub fn indices(self) -> std::ops::Range<u32> {
-        self.first..self.first + self.count
-    }
-}
-
-/// Surface lighting is valid for the mesh and world pose used by the baker.
-#[derive(Clone, Copy, Debug)]
-pub struct StaticPlacement {
-    id: u32,
-    mesh: MeshHandle,
-    transform: Transform,
-}
-/// Select the mesh-space proxy asset once per instance, independently of the visible LOD.
-#[derive(Clone, Copy, Debug, Default)]
-pub enum IndirectShadowSource {
-    #[default]
-    Mesh,
-    Disabled,
-    Model {
-        mesh: MeshHandle,
-        pose: Option<crate::mesh::SkinPoseId>,
-    },
-}
-/// Geometry and material selection, independent of any frame Graph or camera.
-#[derive(Clone, Copy, Debug)]
-pub struct RenderObject {
-    /// Instance-local optical controls for skin and eyes. Other surfaces ignore these.
-    pub character: crate::material::CharacterControls,
-    pub mesh: MeshHandle,
-    /// Stable, per-view identity for moving opaque or masked triangles.
-    pub motion: Option<crate::passes::temporal::MotionId>,
-    pub lightmap: Option<StaticPlacement>,
-    pub material: MaterialHandle,
-    /// Optional independent joint pose of this mesh.
-    pub pose: Option<crate::mesh::SkinPoseId>,
-    /// Optional submesh in the shared index buffer.
-    pub index_range: Option<MeshIndexRange>,
-    pub transform: Transform,
-    pub sort_center: Option<[f32; 3]>,
-    pub tint: [f32; 4],
-    /// Set false for a shadow-only mesh LOD in standard camera passes.
-    pub camera_visible: bool,
-    pub casts_shadow: bool,
-    /// Defaults to this mesh's proxies, independently of direct-light shadow casting.
-    pub indirect_shadow_source: IndirectShadowSource,
-}
-impl RenderObject {
-    pub fn new(mesh: MeshHandle, material: MaterialHandle) -> Self {
-        Self {
-            character: Default::default(),
-            mesh,
-            motion: None,
-            lightmap: None,
-            material,
-            pose: None,
-            index_range: None,
-            transform: Transform::IDENTITY,
-            sort_center: None,
-            camera_visible: true,
-            casts_shadow: true,
-            indirect_shadow_source: IndirectShadowSource::Mesh,
-            tint: [1.; 4],
-        }
-    }
-    #[must_use]
-    pub fn with_motion(mut self, id: crate::passes::temporal::MotionId) -> Self {
-        self.motion = Some(id);
-        self
-    }
-    pub(crate) fn shadow_source(&self) -> Option<(MeshHandle, Option<crate::mesh::SkinPoseId>)> {
-        match self.indirect_shadow_source {
-            IndirectShadowSource::Mesh => Some((self.mesh, self.pose)),
-            IndirectShadowSource::Disabled => None,
-            IndirectShadowSource::Model { mesh, pose } => Some((mesh, pose)),
-        }
-    }
-    /// Associate this mesh at its current transform with a stable baked placement.
-    #[must_use]
-    pub fn with_lightmap(mut self, placement: u32) -> Self {
-        self.lightmap = Some(StaticPlacement {
-            id: placement,
-            mesh: self.mesh,
-            transform: self.transform,
-        });
-        self
-    }
-    pub(crate) fn placement(&self) -> Option<u32> {
-        self.lightmap
-            .filter(|p| p.mesh == self.mesh && p.transform == self.transform && self.pose.is_none())
-            .map(|p| p.id)
-    }
-    /// Share a vertex/index allocation across several objects or material slots.
-    /// Whole-mesh bounds conservatively bound the selected submesh.
-    pub fn with_index_range(mut self, range: std::ops::Range<u32>) -> Result<Self, GraphError> {
-        self.index_range = Some(MeshIndexRange::new(range)?);
-        Ok(self)
-    }
-
-    /// Import the drawable mesh revision and select this object's index range.
-    pub fn import_mesh(
-        &self,
-        graph: &mut Graph,
-        meshes: &Meshes,
-    ) -> Result<super::Mesh, GraphError> {
-        if self.pose.is_some() {
-            return Err(GraphError::invalid_input(
-                "import a posed object through its recorded scene input",
-            ));
-        }
-        self.select_range(meshes.import(graph, self.mesh)?)
-    }
-
-    pub(super) fn select_range(&self, mut mesh: super::Mesh) -> Result<super::Mesh, GraphError> {
-        if let Some(range) = self.index_range {
-            if range.indices().end > mesh.index_count {
-                return Err(GraphError::invalid_input(
-                    "submesh exceeds the drawable index buffer",
-                ));
-            }
-            mesh.first_index = range.first;
-            mesh.index_count = range.count;
-        }
-        Ok(mesh)
-    }
-
-    #[must_use]
-    pub fn with_transform(mut self, transform: Transform) -> Self {
-        self.transform = transform;
-        self
-    }
-}
 /// Registered lighting textures shared across cameras and frame Graphs.
 pub struct EnvironmentMaps {
     pub irradiance: sashiko_renderer_core::graph::ImportImage,
@@ -368,7 +216,7 @@ pub struct SceneInput<'a> {
     pub meshes: &'a Meshes,
     pub materials: &'a Materials,
     pub objects: &'a [RenderObject],
-    pub lights: &'a [LocalLight],
+    pub lights: LocalLights<'a>,
     /// Directional light for standard shading. Defaults to zero radiance.
     pub sun: Sun,
     /// World bounds for conservative culling and fitting directional shadows.
@@ -394,7 +242,7 @@ impl<'a> SceneInput<'a> {
             meshes,
             materials,
             objects,
-            lights: &[],
+            lights: LocalLights::default(),
             sun: Sun::OFF,
             bounds: None,
             environment: None,
@@ -424,32 +272,16 @@ impl<'a> SceneInput<'a> {
         });
         self
     }
-    /// Resolve this frame's posed vertices and the object's selected index range.
-    /// All camera and shadow passes reference the same uploaded pose revision.
-    pub fn import_mesh(
-        &self,
-        graph: &mut Graph,
-        object: &RenderObject,
-    ) -> Result<super::Mesh, GraphError> {
-        let Some(id) = object.pose else {
-            return object.import_mesh(graph, self.meshes);
-        };
-        let posed = self.pose_stream(graph, id, object.mesh)?;
-        object.select_range(
-            self.meshes
-                .import_geometry(graph, object.mesh, Some(posed))?,
-        )
-    }
-    pub(crate) fn pose_stream(
-        &self,
-        graph: &mut Graph,
-        id: crate::mesh::SkinPoseId,
-        mesh: MeshHandle,
-    ) -> Result<crate::mesh::PosedStream, GraphError> {
-        self.poses
-            .ok_or_else(|| GraphError::invalid_input("record the scene's poses before drawing"))?
-            .borrow_mut()
-            .record(graph, self.meshes, id, mesh)
+    /// Borrow only the geometry inputs, including the active frame's pose cache.
+    pub fn geometry(&self) -> SceneGeometry<'a> {
+        SceneGeometry {
+            streams: MeshStreams {
+                meshes: self.meshes,
+                poses: self.poses,
+            },
+            materials: self.materials,
+            objects: self.objects,
+        }
     }
     #[must_use]
     pub fn with_sun(mut self, sun: Sun) -> Self {
@@ -465,7 +297,7 @@ impl<'a> SceneInput<'a> {
 
     #[must_use]
     pub fn with_lights(mut self, lights: &'a [LocalLight]) -> Self {
-        self.lights = lights;
+        self.lights = LocalLights::new(lights);
         self
     }
 }

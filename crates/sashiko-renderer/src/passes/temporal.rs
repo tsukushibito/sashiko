@@ -16,7 +16,6 @@ mod atmosphere;
 mod atmosphere_gpu;
 #[allow(unsafe_code)]
 mod geometry;
-pub use geometry::MotionId;
 mod history;
 #[allow(unsafe_code)]
 mod kernels;
@@ -24,6 +23,14 @@ mod programs;
 mod sampling;
 pub use atmosphere::{Atmosphere, CloudLayer};
 pub(crate) use history::History;
+
+/// Current camera geometry plus optional world motion, both on this graph.
+#[derive(Clone, Copy)]
+pub(crate) struct MotionSources<'a> {
+    pub geometry: crate::scene::SceneGeometry<'a>,
+    pub world: Option<crate::world::Draw<'a>>,
+}
+
 pub use history::MAX_MOTION_VOLUMES;
 pub use programs::{DOWNSAMPLE_MODULE, MOTION_MODULE, TemporalPrograms};
 pub use sampling::TemporalJitter;

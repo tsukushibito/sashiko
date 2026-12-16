@@ -8,10 +8,10 @@ use sashiko_asset::{
     },
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::graph::ImageDesc,
-    pbr::{LightmapPage, PbrVertex, SurfaceLightmapIndex},
-    pipeline::{CameraView, PipelineResult, Sun},
-    unlit_forward::IDENTITY,
+    pbr::{LightmapPage, PbrVertex, Sun, SurfaceLightmapIndex},
+    view::{CameraView, IDENTITY},
 };
 use std::sync::Arc;
 

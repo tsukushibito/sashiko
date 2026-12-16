@@ -26,7 +26,7 @@ mod compute_fixture;
 #[path = "../fixtures/standard_fixture.rs"]
 mod standard_fixture;
 
-use sashiko_renderer::{passes, unlit_forward};
+use sashiko_renderer::{passes, techniques::unlit};
 use sashiko_renderer_core::graph::{
     Attachment, Binding, BindingResource, BufferDesc, CompiledGraph, Graph, GraphCapacity,
     GraphPool, ImageDesc, ImageHandle, LoadOp, PassHandle, RasterAttachments, RasterDraw,
@@ -254,12 +254,12 @@ fn prepass_continuations(graph: &mut Graph, quad: RasterDraw, expected: &mut Vec
 }
 
 fn standard_recipes(graph: &mut Graph, quad: RasterDraw, expected: &mut Vec<Expected>) {
-    let config = unlit_forward::ForwardConfig {
+    let config = unlit::ForwardConfig {
         color: ImageDesc::rgba8(4, 4),
         clear_color: [1.0, 0.0, 0.0, 1.0],
         depth: false,
     };
-    let empty = unlit_forward::forward(
+    let empty = unlit::forward(
         graph,
         "standard empty",
         std::iter::empty::<RasterDraw>(),
@@ -273,7 +273,7 @@ fn standard_recipes(graph: &mut Graph, quad: RasterDraw, expected: &mut Vec<Expe
         "standard empty clear",
         pixels(|_, _| [255, 0, 0, 255]),
     ));
-    let scene = unlit_forward::forward(
+    let scene = unlit::forward(
         graph,
         "standard forward",
         [placed(quad, false, 0.5, [1.0, 0.0, 0.0, 1.0])],
@@ -292,11 +292,11 @@ fn standard_recipes(graph: &mut Graph, quad: RasterDraw, expected: &mut Vec<Expe
         "standard two-node post",
         pixels(|_, _| [255, 0, 0, 255]),
     ));
-    let hdr = unlit_forward::forward(
+    let hdr = unlit::forward(
         graph,
         "standard HDR",
         [placed(quad, false, 0.5, [2.0, -0.5, 0.25, 1.0])],
-        unlit_forward::ForwardConfig {
+        unlit::ForwardConfig {
             color: ImageDesc::rgba16_float(4, 4),
             ..config
         },

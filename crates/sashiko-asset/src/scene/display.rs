@@ -2,6 +2,7 @@ use super::{FilmProjection, InfiniteSky, PerspectiveView};
 use crate::{BlobRef, ObjectStore};
 use glam::{Mat4, Vec3};
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::ImageDesc,
         runtime::{ManagedImage, Runtime},
@@ -10,10 +11,9 @@ use sashiko_renderer::{
     mesh::Meshes,
     passes::output::FilmOutput,
     pbr::{Bounds, Projection, Sun, ViewInput},
-    pipeline::{
-        AssetPreparation, CameraView, EnvironmentMaps, PipelineResult, RenderObject, SceneAssets,
-        SceneInput, ViewId,
-    },
+    pipeline::{AssetPreparation, EnvironmentMaps, SceneAssets, SceneInput},
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 use std::{collections::HashMap, path::Path};
 

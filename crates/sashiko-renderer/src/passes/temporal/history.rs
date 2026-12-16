@@ -1,7 +1,7 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
 use crate::passes::post::CameraMotion;
-use crate::{inverse::Inverse, pbr::Transform, pipeline::PipelineResult};
+use crate::{PipelineResult, inverse::Inverse, pbr::Transform};
 use sashiko_renderer_core::{
     graph::ImportImage,
     runtime::{FrameSubmission, Runtime},
@@ -228,10 +228,10 @@ impl History {
         views: (ViewInput, Option<ViewInput>),
         sky: Option<[[f32; 4]; 8]>,
         depth: ImageHandle,
-        images: (ImageHandle, Option<crate::pipeline::SceneInput<'_>>),
+        images: (ImageHandle, Option<MotionSources<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
         let (view, previous) = views;
-        let (hdr, geometry) = images;
+        let (hdr, sources) = images;
         let desc = g.image_desc(hdr)?;
         let mut rows = self.constants(view, previous, sky)?;
         if programs.resolve.is_none() {
@@ -269,17 +269,17 @@ impl History {
                 image(1, 1, scene)?,
             ],
         )?;
-        if let (Some(prog), Some(input)) = (&programs.geometry, geometry) {
+        if let (Some(prog), Some(input)) = (&programs.geometry, sources) {
             self.geometry.record(
                 g,
                 prog,
-                input,
+                input.geometry,
                 (view, previous.filter(|_| rows[9][0] > 0.)),
                 depth,
                 velocity,
             )?;
         }
-        if let Some(world) = geometry.and_then(|input| input.world)
+        if let Some(world) = sources.and_then(|input| input.world)
             && let Some(previous) = previous.filter(|_| rows[9][0] > 0.)
         {
             world.motion(g, previous, depth, velocity)?;

@@ -1,9 +1,9 @@
 use crate::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
+    PipelineResult as Result,
     mesh::{MeshData, ShadowPartition},
     pbr::{PbrVertex, Transform},
-    pipeline::PipelineResult as Result,
 };
 use std::{
     f32::consts::{PI, TAU},

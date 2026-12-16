@@ -1,6 +1,6 @@
 //! Preparation and reuse of the standard PBR fallback images.
 
-pub use native::DefaultResourceError;
+use crate::{AssetPrepareError, material::MaterialTextures};
 use sashiko_renderer_core::graph::{GraphCapacity, GraphPool, ImageHandle};
 use sashiko_renderer_core::runtime::{ExecutionError, FrameId, Runtime};
 use sashiko_renderer_core::{
@@ -9,7 +9,7 @@ use sashiko_renderer_core::{
 };
 
 use super::{
-    Config, Environment, MaterialTextures, UnshadowedView,
+    Environment, UnshadowedView,
     unshadowed::{NAME as SHADOW_NAME, desc as shadow_desc},
 };
 
@@ -49,7 +49,7 @@ fn material_descriptions() -> [ImageDesc; 5] {
 }
 
 /// Which images to share across standard PBR views. Use
-/// [`Self::for_recipe`] for scenes using the standard material or IBL defaults.
+/// [`crate::techniques::PbrConfig::defaults`] for scenes using the standard material or IBL defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Defaults {
     /// Fallback material maps and a disabled IBL environment.
@@ -61,14 +61,6 @@ pub enum Defaults {
 }
 
 impl Defaults {
-    pub const fn for_recipe(config: &Config) -> Self {
-        if config.shadows.is_some() {
-            Self::Materials
-        } else {
-            Self::MaterialsAndUnshadowed
-        }
-    }
-
     const fn materials(self) -> bool {
         matches!(self, Self::Materials | Self::MaterialsAndUnshadowed)
     }
@@ -185,17 +177,14 @@ pub struct DefaultViews {
 }
 
 impl DefaultViews {
-    /// Fill missing maps. Provided views must belong to the current Graph.
-    pub fn material_textures(
-        self,
-        textures: MaterialTextures<Option<ImageView>>,
-    ) -> Result<MaterialTextures, GraphError> {
-        let [white, normal, orm, _, _] = self.material_maps()?;
-        Ok(MaterialTextures {
-            base_color: textures.base_color.unwrap_or(white),
-            normal: textures.normal.unwrap_or(normal),
-            orm: textures.orm.unwrap_or(orm),
-            emissive: textures.emissive.unwrap_or(white),
+    /// Material fallback views, when this selection includes material maps.
+    pub fn material_textures(self) -> Option<MaterialTextures> {
+        let [white, normal, orm, _, _] = self.materials?;
+        Some(MaterialTextures {
+            base_color: white,
+            normal,
+            orm,
+            emissive: white,
         })
     }
 
@@ -259,7 +248,7 @@ impl PreparedDefaults {
     pub fn initialize(
         &self,
         runtime: &mut Runtime,
-    ) -> Result<(DefaultResources, FrameId), DefaultResourceError> {
+    ) -> Result<(DefaultResources, FrameId), AssetPrepareError> {
         let mut pool = GraphPool::new(upload_graph_capacity(self.0), 1)?;
         let mut graph = pool.begin()?;
         let views = self.0.upload(&mut graph)?;
@@ -376,48 +365,6 @@ fn upload_graph_capacity(selection: Defaults) -> GraphCapacity {
     }
 }
 
-mod native {
-    use super::{ExecutionError, GraphError};
-    use std::{error::Error, fmt};
-
-    /// Failure to build or submit the startup upload Graph for PBR defaults.
-    #[derive(Debug)]
-    pub enum DefaultResourceError {
-        Graph(GraphError),
-        Execution(ExecutionError),
-    }
-
-    impl fmt::Display for DefaultResourceError {
-        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            match self {
-                Self::Graph(error) => error.fmt(formatter),
-                Self::Execution(error) => error.fmt(formatter),
-            }
-        }
-    }
-
-    impl Error for DefaultResourceError {
-        fn source(&self) -> Option<&(dyn Error + 'static)> {
-            match self {
-                Self::Graph(error) => Some(error),
-                Self::Execution(error) => Some(error),
-            }
-        }
-    }
-
-    impl From<GraphError> for DefaultResourceError {
-        fn from(error: GraphError) -> Self {
-            Self::Graph(error)
-        }
-    }
-
-    impl From<ExecutionError> for DefaultResourceError {
-        fn from(error: ExecutionError) -> Self {
-            Self::Execution(error)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,9 +375,7 @@ mod tests {
         let mut pool = GraphPool::new(upload_graph_capacity(selection), 1).unwrap();
         let mut graph = pool.begin().unwrap();
         let views = selection.upload(&mut graph).unwrap();
-        let textures = views
-            .material_textures(MaterialTextures::default())
-            .unwrap();
+        let textures = views.material_textures().unwrap();
         let MaterialTextures {
             base_color: white,
             normal,
@@ -440,12 +385,12 @@ mod tests {
         assert_eq!(white, emissive);
         assert_ne!(normal, orm);
         assert_eq!(
-            views
-                .material_textures(MaterialTextures {
-                    orm: Some(normal),
-                    ..Default::default()
-                })
-                .unwrap(),
+            MaterialTextures {
+                orm: Some(normal),
+                ..Default::default()
+            }
+            .resolve(views.material_textures())
+            .unwrap(),
             MaterialTextures {
                 orm: normal,
                 ..textures
@@ -494,7 +439,7 @@ mod tests {
         let mut pool = GraphPool::new(limits, 1).unwrap();
         let mut graph = pool.begin().unwrap();
         let view = resources.import(&mut graph).unwrap();
-        let textures = view.material_textures(MaterialTextures::default()).unwrap();
+        let textures = view.material_textures().unwrap();
         let readback = graph
             .readback_image("Default normal", textures.normal.image())
             .unwrap();

@@ -1,16 +1,15 @@
 use sashiko_renderer::{
     material::{
-        AlphaMode, MaterialDefinition, MaterialFactors, Materials, Parameter, PbrParams,
-        UnlitParams, Value,
+        AlphaMode, MaterialDefinition, MaterialFactors, MaterialUniform, Materials, Parameter,
+        PbrParams, UnlitParams, Value,
     },
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     model::LodSelection,
     pbr,
-    pipeline::{
-        CameraView, GeometryPrograms, RenderObject, SceneInput, StandardConfig, StandardPipeline,
-        ViewId, ViewRenderer,
-    },
-    unlit_forward::{self, IDENTITY},
+    pipeline::{SceneInput, StandardConfig, StandardPipeline, ViewRenderer},
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -51,7 +50,7 @@ fn quad(pbr: bool, baked: Option<f32>) -> Result<MeshData> {
         Ok(MeshData::pbr(&vertices, &indices)?)
     } else {
         Ok(MeshData::unlit(
-            &points.map(|position| unlit_forward::Vertex {
+            &points.map(|position| Vertex {
                 position,
                 color: [1.; 4],
             }),
@@ -72,7 +71,7 @@ fn leaf_card() -> Result<MeshData> {
     Ok(MeshData::pbr(&vertices, &[0, 1, 2, 2, 0, 3])?)
 }
 
-fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
+fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     let opaque = toon(config, false)?;
     let blend = toon(config, true)?;
     let slot = |name: &str, group, binding, default| Parameter::Binding {
@@ -139,7 +138,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         programs,
         StandardConfig {
             shader_assets: shaders.clone(),
-            depth_prepass: technique != pbr::Technique::Forward,
+            depth_prepass: technique != Technique::Forward,
             batch_instances: true,
             front_to_back: true,
             shadow_front_to_back: true,
@@ -148,7 +147,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             fxaa: false,
             extent: [32, 16],
             clear_color: [0.; 4],
-            shadows: (technique == pbr::Technique::Deferred).then_some(pbr::ShadowSettings {
+            shadows: (technique == Technique::Deferred).then_some(pbr::ShadowSettings {
                 resolution: 32,
                 ..Default::default()
             }),
@@ -166,12 +165,12 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             max_shadow_casters: 1,
             // The Forward+ readback draws two adjacent LODs at different
             // depths. The other techniques still exercise a single slot.
-            max_transforms: 1 + usize::from(technique == pbr::Technique::ForwardPlus),
+            max_transforms: 1 + usize::from(technique == Technique::ForwardPlus),
         },
         &[opaque, blend, textured.clone()],
     )?;
     // Deferred also exercises the shadow histories with parallel object classification.
-    if technique == pbr::Technique::Deferred {
+    if technique == Technique::Deferred {
         standard.set_scene_jobs(
             sashiko_jobs::JobSystem::new(4.try_into().unwrap())?.into(),
             NonZeroUsize::MIN,
@@ -334,7 +333,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         let mut recording = scene.begin_frame(&mut pool)?;
         let input = recording.bind_scene(group, input)?;
         let mut before_forward = None;
-        if technique == pbr::Technique::Deferred {
+        if technique == Technique::Deferred {
             recording.draw_view_with_gbuffer(input, &view, |g, b| {
                 before_forward = Some(g.readback_image("PBR depth", b.depth)?);
                 Ok(())
@@ -344,7 +343,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
         };
         let output = recording.standard_output(view.id).unwrap();
         assert_eq!(output.reused_rectangle_shadows(), Some(index >= 2));
-        if technique == pbr::Technique::Deferred && index >= 2 {
+        if technique == Technique::Deferred && index >= 2 {
             assert_eq!(output.reused_shadows(), Some([true; 4]));
         }
         let images = output.scene;
@@ -553,7 +552,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             "transmission {backlit:?}"
         );
     }
-    if technique == pbr::Technique::ForwardPlus {
+    if technique == Technique::ForwardPlus {
         // A missing discard in the prepass punches black holes in the rear
         // surface. Verify both the visible color and the stored camera depth.
         let at = |z| pbr::Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., z]]);
@@ -635,7 +634,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             }
         }
     }
-    if technique == pbr::Technique::Forward {
+    if technique == Technique::Forward {
         let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(pbr::Transform::new([
             [0.5, 0., 0., 0.],
             [0., 0.5, 0., 0.],
@@ -731,9 +730,9 @@ fn draw_after_resize(
 #[ignore = "requires real Vulkan GPU"]
 fn vulkan_mixed_materials() -> Result<()> {
     for t in [
-        pbr::Technique::Forward,
-        pbr::Technique::ForwardPlus,
-        pbr::Technique::Deferred,
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
     ] {
         check(RuntimeConfig::Vulkan(Default::default()), t)?
     }
@@ -744,9 +743,9 @@ fn vulkan_mixed_materials() -> Result<()> {
 #[ignore = "requires real D3D12 GPU"]
 fn d3d12_mixed_materials() -> Result<()> {
     for t in [
-        pbr::Technique::Forward,
-        pbr::Technique::ForwardPlus,
-        pbr::Technique::Deferred,
+        Technique::Forward,
+        Technique::ForwardPlus,
+        Technique::Deferred,
     ] {
         check(RuntimeConfig::D3D12(Default::default()), t)?
     }
@@ -761,7 +760,7 @@ fn residency(config: RuntimeConfig) -> Result<()> {
     for i in 0..100 {
         handles.push(materials.create_pbr(PbrParams::color([i as f32 / 100., 0., 0., 1.]))?);
     }
-    let desc = pbr::MaterialUniform::DESC;
+    let desc = MaterialUniform::DESC;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     prep.reserve_buffer(desc, 101)?;
     let mut runtime = Runtime::new(

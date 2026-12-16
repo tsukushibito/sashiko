@@ -1,9 +1,10 @@
 //! Shared model geometry, material slots, and per-view level of detail.
 use crate::{
     material::MaterialHandle,
-    mesh::{MeshHandle, SkinPoseId},
+    mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
     pbr::{Bounds, Transform},
-    pipeline::{CameraView, MeshIndexRange, RenderObject},
+    scene::RenderObject,
+    view::CameraView,
 };
 use sashiko_renderer_core::graph::GraphError;
 use std::{collections::HashMap, sync::Arc};
@@ -142,12 +143,12 @@ impl ModelInstance {
         let mut object = RenderObject::new(part.mesh, material).with_transform(self.transform);
         let source = self.model.lods[0].parts[0].mesh;
         object.indirect_shadow_source = if owns_shadow {
-            crate::pipeline::IndirectShadowSource::Model {
+            crate::scene::IndirectShadowSource::Model {
                 mesh: source,
                 pose: self.poses.get(&source).copied(),
             }
         } else {
-            crate::pipeline::IndirectShadowSource::Disabled
+            crate::scene::IndirectShadowSource::Disabled
         };
         object.index_range = part.indices;
         object.pose = self.poses.get(&part.mesh).copied();
@@ -231,8 +232,8 @@ mod tests {
         material::{Materials, PbrParams},
         mesh::{MeshCapacity, MeshData, Meshes},
         pbr::{PbrVertex, Projection, ShadowCapsule, ShadowProxy, ViewInput},
-        pipeline::{SceneAssets, ViewId},
-        unlit_forward::IDENTITY,
+        pipeline::SceneAssets,
+        view::{IDENTITY, ViewId},
     };
 
     #[test]

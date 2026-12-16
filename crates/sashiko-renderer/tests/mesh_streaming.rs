@@ -5,9 +5,8 @@ mod validation;
 
 use sashiko_renderer::{
     material::{Materials, UnlitParams},
-    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
-    pipeline::RenderObject,
-    unlit_forward::Vertex,
+    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, unlit::Vertex},
+    scene::RenderObject,
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -62,7 +61,7 @@ fn first_coordinate(
     object: RenderObject,
 ) -> Result<f32> {
     let mut graph = pool.begin()?;
-    let selected = object.import_mesh(&mut graph, meshes)?;
+    let selected = object.import_mesh(&mut graph, meshes.streams())?;
     assert_eq!((selected.first_index, selected.index_count), (3, 3));
     assert!(
         graph

@@ -1,7 +1,7 @@
 //! Tie a cooked scene to the viewer's backend, output and camera programs.
 use sashiko_asset::scene::{DisplayScene, SceneLoad, SceneShaders};
 use sashiko_renderer::{
-    Frame, Renderer,
+    Frame, PipelineResult, Renderer,
     core::runtime::{Runtime, RuntimeConfig},
     passes::{
         output::{
@@ -11,8 +11,9 @@ use sashiko_renderer::{
         pbr::PbrShaderAssets,
         virtual_shadow::VirtualShadowPrograms,
     },
-    pipeline::{GeometryPrograms, PipelineResult, SceneAssets, StandardConfig, Technique},
+    pipeline::{SceneAssets, StandardConfig},
     shader_assets::ShaderFormat,
+    techniques::{GeometryPrograms, Technique},
 };
 use std::path::Path;
 

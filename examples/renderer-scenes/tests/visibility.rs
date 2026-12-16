@@ -6,16 +6,16 @@ use sashiko_asset::{
     scene::{FilmProjection, SceneLoad, ScenePackage, SceneSpatialIndex},
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::ImageDesc,
         runtime::{RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
-    picking::{PickPass, PickPrograms},
-    pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneRenderer,
-        StandardConfig,
-    },
+    passes::picking::PickPrograms,
+    pipeline::{CameraGroup, RendererSetup, SceneRenderer, StandardConfig},
+    techniques::GeometryPrograms,
+    view::CameraView,
 };
 use std::time::Duration;
 
@@ -52,7 +52,7 @@ fn read_planes(
         &read(PickPrograms::VERTEX)?,
         &read(PickPrograms::FRAGMENT)?,
     )?;
-    let mut pick = PickPass::prepare(&mut plan, camera.extent, max, 0, programs)?;
+    let mut pick = plan.prepare_picking(camera.extent, max, 0, programs)?;
     const NAMES: [&str; 6] = [
         "placement IDs",
         "camera depth",
@@ -81,8 +81,10 @@ fn read_planes(
     let mut frame = renderer.begin_frame()?;
     frame.draw_scene(&camera, scene.input())?;
     let images = frame.standard_output(camera.id).unwrap().scene;
-    let ids = pick
-        .record(&mut frame, &camera, scene.input(), ids)?
+    let ids = frame
+        .with_geometry(scene.input(), |graph, geometry| {
+            pick.record(graph, &camera, geometry, ids)
+        })?
         .image();
     let [a, b, c, d] = images
         .shadows

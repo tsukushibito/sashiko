@@ -6,7 +6,7 @@ use sashiko::asset::{
 };
 use sashiko::math::Vec3;
 use sashiko_renderer::{
-    Frame, WindowRenderer, WindowRendererConfig,
+    Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::{
         graph::ImageDesc,
@@ -23,10 +23,9 @@ use sashiko_renderer::{
         temporal,
     },
     pbr::{Bounds, ShadowSettings, Sun, Transform},
-    pipeline::{
-        AssetPreparation, CameraView, EnvironmentMaps, PipelineResult as Result, RenderObject,
-        SceneAssets, SceneInput, StandardConfig,
-    },
+    pipeline::{AssetPreparation, EnvironmentMaps, SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
+    view::CameraView,
 };
 use sashiko_vegetation::cooked::{TreeMap, herb as herb_catalog};
 use std::{

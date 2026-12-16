@@ -1,7 +1,7 @@
 use sashiko_renderer::{
+    PipelineResult,
     core::runtime::RuntimeConfig,
     passes::output::{DisplayPrograms, ToneCurve},
-    pipeline::PipelineResult,
 };
 
 pub fn neutral(config: RuntimeConfig) -> PipelineResult<DisplayPrograms> {

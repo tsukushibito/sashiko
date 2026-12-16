@@ -1,31 +1,15 @@
 //! Public contract for independently implemented camera pipelines.
-use super::{RenderObject, SceneInput, ViewInput};
+use super::{RenderObject, SceneInput};
+use crate::{
+    PipelineResult,
+    view::{CameraView, ViewImages},
+};
 use sashiko_renderer_core::runtime::{FrameId, FrameSubmission, Runtime};
 use sashiko_renderer_core::{
     capacity::Preparation,
-    graph::{Graph, GraphError, ImageHandle},
+    graph::{Graph, GraphError},
 };
-use std::{error::Error, num::NonZeroUsize};
-
-pub type PipelineResult<T> = Result<T, Box<dyn Error>>;
-
-/// Stable application identity. Register at camera creation and remove at destruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ViewId(pub u64);
-
-#[derive(Clone, Copy)]
-pub struct CameraView {
-    pub id: ViewId,
-    pub extent: [u32; 2],
-    pub camera: ViewInput,
-}
-
-/// Graph-local scene-linear Rec.709, single-sample RGBA16F and optional D32.
-#[derive(Clone, Copy)]
-pub struct ViewImages {
-    pub color: ImageHandle,
-    pub depth: Option<ImageHandle>,
-}
+use std::num::NonZeroUsize;
 
 /// Pairings and revisions checked for this pipeline type by the frame driver.
 pub struct PreparedScene<'a, P: ?Sized> {

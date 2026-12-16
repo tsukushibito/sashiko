@@ -5,6 +5,7 @@ use crate::{
 };
 use glam::Vec3;
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::{BufferDesc, ImageDesc},
         program::SamplerDescriptor,
@@ -13,10 +14,8 @@ use sashiko_renderer::{
     material::{MaterialHandle, MaterialTextures, PbrParams},
     mesh::{MeshData, MeshHandle},
     pbr::Bounds,
-    pipeline::{
-        AssetCandidate, AssetPreparation, PipelineResult, RenderObject, RetireAssets, SceneAssets,
-        UploadBudget,
-    },
+    pipeline::{AssetCandidate, AssetPreparation, RetireAssets, SceneAssets, UploadBudget},
+    scene::RenderObject,
 };
 use std::{
     collections::HashMap,
@@ -169,7 +168,7 @@ fn decode(
         let mut buffers = vec![
             BufferDesc {
                 size: blob.vertices.len() as u64
-                    * sashiko_renderer::passes::pbr::VERTEX_BYTES as u64,
+                    * u64::from(sashiko_renderer::pbr::PbrVertex::STRIDE),
             },
             BufferDesc {
                 size: blob.indices.len() as u64 * 4,
@@ -631,11 +630,11 @@ impl Stream {
                         buffers.extend_from_slice(&r.buffers);
 
                         buffers.push(BufferDesc {
-                            size: sashiko_renderer::passes::pbr::MATERIAL_BYTES as u64,
+                            size: sashiko_renderer::material::MATERIAL_BYTES as u64,
                         });
                     }
                     buffers.push(BufferDesc {
-                        size: sashiko_renderer::passes::pbr::MATERIAL_BYTES as u64,
+                        size: sashiko_renderer::material::MATERIAL_BYTES as u64,
                     });
                     images.extend(
                         self.textures

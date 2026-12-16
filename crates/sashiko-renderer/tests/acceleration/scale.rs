@@ -82,7 +82,7 @@ fn measure(format: ShaderFormat) -> Result<()> {
         moving.transform[2][3] = (step % 2) as f32;
         manager.scene.update(id, moving)?;
         let mut g = pool.begin()?;
-        let view = manager.record(&mut g, &meshes, [0.; 3])?.unwrap();
+        let view = manager.record(&mut g, meshes.streams(), [0.; 3])?.unwrap();
         sample.record = start.elapsed();
         let program = match &mut query {
             Some(p) => {

@@ -1,7 +1,9 @@
 //! Standard Bloom composed with uploaded HDR and scene rendering through Graph.
 
-use sashiko_renderer::passes::bloom::{Bloom, PreparedBloom};
-use sashiko_renderer::unlit_forward::{ForwardConfig, forward};
+use sashiko_renderer::{
+    passes::bloom::{Bloom, PreparedBloom},
+    techniques::unlit::{ForwardConfig, forward},
+};
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation};
 use sashiko_renderer_core::graph::{
     CompiledGraph, GraphCapacity, GraphPool, ImageDesc, PassHandle,

@@ -4,13 +4,16 @@ use sashiko_asset::{
     vt::{LightmapTiles, PageFormat, Residency, TextureChoice},
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::graph::ImageDesc,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{PbrVertex, SurfaceLightmapIndex, SurfacePageRecord},
+    pbr::{PbrVertex, Projection, Sun, SurfaceLightmapIndex, SurfacePageRecord, ViewInput},
     pipeline::*,
-    unlit_forward::IDENTITY,
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use std::path::Path;
 

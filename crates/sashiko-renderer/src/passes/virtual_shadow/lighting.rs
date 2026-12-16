@@ -56,8 +56,8 @@ pub struct VirtualSun {
 impl VirtualSun {
     pub(crate) fn camera_bytes(
         &self,
-        base: &[u8; crate::passes::pbr::CAMERA_BYTES],
-    ) -> [u8; crate::passes::pbr::CAMERA_BYTES] {
+        base: &[u8; crate::pbr::VIEW_BYTES],
+    ) -> [u8; crate::pbr::VIEW_BYTES] {
         let mut result = *base;
         for (word, value) in result[128..320]
             .as_chunks_mut::<4>()

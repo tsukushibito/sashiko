@@ -6,7 +6,7 @@ use sashiko_asset::{
     ObjectStore,
     scene::{FilmProjection, SceneLoad, ScenePackage, SkyRadiance},
 };
-use sashiko_renderer::pipeline::PipelineResult;
+use sashiko_renderer::PipelineResult;
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path, time::Duration};
 
 pub(super) fn radical_inverse(mut n: u32, base: u32) -> f32 {

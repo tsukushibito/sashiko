@@ -15,6 +15,7 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::DdgiView,
     pipeline::*,
+    techniques::{GeometryPrograms, Technique},
 };
 const VIEW: [u32; 2] = [576, 444];
 const LIGHTING_MODEL: &[u8] = b"scene-sun-and-local-lights";
@@ -424,7 +425,8 @@ fn main() -> Result<()> {
         if off {
             input.sun = pbr::Sun::OFF;
         }
-        let lighting = DdgiLighting::from_scene(index, seed, [0.; 3], input);
+        let lighting =
+            DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights.as_slice());
         let policy_bindings = [
             buf(0, ids[3], sizes[3]),
             buf(1, ids[5], sizes[5]),
@@ -513,8 +515,7 @@ fn main() -> Result<()> {
             } else {
                 DdgiView::Shaded
             };
-            let bound =
-                frame.bind_for_view(view.id, input.with_ddgi(field, ddgi_view))?;
+            let bound = frame.bind_for_view(view.id, input.with_ddgi(field, ddgi_view))?;
             let color = frame.draw_view(bound, &view)?.color;
             let g = frame.graph();
             // In the step test retain two lit HDR windows, the pre-step indirect

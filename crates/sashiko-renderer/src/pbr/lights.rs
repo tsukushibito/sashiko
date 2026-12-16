@@ -1,36 +1,7 @@
 //! World-space emitters shared with the offline lighting baker.
 use sashiko_renderer_core::graph::GraphError;
 
-/// Scale a nonnegative linear Rec.709 tint so its luminance (Y) equals the
-/// requested photometric magnitude. Use the same convention for lux, cd and nits.
-pub fn photometric_rgb(tint: [f32; 3], magnitude: f32) -> Result<[f32; 3], GraphError> {
-    scaled_rgb(tint, f64::from(magnitude))
-}
-
-fn scaled_rgb(tint: [f32; 3], magnitude: f64) -> Result<[f32; 3], GraphError> {
-    if !magnitude.is_finite() || magnitude < 0. || tint.iter().any(|&v| !v.is_finite() || v < 0.) {
-        return Err(GraphError::invalid_input(
-            "photometric color and magnitude must be finite and nonnegative",
-        ));
-    }
-    if magnitude == 0. {
-        return Ok([0.; 3]);
-    }
-    let [r, g, b] = tint.map(f64::from);
-    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    if y == 0. {
-        return Err(GraphError::invalid_input(
-            "positive light needs a nonblack tint",
-        ));
-    }
-    let rgb = tint.map(|v| (f64::from(v) * magnitude / y) as f32);
-    if !rgb.iter().all(|v| v.is_finite()) {
-        return Err(GraphError::invalid_input(
-            "photometric RGB exceeds float range",
-        ));
-    }
-    Ok(rgb)
-}
+use crate::color::{photometric_rgb, scaled_rgb};
 
 /// Isotropic emitter in metres. Linear RGB candela already includes the tint.
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +191,42 @@ impl LocalLight {
             Self::ShadowedRect(rect) => Some(rect),
             _ => None,
         }
+    }
+}
+
+/// A borrowed list and the rectangle-shadow capacity it requires.
+///
+/// The borrow keeps the count valid across cameras, classification, history and
+/// recording. Replace the whole value when the application changes the list.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalLights<'a> {
+    values: &'a [LocalLight],
+    shadowed_rects: usize,
+}
+
+impl<'a> LocalLights<'a> {
+    pub fn new(values: &'a [LocalLight]) -> Self {
+        Self {
+            values,
+            shadowed_rects: values.iter().filter_map(LocalLight::shadow_emitter).count(),
+        }
+    }
+
+    pub fn as_slice(self) -> &'a [LocalLight] {
+        self.values
+    }
+
+    pub fn shadowed_rect_count(self) -> usize {
+        self.shadowed_rects
+    }
+
+    pub(crate) fn shadow_emitters(self) -> impl Iterator<Item = RectLight> + 'a {
+        let lights = if self.shadowed_rects == 0 {
+            &[]
+        } else {
+            self.values
+        };
+        lights.iter().filter_map(LocalLight::shadow_emitter)
     }
 }
 

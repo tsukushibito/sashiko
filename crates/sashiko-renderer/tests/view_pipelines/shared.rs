@@ -1,9 +1,13 @@
 //! One GPU frame renders two techniques at different extents from shared assets.
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, UnlitParams},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
+    pbr::{Projection, ViewInput},
     pipeline::*,
-    unlit_forward::{IDENTITY, Vertex},
+    scene::RenderObject,
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::time::Duration;

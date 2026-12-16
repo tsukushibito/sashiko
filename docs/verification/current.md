@@ -7266,7 +7266,7 @@ HDR・SDR・深度・影など計 236 キャプチャのバイト列と、転送
 
 ## PBR レシピと再利用できる描画部品
 
-`sashiko-cc2`。標準のForward／Forward+／Deferredを `pipeline::GeometryPipeline` から選択できる。
+`sashiko-cc2`。標準のForward／Forward+／Deferredを `techniques::GeometryPipeline` から選択できる。
 ベースカラー・法線・ORM・発光はマップごとにサンプラーと常駐 mip 範囲を指定できる。影のアルファ参照にはベースカラーと同じ設定を使う。
 材質・IBLの既定画像と影なし用のD32は一度に準備できる。Deferredの公開パスは既存バックエンドが扱う
 単一mip・layer・sampleのアタッチメントを要求し、形式や寸法をGraph追記前に検証する。
@@ -7373,7 +7373,7 @@ FP16の隣接値になり、SDR・深度・アルファは一致した。現在�
 CPUでは形式・所有元・初期化の拒否と不要パスの除去を確認した。Vulkan／D3D12の最適化製品・厳格構成では、
 9×5 RGBA16Fのアップロード・Raster入力をそれぞれ使い、無効／テント／ボックスの全画素とアルファを照合した。
 
-`pbr_forward::ShadowHistory`は同じGraphの受理済みexportから、カスケード画像の版と判定キーをまとめて更新する。
+`pbr::ShadowHistory`は同じGraphの受理済みexportから、カスケード画像の版と判定キーをまとめて更新する。
 用意した4枚の保持にはRuntimeの登録と既存の寿命管理を使う。CPUでは未投入の更新を放棄した後の再構築と、
 未初期化のexport拒否を確認した。両APIの製品・厳格構成で、別Graphの計画・受理結果と二重反映の拒否、
 投入枠不足後の再試行、再利用フレームのGPU完了を回収する前の登録解除を確認した。

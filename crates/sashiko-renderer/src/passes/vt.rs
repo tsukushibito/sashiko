@@ -6,20 +6,19 @@ use crate::{
         ImageFormat,
         capacity::{GraphRequirements, Preparation},
         graph::{
-            Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError,
-            ImageDesc, LoadOp, PassHandle, RasterAttachments, RasterConstants, RasterDraw,
-            SampleCount, StoreOp,
+            Attachment, BufferHandle, Graph, GraphError, ImageDesc, LoadOp, PassHandle,
+            RasterAttachments, RasterConstants, RasterDraw, SampleCount, StoreOp,
         },
         program::{
-            BindingLayout, D3D12InlineConstantBinding, ManagedRasterProgram, RasterParameterLayout,
+            D3D12InlineConstantBinding, ManagedRasterProgram, RasterParameterLayout,
             RasterProgramDescriptor, ShaderBinaries, ShaderImportError, ShaderStages,
             VertexAttribute,
         },
         runtime::{ExecutionError, FrameCompletion},
     },
-    passes::{pbr::SHADOW, virtual_shadow::camera_matrix},
+    mesh::Mesh,
+    passes::{camera_matrix, pbr::SHADOW, projection},
     pbr::{Transform, ViewInput},
-    pipeline::Mesh,
     shader_assets::{self, ShaderFormat},
 };
 
@@ -33,11 +32,8 @@ const PRIMARY: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
         size: WORDS as u32 * 4,
         stages: ShaderStages::VERTEX,
     },
-    bindings: &[BindingLayout {
-        min_size: 64,
-        ..SHADOW.bindings[0]
-    }],
-    binding_bytes: &[64],
+    bindings: &[projection::LAYOUT],
+    binding_bytes: &[projection::BYTES],
     color_outputs: &[ImageFormat::Rgba8Unorm],
     sampling_pairs: &[],
     shaders: ShaderBinaries::metadata_only(),
@@ -215,16 +211,9 @@ impl FeedbackRaster {
     /// Reserve this pass, including its transient attachments and camera.
     /// The caller accounts for mesh imports and readback staging.
     pub fn prepare(&self, prep: &mut Preparation) -> Result<(), GraphError> {
-        prep.reserve_buffer(BufferDesc { size: 64 }, 1)?;
+        projection::reserve(prep)?;
         prep.add_graph_requirements(GraphRequirements {
-            resources: 1,
-            passes: 1,
-            accesses: self
-                .limit
-                .checked_add(1)
-                .ok_or_else(|| GraphError::invalid_input("feedback accesses"))?,
-            upload_bytes: 64,
-            name_bytes: 2 * "virtual shadow receiver projection".len(),
+            accesses: self.limit,
             ..Default::default()
         })?;
         let [w, h] = self.extent;
@@ -267,18 +256,8 @@ impl FeedbackRaster {
                     return Err(GraphError::invalid_input("invalid VT mesh or UV transform"));
                 }
                 if bindings.is_none() {
-                    bindings = Some(graph.raster_bindings(
-                        program,
-                        &[Binding {
-                            group: 0,
-                            binding: 0,
-                            resource: BindingResource::Buffer {
-                                buffer: matrix,
-                                offset: 0,
-                                size: 64,
-                            },
-                        }],
-                    )?);
+                    bindings =
+                        Some(graph.raster_bindings(program, &[projection::binding(matrix)])?);
                 }
                 let mut words = [0; WORDS];
                 words[..12].copy_from_slice(input.model.model_key().as_flattened());

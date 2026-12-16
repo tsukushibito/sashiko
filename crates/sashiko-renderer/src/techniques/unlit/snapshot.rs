@@ -1,6 +1,6 @@
 //! Standard linear RGBA8 rendering for engine snapshots.
 
-use crate::unlit_forward::{FrameSnapshot, View};
+use crate::techniques::unlit::{FrameSnapshot, View};
 
 use sashiko_renderer_core::geometry::SnapshotInputs;
 use sashiko_renderer_core::graph::FrameGraph;

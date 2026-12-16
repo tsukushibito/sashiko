@@ -189,7 +189,7 @@ impl StandardPipeline {
     pub fn initialize(
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
-    ) -> Result<sashiko_renderer_core::runtime::FrameId, pbr::DefaultResourceError> {
+    ) -> Result<sashiko_renderer_core::runtime::FrameId, crate::AssetPrepareError> {
         if self.resources.is_some() {
             return Err(GraphError::invalid_input("render pipeline already initialized").into());
         }
@@ -202,7 +202,7 @@ impl StandardPipeline {
     pub fn clear(
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
-    ) -> Result<(), pbr::DefaultResourceError> {
+    ) -> Result<(), crate::AssetPrepareError> {
         if let Some(resources) = &mut self.resources {
             resources.clear(runtime)?;
         }
@@ -256,7 +256,7 @@ impl StandardPipeline {
         view: &mut StandardViewState,
         camera: &CameraView,
         input: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, pbr::GBuffer) -> Result<(), GraphError>>,
+        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
         allow_jobs: bool,
     ) -> Result<StandardViewOutput, GraphError> {
         if input.objects.len() > self.limits.max_draws {
@@ -324,9 +324,14 @@ impl StandardPipeline {
         {
             self.shadow_capsules.clear();
             for object in input.objects {
-                input
-                    .meshes
-                    .collect_shadows(object, &prepared, &mut self.shadow_capsules)?;
+                if let Some(source) = object.shadow_source() {
+                    input.meshes.collect_shadows(
+                        source,
+                        object.transform,
+                        &prepared,
+                        &mut self.shadow_capsules,
+                    )?;
+                }
             }
             self.recipe.set_indirect_shadows(
                 graph,
@@ -440,7 +445,7 @@ impl StandardPipeline {
         } else {
             None
         };
-        let rect_frame = if input.lights.iter().any(|l| l.shadow_emitter().is_some()) {
+        let rect_frame = if input.lights.shadowed_rect_count() != 0 {
             let history = view.rect_history.as_mut().ok_or_else(|| {
                 GraphError::capacity_error(pbr::SceneLimits::SHADOWED_RECT_LIGHTS, 0, Some(1))
             })?;
@@ -530,7 +535,7 @@ impl ViewPipeline for StandardPipeline {
             state,
             camera,
             scene.input(),
-            None::<fn(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>>,
+            None::<fn(&mut Graph, GBuffer) -> Result<(), GraphError>>,
         )
     }
     fn check_submission(
@@ -578,7 +583,7 @@ impl StandardPipeline {
         state: &mut StandardViewState,
         camera: &CameraView,
         scene: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>>,
+        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
     ) -> Result<(ViewImages, StandardViewOutput), GraphError> {
         // Only scheduling uses the previous output of this camera. Each frame
         // still classifies its actual objects and evaluates current shadow history.

@@ -1,22 +1,21 @@
 use super::VirtualShadowPrograms;
 use crate::{
-    passes::pbr::SHADOW,
-    pbr::{AlphaMode, GraphMaterial, Transform, ViewInput},
-    pipeline::Mesh,
+    material::{AlphaMode, GraphMaterial},
+    mesh::Mesh,
+    passes::{pbr::SHADOW, projection},
+    pbr::Transform,
 };
 use sashiko_renderer_core::{
-    capacity::{GraphRequirements, Preparation},
+    capacity::Preparation,
     graph::{
-        Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError,
-        ImageDesc, ImageView, LoadOp, RasterAttachments, RasterConstants, RasterDraw, SampleCount,
-        StoreOp,
+        Attachment, Binding, BindingResource, BufferHandle, Graph, GraphError, ImageDesc,
+        ImageView, LoadOp, RasterAttachments, RasterConstants, RasterDraw, SampleCount, StoreOp,
     },
-    program::{BindingLayout, RasterParameterLayout, RasterProgramDescriptor, ShaderStages},
+    program::{RasterParameterLayout, RasterProgramDescriptor, ShaderStages},
 };
 
 const PASS: &str = "virtual shadow receivers";
 const IMAGE: &str = "virtual shadow receiver depth";
-const CAMERA: &str = "virtual shadow receiver projection";
 
 // fixed-index loads of one 4x4 matrix and 13 inline words.
 // The standard masked shadow fragment uses the same 48-byte mesh ABI,
@@ -28,15 +27,12 @@ pub(super) fn camera_depth_layout() -> &'static RasterProgramDescriptor<'static>
             stages: ShaderStages::VERTEX,
         },
         bindings: &[
-            BindingLayout {
-                min_size: 64,
-                ..SHADOW.bindings[0]
-            },
+            projection::LAYOUT,
             SHADOW.bindings[1],
             SHADOW.bindings[2],
             SHADOW.bindings[3],
         ],
-        binding_bytes: &[64, 64, 0, 0],
+        binding_bytes: &[projection::BYTES, SHADOW.binding_bytes[1], 0, 0],
         shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
         ..SHADOW
     };
@@ -50,30 +46,13 @@ impl VirtualShadowPrograms {
         extent: [u32; 2],
         max_draws: usize,
     ) -> Result<(), GraphError> {
-        prep.reserve_buffer(BufferDesc { size: 64 }, 1)?;
-        prep.add_graph_requirements(GraphRequirements {
-            resources: 1,
-            passes: 1,
-            accesses: 1,
-            upload_bytes: 64,
-            name_bytes: 2 * CAMERA.len(),
-            ..Default::default()
-        })?;
+        projection::reserve(prep)?;
         prep.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.transient_attachment(IMAGE, ImageDesc::depth32(extent[0], extent[1]))?;
             pass.draws(&self.camera_depth, max_draws)
         })
     }
-}
 
-pub fn camera_matrix(graph: &mut Graph, view: ViewInput) -> Result<BufferHandle, GraphError> {
-    let matrix = graph.buffer(CAMERA, BufferDesc { size: 64 })?;
-    let bytes = view.clip_from_world().map(|col| col.map(f32::to_le_bytes));
-    graph.upload_buffer(CAMERA, matrix, 0, bytes.as_flattened().as_flattened())?;
-    Ok(matrix)
-}
-
-impl VirtualShadowPrograms {
     pub fn bind_receiver(
         &self,
         graph: &mut Graph,
@@ -94,15 +73,7 @@ impl VirtualShadowPrograms {
             graph,
             &self.camera_depth,
             &[
-                Binding {
-                    group: 0,
-                    binding: 0,
-                    resource: BindingResource::Buffer {
-                        buffer: camera,
-                        offset: 0,
-                        size: 64,
-                    },
-                },
+                projection::binding(camera),
                 Binding {
                     group: 1,
                     binding: 0,

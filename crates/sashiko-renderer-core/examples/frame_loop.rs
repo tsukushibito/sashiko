@@ -5,7 +5,7 @@
 //! GPU timestamps. Both modes use explicit bounded frame waits and read back every
 //! frame; their timings describe this small offscreen workload, not display FPS.
 
-use sashiko_renderer::unlit_forward::FrameSnapshot;
+use sashiko_renderer::techniques::unlit::FrameSnapshot;
 #[path = "../fixtures/image_transform.rs"]
 mod image_transform;
 use image_transform::Transform;
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sashiko_renderer::unlit_forward::{self, ForwardConfig};
+use sashiko_renderer::techniques::unlit::{self, ForwardConfig};
 use sashiko_renderer_core::{
     GpuTiming,
     geometry::{MeshCapacity, MeshHandle, MeshRegistry, SnapshotPool},
@@ -648,7 +648,7 @@ fn run(options: &Options) -> Result<RunReport, Box<dyn Error>> {
         let build_start = Instant::now();
         let mut prepared = engine.begin_graph()?;
         let inputs = engine.connect_snapshot(&mut prepared, &snapshot)?;
-        let scene_color = unlit_forward::forward(
+        let scene_color = unlit::forward(
             &mut prepared.graph,
             if snapshot.draw_count() == 0 {
                 "view clear"

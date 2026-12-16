@@ -104,7 +104,7 @@ mod gpu {
         )?;
         let mut state = State::new()?;
         let camera = ViewInput::new(
-            crate::unlit_forward::IDENTITY,
+            crate::view::IDENTITY,
             [0., 0., -1.],
             [0., 0., 1.],
             [1., 2.],

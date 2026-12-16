@@ -4,12 +4,12 @@ use super::{
     reference::Reference, visibility,
 };
 use crate::{
+    PipelineResult,
     core::{
         graph::*,
         runtime::{FrameSubmission, Runtime},
     },
     pbr::{Sun, ViewInput},
-    pipeline::PipelineResult,
 };
 #[derive(Clone, Copy)]
 struct Pending {

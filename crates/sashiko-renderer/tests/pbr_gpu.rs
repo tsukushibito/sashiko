@@ -113,7 +113,7 @@ mod cpu {
             let settings = Settings {
                 technique,
                 view,
-                placement: Placement::Diffuse(sashiko_renderer::pbr::DiffuseModel::Eon),
+                placement: Placement::Diffuse(sashiko_renderer::material::DiffuseModel::Eon),
                 ..Settings::new(samples)
             };
             let triangle = Triangle::for_view(false, settings.placement, settings.view).unwrap();
@@ -325,7 +325,10 @@ mod gpu {
     }
 
     fn diffuse_local_emitters(api: Api) {
-        use sashiko_renderer::pbr::{DiffuseModel, PointLight, RectLight, SpotLight};
+        use sashiko_renderer::{
+            material::DiffuseModel,
+            pbr::{PointLight, RectLight, SpotLight},
+        };
         let point = PointLight::from_candela([1.2, 0., 1.], 20., [1.; 3], 3.).unwrap();
         let spot = |axis| LocalLight::Spot(SpotLight::new(point, axis, 0.35, 0.5).unwrap());
         let rect = RectLight::from_lumens(

@@ -6,7 +6,7 @@
 
 use std::{error::Error, path::PathBuf};
 
-use sashiko_renderer::unlit_forward::{Vertex, mesh_data};
+use sashiko_renderer::mesh::unlit::{Vertex, mesh_data};
 
 #[path = "../fixtures/engine_geometry.rs"]
 mod engine_geometry;

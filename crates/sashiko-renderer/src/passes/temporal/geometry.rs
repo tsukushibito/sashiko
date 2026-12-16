@@ -2,9 +2,11 @@
 //! Store the actual posed stream, independently of application animation timing.
 use super::*;
 use crate::{
-    mesh::{MeshHandle, SkinPoseId},
-    pbr::{AlphaMode, Transform},
-    pipeline::{MeshIndexRange, PipelineResult, SceneInput},
+    PipelineResult,
+    material::AlphaMode,
+    mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
+    pbr::{PbrVertex, Transform},
+    scene::{MotionId, SceneGeometry},
 };
 use sashiko_renderer_core::{
     ImageFormat,
@@ -16,7 +18,7 @@ use sashiko_renderer_core::{
     program::{
         BindingLayout, BindingType, BlendState, CompareOp, D3D12InlineConstantBinding, DepthState,
         ManagedRasterProgram, RasterParameterLayout, RasterProgramDescriptor, ShaderStages,
-        VertexAttribute, VertexFormat,
+        VertexAttribute,
     },
     runtime::{FrameSubmission, Runtime},
 };
@@ -25,13 +27,6 @@ use std::collections::HashMap;
 const NAME: &str = "object motion";
 const POSE: &str = "motion vertices";
 const VIEWS: &str = "motion views";
-
-/// Unique for each drawn object. Bump generation on respawn or teleport.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MotionId {
-    pub instance: u64,
-    pub generation: u32,
-}
 
 #[derive(Clone)]
 pub(super) struct GeometryProgram {
@@ -65,20 +60,14 @@ impl GeometryProgram {
         let program = unsafe {
             ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                 entry: "main",
-                vertex_stride: 48,
-                secondary_vertex_stride: 48,
+                vertex_stride: PbrVertex::STRIDE,
+                secondary_vertex_stride: PbrVertex::STRIDE,
                 vertex_attributes: &[
-                    VertexAttribute {
-                        location: 0,
-                        stream: 0,
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
-                    },
+                    PbrVertex::ATTRIBUTES[0],
                     VertexAttribute {
                         location: 1,
                         stream: 1,
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
+                        ..PbrVertex::ATTRIBUTES[0]
                     },
                 ],
                 parameters: RasterParameterLayout {
@@ -136,7 +125,7 @@ impl GeometryProgram {
         for &count in &self.poses {
             p.reserve_buffer(
                 BufferDesc {
-                    size: u64::from(count) * 48,
+                    size: u64::from(count) * u64::from(PbrVertex::STRIDE),
                 },
                 2,
             )?;
@@ -144,7 +133,7 @@ impl GeometryProgram {
             p.reserve_copy(POSE)?;
             p.add_graph_requirements(GraphRequirements {
                 upload_bytes: (count as usize)
-                    .checked_mul(48)
+                    .checked_mul(PbrVertex::STRIDE as usize)
                     .ok_or_else(|| GraphError::invalid_input("motion upload too large"))?,
                 ..Default::default()
             })?;
@@ -202,8 +191,8 @@ impl GeometryHistory {
                 .poses
                 .iter()
                 .map(|&n| PoseSlot {
-                    size: u64::from(n) * 48,
-                    cpu: std::array::from_fn(|_| vec![0; n as usize * 48]),
+                    size: u64::from(n) * u64::from(PbrVertex::STRIDE),
+                    cpu: std::array::from_fn(|_| vec![0; n as usize * PbrVertex::STRIDE as usize]),
                     ..Default::default()
                 })
                 .collect(),
@@ -311,7 +300,7 @@ impl GeometryHistory {
         &mut self,
         g: &mut Graph,
         p: &GeometryProgram,
-        scene: SceneInput<'_>,
+        scene: SceneGeometry<'_>,
         views: (ViewInput, Option<ViewInput>),
         depth: ImageHandle,
         velocity: ImageHandle,
@@ -354,15 +343,15 @@ impl GeometryHistory {
                     Some(p.limit + 1),
                 ));
             }
-            let mesh = scene.import_mesh(g, o)?;
-            if mesh.vertex_stride != 48 {
+            let mesh = o.import_mesh(g, scene.streams)?;
+            if mesh.vertex_stride != PbrVertex::STRIDE {
                 return Err(GraphError::invalid_input(
                     "object motion requires PBR vertices",
                 ));
             }
             let sample = Sample {
                 mesh: o.mesh,
-                revision: scene.meshes.resident_revision(o.mesh),
+                revision: scene.streams.meshes.resident_revision(o.mesh),
                 range: o.index_range,
                 pose: o.pose,
                 model: o.transform,
@@ -371,7 +360,12 @@ impl GeometryHistory {
                 return Err(GraphError::invalid_input("duplicate motion id"));
             }
             let previous = match o.pose {
-                Some(key) => self.pose(g, key, mesh.vertices, scene.meshes.cpu_pose_bytes(key))?,
+                Some(key) => self.pose(
+                    g,
+                    key,
+                    mesh.vertices,
+                    scene.streams.meshes.cpu_pose_bytes(key),
+                )?,
                 None => Some(mesh.vertices),
             };
             let prior = self

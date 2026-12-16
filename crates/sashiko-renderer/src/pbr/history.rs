@@ -12,7 +12,7 @@ use sashiko_renderer_core::{
     runtime::{ExecutionError, FrameSubmission, Runtime},
 };
 
-use super::{CASCADE_COUNT, Draw, PreparedView, ShadowSource, raster::SHADOW_IMAGES};
+use super::{CASCADE_COUNT, Draw, PreparedView, SHADOW_IMAGES, ShadowSource};
 
 /// Identity of the content a shadow cascade would produce.
 ///

@@ -1,10 +1,20 @@
 //! Retained rendering inputs for a game without its own render-object store.
 //! Hosts with extracted objects can pass an iterator of references directly.
-use crate::{pbr::Transform, pipeline::RenderObject};
+mod object;
+use crate::{material::Materials, mesh::MeshStreams, pbr::Transform};
+pub use object::{IndirectShadowSource, MotionId, RenderObject, StaticPlacement};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+/// Geometry exposed to auxiliary passes, without camera or lighting settings.
+#[derive(Clone, Copy)]
+pub struct SceneGeometry<'a> {
+    pub streams: MeshStreams<'a>,
+    pub materials: &'a Materials,
+    pub objects: &'a [RenderObject],
+}
 
 /// Process-wide identity. Delayed selection or loading results cannot resolve
 /// to another object after removal, including in another scene.

@@ -1,7 +1,7 @@
 //! Scene composition. Opaque history precedes lens effects and particles.
 //! The final display transform and overlays use the stable output grid.
 use super::*;
-use crate::{passes::post::PostProcessFrame, pbr::Sun, pipeline::ViewImages};
+use crate::{passes::post::PostProcessFrame, pbr::Sun, view::ViewImages};
 
 type Film<'a> = (output::FilmOutput<'a>, &'a output::FilmProgram);
 
@@ -57,7 +57,7 @@ impl<'a> Frame<'a> {
                 self.film_capture,
                 projection.camera.camera,
                 input.sun,
-                !input.lights.is_empty(),
+                !input.lights.as_slice().is_empty(),
             )?);
         }
         let Projection {
@@ -250,7 +250,13 @@ impl<'a> Frame<'a> {
                     images
                         .depth
                         .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                    (source, Some(scene)),
+                    (
+                        source,
+                        Some(crate::passes::temporal::MotionSources {
+                            geometry: scene,
+                            world: input.world,
+                        }),
+                    ),
                 )
             })?;
             (hdr, Some(mv))

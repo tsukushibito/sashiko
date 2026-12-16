@@ -1,7 +1,7 @@
 use sashiko_renderer::{
+    PipelineResult,
     canvas::{CanvasFragment, FrameCanvas},
     core::runtime::RuntimeConfig,
-    pipeline::PipelineResult,
 };
 
 pub fn load(config: RuntimeConfig, image: bool, fill: bool) -> PipelineResult<FrameCanvas> {

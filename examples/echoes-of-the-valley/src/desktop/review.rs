@@ -11,7 +11,7 @@ use sashiko::{
     space::OrbitView,
     window::{KeyCode, WindowControls},
 };
-use sashiko_renderer::{CapturePlane, pipeline::CameraView};
+use sashiko_renderer::{CapturePlane, view::CameraView};
 use sashiko_world_review::RenderRequest as Request;
 use serde_json::json;
 use std::{fs, io::BufWriter};

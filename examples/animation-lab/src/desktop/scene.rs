@@ -22,7 +22,9 @@ use sashiko_renderer::{
         pbr::PbrShaderAssets,
     },
     pbr::{Bounds, LocalLight, PointLight, ShadowSettings, Sun, Transform},
-    pipeline::{CameraView, RenderObject, SceneAssets, SceneInput, StandardConfig},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
+    view::CameraView,
 };
 use std::{
     fs,

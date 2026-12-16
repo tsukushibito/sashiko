@@ -1,10 +1,10 @@
 use super::{AssignedPages, CAMERA_BYTES, LEVELS, PHYSICAL_PAGES, PageRequests, SLOT_BYTES, cull};
 use super::{MeshletOptions, VirtualShadowPrograms, programs::CasterPrograms};
 use crate::{
-    mesh::ShadowMeshlet,
+    material::{AlphaMode, GraphMaterial},
+    mesh::{Mesh, ShadowMeshlet},
     passes::pbr::SHADOW,
-    pbr::{AlphaMode, GraphMaterial, Transform},
-    pipeline::Mesh,
+    pbr::Transform,
 };
 use sashiko_renderer_core::{
     graph::{

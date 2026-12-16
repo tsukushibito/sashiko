@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use sashiko_renderer::{
     passes::output::{PreparedOutput, SdrOutput},
-    unlit_forward::{ForwardConfig, PreparedForward},
+    techniques::unlit::{ForwardConfig, PreparedForward},
 };
 use sashiko_renderer_core::capacity::Preparation;
 use sashiko_renderer_core::graph::{

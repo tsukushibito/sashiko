@@ -1,7 +1,7 @@
 //! Per-view state. A recorded frame has no effect on the read slot until
 //! the renderer receives the matching submission receipt.
 use super::*;
-use crate::{pbr::ViewInput, pipeline::PipelineResult};
+use crate::{PipelineResult, pbr::ViewInput};
 use sashiko_renderer_core::{
     graph::{GraphCapacityKind, ImportImage},
     runtime::{FrameSubmission, Runtime},

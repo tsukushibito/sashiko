@@ -1,9 +1,8 @@
 //! Controlled radiometric fixtures for the same kernels the frame API uses.
 use super::*;
 use crate::{
-    passes::temporal,
+    passes::{pbr::forward_plus::LocalLightLayout, temporal},
     pbr::{LocalLight, PointLight, Projection, SpotLight, Sun, ViewInput},
-    pbr_forward_plus::LocalLightLayout,
 };
 use sashiko_renderer_core::{
     graph::{Attachment, GraphPool, LoadOp, RasterAttachments, StoreOp},

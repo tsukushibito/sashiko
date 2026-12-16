@@ -1,12 +1,12 @@
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{LocalLight, PbrVertex, Projection, Transform, ViewInput},
-    pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject, RendererSetup,
-        SceneAssets, StandardConfig, Technique, ViewId,
-    },
-    unlit_forward::IDENTITY,
+    pipeline::{CameraGroup, RendererSetup, SceneAssets, StandardConfig},
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeLimits};
 
@@ -205,7 +205,7 @@ mod candidate_gpu {
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
         plan.reserve_mesh_replacement(old.mesh)?;
         plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::pbr::MaterialUniform::DESC, 1)?;
+            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
         let mut renderer = plan.build(backend)?;
         let group = renderer.parts_mut().0.pipeline_for_view(ViewId(9))?;
         let new = RenderObject::new(
@@ -343,7 +343,7 @@ mod candidate_gpu {
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &initial))?;
         plan.reserve_mesh_replacement(old.mesh)?;
         plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::pbr::MaterialUniform::DESC, 1)?;
+            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
         plan.fit_backend(&mut backend)?;
         let limits = plan.runtime_limits(RuntimeLimits {
             frames: 1,

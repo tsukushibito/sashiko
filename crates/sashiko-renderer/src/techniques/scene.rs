@@ -1,0 +1,628 @@
+//! Shared preparation and Graph declarations for the standard PBR recipes.
+
+mod inputs;
+mod prepare;
+mod shadows;
+
+use sashiko_renderer_core::capacity::Preparation;
+use sashiko_renderer_core::graph::{
+    Binding, BufferDesc, BufferHandle, Graph, GraphError, ImageDesc, ImageHandle, ImageView,
+    RasterDraw, RasterPass, SampleCount,
+};
+use sashiko_renderer_core::program::{ManagedRasterProgram, SamplerDescriptor};
+
+use crate::{
+    passes::{
+        output::{Exposure, OutputImages, PreparedOutput},
+        pbr::{ForwardPrograms, forward_plus::TileCulling},
+    },
+    pbr::indirect_shadow::{IndirectShadowMode, ShadowStage},
+};
+
+use super::{
+    CameraStorage, PbrConfig, PbrDrawInput, SceneImages, SunShadows,
+    batch::{Batch, Bindings, image_binding, sampler_binding},
+};
+use crate::pbr::{
+    Bounds, CASCADE_COUNT, Draw, Environment, PreparedView, SHADOW_IMAGES, SceneLimits,
+    ShadowSettings, ShadowSource, Sun, VIEW_BYTES, ViewInput,
+    instances::{InstanceBuffer, PreparedInstances},
+};
+
+pub(super) struct ScenePrograms {
+    character: Option<ManagedRasterProgram>,
+    world: ForwardPrograms,
+    model: Option<ForwardPrograms>,
+    surfaces: Surfaces,
+}
+
+// Transform, packed vertices, shadow stage, compact surface page.
+type Surfaces = [[[[Option<ManagedRasterProgram>; 2]; 4]; 2]; 2];
+
+impl ScenePrograms {
+    pub(super) fn surface(
+        &self,
+        model: bool,
+        packed: bool,
+        stage: ShadowStage,
+        compact: bool,
+    ) -> Option<&ManagedRasterProgram> {
+        self.surfaces[usize::from(model)][usize::from(packed)][stage as usize]
+            [usize::from(compact && stage != ShadowStage::Receiver)]
+        .as_ref()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DrawMode {
+    Direct,
+    Indirect,
+}
+
+struct PreparedLights {
+    layout: crate::passes::pbr::forward_plus::LocalLightLayout,
+    bytes: Vec<u8>,
+    mask: Option<(ImageDesc, TileCulling)>,
+    programs: ScenePrograms,
+}
+
+/// Immutable recipe settings and scratch reused when declaring frames. The
+/// Graph owns all recorded work, so prepare another frame after construction.
+pub(super) struct PreparedScene {
+    config: PbrConfig,
+    pub(super) limits: SceneLimits,
+    preparation: Preparation,
+    output: Option<PreparedOutput>,
+    programs: ScenePrograms,
+    local_lights: Option<PreparedLights>,
+    opaque_uses_lighting: bool,
+    mode: DrawMode,
+    pub(super) shadow_workspace: Option<crate::pbr::indirect_shadow::Workspace>,
+    instances: Option<PreparedInstances>,
+    characters: Vec<RasterDraw>,
+    opaque: Batch,
+    transparent: Batch,
+    shadow: Batch,
+    prepass: Option<DepthPrograms>,
+}
+
+struct DepthPrograms {
+    world: ManagedRasterProgram,
+    model: Option<ManagedRasterProgram>,
+}
+
+impl PreparedScene {
+    pub(super) fn config(&self) -> &PbrConfig {
+        &self.config
+    }
+
+    pub(super) fn preparation(&self) -> &Preparation {
+        &self.preparation
+    }
+
+    pub(super) fn preparation_mut(&mut self) -> &mut Preparation {
+        &mut self.preparation
+    }
+
+    /// Calculate view and cascade projections before selecting draws.
+    pub(super) fn prepare_view(
+        &self,
+        view: ViewInput,
+        sun: Sun,
+        bounds: impl Into<Option<Bounds>>,
+        environment: Environment,
+    ) -> Result<PreparedView, GraphError> {
+        if view.indirect_shadows == IndirectShadowMode::Half
+            && self.config.samples != SampleCount::X1
+        {
+            return Err(GraphError::invalid_input(
+                "half-resolution indirect shadows require single-sample rendering",
+            ));
+        }
+        let mut prepared = PreparedView::prepare(
+            view,
+            sun,
+            bounds.into(),
+            environment,
+            self.config.extent,
+            self.config.shadows,
+        )?;
+        prepared.shadow_limit = self.limits.max_indirect_shadow_capsules;
+        Ok(prepared)
+    }
+
+    pub(super) fn add_scene_using(
+        &mut self,
+        graph: &mut Graph,
+        frame: PbrDrawInput<'_>,
+        append_scene: impl FnOnce(
+            &mut Graph,
+            RasterScene<'_>,
+        ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError>,
+    ) -> Result<SceneImages, GraphError> {
+        self.limits.check_lights(frame.lights)?;
+        if let Some(target) = frame.rect_target {
+            target.check(frame.lights.as_slice())?;
+        }
+        if !frame.lights.as_slice().is_empty() {
+            let state = self
+                .local_lights
+                .as_mut()
+                .ok_or_else(|| GraphError::invalid_input("local lights were not reserved"))?;
+            state.layout.encode_slots(
+                self.config.extent,
+                frame.lights.as_slice(),
+                &mut state.bytes,
+                |i| frame.rect_target.map_or(i, |t| t.slot(i)),
+            )?;
+            if frame.fog.is_some() {
+                state
+                    .layout
+                    .set_tiled(&mut state.bytes, state.mask.is_some());
+            }
+        }
+        let transform_end = self.check_frame(graph, &frame)?;
+        let camera = match frame.camera_target {
+            Some(buffer) => buffer,
+            None => graph.buffer("pbr camera", camera_desc())?,
+        };
+        if self.config.camera_storage != CameraStorage::PreUploaded {
+            let virtual_bytes;
+            let bytes = if let SunShadows::Virtual(sun) = &frame.sun_shadows {
+                virtual_bytes = sun.camera_bytes(frame.view.uniform_bytes());
+                &virtual_bytes
+            } else {
+                frame.view.uniform_bytes()
+            };
+            graph.upload_buffer("pbr camera upload", camera, 0, bytes)?;
+        }
+        let transforms = match &mut self.instances {
+            Some(instances) if transform_end != 0 => {
+                Some(instances.append(graph, &frame.transforms[..transform_end])?)
+            }
+            _ => None,
+        };
+        let (shadow_views, shadow_images) = match (self.config.shadows, frame.sun_shadows) {
+            (Some(_), SunShadows::Virtual(sun)) => {
+                ([sun.atlas, sun.table, sun.atlas, sun.atlas], None)
+            }
+            (Some(settings), SunShadows::Cascades(sources)) => {
+                let views =
+                    self.add_shadows(graph, camera, &frame, settings, sources, transforms)?;
+                (views, Some(views.map(ImageView::image)))
+            }
+            (None, SunShadows::Disabled(placeholder)) => {
+                ([placeholder.view(); CASCADE_COUNT], None)
+            }
+            _ => unreachable!("shadow inputs were checked before graph mutation"),
+        };
+        let atlas = self.add_rect_shadows(graph, &frame, transforms)?;
+        // The camera list was already culled. Preserve its opaque and MASK
+        // order and split the very same transform ranges in both passes.
+        let unlit = frame.forward_draws.filter(|draws| draws.has_unlit);
+        let actors = frame.character_draws();
+        let prepass = if let Some(depth) = &self.prepass
+            && (!frame.opaque.is_empty() || !actors.is_empty() || unlit.is_some())
+        {
+            self.shadow.reset_bindings(frame.materials.len());
+            self.shadow.record(
+                graph,
+                &depth.world,
+                Bindings::CameraDepth { camera },
+                frame.materials,
+                // Skin and eyes use the ordinary model projection, face parity
+                // and LOD coverage. Their optical controls only affect color.
+                frame
+                    .opaque
+                    .iter()
+                    .copied()
+                    .chain(actors.iter().map(|d| Draw::model(d.geometry, d.transform))),
+                depth.model.as_ref().zip(transforms),
+            )?;
+            Some(DepthBatch {
+                commands: &self.shadow,
+                programs: depth,
+                unlit,
+            })
+        } else {
+            None
+        };
+        let lighting = lighting_bindings(frame.view.environment(), shadow_views);
+        let mut extended = [lighting[0]; sashiko_renderer_core::program::MAX_RASTER_BINDINGS - 7];
+        extended[..lighting.len()].copy_from_slice(&lighting);
+        let mut count = lighting.len();
+        let mut programs = &self.programs;
+        let mut fog_mask = None;
+        let mut point_lights = None;
+        let mut tiled_light_source = None;
+        if !frame.lights.as_slice().is_empty() {
+            let state = self.local_lights.as_ref().expect("checked at entry");
+            let view = state.layout.upload(graph, &state.bytes)?;
+            let mask = if let Some((desc, program)) = &state.mask {
+                let target = graph.image("tile light masks", *desc)?;
+                let tiles = graph.image_view(target, 0, 0)?;
+                crate::passes::pbr::forward_plus::append_culling(
+                    program, graph, camera, view, tiles,
+                )?;
+                fog_mask = Some(tiles);
+                tiled_light_source = Some((view, state.layout.image_desc()));
+                Some(tiles)
+            } else {
+                None
+            };
+            for binding in crate::passes::pbr::forward_plus::raster_bindings(view, mask, atlas) {
+                extended[count] = binding;
+                count += 1;
+            }
+            programs = &state.programs;
+            point_lights = Some((view, atlas.unwrap_or(view)));
+        }
+        let mut opaque_bindings = Bindings::Scene {
+            fog: None,
+            programs,
+            stage: if frame.view.shadow_view.is_some() {
+                ShadowStage::Full
+            } else {
+                ShadowStage::Off
+            },
+            half: None,
+            packed_light_slot: None,
+            shadow_view: frame.view.shadow_view,
+            camera,
+            lighting: if self.opaque_uses_lighting {
+                &extended[..count]
+            } else {
+                &extended[..1]
+            },
+        };
+        // All forward surfaces need full lighting, including in Deferred views.
+        let forward_bindings = Bindings::Scene {
+            fog: match frame.fog {
+                Some(fog) => Some((fog.params, graph.image_view(fog.integrated, 0, 0)?)),
+                None => None,
+            },
+            programs,
+            stage: ShadowStage::Off,
+            half: None,
+            packed_light_slot: None,
+            shadow_view: None,
+            camera,
+            lighting: &extended[..count],
+        };
+        let opaque_model = programs.model.as_ref().map(|model| &model.opaque);
+        let blend_model = programs.model.as_ref().map(|model| &model.blend);
+        if frame.view.shadow_mode == IndirectShadowMode::Half
+            && let Some(shadow_table) = frame.view.shadow_view
+            && frame.opaque.iter().any(|d| {
+                matches!(
+                    d,
+                    Draw::Lightmapped { .. } | Draw::LightmappedIndirect { .. }
+                )
+            })
+        {
+            let [w, h] = self.config.extent.map(|n| n.div_ceil(2));
+            let image = graph.image("half indirect visibility", ImageDesc::rgba16_float(w, h))?;
+            let depth = graph.image("half receiver depth", ImageDesc::depth32(w, h))?;
+            let image = graph.image_view(image, 0, 0)?;
+            let depth = graph.image_view(depth, 0, 0)?;
+            if let Bindings::Scene { ref mut stage, .. } = opaque_bindings {
+                *stage = ShadowStage::Receiver;
+            }
+            self.opaque.reset_bindings(frame.materials.len());
+            self.opaque.record(
+                graph,
+                &programs.world.opaque,
+                opaque_bindings,
+                frame.materials,
+                frame.opaque.iter().copied(),
+                opaque_model.zip(transforms),
+            )?;
+            use sashiko_renderer_core::graph::{Attachment, LoadOp, RasterAttachments, StoreOp};
+            graph.raster(
+                "half indirect shadow receivers",
+                RasterAttachments {
+                    colors: &[Attachment {
+                        view: image,
+                        load: LoadOp::Clear([0.; 4]),
+                        store: StoreOp::Store,
+                    }],
+                    color_resolves: &[],
+                    depth: Some(Attachment {
+                        view: depth,
+                        load: LoadOp::Clear(1.),
+                        store: StoreOp::Discard,
+                    }),
+                },
+                |pass| self.opaque.draw(pass, &programs.world.opaque, opaque_model),
+            )?;
+            if let Bindings::Scene {
+                ref mut stage,
+                ref mut half,
+                ref mut packed_light_slot,
+                ..
+            } = opaque_bindings
+            {
+                if let Some((lights, desc)) = tiled_light_source {
+                    if frame.view.shadow_light_tail != Some(desc) {
+                        return Err(GraphError::invalid_input(
+                            "incompatible Forward+ shadow table",
+                        ));
+                    }
+                    let table = shadow_table.image();
+                    let height = graph.image_desc(table)?.height;
+                    let region = sashiko_renderer_core::graph::ImageRegion::mip(desc, 0)?;
+                    graph.copy_image_region(
+                        "pack Forward+ light table",
+                        lights.image(),
+                        region,
+                        table,
+                        0,
+                        [0, height - desc.height],
+                    )?;
+                    *packed_light_slot = Some(lighting.len());
+                }
+                *stage = ShadowStage::Resolve;
+                *half = Some(image);
+            }
+        }
+        self.opaque.reset_bindings(frame.materials.len());
+        self.transparent.reset_bindings(frame.materials.len());
+        self.opaque.record(
+            graph,
+            &programs.world.opaque,
+            opaque_bindings,
+            frame.materials,
+            frame.opaque.iter().copied(),
+            opaque_model.zip(transforms),
+        )?;
+        self.transparent.record(
+            graph,
+            &programs.world.blend,
+            forward_bindings,
+            frame.materials,
+            frame.transparent.iter().copied(),
+            blend_model.zip(transforms),
+        )?;
+        let characters = CharacterBatch::record(
+            &mut self.characters,
+            graph,
+            &frame,
+            forward_bindings,
+            programs.character.as_ref(),
+            transforms,
+        )?;
+        let (hdr, depth) = append_scene(
+            graph,
+            RasterScene {
+                prepass,
+                characters,
+                camera,
+                lighting,
+                local_lights: point_lights,
+                fog: frame.fog.map(|fog| crate::passes::froxel::Lighting {
+                    frame: fog,
+                    camera,
+                    shadows: shadow_views,
+                    irradiance: frame.view.environment().irradiance,
+                    lights: point_lights.map(|(v, _)| v),
+                    mask: fog_mask,
+                }),
+                has_transparency: !frame.transparent.is_empty()
+                    || frame.forward_draws.is_some_and(|draws| draws.has_blend()),
+                forward_draws: frame.forward_draws,
+                opaque: &self.opaque,
+                transparent: &self.transparent,
+                programs,
+            },
+        )?;
+        Ok(SceneImages {
+            hdr,
+            depth,
+            shadows: shadow_images,
+            camera,
+            gbuffer: None,
+        })
+    }
+
+    /// Tone map and encode the scene's HDR result or a compatible custom HDR
+    /// result with this recipe's prepared output settings.
+    pub(super) fn add_output(
+        &self,
+        graph: &mut Graph,
+        hdr: ImageHandle,
+        exposure: f32,
+    ) -> Result<OutputImages, GraphError> {
+        let (output, exposure) = self.checked_output(exposure)?;
+        output.append_validated(graph, graph.image_view(hdr, 0, 0)?, exposure)
+    }
+
+    pub(super) fn checked_output(
+        &self,
+        exposure: f32,
+    ) -> Result<(&PreparedOutput, Exposure), GraphError> {
+        let output = self
+            .output
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("standard SDR output was not prepared"))?;
+        Ok((output, PreparedOutput::validate_exposure(exposure)?))
+    }
+}
+
+impl PbrDrawInput<'_> {
+    fn character_draws(&self) -> &[super::CharacterDraw] {
+        self.forward_draws
+            .map_or(&[], |draws| draws.characters.as_slice())
+    }
+}
+
+/// Pair the selected sun / local-light program with its recorded operands.
+/// A scene without character draws never binds a character program.
+struct CharacterBatch<'a> {
+    program: &'a ManagedRasterProgram,
+    draws: &'a [RasterDraw],
+}
+
+impl<'a> CharacterBatch<'a> {
+    fn record(
+        scratch: &'a mut Vec<RasterDraw>,
+        graph: &mut Graph,
+        frame: &PbrDrawInput<'_>,
+        bindings: Bindings<'_>,
+        program: Option<&'a ManagedRasterProgram>,
+        transforms: Option<InstanceBuffer>,
+    ) -> Result<Option<Self>, GraphError> {
+        let draws = frame.character_draws();
+        if draws.is_empty() {
+            return Ok(None);
+        }
+        // StandardPipeline bounds this private queue by max_character_draws
+        // and assigns a transform even for identity instances.
+        let program = program.expect("character capacity was prepared");
+        let table = transforms.expect("character draws have model transforms");
+        scratch.clear();
+        for draw in draws {
+            scratch.push(bindings.character(
+                graph,
+                program,
+                frame.materials[draw.geometry.material],
+                table,
+                draw,
+            )?);
+        }
+        Ok(Some(Self {
+            program,
+            draws: scratch,
+        }))
+    }
+
+    fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        pass.draw_generated(self.program, self.draws.len(), |i| &self.draws[i])
+    }
+}
+
+pub(super) struct DepthBatch<'a> {
+    commands: &'a Batch,
+    programs: &'a DepthPrograms,
+    unlit: Option<&'a super::ForwardDraws>,
+}
+
+impl DepthBatch<'_> {
+    pub(super) fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if !self.commands.is_empty() {
+            self.commands
+                .draw(pass, &self.programs.world, self.programs.model.as_ref())?;
+        }
+        if let Some(draws) = self.unlit {
+            draws.draw_unlit_depth(pass)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct RasterScene<'a> {
+    pub(super) fog: Option<crate::passes::froxel::Lighting<'a>>,
+    pub(super) prepass: Option<DepthBatch<'a>>,
+    characters: Option<CharacterBatch<'a>>,
+    pub(super) camera: BufferHandle,
+    pub(super) lighting: [Binding; 11],
+    pub(super) local_lights: Option<(ImageView, ImageView)>,
+    pub(super) has_transparency: bool,
+    forward_draws: Option<&'a super::ForwardDraws>,
+    opaque: &'a Batch,
+    transparent: &'a Batch,
+    programs: &'a ScenePrograms,
+}
+
+impl RasterScene<'_> {
+    pub(super) fn has_forward_opaque(&self) -> bool {
+        self.forward_draws.is_some_and(|draws| draws.has_opaque())
+    }
+    pub(super) fn draw_forward_opaque(
+        &self,
+        pass: &mut RasterPass<'_, '_>,
+    ) -> Result<(), GraphError> {
+        if let Some(batch) = &self.characters {
+            batch.draw(pass)?;
+        }
+        if let Some(draws) = self.forward_draws {
+            draws.draw_opaque(pass)?
+        }
+        Ok(())
+    }
+    pub(super) fn draw_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        self.draw_pbr_opaque(pass)?;
+        self.draw_forward_opaque(pass)
+    }
+    pub(super) fn draw_pbr_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if self.opaque.is_empty() {
+            return Ok(());
+        }
+        self.opaque.draw(
+            pass,
+            &self.programs.world.opaque,
+            self.programs.model.as_ref().map(|model| &model.opaque),
+        )
+    }
+
+    pub(super) fn draw_transparent(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if let Some(draws) = self.forward_draws {
+            // StandardPipeline records one PBR command per sorted object, so
+            // these ranges also index the recorded commands.
+            return draws.draw_color(pass, |pass, range| {
+                self.transparent.draw_range(
+                    pass,
+                    &self.programs.world.blend,
+                    self.programs.model.as_ref().map(|model| &model.blend),
+                    range,
+                )
+            });
+        }
+        self.transparent.draw(
+            pass,
+            &self.programs.world.blend,
+            self.programs.model.as_ref().map(|model| &model.blend),
+        )
+    }
+}
+
+const ENVIRONMENT_SAMPLER: SamplerDescriptor = SamplerDescriptor::LinearRepeatUClampV;
+const SHADOW_SAMPLER: SamplerDescriptor = SamplerDescriptor::ShadowCompare;
+
+fn lighting_bindings(
+    environment: Environment,
+    shadows: [ImageView; CASCADE_COUNT],
+) -> [Binding; 11] {
+    [
+        image_binding(2, 0, environment.irradiance),
+        image_binding(2, 1, environment.reflection),
+        image_binding(2, 2, environment.brdf_lut),
+        sampler_binding(2, 3, ENVIRONMENT_SAMPLER),
+        image_binding(
+            2,
+            4,
+            environment
+                .local_reflections
+                .map_or(environment.reflection, |local| local.atlas),
+        ),
+        image_binding(3, 0, shadows[0]),
+        image_binding(3, 1, shadows[1]),
+        image_binding(3, 2, shadows[2]),
+        image_binding(3, 3, shadows[3]),
+        sampler_binding(3, 4, SHADOW_SAMPLER),
+        crate::pbr::ReflectionProbes::bind_metadata(environment.reflection_metadata),
+    ]
+}
+
+fn shadow_desc(settings: ShadowSettings) -> ImageDesc {
+    ImageDesc::depth32(settings.resolution, settings.resolution)
+}
+
+const fn camera_desc() -> BufferDesc {
+    BufferDesc {
+        size: VIEW_BYTES as u64,
+    }
+}
+
+fn checked(value: Option<usize>) -> Result<usize, GraphError> {
+    value.ok_or_else(|| GraphError::invalid_input("PBR frame capacity overflow"))
+}

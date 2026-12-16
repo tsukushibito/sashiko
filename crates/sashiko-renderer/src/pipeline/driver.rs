@@ -6,6 +6,7 @@ use super::{
     StandardJobPolicy, StandardPipeline, StandardViewOutput, ViewId, ViewImages, ViewPipeline,
 };
 use crate::passes::output::{OutputPrograms, PreparedOutput, SdrImage};
+use crate::passes::pbr::deferred::GBuffer;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{CompiledGraph, Graph, GraphError, GraphPool, ImageDesc, ImageHandle},
@@ -409,7 +410,7 @@ impl<'a> ViewFrame<'a> {
     pub fn with_geometry<T>(
         &mut self,
         scene: SceneInput<'_>,
-        record: impl FnOnce(&mut Graph, SceneInput<'_>) -> Result<T, GraphError>,
+        record: impl FnOnce(&mut Graph, crate::scene::SceneGeometry<'_>) -> Result<T, GraphError>,
     ) -> Result<T, GraphError> {
         let graph = self.graph.as_mut().expect("building frame");
         if self.failed || graph.graph_id() != self.id {
@@ -419,10 +420,8 @@ impl<'a> ViewFrame<'a> {
         }
         self.failed = true;
         // Reborrow the caller's scene for this recording's shorter lifetime.
-        let input = SceneInput {
-            poses: Some(&self.renderer.poses),
-            ..scene
-        };
+        let mut input = scene.geometry();
+        input.streams.poses = Some(&self.renderer.poses);
         let output = record(graph, input)?;
         self.failed = false;
         Ok(output)
@@ -492,7 +491,7 @@ impl<'a> ViewFrame<'a> {
         &mut self,
         scene: FrameScene<'_>,
         camera: &CameraView,
-        consume: impl FnOnce(&mut Graph, crate::pbr::GBuffer) -> Result<(), GraphError>,
+        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
     ) -> Result<ViewImages, GraphError> {
         self.record_with(scene, camera, |group, graph, camera, input| {
             let group = (group as &mut dyn Any)

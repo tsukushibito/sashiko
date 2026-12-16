@@ -2,8 +2,8 @@ use super::ScenePackage;
 use crate::ObjectStore;
 use glam::Vec3;
 use sashiko_renderer::{
+    PipelineResult,
     pbr::{Bounds, Sun, Transform, ViewCulling},
-    pipeline::PipelineResult,
 };
 use std::collections::HashMap;
 
@@ -56,7 +56,7 @@ impl super::StreamDetail {
 pub(super) fn select(
     scene: &mut ScenePackage,
     store: &ObjectStore,
-    cameras: &[sashiko_renderer::pipeline::CameraView],
+    cameras: &[sashiko_renderer::view::CameraView],
     sun: Sun,
 ) -> PipelineResult<Bounds> {
     let index = SceneSpatialIndex::new(scene, store, 8.)?;

@@ -223,13 +223,13 @@ fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct InstanceBuffer {
-    pub(super) handle: BufferHandle,
-    pub(super) page_bytes: u64,
+pub(crate) struct InstanceBuffer {
+    pub(crate) handle: BufferHandle,
+    pub(crate) page_bytes: u64,
 }
 
 impl InstanceBuffer {
-    pub(super) fn page_offset(self, page: u32) -> u64 {
+    pub(crate) fn page_offset(self, page: u32) -> u64 {
         u64::from(page) * self.page_bytes
     }
 }
@@ -286,7 +286,7 @@ impl PreparedInstances {
 
     /// Keep the complete shader-visible prefix initialized. Reset entries
     /// removed since the preceding frame to identity in the reusable scratch.
-    pub(super) fn append(
+    pub(crate) fn append(
         &mut self,
         graph: &mut Graph,
         transforms: &[Transform],

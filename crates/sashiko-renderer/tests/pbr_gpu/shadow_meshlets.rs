@@ -1,5 +1,6 @@
 //! Exercise the grouped indirect ABI with actual shadow receivers on both backends.
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes, ShadowPartition},
     passes::{
@@ -7,11 +8,10 @@ use sashiko_renderer::{
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
     },
     pbr,
-    pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject, RendererSetup,
-        SceneAssets, SceneInput, StandardConfig, ViewId,
-    },
-    unlit_forward::IDENTITY,
+    pipeline::{CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{path::Path, time::Duration};

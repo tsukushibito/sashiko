@@ -433,8 +433,9 @@ fn check_casters(
     sun: Sun,
     bounds: Bounds,
 ) {
-    use sashiko_renderer::pbr::{
-        AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform, Transform,
+    use sashiko_renderer::{
+        material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
+        pbr::Transform,
     };
     use sashiko_renderer_core::graph::BufferDesc;
     // An opaque square or an alpha-tested leaf covers the receiver. Reversing
@@ -545,7 +546,7 @@ fn check_casters(
         )
         .unwrap();
         let material = GraphMaterial::new(factors, MaterialTextures::uniform(texture));
-        let mesh = sashiko_renderer::pipeline::Mesh {
+        let mesh = sashiko_renderer::mesh::Mesh {
             bounds: Bounds::new([-0.02, -0.02, 1.5], [0.02, 0.02, 1.5]).unwrap(),
             vertex_stride: 48,
             vertices,
@@ -553,7 +554,7 @@ fn check_casters(
             first_index: 0,
             index_count: 6,
         };
-        let projection = virtual_shadow::camera_matrix(&mut graph, camera).unwrap();
+        let projection = sashiko_renderer::passes::camera_matrix(&mut graph, camera).unwrap();
         let receiver_factors = MaterialUniform::upload(
             &mut graph,
             "receiver surface",
@@ -606,7 +607,7 @@ fn check_casters(
         // requested page. The caster at argument offset 20 must still draw.
         let remote =
             Transform::new([[1., 0., 0., 12.], [0., 1., 0., 12.], [0., 0., 1., 0.]]).unwrap();
-        let triangle = sashiko_renderer::pipeline::Mesh {
+        let triangle = sashiko_renderer::mesh::Mesh {
             first_index: 3,
             index_count: 3,
             ..mesh

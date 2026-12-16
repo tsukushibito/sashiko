@@ -42,7 +42,7 @@ impl AccelerationStructureManager {
         &mut self,
         rt: &mut Runtime,
         key: ResourceKey,
-    ) -> crate::pipeline::PipelineResult<()> {
+    ) -> crate::PipelineResult<()> {
         let index = self
             .consumers
             .iter()

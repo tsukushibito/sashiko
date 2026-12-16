@@ -19,23 +19,27 @@
 //!
 //! # Implement a drawing technique
 //!
+//! [Shared PBR inputs](pbr) are independent of [Graph passes](passes). A
+//! [technique](techniques) combines passes for one view. The [pipeline] owns
+//! scene preparation and chooses a technique for the view.
+//!
 //! Implement [`pipeline::ViewPipeline`] to plug into the shared view driver.
 //! [`pipeline::GeometryDrawInput`] describes mixed-material geometry and
-//! [`pbr::PbrDrawInput`] supplies classified draws to individual PBR recipes.
+//! [`techniques::PbrDrawInput`] supplies classified draws to individual PBR recipes.
 //! [`passes`] and [`core`] expose graph operands for custom passes.
 //!
 //! # Choosing a PBR recipe
 //!
-//! Select the standard technique through [`pipeline::GeometryPipeline::new`] and reuse
+//! Select the standard technique through [`techniques::GeometryPipeline::new`] and reuse
 //! the same frame API. Indexed draws are supported by each recipe. The table
 //! shows the additional draw forms, MSAA and Program options.
 //!
 //! | Recipe | Samples | Opaque and masked | Shadow casters | Transparent | Programs |
 //! | --- | --- | --- | --- | --- | --- |
-//! | [`pbr_forward::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
-//! | [`pbr_forward::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
-//! | [`pbr_forward_plus::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
-//! | [`pbr_deferred::prepare`] | 1× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
+//! | [`techniques::forward::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
+//! | [`techniques::forward::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
+//! | [`techniques::forward_plus::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
+//! | [`techniques::deferred::prepare`] | 1× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
 //!
 //! Set [`pbr::SceneLimits::max_transforms`] to the required transform capacity.
 //! Instanced draws may span multiple transform pages, and an opaque indirect group
@@ -59,6 +63,7 @@ pub use sashiko_renderer_core as core;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 pub mod acceleration;
 pub mod canvas;
+mod color;
 #[cfg(any(
     feature = "vulkan",
     feature = "webgpu",
@@ -74,20 +79,22 @@ pub mod mesh;
 pub mod model;
 pub mod passes;
 pub mod pbr;
-pub mod pbr_deferred;
-pub mod pbr_forward;
-pub mod pbr_forward_plus;
-pub mod picking;
 pub mod pipeline;
+mod render_scale;
+pub use render_scale::RenderScale;
 pub mod scene;
 pub mod shader_assets;
 mod shader_binaries;
 #[cfg(feature = "shader-planning")]
 pub mod shader_plan;
-pub mod unlit_forward;
+pub mod techniques;
 #[cfg(feature = "vfx")]
 pub mod vfx;
+pub mod view;
 pub mod world;
+
+/// Result shared by asset preparation, rendering and host integration.
+pub type PipelineResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Recovery actions for capacity failures during asset preparation.
 pub use sashiko_renderer_core::capacity::{CapacityRecovery, RuntimeCapacityError};
@@ -127,6 +134,11 @@ pub struct AssetPrepareError(Box<dyn std::error::Error>);
 impl From<Box<dyn std::error::Error>> for AssetPrepareError {
     fn from(error: Box<dyn std::error::Error>) -> Self {
         Self(error)
+    }
+}
+impl From<core::graph::GraphError> for AssetPrepareError {
+    fn from(error: core::graph::GraphError) -> Self {
+        Self(Box::new(error))
     }
 }
 impl From<core::runtime::ExecutionError> for AssetPrepareError {

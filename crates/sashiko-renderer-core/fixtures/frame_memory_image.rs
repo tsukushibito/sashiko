@@ -7,8 +7,12 @@ use super::frame_memory::{
     semantics,
 };
 use super::image_transform::{self, Transform};
-use sashiko_renderer::unlit_forward::{Draw, FrameSnapshot, IDENTITY, Vertex, View, mesh_data};
-use sashiko_renderer::{passes, unlit_forward};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, FrameSnapshot, View},
+    view::IDENTITY,
+};
+use sashiko_renderer::{passes, techniques::unlit};
 use sashiko_renderer_core::geometry::{MeshCapacity, MeshRegistry, SnapshotPool};
 use sashiko_renderer_core::graph::{Attachment, ImageDesc, LoadOp, PassHandle, StoreOp};
 use sashiko_renderer_core::measurement::{HostEvent, NativeEvent, RustEvent, Snapshot};
@@ -104,11 +108,11 @@ fn build(
         .unwrap();
         color
     } else {
-        unlit_forward::forward(
+        unlit::forward(
             graph,
             "memory forward",
             inputs.draws(),
-            unlit_forward::ForwardConfig {
+            unlit::ForwardConfig {
                 color: ImageDesc::rgba8(WIDTH, HEIGHT),
                 clear_color: snapshot.view().clear_color,
                 depth: true,

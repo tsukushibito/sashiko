@@ -11,11 +11,12 @@ use sashiko_renderer::WindowRenderer;
 #[path = "../examples/support/validation.rs"]
 mod validation;
 use sashiko_renderer::{
+    PipelineResult,
     material::Materials,
     mesh::{MeshCapacity, Meshes},
     pbr::{Projection, ViewInput},
-    pipeline::{AssetPreparation, CameraView, PipelineResult, SceneAssets, SceneInput, ViewId},
-    unlit_forward::IDENTITY,
+    pipeline::{AssetPreparation, SceneAssets, SceneInput},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{PresentOutcome, runtime::RuntimeConfig};
 use std::{

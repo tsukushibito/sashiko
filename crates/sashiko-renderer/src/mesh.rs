@@ -1,20 +1,17 @@
 //! Registered, indexed mesh primitives for the view pipeline.
-use crate::{
-    pbr::{Bounds, PbrVertex},
-    pipeline::Mesh,
-    unlit_forward,
-};
+use crate::pbr::{Bounds, PbrVertex};
 pub use sashiko_renderer_core::geometry::{MeshCapacity, MeshHandle};
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
     geometry::{GeometryData, MeshError, MeshRegistry},
-    graph::{BufferDesc, Graph, GraphError, ImportBuffer, ResourceKey},
+    graph::{BufferDesc, BufferHandle, Graph, GraphError, ImportBuffer, ResourceKey},
     program::{ManagedRasterProgram, VertexAttribute},
 };
 use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
 mod meshlets;
 mod skin;
+pub mod unlit;
 pub(crate) use meshlets::ShadowMeshlet;
 pub use meshlets::ShadowPartition;
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
@@ -28,6 +25,71 @@ pub use upload::MeshUploadProgress;
 const VERTEX_BUFFER: &str = "mesh vertices";
 const INDEX_BUFFER: &str = "mesh indices";
 
+/// Registry and pose streams used to record geometry in a single graph.
+/// A view supplies its shared pose cache. A standalone AS build uses its own.
+#[derive(Clone, Copy)]
+pub struct MeshStreams<'a> {
+    pub(crate) meshes: &'a Meshes,
+    pub(crate) poses: Option<&'a std::cell::RefCell<FramePoses>>,
+}
+
+impl<'a> MeshStreams<'a> {
+    pub fn meshes(self) -> &'a Meshes {
+        self.meshes
+    }
+
+    pub(crate) fn pose_stream(
+        &self,
+        graph: &mut Graph,
+        id: SkinPoseId,
+        mesh: MeshHandle,
+    ) -> Result<PosedStream, GraphError> {
+        self.poses
+            .ok_or_else(|| GraphError::invalid_input("record the scene's poses before drawing"))?
+            .borrow_mut()
+            .record(graph, self.meshes, id, mesh)
+    }
+}
+
+/// A graph-local indexed mesh range. Vertex records must match the material's program.
+#[derive(Clone, Copy, Debug)]
+pub struct Mesh {
+    /// Bounds of this indexed range in the same space as its vertices.
+    pub bounds: Bounds,
+    pub vertex_stride: u32,
+    pub vertices: BufferHandle,
+    pub indices: BufferHandle,
+    pub first_index: u32,
+    pub index_count: u32,
+}
+
+/// A nonempty triangle-list range starting at an index in the registered mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeshIndexRange {
+    first: u32,
+    count: u32,
+}
+
+impl MeshIndexRange {
+    pub fn new(range: std::ops::Range<u32>) -> Result<Self, GraphError> {
+        let count = range
+            .end
+            .checked_sub(range.start)
+            .filter(|count| *count > 0 && count.is_multiple_of(3))
+            .ok_or_else(|| {
+                GraphError::invalid_input("submesh must select one or more complete triangles")
+            })?;
+        Ok(Self {
+            first: range.start,
+            count,
+        })
+    }
+
+    pub fn indices(self) -> std::ops::Range<u32> {
+        self.first..self.first + self.count
+    }
+}
+
 /// One indexed primitive and the vertex interpretation established at import.
 pub struct MeshData {
     geometry: GeometryData,
@@ -39,13 +101,12 @@ pub struct MeshData {
 }
 impl MeshData {
     pub fn pbr(vertices: &[PbrVertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let program = crate::passes::pbr::ForwardPass::Opaque.metadata();
         let bytes: Vec<_> = vertices.iter().flat_map(|v| v.encode()).collect();
-        let geometry = GeometryData::new(program.vertex_stride(), &bytes, indices)?;
+        let geometry = GeometryData::new(PbrVertex::STRIDE, &bytes, indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position())?,
-            program.descriptor().vertex_attributes,
+            PbrVertex::ATTRIBUTES,
         ))
     }
     pub fn with_lightmap_uvs(mut self, uvs: &[[f32; 2]]) -> Result<Self, GraphError> {
@@ -63,15 +124,12 @@ impl MeshData {
         self.geometry = self.geometry.with_secondary_vertices(8, bytes)?;
         Ok(self)
     }
-    pub fn unlit(vertices: &[unlit_forward::Vertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let geometry = unlit_forward::mesh_data(vertices, indices)
-            .map_err(|e| GraphError::invalid_input(e.to_string()))?;
+    pub fn unlit(vertices: &[unlit::Vertex], indices: &[u32]) -> Result<Self, GraphError> {
+        let geometry = unlit::mesh_data(vertices, indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position)?,
-            ManagedRasterProgram::mesh_hdr()
-                .descriptor()
-                .vertex_attributes,
+            ManagedRasterProgram::MESH_VERTEX_ATTRIBUTES,
         ))
     }
     pub fn custom(geometry: GeometryData, bounds: Bounds, attributes: &[VertexAttribute]) -> Self {
@@ -217,6 +275,14 @@ pub struct Meshes {
     batch: UploadBatch,
 }
 impl Meshes {
+    /// Use the mesh registry without a raster view's pose cache.
+    pub fn streams(&self) -> MeshStreams<'_> {
+        MeshStreams {
+            meshes: self,
+            poses: None,
+        }
+    }
+
     #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
     pub fn ray_layout(
         &self,

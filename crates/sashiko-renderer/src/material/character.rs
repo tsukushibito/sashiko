@@ -161,7 +161,7 @@ impl PbrMaterial {
             | u32::from(maps.normal.is_some()) << 1
             | u32::from(maps.orm.is_some()) << 2
             | u32::from(maps.emissive.is_some()) << 3;
-        let mut bytes = [0; crate::passes::pbr::MATERIAL_BYTES];
+        let mut bytes = [0; super::MATERIAL_BYTES];
         for (destination, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(
             factors
                 .map(f32::to_bits)

@@ -1,4 +1,4 @@
-use sashiko_renderer::pbr::{AlphaMode, MaterialFactors, MaterialUniform};
+use sashiko_renderer::material::{AlphaMode, MaterialFactors, MaterialUniform};
 use sashiko_renderer_core::graph::{GraphCapacity, GraphErrorKind, GraphPool};
 
 #[test]
@@ -25,10 +25,7 @@ fn cooked_material_rejects_invalid_modes_factors_and_padding() {
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 mod native {
     use super::*;
-    use sashiko_renderer::{
-        material::PbrMaterial,
-        pbr::{MaterialTextures, NormalEncoding},
-    };
+    use sashiko_renderer::material::{MaterialTextures, NormalEncoding, PbrMaterial};
     use sashiko_renderer_core::{
         capacity::Preparation,
         runtime::{Runtime, RuntimeConfig, RuntimeLimits},
@@ -117,7 +114,7 @@ mod native {
             .unwrap()
             .unwrap();
         let expected = factors.encode().unwrap();
-        let mut bytes = [0; sashiko_renderer::passes::pbr::MATERIAL_BYTES];
+        let mut bytes = [0; sashiko_renderer::material::MATERIAL_BYTES];
         completed.readback_into(readback, &mut bytes).unwrap();
         assert_eq!(bytes, expected);
         drop((completed, submitted));

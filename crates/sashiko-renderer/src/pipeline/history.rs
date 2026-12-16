@@ -1,5 +1,5 @@
 use super::{classification::Visibility, *};
-use crate::mesh::MeshHandle;
+use crate::mesh::{MeshHandle, MeshIndexRange};
 use sashiko_renderer_core::graph::GraphCapacityKind;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,6 +1,7 @@
 //! Position and color records for the built-in mesh program in core tests.
 use super::GeometryData;
 use crate::graph::GraphError;
+use crate::program::ManagedRasterProgram;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Vertex {
@@ -14,5 +15,5 @@ pub(crate) fn mesh_data(vertices: &[Vertex], indices: &[u32]) -> Result<Geometry
         .flat_map(|v| v.position.into_iter().chain(v.color))
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
-    GeometryData::new(28, &bytes, indices)
+    GeometryData::new(ManagedRasterProgram::MESH_VERTEX_STRIDE, &bytes, indices)
 }

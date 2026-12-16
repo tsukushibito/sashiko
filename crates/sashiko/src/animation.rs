@@ -383,9 +383,9 @@ impl<'a> AnimationClip<'a> {
 
 #[cfg(feature = "rendering")]
 use sashiko_renderer::{
+    PipelineResult,
     mesh::{JointWeights, MeshData},
     pbr::{PbrVertex, Transform},
-    pipeline::PipelineResult,
 };
 
 #[cfg(feature = "rendering")]

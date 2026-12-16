@@ -11,9 +11,9 @@ use sashiko::{
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
 use sashiko_renderer::{
-    WindowRenderer, WindowRendererConfig,
+    PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::{PresentOutcome, runtime::RuntimeConfig},
-    pipeline::{PipelineResult as Result, ViewId},
+    view::ViewId,
 };
 use std::{
     num::NonZeroU32,

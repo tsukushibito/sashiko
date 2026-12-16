@@ -7,14 +7,17 @@ mod output_assets;
 #[allow(dead_code)]
 #[path = "support/frame_canvas.rs"]
 mod shaders;
-use sashiko_renderer::canvas::{self, CanvasFragment, Layer, Paint};
-use sashiko_renderer::core::{
-    graph::{
-        Attachment, Binding, BindingResource, BufferDesc, Graph, GraphError, ImageDesc,
-        ImageHandle, LoadOp, RasterAttachments, RasterDraw, RasterParameters, RasterRect, StoreOp,
+use sashiko_renderer::{
+    canvas::{self, CanvasFragment, Layer, Paint},
+    core::{
+        graph::{
+            Attachment, Binding, BindingResource, BufferDesc, Graph, GraphError, ImageDesc,
+            ImageHandle, LoadOp, RasterAttachments, RasterDraw, RasterParameters, RasterRect,
+            StoreOp,
+        },
+        program::{ManagedRasterProgram, SamplerDescriptor},
+        runtime::{ResourceClass, RuntimeConfig, WorkingSet},
     },
-    program::{ManagedRasterProgram, SamplerDescriptor},
-    runtime::{ResourceClass, RuntimeConfig, WorkingSet},
 };
 
 const VERTICES: BufferDesc = BufferDesc { size: 8 * 28 };
@@ -124,11 +127,11 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let resources = [ICON, PANEL, SCENE, DEPTH].map(|desc| ResourceClass::Image { desc, count: 1 });
     let buffers = [VERTICES, INDICES, OFFSET].map(|desc| ResourceClass::Buffer { desc, count: 1 });
-    let camera = sashiko_renderer::pipeline::CameraView {
-        id: sashiko_renderer::pipeline::ViewId(1),
+    let camera = sashiko_renderer::view::CameraView {
+        id: sashiko_renderer::view::ViewId(1),
         extent: [10, 4],
         camera: sashiko_renderer::pbr::ViewInput::new(
-            sashiko_renderer::unlit_forward::IDENTITY,
+            sashiko_renderer::view::IDENTITY,
             [0., 0., -1.],
             [0., 0., 1.],
             [1., 2.],

@@ -17,16 +17,16 @@ use options::{Mode, Options};
 use sashiko::math::Vec3;
 use sashiko_asset::{AssetPackage, scene::PerspectiveView};
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::{ImageDesc, PassHandle},
         runtime::FrameId,
     },
     passes::pbr::PbrShaderAssets,
     pbr::{Bounds, ShadowSettings, Sun},
-    pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneInput,
-        SceneRenderer, StandardConfig,
-    },
+    pipeline::{CameraGroup, RendererSetup, SceneInput, SceneRenderer, StandardConfig},
+    techniques::GeometryPrograms,
+    view::CameraView,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};

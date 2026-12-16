@@ -1,10 +1,13 @@
-use sashiko_renderer::unlit_forward::FrameSnapshot;
-use sashiko_renderer::unlit_forward::{Draw, IDENTITY, Vertex, View, mesh_data};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, FrameSnapshot, View},
+    view::IDENTITY,
+};
 #[path = "../fixtures/image_transform.rs"]
 mod image_transform;
 use image_transform::Transform;
 
-use sashiko_renderer::unlit_forward::snapshot::build_graph;
+use sashiko_renderer::techniques::unlit::snapshot::build_graph;
 use sashiko_renderer_core::geometry::{MeshCapacity, MeshRegistry, SnapshotPool};
 use sashiko_renderer_core::graph::FrameOutputOwnership;
 use sashiko_renderer_core::graph::{GraphCapacity, GraphPool};

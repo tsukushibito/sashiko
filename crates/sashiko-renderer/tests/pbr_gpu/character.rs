@@ -1,5 +1,6 @@
 //! Self-contained coverage for native character surfaces in the standard scene.
 use sashiko_renderer::{
+    PipelineResult,
     material::{
         AlphaMode, CharacterControls, EyeParams, MaterialFactors, Materials, PbrParams, SkinParams,
     },
@@ -7,10 +8,11 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::{self, LocalLight, PointLight, Transform},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject,
-        RendererSetup, SceneAssets, SceneInput, StandardConfig, Technique, ViewId,
+        AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig,
     },
-    unlit_forward::IDENTITY,
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{path::Path, time::Duration};

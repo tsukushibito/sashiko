@@ -1,21 +1,15 @@
 //! Forward PBR with conservative per-tile, variable-length local-light masks.
-pub use crate::passes::pbr::forward_plus::{
-    LocalLight, LocalLightLayout, MAX_TILES, TILE_SIZE, TileCulling, active_tile_count,
-    append_culling, raster_bindings, raster_program,
-};
+use super::{PbrConfig, forward::Prepared};
 use crate::{
-    passes::pbr::TransformTechnique,
-    pbr::{
-        SceneLimits,
-        scene::{DrawMode, PreparedScene, Programs},
-    },
+    passes::pbr::{ForwardPrograms, TransformTechnique, forward_plus::TileCulling},
+    pbr::SceneLimits,
+    techniques::scene::{DrawMode, PreparedScene},
 };
-pub use crate::{pbr::Config, pbr_forward::Prepared};
 use sashiko_renderer_core::graph::GraphError;
 
 /// Prepare the standard forward targets, plus culling when local lights are enabled.
 pub fn prepare(
-    config: Config,
+    config: PbrConfig,
     limits: SceneLimits,
     culling: Option<TileCulling>,
 ) -> Result<Prepared, GraphError> {
@@ -23,7 +17,7 @@ pub fn prepare(
         common: PreparedScene::new(
             config,
             limits,
-            Programs::default(),
+            ForwardPrograms::default(),
             true,
             DrawMode::Indirect,
             Some(TransformTechnique::ForwardPlus),

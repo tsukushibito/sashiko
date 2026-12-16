@@ -4,14 +4,14 @@ mod output_assets;
 #[allow(dead_code)]
 #[path = "support/frame_canvas.rs"]
 mod shaders;
-use sashiko_renderer::Renderer;
-use sashiko_renderer::scene::Scene;
 use sashiko_renderer::{
+    PipelineResult, Renderer,
     material::{Materials, PbrParams, Value},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::{PbrVertex, Projection, Transform, ViewInput},
-    pipeline::{CameraView, PipelineResult, RenderObject, SceneAssets, SceneInput, ViewId},
-    unlit_forward::{IDENTITY, Vertex},
+    pipeline::{SceneAssets, SceneInput},
+    scene::{RenderObject, Scene},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::runtime::RuntimeConfig;
 use std::time::Duration;

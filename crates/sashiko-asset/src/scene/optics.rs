@@ -88,10 +88,10 @@ impl FilmProjection {
     /// The pixel offset is relative to its centre, positive right and down.
     pub fn raster_sample(
         &self,
-        centred: &sashiko_renderer::pipeline::CameraView,
+        centred: &sashiko_renderer::view::CameraView,
         pixel_offset: Vec2,
         aperture: Vec2,
-    ) -> sashiko_renderer::pipeline::PipelineResult<sashiko_renderer::pbr::ViewInput> {
+    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::pbr::ViewInput> {
         use sashiko_renderer::pbr::{Projection, ViewInput};
         let base = centred.camera;
         let matrix = Mat4::from_cols_array_2d(&base.clip_from_world()).as_dmat4();
@@ -123,9 +123,9 @@ impl FilmProjection {
     /// Restrict this sample to a top-origin rectangle on the original film.
     /// Every retained pixel has the same ray, subpixel offset and lens sample.
     pub fn crop(
-        full: sashiko_renderer::pipeline::CameraView,
+        full: sashiko_renderer::view::CameraView,
         [x, y, width, height]: [u32; 4],
-    ) -> sashiko_renderer::pipeline::PipelineResult<sashiko_renderer::pipeline::CameraView> {
+    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::view::CameraView> {
         use sashiko_renderer::pbr::{Projection, ViewInput};
         let [w, h] = full.extent;
         if width == 0
@@ -152,7 +152,7 @@ impl FilmProjection {
             base.near_far(),
             Projection::Perspective,
         )?;
-        Ok(sashiko_renderer::pipeline::CameraView {
+        Ok(sashiko_renderer::view::CameraView {
             extent: [width, height],
             camera,
             ..full
@@ -165,7 +165,7 @@ impl FilmProjection {
         light_from_world: Mat3,
         scale: f32,
         filter_backdrop: bool,
-        view: &sashiko_renderer::pipeline::CameraView,
+        view: &sashiko_renderer::view::CameraView,
     ) -> sashiko_renderer::passes::output::FilmOutput<'a> {
         // Unproject the frame's actual projection, including a moved camera,
         // without performing perspective division at the far plane.

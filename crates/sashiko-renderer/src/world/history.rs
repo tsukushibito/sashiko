@@ -2,11 +2,11 @@
 //! after submit; dropping a recording leaves the previous decisions intact.
 use super::{Visibility, layout::*};
 use crate::{
+    PipelineResult,
     core::{
         graph::*,
         runtime::{FrameSubmission, Runtime},
     },
-    pipeline::PipelineResult,
 };
 
 pub(super) struct History {

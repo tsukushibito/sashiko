@@ -19,7 +19,9 @@ use sashiko_renderer::{
         pbr::PbrShaderAssets,
     },
     pbr::{Bounds, PbrVertex, ShadowSettings, Sun, Transform},
-    pipeline::{CameraView, RenderObject, SceneAssets, SceneInput, StandardConfig},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
+    view::CameraView,
 };
 use std::{
     fs,
@@ -29,12 +31,9 @@ use std::{
 };
 
 pub(super) fn camera(player: &Player, extent: [u32; 2]) -> Result<CameraView> {
-    player.camera(extent).view(
-        sashiko_renderer::pipeline::ViewId(0),
-        extent,
-        FOV,
-        [0.1, 100.],
-    )
+    player
+        .camera(extent)
+        .view(sashiko_renderer::view::ViewId(0), extent, FOV, [0.1, 100.])
 }
 fn basis(p: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Transform {
     let cols = [x, y, z, p].map(Vec3::to_array);

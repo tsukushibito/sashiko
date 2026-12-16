@@ -1,4 +1,4 @@
-use sashiko_renderer::pbr_forward_plus::{
+use sashiko_renderer::passes::pbr::forward_plus::{
     LocalLight, LocalLightLayout, TileCulling, active_tile_count, append_culling,
 };
 use sashiko_renderer_core::graph::{
@@ -97,7 +97,7 @@ fn variable_extents_size_and_initialize_the_whole_view_without_imports() {
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 mod native {
     use super::*;
-    use sashiko_renderer::pbr_forward_plus::TILE_SIZE;
+    use sashiko_renderer::passes::pbr::forward_plus::TILE_SIZE;
     use sashiko_renderer_core::{
         capacity::{ResourceClass, WorkingSet},
         runtime::{Runtime, RuntimeConfig, RuntimeLimits},

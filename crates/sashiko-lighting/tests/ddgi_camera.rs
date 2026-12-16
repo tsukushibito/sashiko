@@ -1,5 +1,6 @@
 #![cfg(feature = "vulkan")]
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::{GraphRequirements, WorkingSet},
         graph::{BufferDesc, ImageDesc},
@@ -13,9 +14,11 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
+    pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
-    unlit_forward::IDENTITY,
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use std::{path::Path, time::Duration};
 const VIEW: [u32; 2] = [24, 16];
@@ -303,11 +306,12 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
                 // Isolate GI-only shading for the glossy material test.
                 DdgiLighting::from_panels(tick, 0, [0.; 3], &panels)
             } else {
-                DdgiLighting::from_scene(
+                DdgiLighting::from_lights(
                     tick,
                     0,
                     [0.; 3],
-                    SceneInput::new(&meshes, &materials, &objects).with_lights(&lights),
+                    sashiko_renderer::pbr::Sun::OFF,
+                    &lights,
                 )
             };
             if tracked {

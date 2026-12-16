@@ -11,6 +11,7 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::DdgiView,
     pipeline::*,
+    techniques::{GeometryPrograms, Technique},
 };
 const VIEW: [u32; 2] = [576, 444];
 const PROBES: usize = 34 * 16 * 22;
@@ -227,7 +228,7 @@ fn main() -> Result<()> {
                 g,
                 b,
                 camera,
-                DdgiLighting::from_scene(index, seed, [0.; 3], input),
+                DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights.as_slice()),
             )?;
         }
         for i in [1, 3, 4] {

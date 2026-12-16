@@ -5,12 +5,13 @@ use crate::{
 };
 mod index;
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::ImageDesc,
         runtime::{FrameId, ManagedImage, Runtime, TextureUpload},
     },
     pbr::{ReflectionProbeDesc, ReflectionProbes, ViewInput},
-    pipeline::{AssetPreparation, PipelineResult, ReflectionProbeInput},
+    pipeline::{AssetPreparation, ReflectionProbeInput},
 };
 use std::{
     sync::Arc,

@@ -256,7 +256,7 @@ pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObje
     object.casts_shadow = false;
     let mut key = DefaultHasher::new();
     (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
-    object.motion = Some(temporal::MotionId {
+    object.motion = Some(sashiko_renderer::scene::MotionId {
         instance: key.finish(),
         generation: 1,
     });
@@ -266,7 +266,7 @@ pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObje
 pub(super) fn caster(piece: Piece, transform: Transform) -> RenderObject {
     let mut object = piece.object(transform);
     object.camera_visible = false;
-    object.indirect_shadow_source = sashiko_renderer::pipeline::IndirectShadowSource::Disabled;
+    object.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
     object
 }
 
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!((shadow.mesh, shadow.transform), (proxy.mesh, base));
         assert!(matches!(
             shadow.indirect_shadow_source,
-            sashiko_renderer::pipeline::IndirectShadowSource::Disabled
+            sashiko_renderer::scene::IndirectShadowSource::Disabled
         ));
         draws.clear();
         tree.emit(base, lod, 13, false, &mut draws);

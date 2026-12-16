@@ -10,7 +10,11 @@
     )
 ))]
 
-use sashiko_renderer::unlit_forward::{Draw, FrameSnapshot, IDENTITY, Vertex, View, mesh_data};
+use sashiko_renderer::{
+    mesh::unlit::{Vertex, mesh_data},
+    techniques::unlit::{Draw, FrameSnapshot, View},
+    view::IDENTITY,
+};
 use sashiko_renderer_core::ImageFormat;
 use std::time::{Duration, Instant};
 

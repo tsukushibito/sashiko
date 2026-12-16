@@ -9,14 +9,14 @@ use crate::{
 };
 use glam::{Mat4, Vec3};
 use sashiko_renderer::{
+    PipelineResult,
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{MaterialHandle, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, ReflectionProbes, SurfaceLightmaps},
-    pipeline::{
-        AssetPreparation, CameraView, EnvironmentMaps, PipelineResult, RenderObject,
-        ResidentBakedLighting, SceneAssets,
-    },
+    pipeline::{AssetPreparation, EnvironmentMaps, ResidentBakedLighting, SceneAssets},
+    scene::RenderObject,
+    view::CameraView,
 };
 use std::{
     collections::HashMap,
@@ -291,7 +291,7 @@ impl SceneLoad {
                 let mut caster = RenderObject::new(piece, material).with_transform(t);
                 caster.camera_visible = false;
                 caster.indirect_shadow_source =
-                    sashiko_renderer::pipeline::IndirectShadowSource::Disabled;
+                    sashiko_renderer::scene::IndirectShadowSource::Disabled;
                 objects.push(caster);
             }
         }

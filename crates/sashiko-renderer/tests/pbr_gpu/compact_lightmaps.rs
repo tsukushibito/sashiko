@@ -1,10 +1,15 @@
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{PbrVertex, SurfaceLightmapIndex, SurfaceLightmaps, SurfacePageRecord},
+    pbr::{
+        PbrVertex, Projection, SurfaceLightmapIndex, SurfaceLightmaps, SurfacePageRecord, ViewInput,
+    },
     pipeline::*,
-    unlit_forward::IDENTITY,
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{ImageFormat, graph::ImageDesc, runtime::RuntimeConfig};
 use std::{path::Path, time::Duration};

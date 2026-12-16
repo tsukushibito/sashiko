@@ -22,7 +22,7 @@ class BuildTests(unittest.TestCase):
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
                      "tools/shaders/webgpu-manifest.json",
                      "tools/shaders/standard-reviewed.json",
-                     "crates/sashiko-renderer/src/passes/pbr/pbr_programs.rs",
+                     "crates/sashiko-renderer/src/passes/pbr/programs.rs",
                      "crates/sashiko-renderer/src/passes/visibility/program.rs"):
             with self.subTest(name=name):
                 self.assertEqual(snapshot[name]["raw_sha256"],
@@ -35,7 +35,7 @@ class BuildTests(unittest.TestCase):
 
     def test_renderer_example_archive_binds_its_pipeline_dependency(self):
         snapshot = source_snapshot()
-        self.assertIn("crates/sashiko-renderer/src/unlit_forward.rs", snapshot)
+        self.assertIn("crates/sashiko-renderer/src/techniques/unlit.rs", snapshot)
 
     def test_shipping_features_reject_direct_diagnostics(self):
         self.assertEqual(parse_features("vulkan,d3d12 vulkan,presentation"),

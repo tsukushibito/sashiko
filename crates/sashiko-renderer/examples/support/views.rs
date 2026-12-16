@@ -9,15 +9,16 @@ pub(crate) mod toon;
 pub(crate) mod validation;
 use sashiko_renderer::{
     material::{AlphaMode, MaterialDefinition, Materials, PbrParams, UnlitParams, Value},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     passes::bloom::Bloom,
     pbr::{Bounds, PbrVertex, Projection, SceneLimits, Sun, Transform, ViewInput},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, PreparedSetup, RenderObject,
-        RendererSetup, SceneAssets, SceneInput, StandardConfig, StandardPipeline, ViewId,
-        ViewPipeline,
+        AssetPreparation, CameraGroup, PreparedSetup, RendererSetup, SceneAssets, SceneInput,
+        StandardConfig, StandardPipeline, ViewPipeline,
     },
-    unlit_forward::{IDENTITY, Vertex},
+    scene::RenderObject,
+    techniques::GeometryPrograms,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{error::Error, time::Duration};

@@ -10,8 +10,11 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
-    pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
+    pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
+    scene::RenderObject,
+    techniques::{GeometryPrograms, Technique},
+    view::{CameraView, ViewId},
 };
 const VIEW: [u32; 2] = [576, 444];
 pub(super) fn camera(pos: [f32; 3], index: usize) -> Result<CameraView> {
@@ -318,7 +321,13 @@ pub(super) fn measure(
                 previous: timeline[index.saturating_sub(1)][..3].try_into()?,
                 current: pos,
             };
-            let lighting = DdgiLighting::from_scene(index as u32, 0, [0.; 3], input);
+            let lighting = DdgiLighting::from_lights(
+                index as u32,
+                0,
+                [0.; 3],
+                input.sun,
+                input.lights.as_slice(),
+            );
             if let Some(convergence) = state {
                 ddgi.update_observed_camera(
                     g,

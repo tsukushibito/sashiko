@@ -114,7 +114,7 @@ impl AssetCandidate {
             &assets.objects,
             &assets.extra_meshes,
             &assets.extra_materials,
-            assets.lights,
+            assets.lights.as_slice(),
             true,
         )
     }
@@ -555,9 +555,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
     }
     pub(crate) fn prepare_assets_inner(&mut self, assets: SceneAssets<'_>) -> PipelineResult<()> {
         let mut candidate = AssetCandidate::from_scene(&assets)?;
-        let bytes = self
-            .mesh_budget
-            .max(crate::passes::pbr::MATERIAL_BYTES as u64);
+        let bytes = self.mesh_budget.max(crate::material::MATERIAL_BYTES as u64);
         while self
             .advance_candidate(
                 &mut candidate,
@@ -639,7 +637,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
                     for &handle in &c.materials {
                         if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_resident())
                         {
-                            let cost = crate::passes::pbr::MATERIAL_BYTES as u64;
+                            let cost = crate::material::MATERIAL_BYTES as u64;
                             if cost > remaining {
                                 deferred = true;
                                 break;
@@ -729,8 +727,7 @@ mod tests {
     use super::*;
     use crate::{
         material::UnlitParams,
-        mesh::{MeshCapacity, MeshData},
-        unlit_forward::Vertex,
+        mesh::{MeshCapacity, MeshData, unlit::Vertex},
     };
 
     fn triangle() -> Result<MeshData, GraphError> {

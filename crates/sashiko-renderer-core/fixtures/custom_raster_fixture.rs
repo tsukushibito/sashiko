@@ -5,7 +5,7 @@ include!("shader_binaries.rs");
 
 use super::compute_fixture as compute;
 pub use compute::{Expected, HEIGHT, IMAGE_BYTES, PIXELS, Readback, WIDTH, hdr};
-use sashiko_renderer::{passes, unlit_forward};
+use sashiko_renderer::{passes, techniques::unlit};
 use sashiko_renderer_core::ImageFormat;
 use sashiko_renderer_core::graph::{
     Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphCapacity,
@@ -430,7 +430,7 @@ pub fn overlay_draws(inputs: &Inputs, frame: usize) -> [RasterDraw; 3] {
 
 pub fn overlay(
     graph: &mut Graph,
-    scene: unlit_forward::SceneColor,
+    scene: unlit::SceneColor,
     inputs: &Inputs,
     frame: usize,
     name: &str,
@@ -507,13 +507,13 @@ pub fn build(pool: &mut GraphPool, frame: usize) -> (Graph, Expected) {
 pub fn append(graph: &mut Graph, frame: usize) -> Expected {
     let inputs = inputs(graph, frame);
     let opaque = &inputs.opaque[..draw_count(frame)];
-    let config = unlit_forward::ForwardConfig {
+    let config = unlit::ForwardConfig {
         color: hdr(),
         clear_color: [0.25, 0.5, 0.75, 1.0],
         depth: true,
     };
-    let direct = unlit_forward::forward(graph, "standard direct", opaque, config).unwrap();
-    let scene = unlit_forward::forward(graph, "standard post base", opaque, config).unwrap();
+    let direct = unlit::forward(graph, "standard direct", opaque, config).unwrap();
+    let scene = unlit::forward(graph, "standard post base", opaque, config).unwrap();
     let selected = overlay(graph, scene, &inputs, frame, "consumer post raster");
     let color = graph.image("independent color", hdr()).unwrap();
     let depth = graph
@@ -530,7 +530,7 @@ pub fn append(graph: &mut Graph, frame: usize) -> Expected {
     .unwrap();
     let composed = overlay(
         graph,
-        unlit_forward::SceneColor {
+        unlit::SceneColor {
             color,
             depth: Some(depth),
         },

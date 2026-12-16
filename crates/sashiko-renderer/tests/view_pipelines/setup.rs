@@ -1,10 +1,12 @@
 //! The host keeps ownership of its scheduler and asset registries throughout cancellable setup.
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Projection, ViewInput},
-    pipeline::{CameraView, PipelineResult, RenderObject, RendererSetup, SceneAssets, ViewId},
-    unlit_forward::IDENTITY,
+    pipeline::{RendererSetup, SceneAssets},
+    scene::RenderObject,
+    view::{CameraView, IDENTITY, ViewId},
 };
 use sashiko_renderer_core::{
     graph::{GraphPool, ImageDesc},

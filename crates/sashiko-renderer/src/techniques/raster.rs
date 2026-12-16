@@ -1,48 +1,7 @@
 use sashiko_renderer_core::graph::{
-    Attachment, Graph, GraphError, ImageDesc, ImageHandle, ImageView, LoadOp, RasterAttachments,
-    RasterPass, SampleCount, StoreOp,
+    Attachment, Graph, GraphError, ImageDesc, ImageHandle, LoadOp, RasterAttachments, RasterPass,
+    SampleCount, StoreOp,
 };
-
-pub(crate) const SHADOW_IMAGES: [&str; 4] = ["cascade_0", "cascade_1", "cascade_2", "cascade_3"];
-const SHADOW_PASSES: [&str; 4] = ["shadow_0", "shadow_1", "shadow_2", "shadow_3"];
-
-/// Add a depth-only clear and the draws for a single shadow cascade.
-///
-/// Use the target's full D32 view and bind the appropriate cascade index in
-/// the draw's inline parameters. The resulting depth is stored for sampling.
-pub fn add_shadow_pass(
-    graph: &mut Graph,
-    cascade: usize,
-    depth: ImageView,
-    draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
-) -> Result<(), GraphError> {
-    let name = SHADOW_PASSES
-        .get(cascade)
-        .ok_or_else(|| GraphError::invalid_input("PBR shadow cascade index must be below four"))?;
-    add_depth_pass(graph, name, depth, draws)
-}
-
-fn add_depth_pass(
-    graph: &mut Graph,
-    name: &'static str,
-    depth: ImageView,
-    draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
-) -> Result<(), GraphError> {
-    graph.raster(
-        name,
-        RasterAttachments {
-            color_resolves: &[],
-            colors: &[],
-            depth: Some(Attachment {
-                view: depth,
-                load: LoadOp::Clear(1.0),
-                store: StoreOp::Store,
-            }),
-        },
-        draws,
-    )?;
-    Ok(())
-}
 
 /// Add Forward attachment operations and caller-provided Raster draws.
 ///
@@ -78,7 +37,7 @@ pub fn add_scene_passes(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_forward_passes(
+pub(super) fn add_forward_passes(
     graph: &mut Graph,
     [width, height]: [u32; 2],
     clear_color: [f32; 4],
@@ -116,7 +75,7 @@ pub(crate) fn add_forward_passes(
     let opaque_depth = Attachment {
         view: depth_view,
         load: if let Some(draw) = prepass {
-            add_depth_pass(graph, "scene_depth", depth_view, draw)?;
+            crate::passes::pbr::add_depth_pass(graph, "scene_depth", depth_view, draw)?;
             LoadOp::Load
         } else {
             LoadOp::Clear(1.)

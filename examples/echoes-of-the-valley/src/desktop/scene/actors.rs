@@ -104,17 +104,15 @@ impl Cast {
             let wrist = socket(self.hand);
             let light = wrist + (socket(self.fingertip) - wrist) * (0.28 + 0.72 * flash);
             let size = Vec3::ONE * (0.036 + 0.042 * flash);
-            v.push(
-                self.cyan
-                    .object(pose(light, size, 0.))
-                    .with_motion(temporal::MotionId {
-                        instance: 1 << 32,
-                        generation: 0,
-                    }),
-            );
+            v.push(self.cyan.object(pose(light, size, 0.)).with_motion(
+                sashiko_renderer::scene::MotionId {
+                    instance: 1 << 32,
+                    generation: 0,
+                },
+            ));
             let mut player = self.suit.object(world);
             player.pose = Some(self.joints);
-            player.motion = Some(temporal::MotionId {
+            player.motion = Some(sashiko_renderer::scene::MotionId {
                 instance: 0,
                 generation: 0,
             });
@@ -128,7 +126,7 @@ impl Cast {
             counts[group] += 1;
             v.push(
                 part.object(pose(p, scale, a))
-                    .with_motion(temporal::MotionId {
+                    .with_motion(sashiko_renderer::scene::MotionId {
                         instance,
                         generation: 0,
                     }),

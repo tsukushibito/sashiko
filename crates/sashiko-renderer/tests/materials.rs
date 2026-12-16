@@ -4,7 +4,8 @@ use sashiko_renderer::{
         UnlitParams, Value,
     },
     pbr,
-    pipeline::{GeometryPrograms, StandardConfig, StandardPipeline},
+    pipeline::{StandardConfig, StandardPipeline},
+    techniques::GeometryPrograms,
 };
 use sashiko_renderer_core::{graph::SampleCount, program::ManagedRasterProgram};
 
@@ -90,11 +91,14 @@ fn overrides_are_typed_and_updates_are_atomic() {
 
 #[test]
 fn standard_shadow_setup_reports_unsupported_virtual_casters()
--> sashiko_renderer::pipeline::PipelineResult<()> {
+-> sashiko_renderer::PipelineResult<()> {
     use sashiko_renderer::{
-        mesh::{MeshCapacity, MeshData, Meshes},
+        mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
+        pbr::{Projection, ViewInput},
         pipeline::*,
-        unlit_forward::{IDENTITY, Vertex},
+        scene::RenderObject,
+        techniques::GeometryPrograms,
+        view::{CameraView, IDENTITY, ViewId},
     };
     let camera = CameraView {
         id: ViewId(0),
@@ -209,8 +213,8 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
 fn native_character_programs_follow_scene_capacity_and_lighting() {
     use sashiko_renderer::{
         passes::{pbr::PbrShaderAssets, virtual_shadow::VirtualShadowPrograms},
-        pipeline::Technique,
         shader_assets::ShaderFormat,
+        techniques::Technique,
     };
     let limits = pbr::SceneLimits {
         max_indirect_shadow_capsules: 0,

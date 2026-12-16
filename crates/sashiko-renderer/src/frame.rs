@@ -1,11 +1,14 @@
 //! Standard scene and Canvas composition into a single output.
 use crate::{
-    canvas::{self, FrameCanvas, Layer},
+    PipelineResult,
+    canvas::{self, Layer},
     passes::output::{self, SdrOutput},
     pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, PreparedSetup, RendererSetup,
-        SceneAssets, SceneFrame, SceneInput, SceneRenderer, StandardConfig,
+        CameraGroup, FramePrograms, PreparedSetup, RendererSetup, SceneAssets, SceneFrame,
+        SceneInput, SceneRenderer, StandardConfig,
     },
+    techniques::GeometryPrograms,
+    view::CameraView,
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -25,7 +28,6 @@ mod composition;
 mod history;
 pub(crate) use history::ViewHistory;
 mod resolution;
-pub use resolution::RenderScale;
 
 #[cfg(all(
     windows,
@@ -177,23 +179,6 @@ impl FrameDestination {
 #[cfg(feature = "vfx")]
 const VFX_BACKGROUND: &str = "VFX background";
 
-#[derive(Clone, Default)]
-pub(crate) struct FramePrograms {
-    pub(crate) render_scale: RenderScale,
-    pub(crate) scale_options: Vec<RenderScale>,
-    #[cfg(feature = "vfx")]
-    pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
-    pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
-    pub(crate) world: Option<crate::world::WorldPrograms>,
-    pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
-    pub(crate) froxel: Option<crate::passes::froxel::FroxelPrograms>,
-    pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
-    pub(crate) canvas: FrameCanvas,
-    pub(crate) film: Option<output::FilmProgram>,
-    pub(crate) display: Option<output::DisplayPrograms>,
-    pub(crate) output: Option<output::OutputPrograms>,
-}
-
 impl FramePrograms {
     fn history(&self, display: [u32; 2]) -> Result<Option<ViewHistory>, GraphError> {
         let motion = self.temporal.as_ref().filter(|_| self.needs_motion_pass());
@@ -221,6 +206,25 @@ impl FramePrograms {
         self.display
             .as_ref()
             .ok_or_else(|| "camera display requires imported display programs".into())
+    }
+
+    fn create_eye(
+        &self,
+        drawing: &mut SceneRenderer,
+        display: Option<output::CameraDisplay>,
+        agx_lut: Option<&[u8]>,
+    ) -> PipelineResult<Option<output::exposure::Eye>> {
+        let Some(settings) = display else {
+            return Ok(None);
+        };
+        let (_, pool, runtime) = drawing.parts_mut();
+        Ok(Some(output::exposure::Eye::new(
+            pool,
+            runtime,
+            settings,
+            agx_lut,
+            self.display()?,
+        )?))
     }
 }
 
@@ -348,9 +352,11 @@ impl Renderer {
             }
         };
         if let Some(settings) = config.display {
-            output::exposure::prepare(&mut plan, settings, programs.display()?)?;
-        }
-        if config.display.is_some() {
+            let lut =
+                output::exposure::prepare(plan.preparation_mut(), settings, programs.display()?)?;
+            if let Some((name, desc)) = lut {
+                plan.reserve_texture(name, desc)?;
+            }
             plan.reserve_readback(EXPOSURE_READBACK, ImageDesc::rgba16_float(1, 1))?;
         }
         let prep = plan.preparation_mut();
@@ -514,12 +520,7 @@ impl Renderer {
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;
         let mut drawing = plan.build(backend)?;
-        let eye = config
-            .display
-            .map(|s| {
-                output::exposure::Eye::new(&mut drawing, s, agx_lut, frame_programs.display()?)
-            })
-            .transpose()?;
+        let eye = frame_programs.create_eye(&mut drawing, config.display, agx_lut)?;
         Ok(Self {
             config,
             world: frame_programs
@@ -726,13 +727,8 @@ impl Renderer {
             || materials.len() > limits.max_materials
             || transforms.min(assets.draws) > limits.max_transforms
             || casters.min(assets.draws) > limits.max_shadow_casters
-            || assets.lights.len() > limits.max_local_lights
-            || assets
-                .lights
-                .iter()
-                .filter_map(crate::pbr::LocalLight::shadow_emitter)
-                .count()
-                > limits.max_shadowed_rect_lights
+            || assets.lights.as_slice().len() > limits.max_local_lights
+            || assets.lights.shadowed_rect_count() > limits.max_shadowed_rect_lights
         {
             return self.reconfigure(self.camera, assets);
         }
@@ -747,12 +743,12 @@ impl Renderer {
         assets
             .meshes
             .reserve_selection(&mut active, meshes.into_iter())?;
-        assets.meshes.reserve_poses(&mut active, &assets.objects)?;
-        active.reserve_buffer(crate::pbr::MaterialUniform::DESC, uniforms)?;
+        assets.reserve_poses(&mut active)?;
+        active.reserve_buffer(crate::material::MaterialUniform::DESC, uniforms)?;
         assets.meshes.collect_gpu(self.drawing.runtime())?;
         assets.materials.collect_gpu(self.drawing.runtime())?;
         let material_bytes = uniforms
-            .checked_mul(crate::passes::pbr::MATERIAL_BYTES)
+            .checked_mul(crate::material::MATERIAL_BYTES)
             .ok_or("material upload overflow")?;
         let transfer = upload.max(material_bytes as u64);
         active.add_graph_requirements(sashiko_renderer_core::capacity::GraphRequirements {

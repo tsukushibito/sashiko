@@ -11,7 +11,8 @@ use sashiko_renderer::{
     },
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::PbrVertex,
-    pipeline::{AssetPreparation, EnvironmentMaps, RenderObject, SceneAssets, SceneRenderer},
+    pipeline::{AssetPreparation, EnvironmentMaps, SceneAssets, SceneRenderer},
+    scene::RenderObject,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;

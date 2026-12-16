@@ -139,10 +139,9 @@ mod tests {
     use super::*;
     use crate::{
         material::{Materials, UnlitParams},
-        mesh::{MeshCapacity, MeshData, Meshes},
+        mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
         pbr::SceneLimits,
         pipeline::StandardPipeline,
-        unlit_forward::Vertex,
     };
     use std::{error::Error, num::NonZeroUsize};
 

@@ -338,25 +338,11 @@ impl From<ManagedRasterProgram> for RasterPipelineRequest {
     }
 }
 
-const MESH_ATTRIBUTES: &[VertexAttribute] = &[
-    VertexAttribute {
-        stream: 0,
-        location: 0,
-        offset: 0,
-        format: VertexFormat::Float32x3,
-    },
-    VertexAttribute {
-        stream: 0,
-        location: 1,
-        offset: 12,
-        format: VertexFormat::Float32x4,
-    },
-];
 pub(crate) static MESH: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
-    vertex_stride: 28,
+    vertex_stride: ManagedRasterProgram::MESH_VERTEX_STRIDE,
     secondary_vertex_stride: 0,
-    vertex_attributes: MESH_ATTRIBUTES,
+    vertex_attributes: ManagedRasterProgram::MESH_VERTEX_ATTRIBUTES,
     parameters: RasterParameterLayout {
         size: 80,
         stages: ShaderStages::VERTEX,
@@ -755,6 +741,25 @@ impl ManagedRasterProgram {
             }),
         })
     }
+
+    /// Byte stride of a position and linear RGBA for [Self::mesh] and [Self::mesh_hdr].
+    pub const MESH_VERTEX_STRIDE: u32 = 28;
+
+    /// Vertex inputs shared by [Self::mesh] and [Self::mesh_hdr].
+    pub const MESH_VERTEX_ATTRIBUTES: &'static [VertexAttribute] = &[
+        VertexAttribute {
+            stream: 0,
+            location: 0,
+            offset: 0,
+            format: VertexFormat::Float32x3,
+        },
+        VertexAttribute {
+            stream: 0,
+            location: 1,
+            offset: 12,
+            format: VertexFormat::Float32x4,
+        },
+    ];
 
     pub const fn mesh() -> Self {
         Self {
