@@ -1908,10 +1908,8 @@ impl VulkanRuntime {
         }
         Ok((
             Submission {
-                id: FrameId::new(self.id, serial),
-                graph: storage.id,
                 pending,
-                exports,
+                frame: FrameSubmission::new(FrameId::new(self.id, serial), storage.id, exports),
             },
             diagnostic,
         ))
@@ -1957,10 +1955,8 @@ fn export_snapshot(
 /// Owns a pending submission, never a CPU-readiness promise. Its bounded Drop
 /// cleanup follows the existing transfer retirement contract.
 pub struct Submission {
-    id: FrameId,
-    graph: u64,
     pending: PendingTransfer<GraphWork>,
-    exports: ExportLease,
+    frame: FrameSubmission,
 }
 
 impl Submission {
@@ -1968,35 +1964,17 @@ impl Submission {
         self.pending.is_pending()
     }
     pub fn export_buffer(&self, handle: BufferHandle) -> Result<ImportBuffer, RuntimeError> {
-        if handle.graph != self.graph {
-            return Err(RuntimeError::wrong_owner("foreign graph export handle"));
-        }
-        self.exports
-            .get(handle.index)
-            .and_then(|value| match value {
-                Export::Buffer(value) => Some(value),
-                _ => None,
-            })
-            .ok_or_else(|| RuntimeError::invalid("buffer was not exported"))
+        self.frame.export_buffer(handle)
     }
     pub fn export_image(&self, handle: ImageHandle) -> Result<ImportImage, RuntimeError> {
-        if handle.graph != self.graph {
-            return Err(RuntimeError::wrong_owner("foreign graph export handle"));
-        }
-        self.exports
-            .get(handle.index)
-            .and_then(|value| match value {
-                Export::Image(value) => Some(value),
-                _ => None,
-            })
-            .ok_or_else(|| RuntimeError::invalid("image was not exported"))
+        self.frame.export_image(handle)
     }
     /// Timeout retains all pending resources. Only a real successful Fence wait
     /// on an active Device yields readable output.
     pub fn wait(&mut self, timeout: Duration) -> Result<Option<SubmissionResult>, RuntimeError> {
         self.pending
             .wait(timeout)?
-            .map(|work| SubmissionResult::completed(self.graph, work))
+            .map(|work| SubmissionResult::completed(self.frame.graph_id(), work))
             .transpose()
     }
 }

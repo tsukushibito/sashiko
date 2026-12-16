@@ -2,7 +2,6 @@
 //! hit testing or font resources. All programs are fixed at preparation.
 use super::*;
 use crate::passes::output::{SdrOutput, SdrProgram};
-use sashiko_renderer_core::graph::ImageDesc;
 
 #[derive(Clone)]
 pub struct SurfaceProgram {
@@ -57,7 +56,6 @@ impl SurfaceProgram {
         if tiles.len() > self.capacity {
             return Err(GraphError::invalid_input("surface draw capacity exceeded"));
         }
-        let ImageDesc { width, height, .. } = graph.image_desc(target)?;
         graph.raster(
             "styled surface",
             RasterAttachments {
@@ -70,7 +68,6 @@ impl SurfaceProgram {
                 depth: None,
             },
             |pass| {
-                pass.set_viewport(Some(RasterRect::new(0, 0, width, height)))?;
                 for t in tiles {
                     pass.set_scissor(Some(t.clip))?;
                     let data = [t.bounds, t.uv, t.color, t.style].map(|a| a.map(f32::to_bits));

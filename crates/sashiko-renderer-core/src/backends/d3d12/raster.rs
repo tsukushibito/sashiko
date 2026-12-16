@@ -136,33 +136,6 @@ unsafe impl Send for RasterPipeline {}
 // SAFETY: Shared access only borrows immutable free-threaded native interfaces.
 unsafe impl Sync for RasterPipeline {}
 
-fn require_format(
-    owner: &DeviceOwner,
-    format: DXGI_FORMAT,
-    required: D3D12_FORMAT_SUPPORT1,
-) -> Result<(), D3D12RuntimeError> {
-    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
-        Format: format,
-        ..Default::default()
-    };
-    // SAFETY: The feature enum, initialized output type and byte count match.
-    unsafe {
-        owner.raw.CheckFeatureSupport(
-            D3D12_FEATURE_FORMAT_SUPPORT,
-            std::ptr::from_mut(&mut support).cast(),
-            size_of_val(&support) as u32,
-        )
-    }
-    .ok()
-    .map_err(|error| owner.native("CheckFeatureSupport(Raster format)", error))?;
-    if support.Support1 & required != required {
-        return Err(D3D12RuntimeError::unsupported(
-            "Raster vertex or attachment format is unsupported",
-        ));
-    }
-    Ok(())
-}
-
 fn signature(
     owner: &DeviceOwner,
     managed: &ManagedRasterProgram,
@@ -404,19 +377,11 @@ impl RasterPipeline {
             })
             .collect();
         for attribute in &attributes {
-            require_format(
-                owner,
-                attribute.Format,
-                D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER,
-            )?;
+            owner.require_format(attribute.Format, D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER)?;
         }
         if depth {
-            require_format(
-                owner,
-                DXGI_FORMAT_D32_FLOAT,
-                D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL,
-            )?;
-            super::raster_storage::require_multisample(owner, DXGI_FORMAT_D32_FLOAT, sample_count)?;
+            owner.require_format(DXGI_FORMAT_D32_FLOAT, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL)?;
+            owner.require_multisample(DXGI_FORMAT_D32_FLOAT, sample_count)?;
         }
         if managed.color_outputs().len() > MAX_RASTER_COLOR_ATTACHMENTS {
             return Err(D3D12RuntimeError::unsupported(
@@ -434,8 +399,7 @@ impl RasterPipeline {
                 ));
             }
             *destination = super::resources::image_format(*format);
-            require_format(
-                owner,
+            owner.require_format(
                 *destination,
                 D3D12_FORMAT_SUPPORT1_RENDER_TARGET
                     | if managed.blend() != BlendState::Replace {
@@ -444,7 +408,7 @@ impl RasterPipeline {
                         0
                     },
             )?;
-            super::raster_storage::require_multisample(owner, *destination, sample_count)?;
+            owner.require_multisample(*destination, sample_count)?;
         }
         let signature = signature(owner, managed, shaders.inline_constants)?;
         let target_blend = blend(if clear {

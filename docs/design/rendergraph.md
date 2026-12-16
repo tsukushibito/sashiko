@@ -485,6 +485,11 @@ private asset参照の明示保守は`GraphPool::release_idle()`で行い、使�
 Programのvertex shaderが頂点ID 0〜2から位置を生成する。Graphがそのdraw専用のbindingと定数を所有し、
 shader readsを同じパスへ追加する。attachment、順序、draw容量と未確定のoperandの巻き戻しはindexed drawと共有する。
 各Programの色出力形式は`RasterAttachments::colors`のスロット順と一致させる。
+同じ `RasterPass` 内では View と load 操作は変わらない。不変の Program の識別子が直前と同じなら、
+色出力形式・深度・load 条件の照合結果を再利用する。Program が替わった時点と次のパスの先頭では、
+空のバッチでも照合する。Viewport と scissor はそれぞれ直前と同じ矩形なら再検査を省く。
+異なる矩形、描画ごとの binding、範囲、容量の検査とパス全体の失敗時の巻き戻しは維持する。
+Canvas のタイル描画は既定の全域 viewport を使い、タイルごとに scissor を指定する。
 `RasterAttachments::depth`は深度アタッチメント、`color_resolves`は色スロットごとのresolve先を指定する。
 `depth_only()`はcolorを持たず、depthを要求する。native実行は単一subresource画像を扱う。
 各attachmentは画像、`LoadOp<T>`、`StoreOp`を持ち、`Clear(value)`だけがclear値を要求・検査する。

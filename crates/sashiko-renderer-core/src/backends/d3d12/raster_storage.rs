@@ -510,8 +510,7 @@ pub(super) fn check_image_class(
     validate_class(class)?;
     require_image_format(owner, class.desc)?;
     if class.desc.mip_levels > 1 {
-        require_format(
-            owner,
+        owner.require_format(
             super::resources::sampled_format(class.desc.format),
             D3D12_FORMAT_SUPPORT1_MIP,
         )?;
@@ -531,66 +530,6 @@ fn validate_class(class: D3D12ImageClass) -> Result<(), D3D12RuntimeError> {
     {
         return Err(D3D12RuntimeError::unsupported(
             "D3D12 Graph images require a supported single-layer extent",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn require_format(
-    owner: &DeviceOwner,
-    format: DXGI_FORMAT,
-    required: D3D12_FORMAT_SUPPORT1,
-) -> Result<(), D3D12RuntimeError> {
-    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
-        Format: format,
-        ..Default::default()
-    };
-    // SAFETY: The feature enum, initialized output structure and its byte count
-    // match. The Device remains owned throughout this synchronous query.
-    unsafe {
-        owner.raw.CheckFeatureSupport(
-            D3D12_FEATURE_FORMAT_SUPPORT,
-            std::ptr::from_mut(&mut support).cast(),
-            size_of_val(&support) as u32,
-        )
-    }
-    .ok()
-    .map_err(|error| owner.native("CheckFeatureSupport(Graph image)", error))?;
-    if support.Support1 & required != required {
-        return Err(D3D12RuntimeError::unsupported(
-            "prepared Graph image format lacks required native capabilities",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn require_multisample(
-    owner: &DeviceOwner,
-    format: DXGI_FORMAT,
-    sample_count: SampleCount,
-) -> Result<(), D3D12RuntimeError> {
-    if sample_count == SampleCount::X1 {
-        return Ok(());
-    }
-    let mut levels = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
-        Format: format,
-        SampleCount: sample_count.as_u32(),
-        Flags: D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,
-        NumQualityLevels: 0,
-    };
-    // SAFETY: The feature, initialized output structure and its byte count match.
-    unsafe {
-        owner.raw.CheckFeatureSupport(
-            D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
-            std::ptr::from_mut(&mut levels).cast(),
-            size_of_val(&levels) as u32,
-        )
-    }
-    .ok()
-    .map_err(|error| owner.native("CheckFeatureSupport(multisampled Graph image)", error))?;
-    if levels.NumQualityLevels == 0 {
-        return Err(D3D12RuntimeError::unsupported(
-            "Graph image format does not support the requested sample count",
         ));
     }
     Ok(())
@@ -621,72 +560,45 @@ fn require_image_format(owner: &DeviceOwner, desc: ImageDesc) -> Result<(), D3D1
             ));
         }
     }
-    if desc.sample_count != SampleCount::X1 {
-        if !desc.is_single_subresource() || !desc.format.supports_attachment() {
-            return Err(D3D12RuntimeError::unsupported(
-                "multisampled Graph images require a single linear-color or depth attachment",
-            ));
-        }
-        let format = if desc.format == ImageFormat::Depth32Float {
-            require_format(
-                owner,
-                DXGI_FORMAT_R32_TYPELESS,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D,
-            )?;
-            require_format(
-                owner,
-                DXGI_FORMAT_D32_FLOAT,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL,
-            )?;
-            DXGI_FORMAT_D32_FLOAT
-        } else {
-            let format = super::resources::image_format(desc.format);
-            require_format(
-                owner,
-                format,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D
-                    | D3D12_FORMAT_SUPPORT1_RENDER_TARGET
-                    | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET
-                    | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE,
-            )?;
-            format
-        };
-        return require_multisample(owner, format, desc.sample_count);
+    let multisampled = desc.sample_count != SampleCount::X1;
+    if multisampled && (!desc.is_single_subresource() || !desc.format.supports_attachment()) {
+        return Err(D3D12RuntimeError::unsupported(
+            "multisampled Graph images require a single linear-color or depth attachment",
+        ));
     }
-    match desc.format {
-        ImageFormat::Depth32Float => {
-            require_format(
-                owner,
-                DXGI_FORMAT_R32_TYPELESS,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D,
-            )?;
-            require_format(
-                owner,
-                DXGI_FORMAT_D32_FLOAT,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL,
-            )?;
-            require_format(
-                owner,
-                DXGI_FORMAT_R32_FLOAT,
-                D3D12_FORMAT_SUPPORT1_TEXTURE2D
-                    | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE
-                    | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE_COMPARISON,
-            )
+    if desc.format == ImageFormat::Depth32Float {
+        owner.require_format(DXGI_FORMAT_R32_TYPELESS, D3D12_FORMAT_SUPPORT1_TEXTURE2D)?;
+        owner.require_format(
+            DXGI_FORMAT_D32_FLOAT,
+            D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL,
+        )?;
+        if multisampled {
+            return owner.require_multisample(DXGI_FORMAT_D32_FLOAT, desc.sample_count);
         }
-        ImageFormat::Rgba8Unorm | ImageFormat::Rgba16Float => require_format(
-            owner,
-            super::resources::image_format(desc.format),
+        return owner.require_format(
+            DXGI_FORMAT_R32_FLOAT,
             D3D12_FORMAT_SUPPORT1_TEXTURE2D
                 | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE
-                | D3D12_FORMAT_SUPPORT1_RENDER_TARGET
-                | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
-        ),
-        _ => require_format(
-            owner,
-            super::resources::image_format(desc.format),
-            D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE,
-        ),
+                | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE_COMPARISON,
+        );
     }
+    let format = super::resources::image_format(desc.format);
+    let usage = if multisampled {
+        D3D12_FORMAT_SUPPORT1_RENDER_TARGET
+            | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET
+            | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE
+    } else if matches!(
+        desc.format,
+        ImageFormat::Rgba8Unorm | ImageFormat::Rgba16Float
+    ) {
+        D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE
+            | D3D12_FORMAT_SUPPORT1_RENDER_TARGET
+            | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW
+    } else {
+        D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE
+    };
+    owner.require_format(format, D3D12_FORMAT_SUPPORT1_TEXTURE2D | usage)?;
+    owner.require_multisample(format, desc.sample_count)
 }
 
 pub(super) fn checked_handle_capacity(

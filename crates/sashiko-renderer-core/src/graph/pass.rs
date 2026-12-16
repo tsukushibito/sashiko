@@ -66,6 +66,17 @@ impl RasterRect {
             height,
         }
     }
+
+    // The native rectangle endpoints must fit signed coordinates. Whether an
+    // empty rectangle is useful depends on the operation (e.g. scissor).
+    pub(super) fn fits(self, extent: [u32; 2]) -> bool {
+        let axis = |start: u32, size: u32, limit: u32| {
+            start
+                .checked_add(size)
+                .is_some_and(|end| end <= limit.min(i32::MAX as u32))
+        };
+        axis(self.x, self.width, extent[0]) && axis(self.y, self.height, extent[1])
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

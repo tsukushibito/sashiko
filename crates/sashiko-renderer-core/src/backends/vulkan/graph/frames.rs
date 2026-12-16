@@ -25,6 +25,10 @@ pub struct FrameSubmission {
 }
 
 impl FrameSubmission {
+    pub(super) fn new(id: FrameId, graph: u64, exports: ExportLease) -> Self {
+        Self { id, graph, exports }
+    }
+
     pub fn id(&self) -> FrameId {
         self.id
     }
@@ -142,15 +146,14 @@ impl VulkanRuntime {
     }
 
     pub(super) fn enqueue_frame(&mut self, submission: Submission) -> FrameSubmission {
-        let Submission {
-            id,
-            graph,
+        let Submission { frame, pending } = submission;
+        debug_assert_eq!(frame.id.owner, self.id);
+        self.frames.push(PendingFrame {
+            id: frame.id,
+            graph: frame.graph,
             pending,
-            exports,
-        } = submission;
-        debug_assert_eq!(id.owner, self.id);
-        self.frames.push(PendingFrame { id, graph, pending });
-        FrameSubmission { id, graph, exports }
+        });
+        frame
     }
 
     /// Number of runtime-owned frames not yet removed by completion observation.

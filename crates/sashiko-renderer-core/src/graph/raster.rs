@@ -9,7 +9,7 @@ use super::{
     RasterBatchOperands, RasterBindings, RasterConstants, RasterDraw, RasterDrawOperands,
     RasterRect, RasterRegions,
 };
-use crate::program::{INDIRECT_COMMAND_BYTES, ManagedRasterProgram};
+use crate::program::{INDIRECT_COMMAND_BYTES, ManagedRasterProgram, ProgramId};
 use std::{borrow::Borrow, ops::Range};
 
 mod generated;
@@ -21,6 +21,7 @@ pub(super) use generated::CaptureJobs;
 pub struct RasterPass<'graph, 'attachments> {
     graph: &'graph mut Graph,
     attachments: RasterAttachments<'attachments>,
+    compatible_program: Option<ProgramId>,
     regions: RasterRegions,
     error: Option<GraphError>,
 }
@@ -50,6 +51,14 @@ impl RasterPass<'_, '_> {
             return Err(error.clone());
         }
         let Some(rect) = rect else { return Ok(()) };
+        let previous = if viewport {
+            self.regions.viewport
+        } else {
+            self.regions.scissor
+        };
+        if previous == Some(rect) {
+            return Ok(());
+        }
         self.validate_rect(rect, viewport).inspect_err(|error| {
             self.error = Some(error.clone());
         })
@@ -68,18 +77,12 @@ impl RasterPass<'_, '_> {
             .image_desc(view.image())?
             .mip_extent(view.mip_level())
             .expect("immutable view has a valid mip extent");
-        // Both native APIs use signed scissor coordinates and positive-height viewports.
-        let fits = |offset: u32, size: u32, limit: u32| {
-            offset
-                .checked_add(size)
-                .is_some_and(|end| end <= limit.min(i32::MAX as u32))
-        };
         if viewport && (rect.width == 0 || rect.height == 0) {
             return Err(GraphError::invalid_input(
                 "Raster viewport must have positive dimensions",
             ));
         }
-        if !fits(rect.x, rect.width, extent[0]) || !fits(rect.y, rect.height, extent[1]) {
+        if !rect.fits(extent) {
             return Err(GraphError::invalid_input(
                 "Raster rectangle exceeds attachment or native coordinate bounds",
             ));
@@ -289,7 +292,13 @@ impl RasterPass<'_, '_> {
         Ok(())
     }
 
-    fn validate_attachments(&self, program: &ManagedRasterProgram) -> Result<(), GraphError> {
+    fn validate_attachments(&mut self, program: &ManagedRasterProgram) -> Result<(), GraphError> {
+        // The views and load ops are fixed for this scope. ProgramId identifies
+        // an immutable descriptor, including depth state and color outputs.
+        let id = program.identity();
+        if self.compatible_program == Some(id) {
+            return Ok(());
+        }
         if program.requires_depth_load()
             && !self
                 .attachments
@@ -323,6 +332,7 @@ impl RasterPass<'_, '_> {
                 ));
             }
         }
+        self.compatible_program = Some(id);
         Ok(())
     }
 }
@@ -402,6 +412,7 @@ impl Graph {
             let mut raster = RasterPass {
                 graph,
                 attachments,
+                compatible_program: None,
                 regions: RasterRegions::default(),
                 error: None,
             };

@@ -843,6 +843,13 @@ Computeのformat適合には既存の保守的な条件を使う。
 
 ## 投入・完了・異常時の保持
 
+直接投入の `Submission` と Runtime の待ち行列へ渡す投入は、同じ
+[`FrameSubmission`](../../crates/sashiko-renderer-core/src/backends/vulkan/graph/frames.rs) に
+Graph の識別子と export 用スロットの使用権を保持する。どちらの入口でも、取得するたびに
+ハンドルの所属、スロットへの出力の有無と資源の種類を照合する。
+待ち行列へ移すときは未完了の処理だけを Runtime が引き受ける。出力は受理された予定状態を示し、
+CPU 読み出しには従来どおり Fence 完了と読み出し用の同期が必要である。
+
 `.2.5`では既存のcanonical資源・内容revision・native状態計画を一般owned Compute bindingの
 Graph間受け渡しにも適用した。HDR StorageRead／Writeと任意buffer bindingを使う履歴chainを、
 producerのCPU完了待機なしに投入する。初回／reset／resize、pending中の更新・削除と古いsnapshot拒否を

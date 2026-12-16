@@ -51,13 +51,7 @@ impl Graph {
             .image_desc(view.image())?
             .mip_extent(view.mip_level())
             .expect("validated image view");
-        let fits = |offset: u32, size: u32, limit: u32| {
-            size != 0
-                && offset
-                    .checked_add(size)
-                    .is_some_and(|end| end <= limit.min(i32::MAX as u32))
-        };
-        if !fits(rect.x, rect.width, extent[0]) || !fits(rect.y, rect.height, extent[1]) {
+        if rect.width == 0 || rect.height == 0 || !rect.fits(extent) {
             return Err(GraphError::invalid_input(
                 "depth clear rectangle exceeds its attachment",
             ));

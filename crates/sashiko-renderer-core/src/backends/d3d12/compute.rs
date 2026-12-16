@@ -27,21 +27,7 @@ pub(super) fn require_storage_format(
             ));
         }
     };
-    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
-        Format: format,
-        ..Default::default()
-    };
-    // SAFETY: The feature tag and writable structure match; the retained Device
-    // is active and the query occurs only at the preparation/change boundary.
-    unsafe {
-        owner.raw.CheckFeatureSupport(
-            D3D12_FEATURE_FORMAT_SUPPORT,
-            std::ptr::from_mut(&mut support).cast(),
-            std::mem::size_of_val(&support) as u32,
-        )
-    }
-    .ok()
-    .map_err(|error| owner.native("CheckFeatureSupport(storage image)", error))?;
+    let support = owner.format_support(format)?;
     let required = if read {
         D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD
     } else {

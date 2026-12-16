@@ -2125,6 +2125,10 @@ Windows限定の`D3D12Runtime`が、hardware adapter、Device、単一DIRECT que
 adapterのvendor／device IDとLUID、照会した能力をnative型なしで公開する。
 CPUだけのGraph構築とLinuxのVulkan経路には、D3D12のnative依存を追加しない。
 
+準備時の DXGI 形式とサンプル数の照会は [Device 所有者](../../crates/sashiko-renderer-core/src/backends/d3d12/device.rs) に集約する。
+Program と画像は用途別の必須機能を指定する。頂点、色・深度、ブレンド、MSAA と resolve、
+Compute の型付き UAV の読み書きを区別し、Device removal を含む照会失敗を呼び出し側へ返す。
+
 D3D12 Deviceはadapter LUIDごとのsingletonであり、作成済みDeviceへのDebug Layer／GBV再設定は
 Device removalを起こし得る。[^d3ddevice][^d3ddebug]
 このruntimeはprocess内の最初の診断設定を固定し、同じ設定の生存runtimeではDevice所有者を共有する。

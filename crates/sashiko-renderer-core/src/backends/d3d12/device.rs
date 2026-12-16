@@ -7,6 +7,7 @@ use windows_core::{IUnknown, Interface};
 use super::bindings::*;
 use super::diagnostics::{D3D12ValidationMonitor, Session};
 use super::{D3D12RuntimeError, D3D12RuntimeErrorKind, D3D12ValidationMode};
+use crate::graph::SampleCount;
 
 #[derive(Clone, Debug)]
 pub struct D3D12DeviceInfo {
@@ -343,6 +344,75 @@ impl DeviceOwner {
         });
         Ok(owner)
     }
+    // Capability queries run during preparation, with the same native failure
+    // handling for Compute, Raster and the images backing their attachments.
+    pub(super) fn format_support(
+        &self,
+        format: DXGI_FORMAT,
+    ) -> Result<D3D12_FEATURE_DATA_FORMAT_SUPPORT, D3D12RuntimeError> {
+        let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+            Format: format,
+            ..Default::default()
+        };
+        // SAFETY: The feature enum, initialized output structure and its byte count
+        // match. The Device remains owned throughout this synchronous query.
+        unsafe {
+            self.raw.CheckFeatureSupport(
+                D3D12_FEATURE_FORMAT_SUPPORT,
+                std::ptr::from_mut(&mut support).cast(),
+                size_of_val(&support) as u32,
+            )
+        }
+        .ok()
+        .map_err(|error| self.native("CheckFeatureSupport(format)", error))?;
+        Ok(support)
+    }
+
+    pub(super) fn require_format(
+        &self,
+        format: DXGI_FORMAT,
+        required: D3D12_FORMAT_SUPPORT1,
+    ) -> Result<(), D3D12RuntimeError> {
+        if self.format_support(format)?.Support1 & required != required {
+            return Err(D3D12RuntimeError::unsupported(format!(
+                "DXGI format {format} lacks required D3D12_FORMAT_SUPPORT1 flags {required:#x}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_multisample(
+        &self,
+        format: DXGI_FORMAT,
+        sample_count: SampleCount,
+    ) -> Result<(), D3D12RuntimeError> {
+        if sample_count == SampleCount::X1 {
+            return Ok(());
+        }
+        let mut levels = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
+            Format: format,
+            SampleCount: sample_count.as_u32(),
+            Flags: D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,
+            NumQualityLevels: 0,
+        };
+        // SAFETY: The feature, initialized output structure and its byte count match.
+        unsafe {
+            self.raw.CheckFeatureSupport(
+                D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
+                std::ptr::from_mut(&mut levels).cast(),
+                size_of_val(&levels) as u32,
+            )
+        }
+        .ok()
+        .map_err(|error| self.native("CheckFeatureSupport(multisampled Graph image)", error))?;
+        if levels.NumQualityLevels == 0 {
+            return Err(D3D12RuntimeError::unsupported(
+                "Graph image format does not support the requested sample count",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn ensure_active(&self) -> Result<(), D3D12RuntimeError> {
         if self.stopped.load(Ordering::Acquire) {
             Err(D3D12RuntimeError::classified(
