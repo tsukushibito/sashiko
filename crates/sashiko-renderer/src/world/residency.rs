@@ -27,6 +27,8 @@ pub(crate) struct State {
     batch: std::cell::RefCell<IndexedInstanceBatch>,
     commands: std::cell::Cell<Option<[IndexedIndirectArgs; BINS]>>,
     wind: Option<f32>,
+    // Blocks changed since the last display, even if a snapshot uploaded them.
+    motion_reset: u16,
     history: History,
     reference: Reference,
 }
@@ -40,6 +42,7 @@ impl State {
             batch: IndexedInstanceBatch::new(BINS)?.into(),
             commands: std::cell::Cell::new(None),
             wind: None,
+            motion_reset: 0,
             history: History::default(),
             reference: Reference::new(),
         }))
@@ -53,6 +56,7 @@ impl State {
     pub(crate) fn cut(&mut self) {
         self.history.cut();
         self.wind = None;
+        self.motion_reset = 0;
     }
     pub(crate) fn accept(&mut self, s: &FrameSubmission, display: bool) -> PipelineResult<()> {
         if let Some(p) = self.pending.take().filter(|_| self.recorded) {
@@ -65,6 +69,9 @@ impl State {
             // the previous display projection even across film measurements.
             if display {
                 self.wind = Some(p.options.wind_phase);
+                self.motion_reset = 0;
+            } else {
+                self.motion_reset = p.reset;
             }
         } else if display {
             self.cut();
@@ -136,7 +143,7 @@ impl State {
         self.pending = Some(Pending {
             data,
             versions: *page.versions(),
-            reset: self.history.reset_mask(options.visibility, changes),
+            reset: self.history.reset_mask(options.visibility, changes) | self.motion_reset,
             gpu_history: None,
             options,
         });

@@ -1170,6 +1170,8 @@ impl Frame<'_> {
         }
         if self.linear.is_none() {
             self.draw_overlay(&[])?;
+        } else {
+            self.preserve_film()?;
         }
         let p = self
             .programs
@@ -1265,8 +1267,24 @@ impl Frame<'_> {
         Ok(())
     }
 
+    // At native resolution the physical film can share the canvas up to
+    // the first HUD write. A measurement without overlays needs no copy.
+    fn preserve_film(&mut self) -> Result<(), GraphError> {
+        if let Some(source) = self.raw_film
+            && self.linear == Some(source)
+        {
+            let [w, h] = self.output_extent;
+            let g = self.recording.graph();
+            let saved = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
+            g.copy_image(TONE_MAP, source, saved)?;
+            self.raw_film = Some(saved);
+        }
+        Ok(())
+    }
+
     /// Draw premultiplied layers at output resolution. A UI-only frame starts clear.
     pub fn draw_overlay(&mut self, layers: &[Layer]) -> Result<(), GraphError> {
+        self.preserve_film()?;
         let (target, load) = match self.linear {
             Some(target) => (target, LoadOp::Load),
             None => (self.new_target()?, LoadOp::Clear([0., 0., 0., 1.])),

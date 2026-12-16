@@ -69,14 +69,15 @@ impl FramePrograms {
                 progs.reserve(prep, render, resolved)?;
             }
         }
-        if self.film.is_some() && (config.display.is_some() || self.temporal.is_some()) {
-            prep.reserve_transient_image(
-                output::exposure::FILM,
-                ImageDesc::rgba16_float(render[0], render[1]),
-            )?;
-            if config.display.is_none() {
-                prep.reserve_copy(TONE_MAP)?;
+        if self.film.is_some() {
+            let shares_canvas = render == display && self.canvas.surface.is_none();
+            if config.display.is_some() || self.temporal.is_some() || shares_canvas {
+                prep.reserve_transient_image(
+                    output::exposure::FILM,
+                    ImageDesc::rgba16_float(render[0], render[1]),
+                )?;
             }
+            prep.reserve_copy(TONE_MAP)?;
         }
         if let Some(surface) = &self.canvas.surface {
             // This texture and its pick/depth grid always have the same size.
