@@ -896,6 +896,56 @@ Graphへのレシピ追加が途中で失敗した場合は、そのフレーム
 アプリはカスケードごとにキャスターを変えたり、取り込んだ画像を`ShadowSource::Reuse`で渡したりできる。
 `shadows: None`では共有のクリア済み1×1深度を取り込み、カスケードの投影・描画・履歴を省く。
 
+<a id="froxel"></a>
+
+#### 標準 Renderer で体積霧を使う
+
+Vulkan と D3D12 の Forward、Forward+、Deferred に共通の機能。透視投影・単一サンプルのビューを使う。
+初期化時に [FroxelPrograms](../../crates/sashiko-renderer/src/passes/froxel/programs.rs) を取り込む。
+`read` は実行 API の標準シェーダーをモジュール名から読む関数で、`assets` は通常の `SceneAssets`。
+次の例では局所霧を最大 8 個、VSM を使うときの追加ページを最大 120 枚にする。
+
+```rust
+use sashiko_renderer::passes::{
+    froxel::{FogVolume, FroxelPrograms, FroxelSettings, VolumeShape},
+    temporal::Atmosphere,
+};
+
+let settings = FroxelSettings::default().with_capacity(8, 120)?;
+let programs = FroxelPrograms::import(settings, backend.shader_format(), read)?;
+let assets = assets.with_froxel_programs(programs);
+```
+
+ワールドの粒子やリボンを使う場合は、登録する `VfxPrograms` にも `with_froxel(format, read)?` を適用する。
+標準の半透明材質は PBR のシェーダーライブラリから対応版を読む。
+時間的 AA とモーションブラーを使わない場合、霧だけのために `TemporalPrograms` を追加する必要はない。
+無効時は `with_froxel_programs` を省く。品質の切り替えはビューの準備時に行う。
+
+高さ霧と局所霧は別々に指定できる。固定値はロード時に作り、メインビューの描画前に毎フレーム渡す。
+高さ霧の引数は標高 0 m の消散係数（1/m）、密度が 1/e になる高さ（m）、散乱アルベド。
+球の例では半径 4 m の外側でさらに 1 m かけて濃度が 0 になる。箱には `VolumeShape::Box { half_extent }` を使う。
+
+```rust
+let air = Atmosphere::new(0.003, 80., [0.94, 0.97, 1.])?;
+let mist = FogVolume::new(
+    [0., 1., 8.],
+    VolumeShape::Sphere { radius: 4. },
+    1., 0.08, [0.85, 0.92, 1.],
+)?;
+
+let mut frame = renderer.begin_frame()?;
+frame.set_atmosphere(air);
+frame.set_fog_volumes(&[mist])?;
+frame.draw_scene(scene, exposure)?;
+```
+
+点・スポット光と間接光はシーンの照明を共有する。発光する霧は `mist.with_emission(rgb)?` で指定する。
+カメラの連続移動は `set_camera`、別の視点への切り替えは `cut_camera` を使う。
+`with_history(false)` は再投影を切って格子内の標本位置を固定する。TAA の設定は独立。
+[実行できるフレーム API の例](../../crates/sashiko-renderer/tests/froxel.rs)、
+[散乱・合成の範囲と制限](../design/open-world-action.md#froxel)、
+[谷の起動設定と品質](examples.md#valley-froxel)を参照。
+
 #### 標準 Bloom を追加する
 
 `passes::bloom::Bloom::Tent`または`Bloom::Box`の`prepare`に、容量を集約する`Preparation`とシーンHDRの`ImageDesc`を渡す。

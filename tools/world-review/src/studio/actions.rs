@@ -305,6 +305,7 @@ impl Desk {
         self.changed = true;
         self.axes.fill(false);
         self.focused = a == Edit;
+        let before = self.pose;
         match a {
             Settings => self.open_modal(Modal::Settings),
             Help => self.open_modal(Modal::Help),
@@ -461,6 +462,7 @@ impl Desk {
             Acknowledge => self.open_modal(Modal::Details),
             _ => {}
         }
+        self.camera_cut |= self.pose != before;
         Ok(())
     }
 }

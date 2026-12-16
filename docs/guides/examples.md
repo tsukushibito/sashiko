@@ -252,7 +252,7 @@ Windows 版の「残響の谷」は通常プレイと `--review-session` で同�
 - `--vsm` と併用した場合、霧による追加の粗いページは既定で最大 120 枚です。`--froxel-pages 0` は表面が要求したページだけを共有します。指定範囲は 0～961 枚です。CSM ではページを使いません。
 - 撮影するには `--gpu-passes` を外します。例えばスギ林の `eye=[-192,4.912526,112]`、`yaw=0.914`、`pitch=0.48`、`fov_y=58`、`tick=240` で樹冠を通る光の筋を確認できます。出力先は実行ごとに変更してください。
 
-[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/current.md#froxel)
+[標準 Renderer への組み込み](tooling.md#froxel)・[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/current.md#froxel)
 
 #### 同じ経路で太陽の影を切り替える
 

@@ -190,6 +190,7 @@ pub struct Desk {
     split: f32,
     canvas: Canvas,
     pose: Viewpoint,
+    camera_cut: bool,
     live_pair: bool,
     after: bool,
     jobs: VecDeque<(Job, String)>,
@@ -294,6 +295,7 @@ impl Desk {
             split: 0.5,
             canvas: Canvas::new(Rect::UNIT, pose.extent).unwrap(),
             pose,
+            camera_cut: true,
             live_pair: false,
             after: false,
             jobs: VecDeque::new(),
@@ -411,6 +413,7 @@ impl Desk {
             .then(|| self.review.frame(frame))
             .transpose()?;
         self.frame = frame;
+        self.camera_cut = true;
         if let Some(f) = &self.frame {
             self.pose = f.info.viewpoint;
             self.view = View::Still;
@@ -525,6 +528,11 @@ impl Desk {
         if !self.busy() {
             self.pose.eye = std::array::from_fn(|i| self.pose.eye[i].clamp(min[i], max[i]));
         }
+    }
+    /// Restoring a shot or jumping on the map breaks camera history.
+    /// Continuous flight, look and zoom do not.
+    pub fn take_camera_cut(&mut self) -> bool {
+        std::mem::take(&mut self.camera_cut)
     }
     pub fn scene(&self) -> Scene {
         let job = self.jobs.front();

@@ -332,16 +332,46 @@ impl Driver {
 #[test]
 #[ignore = "Windows GPU, validation layers, SASHIKO_REVIEW_ASSETS, SASHIKO_REVIEW_OUTPUT and SASHIKO_REVIEW_API"]
 fn integrated_review() -> Result<()> {
-    run_review(Driver::exercise)
+    run_review(Driver::exercise, None)
 }
 
 #[test]
 #[ignore = "Windows GPU, SASHIKO_REVIEW_ASSETS, fresh SASHIKO_REVIEW_OUTPUT and SASHIKO_REVIEW_API"]
 fn terrain_review() -> Result<()> {
-    run_review(Driver::terrain)
+    run_review(Driver::terrain, None)
 }
 
-fn run_review(exercise: fn(&mut Driver) -> Result<()>) -> Result<()> {
+#[test]
+#[ignore = "Windows GPU, SASHIKO_REVIEW_ASSETS, fresh SASHIKO_REVIEW_OUTPUT and SASHIKO_REVIEW_API"]
+fn froxel_review() -> Result<()> {
+    run_review(
+        |d| {
+            let initial = d.app.desk.scene().pose;
+            d.screen("live")?;
+            #[cfg(feature = "memory-profiling")]
+            d.measure("froxel live")?;
+            let desk = &mut d.app.desk;
+            desk.event(Event::Move(desk.canvas().point([430, 465])))?;
+            desk.event(Event::Wheel(1.))?;
+            assert_ne!(desk.scene().pose.fov_y, initial.fov_y);
+            assert!(!desk.take_camera_cut());
+            d.frame()?;
+            d.act(Action::Home)?;
+            assert_eq!(d.app.desk.scene().pose, initial);
+            d.frame()?;
+            d.resize([1216, 732])?;
+            d.act(Action::Capture)?;
+            assert_eq!(d.screen("snapshot")?.size, [1216, 732]);
+            let frame = d.app.desk.review().frame("F001")?;
+            assert_eq!(frame.info.viewpoint, initial);
+            assert_eq!(frame.image.size, initial.extent);
+            Ok(())
+        },
+        Some("balanced"),
+    )
+}
+
+fn run_review(exercise: fn(&mut Driver) -> Result<()>, froxel: Option<&str>) -> Result<()> {
     let backend = std::env::var("SASHIKO_REVIEW_API")?;
     assert!(matches!(backend.as_str(), "d3d12" | "vulkan"));
     let src = PathBuf::from(
@@ -367,7 +397,7 @@ fn run_review(exercise: fn(&mut Driver) -> Result<()>) -> Result<()> {
     let (host, app) = open(
         &project,
         GuiOptions {
-            froxel: None,
+            froxel: froxel.map(str::to_owned),
             backend,
             assets: Some(assets),
             review: None,

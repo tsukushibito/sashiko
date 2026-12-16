@@ -156,6 +156,7 @@ struct Viewer {
     written: usize,
     ready: u8,
     stable_frames: u8,
+    camera_cut: bool,
     title: Option<[bool; 4]>,
     serial: u64,
     requested: bool,
@@ -179,6 +180,13 @@ impl Viewer {
         Ok(())
     }
     fn invalidate(&mut self) {
+        self.camera_cut = true;
+        self.moved();
+    }
+
+    // Moving restarts the countdown for a still image, but a smooth
+    // flight should keep the previous volumetric samples for reprojection.
+    fn moved(&mut self) {
         self.serial += 1;
         self.ready = 0;
         self.changed = Instant::now();
@@ -300,6 +308,7 @@ impl WindowGame<Controls3d> for Viewer {
         if !self.studio && !self.batch && !self.requested {
             let old = self.pose;
             if std::mem::take(&mut input.reset) {
+                self.camera_cut = true;
                 self.pose = Viewpoint {
                     extent: self.pose.extent,
                     ..self.request.viewpoint
@@ -307,7 +316,7 @@ impl WindowGame<Controls3d> for Viewer {
             }
             input.fly(&mut self.pose, elapsed.as_secs_f32().min(0.1));
             if old != self.pose {
-                self.invalidate();
+                self.moved();
             }
             if std::mem::take(&mut input.compare) && self.candidate.is_some() {
                 self.switch(!self.after)?;
@@ -328,7 +337,7 @@ impl WindowGame<Controls3d> for Viewer {
         self.game.world.update(self.game.player, self.game.clock);
         let camera = camera(self.pose)?;
         let view = camera.camera;
-        if self.ready == 0 {
+        if std::mem::take(&mut self.camera_cut) {
             // A restored view or version must not inherit the previous
             // viewpoint's vegetation LOD history, even for resident blocks.
             self.renderer.cut_camera(view)?;
@@ -545,6 +554,7 @@ impl Viewer {
                 has_save: false,
             },
             ready: 0,
+            camera_cut: true,
             // Wait for the stochastic froxel samples to converge after the
             // terrain settles. The timed route has its own continuous warmup.
             stable_frames: if froxel.is_some_and(|s| s.history_enabled()) {

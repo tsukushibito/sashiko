@@ -77,6 +77,8 @@ struct Sample<'a> {
     media: &'a [FogVolume],
     lights: &'a [LocalLight],
     background: f32,
+    surface_z: Option<f32>,
+    atmosphere: Option<temporal::Atmosphere>,
     sun: bool,
     blocked: bool,
     probe: bool,
@@ -126,7 +128,8 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         let mut g = pool.begin()?;
         let hdr = g.image("fixture", color)?;
         let z = g.image("surface", depth)?;
-        clear(&mut g, hdr, z, s.background, 90. / 99.)?;
+        let depth = 100. / 99. * (1. - s.surface_z.unwrap_or(10.).recip());
+        clear(&mut g, hdr, z, s.background, depth)?;
         let shadow = g.image("sun map", ImageDesc::depth32(1, 1))?;
         let black = g.image("black", ImageDesc::rgba16_float(1, 1))?;
         clear(
@@ -171,6 +174,7 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         if s.cut {
             h.cut();
         }
+        h.atmosphere = s.atmosphere;
         h.fog.as_mut().unwrap().set_volumes(s.media)?;
         let sun = if s.sun {
             Sun::from_rgb_lux([0., 1., 0.], [4. * PI; 3])?
@@ -252,6 +256,19 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         })?[1],
         2.,
     );
+    // A horizontal ray through a near-constant exponential layer must
+    // attenuate exactly once, including beyond the 10 m grid boundary.
+    let air = temporal::Atmosphere::new(0.1, 10_000., [0.; 3])?;
+    for distance in [5., 10., 20.] {
+        let through = render(Sample {
+            background: 1.,
+            surface_z: Some(distance),
+            atmosphere: Some(air),
+            cut: true,
+            ..Default::default()
+        })?;
+        check(through[0], (-0.1 * distance).exp());
+    }
     let lit = render(Sample {
         media: &[medium],
         sun: true,

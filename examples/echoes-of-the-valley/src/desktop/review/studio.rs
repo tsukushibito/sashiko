@@ -86,9 +86,11 @@ impl Workbench {
             return Ok(());
         }
         v.switch(s.after)?;
-        if v.pose != s.pose {
+        let cut = self.desk.take_camera_cut();
+        if cut || v.pose != s.pose {
+            v.camera_cut |= cut;
             v.pose = s.pose;
-            v.invalidate();
+            v.moved();
         }
         if s.capture && !v.requested {
             check(v.pose)?;

@@ -14,13 +14,18 @@ use sashiko_renderer::{
     material::{AlphaMode, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{froxel::*, output::SdrOutput},
-    pbr::{LocalLight, PbrVertex, PointLight, Projection, Transform, ViewInput},
+    pbr::{LocalLight, PbrVertex, PointLight, Projection, SpotLight, Transform, ViewInput},
     pipeline::{
         CameraView, GeometryPrograms, PipelineResult, RenderObject, SceneAssets, SceneInput,
         StandardConfig, Technique, ViewId,
     },
 };
 use std::time::Duration;
+
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static ALLOCATOR: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
+    sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
 
 const SIDE: u32 = 33;
 
@@ -126,40 +131,33 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     }
     let draw = |renderer: &mut Renderer,
                 objects: &[RenderObject],
-                fog: bool,
-                local: bool|
+                fog: Option<FogVolume>,
+                local: &[LocalLight]|
      -> PipelineResult<[u8; 3]> {
         let mut frame = renderer.begin_frame()?;
-        if fog {
-            frame.set_fog_volumes(&[medium])?;
+        if let Some(v) = fog {
+            frame.set_fog_volumes(&[v])?;
         }
         let scene = SceneInput::new(&meshes, &materials, objects);
-        frame.draw_scene(
-            if local {
-                scene.with_lights(&lights)
-            } else {
-                scene
-            },
-            1.,
-        )?;
+        frame.draw_scene(scene.with_lights(local), 1.)?;
         let ticket = frame.capture()?;
-        let mut pixels = vec![0; (SIDE * SIDE * 4) as usize];
+        let mut pixels = [0; (SIDE * SIDE * 4) as usize];
         assert!(renderer.read_capture(&ticket, &mut pixels, Duration::from_secs(30))?);
         let i = (SIDE * SIDE / 2 * 4) as usize;
         Ok(pixels[i..i + 3].try_into()?)
     };
-    let clear = draw(&mut renderer, &[near], false, false)?;
-    let front = draw(&mut renderer, &[near], true, true)?;
-    let back = draw(&mut renderer, &[far], true, true)?;
+    let clear = draw(&mut renderer, &[near], None, &[])?;
+    let front = draw(&mut renderer, &[near], Some(medium), &lights)?;
+    let back = draw(&mut renderer, &[far], Some(medium), &lights)?;
     assert!(
         i32::from(clear[0]) > i32::from(front[0]) + 8
             && i32::from(front[0]) > i32::from(back[0]) + 25,
         "{technique:?} clear {clear:?} near {front:?} far {back:?}"
     );
-    let opaque = draw(&mut renderer, &[wall], true, true)?;
-    let hidden = draw(&mut renderer, &[wall, far], true, true)?;
+    let opaque = draw(&mut renderer, &[wall], Some(medium), &lights)?;
+    let hidden = draw(&mut renderer, &[wall, far], Some(medium), &lights)?;
     assert_eq!(opaque, hidden);
-    let visible = draw(&mut renderer, &[wall, near], true, true)?;
+    let visible = draw(&mut renderer, &[wall, near], Some(medium), &lights)?;
     assert!(
         visible[1] > 0 && visible[1] < opaque[1] && visible[0].abs_diff(front[0]) < 3,
         "{technique:?} near {front:?} wall {opaque:?} composite {visible:?}"
@@ -167,11 +165,76 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     #[cfg(feature = "vfx")]
     particles::check(&mut renderer, input(&[wall]), medium, opaque)?;
     renderer.set_render_scale(half)?;
-    let changed = draw(&mut renderer, &[near], true, false)?;
+    let changed = draw(&mut renderer, &[near], Some(medium), &[])?;
     assert!(changed[0].abs_diff(front[0]) < 3);
     renderer.cut_camera(view.camera)?;
     renderer.set_render_scale(RenderScale::default())?;
-    assert_eq!(draw(&mut renderer, &[near], false, false)?, clear);
+    assert_eq!(draw(&mut renderer, &[near], None, &[])?, clear);
+    // The light ends before the wall. A tile rejected on opaque depth
+    // alone would incorrectly discard its contribution to the air.
+    let point = PointLight::from_candela([1.5, 0., 2.], 2.5, [1., 0., 0.], 12.)?;
+    let away = SpotLight::new(point, [1., 0., 0.], 0.1, 0.4)?;
+    let scatter = FogVolume::new(
+        [0.; 3],
+        VolumeShape::Sphere { radius: 200. },
+        0.,
+        0.18,
+        [1.; 3],
+    )?;
+    let lit = draw(
+        &mut renderer,
+        &[wall],
+        Some(scatter),
+        &[LocalLight::Point(point)],
+    )?;
+    renderer.cut_camera(view.camera)?;
+    let unlit = draw(
+        &mut renderer,
+        &[wall],
+        Some(scatter),
+        &[LocalLight::Spot(away)],
+    )?;
+    // The display transform may desaturate a bright red towards white.
+    // Compare the wall to the unlit reference before testing red gain.
+    assert_eq!(unlit, opaque);
+    assert!(
+        lit[0].saturating_sub(unlit[0]) > 25,
+        "{technique:?} point {lit:?} away {unlit:?}"
+    );
+    #[cfg(feature = "memory-profiling")]
+    {
+        use sashiko_renderer::core::measurement::Snapshot;
+        // Fill both history slots and alternate volume/light inputs while
+        // exercising the whole capture and CPU readback path.
+        for i in 0..20 {
+            let before = Snapshot::now();
+            let volume = FogVolume::new(
+                [i as f32 * 0.1, 0., 2.],
+                VolumeShape::Sphere { radius: 2. },
+                0.5,
+                0.18,
+                [1.; 3],
+            )?;
+            let light = if i % 2 == 0 {
+                LocalLight::Point(point)
+            } else {
+                LocalLight::Spot(away)
+            };
+            draw(
+                &mut renderer,
+                &[wall, near],
+                (i % 3 != 0).then_some(volume),
+                &[light],
+            )?;
+            if i >= 4 {
+                let delta = Snapshot::now().since(before);
+                assert!(
+                    delta.is_allocation_free(),
+                    "{technique:?} frame {i}: {delta:?}"
+                );
+            }
+        }
+    }
     validation::check_validation(renderer.into_runtime()?)
 }
 
@@ -306,7 +369,7 @@ mod particles {
                 frame.draw_scene_vfx(scene, 1., &mut layer, atlas)?;
             }
             let ticket = frame.capture()?;
-            let mut pixels = vec![0; (SIDE * SIDE * 4) as usize];
+            let mut pixels = [0; (SIDE * SIDE * 4) as usize];
             assert!(renderer.read_capture(&ticket, &mut pixels, Duration::from_secs(30))?);
             let i = (SIDE * SIDE / 2 * 4) as usize;
             Ok(pixels[i..i + 3].try_into()?)
