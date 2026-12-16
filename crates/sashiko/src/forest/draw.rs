@@ -96,7 +96,7 @@ impl Draw {
 pub struct Model {
     pub levels: [Vec<RenderObject>; 3],
     pub relief: RenderObject,
-    pub views: [RenderObject; 9],
+    pub views: [RenderObject; VIEW_COUNT],
     pub stands: [RenderObject; Canopy::STAND_VIEWS],
     /// When multiple trees share one material, this selects its atlas cell.
     pub tile: AtlasTile,

@@ -11,7 +11,7 @@ use sashiko_renderer::{
     mesh::{MeshHandle, Meshes},
     scene::RenderObject,
 };
-use sashiko_vegetation::Mesh;
+use sashiko_vegetation::{Mesh, cook::VIEW_COUNT};
 
 /// Decode a standalone `.tree` and derive the same identity for both
 /// [super::Domain::cook] and [Registered::new] from its complete contents.
@@ -128,12 +128,13 @@ impl Registered {
 pub struct Cards([CardSet; 2]);
 
 struct CardSet {
-    views: [MeshHandle; 9],
+    views: [MeshHandle; VIEW_COUNT],
     stands: [MeshHandle; Canopy::STAND_VIEWS],
 }
 
 impl Cards {
-    pub const MESHES: usize = 2 * (9 + Canopy::STAND_VIEWS);
+    /// Shared square and tall projections, each with single trees and stands.
+    pub const MESHES: usize = 2 * (VIEW_COUNT + Canopy::STAND_VIEWS);
 
     pub fn register(meshes: &mut Meshes) -> Result<Self> {
         fn set<const N: usize>(

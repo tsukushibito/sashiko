@@ -487,10 +487,9 @@ mod tests {
     #[test]
     fn texture_and_mesh_reservations_follow_the_same_union() {
         let empty = TreeSet::new(std::iter::empty());
-        // Six near parts and a relief per model + the procedural
-        // shadow. Nine single-tree views, four widths of three-dimensional
-        // stands, and one thin strip per width for the eight side views.
-        let shared = 5 * sashiko_vegetation::cook::VIEW_COUNT + 4 * 8;
+        // Six near parts and a relief per model plus the procedural
+        // shadow. The engine shares both card layouts across all models.
+        let shared = sashiko::forest::Cards::MESHES;
         assert_eq!(empty.mesh_count(), 2 * 7 + 1 + shared);
         assert_eq!(empty.textures().count(), 5);
         let edge = PrototypeId::new(Preset::Keyaki, Habitat::Edge, 1);

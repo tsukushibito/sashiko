@@ -100,6 +100,9 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
         pbr::AtlasTile,
         scene::RenderObject,
     };
+    // Both aspect ratios need nine views, four widths of deep stands
+    // and four widths of strips for the eight horizontal directions.
+    assert_eq!(Cards::MESHES, 2 * (5 * 9 + 4 * 8));
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: Cards::MESHES + 1,
         retired_mesh_versions: 1,
