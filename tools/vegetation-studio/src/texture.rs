@@ -163,6 +163,25 @@ pub fn save_png(path: &Path, width: usize, height: usize, rgba: &[u8]) -> Result
 }
 
 impl Maps {
+    /// Projected opaque fraction of each trimmed card in the cooked atlas.
+    pub fn shadow_coverage(&self) -> [f32; 4] {
+        let cell = self.twigs.side / 2;
+        let height = (cell as f32 * sashiko_vegetation::cooked::STEM_V).round() as usize;
+        std::array::from_fn(|i| {
+            let start = i % 2 * cell + i / 2 * cell * self.twigs.side;
+            let count = (0..height)
+                .map(|y| {
+                    let row = start + y * self.twigs.side;
+                    self.twigs.pixels[row..row + cell]
+                        .iter()
+                        .filter(|p| p[3] >= TWIG_ALPHA)
+                        .count()
+                })
+                .sum::<usize>();
+            count as f32 / (cell * height) as f32
+        })
+    }
+
     pub fn load(dir: &Path, key: &str) -> Result<Self> {
         let mut bark = Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(512);
         let twigs = Image::source(dir, &format!("{key}_twigs.png"), true)?.atlas(1024);

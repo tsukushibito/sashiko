@@ -53,7 +53,7 @@ pub(super) fn reserve_images(descs: &mut Vec<ImageDesc>, virtual_terrain: bool) 
     }
 }
 
-pub(super) fn buffers(peak: world::Population, virtual_terrain: bool) -> Vec<BufferDesc> {
+pub(super) fn buffers(plan: &WorldAssets<'_>, virtual_terrain: bool) -> Vec<BufferDesc> {
     let mut buffers = vec![
         BufferDesc {
             size: MATERIAL_BYTES as u64
@@ -61,8 +61,13 @@ pub(super) fn buffers(peak: world::Population, virtual_terrain: bool) -> Vec<Buf
         2 * CELLS + 8
     ];
     for _ in 0..=CELLS {
-        let ground = std::iter::repeat_n([2601, 15000], if virtual_terrain { 1 } else { 2 });
-        for [v, i] in ground.chain(plant_sizes(peak)).filter(|s| s[0] != 0) {
+        let size = if plan.terrain_meshlets {
+            SHADOW_GRID_SIZE
+        } else {
+            [2601, 15000]
+        };
+        let ground = std::iter::repeat_n(size, if virtual_terrain { 1 } else { 2 });
+        for [v, i] in ground.chain(plant_sizes(plan.peak)).filter(|s| s[0] != 0) {
             buffers.push(BufferDesc {
                 size: (v * VERTEX_BYTES) as u64,
             });
@@ -103,6 +108,7 @@ impl Decoded {
         r: RegionId,
         surface: Arc<Surface>,
         peak: world::Population,
+        terrain_meshlets: bool,
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;
         let fallback = |kind: &str, e: &dyn std::fmt::Display| eprintln!("{kind}-{i:02}.tile: {e}");
@@ -129,7 +135,7 @@ impl Decoded {
                 .ok()
         });
         Ok(Self {
-            land: plane(&surface)?,
+            land: plane(&surface, terrain_meshlets)?,
             page,
             instances,
             flowers,
@@ -382,8 +388,10 @@ impl Cover {
         lib: &mut Library,
         folder: &Path,
         palette: &landscape::Palette,
-        peak: world::Population,
+        plan: &WorldAssets<'_>,
     ) -> Result<Self> {
+        let peak = plan.peak;
+        let terrain_meshlets = plan.terrain_meshlets;
         let root = folder.to_owned();
         let grass = lib.paint("", [0.26, 0.32, 0.074], 0.)?;
         let petals = lib.paint("", [0.98, 0.32, 0.018], 1500.)?;
@@ -393,7 +401,10 @@ impl Cover {
             io: RegionLoader::with_payload(
                 IO_SLOTS.try_into()?,
                 move |r, (s, lease): (Arc<Surface>, Lease)| {
-                    lease.load(|| Decoded::read(&root, r, s, peak).map_err(|e| e.to_string()))
+                    lease.load(|| {
+                        Decoded::read(&root, r, s, peak, terrain_meshlets)
+                            .map_err(|e| e.to_string())
+                    })
                 },
             )?,
             cells: Regions::new(CELLS),
@@ -792,7 +803,11 @@ impl Cover {
                 item.append(prop, palette, view, visible);
                 #[cfg(feature = "review")]
                 if let Some(s) = &mut review {
-                    s.picks.extend((start..visible.len()).map(|i| (prop.id, i)));
+                    s.picks.extend(
+                        (start..visible.len())
+                            .filter(|&i| visible[i].camera_visible)
+                            .map(|i| (prop.id, i)),
+                    );
                 }
             }
             if let Some(models) = pieces {

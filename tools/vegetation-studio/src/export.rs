@@ -135,11 +135,15 @@ fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
 pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
     let mut prototypes = Vec::with_capacity(cooked::COUNT);
+    let mut coverage = [[0.; 4]; Preset::ALL.len()];
     for preset in Preset::ALL {
-        Maps::load(materials, &preset.design()?.species.material)?.valley(out, preset.name())?;
+        let maps = Maps::load(materials, &preset.design()?.species.material)?;
+        coverage[preset as usize] = maps.shadow_coverage();
+        maps.valley(out, preset.name())?;
     }
     for id in cooked::PrototypeId::all() {
-        let a = build_asset(&grow(&id.design()?)?)?;
+        let (a, shadow) =
+            build_asset_with_shadow(&grow(&id.design()?)?, coverage[id.species() as usize])?;
         let key = id.key();
         // Isolated ornamental trees retain their authored dimensions.
         // Stand trees retain both between-seed and between-site variation.
@@ -157,12 +161,15 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
             }
         }
         let triangles = a.lods.each_ref().map(|l| l.triangles());
-        println!("{key} {triangles:?}");
+        let shadow_triangles = shadow.indices.len() / 3;
+        valley_mesh(&out.join(format!("{key}-shadow.mesh")), &shadow, scale)?;
+        println!("{key} {triangles:?} shadow {shadow_triangles}");
         prototypes.push(cooked::CatalogEntry {
             key,
             seed: id.seed(),
             radius: a.collider.radius * scale,
             triangles,
+            shadow_triangles,
         });
     }
     let catalog = cooked::Catalog {

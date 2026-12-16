@@ -23,6 +23,9 @@ struct Vertex {
 };
 
 Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
+#ifdef VSM_MESHLETS
+            uint vertex : SV_VertexID,
+#endif
             BISTRO_LOCATION(3) float2 uv : TEXCOORD3, uint instance : SV_InstanceID) {
     Vertex v;
     v.uv = uv;
@@ -33,7 +36,20 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
 #endif
     v.clip = float4(2.0, 2.0, 1.0, 1.0);
     if (instance >= VSM_CAPACITY) return v;
-    uint slot = caster_list[1 + instance];
+    uint slot;
+#ifdef VSM_MESHLETS
+    // A group holds up to 32 ranges. Vertex blocks are aligned to 64
+    // vertices. Overflow and the split-only control use the parent list.
+    uint base = 1024 + ((vertex >> 6) & 31) * 32;
+    if (caster_list[base] <= 62) {
+        if (instance >= 62) return v;
+        uint pair = caster_list[base + 1 + instance / 2];
+        slot = (pair >> (16 * (instance & 1))) & 0xffff;
+    } else
+#endif
+    {
+        slot = caster_list[1 + instance];
+    }
     if (slot >= VSM_CAPACITY) return v;
     uint4 owner = slots[slot];
     if (owner.x == 0 || owner.x > 8 || owner.w == 0) return v;

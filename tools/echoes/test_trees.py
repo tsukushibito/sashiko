@@ -62,7 +62,7 @@ def tree_archive(changes):
         for name in package.WORLD_MESHES:
             if name.startswith("quiver-"):
                 stride = 32
-            elif name.endswith(("-wood", "-leaves")):
+            elif name.endswith(("-wood", "-leaves", "-shadow")):
                 stride = 28
             else:
                 continue
@@ -75,7 +75,8 @@ def tree_archive(changes):
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
-        self.catalog = [{"key": key, "triangles": [2, 2, 2]} for key in package.TREE_KEYS]
+        self.catalog = [{"key": key, "triangles": [2, 2, 2], "shadow_triangles": 1}
+                        for key in package.TREE_KEYS]
 
     def test_reuse_needs_the_trusted_order_seeds_and_all_files(self):
         seeds = prepare.TREES["seeds"]
@@ -97,6 +98,7 @@ class PackageTests(unittest.TestCase):
                 ("seed", seeds[0] + 1), ("seed", float(seeds[0])), ("radius", 0),
                 ("triangles", None), ("triangles", [2, 2]), ("triangles", [1, 2, 2]),
                 ("triangles", [2, 2, 2.0]), ("triangles", [2, 2, 1601]),
+                ("shadow_triangles", None), ("shadow_triangles", 513), ("shadow_triangles", 0),
             ):
                 with self.subTest(field=field, value=value):
                     original = self.catalog[0][field]
@@ -109,6 +111,9 @@ class PackageTests(unittest.TestCase):
 
     def test_combined_budget_applies_to_both_tree_formats(self):
         key = package.TREE_KEYS[0]
+        with tree_archive({f"{key}-shadow": 2}) as archive:
+            with self.assertRaisesRegex(ValueError, "triangle counts"):
+                package.check_tree_meshes(archive, self.catalog)
         for level, limit in enumerate((10000, 4800, 1600)):
             for name in (f"{key}-{level}-wood", f"quiver-{level}-crown"):
                 # One triangle in the other part puts the tree over budget.

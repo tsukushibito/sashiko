@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "stands": ["sugi-clearing", "sugi-margin", "sugi-closed", "sugi-dense"],
   "species": ["sugi", "keyaki", "akamatsu"],
   "habitats": ["open", "edge", "forest"],
@@ -7,5 +7,6 @@
   "parts": ["wood", "leaves"],
   "stride": 28,
   "triangles": [10000, 4800, 1600],
+  "shadow_triangles": 512,
   "maps": ["bark", "bark-normal", "bark-orm", "twigs", "twigs-detail"]
 }

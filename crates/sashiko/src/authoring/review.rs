@@ -212,7 +212,8 @@ impl Selection {
                     let [x, y, z] = words(&v[..12]).map(f32::from_bits);
                     project_rigid(self.matrix, model, Vec3::new(x, y, z))
                 }));
-            for triangle in data.index_bytes().as_chunks::<12>().0 {
+            let count = meshes.source_index_count(part.mesh)? as usize;
+            for triangle in data.index_bytes()[..count * 4].as_chunks::<12>().0 {
                 self.face(words(triangle), id)?;
             }
         }

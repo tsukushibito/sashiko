@@ -1,17 +1,17 @@
-use super::VirtualShadowPrograms;
+use super::programs::CasterPrograms;
 use super::{AssignedPages, CAMERA_BYTES, LEVELS, PageRequests, SLOT_BYTES, layout};
-use sashiko_renderer_core::program::ManagedProgram;
+use sashiko_renderer_core::program::{
+    BindingType::{StorageRead, StorageWrite, Uniform},
+    ManagedProgram,
+};
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation},
     graph::{Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError},
-    program::{BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups},
+    program::{ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups},
 };
 
-pub(super) const LIST_BYTES: usize = 4096;
-pub(super) const RECT_BYTES: usize = LEVELS * 16;
+pub(super) const WIDTH: usize = 32;
 const LANES: usize = 64;
-// Keep each descriptor within 32 MiB and its group count within Vulkan's portable limit.
-const CHUNK: usize = 8192;
 const BOUNDS: &str = "virtual shadow caster bounds";
 const LISTS: &str = "dirty shadow pages per caster";
 const COUNTS: &str = "virtual shadow caster counts";
@@ -19,50 +19,88 @@ const CULL: &str = "compact dirty caster pages";
 const GATHER: &str = "gather shadow instance counts";
 pub(super) const ENCODE: &str = "encode virtual shadow draws";
 
-// Each group writes one full list. Its lanes partition the slots,
-// reserve disjoint output prefixes and initialize all remaining words.
-// Owner levels are checked before reading the eight input rectangles.
-// The gather reads the first word of each list and writes disjoint counts.
-pub(super) fn cull_casters_layout() -> &'static ComputeProgramDescriptor<'static> {
-    use BindingType::{StorageRead, StorageWrite, Uniform};
-    static DESC: ComputeProgramDescriptor = ComputeProgramDescriptor {
+// Each entry owns a complete dirty list, and either one command or
+// WIDTH commands. Dispatch contracts include the full padded record.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub width: usize,
+    pub rect: usize,
+    pub list: usize,
+    chunk: usize,
+    pub cull: &'static ComputeProgramDescriptor<'static>,
+    pub gather: &'static ComputeProgramDescriptor<'static>,
+}
+
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layout")
+            .field("width", &self.width)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Layout {
+    pub const WHOLE: Self = LayoutOf::<1>::LAYOUT;
+    pub const MESHLETS: Self = LayoutOf::<WIDTH>::LAYOUT;
+
+    pub fn commands(self, capacity: usize) -> Result<usize, GraphError> {
+        capacity
+            .checked_mul(self.width)
+            .ok_or_else(|| GraphError::invalid_input("virtual caster capacity overflow"))
+    }
+
+    pub fn alignment(self) -> usize {
+        LANES / self.width
+    }
+}
+
+struct LayoutOf<const W: usize>;
+impl<const W: usize> LayoutOf<W> {
+    const RECT: usize = LEVELS * 16 + if W == 1 { 0 } else { W * (16 + 4) };
+    const LIST: usize = if W == 1 { 4096 } else { 8192 };
+    // Stay within 32 MiB per descriptor and the portable Vulkan group limit.
+    const CHUNK: usize = 32 * 1024 * 1024 / Self::LIST;
+    const LAYOUT: Layout = Layout {
+        width: W,
+        rect: Self::RECT,
+        list: Self::LIST,
+        chunk: Self::CHUNK,
+        cull: &Self::CULL,
+        gather: &Self::GATHER,
+    };
+    // Each group checks owner levels before indexing the eight rectangles
+    // and initializes its complete list, including unused meshlet entries.
+    const CULL: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
         entry: "main",
         workgroup_size: [64, 1, 1],
         bindings: &[
             layout(0, Uniform, CAMERA_BYTES),
             layout(1, StorageRead, SLOT_BYTES),
-            layout(2, StorageRead, RECT_BYTES),
-            layout(3, StorageWrite, LIST_BYTES),
+            layout(2, StorageRead, Self::RECT),
+            layout(3, StorageWrite, Self::LIST),
         ],
         dispatch: DispatchContract {
             workgroups: DispatchWorkgroups::BufferGrid2d {
                 group: 0,
                 binding: 3,
                 read_bindings: &[(0, 2)],
-                max_workgroups: [CHUNK as u32, 1],
+                max_workgroups: [Self::CHUNK as u32, 1],
             },
             bytes: &[
                 CAMERA_BYTES as u64,
                 SLOT_BYTES as u64,
-                RECT_BYTES as u64,
-                LIST_BYTES as u64,
+                Self::RECT as u64,
+                Self::LIST as u64,
             ],
         },
         shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
     };
-    &DESC
-}
-// Each group writes one full list. Its lanes partition the slots,
-// reserve disjoint output prefixes and initialize all remaining words.
-// Owner levels are checked before reading the eight input rectangles.
-// The gather reads the first word of each list and writes disjoint counts.
-pub(super) fn caster_counts_layout() -> &'static ComputeProgramDescriptor<'static> {
-    use BindingType::{StorageRead, StorageWrite};
-    static DESC: ComputeProgramDescriptor = ComputeProgramDescriptor {
+    // Sixty-four lanes write a disjoint range of 64 count words.
+    const GATHER: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
         entry: "main",
         workgroup_size: [64, 1, 1],
         bindings: &[
-            layout(0, StorageRead, LIST_BYTES * LANES),
+            layout(0, StorageRead, Self::LIST * (LANES / W)),
             layout(1, StorageWrite, 4 * LANES),
         ],
         dispatch: DispatchContract {
@@ -70,16 +108,15 @@ pub(super) fn caster_counts_layout() -> &'static ComputeProgramDescriptor<'stati
                 group: 0,
                 binding: 1,
                 read_bindings: &[(0, 0)],
-                max_workgroups: [(CHUNK / LANES) as u32, 1],
+                max_workgroups: [(Self::CHUNK / (LANES / W)) as u32, 1],
             },
-            bytes: &[(LIST_BYTES * LANES) as u64, (4 * LANES) as u64],
+            bytes: &[(Self::LIST * (LANES / W)) as u64, (4 * LANES) as u64],
         },
         shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
     };
-    &DESC
 }
 
-impl VirtualShadowPrograms {
+impl CasterPrograms {
     pub(super) fn reserve_culling(
         &self,
         prep: &mut Preparation,
@@ -89,22 +126,24 @@ impl VirtualShadowPrograms {
             return Ok(());
         }
         let padded = capacity
-            .checked_next_multiple_of(LANES)
+            .checked_next_multiple_of(self.layout.alignment())
             .ok_or_else(|| GraphError::invalid_input("virtual caster capacity overflow"))?;
         let list_bytes = padded
-            .checked_mul(LIST_BYTES)
+            .checked_mul(self.layout.list)
             .ok_or_else(|| GraphError::invalid_input("virtual caster list size overflow"))?;
-        for _ in 0..padded.div_ceil(CHUNK) {
+        for _ in 0..padded.div_ceil(self.layout.chunk) {
             prep.reserve_dispatch(CULL, &self.cull_casters)?;
             prep.reserve_dispatch(GATHER, &self.caster_counts)?;
         }
         prep.reserve_dispatch(ENCODE, &ManagedProgram::indexed_indirect_encoder())?;
         let [templates, commands] =
-            sashiko_renderer_core::graph::IndexedInstanceBatch::required_buffers(capacity)?;
+            sashiko_renderer_core::graph::IndexedInstanceBatch::required_buffers(
+                self.layout.commands(capacity)?,
+            )?;
         for size in [
-            padded * RECT_BYTES,
+            padded * self.layout.rect,
             list_bytes,
-            padded * 4,
+            padded * self.layout.width * 4,
             templates.size as usize,
             commands.size as usize,
         ] {
@@ -114,7 +153,7 @@ impl VirtualShadowPrograms {
             resources: 5,
             passes: 2,
             accesses: 2,
-            upload_bytes: padded * RECT_BYTES + templates.size as usize,
+            upload_bytes: padded * self.layout.rect + templates.size as usize,
             name_bytes: BOUNDS.len() * 2
                 + LISTS.len()
                 + COUNTS.len()
@@ -138,7 +177,7 @@ fn buffer(binding: u32, buffer: BufferHandle, offset: usize, size: usize) -> Bin
     }
 }
 
-impl VirtualShadowPrograms {
+impl CasterPrograms {
     pub(super) fn record_culling(
         &self,
         graph: &mut Graph,
@@ -147,37 +186,37 @@ impl VirtualShadowPrograms {
         rectangles: &[u8],
         capacity: usize,
     ) -> Result<(BufferHandle, BufferHandle), GraphError> {
-        let padded = rectangles.len() / RECT_BYTES;
-        let reserved = capacity.next_multiple_of(LANES);
+        let padded = rectangles.len() / self.layout.rect;
+        let reserved = capacity.next_multiple_of(self.layout.alignment());
         let bounds = graph.buffer(
             BOUNDS,
             BufferDesc {
-                size: (reserved * RECT_BYTES) as u64,
+                size: (reserved * self.layout.rect) as u64,
             },
         )?;
         graph.upload_buffer(BOUNDS, bounds, 0, rectangles)?;
         let lists = graph.buffer(
             LISTS,
             BufferDesc {
-                size: (reserved * LIST_BYTES) as u64,
+                size: (reserved * self.layout.list) as u64,
             },
         )?;
         let counts = graph.buffer(
             COUNTS,
             BufferDesc {
-                size: (reserved * 4) as u64,
+                size: (reserved * self.layout.width * 4) as u64,
             },
         )?;
-        for start in (0..padded).step_by(CHUNK) {
-            let n = (padded - start).min(CHUNK);
+        for start in (0..padded).step_by(self.layout.chunk) {
+            let n = (padded - start).min(self.layout.chunk);
             graph.dispatch_buffer_grid(
                 CULL,
                 &self.cull_casters,
                 &[
                     buffer(0, requests.camera, 0, CAMERA_BYTES),
                     buffer(1, pages.slots, 0, SLOT_BYTES),
-                    buffer(2, bounds, start * RECT_BYTES, n * RECT_BYTES),
-                    buffer(3, lists, start * LIST_BYTES, n * LIST_BYTES),
+                    buffer(2, bounds, start * self.layout.rect, n * self.layout.rect),
+                    buffer(3, lists, start * self.layout.list, n * self.layout.list),
                 ],
                 [n as u32, 1],
             )?;
@@ -185,10 +224,15 @@ impl VirtualShadowPrograms {
                 GATHER,
                 &self.caster_counts,
                 &[
-                    buffer(0, lists, start * LIST_BYTES, n * LIST_BYTES),
-                    buffer(1, counts, start * 4, n * 4),
+                    buffer(0, lists, start * self.layout.list, n * self.layout.list),
+                    buffer(
+                        1,
+                        counts,
+                        start * self.layout.width * 4,
+                        n * self.layout.width * 4,
+                    ),
                 ],
-                [(n / LANES) as u32, 1],
+                [(n / self.layout.alignment()) as u32, 1],
             )?;
         }
         Ok((lists, counts))

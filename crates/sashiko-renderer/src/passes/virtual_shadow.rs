@@ -70,7 +70,7 @@ const ASSIGN: &str = "assign physical shadow pages";
 
 #[allow(unsafe_code)]
 mod programs;
-pub use programs::VirtualShadowPrograms;
+pub use programs::{MeshletOptions, VirtualShadowPrograms};
 mod cull;
 mod invalidate;
 mod lighting;

@@ -990,13 +990,33 @@
     null
   ],
   "virtual_shadow/cull_casters.comp": [
-    "f5ef0f0cc6dc870a1c3251bba39c2ecab26cf0c51a86748e21635d8bf0d2be0a",
-    "725fa596f890aebb92ebce5a07192c6232b8cc39d15710e4040df348d916aebd",
+    "d70faf1dce424971230722bc1c7283d92b08ab3b4d0ce5b69406c8f70166221f",
+    "3e093ffd942a43c83d3dda4fe04cf2d9cc65e2108a584d87211f0cccae1c86cd",
+    null
+  ],
+  "virtual_shadow/cull_meshlets.comp": [
+    "1e68955d0964513da059a820c2dc38b872395dcb7768ac8c34a7633341067b35",
+    "c085253a1150ee89c8422f236f3890a212740d4549cfdbb1e163d8ad83335a55",
     null
   ],
   "virtual_shadow/invalidate.comp": [
     "4148d509f96fbcac7773f8668c0e0389a7d36d42d1bd011e5af50ced5040f91c",
     "7f66bb05f3e475fd897b7dc50f0e752d93daab19ee06dc10492117bb0daba51a",
+    null
+  ],
+  "virtual_shadow/meshlet.vert": [
+    "b7c7824c484b7460b3226c38e6e5bd3428c6ecbd1d958913b8c633956456e901",
+    "ddae84fad90ca21c6b36125213411960e694b40bd7ea0a93ae728755a37e2cdd",
+    null
+  ],
+  "virtual_shadow/meshlet_clipped.vert": [
+    "1ea3fdac9dbd41ff524e751179a90c89fea773a8dcdda8952aa592fea6f87241",
+    "ddae84fad90ca21c6b36125213411960e694b40bd7ea0a93ae728755a37e2cdd",
+    null
+  ],
+  "virtual_shadow/meshlet_counts.comp": [
+    "32f9c18fcd3149c80afd39f5e23c157a7826e252137e1f292461fb32a3480e08",
+    "9be3e2f5ca6b014a66066d3cb02ff8936fecbebfdbbf087c64661d194a1b7fa5",
     null
   ],
   "virtual_shadow/pack_table.comp": [

@@ -97,8 +97,17 @@ def generation(read):
     return revision, files
 
 
+def tree_triangles(reader, name, stride):
+    with reader.open(name) as mesh:
+        vertices, indices = struct.unpack("<II", mesh.read(8))
+    size = 8 + vertices * stride + indices * 4
+    if not vertices or not indices or indices % 3 or reader.getinfo(name).file_size != size:
+        raise ValueError(f"invalid tree mesh {name}")
+    return indices // 3
+
+
 def check_tree_meshes(reader, prototypes):
-    declared = {p["key"]: p["triangles"] for p in prototypes}
+    declared = {p["key"]: p for p in prototypes}
     # Cooked procedural vertices carry an encoded tangent frame. The scan
     # keeps the same full float position / normal / UV streams as the rocks.
     for key in [*TREE_KEYS, "quiver"]:
@@ -108,16 +117,15 @@ def check_tree_meshes(reader, prototypes):
             triangles = 0
             for part in parts:
                 name = f"valley/{key}-{level}-{part}.mesh"
-                with reader.open(name) as mesh:
-                    vertices, indices = struct.unpack("<II", mesh.read(8))
-                size = 8 + vertices * stride + indices * 4
-                if not vertices or not indices or indices % 3 or reader.getinfo(name).file_size != size:
-                    raise ValueError(f"invalid tree mesh {name}")
-                triangles += indices // 3
+                triangles += tree_triangles(reader, name, stride)
             if triangles > limit:
                 raise ValueError(f"{key} LOD{level} exceeds {limit} triangles")
             totals.append(triangles)
-        if key in declared and totals != declared[key]:
+        if key == "quiver":
+            continue
+        shadow = tree_triangles(reader, f"valley/{key}-shadow.mesh", stride)
+        if (shadow > TREES["shadow_triangles"] or shadow != declared[key]["shadow_triangles"]
+                or totals != declared[key]["triangles"]):
             raise ValueError(f"tree catalog triangle counts do not match {key}")
 
 

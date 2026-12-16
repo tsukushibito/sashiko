@@ -14,6 +14,7 @@ const PLANTS: [[usize; 2]; 3] = plant_sizes(world::Population {
     grass: world::TUFTS,
     flowers: world::CLUSTERS,
 });
+const _: () = assert!(SHADOW_GRID_SIZE[0] <= 2601 * 2 && SHADOW_GRID_SIZE[1] <= 15000 * 2);
 const GPU: u64 = ((2601 * 2 + PLANTS[0][0] + PLANTS[1][0] + PLANTS[2][0]) * VERTEX_BYTES
     + (15000 * 2 + PLANTS[0][1] + PLANTS[1][1] + PLANTS[2][1]) * 4
     + MATERIAL_BYTES * 2

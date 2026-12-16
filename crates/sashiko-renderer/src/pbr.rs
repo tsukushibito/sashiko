@@ -191,6 +191,7 @@ pub struct PreparedView {
     pub(crate) shadow_mode: IndirectShadowMode,
     data: view::ViewData,
     pub(crate) sort_direction: [f64; 3],
+    pub(crate) sun_direction: [f64; 3],
     pub(crate) sort_origin: [f32; 3],
     culling: Option<ViewCulling>,
     uniform: [u8; CAMERA_BYTES],
@@ -238,6 +239,7 @@ impl PreparedView {
         uniform[460..464].copy_from_slice(&environment.diffuse_lighting.uniform()?.to_le_bytes());
         Ok(Self {
             sort_direction: view.forward(),
+            sun_direction: sun.direction().map(f64::from),
             sort_origin: view.eye(),
             virtual_input: None,
             uniform,

@@ -10,6 +10,7 @@ use sashiko_renderer_core::{
 
 struct Surface {
     mesh: Mesh,
+    meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
     pose: Transform,
     material: GraphMaterial,
     visible: bool,
@@ -75,10 +76,10 @@ impl SceneShadows {
         Ok(Self {
             extent,
             capacity,
+            casters: CasterBatch::for_scene(capacity, &programs)?,
             programs,
             surfaces: Vec::with_capacity(capacity),
             receivers: Vec::with_capacity(capacity),
-            casters: CasterBatch::new(capacity)?,
         })
     }
     pub(crate) fn select_extent(&mut self, extent: [u32; 2]) {
@@ -97,7 +98,8 @@ impl SceneShadows {
         material: GraphMaterial,
         visible: bool,
         casts: bool,
-    ) -> Result<(), GraphError> {
+        meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
+    ) -> Result<usize, GraphError> {
         if self.surfaces.len() == self.capacity {
             return Err(GraphError::capacity_error(
                 GraphCapacityKind::Draws,
@@ -107,13 +109,15 @@ impl SceneShadows {
         }
         self.surfaces.push(Surface {
             mesh,
+            meshlets,
             pose,
             material,
             visible,
             casts,
         });
-        Ok(())
+        Ok(self.surfaces.len() - 1)
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn append(
         &mut self,
         graph: &mut Graph,
@@ -122,6 +126,7 @@ impl SceneShadows {
         bounds: Bounds,
         settings: ShadowSettings,
         cache: Option<CacheTargets<'_>>,
+        order: Option<impl Iterator<Item = usize>>,
     ) -> Result<VirtualSun, GraphError> {
         let camera = super::camera_matrix(graph, view)?;
         for s in &self.surfaces {
@@ -158,9 +163,22 @@ impl SceneShadows {
         } else {
             graph.image("directional virtual shadow atlas", super::ATLAS_DESC)?
         };
-        for s in &self.surfaces {
-            if s.casts {
-                self.casters.add(&requests, s.mesh, s.pose, s.material)?;
+        let mut add = |s: &Surface| {
+            self.casters.add_surface(
+                &requests,
+                s.mesh,
+                s.pose,
+                s.material,
+                s.meshlets.as_deref().unwrap_or_default(),
+            )
+        };
+        if let Some(order) = order {
+            for index in order {
+                add(&self.surfaces[index])?;
+            }
+        } else {
+            for s in self.surfaces.iter().filter(|s| s.casts) {
+                add(s)?;
             }
         }
         self.casters.draw(

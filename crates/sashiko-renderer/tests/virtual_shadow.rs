@@ -24,6 +24,7 @@ fn shaders(config: RuntimeConfig) -> virtual_shadow::VirtualShadowPrograms {
     virtual_shadow::VirtualShadowPrograms::import::<Box<dyn std::error::Error>>(
         format,
         true,
+        None,
         |name| {
             Ok(std::fs::read(
                 root.join(format!("{name}.{}", format.extension())),

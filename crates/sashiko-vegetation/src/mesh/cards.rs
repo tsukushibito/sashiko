@@ -214,6 +214,35 @@ impl Sweep<'_> {
 }
 
 impl Spray {
+    // The projected area of a planar triangle and of the original planar
+    // masked card both scale by |dot(normal, light)| for any light direction.
+    pub(super) fn shadow(
+        self,
+        mesh: &mut Mesh,
+        coverage: [f32; 4],
+        scale: f32,
+    ) -> Result<(), Error> {
+        let area = coverage[self.cell] * scale;
+        if area <= 0. {
+            return Ok(());
+        }
+        let normal = self.right.cross(self.axis).normalize_or_zero();
+        let axis = self.axis * (self.length * crate::cooked::STEM_V);
+        let side = self.right * (self.length * (1.04 * area / 0.8).min(0.53));
+        let base = self.anchor + axis * 0.18;
+        let i = mesh.vertices.len() as u32;
+        for position in [base - side, base + side, self.anchor + axis * 0.98] {
+            mesh.vertices.push(Vertex {
+                position,
+                normal,
+                uv: [0.; 2],
+                tangent: tangent_frame(normal, self.right, -1.),
+                wind: [0.; 2],
+            });
+        }
+        mesh.triangle(i, i + 1, i + 2)
+    }
+
     pub(super) fn sections(&self) -> usize {
         1 + usize::from(self.curve > 0.)
     }

@@ -5,6 +5,7 @@ struct GeometryRange {
     vertices: BufferHandle,
     indices: BufferHandle,
     index_end: u32,
+    count: u32,
 }
 
 /// Prepared host storage for one GPU instance count per independent mesh draw.
@@ -12,15 +13,28 @@ struct GeometryRange {
 pub struct IndexedInstanceBatch {
     ranges: Vec<GeometryRange>,
     templates: Box<[u8]>,
+    width: usize,
     limit: usize,
 }
 
 impl IndexedInstanceBatch {
     pub fn new(limit: usize) -> Result<Self, GraphError> {
-        let [templates, _] = Self::required_buffers(limit)?;
+        Self::grouped(limit, 1)
+    }
+
+    /// Reserve one geometry record per batch and a fixed number of GPU count
+    /// slots per batch. Reserve [`Self::required_buffers`] for `limit * width`
+    /// commands. A partial batch still consumes the full width in the buffer.
+    pub fn grouped(limit: usize, width: usize) -> Result<Self, GraphError> {
+        let commands = limit
+            .checked_mul(width)
+            .filter(|_| width > 0)
+            .ok_or_else(|| GraphError::invalid_input("invalid indirect instance batch size"))?;
+        let [templates, _] = Self::required_buffers(commands)?;
         Ok(Self {
             ranges: Vec::with_capacity(limit),
             templates: vec![0; templates.size as usize].into_boxed_slice(),
+            width,
             limit,
         })
     }
@@ -53,29 +67,49 @@ impl IndexedInstanceBatch {
         range: IndexedIndirectTemplate,
         max_instances: u32,
     ) -> Result<(), GraphError> {
-        let slot = self.ranges.len();
-        if slot >= self.limit {
+        self.push_group(vertices, indices, &[range], max_instances)
+    }
+
+    /// Group adjacent commands that share their geometry buffers and raster
+    /// state. Consume the prepared width, but submit only `ranges.len()`
+    /// commands. This permits a fixed-width compute output without drawing padding.
+    pub fn push_group(
+        &mut self,
+        vertices: BufferHandle,
+        indices: BufferHandle,
+        ranges: &[IndexedIndirectTemplate],
+        max_instances: u32,
+    ) -> Result<(), GraphError> {
+        if ranges.is_empty() || ranges.len() > self.width || self.ranges.len() == self.limit {
             return Err(GraphError::invalid_input(
-                "indirect instance batch exceeds prepared capacity",
+                "invalid indirect batch width or prepared capacity exceeded",
             ));
         }
-        let index_end = range
-            .first_index
-            .checked_add(range.index_count)
-            .filter(|_| range.index_count != 0 && range.index_count.is_multiple_of(3))
-            .ok_or_else(|| {
-                GraphError::invalid_input("invalid triangle range in indirect instance batch")
-            })?;
-        let offset = slot * INDIRECT_TEMPLATE_BYTES as usize;
-        self.templates[offset..offset + INDIRECT_TEMPLATE_BYTES as usize].copy_from_slice(
-            [range.first_index, range.index_count, max_instances, 0]
-                .map(u32::to_le_bytes)
-                .as_flattened(),
-        );
+        let stride = INDIRECT_TEMPLATE_BYTES as usize;
+        let offset = self.ranges.len() * self.width * stride;
+        let bytes = &mut self.templates[offset..offset + self.width * stride];
+        let mut index_end = 0;
+        for (range, dst) in ranges.iter().zip(bytes.chunks_exact_mut(stride)) {
+            let end = range
+                .first_index
+                .checked_add(range.index_count)
+                .filter(|_| range.index_count != 0 && range.index_count.is_multiple_of(3))
+                .ok_or_else(|| {
+                    GraphError::invalid_input("invalid triangle range in indirect instance batch")
+                })?;
+            index_end = index_end.max(end);
+            dst.copy_from_slice(
+                [range.first_index, range.index_count, max_instances, 0]
+                    .map(u32::to_le_bytes)
+                    .as_flattened(),
+            );
+        }
+        bytes[ranges.len() * stride..].fill(0);
         self.ranges.push(GeometryRange {
             vertices,
             indices,
             index_end,
+            count: ranges.len() as u32,
         });
         Ok(())
     }
@@ -91,12 +125,13 @@ impl IndexedInstanceBatch {
         if self.ranges.is_empty() {
             return Err(GraphError::invalid_input("empty indirect instance batch"));
         }
-        let groups = (self.ranges.len() as u32).div_ceil(INDIRECT_GROUP_SIZE);
+        let used = self.ranges.len() * self.width;
+        let groups = (used as u32).div_ceil(INDIRECT_GROUP_SIZE);
         let stride = INDIRECT_TEMPLATE_BYTES as usize;
         let len = (groups * INDIRECT_GROUP_SIZE) as usize * stride;
         let capacity = self.templates.len() / stride;
         let templates = &mut self.templates[..len];
-        templates[self.ranges.len() * stride..].fill(0);
+        templates[used * stride..].fill(0);
         let buffer = graph.encode_indirect_buffer(
             name,
             groups,
@@ -111,6 +146,7 @@ impl IndexedInstanceBatch {
         Ok(EncodedIndexedInstances {
             buffer,
             ranges: &self.ranges,
+            width: self.width,
         })
     }
 }
@@ -120,6 +156,7 @@ impl IndexedInstanceBatch {
 pub struct EncodedIndexedInstances<'a> {
     buffer: BufferHandle,
     ranges: &'a [GeometryRange],
+    width: usize,
 }
 impl EncodedIndexedInstances<'_> {
     pub fn commands(&self) -> impl ExactSizeIterator<Item = IndexedIndirectArgs> + '_ {
@@ -131,8 +168,8 @@ impl EncodedIndexedInstances<'_> {
                 buffer: self.buffer,
                 vertices: range.vertices,
                 indices: range.indices,
-                command_offset: i as u64 * INDIRECT_COMMAND_BYTES,
-                command_count: 1,
+                command_offset: (i * self.width) as u64 * INDIRECT_COMMAND_BYTES,
+                command_count: range.count,
                 max_index_end: range.index_end,
             })
     }

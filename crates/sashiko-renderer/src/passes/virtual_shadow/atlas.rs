@@ -66,7 +66,10 @@ impl VirtualShadowPrograms {
         preparation: &mut Preparation,
         max_casters: usize,
     ) -> Result<(), GraphError> {
-        self.reserve_culling(preparation, max_casters)?;
+        self.casters.reserve_culling(preparation, max_casters)?;
+        if let Some((options, programs)) = self.meshlets.as_deref() {
+            programs.reserve_culling(preparation, options.max_groups)?;
+        }
         use sashiko_renderer_core::capacity::{ResourceClass, WorkingSet};
         preparation.add_working_set(WorkingSet {
             resources: &[ResourceClass::Image {
@@ -94,7 +97,10 @@ impl VirtualShadowPrograms {
             pass.attachment()?;
             pass.draws(&self.clear_tile, 1)?;
             if max_casters > 0 {
-                pass.indirect_batches(&self.caster, max_casters)?;
+                pass.indirect_batches(&self.casters.caster, max_casters)?;
+            }
+            if let Some((options, programs)) = self.meshlets.as_deref() {
+                pass.indirect_batches(&programs.caster, options.max_groups)?;
             }
             Ok(())
         })

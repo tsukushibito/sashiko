@@ -341,9 +341,8 @@ impl RendererSetup {
         let virtual_sun = self.groups.iter().any(|g| g.virtual_sun);
         for object in assets.objects.iter() {
             let geometry = assets.meshes.geometry(object.mesh)?;
-            if object
-                .index_range
-                .is_some_and(|r| r.indices().end > geometry.index_count())
+            if let Some(range) = object.index_range
+                && range.indices().end > assets.meshes.source_index_count(object.mesh)?
             {
                 return Err("submesh exceeds the staged index buffer".into());
             }

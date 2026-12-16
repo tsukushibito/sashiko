@@ -1,5 +1,7 @@
 use super::{AssignedPages, CAMERA_BYTES, LEVELS, PHYSICAL_PAGES, PageRequests, SLOT_BYTES, cull};
+use super::{MeshletOptions, VirtualShadowPrograms, programs::CasterPrograms};
 use crate::{
+    mesh::ShadowMeshlet,
     passes::pbr::SHADOW,
     pbr::{AlphaMode, GraphMaterial, Transform},
     pipeline::Mesh,
@@ -7,18 +9,18 @@ use crate::{
 use sashiko_renderer_core::{
     graph::{
         Binding, BindingResource, BufferHandle, Graph, GraphCapacityKind, GraphError, ImageHandle,
-        IndexedIndirectTemplate, IndexedInstanceBatch, RasterBindings, RasterConstants,
+        IndexedIndirectArgs, IndexedIndirectTemplate, IndexedInstanceBatch, RasterBindings,
+        RasterConstants,
     },
     program::{
-        BindingLayout, BindingType, ManagedRasterProgram, RasterParameterLayout,
-        RasterProgramDescriptor, ShaderStages,
+        BindingLayout, BindingType, RasterParameterLayout, RasterProgramDescriptor, ShaderStages,
     },
 };
 
 // same stream, alpha texture lookup, sidedness and fixed-function
 // depth outputs as standard shadows. Integer bounds precede all shader
 // loads, including indirections under arbitrary slot/table contents.
-pub(super) fn caster_layout() -> &'static RasterProgramDescriptor<'static> {
+pub(super) fn caster_layout<const LIST: usize>() -> &'static RasterProgramDescriptor<'static> {
     const fn vertex(binding: u32, kind: BindingType, size: usize) -> BindingLayout {
         BindingLayout {
             group: 0,
@@ -29,63 +31,151 @@ pub(super) fn caster_layout() -> &'static RasterProgramDescriptor<'static> {
         }
     }
 
-    static DESC: RasterProgramDescriptor = RasterProgramDescriptor {
-        parameters: RasterParameterLayout {
-            size: 52,
-            stages: ShaderStages::VERTEX,
-        },
-        bindings: &[
-            vertex(0, BindingType::Uniform, CAMERA_BYTES),
-            SHADOW.bindings[1],
-            vertex(2, BindingType::StorageRead, SLOT_BYTES),
-            vertex(3, BindingType::StorageRead, cull::LIST_BYTES),
-            SHADOW.bindings[2],
-            SHADOW.bindings[3],
-        ],
-        binding_bytes: &[
-            CAMERA_BYTES as u64,
-            64,
-            SLOT_BYTES as u64,
-            cull::LIST_BYTES as u64,
-            0,
-            0,
-        ],
-        shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
-        ..SHADOW
-    };
-    &DESC
+    const {
+        &RasterProgramDescriptor {
+            parameters: RasterParameterLayout {
+                size: 52,
+                stages: ShaderStages::VERTEX,
+            },
+            bindings: &[
+                vertex(0, BindingType::Uniform, CAMERA_BYTES),
+                SHADOW.bindings[1],
+                vertex(2, BindingType::StorageRead, SLOT_BYTES),
+                vertex(3, BindingType::StorageRead, LIST),
+                SHADOW.bindings[2],
+                SHADOW.bindings[3],
+            ],
+            binding_bytes: &[
+                CAMERA_BYTES as u64,
+                64,
+                SLOT_BYTES as u64,
+                LIST as u64,
+                0,
+                0,
+            ],
+            shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+            ..SHADOW
+        }
+    }
 }
 
 /// Prepared host storage for GPU-culling and drawing independent caster meshes.
 pub struct CasterBatch {
+    whole: Stream,
+    grouped: Option<(MeshletOptions, Stream)>,
+}
+
+/// One stream shares a culling ABI. The sequence number restores the global
+/// light order across ordinary and multi-draw batches in the atlas pass.
+struct Stream {
     capacity: usize,
+    layout: cull::Layout,
     instances: IndexedInstanceBatch,
     rectangles: Vec<u8>,
-    materials: Vec<(GraphMaterial, RasterConstants)>,
-    bindings: Vec<RasterBindings>,
+    draws: Vec<Draw>,
+    ready: Vec<(IndexedIndirectArgs, RasterBindings)>,
+}
+
+struct Draw {
+    material: GraphMaterial,
+    constants: RasterConstants,
+    sequence: usize,
+}
+
+impl Stream {
+    fn new(capacity: usize, layout: cull::Layout) -> Result<Self, GraphError> {
+        let instances = IndexedInstanceBatch::grouped(capacity, layout.width)?;
+        let padded = capacity.next_multiple_of(layout.alignment());
+        padded
+            .checked_mul(layout.list)
+            .ok_or_else(|| GraphError::invalid_input("virtual caster list size overflow"))?;
+        Ok(Self {
+            capacity,
+            layout,
+            instances,
+            rectangles: Vec::with_capacity(padded * layout.rect),
+            draws: Vec::with_capacity(capacity),
+            ready: Vec::with_capacity(capacity),
+        })
+    }
+
+    fn clear(&mut self) {
+        self.instances.clear();
+        self.rectangles.clear();
+        self.draws.clear();
+        self.ready.clear();
+    }
+
+    fn push(&mut self, draw: Draw, bounds: [Option<[u32; 4]>; LEVELS]) {
+        self.rectangles
+            .truncate(self.draws.len() * self.layout.rect);
+        for rect in bounds {
+            let [x, y, w, h] = rect.unwrap_or([0; 4]);
+            self.rectangles
+                .extend_from_slice([x, y, x + w, y + h].map(u32::to_le_bytes).as_flattened());
+        }
+        self.draws.push(draw);
+    }
+
+    fn prepare(
+        &mut self,
+        programs: &CasterPrograms,
+        graph: &mut Graph,
+        requests: &PageRequests,
+        pages: &AssignedPages,
+    ) -> Result<(), GraphError> {
+        if self.draws.is_empty() {
+            return Ok(());
+        }
+        let padded = self.draws.len().next_multiple_of(self.layout.alignment());
+        self.rectangles.resize(padded * self.layout.rect, 0);
+        let (lists, counts) =
+            programs.record_culling(graph, requests, pages, &self.rectangles, self.capacity)?;
+        let encoded = self.instances.encode(graph, cull::ENCODE, counts)?;
+        self.ready.clear();
+        for (i, args) in encoded.commands().enumerate() {
+            let bindings = bind(
+                graph,
+                programs,
+                requests,
+                pages,
+                self.draws[i].material,
+                lists,
+                i,
+            )?;
+            self.ready.push((args, bindings));
+        }
+        Ok(())
+    }
 }
 
 impl CasterBatch {
     pub fn new(capacity: usize) -> Result<Self, GraphError> {
-        let instances = IndexedInstanceBatch::new(capacity)?;
-        let padded = capacity.next_multiple_of(64);
-        padded
-            .checked_mul(cull::LIST_BYTES)
-            .ok_or_else(|| GraphError::invalid_input("virtual caster list size overflow"))?;
         Ok(Self {
-            capacity,
-            instances,
-            rectangles: Vec::with_capacity(padded * cull::RECT_BYTES),
-            materials: Vec::with_capacity(capacity),
-            bindings: Vec::with_capacity(capacity),
+            whole: Stream::new(capacity, cull::Layout::WHOLE)?,
+            grouped: None,
         })
     }
 
+    pub(super) fn for_scene(
+        capacity: usize,
+        programs: &VirtualShadowPrograms,
+    ) -> Result<Self, GraphError> {
+        let mut batch = Self::new(capacity)?;
+        if let Some((options, _)) = programs.meshlets.as_deref() {
+            batch.grouped = Some((
+                *options,
+                Stream::new(options.max_groups, cull::Layout::MESHLETS)?,
+            ));
+        }
+        Ok(batch)
+    }
+
     pub fn clear(&mut self) {
-        self.instances.clear();
-        self.rectangles.clear();
-        self.materials.clear();
-        self.bindings.clear();
+        self.whole.clear();
+        if let Some((_, stream)) = &mut self.grouped {
+            stream.clear();
+        }
     }
 
     pub fn add(
@@ -94,6 +184,17 @@ impl CasterBatch {
         mesh: Mesh,
         transform: Transform,
         material: GraphMaterial,
+    ) -> Result<(), GraphError> {
+        self.add_surface(requests, mesh, transform, material, &[])
+    }
+
+    pub(super) fn add_surface(
+        &mut self,
+        requests: &PageRequests,
+        mesh: Mesh,
+        transform: Transform,
+        material: GraphMaterial,
+        meshlets: &[ShadowMeshlet],
     ) -> Result<(), GraphError> {
         if material.alpha_mode() == AlphaMode::Blend {
             return Ok(());
@@ -110,18 +211,41 @@ impl CasterBatch {
         if bounds.iter().all(Option::is_none) {
             return Ok(());
         }
-        if self.materials.len() >= self.capacity {
-            return Err(GraphError::capacity_error(
-                GraphCapacityKind::Draws,
-                self.capacity,
-                self.capacity.checked_add(1),
-            ));
-        }
         let mut words = [0u32; 13];
         words[..12].copy_from_slice(transform.model_key().as_flattened());
         words[12] = u32::from(transform.mirrored());
         let constants = RasterConstants::new(&words)?;
-        self.instances.push(
+        let mut sequence = self.whole.draws.len();
+        if let Some((options, stream)) = &mut self.grouped {
+            sequence += stream.draws.len();
+            // Either all ranges fit or we submit the complete original mesh.
+            if !meshlets.is_empty()
+                && meshlets.len().div_ceil(cull::WIDTH) <= stream.capacity - stream.draws.len()
+            {
+                for group in meshlets.chunks(cull::WIDTH) {
+                    stream.push(
+                        Draw {
+                            material,
+                            constants,
+                            sequence,
+                        },
+                        bounds,
+                    );
+                    stream.meshlets(requests, *options, mesh, transform, group)?;
+                    sequence += 1;
+                }
+                return Ok(());
+            }
+        }
+        let stream = &mut self.whole;
+        if stream.draws.len() >= stream.capacity {
+            return Err(GraphError::capacity_error(
+                GraphCapacityKind::Draws,
+                stream.capacity,
+                stream.capacity.checked_add(1),
+            ));
+        }
+        stream.instances.push(
             mesh.vertices,
             mesh.indices,
             IndexedIndirectTemplate {
@@ -130,14 +254,14 @@ impl CasterBatch {
             },
             PHYSICAL_PAGES as u32,
         )?;
-        self.rectangles
-            .truncate(self.materials.len() * cull::RECT_BYTES);
-        for rect in bounds {
-            let [x, y, w, h] = rect.unwrap_or([0; 4]);
-            self.rectangles
-                .extend_from_slice([x, y, x + w, y + h].map(u32::to_le_bytes).as_flattened());
-        }
-        self.materials.push((material, constants));
+        stream.push(
+            Draw {
+                material,
+                constants,
+                sequence,
+            },
+            bounds,
+        );
         Ok(())
     }
 
@@ -150,34 +274,112 @@ impl CasterBatch {
         atlas: ImageHandle,
         preserve: bool,
     ) -> Result<(), GraphError> {
-        if self.materials.is_empty() {
-            return programs.draw_atlas(graph, atlas, pages, preserve, |_| Ok(()));
-        }
-        let padded = self.materials.len().next_multiple_of(64);
-        self.rectangles.resize(padded * cull::RECT_BYTES, 0);
-        let (lists, counts) =
-            programs.record_culling(graph, requests, pages, &self.rectangles, self.capacity)?;
-        let encoded = self.instances.encode(graph, cull::ENCODE, counts)?;
-        self.bindings.clear();
-        let program = &programs.caster;
-        for (i, (material, _)) in self.materials.iter().enumerate() {
-            self.bindings
-                .push(bind(graph, program, requests, pages, *material, lists, i)?);
-        }
+        self.whole
+            .prepare(&programs.casters, graph, requests, pages)?;
+        let grouped = if let Some((_, stream)) = &mut self.grouped {
+            let (_, kernels) = programs
+                .meshlets
+                .as_deref()
+                .ok_or_else(|| GraphError::invalid_input("missing virtual meshlet kernels"))?;
+            stream.prepare(kernels, graph, requests, pages)?;
+            Some((&*stream, kernels))
+        } else {
+            None
+        };
         programs.draw_atlas(graph, atlas, pages, preserve, |pass| {
-            for ((args, &bindings), &(_, constants)) in
-                encoded.commands().zip(&self.bindings).zip(&self.materials)
-            {
-                pass.draw_indirect(program, args, Some(bindings), constants)?;
+            let (mut a, mut b) = (0, 0);
+            let total =
+                self.whole.draws.len() + grouped.map_or(0, |(stream, _)| stream.draws.len());
+            for i in 0..total {
+                let (stream, shaders, index) = if let Some((stream, kernels)) = grouped
+                    && stream.draws.get(b).is_some_and(|d| d.sequence == i)
+                {
+                    b += 1;
+                    (stream, kernels, b - 1)
+                } else {
+                    a += 1;
+                    (&self.whole, &programs.casters, a - 1)
+                };
+                let (args, bindings) = stream.ready[index];
+                pass.draw_indirect(
+                    &shaders.caster,
+                    args,
+                    Some(bindings),
+                    stream.draws[index].constants,
+                )?;
             }
             Ok(())
         })
     }
 }
 
+impl Stream {
+    fn meshlets(
+        &mut self,
+        requests: &PageRequests,
+        options: MeshletOptions,
+        mesh: Mesh,
+        transform: Transform,
+        group: &[ShadowMeshlet],
+    ) -> Result<(), GraphError> {
+        // The existing object rectangles occupy the first eight uint4s. The
+        // shader applies each level's scale and gutter to projected bounds.
+        let mut rectangles = [[0f32; 4]; cull::WIDTH];
+        let mut depth = [0.; cull::WIDTH];
+        let mut order = [u32::MAX; cull::WIDTH];
+        let [x, y, z, _] = requests.depth_plane.map(f64::from);
+        for (i, range) in group.iter().enumerate() {
+            order[i] = i as u32;
+            if options.cull {
+                let [[left, right], [bottom, top]] =
+                    project_caster(requests.axes, transform, range.bounds);
+                rectangles[i] = [left, bottom, right, top].map(|v| v as f32);
+            }
+            if options.sort {
+                depth[i] = project_caster([[x, y, z]], transform, range.bounds)[0][0];
+            }
+        }
+        if options.sort {
+            order[..group.len()].sort_unstable_by(|&a, &b| {
+                depth[a as usize]
+                    .total_cmp(&depth[b as usize])
+                    .then(a.cmp(&b))
+            });
+        }
+        let mut templates = [IndexedIndirectTemplate {
+            first_index: 0,
+            index_count: 0,
+        }; cull::WIDTH];
+        for (dst, slot) in templates.iter_mut().zip(&mut order[..group.len()]) {
+            let range = group[*slot as usize];
+            *dst = IndexedIndirectTemplate {
+                first_index: range.first_index,
+                index_count: range.index_count,
+            };
+            if !options.cull {
+                *slot |= cull::WIDTH as u32;
+            }
+        }
+        self.rectangles.extend_from_slice(
+            rectangles
+                .map(|r| r.map(f32::to_le_bytes))
+                .as_flattened()
+                .as_flattened(),
+        );
+        self.rectangles
+            .extend_from_slice(order.map(u32::to_le_bytes).as_flattened());
+        self.instances.push_group(
+            mesh.vertices,
+            mesh.indices,
+            &templates[..group.len()],
+            PHYSICAL_PAGES as u32,
+        )
+    }
+}
+
 fn bind(
     graph: &mut Graph,
-    program: &ManagedRasterProgram,
+    programs: &CasterPrograms,
     requests: &PageRequests,
     pages: &AssignedPages,
     material: GraphMaterial,
@@ -195,11 +397,11 @@ fn bind(
     };
     material.factors().raster_bindings(
         graph,
-        program,
+        &programs.caster,
         &[
             buffer(0, requests.camera, 0, CAMERA_BYTES),
             buffer(2, pages.slots, 0, SLOT_BYTES),
-            buffer(3, lists, index * cull::LIST_BYTES, cull::LIST_BYTES),
+            buffer(3, lists, index * programs.layout.list, programs.layout.list),
             Binding {
                 group: 1,
                 binding: 0,
@@ -216,11 +418,11 @@ fn bind(
 
 // Compose the model and light transforms before taking extrema. Enclosing a
 // rotated box in a world AABB first can include many unrelated fine pages.
-fn project_caster(
-    axes: [[f64; 3]; 2],
+fn project_caster<const N: usize>(
+    axes: [[f64; 3]; N],
     transform: Transform,
     bounds: crate::pbr::Bounds,
-) -> [[f64; 2]; 2] {
+) -> [[f64; 2]; N] {
     let columns = transform.columns();
     axes.map(|axis| {
         let mut lo = 0.;

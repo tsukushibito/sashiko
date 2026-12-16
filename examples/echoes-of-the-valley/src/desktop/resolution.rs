@@ -1,7 +1,7 @@
 //! Optional budget for the GPU interval of a submitted scene graph.
 //! Completions arrive asynchronously. Never use presentation or CPU time
 //! to infer the cost of rendering pixels.
-use super::Result;
+use super::{Result, shadows::ShadowOptions};
 use sashiko_renderer::{
     RenderScale, WindowRenderer, core::profiling::GpuTiming, passes::temporal::TemporalQuality,
 };
@@ -14,6 +14,7 @@ pub(super) struct Settings {
     pub supersampled: bool,
     pub fxaa: bool,
     pub virtual_lod_bias: Option<i8>,
+    pub shadows: ShadowOptions,
 }
 
 impl Settings {
@@ -60,6 +61,7 @@ impl Settings {
             supersampled,
             fxaa,
             virtual_lod_bias: None,
+            shadows: ShadowOptions::parse(args)?,
         })
     }
 

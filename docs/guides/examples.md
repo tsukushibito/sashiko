@@ -73,7 +73,7 @@ python -m pip install -r tools/echoes/requirements.txt -r tools/sashiko-asset-co
 python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 ```
 
-素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 5 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 6 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
 
 [温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/current.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
@@ -131,7 +131,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
 
-以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 5 版の樹木原型、深度用を含む標準シェーダー、追加の草のシェーダーを揃えます。素材の原本があれば `--offline` を使えます。
+以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 6 版の樹木原型、深度用を含む標準シェーダー、追加の草のシェーダーを揃えます。素材の原本があれば `--offline` を使えます。
 
 谷で `--world` が切り替える対象は[追加の草のカード](../../examples/echoes-of-the-valley/src/desktop/scene/grove.rs)です。[生成した木](../design/open-world-action.md#vegetation)の幹と葉は標準の PBR 描画を使い、どのモードでも表示されます。`hiz` を指定しても木の遮蔽判定は切り替わりません。
 
@@ -195,7 +195,7 @@ PowerShell 7 でリポジトリのルートから実行します。`$run/game` �
 cargo build --release --locked -p echoes-of-the-valley --features review --bin echoes-of-the-valley
 $poses = Get-Content -Raw docs/verification/scenes/valley-sugi-poses.json | ConvertFrom-Json
 $shots = foreach ($p in $poses) {
-    $view = @{eye=$p[0..2]; yaw=$p[3]; pitch=$p[4]; tick=$p[5]; fov_y=58; extent=@(1280,720); terrain_only=$false}
+    $view = @{eye=$p[0..2]; yaw=$p[3]; pitch=$p[4]; tick=$p[5]; fov_y=58; extent=@(1920,1080); terrain_only=$false}
     @{viewpoint=$view; after=$false}
 }
 @{base="$run/game/world"; output="$run/replay"; viewpoint=$shots[0].viewpoint; shots=$shots} |
@@ -209,7 +209,23 @@ $shots = foreach ($p in $poses) {
 どちらも提示ごとに完了を待つため、通常の FPS 測定とは分けます。
 [両 API での測定値と読み方](../verification/current.md#sugi-gpu)
 
+提示の滑らかさは `--gpu-passes` を `--review-timing` に替えて測ります。
+2 視点以上が必要です。各フレームの完了待ちを省き、最初の提示から最後の提示までの間隔を集計します。
+`--no-vsync` を併用すると垂直同期を解除するよう要求します。
+ディスプレイやウィンドウシステムによる上限が残る場合があります。
+ビルドの feature に `memory-profiling` を加えると同区間の確保・解放も出力します。
+
 #### 同じ経路で太陽の影を切り替える
+
+通常プレイとレビューでは、生成木の幹・枝・葉を最大 512 三角形の不透明な影用メッシュにまとめます。
+スキャン木は元の影を使います。次の比較設定は表示用の木を変えません。
+
+| オプション | 影に使う形状と描画順 |
+| --- | --- |
+| `--tree-shadow proxy`（既定） | 全距離で影用メッシュを使います。 |
+| `--tree-shadow hybrid` | LOD 0 が影を担当する近景だけ元の幹・枝と葉のマスクを使います。 |
+| `--tree-shadow original` | 各距離で表示用メッシュを使い、葉を α テストします。 |
+| `--shadow-sort` | 光源に近い順に 24 m の帯に分けて描きます。既定は無効です。 |
 
 `--review-session` では、標準の 4 段カスケード（CSM）を `--vsm` で仮想シャドウマップ（VSM）に切り替えられます。
 上の手順で作った経路の出力先だけを変更し、同じ視点で比較します。
@@ -221,6 +237,8 @@ $route | ConvertTo-Json -Depth 8 -Compress | Set-Content "$run/vsm.json" -Encodi
 ./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/vsm.json" --gpu-passes --vsm
 ```
 
+- VSM で樹木と地形をページ単位で絞り込むには、`--vsm-meshlets cull --vsm-meshlet-target both` を追加します。Vulkan では `multiDrawIndirect` が必要です。追加指定のない VSM はメッシュ単位で判定します。
+- `--vsm-meshlets` は `split`（分割のみ）、`sort`（分割内の光源順）、`cull`（ページ除外）、`both`（順序と除外の併用）を選べます。`--vsm-meshlet-target` の対象は `trees`（既定）、`terrain`、`both` です。
 - 影の細かさを調整する場合は `--vsm-lod-bias 1` などを追加します。範囲は整数 −7～7、既定は 0 です。正の値では近い位置から粗いページを選択します。
 - 画質を確認するときは `--gpu-passes` を外し、`shots` を必要な視点だけに絞ります。通常のレビュー撮影では視点ごとに表示の安定を待つので、動画の移動中とキャッシュの状態が異なります。
 - この切り替えはゲーム実行ファイルのレビュー用です。通常プレイとスタジオの標準設定は CSM です。

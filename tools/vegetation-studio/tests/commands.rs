@@ -155,6 +155,10 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     catalog.radii().unwrap();
     for (id, prototype) in PrototypeId::all().zip(&catalog.prototypes) {
         let key = id.key();
+        let shadow = fs::read(pack.join(format!("{key}-shadow.mesh"))).unwrap();
+        let indices = u32::from_le_bytes(shadow[4..8].try_into().unwrap()) as usize;
+        assert_eq!(indices, 3 * prototype.shadow_triangles);
+        assert!(indices <= 3 * sashiko_vegetation::SHADOW_TRIANGLES);
         let mut previous = u64::MAX;
         for lod in 0..3 {
             let mut triangles = 0;
@@ -212,7 +216,8 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
             assert_eq!(data.len(), 12 + size as usize);
         }
     }
-    let meshes = cooked::COUNT * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len();
+    let meshes =
+        cooked::COUNT * (sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len() + 1);
     let images = species.len() * cooked::TreeMap::ALL.len();
     assert_eq!(fs::read_dir(&pack).unwrap().count(), 1 + meshes + images);
     fs::remove_dir_all(out).unwrap();

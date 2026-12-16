@@ -31,7 +31,7 @@ TREE_TEXTURES = [f"{s}-{m}" for s in TREES["species"] for m in TREES["maps"]]
 TREE_MESHES = [
     f"{key}-{level}-{part}" for key in TREE_KEYS
     for level in range(len(TREES["triangles"])) for part in TREES["parts"]
-]
+] + [f"{key}-shadow" for key in TREE_KEYS]
 MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
@@ -172,6 +172,9 @@ def valid_catalog(doc):
         if not isinstance(row, dict) or row.get("key") != key:
             return False
         seed, radius, counts = row.get("seed"), row.get("radius"), row.get("triangles")
+        shadow = row.get("shadow_triangles")
+        if type(shadow) is not int or not 1 <= shadow <= TREES["shadow_triangles"]:
+            return False
         if type(seed) is not int or seed != seeds[i % len(seeds)]:
             return False
         if not isinstance(radius, (float, int)) or not 0.001 <= radius <= 0.35:

@@ -9,8 +9,8 @@ const BAND_WIDTH: f64 = 24.;
 
 // Use the nearest corner, even for a large object straddling the camera.
 // Project in f64 so the intermediate offsets cover the full f32 world range.
-fn depth_band(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> u32 {
-    let front = (0..3)
+fn nearest(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> f64 {
+    (0..3)
         .map(|i| {
             let coord = if direction[i] >= 0. {
                 bounds.min()[i]
@@ -19,8 +19,49 @@ fn depth_band(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> u32
             };
             (f64::from(coord) - f64::from(origin[i])) * direction[i]
         })
-        .sum::<f64>();
-    (front / BAND_WIDTH) as u32
+        .sum()
+}
+
+fn depth_band(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> u32 {
+    (nearest(origin, direction, bounds) / BAND_WIDTH) as u32
+}
+
+// A directional light has no eye. Preserve the sign on both sides of the
+// world origin, and start at the corner closest to the sun.
+fn sun_band(to_sun: [f64; 3], bounds: pbr::Bounds) -> i64 {
+    (nearest([0.; 3], to_sun.map(|d| -d), bounds) / BAND_WIDTH).floor() as i64
+}
+
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct ShadowKey {
+    band: i64,
+    masked: bool,
+    material: super::MaterialHandle,
+    mesh: Option<crate::mesh::MeshHandle>,
+    first_index: u32,
+    source: usize,
+    pub slot: usize,
+}
+
+impl ShadowKey {
+    pub fn new(
+        view: &super::PreparedView,
+        bounds: Option<pbr::Bounds>,
+        draw: &super::Draw,
+        masked: bool,
+        (source, mesh): (usize, Option<crate::mesh::MeshHandle>),
+        slot: usize,
+    ) -> Self {
+        Self {
+            band: bounds.map_or(i64::MAX, |b| sun_band(view.sun_direction, b)),
+            masked,
+            material: draw.material,
+            mesh,
+            first_index: draw.mesh.first_index,
+            source,
+            slot,
+        }
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -118,6 +159,14 @@ pub(super) fn merge(draws: &mut Vec<Draw>, transforms: &mut Vec<Transform>, limi
 mod tests {
     use super::*;
     use sashiko_renderer_core::graph::{BufferDesc, GraphPool};
+
+    #[test]
+    fn light_order_keeps_signed_bands_and_uses_the_sunward_corner() {
+        let bounds = pbr::Bounds::new([-30., -2., 0.], [52., 5., 4.]).unwrap();
+        assert_eq!(sun_band([1., 0., 0.], bounds), -3);
+        assert_eq!(sun_band([-1., 0., 0.], bounds), -2);
+        assert_eq!(sun_band([0., -1., 0.], bounds), -1);
+    }
 
     #[test]
     fn depth_uses_the_nearest_projected_corner_relative_to_the_eye() {

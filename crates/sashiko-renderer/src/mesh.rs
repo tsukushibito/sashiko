@@ -13,7 +13,10 @@ use sashiko_renderer_core::{
 };
 use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
+mod meshlets;
 mod skin;
+pub(crate) use meshlets::ShadowMeshlet;
+pub use meshlets::ShadowPartition;
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 pub(crate) use skin::PoseSnapshot;
 mod upload;
@@ -29,6 +32,7 @@ const INDEX_BUFFER: &str = "mesh indices";
 pub struct MeshData {
     geometry: GeometryData,
     bounds: Bounds,
+    shadow_meshlets: Option<Arc<[ShadowMeshlet]>>,
     shadow_proxies: Box<[crate::pbr::ShadowProxy]>,
     attributes: Vec<VertexAttribute>,
     skin: Option<Arc<skin::Skin>>,
@@ -74,6 +78,7 @@ impl MeshData {
         Self {
             geometry,
             bounds,
+            shadow_meshlets: None,
             shadow_proxies: Box::default(),
             attributes: attributes.to_vec(),
             skin: None,
@@ -105,6 +110,7 @@ struct Layout {
     skin: Option<Arc<skin::Skin>>,
     bounds: Bounds,
     shadow_proxies: Arc<[crate::pbr::ShadowProxy]>,
+    shadow_meshlets: Option<Arc<[ShadowMeshlet]>>,
     attributes: Vec<VertexAttribute>,
     vertex_stride: u32,
     index_count: u32,
@@ -140,7 +146,11 @@ impl MeshData {
             shadow_proxies: self.shadow_proxies.into(),
             attributes: self.attributes,
             vertex_stride: self.geometry.vertex_stride(),
-            index_count: self.geometry.index_count(),
+            index_count: self
+                .shadow_meshlets
+                .as_ref()
+                .map_or(self.geometry.index_count(), |m| m[0].first_index),
+            shadow_meshlets: self.shadow_meshlets,
         };
         (self.geometry, Arc::new(layout))
     }
@@ -232,8 +242,17 @@ impl Meshes {
             deformable,
         })
     }
+    /// Length of the staged mesh's main index stream. Extra shadow ranges
+    /// in the upload buffer are never selectable camera triangles.
+    pub fn source_index_count(&self, mesh: MeshHandle) -> Result<u32, GraphError> {
+        self.assets
+            .get(&mesh)
+            .map(|asset| asset.layout.index_count)
+            .ok_or_else(|| GraphError::invalid_input("unknown mesh"))
+    }
     /// Borrow the current source at an asset or authoring boundary. This is
     /// the unskinned mesh and may differ from an older in-flight GPU version.
+    /// Use [`Self::source_index_count`] for the main range of the index buffer.
     pub fn geometry(&self, mesh: MeshHandle) -> Result<&GeometryData, GraphError> {
         self.registry
             .geometry(mesh)

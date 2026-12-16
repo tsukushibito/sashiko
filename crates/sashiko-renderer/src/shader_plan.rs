@@ -140,7 +140,7 @@ pub fn resolve<'a>(
             modules.extend(DisplayPrograms::modules(curve));
         }
         if settings.virtual_shadows {
-            modules.extend(VirtualShadowPrograms::modules(format, false));
+            modules.extend(VirtualShadowPrograms::modules(format, false, false));
         }
         if settings.virtual_textures {
             modules.extend(crate::passes::vt::FeedbackProgram::MODULES);
