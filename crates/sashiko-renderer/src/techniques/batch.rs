@@ -48,7 +48,7 @@ impl Command {
 
 type SurfaceBindingKey = (usize, ImageView, Option<ImageView>, bool, Option<u32>);
 
-pub(crate) struct Batch {
+pub(super) struct Batch {
     bindings: Vec<Option<RasterBindings>>,
     instanced_bindings: Vec<Option<RasterBindings>>,
     // Page zero is indexed directly for small scenes. Only pairs actually used
@@ -59,7 +59,7 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-    pub(crate) fn prepare(
+    pub(super) fn prepare(
         materials: usize,
         draws: usize,
         pages: usize,
@@ -98,7 +98,7 @@ impl Batch {
         })
     }
 
-    pub(crate) fn reset_bindings(&mut self, material_count: usize) {
+    pub(super) fn reset_bindings(&mut self, material_count: usize) {
         self.paged_bindings.clear();
         self.surface_bindings.clear();
         self.bindings[..material_count].fill(None);
@@ -390,7 +390,7 @@ impl Batch {
         }
     }
 
-    pub(crate) fn draw(
+    pub(super) fn draw(
         &self,
         pass: &mut RasterPass<'_, '_>,
         program: &ManagedRasterProgram,
@@ -399,7 +399,7 @@ impl Batch {
         self.draw_range(pass, program, instances, 0..self.commands.len())
     }
 
-    pub(crate) fn draw_range(
+    pub(super) fn draw_range(
         &self,
         pass: &mut RasterPass<'_, '_>,
         program: &ManagedRasterProgram,
@@ -489,7 +489,7 @@ fn indexed(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Bindings<'a> {
+pub(super) enum Bindings<'a> {
     Scene {
         programs: &'a super::scene::ScenePrograms,
         fog: Option<(BufferHandle, ImageView)>,
@@ -699,7 +699,7 @@ fn buffer_binding(binding: u32, buffer: BufferHandle, offset: u64, size: u64) ->
     }
 }
 
-pub(crate) fn image_binding(group: u32, binding: u32, view: ImageView) -> Binding {
+pub(super) fn image_binding(group: u32, binding: u32, view: ImageView) -> Binding {
     Binding {
         group,
         binding,
@@ -707,7 +707,7 @@ pub(crate) fn image_binding(group: u32, binding: u32, view: ImageView) -> Bindin
     }
 }
 
-pub(crate) fn sampler_binding(group: u32, binding: u32, sampler: SamplerDescriptor) -> Binding {
+pub(super) fn sampler_binding(group: u32, binding: u32, sampler: SamplerDescriptor) -> Binding {
     Binding {
         group,
         binding,

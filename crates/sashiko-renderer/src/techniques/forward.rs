@@ -26,7 +26,7 @@ pub use super::raster::add_scene_passes;
 
 /// Prepared Forward programs, frame capacity and PBR scratch.
 pub struct Prepared {
-    pub(crate) common: PreparedScene,
+    pub(super) common: PreparedScene,
 }
 
 pub fn prepare(config: PbrConfig, limits: SceneLimits) -> Result<Prepared, GraphError> {

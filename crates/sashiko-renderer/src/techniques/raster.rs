@@ -37,7 +37,7 @@ pub fn add_scene_passes(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_forward_passes(
+pub(super) fn add_forward_passes(
     graph: &mut Graph,
     [width, height]: [u32; 2],
     clear_color: [f32; 4],

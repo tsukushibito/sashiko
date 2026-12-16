@@ -1,7 +1,8 @@
 use sashiko_renderer_core::graph::{
     Attachment, Graph, GraphError, ImageView, LoadOp, RasterAttachments, RasterPass, StoreOp,
 };
-const SHADOW_PASSES: [&str; 4] = ["shadow_0", "shadow_1", "shadow_2", "shadow_3"];
+pub(crate) const SHADOW_PASSES: [&str; crate::pbr::CASCADE_COUNT] =
+    ["shadow_0", "shadow_1", "shadow_2", "shadow_3"];
 
 /// Add a depth-only clear and the draws for a single shadow cascade.
 ///

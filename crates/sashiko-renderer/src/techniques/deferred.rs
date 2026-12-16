@@ -28,7 +28,7 @@ use super::PbrConfig;
 
 /// Prepared Deferred programs, frame capacities and PBR scratch.
 pub struct Prepared {
-    pub(crate) common: PreparedScene,
+    pub(super) common: PreparedScene,
     shaders: DeferredPrograms,
 }
 

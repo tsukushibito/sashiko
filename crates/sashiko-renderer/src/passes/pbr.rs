@@ -12,8 +12,8 @@ mod assets;
 pub mod deferred;
 mod shadow;
 pub use assets::PbrShaderAssets;
-pub(crate) use shadow::add_depth_pass;
 pub use shadow::add_shadow_pass;
+pub(crate) use shadow::{SHADOW_PASSES, add_depth_pass};
 
 #[allow(unsafe_code)]
 mod transforms;
