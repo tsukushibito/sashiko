@@ -15,6 +15,8 @@ pub struct TemporalPrograms {
     pub(super) resolve: Option<TemporalResolve>,
 }
 impl TemporalPrograms {
+    pub const OBJECT_MOTION_MODULES: (&str, &str) = ("object_motion.vert", "object_motion.frag");
+
     pub fn import(
         format: ShaderFormat,
         motion: &[u8],

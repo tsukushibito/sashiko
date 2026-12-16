@@ -3,19 +3,18 @@ use sashiko_renderer::shader_assets::{ShaderFormat, asset_path, verify};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, error::Error, fs, io, path::Path};
 
-type Inventory = BTreeMap<String, String>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn inventory(path: &Path, format: ShaderFormat) -> Result<Inventory> {
+fn inventory(path: &Path, format: ShaderFormat) -> Result<ModuleMap> {
     match fs::read(path) {
         Ok(bytes) => {
-            let records: Inventory = serde_json::from_slice(&bytes)?;
+            let records: ModuleMap = serde_json::from_slice(&bytes)?;
             for name in records.keys() {
                 asset_path(&records, format, name)?;
             }
             Ok(records)
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Inventory::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ModuleMap::new()),
         Err(e) => Err(e.into()),
     }
 }
@@ -47,7 +46,7 @@ pub(super) fn write(
     }
     let mut modules = Vec::with_capacity(selected.len());
     let mut digests = BTreeMap::new();
-    for (&name, relative) in selected {
+    for (name, relative) in selected {
         let path = source.join(relative);
         let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         verify(format, name, &data).map_err(|e| format!("{name}: {e}"))?;
@@ -65,7 +64,7 @@ pub(super) fn write(
     owned.extend(
         selected
             .iter()
-            .map(|(&name, path)| (name.to_owned(), path.clone())),
+            .map(|(name, path)| (name.clone(), path.clone())),
     );
     publish(&root, pending, &serde_json::to_vec(&owned)?)?;
     for (relative, data) in modules {
@@ -78,7 +77,7 @@ pub(super) fn write(
         &serde_json::to_vec_pretty(selected)?,
     )?;
     for (name, relative) in owned {
-        if selected.contains_key(name.as_str()) {
+        if selected.contains_key(&name) {
             continue;
         }
         let path = root.join(relative);
@@ -107,7 +106,7 @@ mod tests {
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         ));
-        let single = |name: &'static str| ModuleMap::from([(name, format!("{name}.spv"))]);
+        let single = |name: &str| ModuleMap::from([(name.to_owned(), format!("{name}.spv"))]);
         let old = single("display_curve.frag");
         let new = single("display_agx.frag");
         let format = ShaderFormat::SpirV;
@@ -126,11 +125,11 @@ mod tests {
         write(format, &new, &source, &output)?;
         assert!(!root.join("display_curve.frag.spv").exists());
         assert!(root.join("display_agx.frag.spv").is_file());
-        let digests: Inventory = serde_json::from_slice(&fs::read(root.join("digests.json"))?)?;
+        let digests: ModuleMap = serde_json::from_slice(&fs::read(root.join("digests.json"))?)?;
         let cooked = fs::read(root.join("display_agx.frag.spv"))?;
         assert_eq!(
             digests,
-            Inventory::from([(
+            ModuleMap::from([(
                 "display_agx.frag.spv".into(),
                 format!("{:x}", Sha256::digest(cooked))
             )])

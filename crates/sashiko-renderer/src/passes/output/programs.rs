@@ -79,7 +79,7 @@ impl FilmProgram {
         format: crate::shader_assets::ShaderFormat,
         bytes: &[u8],
     ) -> Result<Self, sashiko_renderer_core::program::ShaderImportError> {
-        let stages = crate::shader_assets::module(format, Self::MODULE, bytes, &[(0, 0)])?;
+        let stages = crate::shader_assets::module(format, Self::MODULE, bytes, &[])?;
         let shaders = fullscreen_triangle_shaders(
             stages,
             Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
@@ -219,7 +219,7 @@ impl DisplayPrograms {
     ) -> Result<Self, E> {
         let [meter, adapt, curve] = Self::modules(tone_curve);
         let bytes = read(meter)?;
-        let shaders = crate::shader_assets::module(format, meter, &bytes, &[(0, 0)])?;
+        let shaders = crate::shader_assets::module(format, meter, &bytes, &[])?;
         // SAFETY: the digest pins the 64-lane histogram to its reviewed dispatch and storage ABI.
         let meter = unsafe {
             ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
@@ -227,9 +227,10 @@ impl DisplayPrograms {
                 ..METER
             })
         }?;
-        let mut raster = |module, layout, slots| -> Result<_, E> {
+        // These fragments use texture loads. Only sampler bindings may be marked nonfiltering.
+        let mut raster = |module, layout| -> Result<_, E> {
             let bytes = read(module)?;
-            let stages = crate::shader_assets::module(format, module, &bytes, slots)?;
+            let stages = crate::shader_assets::module(format, module, &bytes, &[])?;
             let shaders = fullscreen_triangle_shaders(
                 stages,
                 Some(sashiko_renderer_core::program::D3D12InlineConstantBinding {
@@ -240,10 +241,10 @@ impl DisplayPrograms {
             // SAFETY: the selected fragment digest fixes its sampled inputs and inline constants.
             Ok(unsafe { ManagedRasterProgram::from_trusted_template(layout, shaders)? })
         };
-        let adapt = raster(adapt, &ADAPT, &[(0, 0), (0, 1)])?;
+        let adapt = raster(adapt, &ADAPT)?;
         let curve = match tone_curve {
-            super::ToneCurve::Neutral => raster(curve, &DISPLAY, &[(0, 0), (0, 1)])?,
-            super::ToneCurve::AgX => raster(curve, &AGX, &[(0, 0), (0, 1), (0, 2)])?,
+            super::ToneCurve::Neutral => raster(curve, &DISPLAY)?,
+            super::ToneCurve::AgX => raster(curve, &AGX)?,
         };
         Ok(Self {
             meter,

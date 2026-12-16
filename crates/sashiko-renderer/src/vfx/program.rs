@@ -13,13 +13,7 @@ const fn slot(binding: u32, kind: BindingType, size: u64, stages: ShaderStages) 
 }
 
 impl VfxPrograms {
-    pub const MODULES: [&'static str; 5] = [
-        "vfx_reset.comp",
-        "vfx_sim.comp",
-        "vfx.vert",
-        "vfx.frag",
-        "vfx_overlay.frag",
-    ];
+    pub const MODULES: [&'static str; 5] = shader_assets::VFX_MODULES;
 
     /// Import the reviewed shader bundle. Work capacity is reserved separately
     /// for the world and for each screen layer to be drawn in the same frame.
@@ -103,8 +97,7 @@ impl VfxPrograms {
         mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
         let vertex = read(Self::MODULES[2])?;
-        let alpha = "froxel_vfx.frag";
-        let add = "froxel_vfx_additive.frag";
+        let [alpha, add] = shader_assets::FROXEL_VFX_MODULES;
         self.fog = Some(Self::pair(
             format,
             &vertex,

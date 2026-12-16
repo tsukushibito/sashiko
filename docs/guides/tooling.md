@@ -420,6 +420,45 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 
 複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影・人物材質の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[ビューアーと撮影ツールの設定例](../../examples/renderer-scenes/shader-profiles)
 
+同じ描画方式でも、霧や補助出力で PBR のフラグメントが変わる。各 `settings` には一緒に準備する機能を記述し、霧あり・なしや GTAO・SSR を切り替えて再準備する場合は、組み合わせごとに `targets` を追加する。たとえば次の設定では Forward+ と Deferred の両方で、霧を合成する半透明材質と SSR 用の出力を準備する。
+
+```json
+{
+  "targets": [{
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "geometry": [{"techniques": ["forward_plus", "deferred"], "max_transforms": 32, "local_lights": true, "shadows": true}],
+      "virtual_shadows": true,
+      "virtual_shadow_meshlets": true,
+      "froxel": {"page_budget": 0},
+      "vfx": {"world": true},
+      "world": {"motion": true},
+      "temporal": {"mode": "resolve", "object_motion": true},
+      "post": {"base": {"ssr": 0.5, "bloom": 0.2}},
+      "neutral_tone_map": true,
+      "display_curves": ["neutral"],
+      "display_fxaa": [false]
+    }
+  }]
+}
+```
+
+| `settings` の指定 | 実行時の選択 |
+| --- | --- |
+| `forward_passes` | `ForwardPass::import` を直接使う場合に指定する。たとえば `["instanced"]` は配置データをインラインで渡す単独のパスで、通常のシーンのインスタンス描画は `geometry` の `max_transforms` に従う。 |
+| `froxel` | 省略で無効。`{}` は `FroxelSettings::default()` に従う。`page_budget` が 0 のときだけ追加のページ要求と予算配分を省く。 |
+| `virtual_shadows` | `true` の場合、`virtual_shadow_meshlets` でメッシュレット、`virtual_shadow_inspect` で可視性の確認を追加できる。Froxel・仮想シャドウ・人物材質は Vulkan と D3D12 向け。 |
+| `vfx`・`world` | `"vfx": {}` はオーバーレイ用。`"world": true` をその中に指定すると、Froxel 併用時にワールド用のα合成と加算も含む。独立した `"world": {}` は植生用で、`"motion": true` で速度描画を加える。 |
+| `temporal` | `mode` は `atmosphere_only`（既定）、`resolve`、`supersampled` から選ぶ。`object_motion` でオブジェクトの速度描画を加える。 |
+| `post` | `base` に `PostProcessSettings`、`volumes` に `PostProcessVolume` の配列を渡す。標準フレームでは表示カーブ、モーションブラーには `temporal` も指定する。人物材質と GTAO・SSR の補助出力は併用できない。 |
+| 出力 | `OutputPrograms::import` には `"neutral_tone_map": true` と、出力先に応じた `display_fxaa` または `capture_fxaa` が必要。カメラ表示には `display_curves` に `neutral` や `agx`、フィルム合成には `"film": true` を追加する。 |
+| `canvas` | `image` と `fill` は真偽値。`surface_fxaa` は UI 合成前のシーン転送で許可する FXAA の配列。例として `"canvas":{"surface_fxaa":[true]}` と `"display_fxaa":[false]` を組み合わせる。標準フレームの Surface は最終出力の FXAA と `post` を無効にする。 |
+| その他 | 独立した `bloom` は `off`（既定）、`tent`、`box`。`picking`、`compute_skin`、`frustum_visibility`、`virtual_textures` は各パスの有効・無効を指定する。 |
+
+配布の対象はアプリが読み込む標準モジュール。独自の材質や作例専用シェーダーはアプリで用意する。リポジトリ内の検証用バイナリは複数のクレートに分かれているため、一式を生成するときは `shader cook` を使う。`shader package` は指定した入力先のファイルだけを参照する。
+
+機能追加時は、標準パス側で定義するモジュール名と選択条件を実行時の `import` と配布計画で共有する。準備時に差し替える前のモジュールも読み込む場合は配布に含める。確認時は対象設定で生成した `manifest.json` だけを経由して実際にパスを準備し、不足したモジュールを開発用ディレクトリから補わない。
+
 <a id="runtime-shader-import"></a>
 
 ## 実行時に外部シェーダーを読み込む
@@ -428,7 +467,8 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 Vulkan 向けには little-endian SPIR-V 1.3 以下、D3D12 向けには DXIL SM6.0、
 WebGPU 向けには UTF-8 の WGSL を使う。各ステージの entry は `main`。
 WebGPU 用ラスタープログラムは `ShaderBinaries::webgpu(RasterShaderStages { vertex, fragment }, samplers)`
-で作成する。`samplers` は nearest 専用バインディングの `(group, binding)` 配列。
+で作成する。`samplers` は nearest 専用サンプラの `(group, binding)` 配列。
+テクスチャを直接 Load する処理や線形サンプラだけを使う処理には空配列を渡す。
 次の例は頂点IDで全画面三角形を作り、RGBA8のcolor attachmentへ書くVulkan用のRaster Programを
 読み込む。アプリ側でこの契約を満たすと確認したアセットを渡す。
 

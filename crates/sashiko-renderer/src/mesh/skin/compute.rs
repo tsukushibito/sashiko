@@ -186,6 +186,8 @@ pub struct ComputeSkinProgram(ManagedProgram);
 
 #[allow(unsafe_code)]
 impl ComputeSkinProgram {
+    pub const MODULE: &str = "skin.comp";
+
     const LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
         entry: "main",
         workgroup_size: [THREADS as u32, 1, 1],
@@ -213,7 +215,7 @@ impl ComputeSkinProgram {
     // record including padding lanes, and masks every palette index to 7 bits.
     // The grid bound keeps all raw byte offsets within u32.
     pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
-        let shaders = crate::shader_assets::module(format, "skin.comp", bytes, &[])?;
+        let shaders = crate::shader_assets::module(format, Self::MODULE, bytes, &[])?;
         // SAFETY: The digest selects the reviewed shader implementing the layout above.
         unsafe {
             ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {

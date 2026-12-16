@@ -15,7 +15,7 @@ use std::{
     process::Command,
 };
 
-type ModuleMap = BTreeMap<&'static str, String>;
+type ModuleMap = BTreeMap<String, String>;
 const USAGE: &str = "shader plan|cook|package --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
 
 fn backend(name: &str) -> Result<ShaderFormat, String> {

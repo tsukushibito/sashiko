@@ -50,7 +50,7 @@ impl GeometryProgram {
     ) -> Result<Self, ShaderImportError> {
         let shaders = crate::shader_assets::raster(
             format,
-            ("object_motion.vert", "object_motion.frag"),
+            TemporalPrograms::OBJECT_MOTION_MODULES,
             vert,
             frag,
             Some(D3D12InlineConstantBinding {

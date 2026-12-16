@@ -62,6 +62,7 @@ pub struct CameraMotion {
 pub struct PostProcessPrograms {
     kernels: Vec<(Pass, ManagedProgram)>,
     levels: usize,
+    surfaces: usize,
 }
 impl PostProcessProfile {
     fn levels(&self) -> usize {
@@ -74,7 +75,48 @@ impl PostProcessProfile {
             PostProcessQuality::High => 5,
         }
     }
+    fn passes(&self, levels: usize) -> impl Iterator<Item = Pass> + Clone {
+        use Pass::*;
+        let s = self.base;
+        let grade =
+            s.grade != ColorGrade::default() || self.zones.iter().any(|z| z.grade.is_some());
+        let groups: [(bool, &'static [Pass]); _] = [
+            (s.blur(), &[Blur]),
+            (s.max_coc_pixels > 0., &[Defocus, Focus]),
+            (s.ssr > 0., &[ZPair, ZReduce, Trace, Reflect]),
+            (s.lens(), &[Lens]),
+            (s.sun_flare > 0., &[Flare]),
+            (s.gtao > 0., &[Horizon, Occlude]),
+            (s.sharpen > 0., &[Sharpen]),
+            (levels > 0, &[Extract]),
+            (levels > 1, &[Down, Up]),
+            (levels > 0, &[Finish]),
+            (grade, &[Grade]),
+        ];
+        groups
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .flat_map(|(_, group)| group.iter().copied())
+    }
+
+    #[cfg(feature = "shader-planning")]
+    pub(crate) fn modules(&self) -> (usize, impl Iterator<Item = &'static str>) {
+        let passes = self.passes(self.levels());
+        (surface_count(passes.clone()), passes.map(|p| p.layout().0))
+    }
 }
+
+fn surface_count(passes: impl Iterator<Item = Pass>) -> usize {
+    passes
+        .map(|pass| match pass {
+            Pass::Reflect => 3,
+            Pass::Horizon => 2,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 impl PostProcessPrograms {
     pub fn import<E: From<sashiko_renderer_core::program::ShaderImportError>>(
         profile: &PostProcessProfile,
@@ -83,50 +125,15 @@ impl PostProcessPrograms {
     ) -> Result<Self, E> {
         let levels = profile.levels();
         let mut kernels = Vec::new();
-        let mut add = |pass: Pass| -> Result<(), E> {
+        for pass in profile.passes(levels) {
             kernels.push((pass, pass.import(format, &read(pass.layout().0)?)?));
-            Ok(())
-        };
-        let s = profile.base;
-        if s.blur() {
-            add(Pass::Blur)?;
         }
-        if s.max_coc_pixels > 0. {
-            add(Pass::Defocus)?;
-            add(Pass::Focus)?;
-        }
-        if s.ssr > 0. {
-            for k in [Pass::ZPair, Pass::ZReduce, Pass::Trace, Pass::Reflect] {
-                add(k)?;
-            }
-        }
-        if s.lens() {
-            add(Pass::Lens)?;
-        }
-        if s.sun_flare > 0. {
-            add(Pass::Flare)?;
-        }
-        if profile.base.gtao > 0. {
-            add(Pass::Horizon)?;
-            add(Pass::Occlude)?;
-        }
-        if profile.base.sharpen > 0. {
-            add(Pass::Sharpen)?;
-        }
-        if levels > 0 {
-            add(Pass::Extract)?;
-            if levels > 1 {
-                add(Pass::Down)?;
-                add(Pass::Up)?;
-            }
-            add(Pass::Finish)?;
-        }
-        if profile.base.grade != ColorGrade::default()
-            || profile.zones.iter().any(|z| z.grade.is_some())
-        {
-            add(Pass::Grade)?;
-        }
-        Ok(Self { kernels, levels })
+        let surfaces = surface_count(kernels.iter().map(|(pass, _)| *pass));
+        Ok(Self {
+            kernels,
+            levels,
+            surfaces,
+        })
     }
     fn has(&self, k: Pass) -> bool {
         self.kernels.iter().any(|v| v.0 == k)
@@ -176,13 +183,7 @@ impl PostProcessPrograms {
             || self.has(Pass::Flare)
     }
     pub(crate) fn surface_count(&self) -> usize {
-        if self.has(Pass::Reflect) {
-            3
-        } else if self.has(Pass::Horizon) {
-            2
-        } else {
-            0
-        }
+        self.surfaces
     }
     pub fn reserve(
         &self,
