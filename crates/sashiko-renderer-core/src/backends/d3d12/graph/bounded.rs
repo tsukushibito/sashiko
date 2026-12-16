@@ -843,7 +843,6 @@ pub(super) fn prepare(
             )
         });
         super::transition_to_common(work.slot_mut(), &list)?;
-        work.slot_mut().provenance_scratch.clear();
     }
     {
         #[cfg(feature = "tracy")]

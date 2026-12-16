@@ -904,20 +904,16 @@ impl Registry {
 
 impl ExecutionSlot {
     pub(super) fn release_resources(&mut self) {
-        for buffer in &mut self.buffers {
+        for buffer in &mut self.buffers[..self.buffers_used] {
             buffer.clear();
         }
         if let Some(storage) = &mut self.raster {
-            for image in &mut storage.images {
-                image.native.clear();
+            for &index in &storage.active_images {
+                storage.images[index].native.clear();
             }
         }
         self.resource_uses[..self.resource_count].fill(None);
         self.resource_count = 0;
-        for provenance in &mut self.provenance {
-            provenance.clear();
-        }
-        self.provenance_scratch.clear();
     }
 }
 

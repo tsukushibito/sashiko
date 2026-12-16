@@ -29,7 +29,7 @@ pub(super) fn transition_to_common(
         slot.buffers_used,
         slot.raster
             .as_ref()
-            .map_or(0, |storage| storage.images.len()),
+            .map_or(0, |storage| storage.active_images.len()),
     )?;
     slot.common_barriers.record(list, required, |batch| {
         for index in 0..slot.buffers_used {
@@ -45,14 +45,13 @@ pub(super) fn transition_to_common(
             D3D12_RESOURCE_STATE_COMMON,
         )?;
         if let Some(storage) = &slot.raster {
-            for image in &storage.images {
-                if image.used {
-                    batch.push_transition(
-                        image.native.raw(),
-                        image.state,
-                        D3D12_RESOURCE_STATE_COMMON,
-                    )?;
-                }
+            for &index in &storage.active_images {
+                let image = &storage.images[index];
+                batch.push_transition(
+                    image.native.raw(),
+                    image.state,
+                    D3D12_RESOURCE_STATE_COMMON,
+                )?;
             }
         }
         Ok(())
@@ -63,10 +62,8 @@ pub(super) fn transition_to_common(
     slot.states[..slot.buffers_used].fill(D3D12_RESOURCE_STATE_COMMON);
     slot.scratch_state = D3D12_RESOURCE_STATE_COMMON;
     if let Some(storage) = &mut slot.raster {
-        for image in &mut storage.images {
-            if image.used {
-                image.state = D3D12_RESOURCE_STATE_COMMON;
-            }
+        for &index in &storage.active_images {
+            storage.images[index].state = D3D12_RESOURCE_STATE_COMMON;
         }
     }
     Ok(())
@@ -414,7 +411,7 @@ mod tests {
                     resources: 8,
                     resource_capacity: 8,
                     operations: 16,
-                    buffers: 2,
+                    buffers: 3,
                     buffer_bytes: 32,
                     upload_bytes: 2048,
                     readback_bytes: 2048,
@@ -423,10 +420,16 @@ mod tests {
                 },
             },
             &[D3D12BufferClass { size: 32, count: 2 }],
-            &[D3D12ImageClass {
-                desc: ImageDesc::rgba8(1, 1),
-                count: 1,
-            }],
+            &[
+                D3D12ImageClass {
+                    desc: ImageDesc::rgba8(2, 2),
+                    count: 1,
+                },
+                D3D12ImageClass {
+                    desc: ImageDesc::rgba8(1, 1),
+                    count: 1,
+                },
+            ],
             &[],
             &[],
         )
@@ -461,14 +464,13 @@ mod tests {
                 .all(|&state| state == D3D12_RESOURCE_STATE_COMMON)
         );
         assert_eq!(slot.scratch_state, D3D12_RESOURCE_STATE_COMMON);
+        let raster = slot.raster.as_ref().unwrap();
+        assert_eq!(raster.active_images, [1]);
         assert!(
-            slot.raster
-                .as_ref()
-                .unwrap()
-                .images
+            raster
+                .active_images
                 .iter()
-                .filter(|image| image.used)
-                .all(|image| image.state == D3D12_RESOURCE_STATE_COMMON)
+                .all(|&i| raster.images[i].state == D3D12_RESOURCE_STATE_COMMON)
         );
         // Private unsubmitted planned states simulate a late capacity rejection;
         // the closed list is never submitted and canonical storage stays COMMON.
@@ -488,15 +490,30 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+        // A sentinel with no external pins in an unused slot distinguishes
+        // bounded cleanup from a whole-pool clear on cancel, submit or retire.
+        assert_eq!(slot.buffers_used, 2);
+        slot.provenance[2].write_mesh_indices(0..4, 4, 0);
         drop(canceled);
-        let mut submission = runtime.submit(&graph).unwrap();
+        let mut retry = runtime.prepare(&graph).unwrap();
+        let slot = retry.work.slot_mut();
+        assert_eq!(slot.raster.as_ref().unwrap().active_images, [1]);
+        assert!(slot.provenance[2].validate_index_range(0, 1, 1, 0).is_ok());
+        let mut submission = runtime.submit_prepared(retry).unwrap();
         let mut result = submission.wait(Duration::from_secs(30)).unwrap().unwrap();
         let mut data = [0; 4];
         result.readback_into(bytes, &mut data).unwrap();
         assert_eq!(data, [1, 2, 3, 4]);
         result.readback_into(pixels, &mut data).unwrap();
         assert_eq!(data, [5, 6, 7, 255]);
-        drop((result, submission, graph, pool, list));
+        drop((result, submission));
+        let mut next = runtime.prepare(&graph).unwrap();
+        assert!(
+            next.work.slot_mut().provenance[2]
+                .validate_index_range(0, 1, 1, 0)
+                .is_ok()
+        );
+        drop((next, graph, pool, list));
         runtime.shutdown().unwrap();
         let report = monitor.snapshot();
         assert!(report.is_clean(), "{report:?}");

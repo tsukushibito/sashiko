@@ -2087,6 +2087,14 @@ buffer operand数と最大logical size、upload・readback・scratchのbyte上�
 必要な実サイズの物理bufferをglobalな個数で直接準備する。初期の均一な最大size poolを先に作らない。
 `capacity.buffers`はimportも含むexecutionごとのlogical operand枠であり、物理bufferの個数とは別である。
 通常prepareはその上限内で変わる入力を記録し直し、native資源やCPU配列を増設しない。
+バッファのローカル番号は 0 から連続する。最初の参照を取得する前に使用数を記録する。
+画像は形式と寸法に対応する枠を選ぶので、取得した番号を予約済みの配列に一度ずつ残す。
+COMMON への遷移、参照の返却、次回の初期化は使用した範囲だけをたどる。
+記録途中の失敗でも取得済みの参照はこの範囲に含まれる。
+
+インデックスの安全性を示す CPU 側の情報は、送信時に登録表へ反映した後か、記録を取り消した時点で解放する。
+GPU が参照する実体は別に保持し、送信後は Fence の完了を確認してから返す。
+完了を確認できない場合は隔離し、再利用しない。
 枠不足・上限超過は待たずに型付きエラーを返す。容量変更は旧consumerの寿命を終えた明示準備境界で行う。
 全live passでRasterのvertex・index・uniform・storage read、またはsampled readにのみ使うimport済み
 DEFAULT bufferと非depth画像は、COMMONからのimplicit promotionと実行後のdecayを使う。[^d3dbarriers]

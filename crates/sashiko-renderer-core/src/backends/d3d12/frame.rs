@@ -293,6 +293,16 @@ impl ExecutionSlot {
             scratch_state: D3D12_RESOURCE_STATE_COMMON,
         })
     }
+    // requirements_inner assigns [0, buffers_used) before the first bind,
+    // including imports and exports. Release CPU pins on submit or cancellation,
+    // independently of the native leases retained until fence completion.
+    fn release_provenance(&mut self) {
+        for provenance in &mut self.provenance[..self.buffers_used] {
+            provenance.clear();
+        }
+        self.provenance_scratch.clear();
+    }
+
     fn reset(&mut self, owner: &DeviceOwner) -> Result<(), D3D12RuntimeError> {
         self.common_barriers.clear();
         // SAFETY: Only Available slots reach reset. Prior GPU use has completed,
@@ -309,11 +319,9 @@ impl ExecutionSlot {
         unsafe { self.list.Reset(&*self.allocator, None) }
             .ok()
             .map_err(|error| owner.native("ID3D12GraphicsCommandList::Reset", error))?;
-        self.states.fill(D3D12_RESOURCE_STATE_COMMON);
-        for provenance in &mut self.provenance {
-            provenance.clear();
-        }
-        self.provenance_scratch.clear();
+        // A cancelled list may have planned non-COMMON states. Buffer indices
+        // are dense, and the tail has not been touched since its last reset.
+        self.states[..self.buffers_used].fill(D3D12_RESOURCE_STATE_COMMON);
         if let Some(raster) = &mut self.raster {
             raster.reset();
         }
@@ -1214,9 +1222,7 @@ impl FrameWork {
         }
         // Canonical provenance has moved into the registry. Release the old
         // backing's content pins while retaining prepared arrays and GPU leases.
-        for provenance in &mut self.slot_mut().provenance {
-            provenance.clear();
-        }
+        self.slot_mut().release_provenance();
         let exports = self.exports.take();
         if let Some(profile) = &mut self.profile {
             profile.metrics.cpu_submit = started.unwrap().elapsed();
@@ -1325,10 +1331,9 @@ impl Drop for FrameWork {
         // CPU provenance only establishes index safety while recording. Even
         // a rejected late draw/cancel must return its Graph pins immediately;
         // the prepared buffers, descriptors and native chain remain retained.
-        for provenance in &mut self.slot.as_mut().unwrap().provenance {
-            provenance.clear();
+        if self.phase != Phase::Complete {
+            self.slot_mut().release_provenance();
         }
-        self.slot.as_mut().unwrap().provenance_scratch.clear();
         if matches!(self.phase, Phase::Recorded | Phase::Complete) {
             self.slot_mut().release_resources();
         }

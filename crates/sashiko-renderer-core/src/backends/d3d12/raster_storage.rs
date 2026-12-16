@@ -35,7 +35,6 @@ pub(super) struct GraphImage {
     pub(super) native: super::registry::PhysicalRef,
     pub(super) state: D3D12_RESOURCE_STATES,
     pub(super) uav_write: bool,
-    pub(super) used: bool,
     pub(super) rtv: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
     pub(super) dsv: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
     pub(super) footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
@@ -184,6 +183,9 @@ pub(super) struct RasterStorage {
     sampler: std::sync::Arc<super::sampler::SamplerHeap>,
     pub(super) images: Vec<GraphImage>,
     image_slots: ImageSlots,
+    // Image classes are sparse. Each successful take selects a unique
+    // physical slot, even when recording fails before registry binding.
+    pub(super) active_images: Vec<usize>,
     target_views: TargetViews,
     texture_cpu_start: D3D12_CPU_DESCRIPTOR_HANDLE,
     texture_gpu_start: D3D12_GPU_DESCRIPTOR_HANDLE,
@@ -800,7 +802,7 @@ impl RasterStorage {
 
     pub(super) fn use_image(&mut self, desc: ImageDesc) -> Result<usize, D3D12RuntimeError> {
         let index = self.image_slots.take(desc)?;
-        self.images[index].used = true;
+        self.active_images.push(index);
         Ok(index)
     }
 
@@ -994,7 +996,6 @@ impl RasterStorage {
                     native,
                     state: D3D12_RESOURCE_STATE_COMMON,
                     uav_write: false,
-                    used: false,
                     rtv,
                     dsv,
                     footprint,
@@ -1013,6 +1014,7 @@ impl RasterStorage {
             sampler,
             images,
             image_slots,
+            active_images: reserved(total)?,
             target_views: TargetViews::new(total)?,
             texture_cpu_start,
             texture_gpu_start,
@@ -1042,9 +1044,9 @@ impl RasterStorage {
             self.srv_creations = 0;
             self.target_view_creations = [0; 2];
         }
-        for image in &mut self.images {
+        for index in self.active_images.drain(..) {
+            let image = &mut self.images[index];
             image.state = D3D12_RESOURCE_STATE_COMMON;
-            image.used = false;
             image.uav_write = false;
         }
     }
