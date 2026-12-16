@@ -30,6 +30,23 @@ uint3 ddgi_rows(uint count, uint headers) {
     uint depth = light + 8u * ((count + 255u) / 256u);
     return uint3(light, depth, depth + 16u * ((count + 127u) / 128u));
 }
+#ifdef FROXEL_INDIRECT
+// Averaging E(n)/pi over the sphere gives the mean incident radiance.
+// Sample the six axes on the folded octahedron. Decode *before* averaging:
+// a texel stores (E/(2*pi))^(1/5). Return sqrt(E/(2*pi)) for the gather.
+float3 ddgi_air(uint2 tile, float2 invDims, SamplerState linearSampler) {
+    const float2 axes[6] = {
+        float2(1,4), float2(7,4), float2(4,1), float2(4,7), float2(4,4), float2(1,1)
+    };
+    float3 sum = 0;
+    [unroll] for (uint i=0u; i<6u; ++i) {
+        float3 v = max(irradiance_image.SampleLevel(linearSampler,(tile+axes[i])*invDims,0).rgb,0.);
+        float3 v2 = v*v;
+        sum += v2*v2*v;
+    }
+    return sqrt(sum/6.);
+}
+#endif
 float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,
                   SamplerState linearSampler, float2 tileUV, uint3 rows, uint metadata, uint firstProbe,
                   out float edge, out float4 radiance) {
@@ -44,8 +61,13 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         return 0;
     float3 boundary=min(local+bias,step_m*(counts-1u)+bias-local)/max(step_m,1e-20);
     edge=saturate(min(boundary.x,min(boundary.y,boundary.z)));
+#ifdef FROXEL_INDIRECT
+    // Air has no receiver surface. Do not move the visibility ray toward the eye.
+    float3 biased = local;
+#else
     float3 view = camera.light_color.w > 0 ? -camera.camera_forward_blend.xyz : camera.eye.xyz-p;
     float3 biased = local + (geometric + view/max(length(view),1e-8))*bias;
+#endif
     float3 cell = clamp(biased / max(step_m,1e-20),0,float3(counts-1u));
     uint3 base = min((uint3)cell,counts-2u);
     float3 f = cell - base;
@@ -67,7 +89,9 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         uint2 depthTile = uint2(id%128u,id/128u)*16u + uint2(0u,rows.y);
         float2 depthUV = 1.0 + 14.0*ddgi_uv(dir);
         float2 m = irradiance_image.SampleLevel(linearSampler,(depthTile+depthUV)*invDims,0).xy;
+#ifndef FROXEL_INDIRECT
         float3 light = irradiance_image.SampleLevel(linearSampler,(lightTile+lightUV)*invDims,0).rgb;
+#endif
         m*=2*float2(limit,limit*limit);
         float variance=abs(m.y-m.x*m.x), beyond=max(0,dist-m.x);
         float ratio = beyond==0 ? 1 : variance/(variance+beyond*beyond);
@@ -78,12 +102,16 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         float w=max(1e-6,(wrap*wrap+0.2)*max(0.05,visibility));
         if(w<0.2) w*=w*w*25;
         w*=trilinear.x*trilinear.y*trilinear.z;
+#ifdef FROXEL_INDIRECT
+        sum+=w*ddgi_air(lightTile,invDims,linearSampler);
+#else
         light=max(light,0);
         sum+=w*light*light*sqrt(light);
         [branch] if (rows.z != 0u) {
             uint2 tile = uint2(id%204u,id/204u)*10u + uint2(0u,rows.z);
             radiance += w*irradiance_image.SampleLevel(linearSampler,(tile+tileUV)*invDims,0);
         }
+#endif
         norm+=w;
     }
     float3 mean=sum/max(norm,1e-20);

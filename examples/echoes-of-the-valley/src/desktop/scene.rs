@@ -479,7 +479,7 @@ impl View {
             herbs::catalog(folder)?,
         );
         #[cfg(feature = "capture")]
-        let trial = matches!(world, Some("forest" | "forest-faults"));
+        let trial = super::is_forest_trial(world);
         #[cfg(feature = "capture")]
         let trial_config = trial.then(|| forest_trial::Trial {
             height: camera.extent[1],

@@ -85,11 +85,53 @@ struct Sample<'a> {
     sun: bool,
     blocked: bool,
     probe: bool,
+    ddgi: Option<&'a [u8]>,
     environment: bool,
     exposure: Option<f32>,
     snapshot: bool,
     discard_temporal: bool,
     cut: bool,
+}
+
+// A 4³ publication with an upper sky. Negative X is red, positive X
+// green. Only the +Z lobe is blue. Set the red distance moments to zero
+// to put a wall between those probes and the camera.
+fn fog_probes(origin_y: f32, wall: bool, green: f32) -> Vec<u8> {
+    let mut image = vec![[0f32; 4]; 2048 * 25];
+    image[0] = [4., 4., 4., 9.];
+    image[9] = [2., 1., 0., 0.];
+    for (i, value) in [-48f32, origin_y, -48., 32., 32., 32., 0.1, 128.]
+        .into_iter()
+        .enumerate()
+    {
+        image[1 + i] = value.to_le_bytes().map(f32::from);
+    }
+    for id in 0..64 {
+        let left = id % 4 < 2;
+        image[16 + id][3] = 1.;
+        for y in 0..8 {
+            for x in 0..8 {
+                let blue = (3..=4).contains(&x) && (3..=4).contains(&y);
+                image[(1 + y) * 2048 + 8 * id + x] = [
+                    f32::from(left),
+                    if left { 0. } else { green },
+                    f32::from(blue),
+                    0.,
+                ];
+            }
+        }
+        if !left || !wall {
+            for y in 9..25 {
+                let start = y * 2048 + 16 * id;
+                image[start..start + 16].fill([0.5, 0.5, 0., 0.]);
+            }
+        }
+    }
+    image
+        .into_iter()
+        .flatten()
+        .flat_map(|v| half::f16::from_f32(v).to_le_bytes())
+        .collect()
 }
 
 fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
@@ -105,6 +147,7 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
     let depth = ImageDesc::depth32(9, 9);
     let light_table = LocalLightLayout::new(2)?;
     let probes = ImageDesc::rgba32_float(16, 1);
+    let ddgi = ImageDesc::rgba16_float(2048, 25);
     for desc in [
         color,
         depth,
@@ -112,6 +155,7 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         ImageDesc::rgba16_float(1, 1),
         light_table.image_desc(),
         probes,
+        ddgi,
     ] {
         prep.reserve_image(desc, 1)?;
     }
@@ -154,7 +198,12 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         }
         camera[11] = [0., 0., 0.5, 1.]; // CSM maps every sample to the centre
         camera[24] = [20., 30., 40., 50.];
-        let irradiance = if s.probe {
+        let irradiance = if let Some(data) = s.ddgi {
+            camera[28][3] = 16.;
+            let image = g.image("DDGI", ddgi)?;
+            g.upload_image("DDGI", image, data)?;
+            image
+        } else if s.probe {
             camera[28][3] = 1.;
             let mut table = [[0f32; 4]; 16];
             table[0] = [-50., -50., -50., 100.];
@@ -341,6 +390,42 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         check(sample[0], 1. - (-1f32).exp());
         check(sample[2], if probe { 0. } else { sample[0] });
     }
+    // A centred, unjittered sample has equal red and green weights in
+    // sqrt-radiance space. A blocked sun must not add analytic sky fill.
+    let mixed = render(Sample {
+        media: &[medium],
+        ddgi: Some(&fog_probes(-48., false, 1.)),
+        sun: true,
+        blocked: true,
+        snapshot: true,
+        ..Default::default()
+    })?;
+    let scatter = 1. - (-1f32).exp();
+    check(mixed[0], 0.5 * scatter);
+    check(mixed[1], 0.5 * scatter);
+    check(mixed[2], scatter / 3.);
+    // The distance field hides the red probes. Updating the remaining
+    // irradiance must also work with temporal accumulation and pre-exposure.
+    for green in [1., 0., 1.] {
+        let air = render(Sample {
+            media: &[medium],
+            ddgi: Some(&fog_probes(-48., true, green)),
+            exposure: Some(0.5),
+            ..Default::default()
+        })?;
+        check(air[0], 0.);
+        check(air[1], green * scatter);
+        check(air[2], scatter / 6.);
+    }
+    // Move the grid above the view. The sky covers half the sphere.
+    let outside = render(Sample {
+        media: &[medium],
+        ddgi: Some(&fog_probes(48., false, 1.)),
+        ..Default::default()
+    })?;
+    check(outside[0], scatter);
+    check(outside[1], 0.5 * scatter);
+    check(outside[2], 0.);
     // A formerly empty cell has no valid shadow sample. The first frame
     // of a moving volume must already agree with the occluded reference.
     render(Sample {

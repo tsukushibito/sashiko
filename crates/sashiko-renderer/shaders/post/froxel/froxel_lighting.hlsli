@@ -12,7 +12,12 @@ float3 fog_indirect(float3 world) {
     // The baked or environment source replaces the analytic sky fill so
     // indoor probes can stay dark. Explicit artistic fill is always additive.
     float3 indirect = diffuse.rgb;
-    if (camera.shadow_bias.w >= 1. && camera.shadow_bias.w < 16.) {
+    if (camera.shadow_bias.w == 16. || camera.shadow_bias.w == 17.) {
+        // A zero normal gives equal facing weights and half the upper
+        // hemisphere outside the field. DDGI is already in radiance units.
+        float4 unused;
+        indirect = fog_fill.w*ddgi_lighting(world,0.,0.,fog_linear,0.,1.,unused);
+    } else if (camera.shadow_bias.w >= 1. && camera.shadow_bias.w < 16.) {
         indirect = (fog_fill.w*FOG_INV_PI)*probe_irradiance(world,0.,0.,baked_blend());
     } else if (camera.shadow_bias.w < 1. && camera.environment.x > 0.) {
         // Six axes of the diffuse lat-long map approximate its spherical mean.

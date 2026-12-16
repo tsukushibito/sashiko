@@ -1033,7 +1033,7 @@ frame.set_fog_volumes(&[mist])?;
 frame.draw_scene(scene, exposure)?;
 ```
 
-点・スポット光と間接光はシーンの照明を共有する。発光する霧は `mist.with_emission(rgb)?` で指定する。
+点・スポット光と間接光はシーンの照明を共有する。`SceneInput::with_ddgi` を使うと、霧の間接光にも同じフレームの[公開画像](../design/open-world-action.md#froxel-ddgi)を使う。発光する霧は `mist.with_emission(rgb)?` で指定する。
 カメラの連続移動は `set_camera`、別の視点への切り替えは `cut_camera` を使う。
 `with_history(false)` は再投影を切って格子内の標本位置を固定する。TAA の設定は独立。
 [実行できるフレーム API の例](../../crates/sashiko-renderer/tests/froxel.rs)、

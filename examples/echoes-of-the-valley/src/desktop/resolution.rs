@@ -24,7 +24,15 @@ pub(super) fn parse_froxel(args: &[std::ffi::OsString]) -> Result<Option<FroxelS
     let pages = index("--froxel-pages");
     let value = match index("--froxel") {
         Some(i) => arg(i).ok_or("--froxel expects a preset")?,
-        None => "off",
+        // Keep the pass opt-in for review, surface diagnostics and the
+        // separate forest streaming benchmark.
+        None if index("--review-session").is_some()
+            || index("--ddgi-view").is_some()
+            || super::is_forest_trial(index("--world").and_then(arg)) =>
+        {
+            "off"
+        }
+        None => "balanced",
     };
     let Some(quality) = froxel_quality(value)? else {
         if !history || pages.is_some() {
@@ -279,10 +287,32 @@ mod tests {
     }
 
     #[test]
-    fn volumetric_and_virtual_shadows_are_independent_and_opt_in() {
+    fn play_uses_shadowed_fog_without_requiring_virtual_shadows() {
         let parse =
             |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
-        assert!(parse("").unwrap().froxel.is_none());
+        for args in ["", "--forest-tour", "--no-ddgi", "--world gpu"] {
+            let settings = parse(args).unwrap();
+            assert_eq!(settings.virtual_lod_bias, None);
+            let fog = settings.froxel.unwrap();
+            assert_eq!(fog.quality(), FroxelQuality::Balanced);
+            assert!(fog.history_enabled());
+        }
+        for args in [
+            "--review-session scene.json",
+            "--forest-tour --ddgi-view indirect",
+            "--tour --world forest",
+            "--tour --world forest-faults",
+        ] {
+            assert!(parse(args).unwrap().froxel.is_none(), "{args}");
+        }
+        assert_eq!(
+            parse("--review-session scene.json --froxel high")
+                .unwrap()
+                .froxel
+                .unwrap()
+                .quality(),
+            FroxelQuality::High
+        );
         assert!(parse("--froxel off").unwrap().froxel.is_none());
         assert!(
             parse("--froxel balanced --fxaa --froxel-no-history")

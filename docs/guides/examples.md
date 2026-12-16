@@ -138,6 +138,7 @@ $out = Join-Path $run "forest"
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $forest = @("--assets", "$run/game", "--forest-tour", "--frames", "480", "--mute", "--at", "392")
 & $game @forest --user "$out/play" --shot "$out/forest.png"
+& $game @forest --user "$out/height" --froxel off --shot "$out/forest-height.png"
 foreach ($light in "direct", "indirect", "shaded") {
     & $game @forest --user "$out/$light" --ddgi-view $light --shot "$out/forest-$light.png"
 }
@@ -293,12 +294,14 @@ $poses = foreach ($i in 0..239) {
 
 #### 体積霧と木漏れ日を比較する
 
-Windows 版の「残響の谷」は通常プレイと `--review-session` で同じ設定を受け取ります。既定は `--froxel off` で、これまでの高さに応じた大気と雲を表示します。霧を有効にすると太陽の影が空中の散乱にも反映されます。対応する描画方式は Vulkan・D3D12 の標準 Forward、Forward+、Deferred です。
+Windows 版の「残響の谷」は通常プレイと `--forest-tour` で `--froxel balanced` を使います。樹冠や地形がつくる影を霧の中の直射光にも反映し、[DDGI](#valley-ddgi) が有効なら霧への間接光もプローブから求めます。非対応機や `--no-ddgi` では環境マップを使います。対応する描画方式は Vulkan・D3D12 の標準 Forward、Forward+、Deferred です。
+
+`--froxel off` で従来の高さに応じた大気と雲に戻ります。表面の DDGI には影響しません。[林内の撮影例](#valley-ddgi)の `forest.png` と `forest-height.png` で[木陰の霧の違い](../verification/world.md#valley-fog)を確認できます。レビュー用の `--review-session` と広域の森林負荷試験（`--world forest`、`--world forest-faults`）では、体積霧を明示的に指定したときだけ有効にします。表面光を切り分ける `--ddgi-view` では大気と雲も外します。
 
 | 起動オプション | 1920×1080 の格子 | 用途 |
 |---|---|---|
 | `--froxel performance` | 120×68×32 | 追加負荷とメモリを抑える |
-| `--froxel balanced` | 160×90×48 | 霧を使うときの標準品質 |
+| `--froxel balanced` | 160×90×48 | 通常プレイの既定 |
 | `--froxel high` | 240×135×64 | 細い筋や輪郭の比較 |
 
 ```powershell

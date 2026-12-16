@@ -29,7 +29,7 @@
     "lighting/ltc_fit.hlsli": "70021fef213c141be2346a6c262070304a4d742e2d8884b59c2465f71338d63a",
     "lighting/pbr_lighting.hlsli": "52a7d28922bdf261a1e47f7cafaff708a68101359ec34de4b3025668a9b948bb",
     "lighting/pbr_math.hlsli": "17102eb2acac44ebe716805b5937b8845ada31977b0b954d1f6393267eae64cd",
-    "lighting/probe_volume.hlsli": "383f6b10fd524f4e8bd376ae962ca48f17c9dffab9a9eada0abe998704878b90",
+    "lighting/probe_volume.hlsli": "bedd1ca7fb2943bfe20a24d145b6a2019dc22cf05f19e318436618d0104af66c",
     "lighting/rect_light.hlsli": "734aaba9348ef5468468bea21abef629b6ca795411abb960c3a32c501f70e114",
     "lighting/reflection_probes.hlsli": "9944e47b62609592151ebb714b99672d3fa7d112c7a401c76a245674974f73d2",
     "material/character_eye.hlsli": "af0ef6fcb7ff0e91ab53a7ce98bd31b899ab5f9c0b87db3fa2710efe2d47fc01",
@@ -58,7 +58,7 @@
     "post/froxel/froxel_grid.hlsli": "22ee2930f90073b0c1e53d819f7c0ff4e858d06ac4997e648b519f99c49f3356",
     "post/froxel/froxel_inject.comp.hlsl": "318af72210b3e59231bb08774bf0ce8f4023257a7aa993bfbdeeb5a00154143f",
     "post/froxel/froxel_integrate.comp.hlsl": "dfbe0cc106e04f16e97ab7632b582ec746de5b58be3eb8f5220080ad902d7cf0",
-    "post/froxel/froxel_lighting.hlsli": "2720e941e905df196864a2707688877cfd19c0c58a2e1664eb177804d8e746e9",
+    "post/froxel/froxel_lighting.hlsli": "e8f11314834821b3c408e5e7a1887b3638e958fed2b4b34b08a024c60939e55e",
     "post/froxel/froxel_shadow.hlsli": "a44125b1d634d3adf82243e2ca7b504e78bf71d90a76d799e681a12d35a5cc04",
     "post/froxel/froxel_transfer.hlsli": "f6424b742f929ca47c0f98efadef753a46eeaac8bda4e69ebddfb2a1577483a1",
     "post/object_motion.frag.hlsl": "99e1e5b65d60f4d662b0d6a8628466b03f490dd1b198b65f95745a1ba6577563",
@@ -349,9 +349,9 @@
       "spirv-reflection.json": "52a71f137066d1b759790a47e10947b8f5a17b84810526d86b4d4476ae9e1ccf"
     },
     "froxel_inject.comp": {
-      "spv": "95e856ed2be2e8f95225e82071b4fddf85f538e267926e18bc38c4ead1f4966b",
-      "dxil": "643528663b97d332dc362f0fe06b520260d2520fce972127dee4ebba787d27e8",
-      "reflection.txt": "7466ec5b430392531142f1363a0569ba79e9f8362724c8625bec88a32d32b991",
+      "spv": "4a151bf7e1a91e03a877c81084b87c978101fa34fe94c31c33bfdc535ce31cc5",
+      "dxil": "8ab73f5a011681a78650ddd3ef9e5611acacefab75ec6cd3ca1b4a824fceebe0",
+      "reflection.txt": "eb332680e766e67be86f460565070bee209cbce81ecc0e72b94e508324ec896c",
       "spirv-reflection.json": "136b5e6b5d0e5b63b2a1b31a4e6f9f092233d03382b8993e63f84ab973563fdf"
     },
     "froxel_integrate.comp": {

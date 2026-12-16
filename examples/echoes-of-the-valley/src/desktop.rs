@@ -708,6 +708,10 @@ pub fn run() -> Result<()> {
     play(root, resolution::Settings::parse(&args)?, has, arg)
 }
 
+fn is_forest_trial(world: Option<&str>) -> bool {
+    matches!(world, Some("forest" | "forest-faults"))
+}
+
 // Keep the full game state off the stack when opening a review session.
 // Unoptimized Windows builds otherwise retain both initialization frames.
 fn play(
@@ -721,10 +725,7 @@ fn play(
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
-    let forest_trial = matches!(
-        arg("--world").as_deref().and_then(std::ffi::OsStr::to_str),
-        Some("forest" | "forest-faults")
-    );
+    let forest_trial = is_forest_trial(arg("--world").as_deref().and_then(std::ffi::OsStr::to_str));
     if forest_trial {
         if !cfg!(feature = "capture")
             || !has("--tour")
